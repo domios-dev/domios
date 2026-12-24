@@ -116,7 +116,7 @@ export const AgentStateIndicator = memo(function AgentStateIndicator({
       </FloatingTooltip>
     )
     : channelLoadingLabel
-      ? <BusyState inline hideLabel label={channelLoadingLabel} phase="work" />
+      ? <BusyState inline hideLabel deferred label={channelLoadingLabel} phase="work" />
       : !showActivity || compacting || (!dotsOnly && restingWithoutLabel) ? null : (
         <span data-testid="agent-activity-slot" className="inline-flex w-6 shrink-0 items-center justify-center">
           {activity.kind === "starting"

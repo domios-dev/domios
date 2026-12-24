@@ -4,4 +4,4 @@
  * A user-gesture action a plugin view may ask the host to perform (`capabilities.viewHostActions`).
  * The plugin only names it; the host checks the gesture, resolves any media handle and acts.
  */
-export type ViewHostAction = "copyText" | "saveAs" | "reveal" | "pickFile";
+export type ViewHostAction = "copyText" | "saveAs" | "reveal" | "pickFile" | "focusMainTab";

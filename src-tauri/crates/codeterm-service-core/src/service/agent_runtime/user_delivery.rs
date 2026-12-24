@@ -1,4 +1,11 @@
 mod limited_peer;
+mod queue_order;
+mod stop_continuation;
+pub(crate) use queue_order::TURN_RESUME_TOKEN;
+use queue_order::{next_queued, resumes_interrupted_turn, update_envelope_priority};
+pub(in crate::service::agent_runtime) use stop_continuation::{
+    bind_turn_from_evidence, on_turn_ended, reconcile_idle_after_restart, record_stop_policy,
+};
 
 use super::{engine, model::RuntimePhase, transport};
 use crate::service::{
@@ -12,36 +19,10 @@ use std::sync::{atomic::Ordering, Arc};
 #[cfg(debug_assertions)]
 use std::time::Instant;
 
-/// Client token of a restart continuation, inside its runtime envelope token.
-pub(crate) const TURN_RESUME_TOKEN: &str = "turn-resume:";
 const RECOVERY_HOLD: &str = "runtime_recovery_in_progress";
 
 fn trace_stage(send_id: &str, stage: &str, tab: &str, provider: &str, outcome: &str) {
     crate::flow_trace::record(send_id, stage, tab, provider, outcome, None);
-}
-
-fn resumes_interrupted_turn(
-    record: &crate::service::pending_delivery_payloads::user_sends::UserSendRecord,
-) -> bool {
-    record
-        .client_token
-        .as_deref()
-        .and_then(|token| token.strip_prefix("runtime-envelope:"))
-        .is_some_and(|token| token.starts_with(TURN_RESUME_TOKEN))
-}
-
-/// While recovery owns the runtime only its continuation may go: held sends follow the turn it resumes.
-/// A limited peer's message that has to wait never holds up the owner's next one.
-fn next_queued(
-    records: Vec<crate::service::pending_delivery_payloads::user_sends::UserSendRecord>,
-    recovering: bool,
-    limited_peers_wait: bool,
-) -> Option<crate::service::pending_delivery_payloads::user_sends::UserSendRecord> {
-    records
-        .into_iter()
-        .filter(|record| !record.held_after_stop)
-        .filter(|record| !limited_peers_wait || !limited_peer::waits(record))
-        .find(|record| !recovering || resumes_interrupted_turn(record))
 }
 
 fn hold_for_recovery(svc: &ServiceContext, tab: &str) -> Result<(), String> {
@@ -153,6 +134,105 @@ pub(crate) fn readiness_blocker(
 
 pub(crate) fn is_ready(svc: &ServiceContext, authority: &UserSendAuthority) -> bool {
     readiness_blocker(svc, authority).is_none()
+}
+
+/// True when a newly admitted send will wait behind a running turn before the agent can read it,
+/// either held on the host (`holds_submit`) or queued inside the runtime until drained
+/// (`RuntimeMidTurnReply::Queued`).
+pub(crate) fn waits_behind_active_turn_on_admission(
+    svc: &ServiceContext,
+    record: &UserSendRecord,
+    text: &str,
+) -> bool {
+    if record.held_before_readiness
+        || record.held_after_stop
+        || record.requeued_after_stop
+        || limited_peer::waits(record)
+        || svc.runtime_recovery_owns_sends(&record.authority.tab_id)
+    {
+        return false;
+    }
+    let Some(session) = ready_session(svc, &record.authority.tab_id) else {
+        return false;
+    };
+    if !is_ready(svc, &record.authority) {
+        return false;
+    }
+    if super::turn_requests::holds_submit(&session, text) {
+        return true;
+    }
+    super::turn_requests::joins_running_turn(&session, text)
+        && super::turn_requests::joined::reply_meaning(&session)
+            == codeterm_plugin::agent_runtime::RuntimeMidTurnReply::Queued
+        && (super::turn_requests::boundary::proves_withdrawal(&session)
+            || !super::turn_requests::boundary::has_tool_boundary(&session))
+}
+
+fn mark_active_turn_hold(
+    svc: &ServiceContext,
+    tab: &str,
+    session: &engine::Session,
+    context: &codeterm_plugin::agent_runtime::RuntimeContext,
+    head: &UserSendRecord,
+    recovering: bool,
+    limited_peers_wait: bool,
+    person_only: bool,
+    _ensure_diag: Option<(&str, u128)>,
+) -> Result<(), String> {
+    let store = &svc.pending_delivery_payloads.user_sends;
+    let mark_one = |record: &UserSendRecord, is_head: bool| {
+        if record.requeued_after_stop {
+            return;
+        }
+        svc.chat_send_ledger.restore_user_record(record);
+        let updated = svc.chat_send_ledger.set_user_pending_reason(
+            &record.send_id,
+            Some(super::turn_requests::ACTIVE_TURN_HOLD),
+        );
+        if is_head || updated.is_some() {
+            trace_stage(
+                &record.send_id,
+                "send.held",
+                tab,
+                &record.authority.provider_id,
+                "active_turn",
+            );
+            #[cfg(debug_assertions)]
+            if let Some((ensure_mode, ensure_us)) = _ensure_diag {
+                log::debug!(
+                    "[delivery-stage] tab={tab} send_id={} stage=held reason={} ensure_mode={ensure_mode} ensure_us={ensure_us}",
+                    record.send_id,
+                    super::turn_requests::ACTIVE_TURN_HOLD
+                );
+            }
+        }
+        if let Some(status) = updated {
+            svc.ui.emit(
+                "chat-send-status",
+                serde_json::to_value(status).unwrap_or_default(),
+            );
+        }
+    };
+    mark_one(head, true);
+    for other in store.queued(tab)? {
+        if other.send_id == head.send_id
+            || other.held_after_stop
+            || other.requeued_after_stop
+            || (person_only && !other.is_person_message())
+            || (limited_peers_wait && limited_peer::waits(&other))
+            || (recovering && !resumes_interrupted_turn(&other))
+            || other.authority.provider_id != session.provider
+            || other
+                .authority
+                .observed_session_id
+                .as_deref()
+                .is_some_and(|thread| context.thread_id.as_deref() != Some(thread))
+        {
+            continue;
+        }
+        mark_one(&other, false);
+    }
+    Ok(())
 }
 
 pub(super) fn ready_session(svc: &ServiceContext, tab: &str) -> Option<Arc<engine::Session>> {
@@ -452,7 +532,7 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
         return Ok(UserDrain::Idle);
     }
     super::inbound::settle_abandoned_tool_claims(svc, tab);
-    let queued = store.queued(tab)?;
+    let mut queued = store.queued(tab)?;
     if queued.is_empty() {
         return Ok(UserDrain::Idle);
     }
@@ -460,10 +540,26 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
         return Ok(UserDrain::Idle);
     }
     if queued.iter().all(|record| record.held_after_stop) {
-        reconcile_held_after_stop(svc, tab, &queued)?;
-        return Ok(UserDrain::Idle);
+        let released = ready_session(svc, tab).is_some_and(|session| {
+            stop_continuation::reconcile_idle_after_restart(svc, tab, &session)
+        });
+        if released {
+            queued = store.queued(tab)?;
+        } else {
+            reconcile_held_after_stop(svc, tab, &queued)?;
+            return Ok(UserDrain::Idle);
+        }
     }
-    if next_queued(queued, svc.runtime_recovery_owns_sends(tab), false).is_none() {
+    if next_queued(
+        queued,
+        svc.runtime_recovery_owns_sends(tab),
+        false,
+        None,
+        false,
+        None,
+    )
+    .is_none()
+    {
         hold_for_recovery(svc, tab)?;
         return Ok(UserDrain::Idle);
     }
@@ -486,7 +582,7 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
             }
             return Ok(UserDrain::Idle);
         }
-        None => match crate::async_runtime::block_on(engine::ensure(svc, tab)) {
+        None => match crate::async_runtime::block_on(engine::ensure_if_not_stopped(svc, tab)) {
             Ok(session) => (session, "ensured"),
             Err(reason) => {
                 #[cfg(debug_assertions)]
@@ -537,14 +633,65 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
     };
     #[cfg(debug_assertions)]
     let ensure_us = ensure_started.elapsed().as_micros();
-    for _ in 0..MAX_UNSETTLED {
+    let mut skip_owners_this_drain = false;
+    for _ in 0..MAX_UNSETTLED * 2 {
         let recovering = svc.runtime_recovery_owns_sends(tab);
+        if skip_owners_this_drain && session.context.lock().active_turn_id.is_none() {
+            skip_owners_this_drain = false;
+        }
         let queued = store.queued(tab)?;
+        session.maps.lock().prune_digest_fallback(&queued);
         let peer_hold = limited_peer::hold(svc, tab, &session);
         if let Some(reason) = peer_hold {
             limited_peer::mark(svc, tab, &session, &queued, reason);
         }
-        let Some(mut record) = next_queued(queued, recovering, peer_hold.is_some()) else {
+        let completion_snapshot = if !recovering
+            && super::turn_requests::boundary::has_tool_boundary(&session)
+            && !super::turn_requests::boundary::proves_withdrawal(&session)
+        {
+            let max_seq = queued
+                .iter()
+                .filter(|record| {
+                    !record.held_after_stop
+                        && (!peer_hold.is_some() || !limited_peer::waits(record))
+                })
+                .map(|record| record.acceptance_sequence)
+                .max();
+            max_seq.and_then(|max_seq| {
+                let (epoch, active_turn) = {
+                    let ctx = session.context.lock();
+                    (ctx.epoch, ctx.active_turn_id.clone())
+                };
+                session
+                    .state
+                    .lock()
+                    .tool_boundary
+                    .begin_completion_snapshot(epoch, active_turn.as_deref(), max_seq)
+            })
+        } else {
+            None
+        };
+        let envelope_priority_through = {
+            let epoch = session.context.lock().epoch;
+            session
+                .state
+                .lock()
+                .tool_boundary
+                .envelope_priority_through(epoch)
+        };
+        let Some(mut record) = next_queued(
+            queued,
+            recovering,
+            peer_hold.is_some(),
+            completion_snapshot,
+            skip_owners_this_drain,
+            envelope_priority_through,
+        ) else {
+            session
+                .state
+                .lock()
+                .tool_boundary
+                .consume_completion_flush();
             break;
         };
         svc.chat_send_ledger.restore_user_record(&record);
@@ -627,28 +774,62 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
         }
         let text = store.prepared(&record)?;
         if super::turn_requests::holds_submit(&session, &text) {
-            trace_stage(
-                &record.send_id,
-                "send.held",
-                tab,
-                &record.authority.provider_id,
-                "active_turn",
-            );
             #[cfg(debug_assertions)]
-            log::debug!(
-                "[delivery-stage] tab={tab} send_id={} stage=held reason={} ensure_mode={_ensure_mode} ensure_us={ensure_us}",
-                record.send_id,
-                super::turn_requests::ACTIVE_TURN_HOLD
-            );
-            if let Some(status) = svc.chat_send_ledger.set_user_pending_reason(
-                &record.send_id,
-                Some(super::turn_requests::ACTIVE_TURN_HOLD),
-            ) {
-                svc.ui.emit(
-                    "chat-send-status",
-                    serde_json::to_value(status).unwrap_or_default(),
-                );
+            let ensure_diag = Some((_ensure_mode, ensure_us));
+            #[cfg(not(debug_assertions))]
+            let ensure_diag: Option<(&str, u128)> = None;
+            let envelope_can_join =
+                record.is_person_message() && !super::turn_requests::holds_submit(&session, "");
+            if envelope_can_join {
+                // An owner barrier (e.g. slash command) cannot join mid-turn; keep owner sends held
+                // and let eligible agent envelopes flush at this open boundary.
+                skip_owners_this_drain = true;
+                if completion_snapshot.is_some() {
+                    session
+                        .state
+                        .lock()
+                        .tool_boundary
+                        .mark_completion_owner_done();
+                }
+                let has_eligible_envelopes = store.queued(tab)?.into_iter().any(|item| {
+                    !item.held_after_stop
+                        && !item.is_person_message()
+                        && completion_snapshot.is_none_or(|(through, _, envelopes_done)| {
+                            !envelopes_done && item.acceptance_sequence <= through
+                        })
+                        && (!peer_hold.is_some() || !limited_peer::waits(&item))
+                });
+                mark_active_turn_hold(
+                    svc,
+                    tab,
+                    &session,
+                    &context,
+                    &record,
+                    recovering,
+                    peer_hold.is_some(),
+                    true,
+                    ensure_diag,
+                )?;
+                if has_eligible_envelopes {
+                    continue;
+                }
             }
+            session
+                .state
+                .lock()
+                .tool_boundary
+                .consume_completion_flush();
+            mark_active_turn_hold(
+                svc,
+                tab,
+                &session,
+                &context,
+                &record,
+                recovering,
+                peer_hold.is_some(),
+                false,
+                ensure_diag,
+            )?;
             return Ok(UserDrain::Idle);
         }
         if record.capture_required && !super::capture::valid(svc, tab, &record.send_id) {
@@ -700,10 +881,20 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
             );
         }
         let dispatch_generation = owner.dispatch_generation.load(Ordering::Acquire);
-        let digest = if recovering {
+        let joining_turn = super::turn_requests::joins_running_turn(&session, &text);
+        let mut digest = if recovering {
             None
         } else {
-            super::inbound::begin_digest(svc, tab, &session, &record, &text, &context)
+            super::inbound::begin_digest_for_mode(
+                svc,
+                tab,
+                &session,
+                &record,
+                &text,
+                &context,
+                joining_turn,
+                completion_snapshot.map(|(through, _, _)| through),
+            )
         };
         let digest_used = digest.is_some();
         trace_stage(
@@ -727,11 +918,50 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
                 restore_input_with_epoch(&record, &text, current_epoch)?
             }
         };
-        let open_mid_turn_wait = super::turn_requests::joined::takes_input(&session, &text);
+        let open_mid_turn_wait =
+            joining_turn && !super::turn_requests::joined::reply_meaning(&session).is_delivered();
+        let proves_withdrawal = super::turn_requests::boundary::proves_withdrawal(&session)
+            || !super::turn_requests::boundary::has_tool_boundary(&session);
+        let is_stop_continuation =
+            stop_continuation::is_continuation_candidate(svc, tab, &session, &context, &record)?;
+        let batch_max_seq = digest
+            .as_ref()
+            .map_or(record.acceptance_sequence, |digest| {
+                digest.max_acceptance_sequence(record.acceptance_sequence)
+            });
         #[cfg(debug_assertions)]
         let submit_started = Instant::now();
         let result =
             transport::send_selected(svc, tab, &input, &record.send_id, &session, &context, &gate);
+        if joining_turn && !super::turn_requests::boundary::proves_withdrawal(&session) {
+            let mut boundary = session.state.lock();
+            if let Some((through, owners_done, envelopes_done)) = completion_snapshot {
+                let (next_owners_done, next_envelopes_done) = if record.is_person_message() {
+                    boundary.tool_boundary.mark_completion_owner_done();
+                    (true, envelopes_done)
+                } else {
+                    boundary.tool_boundary.mark_completion_envelope_done();
+                    (owners_done, true)
+                };
+                drop(boundary);
+                let more_in_snapshot = store.queued(tab)?.into_iter().any(|item| {
+                    !item.held_after_stop
+                        && item.acceptance_sequence <= through
+                        && (!peer_hold.is_some() || !limited_peer::waits(&item))
+                        && ((item.is_person_message() && !next_owners_done)
+                            || (!item.is_person_message() && !next_envelopes_done))
+                });
+                if !more_in_snapshot {
+                    session
+                        .state
+                        .lock()
+                        .tool_boundary
+                        .consume_completion_flush();
+                }
+            } else {
+                boundary.tool_boundary.consume_completion_flush();
+            }
+        }
         #[cfg(debug_assertions)]
         let submit_us = submit_started.elapsed().as_micros();
         let submit_ok = result.is_ok();
@@ -748,17 +978,37 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
             .filter(|error| zero_write && transport::rejected_before_write(error))
             .map(|error| error.ledger_message());
         store.finish_handoff(&record, zero_write)?;
-        drop(gate);
+        let outcome = result
+            .as_ref()
+            .map(|_| ())
+            .map_err(|reason| reason.ledger_message());
         if zero_write {
             svc.chat_send_ledger
                 .zero_write_user_handoff(&record.send_id);
+            if let Some(digest) = digest.take() {
+                if rejection.is_some() {
+                    digest.keep_sends_separate(&session);
+                }
+                super::inbound::finish_digest(svc, tab, &session, digest, true, outcome.clone());
+            }
         }
+        drop(gate);
+        let keep_digest_for_stop = submit_ok
+            && open_mid_turn_wait
+            && proves_withdrawal
+            && (!record.requeued_after_stop || !record.is_person_message());
         if let Some(digest) = digest {
-            let outcome = result
-                .as_ref()
-                .map(|_| ())
-                .map_err(|reason| reason.ledger_message());
-            super::inbound::finish_digest(svc, tab, &session, digest, zero_write, outcome);
+            super::inbound::finish_digest_with_wait(
+                svc,
+                tab,
+                &session,
+                digest,
+                false,
+                outcome,
+                open_mid_turn_wait,
+                proves_withdrawal,
+                keep_digest_for_stop,
+            );
         }
         if let Some(status) = svc.chat_send_ledger.finish(
             &record.send_id,
@@ -775,6 +1025,9 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
             record.send_id
         );
         if let Some(reason) = rejection {
+            if digest_used {
+                continue;
+            }
             if !store.discard_queued_from_ended_launch(&record)? {
                 trace_stage(
                     &record.send_id,
@@ -859,6 +1112,7 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
         });
         let keep_for_stop = submit_ok
             && open_mid_turn_wait
+            && proves_withdrawal
             && !already_settled
             && (!record.requeued_after_stop || !record.is_person_message());
         if !keep_for_stop {
@@ -869,18 +1123,26 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
             store.persist_runtime_status(&status)?;
             super::envelope_delivery::record_write(svc, &status)?;
         }
-        if submit_ok && record.is_person_message() {
-            for released_id in store.release_held_after_stop(tab)? {
-                if let Some(status) = svc
-                    .chat_send_ledger
-                    .set_user_pending_reason(&released_id, None)
-                {
-                    svc.ui.emit(
-                        "chat-send-status",
-                        serde_json::to_value(status).unwrap_or_default(),
-                    );
-                }
-            }
+        if submit_ok {
+            let remaining = store.queued(tab)?;
+            update_envelope_priority(
+                &session,
+                context.epoch,
+                record.is_person_message(),
+                batch_max_seq,
+                envelope_priority_through,
+                peer_hold.is_some(),
+                &remaining,
+            );
+            stop_continuation::on_submit_succeeded(
+                svc,
+                tab,
+                &session,
+                &context,
+                &record,
+                joining_turn,
+                is_stop_continuation,
+            )?;
         }
     }
     Ok(UserDrain::Idle)

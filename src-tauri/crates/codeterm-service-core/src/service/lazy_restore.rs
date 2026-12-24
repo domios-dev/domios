@@ -57,6 +57,11 @@ mod read_failure_tests;
 mod user_send;
 
 pub fn automatic_restore_refusal(tab: &Tab) -> Option<&'static str> {
+    if tab.restored_from_snapshot
+        && crate::service::role_policy::resolve(tab.role_profile.as_deref()).is_some()
+    {
+        return Some("restored_ephemeral_role_tab: round ended on restart");
+    }
     let agent_launch = tab.role.is_some()
         || tab.agent_type.is_some()
         || tab.restorable_launch.failed_provider.is_some();
@@ -107,8 +112,28 @@ fn provider_lost_session(tab: &Tab) -> bool {
     })
 }
 
+fn degraded_retryable_runtime(tab: &Tab) -> bool {
+    !tab.frozen
+        && !matches!(tab.backing, TabBacking::Surface(_))
+        && !tab
+            .close_restore
+            .as_ref()
+            .is_some_and(|closed| closed.stopped)
+        && !provider_lost_session(tab)
+        && tab.agent_runtime_state.as_ref().is_some_and(|state| {
+            state["state"] == "degraded"
+                && state["accessFailure"].as_str() != Some("neighbor_restore_grant_required")
+                && matches!(
+                    state["failureCode"].as_str(),
+                    Some("process_unavailable" | "deadline" | "hook_failed" | "protocol_error")
+                )
+        })
+}
+
 pub(crate) fn wake_eligible(tab: &Tab, explicit: bool) -> bool {
     if matches!(tab.backing, TabBacking::Surface(_))
+        || (tab.restored_from_snapshot
+            && crate::service::role_policy::resolve(tab.role_profile.as_deref()).is_some())
         || tab
             .close_restore
             .as_ref()
@@ -338,10 +363,17 @@ impl ServiceContext {
             .read()
             .resolve_tab_id(tab_id)
             .unwrap_or_else(|| tab_id.to_owned());
-        let stopped_runtime = super::agent_runtime::engine::person_stopped(&resolved)
-            && super::agent_runtime::requested_for_tab(self, &resolved);
+        let runtime_requested = super::agent_runtime::requested_for_tab(self, &resolved);
+        let stopped_runtime =
+            runtime_requested && super::agent_runtime::engine::person_stopped(&resolved);
+        let degraded_runtime = runtime_requested
+            && self
+                .mux
+                .read()
+                .get_tab(&resolved)
+                .is_some_and(degraded_retryable_runtime);
         self.clear_runtime_person_stop(&resolved);
-        if stopped_runtime
+        if (stopped_runtime || degraded_runtime)
             && !self
                 .mux
                 .read()

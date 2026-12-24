@@ -1,6 +1,7 @@
 use crate::agent::reports::ReportDetails;
 use crate::cron::store::CronJob;
 use crate::plan::{PlanMode, PlanStatus};
+use crate::service::curator_runtime::{CuratorStatusInput, CuratorStatusProjection};
 use crate::service::message_gateway::{DeliveryError, DeliveryReceipt};
 use crate::service::messenger::Delivery;
 use crate::service::orchestration_data::CuratorIdentity;
@@ -43,6 +44,7 @@ pub trait OrchestrationPort: Send + Sync {
         team_id: &Option<String>,
         complete: bool,
     ) -> Option<CuratorSuspension>;
+    fn curator_status_projection(&self, input: &CuratorStatusInput<'_>) -> CuratorStatusProjection;
     fn heartbeat_body_for_popup(
         &self,
         plan: &ReminderCompositionRead,
@@ -84,7 +86,12 @@ pub trait OrchestrationPort: Send + Sync {
         job: &CronJob,
         now: u64,
     ) -> Result<Option<CronLaunch>, String>;
-    fn curator_policy_launch_failed(&self, job: &CronJob, now: u64) -> Result<(), String>;
+    fn curator_policy_launch_failed(
+        &self,
+        job: &CronJob,
+        cause: &str,
+        now: u64,
+    ) -> Result<(), String>;
     fn curator_policy_spawned(
         &self,
         job: &CronJob,

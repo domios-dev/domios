@@ -38,7 +38,7 @@ fn cleanup_pending() -> RuntimeFailure {
 #[test]
 fn clock_bounds_retry_count_and_duration() {
     let now = Instant::now();
-    let mut budget = Budget::default();
+    let mut budget = Budget::new(ATTEMPT_LIMIT);
     assert_eq!(
         budget.claim(now, &RuntimeFailure::Deadline, true),
         Some(now + RECOVERY_WINDOW)
@@ -49,17 +49,21 @@ fn clock_bounds_retry_count_and_duration() {
     );
     assert!(budget.claim(now, &RuntimeFailure::Deadline, true).is_none());
 
-    let mut budget = Budget::default();
+    let mut budget = Budget::new(ATTEMPT_LIMIT);
     assert!(budget.claim(now, &cleanup_pending(), true).is_some());
     assert!(budget
         .claim(now + RECOVERY_WINDOW, &cleanup_pending(), true)
         .is_none());
+
+    let mut budget = Budget::new(1);
+    assert!(budget.claim(now, &RuntimeFailure::PipeEof, true).is_some());
+    assert!(budget.claim(now, &RuntimeFailure::PipeEof, true).is_none());
 }
 
 #[test]
 fn permanent_refusals_and_unsafe_bindings_consume_no_attempts() {
     let now = Instant::now();
-    let mut budget = Budget::default();
+    let mut budget = Budget::new(ATTEMPT_LIMIT);
     for reason in [
         RuntimeFailure::SignInRequired,
         RuntimeFailure::Refused("billing quota exceeded".into()),
@@ -289,6 +293,71 @@ fn exhausted_resume_stays_degraded_without_spawning_again() {
     assert_eq!(snapshot["state"], "degraded");
     assert_eq!(snapshot["failureCode"], "process_unavailable");
     assert_eq!(target.agent_session_id.as_deref(), Some("own-thread"));
+}
+
+#[test]
+fn newly_admitted_send_reopens_exhausted_runtime_and_submits_once() {
+    use crate::service::chat_send_transaction::ChatSendState;
+    use crate::service::parked_user_delivery::UserWake;
+
+    let (fixture, tab, _old_peer, _cleanup) = recovery_fixture(RUNTIME_FIXTURE_SOURCE);
+    let svc = &fixture.service;
+    let session = for_tab(&tab).unwrap();
+    unload(&session);
+    let submitted = Arc::new(Mutex::new(Vec::new()));
+    let (submitted_tx, mut submitted_rx) = watch::channel(0);
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let calls = attempts.clone();
+    let captured = submitted.clone();
+    assert!(svc
+        .set_ext(TestProcessFactory(Box::new(move || {
+            match calls.fetch_add(1, Ordering::AcqRel) {
+                0..=2 => Err(cleanup_pending()),
+                3 => Ok(serve_session_resume(
+                    None,
+                    Some(captured.clone()),
+                    Some(submitted_tx.clone()),
+                )),
+                _ => panic!("unexpected extra start attempt"),
+            }
+        })))
+        .is_ok());
+
+    assert!(crate::async_runtime::block_on(super::super::ensure(svc, &tab)).is_err());
+    session.recovery.clear_person_stop();
+    assert!(crate::async_runtime::block_on(super::super::ensure(svc, &tab)).is_err());
+    assert_eq!(attempts.load(Ordering::Acquire), 3);
+
+    let store = &svc.pending_delivery_payloads.user_sends;
+    let authority = svc.user_send_authority(&tab).unwrap();
+    let reservation = store
+        .reserve(authority, None, || svc.chat_send_ledger.reserve_identity())
+        .unwrap();
+    let record = store.admit(&reservation, "opaque", "opaque", None).unwrap();
+    svc.chat_send_ledger.admit_user(&record);
+    drop(reservation);
+    svc.wake_user_owner(&tab, UserWake::Admission);
+    crate::async_runtime::block_on(async {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            drop(submitted_rx.wait_for(|count| *count > 0).await.unwrap());
+            drop(store.tab(&tab).runtime_drain.acquire().await.unwrap());
+        })
+        .await
+        .unwrap();
+    });
+
+    svc.drain_user_owner(&tab).unwrap();
+    assert_eq!(attempts.load(Ordering::Acquire), 4);
+    assert_eq!(submitted.lock().as_slice(), ["opaque"]);
+    assert!(store.queued(&tab).unwrap().is_empty());
+    assert_eq!(
+        svc.chat_send_ledger.status(&record.send_id).unwrap().state,
+        ChatSendState::Written
+    );
+    assert_eq!(
+        session.context.lock().thread_id.as_deref(),
+        Some("own-thread")
+    );
 }
 
 #[test]
@@ -913,6 +982,32 @@ fn serve_session_resume(
         }
     });
     Arc::new(process)
+}
+
+#[test]
+fn clear_failure_clears_latched_failure_without_clearing_person_stop_state() {
+    let control = Control::default();
+    control.starting.store(true, Ordering::Release);
+    assert!(control.cancel_for_stop());
+    control.record_person_stopped_turn(
+        2,
+        vec![("own-thread".into(), "turn-1".into())],
+        vec![("own-thread".into(), "send-1".into())],
+    );
+    control.latch_failure(RuntimeFailure::Deadline, 0, 2, 2);
+    *control.recovering.lock() = Some(model::RuntimeRestoreState::Recovering {
+        attempt: 1,
+        limit: 2,
+        trigger: Some("provider_restart".into()),
+    });
+
+    control.clear_failure();
+
+    assert!(control.terminal.lock().is_none());
+    assert!(control.exhausted.lock().is_none());
+    assert!(control.recovering.lock().is_none());
+    assert!(control.quiet_stop());
+    assert!(control.was_stopped_by_person(2, "own-thread", "turn-1", ""));
 }
 
 mod wake_stop;

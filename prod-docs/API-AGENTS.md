@@ -205,10 +205,7 @@ A compact request is `{"action":"compact","threadId":"session-id","bindingNonce"
 The runtime epoch is required for native runtimes and omitted for PTY sessions.
 Each native operation ID is consumed once under that runtime's control gate;
 written or uncertain requests never replay. A successful response reports
-`{"ok":true,"status":"requested"}`. Provider events supply compacting,
-completion and failure evidence; an acknowledgement never proves context reduction.
-Automatic refresh and compact handoff reseed refuse while they lack a native
-completion contract; save the handoff and request compaction explicitly.
+`{"ok":true,"status":"requested"}`. Provider events supply compacting, completion and failure evidence; an acknowledgement never proves context reduction. Manual compaction confirms only from the session's own compaction boundary within the daemon deadline, preserves completed `Context compacted` dividers in chronological order, and waits for compaction teardown before starting a subsequent turn. Automatic refresh and compact handoff reseed refuse while they lack a native completion contract; save the handoff and request compaction explicitly.
 
 With `agent.compact_idle_chats = true` (default false; Settings > Agents),
 Domios requests that same compaction itself for a long idle Chat, so the next
@@ -293,4 +290,4 @@ Provider background-work actions require the owner or an authenticated peer. The
 
 An existing CLI sign-in alone still returns false when provider probe policy is disabled, as it is by default. This read never enables that policy. A missing General working directory, an unavailable owner-only store, or model-provider configuration requiring credential injection also returns false.
 
-<!-- revision: 93 -->
+<!-- revision: 94 -->

@@ -164,6 +164,12 @@ impl SecretFile {
     }
 
     pub fn delete(&self, account: &str) -> Result<(), SecretFileError> {
+        if let Backend::File { path, service } = &self.backend {
+            if !has_file_entry(path, &storage_account(service, account))? {
+                self.shadow.lock().remove(account);
+                return Ok(());
+            }
+        }
         let _lock = self.lock_backend()?;
         let mut shadow = self.shadow.lock();
         if let Backend::File { path, service } = &self.backend {
@@ -329,7 +335,9 @@ fn write_locked_file_entry(
             map.insert(account.to_string(), v.to_string());
         }
         None => {
-            map.remove(account);
+            if map.remove(account).is_none() {
+                return Ok(());
+            }
         }
     }
     let body = serde_json::to_string(&map)

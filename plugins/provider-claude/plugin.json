@@ -1,7 +1,7 @@
 {
   "id": "claude",
-  "version": "1.15.6",
-  "minCodeterm": "1.24.7",
+  "version": "1.15.9",
+  "minCodeterm": "1.25.0",
   "hostApi": 2,
   "accounts": {
     "credentialFiles": [
@@ -498,7 +498,7 @@
     "agentRuntime": {
       "runtime": "stdio-jsonrpc",
       "envelope": "jsonrpc2",
-      "localImagePaths": true,
+      "mcpConfig": true,
       "hostApprovals": true,
       "storedHistory": true,
       "usage": true,
@@ -549,6 +549,8 @@
       "turnScopedRequests": [
         "submitTurn"
       ],
+      "toolBoundary": true,
+      "provesWithdrawal": true,
       "unwrittenRefusalCodes": [
         -32602,
         -32096

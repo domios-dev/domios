@@ -8,8 +8,10 @@ use super::{
     engine::{self, Session},
     subscriber, turn_requests, user_delivery,
 };
+#[cfg(test)]
+use crate::service::chat_send_transaction::ChatSendState;
 use crate::service::{
-    chat_send_transaction::{ChatSendState, SendLiveBinding},
+    chat_send_transaction::SendLiveBinding,
     messenger::{AgentInput, MessageEnvelope, Messenger},
     pending_delivery_payloads::user_sends::UserSendRecord,
     ServiceContext,
@@ -19,6 +21,17 @@ use codeterm_types::agent::chat_types::ChatMsg;
 use parking_lot::Mutex;
 #[cfg(debug_assertions)]
 use std::time::Instant;
+
+mod digest_sync;
+mod owner_digest;
+pub(super) use digest_sync::{
+    confirm_digest_members, requeue_withdrawn_digest_members, sync_digest_members,
+};
+pub(crate) use owner_digest::{
+    expand_rows_for_session as expand_owner_digest_rows_for_session,
+    extract_single_owner_lookalike_body, record_owner_batch as record_owner_digest_batch,
+    record_single_owner as record_single_owner_digest_lookalike,
+};
 use std::{
     collections::HashMap,
     sync::{atomic::Ordering, Arc, LazyLock},
@@ -52,7 +65,6 @@ fn is_framed(record: &UserSendRecord) -> bool {
         .is_some_and(|token| token.starts_with("runtime-envelope:"))
 }
 
-/// Plain text only: a command, attachment, capture or foreign provenance keeps its own prompt.
 fn foldable(record: &UserSendRecord, text: &str) -> bool {
     !text.starts_with('/')
         && !record.capture_required
@@ -67,13 +79,19 @@ fn foldable(record: &UserSendRecord, text: &str) -> bool {
             .and_then(|input| {
                 super::transport::runtime_input(&input).map_err(|reason| reason.to_string())
             })
-            .is_ok_and(|input| input.attachments.is_empty())
+            .is_ok()
+}
+
+fn same_digest_queue(head: &UserSendRecord, next: &UserSendRecord) -> bool {
+    next.authority == head.authority
+        && next.is_person_message() == head.is_person_message()
+        && next.direct_local_owner == head.direct_local_owner
 }
 
 fn section(entries: &[(UserSendRecord, String)]) -> String {
     let total = entries.len();
     let mut text = String::from(
-        "Domios held these messages while your turn was running. They are in arrival order, each is delivered once and never repeated. Handle each one as its own routed message.\n",
+        "Domios queued these messages in arrival order. Handle each message in this turn.\n",
     );
     for (index, (record, body)) in entries.iter().enumerate() {
         text.push_str(&format!(
@@ -237,6 +255,7 @@ impl ServiceContext {
         };
         if context.binding_nonce != nonce
             || !turn_requests::holds_new_submit(&session)
+            || turn_requests::boundary::accepts_mid_turn_input(&session)
             || session.prompts_cancelled.load(Ordering::Acquire)
             || session.compaction.lock().held(context.epoch)
             || self.require_managed_delivery_allowed(tab, None).is_err()
@@ -289,7 +308,10 @@ impl ServiceContext {
         if entries.is_empty() {
             return Ok(None);
         }
-        session.maps.lock().sync_active_turn(&context);
+        {
+            let current = session.context.lock();
+            session.maps.lock().sync_active_turn(&current);
+        }
         for (record, text) in &entries {
             crate::flow_trace::record(
                 &record.send_id,
@@ -570,13 +592,37 @@ pub(super) struct Digest {
     started: Instant,
 }
 
+impl Digest {
+    pub(super) fn max_acceptance_sequence(&self, head_sequence: u64) -> u64 {
+        self.members
+            .iter()
+            .map(|(record, _)| record.acceptance_sequence)
+            .fold(head_sequence, u64::max)
+    }
+
+    pub(super) fn keep_sends_separate(&self, session: &Session) {
+        let sends = std::iter::once(self.head.clone()).chain(
+            self.members
+                .iter()
+                .map(|(record, _)| record.send_id.clone()),
+        );
+        session
+            .maps
+            .lock()
+            .keep_digest_sends_separate(self.epoch, sends);
+    }
+}
+
 fn own_row(record: &UserSendRecord, text: &str) -> Option<ChatMsg> {
-    let mut item = match user_delivery::restore_input(record, text).ok()? {
+    let input = user_delivery::restore_input(record, text).ok()?;
+    let mut item = match input {
         AgentInput::Framed(frame) => frame.chat_message(record.send_id.clone()),
         _ => Some(ChatMsg {
             id: record.send_id.clone(),
             kind: "user".into(),
             content: text.into(),
+            segments: Some(codeterm_wire::envelope::parse_envelope_without_frames(text)),
+            segments_version: Some(codeterm_wire::envelope::ENVELOPE_GRAMMAR_VERSION),
             ..Default::default()
         }),
     }?;
@@ -589,15 +635,14 @@ fn digest_budget_bytes(limit: Option<usize>) -> usize {
     limit.map_or(DIGEST_BUDGET_BYTES, |limit| DIGEST_BUDGET_BYTES.min(limit))
 }
 
-fn framed_digest_bytes(entries: &[(UserSendRecord, String)]) -> usize {
+fn digest_frame(entries: &[(UserSendRecord, String)]) -> crate::service::messenger::FramedDelivery {
     Messenger::from(MessageEnvelope::codeterm_reminder(DIGEST_CONTEXT))
         .framed_delivery(&section(entries))
-        .to_message()
-        .len()
 }
 
 /// Folds the sends queued behind an already claimed head into one prompt, so a finished turn costs
 /// one more turn however many messages it held. `None` when the head travels alone.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn begin_digest(
     svc: &ServiceContext,
     tab: &str,
@@ -606,12 +651,45 @@ pub(super) fn begin_digest(
     head_text: &str,
     context: &RuntimeContext,
 ) -> Option<Digest> {
+    begin_digest_for_mode(svc, tab, session, head, head_text, context, false, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn begin_digest_for_mode(
+    svc: &ServiceContext,
+    tab: &str,
+    session: &Arc<Session>,
+    head: &UserSendRecord,
+    head_text: &str,
+    context: &RuntimeContext,
+    joining_turn: bool,
+    max_acceptance_sequence: Option<u64>,
+) -> Option<Digest> {
     let thread = context.thread_id.clone()?;
-    // Input that joins a running turn costs no turn of its own, so each send keeps its own proof.
-    if head.direct_local_owner
-        || head.requeued_after_stop
-        || !turn_requests::submit_owns_turn(session)
-        || turn_requests::joined::takes_input(session, head_text)
+    let stop_admissions = {
+        let maps = session.maps.lock();
+        if maps.needs_individual_delivery(&head.send_id) {
+            return None;
+        }
+        maps.stop_batch_admissions(context).cloned()
+    };
+    let stopped_head = stop_admissions
+        .as_ref()
+        .is_some_and(|admissions| admissions.includes(head));
+    if joining_turn && !turn_requests::boundary::has_tool_boundary(session) {
+        return None;
+    }
+    let active_mismatch = if joining_turn {
+        session.context.lock().active_turn_id.is_none()
+    } else {
+        session.context.lock().active_turn_id.is_some()
+            || turn_requests::waiting(session, context.epoch)
+    };
+    if active_mismatch
+        || session.compaction.lock().busy(context.epoch)
+        || (!turn_requests::holds_busy_submits(session)
+            && !turn_requests::boundary::has_async_compaction(session)
+            && !(head.is_person_message() && stopped_head))
         || !foldable(head, head_text)
     {
         return None;
@@ -621,18 +699,41 @@ pub(super) fn begin_digest(
     let store = &svc.pending_delivery_payloads.user_sends;
     let mut bytes = head_text.len();
     let mut candidates = Vec::new();
-    let mut trial = provider_limit.map(|_| vec![(head.clone(), head_text.to_owned())]);
-    for next in store
-        .queued(tab)
-        .ok()?
-        .into_iter()
-        .filter(|next| next.send_id != head.send_id && !next.held_after_stop)
-    {
-        if next.requeued_after_stop {
+    let mut trial = vec![(head.clone(), head_text.to_owned())];
+    for mut next in store.queued(tab).ok()?.into_iter().filter(|next| {
+        next.acceptance_sequence > head.acceptance_sequence
+            && max_acceptance_sequence.is_none_or(|max| next.acceptance_sequence <= max)
+            && !next.held_after_stop
+    }) {
+        // Never mix owner text and agent envelopes in one frame; each class batches in its own order.
+        if next.is_person_message() != head.is_person_message() {
+            continue;
+        }
+        if joining_turn && next.requeued_after_stop {
             break;
         }
         svc.chat_send_ledger.restore_user_record(&next);
-        if next.authority != head.authority
+        if next.authority != head.authority {
+            match store.carry_held_send(&next, head.authority.clone()) {
+                Ok(Some(carried)) => {
+                    if !svc.chat_send_ledger.rebind_queued_user_authority(
+                        &next.send_id,
+                        &next.authority,
+                        &carried.authority,
+                    ) {
+                        break;
+                    }
+                    next = carried;
+                }
+                _ => break,
+            }
+        }
+        if (!joining_turn
+            && stop_admissions
+                .as_ref()
+                .is_some_and(|admissions| admissions.includes(&next) != stopped_head))
+            || session.maps.lock().needs_individual_delivery(&next.send_id)
+            || !same_digest_queue(head, &next)
             || !store.eligible(&next)
             || svc
                 .require_admitted_input_allowed(tab, Some(&next.send_id))
@@ -646,12 +747,9 @@ pub(super) fn begin_digest(
         if !foldable(&next, &text) || bytes + text.len() > max_digest_bytes {
             break;
         }
-        if let Some(entries) = trial.as_mut() {
-            entries.push((next.clone(), text.clone()));
-            if framed_digest_bytes(entries) > max_digest_bytes {
-                entries.pop();
-                break;
-            }
+        trial.push((next.clone(), text.clone()));
+        if digest_frame(&trial).to_message().len() > max_digest_bytes {
+            break;
         }
         bytes += text.len();
         candidates.push((next, text));
@@ -659,6 +757,7 @@ pub(super) fn begin_digest(
     if candidates.is_empty() {
         return None;
     }
+    let row = own_row(head, head_text)?;
     // Owner input ends an automatic retry, whichever transport it travels in.
     if (!is_framed(head) || candidates.iter().any(|(next, _)| !is_framed(next)))
         && super::capacity_retry::cancel(svc, tab).is_err()
@@ -679,6 +778,46 @@ pub(super) fn begin_digest(
     if members.is_empty() {
         return None;
     }
+    let mut entries = Vec::with_capacity(members.len() + 1);
+    entries.push((head.clone(), head_text.to_owned()));
+    entries.extend(members.iter().cloned());
+    let body = section(&entries);
+    let framed = Messenger::from(MessageEnvelope::codeterm_reminder(DIGEST_CONTEXT))
+        .framed_delivery(&body)
+        .with_direct_local_owner(head.direct_local_owner && store.is_current_epoch(head));
+    let wire = framed.to_message();
+    let row_result = {
+        let current = session.context.lock();
+        if current.epoch == context.epoch
+            && current.binding_nonce == context.binding_nonce
+            && current.thread_id == context.thread_id
+        {
+            if is_framed(head) {
+                session
+                    .maps
+                    .lock()
+                    .stage_digest_head(&current, &head.send_id, &thread, row)
+            } else {
+                session.maps.lock().stage_owner_digest_head(
+                    &current,
+                    &head.send_id,
+                    &thread,
+                    row,
+                    &wire,
+                    &body,
+                )
+            }
+        } else {
+            Err("runtime binding changed before staging the digest head".into())
+        }
+    };
+    if let Err(reason) = row_result {
+        log::warn!("[inbound] tab={tab} digest head row unavailable: {reason}");
+        for (record, _) in &members {
+            release_handoff(svc, tab, store, record, &binding);
+        }
+        return None;
+    }
     #[cfg(debug_assertions)]
     let started = Instant::now();
     for (record, _) in &members {
@@ -691,15 +830,13 @@ pub(super) fn begin_digest(
             None,
         );
     }
-    if let Some(row) = own_row(head, head_text) {
-        let mut maps = session.maps.lock();
-        if let Err(reason) = maps.remember_routed_row(&head.send_id, &thread, row) {
-            log::warn!("[inbound] tab={tab} digest head row unavailable: {reason}");
-        }
+    if !is_framed(head) {
+        let recorded = entries
+            .iter()
+            .map(|(record, text)| (record.send_id.clone(), text.clone()))
+            .collect();
+        record_owner_digest_batch(&session.provider, &thread, &body, recorded);
     }
-    let mut entries = Vec::with_capacity(members.len() + 1);
-    entries.push((head.clone(), head_text.to_owned()));
-    entries.extend(members.iter().cloned());
     log::info!(
         "[inbound] tab={tab} head={} members={} folded into one digest",
         head.send_id,
@@ -712,10 +849,7 @@ pub(super) fn begin_digest(
         members.len()
     );
     Some(Digest {
-        input: AgentInput::Framed(
-            Messenger::from(MessageEnvelope::codeterm_reminder(DIGEST_CONTEXT))
-                .framed_delivery(&section(&entries)),
-        ),
+        input: AgentInput::Framed(framed),
         head: head.send_id.clone(),
         thread,
         nonce: context.binding_nonce.clone(),
@@ -727,6 +861,7 @@ pub(super) fn begin_digest(
 }
 
 /// Members share the head's write: all return to the queue, or all are settled with its outcome.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn finish_digest(
     svc: &ServiceContext,
     tab: &str,
@@ -735,8 +870,26 @@ pub(super) fn finish_digest(
     zero_write: bool,
     outcome: Result<(), String>,
 ) {
+    finish_digest_with_wait(
+        svc, tab, session, digest, zero_write, outcome, false, false, false,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn finish_digest_with_wait(
+    svc: &ServiceContext,
+    tab: &str,
+    session: &Arc<Session>,
+    digest: Digest,
+    zero_write: bool,
+    outcome: Result<(), String>,
+    open_mid_turn_wait: bool,
+    proves_withdrawal: bool,
+    keep_for_stop: bool,
+) {
     let store = &svc.pending_delivery_payloads.user_sends;
     if zero_write {
+        session.maps.lock().forget_input_claim(&digest.head);
         let binding = SendLiveBinding {
             session_id: Some(digest.thread.clone()),
             binding_nonce: Some(digest.nonce.clone()),
@@ -763,8 +916,24 @@ pub(super) fn finish_digest(
     }
     let mut rows = Vec::with_capacity(digest.members.len());
     for (record, text) in &digest.members {
-        retire_claim(svc, tab, record);
+        if !keep_for_stop {
+            retire_claim(svc, tab, record);
+        } else {
+            if let Err(reason) = store.finish_handoff(record, false) {
+                log::error!(
+                    "[inbound] tab={tab} send_id={} claim handoff completion failed: {reason}",
+                    record.send_id
+                );
+            }
+            super::capture::retire(&record.send_id);
+        }
         let status = match &outcome {
+            Ok(()) if open_mid_turn_wait && proves_withdrawal => svc
+                .chat_send_ledger
+                .mark_rpc_queued_by_agent(&record.send_id),
+            Ok(()) if open_mid_turn_wait => {
+                svc.chat_send_ledger.mark_rpc_awaiting_read(&record.send_id)
+            }
             Ok(()) => svc.chat_send_ledger.mark_rpc_accepted(&record.send_id),
             Err(_) => {
                 crate::flow_trace::record(
@@ -789,10 +958,7 @@ pub(super) fn finish_digest(
         }
         persist_outcome(svc, &record.send_id);
         if let Some(item) = own_row(record, text) {
-            rows.push(AgentRuntimeEvent::ChatItem {
-                thread_id: digest.thread.clone(),
-                item,
-            });
+            rows.push(item);
         }
     }
     #[cfg(debug_assertions)]
@@ -803,9 +969,22 @@ pub(super) fn finish_digest(
         outcome.is_ok(),
         digest.started.elapsed().as_micros()
     );
+    let head_missing = session.cache.lock().get(&digest.head).is_none();
+    let head_row = head_missing
+        .then(|| {
+            session
+                .maps
+                .lock()
+                .owner_digest_row(&digest.head, &digest.thread)
+        })
+        .flatten();
+    if let Some(head_row) = head_row {
+        rows.insert(0, head_row);
+    }
     crate::async_runtime::block_on(async {
         if let Err(reason) =
-            subscriber::publish_events(svc, session, digest.epoch, rows, now()).await
+            subscriber::publish_host_rows(svc, session, digest.epoch, &digest.thread, rows, now())
+                .await
         {
             log::warn!(
                 "[inbound] tab={tab} head={} member rows unavailable: {reason}",
@@ -830,79 +1009,9 @@ pub(super) fn finish_digest(
             );
             context.clone()
         };
-        // The head may have been confirmed while its member rows were still being published.
-        confirm_digest_members(svc, session, &context, &digest.head).await;
+        // The head may have been confirmed or settled while its member rows were still being published.
+        sync_digest_members(svc, session, &context, &digest.head).await;
     });
-}
-
-/// Exact evidence for the digest prompt is evidence for everything that travelled inside it.
-pub(super) async fn confirm_digest_members(
-    svc: &ServiceContext,
-    session: &Arc<Session>,
-    context: &RuntimeContext,
-    head: &str,
-) {
-    let head_status = svc.chat_send_ledger.status(head);
-    if let Some(reason) = head_status
-        .as_ref()
-        .filter(|status| status.state == ChatSendState::Failed)
-        .and_then(|status| status.error.clone())
-    {
-        // The members travelled inside the head, so what never reached the agent includes them.
-        let members = session.maps.lock().take_digest(head);
-        for member in members {
-            if let Some(status) = svc.chat_send_ledger.fail_rpc_unwritten(&member, &reason) {
-                super::transcript::withdraw(session, &member);
-                emit_status(svc, status);
-                let owner = svc.clone();
-                let _ = tokio::task::spawn_blocking(move || persist_outcome(&owner, &member)).await;
-            }
-        }
-        return;
-    }
-    let delivered = head_status.is_some_and(|status| status.state == ChatSendState::Sent);
-    let Some(thread) = context.thread_id.as_deref().filter(|_| delivered) else {
-        return;
-    };
-    let active_turn = session.context.lock().active_turn_id.clone();
-    let members = session.maps.lock().take_digest(head);
-    for member in members {
-        if let Some(turn) = active_turn.as_deref() {
-            svc.chat_send_ledger.trace_rpc_turn(
-                &context.tab_id,
-                thread,
-                &context.binding_nonce,
-                &member,
-                turn,
-                &session.provider,
-            );
-        }
-        let written_id = super::events::RuntimeMaps::written_input_id(thread, &member);
-        let has_row = session
-            .cache
-            .lock()
-            .get(&written_id)
-            .is_some_and(|item| item.kind == "user");
-        if let Some(status) = svc.chat_send_ledger.confirm_rpc_send(
-            &context.tab_id,
-            thread,
-            &context.binding_nonce,
-            &member,
-            has_row.then_some(written_id.as_str()),
-        ) {
-            emit_status(svc, status);
-            log::debug!(
-                "[delivery-stage] tab={} head={head} send_id={member} stage=delivered channel=digest",
-                context.tab_id
-            );
-        }
-        let owner = svc.clone();
-        if let Err(reason) =
-            tokio::task::spawn_blocking(move || persist_outcome(&owner, &member)).await
-        {
-            log::error!("[inbound] digest member outcome task failed: {reason}");
-        }
-    }
 }
 
 #[cfg(test)]

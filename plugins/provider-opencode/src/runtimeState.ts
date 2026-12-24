@@ -1,7 +1,7 @@
 import type {RuntimeAuthentication, RuntimeContext, RuntimeSettings, RuntimeLoginState} from "@codeterm/plugin-sdk";
 import {fail} from "./runtimeProtocol";
 
-export interface PromptClaim {sendId:string;messageId:string;turnId:string;attachmentIndexes:number[];joinedTurnId?:string}
+export interface PromptClaim {sendId:string;messageId:string;turnId:string;joinedTurnId?:string}
 export interface ModelLimit {context:number;input?:number;output?:number}
 const OPENCODE_COMPACTION_BUFFER = 20_000;
 interface Binding {
@@ -11,7 +11,6 @@ interface Binding {
   epoch:number; nonce:string; sessionId?:string; instructions:string; settings:RuntimeSettings;
   counter:number; sends:PromptClaim[];
   methods:RuntimeAuthentication["methods"];
-  imageSupport?:{model?:string;image?:boolean};
   modelLimits?:Record<string,ModelLimit>;
 }
 const bindings = new Map<string,Binding>();

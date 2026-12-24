@@ -1,4 +1,4 @@
-param([Parameter(Mandatory = $true)][string]$InstallRoot, [switch]$Development, [string]$TargetVersion)
+param([Parameter(Mandatory = $true)][string]$InstallRoot, [switch]$Development, [string]$TargetVersion, [switch]$RetryBusy)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/installer-preflight-flow.ps1"
 Add-Type -Path "$PSScriptRoot/installer-process-native.cs"
@@ -85,7 +85,7 @@ $ports = @{
     Wait = { param($record, $remaining) $record.Process.WaitForExit($remaining) }
 }
 try {
-    $null = Invoke-InstallerPreflight -InstallRoot $InstallRoot -Ports $ports
+    $null = Invoke-InstallerPreflightAttempts -InstallRoot $InstallRoot -Ports $ports -RetryBusy:$RetryBusy
     $refusal = Join-Path $InstallRoot '.domios-installer-refusal.json'
     if ([IO.File]::Exists($refusal)) { Remove-Item -LiteralPath $refusal }
     exit 0

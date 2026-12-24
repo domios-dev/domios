@@ -224,3 +224,18 @@ fn credential_prefix_cleanup_preserves_sibling_roots_services_and_default_keys()
         "{invalid"
     );
 }
+
+#[test]
+fn deleting_an_absent_key_never_locks_or_writes_the_secrets_file() {
+    let root = tempfile::tempdir().unwrap();
+    let store = SecretFile::new_at(root.path(), "domios.account");
+    store.delete("startup-identity").unwrap();
+    assert!(!root.path().join(".secrets").exists());
+    assert!(!root.path().join(".secrets.lock").exists());
+
+    store.set("other", "opaque").unwrap();
+    std::fs::remove_file(root.path().join(".secrets.lock")).unwrap();
+    store.delete("startup-identity").unwrap();
+    assert!(!root.path().join(".secrets.lock").exists());
+    assert_eq!(store.get("other").unwrap(), "opaque");
+}

@@ -154,6 +154,9 @@ pub enum CronAction {
         /// Summary of what happened
         #[arg(long)]
         summary: Option<String>,
+        /// Read the summary from a file; its bytes are the summary verbatim
+        #[arg(long, value_name = "PATH", conflicts_with = "summary")]
+        summary_file: Option<std::path::PathBuf>,
         /// Confirm a human completion when this caller has no tab identity
         #[arg(long)]
         yes: bool,

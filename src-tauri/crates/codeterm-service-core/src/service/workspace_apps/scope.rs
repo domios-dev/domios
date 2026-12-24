@@ -137,6 +137,31 @@ pub(super) fn active_app_team_ids_locked(
     collect_app_team_ids(mux, scopes.iter().collect(), app.bundled_by_team.as_deref())
 }
 
+pub(super) fn stoppable_app_team_ids(
+    mux: &MultiplexerState,
+    app: &ActiveAppInstance,
+) -> Result<Vec<String>, WorkspaceAppError> {
+    let controller = app.controller_tab_id.as_ref().map(|tab_id| AppScope::Tab {
+        tab_id: tab_id.clone(),
+    });
+    let scopes = std::iter::once(&app.scope)
+        .chain(controller.as_ref())
+        .collect();
+    let mut ids = collect_app_team_ids_tolerant(mux, scopes, app.bundled_by_team.as_deref())?;
+    ids.retain(|id| mux.get_team(id).is_some());
+    Ok(ids)
+}
+
+pub(super) fn can_manage_orphaned_app(
+    is_general: bool,
+    live_owner_team: Option<&str>,
+    caller_team: Option<&str>,
+    caller_manages_team: bool,
+) -> bool {
+    is_general
+        || (caller_manages_team && live_owner_team.is_some() && live_owner_team == caller_team)
+}
+
 pub(super) fn target_team_ids(
     svc: &ServiceContext,
     scope: &AppScope,

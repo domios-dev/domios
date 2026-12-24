@@ -334,26 +334,30 @@ It can also cancel a turn waiting for a permission response.
 
 ### Messages during a turn
 
-Reports and owner messages reach a busy agent in one of five ways. An agent that takes
-messages itself, by either of the first two, gets them only that way:
+While a turn or compaction runs, owner messages wait in the Domios queue, visible and
+counted on Stop. They reach a busy agent in one of these ways (an agent that declares
+mid-turn input uses only the tool-boundary batch path, not tool-result or CLI tail
+claiming):
 
 - An agent that advertises `_meta.steering.supported` at initialize, such as
-  `claude-agent-acp`, takes them into the running turn right away.
-- Antigravity newer than 1.5.0, by the version it reports at initialize, takes each
-  message as a further prompt and reads it when its current tool call ends. During a
-  long command it can move the command to the background and read the message sooner.
-  Older or unreported versions use the ways below.
-- Any agent with Domios tools receives them in the next successful Domios tool result,
-  under an `Inbound messages` block. The message counts as delivered once that result
-  was returned. An agent that makes no Domios tool call receives nothing this way, and
-  `messages_check` lets it collect them between long steps.
-- An agent whose shell tool runs commands in a terminal, such as `deepseek-harness`,
-  also receives them after the output of its next direct `domios` command. Commands
-  run over pipes carry nothing, including those run through ACP `terminal/create`. See
-  `domios docs API-CLI` for the exact rule.
-- Anything still held when the turn ends goes out as one digest prompt, in arrival
-  order, with each message identified. A command, an attachment or a recording keeps
-  its own prompt and is never overtaken.
+  `claude-agent-acp`, or Antigravity newer than 1.5.0 (by the version it reports at
+  initialize) receives the queued messages together as one batch when the current
+  foreground tool call completes (or when the last parallel foreground tool finishes).
+  While the model is only sampling, or if the turn has no tool calls, messages stay in
+  the Domios queue and go out together as one turn on Stop or when the turn ends.
+- Any agent without mid-turn input that has Domios tools receives queued messages in
+  the next successful Domios tool result, under an `Inbound messages` block. The
+  message counts as delivered once that result was returned. An agent that makes no
+  Domios tool call receives nothing this way, and `messages_check` lets it collect them
+  between long steps.
+- An agent without mid-turn input whose shell tool runs commands in a terminal, such as
+  `deepseek-harness`, also receives them after the output of its next direct `domios`
+  command. Commands run over pipes carry nothing, including those run through ACP
+  `terminal/create`. See `domios docs API-CLI` for the exact rule.
+- Anything still held when Stop is pressed or the turn ends goes out as one digest
+  prompt, in arrival order, with each message identified. A slash command or a
+  recording keeps its own prompt in strict arrival order and is never overtaken. Image
+  attachments travel with their merged digest in order.
 
 Each message is delivered once. Delivery through a tool result or a terminal means it
 was written where the agent's tool reads, not that the model read it: a tool can still
@@ -421,4 +425,4 @@ an agent cannot change its own or another tab's mode this way.
   the current index and refuses unsupported distributions; neither proves agent
   authentication or compatibility.
 
-<!-- revision: 23 -->
+<!-- revision: 24 -->

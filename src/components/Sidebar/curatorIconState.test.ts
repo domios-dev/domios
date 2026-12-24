@@ -36,4 +36,18 @@ describe("Curator icon state", () => {
     const loop = { mode: "curator", running: { number: 81 } } as PlanControlLoop;
     expect(tabStatusMark(tab.title, curatorTabAttention(attention, loop))).toBeNull();
   });
+  it("shows daemon-computed suspension and fallback reasons in the sidebar mark", () => {
+    const attention = tabAttention(tab, "Idle", []);
+    const baseLoop = { mode: "curator", next_at: null, running: null, suspended_reason: null, fallback_reason: null } as PlanControlLoop;
+    const unapproved = tabStatusMark(tab.title, curatorTabAttention(attention, {
+      ...baseLoop, suspended_reason: "not_approved", status_reason: "Plan is not approved yet",
+    }));
+    expect(unapproved?.kind).toBe("attention");
+    expect(unapproved?.label).toContain("Plan is not approved yet");
+    const failed = tabStatusMark(tab.title, curatorTabAttention(attention, {
+      ...baseLoop, fallback_reason: "schedule_create_failed", status_reason: "Schedule could not be created: Team workspace absent",
+    }));
+    expect(failed?.kind).toBe("attention");
+    expect(failed?.label).toContain("Schedule could not be created: Team workspace absent");
+  });
 });

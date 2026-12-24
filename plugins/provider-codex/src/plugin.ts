@@ -4,6 +4,8 @@ import { type AccountIdentity, type HostIoSteps } from "@codeterm/plugin-sdk";
 import { runPromptSteps } from "../../provider-shared/runPromptStep";
 import { sessionRecords, type SessionRecordInput } from "../../provider-shared/sessionRecords";
 import { buildCodexLaunchSpec, codexCommandFromSpec, CODEX_LAUNCH_CONFIG, hostOwnedCodexLaunchArgs } from "./launchSpec";
+import { runMcpConfig, type McpConfigRequest } from "../../provider-shared/mcpConfig";
+import { codexMcpDialect } from "./mcpConfig";
 import { cloudExports } from "./cloud/plugin";
 import { abortAgentTask, runAgentTask } from "./agentTask";
 
@@ -142,6 +144,7 @@ const plugin = {
   parseUsageRecord,
   ...runPromptSteps(() => host.agentRun, { sandbox: "read-only" }),
   ...cloudExports(() => host),
+  mcpConfig: (request: McpConfigRequest) => runMcpConfig(host, codexMcpDialect, request),
   runAgentTask,
   abortAgentTask,
   sessionResume: () => ({ exact: true }),

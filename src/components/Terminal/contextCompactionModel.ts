@@ -1,8 +1,9 @@
 import { timestampMs, type NormalizedChatMessage } from "@codeterm/chat-core";
 import type { TabAgentState } from "../../lib/types";
 
-export function compactionPhase(live?: TabAgentState | null, failed = false): "compacting" | "other" | "failed" | "unknown" {
+export function compactionPhase(live?: TabAgentState | null, failed = false): "compacting" | "other" | "failed" | "cancelled" | "unknown" {
   return failed || live?.phase === "failed" || live?.subtype === "error" ? "failed"
+    : live?.phase === "interrupted" ? "cancelled"
     : !live ? "unknown" : live.state === "working" && live.phase === "compacting" ? "compacting" : "other";
 }
 
@@ -22,11 +23,21 @@ export interface CompactionHistory {
 
 export const emptyCompactionHistory: CompactionHistory = { compacting: false, rows: [] };
 
+const OBSERVATION_CLOCK_TOLERANCE_MS = 5_000;
+
 export function observeCompaction(
   history: CompactionHistory,
-  input: { phase: "compacting" | "other" | "failed" | "unknown"; at: number; id: string; afterId: string | null },
+  input: { phase: "compacting" | "other" | "failed" | "cancelled" | "unknown"; at: number; id: string; afterId: string | null },
 ): CompactionHistory {
   if (input.phase === "unknown") return history;
+  if (input.phase === "cancelled") {
+    let active = -1;
+    for (let index = history.rows.length - 1; index >= 0; index--) {
+      if (history.rows[index].state === "running") { active = index; break; }
+    }
+    if (active < 0) return history.compacting ? { ...history, compacting: false } : history;
+    return { compacting: false, rows: history.rows.filter((_, index) => index !== active) };
+  }
   const compacting = input.phase === "compacting";
   if (compacting === history.compacting && input.phase !== "failed") {
     const tail = history.rows[history.rows.length - 1];
@@ -70,47 +81,42 @@ export function reconcileCompactionRows(history: CompactionHistory, messages: re
 
 export function projectCompactionRows(messages: readonly NormalizedChatMessage[], history: CompactionHistory): NormalizedChatMessage[] {
   if (history.rows.length === 0) return messages as NormalizedChatMessage[];
-  const replaced = new Set(history.rows.flatMap((row) => row.providerRowId ? [row.providerRowId] : []));
-  const result = messages.filter((message) => !replaced.has(message.id));
+  const observedByProvider = new Map(history.rows.flatMap((row) => row.providerRowId ? [[row.providerRowId, row] as const] : []));
+  const result = messages.map((message): NormalizedChatMessage => {
+    const row = observedByProvider.get(message.id);
+    return row ? {
+      ...message,
+      id: row.id,
+      sourceMessageId: message.sourceMessageId ?? message.id,
+      timestamp: message.timestamp ?? String(row.endedAt ?? row.startedAt),
+      contextCompaction: row,
+    } : message;
+  });
   for (const row of history.rows) {
-    if (result.some((message) => message.id === row.id)) continue;
-    const providerIndex = row.providerRowId ? messages.findIndex((message) => message.id === row.providerRowId) : -1;
-    const provider = providerIndex >= 0 ? messages[providerIndex] : undefined;
-    let index = -1;
-    if (row.providerRowId && providerIndex < 0) continue;
-    if (providerIndex >= 0) {
-      let prevAnchor = -1;
-      for (let i = providerIndex - 1; i >= 0; i -= 1) {
-        if (replaced.has(messages[i].id)) continue;
-        prevAnchor = result.findIndex((message) => message.id === messages[i].id);
-        if (prevAnchor >= 0) break;
-      }
-      index = prevAnchor >= 0 ? prevAnchor + 1 : 0;
-    } else {
+    if (row.providerRowId || result.some((message) => message.id === row.id)) continue;
+    const at = row.endedAt ?? row.startedAt;
+    let index = result.length;
+    if (row.state !== "running") {
       const anchor = row.afterId == null ? -1 : result.findIndex((message) => message.id === row.afterId);
-      if (row.state !== "running" && anchor < 0 && row.afterId != null) {
-        const firstTimed = result.map((message) => timestampMs(message.timestamp)).find((at) => at != null);
-        if (firstTimed != null && firstTimed > (row.endedAt ?? row.startedAt)) continue;
-      }
-      index = row.state === "running" ? result.length : anchor >= 0 ? anchor + 1
-        : result.findIndex((message) => (timestampMs(message.timestamp) ?? -1) >= row.startedAt);
-      if (index < 0) {
-        const last = result[result.length - 1];
-        if (last && (timestampMs(last.timestamp) ?? Infinity) < row.startedAt && row.afterId != null) continue;
-        index = result.length;
+      if (anchor < 0) continue;
+      const anchorAt = timestampMs(result[anchor].timestamp);
+      if (anchorAt == null || anchorAt <= at + OBSERVATION_CLOCK_TOLERANCE_MS) {
+        index = anchor + 1;
+      } else {
+        const firstLater = result.findIndex((message) => (timestampMs(message.timestamp) ?? -Infinity) > at);
+        if (firstLater <= 0 || !result.slice(0, firstLater).some((message) => timestampMs(message.timestamp) != null)) continue;
+        index = firstLater;
       }
     }
     while (index < result.length && result[index].contextCompaction
-      && result[index].contextCompaction!.startedAt <= row.startedAt) index += 1;
+      && (timestampMs(result[index].timestamp) ?? Infinity) <= at) index += 1;
     result.splice(index, 0, {
       id: row.id,
       type: "system",
-      content: provider?.isCompactSummary ? provider.content : "",
-      timestamp: provider?.timestamp ?? String(row.startedAt),
+      content: "",
+      timestamp: String(at),
       timelineMarker: { kind: "context_compaction" },
       contextCompaction: row,
-      ...(provider?.isCompactSummary ? { isCompactSummary: true, collapsed: true } : {}),
-      sourceSessionId: provider?.sourceSessionId,
     });
   }
   return result;

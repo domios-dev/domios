@@ -218,6 +218,11 @@ fn restored_owner_needs_two_adapter_verdicts_for_one_pty_generation_before_one_w
     );
 
     fixture.service.drain_user_owner(&tab).unwrap();
+    // run_write_handoff returns on Enqueued; await finish_user_write before reading Unknown.
+    fixture
+        .service
+        .ready_user_send_tasks
+        .wait(&tab, TEST_DEADLINE);
 
     assert_eq!(
         model.calls.load(Ordering::SeqCst),

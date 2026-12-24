@@ -10,12 +10,17 @@ use super::super::{
 };
 use crate::agent::chat_types::ChatMsg;
 use crate::service::{
-    tab_chat::{chatbackend_history::retained::LoadedRows, runtime_stored::bootstrap_origin},
+    tab_chat::{
+        chatbackend_history::retained::LoadedRows,
+        results::{ChatStartKind, KnownChatWindow},
+        runtime_stored::bootstrap_origin,
+    },
     ServiceContext,
 };
 use std::sync::Arc;
 
 const PAGE_ROWS: usize = 200;
+const INITIAL_PAGE_ROWS: usize = 80;
 
 pub struct TranscriptPage {
     pub messages: Vec<ChatMsg>,
@@ -27,6 +32,12 @@ pub struct TranscriptPage {
     pub cursor: Option<String>,
     pub thread_id: Option<String>,
     pub binding_nonce: Option<String>,
+}
+
+pub struct TranscriptStartPage {
+    pub kind: ChatStartKind,
+    pub file_length: Option<u64>,
+    pub page: TranscriptPage,
 }
 
 enum Rows {
@@ -103,6 +114,32 @@ fn plan_from_rows<'a, I>(
     older_anchor: Option<(Arc<Session>, u64)>,
     keeps_log: bool,
     before: Option<u64>,
+) -> PagePlan
+where
+    I: DoubleEndedIterator<Item = &'a ChatMsg> + ExactSizeIterator + Clone,
+{
+    plan_from_rows_with_limit(
+        rows,
+        counting_epoch,
+        evicted,
+        loading,
+        older_anchor,
+        keeps_log,
+        before,
+        PAGE_ROWS,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn plan_from_rows_with_limit<'a, I>(
+    rows: I,
+    counting_epoch: String,
+    evicted: bool,
+    loading: bool,
+    older_anchor: Option<(Arc<Session>, u64)>,
+    keeps_log: bool,
+    before: Option<u64>,
+    page_rows: usize,
 ) -> PagePlan
 where
     I: DoubleEndedIterator<Item = &'a ChatMsg> + ExactSizeIterator + Clone,
@@ -184,7 +221,7 @@ where
             };
         };
         let end_idx = rows.clone().take_while(|row| row.seq < before_seq).count();
-        let start_idx = end_idx.saturating_sub(PAGE_ROWS);
+        let start_idx = end_idx.saturating_sub(page_rows);
         let messages: Vec<ChatMsg> = rows
             .skip(start_idx)
             .take(end_idx - start_idx)
@@ -204,7 +241,7 @@ where
         };
     }
 
-    let start_idx = total.saturating_sub(PAGE_ROWS);
+    let start_idx = total.saturating_sub(page_rows);
     let messages: Vec<ChatMsg> = rows
         .skip(start_idx)
         .take(total - start_idx)
@@ -222,6 +259,143 @@ where
         older_lost: false,
         cursor,
     }
+}
+
+fn items_known_unchanged(
+    known: &KnownChatWindow,
+    thread_id: Option<&str>,
+    binding_nonce: Option<&str>,
+    counting_epoch: &str,
+    cache_end: u64,
+    revision: u64,
+) -> bool {
+    if thread_id != Some(known.source_session_id.as_str())
+        || binding_nonce != known.session_binding_nonce.as_deref()
+        || known.end_offset != cache_end
+        || known.file_length != revision
+    {
+        return false;
+    }
+    let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&known.cursor) else {
+        return false;
+    };
+    parsed.get("kind").and_then(serde_json::Value::as_str) == Some("items")
+        && parsed.get("epoch").and_then(serde_json::Value::as_str) == Some(counting_epoch)
+}
+
+fn finish_plan(
+    svc: &ServiceContext,
+    tab: &str,
+    attached: Attached,
+    plan: PagePlan,
+) -> Result<TranscriptPage, String> {
+    match plan {
+        PagePlan::Ready {
+            messages,
+            start,
+            end,
+            older_lost,
+            cursor,
+        } => Ok(attached.page(messages, start, end, cursor, older_lost)),
+        PagePlan::Err(error) => Err(error),
+        PagePlan::Logged { before, cursor } => logged_page(svc, tab, attached, before, cursor),
+        PagePlan::Older {
+            session,
+            before,
+            cursor,
+        } => {
+            let page = crate::async_runtime::block_on(older::load(svc, tab, &session, before))
+                .map_err(|reason| match reason {
+                    // The agent is there, so the place itself is gone: it was counted before a restart.
+                    RuntimeFailure::Superseded if session.older_history.available(&session) => {
+                        "This chat was reopened. Go to the newest message and scroll up from there"
+                            .to_string()
+                    }
+                    RuntimeFailure::Superseded => {
+                        "Older messages can be loaded once the agent is running again".to_string()
+                    }
+                    reason => format!("Older messages could not be loaded: {reason}"),
+                })?;
+            Ok(attached.page(page.messages, page.start, before, cursor, false))
+        }
+    }
+}
+
+/// Tail-first initial attach page for a runtime chat. Returns `Unchanged` with zero rows when
+/// the client already holds the exact live cache epoch, tail offset, and mutation revision.
+pub fn transcript_start_page(
+    svc: &ServiceContext,
+    tab: &str,
+    known: Option<&KnownChatWindow>,
+) -> Result<TranscriptStartPage, String> {
+    let attached = attach(svc, tab)?;
+    let older_anchor = match &attached.rows {
+        Rows::Live(session) => session
+            .older_history
+            .first_offset(session)
+            .map(|anchor| (session.clone(), anchor)),
+        Rows::Kept(_) => None,
+    };
+    let keeps_log = older_anchor.is_none() && host_keeps_log(svc, tab);
+    let (file_length, plan) = match &attached.rows {
+        Rows::Live(session) => {
+            let cache = session.cache.lock();
+            let revision = cache.revision();
+            let cache_end = cache
+                .rows()
+                .next_back()
+                .map_or(0, |row| seq_to_offset(row.seq.saturating_add(1)));
+            if let Some(known) = known {
+                if items_known_unchanged(
+                    known,
+                    attached.thread_id.as_deref(),
+                    attached.binding_nonce.as_deref(),
+                    cache.counting_epoch(),
+                    cache_end,
+                    revision,
+                ) {
+                    let cursor = Some(encode_items_cursor(cache.counting_epoch(), None));
+                    drop(cache);
+                    return Ok(TranscriptStartPage {
+                        kind: ChatStartKind::Unchanged,
+                        file_length: Some(revision),
+                        page: attached.page(Vec::new(), cache_end, cache_end, cursor, false),
+                    });
+                }
+            }
+            let plan = plan_from_rows_with_limit(
+                cache.rows(),
+                cache.counting_epoch().to_owned(),
+                cache.has_evicted(),
+                cache.backfill() == HistoryBackfill::Loading,
+                older_anchor,
+                keeps_log,
+                None,
+                INITIAL_PAGE_ROWS,
+            );
+            (Some(revision), plan)
+        }
+        Rows::Kept(rows) => {
+            let evicted = rows.first().is_some_and(|row| row.seq > 0);
+            let plan = plan_from_rows_with_limit(
+                rows.iter(),
+                kept_counting_epoch(tab),
+                evicted,
+                false,
+                older_anchor,
+                keeps_log,
+                None,
+                INITIAL_PAGE_ROWS,
+            );
+            (None, plan)
+        }
+    };
+    let page = finish_plan(svc, tab, attached, plan)?;
+    Ok(TranscriptStartPage {
+        kind: ChatStartKind::Snapshot,
+        file_length,
+        page,
+    })
 }
 
 /// The page of a tab's chat ending at item offset `before`, or its newest one. Only the rows of
@@ -266,36 +440,7 @@ pub fn transcript_page(
             )
         }
     };
-    match plan {
-        PagePlan::Ready {
-            messages,
-            start,
-            end,
-            older_lost,
-            cursor,
-        } => Ok(attached.page(messages, start, end, cursor, older_lost)),
-        PagePlan::Err(error) => Err(error),
-        PagePlan::Logged { before, cursor } => logged_page(svc, tab, attached, before, cursor),
-        PagePlan::Older {
-            session,
-            before,
-            cursor,
-        } => {
-            let page = crate::async_runtime::block_on(older::load(svc, tab, &session, before))
-                .map_err(|reason| match reason {
-                    // The agent is there, so the place itself is gone: it was counted before a restart.
-                    RuntimeFailure::Superseded if session.older_history.available(&session) => {
-                        "This chat was reopened. Go to the newest message and scroll up from there"
-                            .to_string()
-                    }
-                    RuntimeFailure::Superseded => {
-                        "Older messages can be loaded once the agent is running again".to_string()
-                    }
-                    reason => format!("Older messages could not be loaded: {reason}"),
-                })?;
-            Ok(attached.page(page.messages, page.start, before, cursor, false))
-        }
-    }
+    finish_plan(svc, tab, attached, plan)
 }
 
 fn host_keeps_log(svc: &ServiceContext, tab: &str) -> bool {

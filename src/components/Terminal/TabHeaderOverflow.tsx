@@ -4,12 +4,53 @@ import { ChevronDown } from "lucide-react";
 import { AnchoredPopover } from "../shared/AnchoredPopover";
 import { TAB_BAR_CONTROL_H } from "./tabBarConstants";
 
+export const OVERFLOW_EXIT_HYSTERESIS_PX = 3;
+
+export interface HeaderOverflowExitInput {
+  hasTrigger: boolean;
+  inlineWidth: number;
+  triggerSpace: number;
+  chipWidths: readonly number[];
+  inFlowCount: number;
+  gap: number;
+  enterWidth: number | null;
+}
+
+export function canExitHeaderOverflow({
+  hasTrigger,
+  inlineWidth,
+  triggerSpace,
+  chipWidths,
+  inFlowCount,
+  gap,
+  enterWidth,
+}: HeaderOverflowExitInput): boolean {
+  if (!hasTrigger || !(inlineWidth > 0)) return false;
+  const fullWidth = inlineWidth + Math.max(0, triggerSpace);
+  if (enterWidth !== null && fullWidth < enterWidth + OVERFLOW_EXIT_HYSTERESIS_PX) {
+    return false;
+  }
+  const safeGap = Math.max(0, gap);
+  let chipSum = 0;
+  let positiveCount = 0;
+  for (const width of chipWidths) {
+    if (width > 0) {
+      chipSum += width;
+      positiveCount += 1;
+    }
+  }
+  const gapCount = Math.max(0, Math.max(inFlowCount, positiveCount) - 1);
+  const required = chipSum + safeGap * gapCount;
+  return required <= fullWidth - OVERFLOW_EXIT_HYSTERESIS_PX;
+}
+
 function useHeaderOverflow(isActive: boolean, isFocused: boolean) {
   // One owned chips node moved into the in-tree panel; a portal container would cost every mounted tab a React listener set.
   const chipsRef = useRef<HTMLDivElement>(null);
   const inlineSlot = useRef<HTMLDivElement>(null);
   const panelSlot = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
+  const enterWidthRef = useRef<number | null>(null);
   const [count, setCount] = useState(0);
   const [expanded, setExpanded] = useState(false);
   const [paneWidth, setPaneWidth] = useState(0);
@@ -56,28 +97,48 @@ function useHeaderOverflow(isActive: boolean, isFocused: boolean) {
         return;
       }
       const bounds = chips.getBoundingClientRect();
-      if (bounds.width === 0) return;
+      const hasTrigger = trigger.current !== null;
+      const triggerWidth = trigger.current?.getBoundingClientRect().width ?? 0;
+      if (bounds.width === 0 && triggerWidth === 0) return;
+      const triggerSpace = triggerWidth > 0
+        ? triggerWidth + (parseFloat(getComputedStyle(actions).columnGap) || 0)
+        : 0;
       const items = Array.from(chips.children);
       const boxes = items.map(item => item.getBoundingClientRect());
-      const occupied = boxes.filter(box => box.width > 0);
-      const firstBox = occupied.find(box => box.height > 0);
+      const chipWidths = items.map((item, index) => {
+        const box = boxes[index];
+        if (box.width <= 0 && box.height <= 0) return 0;
+        return Math.max(box.width, item.scrollWidth);
+      });
+      const inFlowCount = items.filter(item => getComputedStyle(item).display !== "none").length;
       const gap = parseFloat(getComputedStyle(chips).columnGap) || 0;
-      const required = occupied.reduce((width, box) => width + box.width, 0) + gap * Math.max(0, occupied.length - 1);
-      const triggerSpace = trigger.current
-        ? trigger.current.getBoundingClientRect().width + (parseFloat(getComputedStyle(actions).columnGap) || 0)
-        : 0;
-      const allFit = trigger.current !== null && required <= bounds.width + triggerSpace + 0.5;
+      const allFit = canExitHeaderOverflow({
+        hasTrigger,
+        inlineWidth: bounds.width,
+        triggerSpace,
+        chipWidths,
+        inFlowCount,
+        gap,
+        enterWidth: enterWidthRef.current,
+      });
+      const firstBox = boxes.find(box => box.width > 0 && box.height > 0);
       let clipped = 0;
       items.forEach((item, index) => {
         const box = boxes[index];
+        const squeezedOut = box.width <= 0 && box.height > 0 && chipWidths[index] > 0;
         const wrapped = firstBox !== undefined && box.top >= firstBox.bottom - 0.5;
-        const hidden = !allFit && box.width > 0
-          && (wrapped || box.right > bounds.right + 0.5);
+        const clippedRight = box.right > bounds.right + 0.5;
+        const hidden = !allFit && (squeezedOut || (box.width > 0 && (wrapped || clippedRight)));
         if (item.hasAttribute("data-tab-chip-clipped") !== hidden) {
           item.toggleAttribute("data-tab-chip-clipped", hidden);
         }
         if (hidden) clipped += 1;
       });
+      if (clipped > 0 && !hasTrigger) {
+        enterWidthRef.current = bounds.width + triggerSpace;
+      } else if (clipped === 0) {
+        enterWidthRef.current = null;
+      }
       setCount(clipped);
     };
     let observed = false;
@@ -94,7 +155,10 @@ function useHeaderOverflow(isActive: boolean, isFocused: boolean) {
       sizes.observe(inline);
       for (const item of chips.children) sizes.observe(item);
     };
-    const mutations = new MutationObserver(watch);
+    const mutations = new MutationObserver(() => {
+      enterWidthRef.current = null;
+      watch();
+    });
     mutations.observe(chips, { childList: true, subtree: true, characterData: true });
     watch();
     return () => {

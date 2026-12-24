@@ -89,9 +89,14 @@ async fn prepared(
     }
     let context = session.context.lock().clone();
     let provider = session.provider.clone();
+    let thread = thread.to_owned();
     tokio::task::spawn_blocking(move || {
         bootstrap_origin::hydrate(&context, &provider, &mut rows);
-        rows
+        super::super::inbound::expand_owner_digest_rows_for_session(
+            Some(&provider),
+            Some(&thread),
+            rows,
+        )
     })
     .await
     .map_err(|reason| RuntimeFailure::HookFailed(reason.to_string()))

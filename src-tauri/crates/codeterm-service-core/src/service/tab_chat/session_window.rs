@@ -76,7 +76,7 @@ pub fn resume_window_with_cap(
     let total = std::fs::metadata(path).ok()?.len();
     let incarnation =
         super::resume::capture_incarnation(source, epoch, path, known.end_offset, None)?;
-    let kind = attach_kind(known, epoch, &incarnation.id, total);
+    let kind = attach_kind(known, epoch, incarnation.boot_id.as_str(), total);
     if kind == ChatStartKind::Snapshot || !super::resume::boundary(path, known.end_offset).ok()? {
         return None;
     }
@@ -297,6 +297,39 @@ pub fn parse_page_before(
         start_offset: page.start,
         end_offset,
     })
+}
+
+/// Messages of a JSONL session read backwards page by page until `covered` accepts the
+/// oldest page read, so a late window of an oversized transcript is not cut off by the
+/// tail snapshot. Oldest message first.
+pub fn messages_back_until(
+    registry: &Arc<AgentRegistry>,
+    provider_id: &str,
+    path: &Path,
+    covered: &dyn Fn(&[ChatMsg]) -> bool,
+) -> Result<Vec<ChatMsg>, String> {
+    let mut until = std::fs::metadata(path)
+        .map_err(|error| error.to_string())?
+        .len();
+    let mut pages: Vec<Vec<ChatMsg>> = Vec::new();
+    while until > 0 {
+        let page = parse_page_before(registry, provider_id, path, until)?;
+        let messages: Vec<ChatMsg> = page
+            .messages
+            .iter()
+            .enumerate()
+            .flat_map(|(ordinal, row)| {
+                super::rich_to_chat_msgs_at(row, super::RowOrigin::at(page.start_offset, ordinal))
+            })
+            .collect();
+        let reached = covered(&messages);
+        pages.push(messages);
+        if reached || page.start_offset == 0 || page.start_offset >= until {
+            break;
+        }
+        until = page.start_offset;
+    }
+    Ok(pages.into_iter().rev().flatten().collect())
 }
 
 /// Bounded snapshot of a JSONL session: the whole transcript for ordinary

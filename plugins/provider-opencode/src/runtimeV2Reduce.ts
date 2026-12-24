@@ -241,7 +241,7 @@ export function v2Reduce(ctx:RuntimeContext, raw:JsonValue, frames:readonly Runt
       if (counts.every(value=>typeof value === "number" && Number.isSafeInteger(value) && value >= 0)) {
         const occupancy=Number(tokens.input)+Number(cache.read)+Number(cache.write);
         const limit=modelContextLimit(ctx,state.model);
-        events.push({kind:"usage",threadId:ctx.threadId,usage:{response_id:message,input_tokens:Number(tokens.input)+Number(cache.read),output_tokens:Number(tokens.output)+Number(tokens.reasoning),cache_read_tokens:Number(cache.read),cache_write_tokens:Number(cache.write),used_tokens:occupancy,window_tokens:limit.window,...(limit.compactionThreshold !== undefined ? {compaction_threshold_tokens:limit.compactionThreshold} : {}),...(typeof data.cost === "number" && Number.isFinite(data.cost) && data.cost >= 0 ? {cost_micros:Math.round(data.cost*1e6)} : {})}});
+        events.push({kind:"usage",threadId:ctx.threadId,usage:{response_id:message,input_tokens:occupancy,output_tokens:Number(tokens.output)+Number(tokens.reasoning),cache_read_tokens:Number(cache.read),cache_write_tokens:Number(cache.write),used_tokens:occupancy,window_tokens:limit.window,...(limit.compactionThreshold !== undefined ? {compaction_threshold_tokens:limit.compactionThreshold} : {}),...(typeof data.cost === "number" && Number.isFinite(data.cost) && data.cost >= 0 ? {cost_micros:Math.round(data.cost*1e6)} : {})}});
       }
       continue;
     }

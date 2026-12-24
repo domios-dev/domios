@@ -40,7 +40,6 @@ const SPARK_H = 78;
 const EIGHT_DAYS_MS = 8 * 24 * 60 * 60 * 1000;
 const STALE_MS = 20 * 60 * 1000;
 const REFRESH_TIMEOUT_MS = 12_000;
-const MERGE_MARKERS_WITHIN_PCT = 3;
 const INTRO_HINT_MAX_OPENS = 5;
 
 function StaleBanner({ snapshot, now }: { snapshot: UsageSnapshot; now: number }) {
@@ -102,12 +101,14 @@ export function UsageDetail({ snapshot, context, accountCreditsLabel, onRefresh,
     }
   };
 
-  const cycle = useMemo(() => activeWeeklyCycle(rows), [rows]);
   const { projection } = useUsageProjection({
     provider: snapshot.provider,
     accountId: snapshot.account_id,
     enabled: showHistory,
   });
+  const cycle = projection?.weekly
+    ? { start: projection.weekly.cycle_start_ms, end: projection.weekly.cycle_end_ms }
+    : activeWeeklyCycle(rows, now);
   const bucketProj = projection?.weekly
     ? {
         avgWeekdaySpend: projection.weekly.avg_weekday_spend,
@@ -123,8 +124,8 @@ export function UsageDetail({ snapshot, context, accountCreditsLabel, onRefresh,
   );
 
   const sessionMarkers = useMemo(
-    () => sessionProjectionMarkers(projection?.session ?? null),
-    [projection?.session],
+    () => sessionProjectionMarkers(projection?.session ?? null, snapshot.session_pct),
+    [projection?.session, snapshot.session_pct],
   );
   const weeklyMarkers = useMemo(
     () => weeklyProjectionMarkers(projection?.weekly ?? null, snapshot.weekly_pct),
@@ -281,9 +282,13 @@ function UsageAccountCreditsRow({label}: {label?:string|null}) {
 
 // ---------- Projection → marker conversion ----------
 
-function sessionProjectionMarkers(proj: SessionProjection | null): GaugeMarker[] {
+export function sessionProjectionMarkers(
+  proj: SessionProjection | null,
+  currentSessionPct: number | null = null,
+): GaugeMarker[] {
   if (!proj) return [];
   const v = proj.projected_pct;
+  if (currentSessionPct != null && v <= 100 && Math.round(v) <= Math.round(currentSessionPct)) return [];
   return [
     {
       posPct: v,
@@ -295,40 +300,26 @@ function sessionProjectionMarkers(proj: SessionProjection | null): GaugeMarker[]
   ];
 }
 
-function weeklyProjectionMarkers(
+export function weeklyProjectionMarkers(
   proj: WeeklyProjection | null,
   currentWeeklyPct: number | null,
 ): GaugeMarker[] {
   if (!proj || currentWeeklyPct == null) return [];
-  const eod = proj.end_of_today_pct;
   const eoc = proj.end_of_cycle_pct;
-  const eodExceeded = eod > 100;
   const eocExceeded = eoc > 100;
-  const merge = Math.abs(eod - eoc) <= MERGE_MARKERS_WITHIN_PCT;
+  if (!eocExceeded && Math.round(eoc) <= Math.round(currentWeeklyPct)) return [];
 
-  const markers: GaugeMarker[] = [];
-
-  if (!merge) {
-    markers.push({
-      posPct: eod,
-      valuePct: eod,
-      variant: eodExceeded ? "danger" : eod >= 80 ? "warn" : "weekly",
-      title: "End of today",
-      desc: `Projected weekly usage by midnight today based on your historical pace.`,
-    });
-  }
-
-  markers.push({
-    posPct: eoc,
-    valuePct: eoc,
-    variant: eocExceeded ? "danger" : eoc >= 80 ? "warn" : "success",
-    title: "End of cycle",
-    desc: eocExceeded
-      ? `On current trend, you'll exceed the weekly limit by the time the cycle resets.`
-      : `On current trend you'll finish the week at ${Math.round(eoc)}%. ${proj.confidence === "low" ? "Low confidence — not enough history." : ""}`,
-  });
-
-  return markers;
+  return [
+    {
+      posPct: eoc,
+      valuePct: eoc,
+      variant: eocExceeded ? "danger" : eoc >= 80 ? "warn" : "success",
+      title: "End of cycle",
+      desc: eocExceeded
+        ? `On current trend, you'll exceed the weekly limit by the time the cycle resets.`
+        : `On current trend you'll finish the week at ${Math.round(eoc)}%. ${proj.confidence === "low" ? "Low confidence — not enough history." : ""}`,
+    },
+  ];
 }
 
 function MiniWeekBars({ buckets }: { buckets: Bucket[] }) {

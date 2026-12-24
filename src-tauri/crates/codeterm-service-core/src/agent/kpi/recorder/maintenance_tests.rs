@@ -53,6 +53,11 @@ fn maintenance_drops_dead_indexes_and_prunes_across_batches_when_reads_are_quiet
             dedup_key: None,
             workspace_id: None,
             tab_kind: None,
+            team_id: None,
+            effort: None,
+            quota_weekly_pct: None,
+            work_unit_id: None,
+            duration_ms: None,
         })
         .collect();
     ledger.insert_many(&events).unwrap();

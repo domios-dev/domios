@@ -65,6 +65,15 @@ impl OrchestrationPort for RecordingOrchestration {
             .push("curator_suspended_reason_for_fields");
         None
     }
+    fn curator_status_projection(&self, input: &CuratorStatusInput<'_>) -> CuratorStatusProjection {
+        self.calls.lock().push("curator_status_projection");
+        CuratorStatusProjection {
+            suspended_reason: None,
+            fallback_reason: input.fallback_reason,
+            status_reason: None,
+            next_at: input.next_at,
+        }
+    }
     fn heartbeat_body_for_popup(
         &self,
         plan: &ReminderCompositionRead,
@@ -153,8 +162,13 @@ impl OrchestrationPort for RecordingOrchestration {
         self.calls.lock().push("curator_policy_prepare_cron");
         Ok(None)
     }
-    fn curator_policy_launch_failed(&self, job: &CronJob, now: u64) -> Result<(), String> {
-        let _ = (job, now);
+    fn curator_policy_launch_failed(
+        &self,
+        job: &CronJob,
+        cause: &str,
+        now: u64,
+    ) -> Result<(), String> {
+        let _ = (job, cause, now);
         self.calls.lock().push("curator_policy_launch_failed");
         Ok(())
     }

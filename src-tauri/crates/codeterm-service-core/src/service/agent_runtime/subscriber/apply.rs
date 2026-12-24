@@ -7,188 +7,15 @@ use crate::service::ServiceContext;
 use codeterm_plugin::agent_runtime::*;
 use std::sync::Arc;
 
-pub(in crate::service::agent_runtime) async fn publish_events(
-    svc: &ServiceContext,
-    session: &Arc<Session>,
-    epoch: u64,
-    events: Vec<AgentRuntimeEvent>,
-    at: u64,
-) -> Result<(), RuntimeFailure> {
-    publish_with_origin(svc, session, epoch, events, at, false).await
-}
-
-pub(in crate::service::agent_runtime) async fn publish_live_events(
-    svc: &ServiceContext,
-    session: &Arc<Session>,
-    epoch: u64,
-    events: Vec<AgentRuntimeEvent>,
-    at: u64,
-) -> Result<(), RuntimeFailure> {
-    publish_with_origin(svc, session, epoch, events, at, true).await
-}
-
-/// Input the agent gave back unread: waiting messages from the person run as the next turn
-/// (once), waiting envelopes return to a post-stop hold, and the turn-starter stays failed.
-async fn settle_withdrawn(
-    svc: &ServiceContext,
-    session: &Arc<Session>,
-    context: &RuntimeContext,
-    thread_id: &str,
-    send_id: &str,
-    turn_id: &str,
-) {
-    use crate::service::pending_delivery_payloads::user_sends::continuity::WithdrawnRequeue;
-    let has_live_claim = session
-        .context
-        .lock()
-        .claimed_sends
-        .iter()
-        .any(|claim| claim.send_id == send_id && claim.thread_id == thread_id);
-    if !has_live_claim {
-        return;
-    }
-    let joined_input = super::super::turn_requests::is_joined_input(session, send_id);
-    if !super::super::turn_requests::evidence(session, send_id, thread_id, turn_id) {
-        return;
-    }
-    let stopped_by_person = joined_input
-        && session
-            .recovery
-            .was_stopped_by_person(context.epoch, thread_id, turn_id, send_id);
-    let prepared = if stopped_by_person {
-        let store = svc.pending_delivery_payloads.user_sends.clone();
-        let tab = context.tab_id.clone();
-        let send = send_id.to_owned();
-        let nonce = context.binding_nonce.clone();
-        match tokio::task::spawn_blocking(move || {
-            store.prepare_withdrawn_requeue(&tab, &send, &nonce)
-        })
-        .await
-        {
-            Ok(Ok(outcome)) => outcome,
-            Ok(Err(reason)) => {
-                log::warn!(
-                    "[runtime-send] tab={} send_id={send_id} prepare requeue after stop failed: {reason}",
-                    context.tab_id
-                );
-                WithdrawnRequeue::NotRequeued
-            }
-            Err(reason) => {
-                log::error!("[runtime-send] prepare requeue task failed: {reason}");
-                WithdrawnRequeue::NotRequeued
-            }
-        }
-    } else {
-        WithdrawnRequeue::NotRequeued
-    };
-    let candidate = match prepared {
-        WithdrawnRequeue::PersonNextTurn(record) => Some((
-            record.authority,
-            crate::service::chat_send_transaction::RPC_SENDING_AFTER_STOP,
-            "queued for next turn",
-        )),
-        WithdrawnRequeue::HeldEnvelope(record) => {
-            Some((record.authority, "stopped_by_person", "held after stop"))
-        }
-        WithdrawnRequeue::NotRequeued => None,
-    };
-    if let Some((authority, pending_reason, label)) = candidate {
-        // Transition the ledger BEFORE exposing Queued on disk so drain can never claim a send
-        // whose old rpc_by_id handoff is still registered.
-        if let Some((status, rollback)) = svc.chat_send_ledger.requeue_withdrawn_rpc_send(
-            &context.tab_id,
-            thread_id,
-            &context.binding_nonce,
-            send_id,
-            authority,
-            pending_reason,
-        ) {
-            let binding_still_live = engine::validate_binding(svc, session).is_ok()
-                && session.context.lock().binding_nonce == context.binding_nonce;
-            let committed = if binding_still_live {
-                let store = svc.pending_delivery_payloads.user_sends.clone();
-                let tab = context.tab_id.clone();
-                let send = send_id.to_owned();
-                let nonce = context.binding_nonce.clone();
-                match tokio::task::spawn_blocking(move || {
-                    store.commit_withdrawn_requeue(&tab, &send, &nonce)
-                })
-                .await
-                {
-                    Ok(Ok(WithdrawnRequeue::NotRequeued)) => false,
-                    Ok(Ok(_)) => true,
-                    Ok(Err(reason)) => {
-                        log::warn!(
-                            "[runtime-send] tab={} send_id={send_id} commit requeue after stop failed: {reason}",
-                            context.tab_id
-                        );
-                        false
-                    }
-                    Err(reason) => {
-                        log::error!("[runtime-send] commit requeue task failed: {reason}");
-                        false
-                    }
-                }
-            } else {
-                false
-            };
-            if committed {
-                super::super::turn_requests::joined::retire_withdrawn(session, send_id);
-                session
-                    .context
-                    .lock()
-                    .claimed_sends
-                    .retain(|claim| claim.send_id != send_id);
-                session.maps.lock().forget_input_claim(send_id);
-                let written_id = events::RuntimeMaps::written_input_id(thread_id, send_id);
-                super::super::transcript::withdraw(session, &written_id);
-                svc.chat_send_ledger.wake_requeued_owner(&context.tab_id);
-                svc.ui.emit(
-                    "chat-send-status",
-                    serde_json::to_value(status).unwrap_or_default(),
-                );
-                log::info!(
-                    "[runtime-send] tab={} send_id={send_id} turn={turn_id} withdrawn unread; {label}",
-                    context.tab_id
-                );
-                session.control_changes.send_replace(());
-                return;
-            }
-            svc.chat_send_ledger.rollback_requeued_rpc_send(rollback);
-        }
-    }
-    let Some(status) = svc.chat_send_ledger.withdraw_rpc_send(
-        &context.tab_id,
-        thread_id,
-        &context.binding_nonce,
-        send_id,
-    ) else {
-        return;
-    };
-    session
-        .context
-        .lock()
-        .claimed_sends
-        .retain(|claim| claim.send_id != send_id);
-    session.maps.lock().forget_input_claim(send_id);
-    svc.ui.emit(
-        "chat-send-status",
-        serde_json::to_value(status).unwrap_or_default(),
-    );
-    log::info!(
-        "[runtime-send] tab={} send_id={send_id} turn={turn_id} withdrawn unread",
-        context.tab_id
-    );
-    let (owner, send) = (svc.clone(), send_id.to_owned());
-    if let Err(reason) = tokio::task::spawn_blocking(move || {
-        super::super::inbound::persist_outcome(&owner, &send);
-    })
-    .await
-    {
-        log::error!("[runtime-send] withdrawn outcome task failed: {reason}");
-    }
-    session.control_changes.send_replace(());
-}
+#[path = "apply/origin.rs"]
+mod origin;
+#[path = "apply/withdrawal.rs"]
+mod withdrawal;
+use origin::{project_reply_item, PublishOrigin};
+pub(in crate::service::agent_runtime) use origin::{
+    publish_events, publish_host_rows, publish_live_events, publish_turn_reply,
+};
+use withdrawal::settle_withdrawn;
 
 async fn publish_with_origin(
     svc: &ServiceContext,
@@ -196,8 +23,9 @@ async fn publish_with_origin(
     epoch: u64,
     events: Vec<AgentRuntimeEvent>,
     at: u64,
-    live: bool,
+    origin: PublishOrigin<'_>,
 ) -> Result<(), RuntimeFailure> {
+    let live = matches!(origin, PublishOrigin::RuntimeNotification);
     let context = session.context.lock().clone();
     if context.epoch != epoch {
         return Err(RuntimeFailure::Superseded);
@@ -206,9 +34,13 @@ async fn publish_with_origin(
     // Reported after the loop: one unsaved event must not drop the turn end behind it.
     let mut incomplete =
         super::super::turn_requests::publish_written_inputs(svc, session, epoch).await;
-    session.maps.lock().sync_active_turn(&context);
+    {
+        let current = session.context.lock();
+        session.maps.lock().sync_active_turn(&current);
+    }
     let evidence = super::super::model::validated_evidence(&context.claimed_sends, &events);
     bootstrap_origin::observe(&context, &session.provider, &events).await;
+    let reply_claim = origin.reply_claim(&context, &session.provider);
     let enriched = events
         .into_iter()
         .map(|event| HostAgentRuntimeEvent { at, event })
@@ -246,7 +78,13 @@ async fn publish_with_origin(
             ..
         } = &event.event
         {
-            if !super::super::turn_requests::evidence(session, send_id, thread_id, turn_id) {
+            if !super::super::turn_requests::evidence_with_reply(
+                session,
+                send_id,
+                thread_id,
+                turn_id,
+                origin.settling_request(),
+            ) {
                 continue;
             }
         }
@@ -288,27 +126,27 @@ async fn publish_with_origin(
         };
         let written = project_bootstrap
             .then(|| {
-                session
-                    .maps
-                    .lock()
-                    .project_written_item(&runtime, &evidence)
+                let mut maps = session.maps.lock();
+                maps.project_written_item(&runtime, &evidence)
+                    .or_else(|| project_reply_item(&maps, reply_claim?, &event.event, &runtime))
             })
             .flatten();
         if !super::turn_lifecycle::prepare(svc, session, at, &mut runtime) {
             continue;
         }
-        if !append {
-            events::fold(&mut session.maps.lock(), epoch, &runtime);
-        }
-        if project_bootstrap {
-            session
-                .maps
-                .lock()
-                .project_routed_item(&mut runtime, &evidence);
-        }
         if let Some(written) = written {
             runtime = written;
             events::fold(&mut session.maps.lock(), epoch, &runtime);
+        } else {
+            if !append {
+                events::fold(&mut session.maps.lock(), epoch, &runtime);
+            }
+            if project_bootstrap {
+                session
+                    .maps
+                    .lock()
+                    .project_routed_item(&mut runtime, &evidence);
+            }
         }
         if let RuntimeEvent::ItemUpdated { item, .. } = &mut runtime {
             if project_bootstrap {
@@ -352,6 +190,7 @@ async fn publish_with_origin(
         }
         if let RuntimeEvent::RateLimitsUpdated {
             rate_limits,
+            source,
             resets,
             account_credits,
             ..
@@ -361,6 +200,7 @@ async fn publish_with_origin(
                 svc,
                 session,
                 rate_limits.clone(),
+                *source,
                 resets.clone(),
                 account_credits.clone(),
                 at,
@@ -376,6 +216,17 @@ async fn publish_with_origin(
         super::super::controls::observe_event(session, &runtime);
         let send_id = match &runtime {
             RuntimeEvent::EvidenceUpdated { send_id, .. } => Some(send_id.clone()),
+            _ => None,
+        };
+        let evidence_for_continuation = match &runtime {
+            RuntimeEvent::EvidenceUpdated {
+                thread_id,
+                send_id,
+                turn_id,
+                ..
+            } if Some(thread_id) == context.thread_id.as_ref() => {
+                Some((thread_id.clone(), send_id.clone(), turn_id.clone()))
+            }
             _ => None,
         };
         let completed_turn = match &runtime {
@@ -398,6 +249,24 @@ async fn publish_with_origin(
                         Some(RuntimeTurnDetail::Failed | RuntimeTurnDetail::Interrupted)
                     );
                 Some((thread_id.clone(), turn.clone(), suggestable))
+            }
+            _ => None,
+        };
+        let idle_turn_for_continuation = match &runtime {
+            RuntimeEvent::TurnUpdated {
+                thread_id,
+                turn_id,
+                state: RuntimeTurnState::Idle,
+                detail,
+                ..
+            } if Some(thread_id) == context.thread_id.as_ref()
+                && super::super::model::accepts_turn_transition(
+                    session.context.lock().active_turn_id.as_deref(),
+                    turn_id.as_deref(),
+                    &RuntimeTurnState::Idle,
+                ) =>
+            {
+                Some((thread_id.clone(), turn_id.clone(), *detail))
             }
             _ => None,
         };
@@ -471,7 +340,31 @@ async fn publish_with_origin(
                 log::debug!("[neighbors] incoming runtime handling: {error}");
             }
         }
-        apply(svc, session, epoch, at, runtime, live, &evidence);
+        apply(svc, session, epoch, at, runtime, origin, &evidence);
+        if let Some((thread, send, turn)) = evidence_for_continuation {
+            let owner = svc.clone();
+            let tab = context.tab_id.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                super::super::user_delivery::bind_turn_from_evidence(
+                    &owner, &tab, &thread, &send, &turn,
+                );
+            })
+            .await;
+        }
+        if let Some((thread, turn, detail)) = idle_turn_for_continuation {
+            let owner = svc.clone();
+            let tab = context.tab_id.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                super::super::user_delivery::on_turn_ended(
+                    &owner,
+                    &tab,
+                    &thread,
+                    turn.as_deref(),
+                    detail,
+                );
+            })
+            .await;
+        }
         if let Some(stall) = stall {
             super::super::parent_push::dispatch(svc, session, stall);
         }
@@ -573,9 +466,10 @@ fn apply(
     epoch: u64,
     at: u64,
     event: RuntimeEvent,
-    live: bool,
+    origin: PublishOrigin<'_>,
     evidence: &std::collections::HashSet<(String, Option<String>)>,
 ) {
+    let live = matches!(origin, PublishOrigin::RuntimeNotification);
     let context = session.context.lock().clone();
     if context.epoch != epoch || engine::validate_binding(svc, session).is_err() {
         return;
@@ -681,7 +575,12 @@ fn apply(
             thread_id,
             mut item,
         } if owned(&thread_id) => {
-            super::super::turn_requests::observe_item(session, &context, &item);
+            if !matches!(origin, PublishOrigin::HostRows) {
+                super::super::turn_requests::observe_item(svc, session, &context, &item);
+                if !matches!(session.state.lock().phase, RuntimePhase::Loading) {
+                    super::compaction::observe_error_item(svc, session, epoch, &item);
+                }
+            }
             if item.tool_name.as_deref() == Some("update_plan") {
                 let owner = svc.clone();
                 let tab = context.tab_id.clone();
@@ -849,6 +748,14 @@ fn apply(
                     .read()
                     .get_tab(&context.tab_id)
                     .is_some_and(|tab| tab.is_chat_backend());
+            super::super::turn_requests::boundary::observe_turn_update(
+                svc,
+                session,
+                &context,
+                &state,
+                detail,
+                turn_id.as_deref(),
+            );
             match state {
                 RuntimeTurnState::Working => {
                     if super::super::turn_requests::opens_own_turn(
@@ -874,11 +781,14 @@ fn apply(
                         &context,
                         turn_id.as_deref(),
                     );
-                    session.state.lock().working(
-                        context.active_turn_id == turn_id,
-                        at,
-                        request_start.or(started_at),
-                    )
+                    // Keep a begin_turn wall stamp until this turn id binds.
+                    let same_turn = context.active_turn_id == turn_id
+                        || (context.active_turn_id.is_none()
+                            && session.state.lock().active_turn_started_at_ms.is_some());
+                    session
+                        .state
+                        .lock()
+                        .working(same_turn, at, request_start.or(started_at))
                 }
                 RuntimeTurnState::Idle => {
                     if chat_backend {
@@ -926,15 +836,34 @@ fn apply(
                                         "chat-send-status",
                                         serde_json::to_value(status).unwrap_or_default(),
                                     );
-                                    let (owner, send) = (svc.clone(), send_id);
-                                    drop(crate::async_runtime::spawn_blocking(move || {
-                                        super::super::inbound::persist_outcome(&owner, &send);
+                                    let (owner, runtime, ctx, send) = (
+                                        svc.clone(),
+                                        Arc::clone(session),
+                                        context.clone(),
+                                        send_id,
+                                    );
+                                    drop(crate::async_runtime::spawn(async move {
+                                        super::super::inbound::sync_digest_members(
+                                            &owner, &runtime, &ctx, &send,
+                                        )
+                                        .await;
+                                        let _ = tokio::task::spawn_blocking(move || {
+                                            super::super::inbound::persist_outcome(&owner, &send);
+                                        })
+                                        .await;
                                     }));
                                 }
                             }
                         }
                     }
-                    engine::record_completed_turn(session, &thread_id, turn_id.as_deref());
+                    if let Some(turn) = turn_id.as_deref() {
+                        session.completions.lock().record_with_detail(
+                            &thread_id,
+                            turn,
+                            detail.is_none(),
+                        );
+                        session.control_changes.send_replace(());
+                    }
                     session.state.lock().completed(at, completed_at);
                 }
                 RuntimeTurnState::NeedsInput => {}
@@ -967,7 +896,7 @@ fn apply(
                 .flatten();
             session.context.lock().active_turn_id = match state {
                 RuntimeTurnState::Idle => None,
-                _ => turn_id,
+                _ => turn_id.or(context.active_turn_id.clone()),
             };
             match state {
                 RuntimeTurnState::Working => {
@@ -992,7 +921,7 @@ fn apply(
             mux_changed = true;
             if matches!(state, RuntimeTurnState::Idle) {
                 if let Some(process) = session.process.lock().clone() {
-                    process.background_changed.notify_one();
+                    process.note_turn_idle();
                 }
                 svc.staged_model_turn_completed(
                     &context.tab_id,
@@ -1103,7 +1032,7 @@ fn apply(
                     );
                 });
             }
-            let _ = super::compaction::schedule(svc, session, epoch, &thread_id, &item_id);
+            super::compaction::on_completed(svc, session, epoch, &thread_id, &item_id);
         }
         RuntimeEvent::PromptCacheUpdated {
             thread_id,

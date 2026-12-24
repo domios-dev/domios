@@ -21,6 +21,7 @@ import { useResolvedTabActivity, useTabHasPlan } from "./useTabPlanActivity";
 import { usePhoneViewport } from "../../hooks/useSidebarViewport";
 import { useMuxSelector } from "../../store/multiplexer/hooks";
 import { useAgentDescriptor } from "../../lib/useAgentDescriptor";
+import { requestChatMessageReveal } from "../../lib/chatMessageReveal";
 import { goalVisible } from "./goalModel";
 import { ComposerBackgroundWorkPanel } from "./ComposerBackgroundWorkPanel";
 import { useComposerBackgroundWorkStatus } from "./ComposerBackgroundWorkContext";
@@ -356,7 +357,7 @@ function ContextHeaderBody({ pluginError, sessionIntent, tabId, workspaceId, del
     ),
     background: () => <ComposerBackgroundWorkPanel items={backgroundItems} onStop={backgroundWork.stop}
       onViewOutput={backgroundWork.viewOutput} onAskStop={backgroundWork.askStop}
-      agentName={backgroundWork.agentName}
+      agentName={backgroundWork.agentName} onRevealMessage={messageId => requestChatMessageReveal(tabId, messageId, null, "center")}
       internalAgentLabel={subagentLabel} />,
   };
 

@@ -150,6 +150,7 @@ impl WorkspaceAppsRegistry {
                         entry.instance.workspace_id = target.workspace_id.clone();
                         entry.instance.controller_tab_id = target.controller_tab_id.clone();
                         entry.instance.controller_tab_title = target.controller_tab_title.clone();
+                        entry.reassign_creator(&mux);
                     }
                     let primary = entry.instance.clone();
                     drop(guard);

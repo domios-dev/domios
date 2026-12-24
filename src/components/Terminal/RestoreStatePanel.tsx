@@ -5,10 +5,11 @@ import { brandStateModel } from "../brand/brandStateModel";
 import { Loader } from "../shared/Loader";
 
 /** A tab or the app restoring: the shared Loader with the restore steps under its caption, or the failure in its place.
- *  Callers already decide when it appears, so it hands over without its own deferral. */
-export function RestoreStatePanel({ view, pulse = false }: {
+ *  Pass `deferred` when opening or reconnecting a chat so a fast load never flashes a loader. */
+export function RestoreStatePanel({ view, pulse = false, deferred = false }: {
   view: RestoreStageView;
   pulse?: boolean;
+  deferred?: boolean;
 }) {
   const currentLabel = view.steps[Math.max(0, view.current)]?.label ?? view.label;
   if (view.phase === "attention") return <section role="status" className="flex h-full flex-col items-center justify-center gap-3 p-6">
@@ -22,7 +23,7 @@ export function RestoreStatePanel({ view, pulse = false }: {
   }
   return (
     <Loader label={view.label} detail={view.phase === "sleeping" ? view.hint ?? undefined : undefined} animate={view.phase !== "sleeping"}
-      pulse={pulse} deferred={false} surfaceClassName="ct-loading-material">
+      pulse={pulse} deferred={deferred} surfaceClassName="ct-loading-material">
       {view.phase !== "sleeping" && <div className="ct-loading-progress mx-auto mt-5 w-full max-w-[200px]">
         <div aria-hidden="true" className="restore-progress-labels mb-3 text-xs text-[var(--ct-muted-fg)]">
           {view.steps.map((step, index) => <span key={step.id} data-current={index === Math.max(0, view.current)}>{step.label}</span>)}

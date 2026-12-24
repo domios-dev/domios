@@ -118,6 +118,7 @@ pub(super) fn deliver_local_report_via_gateway(
     let mut envelope =
         codeterm_service_core::service::messenger::MessageEnvelope::report(from_title, from_tab_id)
             .model(model);
+    envelope.from_remote_caller = report.remote_submitter;
     envelope.id = Some(report.id.clone());
     envelope.delivery_observer = Some(
         codeterm_service_core::service::messenger::DeliveryWriteObserver::Report {
@@ -195,6 +196,7 @@ pub(super) fn deliver_remote_task_report(
         test_cmd: delivery.snapshot.test_cmd.clone(),
         test_result: delivery.snapshot.test_result.clone(),
         skipped: delivery.snapshot.skipped.clone(),
+        remote_submitter: true,
         ..Default::default()
     };
     let persisted_task = (delivery.plan_id.to_string(), delivery.task_id.to_string());

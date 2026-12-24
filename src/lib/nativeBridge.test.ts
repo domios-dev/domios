@@ -139,7 +139,7 @@ describe("nativeBridge", () => {
   });
   it("shares one native drag-drop registration between file drop targets", async () => {
     mocks.drop.mockResolvedValue(vi.fn());
-    const fileDrop = createNativeBridge(true).fileDrop!;
+    const fileDrop = createNativeBridge(true, "MacIntel").fileDrop!;
     const first = vi.fn();
     const second = vi.fn();
     const leave = await fileDrop.subscribe(first);
@@ -150,6 +150,24 @@ describe("nativeBridge", () => {
     mocks.drop.mock.calls[0][0]({ payload });
     expect(first).not.toHaveBeenCalled();
     expect(second).toHaveBeenCalledWith(payload);
+  });
+  it.each([
+    { platform: "Win32", expectedPosition: { x: 10, y: 20 } },
+    { platform: "MacIntel", expectedPosition: { x: 20, y: 40 } },
+    { platform: "Linux x86_64", expectedPosition: { x: 20, y: 40 } },
+  ])("delivers native drop positions in CSS pixels on $platform", async ({ platform, expectedPosition }) => {
+    vi.stubGlobal("devicePixelRatio", 2);
+    try {
+      mocks.drop.mockResolvedValue(vi.fn());
+      const fileDrop = createNativeBridge(true, platform).fileDrop!;
+      const handler = vi.fn();
+      await fileDrop.subscribe(handler);
+      const payload = { type: "drop", paths: ["/tmp/a"], position: { x: 20, y: 40 } };
+      mocks.drop.mock.calls[0][0]({ payload });
+      expect(handler).toHaveBeenCalledExactlyOnceWith({ ...payload, position: expectedPosition });
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
   it("keeps the native updater response discriminant", async () => {
     mocks.invoke.mockResolvedValue({ status: "already_running" });

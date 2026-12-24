@@ -1,5 +1,5 @@
 import type { ButtonHTMLAttributes } from "react";
-import { ActivityDots } from "../shared/ActivityDots";
+import { WorkingIndicator } from "../shared/WorkingIndicator";
 import { SidebarDisclosure } from "./SidebarDisclosure";
 import { sidebarSectionModel, type SidebarSectionKind } from "./sidebarSectionModel";
 import type { GroupAttention } from "./tabAttention";
@@ -20,6 +20,6 @@ export function SidebarSectionHeader({ kind, count, working = 0, expanded, touch
   return <SidebarDisclosure {...props} expanded={expanded} touchMode={touchMode} aria-label={model.accessibleName} className="sidebar-team-workers-toggle">
     <span>{model.label}</span>
     {hidden && <span className="tab-attention-mark sidebar-section-attention-mark" data-kind={hidden.level} aria-hidden />}
-    {model.activity && <span className="sidebar-team-workers-state"><span aria-hidden>·</span><span>{model.activity}</span>{!expanded && <ActivityDots size="small" tone="muted" active />}</span>}
+    {model.activity && <span className="sidebar-team-workers-state"><span aria-hidden>·</span><span>{model.activity}</span><WorkingIndicator active={!expanded} /></span>}
   </SidebarDisclosure>;
 }

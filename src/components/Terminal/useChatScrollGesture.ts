@@ -4,7 +4,7 @@ import { packGesture } from "./chatGestureTrace";
 import { useCallback, useLayoutEffect, useRef, type MutableRefObject, type RefObject } from "react";
 import { useHeldState } from "../../hooks/useHeldState";
 import { chatInnerScrollConsumesWheel, chatUserScrollChanged } from "./chatScrollDecisions";
-import { isChatViewportAtBottom, type ChatViewportGeometry } from "./chatViewport";
+import { chatNativeScrollTop, isChatViewportAtBottom, type ChatViewportGeometry } from "./chatViewport";
 import {
   chatInstantScrollKey,
   chatScrollGestureAfterEvent,
@@ -12,6 +12,7 @@ import {
   idleChatScrollGesture,
   isChatUserScrolling,
   isPointerOnChatScrollbar,
+  shouldObserveChatScrollMotion,
   type ChatScrollGestureEvent,
 } from "./chatScrollGesture";
 import { chatScrollDiagnostic } from "./chatScrollDiagnostic";
@@ -49,8 +50,13 @@ function innerScrollConsumesDirection(el: HTMLDivElement, path: EventTarget[], d
   return false;
 }
 
+export interface ChatScrollGestureStart {
+  awayFromBottom?: boolean;
+  detachOnly?: boolean;
+}
+
 export function useChatScrollGesture(scrollRef: RefObject<HTMLDivElement | null>, active: boolean, sessionKey: string,
-  onEnd: MutableRefObject<() => void>, onStart: MutableRefObject<() => void>, sharedUserScrolling?: MutableRefObject<boolean>,
+  onEnd: MutableRefObject<() => void>, onStart: MutableRefObject<(detail?: ChatScrollGestureStart) => void>, sharedUserScrolling?: MutableRefObject<boolean>,
   onInstantKey?: MutableRefObject<(target: "top" | "bottom") => boolean>) {
   const gesture = useRef(idleChatScrollGesture());
   // Every scroll event re-sets this; a no-op useState dispatch can still render once on a stale fiber lane.
@@ -88,19 +94,28 @@ export function useChatScrollGesture(scrollRef: RefObject<HTMLDivElement | null>
     const view = doc.defaultView;
     supportsScrollEnd.current = "onscrollend" in el;
     let stopTrace: (() => void) | undefined;
-    let touchStartViewport: ChatViewportGeometry | null = null;
-    let pointerStartViewport: ChatViewportGeometry | null = null;
+    let touchStartTop: number | null = null;
+    const touchTargets = new Set<EventTarget>();
+    let pointerStartTop: number | null = null;
     let frame: number | null = null;
-    let frameTop = el.scrollTop;
+    let frameTop = chatNativeScrollTop(el);
+    const movedSince = (nativeTop: number | null) => {
+      if (nativeTop == null) return false;
+      return chatUserScrollChanged({
+        scrollTop: el.scrollTop + nativeTop - chatNativeScrollTop(el),
+        scrollHeight: el.scrollHeight,
+        clientHeight: el.clientHeight,
+      }, el);
+    };
     const watchMotion = () => {
-      if (supportsScrollEnd.current || frame != null || gesture.current.touching || gesture.current.pointerDown || !userScrolling.current) return;
-      frameTop = el.scrollTop;
+      if (frame != null || !shouldObserveChatScrollMotion(gesture.current, supportsScrollEnd.current)) return;
+      frameTop = chatNativeScrollTop(el);
       frame = window.requestAnimationFrame(observeMotion);
     };
     const observeMotion = () => {
       frame = null;
-      if (gesture.current.touching || gesture.current.pointerDown || !userScrolling.current) return;
-      transition("frame", el.scrollTop !== frameTop);
+      if (!shouldObserveChatScrollMotion(gesture.current, supportsScrollEnd.current)) return;
+      transition("frame", Math.abs(chatNativeScrollTop(el) - frameTop) > 0.5);
       watchMotion();
     };
     const transition = (
@@ -128,26 +143,45 @@ export function useChatScrollGesture(scrollRef: RefObject<HTMLDivElement | null>
       if (event !== "frame" || (wasScrolling && !userScrolling.current)) chatScrollDiagnostic(sessionKey, "gesture", {
         event, supportsScrollEnd: supportsScrollEnd.current, owned: userScrolling.current, scrollTop: el.scrollTop,
       });
-      if (!wasScrolling && userScrolling.current) onStart.current();
+      const awayFromBottom = (event === "wheel" || event === "keydown")
+        && !towardBottom
+        && (canMove !== false || !isChatViewportAtBottom(el));
+      if (!wasScrolling && userScrolling.current) onStart.current({ awayFromBottom });
+      else if (awayFromBottom) onStart.current({ awayFromBottom: true, detachOnly: true });
       if (wasScrolling && !userScrolling.current) onEnd.current();
     };
-    const start = () => {
+    const start = (event: TouchEvent) => {
+      if (event.target && !touchTargets.has(event.target)) {
+        touchTargets.add(event.target);
+        event.target.addEventListener("touchend", end, { passive: true });
+        event.target.addEventListener("touchcancel", end, { passive: true });
+      }
       if (DEV_BUILD) { stopTrace?.(); stopTrace = startChatGestureTrace(sessionKey, el, () => gesture.current); }
-      touchStartViewport = { scrollTop: el.scrollTop, scrollHeight: el.scrollHeight, clientHeight: el.clientHeight };
+      touchStartTop = chatNativeScrollTop(el);
       touchStartedAt.current = performance.now();
       transition("touchstart");
     };
+    const removeTouchListeners = () => {
+      for (const target of touchTargets) {
+        target.removeEventListener("touchend", end);
+        target.removeEventListener("touchcancel", end);
+      }
+      touchTargets.clear();
+    };
     const end = () => {
+      if (touchStartTop == null) return;
+      removeTouchListeners();
+      const moved = movedSince(touchStartTop);
+      touchStartTop = null;
       lastTouchMs.current = touchStartedAt.current == null ? 0 : performance.now() - touchStartedAt.current;
       touchStartedAt.current = null;
-      transition("touchend", touchStartViewport != null && chatUserScrollChanged(touchStartViewport, el));
-      touchStartViewport = null;
+      transition("touchend", moved);
       watchMotion();
     };
     const pointerDown = (event: PointerEvent) => {
       if (event.pointerType === "touch" || event.button !== 0) return;
       lastTouchMs.current = 0;
-      pointerStartViewport = { scrollTop: el.scrollTop, scrollHeight: el.scrollHeight, clientHeight: el.clientHeight };
+      pointerStartTop = chatNativeScrollTop(el);
       const onScrollbar = event.target === el && isPointerOnChatScrollbar(
         el.getBoundingClientRect(),
         {
@@ -164,15 +198,15 @@ export function useChatScrollGesture(scrollRef: RefObject<HTMLDivElement | null>
     };
     const releasePointerDown = () => {
       if (!gesture.current.pointerDown) return;
-      const moved = pointerStartViewport != null && chatUserScrollChanged(pointerStartViewport, el);
-      pointerStartViewport = null;
+      const moved = movedSince(pointerStartTop);
+      pointerStartTop = null;
       transition("pointerup", moved);
       watchMotion();
     };
     const pointerCancel = () => {
       if (!gesture.current.pointerDown) return;
-      const moved = pointerStartViewport != null && chatUserScrollChanged(pointerStartViewport, el);
-      if (!gesture.current.scrollbarDrag) pointerStartViewport = null;
+      const moved = movedSince(pointerStartTop);
+      if (!gesture.current.scrollbarDrag) pointerStartTop = null;
       transition("pointercancel", moved);
       watchMotion();
     };
@@ -202,7 +236,7 @@ export function useChatScrollGesture(scrollRef: RefObject<HTMLDivElement | null>
       );
       if (!onScrollbar) return;
       lastTouchMs.current = 0;
-      pointerStartViewport = { scrollTop: el.scrollTop, scrollHeight: el.scrollHeight, clientHeight: el.clientHeight };
+      pointerStartTop = chatNativeScrollTop(el);
       transition("pointerdown", false, false, undefined, true);
     };
     const keyDown = (event: KeyboardEvent) => {
@@ -228,7 +262,7 @@ export function useChatScrollGesture(scrollRef: RefObject<HTMLDivElement | null>
       watchMotion();
     };
     const scrollEnd = () => {
-      if (gesture.current.scrollbarDrag && gesture.current.observedScroll) pointerStartViewport = null;
+      if (gesture.current.scrollbarDrag && gesture.current.observedScroll) pointerStartTop = null;
       transition("scrollend");
     };
     el.addEventListener("touchstart", start, { passive: true });
@@ -245,6 +279,7 @@ export function useChatScrollGesture(scrollRef: RefObject<HTMLDivElement | null>
     doc.addEventListener("keydown", keyDown);
     el.addEventListener("scrollend", scrollEnd, { passive: true });
     return () => {
+      removeTouchListeners();
       el.removeEventListener("touchstart", start);
       doc.removeEventListener("touchend", end);
       doc.removeEventListener("touchcancel", end);

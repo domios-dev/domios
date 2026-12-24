@@ -191,6 +191,59 @@ fn opening_a_tab_never_reloads_a_session_the_provider_lost() {
 }
 
 #[test]
+fn degraded_retryable_runtime_guards_refusals_and_allows_limited_access_tabs() {
+    let (mut mux, id) = MultiplexerState::new();
+    let tab = mux.get_tab_mut(&id).unwrap();
+    tab.protected = false;
+
+    for code in ["process_unavailable", "deadline"] {
+        tab.agent_runtime_state = Some(serde_json::json!({
+            "state": "degraded",
+            "failureCode": code,
+        }));
+        assert!(degraded_retryable_runtime(tab), "{code} stays retryable");
+
+        tab.agent_runtime_state = Some(serde_json::json!({
+            "state": "degraded",
+            "failureCode": code,
+            "accessFailure": "full_access_unavailable: opaque",
+        }));
+        assert!(
+            degraded_retryable_runtime(tab),
+            "{code} with full_access_unavailable stays retryable"
+        );
+    }
+
+    for state in [
+        serde_json::json!({
+            "state": "degraded",
+            "failureCode": "provider_refused",
+        }),
+        serde_json::json!({
+            "state": "degraded",
+            "failureCode": "provider_refused",
+            "accessFailure": "neighbor_restore_grant_required",
+        }),
+        serde_json::json!({
+            "state": "degraded",
+            "failureCode": "process_unavailable",
+            "accessFailure": "neighbor_restore_grant_required",
+        }),
+        serde_json::json!({
+            "state": "degraded",
+            "failureCode": "deadline",
+            "accessFailure": "neighbor_restore_grant_required",
+        }),
+    ] {
+        tab.agent_runtime_state = Some(state.clone());
+        assert!(
+            !degraded_retryable_runtime(tab),
+            "must not auto-retry on wake: {state}"
+        );
+    }
+}
+
+#[test]
 fn opening_sleeping_chat_and_explicit_retry_keep_its_own_session() {
     for explicit in [false, true] {
         let (mut mux, id) = MultiplexerState::new();
@@ -841,4 +894,24 @@ fn pre_unfreeze_wake_refusal_clears_agent_booting_and_allows_retry_after_fix() {
     assert!(!tab.frozen);
     assert_ne!(tab.boot_stage, Some(BootStage::SpawnFailed));
     assert!(tab.boot_failure_reason.is_none());
+}
+
+#[test]
+fn restored_curator_tab_is_refused_for_automatic_restore_and_wake() {
+    let (mut mux, id) = MultiplexerState::new();
+    let tab = mux.get_tab_mut(&id).unwrap();
+    tab.role = Some(crate::multiplexer::types::AgentRole::Manager);
+    tab.role_profile = Some("curator".into());
+    tab.agent_type = Some("provider-neutral".into());
+    tab.agent_session_id = Some("old-round-session".into());
+    tab.session_binding_nonce = Some("old-round-nonce".into());
+    tab.reported_session_binding_nonce = Some("old-round-nonce".into());
+    tab.restored_from_snapshot = true;
+    tab.pty_id = None;
+    tab.frozen = true;
+
+    let restored = mux.get_tab(&id).unwrap();
+    assert!(automatic_restore_refusal(restored).is_some());
+    assert!(!wake_eligible(restored, false));
+    assert!(!wake_eligible(restored, true));
 }

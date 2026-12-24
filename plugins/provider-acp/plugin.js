@@ -379,11 +379,6 @@ function fileUriToPath(uri) {
   if (/^\/[A-Za-z]:[\\/]/.test(rest)) rest = rest.slice(1);
   return rest.trim() ? rest : void 0;
 }
-function pathToFileUri(rawPath) {
-  const normalized = rawPath.replace(/\\/g, "/");
-  const prefixed = /^[A-Za-z]:\//.test(normalized) ? `/${normalized}` : normalized.startsWith("/") ? normalized : `/${normalized}`;
-  return `file://${encodeURI(prefixed).replace(/#/g, "%23").replace(/\?/g, "%3F")}`;
-}
 function lines(value) {
   if (!value) return [];
   const result = value.split(/\r?\n/);
@@ -1986,7 +1981,7 @@ function rememberControl(state, kind, update) {
 function closeChunk(ctx, state, events) {
   const chunk = state.chunk;
   if (chunk?.kind === "user_message_chunk" && !state.loading) {
-    const claim = ctx.claimedSends.find((claim2) => claim2.sendId === chunk.echo && claim2.threadId === ctx.threadId && !state.evidenced.includes(claim2.sendId) && claim2.input.attachments.length === 0 && claim2.input.text.length === chunk.chars);
+    const claim = ctx.claimedSends.find((claim2) => claim2.sendId === chunk.echo && claim2.threadId === ctx.threadId && !state.evidenced.includes(claim2.sendId) && claim2.input.text.length === chunk.chars);
     if (claim) {
       if (!events.some((event) => event.kind === "chatItem" && event.item.id === chunk.id))
         events.push({ kind: "chatItem", threadId: state.sessionId, item: { ...state.items[chunk.id], content: claim.input.text } });
@@ -2238,7 +2233,7 @@ ${body2}`;
           state.finalAssistant = previous2.length + chunkText.length <= 8192 ? previous2 + chunkText : "\0";
         }
         if (kind === "user_message_chunk" && !state.loading) {
-          const claim = ctx.claimedSends.find((claim2) => claim2.threadId === ctx.threadId && !state.evidenced.includes(claim2.sendId) && claim2.input.attachments.length === 0 && (chunk.chars === 0 || claim2.sendId === chunk.echo) && claim2.input.text.slice(chunk.chars, chunk.chars + chunkText.length) === chunkText);
+          const claim = ctx.claimedSends.find((claim2) => claim2.threadId === ctx.threadId && !state.evidenced.includes(claim2.sendId) && (chunk.chars === 0 || claim2.sendId === chunk.echo) && claim2.input.text.slice(chunk.chars, chunk.chars + chunkText.length) === chunkText);
           if (claim) chunk.echo = claim.sendId;
           else delete chunk.echo;
         }
@@ -3114,10 +3109,6 @@ function sessionRequest(ctx, capabilities, method, sessionId, forceStdio = false
   plan.state = { method, mcpOffered: mcpServers.length > 0, ...transport !== "none" ? { mcpTransport: transport } : {} };
   return plan;
 }
-function attachmentFileName(rawPath) {
-  const parts = rawPath.split(/[\\/]/).filter(Boolean);
-  return parts.length ? parts[parts.length - 1] : rawPath;
-}
 function sessionCapabilitiesSummary(raw) {
   const session = object5(object5(raw).sessionCapabilities);
   const summary = {
@@ -3152,23 +3143,6 @@ function decodeListedSessions(raw) {
     sessions.push({ sessionId, cwd, ...title ? { title } : {}, ...updatedAt ? { updatedAt } : {} });
   }
   return sessions;
-}
-function inlineFileResourceLinks(rawText, seenPaths) {
-  if (!rawText.includes("<domios")) return [];
-  const links = [];
-  const tagPattern = /<domios\b(?=[^<>]*\stype="attachment")([^<>]*?)\/?>/gi;
-  let match;
-  while ((match = tagPattern.exec(rawText)) !== null && links.length < 16) {
-    const attrs = match[1];
-    const kindMatch = /\bkind="([^"]*)"/i.exec(attrs);
-    const pathMatch = /\bpath="([^"]*)"/i.exec(attrs);
-    const kind = kindMatch ? kindMatch[1] : "";
-    const path = pathMatch ? pathMatch[1].replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").trim() : "";
-    if (!path || kind === "image" || kind === "voice" || seenPaths.has(path)) continue;
-    seenPaths.add(path);
-    links.push({ type: "resource_link", uri: pathToFileUri(path), name: attachmentFileName(path) });
-  }
-  return links;
 }
 function supportsHttpMcp(capabilities) {
   return object5(capabilities?.mcpCapabilities).http === true;
@@ -3300,56 +3274,15 @@ function runtimePlan(ctx, op) {
       const slash = op.input.text.match(/^\/([^\s]+)(?:\s|$)/);
       if (slash && !state.settings?.commands?.some((command) => command.name === slash[1]))
         return refusePlan("Command was not advertised by this session");
-      const promptCaps = object5(state.capabilities.promptCapabilities);
-      const blocks = [];
-      const seenPaths = /* @__PURE__ */ new Set();
-      for (const attachment of op.input.attachments) {
-        if (attachment.path) seenPaths.add(attachment.path);
-        if (attachment.mimeType.startsWith("image/")) {
-          if (promptCaps.image === true && attachment.data) {
-            blocks.push({ type: "image", data: attachment.data, mimeType: attachment.mimeType });
-          } else if (attachment.path || attachment.url) {
-            const uri = attachment.url || pathToFileUri(attachment.path);
-            const name = attachment.path ? attachmentFileName(attachment.path) : attachment.id;
-            blocks.push({ type: "resource_link", uri, name, mimeType: attachment.mimeType });
-          } else if (promptCaps.image !== true) {
-            return refusePlan("This ACP agent did not declare image support. Remove image attachments before sending.");
-          } else {
-            return refusePlan("Image attachment bytes are unavailable. The message was not sent.");
-          }
-        } else if (attachment.mimeType.startsWith("audio/")) {
-          if (promptCaps.audio === true && attachment.data) {
-            blocks.push({ type: "audio", data: attachment.data, mimeType: attachment.mimeType });
-          } else if (attachment.path || attachment.url) {
-            const uri = attachment.url || pathToFileUri(attachment.path);
-            const name = attachment.path ? attachmentFileName(attachment.path) : attachment.id;
-            blocks.push({ type: "resource_link", uri, name, mimeType: attachment.mimeType });
-          } else if (promptCaps.audio !== true) {
-            return refusePlan("This ACP agent did not declare audio support. Remove audio attachments before sending.");
-          } else {
-            return refusePlan("Audio attachment bytes are unavailable. The message was not sent.");
-          }
-        } else if (attachment.data && promptCaps.embeddedContext === true) {
-          const uri = attachment.url || (attachment.path ? pathToFileUri(attachment.path) : `urn:domios:attachment:${encodeURIComponent(attachment.id)}`);
-          blocks.push({ type: "resource", resource: { uri, mimeType: attachment.mimeType, blob: attachment.data } });
-        } else if (attachment.path || attachment.url) {
-          const uri = attachment.url || pathToFileUri(attachment.path);
-          const name = attachment.path ? attachmentFileName(attachment.path) : attachment.id;
-          blocks.push({ type: "resource_link", uri, name, mimeType: attachment.mimeType });
-        } else {
-          return refusePlan("This ACP agent cannot receive this attachment kind. Remove the attachment before sending.");
-        }
-      }
-      blocks.push(...inlineFileResourceLinks(op.input.text, seenPaths));
       if (state.steering && state.inFlight && op.activeTurnId) {
-        const plan2 = request(methods.steering, { sessionId, prompt: [{ type: "text", text: op.input.text }, ...blocks], _meta: { steering: { idleBehavior: "promptRequired" } } });
+        const plan2 = request(methods.steering, { sessionId, prompt: [{ type: "text", text: op.input.text }], _meta: { steering: { idleBehavior: "promptRequired" } } });
         if (plan2.action.kind === "request") plan2.action.call.target = { threadId: sessionId, turnId: op.activeTurnId };
         plan2.state = { method: methods.steering, turnId: op.activeTurnId };
         return plan2;
       }
       if (state.promptSteering && op.activeTurnId) {
         if (slash) return refusePlan("A command waits for the running ACP prompt to end");
-        const plan2 = request(methods.prompt, { sessionId, prompt: [{ type: "text", text: op.input.text }, ...blocks] });
+        const plan2 = request(methods.prompt, { sessionId, prompt: [{ type: "text", text: op.input.text }] });
         if (plan2.action.kind === "request") plan2.action.call.target = { threadId: sessionId, turnId: op.activeTurnId };
         return plan2;
       }
@@ -3357,7 +3290,6 @@ function runtimePlan(ctx, op) {
       const prompt = [];
       if (state.instructions) prompt.push({ type: "text", text: state.instructions });
       prompt.push({ type: "text", text: op.input.text });
-      prompt.push(...blocks);
       if (state.inFlight && !ctx.activeTurnId) endAbandonedPrompts(ctx, state);
       const ordinal = Math.max(state.promptOrdinal ?? 0, state.cursor.prompt, Number(object5(state.projection).turn) || 0, ctx.restoredRowOrdinal ?? 0, ...(state.queued ?? []).map((value) => value.prompt)) + 1;
       state.promptOrdinal = ordinal;
@@ -3378,7 +3310,7 @@ function runtimePlan(ctx, op) {
     case "interrupt": {
       const sessionId = ownSession(ctx, state);
       const turnId = op.activeTurnId ?? ctx.activeTurnId;
-      if (turnId ? !ctx.activeTurns.some((turn) => turn.threadId === sessionId && turn.turnId === turnId) : !state.inFlight)
+      if (turnId ? !ctx.activeTurns.some((turn) => turn.threadId === sessionId && turn.turnId === turnId) : !state.inFlight && !state.nativeCompaction)
         return refusePlan("ACP cancel requires this tab's active prompt");
       return { action: { kind: "notification", notification: { method: methods.cancel, params: { sessionId }, target: { threadId: sessionId, ...turnId ? { turnId } : {} } } }, state: { method: methods.cancel } };
     }

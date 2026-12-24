@@ -219,11 +219,11 @@
   flex-shrink: 0;
 }
 
-/* Locked inline 16:9 box so video never shrinks or jumps when playback starts. */
+/* Locked box, the video's own shape when known at first paint: it never jumps afterwards. */
 .ct-media-video__stage {
   position: relative;
   width: 100%;
-  aspect-ratio: 16 / 9;
+  aspect-ratio: var(--ct-media-ratio, 16 / 9);
   max-height: 460px;
   background: color-mix(in srgb, var(--ct-bg) 92%, black);
   display: flex;
@@ -233,6 +233,8 @@
 }
 
 .ct-media-video__player {
+  position: absolute;
+  inset: 0;
   display: block;
   width: 100%;
   height: 100%;
@@ -257,8 +259,14 @@
   user-select: none;
   touch-action: none;
   background: color-mix(in srgb, var(--ct-bg) 92%, black);
+  width: 100%;
+  aspect-ratio: var(--ct-media-ratio, 16 / 9);
   max-height: 480px;
   cursor: ew-resize;
+}
+
+.ct-media-compare__stage--unavailable {
+  cursor: default;
 }
 
 .ct-media-card--inspector .ct-media-compare__stage {
@@ -268,13 +276,9 @@
 .ct-media-compare__img {
   display: block;
   width: 100%;
-  max-height: 480px;
+  height: 100%;
   object-fit: contain;
   pointer-events: none;
-}
-
-.ct-media-card--inspector .ct-media-compare__img {
-  max-height: 75vh;
 }
 
 .ct-media-compare__before {
@@ -455,8 +459,7 @@
   max-height: none;
 }
 
-.ct-lightbox-stage--media .ct-media-compare__stage,
-.ct-lightbox-stage--media .ct-media-compare__img {
+.ct-lightbox-stage--media .ct-media-compare__stage {
   max-height: calc(100vh - 96px);
 }
 

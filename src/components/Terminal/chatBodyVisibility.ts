@@ -1,6 +1,6 @@
 import type { NormalizedChatMessage } from "@codeterm/chat-core";
 import type { ChatAttachmentState, ChatUnavailableReason } from "./chatSessionAuthority";
-import type { DeliverySend } from "./chatDeliveryModel";
+import { QUEUED_IN_TURN, deliveryState, waitsOnHost, type DeliverySend, type HostSendLedger } from "./chatDeliveryModel";
 import { isLocalSendRow } from "./firstTurnLocalRows";
 import { placeOutboundReports, type OutboundReportPlacement } from "./outboundReportPlacement";
 
@@ -20,7 +20,7 @@ export interface ChatBodyInput {
   firstTurnReady?: boolean;
   snapshotReady?: boolean;
   hasHeldWindow?: boolean;
-  hasUndeliveredSends?: boolean;
+  hasPreSnapshotSends?: boolean;
   hasTranscript: boolean;
   chatLoading: boolean;
   unavailable: ChatUnavailableReason | null;
@@ -32,6 +32,7 @@ export interface ChatBodyInput {
 
 export const CHAT_BODY_NONE: ChatBodyView = { kind: "none" };
 const CHAT_BODY_LOCKED: ChatBodyView = { kind: "locked" };
+const CHAT_BODY_LOADING: ChatBodyView = { kind: "starting", label: "Loading conversation" };
 
 export function chatBodyView(input: ChatBodyInput): ChatBodyView {
   if (input.locked) return CHAT_BODY_LOCKED;
@@ -39,10 +40,10 @@ export function chatBodyView(input: ChatBodyInput): ChatBodyView {
   if (input.bootView.kind === "launch_failed" || input.bootView.kind === "terminal_prompt" || input.bootView.kind === "exited") return input.bootView;
   if (input.attachmentError) return { kind: "attach_failed", reason: input.attachmentError };
   if (input.unavailable === "authority_mismatch") return { kind: "failed", reason: input.unavailable };
-  if ((input.firstTurnReady || input.hasUndeliveredSends) && !input.unavailable) return CHAT_BODY_NONE;
+  if ((input.firstTurnReady || input.hasPreSnapshotSends) && !input.unavailable) return CHAT_BODY_NONE;
   if (input.hasHeldWindow) return CHAT_BODY_NONE;
   if (input.snapshotReady === false) {
-    return input.unavailable ? { kind: "failed", reason: input.unavailable } : { kind: "starting", label: "Loading conversation" };
+    return input.unavailable ? { kind: "failed", reason: input.unavailable } : CHAT_BODY_LOADING;
   }
   if (input.snapshotReady === true) return CHAT_BODY_NONE;
   if (input.hasTranscript) return CHAT_BODY_NONE;
@@ -56,7 +57,6 @@ export function chatRailsVisible(view: ChatBodyView): boolean {
   return view.kind === "none";
 }
 
-/** Only part of the transcript is drawn while a relaunch reattaches it: local send rows, without the rows they follow. */
 export function chatRowsPartial(view: ChatBodyView, facts: { snapshotReady: boolean; hasHeldWindow: boolean; firstTurnReady: boolean }): boolean {
   return view.kind !== "none" || (!facts.snapshotReady && !facts.hasHeldWindow && !facts.firstTurnReady);
 }
@@ -72,37 +72,67 @@ export function isOpenInteractiveRow(msg: NormalizedChatMessage): boolean {
   return false;
 }
 
-/** Rows allowed to paint in the log before a snapshot or held window lands:
- *  open interactive prompts always paint, current-attempt local sends paint
- *  immediately, and notices paint once initial attach settles (`awaiting_store`,
- *  `awaiting_session`, `failed`) — never stale prior-attempt sends. */
+type PreSnapshotDelivery = {
+  hasBoundSession: boolean;
+  attachmentState: ChatAttachmentState;
+  attachmentPaused: boolean;
+  unavailable?: ChatUnavailableReason | null;
+  hostStatuses?: HostSendLedger;
+  localFirstTurnSends: readonly DeliverySend[];
+  undelivered: readonly DeliverySend[];
+};
+
+function initialAttachmentPending(state: ChatAttachmentState | undefined): boolean {
+  return state === undefined || state === "idle" || state === "attaching";
+}
+
+function isActiveHostQueue(send: DeliverySend, ledger?: HostSendLedger): boolean {
+  if (waitsOnHost(send, ledger)) return true;
+  return send.status?.state === "written" && send.status.pending_reason === QUEUED_IN_TURN
+    && (ledger === undefined || ledger.get(send.status.send_id)?.state === "written");
+}
+
+function waitsForTranscript(send: DeliverySend, ledger?: HostSendLedger): boolean {
+  if (!send.restored) return false;
+  return !isActiveHostQueue(send, ledger);
+}
+
+export function preSnapshotDeliverySends(facts: PreSnapshotDelivery): readonly DeliverySend[] {
+  const firstTurn = facts.localFirstTurnSends.filter(send => !send.restored && deliveryState(send) === "delivered");
+  const sends = firstTurn.length ? [...facts.undelivered, ...firstTurn] : facts.undelivered;
+  const loadFailed = facts.attachmentState === "failed" || facts.unavailable != null;
+  const waitingForHistory = !facts.attachmentPaused && (
+    loadFailed || (facts.hasBoundSession && initialAttachmentPending(facts.attachmentState))
+  );
+
+  // Runtime and setup notices can coexist with an in-flight history read.
+  return waitingForHistory && sends.some(send => waitsForTranscript(send, facts.hostStatuses))
+    ? sends.filter(send => !waitsForTranscript(send, facts.hostStatuses))
+    : sends;
+}
+
 export function chatRowVisible(
   msg: NormalizedChatMessage,
   facts: {
     setupView: ChatBodyView;
-    showRemoteState: boolean;
     snapshotReady: boolean;
     hasHeldWindow: boolean;
-    firstTurnReady: boolean;
     attachmentState?: ChatAttachmentState;
-    localFirstTurnSends: readonly DeliverySend[];
-    undelivered: readonly DeliverySend[];
+    showRemoteState?: boolean;
+    preSnapshotSends: readonly DeliverySend[];
   },
 ): boolean {
   if (isOpenInteractiveRow(msg)) return true;
   if (facts.setupView.kind !== "none") {
     if ((facts.setupView.kind === "attach_failed" || facts.setupView.kind === "failed")
-      && (facts.showRemoteState || facts.snapshotReady || facts.hasHeldWindow)) {
+      && (facts.snapshotReady || facts.hasHeldWindow)) {
       return true;
     }
-    return isLocalSendRow(msg, facts.undelivered);
+    return isLocalSendRow(msg, facts.preSnapshotSends);
   }
-  if (facts.showRemoteState || facts.snapshotReady || facts.hasHeldWindow) return true;
-  if (isLocalSendRow(msg, facts.firstTurnReady ? facts.localFirstTurnSends : facts.undelivered)) return true;
-  const initialAttachPending = facts.attachmentState === undefined
-    || facts.attachmentState === "idle"
-    || facts.attachmentState === "attaching";
-  return !initialAttachPending && (msg.type === "system" || msg.type === "status");
+  if (facts.snapshotReady || facts.hasHeldWindow || isLocalSendRow(msg, facts.preSnapshotSends)) return true;
+  return (facts.showRemoteState || !initialAttachmentPending(facts.attachmentState))
+    && (msg.type === "system" || msg.type === "status");
 }
 
 /** A setup state beside rows takes a row of the log, so it and they can never cover each other. */

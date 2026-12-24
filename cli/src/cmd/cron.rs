@@ -38,6 +38,35 @@ fn print_cron_ack(json: bool, state: &str, id: &str) {
     }
 }
 
+/// Matches the server's cron run summary cap (`run_watcher::cron_end::recovery::MAX_SUMMARY`).
+const MAX_CRON_SUMMARY_BYTES: usize = 16 * 1024;
+
+/// clap rejects `--summary` together with `--summary-file`, so at most one is set.
+fn resolve_summary(
+    summary: Option<String>,
+    summary_file: Option<&std::path::Path>,
+) -> Result<Option<String>, String> {
+    let Some(path) = summary_file else {
+        return Ok(summary);
+    };
+    use std::io::Read;
+    let file = std::fs::File::open(path)
+        .map_err(|e| format!("cannot read --summary-file {}: {e}", path.display()))?;
+    let mut bytes = Vec::new();
+    file.take(MAX_CRON_SUMMARY_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("cannot read --summary-file {}: {e}", path.display()))?;
+    if bytes.len() > MAX_CRON_SUMMARY_BYTES {
+        return Err(format!(
+            "--summary-file {} exceeds the {MAX_CRON_SUMMARY_BYTES}-byte cron summary limit",
+            path.display()
+        ));
+    }
+    String::from_utf8(bytes)
+        .map(Some)
+        .map_err(|e| format!("--summary-file {} is not valid UTF-8: {e}", path.display()))
+}
+
 fn cron_completion_params(
     run_id: &str,
     status: Option<&str>,
@@ -311,8 +340,13 @@ pub fn handle_cron(client: &mut SocketClient, json: bool, action: CronAction) {
             run_id,
             status,
             summary,
+            summary_file,
             yes,
         } => {
+            let summary = match resolve_summary(summary, summary_file.as_deref()) {
+                Ok(summary) => summary,
+                Err(message) => crate::cmd::print::fail(1, message),
+            };
             let caller_tab_id = crate::nonempty_env("CODETERM_TAB_ID");
             let binding_nonce = crate::nonempty_env("CODETERM_SESSION_BINDING_NONCE");
             let params = cron_completion_params(

@@ -38,8 +38,11 @@ export function useContextCompactionObserver(
       const session = tab.agent_session_id ?? (tab.backing?.kind === "chat_backend" ? tab.backing.session_id : null);
       if (!session) continue;
       const runtime = tab.agent_runtime_state?.state;
-      const phase = compactionPhase(tab.agent_state, statuses[tab.id] === "Error" || statuses[tab.id] === "Dead"
+      const status = statuses[tab.id];
+      const rawPhase = compactionPhase(tab.agent_state, status === "Error" || status === "Dead"
         || runtime === "degraded" || runtime === "unloaded");
+      // After a daemon restart an idle tab with no live agent_state must clear any cached running marker.
+      const phase = rawPhase === "unknown" && status === "Idle" ? "cancelled" : rawPhase;
       const key = compactionHistoryKey(tab.id, session);
       if (observed.current.get(key) === phase) continue;
       observed.current.set(key, phase);

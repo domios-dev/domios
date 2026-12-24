@@ -13,12 +13,17 @@ use std::sync::{
 };
 use tokio::sync::watch;
 
+pub(in crate::service::agent_runtime) mod boundary;
 mod cold_start;
 mod handoff_wait;
 pub(super) mod joined;
 pub(super) mod late;
 mod own_turns;
 mod refusal;
+mod task_spawn;
+use task_spawn::spawn_turn_task;
+#[cfg(test)]
+pub(super) use task_spawn::TestTurnTasks;
 mod unread;
 
 pub(super) use handoff_wait::await_handoff_evidence;
@@ -48,6 +53,12 @@ pub(super) struct PendingTurn {
     witness: Arc<rpc::WriteWitness>,
     outcome: watch::Sender<Option<Result<RuntimeResult, RuntimeFailure>>>,
     cancelled: watch::Sender<bool>,
+}
+
+impl PendingTurn {
+    pub(super) fn send_id(&self) -> &str {
+        &self.send_id
+    }
 }
 
 pub(super) async fn stream_window(session: &Session, sequences: Vec<u64>) -> RuntimeStreamWindow {
@@ -120,6 +131,16 @@ pub(super) fn is_joined_input(session: &Session, send: &str) -> bool {
 }
 
 pub(super) fn evidence(session: &Session, send: &str, thread: &str, turn: &str) -> bool {
+    evidence_with_reply(session, send, thread, turn, None)
+}
+
+pub(super) fn evidence_with_reply(
+    session: &Session,
+    send: &str,
+    thread: &str,
+    turn: &str,
+    settling: Option<&PendingTurn>,
+) -> bool {
     if let Some(accepted) = late::evidence(session, send, thread, turn) {
         return accepted;
     }
@@ -132,12 +153,16 @@ pub(super) fn evidence(session: &Session, send: &str, thread: &str, turn: &str) 
         || pending.input_only
             && (current.active_turn_id.as_deref() == Some(turn)
                 || session.completions.lock().contains(thread, turn));
+    let settles_this_request =
+        settling.is_some_and(|request| std::ptr::eq(request, pending.as_ref()));
     if pending.context.thread_id.as_deref() != Some(thread)
         || !attributed_turn
         || current.epoch != pending.context.epoch
         || current.binding_nonce != pending.context.binding_nonce
         || current.thread_id != pending.context.thread_id
-        || pending.settled.load(Ordering::Acquire) && !pending.refused.load(Ordering::Acquire)
+        || pending.settled.load(Ordering::Acquire)
+            && !pending.refused.load(Ordering::Acquire)
+            && !settles_this_request
         || !pending.witness.written() && !pending.witness.handed_off()
     {
         return false;
@@ -159,10 +184,12 @@ pub(super) fn evidence(session: &Session, send: &str, thread: &str, turn: &str) 
 }
 
 pub(super) fn observe_item(
+    svc: &ServiceContext,
     session: &Session,
     context: &RuntimeContext,
     item: &codeterm_types::agent::chat_types::ChatMsg,
 ) {
+    boundary::observe_item(svc, session, context, item);
     if !matches!(
         item.kind.as_str(),
         "user" | "assistant" | "thinking" | "tool" | "tool_call" | "tool_result"
@@ -266,18 +293,13 @@ pub(super) async fn publish_written_inputs(
                 else {
                     return Ok(());
                 };
-                let mut item = session
-                    .maps
-                    .lock()
-                    .routed_input(&pending.send_id, thread)
-                    .unwrap_or_else(|| codeterm_types::agent::chat_types::ChatMsg {
-                        kind: "user".into(),
-                        content: claim.input.text.clone(),
-                        ..Default::default()
-                    });
+                let mut item = session.maps.lock().written_input_row(
+                    &pending.send_id,
+                    thread,
+                    &claim.input.text,
+                    &claim.input.attachments,
+                );
                 item.id = super::events::RuntimeMaps::written_input_id(thread, &pending.send_id);
-                item.attachments =
-                    (!claim.input.attachments.is_empty()).then(|| claim.input.attachments.clone());
                 if item.timestamp.is_none() {
                     item.timestamp = host_prompt_timestamp(pending.started_at);
                 }
@@ -462,17 +484,24 @@ pub(super) async fn run(
     if joined_prompt {
         let guard = joined::guard(session, &pending, guard);
         let call = call.clone();
-        tokio::spawn(joined::drive(owner, runtime, process, pending, call, guard));
+        spawn_turn_task(
+            svc,
+            &context.tab_id,
+            joined::drive(owner, runtime, process, pending, call, guard),
+        );
     } else {
-        tokio::spawn(cold_start::explain(
+        let explain = cold_start::explain(
             svc.clone(),
             session.clone(),
             process.clone(),
             pending.clone(),
-        ));
-        tokio::spawn(drive_turn(
-            owner, runtime, process, pending, operation, plan, guard,
-        ));
+        );
+        spawn_turn_task(svc, &context.tab_id, explain);
+        spawn_turn_task(
+            svc,
+            &context.tab_id,
+            drive_turn(owner, runtime, process, pending, operation, plan, guard),
+        );
     }
     loop {
         tokio::select! {
@@ -504,7 +533,7 @@ pub(super) async fn run(
                     svc.ui.emit("chat-send-status", serde_json::to_value(status).unwrap_or_default());
                     let owner = svc.clone();
                     let runtime = session.clone();
-                    tokio::spawn(async move {
+                    spawn_turn_task(svc, &context.tab_id, async move {
                         if let Err(reason) = publish_written_activity(&owner, &runtime, &activity).await {
                             log::debug!("[runtime-send] send_id={} written activity unavailable: {reason}", activity.send_id);
                         }
@@ -723,38 +752,24 @@ async fn await_reply(
         .into_iter()
         .filter(|event| super::model::accepts_response_event(&pending.context, &current, event))
         .collect();
-    bootstrap_origin::observe(&current, &session.provider, &events).await;
-    if let Some(claim) = current.claimed_sends.iter().find(|claim| {
-        claim.send_id == pending.send_id
-            && Some(&claim.thread_id) == pending.context.thread_id.as_ref()
-    }) {
-        let mut maps = session.maps.lock();
-        for event in &mut events {
-            if let AgentRuntimeEvent::ChatItem { thread_id, item } = event {
-                if thread_id == &claim.thread_id
-                    && item.kind == "user"
-                    && !bootstrap_origin::defer_response_projection(
-                        &current,
-                        &session.provider,
-                        &pending.send_id,
-                    )
-                    && item.content == claim.input.text
-                    && item.attachments.as_deref().unwrap_or_default()
-                        == claim.input.attachments.as_slice()
-                {
-                    maps.project_routed_response_item(&pending.send_id, thread_id, item);
-                }
-            }
-        }
-    }
-    if !completes_with_events(session) && pending.settled.swap(true, Ordering::AcqRel) {
+    let settles = !completes_with_events(session);
+    if settles && pending.settled.swap(true, Ordering::AcqRel) {
         return Ok(result);
     }
     if let Some(read) = joined::final_prompt_evidence(pending, last_prompt.as_deref(), &events) {
         events.insert(0, read);
     }
     let worked_on = !pending.input_only && joined::ended_normally(pending, &events);
-    subscriber::publish_events(svc, session, pending.context.epoch, events, now()).await?;
+    subscriber::publish_turn_reply(
+        svc,
+        session,
+        pending.context.epoch,
+        pending,
+        settles,
+        events,
+        now(),
+    )
+    .await?;
     if worked_on {
         joined::note_worked_on(svc, session, pending).await;
     }
@@ -987,38 +1002,8 @@ pub(super) fn waiting(session: &Session, epoch: u64) -> bool {
 
 pub(crate) const ACTIVE_TURN_HOLD: &str = "held_active_turn";
 
-/// A declared turn-scoped submit owns its turn until its reply, so another submit while a turn
-/// is outstanding would be a concurrent prompt the runtime never declared it accepts.
-pub(crate) fn holds_new_submit(session: &Session) -> bool {
-    if !submit_owns_turn(session) {
-        return false;
-    }
-    let (active, epoch) = {
-        let context = session.context.lock();
-        (context.active_turn_id.is_some(), context.epoch)
-    };
-    active || waiting(session, epoch)
-}
-
-/// Input joins a running turn only when this agent declared it. A prompt of ours must own that turn,
-/// except for queued input, which the turn's end settles. A command waits like any other submit.
-pub(crate) fn joins_running_turn(session: &Session, text: &str) -> bool {
-    let declared = session.state.lock().mid_turn_input;
-    if text.starts_with('/') || !declared || !submit_owns_turn(session) || joined::stopped(session)
-    {
-        return false;
-    }
-    let (active, epoch) = {
-        let context = session.context.lock();
-        (context.active_turn_id.is_some(), context.epoch)
-    };
-    let needs_owner = joined::reply_meaning(session) != RuntimeMidTurnReply::Queued;
-    active && (!needs_owner || waiting(session, epoch))
-}
-
-pub(crate) fn holds_submit(session: &Session, text: &str) -> bool {
-    holds_new_submit(session) && !joins_running_turn(session, text)
-}
+pub(super) use boundary::holds_busy_submits;
+pub(crate) use boundary::{holds_new_submit, holds_submit, joins_running_turn};
 
 /// This submit was admitted into a running turn: it opens no turn of its own.
 pub(super) fn submit_joins_turn(session: &Session, operation: &RuntimeOperation) -> bool {
@@ -1028,7 +1013,7 @@ pub(super) fn submit_joins_turn(session: &Session, operation: &RuntimeOperation)
             active_turn_id: Some(_),
             ..
         }
-    ) && session.state.lock().mid_turn_input
+    ) && boundary::accepts_mid_turn_input(session)
 }
 
 /// A joined request owns input evidence, never completion of the foreground turn.

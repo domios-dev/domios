@@ -516,7 +516,7 @@ impl FlattenDeltaSink {
             .as_ref()
             .and_then(|p| p.range.incarnation.as_ref())
         {
-            super::stamp_record_incarnation(&mut out, &incarnation.id);
+            super::stamp_record_incarnation(&mut out, &incarnation.durable_id);
         }
         reconcile_current_session_turns(
             &self.journal,

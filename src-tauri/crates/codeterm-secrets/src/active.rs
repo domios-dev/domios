@@ -163,6 +163,10 @@ impl SecretStore for FallbackStore {
         self.delegate().id()
     }
 
+    fn active_delegate(&self) -> Option<Arc<dyn SecretStore>> {
+        Some(self.delegate())
+    }
+
     fn fallback(&self) -> Option<crate::BackendFallback> {
         if self.activated().is_some() {
             None

@@ -212,6 +212,125 @@ it("removes a whole capsule with Backspace and brings it back when the text is r
   expect(await sendAndRead(textarea, calls)).toEqual([`see ${formatAttachmentMarker(SHOT_1, "image", "image1")}`]);
 });
 
+it("removes a whole capsule on touch virtual-keyboard beforeinput deletion and extends selection with Shift+Arrow", async () => {
+  const { textarea, sink } = await renderComposer("capsule-touch-delete");
+  await setValue(textarea, "see ");
+  await act(async () => sink.current?.([{ path: SHOT_1, kind: "image" }]));
+  const tokenEnd = textarea.value.trimEnd().length;
+  textarea.setSelectionRange(tokenEnd, tokenEnd);
+  await act(async () => {
+    textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", code: "ArrowLeft", shiftKey: true, bubbles: true, cancelable: true }));
+  });
+  expect(textarea.selectionStart).toBe(4);
+  expect(textarea.selectionEnd).toBe(tokenEnd);
+
+  textarea.setSelectionRange(tokenEnd, tokenEnd);
+  await act(async () => {
+    textarea.dispatchEvent(new InputEvent("beforeinput", { inputType: "deleteContentBackward", bubbles: true, cancelable: true }));
+  });
+  expect(textarea.value).toBe("see  ");
+  expect(mirror()).toBeNull();
+});
+
+it("deletes the whole capsule on beforeinput when the caret is inside a capsule or selection is partial", async () => {
+  const { textarea, sink } = await renderComposer("capsule-beforeinput-interior");
+  await setValue(textarea, "abc");
+  await act(async () => sink.current?.([{ path: SHOT_1, kind: "image" }]));
+  const withCapsule = textarea.value;
+  // Caret inside the first half of the capsule: must remove the capsule, not the space or "c" before it.
+  const capsuleStart = 4;
+  textarea.setSelectionRange(capsuleStart + 2, capsuleStart + 2);
+  await act(async () => {
+    textarea.dispatchEvent(new InputEvent("beforeinput", { inputType: "deleteContentBackward", bubbles: true, cancelable: true }));
+  });
+  expect(textarea.value).toBe("abc  ");
+  expect(mirror()).toBeNull();
+
+  // Partial selection spanning "c " into the capsule: must widen and remove both prefix and whole capsule.
+  await setValue(textarea, withCapsule);
+  textarea.setSelectionRange(2, capsuleStart + 3);
+  await act(async () => {
+    textarea.dispatchEvent(new InputEvent("beforeinput", { inputType: "deleteContentBackward", bubbles: true, cancelable: true }));
+  });
+  expect(textarea.value).toBe("ab ");
+  expect(mirror()).toBeNull();
+});
+
+it("ignores capsule beforeinput while composing, for composition input types, and on readOnly editors", async () => {
+  const { textarea, sink } = await renderComposer("capsule-beforeinput-composing");
+  await setValue(textarea, "see ");
+  await act(async () => sink.current?.([{ path: SHOT_1, kind: "image" }]));
+  const withCapsule = textarea.value;
+  const tokenEnd = withCapsule.trimEnd().length;
+
+  textarea.setSelectionRange(tokenEnd, tokenEnd);
+  const composingEvent = new InputEvent("beforeinput", { inputType: "deleteContentBackward", isComposing: true, bubbles: true, cancelable: true });
+  await act(async () => { textarea.dispatchEvent(composingEvent); });
+  expect(composingEvent.defaultPrevented).toBe(false);
+  expect(textarea.value).toBe(withCapsule);
+
+  const compTypeEvent = new InputEvent("beforeinput", { inputType: "deleteByComposition", bubbles: true, cancelable: true });
+  await act(async () => { textarea.dispatchEvent(compTypeEvent); });
+  expect(compTypeEvent.defaultPrevented).toBe(false);
+  expect(textarea.value).toBe(withCapsule);
+
+  await act(async () => { textarea.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true })); });
+  const duringIme = new InputEvent("beforeinput", { inputType: "deleteContentBackward", bubbles: true, cancelable: true });
+  await act(async () => { textarea.dispatchEvent(duringIme); });
+  expect(duringIme.defaultPrevented).toBe(false);
+  expect(textarea.value).toBe(withCapsule);
+  await act(async () => { textarea.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true })); });
+
+  textarea.readOnly = true;
+  const readOnlyEvent = new InputEvent("beforeinput", { inputType: "deleteContentBackward", bubbles: true, cancelable: true });
+  await act(async () => { textarea.dispatchEvent(readOnlyEvent); });
+  expect(readOnlyEvent.defaultPrevented).toBe(false);
+  expect(textarea.value).toBe(withCapsule);
+});
+
+it("returns focus and the image-chip caret to the compact editor on close", async () => {
+  const originalScrollHeight = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "scrollHeight");
+  Object.defineProperty(HTMLTextAreaElement.prototype, "scrollHeight", { configurable: true, get: () => 260 });
+  try {
+    const { textarea: initialTextarea, sink } = await renderComposer("capsule-expanded-toggle");
+    await setValue(initialTextarea, "see ");
+    await act(async () => sink.current?.([{ path: SHOT_1, kind: "image" }]));
+
+    const expandButton = document.querySelector<HTMLButtonElement>('button[aria-label="Expand message editor"]')!;
+    expect(expandButton).not.toBeNull();
+    await act(async () => { expandButton.click(); });
+
+    const expandedTextarea = document.querySelector<HTMLTextAreaElement>('[data-testid="chat-composer"]')!;
+    expect(expandedTextarea).not.toBe(initialTextarea);
+    const expandedEnd = expandedTextarea.value.trimEnd().length;
+    expandedTextarea.setSelectionRange(expandedEnd, expandedEnd);
+    await act(async () => {
+      expandedTextarea.dispatchEvent(new InputEvent("beforeinput", { inputType: "deleteContentBackward", bubbles: true, cancelable: true }));
+    });
+    expect(expandedTextarea.value).toBe("see  ");
+
+    await act(async () => sink.current?.([{ path: SHOT_2, kind: "image" }]));
+    const chipEnd = expandedTextarea.value.trimEnd().length;
+    expandedTextarea.setSelectionRange(chipEnd, chipEnd);
+    const closeButton = document.querySelector<HTMLButtonElement>('button[aria-label="Close expanded editor"]')!;
+    expect(closeButton).not.toBeNull();
+    await act(async () => { closeButton.focus(); closeButton.click(); });
+
+    const collapsedTextarea = document.querySelector<HTMLTextAreaElement>('[data-testid="chat-composer"]')!;
+    expect(collapsedTextarea).not.toBe(expandedTextarea);
+    expect(document.activeElement).toBe(collapsedTextarea);
+    expect(collapsedTextarea.selectionStart).toBe(chipEnd);
+    expect(collapsedTextarea.selectionEnd).toBe(chipEnd);
+    await act(async () => {
+      collapsedTextarea.dispatchEvent(new InputEvent("beforeinput", { inputType: "deleteContentBackward", bubbles: true, cancelable: true }));
+    });
+    expect(collapsedTextarea.value).toBe("see  ");
+  } finally {
+    if (originalScrollHeight) Object.defineProperty(HTMLTextAreaElement.prototype, "scrollHeight", originalScrollHeight);
+    else Reflect.deleteProperty(HTMLTextAreaElement.prototype, "scrollHeight");
+  }
+});
+
 it("saves a long paste to a file and inserts a text capsule the agent reads by path", async () => {
   const { textarea, calls, handlePasteEvent } = await renderComposer("capsule-long-paste");
   const long = Array.from({ length: 50 }, (_, i) => `line ${i}`).join("\n");

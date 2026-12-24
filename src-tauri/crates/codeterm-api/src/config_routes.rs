@@ -461,6 +461,8 @@ async fn apply_config_patch(
     let prev_mesh_enabled = state.config.lock().mesh.enabled;
     let prev_telegram_enabled = cfg.integrations.telegram_enabled;
     let neighbors_changed = cfg.neighbors.enabled != new_cfg.neighbors.enabled;
+    let plan_reminders_changed =
+        cfg.orchestration.plan_reminders != new_cfg.orchestration.plan_reminders;
     let prompt_suggestions_disabled =
         cfg.prompt_suggestions_enabled && !new_cfg.prompt_suggestions_enabled;
     let native_prompt_suggestions_disabled =
@@ -509,14 +511,15 @@ async fn apply_config_patch(
     if serde_json::to_value(&cfg.plugins).ok() != serde_json::to_value(&new_cfg.plugins).ok() {
         let disabled_plugins =
             codeterm_service_core::plugin::disabled_plugin_ids(&cfg.plugins, &new_cfg.plugins);
-        if !disabled_plugins.is_empty() {
-            let _ = tokio::task::spawn_blocking(move || {
-                for id in disabled_plugins {
-                    codeterm_service_core::plugin::close_plugin_execs(&id);
-                }
-            })
-            .await;
-        }
+        let svc = state.svc.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            for id in disabled_plugins {
+                codeterm_service_core::plugin::close_plugin_execs(&id);
+            }
+            svc.reconcile_plugin_schedules();
+            svc.refresh_plugin_hints();
+        })
+        .await;
         if let Err(error) =
             codeterm_commands::update::discovery::plugins_changed(state.svc.ui.clone()).await
         {
@@ -536,6 +539,9 @@ async fn apply_config_patch(
     );
     if neighbors_changed {
         state.svc.neighbors_config_changed();
+    }
+    if plan_reminders_changed {
+        state.svc.request_curator_reconcile_all();
     }
     if prompt_suggestions_disabled {
         state.svc.clear_all_prompt_suggestions();

@@ -97,3 +97,17 @@ console.log("codex user image tests passed");
   assert.equal(parsed.images[0].path, PATH);
   assert.equal(parsed.images[0].data, data);
 }
+
+{
+  // A user message with both a domios attachment tag and Codex's recorded image carries the same path once for bubble pairing.
+  const tagged = `inspect <domios type="attachment" kind="image" path="${PATH}" label="image1" />`;
+  const parsed = parseCodexUserContent([
+    { type: "input_text", text: OPEN },
+    { type: "input_image", image_url: "data:image/png;base64,iVBORw0KGgo=" },
+    { type: "input_text", text: "</image>" },
+    { type: "input_text", text: tagged },
+  ]);
+  assert.equal(parsed.text, tagged);
+  assert.equal(parsed.images.length, 1);
+  assert.equal(parsed.images[0].path, PATH);
+}

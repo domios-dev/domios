@@ -1,7 +1,12 @@
 use super::UsageSnapshotRow;
 use rusqlite::{params, Connection, OptionalExtension};
 
-pub(super) fn apply(conn: &Connection, row: &mut UsageSnapshotRow, now: i64) -> Result<(), String> {
+pub(super) fn apply(
+    conn: &Connection,
+    row: &mut UsageSnapshotRow,
+    now: i64,
+    source: Option<i64>,
+) -> Result<(), String> {
     for (column, value, percent) in [
         (
             "session_resets_at",
@@ -17,13 +22,13 @@ pub(super) fn apply(conn: &Connection, row: &mut UsageSnapshotRow, now: i64) -> 
         let sql = format!(
             "SELECT {column} FROM usage_snapshots
              WHERE provider = ?1 AND account_id IS ?2 AND parsed_ok = 1
-               AND captured_at <= ?3 AND {column} IS NOT NULL
+               AND captured_at <= ?3 AND source = ?4 AND {column} IS NOT NULL
              ORDER BY captured_at DESC, id DESC LIMIT 1"
         );
         let reset = conn
             .query_row(
                 &sql,
-                params![row.provider, row.account_id, row.captured_at],
+                params![row.provider, row.account_id, row.captured_at, source],
                 |r| r.get::<_, i64>(0),
             )
             .optional()

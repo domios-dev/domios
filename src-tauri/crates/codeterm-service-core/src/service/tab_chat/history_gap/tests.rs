@@ -110,6 +110,50 @@ fn texts(rows: &[ChatMsg]) -> Vec<String> {
         .collect()
 }
 
+#[test]
+fn remote_byte_window_replays_the_original_range_and_rejects_replaced_source() {
+    use crate::service::tab_chat::{resume, resume_cursor::ChatEpoch};
+    use std::io::Write;
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("source.jsonl");
+    let body = b"{\"uuid\":\"one\",\"text\":\"older\"}\n{\"uuid\":\"two\",\"text\":\"newer\"}\n";
+    let end = body.len() as u64;
+    std::fs::write(&path, body).unwrap();
+    let (mut mux, tab_id) = MultiplexerState::new();
+    let tab = mux.get_tab_mut(&tab_id).unwrap();
+    tab.agent_type = Some("gap-fixture".into());
+    tab.cwd = Some(root.path().to_string_lossy().into_owned());
+    tab.agent_session_id = Some("source".into());
+    tab.session_binding_nonce = Some("bound".into());
+    let fixture = ServiceFixture::new(mux);
+    let svc = &fixture.service;
+    svc.agent_registry
+        .register_provider(Box::new(PagedProvider));
+    let epoch = ChatEpoch {
+        source_session_id: "source".into(),
+        session_binding_nonce: Some("bound".into()),
+    };
+    let source = svc.chat_registry.jsonl_source(&tab_id);
+    let incarnation = resume::capture_incarnation(&source, &epoch, &path, end, None).unwrap();
+    let cursor = resume::encode_cursor(epoch, &incarnation, end).unwrap();
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(&path)
+        .unwrap()
+        .write_all(b"{\"uuid\":\"three\",\"text\":\"append\"}\n")
+        .unwrap();
+    assert_eq!(
+        texts(&resume::history_window(svc, &tab_id, &cursor, 0, end).unwrap()),
+        ["older", "newer"],
+    );
+    std::fs::write(
+        &path,
+        b"{\"uuid\":\"replacement\",\"text\":\"new source\"}\n",
+    )
+    .unwrap();
+    assert!(resume::history_window(svc, &tab_id, &cursor, 0, end).is_none());
+}
+
 fn gap_offset(row: &ChatMsg) -> Option<u64> {
     match &row.timeline_marker {
         Some(ChatTimelineMarker::HistoryGap { before_offset, .. }) => Some(*before_offset),
@@ -163,7 +207,7 @@ fn repeated_provider_visits_page_within_their_own_boundaries() {
         super::super::registry::SourceObservation::Present {
             incarnation: Some(identity),
             restart: false,
-        } => identity.id.to_string(),
+        } => identity.durable_id.into_string(),
         _ => panic!("fixture transcript identity unavailable"),
     };
     let record = |index: usize| SourceRecord::Jsonl {

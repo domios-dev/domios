@@ -71,6 +71,43 @@ test("a send never reconciles against another bound session or launch", () => {
   }
 });
 
+test("a send from a rotated session stays visible if it turns failed within 24 hours, and hides only past the 24-hour bound or when settled", () => {
+  const dayMs = 24 * 60 * 60 * 1000;
+  const otherSession = reduceTranscript(history, {
+    kind: "delta",
+    authority: { sourceSessionId: "other-session", sessionBindingNonce: "own-launch" },
+    range: null,
+    rows: [{ ...user("foreign"), correlationId: "other-turn" }],
+  }).state;
+
+  // Same send later turns failed while the new session is on screen (< 24h old): must NOT vanish.
+  const recentFailed: ChatSend = { ...send("send-a"), echoEligible: false };
+  const recentResult = projectTranscript(otherSession, [recentFailed]);
+  assert.deepEqual(recentResult.pending.map((row) => row.id), ["send-a"]);
+  assert.equal(recentResult.outside.has("send-a"), false);
+  assert.equal(recentResult.rows.some((row) => row.id === "send-a"), true);
+
+  // Also stays visible if it failed minutes before the new session's loaded window start (within 24h skew bound).
+  const skewedFailed: ChatSend = { ...send("send-skewed"), sentAtMs: serverAt - 10 * 60 * 1000, echoEligible: false };
+  const skewedResult = projectTranscript(otherSession, [skewedFailed]);
+  assert.deepEqual(skewedResult.pending.map((row) => row.id), ["send-skewed"]);
+  assert.equal(skewedResult.outside.has("send-skewed"), false);
+
+  // Older than the loaded window start by more than 24 hours: hidden in outside.
+  const oldFailed: ChatSend = { ...send("send-old"), sentAtMs: serverAt - dayMs - 60_000, echoEligible: false };
+  const oldResult = projectTranscript(otherSession, [oldFailed]);
+  assert.deepEqual(oldResult.pending, []);
+  assert.equal(oldResult.outside.has("send-old"), true);
+  assert.equal(oldResult.rows.some((row) => row.id === "send-old"), false);
+
+  // Already settled as delivered in the earlier session: hidden in outside regardless of age.
+  const settledEarlier: ChatSend = { ...send("send-settled"), delivered: true };
+  const settledResult = projectTranscript(otherSession, [settledEarlier]);
+  assert.deepEqual(settledResult.pending, []);
+  assert.equal(settledResult.outside.has("send-settled"), true);
+  assert.equal(settledResult.rows.some((row) => row.id === "send-settled"), false);
+});
+
 test("an inherited user row cannot be an appended echo", () => {
   const result = projectTranscript(append(history, [{ ...user("inherited"), inheritedFromSessionId: "ancestor" }]), [send("send-a")]);
   assert.equal(result.pending.length, 1);
@@ -434,7 +471,7 @@ test("a delivered send from yesterday on an unloaded page stays out of today's p
     delivered: true,
     echoBoundary: { sourceSessionId: "own-session", sessionBindingNonce: "launch-1", lastRowId: "today-a1", endOffset: 520_000 },
   };
-  // 4. Truly unsent (failed) send from yesterday: NEVER dropped.
+  // 4. Unsent (failed) send from yesterday's unloaded page: stays outside until its page loads, never splicing into today.
   const yesterdayFailed: ChatSend = {
     id: "yesterday-failed",
     correlationId: "yesterday-failed",
@@ -443,13 +480,23 @@ test("a delivered send from yesterday on an unloaded page stays out of today's p
     echoEligible: false,
     echoBoundary: { sourceSessionId: "own-session", sessionBindingNonce: "older-launch", lastRowId: "yesterday-row", endOffset: 800 },
   };
+  // 5. Fresh failed send at today's tail: stays pending and visible at the tail with Retry reachable.
+  const freshFailed: ChatSend = {
+    id: "fresh-failed",
+    correlationId: "fresh-failed",
+    content: "failed right now",
+    sentAtMs: today + 4_000,
+    echoEligible: false,
+    echoBoundary: { sourceSessionId: "own-session", sessionBindingNonce: "own-launch", lastRowId: "today-a1", endOffset: 520_000 },
+  };
 
-  const result = projectTranscript(pagedToday, [yesterdayMatched, yesterdayEchoed, freshSkewed, yesterdayFailed], "source");
+  const result = projectTranscript(pagedToday, [yesterdayMatched, yesterdayEchoed, freshSkewed, yesterdayFailed, freshFailed], "source");
   assert.equal(result.outside.has("yesterday-matched"), true, "yesterday's matched JSONL send must be marked outside despite live rows and clock skew");
   assert.equal(result.outside.has("yesterday-echoed"), true, "yesterday's echoed send outside the loaded window must be marked outside");
   assert.equal(result.outside.has("fresh-skewed"), false, "brand-new send with slow phone clock whose boundary is loaded must NOT be hidden");
-  assert.equal(result.outside.has("yesterday-failed"), false, "truly unsent send from yesterday must never be hidden");
-  assert.deepEqual(result.pending.map(item => item.id).sort(), ["fresh-skewed", "yesterday-failed"]);
-  assert.equal(result.rows.some(row => row.id === "yesterday-matched" || row.id === "yesterday-echoed"), false);
-  assert.equal(result.rows.some(row => row.id === "yesterday-failed"), true);
+  assert.equal(result.outside.has("yesterday-failed"), true, "unloaded-page failure stays outside today's page until yesterday loads");
+  assert.equal(result.outside.has("fresh-failed"), false, "fresh failed send at the tail must stay visible");
+  assert.deepEqual(result.pending.map(item => item.id).sort(), ["fresh-failed", "fresh-skewed"]);
+  assert.equal(result.rows.some(row => row.id === "yesterday-matched" || row.id === "yesterday-echoed" || row.id === "yesterday-failed"), false);
+  assert.equal(result.rows.some(row => row.id === "fresh-failed"), true);
 });

@@ -27,10 +27,12 @@ import { CHAT_REATTACHED_EVENT } from "./chatReattach";
 import {
   canAdoptTranscriptAuthority,
   chatStartBatchKind,
+  hasHeldSnapshotBinding,
   knownWindowForAuthority,
   attachmentActivity,
   attachmentStateForSnapshot,
   needsTranscriptAttachment,
+  rememberedKnownWindow,
   type TranscriptAuthority,
   type ChatAttachmentState,
   type ChatBackfillResult,
@@ -212,7 +214,9 @@ export function useChatSession({
   const attachmentActive = retainWindow && !pauseAttachment;
   const windowKey = transcriptWindowKey(tabId, agentSessionId);
   const { transcript, anchorKey, snapshotBinding } = useTranscriptWindow(windowKey, live, retainWindow);
-  const [loading, setLoading] = useState(true);
+  const hasHeldWindow = (key: string, nonce: string | null | undefined) =>
+    hasHeldSnapshotBinding(readTranscriptWindow(key).snapshotBinding, key, nonce);
+  const [loading, setLoading] = useState(() => !hasHeldWindow(windowKey, sessionBindingNonce));
   const [error, setError] = useState<string | null>(null);
   const [listenerReady, setListenerReady] = useState(false);
   const [listenerGeneration, setListenerGeneration] = useState(0);
@@ -249,6 +253,7 @@ export function useChatSession({
   const resumeSequenceRef = useRef(0);
   const resumeLifetimeRef = useRef(0);
   const resumeAbortRef = useRef<AbortController | null>(null);
+  const resumeUnsupportedAuthorityRef = useRef<string | null>(null);
   const coldRecoveryRef = useRef(false);
   const pendingLiveEventsRef = useRef<ChatMsgEvent[]>([]);
   const pendingLiveOverflowRef = useRef<TranscriptAuthority | null>(null);
@@ -373,6 +378,7 @@ export function useChatSession({
     }
     setError(null);
     setTranscriptUnavailable(null);
+    setLoading(!hasHeldWindow(windowKeyRef.current, sessionBindingNonceRef.current));
     attachmentStateRef.current = "attaching";
     setAttachmentState("attaching");
     requestedAuthorityRef.current = {
@@ -406,21 +412,20 @@ export function useChatSession({
 
   const rememberCursor = useCallback((payload: Pick<ChatMsgEvent, "cursor" | "offset" | "source_session_id" | "session_binding_nonce"> & { file_length?: number },
     outcome: TranscriptOutcome) => {
-    if (!isByteResumeCursor(payload.cursor ?? null) || payload.offset == null
+    if (payload.cursor == null || payload.offset == null
       || !["adopted", "rotated", "ignored_empty"].includes(outcome)) return;
-    const authority = bindingKey(payload.source_session_id, payload.session_binding_nonce);
-    const previous = resumeCursorRef.current;
-    if (previous?.authority === authority && previous.offset > payload.offset) return;
-    resumeCursorRef.current = { token: payload.cursor!, offset: payload.offset, authority };
-    if (payload.source_session_id != null) {
-      const previousWindow = readTranscriptMemo(windowKeyRef.current);
-      rememberTranscriptWindow(windowKeyRef.current, {
-        source_session_id: payload.source_session_id,
-        session_binding_nonce: payload.session_binding_nonce,
-        end_offset: payload.offset,
-        file_length: Math.max(payload.file_length ?? previousWindow?.file_length ?? 0, payload.offset),
-        cursor: payload.cursor!,
-      });
+    if (isByteResumeCursor(payload.cursor)) {
+      const authority = bindingKey(payload.source_session_id, payload.session_binding_nonce);
+      const previous = resumeCursorRef.current;
+      if (previous?.authority === authority && previous.offset > payload.offset) return;
+      resumeCursorRef.current = { token: payload.cursor, offset: payload.offset, authority };
+      const known = rememberedKnownWindow(payload, readTranscriptMemo(windowKeyRef.current), "bytes");
+      if (known) rememberTranscriptWindow(windowKeyRef.current, known);
+      return;
+    }
+    if (parseItemCountingCursor(payload.cursor) != null) {
+      const known = rememberedKnownWindow(payload, readTranscriptMemo(windowKeyRef.current), "items");
+      if (known) rememberTranscriptWindow(windowKeyRef.current, known);
     }
   }, []);
 
@@ -490,7 +495,8 @@ export function useChatSession({
       coldRecoveryRef.current = false;
       frontendBootDiagnostic("chat-scroll", { chat: { scope: tabId, edge: "recovery_requested", at: performance.now(),
         state: { cause, forceCold, state: attachmentStateRef.current, cursor: cursor?.token ?? null, authority } } });
-      if (forceCold || attachmentStateRef.current !== "attached" || cursor == null || cursor.authority !== authority) {
+      if (forceCold || attachmentStateRef.current !== "attached" || cursor == null || cursor.authority !== authority
+        || resumeUnsupportedAuthorityRef.current === authority) {
         resumeCursorRef.current = null;
         if (forceCold) forgetTranscriptWindowCursor(windowKeyRef.current);
         requestAttach(cause);
@@ -505,10 +511,12 @@ export function useChatSession({
         if (!isCurrent() || currentCursor?.authority !== authority) return;
         const controller = new AbortController();
         resumeAbortRef.current = controller;
+        let resumeUnsupported = false;
         try {
         const outcome = await resumeChatCursor(currentCursor.token,
           async token => {
             const result = await invoke<ChatResumeResult>("chat_resume", { tabId, cursor: token, signal: controller.signal });
+            if (result.kind === "unsupported") resumeUnsupported = true;
             frontendBootDiagnostic("chat-scroll", { chat: { scope: tabId, edge: "resume_result", at: performance.now(),
               state: { kind: result.kind, ...("reason" in result ? { reason: result.reason } : {}),
                 ...("source_kind" in result ? { sourceKind: result.source_kind } : {}) } } });
@@ -525,7 +533,8 @@ export function useChatSession({
         );
         if (outcome === "attach" && isCurrent()) {
           resumeCursorRef.current = null;
-          if (followTailRef.current) forgetTranscriptWindowCursor(windowKeyRef.current);
+          if (resumeUnsupported) resumeUnsupportedAuthorityRef.current = authority;
+          else if (followTailRef.current) forgetTranscriptWindowCursor(windowKeyRef.current);
           requestAttach("resume_fallback");
         }
         } finally {
@@ -604,21 +613,29 @@ export function useChatSession({
     }
   }, [commitBatch, isCurrentOlderRead, tabId]);
 
+  const [historyRevision, setHistoryRevision] = useState(0);
   const loadHistoryPage = useCallback(async (message: ChatMessage, signal: AbortSignal) => {
     const marker = message.timelineMarker;
     if (marker?.kind !== "history_gap") return null;
     const generationAtRequest = attachmentRef.current.generation;
     if (!isCurrentOlderRead(generationAtRequest, signal)) return null;
     try {
-      const res = await invoke<{ messages?: ChatMessage[] }>("chat_history_page", {
+      const res = await invoke<{ messages?: ChatMessage[]; reset_required?: boolean }>("chat_history_page", {
         tabId, source: marker.source, sessionId: marker.session_id, beforeOffset: marker.before_offset, cursor: marker.cursor, signal,
       });
-      return isCurrentOlderRead(generationAtRequest, signal) ? res.messages ?? [] : null;
+      if (!isCurrentOlderRead(generationAtRequest, signal)) return null;
+      if (res.reset_required) {
+        resetTranscriptWindow(windowKeyRef.current, true);
+        setHistoryRevision(revision => revision + 1);
+        requestRecoveryAttach(true, "history_source_changed");
+        return null;
+      }
+      return res.messages ?? [];
     } catch (e) {
       if (!isCurrentOlderRead(generationAtRequest, signal)) return null;
       throw e;
     }
-  }, [isCurrentOlderRead, tabId]);
+  }, [isCurrentOlderRead, requestRecoveryAttach, tabId]);
 
   const historyRef = useRef(history);
   const historySettled = runtimeHistorySettled(historyRef.current, history);
@@ -627,7 +644,9 @@ export function useChatSession({
   useLayoutEffect(() => {
     historyRef.current = history;
     if (!attachmentActive || !historySettled) return;
-    forgetTranscriptWindowCursor(windowKey);
+    if (transcriptOffsetKind(readTranscriptWindow(windowKey).transcript) !== "bytes") {
+      forgetTranscriptWindowCursor(windowKey);
+    }
     requestAttach("history_settled");
   }, [attachmentActive, history, historySettled, requestAttach, windowKey]);
 
@@ -646,6 +665,7 @@ export function useChatSession({
     attachedAuthority: snapshotReady
       ? { sourceSessionId: agentSessionId, sessionBindingNonce: sessionBindingNonce ?? null } : null,
     attachmentGeneration: generation,
+    historyRevision,
     historyReady: attachmentActive && snapshotReady && attachmentState === "attached" && !historyLoading && !historySettled,
     anchorKey,
     followTailRef,
@@ -688,7 +708,7 @@ export function useChatSession({
     }) : undefined;
     const listenerStartedAt = performance.now();
     listenerStartingRef.current = true;
-    setLoading(true);
+    setLoading(!hasHeldWindow(windowKeyRef.current, sessionBindingNonceRef.current));
     (async () => {
       try {
         unlisten = await listen<ChatMsgEvent>(

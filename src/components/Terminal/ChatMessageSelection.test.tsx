@@ -498,3 +498,17 @@ it("materializes only the targeted part in the quote file", async () => {
   expect(await stored.blobs[0].text).toBe("Fermi:\n> First paragraph.");
   expect(sends()).toEqual([]);
 });
+
+it("clicking the message gutter moves focus from document.body into the message row", async () => {
+  await render("gutter-focus-tab");
+  await act(async () => composer().blur());
+  expect(document.activeElement).toBe(document.body);
+  const gutter = row("a1").querySelector("[data-message-gutter]")!;
+  let allowed = true;
+  await act(async () => {
+    allowed = mouse(gutter, "mousedown", { clientY: 10 });
+    mouse(document.body, "mouseup");
+  });
+  expect(allowed).toBe(false);
+  expect(document.activeElement).toBe(row("a1"));
+});

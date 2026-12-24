@@ -1,11 +1,17 @@
 import { describe, expect, it } from "vitest";
 import type { NormalizedChatMessage } from "@codeterm/chat-core";
-import { CHAT_PAGE_SIZE, conversationEntries, earlierMessageLabel, revealEarlierMessages, revealNewerMessages } from "./chatPagingModel";
+import { CHAT_PAGE_SIZE, conversationEntries, earlierMessageLabel, historyProgressLabel, revealEarlierMessages, revealNewerMessages } from "./chatPagingModel";
 import { chatWindowProjection, chatWindowRange, timelineItemKey } from "./chatWindow";
 
 const text = (index: number): NormalizedChatMessage => ({ id: `m-${index}`, type: "assistant", content: `body-${index}` });
 
 describe("conversation paging", () => {
+  it("distinguishes an active read from queued older rows", () => {
+    const bytesLeft = 4 * 1024 * 1024;
+    expect(historyProgressLabel(bytesLeft)).toBe("Loading earlier messages, 4 MB left");
+    expect(historyProgressLabel(bytesLeft, true)).toBe("Earlier messages ready to show");
+  });
+
   it("counts split envelopes and grouped tools in their rendered units", () => {
     const messages: NormalizedChatMessage[] = [{ id: "envelopes", type: "user", content: "", segments:
       Array.from({ length: 130 }, (_, index) => ({ type: "text" as const, text: `body-${index}`, correlationId: `c-${index}` })),

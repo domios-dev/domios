@@ -1,16 +1,46 @@
 {
   "id": "analytics",
-  "version": "1.10.25",
-  "minCodeterm": "1.19.0",
+  "version": "1.10.59",
+  "minCodeterm": "1.25.0",
   "hostApi": 2,
   "displayName": "Analytics",
-  "description": "Machine-wide token totals, time series and tab counts, grouped by provider, model, workspace, team or plan.",
+  "description": "Machine-wide token totals, time series and tab counts, plus a read-only cell-compare report over recorded attempts.",
   "entry": "plugin.js",
+  "settingsSchema": "settings.schema.json",
   "capabilities": {
-    "view": true
+    "view": true,
+    "viewHostActions": [
+      "focusMainTab"
+    ]
   },
   "permissions": {
-    "analytics": true
+    "analytics": true,
+    "agent_commands": true,
+    "schedules": true,
+    "signal_hints": true
   },
-  "hostIoJobs": true
+  "agentVerbs": [
+    "cohorts --from YYYY-MM-DD --to YYYY-MM-DD [--tz Z] [--role R] [--workspace W] [--team T] [--json]"
+  ],
+  "hostIoJobs": true,
+  "signalHints": [
+    {
+      "id": "unit-hint",
+      "enabledSetting": "unit_hint",
+      "textSetting": "unit_hint_text"
+    }
+  ],
+  "schedules": [
+    {
+      "id": "model-choice-review",
+      "enabledSetting": "model_choice_review",
+      "frequencySetting": "model_choice_review_frequency",
+      "frequencies": {
+        "daily": "0 6 * * *",
+        "weekly": "0 6 * * 1"
+      },
+      "promptFile": "review-prompt.md",
+      "skill": "model-choice-from-overview"
+    }
+  ]
 }

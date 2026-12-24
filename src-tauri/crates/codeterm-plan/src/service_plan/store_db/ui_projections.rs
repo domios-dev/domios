@@ -8,8 +8,8 @@ use rusqlite::{Connection, OptionalExtension};
 use serde_json::Value;
 pub(super) use views::{ListCursorView, ListWindowView, TaskView};
 use views::{
-    PlanDetailedView, PlanDetailsView, PlanHeaderView, PlanProjection, PlanSummaryView, PlanView,
-    SectionView,
+    PlanDetailedView, PlanDetailsView, PlanHeaderView, PlanProjection, PlanSummaryControlLoop,
+    PlanSummaryView, PlanView, SectionView,
 };
 
 const HEADER: &str = "json_object(
@@ -20,6 +20,14 @@ const HEADER: &str = "json_object(
     'mode',json_extract(p.header_json,'$.mode'),'planning_state',json_extract(p.header_json,'$.planning_state'),
     'team_id',p.team_id,'closed_team_id',json_extract(p.header_json,'$.closed_team_id'),
     'canvas',json_extract(p.header_json,'$.canvas'))";
+
+const SUMMARY_CONTROL_LOOP: &str = "json_object(
+    'mode',coalesce(json_extract(p.header_json,'$.control_loop.mode'),'curator'),
+    'next_at',json_extract(p.header_json,'$.control_loop.next_at'),
+    'running',CASE WHEN json_type(p.header_json,'$.control_loop.running')='object' THEN json_object('number',json_extract(p.header_json,'$.control_loop.running.number')) END,
+    'suspended_reason',json_extract(p.header_json,'$.control_loop.suspended_reason'),
+    'fallback_reason',json_extract(p.header_json,'$.control_loop.fallback_reason'),
+    'schedule_error',json_extract(p.header_json,'$.control_loop.schedule_error'))";
 
 pub(super) const TASK_SUMMARY: &str = "json_object(
     'id',t.task_id,'name',json_extract(t.row_json,'$.name'),'type',json_extract(t.row_json,'$.type'),
@@ -112,16 +120,17 @@ pub(super) fn projection_with_list(
     list: Option<&crate::service_plan::ui_projections::ListWindowQuery>,
 ) -> Result<PlanView, PlanError> {
     record_query();
-    let header: String = connection
+    let (header, control_loop): (String, String) = connection
         .query_row(
-            &format!("SELECT {HEADER} FROM plans p WHERE p.id=?1"),
+            &format!("SELECT {HEADER}, {SUMMARY_CONTROL_LOOP} FROM plans p WHERE p.id=?1"),
             [id],
-            |row| column(row, 0),
+            |row| Ok((column(row, 0)?, column(row, 1)?)),
         )
         .optional()
         .map_err(db_error)?
         .ok_or(PlanError::NotFound)?;
     let header: PlanHeaderView = decode(id, &header)?;
+    let control_loop: PlanSummaryControlLoop = decode(id, &control_loop)?;
     let details = if !matches!(
         view,
         PlanViewProjection::Summary | PlanViewProjection::TaskMetadata
@@ -196,6 +205,7 @@ pub(super) fn projection_with_list(
         tasks,
         task_window,
         task_counts: super::board_state_queries::task_counts(connection, id)?,
+        control_loop: Some(control_loop),
         revision: super::change_feed::revision(connection, id)?.to_string(),
     };
     Ok(match details {

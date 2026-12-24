@@ -29,6 +29,12 @@ pub struct PlanBoardControlLoop {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub suspended_reason: Option<Option<CuratorSuspension>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub schedule_error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub status_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, ts_rs::TS)]

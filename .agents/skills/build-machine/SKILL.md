@@ -9,7 +9,7 @@ How the Mac and ROG runners produce
 signed/notarized macOS, Windows (NSIS), and Linux (`.deb`) artifacts **without GitHub Actions
 minutes**, in clean builds.
 
-> Scaffolding lives in [`.codeterm/build-machine/`](../../.codeterm/build-machine) (Dockerfiles +
+> Scaffolding lives in [`.codeterm/build-machine/`](../../../.codeterm/build-machine) (Dockerfiles +
 > orchestrator). The release pipeline itself is the `github-release` skill
 > (`.agents/skills/github-release/`). This doc is the from-scratch *setup* record.
 
@@ -259,7 +259,7 @@ successful install, removal is a separate reviewed uninstall action, not part of
 
 ## Engine 3 — Linux via Docker (arm64 native; x86_64 on ROG/WSL2)
 
-Two baked images in [`.codeterm/build-machine/docker/`](../../.codeterm/build-machine/docker):
+Two baked images in [`.codeterm/build-machine/docker/`](../../../.codeterm/build-machine/docker):
 
 - **`Dockerfile.linux-arm64`** — `rust:1-trixie` + webkit2gtk-4.1 / gtk3 / etc. dev libs + Node 22
   + pnpm + Rust 1.99.1. Native aarch64 build → `.deb` (+ AppImage).

@@ -30,7 +30,7 @@ test("delivered claims recorded before a partial window stay settled in unloaded
   assert.deepEqual([...projection.outside], ["send-early", "send-later"]);
 });
 
-test("legacy delivered sends before a partial window stay outside after a same-session restart", () => {
+test("legacy delivered and >24h unresolved sends before a partial window stay outside, while recent client-timed unconfirmed sends stay visible", () => {
   const early: ChatSend = { id: "early", content: "opaque early", sentAtMs: at + 1_000, delivered: true };
   const restarted: ChatSend = {
     ...early, id: "restarted",
@@ -39,12 +39,16 @@ test("legacy delivered sends before a partial window stay outside after a same-s
   const foreign: ChatSend = {
     ...restarted, id: "foreign", echoBoundary: { ...restarted.echoBoundary!, sourceSessionId: "session-b" },
   };
-  const undelivered = { ...restarted, id: "unconfirmed", delivered: false };
-  const projection = projectTranscript(window(8_192, newest), [early, restarted, foreign, undelivered]);
+  const recentUnconfirmed: ChatSend = { ...restarted, id: "recent-unconfirmed", delivered: false, uncertain: true };
+  const oldUnconfirmed: ChatSend = {
+    ...restarted, id: "old-unconfirmed", delivered: false, uncertain: true, sentAtMs: at - 2 * 24 * 60 * 60 * 1000,
+  };
+  const projection = projectTranscript(window(8_192, newest), [early, restarted, foreign, recentUnconfirmed, oldUnconfirmed]);
 
-  assert.deepEqual([...projection.outside], ["early", "restarted"]);
-  assert.deepEqual(projection.pending.map(send => send.id), ["foreign", "unconfirmed"]);
-  assert.ok(projection.rows.every(entry => entry.id !== early.id && entry.id !== restarted.id));
+  assert.deepEqual([...projection.outside], ["early", "restarted", "foreign", "old-unconfirmed"]);
+  assert.deepEqual(projection.pending.map(send => send.id), ["recent-unconfirmed"]);
+  assert.ok(projection.rows.every(entry => entry.id !== early.id && entry.id !== restarted.id && entry.id !== foreign.id && entry.id !== oldUnconfirmed.id));
+  assert.equal(projection.rows.some(entry => entry.id === recentUnconfirmed.id), true);
 });
 
 test("loaded own rows reconcile legacy delivery by item ID or token across a nonce change", () => {
@@ -107,8 +111,8 @@ test("a claim inside the loaded span has a provisional slot while it waits for i
   assert.deepEqual(ids(window(0, newest), [claim("send-early", "item-early", 1_000)]),
     ["send-early", "loaded-reply", "loaded-owner", "latest-reply"]);
   const foreign = projectTranscript(window(8_192, newest), [claim("send-foreign", "item-foreign", 1_000, "session-b")]);
-  assert.deepEqual(foreign.pending.map(send => send.id), ["send-foreign"]);
-  assert.deepEqual([...foreign.outside], []);
+  assert.deepEqual(foreign.pending, []);
+  assert.deepEqual([...foreign.outside], ["send-foreign"]);
 });
 
 test("delivered claims before an untimed partial items window stay settled in unloaded history, not at the tail", () => {

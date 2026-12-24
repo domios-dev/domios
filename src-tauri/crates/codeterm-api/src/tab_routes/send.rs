@@ -603,6 +603,11 @@ pub async fn send_text(
     let limited_peer = caller
         .as_ref()
         .is_ok_and(|(identity, _)| crate::auth::is_limited_caller(identity));
+    // Another machine may name any source tab, so its sends never grant pictures.
+    let remote_caller = !matches!(
+        caller,
+        Ok((CallerIdentity::Local | CallerIdentity::Tab(_), _))
+    );
     let local_tab = matches!(
         caller,
         Ok((CallerIdentity::Tab(_), AuthenticatedOrigin::Agent))
@@ -824,7 +829,10 @@ pub async fn send_text(
             .or_else(|| {
                 Some(codeterm_service_core::service::messenger::MessageEnvelope::default())
             });
-        envelope.map(|envelope| state.svc.stamp_neighbor_message(envelope))
+        envelope.map(|mut envelope| {
+            envelope.from_remote_caller = remote_caller;
+            state.svc.stamp_neighbor_message(envelope)
+        })
     })
     .await
     .map_err(|_| {
@@ -886,15 +894,10 @@ pub async fn send_text(
         let (raw_text, pad_file) =
             preparation::substitute(&state.svc, &tab_id, raw_text, text.len()).await?;
         let text = prepend(&raw_text);
-        let typed_input = match source_envelope.as_ref() {
-            Some(envelope) if target_has_agent || transport == TabInputTransport::ChatBackend => {
-                codeterm_service_core::service::messenger::AgentInput::Framed(
-                    codeterm_service_core::service::messenger::Messenger::from(envelope.clone())
-                        .framed_delivery(&raw_text),
-                )
-            }
-            _ => state.svc.programmatic_input(&tab_id, &raw_text),
-        };
+        let framing = source_envelope
+            .as_ref()
+            .filter(|_| target_has_agent || transport == TabInputTransport::ChatBackend);
+        let typed_input = preparation::typed_input(&state.svc, &tab_id, framing, &raw_text).await?;
         if transport == TabInputTransport::ChatBackend {
             if !raw_text.is_empty() {
                 state
@@ -1006,19 +1009,10 @@ pub async fn send_text(
             if let Some(path) = pad_file {
                 pad_files.push(path.display().to_string());
             }
-            let input = match source_envelope.as_ref() {
-                Some(envelope)
-                    if target_has_agent || transport == TabInputTransport::ChatBackend =>
-                {
-                    codeterm_service_core::service::messenger::AgentInput::Framed(
-                        codeterm_service_core::service::messenger::Messenger::from(
-                            envelope.clone(),
-                        )
-                        .framed_delivery(&text),
-                    )
-                }
-                _ => state.svc.programmatic_input(&tab_id, &text),
-            };
+            let framing = source_envelope
+                .as_ref()
+                .filter(|_| target_has_agent || transport == TabInputTransport::ChatBackend);
+            let input = preparation::typed_input(&state.svc, &tab_id, framing, &text).await?;
             items.push((input, chunk.delay_ms));
         }
         let svc = state.svc.clone();

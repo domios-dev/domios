@@ -100,6 +100,13 @@ macro_rules! agent_provider_model_behavior {
             None
         }
 
+        /// Session-file turn completion, independent of model-switch execution.
+        fn session_file_turn_boundary(&self) -> Option<SessionFileTurnBoundary> {
+            self.model_switch_commands()
+                .as_ref()
+                .and_then(SessionFileTurnBoundary::from_commands)
+        }
+
         /// The model name used by the provider's terminal command UI.
         fn model_switch_terminal_label(&self, _model: &str) -> Option<String> {
             None

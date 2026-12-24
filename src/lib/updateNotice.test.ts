@@ -4,7 +4,7 @@ import { updateNotice } from "./updateNotice";
 
 const input = { title: "Update failed", body: "fallback", failed: true, error: "Tab Euler (tab-1): process agent.exe PID 42 could not terminate", latestVersion: "1.14.4" };
 test("failure preserves the exact blocker and offers retry", () => {
-  assert.deepEqual(updateNotice(input), { title: "Update failed v1.14.4", body: input.error, severity: "Error", level: "failure", retry: true });
+  assert.deepEqual(updateNotice(input), { title: input.title, body: input.error, severity: "Error", level: "failure", retry: true });
 });
 test("foreign process identity reaches the notice unchanged", () => {
   const error = "Foreign install-file holder: editor.exe (PID 83)";

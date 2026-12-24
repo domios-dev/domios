@@ -259,6 +259,14 @@ impl PlanStore {
         self.database.assigned_task_bindings(tab_id)
     }
 
+    /// Task tags, sections and attempts for Analytics Compare; no full plan document.
+    pub fn compare_plan_projection(
+        &self,
+        plan_id: &str,
+    ) -> Result<Vec<super::CompareTaskProjection>, PlanError> {
+        self.database.compare_plan_projection(plan_id)
+    }
+
     /// Built from SQL aggregates over the stored rows; no plan is loaded.
     pub fn list_index(&self) -> Result<Vec<IndexEntry>, PlanError> {
         self.database.plan_list_index(None, None, false, None)
@@ -288,6 +296,15 @@ impl PlanStore {
 
     pub fn curator_bootstrap_plan_ids(&self) -> Result<Vec<String>, PlanError> {
         self.database.curator_bootstrap_plan_ids()
+    }
+
+    pub fn active_plan_ids_for_owner_tab(&self, tab_id: &str) -> Vec<String> {
+        if self.index.read().is_empty() {
+            return Vec::new();
+        }
+        self.database
+            .active_plan_ids_for_owner_tab(tab_id)
+            .unwrap_or_default()
     }
 
     /// Every plan id the index knows; no plan is loaded.

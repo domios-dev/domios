@@ -319,6 +319,11 @@ pub(crate) fn run_update_apply_via_mesh(
     if let Some(t) = after_update {
         install_path.push_str(&format!("&after_update={}", urlencoding::encode(t)));
     }
+    let status = || mesh_relay_invoke_result(target, "GET", "/api/update/status", None).ok();
+    let before = status();
+    if let (false, Some(build)) = (json_mode, current_build(before.as_ref())) {
+        println!("[{target}] installed build before: {build}");
+    }
     let inner = match mesh_relay_invoke_result(target, "POST", &install_path, None) {
         Ok(value) => value,
         Err(error) => error.print_and_exit(json_mode),
@@ -330,16 +335,33 @@ pub(crate) fn run_update_apply_via_mesh(
         }
         other => other,
     };
+    // A replacement that has not been observed has no build to report yet.
+    let after = matches!(
+        outcome,
+        MeshInstallOutcome::Verified { .. } | MeshInstallOutcome::Failed(_)
+    )
+    .then(status)
+    .flatten();
     if let MeshInstallOutcome::Failed(failure) = &outcome {
+        let mut message = format!("{}: {}", failure.code.as_str(), failure.message);
+        if let (Some(before), Some(after)) = (
+            current_build(before.as_ref()),
+            current_build(after.as_ref()),
+        ) {
+            message.push_str(&format!(
+                " (installed build before {before}, after {after})"
+            ));
+        }
         MeshSpawnFailure::refused_before_send(
             target,
             failure.code.as_str(),
-            format!("{}: {}", failure.code.as_str(), failure.message),
+            message,
             failure.recovery.clone(),
         )
         .print_and_exit(json_mode);
     }
-    let (report, exit) = mesh_install_report(target, &info, Some(&inner), &outcome);
+    let (mut report, exit) = mesh_install_report(target, &info, Some(&inner), &outcome);
+    add_install_builds(&mut report, before.as_ref(), after.as_ref());
     if json_mode {
         print_report(&report);
     } else {
@@ -347,6 +369,30 @@ pub(crate) fn run_update_apply_via_mesh(
     }
     if exit != 0 {
         std::process::exit(exit);
+    }
+}
+
+fn current_build(status: Option<&serde_json::Value>) -> Option<&str> {
+    status?["current_build"].as_str()
+}
+
+/// What the peer's own status says about its installed build; the exit code is never the proof.
+pub(crate) fn add_install_builds(
+    report: &mut serde_json::Value,
+    before: Option<&serde_json::Value>,
+    after: Option<&serde_json::Value>,
+) {
+    let before = current_build(before);
+    report["installed_build_before"] = serde_json::json!(before);
+    let running = current_build(after);
+    report["installed_build_after"] = serde_json::json!(running);
+    // A record from an earlier attempt starts or ends at another build.
+    if let Some(last) = after.map(|status| &status["last_install"]).filter(|last| {
+        before.is_some()
+            && last["before_build"].as_str() == before
+            && last["after_build"].as_str() == running
+    }) {
+        report["last_install"] = last.clone();
     }
 }
 

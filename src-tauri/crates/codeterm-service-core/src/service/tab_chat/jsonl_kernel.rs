@@ -38,6 +38,17 @@ pub fn stored_window(
     before: Option<u64>,
     budget: u64,
 ) -> Result<codeterm_plugin::jsonl_window::records::RecordWindow, String> {
+    stored_window_with_limit(provider, session, path, before, budget, budget)
+}
+
+pub fn stored_window_with_limit(
+    provider: &dyn AgentProvider,
+    session: &str,
+    path: &Path,
+    before: Option<u64>,
+    budget: u64,
+    record_limit: u64,
+) -> Result<codeterm_plugin::jsonl_window::records::RecordWindow, String> {
     let source = provider
         .record_source("storedHistory")
         .ok_or("Stored record source is undeclared")?;
@@ -60,7 +71,34 @@ pub fn stored_window(
         start,
         source,
         Some(session),
-        budget,
+        record_limit,
+    );
+    window.meta.source_key = Some(path.to_string_lossy().into_owned());
+    if let Some(reason) = &window.projection_error {
+        return Err(reason.clone());
+    }
+    Ok(window)
+}
+
+pub fn stored_range(
+    provider: &dyn AgentProvider,
+    session: &str,
+    path: &Path,
+    from: u64,
+    until: u64,
+    record_limit: u64,
+) -> Result<codeterm_plugin::jsonl_window::records::RecordWindow, String> {
+    let source = provider
+        .record_source("storedHistory")
+        .ok_or("Stored record source is undeclared")?;
+    let (bytes, start) = codeterm_plugin::jsonl_window::read_range(path, from, until)
+        .map_err(|error| error.to_string())?;
+    let mut window = codeterm_plugin::jsonl_window::records::parse_records_with_limit(
+        &bytes,
+        start,
+        source,
+        Some(session),
+        record_limit,
     );
     window.meta.source_key = Some(path.to_string_lossy().into_owned());
     if let Some(reason) = &window.projection_error {

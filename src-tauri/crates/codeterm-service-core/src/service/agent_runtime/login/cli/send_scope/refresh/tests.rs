@@ -105,6 +105,88 @@ fn assert_no_write(peer: &mut BufReader<DuplexStream>) {
 }
 
 #[tokio::test]
+async fn digest_head_projection_survives_a_subscriber_event_during_send_auth() {
+    use crate::service::messenger::{MessageEnvelope, Messenger};
+    use codeterm_types::agent::chat_types::ChatMsg;
+
+    let (fixture, tab, peer, _cleanup) =
+        engine::sync_fixture::sdk_subscription_general_fixture(&provider_source());
+    let svc = &fixture.service;
+    let mut peer = BufReader::new(peer);
+    let session = engine::for_tab(&tab).unwrap();
+    let process = session.process.lock().clone().unwrap();
+    let _permit = session.gate.acquire().await.unwrap();
+    prepare(&fixture, &session).await;
+    let context = session.context.lock().clone();
+    let thread = context.thread_id.as_deref().unwrap();
+    let pending = svc.chat_send_ledger.try_start(&tab, INPUT, None).unwrap();
+    session
+        .maps
+        .lock()
+        .stage_digest_head(
+            &context,
+            &pending.send_id,
+            thread,
+            ChatMsg {
+                id: pending.send_id.clone(),
+                kind: "user".into(),
+                content: INPUT.into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let combined = "opaque turn input\nopaque second input";
+    let input = AgentInput::Framed(
+        Messenger::from(MessageEnvelope::codeterm_reminder("inbound-digest"))
+            .framed_delivery(combined)
+            .with_direct_local_owner(true),
+    );
+    let (outcome, ()) = tokio::join!(
+        transport::submit_loaded(svc, &session, &process, &pending.send_id, input),
+        async {
+            let probe = read(&mut peer).await;
+            assert_eq!(probe["method"], "fixture/control");
+            subscriber::publish_events(
+                svc,
+                &session,
+                context.epoch,
+                vec![AgentRuntimeEvent::Notice {
+                    thread_id: thread.into(),
+                    message: "opaque notification".into(),
+                }],
+                1_700_000_000_001,
+            )
+            .await
+            .unwrap();
+            reply(
+                &mut peer,
+                &probe,
+                json!({"events":[{
+                    "kind":"auth", "state":"signedIn", "billingMode":"subscription",
+                    "detail":auth_detail(OWNER),
+                }]}),
+            )
+            .await;
+            let request = read(&mut peer).await;
+            assert_eq!(request["method"], "fixture/submit");
+            assert!(request["params"]["input"]["text"]
+                .as_str()
+                .unwrap()
+                .contains(combined));
+            let row =
+                session
+                    .maps
+                    .lock()
+                    .written_input_row(&pending.send_id, thread, combined, &[]);
+            assert_eq!(row.content, INPUT);
+            reply(&mut peer, &request, json!({"turnId":"accepted"})).await;
+        },
+    );
+    assert!(outcome.is_ok(), "{outcome:?}");
+    assert_no_write(&mut peer);
+}
+
+#[tokio::test]
 async fn refreshed_subscription_sends_once_on_the_same_thread() {
     let (fixture, tab, peer, _cleanup) =
         engine::sync_fixture::sdk_subscription_general_fixture(&provider_source());

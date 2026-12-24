@@ -24,7 +24,7 @@ import { SidebarDisclosure } from "./SidebarDisclosure";
 import { SidebarSectionHeader } from "./SidebarSectionHeader";
 import { mergeGroupAttention, type GroupAttention } from "./tabAttention";
 import { AnchoredPopover } from "../shared/AnchoredPopover";
-import { ActivityDots } from "../shared/ActivityDots";
+import { WorkingIndicator } from "../shared/WorkingIndicator";
 import { KebabGlyph } from "../shared/RowMenuButton";
 import { SegmentedDonut } from "../shared/SegmentedDonut";
 import { TeamStatusTally } from "./TeamStatusTally";
@@ -678,14 +678,13 @@ export function TeamUnit({
           {machine.identity && <TeamMachinePill id={machineId} {...machine} />}
           <LockBadge view={lock} />
           {closing && <span role="status" aria-label={`Closing ${displayTitle}`} aria-busy="true">Closing…</span>}
-          {workingWorkerCount > 0 && (
-            <span
-              data-testid="team-working-indicator"
-              className="sidebar-team-working-indicator"
-              role="status"
-              aria-label={`${displayTitle} has working members`}
-            ><ActivityDots size="small" tone="muted" active /></span>
-          )}
+          <WorkingIndicator
+            active={workingWorkerCount > 0}
+            role="status"
+            label={`${displayTitle} has working members`}
+            testId="team-working-indicator"
+            className="sidebar-team-working-indicator"
+          />
         </span>
       )}
       {planStatus.state === "unavailable" ? (

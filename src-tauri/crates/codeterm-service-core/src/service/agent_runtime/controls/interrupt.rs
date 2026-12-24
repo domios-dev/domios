@@ -2,10 +2,11 @@ use super::super::{
     engine,
     model::{RuntimeFailure, RuntimePhase},
 };
+use crate::service::pending_delivery_payloads::user_sends::continuity::IdleStopQueue;
 use crate::service::MuxEmitCause;
 use crate::service::ServiceContext;
 use codeterm_plugin::agent_runtime::{
-    RuntimeActiveTurn, RuntimeContext, RuntimeOperation, RuntimeResult,
+    RuntimeActiveTurn, RuntimeContext, RuntimeOperation, RuntimeResult, RuntimeTurnDetail,
 };
 use parking_lot::Mutex;
 use std::{
@@ -15,6 +16,34 @@ use std::{
 };
 
 const PRE_START_INTERRUPT_WAIT: Duration = Duration::from_secs(15);
+/// Wait bound for turnless async compaction when Stop has no active turn to interrupt
+/// (gate-owned and active-turn compactions use the existing 30 s wait).
+const COMPACTION_STOP_WAIT: Duration = Duration::from_secs(3);
+
+#[cfg(test)]
+static COMPACTION_STOP_WAIT_OVERRIDE_MS: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
+#[cfg(test)]
+pub(in crate::service::agent_runtime) fn set_compaction_stop_wait_for_test(
+    duration: Option<Duration>,
+) {
+    let ms = duration.map_or(0, |d| {
+        u64::try_from(d.as_millis()).unwrap_or(u64::MAX).max(1)
+    });
+    COMPACTION_STOP_WAIT_OVERRIDE_MS.store(ms, std::sync::atomic::Ordering::Release);
+}
+
+fn compaction_stop_wait() -> Duration {
+    #[cfg(test)]
+    {
+        let ms = COMPACTION_STOP_WAIT_OVERRIDE_MS.load(std::sync::atomic::Ordering::Acquire);
+        if ms > 0 {
+            return Duration::from_millis(ms);
+        }
+    }
+    COMPACTION_STOP_WAIT
+}
 
 #[derive(Debug, PartialEq, Eq)]
 enum CompletionState {
@@ -156,10 +185,16 @@ struct StopPress {
     session: Option<(u64, String, Option<String>)>,
     turns: HashSet<String>,
     sends: HashSet<String>,
+    compacting_generation: Option<u64>,
+    admissions: Option<super::super::events::StopAdmissions>,
 }
 
 impl StopPress {
     fn of(svc: &ServiceContext, session: &engine::Session, context: &RuntimeContext) -> Self {
+        let compacting_generation = session
+            .compaction
+            .lock()
+            .compacting_generation(context.epoch);
         let mut turns = super::super::turn_requests::open_turns(session, context)
             .into_iter()
             .collect::<HashSet<_>>();
@@ -177,7 +212,11 @@ impl StopPress {
                 }
             }
         }
-        if turns.is_empty() && sends.is_empty() && idle_queued_sends_active(svc, &context.tab_id) {
+        if compacting_generation.is_none()
+            && turns.is_empty()
+            && sends.is_empty()
+            && idle_queued_sends_active(svc, &context.tab_id)
+        {
             if let Some(head) = svc
                 .pending_delivery_payloads
                 .user_sends
@@ -194,6 +233,8 @@ impl StopPress {
             )),
             turns,
             sends,
+            compacting_generation,
+            admissions: None,
         }
     }
 
@@ -204,12 +245,24 @@ impl StopPress {
             return None;
         }
         let context = session.context.lock().clone();
-        Some(Self::of(svc, &session, &context))
+        let mut press = Self::of(svc, &session, &context);
+        match svc.pending_delivery_payloads.user_sends.records(tab) {
+            Ok(records) => {
+                press.admissions = Some(super::super::events::StopAdmissions::capture(
+                    records,
+                    &context.binding_nonce,
+                ));
+            }
+            Err(reason) => log::warn!("[tab-stop] queue snapshot failed: {reason}"),
+        }
+        Some(press)
     }
 
     fn dropped(&self, now: &Self, active: Option<&str>) -> Option<InterruptDropped> {
-        let same_work = if self.turns.is_empty() && self.sends.is_empty() {
-            now.turns.is_empty() && now.sends.is_empty()
+        let same_work = if let Some(generation) = self.compacting_generation {
+            now.compacting_generation == Some(generation)
+        } else if self.turns.is_empty() && self.sends.is_empty() {
+            now.compacting_generation.is_none() && now.turns.is_empty() && now.sends.is_empty()
         } else if self.turns.is_empty() {
             !self.sends.is_disjoint(&now.sends)
         } else {
@@ -220,7 +273,10 @@ impl StopPress {
         };
         if self.session == now.session && same_work {
             None
-        } else if now.turns.is_empty() && now.sends.is_empty() {
+        } else if now.compacting_generation.is_none()
+            && now.turns.is_empty()
+            && now.sends.is_empty()
+        {
             Some(InterruptDropped::TurnEnded)
         } else {
             Some(InterruptDropped::TurnChanged)
@@ -262,6 +318,44 @@ pub(super) fn interrupt_typed(
     interrupt_pressed(svc, tab, StopPress::at_press(svc, tab))
 }
 
+/// Wakes queued sends after Stop releases `session.gate` when Stop had to ensure the session.
+struct DeferredEnsureWake<'a> {
+    svc: &'a ServiceContext,
+    tab: &'a str,
+    pending: bool,
+}
+
+impl<'a> DeferredEnsureWake<'a> {
+    fn new(svc: &'a ServiceContext, tab: &'a str, pending: bool) -> Self {
+        Self { svc, tab, pending }
+    }
+
+    fn disarm(&mut self) {
+        self.pending = false;
+    }
+}
+
+impl Drop for DeferredEnsureWake<'_> {
+    fn drop(&mut self) {
+        if self.pending {
+            self.svc.wake_user_owner_on_state_change(self.tab);
+        }
+    }
+}
+
+fn mark_stop_batch(session: &engine::Session, context: &RuntimeContext, press: Option<&StopPress>) {
+    let Some(admissions) = press.and_then(|press| press.admissions.clone()) else {
+        return;
+    };
+    let current = session.context.lock();
+    if current.epoch == context.epoch
+        && current.binding_nonce == context.binding_nonce
+        && current.thread_id == context.thread_id
+    {
+        session.maps.lock().mark_stop_batch(&current, admissions);
+    }
+}
+
 fn interrupt_pressed(
     svc: &ServiceContext,
     tab: &str,
@@ -276,7 +370,16 @@ fn interrupt_pressed(
         return Ok(InterruptOutcome::NoTurn);
     }
     crate::async_runtime::block_on(async {
-        let session = engine::ensure(svc, tab).await?;
+        // Use a live ready session directly so Stop never wakes queued sends before taking gate.
+        let (session, ensured_for_stop) = match super::super::user_delivery::ready_session(svc, tab)
+        {
+            Some(session) => (session, false),
+            None => (engine::ensure_for_stop(svc, tab).await?, true),
+        };
+        // Declared before `permit` so `permit` drops first on every exit before waking queued sends.
+        let mut deferred_wake = DeferredEnsureWake::new(svc, tab, ensured_for_stop);
+        #[cfg(test)]
+        before_gate_acquire(tab).await;
         let Ok(permit) = tokio::time::timeout(super::GATE_WAIT, session.gate.acquire()).await
         else {
             return Ok(InterruptOutcome::Pending);
@@ -301,22 +404,23 @@ fn interrupt_pressed(
         }
         let turn_started_at_ms = session.state.lock().active_turn_started_at_ms;
         let before_first = before_first_turn(svc, &session, &context);
-        let had_turn = !target.turns.is_empty() || before_first;
+        let compaction_generation = session
+            .compaction
+            .lock()
+            .compacting_generation(context.epoch);
+        let had_compaction = compaction_generation.is_some();
+        let had_turn = !target.turns.is_empty() || before_first || had_compaction;
         if !had_turn && idle_queued_sends_active(svc, tab) {
-            if let Some(allowed) = press.as_ref().map(|press| &press.sends) {
+            if let Some(at_press) = press.as_ref() {
                 let store = &svc.pending_delivery_payloads.user_sends;
-                match store.withdraw_queued_on_idle_stop(tab, allowed) {
-                    Ok(Some(record)) => {
-                        let was_requeued = record.requeued_after_stop;
-                        let mut withdrawn = vec![record];
-                        if was_requeued {
-                            withdrawn.extend(
-                                store
-                                    .withdraw_requeued_on_second_stop(tab)
-                                    .unwrap_or_default(),
-                            );
-                        }
-                        if session.state.lock().mid_turn_input {
+                match store.stop_idle_queue(tab, &at_press.sends, |record| {
+                    at_press
+                        .admissions
+                        .as_ref()
+                        .is_some_and(|admissions| admissions.includes(record))
+                }) {
+                    Ok(Some(decision)) => {
+                        if super::super::turn_requests::holds_busy_submits(&session) {
                             for held_id in
                                 store.hold_queued_envelopes_on_stop(tab).unwrap_or_default()
                             {
@@ -330,11 +434,16 @@ fn interrupt_pressed(
                                     );
                                 }
                             }
+                            super::super::user_delivery::record_stop_policy(
+                                svc,
+                                tab,
+                                context.thread_id.clone(),
+                            );
                         }
-                        for record in &withdrawn {
-                            drop(svc.chat_send_ledger.take_user_submit_claim(&record.send_id));
+                        if let IdleStopQueue::Withdrawn(send_id) = decision {
+                            drop(svc.chat_send_ledger.take_user_submit_claim(&send_id));
                             if let Some(status) = svc.chat_send_ledger.expire_owned_before_write(
-                                &record.send_id,
+                                &send_id,
                                 crate::service::chat_send_transaction::RPC_WITHDRAWN_UNREAD,
                             ) {
                                 svc.ui.emit(
@@ -344,8 +453,12 @@ fn interrupt_pressed(
                             }
                         }
                         let remaining_queued = store.head_queued_or_claimed_id(tab).is_some();
+                        if remaining_queued {
+                            mark_stop_batch(&session, &context, press.as_ref());
+                        }
                         drop(permit);
                         if remaining_queued {
+                            deferred_wake.disarm();
                             svc.wake_user_owner_on_state_change(tab);
                         }
                         return Ok(InterruptOutcome::Stopped {
@@ -389,22 +502,12 @@ fn interrupt_pressed(
                 before_first_sends,
             );
             let store = &svc.pending_delivery_payloads.user_sends;
-            for record in store
-                .withdraw_requeued_on_second_stop(tab)
-                .unwrap_or_default()
-            {
-                drop(svc.chat_send_ledger.take_user_submit_claim(&record.send_id));
-                if let Some(status) = svc.chat_send_ledger.expire_owned_before_write(
-                    &record.send_id,
-                    crate::service::chat_send_transaction::RPC_WITHDRAWN_UNREAD,
-                ) {
-                    svc.ui.emit(
-                        "chat-send-status",
-                        serde_json::to_value(status).unwrap_or_default(),
-                    );
-                }
-            }
-            if session.state.lock().mid_turn_input {
+            session
+                .state
+                .lock()
+                .tool_boundary
+                .consume_completion_flush();
+            if super::super::turn_requests::holds_busy_submits(&session) {
                 for held_id in store.hold_queued_envelopes_on_stop(tab).unwrap_or_default() {
                     if let Some(status) = svc
                         .chat_send_ledger
@@ -416,6 +519,11 @@ fn interrupt_pressed(
                         );
                     }
                 }
+                super::super::user_delivery::record_stop_policy(
+                    svc,
+                    tab,
+                    context.thread_id.clone(),
+                );
             }
         }
         let process = session
@@ -507,9 +615,76 @@ fn interrupt_pressed(
             Vec::new()
         };
         let tools = process.capture_tools().await;
+        let mut compaction_unconfirmed = false;
         let interrupted = async {
-            if target.turns.is_empty() && background {
+            if target.turns.is_empty() && background && !had_compaction {
                 return Ok(());
+            }
+            let can_interrupt_compaction_without_turn = had_compaction
+                && session
+                    .adapter
+                    .lock()
+                    .as_ref()
+                    .and_then(|adapter| adapter.agent_runtime())
+                    .is_some_and(|cap| {
+                        cap.interrupt
+                            .as_ref()
+                            .is_some_and(|interrupt| interrupt.before_first_turn)
+                    });
+            if had_compaction
+                && target.turns.is_empty()
+                && !before_first
+                && !can_interrupt_compaction_without_turn
+            {
+                // Provider cannot interrupt without a turn id; wait briefly for compaction to settle
+                // or expose a turn, then release the hold honestly rather than refusing Stop.
+                let deadline = tokio::time::Instant::now() + compaction_stop_wait();
+                let observed_turn = loop {
+                    if !session.compaction.lock().is_compacting(target.epoch) {
+                        break None;
+                    }
+                    let current = session.context.lock().clone();
+                    if current.epoch != target.epoch
+                        || current.binding_nonce != target.nonce
+                        || current.thread_id.as_deref() != Some(target.thread.as_str())
+                    {
+                        return Err(RuntimeFailure::Superseded);
+                    }
+                    if let Some(turn_id) = current.active_turn_id {
+                        break Some(turn_id);
+                    }
+                    tokio::select! {
+                        changed = changes.changed() => {
+                            if changed.is_err() {
+                                return Err(RuntimeFailure::Superseded);
+                            }
+                        }
+                        changed = ended.changed() => {
+                            if changed.is_err() || ended.borrow().is_some() {
+                                return Err(ended.borrow().clone().unwrap_or(RuntimeFailure::PipeEof));
+                            }
+                        }
+                        _ = tokio::time::sleep_until(deadline) => {
+                            compaction_unconfirmed = true;
+                            break None;
+                        }
+                    }
+                };
+                if let Some(turn_id) = observed_turn {
+                    if run_interrupt(svc, &session, &process, &target.thread, Some(turn_id))
+                        .await
+                        .is_err()
+                    {
+                        compaction_unconfirmed = true;
+                    }
+                }
+                return Ok(());
+            }
+            if had_compaction {
+                session
+                    .compaction
+                    .lock()
+                    .note_stopping(target.epoch, compaction_generation);
             }
             match run_interrupt(
                 svc,
@@ -522,6 +697,10 @@ fn interrupt_pressed(
             {
                 Ok(()) => {}
                 Err(RuntimeFailure::Refused(first_refusal)) => {
+                    if had_compaction && target.turns.is_empty() {
+                        compaction_unconfirmed = true;
+                        return Ok(());
+                    }
                     let Some(root_turn) = pre_start_root.as_deref() else {
                         return Err(RuntimeFailure::Refused(first_refusal));
                     };
@@ -573,15 +752,19 @@ fn interrupt_pressed(
                 }
                 Err(other) => return Err(other),
             }
-            wait(
-                svc,
-                &session,
-                &target,
-                &mut changes,
-                &mut ended,
-                Duration::from_secs(30),
-            )
-            .await
+            let wait_bound = if had_compaction && target.turns.is_empty() {
+                compaction_stop_wait()
+            } else {
+                Duration::from_secs(30)
+            };
+            match wait(svc, &session, &target, &mut changes, &mut ended, wait_bound).await {
+                Ok(()) => Ok(()),
+                Err(RuntimeFailure::Deadline) if had_compaction => {
+                    compaction_unconfirmed = true;
+                    Ok(())
+                }
+                Err(other) => Err(other),
+            }
         }
         .await;
         let degrade = |reason: RuntimeFailure| {
@@ -625,9 +808,44 @@ fn interrupt_pressed(
             let at = chrono::Utc::now().timestamp_millis().max(0) as u64;
             // Subscriber may already have appended the marker in memory; Stop still awaits its disk write.
             super::super::chat_markers::append(svc, &session, marker, at);
+            if had_compaction {
+                super::super::subscriber::compaction::finish_compacting_generation(
+                    svc,
+                    &session,
+                    target.epoch,
+                    compaction_generation,
+                    Some(RuntimeTurnDetail::Interrupted),
+                );
+                if compaction_unconfirmed {
+                    session.compaction.lock().mark_outcome_unknown(target.epoch);
+                    let still_held_by_turn =
+                        super::super::turn_requests::holds_submit(&session, "");
+                    let notice = if still_held_by_turn {
+                        "Compaction did not confirm cancellation when Stop was pressed; its outcome is unknown and the compaction request was not repeated. Queued messages are still waiting for the running turn; press Stop to interrupt the turn and send them."
+                    } else {
+                        "Compaction did not confirm cancellation when Stop was pressed; its outcome is unknown. Queued messages were released without repeating the compaction request."
+                    };
+                    super::super::subscriber::tell(
+                        svc,
+                        &session,
+                        &format!("compaction-stop-unconfirmed-{}", target.epoch),
+                        notice,
+                    );
+                }
+            }
+            mark_stop_batch(&session, &context, press.as_ref());
+        } else if had_compaction {
+            super::super::subscriber::compaction::finish_compacting_generation(
+                svc,
+                &session,
+                target.epoch,
+                compaction_generation,
+                Some(RuntimeTurnDetail::Interrupted),
+            );
         }
         drop(permit);
         if had_turn && ended {
+            deferred_wake.disarm();
             svc.wake_user_owner_on_state_change(tab);
         }
         if persist_interrupted {
@@ -784,7 +1002,8 @@ async fn wait(
             match state {
                 CompletionState::Complete
                     if !target.turns.is_empty()
-                        || !super::super::turn_requests::waiting(session, target.epoch) =>
+                        || (!super::super::turn_requests::waiting(session, target.epoch)
+                            && !session.compaction.lock().is_compacting(target.epoch)) =>
                 {
                     return Ok(())
                 }
@@ -841,6 +1060,55 @@ fn tool_settlement<T>(
             "Interrupted turn tool processes were not captured: {reason}"
         ))
     })
+}
+
+#[cfg(test)]
+type BeforeGateAcquireGate = (
+    tokio::sync::oneshot::Sender<()>,
+    tokio::sync::oneshot::Receiver<()>,
+);
+
+#[cfg(test)]
+static BEFORE_GATE_ACQUIRE: LazyLock<
+    Mutex<std::collections::HashMap<String, BeforeGateAcquireGate>>,
+> = LazyLock::new(Default::default);
+
+#[cfg(test)]
+struct BeforeGateAcquireGuard(String);
+
+#[cfg(test)]
+impl BeforeGateAcquireGuard {
+    fn install(
+        tab: &str,
+    ) -> (
+        Self,
+        tokio::sync::oneshot::Receiver<()>,
+        tokio::sync::oneshot::Sender<()>,
+    ) {
+        let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+        assert!(BEFORE_GATE_ACQUIRE
+            .lock()
+            .insert(tab.to_owned(), (entered_tx, release_rx))
+            .is_none());
+        (Self(tab.to_owned()), entered_rx, release_tx)
+    }
+}
+
+#[cfg(test)]
+impl Drop for BeforeGateAcquireGuard {
+    fn drop(&mut self) {
+        BEFORE_GATE_ACQUIRE.lock().remove(&self.0);
+    }
+}
+
+#[cfg(test)]
+async fn before_gate_acquire(tab: &str) {
+    let gate = BEFORE_GATE_ACQUIRE.lock().remove(tab);
+    if let Some((entered, release)) = gate {
+        let _ = entered.send(());
+        let _ = tokio::time::timeout(Duration::from_secs(10), release).await;
+    }
 }
 
 #[cfg(test)]
@@ -913,6 +1181,7 @@ pub(crate) fn runtime_stop_pending(svc: &ServiceContext, tab: &str) -> bool {
     let context = session.context.lock().clone();
     context.active_turn_id.is_some()
         || !context.active_turns.is_empty()
+        || session.compaction.lock().is_compacting(context.epoch)
         || super::super::turn_requests::written_pending(&session, &context)
         || !outstanding_claims(svc, &context).is_empty()
         || (idle_queued_sends_active(svc, tab)

@@ -91,6 +91,7 @@ impl HeartbeatView {
                 control_line: control_line(
                     &plan.control_loop.mode,
                     plan.control_loop.next_at,
+                    plan.control_loop.suspended_reason,
                     plan.control_loop
                         .fallback_reason
                         .map(|reason| reason.as_str()),
@@ -215,10 +216,15 @@ impl HeartbeatParts {
 pub(in crate::service_plan) fn control_line(
     mode: &crate::plan::ControlLoopMode,
     next_at: Option<u64>,
+    suspended: Option<crate::plan::CuratorSuspension>,
     fallback: Option<&str>,
 ) -> String {
+    let schedule = match suspended {
+        Some(reason) => format!("suspended ({reason:?})"),
+        None => format!("next {next_at:?}"),
+    };
     format!(
-        "control loop: {mode:?}, next {next_at:?}{}",
+        "control loop: {mode:?}, {schedule}{}",
         fallback
             .map(|reason| format!(", fallback: heartbeat ({reason})"))
             .unwrap_or_default()

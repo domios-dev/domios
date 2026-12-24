@@ -48,6 +48,10 @@ impl EmbedSchedule {
         self.rotation.len()
     }
 
+    pub fn contains(&self, id: &str) -> bool {
+        self.items.contains_key(id)
+    }
+
     #[cfg(test)]
     pub fn remaining_chunks(&self, id: &str) -> usize {
         self.items.get(id).map_or(0, |item| item.chunks.len())

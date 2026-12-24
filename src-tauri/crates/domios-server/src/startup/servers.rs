@@ -365,6 +365,7 @@ pub(crate) fn start_servers(
             .start_curator_events()
             .expect("Curator runtime registration");
         cron::scheduler::start(cron_state.clone(), cron_wake.clone(), service_state.clone());
+        service_state.reconcile_plugin_schedules();
     }
     let sentinel_clock: cron::clock::SharedClock = test_clock
         .clone()

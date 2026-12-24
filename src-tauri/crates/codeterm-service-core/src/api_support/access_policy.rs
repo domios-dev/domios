@@ -482,6 +482,15 @@ pub fn is_local_only_path(path: &str) -> bool {
         || path == "/api/agents/reparent"
         || matches!(
             path,
+            "/api/usage/quality/record"
+                | "/api/usage/overview"
+                | "/api/usage/compare"
+                | "/api/usage/audit"
+                | "/api/usage/ledger/clean-history"
+                | "/api/usage/unit/new"
+        )
+        || matches!(
+            path,
             "/api/cli/rpc"
                 | "/api/model-providers"
                 | "/api/mesh/link"

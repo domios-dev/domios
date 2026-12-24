@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { chatLayoutScrollTarget, shouldCaptureChatAnchor } from "./chatScrollDecisions";
 import { chatViewportModeAfterScroll } from "./chatViewport";
-import { captureChatAnchor, chatAnchorIdentities, chatRevealIndex, resolveChatAnchorIndex, resolveChatAnchorTop } from "./chatAnchorModel";
+import { captureChatAnchor, chatAnchorIdentities, chatRevealIndex, resolveChatAnchorIndex, resolveChatAnchorTop, resolveChatPrependAnchorTop } from "./chatAnchorModel";
 import { captureChatContentAnchor } from "./chatScrollAnchor";
 
 describe("chat anchor identity and pixels", () => {
@@ -37,6 +37,12 @@ describe("chat anchor identity and pixels", () => {
     for (const [index, row] of after.entries()) {
       expect(row.contentTop - nextScrollTop).toBe(before[index].contentTop - scrollTop);
     }
+  });
+  it("uses the original anchor when a prepend drops the preferred following row", () => {
+    const [first, second] = chatAnchorIdentities([{ id: "first" }, { id: "second" }]);
+    const anchor = { ...first, offset: -20, below: { ...second, offset: 100 } };
+    expect(resolveChatPrependAnchorTop([{ ...first, top: 562 }, { ...second, top: 780 }], anchor)).toBe(680);
+    expect(resolveChatPrependAnchorTop([{ ...first, top: 562 }], anchor)).toBe(582);
   });
   const identities = chatAnchorIdentities([{ id: "range-a", sourceMessageId: "duplicate" }, { id: "range-b", sourceMessageId: "duplicate" }, { id: "range-c" }]);
   it("captures the first intersecting row with its viewport offset", () => {

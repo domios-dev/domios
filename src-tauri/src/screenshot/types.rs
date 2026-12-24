@@ -390,7 +390,7 @@ pub(crate) fn crop_rgba_and_encode_png(
         let dst_start = row * dst_stride;
         cropped[dst_start..dst_start + dst_stride].copy_from_slice(&rgba[src_start..src_end]);
     }
-    let png = encode_rgba_png(&cropped, cw, ch, png::Compression::Fast)?;
+    let png = encode_rgba_png(&cropped, cw, ch)?;
     Ok(CroppedImage {
         rgba: cropped,
         width: cw,
@@ -413,27 +413,35 @@ pub(crate) fn crop_rgba_to_png(
     Ok(crop_rgba_and_encode_png(rgba, img_w, img_h, x, y, width, height)?.png)
 }
 
-fn encode_rgba_png(
-    rgba: &[u8],
-    width: u32,
-    height: u32,
-    compression: png::Compression,
-) -> Result<Vec<u8>, String> {
+fn encode_rgba_png(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>, String> {
+    let opaque = rgba.chunks_exact(4).all(|px| px[3] == 255);
     let mut out = Vec::new();
     {
         let mut encoder = png::Encoder::new(Cursor::new(&mut out), width, height);
-        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_color(if opaque {
+            png::ColorType::Rgb
+        } else {
+            png::ColorType::Rgba
+        });
         encoder.set_depth(png::BitDepth::Eight);
-        encoder.set_compression(compression);
-        if matches!(compression, png::Compression::Fast) {
-            encoder.set_filter(png::FilterType::NoFilter);
-        }
+        encoder.set_compression(png::Compression::Default);
+        encoder.set_adaptive_filter(png::AdaptiveFilterType::Adaptive);
         let mut writer = encoder
             .write_header()
             .map_err(|err| format!("PNG header encode failed: {err}"))?;
-        writer
-            .write_image_data(rgba)
-            .map_err(|err| format!("PNG pixel encode failed: {err}"))?;
+        if opaque {
+            let mut rgb = Vec::with_capacity((width as usize) * (height as usize) * 3);
+            for px in rgba.chunks_exact(4) {
+                rgb.extend_from_slice(&px[..3]);
+            }
+            writer
+                .write_image_data(&rgb)
+                .map_err(|err| format!("PNG pixel encode failed: {err}"))?;
+        } else {
+            writer
+                .write_image_data(rgba)
+                .map_err(|err| format!("PNG pixel encode failed: {err}"))?;
+        }
     }
     if out.len() > MAX_CAPTURE_PNG_BYTES {
         return Err("Screenshot exceeds size limit".into());
@@ -528,6 +536,81 @@ mod tests {
         let mut buf = vec![0u8; reader.output_buffer_size()];
         let info = reader.next_frame(&mut buf).unwrap();
         assert_eq!((info.width, info.height), (3, 2));
-        assert_eq!(&buf[0..4], &[20, 20, 99, 255]);
+        assert_eq!(info.color_type, png::ColorType::Rgb);
+        assert_eq!(&buf[0..3], &[20, 20, 99]);
+
+        rgba[((1 * width + 2) * 4 + 3) as usize] = 128;
+        let translucent = crop_rgba_to_png(&rgba, width, height, 2, 1, 3, 2).unwrap();
+        let decoder = png::Decoder::new(Cursor::new(translucent));
+        let mut reader = decoder.read_info().unwrap();
+        let mut buf = vec![0u8; reader.output_buffer_size()];
+        let info = reader.next_frame(&mut buf).unwrap();
+        assert_eq!(info.color_type, png::ColorType::Rgba);
+        assert_eq!(&buf[0..4], &[20, 20, 99, 128]);
+    }
+
+    #[test]
+    fn crop_rgba_to_png_compresses_ui_frame_losslessly_under_two_megabytes() {
+        let width = 1739u32;
+        let height = 1639u32;
+        let mut rgba = vec![0u8; (width as usize) * (height as usize) * 4];
+        for y in 0..height {
+            let row_offset = (y as usize) * (width as usize) * 4;
+            for x in 0..width {
+                let (r, g, b) = if y < 48 {
+                    let shade = 24u8.saturating_add(((x * 20) / width) as u8);
+                    (shade, shade.saturating_add(4), shade.saturating_add(10))
+                } else if x < 280 {
+                    if x == 279 || y % 36 == 0 {
+                        (48, 54, 61)
+                    } else if (20..240).contains(&x) && (y % 36) >= 12 && (y % 36) <= 22 {
+                        (201, 209, 217)
+                    } else {
+                        (22, 27, 34)
+                    }
+                } else {
+                    let card_y = y % 180;
+                    if (320..1680).contains(&x) && (20..150).contains(&card_y) {
+                        if card_y == 20 || card_y == 149 || x == 320 || x == 1679 {
+                            (56, 63, 72)
+                        } else if (344..1400).contains(&x)
+                            && (card_y % 20) >= 6
+                            && (card_y % 20) <= 13
+                            && ((x / 9) + (card_y / 20)) % 5 != 0
+                        {
+                            (230, 237, 243)
+                        } else {
+                            (28, 33, 40)
+                        }
+                    } else {
+                        (13, 17, 23)
+                    }
+                };
+                let idx = row_offset + (x as usize) * 4;
+                rgba[idx] = r;
+                rgba[idx + 1] = g;
+                rgba[idx + 2] = b;
+                rgba[idx + 3] = 255;
+            }
+        }
+
+        let png_bytes = crop_rgba_to_png(&rgba, width, height, 0, 0, width, height).unwrap();
+        assert!(
+            png_bytes.len() < 2 * 1024 * 1024,
+            "expected synthetic UI PNG under 2 MiB, got {} bytes",
+            png_bytes.len()
+        );
+
+        let decoder = png::Decoder::new(Cursor::new(png_bytes));
+        let mut reader = decoder.read_info().unwrap();
+        let mut decoded = vec![0u8; reader.output_buffer_size()];
+        let info = reader.next_frame(&mut decoded).unwrap();
+        assert_eq!((info.width, info.height), (width, height));
+        assert_eq!(info.color_type, png::ColorType::Rgb);
+        let decoded = &decoded[..info.buffer_size()];
+        assert_eq!(decoded.len(), (width as usize) * (height as usize) * 3);
+        for (px_rgba, px_rgb) in rgba.chunks_exact(4).zip(decoded.chunks_exact(3)) {
+            assert_eq!(&px_rgba[..3], px_rgb);
+        }
     }
 }

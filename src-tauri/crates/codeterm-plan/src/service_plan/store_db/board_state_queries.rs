@@ -76,6 +76,7 @@ struct BoardStateHeaderRow {
     mode: String,
     status: String,
     team_id: Option<String>,
+    owner_tab_id: Option<String>,
 }
 
 impl PlanDatabase {
@@ -94,7 +95,8 @@ impl PlanDatabase {
                 "SELECT coalesce(json_extract(header_json,'$._revision'),0),
                         updated_at, stride_count, stride_digest,
                         coalesce(json_extract(header_json,'$.mode'),'planning'),
-                        status, team_id
+                        status, team_id,
+                        json_extract(header_json,'$.owner.tab_id')
                  FROM plans WHERE id=?1",
                 [id],
                 |row| {
@@ -106,6 +108,7 @@ impl PlanDatabase {
                         mode: column(row, 4)?,
                         status: column(row, 5)?,
                         team_id: column(row, 6)?,
+                        owner_tab_id: column(row, 7)?,
                     })
                 },
             )
@@ -163,6 +166,7 @@ impl PlanDatabase {
             'next_at',json_extract(header_json,'$.control_loop.next_at'),
             'last_round',json_extract(header_json,'$.control_loop.last_round'),
             'fallback_reason',json_extract(header_json,'$.control_loop.fallback_reason'),
+            'schedule_error',json_extract(header_json,'$.control_loop.schedule_error'),
             'manual_run_requested',json(CASE WHEN json_extract(header_json,'$.control_loop.manual_run_requested') THEN 'true' ELSE 'false' END),
             'running',CASE WHEN json_type(header_json,'$.control_loop.running')='object' THEN json_object('number',json_extract(header_json,'$.control_loop.running.number')) END)
             FROM plans WHERE id=?1", [id], |row| column(row,0)).map_err(db_error)?;
@@ -201,6 +205,7 @@ impl PlanDatabase {
             mode,
             status,
             team_id,
+            owner_tab_id: header.owner_tab_id,
             value,
             complete,
         };

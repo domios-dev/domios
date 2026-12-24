@@ -85,7 +85,13 @@ function credentialFingerprint({ env, scope, fsPort, info, useSubscription }) {
  * Follows the sign-in the installed CLI would use. Only a sign-in next to an API key the person never
  * answered for stays open, because using that key would start costing money unasked.
  */
-export async function resolveAccountChoice({ env, scope, fsPort = fs, probe }) {
+export async function resolveAccountChoice({ env, scope, fsPort = fs, probe, signal }) {
+  const checkAccount = async (useSubscription) => {
+    signal?.throwIfAborted();
+    const info = await probe(useSubscription);
+    signal?.throwIfAborted();
+    return info;
+  };
   const declinableKey = keysFingerprint(env, scope);
   const selected = normalizeBillingMethod(scope.selectedBillingMethod);
   const binding = scope.billingBinding || SIGN_IN_BINDING;
@@ -119,21 +125,21 @@ export async function resolveAccountChoice({ env, scope, fsPort = fs, probe }) {
   };
 
   if (declined) {
-    const info = await probe(true);
+    const info = await checkAccount(true);
     if (selected === "subscription" && answer !== "rejected" && declinableKey
       && classifyAccountProbe(info, Boolean(info)).cliStatus === "signed_out") {
-      const paid = await probe(false);
+      const paid = await checkAccount(false);
       // Only the key is left. The choice stays with the subscription, so this asks and uses nothing.
       if (paid && classifyAccountProbe(paid, true).billingMode !== "unknown") return settle(paid, askable ? info : paid, false);
     }
     return settle(info, info, true);
   }
   if (!askable) {
-    const info = await probe(false);
+    const info = await checkAccount(false);
     return settle(info, info, false);
   }
-  const signIn = await probe(true);
-  const info = signIn ? await probe(false) : null;
+  const signIn = await checkAccount(true);
+  const info = signIn ? await checkAccount(false) : null;
   if (!info) return settle(null, null, false);
   const settled = settle(info, signIn, false);
   const source = String(info.apiKeySource ?? "").trim().toUpperCase();

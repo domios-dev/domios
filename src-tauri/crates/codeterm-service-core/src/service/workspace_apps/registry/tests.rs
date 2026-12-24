@@ -505,3 +505,157 @@ fn cleanup_selects_ended_or_missing_tab_scopes_only() {
         |_| false
     ));
 }
+
+#[test]
+fn orphan_stop_requires_general_or_manager_of_its_live_team() {
+    use super::super::scope::can_manage_orphaned_app;
+    assert!(can_manage_orphaned_app(true, None, None, false));
+    assert!(can_manage_orphaned_app(false, Some("a"), Some("a"), true));
+    assert!(!can_manage_orphaned_app(false, Some("a"), Some("a"), false));
+    assert!(!can_manage_orphaned_app(false, Some("a"), Some("b"), true));
+    assert!(!can_manage_orphaned_app(false, None, None, true));
+}
+
+#[test]
+fn team_app_survives_creator_close_and_stops_with_its_team() {
+    let (fixture, workspace_id, team_id, creator) = setup_team_fixture();
+    let svc = &fixture.service;
+    let registry = svc.workspace_apps();
+    let (member, manager) = {
+        let mut mux = svc.mux.write();
+        let member = mux.create_tab(&workspace_id).unwrap();
+        mux.get_tab_mut(&member).unwrap().team_id = Some(team_id.clone());
+        let manager = mux.create_tab(&workspace_id).unwrap();
+        let manager_tab = mux.get_tab_mut(&manager).unwrap();
+        manager_tab.team_id = Some(team_id.clone());
+        manager_tab.role = Some(codeterm_types::agent::roles::AgentRole::Manager);
+        manager_tab.role_profile = Some("orchestrator".into());
+        (member, manager)
+    };
+    let app = registry
+        .open(
+            svc,
+            Some(&creator),
+            OpenWorkspaceAppRequest {
+                title: Some("Team Draft".into()),
+                description: Some("Shared draft".into()),
+                icon: Some("box".into()),
+                scope: Some(AppScope::Team {
+                    team_id: team_id.clone(),
+                }),
+                workspace_id: Some(workspace_id),
+                html: Some("<h1>Draft</h1>".into()),
+                ..Default::default()
+            },
+            7686,
+        )
+        .unwrap();
+    let dir = registry.inner.lock().active[&app.app_id]
+        .ephemeral_dir
+        .clone()
+        .unwrap();
+    svc.mux
+        .write()
+        .close_tab_with_reason(
+            &creator,
+            crate::multiplexer::types::TabCloseReason::AgentRunEnded,
+        )
+        .unwrap();
+    svc.dispose_closed_surface_runtimes();
+    let guard = registry.inner.lock();
+    assert!(guard.active.contains_key(&app.app_id));
+    assert!(guard.order.contains(&app.app_id));
+    drop(guard);
+    assert!(dir.exists());
+    assert!(matches!(
+        registry.close(svc, Some(&member), &app.app_id),
+        Err(WorkspaceAppError::ControlledByAnotherTab { .. })
+    ));
+    {
+        let mux = svc.mux.read();
+        let guard = registry.inner.lock();
+        assert!(super::lifecycle::can_stop_instance(
+            &mux,
+            Some(&manager),
+            &guard.active[&app.app_id],
+            None,
+        ));
+    }
+    registry.close_team_apps(svc, &team_id);
+    assert!(!registry.inner.lock().active.contains_key(&app.app_id));
+    assert!(!dir.exists());
+}
+
+#[test]
+fn rebind_transfers_stop_authority_and_keeps_app_after_creator_closes() {
+    use crate::service::workspace_apps::types::BindWorkspaceAppRequest;
+
+    let (fixture, workspace_id, old_team, creator) = setup_team_fixture();
+    let svc = &fixture.service;
+    let registry = svc.workspace_apps();
+    let holder = svc.mux.write().create_tab(&workspace_id).unwrap();
+    let app = registry
+        .open(
+            svc,
+            Some(&creator),
+            OpenWorkspaceAppRequest {
+                title: Some("Draft".into()),
+                description: Some("Shared draft".into()),
+                icon: Some("box".into()),
+                html: Some("<h1>Draft</h1>".into()),
+                ..Default::default()
+            },
+            7686,
+        )
+        .unwrap();
+    let dir = registry.inner.lock().active[&app.app_id]
+        .ephemeral_dir
+        .clone()
+        .unwrap();
+    registry
+        .bind(
+            svc,
+            None,
+            &app.app_id,
+            BindWorkspaceAppRequest {
+                controller_tab_id: Some(holder.clone()),
+                scope: None,
+            },
+        )
+        .unwrap();
+    assert!(matches!(
+        registry.close(svc, Some(&creator), &app.app_id),
+        Err(WorkspaceAppError::ControlledByAnotherTab { .. })
+    ));
+    svc.mux
+        .write()
+        .close_tab_with_reason(
+            &creator,
+            crate::multiplexer::types::TabCloseReason::AgentRunEnded,
+        )
+        .unwrap();
+    svc.dispose_closed_surface_runtimes();
+    registry.close_team_apps(svc, &old_team);
+    assert!(registry.inner.lock().active.contains_key(&app.app_id));
+    assert!(dir.exists());
+    registry.close(svc, Some(&holder), &app.app_id).unwrap();
+    assert!(!dir.exists());
+}
+
+#[test]
+fn owner_deletes_saved_folder_with_damaged_or_missing_manifest() {
+    let (fixture, _, _, _) = setup_team_fixture();
+    let svc = &fixture.service;
+    let paths = super::super::paths::AppsPaths::from_service(svc);
+    for (slug, manifest) in [("broken-app", Some("{")), ("missing-manifest", None)] {
+        let dir = store::global_saved_app_dir(paths.root(), slug).unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        if let Some(contents) = manifest {
+            fs::write(dir.join(store::MANIFEST_FILE), contents).unwrap();
+        }
+        svc.workspace_apps()
+            .delete_saved(svc, None, None, slug)
+            .unwrap();
+        assert!(!dir.exists());
+    }
+}

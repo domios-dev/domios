@@ -174,8 +174,9 @@ impl MemManager {
         for id in ids {
             match self.embed_text_for(&id) {
                 Some(text) => {
-                    self.embed_queue.enqueue(id, text);
-                    queued += 1;
+                    if self.embed_queue.enqueue_if_absent(id, text) {
+                        queued += 1;
+                    }
                 }
                 None => {
                     let _ = self.store.clear_pending(&Self::write_context(), &id);
@@ -197,6 +198,7 @@ impl MemManager {
         let spawned = std::thread::Builder::new()
             .name("docs-vector-build".into())
             .spawn(move || {
+                let _ = codeterm_util::thread_priority::lower_current("docs-vector-build");
                 if let Err(error) =
                     crate::docs_source::reembed_vectors(&data_dir, &embedder, &sections)
                 {

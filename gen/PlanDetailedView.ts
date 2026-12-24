@@ -7,6 +7,7 @@ import type { PlanCanvas } from "./PlanCanvas";
 import type { PlanMode } from "./PlanMode";
 import type { PlanSectionView } from "./PlanSectionView";
 import type { PlanStatus } from "./PlanStatus";
+import type { PlanSummaryControlLoop } from "./PlanSummaryControlLoop";
 import type { PlanTaskMetadata } from "./PlanTaskMetadata";
 import type { PlannerRef } from "./PlannerRef";
 import type { PlanningState } from "./PlanningState";
@@ -15,7 +16,7 @@ import type { TagFacet } from "./TagFacet";
 import type { TaskCounts } from "./TaskCounts";
 import type { TaskGroup } from "./TaskGroup";
 
-export type PlanDetailedView = { sections: Array<PlanSectionView>, tasks: Array<PlanTaskMetadata>, task_window?: ListWindowView, task_counts: TaskCounts, revision: string, id: string, title: string, status: PlanStatus, project_path: string, canonical_project_path: string, created_at: number, updated_at: number, owner: OrchestratorRef, planner: PlannerRef | null, mode: PlanMode, planning_state: PlanningState, team_id: string | null,
+export type PlanDetailedView = { sections: Array<PlanSectionView>, tasks: Array<PlanTaskMetadata>, task_window?: ListWindowView, task_counts: TaskCounts, control_loop?: PlanSummaryControlLoop, revision: string, id: string, title: string, status: PlanStatus, project_path: string, canonical_project_path: string, created_at: number, updated_at: number, owner: OrchestratorRef, planner: PlannerRef | null, mode: PlanMode, planning_state: PlanningState, team_id: string | null,
 /**
  * The Team that closed while this plan was bound to it.
  */

@@ -76,7 +76,7 @@ try {
   if (result.error) throw result.error;
   if (result.status !== 0) process.exitCode = result.status ?? 1;
   else {
-    await synchronize(output, [chat, protocol]);
+    await synchronize(output, [chat, protocol, sdk]);
     await synchronize(path.join(root, chatOutput), [chat]);
     await synchronize(path.join(root, sdkOutput), [chat, sdk]);
   }

@@ -1,4 +1,6 @@
 import type { NormalizedChatMessage } from "@codeterm/chat-core";
+import { withLinkedSignal } from "../../lib/abortLink";
+import { REST_READ_TIMEOUT_MS } from "../../lib/restTimeoutPolicy";
 
 const MB = 1024 * 1024;
 export const CHAT_HISTORY_PAGE_BYTES = MB;
@@ -13,6 +15,26 @@ export const INITIAL_FILL_BYTES = SILENT_BYTES;
 /** The most one step reads, however thinly its rows are spread. */
 const STEP_PAGES = 64;
 const STEP_BYTES = STEP_PAGES * MB;
+
+export function readChatHistoryPage<T>(lifetime: AbortSignal, load: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  return withLinkedSignal([lifetime], async signal => {
+    signal.throwIfAborted();
+    let onAbort!: () => void;
+    const aborted = new Promise<never>((_, reject) => {
+      onAbort = () => reject(signal.reason);
+      signal.addEventListener("abort", onAbort, { once: true });
+    });
+    try {
+      // Native calls can ignore cancellation, so the reader must settle independently.
+      return await Promise.race([aborted, Promise.resolve().then(() => {
+        signal.throwIfAborted();
+        return load(signal);
+      })]);
+    } finally {
+      signal.removeEventListener("abort", onAbort);
+    }
+  }, REST_READ_TIMEOUT_MS);
+}
 
 export interface OlderChatPage {
   cursor: number;

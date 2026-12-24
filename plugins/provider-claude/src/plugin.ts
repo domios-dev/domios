@@ -5,6 +5,8 @@ import { ioFileTransaction } from "@codeterm/plugin-sdk";
 import { defineProviderIo, type IoExports } from "@codeterm/plugin-sdk";
 import { ioValue, type HostIoSteps } from "@codeterm/plugin-sdk";
 import { runPromptSteps } from "../../provider-shared/runPromptStep";
+import { runMcpConfig, type McpConfigRequest } from "../../provider-shared/mcpConfig";
+import { claudeMcpDialect } from "./mcpConfig";
 import { sessionRecords, type SessionRecordInput } from "../../provider-shared/sessionRecords";
 import { buildClaudeLaunchCommand, buildClaudeLaunchSpec, claudeShellProgram, hostOwnedLaunchArgs, starterPrompt } from "./launchSpec";
 
@@ -135,6 +137,7 @@ const plugin = {
   runtimeUsageAccounting: () => "runtime_turn" as const,
   parseUsageRecord,
   ...runPromptSteps(() => host.agentRun),
+  mcpConfig: (request: McpConfigRequest) => runMcpConfig(host, claudeMcpDialect, request),
   sessionResume: () => ({ exact: true }),
   checkForUpdate: checkClaudeUpdate,
   authStatusProbe,

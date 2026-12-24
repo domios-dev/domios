@@ -233,6 +233,18 @@ impl CronRunAuthority {
             tab.session_binding_nonce == self.binding_nonce && tab.pty_id == self.pty_id
         })
     }
+    /// Matches either the live PTY/runtime generation or its snapshot-restored
+    /// shell after a daemon restart where the original PTY did not survive.
+    pub(crate) fn matches_for_cleanup(
+        &self,
+        mux: &crate::multiplexer::state::MultiplexerState,
+    ) -> bool {
+        mux.get_tab(&self.tab_id).is_some_and(|tab| {
+            tab.session_binding_nonce == self.binding_nonce
+                && (tab.pty_id == self.pty_id
+                    || (tab.restored_from_snapshot && tab.pty_id.is_none()))
+        })
+    }
 }
 
 impl RunWatcherRegistry {

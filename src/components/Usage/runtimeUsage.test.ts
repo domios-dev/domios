@@ -30,7 +30,7 @@ assert.equal(runtimeLimitsSnapshot(limits,api).session_pct,null);
 const latest = {...snapshot, parsed_ok:true, captured_at:200, weekly_pct:11};
 assert.equal(latestUsageSnapshot({...latest,runtime_usage:[{...reading,account_id:"work"}]},"own","thread")?.weekly_pct,0);
 assert.equal(latestUsageSnapshot(latest,"own","thread")?.weekly_pct,11);
-assert.equal(latestUsageSnapshot({...latest,captured_at:50},"own","thread")?.weekly_pct,0);
+assert.equal(latestUsageSnapshot({...latest,captured_at:50},"own","thread")?.weekly_pct,11);
 assert.equal(latestUsageSnapshot({...latest,captured_at:100},"own","thread")?.weekly_pct,11);
 assert.equal(latestUsageSnapshot({...latest,runtime_usage:[{...reading,rate_limits:null,token_usage:{captured_at:300,value:{input_tokens:1,output_tokens:2}}}]},"own","thread")?.weekly_pct,11);
 assert.equal(latestUsageSnapshot({...latest,runtime_usage:[api]},"own","thread")?.session_pct,null);
@@ -50,7 +50,7 @@ const accountRow={provider:"fixture",captured_at:50,parsed_ok:true,session_pct:9
 assert.equal(accountUsageSnapshot(accountRow),accountRow,"an account with no runtime readings shows its own row");
 const older={...reading,tab_id:"older",rate_limits:{captured_at:90,value:[{window:"primary",usedPercent:1}]}};
 const borrowed=accountUsageSnapshot({...accountRow,runtime_usage:[older,reading]});
-assert.equal(borrowed?.session_pct,2,"the freshest subscription reading of the account wins, as on its own tabs");
+assert.equal(borrowed?.session_pct,9,"the account shows the same stored meter as its own tabs");
 const apiOnly={...reading,billing_mode:"api" as const};
 assert.equal(accountUsageSnapshot({...accountRow,runtime_usage:[apiOnly]})?.session_pct,9,"another tab's API-billed tokens never stand in for account limits");
 assert.equal(accountUsageSnapshot({...accountRow,parsed_ok:false,runtime_usage:[apiOnly]}),null);

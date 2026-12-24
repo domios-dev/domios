@@ -13,11 +13,25 @@ struct FakeRuntimeEngine {
     overlap: Option<(usize, Condvar)>,
 }
 
+/// Sibling stops read the mux briefly, so wait for the write lock instead of sampling it.
+/// A guard the close path held across the stops would never free it.
+fn assert_mux_lock_is_released(service: &ServiceContext) {
+    let mux = service.mux.clone();
+    let (acquired_tx, acquired) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        drop(mux.write());
+        let _ = acquired_tx.send(());
+    });
+    acquired
+        .recv_timeout(Duration::from_secs(5))
+        .expect("Team close must not hold the mux lock while member runtimes stop");
+}
+
 fn stop_runtime(service: &ServiceContext, tab_id: &str) -> Result<(), String> {
     let engine = service.host_extension::<FakeRuntimeEngine>().unwrap();
     assert_ne!(std::thread::current().id(), engine.close_thread);
     let mut stopped = engine.stopped.lock();
-    assert!(service.mux.try_write().is_some());
+    assert_mux_lock_is_released(service);
     assert!(engine.live.lock().remove(tab_id));
     stopped.push(tab_id.to_string());
     if let Some((expected, ready)) = &engine.overlap {

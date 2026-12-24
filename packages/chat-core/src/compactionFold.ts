@@ -18,6 +18,12 @@ function isCompactCommand(row: NormalizedChatMessage): boolean {
   return text === "/compact" || text.startsWith("/compact ");
 }
 
+export function followsCompactCommand(row: NormalizedChatMessage, previous: NormalizedChatMessage | undefined): boolean {
+  return isCompactionBoundary(row) && previous != null
+    && previous.sourceSessionId === row.sourceSessionId && previous.inheritedFromSessionId === row.inheritedFromSessionId
+    && isCompactCommand(previous);
+}
+
 function isLocalCommandStdout(row: NormalizedChatMessage): boolean {
   if (row.tagName === "local-command-stdout") return true;
   return row.type === "user" && !row.attachments?.length && LOCAL_COMMAND_STDOUT.test(row.content);

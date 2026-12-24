@@ -585,6 +585,7 @@ impl WorkspaceAppsRegistry {
             self.unregister_app_watch(app_id);
             return;
         };
+        let mut slot = self.watchers.lock();
         let generation = {
             let guard = self.inner.lock();
             let Some(entry) = guard.active.get(app_id) else {
@@ -592,7 +593,6 @@ impl WorkspaceAppsRegistry {
             };
             entry.watch_generation
         };
-        let mut slot = self.watchers.lock();
         if slot.is_none() {
             match AppWatchManager::start_live(
                 Arc::clone(&self.inner),

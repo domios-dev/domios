@@ -2,7 +2,7 @@ import type {OptionalWireFields} from "./wireViews";
 
 export type ExecConversationStep = import("./gen/ExecConversationStep").ExecConversationStep;
 
-export type ExecOpts = OptionalWireFields<import("./gen/ExecOpts").ExecOpts, "args" | "env" | "stdin" | "conversation" | "timeoutMs" | "detach" | "logFile">;
+export type ExecOpts = OptionalWireFields<import("./gen/ExecOpts").ExecOpts, "args" | "env" | "stdin" | "conversation" | "timeoutMs" | "detach" | "logFile"> & { cwd?: string };
 
 export type ExecResult = import("./gen/ExecResult").ExecResult;
 

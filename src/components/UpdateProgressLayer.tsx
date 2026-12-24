@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { useUpdate } from "../hooks/useUpdate";
 import { useMultiplexer } from "../store/multiplexer/hooks";
 import { createNoticePublisher } from "../lib/notices";
+import { installNotice } from "../lib/installFailure";
 import { updateNotice } from "../lib/updateNotice";
 import { updatePresentation } from "../lib/updatePresentation";
 import { RestoreStatePanel } from "./Terminal/RestoreStatePanel";
@@ -14,17 +15,18 @@ export function UpdateProgressLayer() {
   const { blocking, background, retry, title } = updatePresentation(status, installing, latestVersion);
   useEffect(() => {
     if (!toastOpen || !background) return;
+    const failure = retry && error ? installNotice(error) : null;
     const notice = updateNotice({
-      title,
-      body: retry ? "The update could not be completed." : "You can keep working. View download and preparation progress in Updates.",
-      failed: retry,
-      error,
-      latestVersion,
+      title: failure?.title ?? title,
+      body: retry ? "No reason was reported." : "You can keep working. View download and preparation progress in Updates.",
+      failed: failure?.retry ?? retry,
+      error: failure?.reason ?? error,
+      latestVersion: failure ? null : latestVersion,
     });
     createNoticePublisher({ upsertToast })({
       kind: "toast", id: "app-update", tabId: null, workspaceId: null,
-      title: notice.title, detail: notice.body, severity: notice.severity,
-      actions: notice.retry ? [{ label: "Retry", run: () => { void applyUpdate(); } }] : undefined,
+      title: notice.title, detail: notice.body, severity: notice.severity, persistent: notice.retry,
+      actions: notice.retry ? [{ label: "Try again", run: () => { void applyUpdate({ retry: true }); } }] : undefined,
     });
     dismissUpdateToast();
   }, [toastOpen, background, retry, title, error, latestVersion, upsertToast, dismissUpdateToast, applyUpdate]);

@@ -356,6 +356,16 @@ impl ServiceContext {
         {
             crate::flow_trace::record(&id, "spawn.task", target_tab, "", "prepared", None);
         }
+        // The brief is the spawner's message, so the pictures it names open in the new chat.
+        let spawner = self.mux.read().get_tab(target_tab).and_then(|tab| {
+            tab.spawned_by_tab_id
+                .clone()
+                .or_else(|| tab.parent_tab_id.clone())
+        });
+        if let Some(spawner) = spawner {
+            let sender = crate::service::messenger::MessageEnvelope::tab(String::new(), spawner);
+            self.record_image_grants(target_tab, &sender, body);
+        }
         let friend = self.neighbors().neighbor_spawn_friend_name(target_tab);
         let (text, pending) = self
             .ext::<std::sync::Arc<crate::service::reply_relay::ReplyRelayRegistry>>()

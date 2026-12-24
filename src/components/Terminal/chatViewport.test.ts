@@ -1,13 +1,18 @@
 import {
   chatViewportModeAfterScroll,
   chatScrollTopAfterPrepend,
+  chatNativeScrollTop,
+  chatScrollAnchorTop,
   clearPersistedChatScrollState,
   getPersistedChatScrollState,
   isChatViewportAtBottom,
+  isProgrammaticScrollWrite,
   nextChatViewportMode,
+  recordMountedScrollGeometry,
   setPersistedChatScrollState,
   shouldRestoreChatViewport,
   snapChatViewportToBottom,
+  writeChatScrollPosition,
 } from "./chatViewport";
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -15,6 +20,32 @@ function assert(condition: unknown, message: string): asserts condition {
 }
 
 const key = "tab:session";
+
+const scroller = { scrollTop: 420 } as HTMLElement;
+const initialNativeTop = chatNativeScrollTop(scroller);
+writeChatScrollPosition(scroller, 20, { before: 420, nativeBefore: 420 });
+assert(isProgrammaticScrollWrite(scroller), "the spacer fold is marked as a position correction");
+assert(chatNativeScrollTop(scroller) === initialNativeTop, "the native baseline survives the fold");
+scroller.scrollTop = 25;
+assert(!isProgrammaticScrollWrite(scroller), "the next downward step belongs to the reader");
+assert(chatNativeScrollTop(scroller) - initialNativeTop === 5, "paging and velocity see only the 5px downward step");
+
+const clamped = { scrollTop: 1299 } as HTMLElement;
+writeChatScrollPosition(clamped, 1951, { before: 1299, nativeBefore: 1951 });
+assert(chatNativeScrollTop(clamped) === 1951, "an extent clamp and its repair add no native distance");
+
+const fractionalGeometry = { scrollHeight: 950, clientHeight: 500, scrollTop: 450 };
+const fractional = fractionalGeometry as HTMLDivElement;
+recordMountedScrollGeometry(fractional, { scrollHeight: 950, clientHeight: 500, scrollTop: 450 });
+fractional.scrollTop = 440;
+assert(!isProgrammaticScrollWrite(fractional), "a step above an unchanged bottom belongs to the reader");
+fractionalGeometry.scrollHeight = 900;
+fractional.scrollTop = 399.5;
+assert(isProgrammaticScrollWrite(fractional), "the fractional bottom clamp is classified before direction sampling");
+assert(chatScrollAnchorTop(fractional, 399.5) === 440, "clamp recovery keeps the last native step after reconciliation");
+assert(chatNativeScrollTop(fractional) === 440, "the clamp adds no native movement");
+fractional.scrollTop = 399;
+assert(!isProgrammaticScrollWrite(fractional) && chatNativeScrollTop(fractional) === 439.5, "a later step is native again");
 
 assert(!shouldRestoreChatViewport(true, false, 0, key, ""), "empty activation waits for messages");
 assert(!shouldRestoreChatViewport(true, true, 1, key, ""), "loading activation waits for the session");
@@ -81,3 +112,23 @@ assert(chatViewportModeAfterScroll("detached", { scrollHeight: 8400, scrollTop: 
 assert(chatViewportModeAfterScroll("detached", { scrollHeight: 8400, scrollTop: 7999, clientHeight: 400 }, { scrollHeight: 8400, scrollTop: 8000, clientHeight: 400 }, true, false) === "detached", "reaching the bottom mid-gesture with pinning deferred never pins before settle");
 assert(chatViewportModeAfterScroll("detached", { scrollHeight: 8400, scrollTop: 7999, clientHeight: 400 }, { scrollHeight: 8400, scrollTop: 8000, clientHeight: 400 }, true, true) === "pinned", "settling at the bottom with pinning allowed reattaches");
 assert(chatViewportModeAfterScroll("pinned", { scrollHeight: 1000, scrollTop: 600, clientHeight: 400 }, { scrollHeight: 1000, scrollTop: 599.999, clientHeight: 400 }) === "pinned", "bottom rounding cannot detach the live tail");
+
+// Truncating dpr=1 scrollports round to the nearest integer pixel instead of flooring -1px on sub-pixel nudges.
+{
+  let top = 1000;
+  let sets = 0;
+  const flooringEl = {
+    scrollHeight: 5000,
+    clientHeight: 720,
+    ownerDocument: { defaultView: { devicePixelRatio: 1 } },
+    get scrollTop() { return top; },
+    set scrollTop(value: number) {
+      sets += 1;
+      top = Math.max(0, Math.min(Math.floor(value), 5000 - 720));
+    },
+  } as unknown as HTMLElement;
+  assert(writeChatScrollPosition(flooringEl, 1635.88, { before: 1000, nativeBefore: 1000 }) === 1636, "rounds .88 up to 1636 on flooring scrollport");
+  const setsBeforeNudge = sets;
+  assert(writeChatScrollPosition(flooringEl, 1635.85, { before: 1636, nativeBefore: 1636 }) === 1636, "sub-pixel -0.15px nudge stays at 1636 without flooring to 1635");
+  assert(sets === setsBeforeNudge, "sub-pixel no-op nudge skips DOM scrollTop write once quantization is known");
+}

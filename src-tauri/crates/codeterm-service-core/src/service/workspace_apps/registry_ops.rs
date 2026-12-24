@@ -310,6 +310,7 @@ impl WorkspaceAppsRegistry {
             created_temp_ephemeral,
             backend_fallback_dir,
         } = params;
+        let _launch = self.reserve_launch(&slug);
         let apps_paths = AppsPaths::from_service(svc);
         let data_dir = apps_paths.root();
         if !super::paths::paths_equal(data_dir, &initial_root) {
@@ -1144,6 +1145,7 @@ impl WorkspaceAppsRegistry {
         req: UninstallWorkspaceAppRequest,
     ) -> Result<SavedWorkspaceApp, WorkspaceAppError> {
         validate_slug(&req.slug)?;
+        builtin_apps::forbid_builtin_mutation(&req.slug, "uninstall")?;
         let resolved_scope = {
             let mux = svc.mux.read();
             scope::validate_and_resolve_scope(&mux, caller_tab_id, req.scope, true)?

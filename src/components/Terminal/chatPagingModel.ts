@@ -20,7 +20,8 @@ export function earlierMessageLabel(loaded: number, canBackfill: boolean): strin
 }
 
 /** How much history is still unread, so a step through a huge file shows that it moves. */
-export function historyProgressLabel(bytesLeft: number | null): string {
+export function historyProgressLabel(bytesLeft: number | null, waitingToReveal = false): string {
+  if (waitingToReveal) return "Earlier messages ready to show";
   const megabytes = Math.round((bytesLeft ?? 0) / (1024 * 1024));
   return megabytes > 0 ? `Loading earlier messages, ${megabytes} MB left` : "Loading earlier messages";
 }

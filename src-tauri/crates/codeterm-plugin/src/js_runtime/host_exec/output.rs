@@ -1,4 +1,5 @@
-use std::io::Read;
+use std::io::{BufRead, BufReader, Read};
+use std::sync::mpsc::Sender;
 use std::sync::Arc;
 
 use parking_lot::Mutex;
@@ -6,6 +7,60 @@ use parking_lot::Mutex;
 use super::protocol::{ExecOutputTooLarge, ExecResult};
 
 pub(super) const LIMIT: usize = 128 * 1024;
+/// A conversation's awaited replies may be far larger than its other output.
+const REPLY_LIMIT: usize = 4 * 1024 * 1024;
+
+/// Sends a conversation's stdout on line by line, within bounds: replies are kept up to
+/// [`REPLY_LIMIT`], anything else only while the total stays under [`LIMIT`].
+pub(super) fn forward_lines(pipe: impl Read, lines: &Sender<String>) {
+    let mut reader = BufReader::new(pipe);
+    let mut line = Vec::new();
+    let mut kept = 0usize;
+    loop {
+        line.clear();
+        match (&mut reader)
+            .take(REPLY_LIMIT as u64)
+            .read_until(b'\n', &mut line)
+        {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {
+                let text = String::from_utf8_lossy(&line).into_owned();
+                let room = if super::json_rpc_response_id(&text).is_some() {
+                    REPLY_LIMIT
+                } else {
+                    LIMIT
+                };
+                if kept.saturating_add(text.len()) > room {
+                    continue;
+                }
+                kept += text.len();
+                if lines.send(text).is_err() {
+                    break;
+                }
+            }
+        }
+    }
+}
+
+/// The last [`LIMIT`] bytes of a stream: a program says why it gave up at the end.
+/// A localised console's text is not UTF-8, so it is read as bytes and converted lossily.
+pub(super) fn tail_text(mut pipe: impl Read) -> String {
+    let mut kept = Vec::new();
+    let mut chunk = [0u8; 8192];
+    loop {
+        match pipe.read(&mut chunk) {
+            Ok(0) | Err(_) => break,
+            Ok(count) => {
+                kept.extend_from_slice(&chunk[..count]);
+                if kept.len() > 2 * LIMIT {
+                    kept.drain(..kept.len() - LIMIT);
+                }
+            }
+        }
+    }
+    kept.drain(..kept.len().saturating_sub(LIMIT));
+    String::from_utf8_lossy(&kept).into_owned()
+}
 
 #[derive(Default)]
 pub(super) struct Capture {

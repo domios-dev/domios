@@ -9,14 +9,14 @@ use codeterm_plugin::agent_runtime::*;
 use std::sync::Arc;
 
 #[path = "subscriber/compaction.rs"]
-mod compaction;
+pub(in crate::service::agent_runtime) mod compaction;
 pub(super) use compaction::CompactionState;
 
 #[path = "subscriber/apply.rs"]
 mod apply;
-pub(super) use apply::publish_events;
 #[cfg(test)]
 pub(super) use apply::publish_live_events;
+pub(super) use apply::{publish_events, publish_host_rows, publish_turn_reply};
 
 #[path = "subscriber/turn_lifecycle.rs"]
 mod turn_lifecycle;
@@ -315,6 +315,7 @@ pub fn start(
                 }
                 engine::publish(&svc, &context.tab_id, &session);
                 svc.emit_state_changed(MuxEmitCause::RuntimeSignal);
+                svc.request_curator_reconcile_for_tab(&context.tab_id);
             }
             let will_recover = !session.gate.is_closed()
                 && unexpected

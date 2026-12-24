@@ -5,7 +5,7 @@ import type { Tab, ApiConfig } from "../../../lib/types";
 import { roleKind, roleKindLabel } from "../../../lib/roleKind";
 import type { NeedsYouDeepLinks } from "../../Notifications/NeedsYouNotificationRow";
 import { ActivityFeed } from "../../Supporter/ActivityFeed";
-import { ActivityDots } from "../../shared/ActivityDots";
+import { WorkingIndicator } from "../../shared/WorkingIndicator";
 import { AnchoredPopover } from "../../shared/AnchoredPopover";
 import { ChecklistItemDetail } from "../../Sidebar/ChecklistItemDetail";
 import { ChecklistReadFailure } from "../../Sidebar/ChecklistReadFailure";
@@ -47,7 +47,7 @@ function UnderwayRow({ tab, task, view, plans, refs, deepLinks }: {
   return <li className="mc-underway-row">
     <span className="mc-underway-name"><button type="button" title={tab.title} disabled={!workspaceId || !deepLinks}
       onClick={() => { if (workspaceId) void deepLinks?.onSelectTab(workspaceId, tab.id); }}>{tab.title}</button>
-      <ActivityDots size="micro" tone="muted" active={tab.agent_state?.state === "working"} /></span>
+      <WorkingIndicator active={tab.agent_state?.state === "working"} label={`${tab.title} working`} /></span>
     <span className="mc-underway-kind" data-plain={roleKind(tab) === "worker"}>{roleKindLabel(tab)}</span>
     <button type="button" className="mc-underway-task" title={task?.name} disabled={!task || !refs.get(task.id)?.open}
       onClick={() => { if (task) refs.get(task.id)?.open?.(); }}>{task?.key ?? "–"}</button>
@@ -73,7 +73,7 @@ export function UnderwayBoardRow({ api, teamId, plans, refs, deepLinks }: {
       <CornerResizeGrip className="mc-underway-resize" aria-label="Resize activity and Underway; use arrow keys" {...handle} />
     </div>}
     <div className="mc-underway-frame" style={{ flexBasis: size ? `${size.width}px` : undefined, height: size ? `${size.height}px` : undefined }}>
-      <BoardPanel testId="mc-board-underway" title="Underway" meta={<span className="inline-flex items-center gap-1.5">{rows.length ? `${rows.length} with checklists` : null}<ActivityDots size="small" tone="muted" active={rows.some(({ tab }) => tab.agent_state?.state === "working")} /></span>}>
+      <BoardPanel testId="mc-board-underway" title="Underway" meta={<span className="inline-flex items-center gap-1.5">{rows.length ? `${rows.length} with checklists` : null}<WorkingIndicator active={rows.some(({ tab }) => tab.agent_state?.state === "working")} /></span>}>
         <div className="mc-underway-list">
           {rows.length ? <ol aria-label="Working agents">{rows.map(({ tab, task }) => <UnderwayRow key={tab.id} tab={tab} task={task} view={views.get(tab.id)} plans={plans} refs={refs} deepLinks={deepLinks} />)}</ol>
             : <div className="mc-underway-empty"><p>No agent in this team has a checklist yet.</p><p>Agents appear here as soon as they keep one.</p></div>}

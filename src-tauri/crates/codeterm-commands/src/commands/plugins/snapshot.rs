@@ -155,6 +155,12 @@ fn enrich_metadata(entry: &mut Metadata, dir: &std::path::Path, m: &Value, icon_
         if perm_on("agent_commands", "agentCommands") {
             granted.push("agent_commands");
         }
+        if perm_on("schedules", "schedules") {
+            granted.push("schedules");
+        }
+        if perm_on("signal_hints", "signalHints") {
+            granted.push("signal_hints");
+        }
         if perm_on("surfaces", "surfaces") {
             granted.push("surfaces");
         }
@@ -174,7 +180,7 @@ fn enrich_metadata(entry: &mut Metadata, dir: &std::path::Path, m: &Value, icon_
     let settings_schema = m
         .get("settingsSchema")
         .and_then(|v| v.as_str())
-        .and_then(|rel| std::fs::read_to_string(dir.join(rel)).ok())
+        .and_then(|rel| read_confined_schema(&dir, rel))
         .and_then(|t| serde_json::from_str::<Value>(&t).ok());
 
     entry.icon_svg = icon_svg.map(str::to_owned);
@@ -559,6 +565,43 @@ fn attach_load_errors(rows: &mut Vec<Value>, errors: Vec<PluginLoadError>) {
         .map(|row| serde_json::json!(row))
         .collect();
 }
+fn read_confined_schema(bundle: &std::path::Path, relative: &str) -> Option<String> {
+    const MAX_SCHEMA_BYTES: u64 = 256 * 1024;
+    let rel = std::path::Path::new(relative);
+    if relative.is_empty()
+        || !rel.is_relative()
+        || rel
+            .components()
+            .any(|component| !matches!(component, std::path::Component::Normal(_)))
+    {
+        return None;
+    }
+    let mut cur = bundle.to_path_buf();
+    for component in rel.components() {
+        cur.push(component);
+        if std::fs::symlink_metadata(&cur)
+            .ok()?
+            .file_type()
+            .is_symlink()
+        {
+            return None;
+        }
+    }
+    if !std::fs::symlink_metadata(&cur).ok()?.file_type().is_file() {
+        return None;
+    }
+    let canon_bundle = std::fs::canonicalize(bundle).ok()?;
+    let canon_target = std::fs::canonicalize(&cur).ok()?;
+    if !canon_target.starts_with(&canon_bundle) {
+        return None;
+    }
+    let meta = std::fs::metadata(&canon_target).ok()?;
+    if !meta.is_file() || meta.len() > MAX_SCHEMA_BYTES {
+        return None;
+    }
+    std::fs::read_to_string(&canon_target).ok()
+}
+
 #[cfg(test)]
 fn reconcile_update_availability(plugins: &mut Value, diff: &Value) {
     let mut typed = fixture_plugins(plugins);

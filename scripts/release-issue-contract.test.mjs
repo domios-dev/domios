@@ -39,6 +39,21 @@ test('a declared issue restated by its generated closing line is one reference',
   assert.deepEqual(JSON.parse(result.stdout).repository_issues.map(issue => issue.reference), ['domios-dev/domios#788']);
 });
 
+test('commit plan keys close nothing and malformed repository metadata still fails', () => {
+  const sha = 'a'.repeat(40);
+  const resolveCommit = body => contract(['resolve', '--commits-file', 'commits.json', '--prs-file', 'prs.json'], {
+    'commits.json': [{ sha, url: `https://github.com/domios-dev/domios/commit/${sha}`, body }],
+    'prs.json': [],
+  });
+  const internal = resolveCommit('Repository-Issue: COD-3843');
+  assert.equal(internal.status, 0, internal.stderr);
+  assert.deepEqual(JSON.parse(internal.stdout).repository_issues, []);
+
+  const malformed = resolveCommit('Repository-Issue: COD-3843extra');
+  assert.equal(malformed.status, 2);
+  assert.match(malformed.stderr, /malformed Repository-Issue metadata/);
+});
+
 test('a genuinely repeated declaration or closing line still fails', () => {
   for (const body of ['Repository-Issue: domios-dev/domios#788\nRepository-Issue: domios-dev/domios#788\n',
     'Closes #788\nCloses #788\n', 'Repository-Issue: domios-dev/domios#788\nCloses #788\nCloses #788\n']) {

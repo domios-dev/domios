@@ -8,7 +8,8 @@ export interface UpdateNoticeInput {
 
 export function updateNotice(input: UpdateNoticeInput) {
   return {
-    title: input.latestVersion ? `${input.title} v${input.latestVersion}` : input.title,
+    // A failure is about what is still running, so it names no newer version.
+    title: input.latestVersion && !input.failed ? `${input.title} v${input.latestVersion}` : input.title,
     body: input.error || input.body,
     severity: input.failed ? "Error" as const : "Info" as const,
     level: input.failed ? "failure" as const : "verbose" as const,

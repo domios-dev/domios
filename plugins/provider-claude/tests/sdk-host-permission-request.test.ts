@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
-import { createCanUseToolHandler } from "../sdk-host/controls.mjs";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { attachmentStagingReadDirs, createCanUseToolHandler } from "../sdk-host/controls.mjs";
 import { buildPermissionPromptEvent, buildRuntimeAnswerReply } from "../src/runtimePrompts";
 
 const RULE = { type: "addRules", behavior: "allow", destination: "localSettings", rules: [{ toolName: "Bash", ruleContent: "opaque run:*" }] };
@@ -90,5 +93,118 @@ for (const options of [
   assert.equal(careful.event.prompt.options[0].value, "reject_once");
   for (const decision of ["allow_once", "allow_always"]) assert.match(careful.value(decision), /:deliberate$/);
   assert.equal((await careful.answer(careful.value("allow_once"))).behavior, "allow");
+}
+
+// Read-only auto-allow for Domios staging folders (chat, images, files): Read allowed without prompting,
+// Write/Edit/Bash and traversal/symlinks escaping the folder still prompt, and explicit deny still wins.
+{
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "claude-staging-perm-"));
+  try {
+    const chatDir = path.join(root, "codeterm-chat");
+    const imagesDir = path.join(root, "codeterm-images");
+    const filesDir = path.join(root, "codeterm-files");
+    const outsideDir = path.join(root, "outside");
+    for (const dir of [chatDir, imagesDir, filesDir, outsideDir]) fs.mkdirSync(dir, { recursive: true });
+    const shot = path.join(chatDir, "shot.png");
+    const pasted = path.join(imagesDir, "paste.png");
+    const doc = path.join(filesDir, "spec.pdf");
+    const secret = path.join(outsideDir, "secret.txt");
+    for (const file of [shot, pasted, doc, secret]) fs.writeFileSync(file, "opaque");
+    const stagingDirs = [chatDir, imagesDir, filesDir];
+
+    const makeHandler = (sessionOverrides: Record<string, unknown> = {}) => {
+      const pendingControls = new Map<string, any>();
+      const controller = new AbortController();
+      const frames: any[] = [];
+      const session: any = {
+        sessionId: "s", permissionMode: "default", allowedTools: [], disallowedTools: [],
+        ...sessionOverrides,
+      };
+      const canUseTool = createCanUseToolHandler({
+        turnId: "t", controller, getSession: () => session, isClosed: () => false, pendingControls,
+        secrets: [], controlTimeoutMs: null, emit: (frame: any) => frames.push(frame), stagingDirs,
+      } as any);
+      return { canUseTool, pendingControls, controller, frames };
+    };
+
+    for (const mode of ["default", "acceptEdits", "plan", "auto"]) {
+      for (const file of [shot, pasted, doc]) {
+        const { canUseTool, frames } = makeHandler({ permissionMode: mode });
+        const decision = await canUseTool("Read", { file_path: file }, { toolUseID: "r1", autoModeUnchecked: mode === "auto" });
+        assert.equal(decision.behavior, "allow", `Read inside staging folder auto-allowed in ${mode}`);
+        assert.equal(frames.length, 0);
+      }
+    }
+
+    // Write, Edit, and Bash on staging folders still require user approval.
+    for (const [tool, input] of [
+      ["Write", { file_path: shot, content: "x" }],
+      ["Edit", { file_path: shot, old_string: "a", new_string: "b" }],
+      ["Bash", { command: `cat "${shot}"` }],
+    ] as const) {
+      const { canUseTool, pendingControls, controller } = makeHandler();
+      const pending = canUseTool(tool, input, { toolUseID: "w1" });
+      assert.equal(pendingControls.size, 1, `${tool} on staging file must prompt`);
+      controller.abort();
+      assert.equal((await pending).behavior, "deny");
+    }
+
+    // Traversal with '..' (both slash styles), missing file, relative path, outside path,
+    // other drive, UNC path, and the directory itself must prompt.
+    const otherDrive = process.platform === "win32"
+      ? `${chatDir[0].toUpperCase() === "Z" ? "Y" : "Z"}:\\codeterm-chat\\shot.png`
+      : "Z:\\codeterm-chat\\shot.png";
+    for (const escaping of [
+      `${chatDir}/../outside/secret.txt`,
+      `${chatDir}\\..\\outside\\secret.txt`,
+      path.join(chatDir, "link", "..", "secret.txt"),
+      path.join(chatDir, "missing.png"),
+      "codeterm-chat/shot.png",
+      "\\\\server\\share\\codeterm-chat\\shot.png",
+      "//server/share/codeterm-chat/shot.png",
+      otherDrive,
+      secret,
+      chatDir,
+    ]) {
+      const { canUseTool, pendingControls, controller } = makeHandler();
+      const pending = canUseTool("Read", { file_path: escaping }, { toolUseID: "e1" });
+      assert.equal(pendingControls.size, 1, `Read escaping/invalid path (${escaping}) must prompt`);
+      controller.abort();
+      assert.equal((await pending).behavior, "deny");
+    }
+
+    // Symlink inside staging pointing outside must prompt.
+    const escapeLink = path.join(chatDir, "escape-link.txt");
+    let symlinkCreated = false;
+    try {
+      fs.symlinkSync(secret, escapeLink);
+      symlinkCreated = true;
+    } catch {
+      // Windows without developer mode / symlink privilege skips symlink creation.
+    }
+    if (symlinkCreated) {
+      const { canUseTool, pendingControls, controller } = makeHandler();
+      const pending = canUseTool("Read", { file_path: escapeLink }, { toolUseID: "sym1" });
+      assert.equal(pendingControls.size, 1, "symlink escaping staging folder must prompt");
+      controller.abort();
+      assert.equal((await pending).behavior, "deny");
+    }
+
+    // Explicit user deny rule always wins over staging auto-allow.
+    {
+      const { canUseTool, frames } = makeHandler({ disallowedTools: ["Read"] });
+      const decision = await canUseTool("Read", { file_path: shot }, { toolUseID: "d1" });
+      assert.equal(decision.behavior, "deny");
+      assert.equal(frames.length, 0);
+    }
+
+    // Default staging dirs include exactly chat, images, files under os.tmpdir().
+    assert.deepEqual(
+      attachmentStagingReadDirs().map((dir) => path.basename(dir)),
+      ["codeterm-chat", "codeterm-images", "codeterm-files"],
+    );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 }
 console.log("permission requests: passed");

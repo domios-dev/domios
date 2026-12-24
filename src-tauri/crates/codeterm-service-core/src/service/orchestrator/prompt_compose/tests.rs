@@ -542,10 +542,17 @@ fn utility_guidance_reaches_managers_and_roleless_but_not_workers() {
                 .count(),
             1
         );
+        assert_eq!(
+            prompt
+                .matches(crate::prompts::UNIT_QUALITY_GUIDANCE.trim())
+                .count(),
+            1
+        );
     }
     let worker =
         super::role_onboarding_task(Some("opaque-task"), Some("Worker"), None, None).unwrap();
     assert!(!worker.contains(crate::prompts::UTILITY_TAB_GUIDANCE.trim()));
+    assert!(!worker.contains(crate::prompts::UNIT_QUALITY_GUIDANCE.trim()));
     assert!(crate::prompts::UTILITY_TAB_GUIDANCE.lines().count() <= 3);
 }
 

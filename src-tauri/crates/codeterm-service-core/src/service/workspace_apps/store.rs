@@ -196,7 +196,7 @@ pub fn write_manifest(dir: &Path, manifest: &SavedWorkspaceApp) -> Result<(), Wo
     Ok(())
 }
 
-fn read_saved_candidate(
+pub(super) fn read_saved_candidate(
     dir: &Path,
     slug: &str,
 ) -> Result<Option<SavedWorkspaceApp>, WorkspaceAppError> {
@@ -788,12 +788,23 @@ pub(super) fn save_url_app_with_admission(
     Ok(manifest)
 }
 
-fn remove_contained_app_dir(
+pub(super) fn contained_app_dir(
     apps_root: &Path,
     target_dir: &Path,
-) -> Result<bool, WorkspaceAppError> {
-    if !target_dir.exists() {
-        return Ok(false);
+) -> Result<Option<PathBuf>, WorkspaceAppError> {
+    match fs::symlink_metadata(target_dir) {
+        Ok(metadata) if metadata.file_type().is_dir() => {}
+        Ok(_) => {
+            return Err(WorkspaceAppError::Forbidden(
+                "Saved app path is not a directory".into(),
+            ));
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(WorkspaceAppError::Internal(format!(
+                "inspect app directory: {error}"
+            )));
+        }
     }
     let canonical_root = apps_root
         .canonicalize()
@@ -806,6 +817,16 @@ fn remove_contained_app_dir(
             "Saved app path escaped apps directory".into(),
         ));
     }
+    Ok(Some(canonical_target))
+}
+
+fn remove_contained_app_dir(
+    apps_root: &Path,
+    target_dir: &Path,
+) -> Result<bool, WorkspaceAppError> {
+    let Some(canonical_target) = contained_app_dir(apps_root, target_dir)? else {
+        return Ok(false);
+    };
     fs::remove_dir_all(&canonical_target)
         .map_err(|e| WorkspaceAppError::Internal(format!("delete saved app directory: {e}")))?;
     Ok(true)
@@ -814,15 +835,13 @@ fn remove_contained_app_dir(
 /// Removes the data and ephemeral directories a deleted app owned.
 pub fn delete_app_runtime_dirs(
     data_dir: &Path,
-    slug: Option<&str>,
+    slug: &str,
     app_ids: &[&str],
 ) -> Result<(), WorkspaceAppError> {
     let paths = AppsPaths::at(data_dir);
     let data_root = paths.apps_data_root();
-    if let Some(slug) = slug {
-        validate_slug(slug)?;
-        remove_contained_app_dir(&data_root, &data_root.join(slug))?;
-    }
+    validate_slug(slug)?;
+    remove_contained_app_dir(&data_root, &data_root.join(slug))?;
     for id in app_ids {
         // Legacy ids that are not one plain path segment never named a directory.
         let Ok(ephemeral) = paths.ephemeral_app_dir(id) else {
@@ -834,35 +853,40 @@ pub fn delete_app_runtime_dirs(
     Ok(())
 }
 
+pub(super) fn saved_app_delete_candidates(
+    data_dir: &Path,
+    slug: &str,
+    preferred_workspace_id: Option<&str>,
+) -> Result<Vec<(PathBuf, PathBuf)>, WorkspaceAppError> {
+    validate_slug(slug)?;
+    let mut candidates = vec![(
+        global_saved_apps_root(data_dir),
+        global_saved_app_dir(data_dir, slug)?,
+    )];
+    if let Some(ws) = preferred_workspace_id.filter(|s| !s.is_empty()) {
+        candidates.push((
+            legacy_saved_apps_root(data_dir, ws)?,
+            legacy_saved_app_dir(data_dir, ws, slug)?,
+        ));
+    }
+    for (_, root) in AppsPaths::at(data_dir).existing_workspace_apps_dirs() {
+        let target = root.join(slug);
+        if !candidates.iter().any(|(_, known)| known == &target) {
+            candidates.push((root, target));
+        }
+    }
+    Ok(candidates)
+}
+
 pub fn delete_saved_app_by_slug(
     data_dir: &Path,
     slug: &str,
     preferred_workspace_id: Option<&str>,
 ) -> Result<bool, WorkspaceAppError> {
-    validate_slug(slug)?;
     let mut removed = false;
-
-    let global_root = global_saved_apps_root(data_dir);
-    let global_target = global_saved_app_dir(data_dir, slug)?;
-    if remove_contained_app_dir(&global_root, &global_target)? {
-        removed = true;
+    for (root, target) in saved_app_delete_candidates(data_dir, slug, preferred_workspace_id)? {
+        removed |= remove_contained_app_dir(&root, &target)?;
     }
-
-    if let Some(ws) = preferred_workspace_id.filter(|ws| !ws.is_empty()) {
-        let legacy_root = legacy_saved_apps_root(data_dir, ws)?;
-        let legacy_target = legacy_saved_app_dir(data_dir, ws, slug)?;
-        if remove_contained_app_dir(&legacy_root, &legacy_target)? {
-            removed = true;
-        }
-    }
-
-    for (_, legacy_root) in AppsPaths::at(data_dir).existing_workspace_apps_dirs() {
-        let legacy_target = legacy_root.join(slug);
-        if legacy_target.exists() && remove_contained_app_dir(&legacy_root, &legacy_target)? {
-            removed = true;
-        }
-    }
-
     Ok(removed)
 }
 

@@ -5,9 +5,29 @@ use crate::artifact_directive::{
     scan_artifacts, scan_artifacts_with_provenance, untrusted_artifact_segments, ArtifactScan,
     HostArtifactProvenance,
 };
-use crate::html_preview::checked_path;
+use crate::html_preview::{checked_path, extension};
 use codeterm_types::agent::chat_types::ChatMsg;
 use codeterm_wire::envelope::MessageSegment;
+
+/// The formats a chat draws as a picture.
+pub(crate) fn is_shown_image(path: &Path) -> bool {
+    matches!(
+        extension(path).as_str(),
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg"
+    )
+}
+
+/// Pictures a message body names, as path keys. Who may grant them is the caller's decision.
+pub fn named_images(body: &str) -> HashSet<String> {
+    let scan = scan_artifacts(body, true);
+    let cards = scan.cards.into_iter().flat_map(|card| card.paths);
+    let mut paths = HashSet::new();
+    for path in cards.chain(scan.attachment_paths) {
+        insert(&mut paths, &path, None);
+    }
+    paths.retain(|key| is_shown_image(Path::new(key)));
+    paths
+}
 
 pub fn path_key(path: &Path) -> String {
     let value = path.to_string_lossy().replace('\\', "/");

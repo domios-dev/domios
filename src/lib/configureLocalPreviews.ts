@@ -1,6 +1,6 @@
 import { nativeBridge } from "./nativeBridge";
 import { isDsCanvasFilePath, type LocalArtifactKind } from "@codeterm/chat-core";
-import { configureHtmlFileLoader, configureImageEditor, configureLocalArtifactLoader, configureLocalArtifactOpener, configureMarkdownLocalFileOpener, configureMediaLeaseLoader, type LocalPreviewFile } from "@codeterm/chat-ui";
+import { configureHtmlFileLoader, configureImageEditor, configureLocalArtifactLoader, configureLocalArtifactOpener, configureMarkdownLocalFileOpener, configureMediaLeaseLoader, configureMediaSizeProbe, type LocalPreviewFile, type ProbedMedia } from "@codeterm/chat-ui";
 import { configureMediaInspector } from "../../packages/chat-ui/src/blocks/mediaInspector";
 import { planSidePanelStore } from "../components/Canvas/planSidePanelStore";
 import type { ChatDocument } from "../components/Terminal/chatDocuments";
@@ -32,7 +32,8 @@ const PREVIEW_TIMED_OUT = "This preview took too long to load. Try again.";
 const REFUSAL_MESSAGES: Record<string, string> = {
   preview_missing: "This file does not exist. It may have been moved or deleted.",
   preview_empty: "This file is empty.",
-  preview_outside: "This file is outside the folders this chat may show.",
+  preview_unshared: "No message here grants this file. Messages from other agents grant pictures only.",
+  preview_bad_path: "This is not a plain path on this machine's disk, so chats do not show it.",
   preview_private: "This file is private, so chats do not show it.",
   preview_linked: "This path goes through a link, so chats do not show it.",
   preview_unsupported: "This file cannot be previewed. Its format is not supported or it is damaged.",
@@ -134,6 +135,8 @@ export function configureLocalPreviews(): void {
   }
   configureHtmlFileLoader((path, tabId, canvas, signal) => measuredPreview(tabId, () => invoke<string>("read_html_preview_file", { path, tabId, ...(canvas ? { canvas } : {}) }, signal), signal));
   configureLocalArtifactLoader((path, kind, tabId, canvas, signal) => measuredPreview(tabId, () => invoke<LocalPreviewFile>("read_local_preview_file", { path, kind, tabId, ...(canvas ? { canvas } : {}) }, signal), signal));
+  // Older peers answer the check without `media`; their pictures keep the 16:9 box.
+  configureMediaSizeProbe(async (tabId, paths) => (await invoke<{ media?: ProbedMedia[] }>("check_local_preview_files", { paths, tabId, sizesOnly: true })).media ?? []);
   configureMediaLeaseLoader((tabId, path, signal) => measuredPreview(tabId, () => {
     const load = () => leaseMedia(tabId, path, signal);
     return tabId ? recoverPreview(tabId, load, signal) : load();

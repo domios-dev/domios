@@ -5,4 +5,8 @@ import type { AnalyticsGroupBy } from "./AnalyticsGroupBy";
 import type { AnalyticsRange } from "./AnalyticsRange";
 import type { AnalyticsScopeRequest } from "./AnalyticsScopeRequest";
 
-export type AnalyticsQuery = { range: AnalyticsRange, bucket: AnalyticsBucket, filters: AnalyticsFilters, group_by: AnalyticsGroupBy, scope: AnalyticsScopeRequest | null, };
+export type AnalyticsQuery = { range: AnalyticsRange, bucket: AnalyticsBucket, filters: AnalyticsFilters, group_by: AnalyticsGroupBy, scope: AnalyticsScopeRequest | null,
+/**
+ * The caller's opt-in: split signal units by Jev judgment and judge quality beside agent hints.
+ */
+jev_split?: boolean, };

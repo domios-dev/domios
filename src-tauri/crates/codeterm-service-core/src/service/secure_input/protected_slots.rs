@@ -5,6 +5,10 @@ use crate::secrets::{owner_of, SecretOwner};
 
 use super::{SecureInputError, SecureInputRegistry, MAX_PROTECTED_SLOTS};
 
+pub fn supports_vault_slot_agent_access(backend_id: &str) -> bool {
+    backend_id != "bitwarden"
+}
+
 pub fn is_reserved_vault_slot(name: &str) -> bool {
     let lower = name.trim().to_ascii_lowercase();
     lower.starts_with("domios.instance:")
@@ -185,6 +189,14 @@ impl SecureInputRegistry {
             self.try_mark_protected_vault_slot(trimmed)
                 .map_err(SecureInputError::Internal)?;
             Ok(false)
+        }
+    }
+
+    pub fn is_protected_vault_slot_in(&self, backend_id: &str, name: &str) -> bool {
+        if supports_vault_slot_agent_access(backend_id) {
+            self.is_protected_vault_slot(name)
+        } else {
+            is_always_owner_only_vault_slot(name)
         }
     }
 

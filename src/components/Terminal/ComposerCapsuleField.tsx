@@ -3,10 +3,10 @@ import { BusyState } from "../shared/BusyState";
 import { Pencil, RotateCw, TriangleAlert, X } from "lucide-react";
 import { AttachmentCapsule, capsuleTitle, CapsulePreview, LocalArtifactScope, capsuleLabelParts } from "@codeterm/chat-ui";
 import {
-  CAPSULE_GAP,
   CAPSULE_LEAD,
   CAPSULE_TRAIL,
   capsuleSegments,
+  capsuleTokenTail,
   labelChars,
   typedLabel,
   type CapsuleRegistry,
@@ -21,6 +21,7 @@ import { recordMarkedPath } from "./imageEditorStore";
 import { ImageMarkupDialog } from "./ImageMarkupDialog";
 import { canRetryUpload, uploadCardPresence } from "./attachmentUploadModel";
 import { useComposerMirror } from "./composerMirror";
+import { handleCapsuleBeforeInput } from "./useComposerCapsules";
 import type { ComposerUpload } from "./composerUploadModel";
 
 interface Hover {
@@ -48,7 +49,7 @@ function PaintedCapsule({ span, capsule, hovered, upload }: { span: CapsuleSpan;
         {/* The token keeps the textarea text's width (caret and selection stay true); the visible name is the
             same small capsule text as in a sent message. */}
         <span className="ct-capsule__fit" data-fit={capsuleTitle(capsule?.kind ?? "file", capsule?.displayName && /^[a-f\d]{16,}/i.test(name) ? capsule.displayName : name)}>{labelChars(name)}</span>
-        {detail && <span className="ct-capsule__detail">{labelChars(detail)}</span>}
+        {detail && <span className="ct-capsule__fit ct-capsule__fit--detail ct-capsule__detail" data-fit={detail}>{labelChars(detail)}</span>}
         {CAPSULE_TRAIL}
       </>}
     />
@@ -70,7 +71,7 @@ function UploadCard({ upload, span, onRemove, onRetry }: { upload: ComposerUploa
  * The composer textarea with its capsules painted on an inert mirror; the textarea keeps
  * editing, IME and undo while its own glyphs go transparent under the mirror.
  */
-export function ComposerCapsuleField({ tabId, value, registry, active, tabActive = true, textareaRef, marginPx, onRemove, onReplacePath, onRetry = () => {}, uploads = [], children }: {
+export function ComposerCapsuleField({ tabId, value, registry, active, tabActive = true, textareaRef, marginPx, onRemove, onReplacePath, onRetry = () => {}, uploads = [], isComposing, children }: {
   tabId: string;
   value: string;
   registry: CapsuleRegistry;
@@ -84,14 +85,26 @@ export function ComposerCapsuleField({ tabId, value, registry, active, tabActive
   children: ReactNode;
   uploads?: ComposerUpload[];
   onRetry?: (id: number) => void;
+  isComposing?: () => boolean;
 }) {
   const fieldRef = useRef<HTMLDivElement>(null);
   const mirrorRef = useRef<HTMLDivElement>(null);
   const cardRef = useRef<HTMLDivElement>(null);
+  const isComposingRef = useRef(isComposing);
+  isComposingRef.current = isComposing;
   const [hover, setHover] = useState<Hover | null>(null);
   const [drawing, setDrawing] = useState<ComposerCapsule | null>(null);
 
   useComposerMirror(textareaRef, mirrorRef, active);
+
+  // Shares the textarea lifecycle across expanded-editor remounts; React's onBeforeInput misses native deleteContent*.
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    const onBeforeInput = (event: globalThis.InputEvent) => handleCapsuleBeforeInput(el, event, Boolean(isComposingRef.current?.()));
+    el.addEventListener("beforeinput", onBeforeInput);
+    return () => el.removeEventListener("beforeinput", onBeforeInput);
+  }, [textareaRef]);
 
   useEffect(() => {
     if (!tabActive) setHover(null);
@@ -154,7 +167,7 @@ export function ComposerCapsuleField({ tabId, value, registry, active, tabActive
             ? segment.text
             : <Fragment key={segment.span.start}>
               <PaintedCapsule span={segment.span} capsule={segment.capsule} hovered={hover?.span.start === segment.span.start} upload={uploads.find(upload => upload.id === segment.capsule?.uploadId)} />
-              {segment.token.endsWith(CAPSULE_GAP) ? CAPSULE_GAP : null}
+              {capsuleTokenTail(segment.token) || null}
             </Fragment>))}
           {value.endsWith("\n") ? " " : null}
         </div>

@@ -20,6 +20,8 @@ mod background;
 mod orphans;
 mod os_background;
 #[cfg(any(windows, test))]
+mod parent_cache;
+#[cfg(any(windows, test))]
 mod selective;
 
 pub(in crate::service::agent_runtime) type NativeMember = native::Member;
@@ -28,7 +30,7 @@ pub(in crate::service::agent_runtime) type NativeMember = native::Member;
 pub(in crate::service::agent_runtime) use os_background::SelectedBackgroundChild;
 pub(in crate::service::agent_runtime) use os_background::{
     format_os_process_id, parse_os_process_id, wait_for_any_exit, ExitWaitCancel, HostMcpFilter,
-    OsBackgroundSnapshot, SelectedBackgroundProcess,
+    OsBackgroundSnapshot, SelectedBackgroundProcess, SnapshotFreshness,
 };
 
 /// The runtime process tree retained before a Stop, so tools it orphans can still be ended.

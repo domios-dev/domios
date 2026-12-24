@@ -13,12 +13,15 @@ type Handler = (event: { payload: unknown }) => void;
 
 let bridge: Bridge;
 let store: Store;
+let loadClientPageSelection: typeof import("../../lib/clientPageSelection").loadClientPageSelection;
 let saveClientPageSelection: typeof import("../../lib/clientPageSelection").saveClientPageSelection;
+let useFrontendApp: typeof import("../../lib/frontendUpdate/useFrontendApp").useFrontendApp;
 
 beforeAll(async () => {
   bridge = await import("../../lib/bridge");
   store = await import("./index");
-  ({ saveClientPageSelection } = await import("../../lib/clientPageSelection"));
+  ({ loadClientPageSelection, saveClientPageSelection } = await import("../../lib/clientPageSelection"));
+  ({ useFrontendApp } = await import("../../lib/frontendUpdate/useFrontendApp"));
 });
 
 const tab = (id: string) => ({ id, pty_id: null, title: id, cwd: null }) as unknown as Tab;
@@ -63,7 +66,7 @@ async function settle(turns = 40) {
   for (let i = 0; i < turns; i++) await act(async () => { await Promise.resolve(); });
 }
 
-async function mountPage(daemon: ReturnType<typeof createDaemon>) {
+async function mountPage(daemon: ReturnType<typeof createDaemon>, opts?: { withFrontendApp?: boolean }) {
   bridge.__setInvokeForTest(daemon.invoke);
   bridge.__setListenForTest(daemon.listen);
   const holder: { state: ExtendedState | null; actions: MultiplexerActionsContextType | null } = { state: null, actions: null };
@@ -72,9 +75,28 @@ async function mountPage(daemon: ReturnType<typeof createDaemon>) {
     holder.actions = store.useMultiplexer();
     return null;
   }
+  function ProbeWithFrontendApp() {
+    const state = store.useMuxState() as ExtendedState;
+    const actions = store.useMultiplexer();
+    holder.state = state;
+    holder.actions = actions;
+    useFrontendApp({
+      pageSnapshot: { workspaces: state.workspaces, tabs: state.tabs, active_workspace_id: state.active_workspace_id },
+      generation: state.generation,
+      workspaceId: state.active_workspace_id,
+      tabId: state.active_workspace_id ? state.activeTabIds[state.active_workspace_id] ?? null : null,
+      userNavigated: state.selectionNavigated === true,
+      hasWorkspace: (id) => state.workspaces.some((ws) => ws.id === id),
+      hasTab: (id) => !!state.tabs[id],
+      selectWorkspace: actions.setActiveWorkspace,
+      selectTab: actions.setActiveTab,
+    });
+    return null;
+  }
   const root = createRoot(document.createElement("div"));
   mounted.push(root);
-  await act(async () => root.render(createElement(store.MultiplexerProvider, null, createElement(Probe))));
+  const child = opts?.withFrontendApp ? ProbeWithFrontendApp : Probe;
+  await act(async () => root.render(createElement(store.MultiplexerProvider, null, createElement(child))));
   await settle();
   return { state: () => holder.state!, actions: () => holder.actions! };
 }
@@ -116,6 +138,22 @@ describe("a reload restore lands behind the user's navigation", () => {
     expect(page.state().active_workspace_id).toBe("ws-a");
     expect(page.state().activeTabIds["ws-a"]).toBe("a2");
     expect(page.state().focused_tab_id).toBe("a2");
+    expect(daemon.selections).toEqual([{ workspaceId: "ws-a", tabId: "a2" }]);
+  });
+
+  it("keeps a post-reload click when useFrontendApp reconciles after the first authoritative snapshot", async () => {
+    saveClientPageSelection({ workspaceId: "ws-b", tabId: "b1" });
+    const daemon = createDaemon();
+    const page = await mountPage(daemon, { withFrontendApp: true });
+    await act(async () => page.actions().setActiveTab("ws-a", "a2"));
+    expect(loadClientPageSelection()).toEqual({ workspaceId: "ws-a", tabId: "a2" });
+    expect(daemon.selections).toEqual([]);
+    daemon.land();
+    await settle();
+    expect(page.state().active_workspace_id).toBe("ws-a");
+    expect(page.state().activeTabIds["ws-a"]).toBe("a2");
+    expect(page.state().focused_tab_id).toBe("a2");
+    expect(loadClientPageSelection()).toEqual({ workspaceId: "ws-a", tabId: "a2" });
     expect(daemon.selections).toEqual([{ workspaceId: "ws-a", tabId: "a2" }]);
   });
 });

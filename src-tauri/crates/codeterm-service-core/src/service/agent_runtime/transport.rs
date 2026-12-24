@@ -11,9 +11,12 @@ use serde_json::Value;
 use std::sync::Arc;
 
 pub(in crate::service) mod image_input;
-use image_input::prepare_image_input;
+use image_input::prepare_turn_input;
 
 const REJECTED_BEFORE_WRITE: &str = "runtime_rejected_before_write";
+
+#[cfg(test)]
+pub(in crate::service::agent_runtime) struct TestSerializedInputLimit(pub usize);
 
 /// The provider failed the turn before any frame reached the runtime, so holding the send would only repeat it.
 pub(crate) fn rejected_before_write(error: &DeliveryError) -> bool {
@@ -182,66 +185,21 @@ fn send_inner(
 }
 
 fn turn_input(text: &str) -> TurnInput {
-    use codeterm_types::agent::chat_types::ChatAttachment;
-    use codeterm_wire::envelope::{parse_envelope, MessageSegment};
-
-    fn collect(segments: Vec<MessageSegment>, attachments: &mut Vec<ChatAttachment>) {
-        for segment in segments {
-            match segment {
-                MessageSegment::Attachment { kind, path, .. }
-                    if (kind == "image" || kind == "voice") && !path.is_empty() =>
-                {
-                    if attachments
-                        .iter()
-                        .any(|item| item.path.as_ref() == Some(&path))
-                    {
-                        continue;
-                    }
-                    let mime_type =
-                        crate::service::tab_transport_chat::attachments::attachment_mime_type(
-                            &kind, &path,
-                        );
-                    attachments.push(ChatAttachment {
-                        id: format!("attachment:{path}"),
-                        mime_type: mime_type.into(),
-                        path: Some(path),
-                        ..Default::default()
-                    });
-                }
-                MessageSegment::Frame { segments, .. } => collect(segments, attachments),
-                _ => {}
-            }
-        }
-    }
-
-    let mut attachments = Vec::new();
-    collect(parse_envelope(text), &mut attachments);
     TurnInput {
         text: text.into(),
-        attachments,
+        attachments: Vec::new(),
     }
 }
 
 pub(in crate::service) fn runtime_input(
     classified: &crate::service::messenger::AgentInput,
 ) -> Result<TurnInput, RuntimeFailure> {
-    use crate::service::messenger::{AgentInput, InputProvenance};
-    let rendered = classified.text();
+    use crate::service::messenger::AgentInput;
     match classified {
-        AgentInput::Launch(_) => Ok(TurnInput {
-            text: rendered.into_owned(),
-            attachments: Vec::new(),
-        }),
-        AgentInput::Framed(frame) if frame.provenance() == InputProvenance::Neighbor => {
-            Ok(TurnInput {
-                text: rendered.into_owned(),
-                attachments: Vec::new(),
-            })
-        }
         AgentInput::Shell(_) => Err(RuntimeFailure::Refused(
             "shell input cannot target a runtime agent".into(),
         )),
-        _ => Ok(turn_input(&rendered)),
+        _ => Ok(turn_input(&classified.text())),
     }
 }
 
@@ -343,6 +301,13 @@ pub(crate) async fn submit_loaded(
         .thread_id
         .clone()
         .ok_or_else(|| before_write(tab, RuntimeFailure::Superseded))?;
+    let digest_head = session.maps.lock().is_digest_head(send_id, &thread);
+    if !joins_turn && context.active_turn_id.is_some() && digest_head {
+        return Err(before_write(
+            tab,
+            RuntimeFailure::Refused(super::turn_requests::ACTIVE_TURN_HOLD.into()),
+        ));
+    }
     let pending = svc.chat_send_ledger.status(send_id).ok_or_else(|| {
         before_write(
             tab,
@@ -355,41 +320,25 @@ pub(crate) async fn submit_loaded(
     super::capture::validate_if_present(svc, tab, send_id)
         .map_err(|reason| before_write(tab, reason))?;
     engine::validate_binding(svc, &session).map_err(|error| before_write(tab, error))?;
-    let input = if input.attachments.is_empty() {
+    let local_image_paths = session
+        .adapter
+        .lock()
+        .as_ref()
+        .and_then(|adapter| adapter.agent_runtime())
+        .is_some_and(|cap| cap.local_image_paths);
+    let needs_prepare =
+        !input.attachments.is_empty() || (local_image_paths && input.text.contains("<domios"));
+    let input = if !needs_prepare {
         input
     } else {
-        let local_paths = session
-            .adapter
-            .lock()
-            .as_ref()
-            .and_then(|adapter| adapter.agent_runtime())
-            .is_some_and(|capability| capability.local_image_paths);
-        let svc_clone = svc.clone();
-        let tab_id = tab.to_string();
-        let submit_context = context.clone();
-        let thread = thread.clone();
-        let send_id = pending.send_id.clone();
-        crate::async_runtime::spawn_blocking(move || {
-            let pad_inbox = svc_clone
-                .ensure_agent_pad(&tab_id)
-                .ok()
-                .and_then(|pad| pad.inbox_directory().ok());
-            prepare_image_input(
-                input,
-                local_paths,
-                submit_context,
-                &thread,
-                &send_id,
-                pad_inbox.as_deref(),
-            )
-        })
-        .await
-        .map_err(|reason| RuntimeFailure::HookFailed(reason.to_string()))
-        .and_then(|result| result)
-        .map_err(|reason| DeliveryError::TabBusyRefused {
-            tab: tab.into(),
-            detail: format!("{REJECTED_BEFORE_WRITE}: {reason}"),
-        })?
+        crate::async_runtime::spawn_blocking(move || prepare_turn_input(input, local_image_paths))
+            .await
+            .map_err(|reason| RuntimeFailure::HookFailed(reason.to_string()))
+            .and_then(|result| result)
+            .map_err(|reason| DeliveryError::TabBusyRefused {
+                tab: tab.into(),
+                detail: format!("{REJECTED_BEFORE_WRITE}: {reason}"),
+            })?
     };
     engine::validate_binding(svc, &session).map_err(|error| before_write(tab, error))?;
     super::capture::validate_if_present(svc, tab, send_id)
@@ -403,13 +352,24 @@ pub(crate) async fn submit_loaded(
             return Err(before_write(tab, RuntimeFailure::Superseded));
         }
     }
-    if context.claimed_sends.len() >= MAX_RUNTIME_BATCH
-        || serde_json::to_vec(&input).map_or(true, |value| value.len() > MAX_RUNTIME_VALUE_BYTES)
-    {
+    if context.claimed_sends.len() >= MAX_RUNTIME_BATCH {
         return Err(before_write(
             tab,
-            RuntimeFailure::Refused("Runtime input or outstanding claim limit".into()),
+            RuntimeFailure::Refused("Runtime outstanding claim limit".into()),
         ));
+    }
+    let input_limit = MAX_RUNTIME_VALUE_BYTES;
+    #[cfg(test)]
+    let input_limit = svc
+        .try_ext::<TestSerializedInputLimit>()
+        .map_or(input_limit, |limit| limit.0);
+    if serde_json::to_vec(&input).map_or(true, |value| value.len() > input_limit) {
+        return Err(DeliveryError::TabBusyRefused {
+            tab: tab.into(),
+            detail: format!(
+                "{REJECTED_BEFORE_WRITE}: Runtime input exceeds the serialized size limit"
+            ),
+        });
     }
     if let Some(limit) = svc.tab_max_message_bytes(tab) {
         if input.text.len() > limit {
@@ -423,17 +383,22 @@ pub(crate) async fn submit_loaded(
             });
         }
     }
-    if let crate::service::messenger::AgentInput::Framed(frame) = &classified {
-        let mut maps = session.maps.lock();
-        // A digest head already recorded its own row before claim; preserve it across sync_active_turn.
-        let digest_head = maps.routed_input(&pending.send_id, &thread);
-        maps.sync_active_turn(&context);
-        if let Some(row) = digest_head {
-            maps.remember_routed_row(&pending.send_id, &thread, row)
-                .map_err(|reason| before_write(tab, RuntimeFailure::Refused(reason)))?;
-        } else {
-            maps.remember_routed_input(&pending.send_id, &thread, frame)
-                .map_err(|reason| before_write(tab, RuntimeFailure::Refused(reason)))?;
+    if matches!(&classified, crate::service::messenger::AgentInput::Human(_)) {
+        if let Some(lookalike_body) =
+            super::inbound::extract_single_owner_lookalike_body(&input.text)
+        {
+            let provider = session.provider.clone();
+            let thread_id = thread.clone();
+            let literal = input.text.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                super::inbound::record_single_owner_digest_lookalike(
+                    &provider,
+                    &thread_id,
+                    &lookalike_body,
+                    &literal,
+                );
+            })
+            .await;
         }
     }
     let origin = classified.work_origin();
@@ -447,23 +412,49 @@ pub(crate) async fn submit_loaded(
                 },
                 other => before_write(tab, other),
             })?;
-    if !svc.chat_send_ledger.bind_rpc_send(
-        &pending.send_id,
-        SendLiveBinding {
-            session_id: Some(thread.clone()),
-            binding_nonce: Some(context.binding_nonce.clone()),
-        },
-    ) {
-        return Err(DeliveryError::SubmitUnconfirmed {
-            tab: tab.into(),
-            detail: "Runtime send already claimed".into(),
+    engine::validate_binding(svc, session).map_err(|error| before_write(tab, error))?;
+    {
+        let mut current = session.context.lock();
+        if current.epoch != context.epoch
+            || current.binding_nonce != context.binding_nonce
+            || current.thread_id != context.thread_id
+        {
+            return Err(before_write(tab, RuntimeFailure::Superseded));
+        }
+        if !joins_turn && digest_head && current.active_turn_id.is_some() {
+            return Err(before_write(
+                tab,
+                RuntimeFailure::Refused(super::turn_requests::ACTIVE_TURN_HOLD.into()),
+            ));
+        }
+        let mut maps = session.maps.lock();
+        maps.sync_active_turn(&current);
+        if digest_head {
+            if !maps.activate_digest_head(&pending.send_id, &current) {
+                return Err(before_write(tab, RuntimeFailure::Superseded));
+            }
+        } else if let crate::service::messenger::AgentInput::Framed(frame) = &classified {
+            maps.remember_routed_input(&pending.send_id, &thread, frame)
+                .map_err(|reason| before_write(tab, RuntimeFailure::Refused(reason)))?;
+        }
+        if !svc.chat_send_ledger.bind_rpc_send(
+            &pending.send_id,
+            SendLiveBinding {
+                session_id: Some(thread.clone()),
+                binding_nonce: Some(context.binding_nonce.clone()),
+            },
+        ) {
+            return Err(DeliveryError::SubmitUnconfirmed {
+                tab: tab.into(),
+                detail: "Runtime send already claimed".into(),
+            });
+        }
+        current.claimed_sends.push(ClaimedSend {
+            send_id: pending.send_id.clone(),
+            thread_id: thread.clone(),
+            input: input.clone(),
         });
     }
-    session.context.lock().claimed_sends.push(ClaimedSend {
-        send_id: pending.send_id.clone(),
-        thread_id: thread.clone(),
-        input: input.clone(),
-    });
     let before_completion = session.completions.lock().sequence();
     let submitted_turn = context.active_turn_id.clone();
     let operation = submit_operation(&context, &thread, &pending.send_id, input);
@@ -518,17 +509,25 @@ pub(crate) async fn submit_loaded(
             }
             let opened_turn = if let Some(turn) = turn_id.filter(|_| !asynchronous_input) {
                 let mut current = session.context.lock();
-                if current.epoch == context.epoch
-                    && session.completions.lock().permits_receipt(
+                if current.epoch == context.epoch {
+                    let completions = session.completions.lock();
+                    if completions.permits_receipt(
                         &thread,
                         &turn,
                         current.active_turn_id.as_deref(),
                         submitted_turn.as_deref(),
                         before_completion,
-                    )
-                {
-                    current.active_turn_id = Some(turn.clone());
-                    (!joins_turn).then_some(turn)
+                    ) {
+                        current.active_turn_id = Some(turn.clone());
+                        (!joins_turn).then_some(turn)
+                    } else if !joins_turn
+                        && completions.sequence() > before_completion
+                        && completions.contains(&thread, &turn)
+                    {
+                        Some(turn)
+                    } else {
+                        None
+                    }
                 } else {
                     None
                 }
@@ -544,8 +543,15 @@ pub(crate) async fn submit_loaded(
                 );
             }
             let status = if open_until_evidence {
-                svc.chat_send_ledger
-                    .mark_rpc_queued_by_agent(&pending.send_id)
+                let withdraws = super::turn_requests::boundary::proves_withdrawal(session)
+                    || !super::turn_requests::boundary::has_tool_boundary(session);
+                if queued_by_agent && withdraws {
+                    svc.chat_send_ledger
+                        .mark_rpc_queued_by_agent(&pending.send_id)
+                } else {
+                    svc.chat_send_ledger
+                        .mark_rpc_awaiting_read(&pending.send_id)
+                }
             } else {
                 svc.chat_send_ledger.mark_rpc_accepted(&pending.send_id)
             };
@@ -863,7 +869,7 @@ pub fn snapshot(
 }
 
 mod pages;
-pub use pages::{transcript_page, TranscriptPage};
+pub use pages::{transcript_page, transcript_start_page, TranscriptPage, TranscriptStartPage};
 
 #[cfg(test)]
 mod tests;

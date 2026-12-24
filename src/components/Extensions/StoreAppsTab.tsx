@@ -286,9 +286,9 @@ export function StoreAppsTab({
     [items, selectedId],
   );
 
-  const reportDeleteError = useCallback((message: string | null) => {
+  const reportDeleteError = useCallback((error: unknown) => {
     setDragError(null);
-    setActionError(message ? { error: message, operation: "removing this app" } : null);
+    setActionError(error == null ? null : { error, operation: "deleting this app" });
   }, []);
 
   const reportForkError = useCallback((message: string | null) => {

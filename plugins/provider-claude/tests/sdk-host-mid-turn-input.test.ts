@@ -201,7 +201,6 @@ try {
     await declined(t.steer("a", { prompt: " /compact" }));
     await declined(t.steer("a", { turnId: "t0" }));
     await declined(t.steer("a", { hostTurnOrigin: LIMITED_PEER_ORIGIN }));
-    await assert.rejects(t.steer("a", { attachments: [{ id: "x", mimeType: "image/tiff", data: "AA==" }] }));
     assert.equal(t.written.length, 1);
     t.result([t.written[0].uuid]);
     await t.turn;
@@ -214,12 +213,13 @@ try {
     await t.mgr.close();
   }
 
-  // 7. An image rides with its message.
+  // 7. An image tag rides as path text only with no base64 image block.
   {
     const t = await runningTurn();
-    await t.steer("a", { attachments: [{ id: "x", mimeType: "image/png", data: "AA==" }] });
+    const prompt = 'check <domios type="attachment" kind="image" path="/tmp/shot.png" />';
+    await t.steer("a", { prompt, attachments: [{ id: "x", mimeType: "image/png", data: "AA==" }] });
     await flush();
-    assert.deepEqual(t.written[1].message.content.map((block: any) => block.type), ["image", "text"]);
+    assert.deepEqual(t.written[1].message.content, [{ type: "text", text: prompt }]);
     await t.mgr.close();
   }
 

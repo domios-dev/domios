@@ -75,3 +75,7 @@ plugins/provider-claude/tests/usage.test.ts:generic-api-key:20
 68261edd9ca57a7f049c1610a88021ec1366d80b:plugins/provider-claude/tests/sdk-host-review-notices.test.ts:aws-access-token:25
 3eee9088606ba26487c7e49abc527a4a5d8ef7a2:plugins/provider-claude/tests/sdk-host-review-notices.test.ts:aws-access-token:25
 plugins/provider-claude/tests/sdk-host-review-notices.test.ts:aws-access-token:25
+
+# Synthetic key in the MCP secret masking test; never a real credential.
+4fb1b1ee333ec0532b456648e9763bace81769a4:plugins/provider-shared/tests/mcpConfig.test.ts:generic-api-key:9
+plugins/provider-shared/tests/mcpConfig.test.ts:generic-api-key:10

@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import type { MeshPeersResponse } from "./types";
 import { parseCompositeTabId } from "./remoteTabTransport";
-import { isRemoteMessageAttachmentRefusal, remoteChatState, type RemoteChatFailure, type RemoteChatPresence } from "./remoteChatState";
+import { isPeerRouteFailure, isRemoteMessageAttachmentRefusal, remoteChatState, type RemoteChatFailure, type RemoteChatPresence } from "./remoteChatState";
 
 interface Peer {
   name?: string;
@@ -45,9 +45,10 @@ export function updateRemoteChatPeers(response: MeshPeersResponse) {
   peers = next;
   loaded = true;
   if (!changed) return;
-  for (const [tabId] of failures) {
+  for (const [tabId, failure] of failures) {
     const id = parseCompositeTabId(tabId)?.peerId;
-    if (id && next.get(id)?.presence === "online" && previous.get(id)?.presence !== "online") failures.delete(tabId);
+    if (id && next.get(id)?.presence === "online" && previous.get(id)?.presence !== "online"
+      && !isPeerRouteFailure(failure)) failures.delete(tabId);
   }
   publish();
 }
@@ -66,9 +67,18 @@ export function remoteChatPeer(peerId?: string | null): Peer | undefined {
 
 export function setRemoteChatFailure(tabId: string, failure?: RemoteChatFailure) {
   if (isRemoteMessageAttachmentRefusal(failure)) return;
-  if (failure) failures.set(tabId, failure);
+  if (failure) {
+    const previous = failures.get(tabId);
+    if (previous && (previous.at > failure.at
+      || (isPeerRouteFailure(previous) && remoteChatState(undefined, failure) === "generic"))) return;
+    failures.set(tabId, failure);
+  }
   else if (!failures.delete(tabId)) return;
   publish();
+}
+
+export function recoverRemoteChatRoute(tabId: string) {
+  if (isPeerRouteFailure(failures.get(tabId))) setRemoteChatFailure(tabId);
 }
 
 export function clearPeerRemoteChatFailures(peerId: string) {

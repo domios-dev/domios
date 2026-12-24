@@ -2,7 +2,7 @@
 import type { Confidence } from "./Confidence";
 import type { DayActual } from "./DayActual";
 
-export type WeeklyProjection = { end_of_today_pct: number, end_of_cycle_pct: number, avg_weekday_spend: number, avg_weekend_spend: number,
+export type WeeklyProjection = { cycle_start_ms: number, cycle_end_ms: number, current_pct: number, end_of_today_pct: number, end_of_cycle_pct: number, avg_weekday_spend: number, avg_weekend_spend: number,
 /**
  * Per day-of-week projected spend (0=Sun..6=Sat). Lets the UI paint each
  * future day's bar with its own scale instead of one weekday average.

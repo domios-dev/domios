@@ -10,6 +10,7 @@ import { attachmentPathName, hasTaskStrides, parseMarker, splitTaskStrides } fro
 import { File, Image, Info, Mic, Play, Settings } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import { LinkifiedText, MarkdownLink, markdownUrlTransform } from "./MarkdownLink";
+import { MarkdownImage } from "./MarkdownImage";
 import remarkGfm from "remark-gfm";
 import { remarkBlockCachedParse, remarkCachedParse } from "./markdownParse";
 import { remarkBareDomains, remarkCodeMetadata } from "./remarkBareDomains";
@@ -489,7 +490,7 @@ function MarkdownProse({
           if (!localArtifacts && !/^data:image\/(?!svg\+xml)/i.test(source)) {
             return <span className="text-xs opacity-60">[external image omitted]</span>;
           }
-          return <img className="my-1 inline-block max-w-full rounded" loading="lazy" {...props} />;
+          return <MarkdownImage {...props} />;
         },
         a: ({ node: _node, ...props }) => (
           <MarkdownLink

@@ -25,16 +25,16 @@ impl SendRowClaim {
 
 pub(crate) fn jsonl_source_row(
     session: &str,
-    incarnation: &str,
+    file_id: &crate::service::tab_chat::registry::DurableFileId,
     position: TurnPosition,
 ) -> Option<SourceRowRef> {
-    if incarnation.is_empty() {
+    if file_id.is_empty() {
         return None;
     }
     Some(SourceRowRef {
         source_session_id: session.into(),
         record: SourceRecord::Jsonl {
-            incarnation: incarnation.into(),
+            incarnation: file_id.as_str().into(),
             record_start: position.record_start?,
             record_row: position.record_row,
         },
@@ -241,7 +241,9 @@ pub(crate) fn delivered_turn_confirmations(
             .range
             .incarnation
             .as_ref()
-            .is_none_or(|incarnation| incarnation.id.is_empty())
+            .is_none_or(|incarnation| {
+                incarnation.boot_id.as_str().is_empty() || incarnation.durable_id.is_empty()
+            })
     }) {
         return Vec::new();
     }
@@ -270,7 +272,7 @@ pub(crate) fn delivered_turn_confirmations(
                 let incarnation = provenance.range.incarnation.as_ref()?;
                 crate::service::chat_send_transaction::jsonl_source_row(
                     source_session_id,
-                    &incarnation.id,
+                    &incarnation.durable_id,
                     *position,
                 )
             })

@@ -4,7 +4,7 @@ import { useAgentDescriptor } from "../../lib/useAgentDescriptor";
 import { composerAttachmentError } from "./composerAttachmentAdmission";
 import { useLatestCallback } from "../../hooks/useLatestCallback";
 import { useConfig } from "../../hooks/useConfig";
-import { formatAttachmentMarker, type ChatSessionIntent } from "@codeterm/chat-core";
+import { attachmentKindForPath, formatAttachmentMarker, type ChatSessionIntent } from "@codeterm/chat-core";
 import { canSendDelayedMessage, keepHeldEmpty, sendCurrentDelayedMessage } from "./delayedMessageModel";
 import { TERMINAL_VIEWER_RECONNECTED_EVENT } from "../../lib/terminalViewerEvents";
 import { onResync } from "../../lib/resync";
@@ -12,6 +12,7 @@ import { createDelayedMessageFeed } from "./delayedMessageFeed";
 import {ProviderCapabilityBadge} from "./ProviderCapabilityBadge";
 import { cachedSlashCommands, slashCommandsEqual } from "../../lib/providerCapabilities";
 import { memo, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { TransientTabChatContext } from "./transientTabChat";
 import { ComposerBubbleRow } from "./ComposerBubbles";
 import { ComposerDock } from "./ComposerDock";
@@ -69,8 +70,8 @@ import { remoteDictationUnavailable } from "../../lib/transport/dictation";
 import { relayTarget } from "../../lib/webApi";
 import { ExpandedDictationStatus } from "./voice/DictationStatus";
 import { createSpaceDictationHold, SPACE_DICTATION_POP_MS } from "./voice/spaceDictationHold";
-import { DICTATION_ACTION, SCREENSHOT_ACTION } from "../../lib/mentionSources/actions";
-import { requestScreenshotCapture } from "../../lib/screenshot/screenshotCapability";
+import { DICTATION_ACTION, SCREEN_RECORDING_ACTION, SCREENSHOT_ACTION } from "../../lib/mentionSources/actions";
+import { requestScreenRecordingToggle, requestScreenshotCapture } from "../../lib/screenshot/screenshotCapability";
 import { useComposerActionEvents, useComposerMentionActionOptions } from "./useComposerActionEvents";
 import { canonicalMentionSlice, replaceMentionRange } from "./composerMentionTokens";
 import type { ComposerMention, MentionQuery } from "../../lib/composerMentions";
@@ -353,6 +354,23 @@ function ChatComposerImpl({
       if (document.activeElement !== textareaRef.current) focus();
     });
   }, []);
+  const closeExpandedEditor = () => {
+    const expanded = textareaRef.current;
+    const selection = expanded && {
+      start: expanded.selectionStart,
+      end: expanded.selectionEnd,
+      direction: expanded.selectionDirection,
+      value: expanded.value,
+    };
+    // Keep focus restoration in the dismiss gesture on mobile.
+    flushSync(() => setExpandedEditor(false));
+    const compactEditor = textareaRef.current;
+    if (!isActiveRef.current || !compactEditor || compactEditor === expanded) return;
+    compactEditor.focus({ preventScroll: true });
+    if (selection && compactEditor.value === selection.value) {
+      compactEditor.setSelectionRange(selection.start, selection.end, selection.direction ?? "none");
+    }
+  };
   const returnedVoiceRef = useRef<string[]>([]);
   const restoreText = useLatestCallback((portable: string) => {
     const restored = capsules.fromPortable(portable);
@@ -429,10 +447,11 @@ function ChatComposerImpl({
   const mentionPicker = useRef<ComposerMentionsHandle>(null);
   const mentionActionOptions = useComposerMentionActionOptions(config.keybindings);
   function pickMention(mention: ComposerMention, query: MentionQuery) {
-    if (mention.id === SCREENSHOT_ACTION) {
+    if (mention.id === SCREENSHOT_ACTION || mention.id === SCREEN_RECORDING_ACTION) {
       const editor = textareaRef.current;
       if (editor && editor.value === displayInput) replaceTextareaRange(editor, query.start, query.end, "", false);
-      requestScreenshotCapture({ tabId, source: "mention" });
+      if (mention.id === SCREENSHOT_ACTION) requestScreenshotCapture({ tabId, source: "mention" });
+      else requestScreenRecordingToggle({ tabId });
       return;
     }
     if (mention.id !== DICTATION_ACTION) { mentionTokens.insert(mention, query); return; }
@@ -454,7 +473,7 @@ function ChatComposerImpl({
   }, [capsules.uploads, promptSuggestion.consumeOnInput]);
   const attachScreenshotPath = useLatestCallback((path: string) => {
     promptSuggestion.consumeOnInput();
-    capsules.insert([{ path, kind: "image" }]);
+    capsules.insert([{ path, kind: attachmentKindForPath(path) }]);
   }, []);
   useComposerActionEvents({
     tabId, isActive, replacement: Boolean(replacement), liveLocked,
@@ -884,6 +903,7 @@ function ChatComposerImpl({
         onReplacePath={capsules.replacePath}
         uploads={capsules.uploads.uploads}
         onRetry={(id) => { void capsules.uploads.retry(id); }}
+        isComposing={() => compositionGate.active}
       >
         <span role="status" aria-live="polite" className="sr-only">{mentionTokens.announcement}</span>
         <ComposerTextInput
@@ -1136,7 +1156,7 @@ function ChatComposerImpl({
         {expandedEditor && isActive
           ? <ExpandedComposer
               anchorRef={shellRef}
-              onClose={() => setExpandedEditor(false)}
+              onClose={closeExpandedEditor}
               headerStatus={dictation.phase !== "idle" ? <ExpandedDictationStatus phase={dictation.phase} /> : undefined}
             >
               {composerActions}

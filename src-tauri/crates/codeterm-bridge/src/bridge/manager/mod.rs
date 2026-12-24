@@ -859,7 +859,7 @@ pub async fn inject_message(
         service => codeterm_wire::message_markers::Marker::new(service)
             .attr("user", &msg.user_id.to_string())
             .attr_opt("msg", msg_id.as_deref())
-            .payload(&body)
+            .payload(&codeterm_wire::domios::defuse_frames(&body))
             .build(),
     };
 

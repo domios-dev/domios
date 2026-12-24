@@ -18,18 +18,16 @@ pub(crate) fn own_files(
     caller: Option<&CallerIdentity>,
     origin: Option<&AuthenticatedOrigin>,
 ) -> OwnFiles {
-    let open = match caller {
-        Some(CallerIdentity::Local) => true,
-        Some(CallerIdentity::Tab(caller)) => caller.tab_id == tab,
-        Some(CallerIdentity::Peer { access_level, .. }) => {
-            matches!(access_level, AccessLevel::Full) && origin == Some(&AuthenticatedOrigin::Owner)
+    match caller {
+        Some(CallerIdentity::Local) => OwnFiles::Open,
+        Some(CallerIdentity::Tab(caller)) if caller.tab_id == tab => OwnFiles::Itself,
+        Some(CallerIdentity::Peer { access_level, .. })
+            if matches!(access_level, AccessLevel::Full)
+                && origin == Some(&AuthenticatedOrigin::Owner) =>
+        {
+            OwnFiles::Open
         }
-        _ => false,
-    };
-    if open {
-        OwnFiles::Open
-    } else {
-        OwnFiles::ReferencedOnly
+        _ => OwnFiles::ReferencedOnly,
     }
 }
 
@@ -46,7 +44,8 @@ fn code(error: &str) -> &'static str {
         _ => {}
     }
     match refusal_reason(error) {
-        "unreferenced" | "invalid_path" => "preview_outside",
+        "unreferenced" => "preview_unshared",
+        "invalid_path" => "preview_bad_path",
         "private_path" => "preview_private",
         "resolve_failed" if os_error(error, &[2, 3]) => "preview_missing",
         "resolve_failed" => "preview_unreadable",

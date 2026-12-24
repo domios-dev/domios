@@ -145,7 +145,8 @@ pub(crate) fn hide_all_overlays(app: &AppHandle) {
     let overlays: Vec<WebviewWindow> = app
         .webview_windows()
         .into_iter()
-        .filter(|(label, _)| is_overlay_label(label))
+        // The recording stop control shares the prefix but must survive a screenshot.
+        .filter(|(label, _)| overlay_label_index(label).is_some())
         .map(|(_, win)| win)
         .collect();
     for win in &overlays {

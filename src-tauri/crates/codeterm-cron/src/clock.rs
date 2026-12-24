@@ -5,12 +5,19 @@
 //! of sleeping wall-clock seconds. Production uses `SystemClock`.
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub trait Clock: Send + Sync + 'static {
     /// Milliseconds since the Unix epoch.
     fn now_ms(&self) -> u64;
+
+    /// Registers a callback invoked when an injected manual clock advances.
+    /// Returns `true` when time moves only via manual jumps so callers do not
+    /// need a parallel wall-clock timer.
+    fn subscribe_advance(&self, _notify: Weak<dyn Fn() + Send + Sync>) -> bool {
+        false
+    }
 }
 
 pub type SharedClock = Arc<dyn Clock>;
@@ -36,34 +43,65 @@ pub fn system_clock() -> SharedClock {
 /// when told to.
 pub struct MockClock {
     now_ms: AtomicU64,
+    listeners: Mutex<Vec<Weak<dyn Fn() + Send + Sync>>>,
 }
 
 impl MockClock {
     pub fn new() -> Arc<Self> {
         Arc::new(Self {
             now_ms: AtomicU64::new(SystemClock.now_ms()),
+            listeners: Mutex::new(Vec::new()),
         })
     }
 
     pub fn starting_at(ms: u64) -> Arc<Self> {
         Arc::new(Self {
             now_ms: AtomicU64::new(ms),
+            listeners: Mutex::new(Vec::new()),
         })
+    }
+
+    fn notify_listeners(&self) {
+        let live: Vec<Arc<dyn Fn() + Send + Sync>> = {
+            let mut guard = self.listeners.lock().unwrap_or_else(|e| e.into_inner());
+            let mut live = Vec::with_capacity(guard.len());
+            guard.retain(|weak| match weak.upgrade() {
+                Some(cb) => {
+                    live.push(cb);
+                    true
+                }
+                None => false,
+            });
+            live
+        };
+        for cb in live {
+            cb();
+        }
     }
 
     /// Move time forward; returns the new now.
     pub fn advance_ms(&self, delta_ms: u64) -> u64 {
-        self.now_ms.fetch_add(delta_ms, Ordering::SeqCst) + delta_ms
+        let now = self.now_ms.fetch_add(delta_ms, Ordering::SeqCst) + delta_ms;
+        self.notify_listeners();
+        now
     }
 
     pub fn set_ms(&self, ms: u64) {
         self.now_ms.store(ms, Ordering::SeqCst);
+        self.notify_listeners();
     }
 }
 
 impl Clock for MockClock {
     fn now_ms(&self) -> u64 {
         self.now_ms.load(Ordering::SeqCst)
+    }
+
+    fn subscribe_advance(&self, notify: Weak<dyn Fn() + Send + Sync>) -> bool {
+        let mut guard = self.listeners.lock().unwrap_or_else(|e| e.into_inner());
+        guard.retain(|weak| weak.strong_count() > 0);
+        guard.push(notify);
+        true
     }
 }
 

@@ -110,14 +110,14 @@ test("a long live session hides questions of dropped pages, brings them back in 
   assertWholeTurns(shown(reload(turns, state)), turns - 1);
 });
 
-test("hiding a row keeps its delivery, and a message nobody confirmed stays visible", () => {
+test("hiding a row keeps its delivery, an unplaced live row of an own unresolved send stays visible without positive unloaded proof, and queued sends stay at the tail", () => {
   const start = 100;
   let turns = start;
   let state = reload(turns);
   while (transcriptBackfillCursor(state) !== SOURCE_END) state = grow(state, turns, ++turns);
   const hidden = start - 1;
-  const send = (delivered: boolean): ChatSend => ({
-    id: `local-${hidden}`, hostSendId: `send-${hidden}`, content: `ask ${hidden}`, sentAtMs: Date.parse(at(hidden)), delivered,
+  const send = (delivered: boolean, extra: Partial<ChatSend> = {}): ChatSend => ({
+    id: `local-${hidden}`, hostSendId: `send-${hidden}`, content: `ask ${hidden}`, sentAtMs: Date.parse(at(hidden)), delivered, ...extra,
   });
 
   const settled = projectTranscript(state, [send(true)], "source");
@@ -125,13 +125,27 @@ test("hiding a row keeps its delivery, and a message nobody confirmed stays visi
   assert.deepEqual(settled.pending, []);
   assert.equal(settled.rows.some(row => row.id === `send-${hidden}`), false);
 
-  assert.equal(shown(state, [send(false)]).filter(id => id === `send-${hidden}`).length, 1);
+  // Own unresolved send with no positive proof that its source page is outside: keeps its unplaced live row visible!
+  const ownUnplaced = projectTranscript(state, [send(false)], "source");
+  assert.equal(ownUnplaced.rows.filter(row => row.id === `send-${hidden}`).length, 1);
+  assert.equal(ownUnplaced.outside.has(`local-${hidden}`), false);
+
+  // When positively proven outside (>24h old client-timed send or host-timed routed send from unloaded page): hidden without confirming!
+  for (const provenOutside of [
+    send(false, { uncertain: true, sentAtMs: Date.parse(at(start)) - 25 * 60 * 60 * 1000 }),
+    send(false, { uncertain: true, routed: true, hostTimed: true }),
+  ]) {
+    const unloaded = projectTranscript(state, [provenOutside], "source");
+    assert.equal(unloaded.rows.some(row => row.id === `send-${hidden}` || row.id === `local-${hidden}`), false);
+    assert.equal(unloaded.outside.has(`local-${hidden}`), true);
+    assert.equal(unloaded.echoes.has(`local-${hidden}`), false, "hiding an unloaded unconfirmed send must not confirm it");
+  }
 
   const waiting: ChatSend = { id: "send-new", content: "new", sentAtMs: Date.parse(at(turns)), flowAtMs: Date.parse(at(turns)), held: true };
   assert.equal(shown(state, [waiting]).at(-1), "send-new");
 });
 
-test("a message the host doubts stays visible, and a lost one returns once without doubling its record", () => {
+test("a host-doubted send stays visible in its loaded window, stays outside while its page is unloaded, and returns once without doubling when its page loads", () => {
   const start = 100;
   let turns = start;
   let state = reload(turns);
@@ -143,28 +157,33 @@ test("a message the host doubts stays visible, and a lost one returns once witho
   const copies = (from: TranscriptState, send: ChatSend, turn: number) =>
     projectTranscript(from, [send], "source").rows.filter(row => row.content === `ask ${turn}`).length;
 
-  // Its row is in memory but its page is not.
+  // Its row is in memory but its page is not: hidden from the tail window until its page loads.
   const hidden = start - 1;
   assert.equal(copies(state, doubted(hidden, { hostSendId: `send-${hidden}`, unconfirmed: false }), hidden), 0);
-  assert.equal(copies(state, doubted(hidden, { hostSendId: `send-${hidden}` }), hidden), 1);
+  assert.equal(copies(state, doubted(hidden, { hostSendId: `send-${hidden}` }), hidden), 0);
 
-  // Its row left memory and no page holds it, also after the tab restarted under another binding.
+  // Inside the loaded window, its row left memory and no page holds it, also after the tab restarted under another binding.
   const newest = reload(turns);
   const lost = doubted(turns - 5, { content: "never read", echo: { content: "never read", timestampMs: Date.parse(at(turns - 5)) } });
   const restarted = { echoBoundary: { sourceSessionId: "session", sessionBindingNonce: "older", lastRowId: null, endOffset: null } } as Partial<ChatSend>;
   const rowsOf = (send: ChatSend) => projectTranscript(newest, [send], "source").rows.filter(row => row.content === "never read").length;
   assert.equal(rowsOf(lost), 1);
   assert.equal(rowsOf({ ...lost, ...restarted }), 1);
-  assert.equal(rowsOf({ ...lost, sentAtMs: Date.parse(at(0)) }), 1, "an unloaded page is no reason to hide it");
+  // Turn 0 is on an unloaded page: stays outside until turn 0's page is loaded.
+  const unloadedZero = { ...lost, sentAtMs: Date.parse(at(0)), echo: { content: "never read", timestampMs: Date.parse(at(0)) } };
+  assert.equal(rowsOf(unloadedZero), 0);
+  assert.equal(projectTranscript(newest, [unloadedZero], "source").outside.has(unloadedZero.id), true);
   assert.equal(rowsOf({ ...lost, unconfirmed: false }), 0);
 
-  // Its record is in a page: shown once before and after that page loads, also when the recorded time differs.
+  // Its record is in an earlier page: hidden before that page loads, then shown once without doubling when its page loads.
   for (const [skew, fields] of [[0, {}], [400, {}], [0, restarted], [400, restarted]] as const) {
     const early = doubted(10, { ...fields, sentAtMs: Date.parse(at(10)) - 1_000, echo: { content: "ask 10", timestampMs: Date.parse(at(10)) - skew } });
+    assert.equal(copies(newest, early, 10), 0, "unloaded earlier doubted send must not appear on the tail page");
     let reader = newest;
     while (transcriptBackfillCursor(reader)! > 0) {
       reader = apply(reader, pageBefore("backfill", transcriptBackfillCursor(reader)!, turns), true);
-      assert.equal(copies(reader, early, 10), 1);
+      const hasTurn10 = reader.segments.some(seg => seg.rows.some(row => row.id === "uuid-10"));
+      assert.equal(copies(reader, early, 10), hasTurn10 ? 1 : 0);
     }
     assert.equal(copies(reader, early, 10), 1);
   }

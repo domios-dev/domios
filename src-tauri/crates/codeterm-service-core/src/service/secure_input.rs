@@ -35,6 +35,7 @@ pub use plugin_input::{
 use protected_slots::load_protected_slots;
 pub use protected_slots::{
     is_always_owner_only_vault_slot, is_reserved_vault_slot, is_system_vault_slot,
+    supports_vault_slot_agent_access,
 };
 use retry::{CODE_OWNER_REFUSED, CODE_REQUESTER_CANCELLED};
 pub use vault_delivery::{save_vault_secret, VaultSaveInput};
@@ -412,6 +413,7 @@ pub struct SecureInputCreateParams {
     pub awaiting_owner_start: bool,
     pub owner_start_methods: Option<Vec<SecureInputLoginMethodOption>>,
     pub vault_destination: Option<String>,
+    pub vault_access_managed_by_backend: bool,
 }
 
 #[derive(Deserialize)]
@@ -646,6 +648,11 @@ impl SecureInputRegistry {
         let request_id = format!("sir_{}", uuid::Uuid::new_v4().simple());
         let target_label = params.consumer.target_label();
         let (allow_agent_access_toggle, default_agent_access) = match &params.consumer {
+            SecureInputConsumer::VaultSlot { name, .. }
+                if params.vault_access_managed_by_backend && !is_system_vault_slot(name) =>
+            {
+                (false, true)
+            }
             SecureInputConsumer::VaultSlot { name, .. } if !is_system_vault_slot(name) => {
                 let already_protected = !params.is_remote
                     && (inner.protected_slots_load_error.is_some()

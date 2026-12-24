@@ -244,6 +244,7 @@ const simple = [
   ["agent_runtime_answer_question", "POST", "/api/tabs/tab/agent/runtime/questions/question/answer"],
   ["agent_runtime_goal", "POST", "/api/tabs/tab/agent/runtime/goal"],
   ["agent_runtime_mcp", "POST", "/api/tabs/tab/agent/runtime/mcp"],
+  ["agent_mcp_config", "POST", "/api/tabs/tab/agent/mcp-config"],
   ["agent_runtime_thread_history", "POST", "/api/tabs/tab/agent/runtime/thread-history"],
   ["agent_runtime_reset_credits", "POST", "/api/tabs/tab/agent/runtime/reset-credits"],
   ["agent_runtime_login", "POST", "/api/tabs/tab/agent/runtime/login"],
@@ -359,12 +360,16 @@ describe("tab command HTTP contract", () => {
 
   it("preserves byte and item cursor units on history backfill", async () => {
     const { transport, calls } = fixture();
-    await transport.chat_backfill({ tabId:"tab", beforeOffset:4096, offsetKind:"bytes" });
+    const { signal } = new AbortController();
+    await transport.chat_backfill({ tabId:"tab", beforeOffset:4096, offsetKind:"bytes", signal });
     await transport.chat_backfill({ tabId:"tab", beforeOffset:200, offsetKind:"items" });
     expect(calls.map(call => call.body)).toEqual([
       {before_offset:4096, offset_kind:"bytes"},
       {before_offset:200, offset_kind:"items"},
     ]);
+    expect(calls[0].opts).toMatchObject({ signal, timeoutMs: REST_READ_TIMEOUT_MS });
+    await transport.chat_history_page({ tabId: "tab", source: "backend_log", sessionId: "thread", beforeOffset: 4096, signal });
+    expect(calls[2].opts).toMatchObject({ signal, timeoutMs: REST_READ_TIMEOUT_MS });
   });
 
   it("unwraps raw ANSI history, text, spawn id and enabled envelopes", async () => {

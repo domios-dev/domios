@@ -65,7 +65,7 @@ fn live_transcript_builtin_singleton_moves_across_tabs_and_protects_system_slug(
     let first_a = registry
         .launch(
             &fixture.service,
-            None,
+            Some(&tab_a),
             LaunchWorkspaceAppRequest {
                 workspace_id: Some(ws_id.clone()),
                 scope: Some(AppScope::Tab {
@@ -174,10 +174,44 @@ fn live_transcript_builtin_singleton_moves_across_tabs_and_protects_system_slug(
         }
     );
 
-    // Closing removes the singleton completely; relaunching starts a fresh app_id.
     registry
-        .close(&fixture.service, None, &first_a.app_id)
-        .expect("close live transcript");
+        .launch(
+            &fixture.service,
+            None,
+            LaunchWorkspaceAppRequest {
+                workspace_id: Some(ws_id.clone()),
+                scope: Some(AppScope::Tab {
+                    tab_id: tab_b.clone(),
+                }),
+                slug: LIVE_TRANSCRIPT_SLUG.to_string(),
+                url: None,
+            },
+            0,
+        )
+        .expect("move the rebound singleton to tab b");
+    assert!(matches!(
+        registry.close(&fixture.service, Some(&tab_a), &first_a.app_id),
+        Err(WorkspaceAppError::ControlledByAnotherTab { .. })
+    ));
+    fixture
+        .service
+        .mux
+        .write()
+        .close_tab_with_reason(
+            &tab_a,
+            crate::multiplexer::types::TabCloseReason::AgentRunEnded,
+        )
+        .unwrap();
+    fixture.service.dispose_closed_surface_runtimes();
+    assert!(registry
+        .list(&fixture.service, &ListAppsFilter::default())
+        .unwrap()
+        .active
+        .iter()
+        .any(|app| app.app_id == first_a.app_id));
+    registry
+        .close(&fixture.service, Some(&tab_b), &first_a.app_id)
+        .expect("new controller stops the singleton");
     assert!(registry
         .list(&fixture.service, &ListAppsFilter::default())
         .expect("list after close")

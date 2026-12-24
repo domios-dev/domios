@@ -1,4 +1,5 @@
 import type { UpdatePhase, UpdateStatus } from "../hooks/useUpdate";
+import { UPDATE_NOT_INSTALLED_TITLE } from "./installFailure";
 
 export function updateStatusForPhase(phase: UpdatePhase, installing: boolean): UpdateStatus | null {
   switch (phase) {
@@ -17,7 +18,7 @@ export function updatePresentation(status: UpdateStatus, installing: boolean, ve
   const background = !blocking && (retry || (installing && (status === "checking" || status === "downloading")));
   const title = blocking
     ? `Restarting to install ${version ?? "the update"}…`
-    : retry ? "Update failed"
+    : retry ? UPDATE_NOT_INSTALLED_TITLE
     : status === "downloading" ? "Downloading and preparing update"
     : "Preparing update";
   return { blocking, background, retry, title };

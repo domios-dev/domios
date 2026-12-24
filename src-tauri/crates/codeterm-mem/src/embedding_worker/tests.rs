@@ -6,24 +6,26 @@ static L12: &LocalModel = &crate::embedder::local::MODELS[0];
 
 #[test]
 fn embedding_cpu_pool_is_bounded_and_runs_below_interactive_priority() {
-    cpu_pool()
-        .build_scoped(
-            |thread| thread.run(),
-            |pool| {
-                let threads = pool.broadcast(|_| {
-                    #[cfg(windows)]
-                    assert!(unsafe {
-                        windows_sys::Win32::System::Threading::GetThreadPriority(
-                            windows_sys::Win32::System::Threading::GetCurrentThread(),
-                        ) <= windows_sys::Win32::System::Threading::THREAD_PRIORITY_BELOW_NORMAL
+    for (lane, expected_threads) in [(Lane::Interactive, 2), (Lane::Bulk, 1)] {
+        cpu_pool_for(lane)
+            .build_scoped(
+                |thread| thread.run(),
+                |pool| {
+                    let threads = pool.broadcast(|_| {
+                        #[cfg(windows)]
+                        assert!(unsafe {
+                            windows_sys::Win32::System::Threading::GetThreadPriority(
+                                windows_sys::Win32::System::Threading::GetCurrentThread(),
+                            ) <= windows_sys::Win32::System::Threading::THREAD_PRIORITY_BELOW_NORMAL
+                        });
+                        #[cfg(target_os = "linux")]
+                        assert!(unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) } >= 10);
                     });
-                    #[cfg(target_os = "linux")]
-                    assert!(unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) } >= 10);
-                });
-                assert_eq!(threads.len(), 2);
-            },
-        )
-        .unwrap();
+                    assert_eq!(threads.len(), expected_threads);
+                },
+            )
+            .unwrap();
+    }
 }
 
 #[test]
@@ -64,7 +66,7 @@ fn cold_query_waits_for_model_readiness_and_returns_the_vector() {
     let thread = std::thread::spawn(move || {
         run(
             receivers,
-            cpu_pool,
+            cpu_pool_for,
             |_| {
                 load_started.send(()).unwrap();
                 readiness.recv().unwrap();
@@ -145,7 +147,7 @@ fn failed_load_answers_the_waiter_and_allows_explicit_retry() {
     let thread = std::thread::spawn(move || {
         run(
             receivers,
-            cpu_pool,
+            cpu_pool_for,
             |_| Err::<(), _>("offline".into()),
             |_, _| unreachable!(),
         )
@@ -175,11 +177,11 @@ fn idle_worker_joins_cpu_pool_and_retains_model_until_descriptor_changes() {
         std::thread::spawn(move || {
             run(
                 receivers,
-                || {
+                |lane| {
                     pools.fetch_add(1, Ordering::SeqCst);
                     let started = started.clone();
                     let exited = exited.clone();
-                    cpu_pool()
+                    cpu_pool_for(lane)
                         .start_handler(move |_| {
                             started.fetch_add(1, Ordering::SeqCst);
                         })
@@ -235,10 +237,10 @@ fn request_arriving_during_pool_join_runs_without_a_second_wake() {
         std::thread::spawn(move || {
             run(
                 receivers,
-                || {
+                |lane| {
                     let retiring = retiring.clone();
                     let exit = exit.clone();
-                    cpu_pool().exit_handler(move |index| {
+                    cpu_pool_for(lane).exit_handler(move |index| {
                         if index == 0 {
                             retiring.send(()).unwrap();
                             exit.lock().recv_timeout(Duration::from_secs(1)).unwrap();
@@ -311,9 +313,9 @@ fn queued_requests_share_one_cpu_pool() {
         std::thread::spawn(move || {
             run(
                 receivers,
-                || {
+                |lane| {
                     pools.fetch_add(1, Ordering::SeqCst);
-                    cpu_pool()
+                    cpu_pool_for(lane)
                 },
                 |_| Ok(()),
                 |_, _| Ok(vec![1.0]),
@@ -487,10 +489,10 @@ fn shadow_residency_bulk_progresses_under_continuous_queries() {
         })
         .unwrap();
     for _ in 0..QUERY_BURST {
-        assert_eq!(receivers.try_next().unwrap().text, "query");
+        assert_eq!(receivers.try_next().unwrap().request.text, "query");
     }
-    assert_eq!(receivers.try_next().unwrap().text, "shadow");
-    assert_eq!(receivers.try_next().unwrap().text, "query");
+    assert_eq!(receivers.try_next().unwrap().request.text, "shadow");
+    assert_eq!(receivers.try_next().unwrap().request.text, "query");
 }
 
 #[test]
@@ -536,7 +538,7 @@ fn docs_build_query_preempts_small_inferences_within_recall_budget() {
     let thread = std::thread::spawn(move || {
         run(
             receivers,
-            cpu_pool,
+            cpu_pool_for,
             |_| Ok(()),
             |_, text| {
                 if text == "recall" {
@@ -614,7 +616,7 @@ fn idle_worker_unloads_model_after_timeout_and_reloads_on_next_query() {
             run_with_idle_timeout(
                 receivers,
                 Duration::from_millis(25),
-                cpu_pool,
+                cpu_pool_for,
                 |_| {
                     loads.fetch_add(1, Ordering::SeqCst);
                     Ok(DropTrackedModel {
@@ -665,7 +667,7 @@ fn spurious_wake_without_request_does_not_postpone_idle_unload() {
             run_with_idle_timeout(
                 receivers,
                 Duration::from_millis(30),
-                cpu_pool,
+                cpu_pool_for,
                 |_| {
                     loads.fetch_add(1, Ordering::SeqCst);
                     Ok(DropTrackedModel {
@@ -682,6 +684,105 @@ fn spurious_wake_without_request_does_not_postpone_idle_unload() {
     let _ = worker.wake.try_send(());
     dropped_rx.recv_timeout(Duration::from_secs(2)).unwrap();
     assert_eq!(loads.load(Ordering::SeqCst), 1);
+    assert_eq!(drops.load(Ordering::SeqCst), 1);
+
+    drop(worker);
+    thread.join().unwrap();
+}
+
+#[test]
+fn bulk_uses_one_thread_interactive_preempts_on_two_threads_and_idle_unloads_after_drain() {
+    let (worker, receivers) = channels();
+    let (entered_bulk, bulk_started) = mpsc::channel();
+    let (release_bulk, bulk_gate) = mpsc::channel();
+    let bulk_gate = Mutex::new(bulk_gate);
+    let (dropped_tx, dropped_rx) = mpsc::channel();
+    let drops = Arc::new(AtomicUsize::new(0));
+    let observed = Arc::new(Mutex::new(Vec::<(String, usize)>::new()));
+
+    let thread = {
+        let drops = drops.clone();
+        let observed = observed.clone();
+        std::thread::spawn(move || {
+            run_with_idle_timeout(
+                receivers,
+                Duration::from_millis(25),
+                cpu_pool_for,
+                |_| {
+                    Ok(DropTrackedModel {
+                        drops: drops.clone(),
+                        dropped_tx: Mutex::new(dropped_tx.clone()),
+                    })
+                },
+                |_, text| {
+                    let threads = rayon::current_num_threads();
+                    observed.lock().push((text.to_string(), threads));
+                    if text == "bulk-0" {
+                        entered_bulk.send(()).unwrap();
+                        bulk_gate
+                            .lock()
+                            .recv_timeout(Duration::from_secs(2))
+                            .unwrap();
+                    }
+                    Ok(vec![threads as f32])
+                },
+            )
+        })
+    };
+
+    let (b0_tx, b0_rx) = mpsc::sync_channel(1);
+    let (b1_tx, b1_rx) = mpsc::sync_channel(1);
+    for (text, reply) in [("bulk-0", b0_tx), ("bulk-1", b1_tx)] {
+        worker
+            .bulk
+            .try_send(Request {
+                model: L12,
+                text: text.into(),
+                reply,
+                caller: "fixture:passage".into(),
+            })
+            .unwrap();
+    }
+    let _ = worker.wake.try_send(());
+
+    // Wait until bulk-0 is mid-forward on the 1-thread bulk pool, then queue an interactive query.
+    bulk_started.recv_timeout(Duration::from_secs(2)).unwrap();
+    let (q_tx, q_rx) = mpsc::sync_channel(1);
+    worker
+        .query
+        .try_send(Request {
+            model: L12,
+            text: "urgent-query".into(),
+            reply: q_tx,
+            caller: "fixture:query".into(),
+        })
+        .unwrap();
+    let _ = worker.wake.try_send(());
+    release_bulk.send(()).unwrap();
+
+    assert_eq!(
+        b0_rx.recv_timeout(Duration::from_secs(2)).unwrap().unwrap(),
+        vec![1.0]
+    );
+    assert_eq!(
+        q_rx.recv_timeout(Duration::from_secs(2)).unwrap().unwrap(),
+        vec![2.0]
+    );
+    assert_eq!(
+        b1_rx.recv_timeout(Duration::from_secs(2)).unwrap().unwrap(),
+        vec![1.0]
+    );
+    assert_eq!(
+        *observed.lock(),
+        vec![
+            ("bulk-0".to_string(), 1),
+            ("urgent-query".to_string(), 2),
+            ("bulk-1".to_string(), 1),
+        ]
+    );
+
+    // After the mixed burst drains, the idle timeout still unloads the resident model.
+    dropped_rx.recv_timeout(Duration::from_secs(2)).unwrap();
     assert_eq!(drops.load(Ordering::SeqCst), 1);
 
     drop(worker);

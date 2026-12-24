@@ -4,7 +4,7 @@ use windows_sys::Win32::{Foundation::*, System::Threading::*};
 
 mod descendants;
 pub(super) use descendants::{
-    capture as descendants, of as descendants_of, parents, tree, Descendant,
+    capture as descendants, of as descendants_of, parents, tree, tree_with_parents, Descendant,
 };
 
 pub(super) fn ids(boundary: &Boundary) -> Result<Vec<u32>, String> {

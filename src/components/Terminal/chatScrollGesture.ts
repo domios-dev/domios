@@ -124,15 +124,17 @@ export function chatScrollGestureAfterEvent(state: ChatScrollGesture, event: Cha
         observedScroll: false,
         stationaryFrames: 0,
       };
-    case "touchend":
+    case "touchend": {
       if (!state.touching) return state;
+      const scrolling = !input.supportsScrollEnd || state.scrolling || (!state.observedScroll && input.positionChanged);
       return {
         ...state,
         touching: false,
-        scrolling: !input.supportsScrollEnd || state.scrolling || (!state.observedScroll && input.positionChanged),
-        awaitingMovement: !input.supportsScrollEnd,
+        scrolling,
+        awaitingMovement: scrolling,
         stationaryFrames: 0,
       };
+    }
     case "pointerdown":
       return {
         ...state,
@@ -154,7 +156,7 @@ export function chatScrollGestureAfterEvent(state: ChatScrollGesture, event: Cha
     }
     case "wheel":
     case "keydown":
-      if (input.canMove !== false) return { ...state, scrolling: true, stationaryFrames: 0 };
+      if (input.canMove !== false) return { ...state, scrolling: true, awaitingMovement: false, stationaryFrames: 0 };
       return input.towardBottom ? { ...state, scrolling: false, awaitingMovement: false } : state;
     case "scroll": {
       const held = state.touching || state.pointerDown;
@@ -177,4 +179,8 @@ export function chatScrollGestureAfterEvent(state: ChatScrollGesture, event: Cha
 
 export function isChatUserScrolling(state: ChatScrollGesture): boolean {
   return state.touching || state.pointerDown || state.scrolling;
+}
+
+export function shouldObserveChatScrollMotion(state: ChatScrollGesture, supportsScrollEnd: boolean): boolean {
+  return state.scrolling && !state.touching && !state.pointerDown && (!supportsScrollEnd || state.awaitingMovement);
 }

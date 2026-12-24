@@ -725,6 +725,8 @@ pub enum RuntimeStep {
     },
 }
 
+/// Wire contract: `input_tokens` is total input (`fresh + cache_read_tokens + cache_write_tokens`);
+/// `cache_read_tokens` and `cache_write_tokens` are subsets of `input_tokens`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(deny_unknown_fields)]
 pub struct TokenUsage {
@@ -827,6 +829,9 @@ pub enum AgentRuntimeEvent {
         #[ts(optional)]
         thread_id: Option<String>,
         rate_limits: Vec<RuntimeRateLimit>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        source: Option<RuntimeQuotaSource>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         resets: Option<ResetCredits>,
@@ -988,6 +993,13 @@ pub struct HostAgentRuntimeEvent {
     pub at: u64,
     #[serde(flatten)]
     pub event: AgentRuntimeEvent,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+pub enum RuntimeQuotaSource {
+    Plan,
+    Turn,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]

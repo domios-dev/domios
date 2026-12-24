@@ -1,5 +1,6 @@
 //! Web-mirror chat-raw routes: JSONL window attach, stop, backfill, and cursor resume.
 
+use crate::chat_history_routes::remote_page;
 use crate::routes::AppState;
 use axum::{
     extract::{Path, State as AxumState},
@@ -39,6 +40,10 @@ pub async fn chat_raw_start(
 ) -> Result<axum::response::Response, (StatusCode, String)> {
     use axum::response::IntoResponse;
     let caller = caller.map(|extension| extension.0);
+    let remote = matches!(
+        caller.as_ref(),
+        Some(crate::auth::CallerIdentity::Peer { .. } | crate::auth::CallerIdentity::Relayed)
+    );
     let ChatSubscriptionBody {
         subscription_id,
         known_window,
@@ -62,13 +67,17 @@ pub async fn chat_raw_start(
     let queued = std::time::Instant::now();
     let payload = tokio::task::spawn_blocking(move || {
         let _slot = slot;
+        let binding = remote
+            .then(|| remote_page::Binding::read(&svc, &tab_id))
+            .transpose()?;
         let queue_us = queued.elapsed().as_micros();
         let result = commands::chat_start_core_with_follow(
             &svc,
             tab_id,
             subscription_id,
             known_window,
-            follow_tail,
+            follow_tail || remote,
+            true,
         );
         log::debug!(
             "[chat_start.route] queue_us={} total_us={} ok={}",
@@ -76,7 +85,10 @@ pub async fn chat_raw_start(
             queued.elapsed().as_micros(),
             result.is_ok()
         );
-        result.and_then(|result| serde_json::to_vec(&result).map_err(|error| error.to_string()))
+        match binding {
+            Some(binding) => remote_page::snapshot(binding, result?),
+            None => serde_json::to_vec(&result?).map_err(|error| error.to_string()),
+        }
     })
     .await
     .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?

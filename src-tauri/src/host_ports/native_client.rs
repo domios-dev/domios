@@ -1001,7 +1001,7 @@ impl NativeHostClient {
                     request: update,
                     apply: Some(options),
                 } => self
-                    .apply_update(update, options)
+                    .apply_requested_update(update, options)
                     .await
                     .map(NativeHostResult::NativeUpdateApply),
                 NativeHostOperation::ObserveNativeUpdate {

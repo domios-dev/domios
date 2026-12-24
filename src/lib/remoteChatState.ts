@@ -14,16 +14,14 @@ export interface RemoteChatFailure {
 }
 
 const UNREACHABLE_CODES = new Set([
-  "client_capacity",
-  "request_timeout",
-  "admission_unknown",
-  "mesh_transport_nothing_sent",
-  "mesh_transport_submit_unconfirmed",
   "peer_unreachable",
   "peer_unroutable",
   "peer_local_api_unreachable",
-  "relay_delivery_deadline_exceeded",
 ]);
+
+export function isPeerRouteFailure(failure?: RemoteChatFailure): boolean {
+  return failure?.code !== undefined && UNREACHABLE_CODES.has(failure.code);
+}
 
 export function isMeshDisabledError(error: unknown): boolean {
   const status = (error as { status?: number } | null)?.status;
@@ -52,16 +50,12 @@ export function remoteMessageAttachmentError(failure: RemoteChatFailure): string
 export function remoteChatState(presence?: RemoteChatPresence, failure?: RemoteChatFailure): RemoteChatState | null {
   if (presence && presence !== "online") return presence;
   if (!failure || isRemoteMessageAttachmentRefusal(failure)) return null;
-  const { status, code, raw, fromPeer } = failure;
+  const { status, code, fromPeer } = failure;
   if (status === 404 && code === "peer_not_paired") return "not-paired";
   if (status === 403) return "refused";
   if (status === 426 || code === "version_unsupported" || code === "peer_relay_protocol_mismatch") return "too-old";
   if (status === 401 && fromPeer) return "signed-out";
-  if (
-    (status !== undefined && status >= 500)
-    || (code !== undefined && UNREACHABLE_CODES.has(code))
-    || /timeout|timed out|connection.refused|failed to fetch|networkerror|network error|mux connection|may have completed|mesh networking is disabled|remote tab unavailable/i.test(raw)
-  ) return "unreachable";
+  if (isPeerRouteFailure(failure)) return "unreachable";
   return "generic";
 }
 

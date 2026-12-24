@@ -11,7 +11,7 @@ export interface MentionContext { scope: MentionScope; signal: AbortSignal; onUp
 export interface ComposerMention {
   id: string;
   kind?: "tab" | "task" | "plan" | "blueprint" | "file" | "action";
-  icon?: "mic" | "camera";
+  icon?: "mic" | "camera" | "video";
   shortcutPrefix?: string;
   shortcutCaps?: readonly string[];
   providerId?: string | null;

@@ -1,8 +1,8 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use super::references::path_key;
-use crate::html_preview::{checked_path, extension, is_text_media, passive_media_mime};
+use super::references::{is_shown_image, path_key};
+use crate::html_preview::{checked_path, is_text_media, passive_media_mime};
 
 mod own_files;
 use own_files::{is_grantable, private_places, OwnFolder};
@@ -11,6 +11,8 @@ pub struct PreviewPolicy {
     references: std::sync::Arc<HashSet<String>>,
     /// Items of a referenced `<ds-canvas src>` file count as referenced through that board.
     canvas_items: HashSet<String>,
+    /// Pictures the host recorded from this machine's agents; only the owner's view reads them.
+    owner_images: HashSet<String>,
     denied: Vec<String>,
     uploads: Vec<PathBuf>,
     upload_denied: Vec<String>,
@@ -86,6 +88,7 @@ impl PreviewPolicy {
         Ok(Self {
             references: references.into(),
             canvas_items: HashSet::new(),
+            owner_images: HashSet::new(),
             denied: roots,
             uploads: Vec::new(),
             upload_denied: Vec::new(),
@@ -109,6 +112,13 @@ impl PreviewPolicy {
     /// Private roots, secret names and link escapes stay refused, and writes still need a reference.
     pub fn with_own_files(mut self) -> Self {
         self.own_files = true;
+        self
+    }
+
+    /// Adds the host-recorded pictures. They count only together with `with_own_files`, only for
+    /// picture formats, and never for writes.
+    pub fn with_owner_images(mut self, images: HashSet<String>) -> Self {
+        self.owner_images = images;
         self
     }
 
@@ -188,6 +198,14 @@ impl PreviewPolicy {
     }
 
     fn referenced(&self, requested: &Path) -> bool {
+        self.named(requested)
+            || (self.own_files
+                && is_shown_image(requested)
+                && self.owner_images.contains(&path_key(requested)))
+    }
+
+    /// Named by the chat itself, so every viewer of the tab may read it.
+    fn named(&self, requested: &Path) -> bool {
         let key = path_key(requested);
         self.references.contains(&key) || self.canvas_items.contains(&key)
     }
@@ -203,6 +221,9 @@ impl PreviewPolicy {
             return Err("Preview path is not writable".into());
         }
         self.authorize_referenced(requested, canonical)?;
+        if self.referenced(requested) && !self.named(requested) {
+            return Err("Preview path is not writable".into());
+        }
         let buckets = self.uploads.iter().chain(&self.referenced_uploads);
         let resolved = canonical
             .map(Path::to_path_buf)
@@ -391,11 +412,7 @@ impl PreviewPolicy {
         if self.exact_pad_read.is_some() {
             return self.authorize(requested, canonical);
         }
-        if matches!(
-            extension(requested).as_str(),
-            "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg"
-        ) && self.allows_cross_tab_pad(requested, canonical)
-        {
+        if is_shown_image(requested) && self.allows_cross_tab_pad(requested, canonical) {
             return Ok(());
         }
         if self.allows_provisioned_workspace_media(requested, canonical, is_passive_image) {

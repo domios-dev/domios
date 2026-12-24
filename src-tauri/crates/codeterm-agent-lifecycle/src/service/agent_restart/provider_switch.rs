@@ -662,11 +662,13 @@ impl ProviderSwitchExt for ServiceContext {
         if let Err(error) = self.send_provider_switch_handoff(authority, &handoff) {
             self.schedule_session_persist_debounced();
             self.emit_state_changed(crate::service::MuxEmitCause::AgentRestart);
+            self.request_curator_reconcile_for_tab(&tab.id);
             return Err(format!("provider_switch_handoff_failed: target session {session_id}; input will not be replayed: {error}"));
         }
         sends.handoff_accepted(target, &session_id);
         self.schedule_session_persist_debounced();
         self.emit_state_changed(crate::service::MuxEmitCause::AgentRestart);
+        self.request_curator_reconcile_for_tab(&tab.id);
         Ok(ProviderSwitchOutcome {
             tab_id: tab.id.clone(),
             provider: target.into(),
@@ -806,9 +808,10 @@ impl ProviderSwitchExt for ServiceContext {
                 )
             }
             _ if initial_identity.as_ref().ok() == final_identity.as_ref().ok() => final_identity
-                .map_err(
-                |_| "provider_switch_history_unverified: source transcript identity is unavailable",
-            )?,
+                .map(crate::service::tab_chat::registry::DurableFileId::into_string)
+                .map_err(|_| {
+                    "provider_switch_history_unverified: source transcript identity is unavailable"
+                })?,
             _ => {
                 return Err("provider_switch_history_unverified: source transcript changed".into())
             }
@@ -858,7 +861,15 @@ impl ProviderSwitchExt for ServiceContext {
             )?;
         }
         let previous = previous_archive.and_then(|archive| archive.visit.as_ref());
-        let start_after = previous.and_then(|visit| visit.end_at.clone());
+        let mut start_after = previous.and_then(|visit| visit.end_at.clone());
+        if !source_identity.starts_with("structured:") {
+            if let Some(codeterm_types::agent::delivery::SourceRecord::Jsonl {
+                incarnation, ..
+            }) = start_after.as_mut()
+            {
+                *incarnation = source_identity.clone();
+            }
+        }
         let start_digest = previous.and_then(|visit| visit.end_digest.clone());
         let mut mux = self.mux.write();
         let tab = mux

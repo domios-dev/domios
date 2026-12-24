@@ -25,6 +25,7 @@ import { neighborRuntimeClient, type NeighborRuntimeClient } from "./neighborRun
 import { useNeighbors } from "./useNeighbors";
 import { clearNeighborCaches, lastKnownNeighborIdentity, readNeighborCache, writeNeighborCache, type CachedFriend, type CachedNeighbors } from "./neighborListCache";
 import { ActivityDots } from "../shared/ActivityDots";
+import { WorkingIndicator } from "../shared/WorkingIndicator";
 import { Button } from "../shared/Button";
 import { conciergeNeedsAttention, conciergeStatusLine, parseConciergeStatus } from "./useConciergeStatus";
 import { resetNeighborStatus, useNeighborStatus } from "./neighborStatusStore";
@@ -199,8 +200,7 @@ export function ConciergeRow({ tab, friendName, text, touchMode, subline, workin
           : <Bot size={12} aria-hidden="true" />}</span>
         <span className="sidebar-tab-body__title flex min-w-0 items-center gap-1.5">
           <span className={`${text} block truncate min-w-0 ${active ? "font-semibold text-[var(--ct-fg)]" : "text-[var(--ct-muted-fg)]"}`}>{label}</span>
-          {working && <span data-testid="concierge-working" role="img" aria-label={`${label} working`} className="inline-flex items-center shrink-0">
-            <ActivityDots size="small" tone="muted" active /></span>}
+          <WorkingIndicator active={working} label={`${label} working`} testId="concierge-working" />
         </span>
         <span className="sidebar-tab-body__sub block truncate text-[10px] leading-3 text-[var(--ct-muted-fg)]">{subline ?? conciergeModelLine(tab, descriptor)}</span>
       </span>

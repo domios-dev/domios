@@ -14,6 +14,11 @@ pub struct UsageRecord {
     pub tokens: Option<TokenCounts>,
     /// `(timestamp, tokens)` as each folded line reported it, one entry per line.
     pub observed: Vec<(u64, TokenCounts)>,
+    /// Millisecond stamp of each folded line the transcript stamped.
+    pub stamps_ms: Vec<u64>,
+    /// Stamp of the last request-bearing input (owner message or tool result) before
+    /// this record's first line: the moment the model was handed the work.
+    pub input_stamp_ms: Option<u64>,
 }
 
 /// Where a source's running totals stand at its cursor. `Unknown` is a watermark saved
@@ -49,22 +54,60 @@ pub(super) struct ResponseCollector<'a> {
     records: Vec<UsageRecord>,
     by_key: HashMap<String, usize>,
     superseded: Vec<(u64, TokenCounts)>,
+    last_input_stamp: Option<u64>,
+    /// The stamp belongs to an `api-request` that the following resume header
+    /// must not throw away. A user line from before the header does not.
+    retain_request: bool,
+    current_stamp: Option<u64>,
 }
 
 pub(super) struct CollectedUsage {
     pub records: Vec<UsageRecord>,
     pub superseded: Vec<(u64, TokenCounts)>,
     pub baseline: CumulativeBaseline,
+    pub last_input_stamp: Option<u64>,
 }
 
 impl<'a> ResponseCollector<'a> {
-    pub fn new(source: &'a str, baseline: CumulativeBaseline) -> Self {
+    pub fn new(
+        source: &'a str,
+        baseline: CumulativeBaseline,
+        last_input_stamp: Option<u64>,
+    ) -> Self {
         Self {
             source,
             baseline,
             records: Vec::new(),
             by_key: HashMap::new(),
             superseded: Vec::new(),
+            last_input_stamp,
+            retain_request: false,
+            current_stamp: None,
+        }
+    }
+
+    /// `push` for a line that carries a stamp.
+    pub fn push_stamped(&mut self, parsed: ParsedUsage, position: u64, stamp: Option<u64>) {
+        self.current_stamp = stamp;
+        self.push(parsed, position);
+        self.current_stamp = None;
+    }
+
+    /// Call for every request-bearing input line so the next response starts there.
+    /// `retain_across_resume` keeps an `api-request` that the file writes before the
+    /// resume header of the same turn.
+    pub fn note_input(&mut self, stamp: Option<u64>, retain_across_resume: bool) {
+        if let Some(stamp) = stamp {
+            self.last_input_stamp = Some(stamp);
+            self.retain_request = retain_across_resume;
+        }
+    }
+
+    /// A resume header ends the previous segment. The span of the next response
+    /// starts at the first request after it, unless that request was already read.
+    pub fn note_resume_boundary(&mut self) {
+        if !self.retain_request {
+            self.last_input_stamp = None;
         }
     }
 
@@ -133,6 +176,7 @@ impl<'a> ResponseCollector<'a> {
                 (held, next) => held.or(next),
             };
             record.observed.extend(observed);
+            record.stamps_ms.extend(self.current_stamp);
             return;
         }
         self.by_key.insert(key.clone(), self.records.len());
@@ -141,7 +185,10 @@ impl<'a> ResponseCollector<'a> {
             key,
             tokens,
             observed: observed.into_iter().collect(),
+            stamps_ms: self.current_stamp.into_iter().collect(),
+            input_stamp_ms: self.last_input_stamp,
         });
+        self.retain_request = false;
     }
 
     pub fn finish(self) -> CollectedUsage {
@@ -149,6 +196,7 @@ impl<'a> ResponseCollector<'a> {
             records: self.records,
             superseded: self.superseded,
             baseline: self.baseline,
+            last_input_stamp: self.last_input_stamp,
         }
     }
 }

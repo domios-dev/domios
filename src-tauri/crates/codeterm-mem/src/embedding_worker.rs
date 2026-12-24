@@ -9,9 +9,31 @@ const QUEUE_CAPACITY: usize = 64;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 const QUERY_BURST: usize = 8;
 const IDLE_UNLOAD_AFTER: Duration = Duration::from_secs(300);
+const INTERACTIVE_CPU_THREADS: usize = 2;
+const BULK_CPU_THREADS: usize = 1;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Lane {
+    Interactive,
+    Bulk,
+}
+
+impl Lane {
+    fn cpu_threads(self) -> usize {
+        match self {
+            Self::Interactive => INTERACTIVE_CPU_THREADS,
+            Self::Bulk => BULK_CPU_THREADS,
+        }
+    }
+}
+
+struct ScheduledRequest {
+    lane: Lane,
+    request: Request,
+}
 
 enum NextEvent {
-    Request(Request),
+    Request(ScheduledRequest),
     WakeOnly,
     IdleTimeout,
 }
@@ -76,7 +98,7 @@ impl Worker {
                 let _ = codeterm_util::thread_priority::lower_current("mem-embed");
                 run(
                     receivers,
-                    cpu_pool,
+                    cpu_pool_for,
                     EmbeddingModel::load,
                     EmbeddingModel::embed,
                 )
@@ -119,22 +141,29 @@ impl Worker {
 }
 
 impl Receivers {
-    fn try_next(&self) -> Option<Request> {
+    fn try_next(&self) -> Option<ScheduledRequest> {
         if self.queries.get() >= QUERY_BURST {
             if let Ok(request) = self.bulk.try_recv() {
                 self.queries.set(0);
-                return Some(request);
+                return Some(ScheduledRequest {
+                    lane: Lane::Bulk,
+                    request,
+                });
             }
         }
         if let Ok(request) = self.query.try_recv() {
             self.queries.set(self.queries.get().saturating_add(1));
-            return Some(request);
+            return Some(ScheduledRequest {
+                lane: Lane::Interactive,
+                request,
+            });
         }
-        let request = self.bulk.try_recv().ok();
-        if request.is_some() {
-            self.queries.set(0);
-        }
-        request
+        let request = self.bulk.try_recv().ok()?;
+        self.queries.set(0);
+        Some(ScheduledRequest {
+            lane: Lane::Bulk,
+            request,
+        })
     }
 
     fn next_event(&self, idle_timeout: Option<Duration>) -> Result<NextEvent, mpsc::RecvError> {
@@ -175,8 +204,8 @@ impl Receivers {
     #[cfg(test)]
     fn next(&self) -> Result<Request, mpsc::RecvError> {
         loop {
-            if let NextEvent::Request(request) = self.next_event(None)? {
-                return Ok(request);
+            if let NextEvent::Request(scheduled) = self.next_event(None)? {
+                return Ok(scheduled.request);
             }
         }
     }
@@ -225,16 +254,16 @@ pub(crate) fn embed(
     worker()?.embed(model, text, query)
 }
 
-fn cpu_pool() -> rayon::ThreadPoolBuilder {
+fn cpu_pool_for(lane: Lane) -> rayon::ThreadPoolBuilder {
     rayon::ThreadPoolBuilder::new()
-        .num_threads(2)
+        .num_threads(lane.cpu_threads())
         .thread_name(|index| format!("mem-embed-cpu-{index}"))
         .start_handler(|_| priority::lower())
 }
 
 fn run<M: Sync>(
     receivers: Receivers,
-    pool: impl Fn() -> rayon::ThreadPoolBuilder,
+    pool: impl Fn(Lane) -> rayon::ThreadPoolBuilder,
     load: impl Fn(&'static LocalModel) -> Result<M, String>,
     forward: impl Fn(&M, &str) -> Result<Vec<f32>, String> + Sync,
 ) {
@@ -244,7 +273,7 @@ fn run<M: Sync>(
 fn run_with_idle_timeout<M: Sync>(
     receivers: Receivers,
     idle_unload_after: Duration,
-    pool: impl Fn() -> rayon::ThreadPoolBuilder,
+    pool: impl Fn(Lane) -> rayon::ThreadPoolBuilder,
     load: impl Fn(&'static LocalModel) -> Result<M, String>,
     forward: impl Fn(&M, &str) -> Result<Vec<f32>, String> + Sync,
 ) {
@@ -268,7 +297,7 @@ fn run_with_idle_timeout<M: Sync>(
         };
         model.retain(&receivers.residency.lock());
         let mut pending = match event {
-            NextEvent::Request(request) => Some(request),
+            NextEvent::Request(scheduled) => Some(scheduled),
             NextEvent::WakeOnly => continue,
             NextEvent::IdleTimeout => {
                 if !model.entries.is_empty() {
@@ -283,27 +312,43 @@ fn run_with_idle_timeout<M: Sync>(
                 continue;
             }
         };
-        // Scoped workers are joined before the coordinator can block on its channel.
-        let result = pool().build_scoped(
-            |thread| thread.run(),
-            |pool| {
-                while let Some(request) = pending.take() {
-                    process(
-                        &mut model,
-                        &receivers.residency,
-                        request,
-                        &load,
-                        |model, text| pool.install(|| forward(model, text)),
-                    );
-                    pending = receivers.try_next();
+        while let Some(first) = pending.take() {
+            let lane = first.lane;
+            let mut current = Some(first);
+            // Scoped workers are joined before switching lanes or blocking on the channel.
+            let result = pool(lane).build_scoped(
+                |thread| thread.run(),
+                |pool| {
+                    let mut deferred = None;
+                    while let Some(scheduled) = current.take() {
+                        process(
+                            &mut model,
+                            &receivers.residency,
+                            scheduled.request,
+                            &load,
+                            |model, text| pool.install(|| forward(model, text)),
+                        );
+                        if let Some(next) = receivers.try_next() {
+                            if next.lane == lane {
+                                current = Some(next);
+                            } else {
+                                deferred = Some(next);
+                            }
+                        }
+                    }
+                    deferred
+                },
+            );
+            match result {
+                Ok(deferred) => pending = deferred,
+                Err(error) => {
+                    if let Some(scheduled) = current {
+                        let _ = scheduled
+                            .request
+                            .reply
+                            .send(Err(format!("start embedding CPU pool: {error}")));
+                    }
                 }
-            },
-        );
-        if let Err(error) = result {
-            if let Some(request) = pending {
-                let _ = request
-                    .reply
-                    .send(Err(format!("start embedding CPU pool: {error}")));
             }
         }
         if !model.entries.is_empty() {

@@ -4,6 +4,7 @@ use codeterm_types::{
     native_host::NativeHostConnection,
     native_update::{
         apply::{NativeUpdateApplyOptions, NativeUpdateApplyPhase, NativeUpdateApplyResult},
+        install_result::InstallResult,
         NativeUpdateRequest,
     },
     server_bootstrap::ServerReady,
@@ -54,6 +55,13 @@ pub struct NativeUpdateHandoff {
     pub owner_client: Option<codeterm_types::server_bootstrap::ProcessProvenance>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub started_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_build: Option<String>,
+    /// The builds each side ran when the failure was seen; a mismatched pair differs here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed_client_build: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed_server_build: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terminal_cause: Option<String>,
 }
@@ -120,8 +128,43 @@ impl NativeUpdateHandoff {
             updated_at_ms: now_ms(),
             owner_client: None,
             started_version: Some(codeterm_build_info::version().into()),
+            started_build: Some(codeterm_build_info::sha().into()),
+            failed_client_build: None,
+            failed_server_build: None,
             terminal_cause: None,
         }
+    }
+
+    /// What this attempt did to the installed build; `None` while it is still open.
+    pub fn install_result(&self, running_build: &str) -> Option<InstallResult> {
+        let before = self.started_build.clone()?;
+        let cause = match &self.result.phase {
+            NativeUpdateApplyPhase::Failed { message } => message.clone(),
+            NativeUpdateApplyPhase::Verified { .. } => String::new(),
+            _ => return None,
+        };
+        Some(InstallResult::judge(before, running_build, None, || cause))
+    }
+
+    /// A failure kept from an earlier start says nothing once another install changed the build.
+    pub fn client_build_changed_since(&self, running_build: &str) -> bool {
+        self.changed_from(&self.failed_client_build, running_build)
+    }
+
+    pub fn server_build_changed_since(&self, running_build: &str) -> bool {
+        self.changed_from(&self.failed_server_build, running_build)
+    }
+
+    fn changed_from(&self, seen_failing: &Option<String>, running_build: &str) -> bool {
+        seen_failing
+            .as_deref()
+            .or(self.started_build.as_deref())
+            .is_some_and(|seen| seen != running_build)
+    }
+
+    fn seen_failing_on(&mut self, client_build: &str, server_build: &str) {
+        self.failed_client_build = Some(client_build.into());
+        self.failed_server_build = Some(server_build.into());
     }
 
     pub fn recorded_result(
@@ -199,6 +242,11 @@ impl NativeUpdateHandoff {
             NativeUpdateApplyPhase::Verified { .. } => Some("replacement pair verified".into()),
             _ => None,
         };
+        // The process recording a failure is the pair it was seen on, until a replacement says otherwise.
+        let seen_on = matches!(phase, NativeUpdateApplyPhase::Failed { .. })
+            .then(|| codeterm_build_info::sha().to_owned());
+        self.failed_client_build = seen_on.clone();
+        self.failed_server_build = seen_on;
         log::info!(target: "native_updater", "operation={} sequence={} phase={}",
             self.result.operation_id.value(), self.result.sequence, phase_name(&phase));
         self.result.phase = phase;
@@ -267,8 +315,14 @@ impl NativeUpdateHandoff {
             self.result.operation_id.value(), phase_name(&self.result.phase),
             self.owner_client.as_ref().map(|owner| owner.pid),
             self.request.expected_server.incarnation.epoch != server.epoch);
-        self.advance(NativeUpdateApplyPhase::Failed { message: failure })
-            .is_ok()
+        if self
+            .advance(NativeUpdateApplyPhase::Failed { message: failure })
+            .is_err()
+        {
+            return false;
+        }
+        self.seen_failing_on(client_build, &server.build);
+        true
     }
 
     fn superseded_by(&self, version: &str) -> bool {
@@ -323,6 +377,7 @@ impl NativeUpdateHandoff {
         }
         let phase = if self.target_version.as_deref() == Some(version)
             && server.build == client_build
+            && self.started_build.as_deref() != Some(client_build)
         {
             NativeUpdateApplyPhase::Verified {
                 version: version.into(),
@@ -330,12 +385,16 @@ impl NativeUpdateHandoff {
             }
         } else {
             NativeUpdateApplyPhase::Failed {
-                message: format!("Update failed: expected version {}, running version {version}; client/server build match={}. {}",
+                message: format!("Update failed: expected version {}, running version {version}; client/server build match={}; installed build changed={}. {}",
                     self.target_version.as_deref().unwrap_or("unknown"), server.build == client_build,
+                    self.started_build.as_deref() != Some(client_build),
                     crate::installer_evidence::diagnostic(&self.request.expected_server.identity.data, self.target_version.as_deref())),
             }
         };
         self.advance(phase)?;
+        if matches!(self.result.phase, NativeUpdateApplyPhase::Failed { .. }) {
+            self.seen_failing_on(client_build, &server.build);
+        }
         self.result.connection = connection.clone();
         Ok(true)
     }

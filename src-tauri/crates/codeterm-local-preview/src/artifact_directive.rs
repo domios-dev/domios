@@ -69,7 +69,13 @@ impl HostArtifactProvenance<'_> {
         else {
             return false;
         };
-        !matches!(*kind, FrameKind::Neighbor | FrameKind::SystemPrompt)
+        // Only this machine's own frames can grant; a stamp alone does not make a sender local.
+        matches!(
+            *kind,
+            FrameKind::Tab | FrameKind::Report | FrameKind::Reminder | FrameKind::System
+        ) && !["mesh", "peer", "plugin", "friendship", "friend"]
+            .iter()
+            .any(|name| attrs.contains_key(*name))
             && self.inbound_kind == kind.as_str()
             && from == kind.as_str()
             && attrs.get("from").map(String::as_str) == Some(kind.as_str())

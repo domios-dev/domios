@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { VIDEO_SNIFF_BYTES, imageMimeType, parseAttachmentMarkers } from "@codeterm/chat-core";
+import { VIDEO_SNIFF_BYTES, parseAttachmentMarkers } from "@codeterm/chat-core";
 import { runtimePlan } from "../../../plugins/provider-codex/src/runtime";
 import type { RuntimeContext } from "@codeterm/plugin-sdk";
 import { capsuleSpans, capsuleToken, decodeCapsuleRegistry, encodeCapsuleRegistry, EMPTY_CAPSULES, serializeCapsuleDraft, type CapsuleRegistry } from "./composerCapsules";
@@ -96,19 +96,24 @@ test("a video upload is labelled video1 and stored; an unknown container fails o
 test("extensionless iOS JPEG retains mixed text and reaches the image attachment contract once", async () => {
   const h = fixture(async (_blob, name) => `/uploads/${name}`);
   await h.controller.add(new Blob(["pixels"], { type: "image/jpeg" }), "photo");
-  const markers = parseAttachmentMarkers(serializeCapsuleDraft(h.draft(), h.registry()));
+  const serialized = serializeCapsuleDraft(h.draft(), h.registry());
+  const markers = parseAttachmentMarkers(serialized);
   assert.deepEqual(markers.attachments.map(({ kind, path }) => ({ kind, path })), [{ kind: "image", path: "/uploads/photo.jpg" }]);
   assert(markers.text.includes("left"));
   assert(markers.text.includes("right"));
   assert.equal(capsuleSpans(h.draft()).length, 1);
   const context: RuntimeContext = { epoch: 1, tabId: "opaque-tab", bindingNonce: "opaque-nonce", threadId: "opaque-thread", cwd: "/lane", hostVersion: "1.14.9", settings: {}, activeTurns: [], threadParents: [], claimedSends: [], providerSettings: {} };
   const plan = runtimePlan(context, { kind: "submitTurn", threadId: "opaque-thread", sendId: "opaque-send", settings: {}, input: {
-    text: markers.text, attachments: markers.attachments.map(({ path }) => ({ id: `attachment:${path}`, path, mimeType: imageMimeType(path) })),
+    text: serialized,
+    attachments: markers.attachments.map(({ path }) => ({ id: `attachment:${path}`, mimeType: "image/jpeg", path })),
   } });
   assert.equal(plan.action.kind, "request");
   if (plan.action.kind !== "request") throw new Error("Expected image turn request");
   assert.equal(plan.action.call.method, "turn/start");
-  assert.deepEqual((plan.action.call.params as { input: unknown[] }).input, [{ type: "text", text: markers.text }, { type: "localImage", path: "/uploads/photo.jpg" }]);
+  assert.deepEqual((plan.action.call.params as { input: unknown[] }).input, [
+    { type: "text", text: serialized },
+    { type: "localImage", path: "/uploads/photo.jpg" },
+  ]);
 });
 
 test("HEIC uploads its original bytes without a renderer decoder", async () => {

@@ -1,5 +1,6 @@
 use crate::{build_local_api, read_api_config, UpdateAction};
 use codeterm_types::native_update::apply::VERSION_CHECK_COMMAND;
+use codeterm_types::native_update::install_result::InstallResult;
 
 const DEFAULT_LOCAL_INSTALL_CONTINUE_PROMPT: &str =
     "Check that the new version is installed, then continue the interrupted work.";
@@ -183,6 +184,42 @@ fn withdraw_session_continuation(
     }
 }
 
+/// The running daemon is the installed pair; this CLI's own commit stands in when it cannot answer.
+fn installed_build(http: &crate::local_api::LocalApiClient, base_url: &str) -> String {
+    http.get(&format!("{base_url}/api/health"))
+        .send()
+        .ok()
+        .and_then(|response| response.json::<serde_json::Value>().ok())
+        .and_then(|body| body["build_sha"].as_str().map(str::to_owned))
+        .filter(|build| build != "unknown")
+        .unwrap_or_else(|| env!("CODETERM_CLI_BUILD_SHA").to_owned())
+}
+
+/// Set only by the app when it reruns a failed installer, after it stopped the server.
+const APP_RETRY_BUILD_ENV: &str = "CODETERM_INSTALL_BEFORE_BUILD";
+
+/// `true` when this was the app's rerun: it names its own build, so no daemon is contacted.
+pub fn run_app_retry(json: bool, command: &crate::Commands) -> bool {
+    let crate::Commands::Update {
+        action:
+            Some(UpdateAction::Install {
+                from_file: Some(path),
+                ..
+            }),
+        ..
+    } = command
+    else {
+        return false;
+    };
+    let Some(before_build) = crate::nonempty_env(APP_RETRY_BUILD_ENV) else {
+        return false;
+    };
+    if let Err(error) = crate::cmd::install::run_install_from_file(path, &before_build, json) {
+        crate::cmd::print::fail(1, error);
+    }
+    true
+}
+
 fn install_with_withdrawal(
     install: impl FnOnce() -> Result<(), String>,
     withdraw: impl FnOnce(),
@@ -253,7 +290,22 @@ fn check_local_install_response(body: &serde_json::Value) -> LocalInstallRespons
     )
 }
 
-fn poll_update_status(http: &crate::local_api::LocalApiClient, base_url: &str) {
+/// The builds before and after, as the daemon recorded them.
+fn install_line(status: &serde_json::Value) -> Option<String> {
+    serde_json::from_value::<InstallResult>(status["last_install"].clone())
+        .ok()
+        .filter(|result| status["current_build"].as_str() == Some(result.after_build.as_str()))
+        .map(|result| result.summary())
+}
+
+fn poll_update_status(
+    http: &crate::local_api::LocalApiClient,
+    base_url: &str,
+    before_build: Option<&str>,
+) {
+    let before = before_build
+        .map(|build| format!(" Installed build before: {build}; after: not verified."))
+        .unwrap_or_default();
     let mut last_phase = String::new();
     loop {
         let status_url = format!(
@@ -274,18 +326,27 @@ fn poll_update_status(http: &crate::local_api::LocalApiClient, base_url: &str) {
                     "success" => {
                         if verified_update_version(&body).is_some() {
                             println!("Update verified. Version {} is running.", body["current_version"].as_str().unwrap_or("unknown"));
+                            if let Some(line) = install_line(&body) {
+                                println!("{line}");
+                            }
                             return;
                         }
                         crate::cmd::print::fail(2, format!("Update completion is unverified: the daemon has no matching replacement-version receipt. Run {VERSION_CHECK_COMMAND} after restart."));
                     }
                     "error" => {
                         let failure = codeterm_types::native_update::apply::InstallHandoffFailure::classify(raw_err);
+                        let mut message = format_update_failure(raw_err);
+                        let mut data = failure.to_api_json();
+                        if let Some(line) = install_line(&body) {
+                            message.push_str(&format!("\n{line}"));
+                            data["last_install"] = body["last_install"].clone();
+                        }
                         crate::cmd::print::fail_with(
                             1,
                             &crate::cmd::print::CliError {
-                                message: format_update_failure(raw_err),
+                                message,
                                 code: None,
-                                data: Some(failure.to_api_json()),
+                                data: Some(data),
                             },
                         );
                     }
@@ -299,8 +360,8 @@ fn poll_update_status(http: &crate::local_api::LocalApiClient, base_url: &str) {
                     _ => continue,
                 }
             }
-            Ok(resp) => crate::cmd::print::fail(2, format!("Update completion is unverified: {}. Run {VERSION_CHECK_COMMAND} after restart; inspect native-update-handoff.json and native-update-installer.json in the instance data directory.", resp.text().unwrap_or_default())),
-            Err(error) => crate::cmd::print::fail(2, format!("Update connection ended before the new version was verified: {error}. Run {VERSION_CHECK_COMMAND} after restart; inspect native-update-handoff.json and native-update-installer.json in the instance data directory.")),
+            Ok(resp) => crate::cmd::print::fail(2, format!("Update completion is unverified: {}. Run {VERSION_CHECK_COMMAND} after restart; inspect native-update-handoff.json and native-update-installer.json in the instance data directory.{before}", resp.text().unwrap_or_default())),
+            Err(error) => crate::cmd::print::fail(2, format!("Update connection ended before the new version was verified: {error}. Run {VERSION_CHECK_COMMAND} after restart; inspect native-update-handoff.json and native-update-installer.json in the instance data directory.{before}")),
         }
     }
 }
@@ -433,11 +494,23 @@ pub fn handle_update(
             let url = format!("{}/api/update/availability?force=true", base_url);
             match http.get(&url).send() {
                 Ok(resp) if resp.status().is_success() => {
-                    let body: serde_json::Value = resp.json().unwrap_or_default();
+                    let mut body: serde_json::Value = resp.json().unwrap_or_default();
+                    let status: serde_json::Value = http
+                        .get(&format!("{}/api/update/status", base_url))
+                        .send()
+                        .ok()
+                        .and_then(|response| response.json().ok())
+                        .unwrap_or_default();
                     if json {
+                        if !status["last_install"].is_null() {
+                            body["last_install"] = status["last_install"].clone();
+                        }
                         println!("{}", crate::cmd::output::encode(&body).unwrap_or_default());
                     } else {
                         for line in check_lines(&body, verbose) {
+                            println!("{line}");
+                        }
+                        if let Some(line) = install_line(&status) {
                             println!("{line}");
                         }
                     }
@@ -488,8 +561,9 @@ pub fn handle_update(
                         tab.as_deref(),
                     );
                 }
+                let before_build = installed_build(&http, &base_url);
                 if let Err(error) = install_with_withdrawal(
-                    || crate::cmd::install::run_install_from_file(&path, json),
+                    || crate::cmd::install::run_install_from_file(&path, &before_build, json),
                     || {
                         withdraw_session_continuation(
                             &http,
@@ -588,7 +662,11 @@ pub fn handle_update(
                             if let Some(msg) = body["message"].as_str() {
                                 println!("{}", msg);
                             }
-                            poll_update_status(&http, &base_url);
+                            let before = body["installed_build_before"].as_str();
+                            if let Some(build) = before {
+                                println!("Installed build before: {build}");
+                            }
+                            poll_update_status(&http, &base_url, before);
                         }
                         "already_in_flight" => {
                             println!(
@@ -604,6 +682,11 @@ pub fn handle_update(
                 Ok(resp) => {
                     let status = resp.status().as_u16();
                     let body = resp.text().unwrap_or_default();
+                    let refusal: serde_json::Value =
+                        serde_json::from_str(&body).unwrap_or_default();
+                    if let Some(build) = refusal["installed_build_after"].as_str() {
+                        eprintln!("Installed build: {build} (unchanged).");
+                    }
                     crate::cmd::print::fail_http(1, status, &body);
                 }
                 Err(e) => {

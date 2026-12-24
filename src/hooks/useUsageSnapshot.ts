@@ -147,9 +147,15 @@ export type SessionProjection = import("../../gen/SessionProjection").SessionPro
 
 export type DayActual = import("../../gen/DayActual").DayActual;
 
-export type WeeklyProjection = import("../../gen/WeeklyProjection").WeeklyProjection;
+export type WeeklyProjection = import("../../gen/WeeklyProjection").WeeklyProjection & {
+  cycle_start_ms: number;
+  cycle_end_ms: number;
+  current_pct: number;
+};
 
-export type ProjectionResponse = import("../../gen/ProjectionResponse").ProjectionResponse;
+export type ProjectionResponse = Omit<import("../../gen/ProjectionResponse").ProjectionResponse, "weekly"> & {
+  weekly: WeeklyProjection | null;
+};
 
 export interface UseUsageProjectionOptions {
   provider: string;
@@ -175,7 +181,7 @@ function useUsageRead<T>(
   enabled: boolean, since?: number, limit?: number, refetchToken?: number,
 ) {
   const peerId = useUsageMachine();
-  const scope = JSON.stringify([peerId, provider, accountId, since, limit]);
+  const scope = JSON.stringify([peerId, provider, accountId, since]);
   const [reading, setReading] = useState<{ scope: string; value: T | null } | null>(null);
   const [loadingScope, setLoadingScope] = useState<string | null>(null);
   const [failure, setFailure] = useState<{ scope: string; error: string } | null>(null);

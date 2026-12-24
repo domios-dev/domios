@@ -212,12 +212,6 @@ export function fileUriToPath(uri:string):string|undefined {
   return rest.trim() ? rest : undefined;
 }
 
-export function pathToFileUri(rawPath:string):string {
-  const normalized=rawPath.replace(/\\/g,"/");
-  const prefixed=/^[A-Za-z]:\//.test(normalized) ? `/${normalized}` : normalized.startsWith("/") ? normalized : `/${normalized}`;
-  return `file://${encodeURI(prefixed).replace(/#/g,"%23").replace(/\?/g,"%3F")}`;
-}
-
 function lines(value:string):string[] {
   if (!value) return [];
   const result=value.split(/\r?\n/);

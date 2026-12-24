@@ -267,3 +267,456 @@ fn stored_window_populates_runtime_source_item_id_from_row_id_for_record_provide
     );
     assert!(explicit[1].runtime_source_item_id.is_none());
 }
+
+#[test]
+fn initial_tail_budget_reads_128kb_and_joins_backfill_without_gaps_or_duplicates() {
+    use std::io::Write;
+    let provider = stored_item_provider();
+    let file = tempfile::NamedTempFile::new().unwrap();
+    {
+        let mut handle = file.reopen().unwrap();
+        for index in 0..400usize {
+            handle
+                .write_all(stored_item(&index.to_string(), 900).as_bytes())
+                .unwrap();
+        }
+        handle.write_all(b"{\"partial\":").unwrap();
+    }
+    let total = std::fs::metadata(file.path()).unwrap().len();
+    let complete_end = total - 11;
+
+    let tail = read_stored_tail_at_path(
+        &provider,
+        file.path(),
+        "own",
+        &[INITIAL_WINDOW_BYTES, INITIAL_EXPANDED_BYTES, WINDOW_BYTES],
+        None,
+        INITIAL_MIN_ROWS,
+    )
+    .unwrap();
+    assert_eq!(tail.end, complete_end);
+    assert!(tail.start > 0);
+    assert!(tail.end - tail.start <= INITIAL_WINDOW_BYTES);
+    assert!(tail.messages.len() >= INITIAL_MIN_ROWS);
+
+    let mut pages = vec![tail.messages];
+    let mut cursor = tail.start;
+    while cursor > 0 {
+        let page = read_stored_tail_at_path(
+            &provider,
+            file.path(),
+            "own",
+            &[BACKFILL_WINDOW_BYTES, WINDOW_BYTES],
+            Some(cursor),
+            1,
+        )
+        .unwrap();
+        assert_eq!(page.end, cursor);
+        assert!(page.start < cursor);
+        assert!(page.end - page.start <= BACKFILL_WINDOW_BYTES);
+        cursor = page.start;
+        pages.push(page.messages);
+    }
+    pages.reverse();
+    let ids: Vec<String> = pages.into_iter().flatten().map(|row| row.id).collect();
+    let expected: Vec<String> = (0..400usize).map(|index| index.to_string()).collect();
+    assert_eq!(ids, expected);
+}
+
+#[test]
+fn marker_only_tail_expands_within_budget_and_preserves_its_backfill_cursor() {
+    use std::io::Write;
+    let provider = stored_item_provider();
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let old = stored_item("older", INITIAL_EXPANDED_BYTES as usize);
+    {
+        let mut handle = file.reopen().unwrap();
+        handle.write_all(old.as_bytes()).unwrap();
+        handle
+            .write_all(stored_item("recent", 16).as_bytes())
+            .unwrap();
+        for index in 0..40 {
+            let record = serde_json::json!({
+                "type": "event_msg",
+                "payload": {
+                    "type": "context_compacted",
+                    "id": format!("compact-{index}"),
+                    "thread_id": "own",
+                    "padding": "x".repeat(4000),
+                },
+            });
+            writeln!(handle, "{record}").unwrap();
+        }
+    }
+
+    let first =
+        read_stored_window_at_path(&provider, file.path(), "own", None, INITIAL_WINDOW_BYTES)
+            .unwrap();
+    assert!(first.messages.len() >= INITIAL_MIN_ROWS);
+    assert!(first.messages.iter().all(|row| row.kind == "system"));
+
+    let tail = read_stored_tail_at_path(
+        &provider,
+        file.path(),
+        "own",
+        &[INITIAL_WINDOW_BYTES, INITIAL_EXPANDED_BYTES, WINDOW_BYTES],
+        None,
+        INITIAL_MIN_ROWS,
+    )
+    .unwrap();
+    assert_eq!(tail.start, old.len() as u64);
+    assert_eq!(tail.end, first.end);
+    assert!(tail.end - tail.start <= INITIAL_EXPANDED_BYTES);
+    assert_eq!(tail.messages[0].id, "recent");
+    assert_eq!(tail.messages[0].kind, "assistant");
+    assert!(tail.messages.iter().any(|row| row.kind == "system"));
+
+    let older = read_stored_tail_at_path(
+        &provider,
+        file.path(),
+        "own",
+        &[BACKFILL_WINDOW_BYTES, WINDOW_BYTES],
+        Some(tail.start),
+        1,
+    )
+    .unwrap();
+    assert_eq!(older.end, tail.start);
+    assert_eq!(older.start, 0);
+    assert_eq!(older.messages.len(), 1);
+    assert_eq!(older.messages[0].id, "older");
+}
+
+#[test]
+fn stored_delta_reads_only_appended_complete_records_and_holds_partial_tail() {
+    use std::io::Write;
+    let provider = stored_item_provider();
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let head = format!("{}{}", stored_item("0", 16), stored_item("1", 16));
+    let tail = format!("{}{}", stored_item("2", 16), stored_item("3", 16));
+    {
+        let mut handle = file.reopen().unwrap();
+        handle.write_all(head.as_bytes()).unwrap();
+        handle.write_all(tail.as_bytes()).unwrap();
+        handle.write_all(b"{\"partial\":").unwrap();
+    }
+    let first_end = head.len() as u64;
+    let complete_end = (head.len() + tail.len()) as u64;
+    let total = std::fs::metadata(file.path()).unwrap().len();
+
+    let delta = read_stored_delta(&provider, file.path(), "own", first_end, total).unwrap();
+    assert_eq!(delta.start, first_end);
+    assert_eq!(delta.end, complete_end);
+    let ids: Vec<&str> = delta.messages.iter().map(|row| row.id.as_str()).collect();
+    assert_eq!(ids, vec!["2", "3"]);
+
+    let held = read_stored_delta(&provider, file.path(), "own", complete_end, total).unwrap();
+    assert_eq!(held.start, complete_end);
+    assert_eq!(held.end, complete_end);
+    assert!(held.messages.is_empty());
+}
+
+#[test]
+fn initial_tail_expands_past_128kb_without_truncating_200kb_record() {
+    use std::io::Write;
+    let provider = stored_item_provider();
+    let file = tempfile::NamedTempFile::new().unwrap();
+    {
+        let mut handle = file.reopen().unwrap();
+        for index in 0..25usize {
+            handle
+                .write_all(stored_item(&index.to_string(), 64).as_bytes())
+                .unwrap();
+        }
+        handle
+            .write_all(stored_item("25", 200 * 1024).as_bytes())
+            .unwrap();
+    }
+
+    let tail = read_stored_tail_at_path(
+        &provider,
+        file.path(),
+        "own",
+        &[INITIAL_WINDOW_BYTES, INITIAL_EXPANDED_BYTES, WINDOW_BYTES],
+        None,
+        INITIAL_MIN_ROWS,
+    )
+    .unwrap();
+    assert_eq!(tail.start, 0);
+    assert_eq!(tail.messages.len(), 26);
+    assert_eq!(tail.messages.last().unwrap().id, "25");
+    assert_eq!(tail.messages.last().unwrap().kind, "assistant");
+}
+
+#[test]
+fn stored_attach_kind_rejects_in_place_rewrite_and_boot_salt_mismatch() {
+    use std::io::Write;
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let line0 = stored_item("0", 32);
+    let line1 = stored_item("1", 32);
+    let line2 = stored_item("2", 32);
+    std::fs::write(file.path(), format!("{line0}{line1}{line2}")).unwrap();
+    let total = std::fs::metadata(file.path()).unwrap().len();
+    let epoch = ChatEpoch {
+        source_session_id: "own".into(),
+        session_binding_nonce: Some("nonce-1".into()),
+    };
+    let boot_a = super::super::registry::BootIncarnationId::new_for_test("boot-a-inc");
+    let boot_b = super::super::registry::BootIncarnationId::new_for_test("boot-b-inc");
+    let stamp = StoredTailStamp::capture(file.path(), &boot_a, total).unwrap();
+    let known = KnownChatWindow {
+        source_session_id: "own".into(),
+        session_binding_nonce: Some("nonce-1".into()),
+        end_offset: total,
+        file_length: total,
+        cursor: encode_stored_cursor(epoch.clone(), &stamp, total).unwrap(),
+    };
+
+    // Exact match returns Unchanged.
+    assert_eq!(
+        stored_attach_kind(&known, &epoch, file.path(), &boot_a, total),
+        ChatStartKind::Unchanged
+    );
+
+    // Different boot-salted incarnation forces Snapshot (models server restart).
+    assert_eq!(
+        stored_attach_kind(&known, &epoch, file.path(), &boot_b, total),
+        ChatStartKind::Snapshot
+    );
+
+    // Same-length in-place rewrite at the tail changes tail_hash -> forces Snapshot.
+    let rewritten_tail = stored_item("9", 32);
+    assert_eq!(rewritten_tail.len(), line2.len());
+    {
+        let mut handle = std::fs::OpenOptions::new()
+            .write(true)
+            .open(file.path())
+            .unwrap();
+        handle
+            .seek(SeekFrom::Start((line0.len() + line1.len()) as u64))
+            .unwrap();
+        handle.write_all(rewritten_tail.as_bytes()).unwrap();
+        handle.sync_all().unwrap();
+    }
+    assert_eq!(
+        stored_attach_kind(&known, &epoch, file.path(), &boot_a, total),
+        ChatStartKind::Snapshot
+    );
+
+    // Restore original tail and append a new complete record -> Delta.
+    std::fs::write(file.path(), format!("{line0}{line1}{line2}")).unwrap();
+    let restored_stamp = StoredTailStamp::capture(file.path(), &boot_a, total).unwrap();
+    let restored_known = KnownChatWindow {
+        cursor: encode_stored_cursor(epoch.clone(), &restored_stamp, total).unwrap(),
+        ..known.clone()
+    };
+    let appended = stored_item("3", 32);
+    {
+        let mut handle = std::fs::OpenOptions::new()
+            .append(true)
+            .open(file.path())
+            .unwrap();
+        handle.write_all(appended.as_bytes()).unwrap();
+        handle.sync_all().unwrap();
+    }
+    let grown = std::fs::metadata(file.path()).unwrap().len();
+    assert_eq!(
+        stored_attach_kind(&restored_known, &epoch, file.path(), &boot_a, grown),
+        ChatStartKind::Delta
+    );
+
+    // In-place rewrite of tail bytes before end_offset while also grown -> refuses Delta, returns Snapshot.
+    {
+        let mut handle = std::fs::OpenOptions::new()
+            .write(true)
+            .open(file.path())
+            .unwrap();
+        handle
+            .seek(SeekFrom::Start((line0.len() + line1.len()) as u64))
+            .unwrap();
+        handle.write_all(rewritten_tail.as_bytes()).unwrap();
+        handle.sync_all().unwrap();
+    }
+    assert_eq!(
+        stored_attach_kind(&restored_known, &epoch, file.path(), &boot_a, grown),
+        ChatStartKind::Snapshot
+    );
+
+    // Same-length rewrite with modified mtime (simulated via cursor stamp with older mtime) -> forces Snapshot.
+    let stale_mtime_stamp = StoredTailStamp {
+        mtime_nanos: restored_stamp.mtime_nanos.saturating_sub(1),
+        ..restored_stamp
+    };
+    std::fs::write(file.path(), format!("{line0}{line1}{line2}")).unwrap();
+    let stale_mtime_known = KnownChatWindow {
+        cursor: encode_stored_cursor(epoch.clone(), &stale_mtime_stamp, total).unwrap(),
+        ..known
+    };
+    assert_eq!(
+        stored_attach_kind(&stale_mtime_known, &epoch, file.path(), &boot_a, total),
+        ChatStartKind::Snapshot
+    );
+}
+
+#[test]
+fn stored_owner_digest_expands_on_reload_and_keeps_agent_digest_intact() {
+    use crate::service::messenger::{MessageEnvelope, Messenger};
+    use std::io::Write;
+
+    let provider = stored_item_provider();
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let owner_digest_wire = Messenger::from(MessageEnvelope::codeterm_reminder("inbound-digest"))
+        .framed_delivery(
+            "Domios queued these messages in arrival order. Handle each message in this turn.\n\n--- message 1/3 id=6c242ef2-f5e3-4fcb-982f-63e12df7752e ---\nFrom your owner:\nAUREL\n\n--- message 2/3 id=a43792da-1c02-40f6-aa9d-71c0a3be72fe ---\nFrom your owner:\nBORON\n\n--- message 3/3 id=5270d373-8a7c-414b-9e77-5b1168df7c3d ---\nFrom your owner:\nCYGNUS\n",
+        )
+        .to_message();
+    let agent_digest_wire = Messenger::from(MessageEnvelope::codeterm_reminder("inbound-digest"))
+        .framed_delivery(
+            "Domios queued these messages in arrival order. Handle each message in this turn.\n\n--- message 1/2 id=11111111-1111-4111-8111-111111111111 ---\n<domios from=\"tab\" label=\"Peer\" tab=\"a1b2c3d4\">peer note</domios>\n\n--- message 2/2 id=22222222-2222-4222-8222-222222222222 ---\n<domios from=\"cli\">cli note</domios>\n",
+        )
+        .to_message();
+    {
+        let mut handle = file.reopen().unwrap();
+        let owner_record = serde_json::json!({
+            "type": "event_msg",
+            "payload": {
+                "type": "item_completed",
+                "thread_id": "own",
+                "turn_id": "turn-1",
+                "completed_at_ms": 1000,
+                "item": {
+                    "id": "provider-merged-1",
+                    "type": "UserMessage",
+                    "status": "completed",
+                    "content": [{"type": "text", "text": owner_digest_wire}],
+                }
+            }
+        });
+        let agent_record = serde_json::json!({
+            "type": "event_msg",
+            "payload": {
+                "type": "item_completed",
+                "thread_id": "own",
+                "turn_id": "turn-2",
+                "completed_at_ms": 2000,
+                "item": {
+                    "id": "provider-agent-digest",
+                    "type": "UserMessage",
+                    "status": "completed",
+                    "content": [{"type": "text", "text": agent_digest_wire}],
+                }
+            }
+        });
+        writeln!(handle, "{owner_record}").unwrap();
+        writeln!(handle, "{agent_record}").unwrap();
+    }
+
+    let window =
+        read_stored_window_at_path(&provider, file.path(), "own", None, INITIAL_WINDOW_BYTES)
+            .unwrap();
+    assert_eq!(window.messages.len(), 4);
+    assert_eq!(
+        window.messages[0..3]
+            .iter()
+            .map(|row| (row.id.as_str(), row.kind.as_str(), row.content.as_str()))
+            .collect::<Vec<_>>(),
+        vec![
+            ("6c242ef2-f5e3-4fcb-982f-63e12df7752e", "user", "AUREL"),
+            ("a43792da-1c02-40f6-aa9d-71c0a3be72fe", "user", "BORON"),
+            ("5270d373-8a7c-414b-9e77-5b1168df7c3d", "user", "CYGNUS"),
+        ]
+    );
+    assert_eq!(
+        window.messages[0].runtime_source_item_id.as_deref(),
+        Some("provider-merged-1")
+    );
+    assert!(window.messages[1].runtime_source_item_id.is_none());
+    assert!(window.messages[2].runtime_source_item_id.is_none());
+    assert_eq!(window.messages[3].id, "provider-agent-digest");
+    assert!(window.messages[3].content.contains("inbound-digest"));
+}
+
+#[test]
+fn stored_owner_digest_serialized_response_preserves_literal_quoted_frames_on_reload() {
+    use crate::service::messenger::{MessageEnvelope, Messenger};
+    use codeterm_wire::envelope::ENVELOPE_GRAMMAR_VERSION;
+    use std::io::Write;
+
+    let provider = stored_item_provider();
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let frame_only = r#"<domios from="tab" label="Peer" tab="a1b2c3d4">frame-only</domios>"#;
+    let preface_own_line = "Include this marker too. The quoted example is literal owner text:\n<domios from=\"tab\" label=\"Peer\" tab=\"a1b2c3d4\">example</domios>";
+    let body = format!(
+        "Domios queued these messages in arrival order. Handle each message in this turn.\n\n--- message 1/2 id=6c242ef2-f5e3-4fcb-982f-63e12df7752e ---\nFrom your owner:\n{frame_only}\n\n--- message 2/2 id=5270d373-8a7c-414b-9e77-5b1168df7c3d ---\nFrom your owner:\n{preface_own_line}\n"
+    );
+    let owner_digest_wire = Messenger::from(MessageEnvelope::codeterm_reminder("inbound-digest"))
+        .framed_delivery(&body)
+        .to_message();
+    let agent_digest_wire = Messenger::from(MessageEnvelope::codeterm_reminder("inbound-digest"))
+        .framed_delivery(
+            "Domios queued these messages in arrival order. Handle each message in this turn.\n\n--- message 1/2 id=11111111-1111-4111-8111-111111111111 ---\n<domios from=\"tab\" label=\"Peer\" tab=\"a1b2c3d4\">peer note</domios>\n\n--- message 2/2 id=22222222-2222-4222-8222-222222222222 ---\n<domios from=\"cli\">cli note</domios>\n",
+        )
+        .to_message();
+    {
+        let mut handle = file.reopen().unwrap();
+        for (id, wire, at) in [
+            ("provider-owner-quotes", owner_digest_wire, 1000_u64),
+            ("provider-agent-digest", agent_digest_wire, 2000_u64),
+        ] {
+            let record = serde_json::json!({
+                "type": "event_msg",
+                "payload": {
+                    "type": "item_completed",
+                    "thread_id": "own",
+                    "turn_id": format!("turn-{at}"),
+                    "completed_at_ms": at,
+                    "item": {
+                        "id": id,
+                        "type": "UserMessage",
+                        "status": "completed",
+                        "content": [{"type": "text", "text": wire}],
+                    }
+                }
+            });
+            writeln!(handle, "{record}").unwrap();
+        }
+    }
+
+    let window =
+        read_stored_window_at_path(&provider, file.path(), "own", None, INITIAL_WINDOW_BYTES)
+            .unwrap();
+    let response = ChatStartResult {
+        kind: ChatStartKind::Snapshot,
+        file_length: Some(window.end),
+        text: String::new(),
+        offset_kind: ChatOffsetKind::Bytes,
+        start_offset: window.start,
+        offset: window.end,
+        pending: false,
+        messages: Some(window.messages),
+        archived_messages: None,
+        cursor: None,
+        source_session_id: Some("own".into()),
+        session_binding_nonce: Some("nonce".into()),
+        subscription_id: Some("sub".into()),
+        source_missing: false,
+    };
+    let wire = serde_json::to_value(&response).unwrap();
+    let messages = wire["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 3);
+    for (idx, expected_id, expected_text) in [
+        (0, "6c242ef2-f5e3-4fcb-982f-63e12df7752e", frame_only),
+        (1, "5270d373-8a7c-414b-9e77-5b1168df7c3d", preface_own_line),
+    ] {
+        assert_eq!(messages[idx]["id"], expected_id);
+        assert_eq!(messages[idx]["type"], "user");
+        assert_eq!(messages[idx]["content"], expected_text);
+        assert!(messages[idx].get("inboundKind").is_none());
+        assert_eq!(messages[idx]["segmentsVersion"], ENVELOPE_GRAMMAR_VERSION);
+        assert_eq!(
+            messages[idx]["segments"],
+            serde_json::json!([{ "type": "text", "text": expected_text }])
+        );
+    }
+    assert_eq!(messages[2]["id"], "provider-agent-digest");
+    assert_eq!(messages[2]["segments"][0]["type"], "frame");
+}

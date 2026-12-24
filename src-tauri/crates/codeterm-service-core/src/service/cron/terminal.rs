@@ -227,7 +227,7 @@ impl ServiceContext {
                 std::time::Instant::now() + std::time::Duration::from_secs(5),
             )?;
         }
-        let current = owner.matches(&self.mux.read());
+        let current = owner.matches_for_cleanup(&self.mux.read());
         let mut session = if current {
             owner
                 .pty_id()
@@ -240,14 +240,14 @@ impl ServiceContext {
                 owner.tab_id(),
                 reason,
                 |mux, id| {
-                    if !owner.matches(mux) {
+                    if !owner.matches_for_cleanup(mux) {
                         return Err("Cron launch changed before cleanup".into());
                     }
                     mux.reserve_tab_close(id)
                 },
                 || Ok(()),
                 |mux, _| {
-                    if !owner.matches(mux) {
+                    if !owner.matches_for_cleanup(mux) {
                         return Err("Cron launch changed during cleanup".into());
                     }
                     Ok(())
@@ -255,7 +255,7 @@ impl ServiceContext {
                 crate::service::tab::TabCloseCleanup::KeepPad,
             );
             if let Err(error) = outcome {
-                if owner.matches(&self.mux.read()) {
+                if owner.matches_for_cleanup(&self.mux.read()) {
                     self.run_watcher.retain_cron_cleanup(owner, None);
                     return Err(error);
                 }
