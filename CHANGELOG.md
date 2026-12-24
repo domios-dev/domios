@@ -11,7 +11,7 @@ lives in `git log` with no aggregated narrative.
 
 ### Highlights
 
-- Analytics adds **Compare** for reviewing recorded task attempts across models and effort levels, plus **Advice** for running a model-choice review on demand or on a schedule. The overview records usage by tab, Team and Plan and shows when an attempt lacks enough data to compare. ([#827](https://github.com/domios-dev/domios/pull/827))
+- Analytics adds **Compare** for reviewing recorded task attempts across models and effort levels, plus **Advice** for running a model-choice review on demand or on a schedule. The overview records usage by tab, Team and Plan and shows when an attempt lacks enough data to compare. ([contribution](https://github.com/domios-dev/domios/pull/827))
 - Chats open at the newest page and load older messages as you scroll, including history from earlier agent sessions. Press **Home** to reach the start of the conversation and **End** to return to the latest messages.
 - Messages sent while an agent is working stay in order and can be delivered together at the next supported point in the turn. Each message still has its own bubble after reopening the chat. **Stop** keeps unread messages available for the next turn.
 - **Compact** shows its progress in chat. Claude confirms manual compaction from the active session before the chat marks it complete, and messages waiting during compaction can continue when it ends. Claude's artifact tools are available by default unless you opted out.
