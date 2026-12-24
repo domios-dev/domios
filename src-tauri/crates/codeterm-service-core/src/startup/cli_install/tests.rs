@@ -566,7 +566,10 @@ mod windows_live_swap_tests {
         let _ = std::io::stdin().read(&mut [0u8; 1]);
     }
 
-    struct RunningCliHolder(Child);
+    struct RunningCliHolder {
+        child: Child,
+        stdout_drain: Option<std::thread::JoinHandle<()>>,
+    }
 
     impl RunningCliHolder {
         fn spawn(exe: &std::path::Path) -> Self {
@@ -584,38 +587,52 @@ mod windows_live_swap_tests {
             let mut child = command.spawn().expect("spawn live CLI holder");
             let stdout = child.stdout.take().expect("holder stdout");
             let (tx, rx) = mpsc::channel();
-            std::thread::spawn(move || {
+            // Keep draining stdout until EOF so libtest's summary print on exit never hits BrokenPipe.
+            let stdout_drain = std::thread::spawn(move || {
+                let mut ready = Some(tx);
                 for line in BufReader::new(stdout).lines() {
-                    if let Ok(line) = line {
-                        if line.contains(HOLDER_READY) {
+                    let Ok(line) = line else {
+                        break;
+                    };
+                    if line.contains(HOLDER_READY) {
+                        if let Some(tx) = ready.take() {
                             let _ = tx.send(());
-                            return;
                         }
                     }
                 }
             });
+            let holder = Self {
+                child,
+                stdout_drain: Some(stdout_drain),
+            };
             rx.recv_timeout(Duration::from_secs(10))
                 .expect("holder reported ready");
-            Self(child)
+            holder
         }
 
         fn is_running(&mut self) -> bool {
-            self.0.try_wait().unwrap().is_none()
+            self.child.try_wait().unwrap().is_none()
         }
 
         fn stop(mut self) {
-            drop(self.0.stdin.take());
-            let status = self.0.wait().expect("holder exit");
+            drop(self.child.stdin.take());
+            let status = self.child.wait().expect("holder exit");
+            if let Some(drain) = self.stdout_drain.take() {
+                let _ = drain.join();
+            }
             assert!(status.success(), "holder exited cleanly: {status}");
         }
     }
 
     impl Drop for RunningCliHolder {
         fn drop(&mut self) {
-            drop(self.0.stdin.take());
-            if self.0.try_wait().ok().flatten().is_none() {
-                let _ = self.0.kill();
-                let _ = self.0.wait();
+            drop(self.child.stdin.take());
+            if self.child.try_wait().ok().flatten().is_none() {
+                let _ = self.child.kill();
+                let _ = self.child.wait();
+            }
+            if let Some(drain) = self.stdout_drain.take() {
+                let _ = drain.join();
             }
         }
     }
