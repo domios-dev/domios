@@ -806,11 +806,20 @@ impl RunWatcherRegistry {
         let completion = run.completion.get_or_insert_with(|| RuntimeCompletion {
             outcome: outcome.clone(),
             barrier: super::cron_completion::CompletionBarrier {
-                stopped: false,
+                stopped: run.ended_turn,
                 assistant_ids: messages.iter().map(|message| message.id.clone()).collect(),
             },
         });
-        Some(completion.outcome.confirm_outcome(outcome))
+        let confirmed = completion.outcome.confirm_outcome(outcome);
+        let settle_now = run.ended_turn && confirmed.is_ok();
+        drop(runs);
+        if settle_now {
+            if let Some(session) = engine::for_tab(tab) {
+                let context = session.context.lock().clone();
+                self.check_runtime_completion(svc, &context);
+            }
+        }
+        Some(confirmed)
     }
 
     pub fn runtime_worker_reported(&self, tab: &str, worker: &str) -> bool {
@@ -860,7 +869,12 @@ impl RunWatcherRegistry {
                 return;
             };
             match &run.completion {
-                Some(completion) if !completion.barrier.ready(&messages) => return,
+                Some(completion)
+                    if matches!(&run.kind, AgentRunKind::StepRun { .. })
+                        && !completion.barrier.ready(&messages) =>
+                {
+                    return;
+                }
                 Some(completion) => completion.outcome.clone(),
                 None if svc.run_completion_for_tab(&context.tab_id)
                     == crate::service::role_policy::RunCompletion::ExplicitFinish =>
