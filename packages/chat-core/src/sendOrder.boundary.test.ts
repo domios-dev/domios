@@ -59,22 +59,53 @@ test("untokened echoes use the source append boundary even when the displayed or
 });
 
 test("a send never reconciles against another bound session or launch", () => {
-  const otherSession = reduceTranscript(history, {
-    kind: "delta", authority: { sourceSessionId: "other-session", sessionBindingNonce: "own-launch" }, range: null,
-    rows: [{ ...user("foreign"), correlationId: "send-a" }],
-  }).state;
-  const sessionRotated = projectTranscript(otherSession, [send("send-a")]);
-  assert.equal(sessionRotated.echoes.size, 0);
-  assert.equal(sessionRotated.outside.has("send-a"), true, "send from unloaded earlier session stays outside");
-  assert.deepEqual(sessionRotated.pending, []);
+  for (const replacement of [
+    { sourceSessionId: "other-session", sessionBindingNonce: "own-launch" },
+    { sourceSessionId: "own-session", sessionBindingNonce: "other-launch" },
+  ]) {
+    const rotated = reduceTranscript(history, { kind: "delta", authority: replacement, range: null,
+      rows: [{ ...user("foreign"), correlationId: "send-a" }] }).state;
+    const result = projectTranscript(rotated, [send("send-a")]);
+    assert.deepEqual(result.pending.map((row) => row.id), ["send-a"]);
+    assert.equal(result.echoes.size, 0);
+  }
+});
 
-  const otherLaunch = reduceTranscript(history, {
-    kind: "delta", authority: { sourceSessionId: "own-session", sessionBindingNonce: "other-launch" }, range: null,
-    rows: [{ ...user("foreign"), correlationId: "send-a" }],
+test("a send from a rotated session stays visible if it turns failed within 24 hours, and hides only past the 24-hour bound or when settled", () => {
+  const dayMs = 24 * 60 * 60 * 1000;
+  const otherSession = reduceTranscript(history, {
+    kind: "delta",
+    authority: { sourceSessionId: "other-session", sessionBindingNonce: "own-launch" },
+    range: null,
+    rows: [{ ...user("foreign"), correlationId: "other-turn" }],
   }).state;
-  const launchRotated = projectTranscript(otherLaunch, [send("send-a")]);
-  assert.equal(launchRotated.echoes.size, 0);
-  assert.deepEqual(launchRotated.pending.map((row) => row.id), ["send-a"]);
+
+  // Same send later turns failed while the new session is on screen (< 24h old): must NOT vanish.
+  const recentFailed: ChatSend = { ...send("send-a"), echoEligible: false };
+  const recentResult = projectTranscript(otherSession, [recentFailed]);
+  assert.deepEqual(recentResult.pending.map((row) => row.id), ["send-a"]);
+  assert.equal(recentResult.outside.has("send-a"), false);
+  assert.equal(recentResult.rows.some((row) => row.id === "send-a"), true);
+
+  // Also stays visible if it failed minutes before the new session's loaded window start (within 24h skew bound).
+  const skewedFailed: ChatSend = { ...send("send-skewed"), sentAtMs: serverAt - 10 * 60 * 1000, echoEligible: false };
+  const skewedResult = projectTranscript(otherSession, [skewedFailed]);
+  assert.deepEqual(skewedResult.pending.map((row) => row.id), ["send-skewed"]);
+  assert.equal(skewedResult.outside.has("send-skewed"), false);
+
+  // Older than the loaded window start by more than 24 hours: hidden in outside.
+  const oldFailed: ChatSend = { ...send("send-old"), sentAtMs: serverAt - dayMs - 60_000, echoEligible: false };
+  const oldResult = projectTranscript(otherSession, [oldFailed]);
+  assert.deepEqual(oldResult.pending, []);
+  assert.equal(oldResult.outside.has("send-old"), true);
+  assert.equal(oldResult.rows.some((row) => row.id === "send-old"), false);
+
+  // Already settled as delivered in the earlier session: hidden in outside regardless of age.
+  const settledEarlier: ChatSend = { ...send("send-settled"), delivered: true };
+  const settledResult = projectTranscript(otherSession, [settledEarlier]);
+  assert.deepEqual(settledResult.pending, []);
+  assert.equal(settledResult.outside.has("send-settled"), true);
+  assert.equal(settledResult.rows.some((row) => row.id === "send-settled"), false);
 });
 
 test("an inherited user row cannot be an appended echo", () => {
