@@ -149,6 +149,7 @@
     "Add another": "Добавить ещё",
     "Add any OpenAI-compatible or Anthropic endpoint; its models appear in {harness}'s model picker.": "Добавьте любую OpenAI-совместимую или Anthropic-точку; её модели появятся в списке моделей {harness}.",
     "Add any OpenAI-compatible or Anthropic endpoint; its models appear in {provider}'s model picker.": "Добавьте любую OpenAI-совместимую или Anthropic-точку; её модели появятся в списке моделей {provider}.",
+    "Add cartographer": "Добавить картографа",
     "Add channel": "Добавить канал",
     "Add endpoint": "Добавить подключение",
     "Add from the registry": "Добавить из каталога",
@@ -1614,7 +1615,7 @@
     "Heartbeat": "Контроль активности",
     "Heartbeat every {interval}, {next}": "Напоминание каждые {interval}, {next}",
     "Heartbeat fallback, {next}": "Резервные напоминания, {next}",
-    "Heartbeat fallback: {reason}": "Резервная проверка активности: {reason}",
+    "Heartbeat fallback: {reason}": "Резервные напоминания: {reason}",
     "Heartbeat interval": "Интервал проверки активности",
     "Heartbeat nudges": "Периодические напоминания",
     "Heartbeats": "Пульс команд",
@@ -4846,6 +4847,7 @@
     "done": "готово",
     "down": "недоступен",
     "downloading": "загрузка",
+    "dreaming details": "Подробности обработки",
     "duplicates merged": "дубликатов объединено",
     "e.g. alert, checkin": "например, уведомление или проверка",
     "edges tidied": "упорядоченные связи",
@@ -4856,6 +4858,7 @@
     "exit {code}": "код {code}",
     "expired": "срок истёк",
     "exporting {title}": "экспорте «{title}»",
+    "extraction details": "Подробности извлечения",
     "failed": "ошибка",
     "failed · exit {code}": "ошибка · код {code}",
     "failure reason unavailable": "причина сбоя недоступна",
@@ -6168,6 +6171,12 @@
       "other": "Ещё {count} в очереди"
     },
     "{count} need attention": {
+      "one": "{count} требует внимания",
+      "few": "{count} требуют внимания",
+      "many": "{count} требуют внимания",
+      "other": "{count} требуют внимания"
+    },
+    "{count} needs attention": {
       "one": "{count} требует внимания",
       "few": "{count} требуют внимания",
       "many": "{count} требуют внимания",

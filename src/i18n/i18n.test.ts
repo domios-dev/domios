@@ -529,15 +529,19 @@ describe("i18n runtime, fallback, context, plurals, and lazy loading", () => {
     {
       const manual = createManualClock();
       const { storage } = makeMemoryStorage("system");
-      const neverLoader = vi.fn(() => new Promise<LocaleDictionary>(() => {}));
+      let markLoaderStarted!: () => void;
+      const loaderStarted = new Promise<void>((resolve) => { markLoaderStarted = resolve; });
+      const neverLoader = vi.fn(() => {
+        markLoaderStarted();
+        return new Promise<LocaleDictionary>(() => {});
+      });
       const pending = initI18n({
         storage,
         loader: neverLoader,
         detectSystemLanguages: () => ["ru-RU"],
         clock: manual.clock,
       });
-      await Promise.resolve();
-      await Promise.resolve();
+      await loaderStarted;
       manual.advanceBy(LOCALE_DICT_TIMEOUT_MS);
       expect(await pending).toBe("en");
       expect(getLocale()).toBe("en");
@@ -609,13 +613,13 @@ describe("i18n runtime, fallback, context, plurals, and lazy loading", () => {
     expect(oversightLines({ ...baseOversight, suspended_reason: "waiting_on_human", status_reason: "Waiting for your answer: \"Deploy?\" (Elgar)" }, now))
       .toEqual([{ tone: "muted", text: "Ожидание вашего ответа: \"Deploy?\" (Elgar)" }]);
     expect(oversightLines({ ...baseOversight, fallback_reason: "schedule create failed", status_reason: "Schedule could not be created: Team workspace absent" }, now))
-      .toEqual([{ tone: "warning", text: "Куратор недоступен, работает проверка активности: Не удалось создать расписание: Team workspace absent" }]);
+      .toEqual([{ tone: "warning", text: "Куратор недоступен, работают напоминания: Не удалось создать расписание: Team workspace absent" }]);
     expect(oversightSummary({ ...baseOversight, fallback_reason: "orchestrator unbound", status_reason: "Orchestrator is not connected" }, now))
-      .toBe("Резервная проверка активности: Оркестратор не подключён");
+      .toBe("Резервные напоминания: Оркестратор не подключён");
     expect(oversightLines({ ...baseOversight, status_reason: "Schedule is being prepared" }, now))
       .toEqual([{ tone: "muted", text: "Расписание подготавливается" }]);
     expect(oversightLines({ ...baseOversight, fallback_reason: "opaque reason", next_at: now + 18 * 60_000 }, now)[0].text)
-      .toBe("Куратор недоступен, работает проверка активности: opaque reason");
+      .toBe("Куратор недоступен, работают напоминания: opaque reason");
 
     const tab: Tab = {
       id: "curator",

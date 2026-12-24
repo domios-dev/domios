@@ -405,7 +405,7 @@ function TeamMenu({
               {onAddMember && (addableRoles ?? (["orchestrator", "planner", "worker"] as const)).map((role) => (
                 <button className="ct-menu-row" type="button" role="menuitem" aria-haspopup="menu" key={role} onClick={() => setProviderRole(role)}>
                   <span className="ct-menu-row__icon"><UserPlus size={14} /></span>{" "}
-                  <span>{role === "orchestrator" ? t("Add orchestrator") : role === "planner" ? t("Add planner") : t("Add worker")}</span>{" "}
+                  <span>{role === "orchestrator" ? t("Add orchestrator") : role === "planner" ? t("Add planner") : role === "cartographer" ? t("Add cartographer") : t("Add worker")}</span>{" "}
                   <ChevronRight size={14} className="ct-menu-row__chevron ml-auto" />
                 </button>
               ))}

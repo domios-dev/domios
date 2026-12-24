@@ -388,7 +388,7 @@ export function JobsView({ solutionsApi = blueprintSolutionsApi, machinePeers, p
       <JobsFilterBar filter={filter} layout={layout} teams={teams} onChange={changeFilter} />
       <div className="ml-auto flex shrink-0 items-center gap-2">
         <button type="button" className={AUTOMATION_TOOL} aria-expanded={importOpen} onClick={() => setImportOpen(true)}><Plus size={12} aria-hidden="true" />Import Blueprint</button>
-        <button ref={clearStoppedButton} type="button" className={AUTOMATION_TOOL} aria-label={clearState.count ? tp("Clear stopped, {count} job", "Clear stopped, {count} jobs", clearState.count, { count: clearState.count }) : t("Clear stopped")} title="Clear stopped" disabled={!clearState.run} onClick={() => clearState.run?.()}>
+        <button ref={clearStoppedButton} type="button" className={AUTOMATION_TOOL} aria-label={clearState.count ? tp("Clear stopped, {count} jobs", "Clear stopped, {count} jobs", clearState.count) : t("Clear stopped")} title="Clear stopped" disabled={!clearState.run} onClick={() => clearState.run?.()}>
           <span>Clear stopped</span>{clearState.count > 0 && <span className="text-[var(--ct-fg)]">{clearState.count}</span>}
         </button>
       </div>

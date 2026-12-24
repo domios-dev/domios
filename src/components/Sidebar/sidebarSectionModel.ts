@@ -17,7 +17,7 @@ export function sidebarSectionModel(kind: SidebarSectionKind, count: number, wor
   const attention = Number.isFinite(hiddenAttention) ? Math.min(total, Math.max(0, Math.floor(hiddenAttention))) : 0;
   const label = `${t(SECTION_LABELS[kind])} ${total}`;
   const activity = active > 0 ? tp("{count} working", "{count} working", active) : null;
-  const attentionLabel = attention > 0 ? tp("{count} needs attention", "{count} need attention", attention) : null;
+  const attentionLabel = attention > 0 ? tp("{count} needs attention", "{count} needs attention", attention) : null;
   const accessibleName = [label, activity, attentionLabel].filter(Boolean).join(", ");
   return { label, count: total, working: active, activity, attention, accessibleName };
 }

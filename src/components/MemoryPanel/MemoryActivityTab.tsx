@@ -87,7 +87,7 @@ function MemoryActivityTabImpl({ api, config, nodes, onNavigateToItem, visible =
   const historyPanel = selected && (
     <section
       id="memory-agent-details"
-      aria-label={t("{agent} details", { agent: selectedTitle ? t(selectedTitle) : selected })}
+      aria-label={selected === "extraction" ? t("extraction details") : selected === "dreaming" ? t("dreaming details") : t("{agent} details", { agent: selected })}
       className="space-y-2 px-3 pb-3 pt-2.5"
     >
       <h3 className="sr-only">

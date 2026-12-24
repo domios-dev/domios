@@ -1,5 +1,4 @@
 import { attachmentKindForPath, type AttachmentKind } from "./attachmentMarker";
-import { t } from "./i18n";
 
 export const MAX_VIDEO_BYTES = 200 * 1024 * 1024;
 
@@ -27,14 +26,8 @@ export const VIDEO_SNIFF_BYTES = 16;
 export function validateAttachment(input: { kind: AttachmentKind; size: number; head?: Uint8Array }): AttachmentVerdict {
   if (input.kind !== "video") return { ok: true };
   if (input.size > MAX_VIDEO_BYTES) {
-    return {
-      ok: false,
-      error: t("Video is {size} MB; the limit is {limit} MB", {
-        size: Math.ceil(input.size / (1024 * 1024)),
-        limit: MAX_VIDEO_BYTES / (1024 * 1024),
-      }),
-    };
+    return { ok: false, error: `Video is ${Math.ceil(input.size / (1024 * 1024))} MB; the limit is ${MAX_VIDEO_BYTES / (1024 * 1024)} MB` };
   }
-  if (input.head && !sniffVideoContainer(input.head)) return { ok: false, error: t("Unsupported video format; use MP4, MOV or WebM") };
+  if (input.head && !sniffVideoContainer(input.head)) return { ok: false, error: "Unsupported video format; use MP4, MOV or WebM" };
   return { ok: true };
 }
