@@ -5,6 +5,7 @@ import { listen } from "../lib/bridge";
 import { webRequestContext, assertWebRequestContext } from "../lib/webApi";
 import type { AppConfig } from "../lib/types";
 import { DEFAULT_THEME, readCachedTheme } from "../lib/themeCss";
+import { localeFromConfig, readCachedLocale, writeCachedLocale } from "../i18n";
 import { DEFAULT_TERMINAL_FONT } from "../lib/terminalFonts";
 import { defaultScreenRecordingShortcut, defaultScreenshotShortcut } from "../lib/appShortcuts";
 
@@ -154,6 +155,7 @@ export function defaultConfig(): AppConfig {
     ui: {
       memory_tab_enabled: true,
       mesh_tab_enabled: true,
+      language: readCachedLocale(),
     },
     orchestration: {
       reflect: { every_gates: 0 }, digests: { enabled: false, rules: [] }, map: { enabled: false },
@@ -232,6 +234,7 @@ export function useConfigLoader(enabled = true) {
       if (!current()) return;
       if (!config) throw new Error("Config is unavailable");
       readyGeneration.current = generation;
+      writeCachedLocale(localeFromConfig(config));
       setSnapshot({ generation, config, loading: false, ready: true });
     }).catch(() => {
       if (current()) setSnapshot({ generation, config: defaultConfig(), loading: false, ready: false });
@@ -241,6 +244,7 @@ export function useConfigLoader(enabled = true) {
       setSnapshot((previous) => {
         if (previous.generation !== generation || !previous.ready) return previous;
         const config = mergeConfigEvent(previous.config, event.payload);
+        writeCachedLocale(localeFromConfig(config));
         return configEquals(previous.config, config) ? previous : { ...previous, config };
       });
     }).then((fn) => {

@@ -31,6 +31,7 @@ import { backgroundCommandLabel } from "../../lib/tabActivity";
 import { AnchoredPopover } from "../shared/AnchoredPopover";
 import { ComposerQueueTray } from "./ComposerQueueTray";
 import type { QueuedSendItem } from "./composerQueueModel";
+import { msg, t, tp } from "../../i18n";
 
 export type ContextKind = "blueprints" | "crons" | "delayed" | "goal" | "background";
 
@@ -57,18 +58,14 @@ interface ComposerContextHeaderProps {
 type OwnedBlueprint = ReturnType<typeof useTabJobs>["blueprints"][number];
 
 const KIND_ICON = { blueprints: Workflow, crons: Clock3, delayed: Timer, goal: Target, background: Activity } as const;
-const KIND_LABEL = { blueprints: "Blueprints", crons: "Crons", delayed: "Delayed messages", goal: "Session goal", background: "Background work" } as const;
-const KIND_SHORT_LABEL = { blueprints: "Blueprints", crons: "Crons", delayed: "Delayed", goal: "Goal", background: "Background" } as const;
-const KIND_NOUN: Record<Exclude<ContextKind, "goal">, [string, string]> = {
-  blueprints: ["blueprint", "blueprints"],
-  crons: ["cron", "crons"],
-  delayed: ["delayed message", "delayed messages"],
-  background: ["background work", "background work"],
-};
+const KIND_LABEL = { blueprints: msg("Blueprints"), crons: msg("Crons"), delayed: msg("Delayed messages"), goal: msg("Session goal"), background: msg("Background work") } as const;
+const KIND_SHORT_LABEL = { blueprints: msg("Blueprints"), crons: msg("Crons"), delayed: msg("Delayed"), goal: msg("Goal"), background: msg("Background") } as const;
 
 function kindCount(kind: Exclude<ContextKind, "goal">, count: number): string {
-  const [one, many] = KIND_NOUN[kind];
-  return `${count} ${count === 1 ? one : many}`;
+  if (kind === "blueprints") return tp("{count} blueprint", "{count} blueprints", count);
+  if (kind === "crons") return tp("{count} cron", "{count} crons", count);
+  if (kind === "delayed") return tp("{count} delayed message", "{count} delayed messages", count);
+  return tp("{count} background work", "{count} background work", count);
 }
 
 const keepComposerFocus = (event: MouseEvent) => event.preventDefault();
@@ -115,7 +112,7 @@ function ContextPopoverBubble({ label, tone, title, children, details }: {
 }
 
 function RemovedPluginBubble({ error }: { error: string }) {
-  return <ContextPopoverBubble tone="waiting" label="Plugin removed" details={<RemovedChatPlugin error={error} />}>
+  return <ContextPopoverBubble tone="waiting" label={t("Plugin removed")} details={<RemovedChatPlugin error={error} />}>
     <TriangleAlert size={13} aria-hidden="true" />
   </ContextPopoverBubble>;
 }
@@ -184,7 +181,7 @@ function ContextHeaderBody({ pluginError, sessionIntent, tabId, workspaceId, del
   const subagentLabel = `Sub-agent of ${descriptor?.display_name ?? "parent harness"}`;
   const singleLive = liveItems.length === 1 ? liveItems[0] : null;
   const backgroundAriaLabel = (() => {
-    if (!backgroundBubble) return KIND_LABEL.background;
+    if (!backgroundBubble) return t(KIND_LABEL.background);
     if (singleLive) {
       if (singleLive.kind === "agent") {
         return singleLive.name === SUBAGENT_NAME
@@ -339,12 +336,12 @@ function ContextHeaderBody({ pluginError, sessionIntent, tabId, workspaceId, del
             tone={delayedTone(message)}
             label={`Edit ${message.state === "stashed" ? "stashed" : "delayed"} message: ${message.text}`}
             onOpen={() => onEditDelayed(message)}
-            dismissLabel="Cancel delayed message"
-            dismissTitle="Cancel"
+            dismissLabel={t("Cancel delayed message")}
+            dismissTitle={t("Cancel")}
             onDismiss={() => onDeleteDelayed(message.id)}
           >
             {message.state === "stashed"
-              ? <InfinityIcon size={13} aria-label="Stashed, sends only when you schedule it" className="ct-ctx-bubble__stash" />
+              ? <InfinityIcon size={13} aria-label={t("Stashed, sends only when you schedule it")} className="ct-ctx-bubble__stash" />
               : <span className="ct-ctx-bubble__meta">{delayedWhen(message)}</span>}
             <span className="ct-ctx-bubble__title ct-ctx-bubble__title--text">{message.text}</span>
           </ContextBubble>
@@ -373,7 +370,7 @@ function ContextHeaderBody({ pluginError, sessionIntent, tabId, workspaceId, del
   const total = kinds.reduce((sum, kind) => sum + counts[kind], 0) + Number(hasPluginError);
   const workingTask = plan?.activity?.kind === "working" ? plan.activity : null;
   const PillIcon = workingTask ? CircleCheck : plan ? Map : kinds.length > 0 ? KIND_ICON[kinds[0]] : heartbeats.length > 0 ? HeartPulse : hasGoal ? Target : TriangleAlert;
-  const pillTitle = workingTask?.taskTitle ?? plan?.activity?.planTitle ?? KIND_LABEL[kinds[0]] ?? (heartbeats.length > 0 ? SYSTEM_ORIGIN_LABEL : hasGoal ? "Session goal" : hasPluginError ? "Plugin removed" : "Subagents");
+  const pillTitle = workingTask?.taskTitle ?? plan?.activity?.planTitle ?? (kinds[0] ? t(KIND_LABEL[kinds[0]]) : undefined) ?? (heartbeats.length > 0 ? SYSTEM_ORIGIN_LABEL : hasGoal ? t("Session goal") : hasPluginError ? t("Plugin removed") : t("Subagents"));
   const pill = phone && (
     <button
       type="button"
@@ -401,7 +398,7 @@ function ContextHeaderBody({ pluginError, sessionIntent, tabId, workspaceId, del
     <>
       <div className="ct-ctx__reveal" data-open={open !== null || undefined}>
         <div className="ct-ctx__reveal-inner">
-          <div className="ct-ctx__strip" data-kind={open} role={open === "goal" ? "dialog" : "group"} aria-label={KIND_LABEL[open]}
+          <div className="ct-ctx__strip" data-kind={open} role={open === "goal" ? "dialog" : "group"} aria-label={t(KIND_LABEL[open])}
             tabIndex={0} style={{ boxSizing: "border-box", maxHeight: "var(--ct-ctx-strip-max-height, 200px)", overflowY: "auto", overscrollBehaviorY: "contain", touchAction: "pan-y" }}>
             {strip[open]()}
           </div>
@@ -432,7 +429,7 @@ function ContextHeaderBody({ pluginError, sessionIntent, tabId, workspaceId, del
             );
           }
           const Icon = KIND_ICON[kind];
-          const label = kind === "delayed" ? KIND_SHORT_LABEL[kind] : null;
+          const label = kind === "delayed" ? t(KIND_SHORT_LABEL[kind]) : null;
           return (
             <ComposerContextChip
               key={kind}
@@ -440,8 +437,8 @@ function ContextHeaderBody({ pluginError, sessionIntent, tabId, workspaceId, del
               kind={kind}
               open={open === kind}
               aria-pressed={open === kind}
-              aria-label={kind === "goal" ? KIND_LABEL.goal : `${kindCount(kind, counts[kind])}${kind === "delayed" && heartbeats.length > 0 ? ", system reminder" : ""}${alerts[kind] ? ", one needs you" : ""}`}
-              title={KIND_LABEL[kind]}
+              aria-label={kind === "goal" ? t(KIND_LABEL.goal) : `${kindCount(kind, counts[kind])}${kind === "delayed" && heartbeats.length > 0 ? `, ${t("system reminder")}` : ""}${alerts[kind] ? `, ${t("one needs you")}` : ""}`}
+              title={t(KIND_LABEL[kind])}
               onClick={() => toggle(kind)}
             >
               <Icon size={13} aria-hidden="true" />

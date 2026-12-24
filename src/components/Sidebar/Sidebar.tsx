@@ -93,6 +93,7 @@ import { workspaceSectionBodyVisible } from "./workspacesSectionModel";
 import { useSidebarScrollAnchor } from "./useSidebarScrollAnchor";
 import { useWorkspaceMachineGroups } from "./useWorkspaceMachineGroups";
 import { usePrimedWorkspaceGraphs } from "../Jobs/useWorkspaceGraphs";
+import { t } from "../../i18n";
 
 const SIDEBAR_REGION_ID = "codeterm-sidebar";
 const SIDEBAR_COLLAPSED_WIDTH = 0;
@@ -893,7 +894,7 @@ export const Sidebar = memo(function Sidebar({
                   onOpenServices={onOpenMesh}
                 />
               )}
-              {!isCompact && !restoring && <SidebarStructuralSection label="WORKSPACES" testId="workspaces-section-toggle"
+              {!isCompact && !restoring && <SidebarStructuralSection label={t("WORKSPACES")} testId="workspaces-section-toggle"
                 firstRunMuted={firstRunActive}
 >
                 {workspaceSectionBodyVisible(isCompact, true) && <>
@@ -955,7 +956,7 @@ export const Sidebar = memo(function Sidebar({
                         closingTeamKeys={remoteTeamClose.closingTeamKeys}
                         onOpenCanvas={onNavigateToTab}
                         onNewSession={() => workspaceDetailActions.newSession(selectedWorkspace.id, selectedWorkspace.cwd ?? null)}
-                        newSessionDisabledReason={firstRunActive ? "Finish Get started before creating another session" : remotePeerActionEligibility(availabilityForPeer(observedWorkspace.peerId)).reason}
+                        newSessionDisabledReason={firstRunActive ? t("Finish Get started before creating another session") : remotePeerActionEligibility(availabilityForPeer(observedWorkspace.peerId)).reason}
                         sidebarActionText={sidebarActionText}
                         onRenameViewer={(tab, title) => renameTab(tab.workspace_id || selectedWorkspace.id, tab.id, title)}
                         onCloseViewer={(tabId, title, ownerWorkspaceId) => closeObservedTab(selectedWorkspace.id, tabId, title, ownerWorkspaceId)}
@@ -989,7 +990,7 @@ export const Sidebar = memo(function Sidebar({
               <div className={`flex items-center ${isCompact ? "justify-center" : "gap-1 w-full"}`}>
                 <SidebarNavButton
                   testId="nav-memory"
-                  label="Memory"
+                  label={t("Memory")}
                   title="Memory Graph (Ctrl+Shift+M)"
                   icon={<MemoryGraphIcon size={navIconSize} />}
                   current={mainView === "memory"}
@@ -1002,7 +1003,7 @@ export const Sidebar = memo(function Sidebar({
               <div className={`flex items-center ${isCompact ? "justify-center" : "sidebar-footer-view gap-1 w-full"}`}>
                 <SidebarNavButton
                   testId="nav-neighbors"
-                  label="Neighborhood"
+                  label={t("Neighborhood")}
                   icon={<NeighborsIcon size={navIconSize} />}
                   current={mainView === "neighbors"}
                   onClick={onOpenNeighbors}
@@ -1022,7 +1023,7 @@ export const Sidebar = memo(function Sidebar({
               <div className={`flex items-center ${isCompact ? "justify-center" : "sidebar-footer-view gap-1 w-full"}`}>
                 <SidebarNavButton
                   testId="nav-mesh"
-                  label="Mesh"
+                  label={t("Mesh")}
                   icon={<MeshIcon size={navIconSize} />}
                   current={mainView === "mesh"}
                   onClick={onOpenMesh}

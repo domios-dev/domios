@@ -16,6 +16,7 @@ import {
   type AppsRootStatus,
 } from "./appsFolderModel";
 import { SettingsCard, SettingsPill, SettingsRow } from "./shared";
+import { t } from "../../i18n";
 
 export interface AppsFolderCardProps {
   peerId?: string;
@@ -159,7 +160,7 @@ export function AppsFolderCard({
               directory: true,
               multiple: false,
               defaultPath: status.root,
-              title: "Choose Apps folder",
+              title: t("Choose Apps folder"),
             });
         const picked = Array.isArray(chosen) ? chosen[0] : chosen;
         if (typeof picked === "string" && picked.trim().length > 0) {
@@ -182,7 +183,7 @@ export function AppsFolderCard({
     try {
       const res = await api.deletePrevious();
       setStatus((prev) => (prev ? { ...prev, previous_root: null } : prev));
-      setResultMessage(`Deleted old apps folder at ${res.deleted_root}.`);
+      setResultMessage(t("Deleted old apps folder at {path}.", { path: res.deleted_root }));
       void refresh();
     } catch (cause) {
       setError(parseAppsRootError(cause).message);
@@ -198,8 +199,8 @@ export function AppsFolderCard({
   return (
     <SettingsCard
       icon={<FolderOpen size={16} />}
-      title="Apps folder"
-      description="Saved apps, app data and runtime apps on this machine."
+      title={t("Apps folder")}
+      description={t("Saved apps, app data and runtime apps on this machine.")}
     >
       <SettingsRow className="flex-wrap gap-2">
         <div className="flex min-w-0 flex-1 items-center gap-2">
@@ -278,7 +279,7 @@ export function AppsFolderCard({
           <BusyState
             inline
             phase="work"
-            label={progress ? formatAppsRootProgress(progress) : "Moving apps folder…"}
+            label={progress ? formatAppsRootProgress(progress) : t("Moving apps folder…")}
           />
         </div>
       )}
@@ -309,10 +310,7 @@ export function AppsFolderCard({
           className="flex items-center gap-1.5 text-xs text-[var(--ct-muted-fg)]"
         >
           <span className="min-w-0 truncate">
-            Old folder kept at{" "}
-            <code title={status.previous_root} className="text-[var(--ct-fg)]">
-              {status.previous_root}
-            </code>
+            {t("Old folder kept at {path}", { path: status.previous_root })}
           </span>
           <span aria-hidden="true">·</span>
           <button
@@ -321,16 +319,16 @@ export function AppsFolderCard({
             onClick={() => setConfirmingDelete(status.previous_root ?? null)}
             className="ct-settings-link shrink-0 text-[var(--ct-red)] underline-offset-2 hover:underline disabled:opacity-50"
           >
-            {deletingOld ? "Deleting…" : "Delete"}
+            {deletingOld ? t("Deleting…") : t("Delete")}
           </button>
         </div>
       )}
 
       {confirmingDelete && confirmingDelete === status.previous_root && (
         <ConfirmDialog
-          title="Delete old apps folder?"
-          message={`${confirmingDelete}\n\nThe saved apps, app data and runtime apps kept in this folder are permanently deleted. The current apps folder is not touched.`}
-          confirmLabel="Delete"
+          title={t("Delete old apps folder?")}
+          message={t("{path}\n\nThe saved apps, app data and runtime apps kept in this folder are permanently deleted. The current apps folder is not touched.", { path: confirmingDelete })}
+          confirmLabel={t("Delete")}
           destructive
           testId="apps-folder-delete-confirm"
           onCancel={() => setConfirmingDelete(null)}

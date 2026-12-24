@@ -7,6 +7,7 @@ import { InlineErrorNotice } from "../shared/ErrorNotice";
 import type { HelpSectionId } from "../../help/types";
 import { GuideInfoButton } from "./GuideInfoButton";
 import { useSettingsRemoteTarget } from "./useSettingsTarget";
+import { t } from "../../i18n";
 
 export function GeneralAgentProviderChoice({ current, enabled, onSwitch, onOpenGuide, peerId }: {
   current: string | undefined;
@@ -32,17 +33,18 @@ export function GeneralAgentProviderChoice({ current, enabled, onSwitch, onOpenG
     finally { applying.current = false; setBusy(false); }
   }
   return <div className="space-y-3" role="group" aria-label="General Agent provider">
-    <div className="flex items-center gap-1 text-sm font-medium text-[var(--ct-fg)]">Harness
-      {onOpenGuide && <GuideInfoButton label="General Agent" section="agents" onOpen={onOpenGuide} />}
+    <div className="flex items-center gap-1 text-sm font-medium text-[var(--ct-fg)]">
+      <span>Harness</span>
+      {onOpenGuide && <GuideInfoButton label={t("General Agent")} section="agents" onOpen={onOpenGuide} />}
     </div>
     <div className="flex flex-wrap gap-2">
       {generalAgentProviders(providers).map((provider) => <ProviderCard key={provider.id} provider={provider} selected={provider.id === current}
         onSelect={() => { if (!busy && provider.id !== current) { setError(null); setPending(provider.id); } }} />)}
     </div>
-    {error != null && <InlineErrorNotice error={error} operation="changing the General Agent" />}
-    {pending && <ConfirmDialog title="Change General Agent?"
-      message={enabled ? "Your General Agent will restart with the selected harness." : "The selected harness will be used when you enable the General Agent."}
-      confirmLabel={busy ? "Applying…" : enabled ? "Change and restart" : "Change harness"}
+    {error != null && <InlineErrorNotice error={error} operation={t("changing the General Agent")} />}
+    {pending && <ConfirmDialog title={t("Change General Agent?")}
+      message={enabled ? t("Your General Agent will restart with the selected harness.") : t("The selected harness will be used when you enable the General Agent.")}
+      confirmLabel={busy ? t("Applying…") : enabled ? t("Change and restart") : t("Change harness")}
       onConfirm={() => void confirm()} onCancel={() => { if (!busy) setPending(null); }} />}
   </div>;
 }

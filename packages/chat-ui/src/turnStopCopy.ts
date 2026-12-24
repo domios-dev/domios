@@ -1,3 +1,5 @@
+import { t } from "@codeterm/chat-core";
+
 /** Human copy for why an agent turn stopped. Raw runtime reasons (from any provider or chat-backend plugin)
  *  map to a short title and what the person can do next; unknown reasons keep their own text. */
 export interface TurnStopCopy {
@@ -95,22 +97,22 @@ export function describeTurnStop(
   const text = extractRuntimeFailureReason(raw, stopReason, structuredReason);
   if (stopReason === "refusal") {
     const detail = text && text !== "refusal" && text !== "Agent refused this request" ? text : undefined;
-    return { title: "Agent refused this request", ...(detail ? { detail } : {}), continuable: false };
+    return { title: t("Agent refused this request"), ...(detail ? { detail } : {}), continuable: false };
   }
   for (const source of [text, rawTrimmed]) {
     if (!source) continue;
     const interrupted = matchResponseInterrupted(source);
     if (interrupted) {
       return interrupted.trailing
-        ? { title: "Response was interrupted", hint: "Continue to try again.", detail: interrupted.trailing, continuable: true }
-        : { title: NO_REASON_RESPONSE_INTERRUPTED, hint: "Continue to try again.", continuable: true };
+        ? { title: t("Response was interrupted"), hint: t("Continue to try again."), detail: interrupted.trailing, continuable: true }
+        : { title: t(NO_REASON_RESPONSE_INTERRUPTED), hint: t("Continue to try again."), continuable: true };
     }
   }
   for (const source of [stopReason ?? "", text, rawTrimmed]) {
     const known = source && KNOWN.find((entry) => entry.test.test(source));
     if (known) {
       const detail = rawTrimmed && rawTrimmed !== known.title ? rawTrimmed : undefined;
-      return { title: known.title, hint: known.hint, detail, continuable: known.continuable };
+      return { title: t(known.title), hint: t(known.hint), detail, continuable: known.continuable };
     }
   }
   if (text) {

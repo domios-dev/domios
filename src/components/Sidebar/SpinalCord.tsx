@@ -7,6 +7,7 @@ import { useSupporterResource } from "../Supporter/useSupporterResource";
 import { ActivityFeed } from "../Supporter/ActivityFeed";
 import { SupporterAllowanceRow } from "../Usage/SupporterAllowanceRow";
 import { AnchoredPopover } from "../shared/AnchoredPopover";
+import { msg, t, tp } from "../../i18n";
 
 const ASK_PROMPT = "Tell me about Domios's Spinal Cord (the Supporter Agent): what it does for me day to day (memory recall that answers first, Blueprint decisions, quiet team heartbeats that wake the Orchestrator only when something changed), why it is worth turning on, and what connecting it takes. Keep it short and convincing, then offer to set it up for me yourself. If I say yes, connect it.";
 
@@ -62,8 +63,8 @@ function Vertebrae({ className }: { className?: string }) {
   );
 }
 
-const AGENTS = ["General", "Team", "Workers"] as const;
-const SENSES = ["Memory", "Blueprints", "Heartbeats"] as const;
+const AGENTS = [msg("General"), msg("Team"), msg("Workers")] as const;
+const SENSES = [msg("Memory"), msg("Blueprints"), msg("Heartbeats")] as const;
 const ROWS = [22, 70, 118] as const;
 const BONES = [10, 32, 54, 76, 98, 120] as const;
 
@@ -81,9 +82,9 @@ function SpinalGraphic() {
             <path className="ct-spinal-graphic__line" d={outbound} />
             <path className="ct-spinal-graphic__pulse ct-spinal-graphic__pulse--out" style={{ animationDelay: `${0.8 + index * 0.35}s` }} d={outbound} />
             <circle className="ct-spinal-graphic__node" cx="44" cy={y} r="13" />
-            <text className="ct-spinal-graphic__label" x="44" y={y + 25}>{AGENTS[index]}</text>
+            <text className="ct-spinal-graphic__label" x="44" y={y + 25}>{t(AGENTS[index])}</text>
             <circle className="ct-spinal-graphic__node ct-spinal-graphic__node--sense" cx="236" cy={y} r="13" />
-            <text className="ct-spinal-graphic__label" x="236" y={y + 25}>{SENSES[index]}</text>
+            <text className="ct-spinal-graphic__label" x="236" y={y + 25}>{t(SENSES[index])}</text>
           </g>
         );
       })}
@@ -131,7 +132,7 @@ export function SpinalCordButton({ api }: { api: ApiConfig | undefined }) {
         data-connected={connected || undefined}
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label={connected ? "Spinal Cord, connected" : "Spinal Cord, not connected yet"}
+        aria-label={connected ? t("Spinal Cord, connected") : t("Spinal Cord, not connected yet")}
         className="ct-spinal-btn"
         onClick={toggle}
       >
@@ -151,7 +152,7 @@ export function SpinalCordButton({ api }: { api: ApiConfig | undefined }) {
             <span className="ct-spinal-pop__badge"><Vertebrae /></span>
             <span className="min-w-0">
               <span className="ct-spinal-pop__title">Spinal Cord</span>
-              <span className="ct-spinal-pop__subtitle">{connected ? "Connected · your agents have reflexes" : "The reflexes between your agents"}</span>
+              <span className="ct-spinal-pop__subtitle">{connected ? t("Connected · your agents have reflexes") : t("The reflexes between your agents")}</span>
             </span>
             <button type="button" className="ct-spinal-pop__settings" data-testid="spinal-cord-settings" aria-label="Spinal Cord settings" title="Settings" onClick={openSettings}>
               <Settings size={15} aria-hidden="true" />
@@ -160,7 +161,10 @@ export function SpinalCordButton({ api }: { api: ApiConfig | undefined }) {
           {connected && api ? (
             <>
               <SupporterAllowanceRow api={api} />
-              <p className="ct-spinal-pop__pulse"><span className="ct-spinal-pop__beat ct-live-pulse" aria-hidden="true" />Live · {data?.calls_last_day ?? 0} reflexes today</p>
+              <p className="ct-spinal-pop__pulse">
+                <span className="ct-spinal-pop__beat ct-live-pulse" aria-hidden="true" />
+                {tp("Live · {count} reflex today", "Live · {count} reflexes today", data?.calls_last_day ?? 0)}
+              </p>
               <div className="ct-spinal-pop__feed">
                 <h3>Recent reflexes</h3>
                 <ActivityFeed api={api} embedded memoryOnly />
@@ -177,7 +181,7 @@ export function SpinalCordButton({ api }: { api: ApiConfig | undefined }) {
               <p className="ct-spinal-pop__nudge">Want it? Ask your General — he explains it and can connect it all for you.</p>
               <button type="button" className="ct-spinal-pop__ask" data-ask-state={state} disabled={state === "sending"} onClick={() => void ask(ASK_PROMPT, "Should I set up the Spinal Cord?")}>
                 {state === "sending" ? <BusySpinner icon={Loader2} size={14} /> : state === "sent" ? <Check size={14} aria-hidden="true" /> : <Bot size={14} aria-hidden="true" />}
-                {state === "sent" ? "Sent — the General is on it" : state === "error" ? "The General is not reachable" : "Ask the General"}
+                {state === "sent" ? t("Sent — the General is on it") : state === "error" ? t("The General is not reachable") : t("Ask the General")}
               </button>
             </>
           )}

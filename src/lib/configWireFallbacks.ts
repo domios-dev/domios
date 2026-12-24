@@ -19,5 +19,6 @@ export interface ProviderAccountsConfig {
 export interface UiConfig {
   memory_tab_enabled: boolean;
   mesh_tab_enabled: boolean;
+  language?: "en" | "ru";
   [key: string]: unknown;
 }

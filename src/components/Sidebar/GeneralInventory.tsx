@@ -27,6 +27,7 @@ import {
   type SavedWorkspaceApp,
 } from "../../lib/workspaceApps";
 import { ScopedAppsSidebarSection } from "../Apps/WorkspaceAppsSidebarList";
+import { t } from "../../i18n";
 
 const STORAGE_KEY = "codeterm.sidebar.general-disclosures";
 type GroupName = "Jobs" | "Services" | "Utility shells";
@@ -192,14 +193,14 @@ export function GeneralInventorySections({ generalWorkspaceId, onShowAllJobs, wo
     </InventoryGroup>
   </>;
   const tiles = ([
-    { key: "apps", label: "Apps", icon: <AppWindow size={12} aria-hidden="true" />, count: appCount, testId: "general-tile-apps" },
-    { key: "jobs", label: "Jobs", icon: <Clock3 size={12} aria-hidden="true" />, count: localJobs.length, testId: "general-tile-jobs" },
-    { key: "services", label: "Services", icon: <Server size={12} aria-hidden="true" />, count: sections.services.rows.length, testId: "general-tile-services" },
-    { key: "utilities", label: "Utilities", icon: <SquareTerminal size={12} aria-hidden="true" />, count: shells.length, testId: "general-inventory-fold" },
+    { key: "apps", label: t("Apps"), icon: <AppWindow size={12} aria-hidden="true" />, count: appCount, testId: "general-tile-apps" },
+    { key: "jobs", label: t("Jobs"), icon: <Clock3 size={12} aria-hidden="true" />, count: localJobs.length, testId: "general-tile-jobs" },
+    { key: "services", label: t("Services"), icon: <Server size={12} aria-hidden="true" />, count: sections.services.rows.length, testId: "general-tile-services" },
+    { key: "utilities", label: t("Utilities"), icon: <SquareTerminal size={12} aria-hidden="true" />, count: shells.length, testId: "general-inventory-fold" },
   ] as const).filter((tile) => tile.count > 0);
   return <div className="min-w-0">
     {folded ? <div className="sidebar-general-fold min-w-0">
-      {tiles.length > 0 && <div className="sidebar-general-tiles" role="group" aria-label={peer?.name ?? "This machine"}>
+      {tiles.length > 0 && <div className="sidebar-general-tiles" role="group" aria-label={peer?.name ?? t("This machine")}>
         {tiles.map((tile) => <button key={tile.key} type="button" data-testid={tile.testId} className="sidebar-general-tile"
           aria-expanded={selectedTile === tile.key} aria-controls={`${foldId}-${tile.key}`} onClick={() => toggleTile(tile.key)}
           title={`${tile.label}: ${tile.count}`} aria-label={`${tile.label}, ${tile.count}`}>{tile.icon}<span className="sidebar-general-tile__count">{tile.count}</span></button>)}

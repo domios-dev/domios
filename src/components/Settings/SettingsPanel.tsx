@@ -10,12 +10,22 @@ import { HYDRATED_GENERATION } from "../../store/multiplexer/initialState";
 import type { ExtendedState } from "../../store/multiplexer/tree";
 import {
   ChevronRight,
+  Globe,
   Network,
   Palette,
   MousePointer,
   Power,
   Keyboard,
 } from "lucide-react";
+import {
+  LOCALE_LABELS,
+  SUPPORTED_LOCALES,
+  applyLocaleChange,
+  formatNumber,
+  localeFromConfig,
+  t,
+  type UiLocale,
+} from "../../i18n";
 import { BackPill } from "../shared/BackPill";
 import { InlineErrorNotice } from "../shared/ErrorNotice";
 import { Loader } from "../shared/Loader";
@@ -93,7 +103,7 @@ function MachineJobsView({ onClose, remotePeerId }: { onClose: () => void; remot
       initialMachineId={remotePeerId}
       onClose={onClose}
     />
-  ) : <Loader label="Reading jobs…" />;
+  ) : <Loader label={t("Reading jobs…")} />;
 }
 
 /** Names the settings dialog from its live header — one panel is mounted at a time. */
@@ -101,8 +111,8 @@ const SETTINGS_TITLE_ID = "codeterm-settings-title";
 
 function routeTitle(route: Route): string {
   if (route.kind === "section") return sectionTitle(route.id);
-  if (route.kind === "appearance-lab") return "Appearance Lab";
-  return route.kind === "agent-provider" ? "Harness" : "Settings";
+  if (route.kind === "appearance-lab") return t("Appearance Lab");
+  return route.kind === "agent-provider" ? t("Harness") : t("Settings");
 }
 
 export function SettingsPanel({
@@ -162,9 +172,28 @@ export function SettingsPanel({
   const theme = machineAppearance?.appearance.theme ?? localConfig.theme;
   const [themeError, setThemeError] = useState("");
   const [themeBusy, setThemeBusy] = useState(false);
+  const [languageBusy, setLanguageBusy] = useState(false);
   const [themesDir, setThemesDir] = useState<string>("");
   const [autostartEnabled, setAutostartEnabled] = useState<boolean | null>(null);
   const [hideDomiosOnScreenshot, setHideDomiosOnScreenshot] = useState<boolean>(() => readHideDomiosPreference());
+  const selectedLanguage = localeFromConfig(localConfig);
+
+  const chooseLanguage = useCallback(async (nextLocale: UiLocale) => {
+    if (languageBusy || nextLocale === selectedLanguage || remoteTarget) return;
+    setLanguageBusy(true);
+    setSaveError(null);
+    try {
+      const previous = draftRef.current.config;
+      const next: AppConfig = {
+        ...previous,
+        ui: { ...previous.ui, language: nextLocale },
+      };
+      await applyLocaleChange(nextLocale, () => activeUpdateConfig(next));
+    } catch (failure) {
+      setSaveError(failure);
+      setLanguageBusy(false);
+    }
+  }, [activeUpdateConfig, languageBusy, remoteTarget, selectedLanguage]);
 
   const builtinThemes = ["github-dark", "dracula", "catppuccin-mocha", "one-dark", "nord", "github-light", "solarized-light", "pip-boy"];
   const appearancePeerId = machineAppearance?.peerId ?? remoteTarget?.id;
@@ -289,7 +318,7 @@ export function SettingsPanel({
           <div className="ct-jobs-header ct-settings-head">
             {parent
               ? <BackPill label={routeTitle(parent)} onBack={back} testId="settings-back" />
-              : <BackPill ariaLabel="Close settings" onBack={back} testId="settings-close" />}
+              : <BackPill ariaLabel={t("Close settings")} onBack={back} testId="settings-close" />}
             <h2 id={SETTINGS_TITLE_ID} className="ct-settings-head__title" data-testid="settings-header-title">
               {headerTitle}
             </h2>
@@ -308,7 +337,7 @@ export function SettingsPanel({
               <div className="mb-4 max-w-[720px] mx-auto" data-testid="settings-save-error">
                 <InlineErrorNotice
                   error={saveError}
-                  operation={remoteTarget ? `saving settings for ${remoteTarget.name}` : "saving settings"}
+                  operation={remoteTarget ? t("saving settings for {machine}", { machine: remoteTarget.name }) : t("saving settings")}
                   blocking
                 />
               </div>
@@ -327,8 +356,8 @@ export function SettingsPanel({
                     >
                       <span className="ct-settings-card__icon" aria-hidden="true"><Icon size={16} strokeWidth={2} /></span>
                       <span className="flex min-w-0 flex-col gap-0.5">
-                        <span className="ct-settings-nav__label">{s.label}</span>
-                        <span className="ct-settings-nav__desc">{s.desc}</span>
+                        <span className="ct-settings-nav__label">{t(s.label)}</span>
+                        <span className="ct-settings-nav__desc">{t(s.desc)}</span>
                       </span>
                       <ChevronRight size={14} aria-hidden="true" className="ct-settings-nav__chevron" />
                     </button>
@@ -340,31 +369,31 @@ export function SettingsPanel({
             {top.kind === "section" && top.id === "account" && <AccountTab focusCard={top.card} />}
             {top.kind === "section" && top.id === "mesh" && (
               remoteTarget ? (
-                <SettingsPage title="Mesh">
+                <SettingsPage pageId="mesh" title={t("Mesh")}>
                   <SettingsCard
                     icon={<Network size={16} />}
-                    title="My machines"
-                    description="Machines signed in to your Domios account connect automatically when both are online."
+                    title={t("My machines")}
+                    description={t("Machines signed in to your Domios account connect automatically when both are online.")}
                   >
                     <RemoteLocalOnlyNotice
                       machineName={remoteTarget.name}
-                      subject="Mesh pairing and machine enrollment"
+                      subject={t("Mesh pairing and machine enrollment")}
                     />
                   </SettingsCard>
                 </SettingsPage>
               ) : <MeshSettings />
             )}
-            {appearancePage && <Loader label="Opening Appearance Lab…" />}
+            {appearancePage && <Loader label={t("Opening Appearance Lab…")} />}
 
             {remoteConfigBlocked && remoteTarget && (
               <SettingsPage title={headerTitle}>
                 {settingsConfig.loading ? (
-                  <Loader label={`Loading settings for ${remoteTarget.name}…`} />
+                  <Loader label={t("Loading settings for {machine}…", { machine: remoteTarget.name })} />
                 ) : (
                   <InlineErrorNotice
-                    error={settingsConfig.error ?? "Settings are unavailable"}
-                    operation={`loading settings for ${remoteTarget.name}`}
-                    actions={[{ label: "Try again", onClick: settingsConfig.retry }]}
+                    error={settingsConfig.error ?? t("Settings are unavailable")}
+                    operation={t("loading settings for {machine}", { machine: remoteTarget.name })}
+                    actions={[{ label: t("Try again"), onClick: settingsConfig.retry }]}
                     blocking
                   />
                 )}
@@ -372,24 +401,55 @@ export function SettingsPanel({
             )}
 
             {!remoteConfigBlocked && top.kind === "section" && top.id === "general" && (
-              <SettingsPage title="General">
+              <SettingsPage pageId="general" title={t("General")}>
+                <SettingsCard
+                  icon={<Globe size={16} />}
+                  title={t("Language")}
+                  description={t("Choose the interface language. Prompts and agent messages stay English.")}
+                >
+                  <div className="ct-settings-toggle">
+                    <span>{t("Interface language")}</span>
+                    <div className="w-56 max-w-full min-w-0">
+                      <DropdownSelect
+                        data-testid="settings-language-select"
+                        aria-label={t("Interface language")}
+                        value={selectedLanguage}
+                        disabled={languageBusy || Boolean(remoteTarget)}
+                        onChange={(value) => void chooseLanguage(value as UiLocale)}
+                        options={SUPPORTED_LOCALES.map((locale) => ({
+                          value: locale,
+                          label: LOCALE_LABELS[locale],
+                        }))}
+                      />
+                    </div>
+                  </div>
+                  {remoteTarget && (
+                    <RemoteLocalOnlyNotice
+                      machineName={remoteTarget.name}
+                      subject={t("Interface language")}
+                    />
+                  )}
+                </SettingsCard>
+
                 <AnalyticsToggle />
                 <ShellDiagnosticsBanner onDismissSettings={onClose} />
 
                 <SettingsCard
                   icon={<Power size={16} />}
-                  title="Startup"
-                  description={nativeBridge.autostart ? "Resume the daemon, mesh and crons without opening the app." : "Background work that runs with Domios."}
+                  title={t("Startup")}
+                  description={nativeBridge.autostart ? t("Resume the daemon, mesh and crons without opening the app.") : t("Background work that runs with Domios.")}
                 >
                   {nativeBridge.autostart && <Toggle
-                    label="Launch Domios on system start"
+                    toggleKey="launch-domios-on-system-start"
+                    label={t("Launch Domios on system start")}
                     checked={remoteTarget ? false : (autostartEnabled ?? false)}
                     disabled={Boolean(remoteTarget)}
-                    description={remoteTarget ? `Only available directly on ${remoteTarget.name}.` : undefined}
+                    description={remoteTarget ? t("Only available directly on {machine}.", { machine: remoteTarget.name }) : undefined}
                     onChange={remoteTarget ? () => {} : handleAutostartToggle}
                   />}
                   <Toggle
-                    label="Enable Librarian (background skill vectorizer)"
+                    toggleKey="enable-librarian-background-skill-vectorizer"
+                    label={t("Enable Librarian (background skill vectorizer)")}
                     checked={localConfig.memory?.librarian_enabled ?? true}
                     onChange={(v) => update("memory", { librarian_enabled: v })}
                   />
@@ -397,14 +457,14 @@ export function SettingsPanel({
 
                 <GeneralAgentCard config={localConfig} peerId={remoteTarget?.id} onUpdate={update} onSwitchProvider={switchGeneralProvider} onOpenGuide={(helpSection) => push({ kind: "section", id: "guide", helpSection })} />
 
-                <SettingsCard icon={<Palette size={16} />} title="Appearance" description="Theme and wallpaper for this machine"
+                <SettingsCard icon={<Palette size={16} />} title={t("Appearance")} description={t("Theme and wallpaper for this machine")}
                   headerRight={onOpenAppearance && <button type="button" autoFocus={focusAppearance} className="ct-settings-link" onClick={() => onOpenAppearance()}>Open Appearance Lab ›</button>}>
                   {/* A div, not a label: the row holds the Undo button, which a label would trigger on any click. */}
                   <div className="ct-settings-toggle">
                     <span>Theme</span>
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1.5 max-w-full min-w-0">
                     <AppearanceLabUndo key={appearancePeerId ?? "local"} peer={appearancePeerId} disabled={themeBusy} compact />
-                    <div className="w-56 min-w-0">
+                    <div className="w-56 max-w-full min-w-0">
                       <DropdownSelect
                         data-testid="settings-theme-select"
                         aria-label="Theme"
@@ -414,13 +474,13 @@ export function SettingsPanel({
                         options={[...new Set([...themeIds, selectedThemeId])].map((name) => ({
                           value: name,
                           label: presetThemeName(name),
-                          group: builtinThemes.includes(name) ? "Built-in" : themeIds.includes(name) ? "Custom" : "Current look",
+                          group: builtinThemes.includes(name) ? t("Built-in") : themeIds.includes(name) ? t("Custom") : t("Current look"),
                         }))}
                       />
                     </div>
                     </div>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <div className="flex gap-1 flex-1">
                       {[
                         theme.background,
@@ -447,7 +507,7 @@ export function SettingsPanel({
                         data-testid="settings-open-themes-folder"
                         onClick={() => nativeBridge.openFolder(themesDir)}
                         className="ct-settings-link text-[12px]"
-                        title={`Open ${themesDir}`}
+                        title={t("Open {path}", { path: themesDir })}
                       >
                         Themes folder
                       </button>
@@ -470,7 +530,7 @@ export function SettingsPanel({
                   {themeError && <p role="alert" className="ct-appearance-error">{themeError}</p>}
                   <TerminalFontPicker family={localConfig.font.family} onChange={(family) => update("font", { family })} />
                   <label className="ct-settings-toggle">
-                    <span>{`Size ${localConfig.font.size}px`}</span>
+                    <span>{t("Size {size}px", { size: localConfig.font.size })}</span>
                     <input
                       type="range"
                       data-testid="settings-font-size-input"
@@ -478,11 +538,12 @@ export function SettingsPanel({
                       max={28}
                       value={localConfig.font.size}
                       onChange={(e) => update("font", { size: parseInt(e.target.value, 10) })}
-                      className="w-56 accent-[var(--ct-accent)]"
+                      className="w-56 max-w-full accent-[var(--ct-accent)]"
                     />
                   </label>
                   <Toggle
-                    label="Ligatures"
+                    toggleKey="ligatures"
+                    label={t("Ligatures")}
                     checked={localConfig.font.ligatures}
                     onChange={(v) => update("font", { ligatures: v })}
                   />
@@ -509,14 +570,14 @@ export function SettingsPanel({
                 }} />
                 <EmbedderCard config={localConfig} />
 
-                <SettingsCard icon={<MousePointer size={16} />} title="Terminal">
+                <SettingsCard icon={<MousePointer size={16} />} title={t("Terminal")}>
                   <label className="ct-settings-toggle">
                     <span>Cursor</span>
                     <select
                       data-testid="settings-cursor-style-select"
                       value={localConfig.terminal.cursor_style}
                       onChange={(e) => update("terminal", { cursor_style: e.target.value })}
-                      className="ct-field w-56"
+                      className="ct-field w-56 max-w-full"
                     >
                       <option value="block">Block</option>
                       <option value="underline">Underline</option>
@@ -524,12 +585,13 @@ export function SettingsPanel({
                     </select>
                   </label>
                   <Toggle
-                    label="Blinking cursor"
+                    toggleKey="blinking-cursor"
+                    label={t("Blinking cursor")}
                     checked={localConfig.terminal.cursor_blink}
                     onChange={(v) => update("terminal", { cursor_blink: v })}
                   />
                   <label className="ct-settings-toggle">
-                    <span>{`Scrollback ${localConfig.terminal.scrollback.toLocaleString()} lines`}</span>
+                    <span>{t("Scrollback {lines} lines", { lines: formatNumber(localConfig.terminal.scrollback) })}</span>
                     <input
                       type="range"
                       data-testid="settings-scrollback-input"
@@ -538,47 +600,49 @@ export function SettingsPanel({
                       step={1000}
                       value={localConfig.terminal.scrollback}
                       onChange={(e) => update("terminal", { scrollback: parseInt(e.target.value, 10) })}
-                      className="w-56 accent-[var(--ct-accent)]"
+                      className="w-56 max-w-full accent-[var(--ct-accent)]"
                     />
                   </label>
                   <Toggle
-                    label="Copy on select"
+                    toggleKey="copy-on-select"
+                    label={t("Copy on select")}
                     checked={localConfig.terminal.copy_on_select}
                     onChange={(v) => update("terminal", { copy_on_select: v })}
                   />
                 </SettingsCard>
 
-                <SettingsCard icon={<Keyboard size={16} />} title="Keybindings">
-                  <KeybindGroup title="Tabs" bindings={[
-                    ["new_tab", "New Tab"],
-                    ["close_tab", "Close Tab"],
-                    ["next_tab", "Next Tab / Plan Entry"],
-                    ["prev_tab", "Previous Tab / Plan Entry"],
-                    ["reopen_tab", "Reopen Closed Tab"],
-                    ["new_workspace", "New Workspace"],
+                <SettingsCard icon={<Keyboard size={16} />} title={t("Keybindings")}>
+                  <KeybindGroup groupKey="tabs" title={t("Tabs")} bindings={[
+                    ["new_tab", t("New Tab")],
+                    ["close_tab", t("Close Tab")],
+                    ["next_tab", t("Next Tab / Plan Entry")],
+                    ["prev_tab", t("Previous Tab / Plan Entry")],
+                    ["reopen_tab", t("Reopen Closed Tab")],
+                    ["new_workspace", t("New Workspace")],
                   ]} config={localConfig} onUpdate={saveDraft} />
-                  <KeybindGroup title="Terminal" bindings={[
-                    ["copy", "Copy Selection"],
-                    ["paste", "Paste"],
-                    ["search", "Find"],
+                  <KeybindGroup groupKey="terminal" title={t("Terminal")} bindings={[
+                    ["copy", t("Copy Selection")],
+                    ["paste", t("Paste")],
+                    ["search", t("Find")],
                   ]} config={localConfig} onUpdate={saveDraft} />
-                  <KeybindGroup title="View" bindings={[
-                    ["zoom_in", "Zoom In"],
-                    ["zoom_out", "Zoom Out"],
-                    ["zoom_reset", "Reset Zoom"],
-                    ["open_settings", "Settings"],
+                  <KeybindGroup groupKey="view" title={t("View")} bindings={[
+                    ["zoom_in", t("Zoom In")],
+                    ["zoom_out", t("Zoom Out")],
+                    ["zoom_reset", t("Reset Zoom")],
+                    ["open_settings", t("Settings")],
                   ]} config={localConfig} onUpdate={saveDraft} />
                   <KeybindGroup
-                    title="Actions"
+                    groupKey="actions"
+                    title={t("Actions")}
                     bindings={[
-                      ["screenshot", "Take screenshot (global)"],
-                      ["screen_recording", "Record screen (global)"],
-                      ["dictation", "Start dictation"],
+                      ["screenshot", t("Take screenshot (global)")],
+                      ["screen_recording", t("Record screen (global)")],
+                      ["dictation", t("Start dictation")],
                     ]}
                     descriptions={{
-                      screenshot: "Drag an area or click a window. Press Enter for full screen, Esc to cancel.",
-                      screen_recording: "Select like a screenshot. Press again to stop; the clip goes to the chat.",
-                      dictation: "Also triggered by holding Space in an empty composer",
+                      screenshot: t("Drag an area or click a window. Press Enter for full screen, Esc to cancel."),
+                      screen_recording: t("Select like a screenshot. Press again to stop; the clip goes to the chat."),
+                      dictation: t("Also triggered by holding Space in an empty composer"),
                     }}
                     config={localConfig}
                     onUpdate={saveDraft}
@@ -591,7 +655,8 @@ export function SettingsPanel({
                       screenshot: !remoteTarget && nativeBridge.screenshot ? (
                         <div className="pt-1 pb-0.5" data-testid="settings-screenshot-hide-domios">
                           <Toggle
-                            label="Hide Domios during capture"
+                            toggleKey="hide-domios-during-capture"
+                            label={t("Hide Domios during capture")}
                             checked={hideDomiosOnScreenshot}
                             onChange={(next) => {
                               setHideDomiosOnScreenshot(next);
@@ -607,7 +672,7 @@ export function SettingsPanel({
             )}
 
             {!remoteConfigBlocked && top.kind === "section" && top.id === "notifications" && (
-              <SettingsPage title="Notifications">
+              <SettingsPage pageId="notifications" title={t("Notifications")}>
                 <NotificationsOverview
                   config={localConfig}
                   onUpdate={(section, patch) => update(section, patch)}
@@ -617,7 +682,7 @@ export function SettingsPanel({
             )}
 
             {!remoteConfigBlocked && top.kind === "section" && top.id === "agents" && (
-              <SettingsPage title="Agents">
+              <SettingsPage pageId="agents" title={t("Agents")}>
                 <AgentsOverview
                   onSwitchGeneralProvider={switchGeneralProvider}
                   config={localConfig}
@@ -643,7 +708,7 @@ export function SettingsPanel({
             )}
 
             {top.kind === "section" && top.id === "secrets" && (
-              <SettingsPage title="Secrets">
+              <SettingsPage pageId="secrets" title={t("Secrets")}>
                 <SecretsTab
                   config={localConfig}
                   onUpdate={(section, patch) => update(section, patch)}
