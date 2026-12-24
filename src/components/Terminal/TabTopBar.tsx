@@ -61,6 +61,7 @@ import { lockedView } from "../billing/freeLimitModel";
 import { useLiveTranscriptHost } from "./useLiveTranscriptPanel";
 import { mcpConfigurable, mcpVisible } from "./mcpModel";
 import { SessionMcpDialog } from "./SessionMcpDialog";
+import { t } from "../../i18n";
 
 /** Single height rhythm for every control in the bar (switch + pills). */
 export { TAB_BAR_CONTROL_H };
@@ -189,7 +190,7 @@ export function TabTopBar({
       tabId: tabId,
       workspaceId: workspaceId ?? null,
       actions: [
-        ...(description.raw ? [{ label: "Copy details", run: async () => {
+        ...(description.raw ? [{ label: t("Copy details"), run: async () => {
               try {
                 await navigator.clipboard.writeText(description.raw);
               }

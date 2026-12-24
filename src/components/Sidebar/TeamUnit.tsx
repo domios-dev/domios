@@ -208,7 +208,7 @@ function TeamMenu({
         tabId: null,
         workspaceId: null,
         actions: [
-          ...(description.raw ? [{ label: "Copy details", run: async () => {
+          ...(description.raw ? [{ label: t("Copy details"), run: async () => {
                 try {
                   await navigator.clipboard.writeText(description.raw);
                 }

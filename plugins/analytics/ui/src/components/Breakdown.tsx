@@ -161,7 +161,7 @@ function metricsFacts(row: BreakdownRow, mode: BreakdownTableMode, whyButton: Re
       key: "value",
       node: (
         <>
-          {t("Value")}{" "}
+          {t("Value", undefined, "verdict")}{" "}
           <ValueChip label={figures.valueLabel} title={breakdownCellTitle("value", row, mode, "")} /> {whyButton}
         </>
       ),
@@ -509,7 +509,7 @@ export function Breakdown({
                       title={t(BREAKDOWN_COLUMN_HELP.value)}
                       className="mc-board-models-num"
                     >
-                      {t("Value")}
+                      {t("Value", undefined, "verdict")}
                     </SortHeader>
                   </>
                 )}

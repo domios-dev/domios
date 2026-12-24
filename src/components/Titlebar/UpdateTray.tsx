@@ -9,6 +9,7 @@ import { useMultiplexer } from "../../store/multiplexer/context";
 import { describeError } from "../../lib/describeError";
 import { UpdatePanel } from "../UpdatePanel";
 import { updateIndicator } from "../../lib/updateStatusModel";
+import { t } from "../../i18n";
 
 function knownDownloadPercent(completed: number, total: number | null): number | null {
   if (total === null || !Number.isFinite(total) || total <= 0
@@ -69,7 +70,7 @@ export function UpdateTray() {
       tabId: null,
       workspaceId: null,
       actions: [
-        ...(description.raw ? [{ label: "Copy details", run: async () => {
+        ...(description.raw ? [{ label: t("Copy details"), run: async () => {
               try {
                 await navigator.clipboard.writeText(description.raw);
               }

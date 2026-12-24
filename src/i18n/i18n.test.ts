@@ -1,6 +1,10 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { formatAge, formatDuration, formatSpan, formatUntil } from "../lib/timeLabels";
+import { formatCompact, formatExact } from "../lib/formatCompact";
+import { formatCount } from "../components/Canvas/missionControl/missionControlBoardModel";
+import { relativeTime } from "../../packages/chat-ui/src/codeterm/relativeTime";
 import {
   DEFAULT_LOCALE,
   DEFAULT_LOCALE_PREFERENCE,
@@ -289,6 +293,37 @@ describe("i18n runtime, fallback, context, plurals, and lazy loading", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("localizes relative times and number formatting in Russian and guards non-finite timestamps", () => {
+    const base = 1_700_000_000_000;
+    // English defaults remain exact.
+    setLocaleRuntime("en", null);
+    expect(formatAge(base - 12 * 60_000, base)).toBe("12m ago");
+    expect(formatUntil(base + 5 * 60_000, base)).toBe("in 5m");
+    expect(relativeTime(base - 120_000, base)).toBe("2m ago");
+    expect(formatAge(Number.NaN, base)).toBe("");
+    expect(formatSpan(Number.NaN)).toBe("");
+    expect(formatCount(804_000)).toBe("804,000");
+    expect(formatCompact(184_200)).toBe("184k");
+    expect(formatExact(28_400)).toBe("28,400");
+
+    // Russian localizes units, spacing, and compact suffixes.
+    setLocaleRuntime("ru", ruDict);
+    expect(formatAge(base - 10_000, base)).toBe("только что");
+    expect(formatAge(base - 12 * 60_000, base)).toBe("12 мин назад");
+    expect(formatUntil(base + 30_000, base)).toBe("меньше минуты");
+    expect(formatUntil(base + 5 * 60_000, base)).toBe("через 5 мин");
+    expect(formatDuration(3 * 60_000 + 10_000)).toBe("3 мин 10 с");
+    expect(relativeTime(base - 120_000, base)).toBe("2 мин назад");
+    expect(relativeTime(base + 3_600_000, base)).toBe("через 1 ч");
+    expect(formatAge(Number.NaN, base)).toBe("");
+    expect(formatCount(804_000).replace(/\s/g, " ")).toBe("804 000");
+    expect(formatExact(28_400).replace(/\s/g, " ")).toBe("28 400");
+    expect(formatCompact(184_200)).toBe("184 тыс.");
+    expect(formatCompact(1_200_000)).toBe("1,2 млн");
+    expect(t("Value", undefined, "verdict")).toBe("Оценка");
+    expect(t("Dreams", undefined, "tab")).toBe("Обработка");
   });
 
   it("cleaned ru.json has no anonymous placeholders, no fragment keys, and honors DEVELOPER.md terminology", () => {

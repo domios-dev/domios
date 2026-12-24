@@ -33,7 +33,8 @@ export const BOARD_ROW_COLUMNS: Record<BoardLayout, string> = {
 };
 
 export function formatCount(value: number): string {
-  return Math.round(value).toLocaleString("en-US");
+  const locale = getLocale();
+  return Math.round(value).toLocaleString(locale === "en" ? "en-US" : locale);
 }
 
 /** A small share keeps one decimal so a real model never rounds away to 0%. */

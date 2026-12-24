@@ -1,4 +1,5 @@
 import { formatAge, formatUntil } from "./timeLabels";
+import { getLocale, t } from "../i18n";
 
 /** Common cron schedule presets for UI selectors. */
 export const SCHEDULE_PRESETS = [
@@ -71,7 +72,8 @@ export function timeAgo(ts: number): string {
 
 /** Format a timestamp for display — "Apr 2, 10:30 AM". */
 export function formatTime(ms: number): string {
-  return new Date(ms).toLocaleString(UI_LOCALE, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  const locale = getLocale();
+  return new Date(ms).toLocaleString(locale === "en" ? UI_LOCALE : locale, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 }
 
 /** Relative future time — "in 5m", "in 2h", "tomorrow 14:30", or absolute date. */
@@ -79,9 +81,10 @@ export function formatFuture(ms: number, includeTimestamp = false): string {
   const now = Date.now();
   const diff = ms - now;
   if (diff >= 2 * 86_400_000) return formatTime(ms);
+  const locale = getLocale();
   let relative: string;
-  if (diff < 0) relative = "overdue";
+  if (diff < 0) relative = t("overdue");
   else if (diff < 86_400_000) relative = formatUntil(ms, now);
-  else relative = `tomorrow ${new Date(ms).toLocaleTimeString(UI_LOCALE, { hour: "2-digit", minute: "2-digit" })}`;
+  else relative = t("tomorrow {time}", { time: new Date(ms).toLocaleTimeString(locale === "en" ? UI_LOCALE : locale, { hour: "2-digit", minute: "2-digit" }) });
   return includeTimestamp ? `${relative} · ${formatTime(ms)}` : relative;
 }
