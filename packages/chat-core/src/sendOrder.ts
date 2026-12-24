@@ -915,8 +915,8 @@ function collectArchivedVisits(slices: readonly ArchivedPendingSlice[]): Archive
     for (let i = 0; i < slice.rows.length; i++) {
       const row = slice.rows[i];
       const inherited = row.inheritedFromSessionId != null;
-      const scope = inherited ? (current?.scope ?? null) : (rowArchiveScope(row) ?? null);
-      const session = inherited ? (current?.session ?? null) : (rowSessionId(row) ?? null);
+      const scope: ArchivedVisitSpan["scope"] = inherited ? (current?.scope ?? null) : (rowArchiveScope(row) ?? null);
+      const session: ArchivedVisitSpan["session"] = inherited ? (current?.session ?? null) : (rowSessionId(row) ?? null);
       const sameVisit = current != null && current.scope === scope
         && (current.session === session || session == null);
       if (!sameVisit) {

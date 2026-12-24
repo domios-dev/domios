@@ -407,9 +407,9 @@ describe("chatRowVisible", () => {
     // When the transcript fails to load (attach_failed or unavailable), old restored failures stay hidden
     // so only the error state plus fresh/queued sends appear.
     for (const [setupView, state] of [
-      [{ kind: "attach_failed", reason: "Carrier lost" } as ChatBodyView, { attachmentState: "failed" as const, unavailable: null }],
-      [{ kind: "failed", reason: "no_transcript_source" } as ChatBodyView, { attachmentState: "awaiting_store" as const, unavailable: "no_transcript_source" as const }],
-    ]) {
+      [{ kind: "attach_failed", reason: "Carrier lost" }, { attachmentState: "failed", unavailable: null }],
+      [{ kind: "failed", reason: "no_transcript_source" }, { attachmentState: "awaiting_store", unavailable: "no_transcript_source" }],
+    ] as const) {
       const preSnapshotSends = preSnapshotDeliverySends({
         ...attaching, ...state, hostStatuses, undelivered: undeliveredSends(sends),
       });
