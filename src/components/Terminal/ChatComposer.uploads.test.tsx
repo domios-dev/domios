@@ -4,7 +4,8 @@ import { beforeEach as beforeDaemonCase } from "vitest";
 import { configureDaemonFixture } from "../../test/daemonTransport.testdata";
 beforeDaemonCase(() => configureDaemonFixture());
 import { Blob as BrowserBlob, File as BrowserFile, FormData as BrowserFormData } from "happy-dom";
-import { act, useState } from "react";
+import { act, createRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { addChatSend, useChatSends, removeChatSend } from "./chatSendStore";
 import { DroppedUploadNotice } from "./DroppedUploadNotice";
 import { ChatDeliveryState } from "./ChatDeliveryState";
@@ -17,9 +18,12 @@ import { configureLocalPreviews } from "../../lib/configureLocalPreviews";
 import { createMuxStateStore } from "../../store/multiplexer/selectorStore";
 import { MuxStateStoreContext } from "../../store/multiplexer/context";
 import type { ExtendedState } from "../../store/multiplexer/tree";
-import { capsuleSpans } from "./composerCapsules";
+import { capsuleSpans, capsuleToken, encodeCapsuleRegistry } from "./composerCapsules";
 import { ChatComposer } from "./ChatComposer";
+import type { InlineAttachmentSink } from "./useComposerCapsules";
 import { DraftStorageFixture } from "../../test/draftStorage.testdata";
+import { DraftPersistence } from "../../lib/frontendUpdate/draftPersistence";
+import { DraftPersistenceContext } from "../../lib/usePersistentDraft";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const path = "/home/owner/.domios-dev/uploads/id-photo.png";
@@ -183,5 +187,174 @@ it.each(["success", "HEIC", "pending", "HTTP 503", "NotReadableError", "HTTP 400
   } finally {
     await act(async () => root.unmount()); host.remove(); removeChatSend("picker", "sent");
     __setInvokeForTest(null); __setListenForTest(null); vi.unstubAllGlobals(); vi.restoreAllMocks();
+  }
+});
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((res) => { resolve = res; });
+  return { promise, resolve };
+}
+
+function createMemoryDraftPersistence(initial: Record<string, string> = {}) {
+  const values = new Map(Object.entries(initial));
+  return new DraftPersistence({
+    read: async () => new Map(values),
+    write: async (scope, value) => {
+      if (value === null) values.delete(scope);
+      else values.set(scope, value);
+    },
+  });
+}
+
+async function mountUploadComposer(tabId: string, persistence: DraftPersistence, handlers: Map<string, Promise<string>>) {
+  vi.stubGlobal("Blob", BrowserBlob);
+  vi.stubGlobal("File", BrowserFile);
+  vi.stubGlobal("FormData", BrowserFormData);
+  const sent: string[] = [];
+  const fetch = vi.fn(async (_url: unknown, options?: RequestInit) => {
+    const file = (options?.body as FormData).get("file") as File;
+    const uploadedPath = await handlers.get(file.name)!;
+    return Response.json({ path: uploadedPath, size: file.size });
+  });
+  vi.stubGlobal("fetch", muxMockFetch(fetch));
+  __setInvokeForTest(async <T,>(command: string, args?: Record<string, unknown>): Promise<T> => {
+    if (command === "chat_send_text") {
+      sent.push(String(args?.text));
+      return { send_id: "sent", tab_id: tabId, state: "delivered", ledger_id: "ledger", sequence: 1, retained_from: 0 } as T;
+    }
+    if (["list_agent_providers", "delayed_send_list", "cron_list"].includes(command)) return [] as T;
+    return { items: [], receiverTargets: {} } as T;
+  });
+  __setListenForTest(async () => () => {});
+  const state: ExtendedState = {
+    workspaces: [], tabs: { [tabId]: { id: tabId, pty_id: null, tab_type: "Terminal", title: "Composer", cwd: null } }, teams: [], active_workspace_id: null, focused_tab_id: null,
+    notifications: [], tabStatuses: {}, toasts: [], activeTabIds: {}, generation: 1, pendingCloses: [],
+  };
+  const store = createMuxStateStore(() => state);
+  const sink = createRef<InlineAttachmentSink | null>() as { current: InlineAttachmentSink | null };
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  function Harness() {
+    const [attachments, setAttachments] = useState<string[]>([]);
+    return <DraftPersistenceContext value={persistence}><MuxStateStoreContext.Provider value={store}><LocalArtifactScope tabId={tabId}>
+      <ChatComposer tabId={tabId} tabProvider={null} pendingPrompt={null}
+        attachments={attachments} addAttachments={(paths) => setAttachments((current) => [...current, ...paths])}
+        removeAttachment={(p) => setAttachments((current) => current.filter((item) => item !== p))}
+        clearAttachments={() => setAttachments([])} handlePasteEvent={() => {}} onWillSendMessage={() => {}}
+        addOptimistic={(content) => { addChatSend(tabId, { id: "sent", content, sentAtMs: Date.now() }); return "sent"; }}
+        updateOptimistic={() => {}} observeChatSendStatus={() => {}} showComposerError={(error) => { throw new Error(error); }}
+        inlineAttachmentSink={sink} />
+    </LocalArtifactScope></MuxStateStoreContext.Provider></DraftPersistenceContext>;
+  }
+  await act(async () => root.render(<Harness />));
+  const editor = host.querySelector<HTMLTextAreaElement>('[data-testid="chat-composer"]')!;
+  const cleanup = async () => {
+    await act(async () => root.unmount()); host.remove(); removeChatSend(tabId, "sent");
+    __setInvokeForTest(null); __setListenForTest(null); vi.unstubAllGlobals(); vi.restoreAllMocks();
+  };
+  return { host, editor, sink, sent, cleanup };
+}
+
+it("keeps all three uploads alive when the second finishes between render and effect of an earlier write and Send fires while the third runs", async () => {
+  const d1 = deferred<string>();
+  const d2 = deferred<string>();
+  const d3 = deferred<string>();
+  const handlers = new Map([["a.png", d1.promise], ["b.png", d2.promise], ["c.png", d3.promise]]);
+  const persistence = createMemoryDraftPersistence();
+  const { host, editor, sink, sent, cleanup } = await mountUploadComposer("race-3", persistence, handlers);
+  try {
+    let u1!: Promise<string | null | undefined>;
+    let u2!: Promise<string | null | undefined>;
+    let u3!: Promise<string | null | undefined>;
+    await act(async () => {
+      flushSync(() => {
+        u1 = sink.current!.upload!(new File(["1"], "a.png", { type: "image/png" }), "a.png");
+        u2 = sink.current!.upload!(new File(["2"], "b.png", { type: "image/png" }), "b.png");
+        u3 = sink.current!.upload!(new File(["3"], "c.png", { type: "image/png" }), "c.png");
+      });
+      // Upload 2 completes strictly between the synchronous render of the 3-pending raw write and its passive effect.
+      d2.resolve("/uploads/b.png");
+      await u2;
+    });
+    expect(host.querySelector('[role="status"][aria-label^="Failed attachment"]')).toBeNull();
+    await act(async () => { d1.resolve("/uploads/a.png"); await u1; });
+    await act(async () => editor.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true })));
+    expect(sent).toHaveLength(0);
+    await act(async () => { d3.resolve("/uploads/c.png"); await u3; });
+    expect(sent).toHaveLength(1);
+    expect(parseAttachmentMarkers(sent[0]).attachments.map((item) => item.path)).toEqual([
+      "/uploads/a.png", "/uploads/b.png", "/uploads/c.png",
+    ]);
+  } finally {
+    await cleanup();
+  }
+});
+
+it("preserves a live upload on external draft adoption while showing interrupted uploads after a reload", async () => {
+  const d1 = deferred<string>();
+  const persistence = createMemoryDraftPersistence();
+  const { host, editor, sink, sent, cleanup } = await mountUploadComposer("external-live", persistence, new Map([["a.png", d1.promise]]));
+  try {
+    let u1!: Promise<string | null | undefined>;
+    await act(async () => {
+      u1 = sink.current!.upload!(new File(["1"], "a.png", { type: "image/png" }), "a.png");
+    });
+    // Simulate another window / checkpoint write carrying image1 as interrupted alongside another capsule.
+    await act(async () => {
+      persistence.edit("tab-session-chat-capsules:external-live", encodeCapsuleRegistry({
+        image1: { label: "image1", kind: "image", path: "", uploadId: 99, displayName: "a.png" },
+        image2: { label: "image2", kind: "image", path: "/uploads/other.png" },
+      }));
+    });
+    expect(host.querySelector('[role="status"][aria-label^="Failed attachment"]')).toBeNull();
+    await act(async () => editor.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true })));
+    await act(async () => { d1.resolve("/uploads/a.png"); await u1; });
+    expect(sent).toHaveLength(1);
+    expect(parseAttachmentMarkers(sent[0]).attachments.map((item) => item.path)).toEqual(["/uploads/a.png"]);
+  } finally {
+    await cleanup();
+  }
+
+  // After a reload (fresh composer instance with no live uploads), a stored unfinished upload shows as interrupted.
+  const reloadedPersistence = createMemoryDraftPersistence({
+    "tab-session-chat:reload-tab": `${capsuleToken("image1")} `,
+    "tab-session-chat-capsules:reload-tab": encodeCapsuleRegistry({
+      image1: { label: "image1", kind: "image", path: "", uploadId: 1, displayName: "lost.png" },
+    }),
+  });
+  const reloaded = await mountUploadComposer("reload-tab", reloadedPersistence, new Map());
+  try {
+    const failed = reloaded.host.querySelector('[role="status"][aria-label^="Failed attachment"]');
+    expect(failed).not.toBeNull();
+    expect(failed?.getAttribute("title")).toBe("Upload was interrupted. Remove it and attach the file again.");
+    expect(reloaded.host.querySelector('[aria-label="Retry attachment lost.png"]')).toBeNull();
+  } finally {
+    await reloaded.cleanup();
+  }
+});
+
+it("removing a capsule during an upload omits it without interrupting the remaining live upload", async () => {
+  const d1 = deferred<string>();
+  const d2 = deferred<string>();
+  const persistence = createMemoryDraftPersistence();
+  const { host, editor, sink, sent, cleanup } = await mountUploadComposer("remove-live", persistence, new Map([["a.png", d1.promise], ["b.png", d2.promise]]));
+  try {
+    let u1!: Promise<string | null | undefined>;
+    let u2!: Promise<string | null | undefined>;
+    await act(async () => {
+      u1 = sink.current!.upload!(new File(["1"], "a.png", { type: "image/png" }), "a.png");
+      u2 = sink.current!.upload!(new File(["2"], "b.png", { type: "image/png" }), "b.png");
+    });
+    const removeFirst = host.querySelector<HTMLButtonElement>('button[aria-label="Remove attachment a.png"]');
+    expect(removeFirst).not.toBeNull();
+    await act(async () => removeFirst!.click());
+    await act(async () => { d1.resolve("/uploads/a.png"); await u1; });
+    await act(async () => editor.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true })));
+    await act(async () => { d2.resolve("/uploads/b.png"); await u2; });
+    expect(sent).toHaveLength(1);
+    expect(parseAttachmentMarkers(sent[0]).attachments.map((item) => item.path)).toEqual(["/uploads/b.png"]);
+  } finally {
+    await cleanup();
   }
 });
