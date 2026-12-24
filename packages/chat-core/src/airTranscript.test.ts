@@ -66,6 +66,24 @@ test("air untokened echo arriving after reload uses the retained source boundary
   expect(projectTranscript(reloaded, [send]).rows.map(row => row.id)).toEqual([ownerId]);
 });
 
+test("air send that fails after the loaded byte window moves past endOffset hides at the tail and returns on backfill", () => {
+  const live = JSON.parse(JSON.stringify(acceptedSend())) as ChatSend;
+  const reloaded = batch(createTranscriptState(), "snapshot", [], end, end + 100);
+  expect(projectTranscript(reloaded, [live]).pending.map(send => send.id)).toEqual(["air-send"]);
+
+  const failed: ChatSend = { ...live, echoEligible: false };
+  const tail = projectTranscript(reloaded, [failed]);
+  expect(tail.pending).toEqual([]);
+  expect(tail.outside.has("air-send")).toBe(true);
+  expect(tail.rows.some(row => row.id === "air-send")).toBe(false);
+
+  const backfilled = batch(reloaded, "backfill", rows, 0, end);
+  const loaded = projectTranscript(backfilled, [failed]);
+  expect(loaded.outside.has("air-send")).toBe(false);
+  expect(loaded.pending.map(send => send.id)).toEqual(["air-send"]);
+  expect(loaded.rows.some(row => row.id === "air-send")).toBe(true);
+});
+
 test("air history pages and expanded gaps never duplicate a queued notice", () => {
   const cut = Math.floor(rows.length / 2);
   let state = batch(createTranscriptState(), "snapshot", rows.slice(cut), 100, end);

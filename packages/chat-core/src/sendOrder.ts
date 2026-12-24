@@ -355,9 +355,8 @@ function foreignSessionIsOutside(
   sendSession: string,
   loadedWindowStartMs: number | null,
 ): boolean {
-  if (send.held || loadedSessions.has(sendSession)) return false;
+  if (send.held || isLiveInFlightSend(send) || loadedSessions.has(sendSession)) return false;
   if (isSettledRecord(send) || (send.echo != null && !send.unconfirmed)) return true;
-  if (isLiveInFlightSend(send)) return false;
   return loadedWindowStartMs != null && timePrecedesHostWindow(send, loadedWindowStartMs);
 }
 
@@ -387,6 +386,7 @@ function sendPrecedesWindow(
   window: number | UnloadedHistoryWindow,
   boundaryIndex?: BoundaryIndex,
 ): boolean {
+  if (isLiveInFlightSend(send)) return false;
   const hasBoundaryRow = boundary?.lastRowId != null
     && (boundaryIndex
       ? resolveBoundaryRowIndex(rows, boundaryIndex, boundary.sourceSessionId, boundary.lastRowId) != null
@@ -418,7 +418,7 @@ export function sendIsPositivelyOutside(
     oldestOwnRowMs?: number | null;
   },
 ): boolean {
-  if (send.held) return false;
+  if (send.held || isLiveInFlightSend(send)) return false;
   let hasGap = context?.hasHistoryGap;
   let oldest = context?.oldestOwnRowMs;
   const ensureOwnWindowSummary = () => {
@@ -518,9 +518,7 @@ export function reconcileSends(
   }));
   const sendsById = new Map(sends.map(send => [send.id, send]));
   const precedesCurrentWindow = (send: ChatSend, ownBoundary: SendEchoBoundary | undefined): boolean => {
-    const liveUnbounded = send.echoBoundary == null && send.matchedRow == null && send.echo == null
-      && !send.delivered && !send.uncertain && !send.unconfirmed && send.echoEligible !== false;
-    if (send.held || liveUnbounded) return false;
+    if (send.held || isLiveInFlightSend(send)) return false;
     if (windowStart != null) {
       if (send.matchedRow != null && claimPrecedesWindow(send, authority, rows, windowStart, boundaryIndex)) return true;
       if (sendPrecedesWindow(send, ownBoundary, rows, windowStart, boundaryIndex)) return true;
