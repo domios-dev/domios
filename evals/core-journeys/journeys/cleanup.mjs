@@ -1,5 +1,5 @@
 import { dc, dcJson } from "../lib/env.mjs";
-import { readTabs } from "../lib/tabs.mjs";
+import { closeTab, readTab, readTabs } from "../lib/tabs.mjs";
 import { JourneyFailure } from "../lib/wait.mjs";
 
 async function ok(args, options) {
@@ -20,6 +20,14 @@ async function ownedPlans(ctx) {
 export async function cleanup(ctx) {
   const { workspace } = ctx.state;
   if (!workspace?.id) return;
+  const worker = ctx.state.j3?.worker;
+  if (worker) await ctx.check("CLEAN", "worker_closed", worker, async () => {
+    const record = await readTab(ctx.api, worker);
+    if (!record) return "already closed";
+    if (record.workspace_id !== workspace.id) throw new JourneyFailure("recorded Worker is outside the owned workspace");
+    await closeTab(ctx, worker);
+    return "closed before Plan deletion";
+  });
   for (const plan of await ownedPlans(ctx)) {
     await ctx.check("CLEAN", "plan_deleted", plan, async () => {
       const owner = await dc(["plan", "delete", plan, "--yes"]);
