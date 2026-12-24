@@ -48,7 +48,7 @@ pub async fn get(
         codeterm_orchestration::validate_plan_team_binding(&state.svc, &id)
             .map_err(super::plans::team_plan_err)?;
         let window = query.window();
-        let projection = if query.view == PlanViewProjection::TaskMetadata {
+        let mut projection = if query.view == PlanViewProjection::TaskMetadata {
             state.svc.plan_store.ui_plan_metadata_window(&id, &window)
         } else if query.view == PlanViewProjection::List {
             state.svc.plan_store.ui_plan_list_window(&id, &window)
@@ -56,6 +56,9 @@ pub async fn get(
             state.svc.plan_store.ui_plan_projection(&id, query.view)
         }
         .map_err(plan_err)?;
+        if query.view != PlanViewProjection::Chat {
+            state.svc.overlay_plan_summary_control_loop(&mut projection);
+        }
         if let Some(project) = query.project {
             let root = codeterm_service_core::service::plan::paths::project_root(
                 std::path::Path::new(&project),

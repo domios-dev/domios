@@ -82,6 +82,7 @@ impl CuratorEventsExt for ServiceContext {
                         manual_clock =
                             clock.subscribe_advance(std::sync::Arc::downgrade(&clock_listener));
                         clock_subscribed = true;
+                        pending.extend(plans.iter().cloned());
                     }
                 }
                 if !pending.is_empty() {
@@ -229,17 +230,22 @@ impl CuratorEventsExt for ServiceContext {
                             if event_type == "plan-changed"
                                 || event_type == "curator-reconcile" =>
                         {
-                            if let Some(id) = data["plan_id"].as_str() {
+                            if data["all"].as_bool() == Some(true) {
+                                let bootstrap = service.clone();
+                                if let Ok(Ok(current)) = tokio::task::spawn_blocking(move || {
+                                    curator_bootstrap_ids(&bootstrap.plan_store)
+                                })
+                                .await
+                                {
+                                    plans.extend(current);
+                                }
+                                pending.extend(plans.iter().cloned());
+                            } else if let Some(id) = data["plan_id"].as_str() {
                                 plans.insert(id.to_string());
                                 pending.insert(id.to_string());
                             }
                         }
-                        SystemEvent::MuxStateChanged
-                        | SystemEvent::TabClosed { .. }
-                        | SystemEvent::AgentStarted { .. }
-                        | SystemEvent::AgentIdle { .. }
-                        | SystemEvent::ConfigChanged { .. }
-                        | SystemEvent::ContributionsChanged { .. } => {
+                        SystemEvent::MuxStateChanged | SystemEvent::ContributionsChanged { .. } => {
                             pending.extend(plans.iter().cloned())
                         }
                         SystemEvent::Generic { event_type, .. }

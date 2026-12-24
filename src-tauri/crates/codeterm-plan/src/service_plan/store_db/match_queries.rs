@@ -58,6 +58,27 @@ impl PlanDatabase {
         rows.collect::<Result<_, _>>().map_err(db_error)
     }
 
+    pub(in crate::service_plan) fn active_plan_ids_for_owner_tab(
+        &self,
+        tab_id: &str,
+    ) -> Result<Vec<String>, PlanError> {
+        let guard = self.read_connection();
+        super::read_projections::record_query();
+        let mut statement = guard
+            .prepare_cached(
+                "SELECT id FROM plans WHERE status='active'
+                 AND json_extract(header_json,'$.owner.tab_id')=?1
+                 ORDER BY updated_at DESC,id",
+            )
+            .map_err(db_error)?;
+        let rows = statement
+            .query_map([tab_id], |row| {
+                super::read_projections::column::<String>(row, 0)
+            })
+            .map_err(db_error)?;
+        rows.collect::<Result<_, _>>().map_err(db_error)
+    }
+
     /// Each plan's project root: the canonical path when set, else the project path.
     pub(in crate::service_plan) fn plan_roots(&self) -> Result<Vec<(String, String)>, PlanError> {
         let connection = self.connection.lock();

@@ -599,6 +599,7 @@ fn complete(
     operation.changed.notify_all();
     emit_status(svc, &status);
     svc.emit_state_changed(crate::service::MuxEmitCause::AgentRestart);
+    svc.request_curator_reconcile_for_tab(&status.tab_id);
 }
 
 fn reconcile_late_binding(svc: &ServiceContext, operation: &Operation) {

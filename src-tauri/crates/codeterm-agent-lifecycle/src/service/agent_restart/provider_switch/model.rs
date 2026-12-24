@@ -435,6 +435,7 @@ pub(super) fn rollback_failed_source_retirement(
         crate::service::boot_wait::notify_boot_changed();
         svc.schedule_session_persist_debounced();
         svc.emit_state_changed(crate::service::MuxEmitCause::AgentRestart);
+        svc.request_curator_reconcile_for_tab(&expected.id);
     }
     rolled_back
 }

@@ -48,6 +48,7 @@ impl ChatBackendRestartExt for ServiceContext {
                 outcome.agent_ready = true;
                 self.schedule_session_persist_debounced();
                 self.emit_state_changed(MuxEmitCause::AgentRestart);
+                self.request_curator_reconcile_for_tab(tab_id);
                 Ok(outcome)
             }
             Err(ChatBackendReopenError::Refused(reason)) => {
@@ -57,6 +58,7 @@ impl ChatBackendRestartExt for ServiceContext {
             }
             Err(ChatBackendReopenError::Failed(reason)) => {
                 self.emit_state_changed(MuxEmitCause::AgentRestart);
+                self.request_curator_reconcile_for_tab(tab_id);
                 Err(RestartAttemptError::Failed {
                     outcome,
                     reason,

@@ -260,6 +260,9 @@ impl PendingCommandExt for ServiceContext {
                         observer
                             .svc
                             .persist_current_attempt_session_model(&target.tab_id);
+                        observer
+                            .svc
+                            .request_curator_reconcile_for_tab(&target.tab_id);
                         let _ = crate::service::session_persist::persist_session_after_mutation(
                             &observer.svc,
                             crate::service::session_persist::SessionPersistUrgency::Prompt,

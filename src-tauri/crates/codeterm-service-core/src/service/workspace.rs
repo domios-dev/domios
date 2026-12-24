@@ -729,9 +729,12 @@ impl ServiceContext {
         if self.mux.read().get_workspace(to_workspace_id).is_none() {
             return Err(format!("Workspace not found: {to_workspace_id}"));
         }
-        {
+        let moved_team_id = {
             let mut mux = self.mux.write();
             mux.require_focusable_tab(tab_id)?;
+            let moved_team_id = (from_workspace_id != to_workspace_id)
+                .then(|| mux.get_tab(tab_id).and_then(|tab| tab.team_id.clone()))
+                .flatten();
             if from_workspace_id != to_workspace_id {
                 if let Some(team) = mux
                     .get_tab(tab_id)
@@ -781,8 +784,12 @@ impl ServiceContext {
                     workspace.active_tab_id = fallback;
                 }
             }
-        }
+            moved_team_id
+        };
         self.emit_state_changed(MuxEmitCause::Workspace);
+        if let Some(team_id) = moved_team_id {
+            self.request_curator_reconcile_for_team(&team_id);
+        }
         let _ =
             session_persist::persist_session_after_mutation(self, SessionPersistUrgency::Debounced);
         Ok(())

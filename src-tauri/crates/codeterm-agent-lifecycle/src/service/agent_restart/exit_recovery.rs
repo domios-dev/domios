@@ -583,6 +583,7 @@ impl ExitRecoveryExt for ServiceContext {
         }
         crate::service::boot_wait::notify_boot_changed();
         self.emit_state_changed(MuxEmitCause::AgentRestart);
+        self.request_curator_reconcile_for_tab(&snap.tab_id);
         Ok(())
     }
 }

@@ -315,6 +315,7 @@ pub fn start(
                 }
                 engine::publish(&svc, &context.tab_id, &session);
                 svc.emit_state_changed(MuxEmitCause::RuntimeSignal);
+                svc.request_curator_reconcile_for_tab(&context.tab_id);
             }
             let will_recover = !session.gate.is_closed()
                 && unexpected

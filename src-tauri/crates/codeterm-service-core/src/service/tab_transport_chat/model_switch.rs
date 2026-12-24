@@ -51,6 +51,7 @@ impl ServiceContext {
         };
         if updated {
             self.emit_state_changed(MuxEmitCause::Model);
+            self.request_curator_reconcile_for_tab(tab_id);
         }
     }
 
