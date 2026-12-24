@@ -6,6 +6,7 @@ import { DropdownSelect, TOUCH_SELECT_HEIGHT, type DropdownSelectOption } from "
 import { pickerModelGroups } from "../Terminal/statusLinePickerModel";
 import { launchModel, reasoningEffortsForModel, resolveEffort, withHarnessDefault } from "../../lib/newSessionChoice";
 import { RoleModelButton } from "./RoleModelButton";
+import { t } from "../../i18n";
 
 /** A 70+ model catalog scrolls inside this bound instead of spilling down the
  *  viewport; the section headers keep it navigable. */
@@ -273,7 +274,7 @@ export function OrchestrationPairForm({
 
   const orchestratorRow = (
     <OrchestrationRoleRow
-      label="Orchestrator"
+      label={t("Orchestrator")}
       accountSlot={roleControls?.orchestrator?.accountSlot}
       unavailableModels={roleControls?.orchestrator?.unavailableModels}
       modelSlot={roleControls?.orchestrator?.modelSlot}
@@ -306,7 +307,7 @@ export function OrchestrationPairForm({
   );
   const plannerRow = (
     <OrchestrationRoleRow
-      label="Planner"
+      label={t("Planner")}
       accountSlot={roleControls?.planner?.accountSlot}
       unavailableModels={roleControls?.planner?.unavailableModels}
       modelSlot={roleControls?.planner?.modelSlot}

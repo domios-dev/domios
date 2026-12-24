@@ -126,8 +126,8 @@ export function isTranslatableFile(filePath) {
   const normalized = filePath.replace(/\\/g, "/");
   if (!normalized.endsWith(".tsx")) return false;
   if (/\.(test|spec|testdata)\.tsx$/.test(normalized)) return false;
-  if (/\/(__tests__|test)\//.test(normalized)) return false;
-  if (/\/src\/i18n\//.test(normalized)) return false;
+  if (/(^|\/)(__tests__|test)\//.test(normalized)) return false;
+  if (/(^|\/)src\/i18n\//.test(normalized)) return false;
   return /(^|\/)(src|packages\/chat-ui\/src)\//.test(normalized);
 }
 

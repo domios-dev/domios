@@ -154,8 +154,7 @@ describe("i18n runtime, fallback, context, plurals, and lazy loading", () => {
     expect(ruDict.strings["General Agent"]).toBe("Главный агент");
     expect(ruDict.strings["Orchestrator"]).toBe("Оркестратор");
     expect(ruDict.strings["Planner"]).toBe("Планировщик");
-    expect(ruDict.strings["Worker"]).toBe("Исполнитель");
-    expect(ruDict.strings["Curator"]).toBe("Куратор");
+    expect(ruDict.strings["Workers"]).toBe("Исполнители");
     expect(ruDict.strings["Neighbors"]).toBe("Контакты");
     expect(ruDict.strings["Concierge"]).toBe("Персональный помощник");
     expect(ruDict.strings["Mesh"]).toBe("Сеть компьютеров");

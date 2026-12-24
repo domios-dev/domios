@@ -13,7 +13,9 @@ import { ComposerQueueTray } from "../components/Terminal/ComposerQueueTray";
 import { PromptSuggestionOverlay } from "../components/Terminal/PromptSuggestionOverlay";
 import type { TransientChatMount } from "../components/Terminal/transientTabChat";
 import type { Notification } from "../lib/types";
-import { DEFAULT_LOCALE, setLocaleRuntime, type LocaleDictionary } from "./index";
+import { DEFAULT_LOCALE, setLocaleRuntime, t, type LocaleDictionary } from "./index";
+
+(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const RU_JSON_PATH = path.resolve(__dirname, "./locales/ru.json");
 const ruDict = JSON.parse(readFileSync(RU_JSON_PATH, "utf8")) as LocaleDictionary;
@@ -109,13 +111,14 @@ describe("Property 2 & 3: shown UI translates in Russian while user data and sen
     const choose = vi.fn(async () => true);
     const options = ["Memory", "Settings", "Open"];
 
+    const openChoiceState = { reply: null };
     act(() => {
       root.render(
         <ChatBlockHostProvider
           value={{
             choice: {
               binding: {
-                read: () => null,
+                read: () => openChoiceState,
                 subscribe: () => () => {},
                 refresh: () => {},
               },
@@ -219,7 +222,7 @@ describe("Property 2 & 3: shown UI translates in Russian while user data and sen
 
   it("LiquidFlip renders toggle-contextual Russian off/on labels", () => {
     act(() => {
-      root.render(<LiquidFlip aria-label="Neighbors" checked={true} onCheckedChange={() => {}} />);
+      root.render(<LiquidFlip aria-label={t("Neighbors")} checked={true} onCheckedChange={() => {}} />);
     });
 
     const words = Array.from(container.querySelectorAll(".ct-liquid-flip__word")).map((el) => el.textContent);

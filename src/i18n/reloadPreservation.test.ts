@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { DraftPersistence } from "../lib/frontendUpdate/draftPersistence";
 import type { DraftStorage } from "../lib/frontendUpdate/draftStorage";
 import { readNavigation, writeNavigation } from "../lib/viewerNavigation";
-import { settingsStack } from "../hooks/useSettingsNavigation";
+import { settingsStack, type SettingsRoute } from "../hooks/useSettingsNavigation";
 import { ChatScrollMemory } from "../components/Terminal/chatScrollMemory";
 import { loadClientPageSelection, saveClientPageSelection } from "../lib/clientPageSelection";
 import { applyLocaleChange } from "./localeStorage";
@@ -59,7 +59,7 @@ describe("page reload preservation for language switch", () => {
 
   it("preserves Settings > General route across reload via session navigation storage", () => {
     const session = createMemoryStorage();
-    const stack = [{ kind: "root" as const }, { kind: "section" as const, id: "general" as const }];
+    const stack: SettingsRoute[] = [{ kind: "root" }, { kind: "section", id: "general" }];
     writeNavigation(session, "domios.navigation:self", "settings", stack, settingsStack);
     const restored = readNavigation(session, "domios.navigation:self", "settings", settingsStack);
     expect(restored).toEqual(stack);
