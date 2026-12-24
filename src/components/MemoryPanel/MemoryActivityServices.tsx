@@ -81,7 +81,7 @@ export function MemoryActivityServices({ config, activity, nodes, onNavigateToIt
                 : t("Enable file synchronization in Memory settings.")}
             </p>
             {sync.error && (
-              <InlineErrorNotice error={sync.error} operation="syncing memory services" />
+              <InlineErrorNotice error={sync.error} operation={t("syncing memory services")} />
             )}
           </div>
         </details>
@@ -104,7 +104,7 @@ export function MemoryActivityServices({ config, activity, nodes, onNavigateToIt
           </summary>
           <div className="space-y-3 px-3.5 pb-3.5">
             {(recent.error || streamError) && (
-              <InlineErrorNotice error={recent.error || streamError} operation="loading recent memory activity" role="alert" />
+              <InlineErrorNotice error={recent.error || streamError} operation={t("loading recent memory activity")} role="alert" />
             )}
             <label className="flex items-center gap-3 text-[var(--ct-muted-fg)]">
               Operation

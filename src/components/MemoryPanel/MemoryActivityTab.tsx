@@ -113,7 +113,7 @@ function MemoryActivityTabImpl({ api, config, nodes, onNavigateToItem, visible =
           {activity.crons.error && (
             <details>
               <summary>Schedule error</summary>
-              <InlineErrorNotice error={activity.crons.error} operation="loading schedules" />
+              <InlineErrorNotice error={activity.crons.error} operation={t("loading schedules")} />
             </details>
           )}
         </div>
@@ -143,7 +143,7 @@ function MemoryActivityTabImpl({ api, config, nodes, onNavigateToItem, visible =
       {actionError && (
         <details open className="text-xs text-[var(--ct-red)]">
           <summary>Could not stop worker</summary>
-          <InlineErrorNotice error={actionError} operation="stopping the worker" />
+          <InlineErrorNotice error={actionError} operation={t("stopping the worker")} />
         </details>
       )}
       <div className="flex justify-end">
@@ -198,7 +198,7 @@ function MemoryActivityTabImpl({ api, config, nodes, onNavigateToItem, visible =
                   <summary className="cursor-pointer">
                     Worker status unavailable. Refresh to try again.
                   </summary>
-                  <InlineErrorNotice error={error} operation="loading worker status" />
+                  <InlineErrorNotice error={error} operation={t("loading worker status")} />
                 </details>
               )}
               <div className="ct-card ct-card--static divide-y divide-[var(--ct-border-subtle)] overflow-hidden">

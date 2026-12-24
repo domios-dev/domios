@@ -123,7 +123,7 @@ function MemorySpawnWorkerDialogImpl({ onSpawn, onClose }: Props) {
           <input className={fieldClass} value="user:memory-panel" readOnly disabled data-testid="memory-worker-parent-input" />
         </div>
         {error && (
-          <div data-testid="memory-worker-dialog-error"><InlineErrorNotice error={error} operation="starting this memory worker" blocking /></div>
+          <div data-testid="memory-worker-dialog-error"><InlineErrorNotice error={error} operation={t("starting this memory worker")} blocking /></div>
         )}
         <div className="flex justify-end gap-2">
           <button className={btnClass} onClick={onClose} disabled={submitting} data-testid="memory-worker-cancel">

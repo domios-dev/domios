@@ -165,7 +165,7 @@ export function MemoryItemEditor({ itemId, api, onClose, onViewInGraph, onDelete
         </div>
 
         {error && (
-          <div data-testid="memory-item-error"><InlineErrorNotice error={error} operation="saving this memory" blocking /></div>
+          <div data-testid="memory-item-error"><InlineErrorNotice error={error} operation={t("saving this memory")} blocking /></div>
         )}
 
         {!item && !error && (

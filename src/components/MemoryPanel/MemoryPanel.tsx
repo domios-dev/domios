@@ -217,7 +217,7 @@ function MemoryPanelContent({ api, onClose, initialState, config, onConfigUpdate
           </span>
 
           <div className="memory-panel-tabs" inert={detailOpen || undefined}>
-            <Segmented value={activeTab} options={TABS.map((item) => ({ ...item, label: t(item.label) }))} onChange={setActiveTab}
+            <Segmented value={activeTab} options={TABS.map((item) => ({ ...item, label: item.value === "dreams" ? t(item.label, undefined, "tab") : t(item.label) }))} onChange={setActiveTab}
               height={touchUi ? 36 : 32} className="max-sm:w-full" aria-label={t("Memory sections")} />
           </div>
         </div>
@@ -242,7 +242,7 @@ function MemoryPanelContent({ api, onClose, initialState, config, onConfigUpdate
           <Loader variant="overlay" data-testid="memory-graph-loading" label={t("Loading memory graph")} />
         )}
         {activeTab === "inspect" && inspectView === "graph" && snapshotError && (
-          <div data-testid="memory-graph-error"><InlineErrorNotice error={snapshotError} operation="loading memory" blocking /></div>
+          <div data-testid="memory-graph-error"><InlineErrorNotice error={snapshotError} operation={t("loading memory")} blocking /></div>
         )}
         {activeTab === "inspect" && inspectView === "graph" && showSnapshotEmpty && (
           <div className="absolute inset-0 flex items-center justify-center">

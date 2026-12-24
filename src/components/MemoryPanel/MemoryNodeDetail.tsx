@@ -225,7 +225,7 @@ export function MemoryNodeDetail({
         onWheel={(e) => e.stopPropagation()}
       >
         {saveError && (
-          <div data-testid="memory-node-detail-error"><InlineErrorNotice error={saveError} operation="saving this memory" blocking /></div>
+          <div data-testid="memory-node-detail-error"><InlineErrorNotice error={saveError} operation={t("saving this memory")} blocking /></div>
         )}
 
         <div className={memorySheet.header}>

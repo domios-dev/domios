@@ -65,7 +65,7 @@ function MemoryDreamsTabImpl({ api, onViewInGraph }: Props) {
           <Play size={11} aria-hidden="true" />{data.running ? t("Starting…") : t("Dream now")}
         </button>}
       </div>
-      {data.runError && <InlineErrorNotice error={data.runError} operation="running memory maintenance" blocking />}
+      {data.runError && <InlineErrorNotice error={data.runError} operation={t("running memory maintenance")} blocking />}
       {data.diaryLoading || data.cronState === "loading" ? <DreamDiarySkeleton /> : <div className="dream-columns">
         <div className="dream-nights">
           {compact && live ? <DreamLive night={live} onStop={() => data.stop(live.worker!)} /> : <DreamOverview nights={nights} now={Date.now()} />}
