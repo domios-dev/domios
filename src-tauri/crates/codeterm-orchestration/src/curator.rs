@@ -172,6 +172,7 @@ impl CuratorExt for ServiceContext {
             });
         let projected = self.curator_status_projection(
             &codeterm_service_core::service::curator_runtime::CuratorStatusInput {
+                plan_id: Some(plan_id),
                 plan_mode: &metadata.mode,
                 plan_status: &metadata.status,
                 team_id: &metadata.team_id,
@@ -369,11 +370,31 @@ impl CuratorExt for ServiceContext {
                 next_at: input.next_at,
             };
         }
-        if let Err(refusal) = self.curator_live_seat(input.team_id, input.owner_tab_id) {
+        // Read paths never validate launch profiles on disk; check only cheap in-memory
+        // readiness here and request one reconcile when a stored schedule is still missing.
+        let owner_state = match input.owner_tab_id {
+            None => Err(CuratorFailure::OrchestratorAbsent),
+            Some(owner) => {
+                let mux = self.mux.read();
+                match mux.get_tab(owner) {
+                    None => Err(CuratorFailure::OrchestratorAbsent),
+                    Some(tab)
+                        if codeterm_service_core::service::heartbeat_gate::binding_digest(
+                            tab, None,
+                        )
+                        .is_none() =>
+                    {
+                        Err(CuratorFailure::OrchestratorUnbound)
+                    }
+                    Some(_) => Ok(()),
+                }
+            }
+        };
+        if let Err(reason) = owner_state {
             return CuratorStatusProjection {
                 suspended_reason: None,
-                fallback_reason: Some(refusal.reason),
-                status_reason: Some(refusal.reason.description(refusal.cause.as_deref())),
+                fallback_reason: Some(reason),
+                status_reason: Some(reason.description(None)),
                 next_at: None,
             };
         }
@@ -403,10 +424,13 @@ impl CuratorExt for ServiceContext {
                 next_at: None,
             };
         }
+        if let Some(plan_id) = input.plan_id {
+            self.request_curator_reconcile_once(plan_id);
+        }
         CuratorStatusProjection {
             suspended_reason: None,
             fallback_reason: None,
-            status_reason: Some("Schedule pending reconciliation".into()),
+            status_reason: Some("Schedule is being prepared".into()),
             next_at: None,
         }
     }

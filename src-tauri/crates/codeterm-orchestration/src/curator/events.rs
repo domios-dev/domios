@@ -343,6 +343,7 @@ impl CuratorEventsExt for ServiceContext {
         let Some(cron) = self.try_ext::<codeterm_service_core::CronState>() else {
             return Ok(());
         };
+        self.clear_curator_reconcile_prepare(id);
         self.remove_orphan_curator_crons(Some(id))
             .map_err(codeterm_service_core::service::plan::PlanError::Io)?;
         let read = match self.plan_store.curator_schedule_projection(id) {

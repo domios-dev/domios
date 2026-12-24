@@ -43,6 +43,7 @@ impl ServiceContext {
         let projected = self
             .orchestration()
             .curator_status_projection(&CuratorStatusInput {
+                plan_id: Some(plan_id),
                 plan_mode: &read.mode,
                 plan_status: &read.status,
                 team_id: &read.team_id,
@@ -88,6 +89,7 @@ impl ServiceContext {
         let projected = self
             .orchestration()
             .curator_status_projection(&CuratorStatusInput {
+                plan_id: value["id"].as_str(),
                 plan_mode: &mode,
                 plan_status: &status,
                 team_id: &team_id,
@@ -166,6 +168,7 @@ impl ServiceContext {
         let projected = self
             .orchestration()
             .curator_status_projection(&CuratorStatusInput {
+                plan_id: Some(plan_id),
                 plan_mode: &plan.mode,
                 plan_status: &plan.status,
                 team_id: &plan.team_id,

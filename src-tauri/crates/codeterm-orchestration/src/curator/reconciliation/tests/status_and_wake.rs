@@ -554,3 +554,63 @@ fn plan_summary_overlay_exposes_compact_control_loop_with_live_reason() {
     assert!(!loop_obj.contains_key("agent_states"));
     assert!(!loop_obj.contains_key("save_candidates"));
 }
+
+#[test]
+fn unreconciled_plan_read_reports_preparing_and_requests_reconcile_once() {
+    let (fixture, id, _cron) = fixture(false);
+    let service = &fixture.service;
+    let mut rx = service.events.subscribe();
+
+    // Even if the owner tab has an invalid launch profile, summary/board reads must not
+    // validate profiles on disk; they report "Schedule is being prepared" and trigger one wake.
+    let owner_tab = service.plan_store.get(&id).unwrap().owner.tab_id.unwrap();
+    service
+        .mux
+        .write()
+        .get_tab_mut(&owner_tab)
+        .unwrap()
+        .agent_type = Some("unvalidated-on-read-provider".into());
+
+    for _ in 0..3 {
+        let mut summaries = service.plan_store.ui_plan_summaries(None).unwrap();
+        let summary = summaries
+            .iter_mut()
+            .find(|entry| entry["id"] == id)
+            .expect("plan present in summaries");
+        service.overlay_plan_summary_control_loop(summary);
+        let loop_obj = summary["control_loop"].as_object().unwrap();
+        assert_eq!(loop_obj["status_reason"], "Schedule is being prepared");
+        assert!(loop_obj["fallback_reason"].is_null());
+        assert!(loop_obj["next_at"].is_null());
+    }
+
+    let mut wakes = 0;
+    while let Ok(envelope) = rx.try_recv() {
+        if let codeterm_events::SystemEvent::Generic { event_type, data } = envelope.event {
+            if event_type == "curator-reconcile" && data["plan_id"].as_str() == Some(id.as_str()) {
+                wakes += 1;
+            }
+        }
+    }
+    assert_eq!(
+        wakes, 1,
+        "repeated unreconciled reads must request at most one reconcile"
+    );
+
+    // Once reconcile runs, the stored fallback reason is persisted and surfaced on read.
+    service.reconcile_curator_for_test(&id, NOW);
+    let mut summaries = service.plan_store.ui_plan_summaries(None).unwrap();
+    let summary = summaries
+        .iter_mut()
+        .find(|entry| entry["id"] == id)
+        .unwrap();
+    service.overlay_plan_summary_control_loop(summary);
+    assert_eq!(
+        summary["control_loop"]["fallback_reason"],
+        "provider_unavailable"
+    );
+    assert_eq!(
+        summary["control_loop"]["status_reason"],
+        "Orchestrator provider is unavailable"
+    );
+}

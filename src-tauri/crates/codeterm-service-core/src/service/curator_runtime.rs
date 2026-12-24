@@ -7,8 +7,12 @@ use std::time::Duration;
 #[derive(Default)]
 pub struct CuratorTabs(pub parking_lot::RwLock<std::collections::BTreeMap<String, String>>);
 
+#[derive(Default)]
+pub struct CuratorPendingPrepares(pub parking_lot::Mutex<BTreeSet<String>>);
+
 #[derive(Debug, Clone)]
 pub struct CuratorStatusInput<'a> {
+    pub plan_id: Option<&'a str>,
     pub plan_mode: &'a PlanMode,
     pub plan_status: &'a PlanStatus,
     pub team_id: &'a Option<String>,
@@ -98,6 +102,26 @@ impl ServiceContext {
             "curator-reconcile",
             serde_json::json!({ "plan_id": plan_id }),
         );
+    }
+
+    /// Requests at most one Curator reconcile for an unreconciled plan read;
+    /// repeated reads do not re-publish until reconciliation runs.
+    pub fn request_curator_reconcile_once(&self, plan_id: &str) {
+        if self
+            .ext_or_init(CuratorPendingPrepares::default)
+            .0
+            .lock()
+            .insert(plan_id.to_string())
+        {
+            self.request_curator_reconcile_plan(plan_id);
+        }
+    }
+
+    /// Clears the one-shot read-prepare marker when reconciliation runs.
+    pub fn clear_curator_reconcile_prepare(&self, plan_id: &str) {
+        if let Some(pending) = self.try_ext::<CuratorPendingPrepares>() {
+            pending.0.lock().remove(plan_id);
+        }
     }
 
     /// Wakes Curator reconciliation for every tracked plan (e.g. `plan_reminders` toggled or
