@@ -75,7 +75,6 @@ impl CuratorEventsExt for ServiceContext {
             let mut pending = plans.clone();
             let mut deadlines: std::collections::BTreeMap<String, u64> =
                 std::collections::BTreeMap::new();
-            let mut last_reconcile_now: Option<u64> = None;
             loop {
                 if !clock_subscribed {
                     if let Some(cron) = service.try_ext::<codeterm_service_core::CronState>() {
@@ -97,12 +96,9 @@ impl CuratorEventsExt for ServiceContext {
                         }
                         let mut updates = Vec::with_capacity(batch.len());
                         for id in batch {
-                            let failed = if let Err(error) = worker.reconcile_curator_id(&id, now) {
+                            if let Err(error) = worker.reconcile_curator_id(&id, now) {
                                 log::error!("[curator] reconcile {id}: {error}");
-                                true
-                            } else {
-                                false
-                            };
+                            }
                             let deadline = match worker.plan_store.curator_authority_projection(&id)
                             {
                                 Ok(projection) => Ok(projection
@@ -113,17 +109,18 @@ impl CuratorEventsExt for ServiceContext {
                                 }
                                 Err(_) => Err(()),
                             };
-                            updates.push((id, deadline, failed));
+                            updates.push((id, deadline));
                         }
                         Some((now, updates))
                     })
                     .await
                     {
                         Ok(Some((now, updates))) => {
-                            last_reconcile_now = Some(now);
-                            for (id, deadline, failed) in updates {
+                            for (id, deadline) in updates {
                                 match deadline {
-                                    Ok(Some(at)) if !failed || at > now => {
+                                    // Arm only strictly future deadlines; a passed deadline gets
+                                    // one attempt and then waits for an event.
+                                    Ok(Some(at)) if at > now => {
                                         deadlines.insert(id, at);
                                     }
                                     Ok(Some(_) | None) => {
@@ -142,11 +139,15 @@ impl CuratorEventsExt for ServiceContext {
                 let next_deadline = deadlines.values().copied().min();
                 if let Some(earliest) = next_deadline {
                     if let Ok(now) = service.curator_now() {
-                        if now >= earliest && last_reconcile_now != Some(now) {
-                            for (id, &at) in &deadlines {
-                                if at <= now {
-                                    pending.insert(id.clone());
-                                }
+                        if now >= earliest {
+                            let due: Vec<String> = deadlines
+                                .iter()
+                                .filter(|(_, &at)| at <= now)
+                                .map(|(id, _)| id.clone())
+                                .collect();
+                            for id in due {
+                                deadlines.remove(&id);
+                                pending.insert(id);
                             }
                             continue;
                         }
@@ -159,10 +160,14 @@ impl CuratorEventsExt for ServiceContext {
                             received = receiver.recv() => received,
                             _ = clock_wake.notified() => {
                                 if let Ok(now) = service.curator_now() {
-                                    for (id, &at) in &deadlines {
-                                        if at <= now {
-                                            pending.insert(id.clone());
-                                        }
+                                    let due: Vec<String> = deadlines
+                                        .iter()
+                                        .filter(|(_, &at)| at <= now)
+                                        .map(|(id, _)| id.clone())
+                                        .collect();
+                                    for id in due {
+                                        deadlines.remove(&id);
+                                        pending.insert(id);
                                     }
                                 }
                                 continue;
@@ -180,10 +185,14 @@ impl CuratorEventsExt for ServiceContext {
                             received = receiver.recv() => received,
                             _ = wake_timer => {
                                 if let Ok(now) = service.curator_now() {
-                                    for (id, &at) in &deadlines {
-                                        if at <= now {
-                                            pending.insert(id.clone());
-                                        }
+                                    let due: Vec<String> = deadlines
+                                        .iter()
+                                        .filter(|(_, &at)| at <= now)
+                                        .map(|(id, _)| id.clone())
+                                        .collect();
+                                    for id in due {
+                                        deadlines.remove(&id);
+                                        pending.insert(id);
                                     }
                                 }
                                 continue;

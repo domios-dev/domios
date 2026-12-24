@@ -623,3 +623,236 @@ fn two_restarts_in_a_row_settle_once_with_no_duplicate_curator() {
     drop(boot4.cron);
     close(boot4.instance);
 }
+
+#[test]
+fn unsettled_deadline_attempt_causes_bounded_reconciles() {
+    use codeterm_provider_signals::{ApiErrorKind, SessionObservations};
+    use codeterm_service_core::agent::chat_types::RichMessage;
+    use std::sync::atomic::AtomicUsize;
+
+    let clock = MockClock::starting_at(NOW);
+    let (fixture, id, _cron) = fixture_with_clock(false, clock.clone());
+    let service = &fixture.service;
+    let owner = service.plan_store.get(&id).unwrap().owner.tab_id.unwrap();
+    let team = service.plan_store.get(&id).unwrap().team_id.unwrap();
+    let tab = {
+        let mut mux = service.mux.write();
+        let workspace = mux.find_workspace_for_tab(&owner).unwrap();
+        let tab = mux.create_tab(&workspace).unwrap();
+        let current = mux.get_tab_mut(&tab).unwrap();
+        current.team_id = Some(team);
+        current.role_profile = Some("curator".into());
+        current.agent_type = Some("provider-neutral".into());
+        current.agent_session_id = Some(ROUND_SESSION.into());
+        current.session_binding_nonce = Some(ROUND_NONCE.into());
+        current.reported_session_binding_nonce = Some(ROUND_NONCE.into());
+        tab
+    };
+    // Early Ok(()) path in reconcile_curator_gated: access_lost with run_id == None
+    // returns Ok(()) without settling `running`.
+    codeterm_service_core::service::provider_signals::apply(
+        service,
+        &tab,
+        ROUND_SESSION,
+        ROUND_NONCE,
+        &[RichMessage {
+            provider_session_id: Some(ROUND_SESSION.into()),
+            provider_observations: Some(SessionObservations {
+                api_error: Some(ApiErrorKind::Authentication),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }],
+    );
+    service
+        .plan_store
+        .edit_plan_fixture(&id, NOW, |plan| {
+            plan.control_loop.running = Some(CuratorRun {
+                number: 1,
+                tab_id: Some(tab.clone()),
+                run_id: None,
+                session_id: Some(ROUND_SESSION.into()),
+                binding_nonce: Some(ROUND_NONCE.into()),
+                started_at: NOW,
+                ..Default::default()
+            });
+            Ok(())
+        })
+        .unwrap();
+
+    let count = Arc::new(AtomicUsize::new(0));
+    let seen = count.clone();
+    let (tx, rx) = mpsc::channel();
+    let boundary = service.ext_or_init(test_boundary::Boundary::default);
+    *boundary.0.lock() = Some(Arc::new(test_boundary::Probe {
+        plan_id: id.clone(),
+        snapshot: Arc::new(move || {
+            let n = seen.fetch_add(1, Ordering::SeqCst) + 1;
+            let _ = tx.send(n);
+        }),
+        contended: Arc::new(|| {}),
+    }));
+
+    service.start_curator_events().unwrap();
+    // 1. Initial bootstrap reconcile arms the future deadline.
+    assert_eq!(rx.recv_timeout(DEADLINE).expect("bootstrap reconcile"), 1);
+
+    // 2. Advancing to the deadline triggers one attempt that returns Ok without settling.
+    clock.advance_ms(codeterm_service_core::plan::CURATOR_TIMEOUT_MS);
+    assert_eq!(rx.recv_timeout(DEADLINE).expect("deadline attempt"), 2);
+
+    // 3. Subsequent clock advances past the already-passed deadline must not re-fire it.
+    clock.advance_ms(1_000);
+    clock.advance_ms(60_000);
+
+    // Barrier through the same event loop: reconcile a separate paused plan and wait for its
+    // committed plan-changed event to confirm no extra deadline reconciles ran in between.
+    let mut barrier_plan = Plan::new(
+        "Barrier plan".into(),
+        fixture.temp.path().display().to_string(),
+        OrchestratorRef::default(),
+    );
+    barrier_plan.mode = PlanMode::Paused;
+    service
+        .plan_store
+        .save(&mut barrier_plan, clock.now_ms())
+        .unwrap();
+    let barrier_id = barrier_plan.id.clone();
+    let (barrier_tx, barrier_rx) = mpsc::channel();
+    let expected_barrier = barrier_id.clone();
+    let listener = fixture.ui.listen("plan-changed", move |payload| {
+        if payload["plan_id"].as_str() == Some(expected_barrier.as_str()) {
+            let _ = barrier_tx.send(());
+        }
+    });
+    service.events.publish_internal(
+        "curator-reconcile",
+        serde_json::json!({"plan_id": barrier_id}),
+    );
+    barrier_rx
+        .recv_timeout(DEADLINE)
+        .expect("barrier plan reconciled");
+    fixture.ui.unlisten(listener);
+
+    assert_eq!(
+        count.load(Ordering::SeqCst),
+        2,
+        "an unsettled passed deadline must get one attempt and wait for an event"
+    );
+}
+
+#[test]
+fn cancelled_curator_run_with_live_process_blocks_next_round_until_gone() {
+    use codeterm_service_core::cron::store::finish_run_with_summary;
+
+    let clock = MockClock::starting_at(NOW);
+    let (fixture, id, cron) = fixture_with_clock(false, clock.clone());
+    let service = &fixture.service;
+    let initial = service.control_loop_show(&id).unwrap();
+    let job_id = initial.cron_id.unwrap();
+    let team = service.plan_store.get(&id).unwrap().team_id.unwrap();
+    let workspace = service.mux.read().team_workspace(&team).unwrap();
+
+    let curator_tab = {
+        let mut mux = service.mux.write();
+        let tab_id = mux.create_tab(&workspace).unwrap();
+        let tab = mux.get_tab_mut(&tab_id).unwrap();
+        tab.team_id = Some(team);
+        tab.role = Some(AgentRole::Manager);
+        tab.role_profile = Some("curator".into());
+        tab.agent_type = Some("provider-neutral".into());
+        tab_id
+    };
+    let pty_guard = fixture.bind_test_pty_session(&curator_tab, ROUND_SESSION, ROUND_NONCE);
+    let pty_id = service
+        .mux
+        .read()
+        .get_tab(&curator_tab)
+        .unwrap()
+        .pty_id
+        .clone()
+        .expect("live pty linked");
+
+    commit(&cron, |store| {
+        store.prepare_record_run(
+            &job_id,
+            CronRunInfo {
+                scheduled_occurrence_at: None,
+                fired_at: Some(NOW),
+                late_by_ms: None,
+                provider: Some("provider-neutral".into()),
+                owner_instance_id: None,
+                cancel_reason: None,
+                run_id: ROUND_RUN_ID.into(),
+                started_at: NOW,
+                finished_at: None,
+                status: CronRunStatus::Running,
+                tab_id: Some(curator_tab.clone()),
+                session_id: Some(ROUND_SESSION.into()),
+                cwd: None,
+                summary: None,
+                report_delivery: None,
+            },
+        )
+    })
+    .unwrap();
+    service
+        .run_watcher
+        .seed_provisional_cron_owner_for_test(
+            service,
+            &cron,
+            &job_id,
+            ROUND_RUN_ID,
+            &curator_tab,
+            ROUND_NONCE,
+            Some(&pty_id),
+        )
+        .unwrap();
+
+    // Mark the cron run Cancelled while its original tab and PTY are still live.
+    finish_run_with_summary(
+        &cron,
+        &job_id,
+        ROUND_RUN_ID,
+        CronRunStatus::Cancelled,
+        "Cancelled while original process is still alive",
+        Some(CronCancelReason::RestartReconcile),
+    )
+    .unwrap();
+
+    // Recovery must retain the barrier while the original tab and PTY are still live.
+    let mut watcher_svc = service.clone();
+    watcher_svc.run_watcher =
+        Arc::new(codeterm_service_core::agent::run_watcher::RunWatcherRegistry::new());
+    watcher_svc
+        .run_watcher
+        .ensure_cron_recovery_for_test(&watcher_svc, &cron)
+        .unwrap();
+    assert!(
+        watcher_svc
+            .run_watcher
+            .reserve_cron_slot_for_test(&watcher_svc, &cron, &job_id, "blocked-while-tab-live")
+            .is_err(),
+        "next Curator round must be blocked while original tab is live"
+    );
+
+    // Removing the tab while its original PTY session is still alive must keep the barrier.
+    let _ = service.mux.write().close_tab(&curator_tab).unwrap();
+    assert!(service.mux.read().get_tab(&curator_tab).is_none());
+    assert!(service.pty.lock().get_session(&pty_id).is_some());
+    assert!(
+        watcher_svc
+            .run_watcher
+            .reserve_cron_slot_for_test(&watcher_svc, &cron, &job_id, "blocked-while-pty-live")
+            .is_err(),
+        "next Curator round must stay blocked while original PTY is alive"
+    );
+
+    // Once the original PTY is gone too, admission unblocks and archives the old record.
+    drop(pty_guard);
+    assert!(service.pty.lock().get_session(&pty_id).is_none());
+    watcher_svc
+        .run_watcher
+        .reserve_cron_slot_for_test(&watcher_svc, &cron, &job_id, "admitted-once-gone")
+        .expect("next Curator round must be admitted once original tab and PTY are gone");
+}

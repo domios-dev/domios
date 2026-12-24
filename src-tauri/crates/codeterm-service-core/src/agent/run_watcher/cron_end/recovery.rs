@@ -543,8 +543,14 @@ impl super::super::RunWatcherRegistry {
                         && record.proof == proof(&store, &record.job, &record.run)
                 };
                 let cancelled = cron.lock().run_is_cancelled(&record.job, &record.run);
+                let live_curator_owner = record.owner.as_ref().is_some_and(|owner| {
+                    cron.lock()
+                        .get(&record.job)
+                        .is_some_and(|job| job.is_plan_control_loop())
+                        && admission::owner_process_alive(svc, owner)
+                });
                 let mut lifecycle_valid = record.owner.is_some();
-                if cancelled || receipt_valid {
+                if (cancelled || receipt_valid) && !live_curator_owner {
                     match self.restore_journal_owner(svc, cron, &record, false)? {
                         Some(owner) => {
                             svc.settle_owned_cron_cleanup(&owner, TabCloseReason::AgentRunEnded)?;
@@ -649,7 +655,10 @@ impl super::super::RunWatcherRegistry {
             .filter(|job| job.is_plan_control_loop())
             .map(|job| job.task.clone());
         if let Some(plan_id) = curator_plan {
-            // Leave the restored tab and pad intact for Curator recovery to keep note.md.
+            if admission::owner_process_alive(svc, owner) {
+                return Ok(false);
+            }
+            // Leave a snapshot-restored tab and pad intact for Curator recovery to keep note.md.
             self.archive_cron_record(cron, &record.job, &record.run, true)?;
             svc.log_system_notice(
                 "Interrupted cron owner released".into(),

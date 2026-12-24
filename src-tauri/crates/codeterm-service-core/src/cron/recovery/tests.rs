@@ -434,7 +434,7 @@ fn restart_reconcile_keeps_curator_and_past_due_schedules_enabled_in_future() {
 }
 
 #[test]
-fn reconcile_restored_runs_cancels_snapshot_running_curator_and_non_role_runs() {
+fn reconcile_restored_runs_cancels_snapshot_curator_and_retains_ordinary_visible_runs() {
     const START: u64 = 1_700_000_000_000;
     const RESTART: u64 = START + 60_000;
 
@@ -553,7 +553,7 @@ fn reconcile_restored_runs_cancels_snapshot_running_curator_and_non_role_runs() 
     let restored = super::RestoredCronSession::from_mux(&restored_mux);
     let (retained, terminalized) =
         reconcile_restored_runs(&cron, &restored).expect("reconcile snapshot tabs");
-    assert_eq!((retained, terminalized), (1, 2));
+    assert_eq!((retained, terminalized), (2, 1));
 
     let store = cron.lock();
     let curator_run = store.run_receipt(&curator_job.id, "curator-run").unwrap();
@@ -565,10 +565,11 @@ fn reconcile_restored_runs_cancels_snapshot_running_curator_and_non_role_runs() 
     let non_role_run = store
         .run_receipt(&non_role_running.id, "non-role-run")
         .unwrap();
-    assert_eq!(non_role_run.status, CronRunStatus::Cancelled);
+    assert_eq!(non_role_run.status, CronRunStatus::Running);
+    assert_eq!(non_role_run.finished_at, None);
     assert_eq!(
-        non_role_run.cancel_reason,
-        Some(crate::cron::store::CronCancelReason::RestartReconcile)
+        store.get_tab_owner(&running_non_role_tab),
+        Some(&(non_role_running.id.clone(), "non-role-run".to_string()))
     );
     let prompt_run = store
         .run_receipt(&non_role_prompt.id, "prompt-run")

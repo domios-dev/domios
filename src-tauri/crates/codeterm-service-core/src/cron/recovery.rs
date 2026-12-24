@@ -68,9 +68,7 @@ pub fn reconcile_restored_runs(
         };
         let live_tab = run.tab_id.as_deref().filter(|tab_id| {
             restored.live_tabs.contains(*tab_id)
-                || (!is_role_job
-                    && run.status == CronRunStatus::AwaitingOwnerPrompt
-                    && restored.snapshot_tabs.contains(*tab_id))
+                || (!is_role_job && restored.snapshot_tabs.contains(*tab_id))
         });
         if let Some(tab_id) = live_tab {
             cron.lock().register_tab(tab_id, &job_id, &run.run_id);

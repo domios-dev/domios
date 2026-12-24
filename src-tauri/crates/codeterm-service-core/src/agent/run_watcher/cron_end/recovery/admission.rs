@@ -17,6 +17,36 @@ impl Drop for TerminalRelease<'_> {
     }
 }
 
+/// True when the original tab, PTY, or structured runtime of this journaled
+/// owner is still live in memory (as opposed to absent or a snapshot-restored
+/// tab whose process did not survive a daemon restart).
+pub(super) fn owner_process_alive(svc: &ServiceContext, owner: &Owner) -> bool {
+    let tab_live = svc.mux.read().get_tab(&owner.tab).is_some_and(|tab| {
+        let same_generation = owner
+            .nonce
+            .as_deref()
+            .is_none_or(|nonce| tab.session_binding_nonce.as_deref() == Some(nonce));
+        same_generation && (!tab.restored_from_snapshot || tab.pty_id.is_some())
+    });
+    if tab_live {
+        return true;
+    }
+    let runtime_live =
+        crate::service::agent_runtime::engine::for_tab(&owner.tab).is_some_and(|session| {
+            owner
+                .nonce
+                .as_deref()
+                .is_none_or(|nonce| session.context.lock().binding_nonce.as_str() == nonce)
+        });
+    if runtime_live {
+        return true;
+    }
+    owner
+        .pty
+        .as_ref()
+        .is_some_and(|pty| svc.pty.lock().get_session(pty).is_some())
+}
+
 impl Record {
     pub(super) fn unspawned_on_recovery(&self) -> bool {
         self.owner.is_none()
@@ -252,7 +282,12 @@ impl RunWatcherRegistry {
             job.task.clone()
         };
         let (job, run) = (&record.job, &record.run);
-        if self.cron_allocation_pending(job, run) {
+        if self.cron_allocation_pending(job, run)
+            || record
+                .owner
+                .as_ref()
+                .is_some_and(|owner| owner_process_alive(svc, owner))
+        {
             return Ok(false);
         }
         let Ok(_admission) = self.begin_cron_cancellation(job) else {
