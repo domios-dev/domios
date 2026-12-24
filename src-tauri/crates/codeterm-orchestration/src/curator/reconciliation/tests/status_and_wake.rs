@@ -46,7 +46,7 @@ fn registration(
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 enum TeamCase {
     None,
     MissingInMux,
@@ -54,7 +54,7 @@ enum TeamCase {
     LiveWithoutCurator,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 enum OrchestratorCase {
     Absent,
     Unbound,
@@ -95,6 +95,13 @@ fn enabled_curator_always_reports_running_next_time_or_named_reason_and_run_now_
     let live_team = service.plan_store.get(&id).unwrap().team_id.unwrap();
     let owner_tab_id = service.plan_store.get(&id).unwrap().owner.tab_id.unwrap();
     let saved_owner_tab = service.mux.read().get_tab(&owner_tab_id).unwrap().clone();
+    let other_live_team_tabs: Vec<String> = service
+        .mux
+        .read()
+        .team_member_tab_ids(&live_team)
+        .into_iter()
+        .filter(|tab_id| tab_id != &owner_tab_id)
+        .collect();
     let live_ws = service
         .mux
         .read()
@@ -156,6 +163,15 @@ fn enabled_curator_always_reports_running_next_time_or_named_reason_and_run_now_
 
                                 {
                                     let mut mux = service.mux.write();
+                                    for other_id in &other_live_team_tabs {
+                                        if let Some(other) = mux.get_tab_mut(other_id) {
+                                            other.team_id = if workspace_present {
+                                                Some(live_team.clone())
+                                            } else {
+                                                None
+                                            };
+                                        }
+                                    }
                                     let tab = mux.get_tab_mut(&owner_tab_id).unwrap();
                                     *tab = saved_owner_tab.clone();
                                     tab.team_id = if workspace_present {
@@ -176,6 +192,9 @@ fn enabled_curator_always_reports_running_next_time_or_named_reason_and_run_now_
                                         }
                                         OrchestratorCase::Ready => {}
                                     }
+                                }
+                                if !workspace_present {
+                                    assert_eq!(service.mux.read().team_workspace(&live_team), None);
                                 }
 
                                 if human_wait && matches!(team_case, TeamCase::LiveWithCurator) {
@@ -247,9 +266,11 @@ fn enabled_curator_always_reports_running_next_time_or_named_reason_and_run_now_
                                     assert!(shown.cron_id.is_some(), "ready state must have cron");
                                     assert_eq!(shown.status_reason, None);
                                 } else {
-                                    let reason = shown.status_reason.as_deref().expect(
-                                        "every non-ready state must explain why Curator cannot run",
-                                    );
+                                    let reason = shown.status_reason.as_deref().unwrap_or_else(|| {
+                                        panic!(
+                                            "every non-ready state must explain why Curator cannot run: mode={plan_mode:?} status={plan_status:?} team={team_case:?} reminders={reminders_enabled} human_wait={human_wait} orch={orchestrator_case:?} ws={workspace_present} shown={shown:?}"
+                                        )
+                                    });
                                     if shown.suspended_reason
                                         == Some(CuratorSuspension::WaitingOnHuman)
                                     {
@@ -384,13 +405,16 @@ fn missing_or_failed_schedule_heals_on_next_event_and_restart() {
     let (fixture, id, cron) = fixture(false);
     let service = &fixture.service;
     let team_id = service.plan_store.get(&id).unwrap().team_id.unwrap();
-    let owner_tab = service.plan_store.get(&id).unwrap().owner.tab_id.unwrap();
+    let team_tabs = service.mux.read().team_member_tab_ids(&team_id);
 
-    // Remove the team's workspace link so schedule creation fails.
+    // Detach all Team member tabs so the Team has no workspace and schedule creation fails.
     {
         let mut mux = service.mux.write();
-        mux.get_tab_mut(&owner_tab).unwrap().team_id = None;
+        for tab_id in &team_tabs {
+            mux.get_tab_mut(tab_id).unwrap().team_id = None;
+        }
     }
+    assert_eq!(service.mux.read().team_workspace(&team_id), None);
     let failed = service.control_loop_show(&id).unwrap();
     assert_eq!(
         failed.fallback_reason,
@@ -410,7 +434,9 @@ fn missing_or_failed_schedule_heals_on_next_event_and_restart() {
     // Restore workspace: the next reconcile retries and creates the cron cleanly.
     {
         let mut mux = service.mux.write();
-        mux.get_tab_mut(&owner_tab).unwrap().team_id = Some(team_id.clone());
+        for tab_id in &team_tabs {
+            mux.get_tab_mut(tab_id).unwrap().team_id = Some(team_id.clone());
+        }
     }
     let healed = service.control_loop_show(&id).unwrap();
     assert_eq!(healed.fallback_reason, None);

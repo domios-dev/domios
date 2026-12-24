@@ -641,8 +641,15 @@ impl CuratorSchedulingExt for ServiceContext {
                             job.schedule = next.to_string();
                             Ok(Prepared::new(CronChange::Patch(job.clone()), job))
                         } else {
-                            let mut prepared = store.prepare_create(params.clone())?;
+                            let mut create_params = params.clone();
+                            // prepare_create rejects oneshot timestamps <= now_ms (such as manual Run now).
+                            create_params.schedule =
+                                next.max(store.now_ms().saturating_add(1)).to_string();
+                            let mut prepared = store.prepare_create(create_params)?;
                             prepared.value.protected = true;
+                            prepared.value.next_run = Some(next);
+                            prepared.value.next_occurrence_at = Some(next);
+                            prepared.value.schedule = next.to_string();
                             prepared.changes = vec![CronChange::Create(prepared.value.clone())];
                             Ok(prepared)
                         }

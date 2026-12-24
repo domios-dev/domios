@@ -56,6 +56,53 @@ fn curator_started_envelope(
     ))
 }
 
+pub(crate) fn project_control_loop(
+    service: &ServiceContext,
+    plan_id: &str,
+    now: u64,
+) -> Result<ControlLoop, String> {
+    let read = service
+        .plan_store
+        .curator_schedule_projection(plan_id)
+        .map_err(|error| error.to_string())?;
+    let metadata = read.metadata();
+    let mut state = read
+        .projected_control_loop(now)
+        .map_err(|error| error.to_string())?;
+    let last_cause = state
+        .last_round
+        .as_ref()
+        .zip(state.fallback_reason)
+        .and_then(|(round, reason)| {
+            (round.outcome == codeterm_types::plan::CuratorOutcome::Fallback
+                && round.reason == reason.as_str()
+                && !round.summary.trim().is_empty()
+                && round.summary.trim() != reason.as_str())
+            .then_some(round.summary.as_str())
+        });
+    let projected = service.curator_status_projection(
+        &codeterm_service_core::service::curator_runtime::CuratorStatusInput {
+            plan_id: Some(plan_id),
+            plan_mode: &metadata.mode,
+            plan_status: &metadata.status,
+            team_id: &metadata.team_id,
+            owner_tab_id: metadata.owner.tab_id.as_deref(),
+            complete: read.complete(),
+            loop_mode: state.mode,
+            running: state.running.is_some(),
+            next_at: state.next_at,
+            fallback_reason: state.fallback_reason,
+            schedule_error: state.schedule_error.as_deref(),
+            last_round_cause: last_cause,
+        },
+    );
+    state.suspended_reason = projected.suspended_reason;
+    state.fallback_reason = projected.fallback_reason;
+    state.status_reason = projected.status_reason;
+    state.next_at = projected.next_at;
+    Ok(state)
+}
+
 impl CuratorExt for ServiceContext {
     fn curator_turn_settled(&self, tab_id: &str) {
         if !self.is_curator_tab(tab_id) {
@@ -151,46 +198,7 @@ impl CuratorExt for ServiceContext {
         let now = self.curator_now()?;
         self.reconcile_curator_id(plan_id, now)
             .map_err(|error| error.to_string())?;
-        let read = self
-            .plan_store
-            .curator_schedule_projection(plan_id)
-            .map_err(|error| error.to_string())?;
-        let metadata = read.metadata();
-        let mut state = read
-            .projected_control_loop(now)
-            .map_err(|error| error.to_string())?;
-        let last_cause = state
-            .last_round
-            .as_ref()
-            .zip(state.fallback_reason)
-            .and_then(|(round, reason)| {
-                (round.outcome == codeterm_types::plan::CuratorOutcome::Fallback
-                    && round.reason == reason.as_str()
-                    && !round.summary.trim().is_empty()
-                    && round.summary.trim() != reason.as_str())
-                .then_some(round.summary.as_str())
-            });
-        let projected = self.curator_status_projection(
-            &codeterm_service_core::service::curator_runtime::CuratorStatusInput {
-                plan_id: Some(plan_id),
-                plan_mode: &metadata.mode,
-                plan_status: &metadata.status,
-                team_id: &metadata.team_id,
-                owner_tab_id: metadata.owner.tab_id.as_deref(),
-                complete: read.complete(),
-                loop_mode: state.mode,
-                running: state.running.is_some(),
-                next_at: state.next_at,
-                fallback_reason: state.fallback_reason,
-                schedule_error: state.schedule_error.as_deref(),
-                last_round_cause: last_cause,
-            },
-        );
-        state.suspended_reason = projected.suspended_reason;
-        state.fallback_reason = projected.fallback_reason;
-        state.status_reason = projected.status_reason;
-        state.next_at = projected.next_at;
-        Ok(state)
+        project_control_loop(self, plan_id, now)
     }
 
     fn control_loop_set(
