@@ -42,13 +42,12 @@ pub(in crate::service) fn validate_top_level_attachments_readable(
     }
     for segment in parse_envelope(text) {
         if let MessageSegment::Attachment { kind, path, .. } = segment {
-            if path.is_empty() || kind == "quote" {
+            if path.is_empty() || matches!(kind.as_str(), "quote" | "voice") {
                 continue;
             }
             let label = match kind.as_str() {
                 "image" => "Image attachment",
                 "folder" => "Folder attachment",
-                "voice" => "Voice attachment",
                 _ => "Attachment",
             };
             validate_path_readable(Path::new(&path), label)?;

@@ -1003,7 +1003,7 @@ fn top_level_missing_attachment_is_refused_while_nested_and_vanished_queued_file
     });
     let dir = tempfile::tempdir().unwrap();
 
-    // 1. Top-level missing file is refused before admission.
+    // 1. Top-level missing image is refused before admission; missing voice with transcript is accepted.
     let missing_top = dir.path().join("missing-top.png");
     let res_missing = fixture
         .service
@@ -1023,6 +1023,24 @@ fn top_level_missing_attachment_is_refused_while_nested_and_vanished_queued_file
         .expect("missing top-level attachment must be refused at admission");
     assert!(err.contains("missing or unreadable"), "{err}");
     assert_eq!(backend.state.lock().invocations, 0);
+
+    let res_voice = fixture
+        .service
+        .reserve_user_send(&tab, Some("missing-voice-1".into()))
+        .unwrap();
+    let voice_send_id = res_voice.send_id.clone();
+    fixture
+        .service
+        .prepare_and_admit_user_send(
+            res_voice,
+            HumanInput::composer(codeterm_wire::message_markers::voice(
+                &dir.path().join("missing-audio.ogg").to_string_lossy(),
+                Some("spoken words"),
+                None,
+            )),
+            false,
+        )
+        .unwrap();
 
     // 2. Nested missing attachment inside a forwarded/quoted frame stays tolerant.
     let missing_nested = dir.path().join("deleted-quoted.png");
@@ -1069,7 +1087,7 @@ fn top_level_missing_attachment_is_refused_while_nested_and_vanished_queued_file
     }
     poll(&fixture, &tab, &session);
 
-    for send_id in [&nested_send_id, &vanished_send_id] {
+    for send_id in [&voice_send_id, &nested_send_id, &vanished_send_id] {
         assert_eq!(
             fixture
                 .service
@@ -1082,11 +1100,12 @@ fn top_level_missing_attachment_is_refused_while_nested_and_vanished_queued_file
     }
     let consumed = backend.state.lock().consumed.clone();
     assert_eq!(consumed.len(), 1);
-    assert_eq!(consumed[0].claims.len(), 2);
-    assert!(consumed[0].claims[0]
+    assert_eq!(consumed[0].claims.len(), 3);
+    assert!(consumed[0].claims[0].text.contains("spoken words"));
+    assert!(consumed[0].claims[1]
         .text
         .contains(&missing_nested.display().to_string()));
-    assert!(consumed[0].claims[1]
+    assert!(consumed[0].claims[2]
         .text
         .contains(&transient.display().to_string()));
 }
