@@ -39,9 +39,9 @@ test("legacy delivered and >24h unresolved sends before a partial window stay ou
   const foreign: ChatSend = {
     ...restarted, id: "foreign", echoBoundary: { ...restarted.echoBoundary!, sourceSessionId: "session-b" },
   };
-  const recentUnconfirmed: ChatSend = { ...restarted, id: "recent-unconfirmed", delivered: false };
+  const recentUnconfirmed: ChatSend = { ...restarted, id: "recent-unconfirmed", delivered: false, uncertain: true };
   const oldUnconfirmed: ChatSend = {
-    ...restarted, id: "old-unconfirmed", delivered: false, sentAtMs: at - 2 * 24 * 60 * 60 * 1000,
+    ...restarted, id: "old-unconfirmed", delivered: false, uncertain: true, sentAtMs: at - 2 * 24 * 60 * 60 * 1000,
   };
   const projection = projectTranscript(window(8_192, newest), [early, restarted, foreign, recentUnconfirmed, oldUnconfirmed]);
 
