@@ -207,7 +207,7 @@ fn repeated_provider_visits_page_within_their_own_boundaries() {
         super::super::registry::SourceObservation::Present {
             incarnation: Some(identity),
             restart: false,
-        } => identity.id.to_string(),
+        } => identity.durable_id.into_string(),
         _ => panic!("fixture transcript identity unavailable"),
     };
     let record = |index: usize| SourceRecord::Jsonl {

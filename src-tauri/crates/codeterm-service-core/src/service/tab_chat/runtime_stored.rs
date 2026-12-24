@@ -161,7 +161,11 @@ struct StoredTailStamp {
 }
 
 impl StoredTailStamp {
-    fn capture(path: &Path, incarnation_id: &str, offset: u64) -> Option<Self> {
+    fn capture(
+        path: &Path,
+        boot_id: &super::registry::BootIncarnationId,
+        offset: u64,
+    ) -> Option<Self> {
         let mut file = std::fs::File::open(path).ok()?;
         let metadata = file.metadata().ok()?;
         if offset > metadata.len() {
@@ -184,7 +188,7 @@ impl StoredTailStamp {
         hash.update(offset.to_le_bytes());
         hash.update(&sample);
         Some(Self {
-            incarnation_id: incarnation_id.to_owned(),
+            incarnation_id: boot_id.as_str().to_owned(),
             tail_hash: format!("{:x}", hash.finalize()),
             mtime_nanos,
         })
@@ -226,7 +230,7 @@ fn stored_attach_kind(
     known: &KnownChatWindow,
     epoch: &ChatEpoch,
     path: &Path,
-    incarnation_id: &str,
+    boot_id: &super::registry::BootIncarnationId,
     total: u64,
 ) -> ChatStartKind {
     if known.source_session_id != epoch.source_session_id
@@ -251,7 +255,7 @@ fn stored_attach_kind(
     let Some(expected) = StoredTailStamp::parse(&cursor_incarnation) else {
         return ChatStartKind::Snapshot;
     };
-    let Some(actual) = StoredTailStamp::capture(path, incarnation_id, known.end_offset) else {
+    let Some(actual) = StoredTailStamp::capture(path, boot_id, known.end_offset) else {
         return ChatStartKind::Snapshot;
     };
     if expected.incarnation_id != actual.incarnation_id
@@ -948,7 +952,8 @@ pub fn start_with_known(
                     known.end_offset,
                     None,
                 ) {
-                    let kind = stored_attach_kind(known, &epoch, &path, &incarnation.id, total);
+                    let kind =
+                        stored_attach_kind(known, &epoch, &path, &incarnation.boot_id, total);
                     if kind == ChatStartKind::Unchanged {
                         return Ok(Some(ResolvedStart {
                             kind: ChatStartKind::Unchanged,
@@ -994,11 +999,14 @@ pub fn start_with_known(
                                     cwd,
                                     &mut delta.messages,
                                 );
-                                let cursor =
-                                    StoredTailStamp::capture(&path, &incarnation.id, delta.end)
-                                        .and_then(|stamp| {
-                                            encode_stored_cursor(epoch.clone(), &stamp, delta.end)
-                                        });
+                                let cursor = StoredTailStamp::capture(
+                                    &path,
+                                    &incarnation.boot_id,
+                                    delta.end,
+                                )
+                                .and_then(|stamp| {
+                                    encode_stored_cursor(epoch.clone(), &stamp, delta.end)
+                                });
                                 svc.chat_registry.row_cache.drop_tab(tab_id);
                                 return Ok(Some(ResolvedStart {
                                     kind: ChatStartKind::Delta,
@@ -1018,7 +1026,7 @@ pub fn start_with_known(
             if let Some(incarnation) =
                 super::resume::capture_incarnation(&source, &epoch, &path, total, None)
             {
-                if let Some(stamp) = StoredTailStamp::capture(&path, &incarnation.id, total) {
+                if let Some(stamp) = StoredTailStamp::capture(&path, &incarnation.boot_id, total) {
                     let encoded_stamp = stamp.encode();
                     if let Some(entry) = svc
                         .chat_registry
@@ -1064,7 +1072,8 @@ pub fn start_with_known(
             let cursor =
                 super::resume::capture_incarnation(&source, &epoch, &path, stored.end, None)
                     .and_then(|incarnation| {
-                        let stamp = StoredTailStamp::capture(&path, &incarnation.id, stored.end)?;
+                        let stamp =
+                            StoredTailStamp::capture(&path, &incarnation.boot_id, stored.end)?;
                         let cursor = encode_stored_cursor(epoch.clone(), &stamp, stored.end)?;
                         let snap = stored_snapshot_for_cache(
                             &stored.messages,

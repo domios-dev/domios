@@ -22,7 +22,7 @@ pub fn encode_cursor(
 ) -> Option<String> {
     ResumeCursor::Bytes {
         epoch,
-        incarnation: incarnation.id.to_string(),
+        incarnation: incarnation.boot_id.as_str().to_owned(),
         offset,
     }
     .encode()
@@ -110,7 +110,7 @@ fn read_page_with(
     let from = match plan_resume(
         cursor,
         epoch,
-        &incarnation.id,
+        incarnation.boot_id.as_str(),
         length,
         aligned,
         RESUME_PAGE_BYTES,
@@ -158,7 +158,7 @@ fn read_page_with(
     let next_cursor = encode_cursor(epoch.clone(), &incarnation, parsed.new_offset)
         .ok_or_else(|| "Could not encode resume cursor".to_string())?;
     let mut messages = super::rich_rows_to_chat_msgs(&parsed.messages, from);
-    super::stamp_record_incarnation(&mut messages, &incarnation.id);
+    super::stamp_record_incarnation(&mut messages, &incarnation.durable_id);
     Ok(ChatResumeResult::Resumed {
         deltas: vec![ResumeDelta {
             messages,
@@ -277,7 +277,7 @@ pub fn history_window(
             .flatten()?;
         let source = svc.chat_registry.jsonl_source(tab_id);
         let held = capture_incarnation(&source, &epoch, &path, end, None)?;
-        if held.id.as_ref() != incarnation.as_str()
+        if held.boot_id.as_str() != incarnation.as_str()
             || !boundary(&path, start).ok()?
             || !boundary(&path, end).ok()?
         {
@@ -296,7 +296,7 @@ pub fn history_window(
             return None;
         }
         let mut rows = super::rich_rows_to_chat_msgs(&rich, start);
-        super::stamp_record_incarnation(&mut rows, &incarnation);
+        super::stamp_record_incarnation(&mut rows, &held.durable_id);
         rows
     };
     svc.mux

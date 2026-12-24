@@ -92,7 +92,7 @@ fn unchanged_attach_does_no_parser_read_and_growth_reads_only_the_append() {
     let incarnation =
         super::super::resume::capture_incarnation(&source, &epoch, &fx.path, fx.total, None)
             .unwrap();
-    let known = known_window(&epoch, &incarnation.id, fx.total, fx.total);
+    let known = known_window(&epoch, incarnation.boot_id.as_str(), fx.total, fx.total);
     let (kind, snap) = resume_window(
         &fx.registry,
         "window-test",
@@ -488,7 +488,7 @@ fn resume_window_caps_large_sub_megabyte_backlog_to_tail_snapshot() {
     let incarnation =
         super::super::resume::capture_incarnation(&source, &epoch, &fx.path, fx.total, None)
             .unwrap();
-    let known = known_window(&epoch, &incarnation.id, fx.total, fx.total);
+    let known = known_window(&epoch, incarnation.boot_id.as_str(), fx.total, fx.total);
     let appended = super::super::snapshot_rows::SNAPSHOT_ROW_LIMIT + 90;
     {
         let mut file = std::fs::OpenOptions::new()
@@ -624,7 +624,12 @@ fn resume_window_anchorless_trailing_rows_keep_snapshot_kind_and_monotonic_offse
     let incarnation =
         super::super::resume::capture_incarnation(&source, &epoch, &path, initial_len, None)
             .unwrap();
-    let known = known_window(&epoch, &incarnation.id, initial_len, initial_len);
+    let known = known_window(
+        &epoch,
+        incarnation.boot_id.as_str(),
+        initial_len,
+        initial_len,
+    );
     let appended = super::super::snapshot_rows::SNAPSHOT_ROW_LIMIT + 20;
     {
         let mut file = std::fs::OpenOptions::new()

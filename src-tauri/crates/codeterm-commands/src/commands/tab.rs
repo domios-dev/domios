@@ -135,10 +135,12 @@ pub fn chat_start_core_with_follow(
                         && Some(&archive.session_id) == tab.agent_session_id.as_ref()
                 }) {
                     let current = result.messages.take().unwrap_or_default();
-                    let scoped = codeterm_service_core::service::tab_chat::session_segments::current_visit_messages(svc, &archives, &tab, current)?;
-                    // Visit-scoped history pages through its inline gap cursor, never raw whole-session backfill.
-                    result.start_offset = 0;
-                    result.messages = Some(scoped);
+                    let scoped = codeterm_service_core::service::tab_chat::session_segments::current_visit_rows(svc, &archives, &tab, current)?;
+                    if scoped.visit_scoped {
+                        // Visit-scoped history pages through its inline gap cursor, never raw whole-session backfill.
+                        result.start_offset = 0;
+                    }
+                    result.messages = Some(scoped.messages);
                 }
             }
             let archived = if defer_archived_history {
@@ -570,7 +572,7 @@ fn chat_start_inner(
         svc.chat_registry.row_cache.attach(
             &tab_id,
             &resume_epoch,
-            &held.id,
+            held.boot_id.as_str(),
             total,
             known_window.as_ref(),
             |known| {
@@ -603,7 +605,9 @@ fn chat_start_inner(
                     session_id: session_id.clone(),
                     binding_nonce: session_binding_nonce.clone(),
                     path: path.clone(),
-                    incarnation: incarnation.as_ref().map(|current| current.id.to_string()),
+                    incarnation: incarnation
+                        .as_ref()
+                        .map(|current| current.boot_id.as_str().to_owned()),
                 },
                 || {
                     codeterm_service_core::service::tab_chat::fork_history::snapshot(
@@ -664,7 +668,7 @@ fn chat_start_inner(
                         svc.chat_registry.row_cache.extend_delta(
                             &tab_id,
                             &resume_epoch,
-                            &held.id,
+                            held.boot_id.as_str(),
                             cursor.clone(),
                             &snap,
                         );
@@ -724,7 +728,10 @@ fn chat_start_inner(
     let mut messages = Vec::new();
     messages.extend(snap.messages.iter().cloned());
     if let Some(held) = incarnation.as_ref().filter(|_| cursor.is_some()) {
-        codeterm_service_core::service::tab_chat::stamp_record_incarnation(&mut messages, &held.id);
+        codeterm_service_core::service::tab_chat::stamp_record_incarnation(
+            &mut messages,
+            &held.durable_id,
+        );
     }
 
     // is already running so one client's stop() cannot kill another's stream.
@@ -882,7 +889,7 @@ pub fn chat_backfill_core(
         }
         codeterm_service_core::service::tab_chat::stamp_record_incarnation(
             &mut page.messages,
-            &held.id,
+            &held.durable_id,
         );
     }
     page.source_session_id = Some(session_id);

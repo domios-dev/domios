@@ -1,9 +1,10 @@
 use super::*;
 
 fn row(session: &str, start: u64) -> SourceRowRef {
+    let file_id = crate::service::tab_chat::registry::DurableFileId::new_for_test("incarnation-1");
     crate::service::chat_send_transaction::jsonl_source_row(
         session,
-        "incarnation-1",
+        &file_id,
         TurnPosition {
             record_start: Some(start),
             record_row: 2,
@@ -103,9 +104,11 @@ fn recreated_jsonl_row_can_confirm_a_new_send_after_restoring_the_old_claim() {
     assert!(restored
         .confirm_send_with_row(&second.send_id, Some(&source))
         .is_none());
+    let recreated_id =
+        crate::service::tab_chat::registry::DurableFileId::new_for_test("incarnation-2");
     let recreated = crate::service::chat_send_transaction::jsonl_source_row(
         "own",
-        "incarnation-2",
+        &recreated_id,
         TurnPosition {
             record_start: Some(34),
             record_row: 2,
@@ -134,9 +137,10 @@ fn recreated_jsonl_row_can_confirm_a_new_send_after_restoring_the_old_claim() {
     assert!(restored
         .confirm_send_with_row(&third.send_id, Some(&recreated))
         .is_none());
+    let empty_id = crate::service::tab_chat::registry::DurableFileId::new_for_test("");
     assert!(crate::service::chat_send_transaction::jsonl_source_row(
         "own",
-        "",
+        &empty_id,
         TurnPosition {
             record_start: Some(34),
             record_row: 2
@@ -172,9 +176,11 @@ fn aggregate_claims_exclude_only_proven_other_jsonl_incarnations() {
         ledger.claimed_turn_anchors("tab", "own", "repeat", None),
         [anchor.clone()]
     );
+    let current_id =
+        crate::service::tab_chat::registry::DurableFileId::new_for_test("incarnation-2");
     let current = crate::service::chat_send_transaction::jsonl_source_row(
         "own",
-        "incarnation-2",
+        &current_id,
         TurnPosition {
             record_start: Some(34),
             record_row: 2,
@@ -216,7 +222,7 @@ fn rebuilt_source_registry_keeps_restored_claims_exclusive() {
         };
         crate::service::chat_send_transaction::jsonl_source_row(
             "own",
-            &incarnation.id,
+            &incarnation.durable_id,
             TurnPosition {
                 record_start: Some(0),
                 record_row: 0,
@@ -246,6 +252,62 @@ fn rebuilt_source_registry_keeps_restored_claims_exclusive() {
         restored.status(&second.send_id).unwrap().state,
         ChatSendState::Unknown
     );
+}
+
+#[test]
+fn rebuilt_source_registry_with_different_boot_salt_keeps_restored_claims_exclusive() {
+    use crate::service::tab_chat::registry::{self, JsonlSource, SourceObservation};
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("session.jsonl");
+    std::fs::write(&path, b"repeat\n").unwrap();
+    let observe_row = || {
+        let source = JsonlSource::default();
+        let SourceObservation::Present {
+            incarnation: Some(incarnation),
+            ..
+        } = source.observe("own", &path, None, 0)
+        else {
+            panic!("source incarnation");
+        };
+        let row = crate::service::chat_send_transaction::jsonl_source_row(
+            "own",
+            &incarnation.durable_id,
+            TurnPosition {
+                record_start: Some(0),
+                record_row: 0,
+            },
+        )
+        .unwrap();
+        (incarnation.boot_id, row)
+    };
+    let (boot1_id, original, serialized_claim) =
+        registry::with_boot_salt_for_test("boot-1", || {
+            let ledger = ChatSendLedger::default();
+            let first = start(&ledger, "repeat", "first");
+            let (boot_id, original) = observe_row();
+            let status = ledger
+                .confirm_send_with_row(&first.send_id, Some(&original))
+                .unwrap();
+            let claim = SendRowClaim::from_status(&status).unwrap();
+            (boot_id, original, serde_json::to_string(&claim).unwrap())
+        });
+    registry::with_boot_salt_for_test("boot-2", || {
+        let restored = ChatSendLedger::default();
+        let claim: SendRowClaim = serde_json::from_str(&serialized_claim).unwrap();
+        restored.restore_source_claim(&claim);
+        let second = start(&restored, "repeat", "second");
+        let (boot2_id, rebuilt) = observe_row();
+        assert_ne!(boot1_id, boot2_id);
+        assert_eq!(original, rebuilt);
+        assert!(restored.source_row_claimed(&rebuilt));
+        assert!(restored
+            .confirm_user_turn_with_row("tab", "own", Some("nonce"), "repeat", Some(&rebuilt))
+            .is_empty());
+        assert_eq!(
+            restored.status(&second.send_id).unwrap().state,
+            ChatSendState::Unknown
+        );
+    });
 }
 
 #[test]

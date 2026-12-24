@@ -278,14 +278,21 @@ fn page_scoped(
     session_id: &str,
     before_offset: u64,
 ) -> Result<Vec<ChatMsg>, String> {
+    let owner = match owner {
+        Owner::Visit(archive) => Owner::Visit(super::session_segments::validate_visit_records(
+            svc, &archive,
+        )?),
+        Owner::CurrentVisit(archive, tab) => Owner::CurrentVisit(
+            super::session_segments::validate_visit_records(svc, &archive)?,
+            tab,
+        ),
+        other => other,
+    };
     let native_session = match &owner {
         Owner::Archived { session_id, .. } => session_id.as_str(),
         Owner::Visit(archive) | Owner::CurrentVisit(archive, _) => archive.session_id.as_str(),
         _ => session_id,
     };
-    if let Owner::Visit(archive) | Owner::CurrentVisit(archive, _) = &owner {
-        super::session_segments::validate_visit_records(svc, archive)?;
-    }
     if let Owner::Visit(archive) = &owner {
         let end =
             visit_end_offset(svc, archive)?.ok_or("History visit end cursor is unavailable")?;

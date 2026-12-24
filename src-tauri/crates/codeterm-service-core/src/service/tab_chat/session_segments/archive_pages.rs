@@ -67,6 +67,16 @@ pub fn archived_history_gap(tab_id: &str, archives: &[ContextEpochArchive]) -> O
     Some(row)
 }
 
+fn is_cursor_error(error: &str) -> bool {
+    matches!(
+        error,
+        "History cursor exceeds this visit"
+            | "No older history before this offset"
+            | "Backend log history pages by cursor"
+            | "Provider sessions page through chat backfill"
+    )
+}
+
 pub fn archived_history_page(
     svc: &ServiceContext,
     tab_id: &str,
@@ -106,7 +116,17 @@ pub fn archived_history_page(
         }
         rows
     } else {
-        history_gap::page_archive_entry(svc, archive, source, session_key, before)?
+        match history_gap::page_archive_entry(svc, archive, source, session_key, before) {
+            Ok(rows) => rows,
+            Err(error) if !is_cursor_error(&error) => {
+                let mut rows = unavailable_archive_message(&archive.session_id, &error);
+                for row in &mut rows {
+                    scope_archived(row, session_key, &archive.session_id);
+                }
+                rows
+            }
+            Err(error) => return Err(error),
+        }
     };
     if before == 0 {
         let next = archives

@@ -111,7 +111,7 @@ pub(crate) fn pty_input_witness(
     )?;
     let source_row = crate::service::chat_send_transaction::jsonl_source_row(
         session,
-        &source.id,
+        &source.durable_id,
         crate::service::chat_send_transaction::TurnPosition {
             record_start: Some(offset),
             record_row: row.record_row,
