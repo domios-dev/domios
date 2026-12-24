@@ -171,14 +171,12 @@ fn make_service(
         .service
         .agent_registry
         .register_provider(Box::new(SyntheticJsonlProvider {
-            id: "claude-fixture",
+            id: "alpha-fixture",
         }));
     fixture
         .service
         .agent_registry
-        .register_provider(Box::new(SyntheticJsonlProvider {
-            id: "codex-fixture",
-        }));
+        .register_provider(Box::new(SyntheticJsonlProvider { id: "beta-fixture" }));
     let service = Arc::new(fixture.service.clone());
     (fixture, service, tab_id)
 }
@@ -274,69 +272,69 @@ fn page_all_visit_rows(
 }
 
 #[test]
-fn claude_codex_claude_v1_visit_loads_across_boot_salt_restart() {
+fn alpha_beta_alpha_v1_visit_loads_across_boot_salt_restart() {
     let root = tempfile::tempdir().unwrap();
     let cwd = root.path().to_string_lossy().into_owned();
-    let claude_path = root.path().join("claude-fixture-claude-s1.jsonl");
-    let codex_path = root.path().join("codex-fixture-codex-s1.jsonl");
+    let alpha_path = root.path().join("alpha-fixture-alpha-s1.jsonl");
+    let beta_path = root.path().join("beta-fixture-beta-s1.jsonl");
 
-    let claude_offsets = write_jsonl_rows(&claude_path, "claude", 420, 4000);
-    let codex_offsets = write_jsonl_rows(&codex_path, "codex", 6, 32);
+    let alpha_offsets = write_jsonl_rows(&alpha_path, "alpha", 420, 4000);
+    let beta_offsets = write_jsonl_rows(&beta_path, "beta", 6, 32);
 
     let (boot1_cursor, boot1_file_length, boot1_end_offset, archives) =
         registry::with_boot_salt_for_test("boot-before-restart", || {
-            let (_fx, svc, tab_id) = make_service(&cwd, "claude-fixture", "claude-s1", Vec::new());
-            let claude_v1 = registry::durable_file_identity(&claude_path)
+            let (_fx, svc, tab_id) = make_service(&cwd, "alpha-fixture", "alpha-s1", Vec::new());
+            let alpha_v1 = registry::durable_file_identity(&alpha_path)
                 .unwrap()
                 .into_string();
-            let codex_v1 = registry::durable_file_identity(&codex_path)
+            let beta_v1 = registry::durable_file_identity(&beta_path)
                 .unwrap()
                 .into_string();
-            let claude_end = SourceRecord::Jsonl {
-                incarnation: claude_v1.clone(),
-                record_start: claude_offsets[199],
+            let alpha_end = SourceRecord::Jsonl {
+                incarnation: alpha_v1.clone(),
+                record_start: alpha_offsets[199],
                 record_row: 0,
             };
-            let codex_end = SourceRecord::Jsonl {
-                incarnation: codex_v1.clone(),
-                record_start: codex_offsets[5],
+            let beta_end = SourceRecord::Jsonl {
+                incarnation: beta_v1.clone(),
+                record_start: beta_offsets[5],
                 record_row: 0,
             };
             let archives = vec![
                 make_visit(
-                    "claude-fixture",
+                    "alpha-fixture",
                     &cwd,
-                    "claude-s1",
-                    "visit-claude-1",
+                    "alpha-s1",
+                    "visit-alpha-1",
                     "",
-                    claude_v1,
+                    alpha_v1,
                     None,
                     None,
-                    Some(claude_end),
+                    Some(alpha_end),
                     Some(digest_at(
                         &svc,
-                        "claude-fixture",
+                        "alpha-fixture",
                         &cwd,
-                        "claude-s1",
-                        claude_offsets[199],
+                        "alpha-s1",
+                        alpha_offsets[199],
                     )),
                 ),
                 make_visit(
-                    "codex-fixture",
+                    "beta-fixture",
                     &cwd,
-                    "codex-s1",
-                    "visit-codex-1",
+                    "beta-s1",
+                    "visit-beta-1",
                     "",
-                    codex_v1,
+                    beta_v1,
                     None,
                     None,
-                    Some(codex_end),
+                    Some(beta_end),
                     Some(digest_at(
                         &svc,
-                        "codex-fixture",
+                        "beta-fixture",
                         &cwd,
-                        "codex-s1",
-                        codex_offsets[5],
+                        "beta-s1",
+                        beta_offsets[5],
                     )),
                 ),
             ];
@@ -351,8 +349,7 @@ fn claude_codex_claude_v1_visit_loads_across_boot_salt_restart() {
         });
 
     registry::with_boot_salt_for_test("boot-after-restart", || {
-        let (_fx, svc, tab_id) =
-            make_service(&cwd, "claude-fixture", "claude-s1", archives.clone());
+        let (_fx, svc, tab_id) = make_service(&cwd, "alpha-fixture", "alpha-s1", archives.clone());
 
         let (snapshot, _) = tab_chat_snapshot(&svc, &tab_id, 0).unwrap();
         assert!(
@@ -365,22 +362,21 @@ fn claude_codex_claude_v1_visit_loads_across_boot_salt_restart() {
             .split(|row| row.system_subtype.as_deref() == Some("provider_handoff"))
             .collect();
         assert_eq!(segments.len(), 3);
-        let expected_claude_v1: Vec<String> = (0..200).map(|i| format!("claude-{i:04}")).collect();
-        let expected_codex: Vec<String> = (0..6).map(|i| format!("codex-{i:04}")).collect();
-        let expected_claude_v2: Vec<String> =
-            (200..420).map(|i| format!("claude-{i:04}")).collect();
+        let expected_alpha_v1: Vec<String> = (0..200).map(|i| format!("alpha-{i:04}")).collect();
+        let expected_beta: Vec<String> = (0..6).map(|i| format!("beta-{i:04}")).collect();
+        let expected_alpha_v2: Vec<String> = (200..420).map(|i| format!("alpha-{i:04}")).collect();
         assert_eq!(
             page_all_visit_rows(&svc, &tab_id, segments[0]),
-            expected_claude_v1
+            expected_alpha_v1
         );
-        assert_eq!(conversation_texts(segments[1]), expected_codex);
+        assert_eq!(conversation_texts(segments[1]), expected_beta);
         assert_eq!(
             page_all_visit_rows(&svc, &tab_id, segments[2]),
-            expected_claude_v2
+            expected_alpha_v2
         );
 
         let stale_known = KnownChatWindow {
-            source_session_id: "claude-s1".into(),
+            source_session_id: "alpha-s1".into(),
             session_binding_nonce: Some("nonce-1".into()),
             end_offset: boot1_end_offset,
             file_length: boot1_file_length,
@@ -403,7 +399,7 @@ fn claude_codex_claude_v1_visit_loads_across_boot_salt_restart() {
         let current_rows = started.messages.unwrap();
         assert_eq!(
             page_all_visit_rows(&svc, &tab_id, &current_rows),
-            expected_claude_v2
+            expected_alpha_v2
         );
 
         let archived_gap = started.archived_messages.unwrap();
@@ -412,18 +408,18 @@ fn claude_codex_claude_v1_visit_loads_across_boot_salt_restart() {
             cursor.as_deref(),
             Some(session_segments::ARCHIVED_VISIT_CURSOR)
         );
-        let codex_page =
+        let beta_page =
             session_segments::archived_history_page(&svc, &tab_id, source, &key, before).unwrap();
-        assert_eq!(conversation_texts(&codex_page), expected_codex);
-        let (source, key, before, cursor) = gap_marker(&codex_page[0]).unwrap();
+        assert_eq!(conversation_texts(&beta_page), expected_beta);
+        let (source, key, before, cursor) = gap_marker(&beta_page[0]).unwrap();
         assert_eq!(
             cursor.as_deref(),
             Some(session_segments::ARCHIVED_VISIT_CURSOR)
         );
-        let claude_page_tail =
+        let alpha_page_tail =
             session_segments::archived_history_page(&svc, &tab_id, source, &key, before).unwrap();
-        let mut claude_pages = vec![conversation_texts(&claude_page_tail)];
-        let mut cursor_gap = gap_marker(&claude_page_tail[0]);
+        let mut alpha_pages = vec![conversation_texts(&alpha_page_tail)];
+        let mut cursor_gap = gap_marker(&alpha_page_tail[0]);
         while let Some((src, k, off, cur)) = cursor_gap {
             assert_eq!(
                 cur.as_deref(),
@@ -432,15 +428,15 @@ fn claude_codex_claude_v1_visit_loads_across_boot_salt_restart() {
             let older =
                 session_segments::archived_history_page(&svc, &tab_id, src, &k, off).unwrap();
             cursor_gap = older.first().and_then(gap_marker);
-            claude_pages.push(conversation_texts(&older));
+            alpha_pages.push(conversation_texts(&older));
         }
-        let all_claude_archived: Vec<String> = claude_pages.into_iter().rev().flatten().collect();
-        assert_eq!(all_claude_archived, expected_claude_v1);
+        let all_alpha_archived: Vec<String> = alpha_pages.into_iter().rev().flatten().collect();
+        assert_eq!(all_alpha_archived, expected_alpha_v1);
 
         let closed_record = ClosedTranscript {
             tab_id: tab_id.clone(),
-            provider: "claude-fixture".into(),
-            session_id: "claude-s1".into(),
+            provider: "alpha-fixture".into(),
+            session_id: "alpha-s1".into(),
             cwd: cwd.clone(),
             provenance_captured: true,
             account_id: None,
@@ -469,7 +465,7 @@ fn claude_codex_claude_v1_visit_loads_across_boot_salt_restart() {
         assert!(closed
             .messages
             .iter()
-            .any(|row| row.content == "claude-0419"));
+            .any(|row| row.content == "alpha-0419"));
 
         svc.chat_registry.shutdown_tab(&tab_id);
     });
@@ -479,51 +475,44 @@ fn claude_codex_claude_v1_visit_loads_across_boot_salt_restart() {
 fn visit_written_by_1_25_0_with_salted_id_loads_when_digests_match_and_rejects_without_proof() {
     let root = tempfile::tempdir().unwrap();
     let cwd = root.path().to_string_lossy().into_owned();
-    let claude_path = root.path().join("claude-fixture-claude-s1.jsonl");
-    let codex_path = root.path().join("codex-fixture-codex-s1.jsonl");
+    let alpha_path = root.path().join("alpha-fixture-alpha-s1.jsonl");
+    let beta_path = root.path().join("beta-fixture-beta-s1.jsonl");
 
-    let claude_offsets = write_jsonl_rows(&claude_path, "claude", 12, 32);
-    let codex_offsets = write_jsonl_rows(&codex_path, "codex", 4, 32);
+    let alpha_offsets = write_jsonl_rows(&alpha_path, "alpha", 12, 32);
+    let beta_offsets = write_jsonl_rows(&beta_path, "beta", 4, 32);
 
-    let salted_125_boot1 = registry::boot_incarnation_for_test(&claude_path, "1.25.0-boot-1")
+    let salted_125_boot1 = registry::boot_incarnation_for_test(&alpha_path, "1.25.0-boot-1")
         .unwrap()
         .into_string();
-    let salted_125_boot2 = registry::boot_incarnation_for_test(&claude_path, "1.25.0-boot-2")
+    let salted_125_boot2 = registry::boot_incarnation_for_test(&alpha_path, "1.25.0-boot-2")
         .unwrap()
         .into_string();
-    let codex_salted = registry::boot_incarnation_for_test(&codex_path, "1.25.0-boot-1")
+    let beta_salted = registry::boot_incarnation_for_test(&beta_path, "1.25.0-boot-1")
         .unwrap()
         .into_string();
 
     registry::with_boot_salt_for_test("upgraded-boot", || {
-        let (_fx_probe, probe_svc, _) =
-            make_service(&cwd, "claude-fixture", "claude-s1", Vec::new());
-        let d_claude_3 = digest_at(
+        let (_fx_probe, probe_svc, _) = make_service(&cwd, "alpha-fixture", "alpha-s1", Vec::new());
+        let d_alpha_3 = digest_at(
             &probe_svc,
-            "claude-fixture",
+            "alpha-fixture",
             &cwd,
-            "claude-s1",
-            claude_offsets[3],
+            "alpha-s1",
+            alpha_offsets[3],
         );
-        let d_claude_7 = digest_at(
+        let d_alpha_7 = digest_at(
             &probe_svc,
-            "claude-fixture",
+            "alpha-fixture",
             &cwd,
-            "claude-s1",
-            claude_offsets[7],
+            "alpha-s1",
+            alpha_offsets[7],
         );
-        let d_codex_3 = digest_at(
-            &probe_svc,
-            "codex-fixture",
-            &cwd,
-            "codex-s1",
-            codex_offsets[3],
-        );
+        let d_beta_3 = digest_at(&probe_svc, "beta-fixture", &cwd, "beta-s1", beta_offsets[3]);
 
         let visit_1 = make_visit(
-            "claude-fixture",
+            "alpha-fixture",
             &cwd,
-            "claude-s1",
+            "alpha-s1",
             "visit-125-1",
             "",
             salted_125_boot1.clone(),
@@ -531,53 +520,53 @@ fn visit_written_by_1_25_0_with_salted_id_loads_when_digests_match_and_rejects_w
             None,
             Some(SourceRecord::Jsonl {
                 incarnation: salted_125_boot1.clone(),
-                record_start: claude_offsets[3],
+                record_start: alpha_offsets[3],
                 record_row: 0,
             }),
-            Some(d_claude_3.clone()),
+            Some(d_alpha_3.clone()),
         );
-        let visit_codex = make_visit(
-            "codex-fixture",
+        let visit_beta = make_visit(
+            "beta-fixture",
             &cwd,
-            "codex-s1",
-            "visit-125-codex",
+            "beta-s1",
+            "visit-125-beta",
             "",
-            codex_salted.clone(),
+            beta_salted.clone(),
             None,
             None,
             Some(SourceRecord::Jsonl {
-                incarnation: codex_salted,
-                record_start: codex_offsets[3],
+                incarnation: beta_salted,
+                record_start: beta_offsets[3],
                 record_row: 0,
             }),
-            Some(d_codex_3),
+            Some(d_beta_3),
         );
         let visit_2 = make_visit(
-            "claude-fixture",
+            "alpha-fixture",
             &cwd,
-            "claude-s1",
+            "alpha-s1",
             "visit-125-2",
             "",
             salted_125_boot2.clone(),
             Some(SourceRecord::Jsonl {
                 incarnation: salted_125_boot1.clone(),
-                record_start: claude_offsets[3],
+                record_start: alpha_offsets[3],
                 record_row: 0,
             }),
-            Some(d_claude_3.clone()),
+            Some(d_alpha_3.clone()),
             Some(SourceRecord::Jsonl {
                 incarnation: salted_125_boot2.clone(),
-                record_start: claude_offsets[7],
+                record_start: alpha_offsets[7],
                 record_row: 0,
             }),
-            Some(d_claude_7.clone()),
+            Some(d_alpha_7.clone()),
         );
 
         let (_fx, svc, tab_id) = make_service(
             &cwd,
-            "claude-fixture",
-            "claude-s1",
-            vec![visit_1.clone(), visit_codex.clone(), visit_2.clone()],
+            "alpha-fixture",
+            "alpha-s1",
+            vec![visit_1.clone(), visit_beta.clone(), visit_2.clone()],
         );
         let (snapshot, _) = tab_chat_snapshot(&svc, &tab_id, 0).unwrap();
         assert!(snapshot
@@ -590,19 +579,19 @@ fn visit_written_by_1_25_0_with_salted_id_loads_when_digests_match_and_rejects_w
         assert_eq!(segments.len(), 4);
         assert_eq!(
             segments[0],
-            ["claude-0000", "claude-0001", "claude-0002", "claude-0003"]
+            ["alpha-0000", "alpha-0001", "alpha-0002", "alpha-0003"]
         );
         assert_eq!(
             segments[1],
-            ["codex-0000", "codex-0001", "codex-0002", "codex-0003"]
+            ["beta-0000", "beta-0001", "beta-0002", "beta-0003"]
         );
         assert_eq!(
             segments[2],
-            ["claude-0004", "claude-0005", "claude-0006", "claude-0007"]
+            ["alpha-0004", "alpha-0005", "alpha-0006", "alpha-0007"]
         );
         assert_eq!(
             segments[3],
-            ["claude-0008", "claude-0009", "claude-0010", "claude-0011"]
+            ["alpha-0008", "alpha-0009", "alpha-0010", "alpha-0011"]
         );
 
         let started =
@@ -610,7 +599,7 @@ fn visit_written_by_1_25_0_with_salted_id_loads_when_digests_match_and_rejects_w
                 .unwrap();
         assert_eq!(
             conversation_texts(&started.messages.unwrap()),
-            ["claude-0008", "claude-0009", "claude-0010", "claude-0011"]
+            ["alpha-0008", "alpha-0009", "alpha-0010", "alpha-0011"]
         );
         assert!(started
             .archived_messages
@@ -630,7 +619,7 @@ fn visit_written_by_1_25_0_with_salted_id_loads_when_digests_match_and_rejects_w
 
         for bad in [missing_start_digest, wrong_end_digest, missing_end_at] {
             let (_fx_bad, svc_bad, bad_tab) =
-                make_service(&cwd, "claude-fixture", "claude-s1", vec![bad]);
+                make_service(&cwd, "alpha-fixture", "alpha-s1", vec![bad]);
             let (rows, _) = tab_chat_snapshot(&svc_bad, &bad_tab, 0).unwrap();
             let segments: Vec<&[ChatMsg]> = rows
                 .split(|row| row.system_subtype.as_deref() == Some("provider_handoff"))
@@ -655,95 +644,89 @@ fn visit_written_by_1_25_0_with_salted_id_loads_when_digests_match_and_rejects_w
 fn truly_replaced_file_degrades_bad_visit_to_one_unavailable_row_while_rest_loads() {
     let root = tempfile::tempdir().unwrap();
     let cwd = root.path().to_string_lossy().into_owned();
-    let claude_path = root.path().join("claude-fixture-claude-s1.jsonl");
-    let codex_path = root.path().join("codex-fixture-codex-s1.jsonl");
+    let alpha_path = root.path().join("alpha-fixture-alpha-s1.jsonl");
+    let beta_path = root.path().join("beta-fixture-beta-s1.jsonl");
 
-    let old_claude_offsets = write_jsonl_rows(&claude_path, "old-claude", 6, 32);
-    let codex_offsets = write_jsonl_rows(&codex_path, "codex", 4, 32);
+    let old_alpha_offsets = write_jsonl_rows(&alpha_path, "old-alpha", 6, 32);
+    let beta_offsets = write_jsonl_rows(&beta_path, "beta", 4, 32);
 
-    let (_fx_probe, probe_svc, _) = make_service(&cwd, "claude-fixture", "claude-s1", Vec::new());
-    let old_claude_v1 = registry::durable_file_identity(&claude_path)
+    let (_fx_probe, probe_svc, _) = make_service(&cwd, "alpha-fixture", "alpha-s1", Vec::new());
+    let old_alpha_v1 = registry::durable_file_identity(&alpha_path)
         .unwrap()
         .into_string();
-    let codex_v1 = registry::durable_file_identity(&codex_path)
+    let beta_v1 = registry::durable_file_identity(&beta_path)
         .unwrap()
         .into_string();
-    let old_claude_digest = digest_at(
+    let old_alpha_digest = digest_at(
         &probe_svc,
-        "claude-fixture",
+        "alpha-fixture",
         &cwd,
-        "claude-s1",
-        old_claude_offsets[5],
+        "alpha-s1",
+        old_alpha_offsets[5],
     );
-    let codex_digest = digest_at(
-        &probe_svc,
-        "codex-fixture",
-        &cwd,
-        "codex-s1",
-        codex_offsets[3],
-    );
+    let beta_digest = digest_at(&probe_svc, "beta-fixture", &cwd, "beta-s1", beta_offsets[3]);
 
-    // Truly replace claude-s1.jsonl with a brand-new file containing different turns.
-    std::fs::rename(&claude_path, root.path().join("retired-claude.jsonl")).unwrap();
-    write_jsonl_rows(&claude_path, "new-claude", 4, 32);
+    // Truly replace alpha-s1.jsonl with a brand-new file containing different turns.
+    std::fs::rename(&alpha_path, root.path().join("retired-alpha.jsonl")).unwrap();
+    write_jsonl_rows(&alpha_path, "new-alpha", 4, 32);
 
-    let bad_claude_visit = make_visit(
-        "claude-fixture",
+    let bad_alpha_visit = make_visit(
+        "alpha-fixture",
         &cwd,
-        "claude-s1",
-        "visit-replaced-claude",
+        "alpha-s1",
+        "visit-replaced-alpha",
         "",
-        old_claude_v1.clone(),
+        old_alpha_v1.clone(),
         None,
         None,
         Some(SourceRecord::Jsonl {
-            incarnation: old_claude_v1,
-            record_start: old_claude_offsets[5],
+            incarnation: old_alpha_v1,
+            record_start: old_alpha_offsets[5],
             record_row: 0,
         }),
-        Some(old_claude_digest),
+        Some(old_alpha_digest),
     );
-    let good_codex_visit = make_visit(
-        "codex-fixture",
+    let good_beta_visit = make_visit(
+        "beta-fixture",
         &cwd,
-        "codex-s1",
-        "visit-good-codex",
+        "beta-s1",
+        "visit-good-beta",
         "",
-        codex_v1.clone(),
+        beta_v1.clone(),
         None,
         None,
         Some(SourceRecord::Jsonl {
-            incarnation: codex_v1.clone(),
-            record_start: codex_offsets[3],
+            incarnation: beta_v1.clone(),
+            record_start: beta_offsets[3],
             record_row: 0,
         }),
-        Some(codex_digest.clone()),
+        Some(beta_digest.clone()),
     );
-    let foreign_codex_visit = make_visit(
-        "codex-fixture",
+    let foreign_beta_visit = make_visit(
+        "beta-fixture",
         &cwd,
-        "codex-s1",
+        "beta-s1",
         "visit-foreign",
         "other-tab",
-        codex_v1,
+        beta_v1,
         None,
         None,
         Some(SourceRecord::Jsonl {
             incarnation: "ignored".into(),
-            record_start: codex_offsets[3],
+            record_start: beta_offsets[3],
             record_row: 0,
         }),
-        Some(codex_digest),
+        Some(beta_digest),
     );
 
     let (_fx, svc, tab_id) = make_service(
         &cwd,
-        "claude-fixture",
-        "claude-s1",
-        vec![bad_claude_visit, good_codex_visit, foreign_codex_visit],
+        "alpha-fixture",
+        "alpha-s1",
+        vec![bad_alpha_visit, good_beta_visit, foreign_beta_visit],
     );
 
-    // 1. Snapshot loads Codex + current new-claude rows, while replaced visit and foreign visit become unavailable rows.
+    // 1. Snapshot loads Beta + current new-alpha rows, while replaced visit and foreign visit become unavailable rows.
     let (snapshot, _) = tab_chat_snapshot(&svc, &tab_id, 0).unwrap();
     let segments: Vec<&[ChatMsg]> = snapshot
         .split(|row| row.system_subtype.as_deref() == Some("provider_handoff"))
@@ -756,7 +739,7 @@ fn truly_replaced_file_degrades_bad_visit_to_one_unavailable_row_while_rest_load
     );
     assert_eq!(
         conversation_texts(segments[1]),
-        ["codex-0000", "codex-0001", "codex-0002", "codex-0003"]
+        ["beta-0000", "beta-0001", "beta-0002", "beta-0003"]
     );
     assert_eq!(segments[2].len(), 1);
     assert_eq!(
@@ -770,23 +753,23 @@ fn truly_replaced_file_degrades_bad_visit_to_one_unavailable_row_while_rest_load
     assert_eq!(
         conversation_texts(segments[3]),
         [
-            "new-claude-0000",
-            "new-claude-0001",
-            "new-claude-0002",
-            "new-claude-0003"
+            "new-alpha-0000",
+            "new-alpha-0001",
+            "new-alpha-0002",
+            "new-alpha-0003"
         ]
     );
 
-    // 2. Chat start loads current rows and deferred paging walks good codex -> unavailable replaced claude (skipping foreign).
+    // 2. Chat start loads current rows and deferred paging walks good beta -> unavailable replaced alpha (skipping foreign).
     let started =
         chat_start_core_with_follow(&svc, tab_id.clone(), "s1".into(), None, true, true).unwrap();
     assert_eq!(
         conversation_texts(&started.messages.unwrap()),
         [
-            "new-claude-0000",
-            "new-claude-0001",
-            "new-claude-0002",
-            "new-claude-0003"
+            "new-alpha-0000",
+            "new-alpha-0001",
+            "new-alpha-0002",
+            "new-alpha-0003"
         ]
     );
     let (source, key, before, cursor) = gap_marker(&started.archived_messages.unwrap()[0]).unwrap();
@@ -794,13 +777,13 @@ fn truly_replaced_file_degrades_bad_visit_to_one_unavailable_row_while_rest_load
         cursor.as_deref(),
         Some(session_segments::ARCHIVED_VISIT_CURSOR)
     );
-    let codex_page =
+    let beta_page =
         session_segments::archived_history_page(&svc, &tab_id, source, &key, before).unwrap();
     assert_eq!(
-        conversation_texts(&codex_page),
-        ["codex-0000", "codex-0001", "codex-0002", "codex-0003"]
+        conversation_texts(&beta_page),
+        ["beta-0000", "beta-0001", "beta-0002", "beta-0003"]
     );
-    let (source, key, before, _) = gap_marker(&codex_page[0]).unwrap();
+    let (source, key, before, _) = gap_marker(&beta_page[0]).unwrap();
     let bad_page =
         session_segments::archived_history_page(&svc, &tab_id, source, &key, before).unwrap();
     assert!(bad_page
@@ -808,9 +791,9 @@ fn truly_replaced_file_degrades_bad_visit_to_one_unavailable_row_while_rest_load
         .any(|row| row.system_subtype.as_deref() == Some("archived_session_unavailable")));
     assert!(bad_page
         .iter()
-        .all(|row| !row.content.starts_with("old-claude-")));
+        .all(|row| !row.content.starts_with("old-alpha-")));
     let bad_mid_page =
-        session_segments::archived_history_page(&svc, &tab_id, source, &key, old_claude_offsets[3])
+        session_segments::archived_history_page(&svc, &tab_id, source, &key, old_alpha_offsets[3])
             .unwrap();
     assert_eq!(bad_mid_page.len(), 1);
     assert_eq!(
@@ -818,11 +801,11 @@ fn truly_replaced_file_degrades_bad_visit_to_one_unavailable_row_while_rest_load
         Some("archived_session_unavailable")
     );
 
-    // 3. Closed transcript loads Codex + new-claude rows and degrades replaced visit to unavailable.
+    // 3. Closed transcript loads Beta + new-alpha rows and degrades replaced visit to unavailable.
     let closed_record = ClosedTranscript {
         tab_id: tab_id.clone(),
-        provider: "claude-fixture".into(),
-        session_id: "claude-s1".into(),
+        provider: "alpha-fixture".into(),
+        session_id: "alpha-s1".into(),
         cwd,
         provenance_captured: true,
         account_id: None,
@@ -844,14 +827,11 @@ fn truly_replaced_file_degrades_bad_visit_to_one_unavailable_row_while_rest_load
             .clone(),
     };
     let closed = closed_transcript::snapshot(&svc, &closed_record, 0).unwrap();
+    assert!(closed.messages.iter().any(|row| row.content == "beta-0003"));
     assert!(closed
         .messages
         .iter()
-        .any(|row| row.content == "codex-0003"));
-    assert!(closed
-        .messages
-        .iter()
-        .any(|row| row.content == "new-claude-0003"));
+        .any(|row| row.content == "new-alpha-0003"));
     assert_eq!(
         closed
             .messages
@@ -868,15 +848,15 @@ fn truly_replaced_file_degrades_bad_visit_to_one_unavailable_row_while_rest_load
 fn chat_start_and_backfill_keep_durable_source_record_while_invalidating_cursor_across_restart() {
     let root = tempfile::tempdir().unwrap();
     let cwd = root.path().to_string_lossy().into_owned();
-    let claude_path = root.path().join("claude-fixture-claude-s1.jsonl");
-    let offsets = write_jsonl_rows(&claude_path, "turn", 4, 32);
-    let expected_durable = registry::durable_file_identity(&claude_path)
+    let alpha_path = root.path().join("alpha-fixture-alpha-s1.jsonl");
+    let offsets = write_jsonl_rows(&alpha_path, "turn", 4, 32);
+    let expected_durable = registry::durable_file_identity(&alpha_path)
         .unwrap()
         .into_string();
 
     let (boot1_cursor, boot1_len, boot1_end, boot1_record) =
         registry::with_boot_salt_for_test("boot-1", || {
-            let (_fx, svc, tab_id) = make_service(&cwd, "claude-fixture", "claude-s1", Vec::new());
+            let (_fx, svc, tab_id) = make_service(&cwd, "alpha-fixture", "alpha-s1", Vec::new());
             let started = chat_start_core(&svc, tab_id.clone(), "s1".into(), None).unwrap();
             let record = started.messages.unwrap()[0].source_record.clone().unwrap();
             svc.chat_registry.shutdown_tab(&tab_id);
@@ -898,9 +878,9 @@ fn chat_start_and_backfill_keep_durable_source_record_while_invalidating_cursor_
     );
 
     registry::with_boot_salt_for_test("boot-2", || {
-        let (_fx, svc, tab_id) = make_service(&cwd, "claude-fixture", "claude-s1", Vec::new());
+        let (_fx, svc, tab_id) = make_service(&cwd, "alpha-fixture", "alpha-s1", Vec::new());
         let known = KnownChatWindow {
-            source_session_id: "claude-s1".into(),
+            source_session_id: "alpha-s1".into(),
             session_binding_nonce: Some("nonce-1".into()),
             end_offset: boot1_end,
             file_length: boot1_len,
@@ -939,24 +919,23 @@ fn chat_start_and_backfill_keep_durable_source_record_while_invalidating_cursor_
 fn salted_visit_requires_explicit_start_absence_and_end_digest() {
     let root = tempfile::tempdir().unwrap();
     let cwd = root.path().to_string_lossy().into_owned();
-    let claude_path = root.path().join("claude-fixture-claude-s1.jsonl");
-    let offsets = write_jsonl_rows(&claude_path, "claude", 8, 32);
+    let alpha_path = root.path().join("alpha-fixture-alpha-s1.jsonl");
+    let offsets = write_jsonl_rows(&alpha_path, "alpha", 8, 32);
 
-    let salted = registry::boot_incarnation_for_test(&claude_path, "1.25.0-boot")
+    let salted = registry::boot_incarnation_for_test(&alpha_path, "1.25.0-boot")
         .unwrap()
         .into_string();
 
     registry::with_boot_salt_for_test("upgraded-boot", || {
-        let (_fx_probe, probe_svc, _) =
-            make_service(&cwd, "claude-fixture", "claude-s1", Vec::new());
-        let d_start = digest_at(&probe_svc, "claude-fixture", &cwd, "claude-s1", offsets[1]);
-        let d_end = digest_at(&probe_svc, "claude-fixture", &cwd, "claude-s1", offsets[4]);
+        let (_fx_probe, probe_svc, _) = make_service(&cwd, "alpha-fixture", "alpha-s1", Vec::new());
+        let d_start = digest_at(&probe_svc, "alpha-fixture", &cwd, "alpha-s1", offsets[1]);
+        let d_end = digest_at(&probe_svc, "alpha-fixture", &cwd, "alpha-s1", offsets[4]);
 
         // 1. start_after = None AND start_digest = None, with end_at + matching end_digest -> accepted.
         let valid_from_offset_zero = make_visit(
-            "claude-fixture",
+            "alpha-fixture",
             &cwd,
-            "claude-s1",
+            "alpha-s1",
             "visit-start-none-valid",
             "",
             salted.clone(),
@@ -971,8 +950,8 @@ fn salted_visit_requires_explicit_start_absence_and_end_digest() {
         );
         let (_fx_ok, svc_ok, ok_tab) = make_service(
             &cwd,
-            "claude-fixture",
-            "claude-s1",
+            "alpha-fixture",
+            "alpha-s1",
             vec![valid_from_offset_zero],
         );
         let (ok_rows, _) = tab_chat_snapshot(&svc_ok, &ok_tab, 0).unwrap();
@@ -987,23 +966,20 @@ fn salted_visit_requires_explicit_start_absence_and_end_digest() {
         assert_eq!(
             ok_segments[0],
             [
-                "claude-0000",
-                "claude-0001",
-                "claude-0002",
-                "claude-0003",
-                "claude-0004"
+                "alpha-0000",
+                "alpha-0001",
+                "alpha-0002",
+                "alpha-0003",
+                "alpha-0004"
             ]
         );
-        assert_eq!(
-            ok_segments[1],
-            ["claude-0005", "claude-0006", "claude-0007"]
-        );
+        assert_eq!(ok_segments[1], ["alpha-0005", "alpha-0006", "alpha-0007"]);
 
         // 2. Recorded start_after without start_digest (and stray start_digest without start_after) -> rejected.
         let start_without_digest = make_visit(
-            "claude-fixture",
+            "alpha-fixture",
             &cwd,
-            "claude-s1",
+            "alpha-s1",
             "visit-start-no-digest",
             "",
             salted.clone(),
@@ -1021,9 +997,9 @@ fn salted_visit_requires_explicit_start_absence_and_end_digest() {
             Some(d_end.clone()),
         );
         let stray_start_digest = make_visit(
-            "claude-fixture",
+            "alpha-fixture",
             &cwd,
-            "claude-s1",
+            "alpha-s1",
             "visit-stray-start-digest",
             "",
             salted.clone(),
@@ -1039,9 +1015,9 @@ fn salted_visit_requires_explicit_start_absence_and_end_digest() {
 
         // 3. Missing end_at OR end_at without end_digest -> rejected.
         let missing_end_at = make_visit(
-            "claude-fixture",
+            "alpha-fixture",
             &cwd,
-            "claude-s1",
+            "alpha-s1",
             "visit-no-end-at",
             "",
             salted.clone(),
@@ -1051,9 +1027,9 @@ fn salted_visit_requires_explicit_start_absence_and_end_digest() {
             None,
         );
         let end_without_digest = make_visit(
-            "claude-fixture",
+            "alpha-fixture",
             &cwd,
-            "claude-s1",
+            "alpha-s1",
             "visit-end-no-digest",
             "",
             salted.clone(),
@@ -1074,7 +1050,7 @@ fn salted_visit_requires_explicit_start_absence_and_end_digest() {
             ("end_at without end_digest", end_without_digest),
         ] {
             let (_fx_bad, svc_bad, bad_tab) =
-                make_service(&cwd, "claude-fixture", "claude-s1", vec![bad_visit]);
+                make_service(&cwd, "alpha-fixture", "alpha-s1", vec![bad_visit]);
             let (rows, _) = tab_chat_snapshot(&svc_bad, &bad_tab, 0).unwrap();
             let segments: Vec<&[ChatMsg]> = rows
                 .split(|row| row.system_subtype.as_deref() == Some("provider_handoff"))
