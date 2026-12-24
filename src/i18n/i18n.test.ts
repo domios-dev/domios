@@ -8,6 +8,7 @@ import { relativeTime } from "../../packages/chat-ui/src/codeterm/relativeTime";
 import {
   DEFAULT_LOCALE,
   DEFAULT_LOCALE_PREFERENCE,
+  LOCALE_DICT_TIMEOUT_MS,
   LOCALE_STORAGE_KEY,
   SYSTEM_LOCALE_TIMEOUT_MS,
   applyLocaleChange,
@@ -23,18 +24,49 @@ import {
   resolveLocale,
   resolveSystemLocale,
   setLocaleRuntime,
+  syncLocaleFromConfig,
   t,
   tp,
   writeCachedLocale,
   type LocaleDictionary,
+  type TimeoutClock,
 } from "./index";
+import { resetLocaleReloadGuardForTest } from "./localeStorage";
 
 const RU_JSON_PATH = path.resolve(__dirname, "./locales/ru.json");
 const ruDict = JSON.parse(readFileSync(RU_JSON_PATH, "utf8")) as LocaleDictionary;
 
 afterEach(() => {
   setLocaleRuntime(DEFAULT_LOCALE, null);
+  resetLocaleReloadGuardForTest();
 });
+
+function createManualClock(): { clock: TimeoutClock; advanceBy: (ms: number) => void } {
+  let now = 0;
+  let nextId = 1;
+  const tasks = new Map<number, { due: number; fn: () => void }>();
+  const clock: TimeoutClock = {
+    setTimeout(fn, ms) {
+      const id = nextId++;
+      tasks.set(id, { due: now + ms, fn });
+      return id;
+    },
+    clearTimeout(handle) {
+      tasks.delete(handle as number);
+    },
+  };
+  return {
+    clock,
+    advanceBy(ms) {
+      now += ms;
+      for (const [id, task] of [...tasks.entries()].sort((a, b) => a[1].due - b[1].due)) {
+        if (task.due <= now && tasks.delete(id)) {
+          task.fn();
+        }
+      }
+    },
+  };
+}
 
 describe("i18n runtime, fallback, context, plurals, and lazy loading", () => {
   it("defaults to English and never calls the Russian loader in English mode", async () => {
@@ -293,6 +325,161 @@ describe("i18n runtime, fallback, context, plurals, and lazy loading", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("syncLocaleFromConfig handles same, different, URL override, blocked cache, and single reload", async () => {
+    const makeMemoryStorage = () => {
+      const map = new Map<string, string>();
+      return {
+        map,
+        storage: {
+          getItem: (k: string) => (map.has(k) ? map.get(k)! : null),
+          setItem: (k: string, v: string) => { map.set(k, v); },
+        },
+      };
+    };
+
+    // 1. Same resolved language: no flush, no reload.
+    {
+      const { storage, map } = makeMemoryStorage();
+      const flushDrafts = vi.fn(async () => {});
+      const reload = vi.fn();
+      const reloaded = await syncLocaleFromConfig("system", {
+        storage,
+        search: "",
+        currentLocale: "en",
+        detectSystemLanguages: () => ["en-GB"],
+        flushDrafts,
+        reload,
+      });
+      expect(reloaded).toBe(false);
+      expect(map.get(LOCALE_STORAGE_KEY)).toBe("system");
+      expect(flushDrafts).not.toHaveBeenCalled();
+      expect(reload).not.toHaveBeenCalled();
+    }
+
+    // 2. Different resolved language (empty cache / phone): caches, flushes drafts, reloads once.
+    {
+      const { storage, map } = makeMemoryStorage();
+      const order: string[] = [];
+      const flushDrafts = vi.fn(async () => { order.push("flush"); });
+      const reload = vi.fn(() => { order.push("reload"); });
+      const first = await syncLocaleFromConfig("ru", {
+        storage,
+        search: "",
+        currentLocale: "en",
+        flushDrafts,
+        reload,
+      });
+      // A second event before reload finishes must not reload twice.
+      const second = await syncLocaleFromConfig("ru", {
+        storage,
+        search: "",
+        currentLocale: "en",
+        flushDrafts,
+        reload,
+      });
+      expect(first).toBe(true);
+      expect(second).toBe(false);
+      expect(map.get(LOCALE_STORAGE_KEY)).toBe("ru");
+      expect(order).toEqual(["flush", "reload"]);
+    }
+
+    // 2b. "system" resolves to THIS device's language, not another device's.
+    resetLocaleReloadGuardForTest();
+    {
+      const { storage, map } = makeMemoryStorage();
+      const reload = vi.fn();
+      const reloaded = await syncLocaleFromConfig("system", {
+        storage,
+        search: "",
+        currentLocale: "en",
+        detectSystemLanguages: () => ["ru-RU"],
+        flushDrafts: async () => {},
+        reload,
+      });
+      expect(reloaded).toBe(true);
+      expect(map.get(LOCALE_STORAGE_KEY)).toBe("system");
+      expect(reload).toHaveBeenCalledTimes(1);
+    }
+
+    // 3. ?lang= override active: never reloads even when config differs.
+    resetLocaleReloadGuardForTest();
+    {
+      const { storage } = makeMemoryStorage();
+      const flushDrafts = vi.fn(async () => {});
+      const reload = vi.fn();
+      const reloaded = await syncLocaleFromConfig("ru", {
+        storage,
+        search: "?lang=en",
+        currentLocale: "en",
+        flushDrafts,
+        reload,
+      });
+      expect(reloaded).toBe(false);
+      expect(flushDrafts).not.toHaveBeenCalled();
+      expect(reload).not.toHaveBeenCalled();
+    }
+
+    // 4. Cache not writable (blocked/private storage): never reloads, preventing a reload loop.
+    resetLocaleReloadGuardForTest();
+    {
+      const blockedStorage = {
+        getItem: () => null,
+        setItem: () => { throw new Error("SecurityError: storage blocked"); },
+      };
+      const flushDrafts = vi.fn(async () => {});
+      const reload = vi.fn();
+      const reloaded = await syncLocaleFromConfig("ru", {
+        storage: blockedStorage,
+        search: "",
+        currentLocale: "en",
+        flushDrafts,
+        reload,
+      });
+      expect(reloaded).toBe(false);
+      expect(flushDrafts).not.toHaveBeenCalled();
+      expect(reload).not.toHaveBeenCalled();
+    }
+  });
+
+  it("bounds Russian dictionary loading at 3s, ignores a late resolution, and retries on next load", async () => {
+    const manual = createManualClock();
+    let resolveLate!: (dict: LocaleDictionary) => void;
+    const slowLoader = vi.fn(() => new Promise<LocaleDictionary>((resolve) => { resolveLate = resolve; }));
+
+    let settled: string | null = null;
+    const pending = initI18n("ru", {
+      loader: slowLoader,
+      clock: manual.clock,
+    }).then((result) => {
+      settled = result;
+      return result;
+    });
+
+    await Promise.resolve();
+    manual.advanceBy(LOCALE_DICT_TIMEOUT_MS - 1);
+    await Promise.resolve();
+    expect(settled).toBeNull();
+
+    manual.advanceBy(1);
+    expect(await pending).toBe("en");
+    expect(getLocale()).toBe("en");
+    expect(t("Settings")).toBe("Settings");
+
+    // Late arrival must NOT switch half of the already-mounted page.
+    resolveLate(ruDict);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(getLocale()).toBe("en");
+    expect(t("Settings")).toBe("Settings");
+
+    // Next load retries fresh and succeeds.
+    const fastLoader = vi.fn(async () => ruDict);
+    expect(await initI18n("ru", { loader: fastLoader, clock: manual.clock })).toBe("ru");
+    expect(fastLoader).toHaveBeenCalledTimes(1);
+    expect(getLocale()).toBe("ru");
+    expect(t("Settings")).toBe("Настройки");
   });
 
   it("localizes relative times and number formatting in Russian and guards non-finite timestamps", () => {

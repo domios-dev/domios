@@ -5,7 +5,7 @@ import { listen } from "../lib/bridge";
 import { webRequestContext, assertWebRequestContext } from "../lib/webApi";
 import type { AppConfig } from "../lib/types";
 import { DEFAULT_THEME, readCachedTheme } from "../lib/themeCss";
-import { localeFromConfig, readCachedLocale, writeCachedLocale } from "../i18n";
+import { localeFromConfig, readCachedLocale, syncLocaleFromConfig } from "../i18n";
 import { DEFAULT_TERMINAL_FONT } from "../lib/terminalFonts";
 import { defaultScreenRecordingShortcut, defaultScreenshotShortcut } from "../lib/appShortcuts";
 
@@ -234,17 +234,17 @@ export function useConfigLoader(enabled = true) {
       if (!current()) return;
       if (!config) throw new Error("Config is unavailable");
       readyGeneration.current = generation;
-      writeCachedLocale(localeFromConfig(config));
+      void syncLocaleFromConfig(localeFromConfig(config));
       setSnapshot({ generation, config, loading: false, ready: true });
     }).catch(() => {
       if (current()) setSnapshot({ generation, config: defaultConfig(), loading: false, ready: false });
     });
     void listen<AppConfig>("config-changed", (event) => {
       if (!current() || readyGeneration.current !== generation) return;
+      void syncLocaleFromConfig(localeFromConfig(event.payload));
       setSnapshot((previous) => {
         if (previous.generation !== generation || !previous.ready) return previous;
         const config = mergeConfigEvent(previous.config, event.payload);
-        writeCachedLocale(localeFromConfig(config));
         return configEquals(previous.config, config) ? previous : { ...previous, config };
       });
     }).then((fn) => {

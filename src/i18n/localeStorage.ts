@@ -1,5 +1,4 @@
 import {
-  DEFAULT_LOCALE_PREFERENCE,
   normalizeLocalePreference,
   type LocalePreference,
 } from "@codeterm/chat-core";
@@ -25,13 +24,17 @@ export function readUrlLocaleOverride(search?: string | null): LocalePreference 
   }
 }
 
-export function readCachedLocale(storage?: Pick<Storage, "getItem"> | null): LocalePreference {
+export function readRawCachedLocale(storage?: Pick<Storage, "getItem"> | null): string | null {
   try {
     const store = storage ?? (typeof localStorage !== "undefined" ? localStorage : null);
-    return normalizeLocalePreference(store?.getItem(LOCALE_STORAGE_KEY));
+    return store?.getItem(LOCALE_STORAGE_KEY) ?? null;
   } catch {
-    return DEFAULT_LOCALE_PREFERENCE;
+    return null;
   }
+}
+
+export function readCachedLocale(storage?: Pick<Storage, "getItem"> | null): LocalePreference {
+  return normalizeLocalePreference(readRawCachedLocale(storage));
 }
 
 /** Stores only the user's choice (`system` | `en` | `ru`), never the resolved language. */
@@ -51,6 +54,36 @@ export function localeFromConfig(config: Pick<AppConfig, "ui"> | null | undefine
   return normalizeLocalePreference(config?.ui?.language);
 }
 
+let reloadTriggered = false;
+
+export function isLocaleReloadTriggered(): boolean {
+  return reloadTriggered;
+}
+
+export function markLocaleReloadTriggered(): void {
+  reloadTriggered = true;
+}
+
+export function resetLocaleReloadGuardForTest(): void {
+  reloadTriggered = false;
+}
+
+/** Flushes unsent composer drafts to IndexedDB and reloads the current window once. */
+export async function flushDraftsAndReload(options?: {
+  flushDrafts?: () => Promise<void>;
+  reload?: () => void;
+}): Promise<void> {
+  try {
+    await (options?.flushDrafts ? options.flushDrafts() : composerDraftPersistence.flush());
+  } catch {
+    // Do not block the language switch if draft storage is unavailable.
+  }
+  const reload = options?.reload ?? (() => {
+    if (typeof window !== "undefined") window.location.reload();
+  });
+  reload();
+}
+
 /**
  * Persists the new UI locale preference to AppConfig and localStorage, flushes any unsent composer
  * drafts to IndexedDB, then reloads only the current window so the dictionary stays constant per load.
@@ -67,13 +100,6 @@ export async function applyLocaleChange(
   const normalized = normalizeLocalePreference(nextPreference);
   await persistConfig();
   writeCachedLocale(normalized, options?.storage);
-  try {
-    await (options?.flushDrafts ? options.flushDrafts() : composerDraftPersistence.flush());
-  } catch {
-    // Do not block the language switch if draft storage is unavailable.
-  }
-  const reload = options?.reload ?? (() => {
-    if (typeof window !== "undefined") window.location.reload();
-  });
-  reload();
+  if (!options?.reload) markLocaleReloadTriggered();
+  await flushDraftsAndReload(options);
 }

@@ -26,8 +26,12 @@ import {
   LOCALE_STORAGE_KEY,
   URL_LOCALE_PARAM,
   applyLocaleChange,
+  flushDraftsAndReload,
+  isLocaleReloadTriggered,
   localeFromConfig,
+  markLocaleReloadTriggered,
   readCachedLocale,
+  readRawCachedLocale,
   readUrlLocaleOverride,
   writeCachedLocale,
 } from "./localeStorage";
@@ -63,7 +67,13 @@ export type { LocaleDictionary, LocalePreference, PluralForms, TranslationParams
 export type LocaleLoader = (locale: UiLocale) => Promise<LocaleDictionary | null>;
 export type SystemLanguagesDetector = () => Promise<readonly string[]> | readonly string[];
 
+export interface TimeoutClock {
+  setTimeout: (fn: () => void, ms: number) => unknown;
+  clearTimeout: (handle: unknown) => void;
+}
+
 export const SYSTEM_LOCALE_TIMEOUT_MS = 500;
+export const LOCALE_DICT_TIMEOUT_MS = 3_000;
 
 export interface InitI18nOptions {
   loader?: LocaleLoader;
@@ -71,15 +81,41 @@ export interface InitI18nOptions {
   search?: string | null;
   detectSystemLanguages?: SystemLanguagesDetector;
   systemLocaleTimeoutMs?: number;
+  dictTimeoutMs?: number;
+  clock?: TimeoutClock;
 }
 
-function raceWithTimeout<T>(work: Promise<T>, timeoutMs: number, fallback: T): Promise<T> {
+export interface SyncLocaleFromConfigOptions {
+  storage?: Pick<Storage, "getItem" | "setItem"> | null;
+  search?: string | null;
+  currentLocale?: UiLocale;
+  detectSystemLanguages?: SystemLanguagesDetector;
+  systemLocaleTimeoutMs?: number;
+  clock?: TimeoutClock;
+  flushDrafts?: () => Promise<void>;
+  reload?: () => void;
+}
+
+const DEFAULT_CLOCK: TimeoutClock = {
+  setTimeout: (fn, ms) => globalThis.setTimeout(fn, ms),
+  clearTimeout: (handle) => globalThis.clearTimeout(handle as ReturnType<typeof setTimeout>),
+};
+
+let currentInitEpoch = 0;
+let detectedSystemLanguages: readonly string[] | null = null;
+
+function raceWithTimeout<T>(
+  work: Promise<T>,
+  timeoutMs: number,
+  fallback: T,
+  clock: TimeoutClock = DEFAULT_CLOCK,
+): Promise<T> {
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
     return work.catch(() => fallback);
   }
   return new Promise<T>((resolve) => {
     let settled = false;
-    const timer = setTimeout(() => {
+    const timer = clock.setTimeout(() => {
       if (settled) return;
       settled = true;
       resolve(fallback);
@@ -88,13 +124,13 @@ function raceWithTimeout<T>(work: Promise<T>, timeoutMs: number, fallback: T): P
       (value) => {
         if (settled) return;
         settled = true;
-        clearTimeout(timer);
+        clock.clearTimeout(timer);
         resolve(value);
       },
       () => {
         if (settled) return;
         settled = true;
-        clearTimeout(timer);
+        clock.clearTimeout(timer);
         resolve(fallback);
       },
     );
@@ -151,6 +187,7 @@ export async function initI18n(
   preferenceOrOptions?: LocalePreference | InitI18nOptions,
   loaderOrOptions?: LocaleLoader | InitI18nOptions,
 ): Promise<UiLocale> {
+  const epoch = ++currentInitEpoch;
   const isOptionsArg = typeof preferenceOrOptions === "object" && preferenceOrOptions !== null;
   const options: InitI18nOptions = isOptionsArg
     ? preferenceOrOptions
@@ -160,6 +197,7 @@ export async function initI18n(
   const loader = typeof loaderOrOptions === "function"
     ? loaderOrOptions
     : options.loader ?? defaultLocaleLoader;
+  const clock = options.clock ?? DEFAULT_CLOCK;
   const explicitPreference = typeof preferenceOrOptions === "string"
     ? normalizeLocalePreference(preferenceOrOptions)
     : null;
@@ -175,7 +213,10 @@ export async function initI18n(
       Promise.resolve().then(() => detector()),
       timeoutMs,
       [],
+      clock,
     );
+    if (epoch !== currentInitEpoch) return getLocale();
+    if (!options.detectSystemLanguages) detectedSystemLanguages = systemLanguages;
     target = resolveLocale("system", systemLanguages);
   } else {
     target = effectivePreference;
@@ -186,17 +227,68 @@ export async function initI18n(
     if (typeof document !== "undefined") document.documentElement.lang = DEFAULT_LOCALE;
     return DEFAULT_LOCALE;
   }
-  try {
-    const dict = await loader(target);
-    if (dict) {
-      setLocaleRuntime(target, dict);
-      if (typeof document !== "undefined") document.documentElement.lang = target;
-      return target;
-    }
-  } catch {
-    // Fall back to English so a missing or unreadable locale chunk never blanks the UI.
+  const dictTimeoutMs = options.dictTimeoutMs ?? LOCALE_DICT_TIMEOUT_MS;
+  const dict = await raceWithTimeout(
+    Promise.resolve().then(() => loader(target)),
+    dictTimeoutMs,
+    null,
+    clock,
+  );
+  if (epoch !== currentInitEpoch) return getLocale();
+  if (dict) {
+    setLocaleRuntime(target, dict);
+    if (typeof document !== "undefined") document.documentElement.lang = target;
+    return target;
   }
   setLocaleRuntime(DEFAULT_LOCALE, null);
   if (typeof document !== "undefined") document.documentElement.lang = DEFAULT_LOCALE;
   return DEFAULT_LOCALE;
+}
+
+/**
+ * Syncs an authenticated AppConfig language preference to the local cache and, if the resolved
+ * language for this device differs from the running page's language, flushes unsent drafts and
+ * reloads once. Skips reload when `?lang=` is set or localStorage cannot persist the value.
+ */
+export async function syncLocaleFromConfig(
+  nextPreference: LocalePreference,
+  options?: SyncLocaleFromConfigOptions,
+): Promise<boolean> {
+  const preference = normalizeLocalePreference(nextPreference);
+  writeCachedLocale(preference, options?.storage);
+
+  if (readUrlLocaleOverride(options?.search) !== null) return false;
+
+  let target: UiLocale;
+  if (preference === "system") {
+    const systemLanguages = options?.detectSystemLanguages
+      ? await raceWithTimeout(
+          Promise.resolve().then(() => options.detectSystemLanguages!()),
+          options.systemLocaleTimeoutMs ?? SYSTEM_LOCALE_TIMEOUT_MS,
+          [],
+          options.clock ?? DEFAULT_CLOCK,
+        )
+      : detectedSystemLanguages ?? await raceWithTimeout(
+          Promise.resolve().then(() => detectSystemLanguages()),
+          options?.systemLocaleTimeoutMs ?? SYSTEM_LOCALE_TIMEOUT_MS,
+          [],
+          options?.clock ?? DEFAULT_CLOCK,
+        );
+    if (!options?.detectSystemLanguages) detectedSystemLanguages = systemLanguages;
+    target = resolveLocale("system", systemLanguages);
+  } else {
+    target = preference;
+  }
+
+  const running = options?.currentLocale ?? getLocale();
+  if (target === running) return false;
+
+  // Guard against reload loops when localStorage is blocked or read-only.
+  if (readRawCachedLocale(options?.storage) !== preference) return false;
+
+  if (isLocaleReloadTriggered()) return false;
+  markLocaleReloadTriggered();
+
+  await flushDraftsAndReload({ flushDrafts: options?.flushDrafts, reload: options?.reload });
+  return true;
 }

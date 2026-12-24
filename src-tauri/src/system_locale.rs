@@ -6,8 +6,11 @@
 //! directly on each load (uncached, so OS changes apply on the next load).
 
 #[tauri::command]
-pub(crate) fn get_system_locale() -> Option<String> {
-    platform_system_locale()
+pub(crate) async fn get_system_locale() -> Option<String> {
+    tokio::task::spawn_blocking(platform_system_locale)
+        .await
+        .ok()
+        .flatten()
 }
 
 #[cfg(target_os = "windows")]

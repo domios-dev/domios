@@ -76,7 +76,7 @@ if (!missionControlPrototype && !isGalleryRoute && !isChatShowcaseRoute && !snak
 // The app releases the boot cover once restored; this bounds a gate or failure that never reports ready.
 setTimeout(releaseBootCover, 10_000);
 
-void initI18n().then(() => {
+void initI18n().catch(() => undefined).then(() => {
   if (detachedAppId) {
     import("./components/Apps/DetachedAppWindow").then(({ DetachedAppWindow }) => {
       ReactDOM.createRoot(root).render(
