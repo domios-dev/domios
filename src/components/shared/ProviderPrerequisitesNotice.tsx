@@ -52,12 +52,12 @@ export function ProviderPrerequisitesNotice({
                   size="compact"
                   variant="ghost"
                   data-testid={`prerequisite-install-link-${item.binary}`}
-                  aria-label={t("Install {binary} from {host}", { binary: item.binary, host: guidance.installHostPath })}
+                  aria-label={t("Install {binary} from {host}", { binary: item.binary, host: guidance.installHostPath ?? "" })}
                   onClick={() => {
                     void nativeBridge.openUrl(guidance.installUrl!);
                   }}
                 >
-                  {t("Install {binary} ({host})", { binary: item.binary, host: guidance.installHostPath })}
+                  {t("Install {binary} ({host})", { binary: item.binary, host: guidance.installHostPath ?? "" })}
                 </Button>
               </div>
             )}

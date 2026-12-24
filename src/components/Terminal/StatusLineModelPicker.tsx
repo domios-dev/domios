@@ -693,7 +693,7 @@ export function ModelPickerPopover({
       )}
       {confirming ? (
         <div className="ct-model-picker__confirm" role="group" aria-label="Confirm restart">
-          <p>{t("Switching restarts this session on {label} and resumes it.", { label: stagedLabel })}</p>
+          <p>{t("Switching restarts this session on {label} and resumes it.", { label: stagedLabel ?? "" })}</p>
           <div className="ct-model-picker__actions">
             <button type="button" className={FOOTER_BUTTON.ghost} onClick={() => { setConfirming(null); setStaged(currentModel ? pickerSelection(descriptor, currentModel, currentEffort, currentServiceTier, currentRuntimeMode) : null); }}>
               Keep current

@@ -24,7 +24,6 @@ export function McpServerEditor({
   const setValue = (at: number, patch: Partial<McpFormValue>) =>
     set({ values: form.values.map((item, i) => i === at ? { ...item, ...patch } : item) });
   const address = form.kind === "address";
-  const noun = address ? "header" : "variable";
 
   return (
     <div role="group" aria-label={form.create ? t("Add MCP server") : t("Edit {name}", { name: form.name })} className="flex min-h-0 flex-col gap-2 overflow-y-auto">

@@ -68,7 +68,8 @@ function outcomeFacts(event: ToolEvent, brief: boolean): ReactElement[] {
   const status = effectiveToolStatus(event);
   const stopKind = intentionalStopKind(event);
   const rawStatus: string | undefined = event.message.toolStatus;
-  const groupedFailureExit = status === "error" && event.exitCode !== undefined;
+  const exitCode = event.exitCode;
+  const groupedFailureExit = status === "error" && exitCode !== undefined;
 
   if (stopKind) {
     facts.push(<span key="interrupted" data-testid="toolcard-stopped">{t(stopKind)}</span>);
@@ -89,16 +90,16 @@ function outcomeFacts(event: ToolEvent, brief: boolean): ReactElement[] {
       <span
         key="exit"
         data-testid="toolcard-exit-code"
-        aria-label={t("Failed, exit code {code}", { code: event.exitCode })}
-        title={t("Failed, exit code {code}", { code: event.exitCode })}
+        aria-label={t("Failed, exit code {code}", { code: exitCode })}
+        title={t("Failed, exit code {code}", { code: exitCode })}
       >
-        {brief ? t("exit {code}", { code: event.exitCode }) : t("failed · exit {code}", { code: event.exitCode })}
+        {brief ? t("exit {code}", { code: exitCode }) : t("failed · exit {code}", { code: exitCode })}
       </span>,
     );
-  } else if (event.exitCode !== undefined) {
+  } else if (exitCode !== undefined) {
     facts.push(
-      <span key="exit" data-testid="toolcard-exit-code" aria-label={t("Exit code {code}", { code: event.exitCode })} title={t("Exit code {code}", { code: event.exitCode })}>
-        {t("exit {code}", { code: event.exitCode })}
+      <span key="exit" data-testid="toolcard-exit-code" aria-label={t("Exit code {code}", { code: exitCode })} title={t("Exit code {code}", { code: exitCode })}>
+        {t("exit {code}", { code: exitCode })}
       </span>,
     );
   }

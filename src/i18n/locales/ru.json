@@ -2255,16 +2255,16 @@
   },
   "plurals": {
     "Fold {count} queued": {
-      "one": "",
-      "few": "",
-      "many": "",
-      "other": ""
+      "one": "Свернуть {count} в очереди",
+      "few": "Свернуть {count} в очереди",
+      "many": "Свернуть {count} в очереди",
+      "other": "Свернуть {count} в очереди"
     },
     "Live · {count} reflexes today": {
-      "one": "",
-      "few": "",
-      "many": "",
-      "other": ""
+      "one": "Активен · {count} рефлекс сегодня",
+      "few": "Активен · {count} рефлекса сегодня",
+      "many": "Активен · {count} рефлексов сегодня",
+      "other": "Активен · {count} рефлекса сегодня"
     },
     "Showing the first 32 images. {count} additional images were omitted.": {
       "one": "Показаны первые 32 изображения. Ещё {count} изображение скрыто.",
@@ -2274,15 +2274,15 @@
     },
     "Stop and send {count} queued messages (Esc)": {
       "one": "Остановить и отправить сообщение из очереди (Esc)",
-      "few": "",
-      "many": "",
-      "other": ""
+      "few": "Остановить и отправить {count} сообщения из очереди (Esc)",
+      "many": "Остановить и отправить {count} сообщений из очереди (Esc)",
+      "other": "Остановить и отправить {count} сообщения из очереди (Esc)"
     },
     "Stop the agent and send {count} queued messages": {
       "one": "Остановить агента и отправить сообщение из очереди",
-      "few": "",
-      "many": "",
-      "other": ""
+      "few": "Остановить агента и отправить {count} сообщения из очереди",
+      "many": "Остановить агента и отправить {count} сообщений из очереди",
+      "other": "Остановить агента и отправить {count} сообщения из очереди"
     },
     "files": {
       "one": "файл",
@@ -2303,16 +2303,16 @@
       "other": "{count} действия"
     },
     "{count} background work": {
-      "one": "",
-      "few": "",
-      "many": "",
-      "other": ""
+      "one": "{count} фоновая задача",
+      "few": "{count} фоновые задачи",
+      "many": "{count} фоновых задач",
+      "other": "{count} фоновые задачи"
     },
     "{count} blueprints": {
-      "one": "",
-      "few": "",
-      "many": "",
-      "other": ""
+      "one": "{count} сценарий",
+      "few": "{count} сценария",
+      "many": "{count} сценариев",
+      "other": "{count} сценария"
     },
     "{count} commands": {
       "one": "{count} команда",
@@ -2321,16 +2321,16 @@
       "other": "{count} команды"
     },
     "{count} crons": {
-      "one": "",
-      "few": "",
-      "many": "",
-      "other": ""
+      "one": "{count} расписание",
+      "few": "{count} расписания",
+      "many": "{count} расписаний",
+      "other": "{count} расписания"
     },
     "{count} delayed messages": {
-      "one": "",
-      "few": "",
-      "many": "",
-      "other": ""
+      "one": "{count} отложенное сообщение",
+      "few": "{count} отложенных сообщения",
+      "many": "{count} отложенных сообщений",
+      "other": "{count} отложенных сообщения"
     },
     "{count} lines": {
       "one": "{count} строка",
@@ -2345,16 +2345,16 @@
       "other": "{count} сообщения ждут запуска этой вкладки."
     },
     "{count} more queued": {
-      "one": "",
-      "few": "",
-      "many": "",
-      "other": ""
+      "one": "Ещё {count} в очереди",
+      "few": "Ещё {count} в очереди",
+      "many": "Ещё {count} в очереди",
+      "other": "Ещё {count} в очереди"
     },
     "{count} need attention": {
-      "one": "",
-      "few": "",
-      "many": "",
-      "other": ""
+      "one": "{count} требует внимания",
+      "few": "{count} требуют внимания",
+      "many": "{count} требуют внимания",
+      "other": "{count} требуют внимания"
     },
     "{count} results": {
       "one": "{count} результат",
@@ -2363,10 +2363,10 @@
       "other": "{count} результата"
     },
     "{count} working": {
-      "one": "",
-      "few": "",
-      "many": "",
-      "other": ""
+      "one": "{count} работает",
+      "few": "{count} работают",
+      "many": "{count} работают",
+      "other": "{count} работают"
     }
   }
 }
