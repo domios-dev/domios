@@ -4,17 +4,14 @@ export type ControlLoopMode = import("../../../gen/ControlLoopMode").ControlLoop
 
 export type CuratorRound = PlanHydrated<Pick<import("../../../gen/CuratorRound").CuratorRound, Extract<keyof import("../../../gen/CuratorRound").CuratorRound, "number" | "started_at" | "ended_at" | "outcome" | "summary" | "next_delay_secs" | "reason" | "learnings" | "save_id">>, "number" | "started_at" | "ended_at" | "outcome" | "summary" | "next_delay_secs" | "reason" | "learnings" | "save_id", "ended_at" | "save_id">;
 
-export type PlanSummaryControlLoop = {
-  mode: ControlLoopMode;
-  next_at: number | null;
+export type PlanSummaryControlLoop = import("../../../gen/PlanSummaryControlLoop").PlanSummaryControlLoop;
+
+export type PlanControlLoop = Omit<PlanSummaryControlLoop, "running" | "suspended_reason" | "fallback_reason" | "schedule_error" | "status_reason"> & {
   running?: (Pick<import("../../../gen/CuratorRun").CuratorRun, "number"> & Partial<Omit<import("../../../gen/CuratorRun").CuratorRun, "number">>) | null;
   suspended_reason?: string | null;
   fallback_reason: string | null;
   schedule_error?: string | null;
   status_reason?: string | null;
-};
-
-export type PlanControlLoop = PlanSummaryControlLoop & {
   manual_run_requested?: boolean;
   heartbeat_interval_secs?: number | null;
   last_round?: CuratorRound | null;

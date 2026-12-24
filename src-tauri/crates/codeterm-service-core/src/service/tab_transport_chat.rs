@@ -678,6 +678,7 @@ impl ServiceContext {
             None,
         );
         self.orchestration().bind_planner_session(tab_id)?;
+        self.request_curator_reconcile_for_tab(tab_id);
         self.wake_user_owner_on_state_change(tab_id);
         Ok(nonce)
     }

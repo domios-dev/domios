@@ -245,9 +245,7 @@ async fn run_curator_event_loop(
                         pending.insert(id.to_string());
                     }
                 }
-                SystemEvent::MuxStateChanged | SystemEvent::ContributionsChanged { .. } => {
-                    pending.extend(plans.iter().cloned())
-                }
+                SystemEvent::ContributionsChanged { .. } => pending.extend(plans.iter().cloned()),
                 SystemEvent::Generic { event_type, .. }
                     if event_type.starts_with("notification")
                         || event_type == "cron-run-finished" =>

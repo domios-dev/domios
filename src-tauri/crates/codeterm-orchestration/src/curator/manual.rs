@@ -82,7 +82,7 @@ impl CuratorManualExt for ServiceContext {
         self.reconcile_curator_id(plan_id, now)
             .map_err(|error| error.to_string())?;
         self.emit_committed_plan_changed(&plan_id);
-        let state = self.control_loop_show(plan_id)?;
+        let state = super::project_control_loop(self, plan_id, now)?;
         if state.fallback_reason == Some(CuratorFailure::ScheduleCreateFailed) {
             return Err(format!(
                 "{}. {}",
