@@ -502,16 +502,27 @@ impl CuratorSchedulingExt for ServiceContext {
                         }
                     }
                 }
-                if let Some(tab) = round.tab_id.as_deref() {
-                    super::recovery::recover_pad(self, &plan.id, tab, now)?;
-                    if self.mux.read().get_tab(tab).is_some() {
-                        super::recovery::close_orphan(self, &plan.id, tab)?;
+                let cleanup_error = if let Some(tab) = round.tab_id.as_deref() {
+                    match super::recovery::recover_pad_without_emit(self, &plan.id, tab, now) {
+                        Ok(_) => {
+                            if self.mux.read().get_tab(tab).is_some() {
+                                super::recovery::close_orphan(self, &plan.id, tab).err()
+                            } else {
+                                None
+                            }
+                        }
+                        Err(error) => Some(error),
                     }
-                }
+                } else {
+                    None
+                };
                 self.journal_curator(&plan.id, &round);
                 self.emit_committed_plan_changed(&plan.id);
                 self.events
                     .publish_internal("curator-reconcile", json!({"plan_id":plan.id}));
+                if let Some(error) = cleanup_error {
+                    return Err(error);
+                }
                 return Ok(());
             }
         }

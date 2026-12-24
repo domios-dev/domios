@@ -97,6 +97,12 @@ impl CuratorEventsExt for ServiceContext {
                         let mut updates = Vec::with_capacity(batch.len());
                         for id in batch {
                             if let Err(error) = worker.reconcile_curator_id(&id, now) {
+                                #[cfg(test)]
+                                super::reconciliation::test_boundary::record_error(
+                                    &worker,
+                                    &id,
+                                    &error.to_string(),
+                                );
                                 log::error!("[curator] reconcile {id}: {error}");
                             }
                             let deadline = match worker.plan_store.curator_authority_projection(&id)
@@ -300,7 +306,7 @@ impl CuratorEventsExt for ServiceContext {
             Err(error) => return Err(error),
         };
         let plan = read.metadata();
-        let orphans: Vec<String> = self
+        let orphan_candidates: Vec<_> = self
             .mux
             .read()
             .all_tabs()
@@ -308,15 +314,21 @@ impl CuratorEventsExt for ServiceContext {
                 tab.role_profile.as_deref() == Some("curator")
                     && tab.team_id == plan.team_id
                     && tab.team_id.is_some()
-                    && !self
-                        .ext_or_init(super::recovery::PendingFinish::default)
-                        .0
-                        .lock()
-                        .contains(&tab.id)
-                    && !self.run_watcher.owns_cron_cleanup_for_tab(tab)
                     && super::recovery::is_orphan(plan.control_loop.running.as_ref(), &tab.id)
             })
-            .map(|tab| tab.id.clone())
+            .cloned()
+            .collect();
+        let pending_finish = self.ext_or_init(super::recovery::PendingFinish::default);
+        let orphans: Vec<String> = orphan_candidates
+            .into_iter()
+            .filter(|tab| {
+                !pending_finish.0.lock().contains(&tab.id)
+                    && (!self.run_watcher.owns_cron_cleanup_for_tab(tab)
+                        || self
+                            .run_watcher
+                            .can_recover_curator_close_for_tab(self, tab))
+            })
+            .map(|tab| tab.id)
             .collect();
         for tab in orphans {
             super::recovery::recover_pad(self, id, &tab, now)

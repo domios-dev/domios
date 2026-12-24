@@ -158,6 +158,73 @@ impl RunWatcherRegistry {
             .map_err(CronCommitError::Refused)
     }
 
+    /// True when `tab` is owned by `cron_cleanup` for a Curator run whose
+    /// terminal state is already settled (`Cancelled` or proven terminal
+    /// collision) and no active finalizer, release, or allocation owns it, so
+    /// orphan reconciliation can retry `close_orphan` -> `recover_curator_close`.
+    pub fn can_recover_curator_close_for_tab(
+        &self,
+        svc: &ServiceContext,
+        tab: &crate::multiplexer::types::Tab,
+    ) -> bool {
+        let Some(owner) = self.cron_cleanup_owner_for_tab(tab) else {
+            return false;
+        };
+        let Some(cron) = svc.try_ext::<crate::CronState>() else {
+            return false;
+        };
+        let Some(record) = self
+            .cron_record(owner.job_id(), owner.run_id())
+            .filter(|record| {
+                record.owner.as_ref().is_some_and(|captured| {
+                    captured.tab == owner.tab_id()
+                        && captured.nonce.as_deref() == owner.nonce()
+                        && captured.pty.as_deref() == owner.pty_id()
+                        && captured
+                            .nonce
+                            .as_ref()
+                            .is_some_and(|nonce| !nonce.is_empty())
+                })
+            })
+        else {
+            return false;
+        };
+        let (job, run) = (&record.job, &record.run);
+        if self.cron_allocation_pending(job, run) {
+            return false;
+        }
+        let key = (job.clone(), run.clone());
+        let finalizing = self
+            .cron_finalizers
+            .lock()
+            .get(&key)
+            .is_some_and(|finalizer| finalizer.running.load(Ordering::Acquire));
+        if finalizing || self.cron_recovery.lock().releasing.contains(&key) {
+            return false;
+        }
+        let store = cron.lock();
+        if store.scheduler_unavailable()
+            || !store.get(job).is_some_and(|job| job.is_plan_control_loop())
+            || store.run_is_active(job, run)
+        {
+            return false;
+        }
+        if store.run_is_cancelled(job, run) {
+            return true;
+        }
+        let terminal_collision = (record.phase == Phase::FinishPending
+            || (record.phase == Phase::Unknown && record.unknown_at == Some(Phase::FinishPending)))
+            && record.intent.is_some()
+            && record.proof.is_none()
+            && record.plan.is_none()
+            && record.delivery.is_none();
+        terminal_collision
+            && store.run_receipt(job, run).is_some_and(|receipt| {
+                receipt.finished_at.is_some() && receipt.tab_id.as_deref() == Some(owner.tab_id())
+            })
+            && proof(&store, job, run).is_some()
+    }
+
     pub(crate) fn recover_curator_close(
         &self,
         svc: &ServiceContext,
