@@ -488,8 +488,7 @@ export function reconcileSends(
   const sendsById = new Map(sends.map(send => [send.id, send]));
   const precedesCurrentWindow = (send: ChatSend, ownBoundary: SendEchoBoundary | undefined): boolean => {
     const liveUnbounded = send.echoBoundary == null && send.matchedRow == null && send.echo == null
-      && !send.delivered && !send.uncertain && !send.unconfirmed && send.echoEligible !== false
-      && !send.hostTimed;
+      && !send.delivered && !send.uncertain && !send.unconfirmed && send.echoEligible !== false;
     if (send.held || liveUnbounded) return false;
     if (windowStart != null) {
       if (send.matchedRow != null && claimPrecedesWindow(send, authority, rows, windowStart, boundaryIndex)) return true;

@@ -1078,18 +1078,22 @@ function rowTimeMs(row: NormalizedChatMessage): number | null {
 
 /** Boundary of loaded own-session history while older history of it is still unloaded. */
 function unloadedHistoryWindow(
-  state: TranscriptState, rows: readonly NormalizedChatMessage[],
+  state: TranscriptState,
+  rows: readonly NormalizedChatMessage[],
+  unplaced?: ReadonlySet<string>,
+  providerSlots?: ReadonlyMap<string, string>,
 ): UnloadedHistoryWindow | null {
   const session = state.authority?.sourceSessionId;
   const backfillCursor = transcriptBackfillCursor(state);
   const hasCurrentGap = rows.some(row => row.timelineMarker?.kind === "history_gap" && row.timelineMarker.cursor !== "archived_visit");
   if (session == null || ((backfillCursor ?? 0) <= 0 && state.evictedOlder === 0 && !hasCurrentGap)) return null;
-  const ranged = state.segments.filter(segment => segment.range != null);
+  const ranged = state.segments.filter(segment => segment.range != null && !segment.shed);
   const held = ranged.length > 0 ? segmentRowIds(ranged) : null;
   let oldest: number | null = null;
   let hasOwnRow = false;
   for (const row of rows) {
     if (row.sourceSessionId !== session || row.archivedSourceItemId != null || row.inheritedFromSessionId != null) continue;
+    if (unplaced?.has(providerSlots?.get(row.id) ?? row.id)) continue;
     if (held && !held.has(row.id) && !(row.runtimeSourceItemId && held.has(row.runtimeSourceItemId))) continue;
     hasOwnRow = true;
     const at = rowTimeMs(row);
@@ -1153,8 +1157,8 @@ export function projectTranscript(
       for (const row of segment.rows) rowStarts.set(row.id, Math.min(rowStarts.get(row.id) ?? Infinity, segment.range.start));
     }
   }
-  const unloadedWindow = sends.length > 0 ? unloadedHistoryWindow(state, committedRows) : null;
   const unplaced = unplacedLiveRows(state, routedTwins);
+  const unloadedWindow = sends.length > 0 ? unloadedHistoryWindow(state, committedRows, unplaced, providerSlots) : null;
   const keepUnplaced = unplaced.size === 0 ? [] : sends.filter(send =>
     send.held === true
     || (!send.routed && (send.delivered !== true || send.unconfirmed === true)

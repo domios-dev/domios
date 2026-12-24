@@ -88,6 +88,7 @@ test("settled and unresolved sends from unloaded pages/epochs stay outside until
       id: "send-day3-failed",
       content: "failed yesterday",
       sentAtMs: day3Old + 5_000,
+      flowAtMs: day3Old + 5_000,
       echoEligible: false,
       echoBoundary: { sourceSessionId: "claude-epoch-3", sessionBindingNonce: "launch-day3", lastRowId: "claude-prev", endOffset: 12_000 },
     },
