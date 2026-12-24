@@ -4,7 +4,7 @@ export type PlanProjectionView = import("../../../gen/PlanViewProjection").PlanV
 export type PlanTaskMetadata = import("../../../gen/PlanTaskMetadata").PlanTaskMetadata;
 export type PlanRead = import("../../../gen/PlanView").PlanView;
 export type PlanSummaryRead = Omit<import("../../../gen/PlanSummaryView").PlanSummaryView, "control_loop"> & {
-  control_loop?: import("./planControlLoop").PlanSummaryControlLoop | null;
+  control_loop?: import("./planControlLoop").PlanSummaryControlLoop;
 };
 export type PlanDetailedRead = import("../../../gen/PlanDetailedView").PlanDetailedView;
 export type PlanChatRead = import("../../../gen/ChatPlanRead").ChatPlanRead;
