@@ -5,6 +5,7 @@ import {
   DEFAULT_LOCALE,
   DEFAULT_LOCALE_PREFERENCE,
   LOCALE_STORAGE_KEY,
+  SYSTEM_LOCALE_TIMEOUT_MS,
   applyLocaleChange,
   formatDateTime,
   formatNumber,
@@ -254,6 +255,40 @@ describe("i18n runtime, fallback, context, plurals, and lazy loading", () => {
     expect(loader).not.toHaveBeenCalled();
     // Stored preference is never overwritten by the URL override.
     expect(map.get(LOCALE_STORAGE_KEY)).toBe("ru");
+  });
+
+  it("falls back to English within a short bound when get_system_locale rejects or never answers", async () => {
+    const loader = vi.fn(async () => ruDict);
+
+    const rejected = await initI18n("system", {
+      loader,
+      detectSystemLanguages: () => Promise.reject(new Error("native ipc closed")),
+    });
+    expect(rejected).toBe("en");
+    expect(getLocale()).toBe("en");
+    expect(loader).not.toHaveBeenCalled();
+
+    vi.useFakeTimers();
+    try {
+      let settled: string | null = null;
+      const pending = initI18n("system", {
+        loader,
+        detectSystemLanguages: () => new Promise<readonly string[]>(() => {}),
+      }).then((result) => {
+        settled = result;
+        return result;
+      });
+
+      await vi.advanceTimersByTimeAsync(SYSTEM_LOCALE_TIMEOUT_MS - 1);
+      expect(settled).toBeNull();
+
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await pending).toBe("en");
+      expect(getLocale()).toBe("en");
+      expect(loader).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("cleaned ru.json has no anonymous placeholders, no fragment keys, and honors DEVELOPER.md terminology", () => {

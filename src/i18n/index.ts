@@ -63,11 +63,42 @@ export type { LocaleDictionary, LocalePreference, PluralForms, TranslationParams
 export type LocaleLoader = (locale: UiLocale) => Promise<LocaleDictionary | null>;
 export type SystemLanguagesDetector = () => Promise<readonly string[]> | readonly string[];
 
+export const SYSTEM_LOCALE_TIMEOUT_MS = 500;
+
 export interface InitI18nOptions {
   loader?: LocaleLoader;
   storage?: Pick<Storage, "getItem"> | null;
   search?: string | null;
   detectSystemLanguages?: SystemLanguagesDetector;
+  systemLocaleTimeoutMs?: number;
+}
+
+function raceWithTimeout<T>(work: Promise<T>, timeoutMs: number, fallback: T): Promise<T> {
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    return work.catch(() => fallback);
+  }
+  return new Promise<T>((resolve) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      resolve(fallback);
+    }, timeoutMs);
+    work.then(
+      (value) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(value);
+      },
+      () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(fallback);
+      },
+    );
+  });
 }
 
 const defaultLocaleLoader: LocaleLoader = async (locale) => {
@@ -139,12 +170,12 @@ export async function initI18n(
   let target: UiLocale;
   if (effectivePreference === "system") {
     const detector = options.detectSystemLanguages ?? detectSystemLanguages;
-    let systemLanguages: readonly string[] = [];
-    try {
-      systemLanguages = await detector();
-    } catch {
-      systemLanguages = [];
-    }
+    const timeoutMs = options.systemLocaleTimeoutMs ?? SYSTEM_LOCALE_TIMEOUT_MS;
+    const systemLanguages = await raceWithTimeout(
+      Promise.resolve().then(() => detector()),
+      timeoutMs,
+      [],
+    );
     target = resolveLocale("system", systemLanguages);
   } else {
     target = effectivePreference;
