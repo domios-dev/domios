@@ -5,6 +5,7 @@ import { mcpServerMeta, mcpStatusLabel, type McpServerStatus } from "./mcpModel"
 import { McpServerSettings } from "./McpServerSettings";
 import type { McpConfigState } from "./useMcpConfig";
 import type { useSessionMcp } from "./useSessionMcp";
+import { t } from "../../i18n";
 
 function statusToneClass(status: McpServerStatus | undefined): string {
   if (status === "failed") return "text-[var(--ct-err)] font-medium";
@@ -35,7 +36,7 @@ export function McpServerRow({
   const status: McpServerStatus | undefined = live?.status ?? (entry && !entry.enabled ? "disabled" : undefined);
   const statusLabel = status
     ? mcpStatusLabel(status)
-    : mcp.snapshot?.available ? "Not loaded" : null;
+    : mcp.snapshot?.available ? t("Not loaded") : null;
   const liveDisabled = live?.status === "disabled";
   const fileDisabled = entry?.enabled === false;
   const meta = live ? mcpServerMeta(live) : entry ? `${mcpScopeLabel(entry.scope)}, ${entry.transport}` : null;
@@ -72,25 +73,25 @@ export function McpServerRow({
           <p className="text-[11px] text-[var(--ct-err)] break-words [overflow-wrap:anywhere]">{live.error}</p>
         )}
       </div>
-      <div role="group" aria-label={`Controls for ${name}`} className="flex shrink-0 items-center gap-1">
+      <div role="group" aria-label={t("Controls for {name}", { name })} className="flex shrink-0 items-center gap-1">
         {live?.canSignIn && (
-          <Button variant="ghost" size="compact" disabled={!canMutate} aria-label={`Sign in to ${name}`} onClick={() => onSignIn(name)}>
-            {pending === "signIn" ? "Opening..." : "Sign in"}
+          <Button variant="ghost" size="compact" disabled={!canMutate} aria-label={t("Sign in to {name}", { name })} onClick={() => onSignIn(name)}>
+            {pending === "signIn" ? t("Opening...") : t("Sign in")}
           </Button>
         )}
         {live?.canReconnect && (
-          <Button variant="ghost" size="compact" disabled={!canMutate} aria-label={`Reconnect ${name}`} onClick={() => mcp.reconnect(name)}>
-            {pending === "reconnect" ? "Reconnecting..." : "Reconnect"}
+          <Button variant="ghost" size="compact" disabled={!canMutate} aria-label={t("Reconnect {name}", { name })} onClick={() => mcp.reconnect(name)}>
+            {pending === "reconnect" ? t("Reconnecting...") : t("Reconnect")}
           </Button>
         )}
         {retry && (
-          <Button variant="ghost" size="compact" disabled={!canMutate} aria-label={`Retry ${name}`} title="Restarts the MCP servers" onClick={mcp.reload}>
+          <Button variant="ghost" size="compact" disabled={!canMutate} aria-label={t("Retry {name}", { name })} title={t("Restarts the MCP servers")} onClick={mcp.reload}>
             Retry
           </Button>
         )}
         {live?.canToggle && (
-          <Button variant="ghost" size="compact" disabled={!canMutate} aria-label={`${liveDisabled ? "Enable" : "Disable"} ${name}`} onClick={() => mcp.toggle(name, liveDisabled)}>
-            {pending === "toggle" ? "Updating..." : liveDisabled ? "Enable" : "Disable"}
+          <Button variant="ghost" size="compact" disabled={!canMutate} aria-label={liveDisabled ? t("Enable {name}", { name }) : t("Disable {name}", { name })} onClick={() => mcp.toggle(name, liveDisabled)}>
+            {pending === "toggle" ? t("Updating...") : liveDisabled ? t("Enable") : t("Disable")}
           </Button>
         )}
         {fileToggle && (
@@ -98,14 +99,14 @@ export function McpServerRow({
             variant="ghost"
             size="compact"
             disabled={config.busy}
-            aria-label={`${fileDisabled ? "Enable" : "Disable"} ${name}`}
+            aria-label={fileDisabled ? t("Enable {name}", { name }) : t("Disable {name}", { name })}
             onClick={() => void config.preview({ kind: "enable", scope: fileToggle.scope, name, enabled: fileDisabled })}
           >
-            {fileDisabled ? "Enable" : "Disable"}
+            {fileDisabled ? t("Enable") : t("Disable")}
           </Button>
         )}
         {entry && (
-          <Button variant="ghost" size="compact" aria-expanded={open} aria-label={`Details of ${name}`} onClick={() => setOpen((value) => !value)}>
+          <Button variant="ghost" size="compact" aria-expanded={open} aria-label={t("Details of {name}", { name })} onClick={() => setOpen((value) => !value)}>
             Details
           </Button>
         )}

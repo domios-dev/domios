@@ -66,6 +66,7 @@ const ctxKey = (k, ctx) => (ctx ? `${k}@@${ctx}` : k);
 const allFiles = [
   ...walk(path.join(REPO_ROOT, "src")),
   ...walk(path.join(REPO_ROOT, "packages/chat-ui/src")),
+  ...walk(path.join(REPO_ROOT, "plugins/analytics/ui/src")),
 ];
 const targetFiles = args.scope
   ? allFiles.filter((f) => path.relative(REPO_ROOT, f).replace(/\\/g, "/").includes(args.scope))

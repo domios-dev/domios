@@ -1,6 +1,7 @@
 import type { GraphWorkerInfo } from "../../lib/types";
 import { isTerminalWorkerStatus } from "../AgentRun/workerEmptyState";
 import { formatDuration } from "../../lib/timeLabels";
+import { msg, t } from "../../i18n";
 
 export function workerFailureReason(worker: GraphWorkerInfo): string | null {
   if (worker.extraction_retry?.reason) return worker.extraction_retry.reason;
@@ -10,8 +11,8 @@ export function workerFailureReason(worker: GraphWorkerInfo): string | null {
     return (
       worker.report ??
       (worker.status === "orphaned"
-        ? "worker orphaned; end time unknown"
-        : "failure reason unavailable")
+        ? t("worker orphaned; end time unknown")
+        : t("failure reason unavailable"))
     );
   }
   return null;
@@ -28,26 +29,26 @@ export function workerAgentKind(worker: GraphWorkerInfo): MemoryAgentKind {
 export function workerTaskLabel(worker: GraphWorkerInfo, title?: string): string {
   switch (workerAgentKind(worker)) {
     case "extraction":
-      return title ? `Extract knowledge from ${title}` : "Extract knowledge from a saved memory";
+      return title ? t("Extract knowledge from {title}", { title }) : t("Extract knowledge from a saved memory");
     case "dreaming":
-      return "Consolidate memories and write a dream diary";
+      return t("Consolidate memories and write a dream diary");
     default:
-      return worker.intent.replace(/[_:]+/g, " ").trim() || "Memory task";
+      return worker.intent.replace(/[_:]+/g, " ").trim() || t("Memory task");
   }
 }
 
 export function workerOutcome(worker: GraphWorkerInfo): string {
-  if (["error", "failed"].includes(worker.status)) return "Failed";
-  if (["hard_timeout", "timeout", "timed_out"].includes(worker.status)) return "Timed out";
-  if (worker.status === "cancelled") return "Cancelled";
-  if (worker.status === "orphaned") return "Interrupted";
+  if (["error", "failed"].includes(worker.status)) return msg("Failed");
+  if (["hard_timeout", "timeout", "timed_out"].includes(worker.status)) return msg("Timed out");
+  if (worker.status === "cancelled") return msg("Cancelled");
+  if (worker.status === "orphaned") return msg("Interrupted");
   if (!isTerminalWorkerStatus(worker.status))
-    return worker.status === "starting" ? "Starting" : "Running";
-  if (worker.finalization?.state === "failed") return "Diary failed";
-  if (worker.finalization?.state === "partial") return "Diary incomplete";
+    return worker.status === "starting" ? msg("Starting") : msg("Running");
+  if (worker.finalization?.state === "failed") return msg("Diary failed");
+  if (worker.finalization?.state === "partial") return msg("Diary incomplete");
   if (workerAgentKind(worker) === "dreaming" && worker.finalization?.state !== "succeeded")
-    return "Unverified";
-  return worker.status === "done" ? "Completed" : worker.status;
+    return msg("Unverified");
+  return worker.status === "done" ? msg("Completed") : worker.status;
 }
 
 export function workerNeedsAttention(worker: GraphWorkerInfo): boolean {
@@ -79,13 +80,13 @@ export function workerDurationMs(worker: GraphWorkerInfo, now: number): number |
 }
 
 export function formatWorkerTime(ms: number | null): string {
-  return ms === null ? "unknown" : formatDuration(ms);
+  return ms === null ? t("unknown") : formatDuration(ms);
 }
 
 export function workerTimeLabels(worker: GraphWorkerInfo, now: number) {
   return {
-    age: `Age ${formatWorkerTime(now - worker.spawned_at)}`,
-    duration: `Duration ${formatWorkerTime(workerDurationMs(worker, now))}`,
+    age: t("Age {time}", { time: formatWorkerTime(now - worker.spawned_at) }),
+    duration: t("Duration {time}", { time: formatWorkerTime(workerDurationMs(worker, now)) }),
   };
 }
 

@@ -1,4 +1,5 @@
 import { useEffect, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { t } from "@codeterm/chat-core";
 import type { ViewportBox, ViewportTransform } from "@codeterm/canvas-camera";
 import { CANVAS_BOTTOM_BAR_HEIGHT, CANVAS_BOTTOM_BAR_OFFSET, CanvasToolbar } from "./CanvasToolbar";
 import { canvasPanCursor } from "./canvasPanModel";
@@ -22,8 +23,8 @@ export function ZoomCanvas({
   onNavigate,
   onSelect,
   wheelBehavior = "zoom",
-  fitLabel = "Fit all",
-  resetLabel = "Reset to 100%",
+  fitLabel = t("Fit all"),
+  resetLabel = t("Reset to 100%"),
   toolbar = "floating",
   toolbarLabel,
   toolbarAgentId,
@@ -137,7 +138,7 @@ export function ZoomCanvas({
       appearance="floating"
       placement="bottom"
       floating
-      label={toolbarLabel ?? "Board tools"}
+      label={toolbarLabel ?? t("Board tools")}
       dataAgentId={toolbarAgentId}
       tools={renderBottomTools?.({ spaceHeld })}
       zoomPercent={scalePercent}
@@ -156,7 +157,7 @@ export function ZoomCanvas({
     <CanvasToolbar
       appearance={toolbar === "header" ? "inline" : "floating"}
       floating={toolbar !== "header"}
-      label={toolbarLabel ?? "Canvas zoom controls"}
+      label={toolbarLabel ?? t("Canvas zoom controls")}
       fitLabel={fitLabel}
       actualSizeLabel={resetLabel}
       fitPressed={mode === "fit"}
@@ -190,6 +191,7 @@ export function ZoomCanvas({
         {...interactions}
         role="region"
         aria-label="Zoomable canvas"
+        data-zoomable-canvas=""
         tabIndex={0}
         data-fullscreen-autofocus=""
         data-canvas-pan={panMode}

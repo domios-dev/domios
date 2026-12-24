@@ -7,6 +7,7 @@ import { ProviderGlyph } from "../ProviderGlyph";
 import { Button } from "../shared/Button";
 import type { EmptyPaneCandidate } from "./emptyMainPaneModel";
 import "./emptyMainPane.css";
+import { t } from "../../i18n";
 
 export interface EmptyMainPaneProps {
   candidates: readonly EmptyPaneCandidate[];
@@ -62,13 +63,13 @@ export function EmptyMainPane({ candidates, tabs, onOpenTab, onPlaceTab }: Empty
             </p>
             <ul aria-labelledby={listLabelId}>
               {rows.map(({ candidate, tab }) => {
-                const title = tab.title || "Untitled tab";
+                const title = tab.title || t("Untitled tab");
                 return (
                   <li key={candidate.tabId}>
                     <button
                       type="button"
                       className="empty-main-pane-row"
-                      aria-label={`Show ${title} here`}
+                      aria-label={t("Show {title} here", { title })}
                       onClick={() => onPlaceTab(candidate.workspaceId, candidate.tabId)}
                     >
                       <PaneTabIcon tab={tab} />

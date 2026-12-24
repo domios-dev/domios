@@ -69,6 +69,7 @@ import { openLockedPlans } from "../billing/freeLimitGate";
 import { useTabLock } from "../billing/useTabLock";
 import { lockedDimClass } from "../billing/freeLimitModel";
 import { requestTabPrewarm, TAB_PREWARM_HOVER_DWELL_MS } from "../../hooks/terminal/tabPrewarmIntent";
+import { t, tp } from "../../i18n";
 
 interface TabItemProps {
   tab: Tab;
@@ -127,8 +128,9 @@ export interface AttachmentToggle {
 }
 
 function AttachmentToggleButton({ toggle }: { toggle: AttachmentToggle }) {
-  const noun = toggle.count === 1 ? "1 surface" : `${toggle.count} surfaces`;
-  const label = toggle.collapsed ? `Show ${noun}` : `Hide ${noun}`;
+  const label = toggle.collapsed
+    ? tp("Show {count} surface", "Show {count} surfaces", toggle.count, { count: toggle.count })
+    : tp("Hide {count} surface", "Hide {count} surfaces", toggle.count, { count: toggle.count });
   return (
     <button
       type="button"
@@ -186,7 +188,7 @@ function GroupCollapseChevron({
       }}
       touchMode={touchMode}
       className="shrink-0"
-      title={collapsed ? "Expand orchestration" : "Collapse orchestration"}
+      title={collapsed ? t("Expand orchestration") : t("Collapse orchestration")}
       expanded={!collapsed}
     />
   );
@@ -308,7 +310,7 @@ function TabItemInner({
   // useTabProvider already subscribes to the descriptor cache, so this read
   // re-resolves with it — the menu needs the models the glyph does not.
   const descriptor = getAgentDescriptor(tab.agent_type);
-  const providerName = provider?.displayName || "Agent";
+  const providerName = provider?.displayName || t("Agent");
   const restoreFailure = restoreFailurePresentation(
     {
       bootStage: tab.boot_stage,
@@ -320,7 +322,7 @@ function TabItemInner({
   );
   // The first-run marker lives in the description field; it is an internal flag, not text to show.
   const description = isFirstRunGeneralTab(tab)
-    ? (observedMachine || tab.remote_peer_id ? null : "Choose your General Agent")
+    ? (observedMachine || tab.remote_peer_id ? null : t("Choose your General Agent"))
     : tab.description ?? null;
   const canonicalTitle = displayTitleForTab(tab);
   // Under its owner a surface needs no owner prefix ("Browser", not "Lumiere's Browser"); elsewhere it keeps it.
@@ -349,13 +351,13 @@ function TabItemInner({
   const labelledWorker = tab.role === "Worker" && Boolean(tab.role_label?.trim());
   const offlineMember = Boolean(tab.remote_team_member) && remote?.connection === "offline";
   const activityDescription = offlineMember
-    ? ["Offline", description?.trim()].filter(Boolean).join(" · ")
+    ? [t("Offline"), description?.trim()].filter(Boolean).join(" · ")
     : hasAgent && tabState.phase === "compacting"
     ? tabState.label
     : backgroundLabel
-      ? `Idle · ${backgroundLabel}`
+      ? t("Idle · {label}", { label: backgroundLabel })
       : labelledWorker ? null : description;
-  const rowText = tabRowText({ title: displayTitle, description: activityDescription && MACHINE_HANDLE.test(activityDescription.trim()) ? null : activityDescription, typeLabel: listedGeneral ? (remote ? machine ?? null : "General agent") : roleShield });
+  const rowText = tabRowText({ title: displayTitle, description: activityDescription && MACHINE_HANDLE.test(activityDescription.trim()) ? null : activityDescription, typeLabel: listedGeneral ? (remote ? machine ?? null : t("General agent")) : roleShield });
   const isSubTab =
     !anchorsTeam(tab) && (Boolean(tab.parent_tab_id) || (tab.depth ?? 0) > 0);
   const [editing, setEditing] = useState(false);
@@ -441,7 +443,7 @@ function TabItemInner({
   const menuEntries = remote && remoteClose?.disabled && remoteClose.reason
     ? unavailableTabMenu(standardMenu, remoteClose.reason, { allowClose: false })
     : readOnly
-      ? unavailableTabMenu(standardMenu, "Open this tab to use its actions.", {
+      ? unavailableTabMenu(standardMenu, t("Open this tab to use its actions."), {
           allowClose: true,
           allowIds: remote ? remoteObservedTabAllowedMenuIds(!remoteClose?.disabled) : undefined,
         })
@@ -469,7 +471,7 @@ function TabItemInner({
       split: (edge) => splitBesideMainIfRoom(tabSurface(tab.id), workspaceId, edge),
     }).catch((error) => {
       if ((action.type !== "compact" && action.type !== "sleep") || !muxActions) { console.warn("Tab action failed:", error); return; }
-      const operation = action.type === "sleep" ? "putting this tab to sleep" : "compacting this conversation";
+      const operation = action.type === "sleep" ? t("putting this tab to sleep") : t("compacting this conversation");
       const description = describeError(error, { operation });
       createNoticePublisher({ upsertToast: muxActions.upsertToast })({ kind: "toast", id: `tab-${action.type}-failure-${tab.id}`,
         title: description.title, detail: description.cause, severity: "Warning", tabId: tab.id, workspaceId });
@@ -488,7 +490,7 @@ function TabItemInner({
       contextMenuTargetRef={tabRef}
       className={touchMode ? remote ? "shrink-0" : "sr-only" : "sidebar-tab-kebab"}
       provenance={remote && <RemoteMachineSummary machine={remote} />}
-      trigger={<RowMenuButton label="Tab actions" touchMode={touchMode} />}
+      trigger={<RowMenuButton label={t("Tab actions")} touchMode={touchMode} />}
     />
   ) : null;
 
@@ -556,7 +558,7 @@ function TabItemInner({
         <div className="flex flex-1 items-center min-w-0 relative z-[1]">
           <input
             autoFocus
-            aria-label={`Rename tab ${canonicalTitle}`}
+            aria-label={t("Rename tab {title}", { title: canonicalTitle })}
             value={editName}
             onChange={(e) => setEditName(e.target.value)}
             onClick={(e) => e.stopPropagation()}
@@ -592,8 +594,8 @@ function TabItemInner({
         data-first-run-allowed={isFirstRunGeneralTab(tab) || undefined}
         data-first-run-home={isFirstRunGeneralTab(tab) || undefined}
         aria-disabled={observedMachine?.cached || (isFirstRunGeneralTab(tab) ? false : undefined)}
-        aria-label={`${remoteLabel ?? (isGeneralAgent ? accessibleTitle : `Open tab ${accessibleTitle}`)}${managedBy ? `, ${managedBy}` : ""}${restoreFailure.showFailureBadge ? ", launch failed" : ""}`}
-        aria-description={isGeneralAgent ? "General Agent" : undefined}
+        aria-label={`${remoteLabel ?? (isGeneralAgent ? accessibleTitle : t("Open tab {title}", { title: accessibleTitle }))}${managedBy ? `, ${managedBy}` : ""}${restoreFailure.showFailureBadge ? `, ${t("launch failed")}` : ""}`}
+        aria-description={isGeneralAgent ? t("General Agent") : undefined}
         aria-current={isActive ? "page" : undefined}
         onClick={activate}
         onPointerEnter={schedulePrewarmHover}
@@ -613,7 +615,7 @@ function TabItemInner({
           {restoreFailure.showFailureBadge && (
             <span
               role="img"
-              aria-label={`${accessibleTitle} launch failed`}
+              aria-label={t("{title} launch failed", { title: accessibleTitle })}
               title="Launch failed"
               data-testid="tab-launch-failure-badge"
               className="tab-attention-mark"
@@ -641,7 +643,7 @@ function TabItemInner({
               : backgroundLabel && <TabBackgroundActivity label={backgroundLabel} />
           )}
           {showActivityMarkers && !ptyPromptBadge && shellRunning && (
-            <WorkingIndicator active rhythm={tabState.phase} label={`${displayTitle} working`} testId="tab-working-activity" />
+            <WorkingIndicator active rhythm={tabState.phase} label={t("{title} working", { title: displayTitle })} testId="tab-working-activity" />
           )}
         </span>
         <span className={`sidebar-tab-body__trailing ${touchMode ? "gap-2.5" : "gap-2"}`}>
@@ -649,7 +651,7 @@ function TabItemInner({
           {tab?.connected_services?.includes("telegram") && (
             <span
               role="img"
-              aria-label={`${accessibleTitle} is connected to Telegram`}
+              aria-label={t("{title} is connected to Telegram", { title: accessibleTitle })}
               className="shrink-0 text-[var(--ct-muted-fg)]/50"
             >
               <TelegramIcon />
@@ -708,9 +710,9 @@ function TabItemInner({
         role="status"
         aria-live="polite"
         aria-atomic="true"
-        aria-label={`${accessibleTitle} tab status ${ptyPromptBadge ? ptyPromptBadge.label : tabState.phase === "compacting" ? tabState.label : tabState.status}${backgroundLabel && !ptyPromptBadge ? `, ${backgroundLabel}` : ""}`}
+        aria-label={`${t("{title} tab status {status}", { title: accessibleTitle, status: ptyPromptBadge ? ptyPromptBadge.label : tabState.phase === "compacting" ? tabState.label : tabState.status })}${backgroundLabel && !ptyPromptBadge ? `, ${backgroundLabel}` : ""}`}
       >
-        {accessibleTitle} tab status {ptyPromptBadge ? ptyPromptBadge.label : tabState.phase === "compacting" ? tabState.label : tabState.status}{backgroundLabel && !ptyPromptBadge && `, ${backgroundLabel}`}
+        {`${t("{title} tab status {status}", { title: accessibleTitle, status: ptyPromptBadge ? ptyPromptBadge.label : tabState.phase === "compacting" ? tabState.label : tabState.status })}${backgroundLabel && !ptyPromptBadge ? `, ${backgroundLabel}` : ""}`}
       </span>}
       <div className={`shrink-0 relative z-[1] flex items-center justify-end ${touchMode ? "" : `sidebar-tab-end ${tabText}`}`}>
         {checklistToggle && <ChecklistToggleButton toggle={checklistToggle} title={displayTitle} />}
@@ -788,7 +790,7 @@ function AccountTabItem({ providerName, ...props }: TabItemProps & { providerNam
   const accounts = useTabAccounts(props.tab);
   const account = tabAccountIndicator(accounts.snapshot, accounts.currentAccountId);
   return <TabItemInner {...props} accounts={accounts} trailingSlot={account && (
-    <AccountAvatar account={account} size={14} other label={`Account: ${accountIdentity(account, providerName)}`} />
+    <AccountAvatar account={account} size={14} other label={t("Account: {account}", { account: accountIdentity(account, providerName) })} />
   )} />;
 }
 

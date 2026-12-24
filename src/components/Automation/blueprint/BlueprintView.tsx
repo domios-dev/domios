@@ -27,6 +27,7 @@ import { singleCadence } from "./triggerModel";
 import { projectRunPath } from "./replayModel";
 import { useRunReplay } from "./useRunReplay";
 import { useBlueprintSheet } from "./useBlueprintSheet";
+import { getLocale, t } from "../../../i18n";
 
 const DRAWER_MOTION: PresenceMotion = { enter: "ct-plan-side-panel-in", exit: "ct-plan-side-panel-out" };
 const cameras = new Map<string, AutomationCamera>();
@@ -45,7 +46,7 @@ function storage(): Storage | null {
 }
 
 function eventTime(value: number | null | undefined): string {
-  return value == null ? "No event recorded" : new Date(value).toLocaleString();
+  return value == null ? t("No event recorded") : new Date(value).toLocaleString(getLocale());
 }
 
 function callStack(row: { call_stack?: readonly { node: string; id: string; hash: string }[] }): string {
@@ -115,7 +116,7 @@ export function BlueprintView({ pipeline, initialRunId, initialRoute, onRouteCha
   const note = useMemo<CanvasNote | null>(() => {
     const [purpose, text, intents, facts] = JSON.parse(noteKey) as [string | null, string | null, string[], string[]];
     const body = [...new Set([purpose, text].filter((part): part is string => Boolean(part)))].join("\n\n");
-    return body || intents.length || facts.length ? { title: "Note", text: body || null, items: intents, facts } : null;
+    return body || intents.length || facts.length ? { title: t("Note"), text: body || null, items: intents, facts } : null;
   }, [noteKey]);
   const { graph: whole, building, error } = useBlueprintGraph(graphSource, built, trail.length ? null : note);
   const graph = useMemo(() => {
@@ -150,8 +151,8 @@ export function BlueprintView({ pipeline, initialRunId, initialRoute, onRouteCha
       for (let depth = path.length; depth >= 0; depth--) {
         const nodeKey = depth === path.length ? blueprintNodeKey(path, recordedStop.step_name) : blueprintNodeKey(path.slice(0, depth), path[depth]);
         if (!graph.layout.byKey.has(nodeKey)) continue;
-        const reason = recordedStop.reason ?? "Reason unavailable";
-        found.push({ nodeKey, tone: "failed", label: "Recorded stop", lead: "Stopped here", reason: depth === path.length ? reason : `${recordedStop.step_name}: ${reason}`, detail: recordedStop.call_stack?.length ? callStack(recordedStop) : null });
+        const reason = recordedStop.reason ?? t("Reason unavailable");
+        found.push({ nodeKey, tone: "failed", label: t("Recorded stop"), lead: t("Stopped here"), reason: depth === path.length ? reason : `${recordedStop.step_name}: ${reason}`, detail: recordedStop.call_stack?.length ? callStack(recordedStop) : null });
         break;
       }
     }
@@ -159,21 +160,21 @@ export function BlueprintView({ pipeline, initialRunId, initialRoute, onRouteCha
     if (held) {
       const nodeKey = graph.model.nodes.find((node) => node.evidence?.state === "held")?.key
         ?? (held === "uncertain_pipeline_result" ? blueprintNodeKey([], "$result") : null);
-      if (nodeKey && graph.layout.byKey.has(nodeKey)) found.push({ nodeKey, tone: "held", label: "Held", lead: "Held here", reason: heldReasonLabel(held), detail: null });
+      if (nodeKey && graph.layout.byKey.has(nodeKey)) found.push({ nodeKey, tone: "held", label: t("Held"), lead: t("Held here"), reason: heldReasonLabel(held), detail: null });
     }
     return found;
   }, [recordedStop, graph, shown, pipeline]);
   const anchored = (tone: CanvasCallout["tone"]) => callouts.some((callout) => callout.tone === tone);
-  const heldNotice = pipeline.heldReason && !anchored("held") ? <p role="status" className="bp-notice" data-tone="held">Held: {heldReasonLabel(pipeline.heldReason)}</p> : null;
+  const heldNotice = pipeline.heldReason && !anchored("held") ? <p role="status" className="bp-notice" data-tone="held">{t("Held: {reason}", { reason: heldReasonLabel(pipeline.heldReason) })}</p> : null;
   const evidenceNotice = graph?.model.mode === "unavailable" ? <p role="status" className="bp-notice">Per-node evidence is unavailable for this run.</p> : null;
   const planLock = pipeline.heldReason === "plan_limit_locked" ? <span className="bp-notice"><BlueprintPlanLock reason={pipeline.heldReason} /></span> : null;
   const notices = <>
     {building && graph && <p role="status" className="bp-notice">Updating graph…</p>}
     {planLock}{heldNotice}{evidenceNotice}{hostNotices}
-    {stopError != null && <InlineErrorNotice error={stopError} operation="stopping this Blueprint" blocking />}
+    {stopError != null && <InlineErrorNotice error={stopError} operation={t("stopping this Blueprint")} blocking />}
     {recordedStop && !anchored("failed") && <section aria-label="Recorded stop" className="bp-notice" data-tone="failed">
-      <span className="font-semibold">Stopped at {recordedStop.step_name}</span>
-      <span>{recordedStop.reason ?? "Reason unavailable"}</span>
+      <span className="font-semibold">{t("Stopped at {step}", { step: recordedStop.step_name })}</span>
+      <span>{recordedStop.reason ?? t("Reason unavailable")}</span>
       {recordedStop.call_stack?.length ? <span aria-label="Stop call stack" className="bp-mono">{callStack(recordedStop)}</span> : null}
     </section>}
   </>;
@@ -214,7 +215,7 @@ export function BlueprintView({ pipeline, initialRunId, initialRoute, onRouteCha
   const runCount = pipeline.runs?.length ?? 0;
   const runsToggle = <button type="button" className={AUTOMATION_TOOL} aria-expanded={runsOpen} aria-controls="blueprint-run-log" onClick={() => setRunsOpen(!runsOpen)}><List size={13} aria-hidden="true" />Runs<span className="text-[var(--ct-muted-fg)]">{runCount}</span></button>;
   const journal = runId !== null && replayEvents.length
-    ? replayEvents.map((entry, index) => ({ name: entry.evidence.journal?.step_name ?? shown?.retained?.steps[index]?.step ?? "Node", state: entry.evidence.state,
+    ? replayEvents.map((entry, index) => ({ name: entry.evidence.journal?.step_name ?? shown?.retained?.steps[index]?.step ?? t("Node"), state: entry.evidence.state,
       detail: [entry.evidence.outcome, entry.evidence.summary].filter(Boolean).join(" · "), at: entry.evidence.at, row: entry.evidence.journal ?? null }))
     : shown?.retained
     ? shown.retained.steps.map((step) => ({ name: step.step, state: step.state, detail: [step.outcome, step.summary].filter(Boolean).join(" · "), at: step.at, row: null }))
@@ -237,18 +238,18 @@ export function BlueprintView({ pipeline, initialRunId, initialRoute, onRouteCha
       {loadHistory && <button type="button" className={AUTOMATION_TOOL} aria-expanded={diffOpen} onClick={() => { if (!diffOpen) { camera.selected = null; setSelected(null); } setDiffOpen(!diffOpen); }}><GitCompare size={13} aria-hidden="true" />Semantic diff</button>}
       {actions}
       {exportTarget && <BlueprintExportButton workspaceId={exportTarget.workspaceId} teamId={exportTarget.teamId} id={exportTarget.id} />}
-      {onStop && <button type="button" className={`${AUTOMATION_TOOL} bp-stop`} aria-busy={stopping || undefined} disabled={!canStop || stopping} onClick={() => void stop()}><Square size={12} aria-hidden="true" />{stopping ? "Stopping…" : "Stop Blueprint"}</button>}
+      {onStop && <button type="button" className={`${AUTOMATION_TOOL} bp-stop`} aria-busy={stopping || undefined} disabled={!canStop || stopping} onClick={() => void stop()}><Square size={12} aria-hidden="true" />{stopping ? t("Stopping…") : t("Stop Blueprint")}</button>}
     </div>
     <div ref={body.ref} data-blueprint-body="" className={`relative flex min-w-0 flex-col ${fill ? "min-h-0 flex-1" : "h-[min(46rem,80vh)] min-h-[30rem]"}`}>
       <div inert={sheetOpen || undefined} aria-hidden={sheetOpen || undefined} className="flex min-h-0 min-w-0 flex-1 flex-col">
         {shown && shown.historical_graph_available !== false && !error && graph
-          ? <BlueprintCanvas key={JSON.stringify(trail)} onOpen={drill} layout={shownLayout ?? graph.layout} label={`${pipeline.name} graph`} selected={selected} camera={camera} onSelect={select} lit={path?.wires ?? new Set()} litNodes={path?.nodes} historical={path?.dim} active={path?.active} callouts={replay.step === replayEvents.length ? callouts : []} values={path?.model ?? graph.model}
+          ? <BlueprintCanvas key={JSON.stringify(trail)} onOpen={drill} layout={shownLayout ?? graph.layout} label={t("{name} graph", { name: pipeline.name })} selected={selected} camera={camera} onSelect={select} lit={path?.wires ?? new Set()} litNodes={path?.nodes} historical={path?.dim} active={path?.active} callouts={replay.step === replayEvents.length ? callouts : []} values={path?.model ?? graph.model}
             notices={notices} crumbs={crumbs} panelOpen={selected !== null || diffOpen} toolbar={history ? runsToggle : undefined} />
           : <div className="bp-scope bp-canvas bp-stage relative flex min-h-[14rem] min-w-0 flex-1 flex-col items-start gap-3 p-4">
             {history && runsToggle}
             {!shown ? <p role="status" className="bp-notice">Selected run unavailable.</p>
               : shown.historical_graph_available === false ? <p role="status" aria-label="Historical graph unavailable" className="bp-notice">The graph for this run was not retained. Its journal is listed under Runs.</p>
-                : error ? <InlineErrorNotice error={error} operation="building this Blueprint graph" blocking />
+                : error ? <InlineErrorNotice error={error} operation={t("building this Blueprint graph")} blocking />
                   : <p role="status" className="bp-notice">Building Blueprint graph…</p>}
             <CanvasNotices>{notices}</CanvasNotices>
           </div>}
@@ -261,7 +262,7 @@ export function BlueprintView({ pipeline, initialRunId, initialRoute, onRouteCha
                 <span className="ct-run-row__main">Latest</span>
                 <span className="ct-run-row__meta">{pipeline.state}</span>
               </button>
-              {pipeline.runs?.map((run) => <button type="button" key={run.id} className={runRow(runId === run.id)} aria-label={`Run ${run.id}`} aria-pressed={runId === run.id} onClick={() => setRunId(run.id)}>
+              {pipeline.runs?.map((run) => <button type="button" key={run.id} className={runRow(runId === run.id)} aria-label={t("Run {id}", { id: run.id })} aria-pressed={runId === run.id} onClick={() => setRunId(run.id)}>
                 <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${stateTone(run.state)}`} aria-hidden="true" />
                 <span className="ct-run-row__main">{eventTime(run.at)}</span>
                 <span className="ct-run-row__meta">{run.state}</span>
@@ -271,9 +272,9 @@ export function BlueprintView({ pipeline, initialRunId, initialRoute, onRouteCha
             <section aria-label="Selected run journal" className="bp-runs__journal">
               <h3 className="bp-panel__title">Run journal</h3>
               {runId !== null && replayEvents.length > 0 && !building && <div role="group" aria-label="Run replay" className="bp-replay-controls">
-                <button type="button" className={AUTOMATION_TOOL} onClick={() => replay.dispatch({ type: replay.playing ? "pause" : "play" })}>{replay.playing ? "Pause replay" : "Play replay"}</button>
+                <button type="button" className={AUTOMATION_TOOL} onClick={() => replay.dispatch({ type: replay.playing ? "pause" : "play" })}>{replay.playing ? t("Pause replay") : t("Play replay")}</button>
                 <label className="bp-replay-controls__step">Step
-                  <input type="range" aria-label="Replay step" min={0} max={replayEvents.length} value={replay.step} aria-valuetext={`${replay.step} of ${replayEvents.length} entries`} onChange={(event) => replay.dispatch({ type: "seek", step: Number(event.currentTarget.value) })} />
+                  <input type="range" aria-label="Replay step" min={0} max={replayEvents.length} value={replay.step} aria-valuetext={t("{step} of {total} entries", { step: replay.step, total: replayEvents.length })} onChange={(event) => replay.dispatch({ type: "seek", step: Number(event.currentTarget.value) })} />
                 </label>
                 <output aria-live="polite">{replay.step} / {replayEvents.length}</output>
               </div>}
@@ -287,14 +288,14 @@ export function BlueprintView({ pipeline, initialRunId, initialRoute, onRouteCha
                 </div>
                 {entry.detail && <p className="bp-journal__detail">{entry.detail}</p>}
                 {entry.row?.call_stack?.length ? <p className="bp-mono">{callStack(entry.row)}</p> : null}
-                {entry.row && <BlueprintProjectionValue value={entry.row} label={`Journal entry ${index + 1}`} />}
-              </li>)}</ol> : <p className="ct-job-note">{runId === null && !shown?.runId ? "Choose a run to see what each node did." : "No journal entries were retained for this run."}</p>}
+                {entry.row && <BlueprintProjectionValue value={entry.row} label={t("Journal entry {index}", { index: index + 1 })} />}
+              </li>)}</ol> : <p className="ct-job-note">{runId === null && !shown?.runId ? t("Choose a run to see what each node did.") : t("No journal entries were retained for this run.")}</p>}
             </section>
           </div>
         </>}
       </div>
       {diffOpen && loadHistory && <div className="plan-side-panel-layer" data-blueprint-sheet={narrow || undefined}>
-        <DetailsFrame modal={narrow} label="Semantic diff" title={<h3 className="plan-side-panel__title">Semantic diff</h3>} onClose={() => setDiffOpen(false)}>
+        <DetailsFrame modal={narrow} label={t("Semantic diff")} title={<h3 className="plan-side-panel__title">Semantic diff</h3>} onClose={() => setDiffOpen(false)}>
           <BlueprintSemanticDiff load={loadHistory} />
         </DetailsFrame>
       </div>}

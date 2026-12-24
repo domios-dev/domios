@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { DS_CANVAS_FILE_FORMAT, DS_CANVAS_OLD_FORMAT_MESSAGE, isDsCanvasFilePath } from "@codeterm/chat-core";
+import { DS_CANVAS_FILE_FORMAT, DS_CANVAS_OLD_FORMAT_MESSAGE, isDsCanvasFilePath, msg, t } from "@codeterm/chat-core";
 import { useLocalArtifactTabId } from "../LocalArtifactScope";
 import type { LocalPreviewFile } from "../localArtifactLoader";
 import { CanvasPreview } from "./CanvasPreview";
@@ -12,15 +12,15 @@ export function CanvasFileBlock(props: { src: string; view?: string; fullscreenR
   if (!isDsCanvasFilePath(props.src)) {
     return (
       <CanvasNotice
-        text="This canvas file is not available."
-        reason={`A canvas file is named NAME.canvas.json, and its first field is "format": "${DS_CANVAS_FILE_FORMAT}".`}
+        text={t("This canvas file is not available.")}
+        reason={t("A canvas file is named NAME.canvas.json, and its first field is \"format\": \"{format}\".", { format: DS_CANVAS_FILE_FORMAT })}
       />
     );
   }
   return <LoadedCanvasFile {...props} />;
 }
 
-const LAST_GOOD = "This canvas file has an error, so this is its last good version.";
+const LAST_GOOD = msg("This canvas file has an error, so this is its last good version.");
 
 function LoadedCanvasFile({ src, view, fullscreenRequest = 0, onLoaded, onOpen }: { src: string; view?: string; fullscreenRequest?: number; onOpen?: () => void; onLoaded?: (file: LocalPreviewFile | null) => void }) {
   const tabId = useLocalArtifactTabId();
@@ -32,16 +32,16 @@ function LoadedCanvasFile({ src, view, fullscreenRequest = 0, onLoaded, onOpen }
   if (file.text === null) {
     if (file.read.status === "error") {
       const machineState = file.read.reason.startsWith("The machine that has this file ");
-      return <CanvasNotice text={machineState ? file.read.reason : "This canvas file is not available."} reason={machineState ? undefined : file.read.reason} />;
+      return <CanvasNotice text={machineState ? file.read.reason : t("This canvas file is not available.")} reason={machineState ? undefined : file.read.reason} />;
     }
     return <div role="status" aria-label="Loading canvas" data-testid="chat-ds-canvas" className="my-2" style={{ height: 320 }} />;
   }
-  const stale = invalid !== null && file.canvas ? { text: LAST_GOOD, reason: invalid.reason } : undefined;
+  const stale = invalid !== null && file.canvas ? { text: t(LAST_GOOD), reason: invalid.reason } : undefined;
   const noticeText = file.canvas
-    ? LAST_GOOD
+    ? t(LAST_GOOD)
     : invalid?.kind === "old_format" || invalid?.kind === "malformed"
-      ? DS_CANVAS_OLD_FORMAT_MESSAGE
-      : "This canvas could not be shown because its description is not valid.";
+      ? t(DS_CANVAS_OLD_FORMAT_MESSAGE)
+      : t("This canvas could not be shown because its description is not valid.");
   return (
     <>
       {invalid !== null && <CanvasNotice text={noticeText} reason={invalid.reason} />}

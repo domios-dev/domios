@@ -1,8 +1,9 @@
 import type { GeneralAgentConfig, Tab, Workspace } from "./types";
 import type { PageSelection } from "../store/multiplexer/pageSelection";
 import { isFirstRunGeneralTab } from "../components/AgentPicker/constants";
+import { msg } from "../i18n";
 
-export const FIRST_RUN_DISABLED_REASON = "Choose your General agent first";
+export const FIRST_RUN_DISABLED_REASON = msg("Choose your General agent first");
 
 export function firstRunLocked(general: Partial<Pick<GeneralAgentConfig, "first_run_complete">> | undefined): boolean {
   return general?.first_run_complete !== true;

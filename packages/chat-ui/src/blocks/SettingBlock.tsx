@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { t } from "@codeterm/chat-core";
 import { Lock, Minus, Plus, SlidersHorizontal } from "lucide-react";
 import { BlockNotice } from "./BlockNotice";
 import { BLOCK_INPUT, BlockButton, ChatBlockFrame, FOCUS_RING } from "./ChatBlockFrame";
@@ -25,13 +26,13 @@ export function SettingBlock({ settingKey, source }: { settingKey: string; sourc
   const sensitive = isSensitiveKey(settingKey);
   const live = useLiveBinding(sensitive ? undefined : host?.binding, settingKey, LOADING);
   const state = sensitive ? SENSITIVE : live;
-  if (state.kind === "refused") return <SettingNotice source={source} settingKey={settingKey} text={SETTING_REFUSAL_TEXT[state.reason]} refused />;
-  if (!host) return <SettingNotice source={source} settingKey={settingKey} text="Settings are unavailable in this view." />;
+  if (state.kind === "refused") return <SettingNotice source={source} settingKey={settingKey} text={t(SETTING_REFUSAL_TEXT[state.reason])} refused />;
+  if (!host) return <SettingNotice source={source} settingKey={settingKey} text={t("Settings are unavailable in this view.")} />;
   switch (state.kind) {
     case "loading":
-      return <SettingNotice source={source} settingKey={settingKey} text="Reading the setting…" />;
+      return <SettingNotice source={source} settingKey={settingKey} text={t("Reading the setting…")} />;
     case "unavailable":
-      return <SettingNotice source={source} settingKey={settingKey} text={`Setting unavailable: ${state.message}`} />;
+      return <SettingNotice source={source} settingKey={settingKey} text={t("Setting unavailable: {message}", { message: state.message })} />;
     case "ready":
       return <SettingCard setting={state.setting} host={host} source={source} />;
   }
@@ -52,7 +53,7 @@ function SettingCard({ setting, host, source }: { setting: SettingInfo; host: Se
       observeBlockInteraction(blockHost, "setting", "submit");
       setWrite({ pending: false, error: null });
     } catch (error) {
-      setWrite({ pending: false, error: `Could not save ${setting.label}: ${error instanceof Error ? error.message : String(error)}` });
+      setWrite({ pending: false, error: t("Could not save {label}: {error}", { label: setting.label, error: error instanceof Error ? error.message : String(error) }) });
     } finally {
       inFlight.current = false;
     }
@@ -77,7 +78,7 @@ function SettingCard({ setting, host, source }: { setting: SettingInfo; host: Se
           {setting.owner && <><dt>Belongs to</dt><dd className="m-0">{setting.owner}</dd></>}
         </dl>
       )}
-      fullPage={openSettings ? { label: setting.owner ? `Open ${setting.owner} settings` : "Open settings", open: () => openSettings(setting.key) } : undefined}
+      fullPage={openSettings ? { label: setting.owner ? t("Open {owner} settings", { owner: setting.owner }) : t("Open settings"), open: () => openSettings(setting.key) } : undefined}
       askText={`About the ${setting.label} setting (\`${source}\`): `}
     />
   );
@@ -127,7 +128,7 @@ function SwitchControl({ label, checked, disabled, onToggle }: { label: string; 
           style={{ background: "var(--ct-bg)" }}
         />
       </span>
-      <span style={{ color: "var(--ct-fg)" }}>{checked ? "On" : "Off"}</span>
+      <span style={{ color: "var(--ct-fg)" }}>{checked ? t("On") : t("Off")}</span>
     </button>
   );
 }
@@ -183,11 +184,11 @@ function StepperControl({ label, control, value, disabled, onStep }: {
   disabled: boolean;
   onStep(value: number): void;
 }) {
-  const range = [control.min !== undefined && `min ${control.min}`, control.max !== undefined && `max ${control.max}`].filter(Boolean).join(", ");
+  const range = [control.min !== undefined && t("min {min}", { min: control.min }), control.max !== undefined && t("max {max}", { max: control.max })].filter(Boolean).join(", ");
   const stepButton = (direction: 1 | -1) => (
     <button
       type="button"
-      aria-label={`${direction > 0 ? "Increase" : "Decrease"} ${label}`}
+      aria-label={direction > 0 ? t("Increase {label}", { label }) : t("Decrease {label}", { label })}
       disabled={disabled || !canStep(value, direction, control)}
       onClick={() => onStep(stepValue(value, direction, control))}
       className="ct-bar-pill disabled:opacity-40"
@@ -233,5 +234,5 @@ function TextControl({ label, value, placeholder, disabled, onSave }: { label: s
 }
 
 function SettingNotice({ source, settingKey, text, refused = false }: { source: string; settingKey: string; text: string; refused?: boolean }) {
-  return <BlockNotice name="setting" source={source} label={`Setting ${settingKey}`} text={text} icon={SlidersHorizontal} missing={refused} missingIcon={Lock} />;
+  return <BlockNotice name="setting" source={source} label={t("Setting {key}", { key: settingKey })} text={text} icon={SlidersHorizontal} missing={refused} missingIcon={Lock} />;
 }

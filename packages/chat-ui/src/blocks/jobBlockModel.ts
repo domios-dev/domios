@@ -1,3 +1,4 @@
+import { msg, t } from "@codeterm/chat-core";
 import type { ChatBlockTone } from "./ChatBlockFrame";
 
 export type JobKind = "cron" | "blueprint";
@@ -39,7 +40,7 @@ export const JOB_STATE_TONE: Record<JobRunState, ChatBlockTone> = {
   stopped: "muted",
 };
 
-export const JOB_KIND_LABEL: Record<JobKind, string> = { cron: "Cron", blueprint: "Blueprint" };
+export const JOB_KIND_LABEL: Record<JobKind, string> = { cron: msg("Cron"), blueprint: msg("Blueprint") };
 
 export interface JobActionPlan {
   runNow: boolean;
@@ -54,6 +55,6 @@ export function jobActionPlan(job: JobBlockInfo): JobActionPlan {
 }
 
 export function jobScheduleLine(job: JobBlockInfo): string {
-  if (job.state === "paused") return `${job.schedule}, paused`;
-  return job.nextRun ? `${job.schedule}, next ${job.nextRun}` : job.schedule;
+  if (job.state === "paused") return t("{schedule}, paused", { schedule: job.schedule });
+  return job.nextRun ? t("{schedule}, next {nextRun}", { schedule: job.schedule, nextRun: job.nextRun }) : job.schedule;
 }

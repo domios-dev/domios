@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { msg, t } from "@codeterm/chat-core";
 import { Box, Check, Clapperboard, CodeXml, MessageCircle, MessageCircleQuestionMark } from "lucide-react";
 import { MotionSpinner } from "../motion/MotionSpinner";
 import { ChatBlockFrame, type ChatBlockStatus } from "./ChatBlockFrame";
@@ -9,20 +10,20 @@ import { choiceOutcome, type ChoiceOutcome } from "./choiceBlockModel";
 const FIRST_RUN_ICONS = [Box, CodeXml, Clapperboard, MessageCircle];
 
 const STATUS: Record<ChoiceOutcome["kind"], ChatBlockStatus> = {
-  open: { label: "Waiting for you", tone: "warn" },
-  sending: { label: "Sending", tone: "accent" },
-  chosen: { label: "Sent", tone: "ok" },
-  answered: { label: "Answered in chat", tone: "muted" },
-  unavailable: { label: "Answer in the agent's chat", tone: "muted" },
+  open: { label: msg("Waiting for you"), tone: "warn" },
+  sending: { label: msg("Sending"), tone: "accent" },
+  chosen: { label: msg("Sent"), tone: "ok" },
+  answered: { label: msg("Answered in chat"), tone: "muted" },
+  unavailable: { label: msg("Answer in the agent's chat"), tone: "muted" },
 };
 
 function summaryFor(outcome: ChoiceOutcome): string {
   switch (outcome.kind) {
-    case "open": return "Tap an answer to send it as your reply.";
-    case "sending": return `Sending “${outcome.label}”…`;
-    case "chosen": return `You replied “${outcome.label}”.`;
-    case "answered": return "You replied in the chat instead.";
-    case "unavailable": return "These answers can be sent only from the chat they were asked in.";
+    case "open": return t("Tap an answer to send it as your reply.");
+    case "sending": return t("Sending “{label}”…", { label: outcome.label });
+    case "chosen": return t("You replied “{label}”.", { label: outcome.label });
+    case "answered": return t("You replied in the chat instead.");
+    case "unavailable": return t("These answers can be sent only from the chat they were asked in.");
   }
 }
 
@@ -44,12 +45,12 @@ export function ChoiceBlock({ options, source, variant }: { options: string[]; s
     setError(null);
     setSending(label);
     try {
-      if (!(await bound.choose(messageId, label))) setError("This question was already answered.");
+      if (!(await bound.choose(messageId, label))) setError(t("This question was already answered."));
       else observeBlockInteraction(blockHost, "choice", "submit");
     } catch (failure) {
       claimed.current = false;
       setSending(null);
-      setError(`Could not send “${label}”: ${failure instanceof Error ? failure.message : String(failure)}`);
+      setError(t("Could not send “{label}”: {error}", { label, error: failure instanceof Error ? failure.message : String(failure) }));
     }
   };
 
@@ -90,9 +91,9 @@ export function ChoiceBlock({ options, source, variant }: { options: string[]; s
     <ChatBlockFrame
       name="choice"
       source={source}
-      title="Choose a reply"
+      title={t("Choose a reply")}
       icon={<MessageCircleQuestionMark size={14} aria-hidden="true" />}
-      status={STATUS[outcome.kind]}
+      status={{ ...STATUS[outcome.kind], label: t(STATUS[outcome.kind].label) }}
       summary={summaryFor(outcome)}
       pinnable={false}
       muted={outcome.kind === "answered" || outcome.kind === "unavailable"}

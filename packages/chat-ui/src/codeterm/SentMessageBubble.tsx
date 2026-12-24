@@ -1,3 +1,4 @@
+import { t } from "@codeterm/chat-core";
 import type { CodetermInvocation } from "./recognize";
 import { parseSend, type CardStatus, type PeerNameResolver, type TabNameResolver } from "./templates";
 import { useLiveTabNameResolver } from "./TabNames";
@@ -74,20 +75,23 @@ export function SentMessageBubble({ inv, result, resolveTabName, resolvePeerName
     const failed = cardStatus === "error";
     return <div data-testid="chat-sent-to-card" data-embedded="" className="grid min-w-0 gap-1">
       <div data-testid="chat-sent-header" className="flex min-w-0 items-center gap-2 text-xs" style={{ color: "var(--ct-muted-fg)" }}>
-        <span className="min-w-0 truncate">{failed ? "Not sent to" : "To"} <span style={{ color: "var(--ct-fg)" }}>{msg.recipient}</span>{msg.mesh ? ` @ ${msg.mesh}` : ""}</span>
-        {onFocusTab && <ToolCardActionButton label="Show Tab" onClick={onFocusTab} testId="codeterm-focus-tab" />}
+        <span className="min-w-0 truncate"><span>{failed ? t("Not sent to") : t("To")}</span>{" "}<span style={{ color: "var(--ct-fg)" }}>{msg.recipient}</span>{msg.mesh ? ` @ ${msg.mesh}` : ""}</span>
+        {onFocusTab && <ToolCardActionButton label={t("Show Tab")} onClick={onFocusTab} testId="codeterm-focus-tab" />}
       </div>
       {body}
     </div>;
   }
+  const sentTitle = cardStatus === "error"
+    ? (msg.mesh ? t("Not sent to {recipient} @ {mesh}", { recipient: msg.recipient, mesh: msg.mesh }) : t("Not sent to {recipient}", { recipient: msg.recipient }))
+    : (msg.mesh ? t("Sent to {recipient} @ {mesh}", { recipient: msg.recipient, mesh: msg.mesh }) : t("Sent to {recipient}", { recipient: msg.recipient }));
   return <InboundActivityCard
     testId="chat-sent-to-card"
     headerTestId="chat-sent-header"
     statusTestId="chat-sent-status"
     statusLabel={msg.status?.label ?? (cardStatus === "unresolved" ? "unresolved" : undefined)}
     message={{ id: eventId ?? generatedId, type: "user", content: msg.body }}
-    title={`${cardStatus === "error" ? "Not sent to" : "Sent to"} ${msg.recipient}${msg.mesh ? ` @ ${msg.mesh}` : ""}`}
-    subtitle={msg.recipientTitleResolved && msg.recipientId ? `Tab ID ${msg.recipientId}` : undefined}
+    title={sentTitle}
+    subtitle={msg.recipientTitleResolved && msg.recipientId ? t("Tab ID {id}", { id: msg.recipientId }) : undefined}
     summary=""
     status={cardStatus}
     visual={{ glyph: msg.mesh ? RadioTower : Send, color: "var(--ct-accent)", label: "sent" }}
@@ -97,7 +101,7 @@ export function SentMessageBubble({ inv, result, resolveTabName, resolvePeerName
     technicalCommand={technicalCommand}
     showTechnicalDetails={Boolean(technicalCommand)}
     focusTabTestId="codeterm-focus-tab"
-    disclosureLabel="sent message">
+    disclosureLabel={t("sent message")}>
     {body}
   </InboundActivityCard>;
 }

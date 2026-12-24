@@ -1,5 +1,5 @@
 import { ExpandableReader } from "../ExpandableReader";
-import { agentActionStream, type AgentActivityState, type AgentNode, type ToolEvent } from "@codeterm/chat-core";
+import { agentActionStream, msg, t, tp, type AgentActivityState, type AgentNode, type ToolEvent } from "@codeterm/chat-core";
 import { ArrowRight, Network } from "lucide-react";
 import { CardChevron, CardFacts } from "../CompactCard";
 import { RowMenuIsolate } from "../messageMenu";
@@ -18,16 +18,22 @@ const STATE_COLOR: Record<AgentActivityState, string> = {
   unknown: "var(--ct-muted-fg)",
 };
 
-function plural(count: number, noun: string): string {
-  return count === 0 ? "" : `${count} ${noun}${count === 1 ? "" : "s"}`;
-}
+const STATE_LABELS: Record<AgentActivityState, string> = {
+  started: msg("started"),
+  running: msg("running"),
+  completed: msg("completed"),
+  failed: msg("failed"),
+  interrupted: msg("interrupted"),
+  closed: msg("closed"),
+  unknown: msg("unknown"),
+};
 
 function compactCount(value: number): string {
   return value >= 1000 ? `${(value / 1000).toFixed(1)}k` : String(value);
 }
 
 function duration(ms: number): string {
-  return ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(1)}s`;
+  return ms < 1000 ? t("{ms}ms", { ms }) : t("{seconds}s", { seconds: (ms / 1000).toFixed(1) });
 }
 
 /** Only facts the source reported: model, duration, tool uses, tokens. */
@@ -35,8 +41,14 @@ export function agentFacts(agent: AgentNode): string[] {
   const facts: string[] = [];
   if (agent.model) facts.push(agent.model);
   if (agent.durationMs !== undefined) facts.push(duration(agent.durationMs));
-  if (agent.toolUses !== undefined) facts.push(`${agent.toolUses} tool use${agent.toolUses === 1 ? "" : "s"}`);
-  if (agent.tokens !== undefined) facts.push(`${compactCount(agent.tokens)} tokens`);
+  if (agent.toolUses !== undefined) facts.push(tp("{count} tool use", "{count} tool uses", agent.toolUses, { count: agent.toolUses }));
+  if (agent.tokens !== undefined) {
+    facts.push(
+      agent.tokens >= 1000
+        ? t("{count} tokens", { count: compactCount(agent.tokens) })
+        : tp("{count} token", "{count} tokens", agent.tokens, { count: agent.tokens }),
+    );
+  }
   return facts;
 }
 
@@ -51,7 +63,10 @@ export function AgentActivityCard({ event, expanded, onToggle, renderAction }: {
   const [collapsedStreams, setCollapsedStreams] = useState<ReadonlySet<string>>(() => new Set());
   const tree = event.agents;
   if (!tree) return null;
-  const counts = [plural(tree.agents.length, "agent"), plural(tree.messages.length, "message")].filter(Boolean).join(" · ");
+  const counts = [
+    tree.agents.length > 0 ? tp("{count} agent", "{count} agents", tree.agents.length, { count: tree.agents.length }) : "",
+    tree.messages.length > 0 ? tp("{count} message", "{count} messages", tree.messages.length, { count: tree.messages.length }) : "",
+  ].filter(Boolean).join(" · ");
   const described = tree.agents.length === 1 && tree.messages.length === 0 && tree.agents[0].description ? tree.agents[0] : undefined;
   const toggleStream = (key: string, open: boolean) => setCollapsedStreams((previous) => {
     const next = new Set(previous);
@@ -61,10 +76,10 @@ export function AgentActivityCard({ event, expanded, onToggle, renderAction }: {
   });
 
   return (
-    <RowMenuIsolate><ExpandableReader label={"Agent activity"} openerPlacement="header">{(fullscreen, opener) => (
+    <RowMenuIsolate><ExpandableReader label={t("Agent activity")} openerPlacement="header">{(fullscreen, opener) => (
     <section
       data-testid="chat-agent-activity"
-      aria-label={`Agent activity, ${counts}`}
+      aria-label={t("Agent activity, {counts}", { counts })}
       className="mx-auto mb-1.5 w-full max-w-4xl min-w-0 overflow-hidden rounded-md"
       style={{ background: "color-mix(in srgb, var(--ct-surface) 60%, transparent)" }}
     >
@@ -78,7 +93,7 @@ export function AgentActivityCard({ event, expanded, onToggle, renderAction }: {
       >
         <Network aria-hidden="true" size={12} className="shrink-0" style={{ color: "var(--ct-accent)" }} />
         <span data-testid="chat-agent-title" className="min-w-0 flex-1 truncate font-mono text-[12px]" style={{ color: "var(--ct-fg)" }}>
-          {described?.description ?? "Agents"}
+          {described?.description ?? t("Agents")}
         </span>
         {described ? (
           <>
@@ -86,7 +101,7 @@ export function AgentActivityCard({ event, expanded, onToggle, renderAction }: {
               {agentFacts(described).join(" · ")}
             </span>} />
             <span data-testid="chat-agent-header-state" className="shrink-0 font-mono text-[10.5px]" style={{ color: STATE_COLOR[described.state] }}>
-              {described.state}
+              {t(STATE_LABELS[described.state])}
             </span>
           </>
         ) : (
@@ -94,7 +109,7 @@ export function AgentActivityCard({ event, expanded, onToggle, renderAction }: {
         )}
       </button>
       {opener}
-      <CardChevron expanded={expanded} label={`${expanded ? "Collapse" : "Expand"} agent activity`} controls={regionId} onToggle={() => onToggle(!expanded)} />
+      <CardChevron expanded={expanded} label={expanded ? t("Collapse agent activity") : t("Expand agent activity")} controls={regionId} onToggle={() => onToggle(!expanded)} />
       </div>
       <div id={regionId} role="region" aria-label="Agent activity details" hidden={!expanded && !fullscreen} className="px-3 pb-2">
         {(expanded || fullscreen) && tree.agents.length > 0 && (
@@ -110,7 +125,7 @@ export function AgentActivityCard({ event, expanded, onToggle, renderAction }: {
                     className="flex min-w-0 items-center gap-2 py-0.5 font-mono text-[11.5px]"
                     style={{ paddingLeft: `${agent.depth * 12}px` }}
                   >
-                    {inspect && agent.id ? <button type="button" aria-label={`Inspect ${agent.name}`} onClick={() => inspect(agent.id!)} className="shrink-0 underline" style={{color:"var(--ct-accent)"}}>{agent.name}</button>
+                    {inspect && agent.id ? <button type="button" aria-label={t("Inspect {name}", { name: agent.name })} onClick={() => inspect(agent.id!)} className="shrink-0 underline" style={{color:"var(--ct-accent)"}}>{agent.name}</button>
                       : <span data-testid="chat-agent-name" className="shrink-0" style={{ color: "var(--ct-fg)" }}>{agent.name}</span>}
                     <span data-testid="chat-agent-path" className="min-w-0 flex-1 truncate text-[10.5px]" style={{ color: "var(--ct-muted-fg)" }}>
                       {agent.path ?? agent.id}
@@ -118,7 +133,7 @@ export function AgentActivityCard({ event, expanded, onToggle, renderAction }: {
                     {facts.length > 0 && (
                       <span data-testid="chat-agent-row-facts" className="shrink-0 text-[10.5px]" style={{ color: "var(--ct-muted-fg)" }}>{facts.join(" · ")}</span>
                     )}
-                    <span data-testid="chat-agent-state" className="shrink-0 text-[10.5px]" style={{ color: STATE_COLOR[agent.state] }}>{agent.state}</span>
+                    <span data-testid="chat-agent-state" className="shrink-0 text-[10.5px]" style={{ color: STATE_COLOR[agent.state] }}>{t(STATE_LABELS[agent.state])}</span>
                   </li>
                   {(stream || agent.result) && (
                     <li data-testid="chat-agent-detail" className="min-w-0 py-1" style={{ paddingLeft: `${agent.depth * 12}px` }}>

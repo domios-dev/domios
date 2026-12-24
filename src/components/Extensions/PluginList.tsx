@@ -13,6 +13,7 @@ import { KebabGlyph } from "../shared/RowMenuButton";
 import { ChannelName } from "../Channels/ChannelParts";
 import type { PluginActivity } from "../../lib/types";
 import { resolvePluginActivityDisplay, type PluginActivityDisplayMap } from "../../lib/usePluginActivity";
+import { msg, t, tp } from "../../i18n";
 
 
 const CORE_CHANNEL = "codeterm-core";
@@ -20,11 +21,11 @@ const PLUGINS_CHANNEL = "codeterm-plugins";
 const PROTECTED_CHANNELS = new Set([CORE_CHANNEL, PLUGINS_CHANNEL]);
 
 const FILTERS: Array<{ key: CatalogFilter; label: string }> = [
-  { key: "all", label: "All" },
-  { key: "installed", label: "Installed" },
-  { key: "marketplace", label: "Marketplace" },
-  { key: "updates", label: "Updates" },
-  { key: "channels", label: "Channels" },
+  { key: "all", label: msg("All") },
+  { key: "installed", label: msg("Installed") },
+  { key: "marketplace", label: msg("Marketplace") },
+  { key: "updates", label: msg("Updates") },
+  { key: "channels", label: msg("Channels") },
 ];
 
 export function PluginList({
@@ -111,7 +112,7 @@ export function PluginList({
                 whiteSpace: "nowrap",
               }}
             >
-              {f.label}
+              {t(f.label)}
               {badge}
             </button>
           );
@@ -162,7 +163,7 @@ export function PluginList({
                     <DropdownMenu
                       items={[
                         {
-                          label: "Delete channel",
+                          label: t("Delete channel"),
                           icon: <Trash2 size={12} />,
                           danger: true,
                           onClick: () => onRemoveChannel(section.channel ?? "", section.installedCount),
@@ -174,7 +175,7 @@ export function PluginList({
                           type="button"
                           data-testid="extensions-channel-actions"
                           data-channel-name={section.channel}
-                          title={`Channel ${section.channel} actions`}
+                          title={t("Channel {channel} actions", { channel: section.channel })}
                           style={{
                             width: 20,
                             height: 20,
@@ -286,7 +287,7 @@ function ChannelRows({
           >
             <ChannelName label={channel.name} official={channel.name === CORE_CHANNEL || channel.system === true} badgeTestId="extensions-channel-badge" />
             <span style={{ color: "var(--ct-muted)", fontSize: 11, whiteSpace: "nowrap" }}>
-              {count} plugin{count === 1 ? "" : "s"}
+              {tp("{count} plugin", "{count} plugins", count)}
             </span>
           </button>
         );
@@ -305,7 +306,7 @@ function groupBySource(entries: CatalogEntry[]): Array<{ key: string; label: str
         : entry.system
           ? "bundled"
           : "installed";
-    const label = entry.channel ? channelLabel(entry.channel) : entry.dev ? "Workspace" : entry.system ? "Bundled" : "Installed";
+    const label = entry.channel ? channelLabel(entry.channel) : entry.dev ? t("Workspace") : entry.system ? t("Bundled") : t("Installed");
     const section = sections.get(key) ?? { key, label, channel: entry.channel ?? undefined, installedCount: 0, entries: [] };
     section.entries.push(entry);
     if (entry.installed) section.installedCount += 1;
@@ -324,8 +325,8 @@ function sectionRank(section: { key: string; label: string }): string {
 }
 
 function channelLabel(channel: string): string {
-  if (channel === CORE_CHANNEL) return "Core";
-  if (channel === PLUGINS_CHANNEL) return "Domios Plugins";
+  if (channel === CORE_CHANNEL) return t("Core");
+  if (channel === PLUGINS_CHANNEL) return t("Domios Plugins");
   return channel;
 }
 
@@ -347,7 +348,15 @@ function PluginRow({
   const loadFailure = entry.loadError && !entry.loadError.keptPrevious ? entry.loadError : null;
   const running = activity?.status === "running";
   const state = running ? "active" : loadFailure ? "failed" : updateAvailable ? "available" : entry.installed ? "installed" : "marketplace";
-  const label = running ? activity.label : loadFailure ? `${entry.displayName} failed to load; select for details` : updateAvailable ? "Update available" : entry.installed ? `${entry.displayName} installed` : `${entry.displayName} available to install`;
+  const label = running
+    ? activity.label
+    : loadFailure
+      ? t("{name} failed to load; select for details", { name: entry.displayName })
+      : updateAvailable
+        ? t("Update available")
+        : entry.installed
+          ? t("{name} installed", { name: entry.displayName })
+          : t("{name} available to install", { name: entry.displayName });
   const description = entry.pitch || entry.description || catalogKindLabel(entry);
   // The arrow means the channel has a newer build; a build newer than its channel shows only what is installed.
   const versionLabel = (entry.updateAvailable || updateAvailable) && entry.version && entry.remoteVersion && entry.version !== entry.remoteVersion

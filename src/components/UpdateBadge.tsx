@@ -1,19 +1,20 @@
 import { ArrowDownToLine } from "lucide-react";
 import { useUpdate } from "../hooks/useUpdate";
 import { BusyState } from "./shared/BusyState";
+import { t } from "../i18n";
 
 export function UpdateBadge() {
   const { status, latestVersion, installing, progress, applyUpdate } = useUpdate();
   const version = knownVersion(latestVersion);
 
   if (status === "available" && !installing) {
-    const label = version ? `Update ${version}` : "Updates available";
+    const label = version ? t("Update {version}", { version }) : t("Updates available");
     return (
       <button
         type="button"
         onClick={() => void applyUpdate()}
         aria-label={label}
-        title={version ? `Install update v${version}` : label}
+        title={version ? t("Install update v{version}", { version }) : label}
         className="group inline-flex items-center gap-1 h-[22px] shrink-0 rounded-full pl-1.5 pr-2 text-[11px] font-medium leading-none text-white transition-[filter,transform,box-shadow] duration-150 hover:brightness-110 hover:-translate-y-px active:translate-y-0"
         style={{
           // Subtle top-lit accent — theme-respecting (derives from --ct-accent), reads as a polished pill rather than a flat block.
@@ -62,5 +63,5 @@ function knownVersion(value: string | null): string | null {
 }
 
 function Spinner() {
-  return <BusyState inline hideLabel label="Updating" phase="work" dotSize="micro" />;
+  return <BusyState inline hideLabel label={t("Updating")} phase="work" dotSize="micro" />;
 }

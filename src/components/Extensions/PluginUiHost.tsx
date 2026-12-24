@@ -4,6 +4,7 @@ import type { PluginUiHostState } from "../../lib/pluginUiHostModel";
 import { DEV_BUILD } from "../../lib/devBuild";
 import { Button } from "../shared/Button";
 import { Loader } from "../shared/Loader";
+import { t } from "../../i18n";
 
 export function PluginUiHost({ pluginId, state, onRetry, children, height = "100%" }: {
   pluginId: string;
@@ -25,7 +26,7 @@ export function PluginUiHost({ pluginId, state, onRetry, children, height = "100
       {state.status !== "ready" && (
         <div style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
           {state.status === "loading" ? (
-            <Loader label="Loading plugin UI" />
+            <Loader label={t("Loading plugin UI")} />
           ) : (
             <div aria-busy={false} role={state.status === "error" ? "alert" : "status"} style={{ fontSize: 12, overflowWrap: "anywhere" }}>
               <InlineErrorNotice error={reason} operation="opening the plugin interface" />

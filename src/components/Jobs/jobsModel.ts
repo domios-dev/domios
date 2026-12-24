@@ -3,6 +3,7 @@ import type { CronJob } from "../../lib/types";
 import { ALL_JOBS_SCOPE, automationKey, type AutomationGraph, type AutomationIdentity } from "../Automation/types";
 import { blueprintTitle, type BlueprintScenarioJob } from "../Automation/scenarios";
 import { pipelineModel, type PipelineView } from "../Automation/pipelineModel";
+import { t } from "../../i18n";
 
 export interface BlueprintJob {
   pipeline: PipelineView;
@@ -58,7 +59,9 @@ export function mergeJobs(filter: JobsFilter, crons: readonly CronJob[], sentine
     ...crons.filter((job) => matchesJobsFilter(filter, job.workspace_id, job.team_id)).map((cron): MergedJob => ({
       kind: "cron",
       cron,
-      title: cron.role === "curator" ? `Curator rounds · ${(cron.team_id && teamNames.get(cron.team_id)) || cron.curator_team_name || cron.curator_plan_name || cron.task}` : cron.name,
+      title: cron.role === "curator"
+        ? t("Curator rounds · {name}", { name: (cron.team_id && teamNames.get(cron.team_id)) || cron.curator_team_name || cron.curator_plan_name || cron.task })
+        : cron.name,
       active: cron.enabled || cronState(cron) === "Running",
       state: cronState(cron),
     })),
@@ -102,8 +105,10 @@ export function jobsIndicator(jobs: { crons: readonly CronJob[]; sentinels: read
 }
 
 export function jobsAccessibleName({ count, running }: JobsIndicator): string {
-  if (count === 0) return "Jobs";
-  return running > 0 ? `Jobs, ${count}, ${running} running` : `Jobs, ${count}`;
+  if (count === 0) return t("Jobs");
+  return running > 0
+    ? t("Jobs, {count}, {running} running", { count, running })
+    : t("Jobs, {count}", { count });
 }
 
 export function canStopJob(job: MergedJob): boolean {
@@ -115,11 +120,11 @@ export function canStopJob(job: MergedJob): boolean {
 
 export function jobStateLabel(state: string): string {
   const value = state.toLowerCase();
-  if (["running", "finishing"].includes(value)) return "running";
-  if (value === "active") return "active";
-  if (["stopped", "paused", "expired", "finished"].includes(value)) return "stopped";
-  if (value === "enabled") return "scheduled";
-  if (value === "awaitingownerprompt") return "waiting on you";
+  if (["running", "finishing"].includes(value)) return t("running");
+  if (value === "active") return t("active");
+  if (["stopped", "paused", "expired", "finished"].includes(value)) return t("stopped");
+  if (value === "enabled" || value === "scheduled") return t("scheduled");
+  if (value === "awaitingownerprompt" || value === "waiting on you") return t("waiting on you");
   return state;
 }
 
@@ -166,7 +171,7 @@ export function jobsForTab(jobs: readonly MergedJob[], tabId: string): TabJob[] 
 }
 
 export function tabJobAccessibleName(job: TabJob): string {
-  return `Job ${job.title}, ${jobStateLabel(job.state)}`;
+  return t("Job {title}, {state}", { title: job.title, state: jobStateLabel(job.state) });
 }
 
 export function jobWorkspace(job: MergedJob): string {

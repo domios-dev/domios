@@ -1,4 +1,4 @@
-import { serializeDsBlock, tp } from "@codeterm/chat-core";
+import { serializeDsBlock, t, tp } from "@codeterm/chat-core";
 import { useLocalArtifactTabId } from "./LocalArtifactScope";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Code2, Copy, Check, Eye, Maximize2, RefreshCw } from "lucide-react";
@@ -304,7 +304,7 @@ function PreviewFrame({
     <SandboxedHtmlFrame
       ref={frameRef}
       doc={doc}
-      title="HTML preview"
+      title={t("HTML preview")}
       testId="chat-html-preview-frame"
       className={fill ? "block min-h-0 w-full flex-1 border-0" : "block w-full border-0"}
       style={{ height: fill ? "100%" : `${height}px`, background: "var(--ct-bg)" }}
@@ -446,19 +446,19 @@ export function HtmlPreviewBlock({ text = "", filePath, fullscreenRequest = 0, b
           style={{ color: "var(--ct-muted-fg)" }}
         >
           {showCode ? <Eye size={12} /> : <Code2 size={12} />}
-          <span>{showCode ? "Preview" : "Code"}</span>
+          <span>{showCode ? t("Preview") : t("Code")}</span>
         </button>
       )}
       <button
         type="button"
         onClick={copySource}
         aria-label="Copy code"
-        title={copied ? "Copied" : "Copy code"}
+        title={copied ? t("Copied") : t("Copy code")}
         className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors duration-150 hover:brightness-110"
         style={{ color: "var(--ct-muted-fg)" }}
       >
         {copied ? <Check size={12} /> : <Copy size={12} />}
-        <span>{copied ? "Copied" : "Copy"}</span>
+        <span>{copied ? t("Copied") : t("Copy")}</span>
       </button>
       <button
         type="button"
@@ -497,7 +497,7 @@ export function HtmlPreviewBlock({ text = "", filePath, fullscreenRequest = 0, b
 
   return (
     <div ref={blockRef} className="min-w-0 w-full max-w-full" data-testid="chat-html-block">
-      <FullscreenOverlay panelRef={fullscreenRef} open={isFullscreen} header={toolbar(isFullscreen)} label="Fullscreen HTML page" onClose={dismissFullscreen} returnFocusRef={blockRef}>
+      <FullscreenOverlay panelRef={fullscreenRef} open={isFullscreen} header={toolbar(isFullscreen)} label={t("Fullscreen HTML page")} onClose={dismissFullscreen} returnFocusRef={blockRef}>
         <div
           className={isFullscreen ? "flex min-h-0 flex-1 flex-col overflow-auto" : "min-w-0 w-full max-w-full overflow-hidden rounded-md border border-[var(--ct-border)]"}
           style={{ background: "var(--ct-bg)" }}

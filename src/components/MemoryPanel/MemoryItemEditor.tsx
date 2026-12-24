@@ -9,6 +9,7 @@ import { Button } from "../shared/Button";
 import { UI_INPUT } from "../shared/design";
 import { memoryDetailIdentity } from "./memoryDetailModel";
 import { BusyState } from "../shared/BusyState";
+import { t } from "../../i18n";
 
 export const memorySheet = {
   frame: "absolute inset-y-0 right-0 z-10 flex w-full flex-col bg-[var(--ct-surface)] text-[var(--ct-fg)] @min-[720px]/memory:w-[440px] @min-[720px]/memory:shadow-[-1px_0_0_var(--ct-border-subtle)]",
@@ -39,7 +40,7 @@ export function useCopyMemoryId(id: string) {
     });
   }, [id]);
 
-  return { copyId, copyLabel: copied ? "Copied!" : "Copy ID" };
+  return { copyId, copyLabel: copied ? t("Copied!") : t("Copy ID") };
 }
 
 export function MemoryItemEditor({ itemId, api, onClose, onViewInGraph, onDeleted, onUpdated }: Props) {
@@ -233,7 +234,7 @@ export function MemoryItemEditor({ itemId, api, onClose, onViewInGraph, onDelete
               <>
                 <span className="ml-auto text-xs text-[var(--ct-muted-fg)]">Unsaved changes</span>
                 <Button variant="primary" size="sm" data-testid="memory-item-save" onClick={handleSave} disabled={saving}>
-                  {saving ? "Saving..." : "Save"}
+                  {saving ? t("Saving...") : t("Save")}
                 </Button>
                 <span className="basis-full px-1 text-[10px] text-[var(--ct-muted-fg)]">
                   Cmd+S to save · Esc to close · body changes re-index vectors

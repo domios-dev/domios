@@ -1,6 +1,7 @@
 import { Component as ReactComponent, lazy, memo, Suspense, type ComponentType, type ReactNode } from "react";
 import { Loader } from "./Loader";
 import { PaneState } from "./PaneState";
+import { t } from "../../i18n";
 
 /** One more try after this long: a dev server that is rewriting files, or a flaky network, usually answers by then. */
 export const DEFERRED_RETRY_MS = 600;
@@ -27,14 +28,14 @@ class LoadFailure extends ReactComponent<{ children: ReactNode }, { error: unkno
     return <div data-testid="deferred-load-failed" className="h-full min-h-48">
       <PaneState error={{ code: "panel_load_failed", raw }} actions={[
         // No Try again: the browser keeps a failed module import for the life of the page, so only a reload helps.
-        { label: "Reload interface", onClick: () => window.location.reload() },
+        { label: t("Reload interface"), onClick: () => window.location.reload() },
       ]} />
     </div>;
   }
 }
 
 /** `fallback` stands in while the code loads; a panel passes a skeleton of itself so the swap moves nothing. */
-export function deferredComponent<Props extends object>(load: () => Promise<{ default: ComponentType<Props> }>, fallback: ReactNode = <Loader label="Loading" />) {
+export function deferredComponent<Props extends object>(load: () => Promise<{ default: ComponentType<Props> }>, fallback: ReactNode = <Loader label={t("Loading")} />) {
   const Loaded = lazy(() => loadWithRetry(load));
   // Panels stay mounted while hidden; an unchanged prop set must not re-render them with the app shell.
   return memo(function DeferredComponent(props: Props) {

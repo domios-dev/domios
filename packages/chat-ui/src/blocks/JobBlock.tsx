@@ -11,15 +11,15 @@ const LOADING: JobBlockState = { kind: "loading" };
 export function JobBlock({ jobRef, source }: { jobRef: string; source: string }) {
   const host = useChatBlockHost().jobs;
   const state = useLiveBinding(host?.binding, jobRef, LOADING);
-  const notice = (text: string, missing = false) => <BlockNotice name="job" source={source} label={`Job ${jobRef}`} text={text} icon={Clock3} missing={missing} />;
-  if (!host) return notice("Job cards are unavailable in this view.");
+  const notice = (text: string, missing = false) => <BlockNotice name="job" source={source} label={t("Job {ref}", { ref: jobRef })} text={text} icon={Clock3} missing={missing} />;
+  if (!host) return notice(t("Job cards are unavailable in this view."));
   switch (state.kind) {
     case "loading":
-      return notice("Reading your jobs…");
+      return notice(t("Reading your jobs…"));
     case "unavailable":
-      return notice(`Jobs unavailable: ${state.message}`);
+      return notice(t("Jobs unavailable: {message}", { message: state.message }));
     case "missing":
-      return notice(`No Cron or Blueprint matches “${jobRef}”.`, true);
+      return notice(t("No Cron or Blueprint matches “{ref}”.", { ref: jobRef }), true);
     case "ready":
       return <JobCard job={state.job} host={host} jobRef={jobRef} source={source} />;
   }
@@ -27,17 +27,18 @@ export function JobBlock({ jobRef, source }: { jobRef: string; source: string })
 
 function JobCard({ job, host, jobRef, source }: { job: JobBlockInfo; host: JobBlockHost; jobRef: string; source: string }) {
   const plan = jobActionPlan(job);
-  const kind = JOB_KIND_LABEL[job.kind];
+  const kindRaw = JOB_KIND_LABEL[job.kind];
+  const kind = t(kindRaw);
   const actions: ChatBlockAction[] = [];
   if (plan.runNow) {
     actions.push({
       id: "run",
-      label: "Run now",
-      busyLabel: "Starting…",
+      label: t("Run now"),
+      busyLabel: t("Starting…"),
       primary: true,
       run: async () => {
         await host.runNow(jobRef);
-        return `Started ${job.name}.`;
+        return t("Started {name}.", { name: job.name });
       },
     });
   }
@@ -45,26 +46,26 @@ function JobCard({ job, host, jobRef, source }: { job: JobBlockInfo; host: JobBl
     const pausing = plan.pause === "pause";
     actions.push({
       id: plan.pause,
-      label: pausing ? "Pause" : "Resume",
-      busyLabel: pausing ? "Pausing…" : "Resuming…",
+      label: pausing ? t("Pause") : t("Resume"),
+      busyLabel: pausing ? t("Pausing…") : t("Resuming…"),
       confirm: pausing
-        ? { message: `Pause ${job.name}? It stops firing on schedule until you resume it.`, confirmLabel: "Pause" }
-        : { message: `Resume ${job.name}? It fires on its schedule again.`, confirmLabel: "Resume" },
+        ? { message: t("Pause {name}? It stops firing on schedule until you resume it.", { name: job.name }), confirmLabel: t("Pause") }
+        : { message: t("Resume {name}? It fires on its schedule again.", { name: job.name }), confirmLabel: t("Resume") },
       run: async () => {
         await host.setPaused(jobRef, pausing);
-        return pausing ? `Paused ${job.name}.` : `Resumed ${job.name}.`;
+        return pausing ? t("Paused {name}.", { name: job.name }) : t("Resumed {name}.", { name: job.name });
       },
     });
   }
   if (plan.stop) {
     actions.push({
       id: "stop",
-      label: "Stop",
-      busyLabel: "Stopping…",
-      confirm: { message: `Stop the running ${kind}? Work in progress ends now.`, confirmLabel: "Stop" },
+      label: t("Stop"),
+      busyLabel: t("Stopping…"),
+      confirm: { message: t("Stop the running {kind}? Work in progress ends now.", { kind }), confirmLabel: t("Stop") },
       run: async () => {
         await host.stop(jobRef);
-        return `Stopped ${job.name}.`;
+        return t("Stopped {name}.", { name: job.name });
       },
     });
   }
@@ -90,8 +91,8 @@ function JobCard({ job, host, jobRef, source }: { job: JobBlockInfo; host: JobBl
         </dl>
       )}
       actions={actions}
-      fullPage={{ label: "Open in Jobs", open: () => host.open(jobRef) }}
-      askText={`About the ${kind} ${job.name} (\`${source}\`): `}
+      fullPage={{ label: t("Open in Jobs"), open: () => host.open(jobRef) }}
+      askText={`About the ${kindRaw} ${job.name} (\`${source}\`): `}
       muted={job.state === "paused" || job.state === "stopped"}
     />
   );

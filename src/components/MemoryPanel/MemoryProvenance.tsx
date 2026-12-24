@@ -5,12 +5,19 @@ import { useAccount } from "../Settings/useAccount";
 import type { MemAuthor } from "./types";
 import { Chip } from "../shared/Chip";
 import { colorForKind } from "./nodeKind";
+import { getLocale, t } from "../../i18n";
 
 export type MemoryFriend = Pick<Neighbor, "uid" | "friendship_id" | "displayName">;
 export const MemoryFriendsContext = createContext<readonly MemoryFriend[]>([]);
 
-const dayFormat = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" });
-const timeFormat = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
+function formatDay(date: Date): string {
+  const locale = getLocale() === "en" ? "en-GB" : getLocale();
+  return new Intl.DateTimeFormat(locale, { day: "numeric", month: "short" }).format(date);
+}
+
+function formatTime(date: Date): string {
+  return new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" }).format(date);
+}
 
 function memoryDate(value?: string | null) {
   const date = value ? new Date(value) : null;
@@ -27,7 +34,7 @@ function friendName(author: MemAuthor, friends: readonly MemoryFriend[]): string
 export function memoryProvenance(author: MemAuthor | null | undefined, friends: readonly MemoryFriend[]): string | null {
   if (author?.kind !== "neighbor") return null;
   const name = friendName(author, friends);
-  return name ? `From ${name} · neighbor` : "From a neighbor";
+  return name ? t("From {name} · neighbor", { name }) : t("From a neighbor");
 }
 
 export function MemoryFriendsProvider({ children }: { children: ReactNode }) {
@@ -44,13 +51,15 @@ export function MemoryProvenance({ author, createdAt, compact = false, inline = 
   const name = friendName(author, friends);
   const initials = name ? name.split(/\s+/).map(part => Array.from(part)[0]).slice(0, 2).join("").toUpperCase() : "?";
   const date = memoryDate(createdAt);
-  const savedAt = date ? `${dayFormat.format(date)} ${timeFormat.format(date)}` : null;
+  const savedAt = date ? `${formatDay(date)} ${formatTime(date)}` : null;
   const agent = author?.label?.trim();
-  const saved = [agent ? `Saved by their agent ${agent}` : savedAt ? "Saved" : null, savedAt].filter(Boolean).join(agent ? " · " : " ");
+  const saved = agent
+    ? (savedAt ? t("Saved by their agent {agent} · {time}", { agent, time: savedAt }) : t("Saved by their agent {agent}", { agent }))
+    : (savedAt ? t("Saved {time}", { time: savedAt }) : null);
   return <div className={inline ? "contents" : "min-w-0 text-xs text-[var(--ct-muted-fg)]"}>
     <div data-testid="memory-provenance" aria-label={label} className="flex min-w-0 items-center gap-1.5">
       <span aria-hidden="true" className="flex size-4 shrink-0 items-center justify-center rounded-full bg-[var(--ct-bg-hover)] text-[10px] font-semibold text-[var(--ct-fg)]">{initials}</span>
-      <span className="min-w-0 truncate">From <strong className="font-semibold text-[var(--ct-fg)]">{name ?? "a neighbor"}</strong>{name && " · neighbor"}</span>
+      <span className="min-w-0 truncate">{label}</span>
     </div>
     {!compact && saved && <span className={inline ? undefined : "mt-1 block pl-[22px]"} title={date?.toLocaleString()}>{saved}</span>}
   </div>;
@@ -67,8 +76,8 @@ export function MemoryDetailMetadata({ author, updatedAt, createdAt, importance 
   return (
     <div className="flex flex-wrap items-baseline gap-x-3.5 gap-y-1 text-xs text-[var(--ct-muted-fg)] tabular-nums">
       <MemoryProvenance author={author} createdAt={createdAt} inline />
-      {updated && <time dateTime={updatedAt ?? undefined} title={updated.toLocaleString()}>Updated {dayFormat.format(updated)}</time>}
-      {created && <time dateTime={createdAt ?? undefined} title={created.toLocaleString()}>Created {dayFormat.format(created)}</time>}
+      {updated && <time dateTime={updatedAt ?? undefined} title={updated.toLocaleString()}>{t("Updated {date}", { date: formatDay(updated) })}</time>}
+      {created && <time dateTime={createdAt ?? undefined} title={created.toLocaleString()}>{t("Created {date}", { date: formatDay(created) })}</time>}
       {importance != null && <MemoryImportance value={importance} />}
     </div>
   );
@@ -81,8 +90,8 @@ export function MemoryKindChip({ kind }: { kind: string }) {
 
 export function MemoryImportance({ value }: { value: number }) {
   return (
-    <span className="inline-flex items-center gap-1.5" title={`Importance: ${value} of 5`}>
-      Importance <span className="sr-only">{value} of 5</span>
+    <span className="inline-flex items-center gap-1.5" title={t("Importance: {value} of 5", { value })}>
+      {t("Importance")} <span className="sr-only">{t("{value} of 5", { value })}</span>
       <span aria-hidden="true" className="inline-flex gap-[3px]">
         {[1, 2, 3, 4, 5].map(level => (
           <span key={level} className="size-[7px] rounded-full bg-[var(--ct-fg)]/18" style={{ backgroundImage: `linear-gradient(to right, var(--ct-accent) ${Math.max(0, Math.min(1, value - level + 1)) * 100}%, transparent 0)` }} />

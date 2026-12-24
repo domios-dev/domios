@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Button } from "./Button";
 import { UI_INPUT } from "./design";
 import { FormDialog } from "./FormDialog";
+import { t } from "../../i18n";
 
 export interface TextPromptDialogProps {
   title: string;
@@ -23,7 +24,7 @@ export function TextPromptDialog({
   description,
   placeholder,
   initialValue = "",
-  confirmLabel = "OK",
+  confirmLabel = t("OK"),
   submitting = false,
   submitError,
   validate,

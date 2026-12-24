@@ -5,6 +5,7 @@ import type { DropdownMenuEntry } from "../shared/DropdownMenu";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { canForkStoreApp, isBundledFork } from "./storeAppOriginModel";
 import type { StoreAppItem } from "./storeModel";
+import { t } from "../../i18n";
 
 type PendingForkAction = { kind: "fork" | "unfork"; item: StoreAppItem };
 
@@ -46,20 +47,20 @@ export function useStoreAppFork({
   const dialog = pending ? (
     pending.kind === "fork" ? (
       <ConfirmDialog
-        title={`Fork ${pending.item.title}?`}
-        message="Your fork is a local copy that replaces the bundled app everywhere, keeping its data. When the bundled app updates, the fork shows Upstream updated; your agents can merge the changes when you ask. Unfork returns to the bundled app."
-        confirmLabel="Fork"
-        cancelLabel="Cancel"
+        title={t("Fork {title}?", { title: pending.item.title })}
+        message={t("Your fork is a local copy that replaces the bundled app everywhere, keeping its data. When the bundled app updates, the fork shows Upstream updated; your agents can merge the changes when you ask. Unfork returns to the bundled app.")}
+        confirmLabel={t("Fork")}
+        cancelLabel={t("Cancel")}
         testId="store-app-fork-confirm"
         onConfirm={() => void confirm(pending)}
         onCancel={cancelForkAction}
       />
     ) : (
       <ConfirmDialog
-        title={`Unfork ${pending.item.title}?`}
-        message="This deletes your fork and its changes and returns to the bundled app. The app's data is kept."
-        confirmLabel="Unfork"
-        cancelLabel="Cancel"
+        title={t("Unfork {title}?", { title: pending.item.title })}
+        message={t("This deletes your fork and its changes and returns to the bundled app. The app's data is kept.")}
+        confirmLabel={t("Unfork")}
+        cancelLabel={t("Cancel")}
         destructive
         testId="store-app-unfork-confirm"
         onConfirm={() => void confirm(pending)}
@@ -71,7 +72,7 @@ export function useStoreAppFork({
   const forkMenuItems = (item: StoreAppItem, disabled: boolean): DropdownMenuEntry[] => {
     if (canForkStoreApp(item)) {
       return [{
-        label: "Fork…",
+        label: t("Fork…"),
         icon: <GitFork size={14} strokeWidth={1.75} aria-hidden="true" />,
         "data-testid": "store-app-fork-item",
         disabled,
@@ -80,7 +81,7 @@ export function useStoreAppFork({
     }
     if (isBundledFork(item)) {
       return [{
-        label: "Unfork…",
+        label: t("Unfork…"),
         icon: <Undo2 size={14} strokeWidth={1.75} aria-hidden="true" />,
         "data-testid": "store-app-unfork-item",
         danger: true,

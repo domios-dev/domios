@@ -14,6 +14,7 @@ import { describeError } from "../../lib/describeError";
 import { withHarnessDefault } from "../../lib/newSessionChoice";
 import { providerSwitchStatusView } from "./providerSwitchStatusModel";
 import { usePtyStartupPromptState } from "../../lib/ptyStartupPromptStore";
+import { getLocale, t } from "../../i18n";
 
 export function ProviderSwitchDialog({ tab, initialProviderId, onClose }: { tab: Tab; initialProviderId: string; onClose(): void }) {
   const ptyPrompt = usePtyStartupPromptState(tab.id);
@@ -28,7 +29,7 @@ export function ProviderSwitchDialog({ tab, initialProviderId, onClose }: { tab:
   // Same order as Start a session: launch-profile providers follow the direct ones.
   const ordered = [...providers.filter((candidate) => !candidate.agent_runtime?.launchProfiles), ...providers.filter((candidate) => candidate.agent_runtime?.launchProfiles)];
   const describeVisit = (visit: typeof sessions[number]) => {
-    const time = visit.last_used_ms ? new Date(visit.last_used_ms).toLocaleString() : undefined;
+    const time = visit.last_used_ms ? new Date(visit.last_used_ms).toLocaleString(getLocale()) : undefined;
     const ambiguous = sessions.some((other) => other !== visit && other.model === visit.model && other.last_used_ms === visit.last_used_ms);
     return [ambiguous ? visit.session_name || visit.session_id : undefined, visit.model, time].filter(Boolean).join(" · ") || visit.session_id;
   };
@@ -58,28 +59,34 @@ export function ProviderSwitchDialog({ tab, initialProviderId, onClose }: { tab:
       if (workspaceId) await navigation.show({ workspaceId, tabId: launch.tab_id });
     } catch (failure) { setInstallError(failure instanceof Error ? failure.message : String(failure)); }
   }
-  const tabName = tab.title || "This tab";
+  const tabName = tab.title || t("This tab");
   const target = phase === "choosing" || phase === "waiting" ? null : submittedTarget;
-  const targetName = target?.provider.display_name ?? visibleProvider?.display_name ?? "the new provider";
+  const targetName = target?.provider.display_name ?? visibleProvider?.display_name ?? t("the new provider");
   const modelName = target?.provider.available_models.find((entry) => entry.id === target.model)?.display_name;
   // After a harness switch the tab already reports the new harness, so judge "same harness" as it was when chosen.
   const chosenSameHarness = useRef(sameHarness);
   if (phase === "choosing") chosenSameHarness.current = sameHarness;
   const statusView = chosenSameHarness.current && phase === "complete"
-    ? { kind: "complete" as const, label: `${tabName} now uses ${provider?.available_models.find((entry) => entry.id === model)?.display_name ?? model ?? "the new model"}.` }
+    ? {
+        kind: "complete" as const,
+        label: t("{tab} now uses {model}.", {
+          tab: tabName,
+          model: provider?.available_models.find((entry) => entry.id === model)?.display_name ?? model ?? t("the new model"),
+        }),
+      }
     : providerSwitchStatusView(switchStatus, targetName, tabName, modelName);
   // On the same harness there is nothing to switch until the model or effort differs from what runs now.
   const unchanged = sameHarness && (model ?? "") === (tab.agent_session_model ?? "") && !effort;
   const failure = phase === "complete" ? null : statusView?.kind === "failed" ? statusView.reason : error ?? installError;
-  const closeLabel = phase === "switching" || phase === "complete" ? "Close" : "Cancel";
+  const closeLabel = phase === "switching" || phase === "complete" ? t("Close") : t("Cancel");
   if (phase === "complete") return null;
   return <FormDialog titleId={titleId} descriptionId={descriptionId} onCancel={closeDialog} onSubmit={(event) => { event.preventDefault(); if (phase === "choosing" && ready) void submit(); }} className="max-w-lg">
     <h2 id={titleId} className="font-semibold">Switch harness</h2>
     <p id={descriptionId} className="text-sm text-[var(--ct-muted-fg)]">
       {sameHarness
-        ? `${tabName} keeps this session and its history; only the model changes.`
-        : `${tabName} continues on another harness, using recent messages and task context. The full history stays here.`}
-      {statusView?.kind === "busy" && " You can close this dialog while the switch continues."}
+        ? t("{tab} keeps this session and its history; only the model changes.", { tab: tabName })
+        : t("{tab} continues on another harness, using recent messages and task context. The full history stays here.", { tab: tabName })}
+      {statusView?.kind === "busy" && ` ${t("You can close this dialog while the switch continues.")}`}
     </p>
     <HarnessPicker
       providers={switchingTarget ? [switchingTarget.provider] : ordered.map((entry) => entry.id === tab.agent_type || tab.role === "Worker" ? entry : withHarnessDefault(entry))}
@@ -99,16 +106,16 @@ export function ProviderSwitchDialog({ tab, initialProviderId, onClose }: { tab:
     />
     {!sameHarness && profileSelection.modelSlot && <fieldset disabled={locked}>{profileSelection.modelSlot}{profileSelection.details}</fieldset>}
     {!sameHarness && sessions.length > 0 && <label className="text-sm">
-      Session
+      <span>Session</span>
       <select aria-label="Previous session" className={SELECT_TRIGGER} disabled={locked} value={resumeSessionId ?? ""} onChange={(event) => setResumeSessionId(event.target.value || undefined)}>
-        <option value="">Resume latest · {describeVisit(sessions[0])}</option>
+        <option value="">{t("Resume latest · {visit}", { visit: describeVisit(sessions[0]) })}</option>
         {sessions.slice(1).map((session) => <option key={session.session_id} value={session.session_id}>{describeVisit(session)}</option>)}
       </select>
     </label>}
     {sessionsLoading && <p role="status">Checking prior sessions…</p>}
     {!profileSupported && <p role="alert">Select this profile on the owning machine to switch this tab.</p>}
     {sessionsError && <p role="status" className="text-xs text-[var(--ct-muted-fg)]">Could not check prior sessions; switching will start a fresh session.</p>}
-    {failure && <SwitchFailure error={failure} id={errorId} providerName={provider?.display_name ?? submittedTarget?.provider.display_name} operation={error || statusView?.kind === "failed" ? "switching providers" : "starting the installer"} />}
+    {failure && <SwitchFailure error={failure} id={errorId} providerName={provider?.display_name ?? submittedTarget?.provider.display_name} operation={error || statusView?.kind === "failed" ? t("switching providers") : t("starting the installer")} />}
     {statusView?.kind === "busy" && <div role="status" aria-live="polite" className="flex items-center gap-2 text-sm text-[var(--ct-muted-fg)]">
       <span aria-hidden="true"><BusySpinner icon={LoaderCircle} size={16} /></span>
       <span>{statusView.label}</span>
@@ -122,7 +129,7 @@ export function ProviderSwitchDialog({ tab, initialProviderId, onClose }: { tab:
       {/* One action whatever the tab is doing: a busy tab stops its turn and switches. */}
       {phase === "choosing" && <Button size="sm" variant="primary" type={ready ? "submit" : "button"} onClick={ready ? undefined : () => void submit(true)}
         disabled={!provider || !profileSupported || !profileSelection.ready || unchanged || sessionsLoading || retryAfterSeconds !== null || (!ready && activity.launching && ptyPrompt.phase !== "startup_timeout")}>
-        {retryAfterSeconds !== null ? `Switch in ${retryAfterSeconds} s` : "Switch"}
+        {retryAfterSeconds !== null ? t("Switch in {seconds} s", { seconds: retryAfterSeconds }) : t("Switch")}
       </Button>}
     </div>
   </FormDialog>;
@@ -134,14 +141,14 @@ function SwitchFailure({ error, id, providerName, operation }: { error: string; 
   const [copyState, setCopyState] = useState("");
   const detailsId = useId();
   async function copy() {
-    try { await navigator.clipboard.writeText(view.raw); setCopyState("Copied"); }
-    catch { setCopyState("Select the details to copy them."); }
+    try { await navigator.clipboard.writeText(view.raw); setCopyState(t("Copied")); }
+    catch { setCopyState(t("Select the details to copy them.")); }
   }
   return <section role="status" aria-live="polite" aria-label={view.title} className="space-y-2 text-sm">
-    <p id={id}>{view.title}; {view.cause ? view.cause[0].toLowerCase() + view.cause.slice(1) : "try again."}</p>
+    <p id={id}>{view.title}; {view.cause ? view.cause[0].toLowerCase() + view.cause.slice(1) : t("try again.")}</p>
     <div className="flex items-center gap-3 text-xs text-[var(--ct-muted-fg)]">
-      <button type="button" aria-expanded={expanded} aria-controls={detailsId} onClick={() => setExpanded(!expanded)} className="hover:text-[var(--ct-fg)]">{expanded ? "Hide details" : "Details"}</button>
-      <button type="button" onClick={() => void copy()} className="hover:text-[var(--ct-fg)]">{copyState || "Copy"}</button>
+      <button type="button" aria-expanded={expanded} aria-controls={detailsId} onClick={() => setExpanded(!expanded)} className="hover:text-[var(--ct-fg)]">{expanded ? t("Hide details") : t("Details")}</button>
+      <button type="button" onClick={() => void copy()} className="hover:text-[var(--ct-fg)]">{copyState || t("Copy")}</button>
     </div>
     <pre id={detailsId} hidden={!expanded} tabIndex={0} className="max-h-40 select-text overflow-auto whitespace-pre-wrap break-words text-xs text-[var(--ct-muted-fg)] [overflow-wrap:anywhere]">{view.raw}</pre>
   </section>;

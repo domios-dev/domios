@@ -12,6 +12,7 @@ import {
   type DelayedMessage,
   type RecurrenceRule,
 } from "./delayedSend";
+import { msg, t } from "../../i18n";
 
 type SendMode = "in" | "at" | "every";
 
@@ -26,7 +27,7 @@ export interface DelayedMessagePatch {
 }
 
 const STASH_DEFAULT_MS = 15 * 60_000;
-const MODE_LABEL: Record<SendMode, string> = { in: "In", at: "At", every: "Every" };
+const MODE_LABEL: Record<SendMode, string> = { in: msg("In"), at: msg("At"), every: msg("Every") };
 
 function minutesUntil(ms: number): number {
   return Math.max(1, Math.round((ms - Date.now()) / 60_000));
@@ -130,7 +131,7 @@ export function DelayedMessageModal({ target, busy, onSubmit, onStash, onDelete,
             <span className="ct-delayed-modal__seg" role="group" aria-label="When to send">
               {modes.map((option) => (
                 <button key={option} type="button" aria-pressed={mode === option} data-on={mode === option || undefined} onClick={() => setMode(option)}>
-                  {MODE_LABEL[option]}
+                  {t(MODE_LABEL[option])}
                 </button>
               ))}
             </span>
@@ -140,21 +141,27 @@ export function DelayedMessageModal({ target, busy, onSubmit, onStash, onDelete,
               <span className="ct-delayed-modal__field">
                 <input
                   data-testid="delayed-minutes"
-                  aria-label={mode === "every" ? "Repeat every, minutes" : "Send in, minutes"}
+                  aria-label={mode === "every" ? t("Repeat every, minutes") : t("Send in, minutes")}
                   type="number"
                   min={1}
                   value={mode === "every" ? everyMinutes : inMinutes}
                   onChange={(event) => (mode === "every" ? setEveryMinutes : setInMinutes)(event.target.value)}
                 />
-                min
+                <span>min</span>
               </span>
             )}
-            {scheduledAtMs != null && <span className="ct-delayed-modal__hint">{mode === "every" ? "next at" : "goes out at"} {formatClock(scheduledAtMs)}</span>}
+            {scheduledAtMs != null && (
+              <span className="ct-delayed-modal__hint">
+                {mode === "every"
+                  ? t("next at {time}", { time: formatClock(scheduledAtMs) })
+                  : t("goes out at {time}", { time: formatClock(scheduledAtMs) })}
+              </span>
+            )}
           </div>
           {mode !== "every" && (
             <div className="ct-delayed-modal__presets" role="group" aria-label="Quick times">
               {QUICK_PRESETS.map((preset) => (
-                <button key={preset.label} type="button" onClick={() => applyPreset(preset.resolve, preset.label)}>{preset.label}</button>
+                <button key={preset.label} type="button" onClick={() => applyPreset(preset.resolve, preset.label)}>{t(preset.label)}</button>
               ))}
             </div>
           )}
@@ -166,7 +173,7 @@ export function DelayedMessageModal({ target, busy, onSubmit, onStash, onDelete,
           <span className="ct-delayed-modal__spacer" />
           <button type="button" className="ct-delayed-modal__btn" disabled={busy} onClick={onClose}>Cancel</button>
           <button type="button" className="ct-delayed-modal__btn ct-delayed-modal__btn--primary" disabled={busy || !valid} onClick={submit}>
-            {editing ? "Save" : "Schedule"}
+            {editing ? t("Save") : t("Schedule")}
           </button>
         </div>
       </div>

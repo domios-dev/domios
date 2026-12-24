@@ -7,6 +7,7 @@ import { formatCompact, formatExact } from "../../../lib/formatCompact";
 import { CHANGE_STATUS, changeBar } from "../changesViewModel";
 import type { RecordedFileChange } from "@codeterm/chat-core";
 import { breadcrumbSegments } from "./pathTree";
+import { t } from "../../../i18n";
 
 function editable(target: EventTarget | null): boolean {
   return target instanceof HTMLElement && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
@@ -32,7 +33,7 @@ export function BackBar({ path, onBack, actions }: { path: string; onBack: () =>
   const name = segments[segments.length - 1] ?? path;
   return <>
     <div className="tab-panel__bar-main">
-      <BackPill label="list" onBack={onBack} />
+      <BackPill label={t("list")} onBack={onBack} />
       <nav aria-label="Path" className="tab-panel__crumbs" title={path}>
         <span className="tab-panel__crumb" aria-current="page">{name}</span>
       </nav>
@@ -48,7 +49,7 @@ export function IconAction({ label, icon: Icon, onClick, disabled, title }: { la
 }
 
 export function FileActionsMenu({ items }: { items: DropdownMenuItem[] }) {
-  return <DropdownMenu menuLabel="File actions" placement="bottom-end" items={items} trigger={<RowMenuButton label="More file actions" />} />;
+  return <DropdownMenu menuLabel={t("File actions")} placement="bottom-end" items={items} trigger={<RowMenuButton label={t("More file actions")} />} />;
 }
 
 export function ChatAction({ label, text, onClick, compact }: { label: string; text: string; onClick: () => void; compact?: boolean }) {
@@ -69,7 +70,7 @@ export function CompactCount({ value, unit }: { value: number; unit?: string }) 
 }
 
 export function CountPair({ additions, deletions }: { additions: number; deletions: number }) {
-  return <span className="tab-panel__counts" title={`${formatExact(additions)} added, ${formatExact(deletions)} removed lines`}>
+  return <span className="tab-panel__counts" title={t("{added} added, {removed} removed lines", { added: formatExact(additions), removed: formatExact(deletions) })}>
     <span data-tone={additions ? "add" : "zero"}>+{formatCompact(additions)}</span>
     <span data-tone={deletions ? "del" : "zero"}>-{formatCompact(deletions)}</span>
   </span>;
@@ -89,6 +90,6 @@ export function StatusGlyph({ kind }: { kind: RecordedFileChange["kind"] }) {
 }
 
 export async function copyText(text: string) {
-  if (!navigator.clipboard) throw new Error("Clipboard is unavailable");
+  if (!navigator.clipboard) throw new Error(t("Clipboard is unavailable"));
   await navigator.clipboard.writeText(text);
 }

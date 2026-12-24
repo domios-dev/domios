@@ -3,6 +3,7 @@ import { TestViewPort } from "./pluginViewChannel.testSupport";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Window } from "happy-dom";
 import { loadPluginDocument, materializePluginDocument, MAX_PLUGIN_DOCUMENT_BYTES, pluginAssetPath } from "./pluginDocument";
+import { DEFAULT_LOCALE, setLocaleRuntime } from "../i18n";
 import { createTransportClient } from "./transportClient";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -179,6 +180,31 @@ describe("authenticated plugin document", () => {
     const f = fixture(status);
     await expect(loadPluginDocument(f.client, path, new AbortController().signal)).rejects.toThrow(`HTTP ${status}`);
 
+  });
+
+  it("injects locale and escaped dictionary into plugin documents only when non-English locale is active", async () => {
+    try {
+      setLocaleRuntime(DEFAULT_LOCALE, null);
+      const enHtml = await materializePluginDocument("<html><head></head><body></body></html>", policy, path, origin, vi.fn());
+      const enMonitor = new DOMParser().parseFromString(enHtml, "text/html").querySelector("[data-plugin-ui-monitor]")?.textContent ?? "";
+      expect(enMonitor).toContain('window.__ctLocale="en";');
+      expect(enMonitor).not.toContain("window.__ctLocaleDict=");
+
+      setLocaleRuntime("ru", {
+        strings: { "Range": "Период", "Bad": "</script><!--" },
+        plurals: {},
+      });
+      const ruHtml = await materializePluginDocument("<html><head></head><body></body></html>", policy, path, origin, vi.fn());
+      const ruMonitor = new DOMParser().parseFromString(ruHtml, "text/html").querySelector("[data-plugin-ui-monitor]")?.textContent ?? "";
+      expect(ruMonitor).toContain('window.__ctLocale="ru";');
+      expect(ruMonitor).toContain("window.__ctLocaleDict=");
+      expect(ruMonitor).toContain('"Range":"Период"');
+      expect(ruMonitor).not.toContain("</script>");
+      expect(ruMonitor).toContain("<\\/script>");
+      expect(ruMonitor).toContain("\\x3c!--");
+    } finally {
+      setLocaleRuntime(DEFAULT_LOCALE, null);
+    }
   });
 });
 

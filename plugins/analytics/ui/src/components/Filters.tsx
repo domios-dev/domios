@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef } from "react";
 import { X } from "lucide-react";
 import type { AnalyticsModelKey } from "@codeterm/plugin-sdk";
+import { msg, t, tp } from "@codeterm/chat-core";
 import { Segmented } from "../../../../../src/components/shared/Segmented";
 import {
   COMPARE_DEFAULT_FILTERS,
@@ -31,19 +32,19 @@ import { RANGE_OPTIONS, type RangePreset } from "../model/range";
 export type OpenFilter = FilterGroupId | "sheet" | null;
 
 export const FILTER_GROUPS: Array<{ id: FilterGroupId; label: string }> = [
-  { id: "roles", label: "Role" },
-  { id: "providers", label: "Harness" },
-  { id: "models", label: "Model" },
-  { id: "workspaces", label: "Workspace" },
-  { id: "teams", label: "Team" },
-  { id: "plans", label: "Plan" },
+  { id: "roles", label: msg("Role") },
+  { id: "providers", label: msg("Harness") },
+  { id: "models", label: msg("Model") },
+  { id: "workspaces", label: msg("Workspace") },
+  { id: "teams", label: msg("Team") },
+  { id: "plans", label: msg("Plan") },
 ];
 
 function roleOptions(): FilterOption<string | null>[] {
   return ROLE_FILTER_OPTIONS.map((option) => ({
     id: option.value === null ? "role~none" : `role=${option.value}`,
     value: option.value,
-    label: option.label,
+    label: t(option.label),
     unnamed: option.value === null,
   }));
 }
@@ -90,9 +91,9 @@ function FilterOptions({
 }) {
   const options = optionsFor(group, catalog);
   if (group === "workspaces" && onlyUnrecorded(options as FilterOption<string | null>[])) {
-    return <p className="mc-board-note">No turn in this range recorded its workspace, so there is nothing to filter by yet.</p>;
+    return <p className="mc-board-note">{t("No turn in this range recorded its workspace, so there is nothing to filter by yet.")}</p>;
   }
-  if (options.length === 0) return <p className="mc-board-note">Nothing in this range to filter by.</p>;
+  if (options.length === 0) return <p className="mc-board-note">{t("Nothing in this range to filter by.")}</p>;
   return (
     <div role="group" aria-label={label} className="mc-board-chips analytics-options">
       {options.map((option) => (
@@ -141,26 +142,31 @@ function FilterSheet({
         onClick={(event) => event.stopPropagation()}
       >
         <div className="analytics-sheet-head">
-          <h2 id={titleId}>Filters</h2>
+          <h2 id={titleId}>{t("Filters")}</h2>
           <button type="button" className="mc-board-more" onClick={() => onFilters(NO_FILTERS)}>
-            Clear all
+            {t("Clear all")}
           </button>
-          <button type="button" className="mc-board-chip analytics-icon-btn" aria-label="Close filters" onClick={onClose}>
+          <button type="button" className="mc-board-chip analytics-icon-btn" aria-label={t("Close filters")} onClick={onClose}>
             <X size={16} aria-hidden />
           </button>
         </div>
         <div className="analytics-sheet-body">
-          {FILTER_GROUPS.map((group) => (
-            <section key={group.id} className="analytics-sheet-group">
-              <h3 className="mc-board-sub-label">{group.label}</h3>
-              <FilterOptions group={group.id} label={group.label} catalog={catalog} filters={filters} onFilters={onFilters} />
-            </section>
-          ))}
+          {FILTER_GROUPS.map((group) => {
+            const groupLabel = t(group.label);
+            return (
+              <section key={group.id} className="analytics-sheet-group">
+                <h3 className="mc-board-sub-label">{groupLabel}</h3>
+                <FilterOptions group={group.id} label={groupLabel} catalog={catalog} filters={filters} onFilters={onFilters} />
+              </section>
+            );
+          })}
         </div>
         <div className="analytics-sheet-foot">
-          <p className="mc-board-caption">Choices inside a group widen the view; choices across groups narrow it.</p>
+          <p className="mc-board-caption">{t("Choices inside a group widen the view; choices across groups narrow it.")}</p>
           <button type="button" className="mc-board-chip analytics-primary" onClick={onClose}>
-            {turnsInView === null ? "Show results" : `Show ${formatCount(turnsInView)} turns`}
+            {turnsInView === null
+              ? t("Show results")
+              : tp("Show {formatted} turn", "Show {formatted} turns", turnsInView, { formatted: formatCount(turnsInView) })}
           </button>
         </div>
       </div>
@@ -184,33 +190,35 @@ function CompareFilterControls({
   narrow: boolean;
 }) {
   const defaultsActive = compareFilters.providers.length === 0 && compareFilters.roles.length === 0;
+  const rangeOptions = RANGE_OPTIONS.map((opt) => ({ ...opt, label: t(opt.label) }));
+  const fairnessOptions = FAIRNESS_OPTIONS.map((opt) => ({ ...opt, label: t(opt.label) }));
 
   return (
     <div className="analytics-filterbar" data-testid="analytics-compare-filters">
       <Segmented
         value={preset}
-        options={RANGE_OPTIONS}
+        options={rangeOptions}
         onChange={onPreset}
-        aria-label="Range"
+        aria-label={t("Range")}
         data-testid="analytics-range"
         height={narrow ? 36 : 26}
         className="analytics-range"
       />
       <Segmented
         value={compareFilters.fairness}
-        options={FAIRNESS_OPTIONS}
+        options={fairnessOptions}
         onChange={(fairness: FairnessMode) => onCompareFilters({ ...compareFilters, fairness })}
-        aria-label="Fairness"
+        aria-label={t("Fairness")}
         data-testid="analytics-compare-fairness"
         height={narrow ? 36 : 26}
         className="analytics-seg"
       />
-      <span className="mc-board-chip" data-testid="analytics-compare-default-filters" aria-label="Default compare filters">
-        Role <b>all</b> · Provider <b>all</b>
+      <span className="mc-board-chip" data-testid="analytics-compare-default-filters" aria-label={t("Default compare filters")}>
+        {t("Role")} <b>{t("all")}</b> · {t("Provider")} <b>{t("all")}</b>
       </span>
       {compareFilters.fairness === "same_task_class" && (
         <label className="analytics-compare-class">
-          <span className="mc-board-caption">Task class tag</span>
+          <span className="mc-board-caption">{t("Task class tag")}</span>
           <input
             type="text"
             data-testid="analytics-compare-class-tag"
@@ -234,7 +242,7 @@ function CompareFilterControls({
           className="mc-board-more"
           onClick={() => onCompareFilters({ ...COMPARE_DEFAULT_FILTERS })}
         >
-          Reset defaults
+          {t("Reset defaults")}
         </button>
       )}
       <span className="mc-board-caption analytics-range-caption">{rangeText}</span>
@@ -298,12 +306,13 @@ export function FilterControls({
     );
   }
 
+  const rangeOptions = RANGE_OPTIONS.map((opt) => ({ ...opt, label: t(opt.label) }));
   const range = (
     <Segmented
       value={preset}
-      options={RANGE_OPTIONS}
+      options={rangeOptions}
       onChange={onPreset}
-      aria-label="Range"
+      aria-label={t("Range")}
       data-testid="analytics-range"
       height={narrow ? 36 : 26}
       className="analytics-range"
@@ -323,7 +332,7 @@ export function FilterControls({
             aria-expanded={open === "sheet"}
             onClick={() => onOpen("sheet")}
           >
-            Filters · {count > 0 ? `${count} set` : "none set"}
+            {count > 0 ? t("Filters · {count} set", { count }) : t("Filters · none set")}
           </button>
           <span className="mc-board-caption">{rangeText}</span>
         </div>
@@ -340,6 +349,7 @@ export function FilterControls({
       {FILTER_GROUPS.map((group) => {
         const selected = filters[group.id].length;
         const panelId = `${panelBase}-${group.id}`;
+        const groupLabel = t(group.label);
         return (
           <div key={group.id} className="analytics-filter">
             <button
@@ -351,11 +361,11 @@ export function FilterControls({
               aria-controls={open === group.id ? panelId : undefined}
               onClick={() => onOpen(open === group.id ? null : group.id)}
             >
-              {group.label} <b>{selected > 0 ? selected : group.id === "roles" ? "all" : "All"}</b>
+              {groupLabel} <b>{selected > 0 ? selected : group.id === "roles" ? t("all") : t("All")}</b>
             </button>
             {open === group.id && (
-              <div id={panelId} role="dialog" aria-label={`${group.label} filter`} data-panel={group.id} className="analytics-popover">
-                <FilterOptions group={group.id} label={group.label} catalog={catalog} filters={filters} onFilters={onFilters} />
+              <div id={panelId} role="dialog" aria-label={t("{group} filter", { group: groupLabel })} data-panel={group.id} className="analytics-popover">
+                <FilterOptions group={group.id} label={groupLabel} catalog={catalog} filters={filters} onFilters={onFilters} />
               </div>
             )}
           </div>
@@ -363,7 +373,7 @@ export function FilterControls({
       })}
       {count > 0 && (
         <button type="button" data-testid="analytics-clear-filters" className="mc-board-more" onClick={() => onFilters(NO_FILTERS)}>
-          Clear filters
+          {t("Clear filters")}
         </button>
       )}
       <span className="mc-board-caption analytics-range-caption">{rangeText}</span>

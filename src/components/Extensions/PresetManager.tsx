@@ -11,6 +11,7 @@ import type { ModelInfo } from "../../lib/types";
 import { NumericInput } from "../shared/NumericInput";
 import { GroupLabel } from "./shared";
 import { getPresetManagerApi, type Preset, type PresetState } from "./presetManagerApi";
+import { t } from "../../i18n";
 
 function newId(): string {
   const c = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
@@ -194,7 +195,7 @@ export function PresetManager({
                   }}
                 >
                   <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                    {p.name || "Untitled"}
+                    {p.name || t("Untitled")}
                   </span>
                   {isActive && (
                     <span
@@ -221,7 +222,7 @@ export function PresetManager({
         <div style={{ minWidth: 0 }}>
           {selected ? (
             <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-              <Field label="Name">
+              <Field label={t("Name")}>
                 <input
                   data-testid="preset-name"
                   value={selected.name}
@@ -231,7 +232,7 @@ export function PresetManager({
                 />
               </Field>
 
-              <Field label="System prompt">
+              <Field label={t("System prompt")}>
                 <textarea
                   data-testid="preset-system-prompt"
                   value={selected.systemPrompt ?? ""}
@@ -243,7 +244,7 @@ export function PresetManager({
               </Field>
 
               <div style={{ display: "grid", gridTemplateColumns: "1fr 120px", gap: 10 }}>
-                <Field label="Model">
+                <Field label={t("Model")}>
                   <select
                     data-testid="preset-model"
                     value={selected.model ?? ""}
@@ -258,7 +259,7 @@ export function PresetManager({
                     ))}
                   </select>
                 </Field>
-                <Field label="Temperature">
+                <Field label={t("Temperature")}>
                   <NumericInput
                     key={selected.id}
                     data-testid="preset-temperature"
@@ -280,13 +281,13 @@ export function PresetManager({
                   data-testid="preset-set-active"
                   onClick={setActive}
                   style={{ ...primaryBtn, cursor: "pointer" }}
-                  title={sessionId ? "Use this preset for the current session" : "Make this the active preset"}
+                  title={sessionId ? t("Use this preset for the current session") : t("Make this the active preset")}
                 >
                   {selected.id === state.activePreset
                     ? sessionId
-                      ? "Apply to session"
-                      : "Active"
-                    : "Set active"}
+                      ? t("Apply to session")
+                      : t("Active")
+                    : t("Set active")}
                 </button>
                 <button type="button" data-testid="preset-delete" onClick={deleteSelected} style={dangerBtn}>
                   <Trash2 size={12} />

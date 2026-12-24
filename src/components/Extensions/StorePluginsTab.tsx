@@ -72,6 +72,7 @@ import { StoreSettingsInspector } from "./StoreSettingsInspector";
 import type { StoreAppsData } from "./StoreAppsTab";
 import { useOptionalMuxActions, useOptionalMuxSnapshot } from "./useOptionalMux";
 import type { ChannelRecord } from "./types";
+import { t, tp } from "../../i18n";
 
 function PluginMeta({
   entry,
@@ -85,7 +86,7 @@ function PluginMeta({
   const version = pluginVersionText(entry, updateAvailable);
   return (
     <>
-      <span className="store-meta-text">by {publisher}</span>
+      <span className="store-meta-text">{t("by {publisher}", { publisher })}</span>
       {official && (
         <span className="store-verified-icon" title="Official Domios plugin" aria-label="Official Domios plugin">
           <BadgeCheck size={12} strokeWidth={2.2} aria-hidden="true" />
@@ -152,14 +153,14 @@ function pluginCardStatus(
   if (loadFailure) {
     return {
       status: "error",
-      label: "error",
-      title: `${entry.displayName} failed to load; select for details`,
+      label: t("error"),
+      title: t("{name} failed to load; select for details", { name: entry.displayName }),
     };
   }
   if (activity?.status === "running") {
     return {
       status: "running",
-      label: "running",
+      label: t("running"),
       title: activity.label,
       testId: "extensions-plugin-activity",
     };
@@ -167,8 +168,8 @@ function pluginCardStatus(
   if (entry.installed && needsSetup) {
     return {
       status: "needs_setup",
-      label: "needs setup",
-      title: `${entry.displayName} needs setup`,
+      label: t("needs setup"),
+      title: t("{name} needs setup", { name: entry.displayName }),
     };
   }
   return { status: null };
@@ -211,7 +212,7 @@ function ProviderOverviewStatus({
         <div className="store-sheet-provider-state">
           <StatusInline
             status={needsSetup ? "needs_setup" : "running"}
-            label={needsSetup ? "needs setup" : "signed in"}
+            label={needsSetup ? t("needs setup") : t("signed in")}
           />
           {hasAccounts && accounts[0]?.identity && (
             <span className="store-meta-text">{accounts[0].identity}</span>
@@ -356,7 +357,7 @@ export function StorePluginsTab({
     if (!entry.installed) {
       const action = primaryAction(entry);
       return {
-        label: "Install",
+        label: t("Install"),
         disabled: action.disabled || anyBusy,
         title: action.reason,
         testId: "store-plugin-card-install",
@@ -367,7 +368,7 @@ export function StorePluginsTab({
     if (updatable) {
       const action = primaryAction({ ...entry, updateAvailable: true });
       return {
-        label: "Update",
+        label: t("Update"),
         disabled: action.disabled || anyBusy,
         title: action.reason,
         testId: "store-plugin-card-update",
@@ -419,7 +420,7 @@ export function StorePluginsTab({
       {visibleChannels.length === 0 ? (
         query.trim() ? (
           <div className="store-empty-search" data-testid="store-empty-search">
-            <span>No channels match &quot;{query.trim()}&quot;.</span>
+            <span>{t('No channels match "{query}".', { query: query.trim() })}</span>
             <button type="button" className="store-btn-sec" onClick={onClearSearch}>
               Clear search
             </button>
@@ -438,7 +439,7 @@ export function StorePluginsTab({
               <HubCard
                 key={channel.name}
                 title={channel.name}
-                description={official ? "Official channel" : "Custom channel"}
+                description={official ? t("Official channel") : t("Custom channel")}
                 icon={official ? <ShieldCheck size={22} aria-hidden="true" /> : <FolderGit2 size={22} aria-hidden="true" />}
                 iconAccent={official ? "#60a5fa" : null}
                 status={null}
@@ -450,7 +451,7 @@ export function StorePluginsTab({
                 }}
                 meta={
                   <span className="store-meta-text">
-                    {count} {count === 1 ? "plugin" : "plugins"} · {channel.kind}
+                    {`${tp("{count} plugin", "{count} plugins", count, { count })} · ${channel.kind}`}
                   </span>
                 }
                 action={null}
@@ -482,7 +483,7 @@ export function StorePluginsTab({
         iconAccent={selectedChannelRecord?.system ? "#60a5fa" : null}
         subtitle={
           selectedChannelRecord ? (
-            <span>{selectedChannelRecord.system ? "Official channel" : "Custom channel"}</span>
+            <span>{selectedChannelRecord.system ? t("Official channel") : t("Custom channel")}</span>
           ) : null
         }
         onClose={() => onSelectChannel(null)}
@@ -490,7 +491,7 @@ export function StorePluginsTab({
         footerDangerAction={
           selectedChannelRecord && !PROTECTED_CHANNELS.has(selectedChannelRecord.name)
             ? {
-                label: "Remove channel",
+                label: t("Remove channel"),
                 danger: true,
                 disabled: busy !== null,
                 testId: "extensions-channel-remove",
@@ -508,12 +509,12 @@ export function StorePluginsTab({
           <section className="store-sheet-sec" aria-label="Channel details">
             <h4 className="store-sheet-sec-title">Details</h4>
             <dl className="store-flat-dl" data-testid="extensions-channel-attributes">
-              <ChannelAttrRow label="URL" value={selectedChannelRecord.url} />
-              <ChannelAttrRow label="Type" value={selectedChannelRecord.kind} />
-              <ChannelAttrRow label="Trust" value={selectedChannelRecord.system ? "verified" : "unverified"} />
-              <ChannelAttrRow label="Plugins" value={String(channelPluginCounts.get(selectedChannelRecord.name) ?? 0)} />
-              <ChannelAttrRow label="Source" value={selectedChannelRecord.system ? "official" : "custom"} />
-              <ChannelAttrRow label="Cache path" value={selectedChannelRecord.path ?? null} />
+              <ChannelAttrRow label={t("URL")} value={selectedChannelRecord.url} />
+              <ChannelAttrRow label={t("Type")} value={selectedChannelRecord.kind} />
+              <ChannelAttrRow label={t("Trust")} value={selectedChannelRecord.system ? t("verified") : t("unverified")} />
+              <ChannelAttrRow label={t("Plugins")} value={String(channelPluginCounts.get(selectedChannelRecord.name) ?? 0)} />
+              <ChannelAttrRow label={t("Source")} value={selectedChannelRecord.system ? t("official") : t("custom")} />
+              <ChannelAttrRow label={t("Cache path")} value={selectedChannelRecord.path ?? null} />
             </dl>
           </section>
         )}
@@ -531,7 +532,7 @@ export function StorePluginsTab({
     ? pluginCardStatus(selectedEntry, selectedNeedsSetup, pluginActivities.get(selectedEntry.id))
     : { status: null };
   const selectedSheetStatus = selectedUpdatable
-    ? { status: "needs_setup" as CardStatusKind, label: "update available" }
+    ? { status: "needs_setup" as CardStatusKind, label: t("update available") }
     : selectedStatus;
   const selectedBusy = selectedEntry ? busy?.endsWith(`:${selectedEntry.id}`) ?? false : false;
   const selectedDescriptor = selectedEntry ? descriptorById.get(selectedEntry.id) ?? null : null;
@@ -541,7 +542,7 @@ export function StorePluginsTab({
     if (!selectedEntry.installed) {
       const action = primaryAction(selectedEntry);
       return {
-        label: "Install",
+        label: t("Install"),
         disabled: action.disabled || selectedBusy,
         title: action.reason,
         testId: "extensions-plugin-install",
@@ -552,7 +553,7 @@ export function StorePluginsTab({
     if (selectedUpdatable) {
       const action = primaryAction({ ...selectedEntry, updateAvailable: true });
       return {
-        label: "Update",
+        label: t("Update"),
         disabled: action.disabled || selectedBusy,
         title: action.reason,
         testId: "extensions-plugin-update",
@@ -562,7 +563,7 @@ export function StorePluginsTab({
     }
     if (selectedEntry.capabilities?.chat_backend && !selectedEntry.pendingReload) {
       return {
-        label: "Open",
+        label: t("Open", undefined, "action"),
         testId: "extensions-open-chat",
         pluginId: selectedEntry.id,
         onClick: () => {
@@ -572,7 +573,7 @@ export function StorePluginsTab({
     }
     if (selectedEntry.capabilities?.view && !selectedEntry.pendingReload) {
       return {
-        label: "Open",
+        label: t("Open", undefined, "action"),
         testId: "store-plugin-open-interface",
         pluginId: selectedEntry.id,
         onClick: () => {
@@ -586,7 +587,7 @@ export function StorePluginsTab({
     }
     if (selectedEntry.capabilities?.glance_view && !selectedEntry.pendingReload) {
       return {
-        label: "Open",
+        label: t("Open", undefined, "action"),
         testId: "store-plugin-open-glance",
         pluginId: selectedEntry.id,
         onClick: () => {
@@ -602,7 +603,7 @@ export function StorePluginsTab({
     );
     if ((bundledSaved || bundledActive) && !selectedEntry.pendingReload) {
       return {
-        label: "Open",
+        label: t("Open", undefined, "action"),
         testId: "store-plugin-open-app",
         pluginId: selectedEntry.id,
         disabled: openingBundledApp,
@@ -753,7 +754,7 @@ export function StorePluginsTab({
       {!hasAnyContent ? (
         query.trim() ? (
           <div className="store-empty-search" data-testid="store-empty-search">
-            <span>No plugins match &quot;{query.trim()}&quot;.</span>
+            <span>{t('No plugins match "{query}".', { query: query.trim() })}</span>
             <button type="button" className="store-btn-sec" onClick={onClearSearch}>
               Clear search
             </button>
@@ -942,7 +943,7 @@ export function StorePluginsTab({
         overflowActions={
           selectedEntry?.installed && !selectedEntry.dev && onExportPlugin
             ? [{
-                label: exportingPluginId === selectedEntry.id ? "Exporting…" : "Export .dompl",
+                label: exportingPluginId === selectedEntry.id ? t("Exporting…") : t("Export .dompl"),
                 testId: "store-sheet-plugin-export",
                 disabled: selectedBusy || exportingPluginId !== null,
                 onClick: () => onExportPlugin(selectedEntry),
@@ -1003,8 +1004,11 @@ export function StorePluginsTab({
               {selectedEntry.fallback && (
                 <section className="store-sheet-sec">
                   <div role="status" data-testid="extensions-plugin-fallback" className="store-sheet-warn-text">
-                    Running the bundled version {selectedEntry.fallback.running_version}. This Domios version cannot load
-                    the installed {selectedEntry.fallback.installed_version ?? "copy"}: {selectedEntry.fallback.reason}
+                    {t("Running the bundled version {runningVersion}. This Domios version cannot load the installed {installedVersion}: {reason}", {
+                      runningVersion: selectedEntry.fallback.running_version,
+                      installedVersion: selectedEntry.fallback.installed_version ?? t("copy"),
+                      reason: selectedEntry.fallback.reason,
+                    })}
                   </div>
                 </section>
               )}
@@ -1060,13 +1064,13 @@ export function StorePluginsTab({
         versionSummary={
           selectedEntry
             ? [
-                pluginVersionText(selectedEntry, selectedUpdatable) || "Unversioned",
+                pluginVersionText(selectedEntry, selectedUpdatable) || t("Unversioned"),
                 selectedEntry.dev
-                  ? "Workspace source"
+                  ? t("Workspace source")
                   : selectedEntry.channel
-                    ? `Channel: ${selectedEntry.channel}`
+                    ? t("Channel: {channel}", { channel: selectedEntry.channel })
                     : null,
-                selectedEntry.system ? "Core Domios plugin" : null,
+                selectedEntry.system ? t("Core Domios plugin") : null,
               ]
                 .filter(Boolean)
                 .join(" · ")
@@ -1075,7 +1079,7 @@ export function StorePluginsTab({
         footerDangerAction={
           selectedEntry && canUninstall(selectedEntry) && confirmRemoveId !== selectedEntry.id
             ? {
-                label: "Uninstall",
+                label: t("Uninstall"),
                 danger: true,
                 disabled: selectedBusy,
                 testId: "extensions-plugin-uninstall",
@@ -1088,10 +1092,10 @@ export function StorePluginsTab({
         {!selectedEntry && selectedId ? (
           <div className="store-sheet-sec">
             <InlineErrorNotice
-              error={snapshotError ?? new Error(`Plugin details for ${selectedId} are unavailable.`)}
-              operation="loading plugin details"
+              error={snapshotError ?? new Error(t("Plugin details for {id} are unavailable.", { id: selectedId }))}
+              operation={t("loading plugin details")}
               role="alert"
-              actions={[{ label: "Retry", onClick: onRetrySnapshot }]}
+              actions={[{ label: t("Retry"), onClick: onRetrySnapshot }]}
             />
           </div>
         ) : null}
@@ -1141,7 +1145,7 @@ function PluginUninstallConfirm({
       className="store-sheet-sec store-sheet-confirm"
     >
       <div id={titleId} className="store-sheet-sec-title">
-        Uninstall {entry.displayName}?
+        {t("Uninstall {name}?", { name: entry.displayName })}
       </div>
       <label className="store-meta-line" style={{ color: "var(--ct-fg)", cursor: "pointer" }}>
         <input

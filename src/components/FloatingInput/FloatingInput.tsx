@@ -2,6 +2,7 @@ import { storeBlob } from "../Terminal/voice/audio";
 import { useState, useRef, useCallback, useEffect } from "react";
 import { invoke } from "../../lib/bridge";
 import { X, MessageSquare } from "lucide-react";
+import { t } from "../../i18n";
 
 interface FloatingInputProps {
   ptyId: string | null;
@@ -158,7 +159,7 @@ export default function FloatingInput({ ptyId, agentType, pendingPrompt }: Float
         >
           <MessageSquare size={12} strokeWidth={2} className="shrink-0 opacity-60" />
           <span className="text-[11px] truncate opacity-40">
-            {lastSent || "Message agent..."}
+            {lastSent || t("Message agent...")}
           </span>
         </button>
       )}

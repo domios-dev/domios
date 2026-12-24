@@ -17,6 +17,7 @@ import { dreamScheduleLabel } from "./dreamSchedule";
 import { dreamNights, selectDreamNight } from "./dreamModel";
 import { useDreams } from "./useDreams";
 import { useDreamLayout, useDreamSheet } from "./useDreamDetail";
+import { t } from "../../i18n";
 import "./dreams.css";
 
 interface Props {
@@ -51,15 +52,17 @@ function MemoryDreamsTabImpl({ api, onViewInGraph }: Props) {
         <h2>Dream diary</h2>
         <button className="dream-schedule dream-small dream-muted" type="button"
           onClick={() => cron && data.toggleDreamCron(!cron.enabled)} disabled={!cron}
-          aria-label={cron?.enabled ? "Disable nightly dreaming" : "Enable nightly dreaming"}>
+          aria-label={cron?.enabled ? t("Disable nightly dreaming") : t("Enable nightly dreaming")}>
           <span className={["dream-dot", cron?.enabled ? "" : "dream-inactive"].join(" ")} />
-          {data.cronState === "loading" ? <DeferredLoader state="present" aria-busy="true"><BusyState inline label="Loading schedule" phase="work" /></DeferredLoader>
-            : cron ? cron.enabled ? <>{dreamScheduleLabel(cron.schedule)}{cron.next_run && <> · next {formatUntil(cron.next_run, Date.now())}</>}</> : "Nightly off"
-            : data.cronState === "failed" ? "Schedule unavailable" : "Not configured"}
+          {data.cronState === "loading" ? <DeferredLoader state="present" aria-busy="true"><BusyState inline label={t("Loading schedule")} phase="work" /></DeferredLoader>
+            : cron ? cron.enabled ? (cron.next_run
+              ? t("{schedule} · next {until}", { schedule: dreamScheduleLabel(cron.schedule), until: formatUntil(cron.next_run, Date.now()) })
+              : dreamScheduleLabel(cron.schedule)) : t("Nightly off")
+            : data.cronState === "failed" ? t("Schedule unavailable") : t("Not configured")}
         </button>
         <span className="dream-spacer" />
         {!live && <button className="dream-button" data-testid="memory-dream-run-now" onClick={runNow} disabled={data.running}>
-          <Play size={11} aria-hidden="true" />{data.running ? "Starting…" : "Dream now"}
+          <Play size={11} aria-hidden="true" />{data.running ? t("Starting…") : t("Dream now")}
         </button>}
       </div>
       {data.runError && <InlineErrorNotice error={data.runError} operation="running memory maintenance" blocking />}

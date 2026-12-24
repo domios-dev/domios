@@ -20,6 +20,7 @@ import {
   secureInputRefusedLabel,
   secureInputTitle,
 } from "./secureInputCopy";
+import { t } from "../../i18n";
 
 export type SecureInputKind = "code" | "token" | "password" | "key";
 export type SecureInputStatus =
@@ -168,14 +169,14 @@ function settledLine(request: SecureInputRequestView): { text: ReactNode; color:
         color: "var(--ct-muted-fg)",
       };
     case "uncertain":
-      return { text: <span>{SECURE_INPUT_UNCERTAIN}</span>, color: "var(--ct-warn)" };
+      return { text: <span>{t(SECURE_INPUT_UNCERTAIN)}</span>, color: "var(--ct-warn)" };
     case "refused":
       return {
         text: <span>{secureInputRefusedLabel(request)}</span>,
         color: isFailedSecureInputDelivery(request) ? "var(--ct-err)" : "var(--ct-muted-fg)",
       };
     default:
-      return { text: <span>{SECURE_INPUT_EXPIRED}</span>, color: "var(--ct-muted-fg)" };
+      return { text: <span>{t(SECURE_INPUT_EXPIRED)}</span>, color: "var(--ct-muted-fg)" };
   }
 }
 
@@ -269,7 +270,7 @@ export function SecureInputRequestCard({
       setSettled(updated);
     } catch (err) {
       const text = err instanceof Error ? err.message : String(err);
-      setLocalError(containsSecretVariant(text, raw) ? "Submission failed." : text);
+      setLocalError(containsSecretVariant(text, raw) ? t("Submission failed.") : text);
       setSettled((prev) => ({ ...prev, status: "uncertain" }));
     } finally {
       setSubmitting(false);
@@ -357,7 +358,7 @@ export function SecureInputRequestCard({
 
   const sectionProps = {
     ref: sectionRef,
-    "aria-label": `Secret request: ${title}`,
+    "aria-label": t("Secret request: {title}", { title }),
     "data-request-id": settled.requestId,
     "data-status": status,
     onFocus: () => {
@@ -448,21 +449,21 @@ export function SecureInputRequestCard({
         </p>
         {settled.consumer.type === "vault_slot" && settled.vaultDestination?.trim() && (
           <p className="mt-1 text-[11px]" style={MUTED}>
-            Will be saved in {settled.vaultDestination.trim()}.
+            {t("Will be saved in {destination}.", { destination: settled.vaultDestination.trim() })}
           </p>
         )}
         {browserAction && (
           <div className="mt-2 flex flex-col gap-1.5 rounded-lg border border-[var(--ct-border)] px-2.5 py-2 text-[11px]">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5" style={MUTED}>
-              <span>Destination: {browserAction.destinationHost}</span>
-              <span>Target: {settled.targetMachineName}</span>
-              {browserAction.accountLabel && <span>Account: {browserAction.accountLabel}</span>}
-              {settled.targetProfile && <span>Profile: {settled.targetProfile}</span>}
-              {browserAction.billingMode && <span>Billing: {browserAction.billingMode}</span>}
-              {browserAction.cliAuthState && <span>CLI: {browserAction.cliAuthState}</span>}
-              {browserAction.sdkAuthState && <span>SDK: {browserAction.sdkAuthState}</span>}
+              <span>{t("Destination: {host}", { host: browserAction.destinationHost })}</span>
+              <span>{t("Target: {machine}", { machine: settled.targetMachineName })}</span>
+              {browserAction.accountLabel && <span>{t("Account: {account}", { account: browserAction.accountLabel })}</span>}
+              {settled.targetProfile && <span>{t("Profile: {profile}", { profile: settled.targetProfile })}</span>}
+              {browserAction.billingMode && <span>{t("Billing: {billing}", { billing: browserAction.billingMode })}</span>}
+              {browserAction.cliAuthState && <span>{t("CLI: {state}", { state: browserAction.cliAuthState })}</span>}
+              {browserAction.sdkAuthState && <span>{t("SDK: {state}", { state: browserAction.sdkAuthState })}</span>}
               {browserAction.entitlementState && (
-                <span>Entitlement: {browserAction.entitlementState}</span>
+                <span>{t("Entitlement: {state}", { state: browserAction.entitlementState })}</span>
               )}
             </div>
             {browserAction.nextAction && (
@@ -493,19 +494,20 @@ export function SecureInputRequestCard({
         {awaitingOwnerStart && (
           <div className="mt-2 flex flex-col gap-1.5 rounded-lg border border-[var(--ct-border)] px-2.5 py-2 text-[11px]">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5" style={MUTED}>
-              <span>Target: {settled.targetMachineName}</span>
+              <span>{t("Target: {machine}", { machine: settled.targetMachineName })}</span>
               {settled.consumer.type === "provider_login" && settled.consumer.account && (
-                <span>Account: {settled.consumer.account}</span>
+                <span>{t("Account: {account}", { account: settled.consumer.account })}</span>
               )}
-              {settled.targetProfile && <span>Profile: {settled.targetProfile}</span>}
+              {settled.targetProfile && <span>{t("Profile: {profile}", { profile: settled.targetProfile })}</span>}
             </div>
             <p className="m-0 text-xs" style={{ color: "var(--ct-fg)" }}>
-              Nothing has started on {settled.targetMachineName} yet. Choose a sign-in method to
-              start on {settled.targetMachineName}, or refuse to leave its login state unchanged.
+              {t("Nothing has started on {machine} yet. Choose a sign-in method to start on {machine}, or refuse to leave its login state unchanged.", {
+                machine: settled.targetMachineName,
+              })}
             </p>
             {(settled.ownerStartMethods?.length ?? 0) > 0 && (
               <fieldset className="m-0 flex flex-wrap gap-2 border-0 p-0">
-                <legend className="sr-only">Sign-in method for {settled.targetMachineName}</legend>
+                <legend className="sr-only">{t("Sign-in method for {machine}", { machine: settled.targetMachineName })}</legend>
                 {settled.ownerStartMethods!.map((method) => (
                   <label
                     key={method.id}
@@ -521,8 +523,7 @@ export function SecureInputRequestCard({
                       onChange={() => setSelectedStartMethodId(method.id)}
                     />
                     <span>
-                      {method.label}
-                      {method.paidBilling ? " (API billing)" : ""}
+                      {method.paidBilling ? t("{label} (API billing)", { label: method.label }) : method.label}
                     </span>
                   </label>
                 ))}
@@ -547,7 +548,7 @@ export function SecureInputRequestCard({
                   }}
                   className="shrink-0"
                 >
-                  {startingLogin ? "Starting…" : "Authorize & start sign-in"}
+                  {startingLogin ? t("Starting…") : t("Authorize & start sign-in")}
                 </BlockButton>
               )}
             </div>
@@ -560,7 +561,7 @@ export function SecureInputRequestCard({
           onRefreshBrowserAction && (
             <div className="mt-2 flex items-center justify-between gap-2 rounded-lg border border-[var(--ct-border)] px-2.5 py-1.5 text-[11px]">
               <span style={MUTED}>
-                Waiting for verified sign-in link from {settled.targetMachineName}…
+                {t("Waiting for verified sign-in link from {machine}…", { machine: settled.targetMachineName })}
               </span>
               <BlockButton
                 type="button"
@@ -569,7 +570,7 @@ export function SecureInputRequestCard({
                   void handleRefreshBrowserAction();
                 }}
               >
-                {refreshingAction ? "Checking…" : "Check sign-in link"}
+                {refreshingAction ? t("Checking…") : t("Check sign-in link")}
               </BlockButton>
             </div>
           )}
@@ -617,8 +618,8 @@ export function SecureInputRequestCard({
                   />
                   <span>
                     {settled.isRemote
-                      ? `Agents on ${settled.targetMachineName} can use this key`
-                      : "Agents on this computer can use this key"}
+                      ? t("Agents on {machine} can use this key", { machine: settled.targetMachineName })
+                      : t("Agents on this computer can use this key")}
                   </span>
                 </label>
               )}

@@ -1,6 +1,7 @@
 import { BusyState } from "../shared/BusyState";
 import type { PluginActivity } from "../../lib/types";
 import type { PluginActivityDisplay } from "../../lib/usePluginActivity";
+import { t } from "../../i18n";
 
 export function PluginActivityInline({
   activity,
@@ -31,7 +32,7 @@ export function PluginActivityInline({
       }}
     >
       <div style={{ display: "flex", alignItems: "flex-start", gap: 6, minWidth: 0 }}>
-        <BusyState inline hideLabel label="Working" phase="work" dotSize={compact ? "micro" : "small"}
+        <BusyState inline hideLabel label={t("Working")} phase="work" dotSize={compact ? "micro" : "small"}
           style={{ flex: "none", marginTop: compact ? 1 : 2 }} />
         <div style={{ minWidth: 0, flex: 1 }}>
           <div

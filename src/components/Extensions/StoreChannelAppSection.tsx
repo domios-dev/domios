@@ -9,6 +9,7 @@ import {
   shouldShowOfficialChannelSection,
 } from "./storeChannelAppsModel";
 import { appIconAccent, type AppsFilter } from "./storeModel";
+import { t } from "../../i18n";
 
 function AvailableAppMeta({ app }: { app: AvailableChannelApp }) {
   return (
@@ -16,14 +17,14 @@ function AvailableAppMeta({ app }: { app: AvailableChannelApp }) {
       <span className="store-meta-text" data-testid="store-available-app-badge">
         Not installed
       </span>
-      <span className="store-meta-text">· Official channel</span>
+      <span className="store-meta-text">{`· ${t("Official channel")}`}</span>
       <span className="store-verified-icon" title="Official Domios app" aria-label="Official Domios app">
         <BadgeCheck size={12} strokeWidth={2.2} aria-hidden="true" />
       </span>
-      {app.version && <span className="store-meta-text store-tabular">· v{app.version}</span>}
-      {app.has_backend && <span className="store-meta-text">· Runs backend</span>}
+      {app.version && <span className="store-meta-text store-tabular">{`· v${app.version}`}</span>}
+      {app.has_backend && <span className="store-meta-text">{`· ${t("Runs backend")}`}</span>}
       {!app.has_backend && (app.sensitive_permissions?.length ?? 0) > 0 && (
-        <span className="store-meta-text">· Requests host permissions</span>
+        <span className="store-meta-text">{`· ${t("Requests host permissions")}`}</span>
       )}
     </>
   );
@@ -95,7 +96,7 @@ export function StoreChannelAppSection({
                   icon={<AppIcon icon={app.icon} size={22} />}
                   iconAccent={appIconAccent(app.icon)}
                   status={app.compatible ? null : "error"}
-                  statusLabel={app.compatible ? undefined : "incompatible"}
+                  statusLabel={app.compatible ? undefined : t("incompatible")}
                   selected={selectedSlug === app.slug}
                   onSelect={() => onSelectSlug(selectedSlug === app.slug ? null : app.slug)}
                   dataAttributes={{
@@ -108,13 +109,13 @@ export function StoreChannelAppSection({
                   }}
                   meta={<AvailableAppMeta app={app} />}
                   action={{
-                    label: installing ? "Installing…" : "Install",
+                    label: installing ? t("Installing…") : t("Install"),
                     disabled: !app.compatible || busy,
                     title: !app.compatible
-                      ? app.blocked_reason ?? "Incompatible with this Domios version"
+                      ? app.blocked_reason ?? t("Incompatible with this Domios version")
                       : requiresConsent
-                        ? "Review permissions and approve install"
-                        : `Install ${app.title}`,
+                        ? t("Review permissions and approve install")
+                        : t("Install {title}", { title: app.title }),
                     testId: "store-available-app-install",
                     onClick: () => {
                       if (requiresConsent) {
@@ -149,11 +150,11 @@ export function StoreChannelAppSection({
         }
         statusLabel={
           selected && !selected.compatible
-            ? "incompatible"
+            ? t("incompatible")
             : selected?.has_backend
-              ? "runs backend"
+              ? t("runs backend")
               : selectedRequiresConsent
-                ? "requires consent"
+                ? t("requires consent")
                 : undefined
         }
         onClose={() => onSelectSlug(null)}
@@ -162,14 +163,14 @@ export function StoreChannelAppSection({
             ? {
                 label:
                   installingSlug === selected.slug
-                    ? "Installing…"
+                    ? t("Installing…")
                     : selectedRequiresConsent
-                      ? "Approve & install"
-                      : "Install",
+                      ? t("Approve & install")
+                      : t("Install"),
                 testId: "store-available-sheet-install",
                 disabled: !selected.compatible || busy,
                 title: !selected.compatible
-                  ? selected.blocked_reason ?? "Incompatible with this Domios version"
+                  ? selected.blocked_reason ?? t("Incompatible with this Domios version")
                   : undefined,
                 onClick: () => onInstall(selected, selectedRequiresConsent),
               }
@@ -181,7 +182,10 @@ export function StoreChannelAppSection({
             ? [
                 {
                   key: "plugin",
-                  label: `Provided by official plugin ${selected.plugin_id} (${selected.channel})`,
+                  label: t("Provided by official plugin {pluginId} ({channel})", {
+                    pluginId: selected.plugin_id,
+                    channel: selected.channel,
+                  }),
                   icon: <Puzzle size={16} strokeWidth={1.75} className="store-sheet-row-icon" aria-hidden="true" />,
                 },
               ]
@@ -192,7 +196,7 @@ export function StoreChannelAppSection({
             <>
               {!selected.compatible && (
                 <p className="store-sheet-warn-text" data-testid="store-available-app-incompatible">
-                  {selected.blocked_reason ?? "Requires a newer version of Domios."}
+                  {selected.blocked_reason ?? t("Requires a newer version of Domios.")}
                 </p>
               )}
 
@@ -203,14 +207,14 @@ export function StoreChannelAppSection({
                   data-testid="store-available-app-backend-consent"
                 >
                   <h4 className="store-sheet-sec-title">
-                    {selected.has_backend ? "Commands that will run" : "Permissions requested"}
+                    {selected.has_backend ? t("Commands that will run") : t("Permissions requested")}
                   </h4>
                   <p className="store-sheet-desc">
                     {selected.has_backend && selectedSensitivePermissions.length > 0
-                      ? "This official app runs a managed local backend and requests host permissions. Approve to install its providing plugin."
+                      ? t("This official app runs a managed local backend and requests host permissions. Approve to install its providing plugin.")
                       : selected.has_backend
-                        ? "This official app runs a managed local backend when launched. Approve to install its providing plugin."
-                        : "This official app's providing plugin requests sensitive host permissions. Approve to install it."}
+                        ? t("This official app runs a managed local backend when launched. Approve to install its providing plugin.")
+                        : t("This official app's providing plugin requests sensitive host permissions. Approve to install it.")}
                   </p>
                   <ul className="store-sheet-list">
                     {selected.has_backend && (
@@ -220,7 +224,7 @@ export function StoreChannelAppSection({
                           <span className="store-inspector-label">Backend (runs on launch)</span>
                         </span>
                         <code className="store-import-cmd-code">
-                          {selected.backend_command ?? "Managed local backend"}
+                          {selected.backend_command ?? t("Managed local backend")}
                         </code>
                       </li>
                     )}
@@ -252,12 +256,16 @@ export function StoreChannelAppSection({
         }
         versionSummary={
           selected
-            ? `${selected.slug} · plugin ${selected.plugin_id}${selected.version ? ` · v${selected.version}` : ""}`
+            ? t("{slug} · plugin {pluginId}{version}", {
+                slug: selected.slug,
+                pluginId: selected.plugin_id,
+                version: selected.version ? ` · v${selected.version}` : "",
+              })
             : null
         }
         footerNote={
           selected
-            ? "Installing adds the providing official plugin and makes this app launchable right away."
+            ? t("Installing adds the providing official plugin and makes this app launchable right away.")
             : null
         }
       />

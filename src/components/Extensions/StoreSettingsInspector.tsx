@@ -6,34 +6,35 @@ import { LiquidToggle } from "../shared/LiquidToggle";
 import { NumericInput } from "../shared/NumericInput";
 import type { CatalogEntry } from "./pluginCatalog";
 import { sanitizeStoreCopy, splitSentences } from "./storeModel";
+import { msg, t } from "../../i18n";
 
 type ArrayField = Extract<SettingField, { kind: "array" }>;
 type ArrayItemField = ArrayField["item"]["fields"][number];
 type PairField = Extract<ArrayItemField, { kind: "text" | "number" }>;
 
 const TRANSCRIBER_MODEL_OPTIONS: ReadonlyArray<[string, string]> = [
-  ["tiny", "Tiny · fastest, basic"],
-  ["base", "Base · fast, lightweight"],
-  ["small", "Small · multilingual, balanced"],
-  ["medium", "Medium · high accuracy"],
-  ["large-v3", "Large v3 · highest accuracy"],
-  ["large-v3-turbo", "Large v3 Turbo · fast, high accuracy"],
+  ["tiny", msg("Tiny · fastest, basic")],
+  ["base", msg("Base · fast, lightweight")],
+  ["small", msg("Small · multilingual, balanced")],
+  ["medium", msg("Medium · high accuracy")],
+  ["large-v3", msg("Large v3 · highest accuracy")],
+  ["large-v3-turbo", msg("Large v3 Turbo · fast, high accuracy")],
 ];
 
 const TRANSCRIBER_LANGUAGE_OPTIONS: ReadonlyArray<[string, string]> = [
-  ["auto", "Automatic"],
-  ["en", "English"],
-  ["es", "Spanish"],
-  ["fr", "French"],
-  ["de", "German"],
-  ["ru", "Russian"],
-  ["uk", "Ukrainian"],
-  ["zh", "Chinese"],
-  ["ja", "Japanese"],
-  ["ko", "Korean"],
-  ["pt", "Portuguese"],
-  ["it", "Italian"],
-  ["pl", "Polish"],
+  ["auto", msg("Automatic")],
+  ["en", msg("English")],
+  ["es", msg("Spanish")],
+  ["fr", msg("French")],
+  ["de", msg("German")],
+  ["ru", msg("Russian")],
+  ["uk", msg("Ukrainian")],
+  ["zh", msg("Chinese")],
+  ["ja", msg("Japanese")],
+  ["ko", msg("Korean")],
+  ["pt", msg("Portuguese")],
+  ["it", msg("Italian")],
+  ["pl", msg("Polish")],
 ];
 
 const MODEL_LABEL_MAP: Readonly<Record<string, string>> = Object.fromEntries(TRANSCRIBER_MODEL_OPTIONS);
@@ -42,11 +43,11 @@ const LANGUAGE_LABEL_MAP: Readonly<Record<string, string>> = Object.fromEntries(
 function humanizeSelectOption(fieldKey: string, id: string, rawLabel: string): string {
   const key = fieldKey.toLowerCase();
   if (key === "model" && MODEL_LABEL_MAP[id.toLowerCase()]) {
-    return MODEL_LABEL_MAP[id.toLowerCase()];
+    return t(MODEL_LABEL_MAP[id.toLowerCase()]);
   }
   if (key === "language") {
-    if (id === "" || id.toLowerCase() === "auto") return "Automatic";
-    if (LANGUAGE_LABEL_MAP[id.toLowerCase()]) return LANGUAGE_LABEL_MAP[id.toLowerCase()];
+    if (id === "" || id.toLowerCase() === "auto") return t("Automatic");
+    if (LANGUAGE_LABEL_MAP[id.toLowerCase()]) return t(LANGUAGE_LABEL_MAP[id.toLowerCase()]);
   }
   return sanitizeStoreCopy(rawLabel) || id;
 }
@@ -61,14 +62,14 @@ function sectionDisplayCopy(entry: CatalogEntry, title: string, rawDescription: 
     const key = cleanTitle.toLowerCase();
     if (key === "custom dictionary") {
       return {
-        title: cleanTitle,
-        description: "Fix words that are often misheard. Applies to dictation and voice notes.",
+        title: t("Custom dictionary"),
+        description: t("Fix words that are often misheard. Applies to dictation and voice notes."),
       };
     }
     if (key === "voice-note transcription") {
       return {
-        title: cleanTitle,
-        description: "Choose the model used for voice notes.",
+        title: t("Voice-note transcription"),
+        description: t("Choose the model used for voice notes."),
       };
     }
   }
@@ -85,15 +86,15 @@ function fieldDisplayCopy(
   if (isTranscriberPlugin(entry)) {
     const key = fieldKey.toLowerCase();
     if (key === "model") {
-      return { label: "Model", shortHelper: null, longRule: null, placeholder: rawPlaceholder };
+      return { label: t("Model"), shortHelper: null, longRule: null, placeholder: rawPlaceholder };
     }
     if (key === "language") {
-      return { label: "Language", shortHelper: null, longRule: null, placeholder: rawPlaceholder };
+      return { label: t("Language"), shortHelper: null, longRule: null, placeholder: rawPlaceholder };
     }
     if (key === "endpoint" || key === "remote_endpoint" || key === "remote_url") {
       return {
-        label: "Remote endpoint",
-        shortHelper: "Optional. Send transcription to a faster machine.",
+        label: t("Remote endpoint"),
+        shortHelper: t("Optional. Send transcription to a faster machine."),
         longRule: null,
         placeholder: "http://host:8080",
       };
@@ -134,7 +135,7 @@ function InfoTooltip({ text, label }: { text: string; label: string }) {
       <button
         type="button"
         className="store-info-tip-btn"
-        aria-label={`More info about ${label}`}
+        aria-label={t("More info about {label}", { label })}
         aria-expanded={open}
         title={text}
         onClick={() => setOpen((prev) => !prev)}
@@ -159,12 +160,14 @@ function knownEnumOptionsForText(entry: CatalogEntry, fieldKey: string, currentV
   if (!isTranscriber) return null;
   const key = fieldKey.toLowerCase();
   if (key === "model") {
+    const translated: Array<[string, string]> = TRANSCRIBER_MODEL_OPTIONS.map(([id, label]) => [id, t(label)]);
     const hasCurrent = !currentValue || TRANSCRIBER_MODEL_OPTIONS.some(([id]) => id === currentValue);
-    return hasCurrent ? TRANSCRIBER_MODEL_OPTIONS : [...TRANSCRIBER_MODEL_OPTIONS, [currentValue, currentValue]];
+    return hasCurrent ? translated : [...translated, [currentValue, currentValue]];
   }
   if (key === "language") {
+    const translated: Array<[string, string]> = TRANSCRIBER_LANGUAGE_OPTIONS.map(([id, label]) => [id, t(label)]);
     const hasCurrent = !currentValue || TRANSCRIBER_LANGUAGE_OPTIONS.some(([id]) => id === currentValue);
-    return hasCurrent ? TRANSCRIBER_LANGUAGE_OPTIONS : [...TRANSCRIBER_LANGUAGE_OPTIONS, [currentValue, currentValue]];
+    return hasCurrent ? translated : [...translated, [currentValue, currentValue]];
   }
   return null;
 }
@@ -478,7 +481,7 @@ function InspectorField({
         <div className="store-inspector-stack-row" data-testid="settings-schema-api-key" data-settings-field={field.env_var}>
           <span className="store-inspector-label">{sanitizeStoreCopy(field.label)}</span>
           <span className="store-inspector-helper">
-            Configured via <code>{field.env_var}</code>
+            {t("Configured via {envVar}", { envVar: field.env_var })}
           </span>
         </div>
       );
@@ -526,9 +529,16 @@ function FlatArrayField({
   onChange: (next: Record<string, unknown>[]) => void;
 }) {
   const isTranscriberDict = isTranscriberPlugin(entry) && field.key.toLowerCase() === "dictionary";
-  const itemLabel = isTranscriberDict ? "replacement" : (field.item_label ?? "replacement");
-  const noun = itemLabel.toLowerCase();
-  const pluralNoun = pluralizeNoun(noun);
+  const rawItemLabel = isTranscriberDict ? "replacement" : (field.item_label ?? "replacement");
+  const isDefaultReplacement = rawItemLabel.toLowerCase() === "replacement";
+  const noun = isDefaultReplacement ? t("replacement") : rawItemLabel.toLowerCase();
+  const pluralNoun = pluralizeNoun(rawItemLabel.toLowerCase());
+  const emptyText = isDefaultReplacement
+    ? t("No replacements yet.")
+    : t("No {items} yet.", { items: pluralNoun });
+  const addText = isDefaultReplacement
+    ? t("Add replacement")
+    : t("Add {item}", { item: noun });
   const pairFields = isPairFields(field.item.fields) ? field.item.fields : null;
   const { shortHelper, longRule } = splitHelperAndRule(field.description);
 
@@ -548,7 +558,7 @@ function FlatArrayField({
 
       {value.length === 0 ? (
         <p className="store-inspector-array-empty" data-testid="settings-schema-array-empty">
-          No {pluralNoun} yet.
+          {emptyText}
         </p>
       ) : pairFields ? (
         <div className="store-inspector-pair-list" data-testid="settings-schema-array-pairs">
@@ -556,7 +566,7 @@ function FlatArrayField({
             <div key={index} className="store-inspector-pair-row" data-testid="settings-schema-array-row">
               <input
                 type="text"
-                aria-label={`${pairFields[0].label} (${noun} ${index + 1})`}
+                aria-label={t("{label} ({item} {index})", { label: pairFields[0].label, item: noun, index: index + 1 })}
                 data-testid="settings-schema-array-input"
                 data-settings-field={`${field.key}.${index}.${pairFields[0].key}`}
                 value={typeof item[pairFields[0].key] === "string" ? (item[pairFields[0].key] as string) : ""}
@@ -569,7 +579,7 @@ function FlatArrayField({
               </span>
               <input
                 type="text"
-                aria-label={`${pairFields[1].label} (${noun} ${index + 1})`}
+                aria-label={t("{label} ({item} {index})", { label: pairFields[1].label, item: noun, index: index + 1 })}
                 data-testid="settings-schema-array-input"
                 data-settings-field={`${field.key}.${index}.${pairFields[1].key}`}
                 value={typeof item[pairFields[1].key] === "string" ? (item[pairFields[1].key] as string) : ""}
@@ -582,8 +592,8 @@ function FlatArrayField({
                 className="store-inspector-remove-btn"
                 data-testid="settings-schema-array-remove"
                 data-settings-field={`${field.key}.${index}`}
-                aria-label={`Remove ${noun} ${index + 1}`}
-                title={`Remove ${noun}`}
+                aria-label={t("Remove {item} {index}", { item: noun, index: index + 1 })}
+                title={t("Remove {item}", { item: noun })}
                 onClick={() => remove(index)}
               >
                 <X size={13} aria-hidden="true" />
@@ -616,7 +626,7 @@ function FlatArrayField({
                 className="store-inspector-remove-btn"
                 data-testid="settings-schema-array-remove"
                 data-settings-field={`${field.key}.${index}`}
-                aria-label={`Remove ${noun} ${index + 1}`}
+                aria-label={t("Remove {item} {index}", { item: noun, index: index + 1 })}
                 onClick={() => remove(index)}
               >
                 <X size={13} aria-hidden="true" />
@@ -634,7 +644,7 @@ function FlatArrayField({
         onClick={add}
       >
         <Plus size={13} aria-hidden="true" />
-        <span>Add {noun}</span>
+        <span>{addText}</span>
       </button>
     </div>
   );

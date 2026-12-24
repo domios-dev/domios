@@ -1,4 +1,4 @@
-import { attachmentPathName as fileName } from "@codeterm/chat-core";
+import { attachmentPathName as fileName, t } from "@codeterm/chat-core";
 import { BoundedMessageContent } from "./BoundedMessageContent";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Box, Columns2, FileText, Film, FolderOpen, Link2, Maximize2, RefreshCw, Table2 } from "lucide-react";
@@ -231,7 +231,7 @@ function LoadedLocalArtifact({
   const icon = parsedTable || isTabularExtension(directive.path) ? <Table2 size={14} aria-hidden /> : <FileText size={14} aria-hidden />;
   const errorMessage = state.status === "error"
     ? isExcelExtension(directive.path) && /binary|utf-8|unavailable/i.test(state.error)
-      ? "Binary Excel workbook (.xlsx/.xls) preview is unavailable here. Reveal the file in your file manager or export as .csv/.tsv to inspect as an interactive table."
+      ? t("Binary Excel workbook (.xlsx/.xls) preview is unavailable here. Reveal the file in your file manager or export as .csv/.tsv to inspect as an interactive table.")
       : state.error
     : "";
 
@@ -251,21 +251,21 @@ function LoadedLocalArtifact({
   const reveal = () => void openLocalArtifact(directive.path).catch((error: unknown) => setState({ status: "error", file: null, error: String(error) }));
   const docMenuItems: ChatCardMenuItem[] = [
     {
-      label: "Reveal in file manager",
-      ariaLabel: `Reveal ${name}`,
+      label: t("Reveal in file manager"),
+      ariaLabel: t("Reveal {name}", { name }),
       icon: <FolderOpen size={14} aria-hidden />,
       disabled: !canReveal,
-      title: canReveal ? "Reveal in file manager" : "Revealing files is available only in the desktop app",
+      title: canReveal ? t("Reveal in file manager") : t("Revealing files is available only in the desktop app"),
       onSelect: reveal,
     },
     {
-      label: "Refresh",
-      ariaLabel: `Reload ${name}`,
+      label: t("Refresh"),
+      ariaLabel: t("Reload {name}", { name }),
       icon: <RefreshCw size={14} aria-hidden />,
       onSelect: () => void reload(),
     },
     {
-      label: "Copy path",
+      label: t("Copy path"),
       icon: <Link2 size={14} aria-hidden />,
       onSelect: () => copyPlainText(directive.path),
     },
@@ -275,7 +275,7 @@ function LoadedLocalArtifact({
       data-testid={`chat-ds-${directive.kind}`}
       className={bare ? "" : "ct-doc-card my-2 overflow-hidden rounded-lg border"}
       style={bare ? undefined : { borderColor: "var(--ct-border)", background: "var(--ct-surface)" }}
-      aria-label={`${directive.kind} preview: ${name}`}
+      aria-label={t("{kind} preview: {name}", { kind: directive.kind, name })}
     >
       {!bare && <div
         className="flex items-center gap-2 border-b px-2.5 py-1.5 text-[11px]"
@@ -284,14 +284,14 @@ function LoadedLocalArtifact({
         {icon}
         <span className="font-medium" style={{ color: "var(--ct-fg)" }}>{name}</span>
         <span className="min-w-0 flex-1 truncate opacity-60" title={directive.path}>{directive.path}</span>
-        <button type="button" className="ct-media-icon-btn" hidden={Boolean(outerFullscreen)} style={{ display: outerFullscreen ? "none" : undefined }} onClick={() => { setFullscreen(true); onOpen?.(); }} aria-label={`Fullscreen ${name}`} title="Fullscreen"><Maximize2 size={13} aria-hidden /></button>
-        <ChatCardMenu label={`Actions for ${name}`} items={docMenuItems} fallback />
+        <button type="button" className="ct-media-icon-btn" hidden={Boolean(outerFullscreen)} style={{ display: outerFullscreen ? "none" : undefined }} onClick={() => { setFullscreen(true); onOpen?.(); }} aria-label={t("Fullscreen {label}", { label: name })} title="Fullscreen"><Maximize2 size={13} aria-hidden /></button>
+        <ChatCardMenu label={t("Actions for {name}", { name })} items={docMenuItems} fallback />
       </div>}
-      <FullscreenOverlay panelRef={fullscreenRef} open={fullscreen} label={`Fullscreen ${name}`} onClose={close} returnFocusRef={sectionRef}
+      <FullscreenOverlay panelRef={fullscreenRef} open={fullscreen} label={t("Fullscreen {label}", { label: name })} onClose={close} returnFocusRef={sectionRef}
         header={fullscreen && <header className="ct-doc-card flex items-center gap-2 px-2 py-1 text-sm">
           <span className="shrink-0 opacity-75">{icon}</span>
           <span className="min-w-0 flex-1 truncate font-medium" title={directive.path}>{name}</span>
-          <ChatCardMenu label={`Actions for ${name}`} items={docMenuItems} fallback />
+          <ChatCardMenu label={t("Actions for {name}", { name })} items={docMenuItems} fallback />
         </header>}>
         <div className={fullscreen ? "flex min-h-0 flex-1 flex-col overflow-auto p-4 text-sm" : "text-sm"}>
           <BoundedMessageContent unbounded={bare || Boolean(parsedTable)} collapsedHeight={fullscreen ? "none" : "720px"} className={bare || fullscreen || Boolean(parsedTable) ? "" : "px-3 py-2 text-sm"}>{content}</BoundedMessageContent>

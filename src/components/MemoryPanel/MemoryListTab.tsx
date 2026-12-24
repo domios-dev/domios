@@ -12,6 +12,7 @@ import { authHeaders } from "./memoryApi";
 import { MemoryItemEditor } from "./MemoryItemEditor";
 import { Button } from "../shared/Button";
 import { UI_INPUT } from "../shared/design";
+import { t, tp } from "../../i18n";
 
 interface Props {
   api: ApiConfig;
@@ -183,13 +184,13 @@ function MemoryListTabImpl({ api, nodes, onViewInGraph, viewToggle, onSelectItem
             <option value="">All areas</option>
             {areas.map(a => <option key={a} value={a}>{a}</option>)}
           </select>
-          <span className="col-start-3 row-start-3 justify-self-end whitespace-nowrap text-xs text-[var(--ct-muted-fg)] tabular-nums" data-testid="memory-list-count">{filtered.length} items</span>
+          <span className="col-start-3 row-start-3 justify-self-end whitespace-nowrap text-xs text-[var(--ct-muted-fg)] tabular-nums" data-testid="memory-list-count">{tp("{count} item", "{count} items", filtered.length)}</span>
         </div>
       )}
       <div ref={listRef} onScroll={handleScroll} className={`flex-1 overflow-y-auto px-1 sm:px-3 ${editorItemId ? "@min-[720px]/memory:mr-[440px]" : ""}`} data-testid="memory-list-results">
         {filtered.length === 0 && (
           <div className="text-xs text-[var(--ct-muted-fg)] text-center py-8" data-testid="memory-list-empty">
-            {search ? `No results for "${search}"` : "No memories yet"}
+            {search ? t("No results for \"{query}\"", { query: search }) : t("No memories yet")}
           </div>
         )}
         {visibleItems.map(n => {
@@ -214,7 +215,7 @@ function MemoryListTabImpl({ api, nodes, onViewInGraph, viewToggle, onSelectItem
                       <>
                         {" · "}
                         <span className="text-[var(--ct-accent)]" title="Times this topic has recurred">
-                          {n.recurrence_count}x seen
+                          {t("{count}x seen", { count: n.recurrence_count ?? 0 })}
                         </span>
                       </>
                     )}
@@ -257,7 +258,7 @@ function MemoryListTabImpl({ api, nodes, onViewInGraph, viewToggle, onSelectItem
         })}
         {hasMore && (
           <div className="text-[10px] text-[var(--ct-muted-fg)] text-center py-3" data-testid="memory-list-load-more-hint">
-            {filtered.length - visibleCount} more — scroll to load
+            {t("{count} more — scroll to load", { count: filtered.length - visibleCount })}
           </div>
         )}
       </div>

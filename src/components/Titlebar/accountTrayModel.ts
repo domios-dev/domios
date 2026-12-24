@@ -1,5 +1,6 @@
 import { accountInitials, type AccountModel } from "../Settings/accountModel";
 import { unverifiedPlanNotice, type PlanModel } from "../Settings/accountPlanModel";
+import { t } from "../../i18n";
 
 const MAX_AVATAR_URL_LENGTH = 2048;
 
@@ -27,10 +28,10 @@ export function planBadge(plan: PlanModel | null): PlanBadge | null {
 /** While sign-in is required the status is not what limits the plan, so the summary names only the sign-in. */
 function planState(plan: PlanModel): string {
   const unverified = unverifiedPlanNotice(plan.unverified)?.label;
-  if (plan.verifying) return ` · ${plan.status} · verifying`;
+  if (plan.verifying) return t(" · {status} · verifying", { status: plan.status });
   if (plan.unverified === "sign_in_required" && unverified) return ` · ${unverified.toLowerCase()}`;
   if (unverified) return ` · ${plan.status} · ${unverified.toLowerCase()}`;
-  return ` · ${plan.status}${plan.stale ? " · stale" : ""}`;
+  return plan.stale ? t(" · {status} · stale", { status: plan.status }) : ` · ${plan.status}`;
 }
 
 export function accountTrayModel(account: AccountModel, plan: PlanModel | null) {
@@ -40,10 +41,10 @@ export function accountTrayModel(account: AccountModel, plan: PlanModel | null) 
       initial: accountInitials(identity),
       avatarUrl: accountAvatarUrl(account.identity.photo_url),
       badge: planBadge(plan),
-      plan: plan ? `${plan.authority === "admin" ? "Admin · " : ""}${capitalized(plan.plan)}${planState(plan)}` : "Plan unavailable",
+      plan: plan ? `${plan.authority === "admin" ? t("Admin · ") : ""}${capitalized(plan.plan)}${planState(plan)}` : t("Plan unavailable"),
       signInRequired: plan?.unverified === "sign_in_required",
-      name: `Account: ${identity}` };
+      name: t("Account: {identity}", { identity }) };
   }
-  return { kind: account.kind, name: account.kind === "pending" ? "Signing in or loading account" : "Account",
+  return { kind: account.kind, name: account.kind === "pending" ? t("Signing in or loading account") : t("Account"),
     disabled: account.kind === "pending", error: account.kind === "error" ? account.message : null };
 }

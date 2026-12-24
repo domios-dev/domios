@@ -1,3 +1,9 @@
+import { getLocale, t, tp } from "../../i18n";
+
 export function memoryStatsSummary(memories: number, connections: number, indexed: number): string {
-  return `${memories.toLocaleString("en-US")} ${memories === 1 ? "memory" : "memories"} · ${connections.toLocaleString("en-US")} ${connections === 1 ? "connection" : "connections"} · ${indexed.toLocaleString("en-US")} indexed`;
+  const locale = getLocale() === "en" ? "en-US" : getLocale();
+  const memPart = tp("{formatted} memory", "{formatted} memories", memories, { formatted: memories.toLocaleString(locale) });
+  const connPart = tp("{formatted} connection", "{formatted} connections", connections, { formatted: connections.toLocaleString(locale) });
+  const idxPart = t("{formatted} indexed", { formatted: indexed.toLocaleString(locale) });
+  return `${memPart} · ${connPart} · ${idxPart}`;
 }

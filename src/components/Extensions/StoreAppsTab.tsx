@@ -50,6 +50,7 @@ import {
 } from "./storeModel";
 import { useOptionalMuxActions, useStoreMuxSnapshot } from "./useOptionalMux";
 import { useGlobalStoreApps, type StoreAppsData } from "./useGlobalStoreApps";
+import { t, tp } from "../../i18n";
 
 export { useGlobalStoreApps, type StoreAppsData };
 
@@ -84,7 +85,9 @@ function appOriginMeta(item: StoreAppItem) {
       <>
         <Shield size={13} strokeWidth={1.8} aria-hidden="true" />
         <span className="store-meta-text" data-testid="store-app-core-badge">
-          {item.savedApp?.channel_version ? `Updated from channel ${item.savedApp.channel_version}` : "Built-in"}
+          {item.savedApp?.channel_version
+            ? t("Updated from channel {version}", { version: item.savedApp.channel_version })
+            : t("Built-in")}
         </span>
       </>
     );
@@ -99,7 +102,9 @@ function appOriginMeta(item: StoreAppItem) {
     return (
       <>
         <Icon size={13} strokeWidth={1.8} aria-hidden="true" />
-        <span className="store-meta-text" data-testid="store-app-origin">Bundled with {source}</span>
+        <span className="store-meta-text" data-testid="store-app-origin">
+          {t("Bundled with {source}", { source })}
+        </span>
       </>
     );
   }
@@ -109,7 +114,9 @@ function appOriginMeta(item: StoreAppItem) {
         <GitFork size={13} strokeWidth={1.8} aria-hidden="true" />
         <span className="store-meta-text" data-testid="store-app-fork-origin">Fork</span>
         {forkUpstreamUpdated(item) ? (
-          <span className="store-meta-text" data-testid="store-app-upstream-updated">· Upstream updated</span>
+          <span className="store-meta-text" data-testid="store-app-upstream-updated">
+            {`· ${t("Upstream updated")}`}
+          </span>
         ) : null}
       </>
     );
@@ -273,7 +280,7 @@ export function StoreAppsTab({
           void ensurePluginSnapshot({ force: true, background: true }).catch(() => undefined);
         }
       } catch (err) {
-        setActionError({ error: extractErrorMessage(err), operation: `installing ${app.title}` });
+        setActionError({ error: extractErrorMessage(err), operation: t("installing {title}", { title: app.title }) });
       } finally {
         setBusyKey(null);
       }
@@ -288,12 +295,12 @@ export function StoreAppsTab({
 
   const reportDeleteError = useCallback((error: unknown) => {
     setDragError(null);
-    setActionError(error == null ? null : { error, operation: "deleting this app" });
+    setActionError(error == null ? null : { error, operation: t("deleting this app") });
   }, []);
 
   const reportForkError = useCallback((message: string | null) => {
     setDragError(null);
-    setActionError(message ? { error: message, operation: "updating this app fork" } : null);
+    setActionError(message ? { error: message, operation: t("updating this app fork") } : null);
   }, []);
 
   const handleDragError = useCallback((message: string | null) => {
@@ -440,7 +447,7 @@ export function StoreAppsTab({
           openInstance(targetWorkspaceId, appId);
         }
       } catch (err) {
-        setActionError({ error: err, operation: `launching ${item.title}` });
+        setActionError({ error: err, operation: t("launching {title}", { title: item.title }) });
       } finally {
         setBusyKey(null);
       }
@@ -475,7 +482,7 @@ export function StoreAppsTab({
         }
         await data.refresh();
       } catch (err) {
-        setActionError({ error: err, operation: `stopping ${item.title}` });
+        setActionError({ error: err, operation: t("stopping {title}", { title: item.title }) });
       } finally {
         setBusyKey(null);
       }
@@ -495,10 +502,10 @@ export function StoreAppsTab({
             ? { kind: "team", team_id: target.teamId }
             : { kind: "general" };
         await installWorkspaceApp(item.slug ?? item.id, scope, explicitPeerId);
-        setInstallNotice(`Added to ${target.label}.`);
+        setInstallNotice(t("Added to {label}.", { label: target.label }));
         await data.refresh();
       } catch (err) {
-        setActionError({ error: err, operation: `adding ${item.title}` });
+        setActionError({ error: err, operation: t("adding {title}", { title: item.title }) });
       } finally {
         setBusyKey(null);
       }
@@ -515,7 +522,7 @@ export function StoreAppsTab({
   );
 
   const importScopeOptions: ImportScopeOption[] = useMemo(() => {
-    const options: ImportScopeOption[] = [{ value: "general", label: "General" }];
+    const options: ImportScopeOption[] = [{ value: "general", label: t("General") }];
     for (const team of mux.teams) {
       options.push({
         value: `team:${team.id}`,
@@ -534,12 +541,12 @@ export function StoreAppsTab({
       try {
         const client = resolveWorkspaceAppsClient(explicitPeerId);
         if (!client.exportDomapp) {
-          throw new Error("Export is not available in this client");
+          throw new Error(t("Export is not available in this client"));
         }
         const { blob, filename } = await client.exportDomapp(item.slug);
         triggerBlobDownload(blob, filename);
       } catch (err) {
-        setActionError({ error: extractErrorMessage(err), operation: `exporting ${item.title}` });
+        setActionError({ error: extractErrorMessage(err), operation: t("exporting {title}", { title: item.title }) });
       } finally {
         setBusyKey(null);
       }
@@ -558,7 +565,7 @@ export function StoreAppsTab({
       try {
         const client = resolveWorkspaceAppsClient(explicitPeerId);
         if (!client.previewDomappImport) {
-          throw new Error("Import is not available in this client");
+          throw new Error(t("Import is not available in this client"));
         }
         const preview = await client.previewDomappImport(file);
         setImportPreview(preview);
@@ -586,7 +593,7 @@ export function StoreAppsTab({
     try {
       const client = resolveWorkspaceAppsClient(explicitPeerId);
       if (!client.importDomapp) {
-        throw new Error("Import is not available in this client");
+        throw new Error(t("Import is not available in this client"));
       }
       let scope: AppScope = { kind: "general" };
       let workspaceId: string | undefined = generalWorkspaceId || undefined;
@@ -686,7 +693,7 @@ export function StoreAppsTab({
     const actions: SheetAction[] = [];
     if (canAddStoreAppToGeneral(selected) && isStoreAppHiddenFromAllScopes(selected)) {
       actions.push({
-        label: "Add to General",
+        label: t("Add to General"),
         testId: "store-sheet-app-add-general",
         disabled: busyKey !== null,
         onClick: () => void installInTarget(selected, generalTarget),
@@ -695,7 +702,7 @@ export function StoreAppsTab({
     if (selected.instances.length === 1) {
       const only = selected.instances[0];
       actions.push({
-        label: "Stop",
+        label: t("Stop"),
         testId: "store-sheet-app-stop",
         disabled: busyKey !== null,
         onClick: () => void stopInstance(selected, only, true),
@@ -706,7 +713,7 @@ export function StoreAppsTab({
 
   const sheetOverflowActions: SheetAction[] = selected && canExportDomapp(selected)
     ? [{
-        label: busyKey === `export:${selected.id}` ? "Exporting…" : "Export .domapp",
+        label: busyKey === `export:${selected.id}` ? t("Exporting…") : t("Export .domapp"),
         testId: "store-sheet-app-export",
         disabled: busyKey !== null,
         onClick: () => void exportApp(selected),
@@ -715,11 +722,11 @@ export function StoreAppsTab({
 
   const selectedStatusLabel = selected
     ? selected.instances.length >= 2
-      ? `${selected.instances.length} running`
+      ? tp("{count} running", "{count} running", selected.instances.length, { count: selected.instances.length })
       : selected.status === "running"
-        ? "running"
+        ? t("running")
         : selected.status === "stopped"
-          ? "stopped"
+          ? t("stopped")
           : undefined
     : undefined;
 
@@ -762,7 +769,7 @@ export function StoreAppsTab({
           <InlineErrorNotice
             role="alert"
             description={{ title: dragError, cause: "", actions: [], raw: "" }}
-            actions={[{ label: "Dismiss", onClick: () => setDragError(null) }]}
+            actions={[{ label: t("Dismiss"), onClick: () => setDragError(null) }]}
           />
         </div>
       )}
@@ -773,14 +780,14 @@ export function StoreAppsTab({
               error={actionError.error}
               operation={actionError.operation}
               role="alert"
-              actions={[{ label: "Dismiss", onClick: () => setActionError(null) }]}
+              actions={[{ label: t("Dismiss"), onClick: () => setActionError(null) }]}
             />
           ) : (
             <InlineErrorNotice
               error={data.error}
-              operation="loading apps"
+              operation={t("loading apps")}
               role="alert"
-              actions={[{ label: "Retry", onClick: () => { void data.refresh(); } }]}
+              actions={[{ label: t("Retry"), onClick: () => { void data.refresh(); } }]}
             />
           )}
         </div>
@@ -789,7 +796,7 @@ export function StoreAppsTab({
       {flatItems.length === 0 && availableChannelApps.length === 0 ? (
         query.trim() ? (
           <div className="store-empty-search" data-testid="store-empty-search">
-            <span>No apps match &quot;{query.trim()}&quot;.</span>
+            <span>{t('No apps match "{query}".', { query: query.trim() })}</span>
             <button type="button" className="store-btn-sec" onClick={onClearSearch}>
               Clear search
             </button>
@@ -827,7 +834,7 @@ export function StoreAppsTab({
       ) : (
         <div className="store-app-sections" data-testid="store-apps-grid">
           {groupStoreAppsByOrigin(flatItems).map((section) => (
-            <section key={section.origin} data-testid="store-apps-section" data-app-origin={section.origin} aria-label={`${section.title} apps`}>
+            <section key={section.origin} data-testid="store-apps-section" data-app-origin={section.origin} aria-label={t("{title} apps", { title: section.title })}>
               <h3 className="store-sheet-sec-title">{section.title}</h3>
               <div className="store-card-grid">
                 {section.items.map((item) => {
@@ -838,7 +845,7 @@ export function StoreAppsTab({
                   const cardMenuItems: DropdownMenuEntry[] = [];
                   if (showAddToGeneralOnCard && canOpen) {
                     cardMenuItems.push({
-                      label: "Open",
+                      label: t("Open", undefined, "action"),
                       icon: <Play size={14} strokeWidth={1.75} aria-hidden="true" />,
                       "data-testid": "store-app-open-item",
                       disabled: busyKey !== null,
@@ -846,7 +853,7 @@ export function StoreAppsTab({
                     });
                   } else if (canAddStoreAppToGeneral(item)) {
                     cardMenuItems.push({
-                      label: "Add to General",
+                      label: t("Add to General"),
                       icon: <Plus size={14} strokeWidth={1.75} aria-hidden="true" />,
                       "data-testid": "store-app-add-general-item",
                       disabled: busyKey !== null,
@@ -855,7 +862,7 @@ export function StoreAppsTab({
                   }
                   if (canExportDomapp(item)) {
                     cardMenuItems.push({
-                      label: "Export .domapp",
+                      label: t("Export .domapp"),
                       icon: <Download size={14} strokeWidth={1.75} aria-hidden="true" />,
                       "data-testid": "store-app-export-item",
                       disabled: busyKey !== null,
@@ -865,7 +872,7 @@ export function StoreAppsTab({
                   cardMenuItems.push(...forkMenuItems(item, busyKey !== null));
                   if (canDeleteStoreApp(item)) {
                     cardMenuItems.push({
-                      label: "Delete…",
+                      label: t("Delete…"),
                       icon: <Trash2 size={14} strokeWidth={1.75} aria-hidden="true" />,
                       "data-testid": "store-app-delete-item",
                       danger: true,
@@ -875,11 +882,11 @@ export function StoreAppsTab({
                   }
                   const statusLabel =
                     runningCount >= 2
-                      ? `${runningCount} running`
+                      ? tp("{count} running", "{count} running", runningCount, { count: runningCount })
                       : item.status === "running"
-                        ? "running"
+                        ? t("running")
                         : item.status === "stopped"
-                          ? "stopped"
+                          ? t("stopped")
                           : undefined;
                   const ownerLabels = runningCount >= 1 ? disambiguateInstanceOwnerNames(item.instances) : [];
                   const tooltipItems =
@@ -920,8 +927,8 @@ export function StoreAppsTab({
                       stopAction={
                         singleInstance
                           ? {
-                              ariaLabel: `Stop ${item.title}`,
-                              title: "Stop app",
+                              ariaLabel: t("Stop {title}", { title: item.title }),
+                              title: t("Stop app"),
                               testId: "store-app-stop-btn",
                               busy: busyKey === `stop:${singleInstance.appId}`,
                               disabled: busyKey !== null && busyKey !== `stop:${singleInstance.appId}`,
@@ -930,20 +937,20 @@ export function StoreAppsTab({
                           : null
                       }
                       menuItems={cardMenuItems.length > 0 ? cardMenuItems : undefined}
-                      menuLabel={`More actions for ${item.title}`}
+                      menuLabel={t("More actions for {title}", { title: item.title })}
                       menuButtonTestId="store-app-menu-btn"
                       menuTestId="store-app-menu"
                       action={
                         showAddToGeneralOnCard
                           ? {
-                              label: "Add to General",
+                              label: t("Add to General"),
                               disabled: busyKey !== null,
                               testId: "store-app-add-general-btn",
                               onClick: () => void installInTarget(item, generalTarget),
                             }
                           : canOpen
                             ? {
-                                label: "Open",
+                                label: t("Open", undefined, "action"),
                                 disabled: busyKey === `open:${item.id}` || (singleInstance ? busyKey === `stop:${singleInstance.appId}` : false),
                                 testId: "store-app-open-btn",
                                 onClick: () => void openApp(item, true),
@@ -989,7 +996,7 @@ export function StoreAppsTab({
         primaryAction={
           selected && selected.instances.length < 2 && (selected.instances.length > 0 || selected.slug)
             ? {
-                label: "Open",
+                label: t("Open", undefined, "action"),
                 testId: "store-sheet-app-open",
                 disabled: busyKey === `open:${selected.id}`,
                 onClick: () => void openApp(selected, false),
@@ -1006,14 +1013,14 @@ export function StoreAppsTab({
             ? [
                 {
                   key: "files",
-                  label: "Uses its own files and the folder you share with it",
+                  label: t("Uses its own files and the folder you share with it"),
                   icon: <Folder size={16} strokeWidth={1.75} className="store-sheet-row-icon" aria-hidden="true" />,
                 },
                 ...(selected.openHandles.length > 0
                   ? [
                       {
                         key: "handles",
-                        label: `Exposes handles: ${selected.openHandles.join(", ")}`,
+                        label: t("Exposes handles: {handles}", { handles: selected.openHandles.join(", ") }),
                         icon: <Link2 size={16} strokeWidth={1.75} className="store-sheet-row-icon" aria-hidden="true" />,
                       },
                     ]
@@ -1055,8 +1062,8 @@ export function StoreAppsTab({
                             <div className="store-card-actions">
                               <StopAppButton
                                 testId="store-sheet-instance-stop"
-                                ariaLabel={`Stop ${selected.title} in ${displayOwner}`}
-                                title="Stop app"
+                                ariaLabel={t("Stop {title} in {owner}", { title: selected.title, owner: displayOwner })}
+                                title={t("Stop app")}
                                 busy={stopping}
                                 disabled={busyKey !== null}
                                 onClick={() => void stopInstance(selected, inst, false)}
@@ -1086,8 +1093,8 @@ export function StoreAppsTab({
                     <div className="store-inspector-select-wrap">
                       <DropdownSelect
                         data-testid="store-app-install-other"
-                        aria-label="Add to team"
-                        placeholder="Choose team…"
+                        aria-label={t("Add to team")}
+                        placeholder={t("Choose team…")}
                         value=""
                         disabled={busyKey !== null}
                         className="store-inspector-select"
@@ -1109,13 +1116,13 @@ export function StoreAppsTab({
         }
         versionSummary={
           selected
-            ? `Protocol domios.app/${selected.protocolVersion}${selected.slug ? ` · ${selected.slug}` : ""}`
+            ? `${t("Protocol domios.app/{version}", { version: selected.protocolVersion })}${selected.slug ? ` · ${selected.slug}` : ""}`
             : null
         }
         footerDangerAction={
           selected && isBundledFork(selected)
             ? {
-                label: "Unfork",
+                label: t("Unfork"),
                 testId: "store-app-unfork",
                 danger: true,
                 disabled: busyKey !== null,
@@ -1123,7 +1130,7 @@ export function StoreAppsTab({
               }
             : selected && canDeleteStoreApp(selected)
             ? {
-                label: "Delete",
+                label: t("Delete"),
                 testId: "store-app-delete",
                 danger: true,
                 disabled: busyKey !== null,
@@ -1133,13 +1140,17 @@ export function StoreAppsTab({
         }
         footerNote={
           selected && isBundledFork(selected)
-            ? "Your fork replaces the bundled app everywhere — Unfork to return to it."
+            ? t("Your fork replaces the bundled app everywhere — Unfork to return to it.")
             : selected?.core
-            ? "Core app shipped with Domios — Fork it from the card menu (`domios app fork`) to customize."
+            ? t("Core app shipped with Domios — Fork it from the card menu (`domios app fork`) to customize.")
             : selected?.bundledByPlugin
-              ? `Bundled with ${selected.bundledByPluginName ?? selected.bundledByPlugin} — uninstall the plugin to remove.`
+              ? t("Bundled with {source} — uninstall the plugin to remove.", {
+                  source: selected.bundledByPluginName ?? selected.bundledByPlugin,
+                })
               : selected?.bundledByTeam
-                ? `Bundled with ${selected.bundledByTeamName ?? selected.ownerName} — cannot be removed separately.`
+                ? t("Bundled with {source} — cannot be removed separately.", {
+                    source: selected.bundledByTeamName ?? selected.ownerName,
+                  })
                 : null
         }
         dataAttributes={selected ? { "data-app-id": selected.id } : undefined}

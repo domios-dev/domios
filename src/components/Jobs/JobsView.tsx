@@ -38,6 +38,7 @@ import { useCronJobs } from "./useCronJobs";
 import { useWorkspaceGraphs } from "./useWorkspaceGraphs";
 import { deleteJobConfirmation, deleteMergedJob, hostJobsActionAdapter, stopMergedJob, type JobActionContext, type JobsActionAdapter } from "./jobActions";
 import { blueprintJobs, canStopJob, clearableJobs, jobStateLabel, mergeJobs, NO_JOBS_FILTER, type JobsFilter, type MergedJob } from "./jobsModel";
+import { msg, t, tp } from "../../i18n";
 
 export type { JobsActionAdapter } from "./jobActions";
 
@@ -56,14 +57,14 @@ function jobKey(job: MergedJob): string {
 }
 
 const EMPTY_COPY: Record<JobsEmptyScope, string> = {
-  team: "Crons and graphs of this Team will appear here.",
-  workspace: "Crons and graphs of this workspace will appear here.",
-  machine: "Crons and graphs on this machine will appear here.",
+  team: msg("Crons and graphs of this Team will appear here."),
+  workspace: msg("Crons and graphs of this workspace will appear here."),
+  machine: msg("Crons and graphs on this machine will appear here."),
 };
 
 function EmptyJobs({ scope, canWiden }: { scope: JobsEmptyScope; canWiden: boolean }) {
-  const what = EMPTY_COPY[scope];
-  const hint = canWiden ? "Remove the filters to see every job on this machine." : null;
+  const what = t(EMPTY_COPY[scope]);
+  const hint = canWiden ? t("Remove the filters to see every job on this machine.") : null;
   return <>
     <Workflow size={28} className="text-[var(--ct-muted)]" aria-hidden="true" />
     <p className="font-medium text-[var(--ct-fg)]">No jobs</p>
@@ -180,7 +181,7 @@ function JobsSurface({ solutionsApi, adapter, connectionId, sources, cronWorkspa
     dialogFocus.current = null;
     if (target?.isConnected && !(target instanceof HTMLButtonElement && target.disabled)) target.focus();
     else {
-      const fallback = list.current?.querySelector<HTMLButtonElement>("button[data-job-key]") ?? clearStoppedButtonRef.current?.closest<HTMLElement>('[aria-label="Jobs"]');
+      const fallback = list.current?.querySelector<HTMLButtonElement>("button[data-job-key]") ?? clearStoppedButtonRef.current?.closest<HTMLElement>("[data-jobs-root]");
       fallback?.focus();
     }
   }, [confirmation, jobs, clearStoppedButtonRef]);
@@ -195,7 +196,7 @@ function JobsSurface({ solutionsApi, adapter, connectionId, sources, cronWorkspa
     try {
       await stopMergedJob(job, actionContext);
     } catch {
-      setActionErrors((current) => ({ ...current, [key]: `Could not stop ${job.title}.` }));
+      setActionErrors((current) => ({ ...current, [key]: t("Could not stop {title}.", { title: job.title }) }));
     } finally {
       setStoppingJob(null);
     }
@@ -227,7 +228,7 @@ function JobsSurface({ solutionsApi, adapter, connectionId, sources, cronWorkspa
       setConfirmationBusy(false);
       setConfirmationError(confirmation.kind === "delete"
         ? deleteJobConfirmation(confirmation.job).error
-        : "Some stopped jobs could not be deleted. The list has been refreshed.");
+        : t("Some stopped jobs could not be deleted. The list has been refreshed."));
       return;
     }
     setConfirmationBusy(false);
@@ -244,23 +245,23 @@ function JobsSurface({ solutionsApi, adapter, connectionId, sources, cronWorkspa
   if (openedSolution) {
     const id = openedSolution.solution.id;
     const close = () => { returnTo.current = `solution:${id}`; setOpenedSolution(null); };
-    return <SavedSolutionView key={id} entry={openedSolution} api={solutionsApi} backLabel="All jobs" onBack={close}
+    return <SavedSolutionView key={id} entry={openedSolution} api={solutionsApi} backLabel={t("All jobs")} onBack={close}
       onDeleted={() => { setOpenedSolution(null); setSolutionRevision((revision) => revision + 1); }} />;
   }
   if (selection?.kind === "cron") {
     const id = selection.id;
-    return <CronWorkspaceView cronId={id} actionAdapter={cronActionAdapter} backLabel="All jobs" onBack={() => { void crons.refresh(); back(`cron:${id}`); }} />;
+    return <CronWorkspaceView cronId={id} actionAdapter={cronActionAdapter} backLabel={t("All jobs")} onBack={() => { void crons.refresh(); back(`cron:${id}`); }} />;
   }
   if (selection?.kind === "blueprint" || opened) {
     const target = opened ? { graph: opened.graph, id: opened.scenario.root.id } : openedBlueprint ? { graph: graphFor(openedBlueprint.workspaceId), id: openedBlueprint.pipeline.id } : null;
     const scenarioId = opened?.scenario.id ?? null;
-    const backLabel = scenarioId && openedDirectly.current === scenarioId && onExit ? "where you were" : "All jobs";
+    const backLabel = scenarioId && openedDirectly.current === scenarioId && onExit ? t("where you were") : t("All jobs");
     const onBack = () => scenarioId ? closeScenario(scenarioId) : back(`${blueprints.some(({ pipeline }) => pipeline.id === selection?.id) ? "blueprint" : "scenario"}:${selection?.id}`);
     if (target?.graph?.graph) return <HostBlueprintView graph={target.graph.graph} attachment={target.graph.attachment} adapter={adapter} refresh={target.graph.refresh}
       blueprintId={target.id} initialRunId={!scenarioId || initialScenarioId === scenarioId ? initialRunId : undefined} backLabel={backLabel} onBack={onBack} headingLevel={3} fill />;
     return <section className="flex min-w-0 flex-col gap-3 px-4 py-3" aria-label="Blueprint view">
       <BackPill label={backLabel} onBack={onBack} />
-      {graphsRead ? <InlineErrorNotice error={{ code: "blueprint_unavailable", raw: "" }} /> : graphsFailed ? <p role="status" className="ct-job-note">Blueprint is unavailable.</p> : <Loader label="Reading Blueprint…" />}
+      {graphsRead ? <InlineErrorNotice error={{ code: "blueprint_unavailable", raw: "" }} /> : graphsFailed ? <p role="status" className="ct-job-note">Blueprint is unavailable.</p> : <Loader label={t("Reading Blueprint…")} />}
     </section>;
   }
   const reading = (crons.jobs === null && !crons.failed) || graphs.some((graph) => graph.loading);
@@ -271,8 +272,8 @@ function JobsSurface({ solutionsApi, adapter, connectionId, sources, cronWorkspa
     {missing && <div ref={removed} tabIndex={-1} role="status" className="mb-3 rounded-md border border-[var(--ct-border)] px-3 py-2 outline-none"><InlineErrorNotice error={{ code: "blueprint_unavailable", raw: "" }} /></div>}
     {crons.failed && crons.jobs === null && <p role="status" aria-label="Jobs unavailable" className="ct-job-note">Jobs are unavailable.</p>}
     <AutomationNotices state={notices} noun="Blueprints" />
-    {reading && <BusyState inline label="Reading jobs…" phase="work" className="mb-3 text-[var(--ct-muted-fg)]" />}
-    <div role="status" aria-label={empty ? "No jobs" : undefined} className={empty ? "flex flex-1 flex-col items-center justify-center gap-1.5 py-10 text-center" : undefined}>
+    {reading && <BusyState inline label={t("Reading jobs…")} phase="work" className="mb-3 text-[var(--ct-muted-fg)]" />}
+    <div role="status" aria-label={empty ? t("No jobs") : undefined} className={empty ? "flex flex-1 flex-col items-center justify-center gap-1.5 py-10 text-center" : undefined}>
       {empty && <EmptyJobs scope={emptyScope} canWiden={canWiden} />}
     </div>
     {!empty && <ul aria-label="Jobs" className="flex flex-col gap-2">
@@ -281,25 +282,30 @@ function JobsSurface({ solutionsApi, adapter, connectionId, sources, cronWorkspa
         const canStop = canStopJob(job);
         const solutionScope = successfulSolutionScope(job);
         const actionItems = [
-          ...(solutionScope ? [{ label: "Save as solution", onClick: () => { setSolutionSaved(false); setSaveScope(solutionScope); } }] : []),
-          ...(canStop ? [{ label: "Stop", icon: <Square size={12} aria-hidden="true" />, disabled: stoppingJob === key, onClick: () => void stopJob(job) }] : []),
-          ...(job.kind === "cron" && job.cron.protected ? [] : [{ label: "Delete", icon: <Trash2 size={12} aria-hidden="true" />, danger: true, onClick: () => beginDelete(job) }]),
+          ...(solutionScope ? [{ label: t("Save as solution"), onClick: () => { setSolutionSaved(false); setSaveScope(solutionScope); } }] : []),
+          ...(canStop ? [{ label: t("Stop"), icon: <Square size={12} aria-hidden="true" />, disabled: stoppingJob === key, onClick: () => void stopJob(job) }] : []),
+          ...(job.kind === "cron" && job.cron.protected ? [] : [{ label: t("Delete"), icon: <Trash2 size={12} aria-hidden="true" />, danger: true, onClick: () => beginDelete(job) }]),
         ];
         const onTriggerRef = (element: HTMLButtonElement | null) => { if (element) menuTriggers.current.set(key, element); else menuTriggers.current.delete(key); };
         if (job.kind === "blueprint") return <JobRow key={key} jobKey={key} icon={<Network size={15} aria-hidden="true" />} name={job.title} meta={blueprintMeta(job.blueprint.pipeline.note || job.blueprint.pipeline.nodes[0]?.summary || "", job.state, job.blueprint.pipeline.deletesAt)} type="Blueprint" tone="blueprint" heldReason={job.blueprint.pipeline.heldReason} state={jobStateLabel(job.state)} actionItems={actionItems} onOpen={() => setSelection({ kind: "blueprint", id: job.blueprint.pipeline.id })} onTriggerRef={onTriggerRef} error={actionErrors[key] || null} />;
         return job.kind === "cron"
-          ? <JobRow key={key} jobKey={key} teamName={job.cron.role === "curator" && job.cron.team_id ? teamNames.get(job.cron.team_id) ?? job.cron.curator_team_name ?? job.cron.team_id : undefined} icon={<Clock3 size={15} aria-hidden="true" />} name={job.title} meta={cronMeta(job.cron)} type={job.cron.role === "curator" ? "Curator" : "Cron"} tone="cron" state={jobStateLabel(job.state)} actionItems={actionItems} onOpen={() => setSelection({ kind: "cron", id: job.cron.id })} onTriggerRef={onTriggerRef} error={actionErrors[key] || null} />
+          ? <JobRow key={key} jobKey={key} teamName={job.cron.role === "curator" && job.cron.team_id ? teamNames.get(job.cron.team_id) ?? job.cron.curator_team_name ?? job.cron.team_id : undefined} icon={<Clock3 size={15} aria-hidden="true" />} name={job.title} meta={cronMeta(job.cron)} type={job.cron.role === "curator" ? t("Curator") : t("Cron")} tone="cron" state={jobStateLabel(job.state)} actionItems={actionItems} onOpen={() => setSelection({ kind: "cron", id: job.cron.id })} onTriggerRef={onTriggerRef} error={actionErrors[key] || null} />
           : <JobRow key={key} jobKey={key} icon={<Network size={15} aria-hidden="true" />} name={job.title} {...sentinelRowText(job.sentinel, job.title)} type={job.sentinel.type} tone="blueprint" heldReason={job.sentinel.root?.held_reason} state={sentinelStateLabel(job.sentinel)} actionItems={actionItems} onOpen={() => setSelection({ kind: "scenario", id: job.sentinel.scenario.id })} onTriggerRef={onTriggerRef} error={actionErrors[key] || null} />;
       })}
     </ul>}
     {/* An empty scope shows only its empty state; saved solutions join a list that has jobs. */}
     {!empty && <SavedSolutions api={solutionsApi} sources={sources} revision={solutionRevision} workspaceName={workspaceName} onOpen={setOpenedSolution} />}
     {confirmation && <JobConfirmationDialog
-      title={confirmation.kind === "delete" ? deleteJobConfirmation(confirmation.job).title : "Clear stopped jobs?"}
+      title={confirmation.kind === "delete" ? deleteJobConfirmation(confirmation.job).title : t("Clear stopped jobs?")}
       description={confirmation.kind === "delete"
         ? deleteJobConfirmation(confirmation.job).description
-        : `Delete ${confirmation.jobs.length} stopped or disabled jobs in the current filter, including their history? This cannot be undone.`}
-      confirmLabel={confirmation.kind === "delete" ? deleteJobConfirmation(confirmation.job).confirmLabel : "Clear stopped"}
+        : tp(
+            "Delete {count} stopped or disabled job in the current filter, including its history? This cannot be undone.",
+            "Delete {count} stopped or disabled jobs in the current filter, including their history? This cannot be undone.",
+            confirmation.jobs.length,
+            { count: confirmation.jobs.length },
+          )}
+      confirmLabel={confirmation.kind === "delete" ? deleteJobConfirmation(confirmation.job).confirmLabel : t("Clear stopped")}
       busy={confirmationBusy}
       error={confirmationError}
       onCancel={closeConfirmation}
@@ -374,16 +380,16 @@ export function JobsView({ solutionsApi = blueprintSolutionsApi, machinePeers, p
   const connectionId = `host:${context.ready ? context.generation : "detached"}`;
   const changeMachine = (id: string) => { changeFilter(NO_JOBS_FILTER); setMachineId(id); };
   if (machineId !== THIS_MACHINE) return <PeerJobsView clientForPeer={peerClient} key={machineId} peerId={machineId} peers={peers} onMachineChange={changeMachine} onClose={close} />;
-  return <section aria-label="Jobs" tabIndex={-1} className="flex h-full min-h-0 flex-col bg-[var(--ct-bg)] text-[var(--ct-fg)]">
+  return <section data-jobs-root="" aria-label="Jobs" tabIndex={-1} className="flex h-full min-h-0 flex-col bg-[var(--ct-bg)] text-[var(--ct-fg)]">
     <header hidden={detailOpen} className="ct-jobs-header flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 sm:px-6">
-      {onClose && <BackPill label="where you were" onBack={close} />}
+      {onClose && <BackPill label={t("where you were")} onBack={close} />}
       <h2 className="flex items-center gap-2 text-[length:var(--ct-font-size-md)] font-semibold"><Workflow size={16} className="shrink-0 text-[var(--ct-tone-blueprint)]" aria-hidden="true" />Jobs</h2>
       <JobsMachineFilter value={machineId} peers={peers} onChange={changeMachine} />
       <JobsFilterBar filter={filter} layout={layout} teams={teams} onChange={changeFilter} />
       <div className="ml-auto flex shrink-0 items-center gap-2">
         <button type="button" className={AUTOMATION_TOOL} aria-expanded={importOpen} onClick={() => setImportOpen(true)}><Plus size={12} aria-hidden="true" />Import Blueprint</button>
-        <button ref={clearStoppedButton} type="button" className={AUTOMATION_TOOL} aria-label={`Clear stopped${clearState.count ? `, ${clearState.count} jobs` : ""}`} title="Clear stopped" disabled={!clearState.run} onClick={() => clearState.run?.()}>
-          Clear stopped{clearState.count > 0 && <span className="text-[var(--ct-fg)]">{clearState.count}</span>}
+        <button ref={clearStoppedButton} type="button" className={AUTOMATION_TOOL} aria-label={clearState.count ? tp("Clear stopped, {count} job", "Clear stopped, {count} jobs", clearState.count, { count: clearState.count }) : t("Clear stopped")} title="Clear stopped" disabled={!clearState.run} onClick={() => clearState.run?.()}>
+          <span>Clear stopped</span>{clearState.count > 0 && <span className="text-[var(--ct-fg)]">{clearState.count}</span>}
         </button>
       </div>
     </header>

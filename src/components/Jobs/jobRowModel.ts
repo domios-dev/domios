@@ -4,10 +4,14 @@ import { describeSchedule, formatFuture } from "../../lib/formatters";
 import { formatDuration } from "../../lib/timeLabels";
 import type { CronJob } from "../../lib/types";
 import type { BlueprintScenarioJob } from "../Automation/scenarios";
+import { t } from "../../i18n";
+
 export function cronMeta(job: CronJob): string {
   const schedule = describeSchedule(job.schedule);
-  const next = job.enabled && job.next_run ? `${schedule} · next ${formatFuture(job.next_run)}` : schedule;
-  return `${next} · last run: ${job.last_run?.status ?? "none"}`;
+  const next = job.enabled && job.next_run
+    ? `${schedule} · ${t("next {when}", { when: formatFuture(job.next_run) })}`
+    : schedule;
+  return `${next} · ${t("last run: {status}", { status: job.last_run?.status ?? t("none") })}`;
 }
 
 /** A Blueprint row's secondary line describes what it does; ids live only in the hover hint. */
@@ -17,8 +21,8 @@ export function sentinelRowText(job: BlueprintScenarioJob, title: string, now = 
   const schedule = root?.schedule?.trim();
   const meta = purpose && purpose !== title ? purpose
     : schedule ? describeSchedule(schedule)
-    : root?.cadence_ms ? `Every ${formatDuration(root.cadence_ms)}`
-    : "No description";
+    : root?.cadence_ms ? t("Every {duration}", { duration: formatDuration(root.cadence_ms) })
+    : t("No description");
   return { meta: blueprintMeta(root?.note || meta, root?.state, root?.deletes_at, now), idHint: `Blueprint ${scenario.id}` };
 }
 

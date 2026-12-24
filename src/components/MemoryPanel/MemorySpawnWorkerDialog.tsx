@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import type { SpawnWorkerReq } from "../../lib/types";
 import { useAgentDescriptors } from "../../lib/useAgentDescriptor";
 import { defaultSpawnProviderId } from "../../lib/agentDescriptorCache";
+import { t } from "../../i18n";
 
 interface Props {
   onSpawn: (req: SpawnWorkerReq) => Promise<void>;
@@ -40,7 +41,7 @@ function MemorySpawnWorkerDialogImpl({ onSpawn, onClose }: Props) {
 
   const handleSpawn = async () => {
     if (!intent.trim() || !task.trim()) {
-      setError("Intent and task are required");
+      setError(t("Intent and task are required"));
       return;
     }
     setSubmitting(true);
@@ -134,7 +135,7 @@ function MemorySpawnWorkerDialogImpl({ onSpawn, onClose }: Props) {
             disabled={submitting}
             data-testid="memory-worker-spawn-submit"
           >
-            {submitting ? "Spawning…" : "Spawn"}
+            {submitting ? t("Spawning…") : t("Spawn")}
           </button>
         </div>
       </div>

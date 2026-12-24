@@ -26,6 +26,7 @@ import { MemoryActivityServices } from "./MemoryActivityServices";
 import { Button } from "../shared/Button";
 import { Segmented } from "../shared/Segmented";
 import { UI_BUTTON } from "../shared/design";
+import { msg, t, tp } from "../../i18n";
 
 interface Props {
   api: ApiConfig;
@@ -38,20 +39,20 @@ interface Props {
 const activityButton = `${UI_BUTTON.ghost} ct-btn-sm ct-liquid-interactive gap-2`;
 const muted = "text-xs text-[var(--ct-muted-fg)]";
 const ACTIVITY_TABS = [
-  { value: "workers", label: "Workers", id: "activity-workers", controls: "activity-workers-panel" },
-  { value: "services", label: "Services", id: "activity-services", controls: "activity-services-panel" },
+  { value: "workers", label: msg("Workers"), id: "activity-workers", controls: "activity-workers-panel" },
+  { value: "services", label: msg("Services"), id: "activity-services", controls: "activity-services-panel" },
 ] as const;
 const agents = [
   {
     kind: "dreaming",
-    title: "Dreaming",
-    description: "Consolidates memories and writes a dream diary.",
+    title: msg("Dreaming"),
+    description: msg("Consolidates memories and writes a dream diary."),
     Icon: Moon,
   },
   {
     kind: "extraction",
-    title: "Extraction",
-    description: "Turns saved memories into connected knowledge.",
+    title: msg("Extraction"),
+    description: msg("Turns saved memories into connected knowledge."),
     Icon: Network,
   },
 ] as const;
@@ -82,30 +83,33 @@ function MemoryActivityTabImpl({ api, config, nodes, onNavigateToItem, visible =
     }
   }
 
+  const selectedTitle = agents.find((agent) => agent.kind === selected)?.title;
   const historyPanel = selected && (
     <section
       id="memory-agent-details"
-      aria-label={`${selected} details`}
+      aria-label={t("{agent} details", { agent: selectedTitle ? t(selectedTitle) : selected })}
       className="space-y-2 px-3 pb-3 pt-2.5"
     >
       <h3 className="sr-only">
-        {agents.find((agent) => agent.kind === selected)?.title || "Other workers"} history
+        {t("{agent} history", { agent: selectedTitle ? t(selectedTitle) : t("Other workers") })}
       </h3>
       {selected === "dreaming" && dreamCron?.last_run && (
         <p className={muted}>
-          Last scheduled <strong className="font-[550] text-[var(--ct-fg)]">{dreamCron.last_run.status} ·{" "}
-          {new Date(dreamCron.last_run.started_at).toLocaleString()}</strong>
+          {t("Last scheduled {status} · {time}", {
+            status: dreamCron.last_run.status,
+            time: new Date(dreamCron.last_run.started_at).toLocaleString(),
+          })}
         </p>
       )}
       {selected === "dreaming" && (
         <div className={muted}>
           {activity.crons.loading
-            ? "Loading schedule…"
+            ? t("Loading schedule…")
             : activity.crons.error
-              ? "Schedule unavailable"
+              ? t("Schedule unavailable")
               : dreamCron?.enabled
-                ? <>Next <strong className="font-[550] text-[var(--ct-fg)]">{dreamCron.next_run ? new Date(dreamCron.next_run).toLocaleString() : "not yet determined"}</strong></>
-                : "No automatic run scheduled"}
+                ? t("Next {time}", { time: dreamCron.next_run ? new Date(dreamCron.next_run).toLocaleString() : t("not yet determined") })
+                : t("No automatic run scheduled")}
           {activity.crons.error && (
             <details>
               <summary>Schedule error</summary>
@@ -122,8 +126,8 @@ function MemoryActivityTabImpl({ api, config, nodes, onNavigateToItem, visible =
       {!loading && history.length === 0 && (
         <p className={muted}>
           {error
-            ? "History could not be loaded."
-            : "No recorded runs. Future runs will appear here."}
+            ? t("History could not be loaded.")
+            : t("No recorded runs. Future runs will appear here.")}
         </p>
       )}
       {history.map((worker) => (
@@ -154,7 +158,7 @@ function MemoryActivityTabImpl({ api, config, nodes, onNavigateToItem, visible =
       data-testid="memory-activity-tab"
     >
       <div className="flex shrink-0 items-center gap-2 px-4 py-3 sm:px-6">
-        <Segmented value={tab} options={ACTIVITY_TABS} onChange={setTab} height={28} aria-label="Memory activity" />
+        <Segmented value={tab} options={ACTIVITY_TABS.map((item) => ({ ...item, label: t(item.label) }))} onChange={setTab} height={28} aria-label={t("Memory activity")} />
         <Button
           variant="icon"
           size="sm"
@@ -212,7 +216,7 @@ function MemoryActivityTabImpl({ api, config, nodes, onNavigateToItem, visible =
                   const modelLabel =
                     provider?.available_models.find((item) => item.id === model)?.display_name ||
                     model ||
-                    "Harness default";
+                    t("Harness default");
                   const disabled =
                     kind === "extraction"
                       ? config?.memory?.auto_extract === false
@@ -220,26 +224,29 @@ function MemoryActivityTabImpl({ api, config, nodes, onNavigateToItem, visible =
                   const failed =
                     (current.latest && workerNeedsAttention(current.latest)) ||
                     (kind === "dreaming" && dreamCron?.last_run?.status === "Failed");
+                  const latestOutcome = current.latest ? workerOutcome(current.latest) : null;
                   const state = error
-                    ? "Status unavailable"
+                    ? t("Status unavailable")
                     : loading
-                      ? "Loading"
+                      ? t("Loading")
                       : current.live.length
-                        ? `${current.live.length} running${current.parked.length ? ` / ${current.parked.length} parked` : ""}`
+                        ? (current.parked.length
+                          ? t("{running} running / {parked} parked", { running: current.live.length, parked: current.parked.length })
+                          : t("{count} running", { count: current.live.length }))
                         : current.parked.length
-                          ? `${current.parked.length} parked`
+                          ? t("{count} parked", { count: current.parked.length })
                           : failed
-                            ? "Last run failed"
+                            ? t("Last run failed")
                             : disabled
-                              ? "Automatic runs off"
-                              : current.latest
-                                ? `Last run ${workerOutcome(current.latest).toLowerCase()}`
-                                : "Idle";
+                              ? t("Automatic runs off")
+                              : latestOutcome
+                                ? t("Last run {outcome}", { outcome: t(latestOutcome).toLowerCase() })
+                                : t("Idle");
                   const statusStyle = current.live.length
                     ? "text-[var(--ct-accent)]"
                     : failed || current.parked.length
                       ? "bg-[var(--ct-red)]/12 text-[var(--ct-red)]"
-                      : state === "Last run completed"
+                      : !error && !loading && !disabled && latestOutcome === "Completed"
                         ? "text-[var(--ct-green)]"
                         : "text-[var(--ct-muted-fg)]";
                   return (
@@ -253,12 +260,12 @@ function MemoryActivityTabImpl({ api, config, nodes, onNavigateToItem, visible =
                       >
                         <span className="ct-card__icon !size-8 self-start"><Icon size={16} aria-hidden="true" /></span>
                         <span className="flex-1 min-w-0">
-                          <span className="block text-[13.5px] font-semibold">{title}</span>
-                          <span className="block text-[12.5px] text-[var(--ct-muted-fg)]">{description}</span>
+                          <span className="block text-[13.5px] font-semibold">{t(title)}</span>
+                          <span className="block text-[12.5px] text-[var(--ct-muted-fg)]">{t(description)}</span>
                           <span className={`${muted} mt-1 block break-words`}>
                             {config
-                              ? `${provider?.display_name || providerId || "Harness not configured"} · ${modelLabel}`
-                              : "Configuration unavailable"}
+                              ? `${provider?.display_name || providerId || t("Harness not configured")} · ${modelLabel}`
+                              : t("Configuration unavailable")}
                           </span>
                           {current.live[0] && (
                             <span className="block text-xs mt-2 truncate">
@@ -278,35 +285,27 @@ function MemoryActivityTabImpl({ api, config, nodes, onNavigateToItem, visible =
                     </Fragment>
                   );
                 })}
-                {workers.some((worker) => workerAgentKind(worker) === "custom") && (
-                  <button
-                    type="button"
-                    className="group w-full cursor-pointer p-3.5 text-left text-[13.5px] font-semibold hover:bg-[var(--ct-bg-hover)] aria-expanded:bg-[var(--ct-bg-hover)]"
-                    aria-expanded={selected === "custom"}
-                    onClick={() => setSelected(selected === "custom" ? null : "custom")}
-                  >
-                    Other memory workers
-                    <span className="ml-3 text-xs text-[var(--ct-muted-fg)]">
-                      {
-                        workers.filter(
-                          (worker) =>
-                            workerAgentKind(worker) === "custom" &&
-                            !isTerminalWorkerStatus(worker.status),
-                        ).length
-                      }{" "}
-                      running
-                      {agentActivity(
-                        workers.filter((worker) => workerAgentKind(worker) === "custom"),
-                      ).latest &&
-                      workers
-                        .filter((worker) => workerAgentKind(worker) === "custom")
-                        .some(workerNeedsAttention)
-                        ? " / failures in history"
-                        : ""}
-                    </span>
-                    <ChevronRight size={14} className="ml-2 inline group-aria-expanded:rotate-90" aria-hidden="true" />
-                  </button>
-                )}
+                {workers.some((worker) => workerAgentKind(worker) === "custom") && (() => {
+                  const customWorkers = workers.filter((worker) => workerAgentKind(worker) === "custom");
+                  const runningCount = customWorkers.filter((worker) => !isTerminalWorkerStatus(worker.status)).length;
+                  const hasHistoryFailures = Boolean(agentActivity(customWorkers).latest) && customWorkers.some(workerNeedsAttention);
+                  return (
+                    <button
+                      type="button"
+                      className="group w-full cursor-pointer p-3.5 text-left text-[13.5px] font-semibold hover:bg-[var(--ct-bg-hover)] aria-expanded:bg-[var(--ct-bg-hover)]"
+                      aria-expanded={selected === "custom"}
+                      onClick={() => setSelected(selected === "custom" ? null : "custom")}
+                    >
+                      {t("Other memory workers")}
+                      <span className="ml-3 text-xs text-[var(--ct-muted-fg)]">
+                        {hasHistoryFailures
+                          ? t("{count} running / failures in history", { count: runningCount })
+                          : t("{count} running", { count: runningCount })}
+                      </span>
+                      <ChevronRight size={14} className="ml-2 inline group-aria-expanded:rotate-90" aria-hidden="true" />
+                    </button>
+                  );
+                })()}
                 {selected === "custom" && historyPanel}
               </div>
             </section>
@@ -386,13 +385,13 @@ export function WorkerHistory({
         </span>
         <span className={`col-start-1 row-start-1 inline-flex items-center gap-1.5 sm:col-start-3 ${outcomeTone}`}>
           <span className="size-1.5 shrink-0 rounded-full bg-current" aria-hidden="true" />
-          {outcome}
+          {t(outcome)}
         </span>
         <ChevronRight size={14} className="col-start-3 row-start-1 text-[var(--ct-muted-fg)] group-open/run:rotate-90 sm:col-start-5" aria-hidden="true" />
       </summary>
       <div className="space-y-3 px-2.5 pb-2.5 pt-1">
         <p className={muted}>
-          {[worker.agent_provider, worker.model].filter(Boolean).join(" · ") || "Executor unknown"}
+          {[worker.agent_provider, worker.model].filter(Boolean).join(" · ") || t("Executor unknown")}
         </p>
         {dreamProgressLabel(worker) && <p>{dreamProgressLabel(worker)}</p>}
         {reason && <p className="whitespace-pre-wrap break-words text-[var(--ct-red)]">{reason}</p>}
@@ -407,10 +406,14 @@ export function WorkerHistory({
         {worker.extraction_retry && (
           <p>
             {worker.extraction_retry.parked
-              ? `Parked after ${worker.extraction_retry.attempt} attempts. Use mem extract-pending to retry.`
+              ? tp(
+                "Parked after {count} attempt. Use mem extract-pending to retry.",
+                "Parked after {count} attempts. Use mem extract-pending to retry.",
+                worker.extraction_retry.attempt,
+              )
               : worker.extraction_retry.retry_after
-                ? `Retry eligible ${new Date(worker.extraction_retry.retry_after).toLocaleString()}`
-                : `Attempt ${worker.extraction_retry.attempt}`}
+                ? t("Retry eligible {time}", { time: new Date(worker.extraction_retry.retry_after).toLocaleString() })
+                : t("Attempt {count}", { count: worker.extraction_retry.attempt })}
           </p>
         )}
         {worker.touched_nodes.length > 0 && (

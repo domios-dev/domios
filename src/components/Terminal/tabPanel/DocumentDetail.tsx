@@ -9,6 +9,7 @@ import { BackBar, ChatAction, FileActionsMenu, IconAction, PanelPage, copyText }
 import { displayPath } from "./pathTree";
 import { lineSuffix, locateSelection, quotedSelection } from "./selectionReference";
 import { SelectionBar, useReaderSelection } from "./SelectionBar";
+import { t } from "../../../i18n";
 
 const renderMarkdown = (text: string) => <RichMarkdown text={text} />;
 
@@ -38,15 +39,15 @@ export function DocumentDetail({ tabId, document, cwd, home, onBack }: { tabId: 
     window.getSelection()?.removeAllRanges();
   }
   return <PanelPage onBack={onBack} reader bar={<BackBar path={path} onBack={onBack} actions={<>
-    {canFullscreen && <IconAction label={`Fullscreen ${document.name}`} title="Fullscreen" icon={Maximize2} onClick={() => setFullscreenRequest((value) => value + 1)} />}
-    <ChatAction label={`Ask about ${document.name}`} text="Ask" onClick={() => insertIntoComposer(tabId, { kind: "document", path: document.path })} />
+    {canFullscreen && <IconAction label={t("Fullscreen {name}", { name: document.name })} title={t("Fullscreen")} icon={Maximize2} onClick={() => setFullscreenRequest((value) => value + 1)} />}
+    <ChatAction label={t("Ask about {name}", { name: document.name })} text={t("Ask")} onClick={() => insertIntoComposer(tabId, { kind: "document", path: document.path })} />
     <FileActionsMenu items={[
-      { label: `Reveal ${document.name}`, icon: <FolderOpen size={14} />, title: localArtifactOpeningAvailable(tabId) ? "Reveal in file manager" : "Revealing files is available only in the desktop app", disabled: !localArtifactOpeningAvailable(tabId), onClick: () => void openLocalArtifact(document.path).then(() => setError(null), fail) },
-      { label: "Copy path", icon: <Link2 size={14} />, onClick: () => void copyText(document.path).catch(() => {}) },
-      { label: "Copy content", icon: <ClipboardCopy size={14} />, disabled: !text, onClick: () => void copyText(text ?? "").catch(() => {}) },
+      { label: t("Reveal {name}", { name: document.name }), icon: <FolderOpen size={14} />, title: localArtifactOpeningAvailable(tabId) ? t("Reveal in file manager") : t("Revealing files is available only in the desktop app"), disabled: !localArtifactOpeningAvailable(tabId), onClick: () => void openLocalArtifact(document.path).then(() => setError(null), fail) },
+      { label: t("Copy path"), icon: <Link2 size={14} />, onClick: () => void copyText(document.path).catch(() => {}) },
+      { label: t("Copy content"), icon: <ClipboardCopy size={14} />, disabled: !text, onClick: () => void copyText(text ?? "").catch(() => {}) },
     ]} />
   </>} />}>
-    {error && <InlineErrorNotice error={error} operation="opening this document" blocking />}
+    {error && <InlineErrorNotice error={error} operation={t("opening this document")} blocking />}
     <div ref={readerRef} className="tab-panel__reader">
       <LocalArtifactScope tabId={tabId}><LocalArtifactBlock key={document.path} bare directive={document} fullscreenRequest={fullscreenRequest}
         renderMarkdown={renderMarkdown} onLoaded={setSource} /></LocalArtifactScope>

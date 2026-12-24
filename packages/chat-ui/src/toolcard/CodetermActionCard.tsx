@@ -1,6 +1,6 @@
 import { actionVisual } from "./toolVisualModel";
 import type { ReactNode } from "react";
-import { toolCommand, type ToolEvent } from "@codeterm/chat-core";
+import { t, toolCommand, type ToolEvent } from "@codeterm/chat-core";
 import { recognize, type CodetermInvocation } from "../codeterm/recognize";
 import { describeAction, isSend, navigationTarget, parseSend, taskActivityMetadata, type ActionDescriptor, type NavigationTarget, type PeerNameResolver, type TabNameResolver } from "../codeterm/templates";
 import { CompactMessageContent } from "../codeterm/CompactMessageContent";
@@ -35,9 +35,17 @@ interface Props extends CodetermNavigationProps {
   onToggle: () => void;
 }
 
-function targetLabel(target: NavigationTarget): string {
-  if (target.kind === "tab") return "Tab";
-  return target.kind[0].toUpperCase() + target.kind.slice(1);
+function showTargetLabel(target: NavigationTarget): string {
+  switch (target.kind) {
+    case "tab": return t("Show Tab");
+    case "plan": return t("Show Plan");
+    case "task": return t("Show Task");
+    case "section": return t("Show Section");
+    case "goal": return t("Show Goal");
+    case "spec": return t("Show Spec");
+    case "memory": return t("Show Memory");
+    case "source": return t("Show Source");
+  }
 }
 
 
@@ -102,12 +110,12 @@ function ActionBody({ event, action, navigation, inlineTabAction }: { event: Too
       ) : null}
       {descriptor.bullets && <ul className="list-disc space-y-0.5 pl-4 text-xs marker:text-[var(--ct-muted-fg)]" style={{ color: "var(--ct-muted-fg)" }}>{descriptor.bullets.map((bullet) => <li key={bullet}>{bullet}</li>)}</ul>}
       {showResult && <div data-testid={tabListJson ? "tab-list-json" : "toolcard-result"}><ToolOutputContent text={event.result!} maxHeight="12rem" /></div>}
-      {inlineTabAction && canNavigate && target?.kind === "tab" && <ToolCardActionButton label="Show Tab" onClick={() => onFocusTab!(target.id)} testId="codeterm-focus-tab" />}
+      {inlineTabAction && canNavigate && target?.kind === "tab" && <ToolCardActionButton label={t("Show Tab")} onClick={() => onFocusTab!(target.id)} testId="codeterm-focus-tab" />}
       {canNavigate && target && target.kind !== "tab" && (
         <ToolCardActionButton
           primary
           testId="codeterm-show-plan"
-          label={`Show ${targetLabel(target)}`}
+          label={showTargetLabel(target)}
           onClick={() => {
             if (target.kind === "spec") onOpenSpec!(target.id);
             else if (target.kind === "memory") onOpenMemory!(target.id);
@@ -188,13 +196,13 @@ export function CodetermActionCard({ event, invocation, expanded, onToggle, ...n
       title={taskTitle ? "" : descriptor.object ? descriptor.lead : ""}
       summary={descriptor.object ?? descriptor.lead}
       variant="codeterm"
-      disclosureLabel="full command"
+      disclosureLabel={t("full command")}
       visualOverride={inv ? actionVisual(inv) : undefined}
       metric={collapsedChips.length ? <ToolCardChips chips={collapsedChips} wrap /> : undefined}
       action={canNavigate && target?.kind === "tab"
-        ? <ToolCardActionButton label="Show Tab" onClick={() => navigation.onFocusTab!(target.id)} testId="codeterm-focus-tab" />
+        ? <ToolCardActionButton label={t("Show Tab")} onClick={() => navigation.onFocusTab!(target.id)} testId="codeterm-focus-tab" />
         : canNavigate && target?.kind === "task" && !expanded
-          ? <ToolCardActionButton label="Show Task" onClick={() => navigation.onOpenPlan!(target.planId!, target.id, "task")} testId="codeterm-show-plan" />
+          ? <ToolCardActionButton label={t("Show Task")} onClick={() => navigation.onOpenPlan!(target.planId!, target.id, "task")} testId="codeterm-show-plan" />
           : undefined}
     >
       <ActionBody event={event} action={action} navigation={navigation} inlineTabAction={false} />

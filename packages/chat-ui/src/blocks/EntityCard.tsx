@@ -36,13 +36,14 @@ function useEntityState(ref: EntityRef): { host: EntityCardHost | undefined; ent
 /** A created Team, plan, workspace or app as a live card in one shared frame. */
 export function EntityCard({ entity: marker, source }: { entity: EntityRef; source: string }) {
   const { host, entity, key, state } = useEntityState(marker);
-  const label = `${ENTITY_LABEL[entity.kind]} ${entity.id}`;
+  const kindLabel = t(ENTITY_LABEL[entity.kind]);
+  const label = `${kindLabel} ${entity.id}`;
   const icon = REFERENCE_ICON[entity.kind];
   const name = `entity-${entity.kind}`;
-  if (!host) return <BlockNotice name={name} source={source} label={label} text={`${ENTITY_LABEL[entity.kind]} cards are unavailable in this view.`} icon={icon} />;
+  if (!host) return <BlockNotice name={name} source={source} label={label} text={t("{kind} cards are unavailable in this view.", { kind: kindLabel })} icon={icon} />;
   switch (state.kind) {
     case "loading":
-      return <BlockNotice name={name} source={source} label={label} text={`Looking for ${ENTITY_LABEL[entity.kind].toLowerCase()} ${entity.id}…`} icon={icon} />;
+      return <BlockNotice name={name} source={source} label={label} text={t("Looking for {kind} {id}…", { kind: kindLabel.toLowerCase(), id: entity.id })} icon={icon} />;
     case "missing":
       return <BlockNotice name={name} source={source} label={label} text={state.reason ?? entityMissingText(entity.kind)} icon={icon} missing />;
     case "unavailable":
@@ -74,7 +75,7 @@ function ReadyEntityCard({ entity, info, host, entityKey: key, source }: { entit
       body={<EntityBody info={info} host={host} />}
       details={(
         <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
-          <dt>{ENTITY_LABEL[entity.kind]}</dt><dd className="m-0 break-all font-mono">{entity.id}</dd>
+          <dt>{t(ENTITY_LABEL[entity.kind])}</dt><dd className="m-0 break-all font-mono">{entity.id}</dd>
           {machine && <><dt>Machine</dt><dd className="m-0">{machine}</dd></>}
         </dl>
       )}
@@ -114,7 +115,7 @@ function EntityBody({ info, host }: { info: EntityCardInfo; host: EntityCardHost
 }
 
 function MemberTile({ member, host }: { member: EntityMember; host: EntityCardHost }) {
-  const state = AGENT_STATE_LABEL[member.state];
+  const state = t(AGENT_STATE_LABEL[member.state]);
   const model = member.model ?? member.provider;
   return (
     <li className="min-w-0">
@@ -143,9 +144,9 @@ function Progress({ progress, label }: { progress: NonNullable<EntityCardInfo["p
     <div className="ct-entity__progress">
       <div className="ct-entity__progress-row">
         <span className="ct-entity__progress-label" title={label}>{label}</span>
-        <span className="ct-entity__progress-count">{progress.total ? `${progress.done} of ${progress.total} done` : "No tasks yet"}</span>
+        <span className="ct-entity__progress-count">{progress.total ? t("{done} of {total} done", { done: progress.done, total: progress.total }) : t("No tasks yet")}</span>
       </div>
-      <div className="ct-entity__track" role="progressbar" aria-label={`${label} progress`}
+      <div className="ct-entity__track" role="progressbar" aria-label={t("{label} progress", { label })}
         aria-valuemin={0} aria-valuemax={progress.total} aria-valuenow={progress.done}>
         <span className="ct-entity__fill" style={{ width: `${Math.round(ratio * 100)}%` }} />
       </div>
@@ -161,7 +162,7 @@ export function EntityChip({ entity: marker }: { entity: EntityRef }) {
   const fullRef = machine ? `${entity.kind} ${entity.id} on ${machine}` : `${entity.kind} ${entity.id}`;
   // A closed entity keeps its name, like the card's closed note; only an unknown id is Missing.
   const closed = state.kind === "missing" ? state.closed : undefined;
-  const status = closed ? "Closed" : state.kind === "missing" ? "Missing" : state.kind === "unavailable" ? "Unavailable" : state.kind === "loading" && host ? "Loading" : undefined;
+  const status = closed ? t("Closed") : state.kind === "missing" ? t("Missing") : state.kind === "unavailable" ? t("Unavailable") : state.kind === "loading" && host ? t("Loading") : undefined;
   return <ReferenceChip kind={entity.kind} label={ready ? state.info.title : closed ?? entity.id} fullRef={fullRef}
     status={status} disabled={!ready} state={ready ? "resolved" : closed ? "closed" : state.kind}
     // A chip has no result line; its card form reports a failed open.

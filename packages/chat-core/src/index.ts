@@ -351,6 +351,7 @@ export {
   formatDateTime,
   formatNumber,
   getLocale,
+  getLocaleDictionary,
   msg,
   normalizeLocale,
   setLocaleRuntime,

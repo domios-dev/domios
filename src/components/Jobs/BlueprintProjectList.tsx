@@ -11,6 +11,7 @@ import { BackPill } from "../shared/BackPill";
 import { InlineErrorNotice } from "../shared/ErrorNotice";
 import { Loader } from "../shared/Loader";
 import { JobRow } from "./JobRow";
+import { t } from "../../i18n";
 
 export interface BlueprintProjectApi {
   list(workspaceId: string): Promise<readonly BlueprintProjectEntry[]>;
@@ -48,21 +49,21 @@ export function BlueprintProjectList({ workspaceIds, workspaceName = (id) => id,
   const several = workspaceIds.length > 1;
   const pipeline = view ? pipelineModel({ id: view.path, name: view.document.name, state: "idle", run_id: null, current_step: null, last_event_at_ms: null, call_graph: view.document }) : null;
   const body = <>
-      {view ? <section aria-label={`Repository source ${view.path}`} className="flex min-w-0 flex-col gap-3">
-        <BackPill label="Repository Blueprints" onBack={() => setView(null)} />
+      {view ? <section aria-label={t("Repository source {path}", { path: view.path })} className="flex min-w-0 flex-col gap-3">
+        <BackPill label={t("Repository Blueprints")} onBack={() => setView(null)} />
         {view.document.intent && <p className="ct-job-note">{view.document.intent}</p>}
         <BlueprintParameters key={view.path} inputs={view.document.inputs ?? {}} />
         {pipeline && <BlueprintView pipeline={pipeline} headingLevel={3} />}
-        <BlueprintProjectionValue value={view.document} label="Source definition" />
+        <BlueprintProjectionValue value={view.document} label={t("Source definition")} />
       </section>
-        : entries === null ? error == null && <Loader variant="compact" label="Reading repository Blueprints…" />
-        : entries.length === 0 ? <p className="ct-job-note">No Blueprints in {several ? "these repositories" : "this repository"}.</p>
+        : entries === null ? error == null && <Loader variant="compact" label={t("Reading repository Blueprints…")} />
+        : entries.length === 0 ? <p className="ct-job-note">{several ? t("No Blueprints in these repositories.") : t("No Blueprints in this repository.")}</p>
         : <ul aria-label="Repository Blueprint list" className="flex flex-col gap-2">{entries.map((entry) => <JobRow key={`${entry.workspaceId}:${entry.path}`}
           jobKey={`repository:${entry.workspaceId}:${entry.path}`} icon={<FileCode2 size={15} aria-hidden="true" />} name={entry.name ?? entry.path}
-          meta={entry.error ? `Unreadable: ${entry.error}` : [entry.path, entry.intent, several ? workspaceName(entry.workspaceId) : null].filter(Boolean).join(" · ")}
-          type="Repository Blueprint" tone="blueprint" state={entry.error ? "Unreadable" : "Source"} actionItems={[]}
+          meta={entry.error ? t("Unreadable: {error}", { error: entry.error }) : [entry.path, entry.intent, several ? workspaceName(entry.workspaceId) : null].filter(Boolean).join(" · ")}
+          type={t("Repository Blueprint")} tone="blueprint" state={entry.error ? t("Unreadable") : t("Source")} actionItems={[]}
           onOpen={() => { if (!entry.error && !busy) void open(entry); }} onTriggerRef={() => {}} error={null} />)}</ul>}
-      {error != null && <InlineErrorNotice error={error} operation="reading repository Blueprints" blocking />}
+      {error != null && <InlineErrorNotice error={error} operation={t("reading repository Blueprints")} blocking />}
   </>;
   if (embedded) return <section aria-label="Repository Blueprints" className="flex min-w-0 flex-col gap-2">{body}</section>;
   return <section aria-label="Repository Blueprints" className="ct-card ct-card--static" style={{ "--ct-card-tone": AUTOMATION_TONE.blueprint } as CSSProperties}>

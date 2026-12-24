@@ -1,4 +1,5 @@
 import type { AnalyticsSnapshot } from "@codeterm/plugin-sdk";
+import { t } from "@codeterm/chat-core";
 import { BoardPanel, BoardPanelSection } from "../../../../../src/components/Canvas/missionControl/BoardPanel";
 import { allowanceAccounts, filtersBeyondProvider, silentProviders } from "../model/allowance";
 import { formatClock, formatDay, formatSharePct } from "../model/format";
@@ -17,12 +18,12 @@ export function AllowanceCard({ snapshot, catalog, filters }: { snapshot: Analyt
   return (
     <BoardPanel
       testId="analytics-allowance"
-      title="Allowance"
-      meta={readAt === null ? "per provider account" : `per provider account · read ${formatClock(readAt)}`}
+      title={t("Allowance")}
+      meta={readAt === null ? t("per provider account") : t("per provider account · read {time}", { time: formatClock(readAt) })}
     >
       <BoardPanelSection>
         {accounts.length === 0 && silent.length === 0 && (
-          <p className="mc-board-note">No provider on this machine has reported allowance.</p>
+          <p className="mc-board-note">{t("No provider on this machine has reported allowance.")}</p>
         )}
         {accounts.some((account) => account.windows.length > 0) && (
           <ul className="analytics-meters" role="list">
@@ -30,8 +31,10 @@ export function AllowanceCard({ snapshot, catalog, filters }: { snapshot: Analyt
               account.windows.map((window) => {
                 const labelId = `analytics-meter-${window.key}`;
                 const clamped = Math.max(0, Math.min(100, window.pct));
-                const resets = window.resetsAt === null ? null : `resets ${formatDay(window.resetsAt)} ${formatClock(window.resetsAt)}`;
-                const detail = [resets, account.staleReason ? "may be out of date" : null].filter(Boolean).join(" · ");
+                const resets = window.resetsAt === null
+                  ? null
+                  : t("resets {day} {time}", { day: formatDay(window.resetsAt), time: formatClock(window.resetsAt) });
+                const detail = [resets, account.staleReason ? t("may be out of date") : null].filter(Boolean).join(" · ");
                 return (
                   <li key={window.key} data-testid="analytics-allowance-window" className="analytics-meter" data-state={window.state}>
                     <span id={labelId} className="analytics-meter-label">
@@ -59,18 +62,18 @@ export function AllowanceCard({ snapshot, catalog, filters }: { snapshot: Analyt
           .filter((account) => account.windows.length === 0)
           .map((account) => (
             <p key={account.provider} className="mc-board-note">
-              {account.label} reported no allowance figures.
+              {t("{provider} reported no allowance figures.", { provider: account.label })}
             </p>
           ))}
         {silent.map((label) => (
           <p key={label} data-testid="analytics-allowance-silent" className="mc-board-note">
-            {label} hasn't reported allowance.
+            {t("{provider} hasn't reported allowance.", { provider: label })}
           </p>
         ))}
         <p className="mc-board-caption">
           {filtersBeyondProvider(filters)
-            ? "These are whole provider accounts. Allowance isn't reported per model, workspace, team or plan, so those filters don't narrow it."
-            : "Providers report allowance for a whole account, never per model, workspace, team or plan."}
+            ? t("These are whole provider accounts. Allowance isn't reported per model, workspace, team or plan, so those filters don't narrow it.")
+            : t("Providers report allowance for a whole account, never per model, workspace, team or plan.")}
         </p>
       </BoardPanelSection>
     </BoardPanel>

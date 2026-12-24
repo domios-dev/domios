@@ -2,8 +2,7 @@ import { cloudMachineCardView, type CloudListIcon } from "../../lib/cloudMachine
 import type { CloudReceipt, EnrichedPairedPeer } from "../../lib/cloudMachines/types";
 import { cleanMachineName } from "../../lib/machineIdentity";
 import { RELAY_PROTOCOL_VERSION, type MeshPeersResponse } from "../../lib/types";
-
-const offlineClock = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
+import { formatDateTime, t } from "../../i18n";
 
 export function resolvedPeerName(
   peer: Pick<EnrichedPairedPeer, "instance_id" | "instance_name" | "kind" | "cloud">,
@@ -13,7 +12,7 @@ export function resolvedPeerName(
   return cloudName
     ?? accountPeerName
     ?? cleanMachineName(peer.instance_name, peer.instance_id)
-    ?? "Machine";
+    ?? t("Machine");
 }
 
 export function unpairedCloudMachines(
@@ -43,48 +42,53 @@ export function unpairedCloudMachines(
 export function peerStatus(
   peer: EnrichedPairedPeer,
   availability?: string,
-): { text: string; icon: CloudListIcon; online: boolean; cloud: boolean } {
+): { text: string; icon: CloudListIcon; online: boolean; cloud: boolean; ready: boolean } {
   if (peer.kind === "cloud" && peer.cloud) {
     const view = cloudMachineCardView(peer.cloud);
     if (!view.listOnline) {
-      return { text: view.listStatus, icon: view.listIcon, online: false, cloud: true };
+      return { text: view.listStatus, icon: view.listIcon, online: false, cloud: true, ready: false };
     }
     if (availability === "reconnecting") {
-      return { text: "reconnecting", icon: "dots", online: false, cloud: true };
+      return { text: t("reconnecting"), icon: "dots", online: false, cloud: true, ready: false };
     }
     if (availability === "unreachable") {
-      return { text: "unreachable", icon: "dot", online: false, cloud: true };
+      return { text: t("unreachable"), icon: "dot", online: false, cloud: true, ready: false };
     }
     if (availability === "signed-out") {
-      return { text: "signed out", icon: "dot", online: false, cloud: true };
+      return { text: t("signed out"), icon: "dot", online: false, cloud: true, ready: false };
     }
     if (availability === "update-required" || (peer.online && peer.relay_protocol_version !== RELAY_PROTOCOL_VERSION)) {
-      return { text: "update required", icon: "dot", online: true, cloud: true };
+      return { text: t("update required"), icon: "dot", online: true, cloud: true, ready: false };
     }
     if (availability === "offline" || !peer.online) {
-      return { text: "offline", icon: "dot", online: false, cloud: true };
+      return { text: t("offline"), icon: "dot", online: false, cloud: true, ready: false };
     }
-    return { text: view.listStatus, icon: view.listIcon, online: true, cloud: true };
+    return { text: view.listStatus, icon: view.listIcon, online: true, cloud: true, ready: true };
   }
   if (availability === "reconnecting") {
-    return { text: "reconnecting", icon: "dots", online: false, cloud: false };
+    return { text: t("reconnecting"), icon: "dots", online: false, cloud: false, ready: false };
   }
   if (availability === "unreachable") {
-    return { text: "unreachable", icon: "dot", online: false, cloud: false };
+    return { text: t("unreachable"), icon: "dot", online: false, cloud: false, ready: false };
   }
   if (peer.online) {
+    const compatible = peer.relay_protocol_version === RELAY_PROTOCOL_VERSION;
     return {
-      text: peer.relay_protocol_version === RELAY_PROTOCOL_VERSION ? "online" : "update required",
+      text: compatible ? t("online") : t("update required"),
       icon: "dot",
       online: true,
       cloud: false,
+      ready: compatible,
     };
   }
   const seen = peer.last_seen ? Date.parse(peer.last_seen) : NaN;
   return {
-    text: Number.isFinite(seen) ? `offline since ${offlineClock.format(seen)}` : "offline",
+    text: Number.isFinite(seen)
+      ? t("offline since {time}", { time: formatDateTime(seen, { hour: "2-digit", minute: "2-digit" }) })
+      : t("offline"),
     icon: "dot",
     online: false,
     cloud: false,
+    ready: false,
   };
 }

@@ -1,4 +1,5 @@
 import React, { useRef, useState, type CSSProperties } from "react";
+import { t } from "@codeterm/chat-core";
 import { Columns2, MoveHorizontal, RefreshCw } from "lucide-react";
 import { useLocalArtifactTabId } from "../LocalArtifactScope";
 import { useFullscreenViewer } from "../FullscreenOverlay";
@@ -106,7 +107,7 @@ export function CompareBlock({
   const shown = useMediaReveal(pair);
   const size = useShownSize(sized.size, shown.revealed);
   const decoded = useRef(new Set<string>());
-  const reason = undecodable ? "This image could not be shown. It may be damaged or in an unsupported format." : failed?.error;
+  const reason = undecodable ? t("This image could not be shown. It may be damaged or in an unsupported format.") : failed?.error;
   const stageStyle = { "--ct-media-ratio": stageRatio(size) } as CSSProperties;
 
   const handleLoaded = (url: string | null) => {
@@ -128,7 +129,7 @@ export function CompareBlock({
     <section
       ref={cardRef}
       data-testid="chat-ds-compare"
-      aria-label={`Compare: ${title}`}
+      aria-label={t("Compare: {title}", { title })}
       className={`ct-media-card${bare ? " ct-media-card--bare" : ""}${inspector ? " ct-media-card--inspector" : ""}`}
     >
       {!bare && (
@@ -153,7 +154,7 @@ export function CompareBlock({
       )}
       {reason ? (
         <div className="ct-media-compare__stage ct-media-compare__stage--unavailable" style={stageStyle}>
-          <MediaUnavailable name={title} kind="Comparison" reason={reason}>
+          <MediaUnavailable name={title} kind={t("Comparison")} reason={reason}>
             <button type="button" className="ct-media-btn" onClick={retryBoth} aria-label="Retry loading media">
               <RefreshCw size={12} aria-hidden />
               <span>Retry</span>
@@ -176,7 +177,7 @@ export function CompareBlock({
               <img
                 className="ct-media-compare__img"
                 src={afterLease.url}
-                alt={`After: ${title}`}
+                alt={t("After: {title}", { title })}
                 draggable={false}
                 onLoad={(event) => {
                   afterLease.loaded();
@@ -193,7 +194,7 @@ export function CompareBlock({
                 <img
                   className="ct-media-compare__img"
                   src={beforeLease.url}
-                  alt={`Before: ${title}`}
+                  alt={t("Before: {title}", { title })}
                   draggable={false}
                   onLoad={() => { beforeLease.loaded(); handleLoaded(beforeLease.url); }}
                   onError={() => { if (!beforeLease.renew()) setBrokenUrl(beforeLease.url); }}
@@ -205,7 +206,7 @@ export function CompareBlock({
               <div
                 role="slider"
                 tabIndex={0}
-                aria-label={`Compare ${title}`}
+                aria-label={t("Compare {title}", { title })}
                 aria-valuemin={0}
                 aria-valuemax={100}
                 aria-valuenow={Math.round(percent)}

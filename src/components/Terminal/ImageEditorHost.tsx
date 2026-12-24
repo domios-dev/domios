@@ -6,6 +6,7 @@ import {
   recordMarkedPath,
   subscribeImageEditor,
 } from "./imageEditorStore";
+import { t } from "../../i18n";
 
 const LazyImageMarkupEditor = lazy(() => import("./ImageMarkupEditor"));
 
@@ -19,9 +20,9 @@ export function ImageEditorHost() {
           className="ct-fullscreen-backdrop fixed inset-0 z-[70] grid place-items-center"
           role="dialog"
           aria-modal="true"
-          aria-label={`Draw on ${request.label}`}
+          aria-label={t("Draw on {label}", { label: request.label })}
         >
-          <BusyState inline label="Loading editor" />
+          <BusyState inline label={t("Loading editor")} />
         </div>
       )}
     >

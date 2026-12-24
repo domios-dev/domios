@@ -177,7 +177,7 @@ function HeaderStatus({
             className="cursor-pointer border-0 bg-transparent p-0 text-[11px] font-medium underline decoration-current/50 underline-offset-2 hover:decoration-current disabled:opacity-50"
             style={{ color: "inherit" }}
           >
-            {status.action.kind === "launch" && busy ? "Launching…" : status.action.label}
+            {status.action.kind === "launch" && busy ? t("Launching…") : status.action.label}
           </button>
         </>
       )}
@@ -264,7 +264,7 @@ function OverflowPlaceholder({
         <button
           type="button"
           data-testid="ds-app-load-btn"
-          aria-label={`Show ${content.title}`}
+          aria-label={t("Show {title}", { title: content.title })}
           onClick={onShow}
           className="group flex h-full w-full cursor-pointer items-center justify-between gap-4 border-0 bg-transparent px-4 py-3 text-left transition-colors hover:bg-[var(--ct-bg-hover,var(--ct-hover))] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--ct-accent)]"
         >
@@ -587,7 +587,7 @@ export const AppEmbedBlock = React.memo(function AppEmbedBlock({
             .then((outcome) => {
               if (outcome.ok) {
                 observeBlockInteraction(blockHostRef.current, "app", "submit");
-                setNotice({ kind: "info", text: "Sent to agent" });
+                setNotice({ kind: "info", text: t("Sent to agent") });
               } else {
                 setNotice({ kind: "warn", text: outcome.message });
               }
@@ -696,7 +696,7 @@ export const AppEmbedBlock = React.memo(function AppEmbedBlock({
         await embedHost.launchApp(resolved.appSlug, resolved.launchScope);
         observeBlockInteraction(blockHost, "app", "open");
       } catch (err) {
-        setNotice({ kind: "warn", text: err instanceof Error ? err.message : "Could not launch app" });
+        setNotice({ kind: "warn", text: err instanceof Error ? err.message : t("Could not launch app") });
       } finally {
         setBusy(false);
       }
@@ -778,7 +778,7 @@ export const AppEmbedBlock = React.memo(function AppEmbedBlock({
               disabled={busy}
               onClick={() => void handleOpenInApp()}
               className="ct-bar-pill inline-flex items-center gap-1 text-[11px]"
-              aria-label={`Open ${resolved.title} in app`}
+              aria-label={t("Open {title} in app", { title: resolved.title })}
             >
               <ExternalLink size={11} aria-hidden="true" />
               <span>Open in app</span>
@@ -1011,8 +1011,8 @@ export const AppEmbedBlock = React.memo(function AppEmbedBlock({
             {resolved.paramSummary && <p className="m-0 truncate">{resolved.paramSummary}</p>}
             <p className="m-0 text-[11px]">
               {resolved.status === "loading"
-                ? "Checking app availability…"
-                : `View “${resolved.viewId}” is not declared by ${resolved.appTitle}.`}
+                ? t("Checking app availability…")
+                : t("View “{viewId}” is not declared by {appTitle}.", { viewId: resolved.viewId, appTitle: resolved.appTitle })}
             </p>
           </div>
         )}

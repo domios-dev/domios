@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useId, useState, type ReactNode } from "react";
 import type { AnalyticsGroupBy, AnalyticsSnapshot } from "@codeterm/plugin-sdk";
+import { msg, t } from "@codeterm/chat-core";
 import { AnimatedNumber } from "../../../../../src/components/Canvas/missionControl/AnimatedNumber";
 import { BoardPanel, BoardPanelSection, Facts, ShowAll } from "../../../../../src/components/Canvas/missionControl/BoardPanel";
 import { spendChartToneAttr, type SpendChartTone } from "../../../../../src/components/Canvas/missionControl/spendChart";
@@ -30,24 +31,24 @@ import {
 import type { CohortLabel } from "../../../src/cohort/cohort";
 import { formatCount } from "../model/format";
 import { GROUP_BY_OPTIONS } from "../model/query";
-import { explanationFacts, valueSliceNote } from "../model/value";
+import { cohortLabelText, explanationFacts, valueSliceNote } from "../model/value";
 
 const HEADINGS: Record<AnalyticsGroupBy, string> = {
-  provider_model: "Model",
-  role: "Role",
-  workspace: "Workspace",
-  team: "Team",
-  plan: "Plan",
-  task_kind: "Task kind",
+  provider_model: msg("Model"),
+  role: msg("Role"),
+  workspace: msg("Workspace"),
+  team: msg("Team"),
+  plan: msg("Plan"),
+  task_kind: msg("Task kind"),
 };
 
-const UNNAMED_COPY: Record<AnalyticsGroupBy, string> = {
-  provider_model: "didn't report a model",
-  role: "have no role",
-  workspace: "were recorded without a workspace",
-  team: "belong to no team",
-  plan: "ran outside any plan",
-  task_kind: "carry no task kind",
+const UNNAMED_NOTE: Record<AnalyticsGroupBy, string> = {
+  provider_model: msg("{unnamed} of {total} turns didn't report a model; they keep their own row and are never assigned elsewhere."),
+  role: msg("{unnamed} of {total} turns have no role; they keep their own row and are never assigned elsewhere."),
+  workspace: msg("{unnamed} of {total} turns were recorded without a workspace; they keep their own row and are never assigned elsewhere."),
+  team: msg("{unnamed} of {total} turns belong to no team; they keep their own row and are never assigned elsewhere."),
+  plan: msg("{unnamed} of {total} turns ran outside any plan; they keep their own row and are never assigned elsewhere."),
+  task_kind: msg("{unnamed} of {total} turns carry no task kind; they keep their own row and are never assigned elsewhere."),
 };
 
 /**
@@ -110,7 +111,7 @@ function ValueChip({ label, title }: { label: CohortLabel | null; title?: string
       title={title}
       aria-label={valueLabelAriaLabel(label)}
     >
-      {label}
+      {cohortLabelText(label)}
     </span>
   );
 }
@@ -138,26 +139,29 @@ function FigureCell({
 function metricsFacts(row: BreakdownRow, mode: BreakdownTableMode, whyButton: ReactNode): Array<{ key: string; node: ReactNode }> {
   const figures = rowFigures(row, mode);
   const metrics = row.taskMetrics;
-  const nLabel = metrics ? "Tasks" : "Turns";
+  const nNode = metrics
+    ? (metrics.tasks < 3
+      ? t("Tasks {count} · unranked", { count: figures.n })
+      : t("Tasks {count}", { count: figures.n }))
+    : t("Turns {count}", { count: figures.n });
   return [
-    {
-      key: "n",
-      node: `${nLabel} ${figures.n}${metrics && metrics.tasks < 3 ? " · unranked" : ""}`,
-    },
-    { key: "rounds", node: `Rounds ${figures.rounds}` },
-    { key: "tin", node: `Tokens in ${figures.tokensIn}` },
-    { key: "tout", node: `Tokens out ${figures.tokensOut}` },
-    { key: "quota", node: `Quota ${figures.quota}` },
+    { key: "n", node: nNode },
+    { key: "rounds", node: t("Rounds {count}", { count: figures.rounds }) },
+    { key: "tin", node: t("Tokens in {count}", { count: figures.tokensIn }) },
+    { key: "tout", node: t("Tokens out {count}", { count: figures.tokensOut }) },
+    { key: "quota", node: t("Quota {value}", { value: figures.quota }) },
     {
       key: "time",
-      node: `${timeHeading(mode)} ${figures.time}${figures.time !== "—" ? " m" : ""}`,
+      node: figures.time !== "—"
+        ? t("{heading} {value} m", { heading: timeHeading(mode), value: figures.time })
+        : `${timeHeading(mode)} ${figures.time}`,
     },
-    { key: "accuracy", node: `Accuracy ${figures.accuracy}` },
+    { key: "accuracy", node: t("Accuracy {value}", { value: figures.accuracy }) },
     {
       key: "value",
       node: (
         <>
-          Value{" "}
+          {t("Value")}{" "}
           <ValueChip label={figures.valueLabel} title={breakdownCellTitle("value", row, mode, "")} /> {whyButton}
         </>
       ),
@@ -196,9 +200,11 @@ function SortHeader({
         type="button"
         className="analytics-sort-btn"
         onClick={() => onSort(sortKey)}
-        aria-label={`Sort by ${typeof children === "string" ? children : sortKey}${
-          active ? `, ${sort.dir === "asc" ? "ascending" : "descending"}` : ""
-        }`}
+        aria-label={active
+          ? (sort.dir === "asc"
+            ? t("Sort by {column}, ascending", { column: typeof children === "string" ? children : sortKey })
+            : t("Sort by {column}, descending", { column: typeof children === "string" ? children : sortKey }))
+          : t("Sort by {column}", { column: typeof children === "string" ? children : sortKey })}
       >
         {children}
         {active && <span className="analytics-sort-marker" aria-hidden="true">{sort.dir === "asc" ? "↑" : "↓"}</span>}
@@ -236,8 +242,10 @@ export function Breakdown({
   const [whyOpen, setWhyOpen] = useState<string[]>([]);
   const tableId = useId();
   const visible = showAll ? rows : rows.slice(0, BREAKDOWN_PREVIEW);
-  const heading = HEADINGS[groupBy];
+  const heading = t(HEADINGS[groupBy]);
   const revealThrough = autoRevealDepth(groupBy);
+  const groupByOptions = GROUP_BY_OPTIONS.map((opt) => ({ ...opt, label: t(opt.label) }));
+  const tableModeOptions = TABLE_MODE_OPTIONS.map((opt) => ({ ...opt, label: t(opt.label) }));
 
   useEffect(() => {
     setTreeOpen([]);
@@ -268,10 +276,12 @@ export function Breakdown({
         data-testid="analytics-why-toggle"
         aria-expanded={whyIsOpen}
         aria-controls={whyIsOpen ? whyId : undefined}
-        aria-label={`${whyIsOpen ? "Hide" : "Show"} why ${row.label} is ${row.valueLabel}`}
+        aria-label={whyIsOpen
+          ? t("Hide why {row} is {label}", { row: row.label, label: row.valueLabel ? cohortLabelText(row.valueLabel) : "" })
+          : t("Show why {row} is {label}", { row: row.label, label: row.valueLabel ? cohortLabelText(row.valueLabel) : "" })}
         onClick={toggleWhy}
       >
-        {whyIsOpen ? "Hide why" : "Why?"}
+        {whyIsOpen ? t("Hide why") : t("Why?")}
       </button>
     ) : null;
     const treeExpanded = childrenAutoVisible || treeOpen.includes(row.id);
@@ -293,7 +303,7 @@ export function Breakdown({
                 className="analytics-tree-toggle"
                 data-testid="analytics-tree-toggle"
                 aria-expanded={treeExpanded}
-                aria-label={`${treeExpanded ? "Collapse" : "Expand"} ${row.label}`}
+                aria-label={treeExpanded ? t("Collapse {label}", { label: row.label }) : t("Expand {label}", { label: row.label })}
                 onClick={() => toggleTree(row.id)}
               >
                 {treeExpanded ? "▾" : "▸"}
@@ -307,14 +317,14 @@ export function Breakdown({
                 className="mc-board-more analytics-row-toggle"
                 aria-expanded={figuresOpen}
                 aria-controls={figuresOpen ? detailId : undefined}
-                aria-label={`${figuresOpen ? "Hide" : "Show"} figures for ${row.label}`}
+                aria-label={figuresOpen ? t("Hide figures for {label}", { label: row.label }) : t("Show figures for {label}", { label: row.label })}
                 onClick={() =>
                   setDetailOpen((ids) =>
                     figuresOpen ? ids.filter((id) => id !== row.id) : [...ids, row.id],
                   )
                 }
               >
-                {figuresOpen ? "Less" : "More"}
+                {figuresOpen ? t("Less") : t("More")}
               </button>
             )}
           </th>
@@ -371,14 +381,14 @@ export function Breakdown({
   };
 
   return (
-    <BoardPanel testId="analytics-breakdown" title="Breakdown">
+    <BoardPanel testId="analytics-breakdown" title={t("Breakdown")}>
       <BoardPanelSection>
         <div className="analytics-breakdown-toolbar" data-testid="analytics-breakdown-toolbar">
           <Segmented
             value={groupBy}
-            options={GROUP_BY_OPTIONS}
+            options={groupByOptions}
             onChange={onGroupBy}
-            aria-label="Group by"
+            aria-label={t("Group by")}
             data-testid="analytics-group-by"
             className="analytics-seg analytics-group-by"
             height={narrow ? 36 : 24}
@@ -386,9 +396,9 @@ export function Breakdown({
           {hasNormalized && (
             <Segmented
               value={mode}
-              options={TABLE_MODE_OPTIONS}
+              options={tableModeOptions}
               onChange={setTableMode}
-              aria-label="Table mode"
+              aria-label={t("Table mode")}
               data-testid="analytics-table-mode"
               className="analytics-seg analytics-table-mode"
               height={narrow ? 36 : 24}
@@ -397,7 +407,7 @@ export function Breakdown({
         </div>
         {rows.length === 0 ? (
           <p data-testid="analytics-breakdown-empty" className="mc-board-note">
-            No turns recorded in this range.
+            {t("No turns recorded in this range.")}
           </p>
         ) : (
           <table
@@ -406,7 +416,7 @@ export function Breakdown({
             data-sort-key={sort.key}
             data-sort-dir={sort.dir}
           >
-            <caption className="analytics-sr">Breakdown by {heading.toLowerCase()}</caption>
+            <caption className="analytics-sr">{t("Breakdown by {heading}", { heading: heading.toLowerCase() })}</caption>
             <thead>
               <tr>
                 <SortHeader
@@ -422,7 +432,7 @@ export function Breakdown({
                     sortKey="n"
                     sort={sort}
                     onSort={onSort}
-                    title={BREAKDOWN_COLUMN_HELP.n}
+                    title={t(BREAKDOWN_COLUMN_HELP.n)}
                     className="mc-board-models-num"
                   >
                     n
@@ -433,7 +443,7 @@ export function Breakdown({
                       sortKey="n"
                       sort={sort}
                       onSort={onSort}
-                      title={BREAKDOWN_COLUMN_HELP.n}
+                      title={t(BREAKDOWN_COLUMN_HELP.n)}
                       className="mc-board-models-num"
                     >
                       n
@@ -442,43 +452,43 @@ export function Breakdown({
                       sortKey="rounds"
                       sort={sort}
                       onSort={onSort}
-                      title={BREAKDOWN_COLUMN_HELP.rounds}
+                      title={t(BREAKDOWN_COLUMN_HELP.rounds)}
                       className="mc-board-models-num"
                     >
-                      Rounds
+                      {t("Rounds")}
                     </SortHeader>
                     <SortHeader
                       sortKey="tokensIn"
                       sort={sort}
                       onSort={onSort}
-                      title={BREAKDOWN_COLUMN_HELP.tokensIn}
+                      title={t(BREAKDOWN_COLUMN_HELP.tokensIn)}
                       className="mc-board-models-num"
                     >
-                      Tokens in
+                      {t("Tokens in")}
                     </SortHeader>
                     <SortHeader
                       sortKey="tokensOut"
                       sort={sort}
                       onSort={onSort}
-                      title={BREAKDOWN_COLUMN_HELP.tokensOut}
+                      title={t(BREAKDOWN_COLUMN_HELP.tokensOut)}
                       className="mc-board-models-num"
                     >
-                      Tokens out
+                      {t("Tokens out")}
                     </SortHeader>
                     <SortHeader
                       sortKey="quota"
                       sort={sort}
                       onSort={onSort}
-                      title={BREAKDOWN_COLUMN_HELP.quota}
+                      title={t(BREAKDOWN_COLUMN_HELP.quota)}
                       className="mc-board-models-num"
                     >
-                      Quota
+                      {t("Quota")}
                     </SortHeader>
                     <SortHeader
                       sortKey="time"
                       sort={sort}
                       onSort={onSort}
-                      title={BREAKDOWN_COLUMN_HELP.time}
+                      title={t(BREAKDOWN_COLUMN_HELP.time)}
                       className="mc-board-models-num"
                     >
                       {timeHeading(mode)}
@@ -487,19 +497,19 @@ export function Breakdown({
                       sortKey="accuracy"
                       sort={sort}
                       onSort={onSort}
-                      title={BREAKDOWN_COLUMN_HELP.accuracy}
+                      title={t(BREAKDOWN_COLUMN_HELP.accuracy)}
                       className="mc-board-models-num"
                     >
-                      Accuracy
+                      {t("Accuracy")}
                     </SortHeader>
                     <SortHeader
                       sortKey="value"
                       sort={sort}
                       onSort={onSort}
-                      title={BREAKDOWN_COLUMN_HELP.value}
+                      title={t(BREAKDOWN_COLUMN_HELP.value)}
                       className="mc-board-models-num"
                     >
-                      Value
+                      {t("Value")}
                     </SortHeader>
                   </>
                 )}
@@ -517,11 +527,8 @@ export function Breakdown({
           onToggle={() => setShowAll((value) => !value)}
         />
         <p className="mc-board-caption">
-          {unnamedTurns > 0 &&
-            `${formatCount(unnamedTurns)} of ${formatCount(totalTurns)} turns ${UNNAMED_COPY[groupBy]}; they keep their own row and are never assigned elsewhere. `}
-          Columns stay the same for every group-by. Totals keeps volume sums; Per task divides each volume by that row's task
-          count. n is tasks when task-linked, otherwise turns. Accuracy is the first-pass rate (100% when empty). {valueSliceNote(roles)} Click a column header to sort siblings. Header hover explains the column;
-          row hover says why that cell is labelled. No money column under subscription.
+          {unnamedTurns > 0 && `${t(UNNAMED_NOTE[groupBy], { unnamed: formatCount(unnamedTurns), total: formatCount(totalTurns) })} `}
+          {t("Columns stay the same for every group-by. Totals keeps volume sums; Per task divides each volume by that row's task count. n is tasks when task-linked, otherwise turns. Accuracy is the first-pass rate (100% when empty).")} {valueSliceNote(roles)} {t("Click a column header to sort siblings. Header hover explains the column; row hover says why that cell is labelled. No money column under subscription.")}
         </p>
       </BoardPanelSection>
     </BoardPanel>

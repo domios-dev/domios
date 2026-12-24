@@ -7,14 +7,15 @@ import { Segmented } from "../shared/Segmented";
 import { InlineErrorNotice } from "../shared/ErrorNotice";
 import { useKeepAwake } from "./useKeepAwake";
 import { KEEP_AWAKE_TRAY_ID, togglePinnedTrayId, usePinnedTrayIds } from "./pluginTrayPinStore";
+import { msg, t } from "../../i18n";
 
 const PRESETS = [
-  { value: "inf", label: "∞", title: "Indefinitely", secs: null },
-  { value: "1h", label: "1h", title: "1 hour", secs: 3600 },
-  { value: "2h", label: "2h", title: "2 hours", secs: 7200 },
-  { value: "4h", label: "4h", title: "4 hours", secs: 14400 },
-  { value: "8h", label: "8h", title: "8 hours", secs: 28800 },
-  { value: "12h", label: "12h", title: "12 hours", secs: 43200 },
+  { value: "inf", label: "∞", title: msg("Indefinitely"), secs: null },
+  { value: "1h", label: msg("1h"), title: msg("1 hour"), secs: 3600 },
+  { value: "2h", label: msg("2h"), title: msg("2 hours"), secs: 7200 },
+  { value: "4h", label: msg("4h"), title: msg("4 hours"), secs: 14400 },
+  { value: "8h", label: msg("8h"), title: msg("8 hours"), secs: 28800 },
+  { value: "12h", label: msg("12h"), title: msg("12 hours"), secs: 43200 },
 ] as const;
 
 type PresetValue = (typeof PRESETS)[number]["value"];
@@ -27,13 +28,13 @@ function clockParts(expiresAt: number): { h: number; m: number } | null {
 }
 
 export function keepAwakeTitle(active: boolean, expiresAt: number | null, time: { h: number; m: number } | null): string {
-  if (!active) return "Keep Awake";
-  if (expiresAt === null) return "Keep Awake: Indefinitely";
-  return time ? `Keep Awake: ${time.h}:${String(time.m).padStart(2, "0")}` : "Keep Awake: expiring…";
+  if (!active) return t("Keep Awake");
+  if (expiresAt === null) return t("Keep Awake: Indefinitely");
+  return time ? t("Keep Awake: {time}", { time: `${time.h}:${String(time.m).padStart(2, "0")}` }) : t("Keep Awake: expiring…");
 }
 
 export function keepAwakeCaption(active: boolean, expiresAt: number | null, time: { h: number; m: number } | null): string {
-  if (!active) return "Awake";
+  if (!active) return t("Awake");
   if (expiresAt === null) return "∞";
   return time ? `${time.h}:${String(time.m).padStart(2, "0")}` : "0:00";
 }
@@ -136,9 +137,9 @@ export function KeepAwakePopoverView({
             <button
               type="button"
               data-testid={`plugin-tray-pin-${KEEP_AWAKE_TRAY_ID}`}
-              aria-label={pinned ? "Unpin from titlebar" : "Pin to titlebar"}
+              aria-label={pinned ? t("Unpin from titlebar") : t("Pin to titlebar")}
               aria-pressed={Boolean(pinned)}
-              title={pinned ? "Unpin from titlebar" : "Pin to titlebar"}
+              title={pinned ? t("Unpin from titlebar") : t("Pin to titlebar")}
               onClick={onTogglePin}
               className={`inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md transition-colors hover:bg-[var(--ct-hover)] ${
                 pinned
@@ -165,17 +166,17 @@ export function KeepAwakePopoverView({
           ✕
         </button>
         <Segmented
-          aria-label="Keep awake duration"
+          aria-label={t("Keep awake duration")}
           className={`flex-1${status.active ? "" : " ct-segmented-idle"}`}
           height={26}
           value={picked}
           onChange={onPick}
-          options={PRESETS.map((p) => ({ value: p.value, label: p.label, title: p.title, disabled: pending }))}
+          options={PRESETS.map((p) => ({ value: p.value, label: p.label === "∞" ? p.label : t(p.label), title: t(p.title), disabled: pending }))}
         />
       </div>
 
       {error != null && <div className="px-2 py-1">
-        <InlineErrorNotice role="alert" description={{ title: "Keep Awake could not be updated", cause: error, raw: error, actions: [] }} />
+        <InlineErrorNotice role="alert" description={{ title: t("Keep Awake could not be updated"), cause: error, raw: error, actions: [] }} />
       </div>}
 
       <div role="separator" className="ct-menu-separator" />
@@ -191,7 +192,7 @@ export function KeepAwakePopoverView({
         <span className="min-w-0 flex-1">
           <span className="block">Keep display awake</span>
           <span className="ct-menu-row__description">
-            {displaySleep ? "Display stays on" : "Display can sleep"}
+            {displaySleep ? t("Display stays on") : t("Display can sleep")}
           </span>
         </span>
         <LiquidToggleTrack

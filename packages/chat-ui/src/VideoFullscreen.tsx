@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { t } from "@codeterm/chat-core";
 import { Film, FolderOpen, Link2, X } from "lucide-react";
 import { ChatCardMenu, copyPlainText } from "./ChatCardMenu";
 import { FullscreenOverlay } from "./FullscreenOverlay";
@@ -30,7 +31,7 @@ export function VideoFullscreen({ label, path, anchorRef, onClose }: {
     if (!player) return;
     player.pause();
     setFrameFailed(false);
-    const name = `${label} frame ${Math.floor(player.currentTime)}s`;
+    const name = t("{label} frame {seconds}s", { label, seconds: Math.floor(player.currentTime) });
     void captureVideoFrame(player).then(
       (src) => {
         onClose();
@@ -53,21 +54,21 @@ export function VideoFullscreen({ label, path, anchorRef, onClose }: {
 
   const menuItems: ChatCardMenuItem[] = [
     {
-      label: "Reveal in file manager",
-      ariaLabel: `Reveal ${label}`,
+      label: t("Reveal in file manager"),
+      ariaLabel: t("Reveal {label}", { label }),
       icon: <FolderOpen size={14} aria-hidden />,
       disabled: !canReveal,
-      title: canReveal ? "Reveal in file manager" : REVEAL_UNAVAILABLE,
+      title: canReveal ? t("Reveal in file manager") : t(REVEAL_UNAVAILABLE),
       onSelect: () => revealLocalFile(path),
     },
     {
-      label: "Copy path",
+      label: t("Copy path"),
       icon: <Link2 size={14} aria-hidden />,
       onSelect: () => copyPlainText(path),
     },
   ];
   return (
-    <FullscreenOverlay panelRef={panelRef} variant="lightbox" closeButton={false} label={`Video ${label}`} onClose={onClose} returnFocusRef={anchorRef}>
+    <FullscreenOverlay panelRef={panelRef} variant="lightbox" closeButton={false} label={t("Video {label}", { label })} onClose={onClose} returnFocusRef={anchorRef}>
       <header className="ct-lightbox-header shrink-0">
         <div className="ct-glass-pill ct-glass-pill--title">
           <Film size={14} aria-hidden className="shrink-0 opacity-75" />
@@ -78,7 +79,7 @@ export function VideoFullscreen({ label, path, anchorRef, onClose }: {
             <button
               type="button"
               className="ct-glass-pill ct-overpaint-fullscreen-btn"
-              aria-label={`Overpaint this frame of ${label}`}
+              aria-label={t("Overpaint this frame of {label}", { label })}
               title="Pause and draw on this frame (D)"
               onClick={drawOnFrame}
             >
@@ -87,7 +88,7 @@ export function VideoFullscreen({ label, path, anchorRef, onClose }: {
             </button>
           )}
           <div className="ct-glass-menu-circle">
-            <ChatCardMenu label={`Actions for ${label}`} items={menuItems} fallback />
+            <ChatCardMenu label={t("Actions for {label}", { label })} items={menuItems} fallback />
           </div>
           <button type="button" className="ct-glass-circle" onClick={onClose} aria-label="Close video" title="Close">
             <X size={16} aria-hidden />
@@ -109,7 +110,7 @@ export function VideoFullscreen({ label, path, anchorRef, onClose }: {
           />
         ) : (
           <span role={video.failed ? "alert" : "status"} className="ct-glass-pill px-4 py-2 text-xs text-[var(--ct-muted-fg)]">
-            {video.failed ? "Video unavailable (over 48 MB or unreadable); reveal the file to play it" : "Loading video…"}
+            {video.failed ? t("Video unavailable (over 48 MB or unreadable); reveal the file to play it") : t("Loading video…")}
           </span>
         )}
       </div>

@@ -17,6 +17,7 @@ import type { MeshPeersResponse } from "../../lib/types";
 import { releaseBootCover } from "../../lib/bootCover";
 import { installWebHistoryGuard } from "./webHistoryGuard";
 import { consumeWebEntry } from "./webEntry";
+import { t } from "../../i18n";
 
 type GateState = "checking" | "need-token" | "ready";
 
@@ -52,8 +53,8 @@ export function WebGate({ children }: { children: ReactNode }) {
       setState("need-token");
       setError(
         error instanceof WebApiError && (error.status === 401 || error.status === 403)
-          ? "Stored token was rejected — paste a fresh one."
-          : "Cannot reach the Domios daemon on this host.",
+          ? t("Stored token was rejected — paste a fresh one.")
+          : t("Cannot reach the Domios daemon on this host."),
       );
     }
   }, []);
@@ -119,8 +120,8 @@ export function WebGate({ children }: { children: ReactNode }) {
     } catch (e) {
       setError(
         e instanceof WebApiError && (e.status === 401 || e.status === 403)
-          ? `Token rejected by ${apiHost()}`
-          : `${apiHost()} did not answer: ${String(e).slice(0, 120)}`,
+          ? t("Token rejected by {host}", { host: apiHost() })
+          : t("{host} did not answer: {error}", { host: apiHost(), error: String(e).slice(0, 120) }),
       );
     } finally {
       setBusy(false);
@@ -132,14 +133,12 @@ export function WebGate({ children }: { children: ReactNode }) {
   return (
     <div className="flex items-center justify-center h-screen bg-[var(--ct-bg,#0d1117)] text-[var(--ct-fg,#e6edf3)]">
       {state === "checking" ? (
-        <div className="text-sm opacity-70">Connecting to {apiHost()}…</div>
+        <div className="text-sm opacity-70">{t("Connecting to {host}…", { host: apiHost() })}</div>
       ) : (
         <div className="w-full max-w-md p-6 rounded-lg border border-[var(--ct-border,#30363d)] bg-[var(--ct-titlebar-bg,#161b22)]">
           <h1 className="text-lg font-semibold mb-1">Domios Web</h1>
           <p className="text-xs opacity-70 mb-4">
-            Paste the API token for <span className="font-mono">{apiHost()}</span>
-            {" — "}find it in the Domios desktop app under Settings {"->"} Web
-            Access.
+            {t("Paste the API token for {host} — find it in the Domios desktop app under Settings -> Web Access.", { host: apiHost() })}
           </p>
           <input
             data-testid="web-token-input"
@@ -160,7 +159,7 @@ export function WebGate({ children }: { children: ReactNode }) {
             disabled={busy || !draft.trim()}
             className="mt-4 w-full min-h-[44px] rounded bg-[var(--ct-accent,#1f6feb)] text-sm font-medium disabled:opacity-50"
           >
-            {busy ? "Checking…" : "Connect"}
+            {busy ? t("Checking…") : t("Connect")}
           </button>
           {browseTarget && (
             <button
@@ -171,7 +170,7 @@ export function WebGate({ children }: { children: ReactNode }) {
               }}
               className="mt-2 w-full min-h-[44px] rounded border border-[var(--ct-border,#30363d)] text-xs opacity-80"
             >
-              Back to {selfHost()}
+              {t("Back to {host}", { host: selfHost() })}
             </button>
           )}
         </div>

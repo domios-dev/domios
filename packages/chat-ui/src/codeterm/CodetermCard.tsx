@@ -1,4 +1,5 @@
 import { ExpandableReader } from "../ExpandableReader";
+import { t } from "@codeterm/chat-core";
 import type { CSSProperties } from "react";
 import { actionVisual } from "../toolcard/toolVisualModel";
 import { ToolCardActionButton } from "../toolcard/ToolCardFrame";
@@ -67,7 +68,7 @@ export function CodetermCard({ inv, result, expanded, onToggle, resolveTabName, 
               </div>
             )}
             {canOpenPlan && (
-              <ToolCardActionButton primary testId="chat-open-plan" label="Open in plan" onClick={() => onOpenPlan!(card.link!.planId, card.link!.taskId)} />
+              <ToolCardActionButton primary testId="chat-open-plan" label={t("Open in plan")} onClick={() => onOpenPlan!(card.link!.planId, card.link!.taskId)} />
             )}
           </div>
         )}

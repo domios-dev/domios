@@ -3,6 +3,7 @@ import { daemonTransportForPeer } from "../../lib/daemonBootstrap";
 import { readPluginSnapshot } from "../../lib/pluginSnapshotRequest";
 import { InlineErrorNotice } from "../shared/ErrorNotice";
 import type { InstalledPlugin } from "./types";
+import { t } from "../../i18n";
 
 type Load = { peerId: string; plugins: InstalledPlugin[] | null; error: string | null };
 
@@ -54,14 +55,14 @@ export function PeerPluginList({
   return (
     <div data-testid="peer-plugin-list">
       <div className="store-empty-copy" data-testid="peer-plugins-readonly">
-        Plugins on {peerName} (read-only). Update, remove and configure them on that machine.
+        {t("Plugins on {peer} (read-only). Update, remove and configure them on that machine.", { peer: peerName })}
       </div>
       {load.error && (
         <InlineErrorNotice
           error={load.error}
           operation={`loading plugins from ${peerName}`}
           role="alert"
-          actions={[{ label: "Retry", onClick: () => setRetry((n) => n + 1) }]}
+          actions={[{ label: t("Retry"), onClick: () => setRetry((n) => n + 1) }]}
         />
       )}
       {!plugins && !load.error && <div className="store-empty-copy">Loading plugins…</div>}
@@ -71,7 +72,7 @@ export function PeerPluginList({
           <li key={plugin.id} className="flex items-center gap-3 py-1.5" data-testid="peer-plugin-row" data-plugin-id={plugin.id}>
             <span className="flex-1 truncate">{plugin.display_name || plugin.id}</span>
             <span>{plugin.version ? `v${plugin.version}` : "—"}</span>
-            <span>{plugin.state ?? "unknown"}</span>
+            <span>{plugin.state ?? t("unknown")}</span>
             <button type="button" className="store-btn-sec" disabled={exportingId !== null} onClick={() => onExport(plugin.id)}>
               Export
             </button>

@@ -1,4 +1,5 @@
 import { roleDisplayLabel, roleKind } from "../../lib/roleKind";
+import { t, tp } from "../../i18n";
 
 export type CloseConfirmTargetKind = "Workspace" | "Team" | "Orchestration group" | "Tab";
 export type CloseConfirmRowIcon = "agent" | "job" | "blueprint" | "lane";
@@ -41,7 +42,7 @@ export function closeMemberKindLabel(member: Pick<CloseMemberLike, "role" | "rol
     return roleDisplayLabel(profile);
   }
   const role = member.role?.trim();
-  if (!role) return "Agent";
+  if (!role) return t("Agent");
   return roleDisplayLabel(role.toLowerCase(), role);
 }
 
@@ -58,10 +59,6 @@ export function sortCloseMembers<T extends Pick<CloseMemberLike, "role" | "roleP
   return [...members].sort((left, right) => closeMemberSortRank(left) - closeMemberSortRank(right));
 }
 
-function pluralCount(count: number, singular: string): string {
-  return `${count} ${singular}${count === 1 ? "" : "s"}`;
-}
-
 export function summarizeTeamResources(counts: {
   agents: number;
   jobs: number;
@@ -69,17 +66,17 @@ export function summarizeTeamResources(counts: {
   lanes: number;
 }): string {
   const parts: string[] = [];
-  if (counts.agents > 0) parts.push(pluralCount(counts.agents, "agent"));
-  if (counts.jobs > 0) parts.push(pluralCount(counts.jobs, "job"));
-  if (counts.blueprints > 0) parts.push(pluralCount(counts.blueprints, "Blueprint"));
-  if (counts.lanes > 0) parts.push(pluralCount(counts.lanes, "lane"));
+  if (counts.agents > 0) parts.push(tp("{count} agent", "{count} agents", counts.agents, { count: counts.agents }));
+  if (counts.jobs > 0) parts.push(tp("{count} job", "{count} jobs", counts.jobs, { count: counts.jobs }));
+  if (counts.blueprints > 0) parts.push(tp("{count} Blueprint", "{count} Blueprints", counts.blueprints, { count: counts.blueprints }));
+  if (counts.lanes > 0) parts.push(tp("{count} lane", "{count} lanes", counts.lanes, { count: counts.lanes }));
   return parts.join(" · ");
 }
 
 export function formatConjunction(items: readonly string[]): string {
   if (items.length <= 1) return items[0] ?? "";
-  if (items.length === 2) return `${items[0]} and ${items[1]}`;
-  return `${items.slice(0, -1).join(", ")}, and ${items[items.length - 1]}`;
+  if (items.length === 2) return t("{a} and {b}", { a: items[0], b: items[1] });
+  return t("{head}, and {last}", { head: items.slice(0, -1).join(", "), last: items[items.length - 1] });
 }
 
 export function stripTabOwnerPrefix(owner: string): string {

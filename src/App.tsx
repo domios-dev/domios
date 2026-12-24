@@ -1,6 +1,7 @@
 import { AppProviders } from "./AppProviders";
 import { firstRunLocked, firstRunSelection } from "./lib/firstRunGate";
 import { FirstRunGeneralPicker } from "./components/AgentPicker/FirstRunGeneralPicker";
+import { t } from "./i18n";
 import { Loader } from "./components/shared/Loader";
 import { DeferredPresence } from "./components/shared/DeferredPresence";
 import { releaseBootCover } from "./lib/bootCover";
@@ -957,12 +958,12 @@ function AppInner() {
           }
         >
         <main className="flex-1 min-w-0 min-h-0 relative overflow-hidden">
-          {locked ? (configLoading ? <Loader label="Loading settings" deferred={false} />
+          {locked ? (configLoading ? <Loader label={t("Loading settings")} deferred={false} />
             : firstRunSettings ? <SettingsPanel config={config} onUpdateConfig={updateConfig} initialSection="general" onClose={() => setFirstRunSettings(false)} />
             : <FirstRunGeneralPicker providers={firstRunProviders} providersLoading={firstRunProvidersLoading} providersError={firstRunProvidersError} home={state.active_workspace_id && state.focused_tab_id
               ? { workspaceId: state.active_workspace_id, tabId: state.focused_tab_id } : undefined} />) : !interfaceReady ? (
             <DeferredPresence present className="absolute inset-0">
-              <Loader label="Restoring workspace" deferred={false} />
+              <Loader label={t("Restoring workspace")} deferred={false} />
             </DeferredPresence>
           ) : <>
           {/* Keep the workspace mounted so returning does not replay xterm history. */}

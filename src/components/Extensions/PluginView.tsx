@@ -16,6 +16,7 @@ import { createViewHostGate, performViewHostAction, viewHostSupport, type ViewHo
 import { viewHostDeps } from "../../lib/pluginViewHostDeps";
 import { getPluginSnapshotState } from "../../lib/pluginSnapshotStore";
 import { BackPill } from "../shared/BackPill";
+import { t } from "../../i18n";
 
 type ApiCfg = DaemonApiConfig;
 
@@ -246,7 +247,7 @@ export function PluginView({
     callDocument.epoch += 1;
     invalidateHostActions();
     disposeDocument?.();
-    setRuntime({ path: documentPath, state: { status: "error", reason: "Plugin document changed. Reopen the view to continue." } });
+    setRuntime({ path: documentPath, state: { status: "error", reason: t("Plugin document changed. Reopen the view to continue.") } });
   }), [channel, onMessage, surface, callDocument, invalidateHostActions, disposeDocument, documentPath, hostRequest]);
 
   useEffect(() => {
@@ -295,11 +296,11 @@ export function PluginView({
           invalidateHostActions();
           channel?.observeLoad();
         }}
-        title={`${pluginId} view`}
+        title={t("{plugin} view", { plugin: pluginId })}
         sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
         style={{ flex: 1, width: "100%", border: "none", background: "var(--ct-bg)", display: "block", height: "100%" }}
       />}
-      {copiedFrom && <div role="status" data-testid="plugin-view-copied" style={COPY_NOTICE_STYLE}>Copied from {copiedFrom.name}</div>}
+      {copiedFrom && <div role="status" data-testid="plugin-view-copied" style={COPY_NOTICE_STYLE}>{t("Copied from {name}", { name: copiedFrom.name })}</div>}
     </PluginUiHost>
   );
 
@@ -327,7 +328,7 @@ export function PluginView({
   return (
     <div style={{ position: "absolute", inset: 0, display: "flex", flexDirection: "column", background: "var(--ct-bg)" }}>
       {onClose && <header className="ct-jobs-header flex min-w-0 shrink-0 items-center gap-3 px-4 py-3">
-        <BackPill label="where you were" onBack={onClose} />
+        <BackPill label={t("where you were")} onBack={onClose} />
         <h2 className="min-w-0 truncate text-sm font-semibold" title={pluginName}>{pluginName}</h2>
       </header>}
       <div className="relative min-h-0 flex-1">{frame}</div>

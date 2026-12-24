@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatBlockHostProvider, ChatBlockMessageProvider } from "@codeterm/chat-ui";
 import { ChoiceBlock } from "../../packages/chat-ui/src/blocks/ChoiceBlock";
 import { AskButton, GuideAskProvider } from "../help/AskButton";
+import { composeSelectionAsk } from "../components/shared/SelectionAsk";
 import { ChatAskCard } from "../components/Notifications/ChatAskCard";
 import { LiquidFlip } from "../components/shared/LiquidToggle";
 import { ComposerStopButton } from "../components/Terminal/ComposerStopButton";
@@ -229,5 +230,12 @@ describe("Property 2 & 3: shown UI translates in Russian while user data and sen
     expect(words).toEqual(["выкл", "вкл"]);
     const toggleBtn = container.querySelector<HTMLButtonElement>('button[role="switch"]');
     expect(toggleBtn?.getAttribute("aria-label")).toBe("Контакты");
+  });
+
+  it("composeSelectionAsk keeps the outbound agent prompt in English when Russian locale is active", () => {
+    const prompt = composeSelectionAsk("Memory panel", "Settings", "Explain this value");
+    expect(prompt).toBe('Question about Memory panel:\n\nQuoted:\n> Settings\n\nExplain this value');
+    expect(prompt).not.toContain("Настройки");
+    expect(prompt).not.toContain("Память");
   });
 });

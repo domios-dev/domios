@@ -50,6 +50,14 @@ export function getLocale(): UiLocale {
   return activeLocale;
 }
 
+export function getLocaleDictionary(): LocaleDictionary | null {
+  if (activeLocale === DEFAULT_LOCALE) return null;
+  return {
+    strings: activeStrings as Record<string, string>,
+    plurals: activePlurals as Record<string, PluralForms>,
+  };
+}
+
 export function setLocaleRuntime(locale: UiLocale, dictionary?: LocaleDictionary | null): void {
   activeLocale = normalizeLocale(locale);
   if (activeLocale === DEFAULT_LOCALE || !dictionary) {

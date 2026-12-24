@@ -13,6 +13,7 @@ import {
   type NeedsBrowser,
 } from "../../lib/browserRuntime";
 import { RuntimeInstallCard, type RuntimeInstallView } from "../shared/RuntimeInstallCard";
+import { t } from "../../i18n";
 
 const QUIET = "text-[12.5px] text-[var(--ct-muted-fg)] underline-offset-2 hover:text-[var(--ct-fg)] hover:underline";
 
@@ -37,18 +38,18 @@ export function BrowserNeededCard({ needs, view, onInstall, onRecheck, onUseAuto
   return <RuntimeInstallCard
     testId="browser-runtime-card"
     icon={<Globe size={20} aria-hidden="true" />}
-    label="The Browser needs a browser"
-    title={custom ? "Your chosen browser is missing" : "No browser on this computer yet"}
+    label={t("The Browser needs a browser")}
+    title={custom ? t("Your chosen browser is missing") : t("No browser on this computer yet")}
     why={custom
-      ? `Settings point to ${needs.customPath ?? "a browser"}, which is not there any more.`
-      : "The Browser runs on Chrome, Edge or Chromium, and none is installed. Domios can add a private copy just for itself."}
-    thing="the browser"
+      ? t("Settings point to {path}, which is not there any more.", { path: needs.customPath ?? t("a browser") })
+      : t("The Browser runs on Chrome, Edge or Chromium, and none is installed. Domios can add a private copy just for itself.")}
+    thing={t("the browser")}
     installSupported={needs.installSupported && !automaticFirst}
-    installLabel="Install browser"
-    manualLabel={automaticFirst ? "Use Automatic" : "Get Google Chrome"}
+    installLabel={t("Install browser")}
+    manualLabel={automaticFirst ? t("Use Automatic") : t("Get Google Chrome")}
     onManual={automaticFirst ? onUseAutomatic! : getChrome}
-    readyTitle="Browser installed"
-    startingLabel="Opening the page…"
+    readyTitle={t("Browser installed")}
+    startingLabel={t("Opening the page…")}
     view={view}
     onInstall={onInstall}
     onRecheck={onRecheck}
@@ -76,7 +77,7 @@ export function useBrowserInstall(needs: NeedsBrowser | null | undefined, peerId
 
   const apply = (event: BrowserRuntimeInstallEvent) => {
     if (event.phase === "completed") { operation.current = null; setView({ kind: "starting" }); }
-    else if (event.phase === "failed") { operation.current = null; setView({ kind: "failed", reason: event.error?.trim() || "The installer stopped before it finished.", detail: event.detail }); }
+    else if (event.phase === "failed") { operation.current = null; setView({ kind: "failed", reason: event.error?.trim() || t("The installer stopped before it finished."), detail: event.detail }); }
     else setView({ kind: "installing", phase: event.phase, outputTabId: event.tab_id });
   };
 

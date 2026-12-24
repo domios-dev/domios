@@ -5,6 +5,7 @@ import type { AppConfig } from "../../lib/types";
 import type { MemNode } from "./types";
 import type { useMemoryActivity } from "./useMemoryActivity";
 import { UI_INPUT } from "../shared/design";
+import { t, tp } from "../../i18n";
 
 interface Props {
   config?: AppConfig;
@@ -43,21 +44,21 @@ export function MemoryActivityServices({ config, activity, nodes, onNavigateToIt
                 className={`block text-[12.5px] ${sync.error || sync.data?.stale_files ? "text-[var(--ct-red)]" : "text-[var(--ct-muted-fg)]"}`}
               >
                 {sync.loading
-                  ? "Loading"
+                  ? t("Loading")
                   : sync.error
-                    ? "Status unavailable"
+                    ? t("Status unavailable")
                     : sync.data?.stale_files
-                      ? `${sync.data.stale_files} missing source files`
+                      ? tp("{count} missing source file", "{count} missing source files", sync.data.stale_files)
                       : config
                         ? config.memory?.file_sync_enabled
-                          ? "Automatic sync configured"
-                          : "Automatic sync off"
-                        : "Configuration unavailable"}
+                          ? t("Automatic sync configured")
+                          : t("Automatic sync off")
+                        : t("Configuration unavailable")}
               </span>
               {sync.data && (
                 <span className="mt-2 inline-flex items-center gap-1.5 text-[var(--ct-green)]">
                   <span className="size-1.5 rounded-full bg-current" aria-hidden="true" />
-                  {sync.data.tracked_files} files tracked
+                  {tp("{count} file tracked", "{count} files tracked", sync.data.tracked_files)}
                 </span>
               )}
             </span>
@@ -67,13 +68,17 @@ export function MemoryActivityServices({ config, activity, nodes, onNavigateToIt
             <p>Keeps indexed files and skill folders up to date.</p>
             {sync.data && (
               <p>
-                {sync.data.tracked_files} tracked files. {sync.data.stale_files} source files missing.
+                {t("{tracked} tracked files. {stale} source files missing.", { tracked: sync.data.tracked_files, stale: sync.data.stale_files })}
               </p>
             )}
             <p>
               {config?.memory?.file_sync_enabled
-                ? `Configured every ${config.memory.file_sync_interval_minutes} minutes. Runtime health is not reported by this service.`
-                : "Enable file synchronization in Memory settings."}
+                ? tp(
+                  "Configured every {count} minute. Runtime health is not reported by this service.",
+                  "Configured every {count} minutes. Runtime health is not reported by this service.",
+                  config.memory.file_sync_interval_minutes,
+                )
+                : t("Enable file synchronization in Memory settings.")}
             </p>
             {sync.error && (
               <InlineErrorNotice error={sync.error} operation="syncing memory services" />
@@ -89,10 +94,10 @@ export function MemoryActivityServices({ config, activity, nodes, onNavigateToIt
                 className={`block text-[12.5px] ${recent.error || streamError ? "text-[var(--ct-red)]" : "text-[var(--ct-muted-fg)]"}`}
               >
                 {recent.loading
-                  ? "Loading"
+                  ? t("Loading")
                   : recent.error || streamError
-                    ? "Activity unavailable"
-                    : `${events.length} recent events`}
+                    ? t("Activity unavailable")
+                    : tp("{count} recent event", "{count} recent events", events.length)}
               </span>
             </span>
             <ChevronRight size={14} className={serviceChevron} aria-hidden="true" />
@@ -120,8 +125,8 @@ export function MemoryActivityServices({ config, activity, nodes, onNavigateToIt
             {!recent.loading && filtered.length === 0 && (
               <p className="text-[var(--ct-muted-fg)]">
                 {recent.error
-                  ? "Recent operations could not be loaded."
-                  : "No recorded operations in this view."}
+                  ? t("Recent operations could not be loaded.")
+                  : t("No recorded operations in this view.")}
               </p>
             )}
             <ol className="divide-y divide-[var(--ct-border-subtle)]">
@@ -143,13 +148,13 @@ export function MemoryActivityServices({ config, activity, nodes, onNavigateToIt
                       className="block text-left text-[var(--ct-fg)] bg-transparent cursor-pointer hover:underline"
                       onClick={() => onNavigateToItem(id)}
                     >
-                      {nodes.get(id)?.title || "Open memory"}
+                      {nodes.get(id)?.title || t("Open memory")}
                     </button>
                   ))}
                   <details className="text-[var(--ct-muted-fg)]">
                     <summary className="cursor-pointer">Source</summary>
                     <p className="break-all">
-                      {event.source.kind} / {event.source.agent_provider || "Harness unknown"}
+                      {event.source.kind} / {event.source.agent_provider || t("Harness unknown")}
                       {event.source.worker_id && ` / ${event.source.worker_id}`}
                       {event.source.tab_id && ` / ${event.source.tab_id}`}
                     </p>

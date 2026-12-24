@@ -26,6 +26,7 @@ import type { AppConfig, PluginActivity, ProviderConfig } from "../../lib/types"
 import type { PluginActivityDisplayMap } from "../../lib/usePluginActivity";
 import { Button } from "../shared/Button";
 import { PluginDetailHeader } from "./PluginDetailHeader";
+import { t } from "../../i18n";
 
 export type ActionKind = "install" | "update" | "remove" | "settings";
 export type ActionOptions = { removeData?: boolean; allowHosts?: string[]; disallowHosts?: string[] };
@@ -170,7 +171,7 @@ export function PluginDetailPanel({
                   console.error("open_chat_backend_tab failed:", e),
                 );
               }}
-              title={`Open a chat tab backed by ${entry.displayName}`}
+              title={t("Open a chat tab backed by {name}", { name: entry.displayName })}
             >
               Open chat
             </Button>
@@ -201,7 +202,7 @@ export function PluginDetailPanel({
                 key={`cap-${c}`}
                 variant="system"
                 label={pluginCapabilityLabel(c)}
-                title={`Capability: ${c}`}
+                title={t("Capability: {name}", { name: c })}
               />
             ))}
             {perms.map((c) => (
@@ -270,7 +271,7 @@ export function PluginDetailPanel({
             </p>
           ) : (
             <p className="m-0 text-xs leading-relaxed text-[var(--ct-muted-fg)]">
-              No description provided for this {catalogKindLabel(entry)}.
+              {t("No description provided for this {kind}.", { kind: catalogKindLabel(entry) })}
             </p>
           )}
           {entry.homepage && (

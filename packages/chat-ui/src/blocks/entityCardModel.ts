@@ -1,3 +1,4 @@
+import { msg, t, tp } from "@codeterm/chat-core";
 import type { ChatBlockStatus } from "./ChatBlockFrame";
 import type { AgentBlockInfo } from "./agentBlockModel";
 import type { EntityKind } from "../codeterm/entityMarkers";
@@ -35,24 +36,25 @@ export type EntityCardState =
   | { kind: "ready"; info: EntityCardInfo };
 
 export const ENTITY_LABEL: Record<EntityKind, string> = {
-  team: "Team",
-  plan: "Plan",
-  workspace: "Workspace",
-  app: "App",
+  team: msg("Team"),
+  plan: msg("Plan"),
+  workspace: msg("Workspace"),
+  app: msg("App"),
 };
 
 const STATE_STATUS: Record<EntityLifeState, ChatBlockStatus | undefined> = {
-  forming: { label: "Starting", tone: "muted" },
-  active: { label: "Active", tone: "ok" },
-  closing: { label: "Closing", tone: "warn" },
-  archived: { label: "Archived", tone: "muted" },
-  running: { label: "Running", tone: "ok" },
-  saved: { label: "Not running", tone: "muted" },
+  forming: { label: msg("Starting"), tone: "muted" },
+  active: { label: msg("Active"), tone: "ok" },
+  closing: { label: msg("Closing"), tone: "warn" },
+  archived: { label: msg("Archived"), tone: "muted" },
+  running: { label: msg("Running"), tone: "ok" },
+  saved: { label: msg("Not running"), tone: "muted" },
   open: undefined,
 };
 
 export function entityStatus(state: EntityLifeState): ChatBlockStatus | undefined {
-  return STATE_STATUS[state];
+  const status = STATE_STATUS[state];
+  return status ? { ...status, label: t(status.label) } : undefined;
 }
 
 /** Quiet styling for things that no longer do work. */
@@ -62,9 +64,18 @@ export function entityMuted(state: EntityLifeState): boolean {
 
 export interface EntityActionSpec { id: EntityOpenTarget; label: string; primary: boolean }
 
+function openEntityLabel(kind: EntityKind): string {
+  switch (kind) {
+    case "team": return t("Open team");
+    case "plan": return t("Open plan");
+    case "workspace": return t("Open workspace");
+    case "app": return t("Open app");
+  }
+}
+
 export function entityActions(kind: EntityKind, info: EntityCardInfo): EntityActionSpec[] {
-  const actions: EntityActionSpec[] = [{ id: "entity", label: `Open ${ENTITY_LABEL[kind].toLowerCase()}`, primary: true }];
-  if (info.board) actions.push({ id: "board", label: "Open board", primary: false });
+  const actions: EntityActionSpec[] = [{ id: "entity", label: openEntityLabel(kind), primary: true }];
+  if (info.board) actions.push({ id: "board", label: t("Open board"), primary: false });
   return actions;
 }
 
@@ -74,9 +85,9 @@ export function membersSummary(members: readonly AgentBlockInfo[]): string | nul
   const working = members.filter((member) => member.state === "working").length;
   const waiting = members.filter((member) => member.state === "waiting").length;
   return [
-    `${members.length} ${members.length === 1 ? "agent" : "agents"}`,
-    working ? `${working} working` : null,
-    waiting ? `${waiting} waiting for you` : null,
+    tp("{count} agent", "{count} agents", members.length, { count: members.length }),
+    working ? t("{count} working", { count: working }) : null,
+    waiting ? t("{count} waiting for you", { count: waiting }) : null,
   ].filter(Boolean).join(" · ");
 }
 
@@ -94,21 +105,33 @@ export function progressRatio(progress: EntityCardInfo["progress"]): number {
 
 /** The raw id stays out of the copy; the note's tooltip carries it. */
 export function entityMissingText(kind: EntityKind, machine?: string): string {
-  if (kind === "app") return machine ? `This app isn't installed on ${machine}.` : "This app isn't installed here.";
-  return `This ${kind} isn't on ${machine ?? "this machine"}.`;
+  if (kind === "app") return machine ? t("This app isn't installed on {machine}.", { machine }) : t("This app isn't installed here.");
+  if (machine) {
+    switch (kind) {
+      case "team": return t("This team isn't on {machine}.", { machine });
+      case "plan": return t("This plan isn't on {machine}.", { machine });
+      case "workspace": return t("This workspace isn't on {machine}.", { machine });
+    }
+  }
+  switch (kind) {
+    case "team": return t("This team isn't on this machine.");
+    case "plan": return t("This plan isn't on this machine.");
+    case "workspace": return t("This workspace isn't on this machine.");
+  }
 }
 
 /** The progress label, unless it only repeats the card title. */
 export function progressLabel(progress: NonNullable<EntityCardInfo["progress"]>, title: string): string {
-  return progress.label === title ? "Tasks" : progress.label;
+  return progress.label === title ? t("Tasks") : progress.label;
 }
 
 /** Facts worth a row: a blank value or a "None yet" placeholder says nothing. */
 export function visibleFacts(facts: readonly EntityFact[]): EntityFact[] {
-  return facts.filter((fact) => fact.value.trim() !== "" && fact.value !== "None yet");
+  const noneYet = t("None yet");
+  return facts.filter((fact) => fact.value.trim() !== "" && fact.value !== "None yet" && fact.value !== noneYet);
 }
 
 /** Meta row: the Team roster count and the paired machine. The kind word is never repeated; empty means no row. */
 export function entitySummary(members: readonly AgentBlockInfo[], machine: string | undefined): string {
-  return [membersSummary(members), machine && `on ${machine}`].filter(Boolean).join(" · ");
+  return [membersSummary(members), machine && t("on {peer}", { peer: machine })].filter(Boolean).join(" · ");
 }

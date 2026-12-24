@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type CSSProperties } from "react";
+import { t } from "@codeterm/chat-core";
 import { Film, RefreshCw } from "lucide-react";
 import { useLocalArtifactTabId } from "../LocalArtifactScope";
 import { useFullscreenViewer } from "../FullscreenOverlay";
@@ -92,7 +93,7 @@ export function VideoBlock({
     <section
       ref={cardRef}
       data-testid="chat-ds-video"
-      aria-label={`Video: ${title}`}
+      aria-label={t("Video: {title}", { title })}
       className={`ct-media-card${bare ? " ct-media-card--bare" : ""}${inspector ? " ct-media-card--inspector" : ""}`}
     >
       {!bare && (
@@ -117,7 +118,7 @@ export function VideoBlock({
       )}
       <div className="ct-media-video__stage" style={{ "--ct-media-ratio": stageRatio(sized.size) } as CSSProperties}>
         {videoLease.status === "error" ? (
-          <MediaUnavailable name={title} kind="Video" reason={videoLease.error}>
+          <MediaUnavailable name={title} kind={t("Video")} reason={videoLease.error}>
             <button type="button" className="ct-media-btn" onClick={videoLease.retry} aria-label="Retry loading media">
               <RefreshCw size={12} aria-hidden />
               <span>Retry</span>
@@ -151,7 +152,7 @@ export function VideoBlock({
                   mediaCoordinator.notifyPlay(id);
                   onOpen?.();
                 }}
-                onError={() => { if (!videoLease.renew()) { shown.onDecoded(); setPlaybackError("Video playback failed."); } }}
+                onError={() => { if (!videoLease.renew()) { shown.onDecoded(); setPlaybackError(t("Video playback failed.")); } }}
               />
             )}
           </>

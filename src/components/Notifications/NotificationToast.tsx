@@ -14,6 +14,7 @@ import { countdownAnimation } from "./toastLifetime";
 import { useToastHostWidth } from "./useToastHostWidth";
 import { useToastLifetime } from "./useToastLifetime";
 import { useHostLayerPresence } from "../Apps/nativeSurface/useHostLayerPresence";
+import { t } from "../../i18n";
 
 const MAX_VISIBLE_TOASTS = 3;
 
@@ -83,7 +84,7 @@ function ToastItem({ notification, onDismiss, onMarkRead, onNavigate }: ToastIte
         <LevelIcon className="shrink-0" style={{ color: tone }} />
       )}
       <div className="min-w-0 flex flex-1 items-center gap-1.5 overflow-hidden whitespace-nowrap">
-        <button ref={detailsOpener} type="button" aria-label={`Show notification: ${notification.title}`} className="block min-w-0 max-w-full truncate text-left font-medium text-[var(--ct-fg)]" onClick={(event) => { event.stopPropagation(); handleClick(); }}>
+        <button ref={detailsOpener} type="button" aria-label={t("Show notification: {title}", { title: notification.title })} className="block min-w-0 max-w-full truncate text-left font-medium text-[var(--ct-fg)]" onClick={(event) => { event.stopPropagation(); handleClick(); }}>
           {notification.title}
         </button>
         {(notification.remote_origin || notification.peer_name) && <NotificationOrigin notification={notification} />}
