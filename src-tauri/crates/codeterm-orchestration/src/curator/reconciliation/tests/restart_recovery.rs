@@ -870,11 +870,24 @@ fn cancelled_curator_run_with_live_process_blocks_next_round_until_gone() {
             break;
         }
         let remaining = until.saturating_duration_since(std::time::Instant::now());
-        assert!(
-            !remaining.is_zero(),
-            "daemon did not close live cancelled curator tab"
-        );
-        rx.recv_timeout(remaining).expect("plan-changed event");
+        if remaining.is_zero() {
+            panic!(
+                "daemon did not close live cancelled curator tab: running_none={}, tab_present={}, pty_present={}, reconcile_errors={:?}",
+                service.plan_store.get(&id).unwrap().control_loop.running.is_none(),
+                service.mux.read().get_tab(&curator_tab).is_some(),
+                service.pty.lock().get_session(&pty_id).is_some(),
+                test_boundary::errors_for(service, &id),
+            );
+        }
+        if let Err(err) = rx.recv_timeout(remaining) {
+            panic!(
+                "plan-changed event: {err:?} (running_none={}, tab_present={}, pty_present={}, reconcile_errors={:?})",
+                service.plan_store.get(&id).unwrap().control_loop.running.is_none(),
+                service.mux.read().get_tab(&curator_tab).is_some(),
+                service.pty.lock().get_session(&pty_id).is_some(),
+                test_boundary::errors_for(service, &id),
+            );
+        }
     }
     fixture.ui.unlisten(listener);
 
@@ -977,4 +990,110 @@ fn cancelled_curator_run_with_live_process_blocks_next_round_until_gone() {
         .run_watcher
         .reserve_cron_slot_for_test(service2, &cron2, &job_id2, "admitted-once-pty-gone")
         .expect("next round admitted once orphan PTY is gone");
+}
+
+#[test]
+fn settled_round_orphan_close_retries_recoverable_cron_cleanup_tab() {
+    use codeterm_service_core::cron::store::finish_run_with_summary;
+
+    let clock = MockClock::starting_at(NOW);
+    let (fixture, id, cron) = fixture_with_clock(false, clock);
+    let service = &fixture.service;
+    let job_id = service.control_loop_show(&id).unwrap().cron_id.unwrap();
+    let team = service.plan_store.get(&id).unwrap().team_id.unwrap();
+    let workspace = service.mux.read().team_workspace(&team).unwrap();
+
+    // Post-commit state when a round already settled (`running = None`) but an earlier
+    // `close_orphan` attempt left the live cancelled Curator tab and its cron_cleanup owner.
+    let curator_tab = {
+        let mut mux = service.mux.write();
+        let tab_id = mux.create_tab(&workspace).unwrap();
+        let tab = mux.get_tab_mut(&tab_id).unwrap();
+        tab.team_id = Some(team);
+        tab.role = Some(AgentRole::Manager);
+        tab.role_profile = Some("curator".into());
+        tab.agent_type = Some("provider-neutral".into());
+        tab_id
+    };
+    let pad = service.ensure_agent_pad(&curator_tab).unwrap();
+    std::fs::write(pad.path().join("note.md"), "retry-orphan retro").unwrap();
+    let _pty_guard = fixture.bind_test_pty_session(&curator_tab, ROUND_SESSION, ROUND_NONCE);
+    let pty_id = service
+        .mux
+        .read()
+        .get_tab(&curator_tab)
+        .unwrap()
+        .pty_id
+        .clone()
+        .expect("live pty linked");
+    commit(&cron, |store| {
+        store.prepare_record_run(
+            &job_id,
+            CronRunInfo {
+                scheduled_occurrence_at: None,
+                fired_at: Some(NOW),
+                late_by_ms: None,
+                provider: Some("provider-neutral".into()),
+                owner_instance_id: None,
+                cancel_reason: None,
+                run_id: ROUND_RUN_ID.into(),
+                started_at: NOW,
+                finished_at: None,
+                status: CronRunStatus::Running,
+                tab_id: Some(curator_tab.clone()),
+                session_id: Some(ROUND_SESSION.into()),
+                cwd: None,
+                summary: None,
+                report_delivery: None,
+            },
+        )
+    })
+    .unwrap();
+    service
+        .run_watcher
+        .seed_unknown_live_cron_owner_for_test(
+            service,
+            &cron,
+            &job_id,
+            ROUND_RUN_ID,
+            &curator_tab,
+            ROUND_NONCE,
+            Some(&pty_id),
+        )
+        .unwrap();
+    finish_run_with_summary(
+        &cron,
+        &job_id,
+        ROUND_RUN_ID,
+        CronRunStatus::Cancelled,
+        "Cancelled with pending orphan close",
+        Some(CronCancelReason::RestartReconcile),
+    )
+    .unwrap();
+
+    assert!(service
+        .plan_store
+        .get(&id)
+        .unwrap()
+        .control_loop
+        .running
+        .is_none());
+    assert!(service
+        .run_watcher
+        .reserve_cron_slot_for_test(service, &cron, &job_id, "blocked-before-retry")
+        .is_err());
+
+    service.reconcile_curator_for_test(&id, NOW);
+
+    assert!(service.mux.read().get_tab(&curator_tab).is_none());
+    assert!(service.pty.lock().get_session(&pty_id).is_none());
+    let plan = service.plan_store.get(&id).unwrap();
+    assert!(plan
+        .strides
+        .iter()
+        .any(|s| s.kind == "curator_recovery" && s.text == "retry-orphan retro"));
+    service
+        .run_watcher
+        .reserve_cron_slot_for_test(service, &cron, &job_id, "admitted-after-orphan-retry")
+        .expect("next Curator round must be admitted once orphan reconcile retries close");
 }

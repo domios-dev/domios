@@ -61,20 +61,20 @@ pub(super) fn caller_binding(
     Ok((plan, id.into()))
 }
 
-pub(super) fn record_note(
+fn record_note_committed(
     service: &ServiceContext,
     plan: &str,
     tab: &str,
     text: &str,
     now: u64,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let marker = format!("curator-recovery-{tab}");
     if service
         .plan_store
         .curator_recovery_exists(plan, &marker)
         .map_err(|error| error.to_string())?
     {
-        return Ok(());
+        return Ok(false);
     }
     service
         .plan_store
@@ -83,8 +83,43 @@ pub(super) fn record_note(
             Ok(())
         })
         .map_err(|error| error.to_string())?;
-    service.emit_committed_plan_changed(plan);
+    Ok(true)
+}
+
+pub(super) fn record_note(
+    service: &ServiceContext,
+    plan: &str,
+    tab: &str,
+    text: &str,
+    now: u64,
+) -> Result<(), String> {
+    if record_note_committed(service, plan, tab, text, now)? {
+        service.emit_committed_plan_changed(plan);
+    }
     Ok(())
+}
+
+pub(super) fn recover_pad_without_emit(
+    service: &ServiceContext,
+    plan: &str,
+    tab: &str,
+    now: u64,
+) -> Result<bool, String> {
+    let path = service
+        .data_dir()
+        .join("runtime")
+        .join("agent-pads")
+        .join(tab);
+    if !path.try_exists().map_err(|error| error.to_string())? {
+        return Ok(false);
+    }
+    let pad = AgentPad::open(service.data_dir(), tab)?;
+    let note = pad.path().join("note.md");
+    if !note.try_exists().map_err(|error| error.to_string())? {
+        return Ok(false);
+    }
+    let text = pad.read_utf8(Path::new("note.md"))?;
+    record_note_committed(service, plan, tab, &text, now)
 }
 
 pub(super) fn recover_pad(
@@ -93,21 +128,10 @@ pub(super) fn recover_pad(
     tab: &str,
     now: u64,
 ) -> Result<(), String> {
-    let path = service
-        .data_dir()
-        .join("runtime")
-        .join("agent-pads")
-        .join(tab);
-    if !path.try_exists().map_err(|error| error.to_string())? {
-        return Ok(());
+    if recover_pad_without_emit(service, plan, tab, now)? {
+        service.emit_committed_plan_changed(plan);
     }
-    let pad = AgentPad::open(service.data_dir(), tab)?;
-    let note = pad.path().join("note.md");
-    if !note.try_exists().map_err(|error| error.to_string())? {
-        return Ok(());
-    }
-    let text = pad.read_utf8(Path::new("note.md"))?;
-    record_note(service, plan, tab, &text, now)
+    Ok(())
 }
 
 pub(super) fn close_orphan(service: &ServiceContext, plan: &str, tab: &str) -> Result<(), String> {
