@@ -95,11 +95,11 @@ fn user(
         None,
     )
     .unwrap()
-    .id;
+    .durable_id;
     let source = SourceRowRef {
         source_session_id: "own".into(),
         record: SourceRecord::Jsonl {
-            incarnation: source_id.to_string(),
+            incarnation: source_id.into_string(),
             record_start: offset,
             record_row: 0,
         },

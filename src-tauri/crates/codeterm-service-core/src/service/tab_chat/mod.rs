@@ -235,14 +235,14 @@ fn flatten_rich(rich: &RichMessage, fallback_base: &str, seq: i64) -> Vec<ChatMs
     out
 }
 
-pub fn stamp_record_incarnation(messages: &mut [ChatMsg], incarnation: &str) {
+pub fn stamp_record_incarnation(messages: &mut [ChatMsg], file_id: &registry::DurableFileId) {
     for message in messages {
         if let Some(codeterm_types::agent::delivery::SourceRecord::Jsonl {
             incarnation: current,
             ..
         }) = &mut message.source_record
         {
-            *current = incarnation.to_owned();
+            *current = file_id.as_str().to_owned();
         }
     }
 }
@@ -272,7 +272,7 @@ pub fn session_file_identity(
     provider_id: &str,
     cwd: &str,
     session_id: &str,
-) -> Result<String, String> {
+) -> Result<registry::DurableFileId, String> {
     let path = svc
         .agent_registry
         .with_provider(provider_id, |provider| {
@@ -282,15 +282,8 @@ pub fn session_file_identity(
         .map_err(|error| error.to_string())?
         .flatten()
         .ok_or("Session transcript identity is unavailable")?;
-    let source = registry::JsonlSource::default();
-    let identity = match source.observe(session_id, &path, None, 0) {
-        registry::SourceObservation::Present {
-            incarnation: Some(identity),
-            restart: false,
-        } => identity,
-        _ => return Err("Session transcript identity is unavailable".into()),
-    };
-    Ok(identity.id.to_string())
+    registry::durable_file_identity(&path)
+        .map_err(|_| "Session transcript identity is unavailable".to_owned())
 }
 
 pub fn session_record_digest(
@@ -313,6 +306,9 @@ pub fn session_record_digest(
         .map_err(|error| error.to_string())?
         .flatten()
         .ok_or("Session transcript is unavailable")?;
+    if !resume::boundary(&path, *record_start)? {
+        return Err("Session transcript record offset is not a record boundary".into());
+    }
     let chunk = codeterm_plugin::jsonl_window::read_records_from(&path, *record_start, 1)
         .map_err(|error| error.to_string())?;
     if chunk.new_offset <= *record_start {

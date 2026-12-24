@@ -460,7 +460,9 @@ fn stored_attach_kind_rejects_in_place_rewrite_and_boot_salt_mismatch() {
         source_session_id: "own".into(),
         session_binding_nonce: Some("nonce-1".into()),
     };
-    let stamp = StoredTailStamp::capture(file.path(), "boot-a-inc", total).unwrap();
+    let boot_a = super::super::registry::BootIncarnationId::new_for_test("boot-a-inc");
+    let boot_b = super::super::registry::BootIncarnationId::new_for_test("boot-b-inc");
+    let stamp = StoredTailStamp::capture(file.path(), &boot_a, total).unwrap();
     let known = KnownChatWindow {
         source_session_id: "own".into(),
         session_binding_nonce: Some("nonce-1".into()),
@@ -471,13 +473,13 @@ fn stored_attach_kind_rejects_in_place_rewrite_and_boot_salt_mismatch() {
 
     // Exact match returns Unchanged.
     assert_eq!(
-        stored_attach_kind(&known, &epoch, file.path(), "boot-a-inc", total),
+        stored_attach_kind(&known, &epoch, file.path(), &boot_a, total),
         ChatStartKind::Unchanged
     );
 
     // Different boot-salted incarnation forces Snapshot (models server restart).
     assert_eq!(
-        stored_attach_kind(&known, &epoch, file.path(), "boot-b-inc", total),
+        stored_attach_kind(&known, &epoch, file.path(), &boot_b, total),
         ChatStartKind::Snapshot
     );
 
@@ -496,13 +498,13 @@ fn stored_attach_kind_rejects_in_place_rewrite_and_boot_salt_mismatch() {
         handle.sync_all().unwrap();
     }
     assert_eq!(
-        stored_attach_kind(&known, &epoch, file.path(), "boot-a-inc", total),
+        stored_attach_kind(&known, &epoch, file.path(), &boot_a, total),
         ChatStartKind::Snapshot
     );
 
     // Restore original tail and append a new complete record -> Delta.
     std::fs::write(file.path(), format!("{line0}{line1}{line2}")).unwrap();
-    let restored_stamp = StoredTailStamp::capture(file.path(), "boot-a-inc", total).unwrap();
+    let restored_stamp = StoredTailStamp::capture(file.path(), &boot_a, total).unwrap();
     let restored_known = KnownChatWindow {
         cursor: encode_stored_cursor(epoch.clone(), &restored_stamp, total).unwrap(),
         ..known.clone()
@@ -518,7 +520,7 @@ fn stored_attach_kind_rejects_in_place_rewrite_and_boot_salt_mismatch() {
     }
     let grown = std::fs::metadata(file.path()).unwrap().len();
     assert_eq!(
-        stored_attach_kind(&restored_known, &epoch, file.path(), "boot-a-inc", grown),
+        stored_attach_kind(&restored_known, &epoch, file.path(), &boot_a, grown),
         ChatStartKind::Delta
     );
 
@@ -535,7 +537,7 @@ fn stored_attach_kind_rejects_in_place_rewrite_and_boot_salt_mismatch() {
         handle.sync_all().unwrap();
     }
     assert_eq!(
-        stored_attach_kind(&restored_known, &epoch, file.path(), "boot-a-inc", grown),
+        stored_attach_kind(&restored_known, &epoch, file.path(), &boot_a, grown),
         ChatStartKind::Snapshot
     );
 
@@ -550,7 +552,7 @@ fn stored_attach_kind_rejects_in_place_rewrite_and_boot_salt_mismatch() {
         ..known
     };
     assert_eq!(
-        stored_attach_kind(&stale_mtime_known, &epoch, file.path(), "boot-a-inc", total),
+        stored_attach_kind(&stale_mtime_known, &epoch, file.path(), &boot_a, total),
         ChatStartKind::Snapshot
     );
 }

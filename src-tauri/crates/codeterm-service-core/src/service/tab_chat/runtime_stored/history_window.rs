@@ -26,7 +26,7 @@ pub(in crate::service::tab_chat) fn read(
         let source = svc.chat_registry.jsonl_source(&tab.id);
         let held = resume::capture_incarnation(&source, epoch, &path, end, None)?;
         let stamp_matches = || {
-            let actual = StoredTailStamp::capture(&path, &held.id, end)?;
+            let actual = StoredTailStamp::capture(&path, &held.boot_id, end)?;
             Some(
                 actual.incarnation_id == expected.incarnation_id
                     && actual.tail_hash == expected.tail_hash,
