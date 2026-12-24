@@ -44,6 +44,7 @@ pub(crate) fn register_commands(builder: tauri::Builder<Runtime>) -> tauri::Buil
         crate::screenshot::screen_record_stop,
         crate::screenshot::screen_record_set_global_hotkey,
         crate::window_capture::capture_window_region,
+        crate::system_locale::get_system_locale,
         codeterm_client_shell::commands::get_windows_build_number,
         codeterm_client_shell::commands::materialize_dropped_files,
         codeterm_client_shell::clipboard_files::read_clipboard_files,

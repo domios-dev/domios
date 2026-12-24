@@ -1,40 +1,62 @@
-import { DEFAULT_LOCALE, normalizeLocale, type UiLocale } from "@codeterm/chat-core";
+import {
+  DEFAULT_LOCALE_PREFERENCE,
+  normalizeLocalePreference,
+  type LocalePreference,
+} from "@codeterm/chat-core";
 import type { AppConfig } from "../lib/types";
 import { composerDraftPersistence } from "../lib/frontendUpdate/draftPersistence";
 
 export const LOCALE_STORAGE_KEY = "codeterm-locale-v1";
+export const URL_LOCALE_PARAM = "lang";
 
-export function readCachedLocale(storage?: Pick<Storage, "getItem"> | null): UiLocale {
+/**
+ * Non-persistent URL override (`?lang=en` | `?lang=ru` | `?lang=system`) for QA scripts,
+ * browser automation, and agents that locate controls by English labels.
+ */
+export function readUrlLocaleOverride(search?: string | null): LocalePreference | null {
   try {
-    const store = storage ?? (typeof localStorage !== "undefined" ? localStorage : null);
-    return normalizeLocale(store?.getItem(LOCALE_STORAGE_KEY));
+    const rawSearch = search ?? (typeof window !== "undefined" ? window.location.search : "");
+    if (!rawSearch) return null;
+    const raw = new URLSearchParams(rawSearch).get(URL_LOCALE_PARAM)?.trim().toLowerCase();
+    if (raw === "en" || raw === "ru" || raw === "system") return raw;
+    return null;
   } catch {
-    return DEFAULT_LOCALE;
+    return null;
   }
 }
 
+export function readCachedLocale(storage?: Pick<Storage, "getItem"> | null): LocalePreference {
+  try {
+    const store = storage ?? (typeof localStorage !== "undefined" ? localStorage : null);
+    return normalizeLocalePreference(store?.getItem(LOCALE_STORAGE_KEY));
+  } catch {
+    return DEFAULT_LOCALE_PREFERENCE;
+  }
+}
+
+/** Stores only the user's choice (`system` | `en` | `ru`), never the resolved language. */
 export function writeCachedLocale(
-  locale: UiLocale,
+  preference: LocalePreference,
   storage?: Pick<Storage, "setItem"> | null,
 ): void {
   try {
     const store = storage ?? (typeof localStorage !== "undefined" ? localStorage : null);
-    store?.setItem(LOCALE_STORAGE_KEY, normalizeLocale(locale));
+    store?.setItem(LOCALE_STORAGE_KEY, normalizeLocalePreference(preference));
   } catch {
     // Ignore storage quota or privacy-mode failures.
   }
 }
 
-export function localeFromConfig(config: Pick<AppConfig, "ui"> | null | undefined): UiLocale {
-  return normalizeLocale(config?.ui?.language);
+export function localeFromConfig(config: Pick<AppConfig, "ui"> | null | undefined): LocalePreference {
+  return normalizeLocalePreference(config?.ui?.language);
 }
 
 /**
- * Persists the new UI locale to AppConfig and localStorage, flushes any unsent composer drafts
- * to IndexedDB, then reloads only the current window so the dictionary stays constant per load.
+ * Persists the new UI locale preference to AppConfig and localStorage, flushes any unsent composer
+ * drafts to IndexedDB, then reloads only the current window so the dictionary stays constant per load.
  */
 export async function applyLocaleChange(
-  nextLocale: UiLocale,
+  nextPreference: LocalePreference,
   persistConfig: () => Promise<void>,
   options?: {
     storage?: Pick<Storage, "setItem"> | null;
@@ -42,7 +64,7 @@ export async function applyLocaleChange(
     reload?: () => void;
   },
 ): Promise<void> {
-  const normalized = normalizeLocale(nextLocale);
+  const normalized = normalizeLocalePreference(nextPreference);
   await persistConfig();
   writeCachedLocale(normalized, options?.storage);
   try {

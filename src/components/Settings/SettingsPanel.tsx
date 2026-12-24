@@ -19,12 +19,12 @@ import {
 } from "lucide-react";
 import {
   LOCALE_LABELS,
-  SUPPORTED_LOCALES,
+  LOCALE_PREFERENCES,
   applyLocaleChange,
   formatNumber,
   localeFromConfig,
   t,
-  type UiLocale,
+  type LocalePreference,
 } from "../../i18n";
 import { BackPill } from "../shared/BackPill";
 import { InlineErrorNotice } from "../shared/ErrorNotice";
@@ -178,17 +178,17 @@ export function SettingsPanel({
   const [hideDomiosOnScreenshot, setHideDomiosOnScreenshot] = useState<boolean>(() => readHideDomiosPreference());
   const selectedLanguage = localeFromConfig(localConfig);
 
-  const chooseLanguage = useCallback(async (nextLocale: UiLocale) => {
-    if (languageBusy || nextLocale === selectedLanguage || remoteTarget) return;
+  const chooseLanguage = useCallback(async (nextPreference: LocalePreference) => {
+    if (languageBusy || nextPreference === selectedLanguage || remoteTarget) return;
     setLanguageBusy(true);
     setSaveError(null);
     try {
       const previous = draftRef.current.config;
       const next: AppConfig = {
         ...previous,
-        ui: { ...previous.ui, language: nextLocale },
+        ui: { ...previous.ui, language: nextPreference },
       };
-      await applyLocaleChange(nextLocale, () => activeUpdateConfig(next));
+      await applyLocaleChange(nextPreference, () => activeUpdateConfig(next));
     } catch (failure) {
       setSaveError(failure);
       setLanguageBusy(false);
@@ -415,10 +415,10 @@ export function SettingsPanel({
                         aria-label={t("Interface language")}
                         value={selectedLanguage}
                         disabled={languageBusy || Boolean(remoteTarget)}
-                        onChange={(value) => void chooseLanguage(value as UiLocale)}
-                        options={SUPPORTED_LOCALES.map((locale) => ({
-                          value: locale,
-                          label: LOCALE_LABELS[locale],
+                        onChange={(value) => void chooseLanguage(value as LocalePreference)}
+                        options={LOCALE_PREFERENCES.map((preference) => ({
+                          value: preference,
+                          label: preference === "system" ? t("System", undefined, "locale") : LOCALE_LABELS[preference],
                         }))}
                       />
                     </div>

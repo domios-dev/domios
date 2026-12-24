@@ -3,15 +3,24 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_LOCALE,
+  DEFAULT_LOCALE_PREFERENCE,
   LOCALE_STORAGE_KEY,
   applyLocaleChange,
   formatDateTime,
   formatNumber,
   getLocale,
   initI18n,
+  localeFromConfig,
+  normalizeLocalePreference,
+  readBrowserSystemLanguages,
+  readCachedLocale,
+  readUrlLocaleOverride,
+  resolveLocale,
+  resolveSystemLocale,
   setLocaleRuntime,
   t,
   tp,
+  writeCachedLocale,
   type LocaleDictionary,
 } from "./index";
 
@@ -141,6 +150,110 @@ describe("i18n runtime, fallback, context, plurals, and lazy loading", () => {
       }),
     ).rejects.toThrow("disk full");
     expect(reload).not.toHaveBeenCalled();
+  });
+
+  it("resolves system language strictly: ru and ru-* -> ru; everything else or empty -> en", () => {
+    expect(resolveSystemLocale(["ru-RU"])).toBe("ru");
+    expect(resolveSystemLocale(["ru"])).toBe("ru");
+    expect(resolveSystemLocale(["ru-RU", "en-US"])).toBe("ru");
+    expect(resolveSystemLocale(["ru-KZ"])).toBe("ru");
+    expect(resolveSystemLocale(["RU"])).toBe("ru");
+    expect(resolveSystemLocale(["ru_RU"])).toBe("ru");
+
+    expect(resolveSystemLocale(["en-GB"])).toBe("en");
+    expect(resolveSystemLocale(["uk-UA"])).toBe("en");
+    expect(resolveSystemLocale(["de-DE"])).toBe("en");
+    expect(resolveSystemLocale([])).toBe("en");
+    expect(resolveSystemLocale(null)).toBe("en");
+    // Only primary language (navigator.languages[0]) decides; secondary Russian does not switch.
+    expect(resolveSystemLocale(["en-GB", "ru-RU"])).toBe("en");
+    // Unrelated 3-letter ISO tag starting with "ru" must not match.
+    expect(resolveSystemLocale(["rup"])).toBe("en");
+
+    expect(readBrowserSystemLanguages({ languages: ["de-DE", "ru-RU"], language: "ru-RU" })).toEqual(["de-DE"]);
+    expect(readBrowserSystemLanguages({ languages: [], language: "ru-RU" })).toEqual(["ru-RU"]);
+    expect(readBrowserSystemLanguages({ languages: [], language: "" })).toEqual([]);
+  });
+
+  it("explicit choice always wins over system language, while system resolves per device", async () => {
+    expect(resolveLocale("en", ["ru-RU"])).toBe("en");
+    expect(resolveLocale("ru", ["en-GB"])).toBe("ru");
+    expect(resolveLocale("ru", ["de-DE"])).toBe("ru");
+    expect(resolveLocale("system", ["ru-RU"])).toBe("ru");
+    expect(resolveLocale("system", ["uk-UA"])).toBe("en");
+
+    const loader = vi.fn(async () => ruDict);
+    const detector = vi.fn(async () => ["ru-RU"]);
+
+    // Explicit English ignores Russian OS and never downloads ru.json.
+    expect(await initI18n("en", { loader, detectSystemLanguages: detector })).toBe("en");
+    expect(detector).not.toHaveBeenCalled();
+    expect(loader).not.toHaveBeenCalled();
+
+    // System preference resolves to Russian on a Russian OS before mount.
+    expect(await initI18n("system", { loader, detectSystemLanguages: detector })).toBe("ru");
+    expect(detector).toHaveBeenCalledTimes(1);
+    expect(loader).toHaveBeenCalledTimes(1);
+    expect(t("System", undefined, "locale")).toBe("Как в системе");
+    expect(t("System")).toBe("Система");
+
+    // Next load after OS language changes picks up the new language cleanly.
+    const nextLoader = vi.fn(async () => ruDict);
+    expect(await initI18n("system", { loader: nextLoader, detectSystemLanguages: () => ["de-DE"] })).toBe("en");
+    expect(nextLoader).not.toHaveBeenCalled();
+  });
+
+  it("handles first start, old stored v1 values, and stores only the choice (never the resolved locale)", async () => {
+    const map = new Map<string, string>();
+    const storage = {
+      getItem: (k: string) => (map.has(k) ? map.get(k)! : null),
+      setItem: (k: string, v: string) => { map.set(k, v); },
+    };
+
+    // First start: empty storage and unset config default to "system".
+    expect(readCachedLocale(storage)).toBe(DEFAULT_LOCALE_PREFERENCE);
+    expect(localeFromConfig({ ui: { memory_tab_enabled: true, mesh_tab_enabled: true } })).toBe("system");
+    expect(normalizeLocalePreference(undefined)).toBe("system");
+    expect(normalizeLocalePreference("fr")).toBe("system");
+
+    // Old v1 stored explicit values ("ru" / "en") are preserved verbatim.
+    map.set(LOCALE_STORAGE_KEY, "ru");
+    expect(readCachedLocale(storage)).toBe("ru");
+    expect(await initI18n({ storage, loader: async () => ruDict, detectSystemLanguages: () => ["en-GB"] })).toBe("ru");
+
+    map.set(LOCALE_STORAGE_KEY, "en");
+    expect(readCachedLocale(storage)).toBe("en");
+    const enLoader = vi.fn(async () => ruDict);
+    expect(await initI18n({ storage, loader: enLoader, detectSystemLanguages: () => ["ru-RU"] })).toBe("en");
+    expect(enLoader).not.toHaveBeenCalled();
+
+    // Selecting "system" stores "system" even when running on a Russian OS (never stores "ru").
+    writeCachedLocale("system", storage);
+    expect(map.get(LOCALE_STORAGE_KEY)).toBe("system");
+    expect(await initI18n({ storage, loader: async () => ruDict, detectSystemLanguages: () => ["ru-RU"] })).toBe("ru");
+    expect(map.get(LOCALE_STORAGE_KEY)).toBe("system");
+  });
+
+  it("supports non-persistent ?lang=en URL override for QA scripts and browser automation", async () => {
+    const map = new Map<string, string>([[LOCALE_STORAGE_KEY, "ru"]]);
+    const storage = { getItem: (k: string) => map.get(k) ?? null };
+    const loader = vi.fn(async () => ruDict);
+
+    expect(readUrlLocaleOverride("?lang=en")).toBe("en");
+    expect(readUrlLocaleOverride("?foo=1&lang=RU")).toBe("ru");
+    expect(readUrlLocaleOverride("?lang=system")).toBe("system");
+    expect(readUrlLocaleOverride("?lang=de")).toBeNull();
+
+    const loaded = await initI18n({
+      storage,
+      search: "?lang=en",
+      loader,
+      detectSystemLanguages: () => ["ru-RU"],
+    });
+    expect(loaded).toBe("en");
+    expect(loader).not.toHaveBeenCalled();
+    // Stored preference is never overwritten by the URL override.
+    expect(map.get(LOCALE_STORAGE_KEY)).toBe("ru");
   });
 
   it("cleaned ru.json has no anonymous placeholders, no fragment keys, and honors DEVELOPER.md terminology", () => {

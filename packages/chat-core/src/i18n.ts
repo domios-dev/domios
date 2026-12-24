@@ -1,7 +1,9 @@
 export type UiLocale = "en" | "ru";
+export type LocalePreference = "system" | UiLocale;
 
 export const DEFAULT_LOCALE: UiLocale = "en";
-export const SUPPORTED_LOCALES = ["en", "ru"] as const;
+export const DEFAULT_LOCALE_PREFERENCE: LocalePreference = "system";
+export const LOCALE_PREFERENCES = ["system", "en", "ru"] as const;
 export const LOCALE_LABELS: Record<UiLocale, string> = {
   en: "English",
   ru: "Русский",
@@ -42,8 +44,40 @@ function interpolate(template: string, params?: TranslationParams): string {
   );
 }
 
+const RU_LOCALE_TAG_RE = /^ru(?:$|[-_])/i;
+
 export function normalizeLocale(value: unknown): UiLocale {
   return value === "ru" ? "ru" : DEFAULT_LOCALE;
+}
+
+export function normalizeLocalePreference(value: unknown): LocalePreference {
+  return value === "en" || value === "ru" || value === "system" ? value : DEFAULT_LOCALE_PREFERENCE;
+}
+
+/**
+ * Maps a device's primary OS/browser language (`languages[0]`) to a supported UI locale.
+ * Only `ru` and `ru-*` map to Russian; every other language or empty list maps to English.
+ */
+export function resolveSystemLocale(
+  languages: readonly (string | null | undefined)[] | string | null | undefined,
+): UiLocale {
+  const primary = typeof languages === "string"
+    ? languages
+    : Array.isArray(languages)
+      ? languages[0]
+      : undefined;
+  if (typeof primary !== "string") return DEFAULT_LOCALE;
+  return RU_LOCALE_TAG_RE.test(primary.trim()) ? "ru" : DEFAULT_LOCALE;
+}
+
+/** Resolves a stored preference (`system` | `en` | `ru`) against the local device's language. */
+export function resolveLocale(
+  preference: LocalePreference,
+  systemLanguages: readonly (string | null | undefined)[] | string | null | undefined,
+): UiLocale {
+  const normalized = normalizeLocalePreference(preference);
+  if (normalized === "system") return resolveSystemLocale(systemLanguages);
+  return normalized;
 }
 
 export function getLocale(): UiLocale {

@@ -3813,6 +3813,7 @@
     "Syncing...": "Синхронизация…",
     "Syntax highlighting unavailable; showing plain text.": "Подсветка синтаксиса недоступна. Отображается обычный текст.",
     "System": "Система",
+    "System@@locale": "Как в системе",
     "System monospace": "Системный моноширинный",
     "System notification": "Системное уведомление",
     "System plugin": "Системный плагин",
