@@ -859,6 +859,15 @@ impl ServiceFixture {
 
 impl Drop for ServiceFixture {
     fn drop(&mut self) {
+        if let Some(curator) = self
+            .service
+            .try_ext::<crate::service::curator_runtime::CuratorEventShutdown>()
+        {
+            let stopped = curator.stop(std::time::Duration::from_secs(5));
+            if !std::thread::panicking() {
+                assert!(stopped, "fixture curator event loop stops cleanly");
+            }
+        }
         if let Some(apps) = self
             .service
             .try_ext::<crate::service::workspace_apps::WorkspaceAppsRegistry>()

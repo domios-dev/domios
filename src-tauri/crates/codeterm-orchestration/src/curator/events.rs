@@ -4,148 +4,168 @@ use codeterm_events::SystemEvent;
 /// Active plans, and any plan whose control loop still holds a run, cron job or
 /// wake time to settle; other plans have no curator state to reconcile.
 
-impl CuratorEventsExt for ServiceContext {
-    #[cfg(any(test, feature = "test-support"))]
-    fn reconcile_curator_for_test(&self, id: &str, now: u64) {
-        self.reconcile_curator_id(id, now).unwrap();
-    }
+struct CuratorClockWake {
+    wake: std::sync::Arc<tokio::sync::Notify>,
+    listener: std::sync::Arc<dyn Fn() + Send + Sync>,
+    subscribed: bool,
+    manual: bool,
+}
 
-    fn start_curator_events(&self) -> Result<(), String> {
-        self.set_ext(CuratorTabs::default())
-            .map_err(|_| "Curator runtime could not be started".to_string())?;
-        let mut receiver = self.events.subscribe();
-        let clock_wake = std::sync::Arc::new(tokio::sync::Notify::new());
-        let clock_listener: std::sync::Arc<dyn Fn() + Send + Sync> = {
-            let wake = clock_wake.clone();
-            std::sync::Arc::new(move || wake.notify_one())
+async fn run_curator_event_loop(
+    service: ServiceContext,
+    mut receiver: tokio::sync::broadcast::Receiver<codeterm_events::SeqEvent>,
+    mut clock_wake: CuratorClockWake,
+    mut stop_rx: tokio::sync::watch::Receiver<bool>,
+) {
+    if *stop_rx.borrow() {
+        return;
+    }
+    let bootstrap = service.clone();
+    let mut plans =
+        match tokio::task::spawn_blocking(move || curator_bootstrap_ids(&bootstrap.plan_store))
+            .await
+        {
+            Ok(Ok(plans)) => plans,
+            Ok(Err(error)) => {
+                log::error!("[curator] bootstrap read: {error}");
+                return;
+            }
+            Err(error) => {
+                log::debug!("[curator] bootstrap: {error}");
+                return;
+            }
         };
-        let (mut clock_subscribed, mut manual_clock) =
-            match self.try_ext::<codeterm_service_core::CronState>() {
-                Some(cron) => {
-                    let clock = cron.lock().clock();
-                    (
-                        true,
-                        clock.subscribe_advance(std::sync::Arc::downgrade(&clock_listener)),
-                    )
+    if *stop_rx.borrow() {
+        return;
+    }
+    plans.extend(
+        service
+            .try_ext::<codeterm_service_core::CronState>()
+            .into_iter()
+            .flat_map(|cron| {
+                cron.lock()
+                    .list()
+                    .iter()
+                    .filter_map(|job| job.name.strip_prefix("curator:").map(str::to_owned))
+                    .collect::<Vec<_>>()
+            }),
+    );
+    let teams: Vec<String> = service
+        .mux
+        .read()
+        .all_tabs()
+        .filter(|tab| tab.role_profile.as_deref() == Some("curator"))
+        .filter_map(|tab| tab.team_id.clone())
+        .collect();
+    plans.extend(
+        teams
+            .iter()
+            .filter_map(|team| service.plan_store.plan_id_for_team(team)),
+    );
+    let mut pending = plans.clone();
+    let mut deadlines: std::collections::BTreeMap<String, u64> = std::collections::BTreeMap::new();
+    loop {
+        if *stop_rx.borrow() {
+            return;
+        }
+        if !clock_wake.subscribed {
+            if let Some(cron) = service.try_ext::<codeterm_service_core::CronState>() {
+                let clock = cron.lock().clock();
+                clock_wake.manual =
+                    clock.subscribe_advance(std::sync::Arc::downgrade(&clock_wake.listener));
+                clock_wake.subscribed = true;
+            }
+        }
+        if !pending.is_empty() {
+            let worker = service.clone();
+            let batch = std::mem::take(&mut pending);
+            match tokio::task::spawn_blocking(move || {
+                let Ok(now) = worker.curator_now() else {
+                    return None;
+                };
+                if let Err(error) = worker.remove_orphan_curator_crons(None) {
+                    log::error!("[curator] orphan cleanup: {error}");
                 }
-                None => (false, false),
-            };
-        let service = self.clone();
-        self.rt.spawn(async move {
-            let bootstrap = service.clone();
-            let mut plans = match tokio::task::spawn_blocking(move || {
-                curator_bootstrap_ids(&bootstrap.plan_store)
+                let mut updates = Vec::with_capacity(batch.len());
+                for id in batch {
+                    if let Err(error) = worker.reconcile_curator_id(&id, now) {
+                        #[cfg(test)]
+                        super::reconciliation::test_boundary::record_error(
+                            &worker,
+                            &id,
+                            &error.to_string(),
+                        );
+                        log::error!("[curator] reconcile {id}: {error}");
+                    }
+                    let deadline = match worker.plan_store.curator_authority_projection(&id) {
+                        Ok(projection) => Ok(projection
+                            .running
+                            .map(|run| run.started_at.saturating_add(CURATOR_TIMEOUT_MS))),
+                        Err(codeterm_service_core::service::plan::PlanError::NotFound) => Ok(None),
+                        Err(_) => Err(()),
+                    };
+                    updates.push((id, deadline));
+                }
+                Some((now, updates))
             })
             .await
             {
-                Ok(Ok(plans)) => plans,
-                Ok(Err(error)) => {
-                    log::error!("[curator] bootstrap read: {error}");
-                    return;
+                Ok(Some((now, updates))) => {
+                    for (id, deadline) in updates {
+                        match deadline {
+                            // Arm only strictly future deadlines; a passed deadline gets
+                            // one attempt and then waits for an event.
+                            Ok(Some(at)) if at > now => {
+                                deadlines.insert(id, at);
+                            }
+                            Ok(Some(_) | None) => {
+                                deadlines.remove(&id);
+                            }
+                            Err(()) => {}
+                        }
+                    }
                 }
+                Ok(None) => {}
                 Err(error) => {
-                    log::debug!("[curator] bootstrap: {error}");
-                    return;
+                    log::debug!("[curator] event reconciliation: {error}");
                 }
-            };
-            plans.extend(
-                service
-                    .try_ext::<codeterm_service_core::CronState>()
-                    .into_iter()
-                    .flat_map(|cron| {
-                        cron.lock()
-                            .list()
-                            .iter()
-                            .filter_map(|job| job.name.strip_prefix("curator:").map(str::to_owned))
-                            .collect::<Vec<_>>()
-                    }),
-            );
-            let teams: Vec<String> = service
-                .mux
-                .read()
-                .all_tabs()
-                .filter(|tab| tab.role_profile.as_deref() == Some("curator"))
-                .filter_map(|tab| tab.team_id.clone())
-                .collect();
-            plans.extend(
-                teams
-                    .iter()
-                    .filter_map(|team| service.plan_store.plan_id_for_team(team)),
-            );
-            let mut pending = plans.clone();
-            let mut deadlines: std::collections::BTreeMap<String, u64> =
-                std::collections::BTreeMap::new();
-            loop {
-                if !clock_subscribed {
-                    if let Some(cron) = service.try_ext::<codeterm_service_core::CronState>() {
-                        let clock = cron.lock().clock();
-                        manual_clock =
-                            clock.subscribe_advance(std::sync::Arc::downgrade(&clock_listener));
-                        clock_subscribed = true;
+            }
+            if *stop_rx.borrow() {
+                return;
+            }
+        }
+        let next_deadline = deadlines.values().copied().min();
+        if let Some(earliest) = next_deadline {
+            if let Ok(now) = service.curator_now() {
+                if now >= earliest {
+                    let due: Vec<String> = deadlines
+                        .iter()
+                        .filter(|(_, &at)| at <= now)
+                        .map(|(id, _)| id.clone())
+                        .collect();
+                    for id in due {
+                        deadlines.remove(&id);
+                        pending.insert(id);
                     }
+                    continue;
                 }
-                if !pending.is_empty() {
-                    let worker = service.clone();
-                    let batch = std::mem::take(&mut pending);
-                    match tokio::task::spawn_blocking(move || {
-                        let Ok(now) = worker.curator_now() else {
-                            return None;
-                        };
-                        if let Err(error) = worker.remove_orphan_curator_crons(None) {
-                            log::error!("[curator] orphan cleanup: {error}");
-                        }
-                        let mut updates = Vec::with_capacity(batch.len());
-                        for id in batch {
-                            if let Err(error) = worker.reconcile_curator_id(&id, now) {
-                                #[cfg(test)]
-                                super::reconciliation::test_boundary::record_error(
-                                    &worker,
-                                    &id,
-                                    &error.to_string(),
-                                );
-                                log::error!("[curator] reconcile {id}: {error}");
-                            }
-                            let deadline = match worker.plan_store.curator_authority_projection(&id)
-                            {
-                                Ok(projection) => Ok(projection
-                                    .running
-                                    .map(|run| run.started_at.saturating_add(CURATOR_TIMEOUT_MS))),
-                                Err(codeterm_service_core::service::plan::PlanError::NotFound) => {
-                                    Ok(None)
-                                }
-                                Err(_) => Err(()),
-                            };
-                            updates.push((id, deadline));
-                        }
-                        Some((now, updates))
-                    })
-                    .await
-                    {
-                        Ok(Some((now, updates))) => {
-                            for (id, deadline) in updates {
-                                match deadline {
-                                    // Arm only strictly future deadlines; a passed deadline gets
-                                    // one attempt and then waits for an event.
-                                    Ok(Some(at)) if at > now => {
-                                        deadlines.insert(id, at);
-                                    }
-                                    Ok(Some(_) | None) => {
-                                        deadlines.remove(&id);
-                                    }
-                                    Err(()) => {}
-                                }
-                            }
-                        }
-                        Ok(None) => {}
-                        Err(error) => {
-                            log::debug!("[curator] event reconciliation: {error}");
-                        }
-                    }
+            }
+        }
+        let received = match next_deadline {
+            None => {
+                tokio::select! {
+                    biased;
+                    _ = stop_rx.changed() => return,
+                    received = receiver.recv() => received,
                 }
-                let next_deadline = deadlines.values().copied().min();
-                if let Some(earliest) = next_deadline {
-                    if let Ok(now) = service.curator_now() {
-                        if now >= earliest {
+            }
+            Some(_) if clock_wake.manual => {
+                tokio::select! {
+                    biased;
+                    _ = stop_rx.changed() => return,
+                    received = receiver.recv() => received,
+                    _ = clock_wake.wake.notified() => {
+                        if let Ok(now) = service.curator_now() {
                             let due: Vec<String> = deadlines
                                 .iter()
                                 .filter(|(_, &at)| at <= now)
@@ -155,112 +175,129 @@ impl CuratorEventsExt for ServiceContext {
                                 deadlines.remove(&id);
                                 pending.insert(id);
                             }
-                            continue;
                         }
+                        continue;
                     }
-                }
-                let received = match next_deadline {
-                    None => receiver.recv().await,
-                    Some(_) if manual_clock => {
-                        tokio::select! {
-                            received = receiver.recv() => received,
-                            _ = clock_wake.notified() => {
-                                if let Ok(now) = service.curator_now() {
-                                    let due: Vec<String> = deadlines
-                                        .iter()
-                                        .filter(|(_, &at)| at <= now)
-                                        .map(|(id, _)| id.clone())
-                                        .collect();
-                                    for id in due {
-                                        deadlines.remove(&id);
-                                        pending.insert(id);
-                                    }
-                                }
-                                continue;
-                            }
-                        }
-                    }
-                    Some(earliest) => {
-                        let wait_ms = service
-                            .curator_now()
-                            .map(|now| earliest.saturating_sub(now))
-                            .unwrap_or(0);
-                        let wake_timer =
-                            tokio::time::sleep(std::time::Duration::from_millis(wait_ms));
-                        tokio::select! {
-                            received = receiver.recv() => received,
-                            _ = wake_timer => {
-                                if let Ok(now) = service.curator_now() {
-                                    let due: Vec<String> = deadlines
-                                        .iter()
-                                        .filter(|(_, &at)| at <= now)
-                                        .map(|(id, _)| id.clone())
-                                        .collect();
-                                    for id in due {
-                                        deadlines.remove(&id);
-                                        pending.insert(id);
-                                    }
-                                }
-                                continue;
-                            }
-                        }
-                    }
-                };
-                match received {
-                    Ok(event) => match event.event {
-                        SystemEvent::Generic { event_type, .. } if event_type == "plans-loaded" => {
-                            let bootstrap = service.clone();
-                            match tokio::task::spawn_blocking(move || {
-                                curator_bootstrap_ids(&bootstrap.plan_store)
-                            })
-                            .await
-                            {
-                                Ok(Ok(current)) => {
-                                    plans.extend(current);
-                                    pending.extend(plans.iter().cloned());
-                                }
-                                Ok(Err(error)) => {
-                                    log::error!("[curator] plan resync read: {error}")
-                                }
-                                Err(error) => log::debug!("[curator] plan resync: {error}"),
-                            }
-                        }
-                        SystemEvent::Generic { event_type, data }
-                            if event_type == "plan-changed"
-                                || event_type == "curator-reconcile" =>
-                        {
-                            if let Some(id) = data["plan_id"].as_str() {
-                                plans.insert(id.to_string());
-                                pending.insert(id.to_string());
-                            }
-                        }
-                        SystemEvent::MuxStateChanged
-                        | SystemEvent::TabClosed { .. }
-                        | SystemEvent::AgentStarted { .. }
-                        | SystemEvent::AgentIdle { .. }
-                        | SystemEvent::ConfigChanged { .. }
-                        | SystemEvent::ContributionsChanged { .. } => {
-                            pending.extend(plans.iter().cloned())
-                        }
-                        SystemEvent::Generic { event_type, .. }
-                            if event_type.starts_with("notification")
-                                || event_type == "cron-run-finished" =>
-                        {
-                            pending.extend(plans.iter().cloned())
-                        }
-                        SystemEvent::Generic { event_type, .. }
-                            if event_type == "provider-access-lost" =>
-                        {
-                            pending.extend(plans.iter().cloned())
-                        }
-                        _ => {}
-                    },
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                        pending.extend(plans.iter().cloned())
-                    }
-                    Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
                 }
             }
+            Some(earliest) => {
+                let wait_ms = service
+                    .curator_now()
+                    .map(|now| earliest.saturating_sub(now))
+                    .unwrap_or(0);
+                let wake_timer = tokio::time::sleep(std::time::Duration::from_millis(wait_ms));
+                tokio::select! {
+                    biased;
+                    _ = stop_rx.changed() => return,
+                    received = receiver.recv() => received,
+                    _ = wake_timer => {
+                        if let Ok(now) = service.curator_now() {
+                            let due: Vec<String> = deadlines
+                                .iter()
+                                .filter(|(_, &at)| at <= now)
+                                .map(|(id, _)| id.clone())
+                                .collect();
+                            for id in due {
+                                deadlines.remove(&id);
+                                pending.insert(id);
+                            }
+                        }
+                        continue;
+                    }
+                }
+            }
+        };
+        match received {
+            Ok(event) => match event.event {
+                SystemEvent::Generic { event_type, .. } if event_type == "plans-loaded" => {
+                    let bootstrap = service.clone();
+                    match tokio::task::spawn_blocking(move || {
+                        curator_bootstrap_ids(&bootstrap.plan_store)
+                    })
+                    .await
+                    {
+                        Ok(Ok(current)) => {
+                            plans.extend(current);
+                            pending.extend(plans.iter().cloned());
+                        }
+                        Ok(Err(error)) => {
+                            log::error!("[curator] plan resync read: {error}")
+                        }
+                        Err(error) => log::debug!("[curator] plan resync: {error}"),
+                    }
+                }
+                SystemEvent::Generic { event_type, data }
+                    if event_type == "plan-changed" || event_type == "curator-reconcile" =>
+                {
+                    if let Some(id) = data["plan_id"].as_str() {
+                        plans.insert(id.to_string());
+                        pending.insert(id.to_string());
+                    }
+                }
+                SystemEvent::MuxStateChanged
+                | SystemEvent::TabClosed { .. }
+                | SystemEvent::AgentStarted { .. }
+                | SystemEvent::AgentIdle { .. }
+                | SystemEvent::ConfigChanged { .. }
+                | SystemEvent::ContributionsChanged { .. } => pending.extend(plans.iter().cloned()),
+                SystemEvent::Generic { event_type, .. }
+                    if event_type.starts_with("notification")
+                        || event_type == "cron-run-finished" =>
+                {
+                    pending.extend(plans.iter().cloned())
+                }
+                SystemEvent::Generic { event_type, .. } if event_type == "provider-access-lost" => {
+                    pending.extend(plans.iter().cloned())
+                }
+                _ => {}
+            },
+            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                pending.extend(plans.iter().cloned())
+            }
+            Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+        }
+    }
+}
+
+impl CuratorEventsExt for ServiceContext {
+    #[cfg(any(test, feature = "test-support"))]
+    fn reconcile_curator_for_test(&self, id: &str, now: u64) {
+        self.reconcile_curator_id(id, now).unwrap();
+    }
+
+    fn start_curator_events(&self) -> Result<(), String> {
+        self.set_ext(CuratorTabs::default())
+            .map_err(|_| "Curator runtime could not be started".to_string())?;
+        let (shutdown, stop_rx, done_guard) =
+            codeterm_service_core::service::curator_runtime::CuratorEventShutdown::channel();
+        self.set_ext(shutdown)
+            .map_err(|_| "Curator runtime could not be started".to_string())?;
+        let receiver = self.events.subscribe();
+        let wake = std::sync::Arc::new(tokio::sync::Notify::new());
+        let listener: std::sync::Arc<dyn Fn() + Send + Sync> = {
+            let wake = wake.clone();
+            std::sync::Arc::new(move || wake.notify_one())
+        };
+        let (subscribed, manual) = match self.try_ext::<codeterm_service_core::CronState>() {
+            Some(cron) => {
+                let clock = cron.lock().clock();
+                (
+                    true,
+                    clock.subscribe_advance(std::sync::Arc::downgrade(&listener)),
+                )
+            }
+            None => (false, false),
+        };
+        let clock_wake = CuratorClockWake {
+            wake,
+            listener,
+            subscribed,
+            manual,
+        };
+        let service = self.clone();
+        self.rt.spawn(async move {
+            let _done = done_guard;
+            run_curator_event_loop(service, receiver, clock_wake, stop_rx).await;
         });
         Ok(())
     }
