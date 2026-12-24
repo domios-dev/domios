@@ -22,6 +22,7 @@ import {
   serializeCapsuleDraft,
   type CapsuleRegistry,
   type CapsuleSpan,
+  type ComposerCapsule,
 } from "./composerCapsules";
 
 export interface InlineAttachment {
@@ -83,6 +84,22 @@ export function handleCapsuleBeforeInput(el: HTMLTextAreaElement, event: globalT
   if (start !== el.selectionStart || end !== el.selectionEnd) el.setSelectionRange(start, end, el.selectionDirection ?? "none");
 }
 
+function preserveLiveUploads(
+  adopted: CapsuleRegistry,
+  current: CapsuleRegistry,
+  isUploading: (id: number) => boolean,
+): CapsuleRegistry {
+  let merged: Record<string, ComposerCapsule> | null = null;
+  for (const label of Object.keys(adopted)) {
+    const live = current[label];
+    if (live?.uploadId !== undefined && isUploading(live.uploadId)) {
+      merged ??= { ...adopted };
+      merged[label] = live;
+    }
+  }
+  return merged ?? adopted;
+}
+
 export function useComposerCapsules({ tabId, textareaRef, sinkRef, onError, keepTextInline = false, focusAttachments = true }: {
   tabId: string;
   textareaRef: RefObject<HTMLTextAreaElement | null>;
@@ -94,7 +111,10 @@ export function useComposerCapsules({ tabId, textareaRef, sinkRef, onError, keep
   const [raw, setRaw, draftStatus] = usePersistentDraft(`tab-session-chat-capsules:${tabId}`);
   const [registry, setRegistry] = useState(() => decodeCapsuleRegistry(raw));
   const registryRef = useRef<CapsuleRegistry>(registry);
-  registryRef.current = registry;
+  const tabIdRef = useRef(tabId);
+  const lastRawRef = useRef(raw);
+  const ownWritesRef = useRef<string[]>([]);
+  const isUploadingRef = useRef<(id: number) => boolean>(() => false);
   const onErrorRef = useRef(onError);
   onErrorRef.current = onError;
 
@@ -102,22 +122,48 @@ export function useComposerCapsules({ tabId, textareaRef, sinkRef, onError, keep
     if (next === registryRef.current) return;
     registryRef.current = next;
     setRegistry(next);
-    setRaw(encodeCapsuleRegistry(next));
+    const encoded = encodeCapsuleRegistry(next);
+    if (encoded !== lastRawRef.current) {
+      lastRawRef.current = encoded;
+      ownWritesRef.current.push(encoded);
+      if (ownWritesRef.current.length > 64) ownWritesRef.current.splice(0, ownWritesRef.current.length - 64);
+    }
+    setRaw(encoded);
   }, [setRaw]);
 
   useEffect(() => {
-    if (raw !== encodeCapsuleRegistry(registryRef.current)) {
+    if (tabIdRef.current !== tabId) {
+      tabIdRef.current = tabId;
+      ownWritesRef.current = [];
+      lastRawRef.current = raw;
       const next = decodeCapsuleRegistry(raw);
       registryRef.current = next;
       setRegistry(next);
+      return;
     }
-  }, [raw]);
+    const ownIndex = ownWritesRef.current.indexOf(raw);
+    if (ownIndex >= 0) {
+      ownWritesRef.current.splice(0, ownIndex + 1);
+      return;
+    }
+    if (raw === encodeCapsuleRegistry(registryRef.current)) {
+      ownWritesRef.current = [];
+      lastRawRef.current = raw;
+      return;
+    }
+    ownWritesRef.current = [];
+    lastRawRef.current = raw;
+    const next = preserveLiveUploads(decodeCapsuleRegistry(raw), registryRef.current, isUploadingRef.current);
+    registryRef.current = next;
+    setRegistry(next);
+  }, [raw, tabId]);
 
   const uploads = useComposerUploads({
     registry: () => registryRef.current, commit,
     draft: () => textareaRef.current?.value,
     insert: (capsule) => { const el = textareaRef.current; if (el) insertWithPadding(el, capsuleToken(capsule.label), focusAttachments); },
   });
+  isUploadingRef.current = uploads.isUploading;
   const clear = () => { uploads.clear(); commit(EMPTY_CAPSULES); };
 
   const insert = useCallback<InlineAttachmentSink>((items) => {
