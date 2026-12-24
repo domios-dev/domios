@@ -59,16 +59,22 @@ test("untokened echoes use the source append boundary even when the displayed or
 });
 
 test("a send never reconciles against another bound session or launch", () => {
-  for (const replacement of [
-    { sourceSessionId: "other-session", sessionBindingNonce: "own-launch" },
-    { sourceSessionId: "own-session", sessionBindingNonce: "other-launch" },
-  ]) {
-    const rotated = reduceTranscript(history, { kind: "delta", authority: replacement, range: null,
-      rows: [{ ...user("foreign"), correlationId: "send-a" }] }).state;
-    const result = projectTranscript(rotated, [send("send-a")]);
-    assert.deepEqual(result.pending.map((row) => row.id), ["send-a"]);
-    assert.equal(result.echoes.size, 0);
-  }
+  const otherSession = reduceTranscript(history, {
+    kind: "delta", authority: { sourceSessionId: "other-session", sessionBindingNonce: "own-launch" }, range: null,
+    rows: [{ ...user("foreign"), correlationId: "send-a" }],
+  }).state;
+  const sessionRotated = projectTranscript(otherSession, [send("send-a")]);
+  assert.equal(sessionRotated.echoes.size, 0);
+  assert.equal(sessionRotated.outside.has("send-a"), true, "send from unloaded earlier session stays outside");
+  assert.deepEqual(sessionRotated.pending, []);
+
+  const otherLaunch = reduceTranscript(history, {
+    kind: "delta", authority: { sourceSessionId: "own-session", sessionBindingNonce: "other-launch" }, range: null,
+    rows: [{ ...user("foreign"), correlationId: "send-a" }],
+  }).state;
+  const launchRotated = projectTranscript(otherLaunch, [send("send-a")]);
+  assert.equal(launchRotated.echoes.size, 0);
+  assert.deepEqual(launchRotated.pending.map((row) => row.id), ["send-a"]);
 });
 
 test("an inherited user row cannot be an appended echo", () => {
