@@ -161,7 +161,8 @@ fn collect_local_image_attachments(
             MessageSegment::Attachment { kind, path, .. }
                 if kind == "image" && !path.is_empty() =>
             {
-                if !seen.contains(&path) && std::fs::metadata(&path).is_ok_and(|meta| meta.is_file())
+                if !seen.contains(&path)
+                    && std::fs::metadata(&path).is_ok_and(|meta| meta.is_file())
                 {
                     seen.insert(path.clone());
                     out.push(ChatAttachment {
