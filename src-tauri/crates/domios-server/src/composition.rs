@@ -660,7 +660,7 @@ pub(crate) fn compose_observed(
     let platform_started = std::time::Instant::now();
     let startup_step = startup::StartupStep::logged("platform and server initialization");
 
-    let cli_install = startup::install_bundled_cli(service_state.shell.as_ref());
+    let cli_install = startup::install_bundled_cli(service_state.clone());
     let integrations = service::provider_hooks::ensure_integrations_for_all(
         &service_state.agent_registry,
         &states.config,
