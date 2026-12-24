@@ -114,8 +114,28 @@ export function curatorTabAttention(attention: TabAttention, loop: PlanControlLo
   const base = { ...attention, sleeping: false, starting: loop.running ? null : attention.starting };
   if (loop.suspended_reason) return {
     ...base,
-    curatorSchedule: { kind: "suspended", label: loop.suspended_reason === "waiting_on_human"
-      ? "Curator suspended: waiting on your answer" : `Curator suspended: ${loop.suspended_reason.replace(/_/g, " ")}` },
+    curatorSchedule: {
+      kind: "suspended",
+      label: loop.status_reason
+        ? `Curator suspended: ${loop.status_reason}`
+        : loop.suspended_reason === "waiting_on_human"
+          ? "Curator suspended: waiting on your answer"
+          : `Curator suspended: ${loop.suspended_reason.replace(/_/g, " ")}`,
+    },
+  };
+  if (!loop.running && loop.fallback_reason) return {
+    ...base,
+    curatorSchedule: {
+      kind: "suspended",
+      label: `Curator unavailable: ${loop.status_reason || loop.fallback_reason.replace(/_/g, " ")}`,
+    },
+  };
+  if (!loop.running && loop.next_at == null && loop.status_reason) return {
+    ...base,
+    curatorSchedule: {
+      kind: "suspended",
+      label: `Curator not scheduled: ${loop.status_reason}`,
+    },
   };
   if (!loop.running && loop.next_at != null && !loop.fallback_reason) return {
     ...base, starting: null,

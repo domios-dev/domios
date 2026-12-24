@@ -326,6 +326,7 @@ impl RuntimeRestartExt for ServiceContext {
                 }
                 self.schedule_session_persist_debounced();
                 self.emit_state_changed(MuxEmitCause::AgentRestart);
+                self.request_curator_reconcile_for_tab(tab_id);
                 if let Some(reason) = target_refusal {
                     return Err(RestartAttemptError::Failed {
                         outcome,

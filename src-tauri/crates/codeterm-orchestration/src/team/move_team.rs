@@ -202,10 +202,7 @@ fn publish_team_move_state(
         svc.emit_plan_changed(plan_id);
     }
     for plan_id in bound_plan_ids {
-        svc.events.publish_internal(
-            "curator-reconcile",
-            serde_json::json!({ "plan_id": plan_id }),
-        );
+        svc.request_curator_reconcile_plan(plan_id);
     }
 }
 

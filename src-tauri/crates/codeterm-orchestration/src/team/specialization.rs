@@ -182,5 +182,6 @@ pub fn revise_team_role_specialization_with(
     let actor = caller_label(caller);
     let result = store.revise_specialization(team_id, role, request, &actor, updated_at)?;
     svc.emit_state_changed(MuxEmitCause::Team);
+    svc.request_curator_reconcile_for_team(team_id);
     Ok(result)
 }

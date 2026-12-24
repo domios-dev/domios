@@ -279,6 +279,14 @@ fn publish_state(svc: &ServiceContext, tab: &str, session: &Session, lifecycle: 
         "agent-runtime-state",
         serde_json::json!({"tab_id":tab,"session_binding_nonce":context.binding_nonce,"state":value}),
     );
+    if lifecycle
+        && matches!(
+            value["state"].as_str(),
+            Some("loaded" | "unloaded" | "degraded")
+        )
+    {
+        svc.request_curator_reconcile_for_tab(tab);
+    }
     crate::service::provider_accounts::login_changed(svc, tab);
 }
 

@@ -141,6 +141,7 @@ impl ServiceContext {
             // The binding commit shuts this tab's tailer down, and chat reads
             // its authority from the tab record: no broadcast, no re-attach.
             self.emit_state_changed(MuxEmitCause::SessionBinding);
+            self.request_curator_reconcile_for_tab(tab_id);
             crate::service::provider_signals::refresh_auth(self, tab_id);
             let _ = crate::service::session_persist::persist_session_after_mutation(
                 self,

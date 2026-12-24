@@ -231,6 +231,9 @@ pub async fn list(
                     plan["owner"]["tab_id"] == owner || plan["owner"]["session_id"] == owner
                 });
             }
+            for plan in &mut plans {
+                state.svc.overlay_plan_summary_control_loop(plan);
+            }
             return Ok(Json(serde_json::json!({"plans":plans})));
         }
         Ok(Json(

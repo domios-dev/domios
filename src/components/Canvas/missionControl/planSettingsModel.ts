@@ -10,6 +10,8 @@ export interface PlanOversight {
   last_round_at: number | null;
   /** Set while the Curator is selected but the plain heartbeat runs in its place. */
   fallback_reason: string | null;
+  /** Daemon-computed reason when Curator has no scheduled round or is in fallback. */
+  status_reason?: string | null;
   paused: boolean;
   paused_at: number | null;
   pause_reason: string | null;
@@ -42,15 +44,24 @@ function nextIn(prefix: string, at: number | null, now: number, approximate: boo
 export function oversightLines(oversight: PlanOversight, now: number): OversightLine[] {
   if (oversight.mode === "off") return [{ tone: "muted", text: "Curator and Team reminders are off" }];
   if (oversight.paused) return [{ tone: "muted", text: "No rounds or reminders while the plan is paused" }];
-  if (oversight.suspended_reason) return [{ tone: "muted", text: suspensionLabel(oversight.suspended_reason) }];
+  if (oversight.suspended_reason) {
+    return [{ tone: "muted", text: oversight.status_reason || suspensionLabel(oversight.suspended_reason) }];
+  }
   if (oversight.mode === "curator" && oversight.fallback_reason) {
-    return [
-      { tone: "warning", text: `Curator unavailable, heartbeat running: ${oversight.fallback_reason}` },
-      { tone: "muted", text: nextIn("Next Curator retry", oversight.next_at, now, false) },
+    const detail = oversight.status_reason || oversight.fallback_reason;
+    const lines: OversightLine[] = [
+      { tone: "warning", text: `Curator unavailable, heartbeat running: ${detail}` },
     ];
+    if (oversight.next_at !== null) {
+      lines.push({ tone: "muted", text: nextIn("Next Curator retry", oversight.next_at, now, false) });
+    }
+    return lines;
   }
   if (oversight.mode === "curator") {
     if (oversight.running_round != null) return [{ tone: "green", text: `Round ${oversight.running_round} running` }];
+    if (oversight.next_at === null && oversight.status_reason) {
+      return [{ tone: "muted", text: oversight.status_reason }];
+    }
     const last = oversight.last_round_at === null ? "" : `, last round ${formatAge(oversight.last_round_at, now)}`;
     return [{ tone: "accent", text: `${nextIn("Next round", oversight.next_at, now, true)}${last}` }];
   }
@@ -61,10 +72,16 @@ export function oversightLines(oversight: PlanOversight, now: number): Oversight
 export function oversightSummary(oversight: PlanOversight, now: number): string {
   if (oversight.mode === "off") return "Off";
   if (oversight.paused) return "Paused";
-  if (oversight.suspended_reason) return suspensionLabel(oversight.suspended_reason);
+  if (oversight.suspended_reason) return oversight.status_reason || suspensionLabel(oversight.suspended_reason);
   if (oversight.running_round != null) return `Curator, round ${oversight.running_round} running`;
-  if (oversight.mode === "curator" && !oversight.fallback_reason) return `Curator, ${nextIn("next round", oversight.next_at, now, true)}`;
-  if (oversight.mode === "curator") return `Heartbeat fallback, ${nextIn("Curator retry", oversight.next_at, now, false)}`;
+  if (oversight.mode === "curator" && !oversight.fallback_reason) {
+    if (oversight.next_at === null && oversight.status_reason) return `Curator, ${oversight.status_reason}`;
+    return `Curator, ${nextIn("next round", oversight.next_at, now, true)}`;
+  }
+  if (oversight.mode === "curator") {
+    if (oversight.next_at === null) return `Heartbeat fallback: ${oversight.status_reason || oversight.fallback_reason}`;
+    return `Heartbeat fallback, ${nextIn("Curator retry", oversight.next_at, now, false)}`;
+  }
   return `Heartbeat every ${intervalLabel(oversight.heartbeat_interval_ms)}, ${nextIn("next", oversight.next_at, now, false)}`;
 }
 
@@ -74,6 +91,9 @@ export function suspensionLabel(reason: string): string {
     paused: "No rounds or reminders while the plan is paused",
     waiting_on_human: "Waiting for your answer: no rounds or reminders",
     complete: "Plan complete: no rounds or reminders",
+    not_approved: "Plan is not approved yet",
+    no_team: "Plan has no Team",
+    no_curator: "Team has no Curator role",
     loading: "Reading plan settings…",
     unavailable: "Plan settings are unavailable",
     disconnected: "Connect to Domios to read plan settings",

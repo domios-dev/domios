@@ -97,6 +97,9 @@ impl ServiceContext {
             &source(team, role)?,
             super::team_core::now_ms(),
         )?;
+        if changed {
+            self.request_curator_reconcile_for_team(team);
+        }
         Ok(json!({"state":if changed {"synced"} else {"unchanged"}, "team_id":team, "role":role}))
     }
 }

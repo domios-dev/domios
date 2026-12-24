@@ -24,6 +24,24 @@ pub fn request_round(state: &mut ControlLoop, eligible: bool, now: u64) -> Resul
     state.next_at = Some(now);
     Ok(())
 }
+
+pub fn request_round_clearing_fallback(
+    state: &mut ControlLoop,
+    eligible: bool,
+    now: u64,
+) -> Result<(), String> {
+    if !eligible || state.mode != ControlLoopMode::Curator {
+        return Err("Curator round is suspended or Curator mode is unavailable".into());
+    }
+    if state.running.is_some() || state.manual_run_requested {
+        return Err("Curator round is already running or requested".into());
+    }
+    state.fallback_reason = None;
+    state.schedule_error = None;
+    state.manual_run_requested = true;
+    state.next_at = Some(now);
+    Ok(())
+}
 #[cfg(test)]
 mod tests;
 
@@ -101,6 +119,7 @@ impl PlanStore {
             plan.control_loop.heartbeat_interval_secs = update.heartbeat_interval_secs;
             plan.control_loop.next_at = None;
             plan.control_loop.fallback_reason = None;
+            plan.control_loop.schedule_error = None;
             Ok(plan.control_loop.clone())
         })
     }
@@ -181,6 +200,7 @@ impl PlanStore {
             };
             plan.control_loop.consecutive_failures = 0;
             plan.control_loop.fallback_reason = None;
+            plan.control_loop.schedule_error = None;
             plan.control_loop.running = None;
             plan.control_loop.last_real_round_at = Some(now);
             plan.append_round(round.clone());
