@@ -1174,6 +1174,7 @@
     "Disable": "Отключить",
     "Disable nightly dreaming": "Отключить ночную обработку памяти",
     "Disable {name}": "Отключить: {name}",
+    "Disabled": "Отключено",
     "Disabled {name}.": "Сервер {name} отключён.",
     "Disabled — no automatic runs.": "Отключено. Автоматических запусков не будет.",
     "Disabling {name} is still pending.": "Отключение {name} ещё выполняется.",
