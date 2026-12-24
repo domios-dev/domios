@@ -56,8 +56,8 @@ function HarnessNote({ preview, providers, onInstallProvider }: { preview: Templ
           {installed.length === 1
             ? t("Needs {harnesses} · installed", { harnesses: installed[0] })
             : installed.length === 2
-              ? t("Needs {harnesses} · both installed", { harnesses: installed.join(t(" and ")) })
-              : t("Needs {harnesses} · all installed", { harnesses: installed.join(t(" and ")) })}
+              ? t("Needs {harnesses} · both installed", { harnesses: t("{first} and {second}", { first: installed[0], second: installed[1] }) })
+              : t("Needs {harnesses} · all installed", { harnesses: t("{items}, and {last}", { items: installed.slice(0, -1).join(", "), last: installed[installed.length - 1] }) })}
         </span>
       )}
       {absent.map((harness) => <span key={harness} className="inline-flex items-center gap-1.5">

@@ -234,7 +234,7 @@ describe("Property 2 & 3: shown UI translates in Russian while user data and sen
 
   it("composeSelectionAsk keeps the outbound agent prompt in English when Russian locale is active", () => {
     const prompt = composeSelectionAsk("Memory panel", "Settings", "Explain this value");
-    expect(prompt).toBe('Question about Memory panel:\n\nQuoted:\n> Settings\n\nExplain this value');
+    expect(prompt).toBe("Question about Memory panel:\nExplain this value\n\nQuoted:\n> Settings");
     expect(prompt).not.toContain("Настройки");
     expect(prompt).not.toContain("Память");
   });

@@ -28,10 +28,10 @@ export function planBadge(plan: PlanModel | null): PlanBadge | null {
 /** While sign-in is required the status is not what limits the plan, so the summary names only the sign-in. */
 function planState(plan: PlanModel): string {
   const unverified = unverifiedPlanNotice(plan.unverified)?.label;
-  if (plan.verifying) return t(" · {status} · verifying", { status: plan.status });
+  if (plan.verifying) return ` · ${t("{status} · verifying", { status: plan.status })}`;
   if (plan.unverified === "sign_in_required" && unverified) return ` · ${unverified.toLowerCase()}`;
   if (unverified) return ` · ${plan.status} · ${unverified.toLowerCase()}`;
-  return plan.stale ? t(" · {status} · stale", { status: plan.status }) : ` · ${plan.status}`;
+  return plan.stale ? ` · ${t("{status} · stale", { status: plan.status })}` : ` · ${plan.status}`;
 }
 
 export function accountTrayModel(account: AccountModel, plan: PlanModel | null) {
@@ -41,7 +41,7 @@ export function accountTrayModel(account: AccountModel, plan: PlanModel | null) 
       initial: accountInitials(identity),
       avatarUrl: accountAvatarUrl(account.identity.photo_url),
       badge: planBadge(plan),
-      plan: plan ? `${plan.authority === "admin" ? t("Admin · ") : ""}${capitalized(plan.plan)}${planState(plan)}` : t("Plan unavailable"),
+      plan: plan ? `${plan.authority === "admin" ? `${t("Admin")} · ` : ""}${capitalized(plan.plan)}${planState(plan)}` : t("Plan unavailable"),
       signInRequired: plan?.unverified === "sign_in_required",
       name: t("Account: {identity}", { identity }) };
   }

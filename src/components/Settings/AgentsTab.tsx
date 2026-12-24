@@ -349,8 +349,8 @@ function formatSuggestionProviderCopy(providerNames: string[]): string {
     : names.length === 1
       ? names[0]
       : names.length === 2
-        ? `${names[0]}${t(" and ")}${names[1]}`
-        : `${names.slice(0, -1).join(", ")}${t(" and ")}${names[names.length - 1]}`;
+        ? t("{first} and {second}", { first: names[0], second: names[1] })
+        : t("{items}, and {last}", { items: names.slice(0, -1).join(", "), last: names[names.length - 1] });
   return names.length > 1
     ? t("After some replies, {providers} draft your next message in the empty input. Press Tab or tap Use to edit it. Nothing is sent until you send it.", { providers: label })
     : t("After some replies, {provider} drafts your next message in the empty input. Press Tab or tap Use to edit it. Nothing is sent until you send it.", { provider: label });

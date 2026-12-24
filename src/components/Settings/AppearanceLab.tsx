@@ -337,7 +337,7 @@ function AppearanceLab({ config, open, showWallpaperOwn, state, panelRef, onProj
   );
   const previewTag = projectedLook && !closing && !justApplied && <p className="ct-appearance-try__tag" role="status">
     {comparing ? t("Comparing") : t("Previewing")}
-    <span>{comparing ? t(" · current look · Esc to exit") : t(" · not applied · Esc to exit")}</span>
+    <span>{comparing ? ` · ${t("current look · Esc to exit")}` : ` · ${t("not applied · Esc to exit")}`}</span>
   </p>;
   const controls = (
     <div id={controlsId} className="ct-appearance-lab" role="region" aria-label={controlsLabel}>
