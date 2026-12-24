@@ -12,17 +12,27 @@ import {
   observeDeliveryStatus,
   readChatSends,
 } from "./chatSendStore";
-import { deliveryState } from "./chatDeliveryModel";
+import {
+  canEditChatSend,
+  canRetryChatSend,
+  deliveryPresentation,
+  deliverySendForRow,
+  deliveryState,
+  isWaitingSend,
+  undeliveredSends,
+  type DeliverySend,
+  type HostSendLedger,
+} from "./chatDeliveryModel";
 import { chatSendRetention } from "./chatSendDurableModel";
 import { MemoryChatSendRepository } from "./chatSendRepository.testSupport";
 import { clearTranscriptWindows } from "./transcriptStore";
 import type { ChatBackfillResult, ChatStartResult, KnownChatWindow } from "./chatSessionAuthority";
 import type { ChatResumeResult } from "./chatResume";
 import { TERMINAL_VIEWER_RECONNECTED_EVENT } from "../../lib/terminalViewerEvents";
-import { DetachedUnresolvedSends } from "./DetachedUnresolvedSends";
-import type { ChatTranscriptRowContext } from "./ChatTranscriptRow";
+import { ChatTranscriptRow, type ChatTranscriptRowContext } from "./ChatTranscriptRow";
 import { ChatSetupState } from "./ChatSetupState";
-import { CHAT_BODY_NONE, chatBodyView } from "./chatBodyVisibility";
+import { CHAT_BODY_NONE, chatBodyView, chatRowVisible, preSnapshotDeliverySends } from "./chatBodyVisibility";
+import { sendsOfCurrentAttempt } from "./firstTurnLocalRows";
 import { AgentStateIndicator } from "./AgentStateIndicator";
 import { tabActivity } from "../../lib/tabActivity";
 import type { Tab } from "../../lib/types";
@@ -226,7 +236,7 @@ describe("multi-epoch paged chat history and retained bubbles", () => {
       sequence: 1,
       retained_from: 1,
     });
-    // Proven zero-write failed send from an unloaded earlier epoch: must keep Retry accessible in detachedUnresolvedEntries!
+    // Proven zero-write failed send from an unloaded earlier epoch: stays hidden at tail until codex-epoch-2 loads.
     addChatSend(tabId, {
       id: "old-codex-failed",
       correlationId: "old-codex-failed",
@@ -327,15 +337,32 @@ describe("multi-epoch paged chat history and retained bubbles", () => {
         sessionBindingNonce: currentNonce,
         active: true,
       });
+      const deliverySends = readChatSends(tabId);
       return createElement(
         "div",
         null,
         createElement("div", { "data-testid": "timeline-count" }, latest.enrichedMessages.length),
-        createElement(DetachedUnresolvedSends, {
-          entries: latest.detachedUnresolvedEntries,
-          deliverySends: readChatSends(tabId),
-          claimedSendIds: [],
-          rowContext,
+        ...latest.enrichedMessages.map((entry) => {
+          const deliverySend = deliverySendForRow(deliverySends, entry.msg);
+          const deliveryView = deliverySend ? deliveryPresentation(deliverySend, false) : undefined;
+          return createElement(ChatTranscriptRow, {
+            key: entry.msg.id,
+            entry,
+            reports: [],
+            asks: [],
+            deliverySend,
+            deliveryView,
+            deliveryBehindTurn: false,
+            selected: false,
+            joinNext: false,
+            selecting: false,
+            cursor: false,
+            streaming: false,
+            latestFailedToolCall: false,
+            forkable: false,
+            revertible: false,
+            context: rowContext,
+          });
         }),
       );
     }
@@ -346,7 +373,8 @@ describe("multi-epoch paged chat history and retained bubbles", () => {
     await act(async () => { root!.render(createElement(Harness)); });
     await act(async () => { await Promise.resolve(); });
 
-    // 1. Initial load fetches ONLY the last page: 0 backfill, 0 history_page, 0 leaked older user bubbles in timeline.
+    // 1. Initial load fetches ONLY the last page: 0 backfill, 0 history_page, 0 leaked older user bubbles in timeline,
+    //    and NO attention block covering the tail.
     expect(backfillCalls).toEqual([]);
     expect(historyPageCalls).toEqual([]);
     expect(latest.enrichedMessages).toHaveLength(100);
@@ -356,19 +384,12 @@ describe("multi-epoch paged chat history and retained bubbles", () => {
     expect(renderedIds).not.toContain("old-codex-failed");
     expect(renderedIds).not.toContain("old-codex-dismissed");
     expect(latest.allMessages.some((msg) => msg.id === "old-e3-unconfirmed" || msg.id === "old-codex-unconfirmed" || msg.id === "old-codex-failed")).toBe(false);
+    expect(host.querySelector('[data-testid="chat-unresolved-sends"]')).toBeNull();
+    expect(host.textContent).not.toContain("Earlier messages needing attention");
 
-    // P1-3: Proven failed send from unloaded earlier epoch stays accessible with Retry in the dedicated unresolved region!
-    const unresolvedRegion = host.querySelector('[data-testid="chat-unresolved-sends"]')!;
-    expect(unresolvedRegion).not.toBeNull();
-    const failedBubble = unresolvedRegion.querySelector('[data-message-id="old-codex-failed"]')!;
-    expect(failedBubble).not.toBeNull();
-    const trigger = failedBubble.querySelector<HTMLButtonElement>('[role="status"] button')!;
-    expect(trigger).not.toBeNull();
-    await act(async () => { trigger.click(); });
-    const retryBtn = [...document.querySelectorAll("button")].find((b) => b.textContent === "Retry");
-    expect(retryBtn).toBeDefined();
-    await act(async () => { retryBtn!.click(); });
-    expect(retriedIds).toEqual(["old-codex-failed"]);
+    // Hiding `old-codex-failed` at the tail never alters or confirms its failed delivery state.
+    const hiddenFailed = readChatSends(tabId).find((send) => send.id === "old-codex-failed")!;
+    expect(deliveryState(hiddenFailed)).toBe("failed");
 
     // P1-1: Evicted-boundary uncertain send with matching text 60s later in today's tail MUST NOT fabricate delivery!
     const unproven = readChatSends(tabId).find((send) => send.id === "old-unproven-uncertain")!;
@@ -393,7 +414,24 @@ describe("multi-epoch paged chat history and retained bubbles", () => {
     for (let step = 0; step < 6 && historyPageCalls.length < 3; step++) {
       await act(async () => { await latest.loadOlder(false); });
       await act(async () => { latest.revealReadRows(); });
+      if (historyPageCalls.length === 2 && !retriedIds.length) {
+        // Once codex-epoch-2 loads, `old-codex-failed` appears at its own chronological slot with working Retry!
+        const codexIds = latest.enrichedMessages.map(({ msg }) => msg.id);
+        const failedIdx = codexIds.indexOf("old-codex-failed");
+        const prevIdx = codexIds.indexOf("provider-session:1:1111111111111111:codex-a-11");
+        expect(failedIdx).toBeGreaterThan(prevIdx);
+        const failedBubble = host.querySelector('[data-message-id="old-codex-failed"]')!;
+        expect(failedBubble).not.toBeNull();
+        const trigger = failedBubble.querySelector<HTMLButtonElement>('[role="status"] button')!;
+        expect(trigger).not.toBeNull();
+        await act(async () => { trigger.click(); });
+        const retryBtn = [...document.querySelectorAll("button")].find((b) => b.textContent === "Retry");
+        expect(retryBtn).toBeDefined();
+        await act(async () => { retryBtn!.click(); });
+        expect(retriedIds).toEqual(["old-codex-failed"]);
+      }
     }
+    expect(retriedIds).toEqual(["old-codex-failed"]);
     expect(historyPageCalls).toEqual([
       "2:2222222222222222",
       "1:1111111111111111",
@@ -683,5 +721,434 @@ describe("multi-epoch paged chat history and retained bubbles", () => {
     const reconnectLoader = host.querySelector('.ct-deferred-loader[data-transition-state="present"][role="status"]');
     expect(reconnectLoader).not.toBeNull();
     expect(reconnectLoader!.getAttribute("aria-label")).toBe("Claude Code loading chat");
+  });
+
+  it("38 old unresolved sends (30 agent + 8 owner): newest messages fill the tail, fresh failed owner send stays reachable with Retry, and old sends appear only when their page loads", async () => {
+    const repo = new MemoryChatSendRepository();
+    __setChatSendRepositoryForTest(repo);
+    __setListenForTest(async () => () => {});
+
+    const tabId = "old-unresolved-38-tab";
+    const currentSession = "claude-current";
+    const currentNonce = "launch-today";
+    const today = BASE_MS;
+    const yesterday = BASE_MS - DAY_MS;
+    const tailRows = Array.from({ length: 12 }, (_, i) => turnPair("today", i, today + i * 5_000)).flat();
+    const yesterdayRows = Array.from({ length: 10 }, (_, i) => turnPair("yest", i, yesterday + i * 5_000)).flat();
+
+    __setInvokeForTest(async <T,>(command: string, args?: Record<string, unknown>) => {
+      if (command === "chat_start") {
+        const res: ChatStartResult = {
+          kind: "snapshot",
+          text: "",
+          subscription_id: String(args?.subscriptionId ?? "sub-38"),
+          source_session_id: currentSession,
+          session_binding_nonce: currentNonce,
+          offset: 400_000,
+          start_offset: 200_000,
+          offset_kind: "bytes",
+          cursor: JSON.stringify({ kind: "bytes", incarnation: "c38", offset: 400_000 }),
+          messages: tailRows,
+        };
+        return res as T;
+      }
+      if (command === "chat_backfill") {
+        const page: ChatBackfillResult = {
+          text: "",
+          source_session_id: currentSession,
+          session_binding_nonce: currentNonce,
+          start_offset: 0,
+          end_offset: 200_000,
+          offset_kind: "bytes",
+          older_lost: false,
+          messages: yesterdayRows,
+        };
+        return page as T;
+      }
+      if (command === "chat_send_status" || command === "chat_send_dismissals") return [] as T;
+      return {} as T;
+    });
+
+    await ensureChatSendTabHydrated(tabId);
+    // 30 old unconfirmed agent messages across weeks.
+    for (let i = 0; i < 30; i++) {
+      const sentAtMs = today - (20 - Math.floor(i / 2)) * DAY_MS - i * 1_000;
+      const wire = `<domios from="tab" label="Agent${i}">old routed update ${i}</domios>`;
+      await observeDeliveryStatus({
+        tab_id: tabId,
+        send_id: `tx-old-agent-${i}`,
+        correlationId: `old-agent-${i}`,
+        state: "submit_unconfirmed",
+        error: i % 3 === 0 ? "agent_turn_unanswered: ended" : null,
+        ledger_id: "old-ledger",
+        sequence: i + 1,
+        retained_from: 1,
+        system_send: { content: wire, sent_at_ms: sentAtMs },
+      });
+    }
+    // 8 old owner sends across several earlier sessions and days (including 1 from yesterday's unloaded page of currentSession).
+    for (let i = 0; i < 8; i++) {
+      const isYesterdayCurrent = i === 7;
+      const sentAtMs = isYesterdayCurrent ? yesterday + 4 * 5_000 + 2_500 : today - (12 - i) * DAY_MS;
+      const session = isYesterdayCurrent ? currentSession : `earlier-session-${i % 3}`;
+      const id = `old-owner-${i}`;
+      addChatSend(tabId, {
+        id,
+        correlationId: id,
+        content: `old owner message ${i}`,
+        sentAtMs,
+        echoBoundary: {
+          sourceSessionId: session,
+          sessionBindingNonce: `old-nonce-${i}`,
+          lastRowId: isYesterdayCurrent ? "yest-a-4" : `old-prev-${i}`,
+          endOffset: isYesterdayCurrent ? 50_000 : 1_000,
+        },
+      });
+      if (i % 2 === 0) {
+        failChatSendRequest(tabId, id, new Error("launch_ended_before_write"));
+      } else {
+        await observeDeliveryStatus({
+          tab_id: tabId,
+          send_id: `tx-old-owner-${i}`,
+          correlationId: id,
+          state: "submit_unconfirmed",
+          error: null,
+          ledger_id: "old-ledger",
+          sequence: 100 + i,
+          retained_from: 1,
+        });
+      }
+    }
+    // 1 fresh failed owner send at today's tail.
+    addChatSend(tabId, {
+      id: "fresh-failed-now",
+      correlationId: "fresh-failed-now",
+      content: "fresh send that just failed",
+      sentAtMs: today + 12 * 5_000,
+      echoBoundary: { sourceSessionId: currentSession, sessionBindingNonce: currentNonce, lastRowId: "today-a-11", endOffset: 400_000 },
+    });
+    failChatSendRequest(tabId, "fresh-failed-now", new Error("pty_unavailable"));
+
+    // Simulate reload so the 38 old sends are restored from storage, then re-add the fresh failed send as live.
+    const retriedIds: string[] = [];
+    const noop = () => {};
+    const rowContext: ChatTranscriptRowContext = {
+      tabId, promptAnswers: false, answeredInteractiveIds: new Set(),
+      handlers: { clipFor: () => null, partsFor: () => [], selectedFor: () => false, cursorFor: () => false, joinNextFor: () => false,
+        select: noop, rowMouseDown: noop, toggle: noop, range: noop, endRange: noop, quote: noop, ask: noop },
+      onContentLayout: noop, resolveTabName: () => undefined, resolvePeerName: () => undefined,
+      onOpenPlan: noop, resolvePlanRef: () => ({ title: "", planTitle: "", state: "loading", rawLabel: "", fullRef: "" }),
+      onRerunShellCommand: noop, onStopReminder: noop, onOpenJobs: noop, onFocusTab: noop,
+      onJumpToMessage: noop, onAnswerAsk: noop, deleteSend: noop,
+      retrySend: (sendId: string) => { retriedIds.push(sendId); },
+      forkFrom: noop, revertTo: noop,
+    };
+
+    let latest!: ReturnType<typeof useChatSession>;
+    function Harness() {
+      latest = useChatSession({ tabId, agentSessionId: currentSession, sessionBindingNonce: currentNonce, active: true });
+      const deliverySends = readChatSends(tabId);
+      return createElement("div", null, ...latest.enrichedMessages.map((entry) => {
+        const deliverySend = deliverySendForRow(deliverySends, entry.msg);
+        const deliveryView = deliverySend ? deliveryPresentation(deliverySend, false) : undefined;
+        return createElement(ChatTranscriptRow, {
+          key: entry.msg.id, entry, reports: [], asks: [], deliverySend, deliveryView,
+          deliveryBehindTurn: false, selected: false, joinNext: false, selecting: false, cursor: false,
+          streaming: false, latestFailedToolCall: false, forkable: false, revertible: false, context: rowContext,
+        });
+      }));
+    }
+
+    const host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    await act(async () => { root!.render(createElement(Harness)); });
+    await act(async () => { await Promise.resolve(); });
+
+    const shownIds = latest.enrichedMessages.map(({ msg }) => msg.id);
+    // All 24 newest tail rows + the 1 fresh failed owner send = 25 rows; ZERO of the 38 old unresolved sends!
+    expect(shownIds).toEqual([...tailRows.map((r) => r.id), "fresh-failed-now"]);
+    expect(host.querySelector('[data-testid="chat-unresolved-sends"]')).toBeNull();
+    expect(host.textContent).not.toContain("Earlier messages needing attention");
+
+    // Delivery state of all 38 hidden sends is untouched (never confirmed).
+    const allSends = readChatSends(tabId);
+    for (let i = 0; i < 30; i++) {
+      const s = allSends.find((item) => item.correlationId === `old-agent-${i}`)!;
+      expect(deliveryState(s)).toBe("uncertain");
+      expect(s.echo).toBeUndefined();
+    }
+    for (let i = 0; i < 8; i++) {
+      const s = allSends.find((item) => item.id === `old-owner-${i}`)!;
+      expect(deliveryState(s)).toBe(i % 2 === 0 ? "failed" : "uncertain");
+      expect(s.echo).toBeUndefined();
+    }
+
+    // Fresh failed owner send stays reachable at the tail with working Retry!
+    const freshSend = allSends.find((item) => item.id === "fresh-failed-now")!;
+    expect(canRetryChatSend(freshSend)).toBe(true);
+    const freshBubble = host.querySelector('[data-message-id="fresh-failed-now"]')!;
+    expect(freshBubble).not.toBeNull();
+    const trigger = freshBubble.querySelector<HTMLButtonElement>('[role="status"] button')!;
+    await act(async () => { trigger.click(); });
+    const retryBtn = [...document.querySelectorAll("button")].find((b) => b.textContent === "Retry");
+    expect(retryBtn).toBeDefined();
+    await act(async () => { retryBtn!.click(); });
+    expect(retriedIds).toEqual(["fresh-failed-now"]);
+
+    // When yesterday's page loads, ONLY yesterday's own old send (`old-owner-7`) appears at its own chronological slot.
+    await act(async () => { await latest.loadOlder(false); });
+    await act(async () => { latest.revealReadRows(); });
+    const afterIds = latest.enrichedMessages.map(({ msg }) => msg.id);
+    const idxPrev = afterIds.indexOf("yest-a-4");
+    const idxOld7 = afterIds.indexOf("old-owner-7");
+    const idxNext = afterIds.indexOf("yest-u-5");
+    expect(idxPrev).toBeGreaterThanOrEqual(0);
+    expect(idxOld7).toBe(idxPrev + 1);
+    expect(idxNext).toBe(idxOld7 + 1);
+    expect(canEditChatSend(readChatSends(tabId).find((item) => item.id === "old-owner-7")!)).toBe(true);
+    // Earlier-session sends stay hidden because their sessions are not loaded.
+    for (let i = 0; i < 7; i++) expect(afterIds).not.toContain(`old-owner-${i}`);
+  });
+
+  it("failed snapshot with 38 old unresolved sends shows the error state and hides all 38 old sends while keeping a just-sent message visible", async () => {
+    const repo = new MemoryChatSendRepository();
+    __setChatSendRepositoryForTest(repo);
+    __setListenForTest(async () => () => {});
+
+    const tabId = "failed-snapshot-38-tab";
+    const session = "claude-failed-snap";
+    const nonce = "launch-fail-snap";
+    const today = BASE_MS;
+
+    __setInvokeForTest(async <T,>(command: string) => {
+      if (command === "chat_start") throw new Error("Transcript store timed out");
+      if (command === "chat_send_status" || command === "chat_send_dismissals") return [] as T;
+      return {} as T;
+    });
+
+    // Seed 30 old agent + 8 old owner sends and persist them, then reload so they hydrate with restored: true.
+    await ensureChatSendTabHydrated(tabId);
+    for (let i = 0; i < 30; i++) {
+      const sentAtMs = today - (25 - Math.floor(i / 2)) * DAY_MS;
+      await observeDeliveryStatus({
+        tab_id: tabId, send_id: `tx-fs-agent-${i}`, correlationId: `fs-agent-${i}`,
+        state: "submit_unconfirmed", error: null, ledger_id: "old-ledger", sequence: i + 1, retained_from: 1,
+        system_send: { content: `<domios from="tab" label="Peer${i}">old msg ${i}</domios>`, sent_at_ms: sentAtMs },
+      });
+    }
+    for (let i = 0; i < 8; i++) {
+      const id = `fs-owner-${i}`;
+      addChatSend(tabId, { id, correlationId: id, content: `weeks-old owner ${i}`, sentAtMs: today - (10 - i) * DAY_MS });
+      if (i % 2 === 0) failChatSendRequest(tabId, id, new Error("launch_ended_before_write"));
+      else {
+        await observeDeliveryStatus({
+          tab_id: tabId, send_id: `tx-fs-owner-${i}`, correlationId: id,
+          state: "submit_unconfirmed", error: null, ledger_id: "old-ledger", sequence: 50 + i, retained_from: 1,
+        });
+      }
+    }
+    await Promise.resolve();
+    forgetChatSendsInMemory();
+    await ensureChatSendTabHydrated(tabId);
+
+    const readyTab = {
+      id: tabId, pty_id: "pty-fs", title: "FailedSnap", agent_type: "claude",
+      agent_session_id: session, session_binding_nonce: nonce, boot_stage: "agent_ready",
+      backing: { kind: "chat_backend", plugin_id: "claude", session_id: session },
+    } as unknown as Tab;
+
+    let latest!: ReturnType<typeof useChatSession>;
+    let visibleIds: string[] = [];
+    function Harness() {
+      latest = useChatSession({ tabId, agentSessionId: session, sessionBindingNonce: nonce, active: true });
+      const deliverySends = readChatSends(tabId);
+      const undelivered = sendsOfCurrentAttempt(undeliveredSends(deliverySends), readyTab.pty_id, readyTab.session_binding_nonce);
+      const preSnapshotSends = preSnapshotDeliverySends({
+        hasBoundSession: true,
+        attachmentState: latest.attachmentState,
+        attachmentPaused: false,
+        unavailable: latest.transcriptUnavailable,
+        localFirstTurnSends: [],
+        undelivered,
+      });
+      const setupView = chatBodyView({
+        snapshotReady: latest.snapshotReady,
+        hasHeldWindow: false,
+        hasPreSnapshotSends: preSnapshotSends.length > 0,
+        hasTranscript: latest.enrichedMessages.length > 0,
+        chatLoading: latest.loading,
+        unavailable: latest.transcriptUnavailable,
+        bootView: CHAT_BODY_NONE,
+        attachmentError: latest.attachmentState === "failed" ? latest.error : null,
+      });
+      const rendered = latest.enrichedMessages.filter(({ msg }) =>
+        chatRowVisible(msg, { setupView, snapshotReady: latest.snapshotReady, hasHeldWindow: false, attachmentState: latest.attachmentState, preSnapshotSends }),
+      );
+      visibleIds = rendered.map(({ msg }) => msg.id);
+      return createElement(
+        "div",
+        null,
+        ...rendered.map(({ msg }) => createElement("div", { key: msg.id, "data-message-id": msg.id }, msg.content)),
+        createElement(ChatSetupState, { visible: true, tab: readyTab, view: setupView, providerName: "Claude Code", onRetry: latest.retry, inLog: true }),
+      );
+    }
+
+    const host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    await act(async () => { root!.render(createElement(Harness)); });
+    await act(async () => { await Promise.resolve(); });
+
+    // Error state is visible and ZERO of the 38 old unresolved sends pose as the conversation!
+    expect(latest.attachmentState).toBe("failed");
+    expect(visibleIds).toEqual([]);
+    expect(host.querySelector('[data-testid="chat-recovery-error"]')).not.toBeNull();
+    expect(host.textContent).toContain("Chat didn't connect");
+    expect(host.querySelectorAll("[data-message-id]").length).toBe(0);
+
+    // Sending a fresh message right now keeps ONLY that message visible alongside the error state.
+    await act(async () => {
+      latest.addOptimistic("sent just now while offline", "just-now-send");
+    });
+    expect(visibleIds).toEqual(["just-now-send"]);
+    expect(host.querySelector('[data-message-id="just-now-send"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="chat-recovery-error"]')).not.toBeNull();
+  });
+
+  it("3 really queued sends + 38 old unresolved sends: the 3 queued stay visible at the tail and counted on Stop (running, stopped, compacting, after reload), none of the 38 does", async () => {
+    const repo = new MemoryChatSendRepository();
+    __setChatSendRepositoryForTest(repo);
+    __setListenForTest(async () => () => {});
+
+    const tabId = "queued-3-plus-38-tab";
+    const session = "claude-queued-3";
+    const nonce = "launch-q3";
+    const today = BASE_MS;
+    const tailRows = Array.from({ length: 8 }, (_, i) => turnPair("live", i, today + i * 5_000)).flat();
+    const compactingTailRows: NormalizedChatMessage[] = [
+      ...tailRows,
+      {
+        id: "cmp-boundary-live",
+        type: "system",
+        systemSubtype: "compact_boundary",
+        timelineMarker: { kind: "context_compaction" },
+        content: "Context compacted",
+        sourceSessionId: session,
+        timestamp: new Date(today + 9 * 5_000).toISOString(),
+      },
+    ];
+    let useCompactedRows = false;
+
+    const queuedStatuses = Array.from({ length: 3 }, (_, i) => ({
+      tab_id: tabId,
+      send_id: `tx-held-${i}`,
+      correlationId: `queued-live-${i}`,
+      state: "held" as const,
+      pending_reason: "held_active_turn",
+      error: null,
+      ledger_id: "live-ledger",
+      sequence: i + 1,
+      retained_from: 1,
+    }));
+
+    __setInvokeForTest(async <T,>(command: string, args?: Record<string, unknown>) => {
+      if (command === "chat_start") {
+        const res: ChatStartResult = {
+          kind: "snapshot",
+          text: "",
+          subscription_id: String(args?.subscriptionId ?? "sub-q3"),
+          source_session_id: session,
+          session_binding_nonce: nonce,
+          offset: 300_000,
+          start_offset: 150_000,
+          offset_kind: "bytes",
+          cursor: JSON.stringify({ kind: "bytes", incarnation: "q3", offset: 300_000 }),
+          messages: useCompactedRows ? compactingTailRows : tailRows,
+        };
+        return res as T;
+      }
+      if (command === "chat_send_status") return queuedStatuses as T;
+      if (command === "chat_send_dismissals") return [] as T;
+      return {} as T;
+    });
+
+    // Seed 38 old unresolved sends + 3 really queued sends, persist, and reload (simulating window reload).
+    await ensureChatSendTabHydrated(tabId);
+    for (let i = 0; i < 30; i++) {
+      const sentAtMs = today - (20 - Math.floor(i / 2)) * DAY_MS;
+      await observeDeliveryStatus({
+        tab_id: tabId, send_id: `tx-q38-agent-${i}`, correlationId: `q38-agent-${i}`,
+        state: "submit_unconfirmed", error: null, ledger_id: "old-ledger", sequence: i + 1, retained_from: 1,
+        system_send: { content: `<domios from="tab" label="Bot${i}">old ${i}</domios>`, sent_at_ms: sentAtMs },
+      });
+    }
+    for (let i = 0; i < 8; i++) {
+      const id = `q38-owner-${i}`;
+      addChatSend(tabId, {
+        id, correlationId: id, content: `old owner ${i}`, sentAtMs: today - (9 - i) * DAY_MS,
+        echoBoundary: { sourceSessionId: i < 4 ? "earlier-session" : session, sessionBindingNonce: "old-nonce", lastRowId: `old-row-${i}`, endOffset: 10_000 },
+      });
+      if (i % 2 === 0) failChatSendRequest(tabId, id, new Error("launch_ended_before_write"));
+      else {
+        await observeDeliveryStatus({
+          tab_id: tabId, send_id: `tx-q38-owner-${i}`, correlationId: id,
+          state: "submit_unconfirmed", error: null, ledger_id: "old-ledger", sequence: 60 + i, retained_from: 1,
+        });
+      }
+    }
+    for (let i = 0; i < 3; i++) {
+      const id = `queued-live-${i}`;
+      addChatSend(tabId, {
+        id, correlationId: id, content: `queued message ${i}`, sentAtMs: today + 10 * 5_000 + i * 1_000,
+        echoBoundary: { sourceSessionId: session, sessionBindingNonce: nonce, lastRowId: "live-a-7", endOffset: 300_000 },
+      });
+      await observeDeliveryStatus(queuedStatuses[i]);
+    }
+    await Promise.resolve();
+    forgetChatSendsInMemory();
+    await ensureChatSendTabHydrated(tabId);
+
+    const ledger: HostSendLedger = new Map(queuedStatuses.map((s) => [s.send_id, { state: s.state }]));
+    const restoredSends: readonly DeliverySend[] = readChatSends(tabId);
+    expect(restoredSends.every((s) => s.restored === true)).toBe(true);
+
+    // Counted on Stop in running, stopped/idle, and waiting states: always 3, never any of the 38 old sends!
+    for (const activityKind of ["working", "idle", "waiting-on-user"] as const) {
+      const counted = restoredSends.filter((s) => isWaitingSend(s, ledger, activityKind)).map((s) => s.id);
+      expect(counted).toEqual(["queued-live-0", "queued-live-1", "queued-live-2"]);
+    }
+
+    let latest!: ReturnType<typeof useChatSession>;
+    function Harness({ queueSendsBehindTurn }: { queueSendsBehindTurn: boolean }) {
+      latest = useChatSession({ tabId, agentSessionId: session, sessionBindingNonce: nonce, active: true, queueSendsBehindTurn });
+      return createElement("div", null, latest.enrichedMessages.length);
+    }
+
+    const host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+
+    // 1. Running chat after reload: the 3 queued sends sit at the tail; ZERO of the 38 old sends appear.
+    await act(async () => { root!.render(createElement(Harness, { queueSendsBehindTurn: true })); });
+    await act(async () => { await Promise.resolve(); });
+    expect(latest.enrichedMessages.slice(-3).map(({ msg }) => msg.id)).toEqual(["queued-live-0", "queued-live-1", "queued-live-2"]);
+    expect(latest.enrichedMessages.map(({ msg }) => msg.id)).toEqual([...tailRows.map((r) => r.id), "queued-live-0", "queued-live-1", "queued-live-2"]);
+
+    // 2. Stopped/idle chat after reload: the 3 held sends stay visible at the tail; ZERO of the 38 old sends appear.
+    await act(async () => { root!.render(createElement(Harness, { queueSendsBehindTurn: false })); });
+    await act(async () => { await Promise.resolve(); });
+    expect(latest.enrichedMessages.slice(-3).map(({ msg }) => msg.id)).toEqual(["queued-live-0", "queued-live-1", "queued-live-2"]);
+    expect(latest.enrichedMessages.some(({ msg }) => msg.id.startsWith("q38-"))).toBe(false);
+
+    // 3. Compacting chat after reload: the 3 held sends stay visible at the tail after the compaction boundary; ZERO of the 38 old sends appear.
+    useCompactedRows = true;
+    clearTranscriptWindows();
+    await act(async () => { root!.unmount(); });
+    root = createRoot(host);
+    await act(async () => { root!.render(createElement(Harness, { queueSendsBehindTurn: true })); });
+    await act(async () => { await Promise.resolve(); });
+    expect(latest.enrichedMessages.slice(-3).map(({ msg }) => msg.id)).toEqual(["queued-live-0", "queued-live-1", "queued-live-2"]);
+    expect(latest.enrichedMessages.some(({ msg }) => msg.id.startsWith("q38-"))).toBe(false);
   });
 });

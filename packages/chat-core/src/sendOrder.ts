@@ -352,7 +352,7 @@ function sendPrecedesWindow(
   if (hasBoundaryRow) return false;
   if (typeof window !== "number" && window.byteStart != null && boundary?.endOffset != null
     && boundary.endOffset >= window.byteStart) return false;
-  const at = send.echo?.timestampMs ?? send.sentAtMs;
+  const at = send.echo?.timestampMs ?? send.flowAtMs ?? send.sentAtMs;
   if (typeof window === "number") return at < window;
   if (window.startMs != null) return at < window.startMs;
   return window.untimed === true
@@ -360,8 +360,8 @@ function sendPrecedesWindow(
 }
 
 /** A recorded echo or exact claim outside the loaded window still hides its reconciled send.
- *  Proven failures and unresolved sends stay in `pending` (never `outside`), and those belonging
- *  to an unloaded window or epoch are flagged in `detachedUnresolved` for dedicated UI placement. */
+ *  Unresolved sends whose transcript page or epoch is not loaded are also placed in `outside`
+ *  so they stay hidden until their own page loads rather than splicing into unrelated history. */
 export function reconcileSends(
   sends: readonly ChatSend[],
   rows: readonly NormalizedChatMessage[],
@@ -369,15 +369,18 @@ export function reconcileSends(
   rowStarts: ReadonlyMap<string, number> = new Map(),
   windowStart: number | UnloadedHistoryWindow | null = null,
   hiddenByWindow?: (row: NormalizedChatMessage) => boolean,
-): { echoes: Map<string, SendEcho>; pending: ChatSend[]; outside: Set<string>; detachedUnresolved: Set<string> } {
+): { echoes: Map<string, SendEcho>; pending: ChatSend[]; outside: Set<string> } {
   const echoes = new Map<string, SendEcho>();
   const pending: ChatSend[] = [];
   const outside = new Set<string>();
-  const detachedUnresolved = new Set<string>();
   const claim = (send: ChatSend, index: number) => {
     const row = rows[index];
+    if (!send.held && hiddenByWindow?.(row)) {
+      if (send.delivered && !send.unconfirmed) echoes.set(send.id, sendEchoOf(row));
+      outside.add(send.id);
+      return;
+    }
     echoes.set(send.id, sendEchoOf(row));
-    if (send.delivered && !send.unconfirmed && hiddenByWindow?.(row)) outside.add(send.id);
   };
   const users = rows.flatMap((row, index) => (isUserAuthored(row) ? [index] : []));
   const loadedSessions = new Set<string>();
@@ -412,12 +415,12 @@ export function reconcileSends(
   const precedesCurrentWindow = (send: ChatSend, ownBoundary: SendEchoBoundary | undefined): boolean => {
     const liveUnbounded = send.echoBoundary == null && send.matchedRow == null && send.echo == null
       && !send.delivered && !send.uncertain && !send.unconfirmed && send.echoEligible !== false;
-    if (send.held || send.unconfirmed || liveUnbounded) return false;
+    if (send.held || liveUnbounded) return false;
     if (windowStart != null) {
       if (send.matchedRow != null && claimPrecedesWindow(send, authority, rows, windowStart, boundaryIndex)) return true;
       if (sendPrecedesWindow(send, ownBoundary, rows, windowStart, boundaryIndex)) return true;
     } else if (hasHistoryGap && ownBoundary == null && send.matchedRow == null && oldestOwnRowMs != null) {
-      const at = send.echo?.timestampMs ?? send.sentAtMs;
+      const at = send.echo?.timestampMs ?? send.flowAtMs ?? send.sentAtMs;
       if (at < oldestOwnRowMs) return true;
     }
     return false;
@@ -536,18 +539,20 @@ export function reconcileSends(
     const foreignSession = sendSession != null && authority?.sourceSessionId != null && sendSession !== authority.sourceSessionId;
     const ownBoundary = send.echoBoundary?.sourceSessionId === authority?.sourceSessionId ? send.echoBoundary : undefined;
     if (send.echoEligible === false) {
-      pending.push(send);
       if ((foreignSession && !send.held && !loadedSessions.has(sendSession!))
         || (!foreignSession && precedesCurrentWindow(send, ownBoundary))) {
-        detachedUnresolved.add(send.id);
+        outside.add(send.id);
+      } else {
+        pending.push(send);
       }
       continue;
     }
     if (send.neverWritten) {
-      pending.push(send);
       if ((foreignSession && !send.held && !loadedSessions.has(sendSession!))
         || (!foreignSession && precedesCurrentWindow(send, ownBoundary))) {
-        detachedUnresolved.add(send.id);
+        outside.add(send.id);
+      } else {
+        pending.push(send);
       }
       continue;
     }
@@ -587,11 +592,11 @@ export function reconcileSends(
           }
         }
       }
-      if ((send.delivered === true || send.echo != null) && !send.unconfirmed) {
+      if (!send.held && (!loadedSessions.has(boundarySession)
+        || ((send.delivered === true || send.echo != null) && !send.unconfirmed))) {
         outside.add(send.id);
       } else {
         pending.push(send);
-        if (!send.held && !loadedSessions.has(boundarySession)) detachedUnresolved.add(send.id);
       }
       continue;
     }
@@ -639,17 +644,18 @@ export function reconcileSends(
         claim(send, byBoundary);
         continue;
       }
-      pending.push(send);
-      if (precedesCurrentWindow(send, ownBoundary)) detachedUnresolved.add(send.id);
+      if (precedesCurrentWindow(send, ownBoundary)) outside.add(send.id);
+      else pending.push(send);
       continue;
     }
     if (send.echoBoundary && !deliveredWithoutRow
       && send.echoBoundary.sessionBindingNonce !== authority?.sessionBindingNonce) {
       if (!send.echo) {
-        pending.push(send);
-        if (precedesCurrentWindow(send, ownBoundary)) detachedUnresolved.add(send.id);
+        if (precedesCurrentWindow(send, ownBoundary)) outside.add(send.id);
+        else pending.push(send);
       } else if (send.unconfirmed) {
-        open.push(send);
+        if (precedesCurrentWindow(send, ownBoundary)) outside.add(send.id);
+        else open.push(send);
       } else if (precedesCurrentWindow(send, ownBoundary)) {
         outside.add(send.id);
       }
@@ -660,10 +666,14 @@ export function reconcileSends(
       continue;
     }
     // Persisted echo not found in Pass 1 (its row is outside the loaded window or gone).
-    if (send.unconfirmed) open.push(send);
-    else if (precedesCurrentWindow(send, ownBoundary)) outside.add(send.id);
+    if (send.unconfirmed) {
+      if (precedesCurrentWindow(send, ownBoundary)) outside.add(send.id);
+      else open.push(send);
+    } else if (precedesCurrentWindow(send, ownBoundary)) {
+      outside.add(send.id);
+    }
   }
-  if (open.length === 0) return { echoes, pending, outside, detachedUnresolved };
+  if (open.length === 0) return { echoes, pending, outside };
   const candidates = users.filter((index) => !recorded.has(index));
   const { claims, pendingIds } = matchedOptimisticEchoes(
     open.map((send) => ({
@@ -685,15 +695,10 @@ export function reconcileSends(
   for (const send of open) {
     if (!waiting.has(send.id)) continue;
     const ownBoundary = send.echoBoundary?.sourceSessionId === authority?.sourceSessionId ? send.echoBoundary : undefined;
-    const isSettled = send.delivered === true || send.echo != null || send.matchedRow != null;
-    if (isSettled && precedesCurrentWindow(send, ownBoundary)) {
-      outside.add(send.id);
-    } else {
-      pending.push(send);
-      if (precedesCurrentWindow(send, ownBoundary)) detachedUnresolved.add(send.id);
-    }
+    if (precedesCurrentWindow(send, ownBoundary)) outside.add(send.id);
+    else pending.push(send);
   }
-  return { echoes, pending, outside, detachedUnresolved };
+  return { echoes, pending, outside };
 }
 
 /** Reconciles un-echoed retained sends against deferred archived-epoch rows loaded on scroll-up.
@@ -800,4 +805,63 @@ export function reconcileArchivedSends(
     }
   }
   return echoes;
+}
+
+/** Selects unresolved sends that belong in a loaded archived-epoch slice so they appear
+ *  at their own chronological place once that epoch loads, without splicing into unrelated epochs. */
+export function archivedPendingSendsForRows(
+  sends: readonly ChatSend[],
+  archivedRows: readonly NormalizedChatMessage[],
+  outside: ReadonlySet<string>,
+  echoes: ReadonlyMap<string, SendEcho>,
+  hasOlderInPage: boolean,
+): ChatSend[] {
+  if (sends.length === 0 || archivedRows.length === 0 || outside.size === 0) return [];
+  const sessions = new Set<string>();
+  const oldestBySession = new Map<string, number>();
+  let oldestMs: number | null = null;
+  let newestMs: number | null = null;
+  let boundaryIndex: BoundaryIndex | undefined;
+  for (const row of archivedRows) {
+    if (row.inheritedFromSessionId != null) continue;
+    const session = rowSessionId(row);
+    const at = timestampMs(row.timestamp);
+    if (at != null) {
+      if (oldestMs == null || at < oldestMs) oldestMs = at;
+      if (newestMs == null || at > newestMs) newestMs = at;
+    }
+    if (session) {
+      sessions.add(session);
+      if (at != null) {
+        const prev = oldestBySession.get(session);
+        if (prev == null || at < prev) oldestBySession.set(session, at);
+      }
+    }
+  }
+  const result: ChatSend[] = [];
+  for (const send of sends) {
+    if (!outside.has(send.id) || echoes.has(send.id)) continue;
+    if (send.delivered === true && !send.unconfirmed) continue;
+    const sendSession = send.matchedRow?.source.source_session_id ?? send.echoBoundary?.sourceSessionId ?? null;
+    const sendAt = send.flowAtMs ?? send.sentAtMs;
+    if (sendSession != null) {
+      if (!sessions.has(sendSession)) continue;
+      if (hasOlderInPage) {
+        const lastRowId = send.echoBoundary?.lastRowId;
+        if (lastRowId != null) {
+          boundaryIndex ??= buildBoundaryIndex(archivedRows);
+          if (resolveBoundaryRowIndex(archivedRows, boundaryIndex, sendSession, lastRowId) != null) {
+            result.push(send);
+            continue;
+          }
+        }
+        const sessionOldest = oldestBySession.get(sendSession);
+        if (sessionOldest != null && sendAt < sessionOldest) continue;
+      }
+      result.push(send);
+    } else if (oldestMs != null && newestMs != null && sendAt >= oldestMs && sendAt <= newestMs) {
+      result.push(send);
+    }
+  }
+  return result;
 }

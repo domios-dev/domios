@@ -94,12 +94,18 @@ export function useChatHistoryGaps(windowKey: string,
       return earlierMessageLabel(page.entries.length - page.revealed, page.next != null);
     }
   }, [pages]);
-  const project = useCallback((entries: EnrichedChatEntry[], hiddenIds?: ReadonlySet<string>) => entries.flatMap(entry => {
+  const project = useCallback((
+    entries: EnrichedChatEntry[],
+    hiddenIds?: ReadonlySet<string>,
+    pendingForSlice?: (slice: readonly EnrichedChatEntry[], hasOlder: boolean) => EnrichedChatEntry[],
+  ) => entries.flatMap(entry => {
     const page = pages.get(entry.msg.id);
     if (!page) return [entry];
+    const hasOlder = page.revealed < page.entries.length || page.next != null;
     const visible = page.entries.slice(-page.revealed);
     const filtered = hiddenIds?.size ? visible.filter(item => !hiddenIds.has(item.msg.id)) : visible;
-    return page.revealed < page.entries.length || page.next ? [entry, ...filtered] : filtered;
+    const withPending = pendingForSlice ? pendingForSlice(filtered, hasOlder) : filtered;
+    return hasOlder ? [entry, ...withPending] : withPending;
   }), [pages]);
   const load = async (message: NormalizedChatMessage, signal: AbortSignal): Promise<number> => {
     if (!loadPage || signal.aborted || inFlight.current.get(message.id) === signal) return 0;

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { reconcileArchivedSends, type ChatSend } from "./sendOrder";
+import { archivedPendingSendsForRows, reconcileArchivedSends, type ChatSend } from "./sendOrder";
 import { createTranscriptState, projectTranscript, reduceTranscript } from "./transcript";
 import type { NormalizedChatMessage } from "./types";
 
@@ -18,7 +18,7 @@ function msg(
   return { id, type, content, timestamp: new Date(atMs).toISOString(), ...extra };
 }
 
-test("settled sends from unloaded pages/epochs stay outside, while unresolved sends stay pending in detachedUnresolved and reconcile only on exact evidence", () => {
+test("settled and unresolved sends from unloaded pages/epochs stay outside until their page loads, and reconcile only on exact evidence", () => {
   const day1 = BASE_MS - 3 * DAY_MS;
   const day2 = BASE_MS - 2 * DAY_MS;
   const day3Old = BASE_MS - DAY_MS;
@@ -83,7 +83,7 @@ test("settled sends from unloaded pages/epochs stay outside, while unresolved se
       uncertain: true,
       echoBoundary: { sourceSessionId: "claude-epoch-3", sessionBindingNonce: "launch-day3", lastRowId: "claude-prev", endOffset: 10_000 },
     },
-    // Proven failed send from yesterday's unloaded page: MUST NOT land in outside, stays pending + detachedUnresolved.
+    // Proven failed send from yesterday's unloaded page: stays outside until yesterday's page loads.
     {
       id: "send-day3-failed",
       content: "failed yesterday",
@@ -91,7 +91,7 @@ test("settled sends from unloaded pages/epochs stay outside, while unresolved se
       echoEligible: false,
       echoBoundary: { sourceSessionId: "claude-epoch-3", sessionBindingNonce: "launch-day3", lastRowId: "claude-prev", endOffset: 12_000 },
     },
-    // Proven failed send from an unloaded earlier epoch: MUST NOT land in outside, stays pending + detachedUnresolved.
+    // Proven failed send from an unloaded earlier epoch: stays outside until codex-epoch-2 loads.
     {
       id: "send-day2-failed",
       content: "failed codex epoch",
@@ -109,21 +109,19 @@ test("settled sends from unloaded pages/epochs stay outside, while unresolved se
     },
   ];
 
-  // 1. On initial tail load: settled archived send is in outside; failed & uncertain sends from unloaded windows/epochs
-  //    stay in pending (never losing Retry / Edit and resend) and are flagged in detachedUnresolved (never spliced into history).
+  // 1. On initial tail load: settled AND unresolved sends from unloaded windows/epochs stay in outside
+  //    (never covering the tail and never spliced into scrolled history); live tail send stays pending.
   const tail = projectTranscript(state, sends);
-  assert.deepEqual([...tail.outside], ["send-day1-settled"]);
   assert.deepEqual(
-    [...tail.detachedUnresolved].sort(),
-    ["send-day2-codex", "send-day2-failed", "send-day3-failed", "send-day3-old-page"],
+    [...tail.outside].sort(),
+    ["send-day1-settled", "send-day2-codex", "send-day2-failed", "send-day3-failed", "send-day3-old-page"],
   );
-  assert.equal(tail.pending.some((s) => s.id === "send-day3-failed"), true);
-  assert.equal(tail.pending.some((s) => s.id === "send-day2-failed"), true);
-  assert.equal(tail.pending.some((s) => s.id === "send-live-tail"), true);
-  assert.equal(tail.detachedUnresolved.has("send-live-tail"), false);
+  assert.deepEqual(tail.pending.map((s) => s.id), ["send-live-tail"]);
+  assert.equal(tail.rows.some((r) => ["send-day2-codex", "send-day2-failed", "send-day3-failed", "send-day3-old-page"].includes(r.id)), false);
+  assert.equal(tail.rows.at(-1)?.id, "send-live-tail");
 
   // 2. Backfilling yesterday's page loads `claude-prev` -> exact durable boundary reconciles `send-day3-old-page`,
-  //    and `send-day3-failed` leaves detachedUnresolved to sit in its loaded conversation context.
+  //    and `send-day3-failed` leaves outside to sit at its own chronological slot in yesterday's page.
   const backfilled = reduceTranscript(state, {
     kind: "backfill",
     authority: currentAuthority,
@@ -137,11 +135,14 @@ test("settled sends from unloaded pages/epochs stay outside, while unresolved se
   const afterBackfill = projectTranscript(backfilled, sends);
   assert.equal(afterBackfill.echoes.get("send-day3-old-page")?.timestampMs, day3Old + 1_500);
   assert.equal(afterBackfill.pending.some((send) => send.id === "send-day3-old-page"), false);
-  assert.equal(afterBackfill.detachedUnresolved.has("send-day3-failed"), false);
-  assert.equal(afterBackfill.detachedUnresolved.has("send-day2-codex"), true);
-  assert.equal(afterBackfill.detachedUnresolved.has("send-day2-failed"), true);
+  assert.equal(afterBackfill.outside.has("send-day3-failed"), false);
+  assert.equal(afterBackfill.pending.some((send) => send.id === "send-day3-failed"), true);
+  assert.equal(afterBackfill.rows.indexOf(afterBackfill.rows.find((r) => r.id === "send-day3-failed")!) < afterBackfill.rows.findIndex((r) => r.id === "today-u1"), true);
+  assert.equal(afterBackfill.outside.has("send-day2-codex"), true);
+  assert.equal(afterBackfill.outside.has("send-day2-failed"), true);
 
-  // 3. Loading deferred archived epoch with proven session ownership & durable `codex-prev` boundary reconciles `send-day2-codex`.
+  // 3. Loading deferred archived epoch with proven session ownership & durable `codex-prev` boundary reconciles `send-day2-codex`,
+  //    and `archivedPendingSendsForRows` surfaces `send-day2-failed` only inside its own loaded epoch.
   const codexArchivedPage: NormalizedChatMessage[] = [
     msg("provider-session:1:0011223344556677:codex-prev", "assistant", "prior codex reply", day2 - 2_000, { sourceSessionId: "codex-epoch-2" }),
     msg("provider-session:1:0011223344556677:codex-u1", "user", "check codex diff", day2 + 900, { sourceSessionId: "codex-epoch-2" }),
@@ -151,6 +152,9 @@ test("settled sends from unloaded pages/epochs stay outside, while unresolved se
   assert.equal(archivedEchoes.get("send-day2-codex")?.timestampMs, day2 + 900);
   assert.equal(archivedEchoes.has("send-day2-failed"), false);
   assert.equal(archivedEchoes.has("send-live-tail"), false);
+  const allEchoes = new Map([...afterBackfill.echoes, ...archivedEchoes]);
+  const codexPending = archivedPendingSendsForRows(sends, codexArchivedPage, afterBackfill.outside, allEchoes, false);
+  assert.deepEqual(codexPending.map((s) => s.id), ["send-day2-failed"]);
 });
 
 test("P1-1: never fabricates delivery from timestamps when an uncertain send's boundary is evicted, backward, intervened, or fuzzy", () => {
@@ -527,4 +531,91 @@ test("P2: a previously reconciled same-launch sibling never blocks a later queue
   assert.equal(singleYesResult.echoes.has("send-A"), true);
   assert.equal(singleYesResult.echoes.has("send-B"), false, "distinct-row ownership prevents B from stealing A's row");
   assert.deepEqual(singleYesResult.pending.map((s) => s.id), ["send-B"]);
+});
+
+test("38 old unresolved sends (30 agent + 8 owner) stay outside the tail while fresh failed and really queued sends stay at the tail", () => {
+  const today = BASE_MS;
+  const tailState = reduceTranscript(createTranscriptState(), {
+    kind: "snapshot",
+    authority: currentAuthority,
+    range: { start: 800_000, end: 900_000 },
+    rows: [
+      msg("live-u1", "user", "latest question 1", today),
+      msg("live-a1", "assistant", "latest answer 1", today + 2_000),
+      msg("live-u2", "user", "latest question 2", today + 5_000),
+      msg("live-a2", "assistant", "latest answer 2", today + 7_000),
+    ],
+  }).state;
+
+  // 30 old unconfirmed agent sends across 3 weeks (mix of boundary-less routed uncertain and host-doubted unconfirmed).
+  const oldAgentSends: ChatSend[] = Array.from({ length: 30 }, (_, index) => {
+    const sentAtMs = today - (21 - Math.floor(index / 2)) * DAY_MS - index * 60_000;
+    const hostDoubted = index % 3 === 0;
+    return {
+      id: `old-agent-${index}`,
+      correlationId: `old-agent-${index}`,
+      content: `<domios from="tab" label="Worker${index}">old routed update ${index}</domios>`,
+      sentAtMs,
+      flowAtMs: sentAtMs,
+      routed: true,
+      uncertain: !hostDoubted,
+      unconfirmed: hostDoubted,
+      ...(index % 4 === 0 ? {
+        echoBoundary: { sourceSessionId: `earlier-epoch-${index % 3}`, sessionBindingNonce: `old-nonce-${index}`, lastRowId: `old-row-${index}` },
+      } : {}),
+    };
+  });
+
+  // 8 old owner sends across several earlier sessions and days (mix of failed, uncertain, and host-doubted).
+  const oldOwnerSends: ChatSend[] = Array.from({ length: 8 }, (_, index) => {
+    const sentAtMs = today - (10 - index) * DAY_MS;
+    const isEarlierSession = index < 4;
+    const session = isEarlierSession ? `earlier-owner-session-${index % 2}` : currentAuthority.sourceSessionId;
+    const kind = index % 3;
+    return {
+      id: `old-owner-${index}`,
+      correlationId: `old-owner-${index}`,
+      content: `old owner message ${index}`,
+      sentAtMs,
+      flowAtMs: sentAtMs,
+      ...(kind === 0 ? { echoEligible: false } : kind === 1 ? { uncertain: true } : { unconfirmed: true }),
+      echoBoundary: { sourceSessionId: session, sessionBindingNonce: `old-launch-${index}`, lastRowId: `old-owner-prev-${index}`, endOffset: 10_000 * (index + 1) },
+    };
+  });
+
+  // 1 fresh failed owner send + 3 really queued (held) owner sends at the tail.
+  const freshFailed: ChatSend = {
+    id: "fresh-failed-owner",
+    correlationId: "fresh-failed-owner",
+    content: "just failed now",
+    sentAtMs: today + 10_000,
+    flowAtMs: today + 10_000,
+    echoEligible: false,
+    echoBoundary: { sourceSessionId: currentAuthority.sourceSessionId, sessionBindingNonce: currentAuthority.sessionBindingNonce, lastRowId: "live-a2", endOffset: 900_000 },
+  };
+  const queuedSends: ChatSend[] = Array.from({ length: 3 }, (_, index) => ({
+    id: `queued-${index}`,
+    correlationId: `queued-${index}`,
+    content: `queued follow up ${index}`,
+    sentAtMs: today + 11_000 + index * 1_000,
+    flowAtMs: today + 11_000 + index * 1_000,
+    neverWritten: true,
+    held: true,
+    echoBoundary: { sourceSessionId: currentAuthority.sourceSessionId, sessionBindingNonce: currentAuthority.sessionBindingNonce, lastRowId: "live-a2", endOffset: 900_000 },
+  }));
+
+  const projection = projectTranscript(tailState, [...oldAgentSends, ...oldOwnerSends, freshFailed, ...queuedSends]);
+  const oldIds = [...oldAgentSends, ...oldOwnerSends].map((s) => s.id);
+  for (const id of oldIds) {
+    assert.equal(projection.outside.has(id), true, `${id} must be outside the tail window`);
+    assert.equal(projection.echoes.has(id), false, `hiding ${id} must not confirm delivery`);
+  }
+  assert.deepEqual(
+    projection.pending.map((s) => s.id),
+    ["fresh-failed-owner", "queued-0", "queued-1", "queued-2"],
+  );
+  assert.deepEqual(
+    projection.rows.map((r) => r.id),
+    ["live-u1", "live-a1", "live-u2", "live-a2", "fresh-failed-owner", "queued-0", "queued-1", "queued-2"],
+  );
 });
