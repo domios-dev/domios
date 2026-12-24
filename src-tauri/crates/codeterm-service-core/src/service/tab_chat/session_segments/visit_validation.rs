@@ -1,7 +1,13 @@
 use crate::multiplexer::types::ContextEpochArchive;
-use crate::service::tab_chat::registry::is_sha256_hex;
 use crate::service::ServiceContext;
 use codeterm_types::agent::delivery::SourceRecord;
+
+fn is_sha256_hex(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
 
 fn verify_jsonl_digest(
     svc: &ServiceContext,

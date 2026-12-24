@@ -226,55 +226,6 @@ impl ChatSendLedger {
             }
         }
     }
-
-    pub(crate) fn restore_delivered_without_row(&self, claim: &SendRowClaim) {
-        {
-            let mut state = self.state.lock();
-            if let Some(status) = state.by_id.get(&claim.send_id) {
-                if status.tab_id != claim.tab_id || status.correlation_id != claim.client_token {
-                    return;
-                }
-                if status.state != ChatSendState::Sent {
-                    Self::mark_sent(&mut state, &claim.send_id);
-                }
-                return;
-            }
-        }
-        let receipt = super::super::pending_delivery_payloads::user_sends::continuity::UserSendReceipt {
-            send_id: claim.send_id.clone(),
-            tab_id: claim.tab_id.clone(),
-            client_token: claim.client_token.clone(),
-            ledger_sequence: claim.ledger_sequence,
-            state: super::super::pending_delivery_payloads::user_sends::continuity::ReceiptState::Delivered,
-            reason: None,
-            queue_edit: None,
-            provider_id: None,
-            session_id: None,
-        };
-        self.restore_user_receipt(&receipt);
-    }
-
-    pub(crate) fn payload_for_send(
-        &self,
-        send_id: &str,
-    ) -> Option<(String, crate::agent::provider::TurnEvidenceNormalization)> {
-        let state = self.state.lock();
-        let payload = state.payload_by_id.get(send_id)?.clone();
-        let normalization = state
-            .turn_normalization_by_id
-            .get(send_id)
-            .copied()
-            .unwrap_or_default();
-        Some((payload, normalization))
-    }
-
-    pub(crate) fn has_matched_row(&self, send_id: &str) -> bool {
-        self.state
-            .lock()
-            .by_id
-            .get(send_id)
-            .is_some_and(|status| status.matched_row.is_some())
-    }
 }
 
 pub(crate) fn delivered_turn_confirmations(

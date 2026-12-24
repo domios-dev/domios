@@ -61,14 +61,13 @@ impl super::super::ServiceContext {
     pub(crate) fn restore_durable_user_statuses(&self, tab_id: &str) -> Result<(), String> {
         self.bind_user_send_owner();
         let store = &self.pending_delivery_payloads.user_sends;
-        let receipts = store.receipts(tab_id)?;
-        let claims = store.source_claims(tab_id)?;
-        let records = store.records(tab_id)?;
-        for receipt in &receipts {
-            self.chat_send_ledger.restore_user_receipt(receipt);
+        for receipt in store.receipts(tab_id)? {
+            self.chat_send_ledger.restore_user_receipt(&receipt);
         }
-        self.restore_source_claims(tab_id, &receipts, &records, claims)?;
-        for record in records {
+        for claim in store.source_claims(tab_id)? {
+            self.chat_send_ledger.restore_source_claim(&claim);
+        }
+        for record in store.records(tab_id)? {
             self.chat_send_ledger.restore_user_record(&record);
             if record.state == UserSendState::Queued
                 && !record.is_person_message()

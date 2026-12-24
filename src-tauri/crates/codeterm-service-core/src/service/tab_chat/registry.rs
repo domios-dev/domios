@@ -148,13 +148,6 @@ fn source_file_identity(path: &Path, held_offset: u64) -> io::Result<SourceFileI
     })
 }
 
-pub(crate) fn is_sha256_hex(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
-}
-
 pub fn durable_file_identity(path: &Path) -> io::Result<DurableFileId> {
     Ok(source_file_identity(path, 0)?.durable_file_id())
 }

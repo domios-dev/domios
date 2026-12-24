@@ -256,19 +256,13 @@ export function applyDeliveryStatus(send: DeliverySend, status: ChatSendStatus, 
       : nextStatus.state === "written" ? observedAtMs : undefined;
   const startedTurn = send.startedTurn || (nextStatus.state === "written" && !nextStatus.pending_reason);
   const startedAfterStop = send.startedAfterStop || nextStatus.pending_reason === SENDING_AFTER_STOP;
-  // A new daemon ledger that keeps a send delivered without a JSONL matched_row rejected the old incarnation.
-  const dropStaleJsonlMatch = nextStatus.state === "delivered"
-    && nextStatus.matched_row == null
-    && send.matchedRow?.source.record.kind === "jsonl"
-    && send.status?.ledger_id != null
-    && send.status.ledger_id !== nextStatus.ledger_id;
   return {
     ...send,
     ...(nextStatus.state === "failed" && nextStatus.error === "user_cancelled_queued_send" ? { dismissed: true } : {}),
     ...(send.wasHeld || nextStatus.state === "held" ? { wasHeld: true } : {}),
     ...(startedTurn ? { startedTurn: true } : {}),
     ...(startedAfterStop ? { startedAfterStop: true } : {}),
-    matchedRow: nextStatus.matched_row ?? (dropStaleJsonlMatch ? undefined : send.matchedRow),
+    matchedRow: nextStatus.matched_row ?? send.matchedRow,
     status: nextStatus,
     requestFailed: false,
     ...(send.requestError !== undefined || nextStatus.state === "failed"

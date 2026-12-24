@@ -17,7 +17,7 @@ const deliveredStatus = (
   sendId: string,
   token: string,
   sequence: number,
-  matchedRow?: MatchedRow,
+  matchedRow: MatchedRow,
 ): ChatSendStatus => ({
   tab_id: "tab",
   send_id: sendId,
@@ -27,120 +27,72 @@ const deliveredStatus = (
   retained_from: 1,
   error: null,
   correlationId: token,
-  ...(matchedRow ? { matched_row: matchedRow } : {}),
+  matched_row: matchedRow,
 });
 
-test("1.25.0 salted receipt after a restart shows one bubble once whether upgraded or without a matched row", () => {
+test("claim whose incarnation differs from the loaded row shows one bubble once", () => {
   const at = 1_800_000_000_000;
   const salted125 = "a".repeat(64);
   const durableV1 = "b".repeat(64);
-  const transcript = reduceTranscript(createTranscriptState(), {
+  const rows: NormalizedChatMessage[] = [
+    { id: "prev", type: "assistant", content: "ready", timestamp: String(at - 1000), sourceSessionId: "sess-1" },
+    {
+      id: "rec-100-0",
+      type: "user",
+      content: "hello after restart",
+      timestamp: String(at + 5),
+      sourceSessionId: "sess-1",
+      sourceRecord: { kind: "jsonl", incarnation: durableV1, record_start: 100, record_row: 0 },
+    },
+    { id: "reply", type: "assistant", content: "done", timestamp: String(at + 1000), sourceSessionId: "sess-1" },
+  ];
+
+  // With recorded echo across a restarted launch (new sessionBindingNonce): outsideClaimedRecordSpace allows echo match.
+  const restartedTranscript = reduceTranscript(createTranscriptState(), {
     kind: "snapshot",
     authority: { sourceSessionId: "sess-1", sessionBindingNonce: "boot-2-nonce" },
     range: null,
-    rows: [
-      { id: "prev", type: "assistant", content: "ready", timestamp: String(at - 1000), sourceSessionId: "sess-1" },
-      {
-        id: "rec-100-0",
-        type: "user",
-        content: "hello after restart",
-        timestamp: String(at + 5),
-        sourceSessionId: "sess-1",
-        sourceRecord: { kind: "jsonl", incarnation: durableV1, record_start: 100, record_row: 0 },
-      },
-      { id: "reply", type: "assistant", content: "done", timestamp: String(at + 1000), sourceSessionId: "sess-1" },
-    ],
+    rows,
   }).state;
-
-  const baseSend: DeliverySend = applyDeliveryStatus(
+  const withEcho: DeliverySend = applyDeliveryStatus(
     {
       id: "bubble-1",
       correlationId: "tok-1",
       content: "hello after restart",
       sentAtMs: at,
+      echo: { content: "hello after restart", timestampMs: at + 5 },
       echoBoundary: { sourceSessionId: "sess-1", sessionBindingNonce: "boot-1-nonce", lastRowId: "prev", endOffset: 100 },
     },
     deliveredStatus("boot-1-ledger", "tx-1", "tok-1", 1, jsonlMatch("sess-1", salted125, 100)),
   );
+  assert.equal(deliveryState(withEcho), "delivered");
+  const projectedWithEcho = projectTranscript(restartedTranscript, deliveryProjectionSends([withEcho]));
+  assert.deepEqual(projectedWithEcho.rows.map(row => row.id), ["prev", "rec-100-0", "reply"]);
+  assert.deepEqual(projectedWithEcho.pending, []);
 
-  // Case A: daemon re-proved the claim and returned durableV1.
-  const upgraded = applyDeliveryStatus(
-    baseSend,
-    deliveredStatus("boot-2-ledger", "tx-1", "tok-1", 1, jsonlMatch("sess-1", durableV1, 100)),
-  );
-  assert.equal(deliveryState(upgraded), "delivered");
-  assert.deepEqual(upgraded.matchedRow, jsonlMatch("sess-1", durableV1, 100));
-  const projectedUpgraded = projectTranscript(transcript, deliveryProjectionSends([upgraded]));
-  assert.deepEqual(projectedUpgraded.rows.map(row => row.id), ["prev", "rec-100-0", "reply"]);
-  assert.deepEqual(projectedUpgraded.pending, []);
-
-  // Case B: daemon could not re-prove (e.g. payload cleaned up after complete) and kept delivered without matched_row.
-  const withoutRow = applyDeliveryStatus(
-    baseSend,
-    deliveredStatus("boot-2-ledger", "tx-1", "tok-1", 1, undefined),
-  );
-  assert.equal(deliveryState(withoutRow), "delivered");
-  assert.equal(withoutRow.matchedRow, undefined);
-  const projectedWithoutRow = projectTranscript(transcript, deliveryProjectionSends([withoutRow]));
-  assert.deepEqual(projectedWithoutRow.rows.map(row => row.id), ["prev", "rec-100-0", "reply"]);
-  assert.deepEqual(projectedWithoutRow.pending, []);
-});
-
-test("1.25.0 salted receipt with a replaced file stays delivered without duplicating or stealing a new row", () => {
-  const at = 1_800_000_000_000;
-  const salted125 = "a".repeat(64);
-  const replacedDurable = "c".repeat(64);
-  const transcript = reduceTranscript(createTranscriptState(), {
+  // Without a prior echo under the same launch binding: outsideClaimedRecordSpace falls back to ordinary echo matching.
+  const sameLaunchTranscript = reduceTranscript(createTranscriptState(), {
     kind: "snapshot",
-    authority: { sourceSessionId: "sess-1", sessionBindingNonce: "boot-2-nonce" },
+    authority: { sourceSessionId: "sess-1", sessionBindingNonce: "boot-1-nonce" },
     range: null,
-    rows: [
-      {
-        id: "new-row",
-        type: "user",
-        content: "fresh prompt in replaced file",
-        timestamp: String(at + 5000),
-        sourceSessionId: "sess-1",
-        sourceRecord: { kind: "jsonl", incarnation: replacedDurable, record_start: 0, record_row: 0 },
-      },
-    ],
+    rows,
   }).state;
-
-  const priorSend: DeliverySend = applyDeliveryStatus(
+  const withoutEcho: DeliverySend = applyDeliveryStatus(
     {
-      id: "old-bubble",
-      correlationId: "tok-old",
-      content: "old prompt before replacement",
+      id: "bubble-2",
+      correlationId: "tok-2",
+      content: "hello after restart",
       sentAtMs: at,
-      echoBoundary: { sourceSessionId: "sess-1", sessionBindingNonce: "boot-1-nonce", lastRowId: null, endOffset: 0 },
+      echoBoundary: { sourceSessionId: "sess-1", sessionBindingNonce: "boot-1-nonce", lastRowId: "prev", endOffset: 100 },
     },
-    deliveredStatus("boot-1-ledger", "tx-old", "tok-old", 1, jsonlMatch("sess-1", salted125, 0)),
+    deliveredStatus("boot-1-ledger", "tx-2", "tok-2", 1, jsonlMatch("sess-1", salted125, 100)),
   );
-  const afterRestart = applyDeliveryStatus(
-    priorSend,
-    deliveredStatus("boot-2-ledger", "tx-old", "tok-old", 1, undefined),
-  );
-  assert.equal(deliveryState(afterRestart), "delivered");
-  assert.equal(afterRestart.matchedRow, undefined);
-
-  const newSend: DeliverySend = applyDeliveryStatus(
-    {
-      id: "new-bubble",
-      correlationId: "tok-new",
-      content: "fresh prompt in replaced file",
-      sentAtMs: at + 4990,
-      echoBoundary: { sourceSessionId: "sess-1", sessionBindingNonce: "boot-2-nonce", lastRowId: null, endOffset: 0 },
-    },
-    deliveredStatus("boot-2-ledger", "tx-new", "tok-new", 2, jsonlMatch("sess-1", replacedDurable, 0)),
-  );
-
-  const projected = projectTranscript(transcript, deliveryProjectionSends([afterRestart, newSend]));
-  assert.deepEqual(projected.rows.map(row => row.id), ["old-bubble", "new-row"]);
-  assert.equal(projected.rows.filter(row => row.content === "old prompt before replacement").length, 1);
-  assert.equal(projected.rows.filter(row => row.content === "fresh prompt in replaced file").length, 1);
+  const projectedWithoutEcho = projectTranscript(sameLaunchTranscript, deliveryProjectionSends([withoutEcho]));
+  assert.deepEqual(projectedWithoutEcho.rows.map(row => row.id), ["prev", "rec-100-0", "reply"]);
+  assert.deepEqual(projectedWithoutEcho.pending, []);
 });
 
-test("two 1.25.0 salted sends with equal text each show one bubble once after restart", () => {
+test("two sends with equal text whose incarnations differ from loaded rows each show one bubble once", () => {
   const at = 1_800_000_000_000;
   const salted125 = "a".repeat(64);
   const durableV1 = "b".repeat(64);
@@ -172,44 +124,30 @@ test("two 1.25.0 salted sends with equal text each show one bubble once after re
     rows,
   }).state;
 
-  const firstBefore = applyDeliveryStatus(
+  const first = applyDeliveryStatus(
     {
       id: "b1",
       correlationId: "tok-1",
       content: "ping",
       sentAtMs: at,
+      echo: { content: "ping", timestampMs: at + 10 },
       echoBoundary: { sourceSessionId: "sess-1", sessionBindingNonce: "boot-1-nonce", lastRowId: "prev", endOffset: 100 },
     },
     deliveredStatus("boot-1-ledger", "tx-1", "tok-1", 1, jsonlMatch("sess-1", salted125, 100)),
   );
-  const secondBefore = applyDeliveryStatus(
+  const second = applyDeliveryStatus(
     {
       id: "b2",
       correlationId: "tok-2",
       content: "ping",
       sentAtMs: at + 1000,
+      echo: { content: "ping", timestampMs: at + 1010 },
       echoBoundary: { sourceSessionId: "sess-1", sessionBindingNonce: "boot-1-nonce", lastRowId: "a1", endOffset: 200 },
     },
     deliveredStatus("boot-1-ledger", "tx-2", "tok-2", 2, jsonlMatch("sess-1", salted125, 200)),
   );
 
-  // Both re-proved to their exact durable offsets.
-  const firstUpgraded = applyDeliveryStatus(
-    firstBefore,
-    deliveredStatus("boot-2-ledger", "tx-1", "tok-1", 1, jsonlMatch("sess-1", durableV1, 100)),
-  );
-  const secondUpgraded = applyDeliveryStatus(
-    secondBefore,
-    deliveredStatus("boot-2-ledger", "tx-2", "tok-2", 2, jsonlMatch("sess-1", durableV1, 200)),
-  );
-  const projectedUpgraded = projectTranscript(transcript, deliveryProjectionSends([firstUpgraded, secondUpgraded]));
-  assert.deepEqual(projectedUpgraded.rows.map(row => row.id), ["prev", "rec-100-0", "a1", "rec-200-0", "a2"]);
-  assert.deepEqual(projectedUpgraded.pending, []);
-
-  // Even without daemon matched_row, each matches its own row once without duplicating.
-  const firstNoRow = applyDeliveryStatus(firstBefore, deliveredStatus("boot-2-ledger", "tx-1", "tok-1", 1, undefined));
-  const secondNoRow = applyDeliveryStatus(secondBefore, deliveredStatus("boot-2-ledger", "tx-2", "tok-2", 2, undefined));
-  const projectedNoRow = projectTranscript(transcript, deliveryProjectionSends([firstNoRow, secondNoRow]));
-  assert.deepEqual(projectedNoRow.rows.map(row => row.id), ["prev", "rec-100-0", "a1", "rec-200-0", "a2"]);
-  assert.deepEqual(projectedNoRow.pending, []);
+  const projected = projectTranscript(transcript, deliveryProjectionSends([first, second]));
+  assert.deepEqual(projected.rows.map(row => row.id), ["prev", "rec-100-0", "a1", "rec-200-0", "a2"]);
+  assert.deepEqual(projected.pending, []);
 });
