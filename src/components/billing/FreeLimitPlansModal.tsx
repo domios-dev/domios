@@ -15,6 +15,7 @@ import { billingFailureToast } from "../Settings/accountFailureToast";
 import { usePurchaseIntent } from "./usePurchaseIntent";
 import { usePurchasesEnabled } from "./purchaseSwitch";
 import { CommunityKeysNotice } from "../shared/CommunityLinks";
+import { t } from "../../i18n";
 
 function PlansModal({ limit, max, detail, onClose, onUpgrade, catalog }: {
   limit: FreeLimitKey;
@@ -37,7 +38,7 @@ function PlansModal({ limit, max, detail, onClose, onUpgrade, catalog }: {
   const [refusedAsSubscribed, setRefusedAsSubscribed] = useState(false);
   const purchase = usePurchaseIntent({
     account,
-    billing: { plan: billing.plan, planLoad: billing.planLoad, upgrade: (planKey) => onUpgrade(planKey).then(() => null, (failure: unknown) => failure ?? new Error("Checkout did not start")) },
+    billing: { plan: billing.plan, planLoad: billing.planLoad, upgrade: (planKey) => onUpgrade(planKey).then(() => null, (failure: unknown) => failure ?? new Error(t("Checkout did not start"))) },
     catalog: offers,
     subscriptionPlan,
     ready: !signedIn || desktopBilling.subscription !== null,
@@ -52,7 +53,7 @@ function PlansModal({ limit, max, detail, onClose, onUpgrade, catalog }: {
   const subscribed = subscriptionPlan ?? (refusedAsSubscribed ? "already_subscribed" : null);
   const manage = async () => {
     const failure = await billing.manage();
-    if (failure) publishNotice(billingFailureToast(failure, "managing your subscription", billing.plan?.status, () => manage()));
+    if (failure) publishNotice(billingFailureToast(failure, t("managing your subscription"), billing.plan?.status, () => manage()));
   };
   const done = useRef<HTMLButtonElement>(null);
   useEffect(() => { if (intent.kind === "owned") done.current?.focus(); }, [intent.kind]);
@@ -65,7 +66,7 @@ function PlansModal({ limit, max, detail, onClose, onUpgrade, catalog }: {
         <span className="grid h-[34px] w-[34px] place-items-center rounded-full bg-[color-mix(in_srgb,var(--ct-green)_13%,transparent)] text-[var(--ct-green)]">
           <Check size={18} aria-hidden="true" />
         </span>
-        <h2 id={titleId} className="m-0 text-base font-semibold">You already have {name}.</h2>
+        <h2 id={titleId} className="m-0 text-base font-semibold">{t("You already have {name}.", { name })}</h2>
         <p id={descriptionId} className="m-0 text-xs text-[var(--ct-muted-fg)]">
           This limit doesn’t apply to your account. Carry on where you were.
         </p>

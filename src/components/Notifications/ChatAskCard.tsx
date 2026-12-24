@@ -14,6 +14,7 @@ import {
   notificationTone,
 } from "../../lib/notifyLevels";
 import { levelIcon } from "./levelIcon";
+import { t } from "../../i18n";
 
 interface Props {
   notification: Notification;
@@ -113,6 +114,8 @@ export function ChatAskCard({ notification, onAnswer, fontScale }: Props) {
     </>
   );
 
+  const [sendingBefore, sendingAfter] = t("Sending {choice}…").split("{choice}");
+  const [answeredBefore, answeredAfter] = t("Answered {choice}").split("{choice}");
   return (
     <div className="mb-3 w-full max-w-4xl min-w-0 mx-auto">
       <div
@@ -132,7 +135,7 @@ export function ChatAskCard({ notification, onAnswer, fontScale }: Props) {
           <button
             type="button"
             aria-expanded={expanded}
-            aria-label={`${expanded ? "Hide" : "Show"} message — ${name}`}
+            aria-label={expanded ? t("Hide message — {name}", { name }) : t("Show message — {name}", { name })}
             onClick={() => setExpanded(!expanded)}
             className="flex w-full min-w-0 items-center gap-2 px-3 py-2 text-left transition-colors hover:brightness-110"
             style={{ color: "var(--ct-fg)" }}
@@ -165,11 +168,11 @@ export function ChatAskCard({ notification, onAnswer, fontScale }: Props) {
             className="border-t px-3 py-2 text-[11px]"
             style={{ ...edge, color: "var(--ct-muted-fg)" }}
           >
-            Sending <strong className="font-medium" style={{ color: "var(--ct-fg)" }}>{state.chosen}</strong>…
+            {sendingBefore}<strong className="font-medium" style={{ color: "var(--ct-fg)" }}>{state.chosen}</strong>{sendingAfter}
           </div>
         )}
         {state.error && (
-          <InlineErrorNotice error={state.error} operation="answering this question" blocking />
+          <InlineErrorNotice error={state.error} operation={t("answering this question")} blocking />
         )}
         {state.phase === "resolved" ? (
           <div
@@ -193,10 +196,11 @@ export function ChatAskCard({ notification, onAnswer, fontScale }: Props) {
               style={{ color: "var(--ct-green)" }}
             />
             <span className="min-w-0 break-words">
-              Answered{" "}
+              {answeredBefore}
               <strong className="font-medium" style={{ color: "var(--ct-fg)" }}>
                 {state.chosen}
               </strong>
+              {answeredAfter}
             </span>
           </div>
         ) : state.phase === "submit_unconfirmed" ? (

@@ -23,6 +23,7 @@ import { MachineIdentityPopover } from "./MachineIdentityEditor";
 import { MachineName } from "./MachineName";
 import type { CanvasAccount, CanvasCloud } from "./MeshCanvas";
 import type { MeshMachineRow } from "./meshMachineListModel";
+import { t } from "../../i18n";
 
 const TONE_CLASS: Record<MachineTone, string> = {
   ok: "ct-mesh-tone--ok",
@@ -193,7 +194,7 @@ export function MeshMachineListRow({
   const menuItems: DropdownMenuEntry[] = [];
   if (row.canOpen) {
     menuItems.push({
-      label: row.isCloud ? "Open details" : row.isThisMachine ? "Open details" : "Switch to",
+      label: row.isCloud ? t("Open details") : row.isThisMachine ? t("Open details") : t("Switch to"),
       icon: <SlidersHorizontal size={13} aria-hidden="true" />,
       onClick: activatePrimary,
     });
@@ -202,7 +203,7 @@ export function MeshMachineListRow({
     const cm = row.cloudMachine;
     if (cloudActions && cloudActions.sleep && cloud.onSleepMachine) {
       menuItems.push({
-        label: "Sleep",
+        label: t("Sleep"),
         icon: <Moon size={13} aria-hidden="true" />,
         disabled: busy,
         onClick: () => { void cloud.onSleepMachine!(cm.machine_id); },
@@ -210,7 +211,7 @@ export function MeshMachineListRow({
     }
     if (cloudActions && cloudActions.wake && cloud.onWakeMachine) {
       menuItems.push({
-        label: "Wake",
+        label: t("Wake"),
         icon: <Play size={13} aria-hidden="true" />,
         disabled: busy,
         onClick: () => { void cloud.onWakeMachine!(cm.machine_id); },
@@ -218,27 +219,27 @@ export function MeshMachineListRow({
     }
     if (hoursStatus && topUp) {
       menuItems.push({
-        label: "Top up",
+        label: t("Top up"),
         onClick: () => topUp(cm),
       });
     }
   }
   if (row.webUrl && onOpenPeerWebUi && !row.isThisMachine) {
     menuItems.push({
-      label: "Open Web UI",
+      label: t("Open Web UI"),
       icon: <ExternalLink size={13} aria-hidden="true" />,
       onClick: () => onOpenPeerWebUi(row.webUrl!),
     });
   }
   if (identityPeer !== undefined) {
     menuItems.push({
-      label: "Change icon",
+      label: t("Change icon"),
       onClick: () => setEditingIdentity("appearance"),
     });
   }
   if (renameControl || row.sameNameOthers) {
     menuItems.push({
-      label: "Rename…",
+      label: t("Rename…"),
       icon: <Pencil size={13} aria-hidden="true" />,
       description: row.sameNameOthers ? sameMachineNameDescription(row.sameNameOthers) : undefined,
       disabled: !renameControl,
@@ -247,21 +248,21 @@ export function MeshMachineListRow({
   }
   if (row.plansAction && row.accountKey && account) {
     menuItems.push({
-      label: plansAction("See plans"),
+      label: plansAction(t("See plans")),
       onClick: () => account.actions.onPlans(row.accountKey!),
     });
   }
   if (row.canSignOut && row.accountRow && account?.actions.onSignOut) {
     if (menuItems.length > 0) menuItems.push({ separator: true, key: "session" });
     menuItems.push({
-      label: "Sign out this machine",
+      label: t("Sign out this machine"),
       onClick: () => setConfirm("sign_out"),
     });
   }
   if (row.revokeTarget && row.accountRow && account?.actions.onRemove) {
     if (menuItems.length > 0 && !row.canSignOut) menuItems.push({ separator: true, key: "remove" });
     menuItems.push({
-      label: "Remove from mesh",
+      label: t("Remove from mesh"),
       danger: true,
       onClick: () => setConfirm("remove"),
     });
@@ -271,7 +272,9 @@ export function MeshMachineListRow({
   const versionMismatch = Boolean(row.version && row.version !== localVersion);
   const glyphMuted = !(row.tone === "ok" || row.tone === "progress");
   const rowAriaLabel = row.isCloud
-    ? `${row.name}, cloud machine, ${row.statusLabel}${hoursStatus ? `, ${hoursStatus}` : ""}`
+    ? (hoursStatus
+      ? t("{name}, cloud machine, {status}, {hours}", { name: row.name, status: row.statusLabel, hours: hoursStatus })
+      : t("{name}, cloud machine, {status}", { name: row.name, status: row.statusLabel }))
     : machineLabel(row.name, identity, row.statusLabel);
 
   const toneClass = TONE_CLASS[row.tone];
@@ -285,34 +288,34 @@ export function MeshMachineListRow({
 
   const primaryAction = (() => {
     if (row.isThisMachine && row.meshOff && onGoOnline) {
-      return { label: "Go online", tone: "accent" as const, hoverOnly: false, onClick: onGoOnline };
+      return { label: t("Go online"), tone: "accent" as const, hoverOnly: false, onClick: onGoOnline };
     }
     if (row.isThisMachine && row.removed && account?.onRejoin) {
-      return { label: account.signingIn ? "Signing in…" : "Sign in", tone: "accent" as const, hoverOnly: false, onClick: account.onRejoin };
+      return { label: account.signingIn ? t("Signing in…") : t("Sign in"), tone: "accent" as const, hoverOnly: false, onClick: account.onRejoin };
     }
     if (row.isThisMachine && row.needsReauth && !row.removed && account) {
-      return { label: account.signingIn ? "Signing in…" : "Sign in", tone: "accent" as const, hoverOnly: false, onClick: account.onSignIn };
+      return { label: account.signingIn ? t("Signing in…") : t("Sign in"), tone: "accent" as const, hoverOnly: false, onClick: account.onSignIn };
     }
     if (row.signedOutRow && account) {
-      return { label: "Sign in", tone: "accent" as const, hoverOnly: false, onClick: account.onSignIn };
+      return { label: t("Sign in"), tone: "accent" as const, hoverOnly: false, onClick: account.onSignIn };
     }
     if (row.plansAction && row.accountKey && account) {
-      return { label: plansAction("See plans"), tone: "ghost" as const, hoverOnly: false, onClick: () => account.actions.onPlans(row.accountKey!) };
+      return { label: plansAction(t("See plans")), tone: "ghost" as const, hoverOnly: false, onClick: () => account.actions.onPlans(row.accountKey!) };
     }
     if (row.isCloud && row.cloudMachine && cloud) {
       const cm = row.cloudMachine;
       if (hoursStatus && topUp) {
-        return { label: "Top up", tone: "accent" as const, hoverOnly: false, onClick: () => topUp(cm) };
+        return { label: t("Top up"), tone: "accent" as const, hoverOnly: false, onClick: () => topUp(cm) };
       }
       if (cloudActions && cloudActions.sleep && cloud.onSleepMachine) {
-        return { label: "Sleep", tone: "ghost" as const, hoverOnly: false, onClick: () => { void cloud.onSleepMachine!(cm.machine_id); } };
+        return { label: t("Sleep"), tone: "ghost" as const, hoverOnly: false, onClick: () => { void cloud.onSleepMachine!(cm.machine_id); } };
       }
       if (cloudActions && cloudActions.wake && cloud.onWakeMachine) {
-        return { label: "Wake", tone: "ghost" as const, hoverOnly: false, onClick: () => { void cloud.onWakeMachine!(cm.machine_id); } };
+        return { label: t("Wake"), tone: "ghost" as const, hoverOnly: false, onClick: () => { void cloud.onWakeMachine!(cm.machine_id); } };
       }
     }
     if (row.kind === "peer" && row.online && row.canOpen && !narrow) {
-      return { label: "Switch to", tone: "ghost" as const, hoverOnly: true, onClick: activatePrimary };
+      return { label: t("Switch to"), tone: "ghost" as const, hoverOnly: true, onClick: activatePrimary };
     }
     return null;
   })();
@@ -371,7 +374,7 @@ export function MeshMachineListRow({
             <div className="ct-mesh-row__sub">
               {statusIndicator}
               <span className="text-[var(--ct-fg)]">{row.statusLabel}</span>
-              {phoneFact && <span className="truncate">· {phoneFact}</span>}
+              {phoneFact && <span className="truncate">{`· ${phoneFact}`}</span>}
             </div>
           ) : (
             <div className="ct-mesh-row__sub">
@@ -381,24 +384,24 @@ export function MeshMachineListRow({
                   {desktopDetail && <span aria-hidden="true">·</span>}
                   <span
                     className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap tabular-nums"
-                    title={row.build ? `Build ${row.build}` : undefined}
+                    title={row.build ? t("Build {build}", { build: row.build }) : undefined}
                   >
                     {versionMismatch && (
                       <span
                         role="img"
-                        aria-label={`This machine runs ${localVersion}`}
-                        title={`This machine runs ${localVersion}`}
+                        aria-label={t("This machine runs {version}", { version: localVersion })}
+                        title={t("This machine runs {version}", { version: localVersion })}
                         className="ct-mesh-dot ct-mesh-tone--warning"
                       />
                     )}
-                    Domios {row.version}
+                    {`Domios ${row.version}`}
                   </span>
                 </>
               )}
               {seenAge && (
                 <>
                   {(desktopDetail || row.version) && <span aria-hidden="true">·</span>}
-                  <span className="shrink-0 whitespace-nowrap tabular-nums">last seen {seenAge}</span>
+                  <span className="shrink-0 whitespace-nowrap tabular-nums">{t("last seen {age}", { age: seenAge })}</span>
                 </>
               )}
             </div>
@@ -443,14 +446,14 @@ export function MeshMachineListRow({
               <DropdownMenu
                 placement="bottom-end"
                 disabled={busy}
-                menuLabel={`Actions for ${row.name}`}
+                menuLabel={t("Actions for {name}", { name: row.name })}
                 items={menuItems}
                 trigger={
                   <button
                     ref={menuAnchorRef}
                     type="button"
                     disabled={busy}
-                    aria-label={`More for ${row.name}`}
+                    aria-label={t("More for {name}", { name: row.name })}
                     className={`ct-mesh-more${touch ? " ct-mesh-more--touch" : ""}`}
                   >
                     ⋯
@@ -494,8 +497,8 @@ export function MeshMachineListRow({
               description={{ title: row.callout.title, cause: row.callout.message, raw: row.callout.message, actions: [] }}
               actions={[
                 {
-                  label: "Dismiss",
-                  ariaLabel: `Dismiss: ${row.callout.title}`,
+                  label: t("Dismiss"),
+                  ariaLabel: t("Dismiss: {title}", { title: row.callout.title }),
                   onClick: () => account.actions.onDismiss(row.accountKey!),
                 },
               ]}
@@ -507,7 +510,7 @@ export function MeshMachineListRow({
       {confirm && (
         <div
           role="group"
-          aria-label={`${confirm === "remove" ? "Remove" : "Sign out"} ${row.name}`}
+          aria-label={confirm === "remove" ? t("Remove {name}", { name: row.name }) : t("Sign out {name}", { name: row.name })}
           className="ct-mesh-row__confirm"
           onClick={(event) => event.stopPropagation()}
           onKeyDown={(event) => event.stopPropagation()}
@@ -515,9 +518,9 @@ export function MeshMachineListRow({
           <p className={`${UI_TEXT.meta} m-0`}>
             {confirm === "remove"
               ? row.online
-                ? `Remove ${row.name} from mesh? It will be signed out first.`
-                : `Remove ${row.name} from mesh?`
-              : `Sign out ${row.name}? It will need to sign in again to use your account.`}
+                ? t("Remove {name} from mesh? It will be signed out first.", { name: row.name })
+                : t("Remove {name} from mesh?", { name: row.name })
+              : t("Sign out {name}? It will need to sign in again to use your account.", { name: row.name })}
           </p>
           {confirm === "remove" && !row.online && row.canSignOut && (
             <label className={`${UI_TEXT.meta} flex items-center gap-1.5`}>
@@ -527,7 +530,7 @@ export function MeshMachineListRow({
                 disabled={busy}
                 onChange={(event) => setAlsoSignOut(event.target.checked)}
               />
-              Also sign it out
+              <span>Also sign it out</span>
             </label>
           )}
           <div className="flex items-center gap-2">
@@ -538,7 +541,7 @@ export function MeshMachineListRow({
               className={`${UI_BUTTON.danger} ${UI_BUTTON.compact}`}
               onClick={() => void submitSessionAction()}
             >
-              {confirm === "remove" ? "Confirm remove" : "Confirm sign out"}
+              {confirm === "remove" ? t("Confirm remove") : t("Confirm sign out")}
             </button>
             <button
               type="button"

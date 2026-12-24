@@ -1,4 +1,5 @@
 import { createNoticePublisher } from "../../lib/notices";
+import { getLocale, t } from "../../i18n";
 import { useEffect, useRef, useState } from "react";
 import { InlineErrorNotice } from "../shared/ErrorNotice";
 import { CreditCard, UserRound } from "lucide-react";
@@ -44,11 +45,11 @@ export function AccountTab(props: { focusCard?: SettingsCardAnchorId; purchases?
   const remoteTarget = useSettingsRemoteTarget();
   if (remoteTarget) {
     return (
-      <SettingsPage title="Account">
-        <SettingsCard icon={<UserRound size={16} />} title="Domios account">
+      <SettingsPage title={t("Account")} pageId="account">
+        <SettingsCard icon={<UserRound size={16} />} title={t("Domios account")}>
           <RemoteLocalOnlyNotice
             machineName={remoteTarget.name}
-            subject="Account sign-in and plan settings"
+            subject={t("Account sign-in and plan settings")}
           />
         </SettingsCard>
       </SettingsPage>
@@ -63,7 +64,7 @@ function LocalAccountTab({ focusCard, purchases: explicitPurchases }: { focusCar
   const { upsertToast } = useMultiplexer();
   const notify = createNoticePublisher({ upsertToast });
   const { model, signIn, signOut, signingIn, cancelSignIn } = useAccount((message) => notify({
-    kind: "toast", id: "account-sign-out-failure", title: "Sign-out status", detail: message,
+    kind: "toast", id: "account-sign-out-failure", title: t("Sign-out status"), detail: message,
     severity: "Warning", tabId: null, workspaceId: null,
   }));
   const billing = useAccountPlan(model.kind === "signed_in" ? model.identity.uid : null);
@@ -116,7 +117,7 @@ function LocalAccountTab({ focusCard, purchases: explicitPurchases }: { focusCar
   const manageSubscription = async () => {
     if (!paidSubscription && !refusedAsSubscribed) { revealPlans(); return; }
     const failure = await billing.manage();
-    if (failure) notify(billingFailureToast(failure, "managing your subscription", billing.plan?.status, () => manageSubscription()));
+    if (failure) notify(billingFailureToast(failure, t("managing your subscription"), billing.plan?.status, () => manageSubscription()));
   };
   const staff = billing.plan?.fullAccess === true;
   const unverified = unverifiedPlanNotice(billing.plan?.unverified);
@@ -126,8 +127,8 @@ function LocalAccountTab({ focusCard, purchases: explicitPurchases }: { focusCar
   };
   const activeHint = retryHint.current ?? ACCOUNT_ENTRY_OPTIONS[0].hint;
   const cancel = cancelSignIn && <Button size="sm" onClick={() => void cancelSignIn()}>Cancel</Button>;
-  return <SettingsPage title="Account">
-    <SettingsCard icon={<UserRound size={16} />} title="Domios account">
+  return <SettingsPage title={t("Account")} pageId="account">
+    <SettingsCard icon={<UserRound size={16} />} title={t("Domios account")}>
       {model.kind === "signed_in" ? (() => {
         const name = model.identity.display_name ?? model.identity.email ?? model.identity.uid;
         return <div className="flex flex-col gap-3">
@@ -142,30 +143,30 @@ function LocalAccountTab({ focusCard, purchases: explicitPurchases }: { focusCar
             <Button size="sm" variant="ghost" className="text-xs" onClick={() => void signOut()}>Sign out</Button>
           </div>
           {model.sessionOnly && <p role="status" className={MUTED}>Signed in for this session only: secure storage is unavailable, so sign in again after restarting Domios.</p>}
-          <CopyRow label="Account ID" value={model.identity.uid} />
-          {enrollmentFailure && <InlineErrorNotice description={{ title: "This machine could not join your account", cause: failureMessage(enrollmentFailure), actions: [], raw: "" }} />}
+          <CopyRow label={t("Account ID")} value={model.identity.uid} />
+          {enrollmentFailure && <InlineErrorNotice description={{ title: t("This machine could not join your account"), cause: failureMessage(enrollmentFailure), actions: [], raw: "" }} />}
         </div>;
       })() : <div className="flex flex-col items-start gap-3 text-xs">
-        {model.kind === "signed_out" && model.sessionRevoked && <p role="status" className={MUTED}>{SESSION_REVOKED_MESSAGE}</p>}
+        {model.kind === "signed_out" && model.sessionRevoked && <p role="status" className={MUTED}>{t(SESSION_REVOKED_MESSAGE)}</p>}
         {model.kind === "signed_out" && !model.sessionRevoked && model.targetMismatch && <p role="status" className={MUTED}>{model.targetMismatch}</p>}
         <p className={MUTED}>Sign in to keep your plan and settings with your account.</p>
-        {model.kind === "error" && !model.failure && <InlineErrorNotice error={model.message} operation="updating your account" blocking />}
+        {model.kind === "error" && !model.failure && <InlineErrorNotice error={model.message} operation={t("updating your account")} blocking />}
         {join.view && join.value && <MachineJoinPreview name={join.view.name} value={join.value} onChange={join.setDraft} />}
         {join.error && retryHint.current && <MachineIdentitySaveError error={join.error} retry={() => { if (retryHint.current) void startSignIn(retryHint.current); }} />}
         <div className="flex flex-wrap items-center gap-2">
           {ACCOUNT_ENTRY_OPTIONS.map((option, index) =>
             <Button key={option.label} size="sm" variant={index === 0 ? "primary" : "ghost"} disabled={model.kind === "pending" || signingIn} loading={signingIn && activeHint === option.hint}
-              onClick={() => startSignIn(option.hint)}>{signingIn && activeHint === option.hint ? "Signing in…" : option.label}</Button>)}
+              onClick={() => startSignIn(option.hint)}>{signingIn && activeHint === option.hint ? t("Signing in…") : t(option.label)}</Button>)}
           {cancel}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {SIGN_IN_PROVIDER_OPTIONS.map((option) =>
             <Button key={option.label} size="sm" variant="ghost" className="gap-2" disabled={model.kind === "pending" || signingIn} loading={signingIn && activeHint === option.hint}
-              onClick={() => startSignIn(option.hint)}>{signingIn && activeHint === option.hint ? "Signing in…" : <>{option.icon}{option.label}</>}</Button>)}
+              onClick={() => startSignIn(option.hint)}>{signingIn && activeHint === option.hint ? t("Signing in…") : <>{option.icon}{t(option.label)}</>}</Button>)}
         </div>
       </div>}
     </SettingsCard>
-    <SettingsCard icon={<CreditCard size={16} />} title="Plan">
+    <SettingsCard icon={<CreditCard size={16} />} title={t("Plan")}>
       <div className="flex flex-col items-start gap-3">
         <div className="flex w-full items-center gap-2">
           <span className="text-xl font-semibold text-[var(--ct-fg)]">{tierName(billing.plan?.plan ?? (signedIn ? "unavailable" : "free"))}</span>
@@ -175,16 +176,23 @@ function LocalAccountTab({ focusCard, purchases: explicitPurchases }: { focusCar
           {unverified && <SettingsPill tone="muted">{unverified.label}</SettingsPill>}
           {signedIn && (purchases || paidSubscription || refusedAsSubscribed) && <Button size="sm" variant="ghost" className="ml-auto text-xs" disabled={billing.pending} aria-busy={billing.pending}
             onClick={() => void manageSubscription()}>{paidSubscription || refusedAsSubscribed
-              ? billing.pending ? "Opening subscription…" : "Manage subscription" : "Upgrade"}</Button>}
+              ? billing.pending ? t("Opening subscription…") : t("Manage subscription") : t("Upgrade")}</Button>}
         </div>
         {unverified && <div role="status" className="flex w-full flex-wrap items-center gap-2">
           <p className={MUTED}>{unverified.detail}</p>
           {billing.plan?.unverified === "sign_in_required" && <Button size="sm" variant="outline" loading={signingIn}
-            onClick={() => startSignIn(ACCOUNT_ENTRY_OPTIONS[0].hint)}>{signingIn ? "Signing in…" : "Sign in again"}</Button>}
+            onClick={() => startSignIn(ACCOUNT_ENTRY_OPTIONS[0].hint)}>{signingIn ? t("Signing in…") : t("Sign in again")}</Button>}
           {signedIn && cancel}
         </div>}
         {billing.plan?.periodEnd && <p className={MUTED}>
-          {subscriptionPlan === null ? "Access ends" : billing.plan.cancelAtPeriodEnd ? "Ends" : "Renews"} {new Date(billing.plan.periodEnd * 1000).toLocaleDateString()}
+          {(() => {
+            const date = new Date(billing.plan.periodEnd * 1000).toLocaleDateString(getLocale());
+            return subscriptionPlan === null
+              ? t("Access ends {date}", { date })
+              : billing.plan.cancelAtPeriodEnd
+                ? t("Ends {date}", { date })
+                : t("Renews {date}", { date });
+          })()}
         </p>}
         <AccountLimits limits={billing.plan?.limits ?? null} usage={usage} />
         {signedIn && cloudEnabled && cloudUsage.usage && (
@@ -209,15 +217,15 @@ function LocalAccountTab({ focusCard, purchases: explicitPurchases }: { focusCar
         </div>}
         {identity && <GiftRedemption key={identity} identity={identity} verifiedPlan={billing.plan?.stale || billing.plan?.verifying || billing.plan?.unverified ? null : billing.plan?.plan ?? null} />}
         {!purchases && !signedIn && <p className={MUTED}>Sign in to redeem a key.</p>}
-        {desktopBilling.subscription && <p role="status">{scheduledPlanCopy(desktopBilling.subscription, seconds => new Date(seconds * 1000).toLocaleDateString())}</p>}
+        {desktopBilling.subscription && <p role="status">{scheduledPlanCopy(desktopBilling.subscription, seconds => new Date(seconds * 1000).toLocaleDateString(getLocale()))}</p>}
         {purchases && signedIn && !desktopBilling.subscription && <p role="status" className={MUTED}>Verifying your subscription status. Refresh plan offers to check again.</p>}
-        {offersReady && desktopBilling.error && <InlineErrorNotice error={desktopBilling.error} operation="managing your plan" />}
+        {offersReady && desktopBilling.error && <InlineErrorNotice error={desktopBilling.error} operation={t("managing your plan")} />}
         {purchases && signedIn && <Button type="button" size="sm" variant="ghost" onClick={desktopBilling.refresh}>Refresh plan offers</Button>}
         {purchases && !signedIn && <p className={MUTED}>You’ll sign in when you choose a plan.</p>}
         {purchases && <div className="mt-3 w-full">
           <SettingsCardAnchor id="subscription-plans" focused={focusCard === "subscription-plans"} focusRequest={plansRequest}>
             {signedIn && !desktopBilling.catalog ? <p role="status" className={MUTED}>
-              {desktopBilling.loading ? "Loading current plan offers…" : "Refresh plan offers to choose a subscription."}
+              {desktopBilling.loading ? t("Loading current plan offers…") : t("Refresh plan offers to choose a subscription.")}
             </p> : <PlanCards viewRequested={focusCard === "subscription-plans" || plansRequest > 0} catalog={catalog}
               currentPlan={subscriptionPlan === undefined ? billing.plan?.plan ?? null : subscriptionPlan}
               onChangePlan={paidSubscription && !desktopBilling.subscription?.pending_change && !desktopBilling.submitted

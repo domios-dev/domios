@@ -27,6 +27,7 @@ import { MachineAppearanceContext } from "../../lib/useMachineAppearance";
 import { MultiplexerActionsContext, usePairedWorkspaceInventory } from "../../store/multiplexer/context";
 import { relayTarget } from "../../lib/webApi";
 import { SettingsCard } from "./shared";
+import { t, tp } from "../../i18n";
 import "./appearance.css";
 import "./appearanceTry.css";
 
@@ -158,13 +159,14 @@ function AppearanceLab({ config, open, showWallpaperOwn, state, panelRef, onProj
   const currentName = cleanMachineName(current?.machine.name, current?.machine.id);
   const localName = accountNames.local ?? machineChoices.local_instance_name ?? (!target.peer ? currentName : undefined);
   const machine = target.peer ? peerName ?? currentName ?? "Machine" : localName ?? "this machine";
+  const displayMachine = target.peer ? peerName ?? currentName ?? t("Machine") : localName ?? t("this machine");
   const unavailable = Boolean(target.peer && machineChoices.peers?.find(peer => peer.instance_id === target.peer)?.online === false);
   const tuning = draft?.tuning ?? DEFAULT_APPEARANCE;
   const changes = useMemo(() => current && settledDraft ? appearanceLabChanges(current.look, settledDraft, current.presets) : [],
     [current, settledDraft]);
   const dirty = changes.length > 0;
   const active = justApplied?.can_undo ? justApplied : undefined;
-  const undoLabel = active && `Undo · back to ${active.previous.theme.name}`;
+  const undoLabel = active && t("Undo · back to {name}", { name: active.previous.theme.name });
   const wallpaperVersion = wallpaperRevision.current;
   const closing = state === "closing";
   const projectingCommit = Boolean(justApplied && (target.peer ?? relayTarget()?.id) === machineAppearance?.peerId);
@@ -320,23 +322,28 @@ function AppearanceLab({ config, open, showWallpaperOwn, state, panelRef, onProj
     editDraft(look => look && change.revert(look));
   };
 
-  const controlsLabel = category === "shape" ? "Shape and depth" : LAB_CATEGORIES.find(item => item.id === category)?.label;
+  const activeCategoryLabel = LAB_CATEGORIES.find(item => item.id === category)?.label;
+  const controlsLabel = category === "shape" ? t("Shape and depth") : activeCategoryLabel ? t(activeCategoryLabel) : undefined;
   const machineSelector = (
-    <label className="ct-appearance-machine"><Monitor size={15} aria-hidden="true" />For:
+    <label className="ct-appearance-machine"><Monitor size={15} aria-hidden="true" /><span>For:</span>
       <select autoFocus aria-label="Appearance machine" value={target.peer ?? "local"} onChange={event => changeMachine(event.target.value)} disabled={busy}>
-        <option value="local">{localName ? `This machine · ${localName}` : "This machine"}</option>
-        {machineChoices.peers?.map(peer => <option key={peer.instance_id} value={peer.instance_id}>{accountNames.peers.get(peer.instance_id) ?? cleanMachineName(peer.instance_name, peer.instance_id) ?? "Machine"}{peer.online ? "" : " · offline"}</option>)}
+        <option value="local">{localName ? t("This machine · {name}", { name: localName }) : t("This machine")}</option>
+        {machineChoices.peers?.map(peer => {
+          const peerLabel = accountNames.peers.get(peer.instance_id) ?? cleanMachineName(peer.instance_name, peer.instance_id) ?? t("Machine");
+          return <option key={peer.instance_id} value={peer.instance_id}>{peer.online ? peerLabel : t("{name} · offline", { name: peerLabel })}</option>;
+        })}
       </select>
     </label>
   );
   const previewTag = projectedLook && !closing && !justApplied && <p className="ct-appearance-try__tag" role="status">
-    {comparing ? "Comparing" : "Previewing"}<span>{comparing ? " · current look" : " · not applied"} · Esc to exit</span>
+    {comparing ? t("Comparing") : t("Previewing")}
+    <span>{comparing ? t(" · current look · Esc to exit") : t(" · not applied · Esc to exit")}</span>
   </p>;
   const controls = (
     <div id={controlsId} className="ct-appearance-lab" role="region" aria-label={controlsLabel}>
       {current && draft && !unavailable && <fieldset disabled={busy} className="ct-appearance-try__controls" aria-label="Appearance controls">
         {category === "presets" && (
-          <SettingsCard title="Presets" headerRight={<small>{current.presets.length} looks</small>}>
+          <SettingsCard title={t("Presets")} headerRight={<small>{tp("{count} look", "{count} looks", current.presets.length)}</small>}>
             <div className="ct-appearance-presets">
               {current.presets.map(theme => (
                 <button type="button" key={theme.name} onClick={() => void pickPreset(theme)} aria-pressed={draft.theme.name === theme.name}
@@ -347,7 +354,7 @@ function AppearanceLab({ config, open, showWallpaperOwn, state, panelRef, onProj
               ))}
             </div>
             <button type="button" className="ct-appearance-lab__ask" disabled={!generalTab || busy} aria-expanded={ask}
-              onClick={() => setAsk(value => !value)}><Sparkles size={15} aria-hidden="true" /> Ask General for a look</button>
+              onClick={() => setAsk(value => !value)}><Sparkles size={15} aria-hidden="true" /><span>Ask General for a look</span></button>
             {ask && <form className="ct-appearance-ask" onSubmit={askGeneral}>
               <input className="ct-field ct-field-prominent" aria-label="Describe the look" value={prompt} maxLength={500}
                 placeholder="Calm forest at night" onChange={event => setPrompt(event.target.value)} />
@@ -356,8 +363,9 @@ function AppearanceLab({ config, open, showWallpaperOwn, state, panelRef, onProj
           </SettingsCard>
         )}
         {category === "palette" && (
-          <SettingsCard title="Palette" headerRight={<small>Contrast against the background</small>}>
+          <SettingsCard title={t("Palette")} headerRight={<small>Contrast against the background</small>}>
             {PALETTE_CONTROLS.map(({ key, label }) => {
+              const displayLabel = t(label);
               const field = `theme.${key}`;
               const failing = failures.filter(failure => failure.fix?.field === field);
               const worst = failing.length ? failing.reduce((low, check) => check.ratio < low.ratio ? check : low) : undefined;
@@ -365,19 +373,23 @@ function AppearanceLab({ config, open, showWallpaperOwn, state, panelRef, onProj
               const pass = worst ? false : ratio !== undefined && ratio >= 4.5;
               const fix = worst?.fix;
               return <div key={key} className="ct-appearance-colour">
-                <AppearancePaletteInput id={`${controlsId}-${key}`} label={label} field={field} colour={draft.theme[key]}
+                <AppearancePaletteInput id={`${controlsId}-${key}`} label={displayLabel} field={field} colour={draft.theme[key]}
                   editing={paletteEditing} onEdit={colour => editColour(key, colour)} onCommit={commitColour} />
-                <label htmlFor={`${controlsId}-${key}`}>{label}</label><code>{draft.theme[key]}</code>
+                <label htmlFor={`${controlsId}-${key}`}>{displayLabel}</label><code>{draft.theme[key]}</code>
                 <span className="ct-appearance-colour__status">
                   {ratio !== undefined && <output data-pass={pass}
-                    title={worst ? `${worst.pair} ${worst.ratio.toFixed(2)}:1, needs ${worst.floor}:1${failing.length > 1 ? ` · fails on ${failing.length} surfaces` : ""}` : undefined}>
+                    title={worst
+                      ? (failing.length > 1
+                        ? tp("{pair} {ratio}:1, needs {floor}:1 · fails on {count} surface", "{pair} {ratio}:1, needs {floor}:1 · fails on {count} surfaces", failing.length, { pair: worst.pair, ratio: worst.ratio.toFixed(2), floor: worst.floor })
+                        : t("{pair} {ratio}:1, needs {floor}:1", { pair: worst.pair, ratio: worst.ratio.toFixed(2), floor: worst.floor }))
+                      : undefined}>
                     {ratio.toFixed(1)}:1{pass ? " ✓" : ""}</output>}
-                  {fix && <button type="button" aria-label={`Fix ${label}`} disabled={!audit.ready} onClick={() => fixContrast(fix)}>Fix</button>}
+                  {fix && <button type="button" aria-label={t("Fix {label}", { label: displayLabel })} disabled={!audit.ready} onClick={() => fixContrast(fix)}>Fix</button>}
                 </span>
               </div>;
             })}
             <details className="ct-appearance-terminal">
-              <summary>Terminal colours · {TERMINAL_COLOURS.length}</summary>
+              <summary>{t("Terminal colours · {count}", { count: TERMINAL_COLOURS.length })}</summary>
               {TERMINAL_COLOURS.map(key => <label className="ct-appearance-colour" key={key}>
                 <AppearancePaletteInput label={key.replaceAll("_", " ")} field={`theme.${key}`} colour={draft.theme[key]}
                   editing={paletteEditing} onEdit={colour => editColour(key, colour)} onCommit={commitColour} />
@@ -397,25 +409,25 @@ function AppearanceLab({ config, open, showWallpaperOwn, state, panelRef, onProj
           }} />
         )}
         {category === "shape" && (
-          <SettingsCard title="Shape and depth">
-            <label className="ct-appearance-knob">Corner roundness
+          <SettingsCard title={t("Shape and depth")}>
+            <label className="ct-appearance-knob"><span>Corner roundness</span>
               <span><input type="range" data-appearance-field="appearance.roundness" min={0} max={1} step={0.05} value={tuning.roundness} onChange={event => editTuning({ roundness: event.target.valueAsNumber })} />
                 <span className="ct-appearance-ticks"><small>Square</small><small>Default</small></span>
               </span><output>{tuning.roundness.toFixed(2)}</output>
             </label>
-            <label className="ct-appearance-knob">Shadow strength
+            <label className="ct-appearance-knob"><span>Shadow strength</span>
               <input type="range" data-appearance-field="appearance.shadow_strength" min={0} max={1} step={0.05} value={tuning.shadow_strength} onChange={event => editTuning({ shadow_strength: event.target.valueAsNumber })} />
-              <output>{tuning.shadow_strength === 1 ? "Default" : tuning.shadow_strength.toFixed(2)}</output>
+              <output>{tuning.shadow_strength === 1 ? t("Default") : tuning.shadow_strength.toFixed(2)}</output>
             </label>
-            <label className="ct-appearance-knob">Border brightness
+            <label className="ct-appearance-knob"><span>Border brightness</span>
               <input type="range" aria-label="Border brightness" data-appearance-field="appearance.border_strength" min={0} max={1} step={0.01} value={tuning.border_strength} onChange={event => editTuning({ border_strength: event.target.valueAsNumber })} />
               <output>{Math.round(tuning.border_strength * 100)}%</output>
             </label>
           </SettingsCard>
         )}
         {category === "text" && (
-          <SettingsCard title="Text">
-            <div className="ct-appearance-knob">Interface text
+          <SettingsCard title={t("Text")}>
+            <div className="ct-appearance-knob"><span>Interface text</span>
               <div className="ct-appearance-size" role="group" aria-label="Interface text">
                 <button type="button" aria-label="Decrease interface text size" data-appearance-field="appearance.font_size" disabled={tuning.font_size <= -1} onClick={() => editTuning({ font_size: tuning.font_size - 1 })}>A−</button>
                 <output>{13 + tuning.font_size} px</output>
@@ -430,7 +442,7 @@ function AppearanceLab({ config, open, showWallpaperOwn, state, panelRef, onProj
   );
   return (
     <div className="plan-side-panel-layer ct-appearance-try">
-      <TabSidePanel panelRef={panelRef} state={state} label="Appearance Lab" onClose={dismiss}
+      <TabSidePanel panelRef={panelRef} state={state} label={t("Appearance Lab")} onClose={dismiss}
         data-appearance-panel="" title={<h2 className="plan-side-panel__title">Appearance Lab</h2>} actions={previewTag}
         toolbar={!justApplied && <AppearanceLabCategories controlsId={controlsId} category={category} changes={changes} busy={busy}
           comparing={comparing} menuOpen={activePopover === "menu"} machineSelector={machineSelector}
@@ -439,16 +451,16 @@ function AppearanceLab({ config, open, showWallpaperOwn, state, panelRef, onProj
         footer={<AppearanceLabActions changes={changes} changesTrigger={changesTrigger} listOpen={showChanges}
           focusChanges={changesExpanded === true} busy={busy}
           canApply={canApply}
-          applyLabel={remote ? `Apply to ${machine}` : "Apply"}
+          applyLabel={remote ? t("Apply to {machine}", { machine: displayMachine }) : t("Apply")}
           appliedStatus={justApplied && <AppearanceAppliedLabel receipt={justApplied} />}
           undoLabel={dirty || unavailable ? undefined : undoLabel}
           contrast={issues} canFixContrast={audit.ready} onFixContrast={fixContrast} onFixAllContrast={fixAllContrast}
           onToggleList={() => { toggleMenu(false); setChangesExpanded(!showChanges); }}
           onRevert={revert} onDiscard={dismiss} onApply={button => void apply(button)} onUndo={() => void undo()} />}>
-        {unavailable && <p className="ct-appearance-try__notice" role="status">Offline. No changes applied to {machine}.</p>}
+        {unavailable && <p className="ct-appearance-try__notice" role="status">{t("Offline. No changes applied to {machine}.", { machine: displayMachine })}</p>}
         {error && <p role="alert" className="ct-appearance-try__notice ct-appearance-error">{error}</p>}
         {dirty && !isTrustedPreset && audit.error && <p role="alert" className="ct-appearance-try__notice ct-appearance-error">
-          {audit.error} <button type="button" onClick={audit.retry}>Retry contrast check</button>
+          <span>{audit.error}</span> <button type="button" onClick={audit.retry}>Retry contrast check</button>
         </p>}
         {!draft && !unavailable && !error && <p className="ct-appearance-try__notice" role="status">Reading appearance…</p>}
         {!justApplied && controls}

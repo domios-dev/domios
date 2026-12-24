@@ -43,6 +43,7 @@ import { formatBytes, neighborFilesClient, NeighborFilesFailure, type NeighborFi
 import { notReceivingReason, useReceiverState } from "./useReceiverState";
 import { useNeighborStatus } from "./neighborStatusStore";
 import { FriendReceiveConfirm, friendReceiveItems, useFriendReceiveRequest } from "./neighborFriendReceiving";
+import { getLocale, msg, t, tp } from "../../i18n";
 
 /** Your conversation with one Neighbor: what they asked, what you and your agents answered, and how it was delivered. */
 export function NeighborConversationView({ friendship, enabled = true, client, runtimeClient = neighborRuntimeClient, conciergeClient = neighborConciergeClient, filesClient = neighborFilesClient, markRead = markNeighborRead, flagMessage = flagNeighborMessage }: {
@@ -65,13 +66,13 @@ export function NeighborConversationView({ friendship, enabled = true, client, r
   }
   if (!friend && neighbors.list === null) {
     return <div className="neighbor-chat absolute inset-0 flex items-center justify-center bg-[var(--ct-bg)]">
-      <BusyState inline label="Loading conversation" phase="work" />
+      <BusyState inline label={t("Loading conversation")} phase="work" />
     </div>;
   }
   // A removed friend keeps a readable history under the name we last knew them by.
   const removed = !friend;
   const shown: ConversationFriend = friend ?? cached?.friends.find(entry => entry.friendship_id === friendship)
-    ?? { friendship_id: friendship, uid: friendship, displayName: "Former Neighbor", photoURL: null };
+    ?? { friendship_id: friendship, uid: friendship, displayName: t("Former Neighbor"), photoURL: null };
   const access = neighbors.list?.access ?? cached?.access;
   return <Conversation key={friendship} friend={shown} removed={removed} locked={access !== "paid"} enabled={enabled}
     runtimeClient={runtimeClient} conciergeClient={conciergeClient} filesClient={filesClient} markRead={markRead} flagMessage={flagMessage} onSent={neighbors.refresh} />;
@@ -119,7 +120,7 @@ function Conversation({ friend, removed, locked, enabled, runtimeClient, concier
     if (checking) return;
     setChecking(messageId); setError(null);
     void runtimeClient.deliveryStatus(messageId).then(() => loadLatest(),
-      (failure: unknown) => setError(failure instanceof Error ? failure.message : "Delivery could not be checked."))
+      (failure: unknown) => setError(failure instanceof Error ? failure.message : t("Delivery could not be checked.")))
       .finally(() => setChecking(null));
   };
   const concierge = useConciergeStatus(runtimeClient, enabled)[friendship] ?? null;
@@ -133,12 +134,12 @@ function Conversation({ friend, removed, locked, enabled, runtimeClient, concier
     if (stopping) return;
     setStopping(true);
     void conciergeClient.stopConcierge(friendship).then(() => loadLatest(),
-      (failure: unknown) => setError(failure instanceof Error ? failure.message : "Your concierge could not be stopped."))
+      (failure: unknown) => setError(failure instanceof Error ? failure.message : t("Your concierge could not be stopped.")))
       .finally(() => setStopping(false));
   };
   const setUpWithGeneral = () => {
     void askGeneralAgent({ workspaces, tabs }, permissionInterviewTask({ name, friendshipId: friendship }))
-      .catch((failure: unknown) => setError(failure instanceof Error ? failure.message : "The General Agent could not be reached."));
+      .catch((failure: unknown) => setError(failure instanceof Error ? failure.message : t("The General Agent could not be reached.")));
   };
   const [entries, setEntries] = useState<HistoryEntry[] | null>(null);
   // Sent messages show at once; each becomes its history entry when that lands, keeping its bubble.
@@ -166,7 +167,7 @@ function Conversation({ friend, removed, locked, enabled, runtimeClient, concier
       setError(null);
       setHistoryFailure(null);
     } catch (failure: unknown) {
-      const message = failure instanceof Error ? failure.message : "The conversation could not be loaded.";
+      const message = failure instanceof Error ? failure.message : t("The conversation could not be loaded.");
       if (paged.current) setError(message);
       else setHistoryFailure(message);
     }
@@ -195,7 +196,7 @@ function Conversation({ friend, removed, locked, enabled, runtimeClient, concier
       const page = await conciergeClient.history(friendship, before);
       setEntries(current => mergeHistory(current ?? [], page.entries));
       setBefore(page.next_before);
-    } catch (failure: unknown) { setError(failure instanceof Error ? failure.message : "Earlier messages could not be loaded."); }
+    } catch (failure: unknown) { setError(failure instanceof Error ? failure.message : t("Earlier messages could not be loaded.")); }
   };
 
   const byId = new Map((entries ?? []).map(entry => [entry.message_id, entry]));
@@ -210,7 +211,7 @@ function Conversation({ friend, removed, locked, enabled, runtimeClient, concier
   const shownStanding = shownWork(work, (entries ?? []).map(entry => entry.message_id));
   const scrollTo = (messageId: string) => document.getElementById(`neighbor-msg-${messageId}`)?.scrollIntoView({ block: "center", behavior: "smooth" });
   // Your agents speak in your bubble; the caption names which one: the General Agent, or this friend's concierge.
-  const agentLabel = (entry: HistoryEntry) => typeof entry.author === "object" && tabs[entry.author.agent]?.protected ? "General" : "Your concierge";
+  const agentLabel = (entry: HistoryEntry) => typeof entry.author === "object" && tabs[entry.author.agent]?.protected ? t("General") : t("Your concierge");
   const allowance = typeof friend.their_daily_limit === "number" ? { limit: friend.their_daily_limit, sent: friend.sent_today ?? 0 } : null;
   const limitReached = allowance !== null && allowance.sent >= allowance.limit;
   // Pausing is one way: your own pause leaves the composer open, theirs closes it.
@@ -244,7 +245,7 @@ function Conversation({ friend, removed, locked, enabled, runtimeClient, concier
     if (!canSend) return false;
     // The encrypted envelope carries at most 32752 UTF-8 bytes of text; the draft stays for trimming.
     if (new TextEncoder().encode(body).length > MESSAGE_LIMIT_BYTES) {
-      setError(`This message is too long for ${name}. Keep it under 32 KB.`);
+      setError(t("This message is too long for {name}. Keep it under 32 KB.", { name }));
       return false;
     }
     const key = `outgoing-${++sendCount.current}`;
@@ -275,32 +276,34 @@ function Conversation({ friend, removed, locked, enabled, runtimeClient, concier
     } finally { setSending(false); }
   };
 
-  const headerStatus = removed ? "no longer connected" : !enabled ? "Neighbors is off" : locked ? "paused by plan"
+  const headerStatus = removed ? t("no longer connected") : !enabled ? t("Neighbors is off") : locked ? t("paused by plan")
     : concierge?.state === "concierge_starting" || concierge?.state === "paused" || conciergeNeedsAttention(concierge) ? conciergeStatusLine(concierge) : null;
   return <div className="neighbor-chat absolute inset-0 flex flex-col bg-[var(--ct-bg)] pt-[var(--ct-safe-top,0px)]">
     <div className={`${UI_PANEL.toolbar} ct-section-toolbar gap-3 px-4 py-0 text-[var(--ct-fg)] whitespace-nowrap`}>
-      <button type="button" className="neighbor-chat__who ct-liquid-interactive" aria-label={`Open ${name}'s page`} onClick={() => openNeighborPage(friendship)}>
+      <button type="button" className="neighbor-chat__who ct-liquid-interactive" aria-label={t("Open {name}'s page", { name })} onClick={() => openNeighborPage(friendship)}>
         <span className="neighbor-chat__avatar"><AccountAvatar url={friend.photoURL} initial={accountInitials(name)} label="" size="node" /></span>
         <strong className="min-w-0 truncate">{name}</strong>
       </button>
       {headerStatus && <span className="neighbor-status"><span className="neighbor-dot" data-tone="muted" aria-hidden="true" />{headerStatus}</span>}
-      {allowance && <span className="neighbor-note" title={`${name} allows you ${allowance.limit} messages a day`}>{allowance.limit}/day, {allowance.sent} sent today</span>}
+      {allowance && <span className="neighbor-note" title={tp("{name} allows you {count} message a day", "{name} allows you {count} messages a day", allowance.limit, { name })}>{t("{limit}/day, {sent} sent today", { limit: allowance.limit, sent: allowance.sent })}</span>}
       <span className="ml-auto" />
-      <DropdownMenu menuLabel={`${name} actions`} items={[
-        { label: "Notifications", submenu: { label: "Notifications", items: NOTIFY_CHOICES.map(choice => ({
-          label: choice.label, selected: notify === choice.value, onClick: () => changeNotify(choice.value) })) } },
-        { label: "View permissions", onClick: () => openNeighborPage(friendship, "permissions") },
-        { label: "Edit with General", onClick: () => {
+      <DropdownMenu menuLabel={t("{name} actions", { name })} items={[
+        { label: t("Notifications"), submenu: { label: t("Notifications"), items: NOTIFY_CHOICES.map(choice => ({
+          label: t(choice.label), selected: notify === choice.value, onClick: () => changeNotify(choice.value) })) } },
+        { label: t("View permissions"), onClick: () => openNeighborPage(friendship, "permissions") },
+        { label: t("Edit with General"), onClick: () => {
           void askGeneralAgent({ workspaces, tabs }, permissionInterviewTask({ name, friendshipId: friendship }))
-            .catch((failure: unknown) => setError(failure instanceof Error ? failure.message : "The General Agent could not be reached."));
+            .catch((failure: unknown) => setError(failure instanceof Error ? failure.message : t("The General Agent could not be reached.")));
         } },
-        { label: "Open in Neighborhood", onClick: () => openNeighborPage(friendship) },
+        { label: t("Open in Neighborhood"), onClick: () => openNeighborPage(friendship) },
         ...friendReceiveItems(receiver, operation => receive.open(friendship, operation)),
-      ]} trigger={<RowMenuButton label={`Actions for ${name}`} title={`${name} actions`} />} />
+      ]} trigger={<RowMenuButton label={t("Actions for {name}", { name })} title={t("{name} actions", { name })} />} />
     </div>
     {receiver && !receiver.receiving_here && <div role="status" className="neighbor-chat__moved">
-      <span>{receiver.receiving_enabled ? `${name}'s messages arrive on ${receiver.receiver_machine_label ?? "another machine"}.`
-        : [`No machine is receiving ${name}'s messages`, notReceivingReason(receiver)].filter(Boolean).join(": ") + "."}</span>
+      <span>{receiver.receiving_enabled ? t("{name}'s messages arrive on {machine}.", { name, machine: receiver.receiver_machine_label ?? t("another machine") })
+        : (notReceivingReason(receiver)
+          ? t("No machine is receiving {name}'s messages: {reason}.", { name, reason: notReceivingReason(receiver) ?? "" })
+          : t("No machine is receiving {name}'s messages.", { name }))}</span>
       {receive.request === null && <Button size="sm" variant="ghost" onClick={() => receive.open(friendship, "set")}>Receive this friend here</Button>}
     </div>}
     {receive.request && receiver && <div className="neighbor-chat__notice"><FriendReceiveConfirm request={receive.request} receiver={receiver} friendName={name}
@@ -312,14 +315,14 @@ function Conversation({ friend, removed, locked, enabled, runtimeClient, concier
       const element = event.currentTarget;
       stickToEnd.current = element.scrollHeight - element.scrollTop - element.clientHeight < 48;
     }}>
-      <div className="neighbor-chat__column" role="log" aria-label={`Conversation with ${name}`}>
+      <div className="neighbor-chat__column" role="log" aria-label={t("Conversation with {name}", { name })}>
         {before && <div className="neighbor-chat__earlier"><Button size="sm" onClick={() => { void loadEarlier(); }}>Show earlier messages</Button></div>}
-        {entries === null && !historyFailure && <Loader label="Loading the conversation" />}
-        {entries === null && historyFailure && <InlineErrorNotice error={historyFailure} operation={`loading your conversation with ${name}`}
-          actions={[{ label: "Retry", onClick: retryHistory }]} />}
+        {entries === null && !historyFailure && <Loader label={t("Loading the conversation")} />}
+        {entries === null && historyFailure && <InlineErrorNotice error={historyFailure} operation={t("loading your conversation with {name}", { name })}
+          actions={[{ label: t("Retry"), onClick: retryHistory }]} />}
         {entries !== null && entries.length === 0 && pendingSends.length === 0 && !error && <div className="neighbor-chat__empty">
-          <p className="neighbor-me__title">{removed ? "No longer connected" : "No messages yet"}</p>
-          <p className="neighbor-me__hint">{removed ? `You and ${name} are no longer Neighbors.` : `Say hi to ${name}. Your concierge answers their agents within the permissions you set.`}</p>
+          <p className="neighbor-me__title">{removed ? t("No longer connected") : t("No messages yet")}</p>
+          <p className="neighbor-me__hint">{removed ? t("You and {name} are no longer Neighbors.", { name }) : t("Say hi to {name}. Your concierge answers their agents within the permissions you set.", { name })}</p>
         </div>}
         {shown.map((entry, index) => {
           const day = dayLabel(entry.at, index > 0 ? shown[index - 1].at : null);
@@ -332,7 +335,7 @@ function Conversation({ friend, removed, locked, enabled, runtimeClient, concier
               files={filesOf(entry)}
               templateCards={filesOf(entry).filter(file => file.direction === "in" && file.state === "saved" && isTemplateFileName(file.name) && !dismissedCards.has(file.file_id))
                 .map(file => <TemplateShareCardView key={file.file_id} friendship={friendship} fileId={file.file_id} senderName={name} onDismiss={() => dismissCard(file.file_id)} />)}
-              onOpenFile={file => { void filesClient.open(friendship, file.file_id).catch((failure: unknown) => setError(failure instanceof Error ? failure.message : "The file could not be opened.")); }} grouped={!day && continuesGroup(entry, index > 0 ? shown[index - 1] : null)} interactive={friendInteractive && entry.direction === "in" && entry.author === "friend"}
+              onOpenFile={file => { void filesClient.open(friendship, file.file_id).catch((failure: unknown) => setError(failure instanceof Error ? failure.message : t("The file could not be opened."))); }} grouped={!day && continuesGroup(entry, index > 0 ? shown[index - 1] : null)} interactive={friendInteractive && entry.direction === "in" && entry.author === "friend"}
               checking={checking === entry.message_id} onCheckDelivery={() => checkDelivery(entry.message_id)} quoted={quoted ? { label: speaker(quoted, name), excerpt: readableBody(quoted.body, new Set(filesOf(quoted).map(file => file.file_id))) } : null}
               onOpenQuoted={() => scrollTo(entry.in_reply_to!)}
               standing={shownStanding.has(entry.message_id) && <ConciergeWorkLine work={shownStanding.get(entry.message_id)!} tab={conciergeTab}
@@ -346,9 +349,9 @@ function Conversation({ friend, removed, locked, enabled, runtimeClient, concier
       </div>
     </div>
     <div className="neighbor-chat__composer">
-      {error && <InlineErrorNotice error={error} operation={`messaging ${name}`} role="alert" />}
-      {ended && <p role="status" className="neighbor-note neighbor-chat__limit">This connection with {name} has ended. The conversation stays here for you to read.</p>}
-      {!ended && limitReached && enabled && !locked && <p role="status" className="neighbor-note neighbor-chat__limit">Limit reached: {name} allows {allowance!.limit} {allowance!.limit === 1 ? "message" : "messages"} a day. Ask them to raise it.</p>}
+      {error && <InlineErrorNotice error={error} operation={t("messaging {name}", { name })} role="alert" />}
+      {ended && <p role="status" className="neighbor-note neighbor-chat__limit">{t("This connection with {name} has ended. The conversation stays here for you to read.", { name })}</p>}
+      {!ended && limitReached && enabled && !locked && <p role="status" className="neighbor-note neighbor-chat__limit">{tp("Limit reached: {name} allows {count} message a day. Ask them to raise it.", "Limit reached: {name} allows {count} messages a day. Ask them to raise it.", allowance!.limit, { name })}</p>}
       {!ended && paused && <div role="status" className="neighbor-note neighbor-chat__limit neighbor-chat__paused">
         <span>{pausedLine(name)}</span>
         <Button size="sm" onClick={() => setFriendPaused(conciergeClient, friendship, false, true, setError)}>Enable</Button>
@@ -356,13 +359,13 @@ function Conversation({ friend, removed, locked, enabled, runtimeClient, concier
       {!ended && theyPaused && <p role="status" className="neighbor-note neighbor-chat__limit">{theyPausedLine(name)}</p>}
       {!ended && conciergeWorking && <div role="status" className="neighbor-note neighbor-chat__limit neighbor-chat__working">
         <ConciergeIcon tab={conciergeTab} />
-        <span>Your concierge is working for {name}</span>
+        <span>{t("Your concierge is working for {name}", { name })}</span>
         <ActivityDots size="small" tone="muted" />
         <Button size="compact" className="ml-auto" loading={stopping} aria-label="Stop your concierge" onClick={stopConcierge}>Stop</Button>
       </div>}
       <NeighborComposer name={name} disabled={!canSend} sending={sending} onError={setError}
-        placeholder={ended ? "This connection has ended" : !enabled ? "Neighbors is off" : locked ? "Messages are paused by your plan" : theyPaused ? `${name} disabled messages from you`
-          : limitReached ? "Daily limit reached" : `Message ${name}`}
+        placeholder={ended ? t("This connection has ended") : !enabled ? t("Neighbors is off") : locked ? t("Messages are paused by your plan") : theyPaused ? t("{name} disabled messages from you", { name })
+          : limitReached ? t("Daily limit reached") : t("Message {name}", { name })}
         onSend={send} onSendFiles={sendFiles} />
     </div>
     {flagging && <NeighborFlagDialog name={name} onClose={() => setFlagging(null)}
@@ -385,12 +388,12 @@ function Entry({ entry, friend, friendName, agentLabel, files, templateCards, on
   const time = formatMessageTime(entry.at);
   const author = authorKind(entry);
   const mine = entry.direction === "out";
-  const refusal = outgoing?.state === "failed" ? outgoing.reason ?? "Not sent." : mine ? refusalLine(entry, friendName, Date.now()) : null;
+  const refusal = outgoing?.state === "failed" ? outgoing.reason ?? t("Not sent.") : mine ? refusalLine(entry, friendName, Date.now()) : null;
   const refused = entry.kind === "refusal" || entry.outcome === "refused" || refusal !== null;
   // Sending until the relay accepted it, then one tick, two once delivered, accent once read.
   const mark = receiptMark(entry);
   const flagged = !mine && entry.flags?.length ? flagLine(entry.flags) : null;
-  const agentName = typeof entry.author === "object" ? agentLabel : `${friendName}'s concierge`;
+  const agentName = typeof entry.author === "object" ? agentLabel : t("{name}'s concierge", { name: friendName });
   const avatar = grouped ? <span className="neighbor-msg__avatar" aria-hidden="true" />
     : author === "me" || author === "my-agent" ? null
     : <span className="neighbor-msg__avatar" title={author === "friend-agent" ? agentName : friendName}>
@@ -399,7 +402,7 @@ function Entry({ entry, friend, friendName, agentLabel, files, templateCards, on
     </span>;
   return <div id={`neighbor-msg-${entry.message_id}`} className="neighbor-msg" data-message-id={entry.message_id} data-side={mine ? "out" : "in"} data-author={author}
     data-kind={entry.kind} data-grouped={grouped || undefined} data-refused={refused || undefined}
-    aria-label={author === "me" ? "You" : author === "my-agent" ? agentName : author === "friend-agent" ? agentName : friendName}>
+    aria-label={author === "me" ? t("You") : author === "my-agent" ? agentName : author === "friend-agent" ? agentName : friendName}>
     {!mine && avatar}
     <div className="neighbor-msg__stack">
       {author === "my-agent" && !grouped && <p className="neighbor-msg__caption">{agentLabel}</p>}
@@ -411,15 +414,15 @@ function Entry({ entry, friend, friendName, agentLabel, files, templateCards, on
           <RichMarkdown text={readableBody(entry.body, new Set(files.map(file => file.file_id)))} localArtifacts={false} interactivePreviews={interactive} />
           {outgoing ? <ChatDeliveryState state={outgoing.state} onRetry={outgoing.onRetry} /> : mark === "sending" && <ChatDeliveryState state="sending" />}
         </div>
-        {onFlag && <DropdownMenu className="neighbor-msg__menu" menuLabel="Message actions" items={[{ label: "Flag message…", onClick: onFlag }]}
-          trigger={<RowMenuButton label={`Actions for this message from ${friendName}`} title="Message actions" />} />}
+        {onFlag && <DropdownMenu className="neighbor-msg__menu" menuLabel={t("Message actions")} items={[{ label: t("Flag message…"), onClick: onFlag }]}
+          trigger={<RowMenuButton label={t("Actions for this message from {name}", { name: friendName })} title="Message actions" />} />}
       </div>
       {files.length > 0 && <div className="neighbor-files" role="list" aria-label="Files">{files.map(file => <FileChip key={file.file_id} file={file} onOpen={onOpenFile} />)}</div>}
       {templateCards}
       <p className="neighbor-msg__meta">
-        <time dateTime={new Date(entry.at).toISOString()} title={`${new Date(entry.at).toLocaleString()}${quietOutcome ? `. ${quietOutcome}` : ""}`}>{time}</time>
+        <time dateTime={new Date(entry.at).toISOString()} title={`${new Date(entry.at).toLocaleString(getLocale())}${quietOutcome ? `. ${quietOutcome}` : ""}`}>{time}</time>
         {mine && (refusal || mark === "not_delivered") ? <span className="neighbor-work neighbor-work--inline" data-work="refused">
-          <span className="neighbor-work__text" title={refusal ?? undefined}>{refusal ?? "Not delivered"}</span></span>
+          <span className="neighbor-work__text" title={refusal ?? undefined}>{refusal ?? t("Not delivered")}</span></span>
         : mark && mark !== "sending" && mark !== "not_delivered" && <ReceiptTicks mark={mark} at={mark === "read" ? entry.read_at! : mark === "delivered" ? entry.delivered_at ?? null : entry.at} />}
         {mine && entry.submission === "unconfirmed" && <span className="neighbor-note">submission unconfirmed</span>}
         {mine && !refusal && entry.delivery_status === "pending" && <Button size="compact" loading={checking} onClick={onCheckDelivery}>Check delivery</Button>}
@@ -432,16 +435,16 @@ function Entry({ entry, friend, friendName, agentLabel, files, templateCards, on
   </div>;
 }
 
-const RECEIPT_LABEL: Record<Exclude<ReceiptMark, "sending" | "not_delivered">, string> = { sent: "Sent", delivered: "Delivered", read: "Read" };
+const RECEIPT_LABEL: Record<Exclude<ReceiptMark, "sending" | "not_delivered">, string> = { sent: msg("Sent"), delivered: msg("Delivered"), read: msg("Read") };
 
 /** One grey tick once sent, two once delivered, two in the accent once read; the tooltip says when. */
 function ReceiptTicks({ mark, at }: { mark: Exclude<ReceiptMark, "sending" | "not_delivered">; at: number | null }) {
   const element = useRef<HTMLSpanElement>(null);
   useReadReceiptAnalytics(element, mark === "read");
-  const label = RECEIPT_LABEL[mark];
+  const label = t(RECEIPT_LABEL[mark]);
   const Icon = mark === "sent" ? Check : CheckCheck;
   return <span ref={element} role="img" className="neighbor-receipt" data-mark={mark} aria-label={label}
-    title={at === null ? label : `${label} ${new Date(at).toLocaleString()}`}>
+    title={at === null ? label : `${label} ${new Date(at).toLocaleString(getLocale())}`}>
     <Icon size={13} strokeWidth={2.25} aria-hidden="true" />
   </span>;
 }
@@ -478,10 +481,10 @@ function ConciergeWorkLine({ work, tab, canStop, stopping, onStop, onOpenReply }
 }
 
 const FILE_STATE: Record<NeighborFile["state"], { label: string; tone: "ok" | "progress" | "muted" | "danger" }> = {
-  saved: { label: "saved", tone: "ok" },
-  downloading: { label: "downloading", tone: "progress" },
-  expired: { label: "expired", tone: "muted" },
-  failed: { label: "failed", tone: "danger" },
+  saved: { label: msg("saved"), tone: "ok" },
+  downloading: { label: msg("downloading"), tone: "progress" },
+  expired: { label: msg("expired"), tone: "muted" },
+  failed: { label: msg("failed"), tone: "danger" },
 };
 
 /** One attached file: its name, size and where the transfer stands; a saved file from them opens. */
@@ -491,27 +494,27 @@ function FileChip({ file, onOpen }: { file: NeighborFile; onOpen: (file: Neighbo
     <Paperclip size={12} aria-hidden="true" />
     <span className="neighbor-file__name">{file.name}</span>
     <span className="neighbor-note">{formatBytes(file.size_bytes)}</span>
-    <span className="neighbor-status"><span className="neighbor-dot" data-tone={state.tone} aria-hidden="true" />{state.label}</span>
+    <span className="neighbor-status"><span className="neighbor-dot" data-tone={state.tone} aria-hidden="true" />{t(state.label)}</span>
   </>;
   const openable = file.direction === "in" && file.state === "saved";
   // The list item wraps the button, so the chip stays a button that assistive tech and automation can press.
   return openable
     ? <span role="listitem" className="neighbor-file__item">
-      <button type="button" className="neighbor-file ct-liquid-interactive" aria-label={`Open ${file.name}`} onClick={() => onOpen(file)}>{content}</button>
+      <button type="button" className="neighbor-file ct-liquid-interactive" aria-label={t("Open {name}", { name: file.name })} onClick={() => onOpen(file)}>{content}</button>
     </span>
     : <span role="listitem" className="neighbor-file" data-state={file.state}>{content}</span>;
 }
 
 /** What a refused file send means, in the words the owner needs. */
 function fileRefusal(failure: unknown, name: string): string {
-  if (!(failure instanceof NeighborFilesFailure)) return failure instanceof Error ? failure.message : "The files were not sent.";
+  if (!(failure instanceof NeighborFilesFailure)) return failure instanceof Error ? failure.message : t("The files were not sent.");
   switch (failure.reason) {
-    case "file_too_large": return `Files can be up to ${formatBytes(failure.limitBytes ?? 2 * 1024 * 1024)} each.`;
-    case "file_daily_limit": return `${name} accepts no more files today.`;
-    case "sender_quota": return "You have sent all the files you can today.";
-    case "files_disabled": return `${name} does not accept files.`;
-    case "file_rate_limited": return "Too many files right now. Try again shortly.";
-    case "recipient_paused": return `Not sent: ${name} disabled messages from you.`;
+    case "file_too_large": return t("Files can be up to {size} each.", { size: formatBytes(failure.limitBytes ?? 2 * 1024 * 1024) });
+    case "file_daily_limit": return t("{name} accepts no more files today.", { name });
+    case "sender_quota": return t("You have sent all the files you can today.");
+    case "files_disabled": return t("{name} does not accept files.", { name });
+    case "file_rate_limited": return t("Too many files right now. Try again shortly.");
+    case "recipient_paused": return t("Not sent: {name} disabled messages from you.", { name });
     default: return failure.message;
   }
 }

@@ -29,6 +29,7 @@ import {
   unavailableFailure,
   type MeshResourceActionAdapter,
 } from "./meshResourceActions";
+import { getLocale, t } from "../../i18n";
 
 type AccessLevel = "full" | "read_only" | "agent_isolated";
 
@@ -281,13 +282,13 @@ function PeerDrawer({
         accessLevel: level,
       });
       setAccessLevel(level);
-      const message = `${displayName} now has ${ACCESS_LABELS[level]} here.`;
+      const message = t("{name} now has {access} here.", { name: displayName, access: t(ACCESS_LABELS[level]) });
       setAnnouncement(message);
       onAnnouncement?.(message);
       onActionDone();
     } catch (e) {
       setAccessError(String(e));
-      const message = `Couldn't change ${displayName}'s access. Try again.`;
+      const message = t("Couldn't change {name}'s access. Try again.", { name: displayName });
       setAnnouncement(message);
       onAnnouncement?.(message);
     } finally {
@@ -313,26 +314,26 @@ function PeerDrawer({
           </button>
         </div>
 
-        <MachineFooter label={isSelf ? "This machine" : peer.pending ? "Waiting to pair" : peer.online ? "Connected" : "Unreachable"}
-          secondary={peer.reachabilityHint ?? (peer.pending ? "pairs when online" : ACCESS_LABELS[accessLevel] ?? accessLevel)} tone={peer.online ? "ok" : "warning"}
+        <MachineFooter label={isSelf ? t("This machine") : peer.pending ? t("Waiting to pair") : peer.online ? t("Connected") : t("Unreachable")}
+          secondary={peer.reachabilityHint ?? (peer.pending ? t("pairs when online") : (ACCESS_LABELS[accessLevel] ? t(ACCESS_LABELS[accessLevel]) : accessLevel))} tone={peer.online ? "ok" : "warning"}
           version={isSelf ? appVersion() : peer.domios_version} build={isSelf ? buildHash() : peer.domios_build} showBuild inset={false} />
 
-        <Section label="IP">
+        <Section label={t("IP")}>
           <div className={`${sectionTextClass} text-[var(--ct-fg)]`}>
-            {peer.ip || "(no address)"}
+            {peer.ip || t("(no address)")}
           </div>
         </Section>
 
-        <Section label="Instance ID">
+        <Section label={t("Instance ID")}>
           <div className={`${sectionTextClass} text-[var(--ct-muted-fg)] break-all`}>
             {peer.instance_id}
           </div>
         </Section>
 
         {!isSelf && (
-          <Section label="Access level">
+          <Section label={t("Access level")}>
             <select
-              aria-label={`Access for ${displayName} here`}
+              aria-label={t("Access for {name} here", { name: displayName })}
               value={accessLevel}
               disabled={busy}
               onChange={(e) =>
@@ -347,7 +348,7 @@ function PeerDrawer({
           </Section>
         )}
 
-        {accessError ? <InlineErrorNotice description={{ title: `Couldn't change ${displayName}'s access. Try again.`, cause: "", raw: accessError, actions: [] }} /> : announcement && <p className={sectionTextClass}>{announcement}</p>}
+        {accessError ? <InlineErrorNotice description={{ title: t("Couldn't change {name}'s access. Try again.", { name: displayName }), cause: "", raw: accessError, actions: [] }} /> : announcement && <p className={sectionTextClass}>{announcement}</p>}
 
         <PeerInventorySections inventory={inventory} onSelect={onSelect} />
 
@@ -418,22 +419,22 @@ function SvcDrawer({
 
   const handleRotate = async () => {
     if (target.remote) {
-      const message = unavailableFailure("Rotate push token", "unsupported_resource_kind");
+      const message = unavailableFailure(t("Rotate push token"), "unsupported_resource_kind");
       setAnnouncement(message);
       onAnnouncement?.(message);
       return;
     }
-    if (typeof window !== "undefined" && typeof window.confirm === "function" && !window.confirm(`Rotate push token for service "${service.name}" on target machine "${target.name}"? The old token will stop working.`)) return;
+    if (typeof window !== "undefined" && typeof window.confirm === "function" && !window.confirm(t("Rotate push token for service \"{name}\" on target machine \"{target}\"? The old token will stop working.", { name: service.name, target: target.name }))) return;
     setBusy(true);
     try {
       const tk = await actionAdapter.regenerateToken(service);
       setShowToken(tk);
-      const message = `Push token rotated successfully on target machine ${target.name}.`;
+      const message = t("Push token rotated successfully on target machine {target}.", { target: target.name });
       setAnnouncement(message);
       onAnnouncement?.(message);
       onActionDone();
     } catch (e) {
-      const message = mutationFailure("Rotate push token", target, e);
+      const message = mutationFailure(t("Rotate push token"), target, e);
       setAnnouncement(message);
       onAnnouncement?.(message);
     } finally {
@@ -448,18 +449,18 @@ function SvcDrawer({
   }, []);
 
   const handleDelete = async () => {
+    const label = service.kind === "cron" ? t("Remove schedule") : t("Remove registry entry");
     if (!deleteCapability.allowed) {
-      const message = unavailableFailure(service.kind === "cron" ? "Remove schedule" : "Remove registry entry", deleteCapability.unavailable_reason);
+      const message = unavailableFailure(label, deleteCapability.unavailable_reason);
       setAnnouncement(message);
       onAnnouncement?.(message);
       return;
     }
-    const label = service.kind === "cron" ? "Remove schedule" : "Remove registry entry";
-    if (typeof window !== "undefined" && typeof window.confirm === "function" && !window.confirm(`${label} "${service.name}" from target machine "${target.name}"? This cannot be undone.`)) return;
+    if (typeof window !== "undefined" && typeof window.confirm === "function" && !window.confirm(t("{label} \"{name}\" from target machine \"{target}\"? This cannot be undone.", { label, name: service.name, target: target.name }))) return;
     setBusy(true);
     try {
       await actionAdapter.remove(service);
-      const message = `${label} succeeded on target machine ${target.name}.`;
+      const message = t("{label} succeeded on target machine {target}.", { label, target: target.name });
       setAnnouncement(message);
       onAnnouncement?.(message);
       onActionDone();
@@ -510,7 +511,7 @@ function SvcDrawer({
               className={`${pillClass} bg-[color-mix(in_srgb,var(--ct-fg)_6%,transparent)] text-[var(--ct-muted-fg)]`}
               title={service.source_peer_id ?? undefined}
             >
-              {service.source_peer ?? "remote"}
+              {service.source_peer ?? t("remote")}
             </span>
           )}
           {service.stale && (
@@ -525,44 +526,44 @@ function SvcDrawer({
           )}
         </div>
         <div className="text-[10px] text-[var(--ct-muted-fg)]" data-testid="mesh-resource-capability-summary">
-          Target machine: <span className="font-medium text-[var(--ct-fg)]">{target.name}</span> · {capabilitySummary(service)}
+          <span>Target machine:</span> <span className="font-medium text-[var(--ct-fg)]">{target.name}</span> · {capabilitySummary(service)}
         </div>
-        {!deleteCapability.allowed && <div className="text-[10px] text-[var(--ct-yellow)]" data-testid="mesh-operation-unavailable-delete">Unavailable: {deleteCapability.unavailable_reason ?? "unsupported_resource_kind"}</div>}
+        {!deleteCapability.allowed && <div className="text-[10px] text-[var(--ct-yellow)]" data-testid="mesh-operation-unavailable-delete">{t("Unavailable: {reason}", { reason: deleteCapability.unavailable_reason ?? "unsupported_resource_kind" })}</div>}
 
-        <Section label="Health">
+        <Section label={t("Health")}>
           <div className={sectionHealthClass}>
             <div>
-              mode: <span className="font-mono">{service.health_mode}</span>
+              <span>mode:</span> <span className="font-mono">{service.health_mode}</span>
               {service.health.latency_ms != null && (
                 <>
                   {" · "}
-                  latency:{" "}
+                  <span>latency:</span>{" "}
                   <span className="font-mono">{service.health.latency_ms}ms</span>
                 </>
               )}
             </div>
             {service.health.version && (
               <div>
-                version:{" "}
+                <span>version:</span>{" "}
                 <span className="font-mono">{service.health.version}</span>
               </div>
             )}
             {service.health.uptime_secs != null && (
               <div>
-                uptime:{" "}
+                <span>uptime:</span>{" "}
                 <span className="font-mono">{service.health.uptime_secs}s</span>
               </div>
             )}
             {service.health.probed_at != null && (
               <div className="text-[var(--ct-muted)]">
-                probed: {fmtTime(service.health.probed_at)}
+                {t("probed: {time}", { time: fmtTime(service.health.probed_at) })}
               </div>
             )}
           </div>
         </Section>
 
         {service.url && (
-          <Section label="URL">
+          <Section label={t("URL")}>
             <a
               href={service.url}
               target="_blank"
@@ -574,7 +575,7 @@ function SvcDrawer({
           </Section>
         )}
         {service.host && (
-          <Section label="Host / Port">
+          <Section label={t("Host / Port")}>
             <div className={`${sectionTextClass} text-[var(--ct-fg)]`}>
               {service.host}
               {service.port != null ? `:${service.port}` : ""}
@@ -582,14 +583,14 @@ function SvcDrawer({
           </Section>
         )}
         {service.process_label && (
-          <Section label="Process label">
+          <Section label={t("Process label")}>
             <div className={`${sectionTextClass} text-[var(--ct-fg)] break-all`}>
               {service.process_label}
             </div>
           </Section>
         )}
         {service.script_path && (
-          <Section label="Script path">
+          <Section label={t("Script path")}>
             <div className={`${sectionTextClass} text-[var(--ct-fg)] break-all`}>
               {service.script_path}
             </div>
@@ -626,9 +627,9 @@ function SvcDrawer({
             onClick={handleDelete}
             disabled={actionsDisabled || !deleteCapability.allowed}
             className={`${serviceActionDangerClass} disabled:opacity-50`}
-            title={deleteCapability.unavailable_reason ?? `Remove ${isCron ? "schedule" : "registry entry"}`}
+            title={deleteCapability.unavailable_reason ?? (isCron ? t("Remove schedule") : t("Remove registry entry"))}
           >
-            {isCron ? "Remove schedule" : "Remove registry entry"}
+            {isCron ? t("Remove schedule") : t("Remove registry entry")}
           </button>
         </div>
       </div>
@@ -668,5 +669,5 @@ function healthColor(status: string): string {
 
 function fmtTime(epoch: number): string {
   const d = new Date(epoch * 1000);
-  return d.toLocaleString();
+  return d.toLocaleString(getLocale());
 }

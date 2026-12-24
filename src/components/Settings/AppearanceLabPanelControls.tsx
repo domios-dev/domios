@@ -3,23 +3,28 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, ty
 import type { AppearanceProposal, ContrastCheck } from "../../lib/appearance";
 import { AnchoredPopover } from "../shared/AnchoredPopover";
 import type { AppearanceLabCategory, AppearanceLabChange } from "./AppearanceLabChanges";
+import { getLocale, msg, t, tp } from "../../i18n";
 
 export const LAB_CATEGORIES = [
-  { id: "presets", label: "Presets", icon: Sparkles },
-  { id: "palette", label: "Palette", icon: Palette },
-  { id: "wallpaper", label: "Wallpaper", icon: LayoutGrid },
-  { id: "shape", label: "Shape", icon: RectangleHorizontal },
-  { id: "text", label: "Text", icon: Type },
+  { id: "presets", label: msg("Presets"), icon: Sparkles },
+  { id: "palette", label: msg("Palette"), icon: Palette },
+  { id: "wallpaper", label: msg("Wallpaper"), icon: LayoutGrid },
+  { id: "shape", label: msg("Shape"), icon: RectangleHorizontal },
+  { id: "text", label: msg("Text"), icon: Type },
 ] as const;
 
-const APPLIED_TIME = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+const APPLIED_TIME = new Intl.DateTimeFormat(getLocale(), { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 
 export function AppearanceAppliedLabel({ receipt }: { receipt: AppearanceProposal }) {
   const appliedAt = receipt.applied_at == null ? undefined : new Date(receipt.applied_at * 1000);
+  const appliedBase = receipt.theme_label
+    ? t("Applied {theme}", { theme: receipt.theme_label })
+    : t("Applied");
   return <>
     <Check size={15} aria-hidden="true" />
-    <span>Applied{receipt.theme_label && ` ${receipt.theme_label}`}
-      {receipt.wallpaper_switched && " · wallpaper switched to the theme's for readability"}
+    <span>
+      {appliedBase}
+      {receipt.wallpaper_switched && ` · ${t("wallpaper switched to the theme's for readability")}`}
       {appliedAt && <> · <time dateTime={appliedAt.toISOString()}>{APPLIED_TIME.format(appliedAt)}</time></>}
     </span>
   </>;
@@ -69,11 +74,12 @@ export function AppearanceLabCategories({
   return <div className="ct-appearance-lab ct-appearance-try__categories" role="toolbar" aria-label="Appearance">
     <div className="ct-appearance-try__category-list">
       {LAB_CATEGORIES.map(({ id, label, icon: Icon }) => {
+        const displayLabel = t(label);
         const total = changes.filter(change => change.category === id).length;
         return <button type="button" key={id} ref={category === id ? selected : undefined}
-          aria-label={label} aria-pressed={category === id} aria-controls={controlsId}
+          aria-label={displayLabel} aria-pressed={category === id} aria-controls={controlsId}
           onClick={() => onCategory(id)} disabled={busy}>
-          <Icon size={15} aria-hidden="true" /><span>{label}</span>
+          <Icon size={15} aria-hidden="true" /><span>{displayLabel}</span>
           {total > 0 && <span className="ct-appearance-try__badge" aria-hidden="true">{total}</span>}
         </button>;
       })}
@@ -126,7 +132,7 @@ function ContrastSummary({ issues, id, busy, onFix, onFixAll }: {
 }) {
   const [open, setOpen] = useState(false);
   const listId = useId();
-  const count = issues.length === 1 ? "1 contrast issue" : `${issues.length} contrast issues`;
+  const count = tp("{count} contrast issue", "{count} contrast issues", issues.length);
   useEffect(() => {
     if (issues.length === 0) setOpen(false);
   }, [issues.length]);
@@ -141,10 +147,11 @@ function ContrastSummary({ issues, id, busy, onFix, onFixAll }: {
       <ul>
         {issues.map(issue => <li key={issue.label}>
           <span>
-            <b>{issue.label}</b> {issue.ratio.toFixed(2)}:1 · needs {issue.floor}:1
-            {issue.surfaces.length > 0 && <small>on {issue.surfaces.join(", ")}</small>}
+            <b>{issue.label}</b>{" "}
+            {t("{ratio}:1 · needs {floor}:1", { ratio: issue.ratio.toFixed(2), floor: issue.floor })}
+            {issue.surfaces.length > 0 && <small>{t("on {surfaces}", { surfaces: issue.surfaces.join(", ") })}</small>}
           </span>
-          {issue.fix && <button type="button" disabled={busy} aria-label={`Fix ${issue.label}`}
+          {issue.fix && <button type="button" disabled={busy} aria-label={t("Fix {label}", { label: issue.label })}
             onClick={() => issue.fix && onFix(issue.fix)}>Fix</button>}
         </li>)}
       </ul>
@@ -177,7 +184,7 @@ export function AppearanceLabActions({
   onApply(button: HTMLButtonElement): void;
   onUndo(): void;
 }) {
-  const count = changes.length === 1 ? "1 change" : `${changes.length} changes`;
+  const count = tp("{count} change", "{count} changes", changes.length);
   const changesId = useId();
   const contrastId = useId();
   return <footer className="ct-appearance-lab ct-appearance-try__footer" role="region" aria-label="Changes">
@@ -199,7 +206,7 @@ export function AppearanceLabActions({
     {listOpen && <ul id={changesId} className="ct-appearance-changes__list" aria-label="Staged changes">
       {changes.map((change, index) => <li key={change.label}>
         <span>{change.label} {change.before} → {change.after}</span>
-        <button type="button" autoFocus={focusChanges && index === 0} aria-label={`Revert ${change.label}`} disabled={busy} onClick={() => onRevert(change)}><X size={13} aria-hidden="true" /></button>
+        <button type="button" autoFocus={focusChanges && index === 0} aria-label={t("Revert {label}", { label: change.label })} disabled={busy} onClick={() => onRevert(change)}><X size={13} aria-hidden="true" /></button>
       </li>)}
     </ul>}
   </footer>;

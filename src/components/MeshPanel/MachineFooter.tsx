@@ -4,11 +4,12 @@ import { appVersion, buildHash } from "../../lib/buildStamp";
 import { BusyState } from "../shared/BusyState";
 import type { MachineTone } from "./accountCanvas";
 import { privateNetworkLabel, type TailscaleState } from "./tailscaleSetup";
+import { msg, t } from "../../i18n";
 
 export const ACCESS_LABELS: Record<string, string> = {
-  full: "Full access",
-  read_only: "Read only",
-  agent_isolated: "Its own agents only",
+  full: msg("Full access"),
+  read_only: msg("Read only"),
+  agent_isolated: msg("Its own agents only"),
 };
 
 const TONE_COLOR: Record<MachineTone, string> = {
@@ -19,9 +20,9 @@ const TONE_COLOR: Record<MachineTone, string> = {
 export function MachineVersion({ version, build, localVersion = appVersion(), showBuild }: { version?: string | null; build?: string | null; localVersion?: string; showBuild?: boolean }) {
   if (!version) return null;
   const mismatch = version !== localVersion;
-  return <span className="ml-auto flex shrink-0 items-center gap-1.5 whitespace-nowrap text-[11px] text-[var(--ct-muted-fg)]" title={build ? `Build ${build}` : undefined}>
-    {mismatch && <span role="img" aria-label={`This machine runs ${localVersion}`} title={`This machine runs ${localVersion}`} className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--ct-yellow)]" />}
-    Domios {version}{showBuild && build ? ` · build ${build}` : ""}
+  return <span className="ml-auto flex shrink-0 items-center gap-1.5 whitespace-nowrap text-[11px] text-[var(--ct-muted-fg)]" title={build ? t("Build {build}", { build }) : undefined}>
+    {mismatch && <span role="img" aria-label={t("This machine runs {version}", { version: localVersion })} title={t("This machine runs {version}", { version: localVersion })} className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--ct-yellow)]" />}
+    <span>{showBuild && build ? t("Domios {version} · build {build}", { version, build }) : `Domios ${version}`}</span>
   </span>;
 }
 

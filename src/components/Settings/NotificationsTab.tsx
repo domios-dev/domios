@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { t } from "../../i18n";
 import { Bell } from "lucide-react";
 import { invoke } from "../../lib/bridge";
 import type { AppConfig } from "../../lib/types";
@@ -50,8 +51,8 @@ export function NotificationsOverview({
     <div className="flex flex-col gap-5" data-testid="settings-notifications-overview">
       <SettingsCard
         icon={<Bell size={16} />}
-        title="Notifications"
-        description="Get alerted when an agent finishes a task or needs your attention. Hooks auto-install on startup."
+        title={t("Notifications")}
+        description={t("Get alerted when an agent finishes a task or needs your attention. Hooks auto-install on startup.")}
       >
         <div className="flex flex-col gap-5">
           <NotificationSurfaces config={config} onUpdate={onUpdate} />

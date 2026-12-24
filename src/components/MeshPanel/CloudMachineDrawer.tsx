@@ -22,6 +22,7 @@ import { useEscapeDismissal } from "../shared/useEscapeDismissal";
 import { CloudBootstrapPanel } from "../CloudBootstrap/CloudBootstrapPanel";
 import { cloudHoursStatus } from "../../lib/cloudMachines/usageModel";
 import { CloudUsageMeter } from "./CloudUsageMeter";
+import { t } from "../../i18n";
 import "./cloudMachines.css";
 
 export interface CloudMachineDrawerProps {
@@ -176,7 +177,7 @@ function CloudMachineDrawerContent({
               <div className="text-[var(--ct-fg)]">{sizeHeading}</div>
               {view.rateLabel && (
                 <div className="mt-0.5 text-[11px] tabular-nums text-[var(--ct-muted-fg)]">
-                  {view.rateLabel} while running
+                  {t("{rate} while running", { rate: view.rateLabel })}
                 </div>
               )}
             </dd>
@@ -185,7 +186,7 @@ function CloudMachineDrawerContent({
           <div className="flex items-start gap-2.5">
             <dt className="w-[88px] shrink-0 text-[var(--ct-muted-fg)]">Auto-sleep</dt>
             <dd className="m-0 min-w-0 flex-1">
-              <div className="text-[var(--ct-fg)]">After {idleSleepMinutes} min idle</div>
+              <div className="text-[var(--ct-fg)]">{t("After {minutes} min idle", { minutes: idleSleepMinutes })}</div>
               {onTopUp && <div className="mt-0.5 text-[11px] text-[var(--ct-muted-fg)]">Only active time is billed</div>}
             </dd>
           </div>
@@ -198,8 +199,8 @@ function CloudMachineDrawerContent({
               </div>
               <div className="mt-0.5 text-[11px] text-[var(--ct-muted-fg)]">
                 {isArchived && onTopUp
-                  ? `Free of charge · ${autoArchiveLabel}`
-                  : isArchived ? autoArchiveLabel : `Wakes in seconds · ${autoArchiveLabel}`}
+                  ? t("Free of charge · {label}", { label: autoArchiveLabel })
+                  : isArchived ? autoArchiveLabel : t("Wakes in seconds · {label}", { label: autoArchiveLabel })}
               </div>
             </dd>
           </div>
@@ -224,11 +225,13 @@ function CloudMachineDrawerContent({
           {confirmArchive && canArchiveNow ? (
             <div
               role="group"
-              aria-label={`Archive ${machine.name}`}
+              aria-label={t("Archive {name}", { name: machine.name })}
               className="flex flex-col gap-2 rounded-[10px] border border-[var(--ct-border)] bg-[color-mix(in_srgb,var(--ct-fg)_2%,var(--ct-bg))] p-3"
             >
               <p className="m-0 text-xs leading-[1.45] text-[var(--ct-fg)]">
-                Free its disk now; only your sessions, settings, memory and repo state are kept{onTopUp ? ", free of charge" : ""}. Repos re-clone on the next wake. Archived - wakes in ~2 min (new volume, restore, and re-clone) versus seconds from hot.
+                {onTopUp
+                  ? t("Free its disk now; only your sessions, settings, memory and repo state are kept, free of charge. Repos re-clone on the next wake. Archived - wakes in ~2 min (new volume, restore, and re-clone) versus seconds from hot.")
+                  : t("Free its disk now; only your sessions, settings, memory and repo state are kept. Repos re-clone on the next wake. Archived - wakes in ~2 min (new volume, restore, and re-clone) versus seconds from hot.")}
               </p>
               <div className="flex items-center justify-end gap-2">
                 <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setConfirmArchive(false)}>
@@ -250,14 +253,16 @@ function CloudMachineDrawerContent({
                 </Button>
               </div>
             </div>
-          ) : confirmDelete ? (
+          ) : confirmDelete ? (() => {
+            const [delBefore, delAfter] = t("Delete {name}? Any unpushed work on this cloud machine will be permanently lost.").split("{name}");
+            return (
             <div
               role="group"
-              aria-label={`Delete ${machine.name}`}
+              aria-label={t("Delete {name}", { name: machine.name })}
               className="flex flex-col gap-2 rounded-[10px] border border-[var(--ct-border)] bg-[color-mix(in_srgb,var(--ct-fg)_2%,var(--ct-bg))] p-3"
             >
               <p className="m-0 text-xs leading-[1.45] text-[var(--ct-fg)]">
-                Delete <strong>{machine.name}</strong>? Any unpushed work on this cloud machine will be permanently lost.
+                {delBefore}<strong>{machine.name}</strong>{delAfter}
               </p>
               <div className="flex items-center justify-end gap-2">
                 <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setConfirmDelete(false)}>
@@ -278,7 +283,8 @@ function CloudMachineDrawerContent({
                 </Button>
               </div>
             </div>
-          ) : (
+            );
+          })() : (
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5">
                 {actions.sleep && (
@@ -291,7 +297,7 @@ function CloudMachineDrawerContent({
                     onClick={() => void onSleep()}
                   >
                     <Moon size={12} aria-hidden="true" />
-                    Sleep now
+                    <span>Sleep now</span>
                   </Button>
                 )}
                 {actions.wake && (
@@ -304,7 +310,7 @@ function CloudMachineDrawerContent({
                     onClick={() => void onWake()}
                   >
                     <Play size={12} aria-hidden="true" />
-                    Wake
+                    <span>Wake</span>
                   </Button>
                 )}
                 {onTopUp && isOutOfCredits && (
@@ -324,7 +330,7 @@ function CloudMachineDrawerContent({
                     }}
                   >
                     <Archive size={12} aria-hidden="true" />
-                    Archive now
+                    <span>Archive now</span>
                   </Button>
                 )}
                 {!isAwake && !isAsleep && !isOutOfCredits && !canArchiveNow && <span />}

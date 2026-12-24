@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { t } from "../../i18n";
 import type { AppConfig } from "../../lib/types";
 import { SettingsSection, SwitchTile } from "./shared";
 import {
@@ -60,16 +61,16 @@ export function NotificationSurfaces({
   };
 
   return (
-    <SettingsSection title="Surfaces">
+    <SettingsSection title={t("Surfaces")}>
       <SwitchTile
-        label="Show the bell"
-        hint="Off hides the indicator entirely. History is still kept, and the panel stays the complete log."
+        label={t("Show the bell")}
+        hint={t("Off hides the indicator entirely. History is still kept, and the panel stays the complete log.")}
         checked={config.notifications.show_bell !== false}
         onChange={(v) => onUpdate("notifications", { show_bell: v })}
       />
       <SwitchTile
-        label="Desktop notifications"
-        hint="System toasts. Permission is asked for when you switch this on."
+        label={t("Desktop notifications")}
+        hint={t("System toasts. Permission is asked for when you switch this on.")}
         checked={remoteTarget ? Boolean(config.notifications.desktop) : desktopSurfaceReadsOn(config.notifications.desktop, permission)}
         onChange={(next) => void switchDesktop(next)}
       />
@@ -83,8 +84,8 @@ export function NotificationSurfaces({
         </p>
       )}
       <SwitchTile
-        label="Notification sounds"
-        hint="Master mute. Each level below still decides for itself."
+        label={t("Notification sounds")}
+        hint={t("Master mute. Each level below still decides for itself.")}
         checked={config.notifications.sound}
         onChange={(v) => {
           if (v) establishChimeContext();

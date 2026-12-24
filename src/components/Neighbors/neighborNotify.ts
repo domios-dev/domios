@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import type { NeighborConciergeClient, NeighborNotify } from "./neighborConciergeClient";
+import { msg, t } from "../../i18n";
 
 export const NOTIFY_CHOICES: { value: NeighborNotify; label: string }[] = [
-  { value: "off", label: "Off" },
-  { value: "in_app", label: "In Domios" },
-  { value: "in_app_and_bridges", label: "In Domios and your bridges" },
+  { value: "off", label: msg("Off") },
+  { value: "in_app", label: msg("In Domios") },
+  { value: "in_app_and_bridges", label: msg("In Domios and your bridges") },
 ];
 
 /**
@@ -30,7 +31,7 @@ export function useNeighborNotify(client: NeighborConciergeClient, friendship: s
     void client.setNotify(friendship, next).then(saved => { if (choice === latest.current) setNotify(saved); }, (failure: unknown) => {
       if (choice !== latest.current) return;
       setNotify(previous);
-      onError(failure instanceof Error ? failure.message : "Notifications could not be changed.");
+      onError(failure instanceof Error ? failure.message : t("Notifications could not be changed."));
     });
   };
   return [notify, change];

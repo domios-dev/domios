@@ -70,7 +70,7 @@ export function QuickWallpaper({ config, onOpenLab }: { config: AppConfig; onOpe
         {onOpenLab && <button type="button" className="ct-quick-wallpaper__more" onClick={onOpenLab}
           title="More patterns, colours, your own file, shadows and roundness in the Lab">
           <span className="ct-quick-wallpaper__thumb" aria-hidden="true"><FlaskConical size={16} /></span>
-          More
+          <span>More</span>
         </button>}
       </div>
     </div>

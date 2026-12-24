@@ -12,6 +12,7 @@ import { ServiceTierPicker } from "../Terminal/ServiceTierPicker";
 import { focusTab } from "./neighborAgent";
 import type { NeighborConciergeClient } from "./neighborConciergeClient";
 import type { MachineAccess } from "./neighborRuntimeClient";
+import { t } from "../../i18n";
 
 /** A provider can answer this friend when it declares concierge support for the friend's machine access. While no
  *  provider declares the capability at all (an older daemon), every provider stays offered and the runtime decides. */
@@ -58,12 +59,12 @@ export function ChangeConciergeDialog({ friendship, name, currentProvider, machi
       ...(effortId ? { reasoning_effort: effortId } : {}),
       ...(tiers.length ? { service_tier: tier.id ?? "default" } : {}),
     }).then(tabId => { onClose(); focusTab(tabId, null); },
-      (failure: unknown) => setError(failure instanceof Error ? failure.message : "The concierge could not be changed.")).finally(() => setBusy(false));
+      (failure: unknown) => setError(failure instanceof Error ? failure.message : t("The concierge could not be changed."))).finally(() => setBusy(false));
   }}>
-    <h2 id={title} className="font-semibold">Change {name}'s concierge</h2>
-    <p id={description} className="text-sm text-[var(--ct-muted-fg)]">The agent that reads {name}'s messages and answers within the permissions you set.</p>
-    <OrchestrationRoleRow label="Agent" providers={providers} providerId={providerId} modelId={modelId} effortId={effortId} disabledProviderIds={unavailable}
-      providerPlaceholder={loading ? "Loading providers…" : "Choose a provider"}
+    <h2 id={title} className="font-semibold">{t("Change {name}'s concierge", { name })}</h2>
+    <p id={description} className="text-sm text-[var(--ct-muted-fg)]">{t("The agent that reads {name}'s messages and answers within the permissions you set.", { name })}</p>
+    <OrchestrationRoleRow label={t("Agent")} providers={providers} providerId={providerId} modelId={modelId} effortId={effortId} disabledProviderIds={unavailable}
+      providerPlaceholder={loading ? t("Loading providers…") : t("Choose a provider")}
       onProviderChange={id => {
         setProviderId(id);
         setModel(resolveProviderModel(providers.find(entry => entry.id === id)));
@@ -76,7 +77,7 @@ export function ChangeConciergeDialog({ friendship, name, currentProvider, machi
     {!loading && providers.length === 0 && <p role="status" className="text-xs text-[var(--ct-muted-fg)]">No installed agent can be a concierge with this friend's machine access.</p>}
     {advisory && <p className="text-xs text-[var(--ct-muted-fg)]">On this machine its file access is a guideline the agent is asked to keep, not a sandbox.</p>}
     {receiveControl}
-    {error && <InlineErrorNotice error={error} operation="changing the concierge" role="alert" />}
+    {error && <InlineErrorNotice error={error} operation={t("changing the concierge")} role="alert" />}
     <div className="flex justify-end gap-2">
       <Button size="sm" disabled={busy} onClick={onClose}>Cancel</Button>
       <Button size="sm" variant="primary" type="submit" loading={busy} disabled={!provider || unavailable.has(providerId)}>Change agent</Button>

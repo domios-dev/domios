@@ -12,6 +12,7 @@ import { BusySpinner, BusyState } from "../shared/BusyState";
 import { InlineErrorNotice } from "../shared/ErrorNotice";
 import { SettingsCard } from "./shared";
 import { useSettingsRemoteTarget } from "./useSettingsTarget";
+import { t, tp } from "../../i18n";
 
 const MUTED = "text-[11px] text-[var(--ct-muted-fg)]";
 
@@ -41,20 +42,20 @@ function ChannelRow({ view, busy, onRefresh, onRemove }: {
         {skipped > 0 && (
           <button type="button" aria-expanded={showSkipped} aria-controls={skippedId} onClick={() => setShowSkipped((open) => !open)}
             className={`${MUTED} shrink-0 rounded px-1 outline-none hover:text-[var(--ct-fg)] focus-visible:ring-1 focus-visible:ring-[var(--ct-accent)]`}>
-            {skipped} skipped
+            {tp("{count} skipped", "{count} skipped", skipped)}
           </button>
         )}
-        <Button variant="icon" aria-label={`Refresh ${view.label}`} title="Refresh" disabled={busy !== null} onClick={onRefresh}>
+        <Button variant="icon" aria-label={t("Refresh {label}", { label: view.label })} title="Refresh" disabled={busy !== null} onClick={onRefresh}>
           <BusySpinner icon={RefreshCw} size={13} spinning={refreshing} />
         </Button>
         {view.removable && (
-          <Button variant="icon" aria-label={`Remove ${view.label}`} title="Remove" disabled={busy !== null} onClick={onRemove}>
+          <Button variant="icon" aria-label={t("Remove {label}", { label: view.label })} title="Remove" disabled={busy !== null} onClick={onRemove}>
             <Trash2 size={13} aria-hidden="true" />
           </Button>
         )}
       </div>
       {skipped > 0 && showSkipped && (
-        <ul id={skippedId} aria-label={`Teams ${view.label} skipped`} className="m-0 flex list-none flex-col gap-1 p-0">
+        <ul id={skippedId} aria-label={t("Teams {label} skipped", { label: view.label })} className="m-0 flex list-none flex-col gap-1 p-0">
           {view.skipped.map((entry, index) => (
             // The plain words name the item; the host's raw, possibly OS-localized detail stays a tooltip.
             <li key={`${entry.name}:${index}`} className={`${MUTED} break-words`} aria-label={`${entry.name} — ${entry.text}`} title={entry.detail}>
@@ -69,10 +70,10 @@ function ChannelRow({ view, busy, onRefresh, onRemove }: {
 
 function RemoveConfirm({ view, onCancel, onConfirm }: { view: TeamChannelView; onCancel: () => void; onConfirm: () => void }) {
   return (
-    <li role="group" aria-label={`Remove ${view.label}`} data-testid="team-channel-remove-confirm"
+    <li role="group" aria-label={t("Remove {label}", { label: view.label })} data-testid="team-channel-remove-confirm"
       className="flex flex-wrap items-center gap-2 border-b border-[var(--ct-border)] px-3 py-2.5 text-[12px] last:border-b-0">
       <span className="min-w-0 flex-1">
-        <span className="block font-medium">Remove {view.label}?</span>
+        <span className="block font-medium">{t("Remove {label}?", { label: view.label })}</span>
         <span className={`block ${MUTED}`}>Its teams leave the gallery. Teams already started keep running.</span>
       </span>
       <Button variant="ghost" className="text-xs" autoFocus onClick={onCancel}>Cancel</Button>
@@ -132,7 +133,7 @@ export function TeamChannelsCard({ transport }: { transport?: () => TeamTemplate
     const invalid = channelFormIssue(input, { nameRequired: false });
     setAddError(invalid);
     if (invalid) return false;
-    const failure = await run("add", { action: "add", url: input.url.trim(), name: input.name.trim() || null }, "Couldn't add this channel. Try again.");
+    const failure = await run("add", { action: "add", url: input.url.trim(), name: input.name.trim() || null }, t("Couldn't add this channel. Try again."));
     // The host refuses the address it could not use; name refusals are caught above.
     setAddError(failure ? { field: "url", message: failure } : null);
     if (failure) return false;
@@ -146,20 +147,20 @@ export function TeamChannelsCard({ transport }: { transport?: () => TeamTemplate
 
   const views = (rows ?? []).map(teamChannelView);
   return (
-    <SettingsCard icon={<Layers size={16} />} title="Team channels"
-      description="Where the teams in the gallery come from. Only the official channel updates on its own.">
+    <SettingsCard icon={<Layers size={16} />} title={t("Team channels")}
+      description={t("Where the teams in the gallery come from. Only the official channel updates on its own.")}>
       <div className="flex flex-col gap-3" data-testid="team-channels">
         {rows === null && !loadError && (
-          <DeferredLoader state="present" aria-busy="true"><BusyState inline label="Loading team channels" phase="work" /></DeferredLoader>
+          <DeferredLoader state="present" aria-busy="true"><BusyState inline label={t("Loading team channels")} phase="work" /></DeferredLoader>
         )}
-        {rows === null && loadError != null && <InlineErrorNotice error={loadError} operation="loading team channels" />}
+        {rows === null && loadError != null && <InlineErrorNotice error={loadError} operation={t("loading team channels")} />}
         {rows !== null && (
           <ul aria-label="Team channels" className="m-0 flex list-none flex-col overflow-hidden rounded-lg border border-[var(--ct-border)] p-0">
             {views.map((view) => confirming === view.name
               ? <RemoveConfirm key={view.name} view={view} onCancel={() => setConfirming(null)}
-                onConfirm={() => { setConfirming(null); void act(`remove:${view.name}`, { action: "remove", name: view.name }, `Couldn't remove ${view.label}. Try again.`); }} />
+                onConfirm={() => { setConfirming(null); void act(`remove:${view.name}`, { action: "remove", name: view.name }, t("Couldn't remove {label}. Try again.", { label: view.label })); }} />
               : <ChannelRow key={view.name} view={view} busy={busy}
-                onRefresh={() => { void act(`refresh:${view.name}`, { action: "refresh", name: view.name }, `Couldn't refresh ${view.label}. Try again.`); }}
+                onRefresh={() => { void act(`refresh:${view.name}`, { action: "refresh", name: view.name }, t("Couldn't refresh {label}. Try again.", { label: view.label })); }}
                 onRemove={() => setConfirming(view.name)} />)}
           </ul>
         )}
