@@ -823,7 +823,7 @@ export function TeamUnit({
               type="button"
               data-testid="team-board-action"
               className="sidebar-team-board-action"
-              aria-label={`Open the board for ${displayTitle}`}
+              aria-label={t("Open the board for {title}", { title: displayTitle })}
               title="Open board"
               onClick={() => onOpenEffort({ teamId: team.id, managerTabId: null, planId: plan?.id, jump: { view: "board" } })}
             >

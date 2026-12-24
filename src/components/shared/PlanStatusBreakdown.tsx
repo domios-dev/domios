@@ -1,5 +1,6 @@
 import type { CSSProperties, HTMLAttributes } from "react";
 import { PLAN_STATUS_COLORS, type PlanStatusKind } from "./SegmentedDonut";
+import { t } from "../../i18n";
 
 export interface PlanStatusCounts {
   todo: number;
@@ -17,6 +18,16 @@ export interface PlanStatusBreakdownProps extends HTMLAttributes<HTMLSpanElement
 
 const STATUS_ORDER: readonly PlanStatusKind[] = ["todo", "review", "blocked", "done"];
 
+function statusLabel(status: PlanStatusKind): string {
+  switch (status) {
+    case "todo": return t("todo");
+    case "review": return t("review");
+    case "blocked": return t("blocked");
+    case "paused": return t("paused");
+    case "done": return t("done");
+  }
+}
+
 export function PlanStatusBreakdown({
   counts,
   className = "",
@@ -25,17 +36,17 @@ export function PlanStatusBreakdown({
   "aria-label": ariaLabel,
   ...props
 }: PlanStatusBreakdownProps) {
-  const summary = STATUS_ORDER.map((status) => `${counts[status]} ${status}`).join(", ");
+  const summary = STATUS_ORDER.map((status) => `${counts[status]} ${statusLabel(status)}`).join(", ");
 
   const empty = STATUS_ORDER.every((status) => counts[status] === 0) && counts.paused === 0;
 
   return (
     <span
       className={`ct-plan-status-breakdown ${className}`.trim()}
-      aria-label={ariaLabel ?? (empty ? "No tasks yet" : summary)}
+      aria-label={ariaLabel ?? (empty ? t("No tasks yet") : summary)}
       {...props}
     >
-      {empty ? "No tasks yet" : STATUS_ORDER.map((status, index) => (
+      {empty ? t("No tasks yet") : STATUS_ORDER.map((status, index) => (
         <span key={status} className="ct-plan-status-breakdown-segment">
           {index > 0 && (
             <span
@@ -56,7 +67,7 @@ export function PlanStatusBreakdown({
             } as CSSProperties}
           >
             <span className="ct-plan-status-breakdown-count">{counts[status]}</span>
-            <span className="ct-plan-status-breakdown-label"> {status}</span>
+            <span className="ct-plan-status-breakdown-label"> {statusLabel(status)}</span>
           </span>
         </span>
       ))}

@@ -1,6 +1,7 @@
 import { parseAccountRefusal } from "./accountRefusal";
 import { formatTime } from "./formatters";
 import { parseProviderNotInstalled } from "./providerNotInstalled";
+import { t } from "../i18n";
 
 export type ErrorAction = "choose-folder" | "retry" | "sign-in" | "check-access" | "choose-smaller-file" | "check-executable" | "start-new-conversation" | "open-terminal";
 export interface ErrorDescription {
@@ -464,17 +465,17 @@ export function describeError(input: unknown, context: ErrorContext = {}): Error
   if (startupPrompt) return result(startupPrompt.title, startupPrompt.cause, ["open-terminal", "retry"]);
   const known = Object.prototype.hasOwnProperty.call(knownNotices, kind) ? knownNotices[kind] : undefined;
   if (known) return result(known[0], known[1], ["retry"]);
-  if (kind === "panel_load_failed") return result("This panel could not load", "Its code did not arrive, and the browser keeps that failure until the interface reloads. The rest of Domios is still running.", []);
-  if (kind === "frontend_crash") return result("The interface could not render", "The daemon and terminals may still be running. Reload the interface, or leave this location to open safely on this machine.", []);
-  if (kind === "plugin_load_failed") return result("The plugin could not load", "This plugin is unavailable. Review the details, then update or reinstall it before trying again.", ["retry"]);
-  if (kind === "plugin_reload_failed") return result("The plugin could not reload", "The previous version is still running. Review the details and retry after fixing the plugin.", ["retry"]);
-  if (kind === "plugin_removed" || kind === "chat_backend_plugin_removed") return result("This chat's plugin was removed", "Open a new session with an installed harness to continue.", []);
-  if (kind === "mesh_partial_failure") return result("Some mesh resources could not be refreshed", "The last known resources remain visible. Refresh the connection before acting on stale results.", ["retry"]);
+  if (kind === "panel_load_failed") return result(t("This panel could not load"), t("Its code did not arrive, and the browser keeps that failure until the interface reloads. The rest of Domios is still running."), []);
+  if (kind === "frontend_crash") return result(t("The interface could not render"), t("The daemon and terminals may still be running. Reload the interface, or leave this location to open safely on this machine."), []);
+  if (kind === "plugin_load_failed") return result(t("The plugin could not load"), t("This plugin is unavailable. Review the details, then update or reinstall it before trying again."), ["retry"]);
+  if (kind === "plugin_reload_failed") return result(t("The plugin could not reload"), t("The previous version is still running. Review the details and retry after fixing the plugin."), ["retry"]);
+  if (kind === "plugin_removed" || kind === "chat_backend_plugin_removed") return result(t("This chat's plugin was removed"), t("Open a new session with an installed harness to continue."), []);
+  if (kind === "mesh_partial_failure") return result(t("Some mesh resources could not be refreshed"), t("The last known resources remain visible. Refresh the connection before acting on stale results."), ["retry"]);
   if (kind === "close_inventory_unavailable" || inferred && /close (?:inventory|status)/i.test(context.operation ?? "")) {
-    return result("The close status could not be checked", "Domios could not check which resources are still open. Retry before closing the workspace or Team.", ["retry"]);
+    return result(t("The close status could not be checked"), t("Domios could not check which resources are still open. Retry before closing the workspace or Team."), ["retry"]);
   }
   if (kind === "close_failed" || inferred && /close|closing|still open/i.test(context.operation ?? "")) {
-    return result("The workspace or Team could not close", "Some resources may still be open. Review the details and retry to finish closing.", ["retry"]);
+    return result(t("The workspace or Team could not close"), t("Some resources may still be open. Review the details and retry to finish closing."), ["retry"]);
   }
   if (kind === "workspace_cwd_missing" || unpacked.className?.toLowerCase() === "requires_workspace_repair"
     || inferred && spawn && /os error (?:267|3)\b|enotdir|cwd.*(?:not found|no such|does not exist)/i.test(raw)) {
@@ -534,8 +535,8 @@ export function describeError(input: unknown, context: ErrorContext = {}): Error
   if (kind === "chat_backend_inbound_plain_text_required_before_admission" || /\bchat_backend_inbound_plain_text_required_before_admission\b/.test(raw)) {
     return result("This harness accepts plain text only", "Remove attachments before sending, or update the harness to support attachments.", []);
   }
-  return result(`Something went wrong while ${context.operation ?? "completing this operation"}`,
-    "The operation could not finish. Review the details before trying again.", ["retry"]);
+  return result(t("Something went wrong while {operation}", { operation: context.operation ?? t("completing this operation") }),
+    t("The operation could not finish. Review the details before trying again."), ["retry"]);
 }
 
 function describeCommandRefusal(kind: string, providerName?: string, message?: string): string | null {

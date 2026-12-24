@@ -24,6 +24,7 @@ import { WebPeerPicker } from "../WebPeerPicker/WebPeerPicker";
 import { FirstRunControls } from "../AgentPicker/FirstRunControls";
 import { usePhoneViewport } from "../../hooks/useSidebarViewport";
 import type { DropdownMenuEntry } from "../shared/DropdownMenu";
+import { t } from "../../i18n";
 
 interface TitlebarProps {
   locked?: boolean;
@@ -89,11 +90,11 @@ export function Titlebar({
   const overflowActions: DropdownMenuEntry[] = [];
   if (onOpenExtensions) {
     overflowActions.push(
-      { label: "Apps", onClick: () => openStoreSection("apps") },
-      { label: "Plugins", onClick: () => openStoreSection("plugins") },
+      { label: t("Apps"), onClick: () => openStoreSection("apps") },
+      { label: t("Plugins"), onClick: () => openStoreSection("plugins") },
     );
   }
-  if (onToggleAnalytics) overflowActions.push({ label: "Analytics", checked: analyticsOpen, onClick: onToggleAnalytics });
+  if (onToggleAnalytics) overflowActions.push({ label: t("Analytics"), checked: analyticsOpen, onClick: onToggleAnalytics });
   const buildLabel = developmentBuildLabel(__CODETERM_DEV__, __APP_VERSION__);
   const hasToolsGroup = !narrow && Boolean(onOpenExtensions || onToggleAnalytics);
   const showBellControl = Boolean(
