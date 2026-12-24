@@ -2379,7 +2379,7 @@ function* readV2StructuredChatInDb(db, sessionId, sinceMs, seenAtSinceMs) {
     }
     try {
       const projected = v2History([entry], "asc");
-      for (const msg of projected) messages.push(msg);
+      for (const msg2 of projected) messages.push(msg2);
     } catch (_) {
     }
   }
@@ -4970,10 +4970,10 @@ function* readOpencodeSessionContent(db, sessionId, query2) {
   for (let i = 0; i < rows.length; i++) {
     const part = safeJson(rows[i].part);
     if (!part || part.type !== "text" || typeof part.text !== "string" || !part.text.trim()) continue;
-    const msg = safeJson(rows[i].msg);
+    const msg2 = safeJson(rows[i].msg);
     const ts = rows[i].ts;
     messages.push({
-      role: msg && typeof msg.role === "string" ? msg.role : "assistant",
+      role: msg2 && typeof msg2.role === "string" ? msg2.role : "assistant",
       text: part.text,
       ts: typeof ts === "number" ? Math.floor(ts / 1e3) : null,
       isMeta: part.synthetic === true || part.ignored === true
@@ -5056,17 +5056,17 @@ var plugin = {
     return TITLE_RE.test(String(title || ""));
   },
   detectFromOutput(text2) {
-    const t = String(text2 || "");
+    const t2 = String(text2 || "");
     let hasMarker = false;
     for (let i = 0; i < OUTPUT_MARKERS.length; i++) {
-      if (t.indexOf(OUTPUT_MARKERS[i]) !== -1) {
+      if (t2.indexOf(OUTPUT_MARKERS[i]) !== -1) {
         hasMarker = true;
         break;
       }
     }
     if (!hasMarker) return false;
     for (let j = 0; j < OUTPUT_SIGNALS.length; j++) {
-      if (t.indexOf(OUTPUT_SIGNALS[j]) !== -1) return true;
+      if (t2.indexOf(OUTPUT_SIGNALS[j]) !== -1) return true;
     }
     return false;
   },
@@ -5094,10 +5094,10 @@ var plugin = {
     return c.indexOf("Permission required") !== -1 || lc.indexOf("approve") !== -1 || chunkHasQuestionMenuRow(c) || findModalPickerTitle(c) >= 0 || lc.indexOf("select") !== -1 && lc.indexOf("submit") !== -1 && lc.indexOf("dismiss") !== -1;
   },
   detectEvents(text2) {
-    const t = String(text2 || "");
+    const t2 = String(text2 || "");
     const events = [];
     try {
-      const event = JSON.parse(t);
+      const event = JSON.parse(t2);
       if (event?.type === "session.error" || event?.type === "message.updated" && turnError(event.properties?.info)) events.push("turn_error");
       if (event?.type === "session.idle") events.push("task_complete");
       if (event?.type === "session.status" && event.properties?.status?.type === "busy") {
@@ -5105,7 +5105,7 @@ var plugin = {
       }
     } catch (_) {
     }
-    if (t.indexOf("Permission required") !== -1 || t.indexOf("Allow this tool call") !== -1 || t.indexOf("Approve this command") !== -1 || parseQuestionMenuPrompt(t) || parseModalPickerPrompt(t)) {
+    if (t2.indexOf("Permission required") !== -1 || t2.indexOf("Allow this tool call") !== -1 || t2.indexOf("Approve this command") !== -1 || parseQuestionMenuPrompt(t2) || parseModalPickerPrompt(t2)) {
       events.push("permission_request");
     }
     return events;

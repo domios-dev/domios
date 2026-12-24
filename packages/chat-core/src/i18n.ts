@@ -23,8 +23,8 @@ export interface LocaleDictionary {
   plurals: Record<string, PluralForms>;
 }
 
-const EMPTY_STRINGS: Readonly<Record<string, string>> = Object.freeze({});
-const EMPTY_PLURALS: Readonly<Record<string, PluralForms>> = Object.freeze({});
+const EMPTY_STRINGS: Readonly<Record<string, string>> = {};
+const EMPTY_PLURALS: Readonly<Record<string, PluralForms>> = {};
 const CONTEXT_SEPARATOR = "@@";
 const PLACEHOLDER_RE = /\{([A-Za-z0-9_]+)\}/g;
 
