@@ -1,4 +1,5 @@
 import { Clock3, Workflow } from "lucide-react";
+import { t } from "@codeterm/chat-core";
 import { ChatBlockFrame, TONE_COLOR, type ChatBlockAction } from "./ChatBlockFrame";
 import { useChatBlockHost, type JobBlockHost } from "./ChatBlockHost";
 import { useLiveBinding } from "./liveBinding";
@@ -77,7 +78,8 @@ function JobCard({ job, host, jobRef, source }: { job: JobBlockInfo; host: JobBl
       summary={jobScheduleLine(job)}
       body={job.lastResult ? (
         <p data-testid="job-last-result" className="m-0 text-xs" style={{ color: "var(--ct-muted-fg)" }}>
-          Last run: <span style={{ color: job.lastResult.tone === "muted" ? "var(--ct-fg)" : TONE_COLOR[job.lastResult.tone] }}>{job.lastResult.label}</span>
+          <span>{t("Last run:")}</span>{" "}
+          <span style={{ color: job.lastResult.tone === "muted" ? "var(--ct-fg)" : TONE_COLOR[job.lastResult.tone] }}>{job.lastResult.label}</span>
         </p>
       ) : undefined}
       details={(

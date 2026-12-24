@@ -6,6 +6,7 @@ import { releaseBootCover } from "../lib/bootCover";
 import { nativeBridge } from "../lib/nativeBridge";
 import { clearStateSnapshot } from "../lib/stateCache";
 import { clearRelayTarget } from "../lib/webApi";
+import { t } from "../i18n";
 
 export const SAFE_START_KEY = "codeterm:crash-safe-start";
 
@@ -129,8 +130,8 @@ export class FrontendCrashBoundary extends Component<Props, State> {
         <CrashWindowChrome />
         <main className="frontend-crash" aria-label="The interface could not render">
           <PaneState error={{ code: "frontend_crash", raw: [details.message, this.state.componentStack && `Components:\n${this.state.componentStack}`, details.stack].filter(Boolean).join("\n") }} actions={[
-            { label: "Reload interface", onClick: () => window.location.reload() },
-            { label: "Leave this location", onClick: this.leaveCrashedLocation },
+            { label: t("Reload interface"), onClick: () => window.location.reload() },
+            { label: t("Leave this location"), onClick: this.leaveCrashedLocation },
           ]} />
         </main>
       </div>

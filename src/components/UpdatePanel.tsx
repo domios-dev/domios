@@ -13,6 +13,7 @@ import { BusySpinner } from "./shared/BusyState";
 import { Button } from "./shared/Button";
 import { FloatingTooltip } from "./shared/FloatingTooltip";
 import { UpdateBlockingTabs } from "./UpdateBlockingTabs";
+import { t } from "../i18n";
 
 function RowIcon({ group }: { group: UpdateGroup }) {
   if (group === "App") return <BrandMark size={14} />;
@@ -23,7 +24,7 @@ function RowIcon({ group }: { group: UpdateGroup }) {
 
 function formatErrorTooltip(message: string | null, recovery: string | null, details: string | null | undefined): string {
   const parts = [message, recovery, details && details !== message ? details : null].filter((value): value is string => Boolean(value?.trim()));
-  return parts.join("\n") || "Update failed";
+  return parts.join("\n") || t("Update failed");
 }
 
 /** The one Updates card: the titlebar popover and Settings both render it; `waves` off where the host page owns the dot stage. */
@@ -34,7 +35,7 @@ export function UpdatePanel({ children, waves = true }: { children?: ReactNode; 
   return <SettingsCard
     backdrop={waves ? <DotMatrixCanvas ref={matrix} mode="loading" reducedMotion={reducedMotion} intensity={0.35} /> : undefined}
     icon={waves && busy ? <span data-dot-origin className="inline-flex"><BrandMark motion="load" onRelease={emitWave} /></span> : <Download size={16} />}
-    title="Updates">
+    title={t("Updates")}>
     <UpdatePanelContents>{children}</UpdatePanelContents>
   </SettingsCard>;
 }

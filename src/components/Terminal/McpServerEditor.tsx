@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Button } from "../shared/Button";
 import { mcpFormChange, mcpScopeLabel, type McpForm, type McpFormValue, type McpScope } from "./mcpConfigModel";
 import type { McpConfigState } from "./useMcpConfig";
+import { t } from "../../i18n";
 
 const FIELD = "w-full min-w-0 rounded border border-[var(--ct-border)] bg-transparent px-2 py-1 text-xs";
 const CODE = "max-h-40 overflow-auto whitespace-pre-wrap break-words rounded border border-[var(--ct-border)] px-2 py-1 font-mono text-[11px]";
@@ -26,7 +27,7 @@ export function McpServerEditor({
   const noun = address ? "header" : "variable";
 
   return (
-    <div role="group" aria-label={form.create ? "Add MCP server" : `Edit ${form.name}`} className="flex min-h-0 flex-col gap-2 overflow-y-auto">
+    <div role="group" aria-label={form.create ? t("Add MCP server") : t("Edit {name}", { name: form.name })} className="flex min-h-0 flex-col gap-2 overflow-y-auto">
       {form.create && (
         <>
           <input className={FIELD} aria-label="Server name" placeholder="Name" value={form.name} onChange={(e) => set({ name: e.target.value })} />
@@ -54,24 +55,24 @@ export function McpServerEditor({
       )}
       {form.values.map((item, i) => (
         <div key={i} className="flex items-center gap-1">
-          <input className={FIELD} aria-label={`Name of ${noun} ${i + 1}`} placeholder="Name" value={item.name} onChange={(e) => setValue(i, { name: e.target.value, saved: false })} />
+          <input className={FIELD} aria-label={address ? t("Name of header {index}", { index: i + 1 }) : t("Name of variable {index}", { index: i + 1 })} placeholder="Name" value={item.name} onChange={(e) => setValue(i, { name: e.target.value, saved: false })} />
           <input
             className={FIELD}
             type="password"
             autoComplete="off"
-            aria-label={`Value of ${noun} ${i + 1}`}
-            placeholder={item.saved ? "unchanged" : "Value"}
+            aria-label={address ? t("Value of header {index}", { index: i + 1 }) : t("Value of variable {index}", { index: i + 1 })}
+            placeholder={item.saved ? t("unchanged") : t("Value")}
             value={item.value}
             onChange={(e) => setValue(i, { value: e.target.value })}
           />
-          <Button variant="ghost" size="compact" aria-label={`Remove ${noun} ${i + 1}`} onClick={() => set({ values: form.values.filter((_, at) => at !== i) })}>
+          <Button variant="ghost" size="compact" aria-label={address ? t("Remove header {index}", { index: i + 1 }) : t("Remove variable {index}", { index: i + 1 })} onClick={() => set({ values: form.values.filter((_, at) => at !== i) })}>
             Remove
           </Button>
         </div>
       ))}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Button variant="ghost" size="compact" onClick={() => set({ values: [...form.values, { name: "", value: "", saved: false }] })}>
-          Add {noun}
+          {address ? t("Add header") : t("Add variable")}
         </Button>
         <div className="flex gap-1">
           <Button variant="ghost" size="compact" onClick={onCancel}>Cancel</Button>
@@ -96,7 +97,7 @@ export function McpChangeReview({ config, onSaved }: { config: McpConfigState; o
           <pre data-testid="mcp-review-before" className={CODE}>{review.plan.before}</pre>
         </>
       )}
-      <span className="text-[11px] text-[var(--ct-muted-fg)]">{review.plan.after ? "After" : "This server is removed."}</span>
+      <span className="text-[11px] text-[var(--ct-muted-fg)]">{review.plan.after ? t("After") : t("This server is removed.")}</span>
       {review.plan.after && <pre data-testid="mcp-review-after" className={CODE}>{review.plan.after}</pre>}
       {review.plan.note && <p className="text-[11px] text-[var(--ct-warn)]">{review.plan.note}</p>}
       <div className="flex justify-end gap-1">

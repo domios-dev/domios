@@ -6,7 +6,7 @@ import { BoundedMessageContent } from "./BoundedMessageContent";
 import { stableContentHash, usePersistedRowUiState } from "./chatRowUiState";
 import React, { useMemo, useContext, useRef, useState, useId } from "react";
 import type { SlashCommand, EditPair, DsFenceSpan } from "@codeterm/chat-core";
-import { attachmentPathName, hasTaskStrides, parseMarker, splitTaskStrides } from "@codeterm/chat-core";
+import { attachmentPathName, hasTaskStrides, parseMarker, splitTaskStrides, t, tp } from "@codeterm/chat-core";
 import { File, Image, Info, Mic, Play, Settings } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import { LinkifiedText, MarkdownLink, markdownUrlTransform } from "./MarkdownLink";
@@ -790,7 +790,7 @@ export function LongArtifact({
             {label}
           </span>
           <span className="min-w-0 flex-1 truncate opacity-70">{artifactPreview(text)}</span>
-          <span className="shrink-0 font-mono text-[10px] opacity-50">{lines} lines</span>
+          <span className="shrink-0 font-mono text-[10px] opacity-50">{tp("{count} line", "{count} lines", lines)}</span>
           <ChevronIcon expanded={expanded} className="shrink-0 opacity-50" />
         </button>
         {(expanded || fullscreen) && (
@@ -950,7 +950,7 @@ export function PluginConfigCard({ c, renderText }: { c: ParsedPluginConfig; ren
         style={{ color: "var(--ct-muted-fg)" }}
       >
         <Settings size={13} strokeWidth={2} className="shrink-0" />
-        <span className="opacity-80 font-medium shrink-0">Configure {c.name}</span>
+        <span className="opacity-80 font-medium shrink-0">{t("Configure {name}", { name: c.name })}</span>
       </div>
       <pre className={`${PRE_WRAP_CLASS} font-[inherit] m-0 select-text`}>{renderText ? renderText(c.body) : c.body}</pre>
     </div>

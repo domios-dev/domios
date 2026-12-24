@@ -1,8 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type {
-  ChatSessionIntent,
-  ChatTimelineMarker,
-  NormalizedChatMessage as ChatMessage,
+import {
+  t,
+  type ChatSessionIntent,
+  type ChatTimelineMarker,
+  type NormalizedChatMessage as ChatMessage,
 } from "@codeterm/chat-core";
 import { MotionSpinner } from "./motion/MotionSpinner";
 
@@ -177,7 +178,7 @@ function ContextCompactionMarkerRow({ message }: { message: ChatMessage }): Reac
   const compaction = message.contextCompaction;
   const running = compaction?.state === "running";
   const failed = compaction?.state === "failed";
-  const label = running ? "Compacting context…" : failed ? "Context compaction failed" : "Context compacted";
+  const label = running ? t("Compacting context…") : failed ? t("Context compaction failed") : t("Context compacted");
   const duration = compaction?.endedAt == null ? null : Math.max(0, compaction.endedAt - compaction.startedAt);
   const summary = !running && !failed && message.isCompactSummary && message.content.trim()
     ? message.content.trim()

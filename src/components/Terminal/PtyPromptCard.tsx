@@ -15,6 +15,7 @@ import { AgentIcon } from "../AgentIcon";
 import { InlineErrorNotice } from "../shared/ErrorNotice";
 import { PtyPromptTextEntry } from "./PtyPromptTextEntry";
 import { RecoveryNotice } from "./recovery/RecoveryNotice";
+import { t } from "../../i18n";
 
 export interface PtyChatActions {
   onOpenTerminalView?: () => void;
@@ -105,7 +106,7 @@ export function PtyStartupWaitingCard({
     >
       <div className="flex items-center gap-2 font-semibold">
         <ProviderBadge tab={tab} providerId={tab.agent_type} />
-        <span>{providerName} is waiting for you</span>
+        <span>{t("{provider} is waiting for you", { provider: providerName })}</span>
         <span className="ml-auto inline-flex items-center gap-1.5 text-[12px] font-normal text-[var(--ct-muted-fg)]">
           <StatusDot color="var(--ct-warn, #d29922)" />
           Waiting for you
@@ -150,7 +151,7 @@ export function PtyStartupWaitingCard({
       ) : (
         <>
           <p className="m-0">
-            {providerName} is asking something in its terminal. Answer it there; Domios returns you here when it&apos;s ready.
+            {t("{provider} is asking something in its terminal. Answer it there; Domios returns you here when it's ready.", { provider: providerName })}
           </p>
           {screen.excerpt && (
             <pre className="m-0 overflow-hidden rounded-[8px] border border-[var(--ct-border-subtle)] bg-[var(--ct-bg)] px-3 py-2.5 font-mono text-[12px] leading-[1.55] whitespace-pre-wrap break-words text-[var(--ct-fg)]">
@@ -196,14 +197,14 @@ export function PtyMidSessionWaitingCard({
     >
       <div className="flex items-center gap-2 font-semibold">
         <ProviderBadge tab={tab} providerId={tab.agent_type} />
-        <span>{providerName} is waiting for you</span>
+        <span>{t("{provider} is waiting for you", { provider: providerName })}</span>
         <span className="ml-auto inline-flex items-center gap-1.5 text-[12px] font-normal text-[var(--ct-muted-fg)]">
           <StatusDot color="var(--ct-warn, #d29922)" />
           Waiting for you
         </span>
       </div>
       <p className="m-0">
-        {providerName} is asking something in its terminal. Answer it there to continue.
+        {t("{provider} is asking something in its terminal. Answer it there to continue.", { provider: providerName })}
       </p>
       {screen.excerpt && (
         <pre className="m-0 overflow-hidden rounded-[8px] border border-[var(--ct-border-subtle)] bg-[var(--ct-bg)] px-3 py-2.5 font-mono text-[12px] leading-[1.55] whitespace-pre-wrap break-words text-[var(--ct-fg)]">
@@ -251,22 +252,22 @@ export function PtyStartupTimeoutCard({
 }) {
   const stamp = screen.capturedAtMs ? formatReceiptTime(screen.capturedAtMs) : null;
   const processLine = [
-    `Process: ${binaryName || tab.agent_type || providerName}`,
+    t("Process: {name}", { name: binaryName || tab.agent_type || providerName }),
     screen.pid != null ? `pid ${screen.pid}` : null,
-    `running ${formatRunningDuration(elapsedMs)}`,
+    t("running {duration}", { duration: formatRunningDuration(elapsedMs) }),
   ].filter(Boolean).join(" · ");
 
   const detailsBody = [
     screen.excerpt
-      ? `Last screen${stamp ? ` (${stamp})` : ""}\n${screen.excerpt}`
-      : "No terminal output received.",
+      ? `${stamp ? t("Last screen ({stamp})", { stamp }) : t("Last screen")}\n${screen.excerpt}`
+      : t("No terminal output received."),
     processLine,
   ].join("\n\n");
 
   return <RecoveryNotice cause="runtime" severity="red" rank={4} testId="pty-startup-timeout-card" busy={retrying}
-    title={`${providerName} didn't start`} detail="It hasn't responded for 90 seconds. Its terminal may show why." details={detailsBody}
-    primary={onRetry ? { label: "Try again", loading: retrying, testId: "pty-timeout-retry", run: onRetry } : undefined}
-    secondary={onOpenTerminal ? { label: "Open terminal", testId: "pty-timeout-open-terminal", run: onOpenTerminal } : undefined}
+    title={t("{provider} didn't start", { provider: providerName })} detail={t("It hasn't responded for 90 seconds. Its terminal may show why.")} details={detailsBody}
+    primary={onRetry ? { label: t("Try again"), loading: retrying, testId: "pty-timeout-retry", run: onRetry } : undefined}
+    secondary={onOpenTerminal ? { label: t("Open terminal"), testId: "pty-timeout-open-terminal", run: onOpenTerminal } : undefined}
     body={onUseAnotherProvider ? <button type="button" data-testid="pty-timeout-switch-provider" onClick={onUseAnotherProvider}
       className="underline underline-offset-[3px] text-[var(--ct-muted-fg)] hover:text-[var(--ct-fg)]">Use another agent</button> : undefined} />;
 }

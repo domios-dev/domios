@@ -1,4 +1,5 @@
 import type { AgentRole, Tab } from "./types";
+import { msg, t } from "../i18n";
 
 /** Built-in role kinds. The kind lives in `role_profile`; `role` is structural. */
 export const ORCHESTRATOR_KIND = "orchestrator";
@@ -26,20 +27,20 @@ const MANAGING_KINDS = new Set([
 const TEAM_AUTHORITY_KINDS = new Set([...ANCHOR_KINDS, PLANNER_KIND, WATCHER_KIND]);
 
 const KIND_LABELS: Record<string, string> = {
-  [ORCHESTRATOR_KIND]: "Orchestrator",
-  [GENERAL_AGENT_KIND]: "General Agent",
-  [PLANNER_KIND]: "Planner",
-  [WATCHER_KIND]: "Watcher",
-  [WORKER_KIND]: "Worker",
-  [CARTOGRAPHER_KIND]: "Cartographer",
-  [CURATOR_KIND]: "Curator",
-  [QA_KIND]: "QA",
-  [RELEASE_MANAGER_KIND]: "Release manager",
-  [REVIEWER_KIND]: "Reviewer",
+  [ORCHESTRATOR_KIND]: msg("Orchestrator"),
+  [GENERAL_AGENT_KIND]: msg("General Agent"),
+  [PLANNER_KIND]: msg("Planner"),
+  [WATCHER_KIND]: msg("Watcher"),
+  [WORKER_KIND]: msg("Worker"),
+  [CARTOGRAPHER_KIND]: msg("Cartographer"),
+  [CURATOR_KIND]: msg("Curator"),
+  [QA_KIND]: msg("QA"),
+  [RELEASE_MANAGER_KIND]: msg("Release manager"),
+  [REVIEWER_KIND]: msg("Reviewer"),
 };
 
 export function builtinRoleLabel(kind: string): string | undefined {
-  return Object.prototype.hasOwnProperty.call(KIND_LABELS, kind) ? KIND_LABELS[kind] : undefined;
+  return Object.prototype.hasOwnProperty.call(KIND_LABELS, kind) ? t(KIND_LABELS[kind]) : undefined;
 }
 
 type RoleCarrier = Pick<Tab, "role" | "role_profile"> & { role_label?: string | null };

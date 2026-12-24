@@ -6,6 +6,7 @@ import {
 } from "./composerBackgroundWorkModel";
 import { jumpToMessage } from "./jumpToMessage";
 import type { BackgroundStopRequestStatus } from "../../lib/backgroundProcesses";
+import { t } from "../../i18n";
 
 const MAX_VISIBLE_PROCESSES = 6;
 const FOLLOW_SLACK_PX = 8;
@@ -329,7 +330,7 @@ function BackgroundWorkRow({
                     );
                   })}
                   {hiddenProcessCount > 0 && (
-                    <li className="ct-background-command__proc ct-background-command__proc--more">+{hiddenProcessCount} more</li>
+                    <li className="ct-background-command__proc ct-background-command__proc--more">{t("+{count} more", { count: hiddenProcessCount })}</li>
                   )}
                 </ul>
               )}
@@ -342,11 +343,11 @@ function BackgroundWorkRow({
                 <code className="ct-bg-detail__cmd">{item.command}</code>
               )}
               {item.kind === "terminal" && totalProcessCount > 1 && (
-                <span className="ct-bg-detail__hint">Stop ends all {totalProcessCount}</span>
+                <span className="ct-bg-detail__hint">{t("Stop ends all {count}", { count: totalProcessCount })}</span>
               )}
               {item.kind === "shell" && !item.nativeStopTaskId && !item.nativeRunToken && (
                 <span className="ct-bg-detail__hint">
-                  Stop unavailable
+                  {t("Stop unavailable")}
                   {onAskStop && (
                     <>
                       {" · "}
@@ -356,16 +357,16 @@ function BackgroundWorkRow({
                         disabled={busy !== null || request !== undefined}
                         onClick={() => void runAction("ask", async () => setRequest(await onAskStop(item)))}
                       >
-                        Ask {agentName || "agent"} to stop it
+                        {t("Ask {agent} to stop it", { agent: agentName || t("agent") })}
                       </button>
                     </>
                   )}
-                  {request && <span role="status"> · {requestLabels[request]}</span>}
+                  {request && <span role="status"> · {t(requestLabels[request])}</span>}
                 </span>
               )}
               {(stopUncertain || stopFailure) && (
                 <span role="status" className="ct-bg-detail__hint">
-                  {stopUncertain ? UNCERTAIN_STOP_REASON : stopFailure?.reason}
+                  {stopUncertain ? t(UNCERTAIN_STOP_REASON) : stopFailure?.reason}
                 </span>
               )}
               {askError && (

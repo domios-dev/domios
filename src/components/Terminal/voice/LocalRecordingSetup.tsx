@@ -2,6 +2,7 @@ import { InlineErrorNotice } from "../../shared/ErrorNotice";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "../../../lib/bridge";
 import { offeredRecordingSelection, type RecordingInput } from "./localRecordingSelection";
+import { t } from "../../../i18n";
 
 export function LocalRecordingSetup({ pluginId, onClose }: { pluginId: string; onClose: () => void }) {
   const [inputs, setInputs] = useState<RecordingInput[]>([]);
@@ -63,14 +64,14 @@ export function LocalRecordingSetup({ pluginId, onClose }: { pluginId: string; o
       <label>Receiver
         <select value={inputId} onChange={(event) => setInputId(event.target.value)}>
           <option value="">Select receiver</option>
-          {inputs.map((input, index) => <option key={input.inputId} value={input.inputId}>Receiver {index + 1}</option>)}
+          {inputs.map((input, index) => <option key={input.inputId} value={input.inputId}>{t("Receiver {index}", { index: index + 1 })}</option>)}
         </select>
       </label>
       <label>Microphone
         <select value={microphoneId} onChange={(event) => setMicrophoneId(event.target.value)}>
           <option value="">Select microphone</option>
           {microphones.map((microphone, index) => <option key={microphone.deviceId} value={microphone.deviceId}>
-            {microphone.label || `Microphone ${index + 1}`}
+            {microphone.label || t("Microphone {index}", { index: index + 1 })}
           </option>)}
         </select>
       </label>

@@ -1,5 +1,6 @@
 import React from "react";
 import { AlarmClock, X } from "lucide-react";
+import { t } from "@codeterm/chat-core";
 import { renderUserContent } from "../MarkdownBody";
 import { absoluteTime, relativeTime } from "./relativeTime";
 
@@ -65,8 +66,8 @@ export function ReminderCard({
           <span className="ct-card__icon"><AlarmClock size={14} strokeWidth={2} aria-hidden="true" /></span>
           <span className="min-w-0 flex-1">
             <span className="ct-card__title">
-              Reminder
-              {whoSet && <span className="ct-card__meta">from {whoSet}</span>}
+              <span>Reminder</span>
+              {whoSet && <span className="ct-card__meta">{t("from {who}", { who: whoSet })}</span>}
               {model && <span className="ct-card__meta">· {model}</span>}
             </span>
             {subline && (

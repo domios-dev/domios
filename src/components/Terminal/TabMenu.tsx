@@ -43,6 +43,7 @@ import { DropdownMenu, type DropdownMenuEntry } from "../shared/DropdownMenu";
 import { AccountAvatar } from "../shared/AccountAvatar";
 import { PluginIcon } from "../Extensions/PluginIcon";
 import { TAB_SESSION_LABELS } from "./tabSessionActions";
+import { t } from "../../i18n";
 import {
   TAB_MENU_LABELS,
   tabAccountSubmenu,
@@ -160,15 +161,15 @@ function TabMenuSession({ entry, onAction }: { entry: TabMenuHeaderEntry; onActi
   const { sessionId, copyAction } = entry;
   return (
     <div className="ct-menu-session">
-      <span className="ct-menu-session__id" title={sessionId ?? "Session ID is not available yet"}>
-        {sessionId ?? "ID not available yet"}
+      <span className="ct-menu-session__id" title={sessionId ?? t("Session ID is not available yet")}>
+        {sessionId ?? t("ID not available yet")}
       </span>
       <button
         type="button"
         role="menuitem"
         data-testid={entry.testId}
-        aria-label={TAB_SESSION_LABELS.copy}
-        title={TAB_SESSION_LABELS.copy}
+        aria-label={t(TAB_SESSION_LABELS.copy)}
+        title={t(TAB_SESSION_LABELS.copy)}
         disabled={!copyAction}
         onClick={(event) => {
           event.stopPropagation();

@@ -23,6 +23,7 @@ import { runtimeAgentLabel } from "../../lib/tabProvider";
 import { findCatalogueModel } from "../../lib/agentModelName";
 import { selectRuntimeControl, setHostApprovals } from "../../lib/runtimeDeclaredControls";
 import { declaredAskScope, hostApprovalsChoice, hostFullAccessOverride, pickerSections, pickerDescriptor, type HostApprovalsValue } from "../../lib/pickerSettings";
+import { t } from "../../i18n";
 import { PickerSettingSection } from "./PickerSettingSection";
 import {
   currentModelId,
@@ -692,7 +693,7 @@ export function ModelPickerPopover({
       )}
       {confirming ? (
         <div className="ct-model-picker__confirm" role="group" aria-label="Confirm restart">
-          <p>Switching restarts this session on {stagedLabel} and resumes it.</p>
+          <p>{t("Switching restarts this session on {label} and resumes it.", { label: stagedLabel })}</p>
           <div className="ct-model-picker__actions">
             <button type="button" className={FOOTER_BUTTON.ghost} onClick={() => { setConfirming(null); setStaged(currentModel ? pickerSelection(descriptor, currentModel, currentEffort, currentServiceTier, currentRuntimeMode) : null); }}>
               Keep current

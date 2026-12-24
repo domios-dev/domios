@@ -1,5 +1,5 @@
 import React, { useCallback, useState } from "react";
-import type { NormalizedChatMessage as ChatMessage } from "@codeterm/chat-core";
+import { t, type NormalizedChatMessage as ChatMessage } from "@codeterm/chat-core";
 import { CheckCircle2, Copy, Loader, RotateCcw, Terminal, XCircle } from "lucide-react";
 import { shortPath } from "./MarkdownBody";
 import { LinkifiedText } from "./MarkdownLink";
@@ -79,7 +79,7 @@ export const ShellCommandItem = React.memo(function ShellCommandItem({ message, 
               color: "var(--ct-red, #f85149)",
             }}
           >
-            exit {message.shellExitCode}
+            {t("exit {code}", { code: message.shellExitCode ?? 0 })}
           </span>
         )}
         {message.shellCwd && (

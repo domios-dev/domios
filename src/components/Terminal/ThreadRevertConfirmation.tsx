@@ -1,4 +1,5 @@
 import { ConfirmDialog } from "../Extensions/ConfirmDialog";
+import { t } from "../../i18n";
 
 export function ThreadRevertConfirmation({
   turnId,
@@ -11,9 +12,9 @@ export function ThreadRevertConfirmation({
 }) {
   return (
     <ConfirmDialog
-      title="Revert conversation history?"
-      message="The runtime will remove every turn after this one from this tab."
-      confirmLabel="Revert"
+      title={t("Revert conversation history?")}
+      message={t("The runtime will remove every turn after this one from this tab.")}
+      confirmLabel={t("Revert")}
       testId="thread-revert-confirm"
       onCancel={onCancel}
       onConfirm={() => onConfirm(turnId)}

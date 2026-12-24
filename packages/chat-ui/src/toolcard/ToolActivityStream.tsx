@@ -1,5 +1,5 @@
 import { ExpandableReader } from "../ExpandableReader";
-import { toolStreamLabel, type ToolEvent } from "@codeterm/chat-core";
+import { t, toolStreamLabel, tp, type ToolEvent } from "@codeterm/chat-core";
 import { CardChevron } from "../CompactCard";
 import { RowMenuIsolate } from "../messageMenu";
 import { useId, useState, type ReactNode } from "react";
@@ -41,7 +41,7 @@ export function StatusGlyph({ status, event }: { status: ToolEvent["status"]; ev
 }
 
 function actionLabel(member: ToolEvent): string {
-  return toolStreamLabel(member) || member.summary || "Tool activity";
+  return toolStreamLabel(member) || member.summary || t("Tool activity");
 }
 
 /** The parsed segments of a chained command member, or null when it renders as anything but a command group. */
@@ -68,7 +68,7 @@ export function ToolActivityStream({ event, expanded, onToggle, renderAction }: 
     setSelectedKeyState(key);
   };
   const count = stream.members.length;
-  const countLabel = `${count} ${count === 1 ? "action" : "actions"}`;
+  const countLabel = tp("{count} action", "{count} actions", count);
   const running = stream.members.filter((member) => member.status === "pending").length;
   const miniView = stream.active && !expanded;
 
@@ -84,7 +84,7 @@ export function ToolActivityStream({ event, expanded, onToggle, renderAction }: 
                 type="button"
                 data-testid="chat-tool-stream-action"
                 aria-expanded={false}
-                aria-label={`Show ${actionLabel(member)}`}
+                aria-label={t("Show {label}", { label: actionLabel(member) })}
                 onClick={() => selectMember(memberKey(member))}
                 className="flex w-full min-w-0 items-center gap-2 rounded px-2 py-1 text-left font-mono text-[11.5px] hover:bg-[var(--ct-surface)] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ct-accent)]"
                 style={{ color: "var(--ct-fg)" }}
@@ -94,13 +94,13 @@ export function ToolActivityStream({ event, expanded, onToggle, renderAction }: 
                 <ToolOutcomeFacts event={member} />
               </button>
               {shellFileOperationPreview(member)}
-              {!rows && <MemberBranches member={member} label={`Details of ${actionLabel(member)}`} />}
+              {!rows && <MemberBranches member={member} label={t("Details of {label}", { label: actionLabel(member) })} />}
               {rows && (
                 <CommandTree
                   rows={rows}
                   cap={COMMAND_TREE_CAP}
                   openIndex={null}
-                  label={`Commands in ${actionLabel(member)}`}
+                  label={t("Commands in {label}", { label: actionLabel(member) })}
                   onLine={(index) => {
                     rememberOpenSegment(commandCallKey(member), index);
                     selectMember(memberKey(member));
@@ -114,12 +114,12 @@ export function ToolActivityStream({ event, expanded, onToggle, renderAction }: 
   };
 
   return (
-    <RowMenuIsolate><ExpandableReader label="Tool activity" openerPlacement="header">{(fullscreen, opener) => (
+    <RowMenuIsolate><ExpandableReader label={t("Tool activity")} openerPlacement="header">{(fullscreen, opener) => (
     <section
       data-testid="chat-tool-stream"
       data-flow-active={stream.active ? "true" : "false"}
       data-tool-status={event.status}
-      aria-label={`Tool activity, ${countLabel}`}
+      aria-label={t("Tool activity, {countLabel}", { countLabel })}
       className="mx-auto mb-1.5 w-full max-w-4xl min-w-0 overflow-hidden rounded-md"
       style={{
         background: "color-mix(in srgb, var(--ct-surface) 60%, transparent)",
@@ -131,7 +131,7 @@ export function ToolActivityStream({ event, expanded, onToggle, renderAction }: 
         type="button"
         aria-expanded={expanded}
         aria-controls={regionId}
-        aria-label={`${expanded ? "Collapse" : "Expand"} ${countLabel}`}
+        aria-label={expanded ? t("Collapse {label}", { label: countLabel }) : t("Expand {label}", { label: countLabel })}
         onClick={() => onToggle(!expanded)}
         className="flex min-w-0 flex-1 items-center gap-2 text-left text-xs"
       >
@@ -144,15 +144,15 @@ export function ToolActivityStream({ event, expanded, onToggle, renderAction }: 
           className="min-w-0 flex-1 truncate font-mono text-[12px] motion-safe:transition-opacity motion-reduce:transition-none"
           style={{ color: "var(--ct-fg)" }}
         >
-          {event.summary || "Tool activity"}
+          {event.summary || t("Tool activity")}
         </span>
         {running > 0 && (
-          <span data-testid="chat-tool-stream-running" className="shrink-0 font-mono text-[10.5px]" style={{ color: "var(--ct-yellow)" }}>{`${running} running`}</span>
+          <span data-testid="chat-tool-stream-running" className="shrink-0 font-mono text-[10.5px]" style={{ color: "var(--ct-yellow)" }}>{t("{count} running", { count: running })}</span>
         )}
         <span className="shrink-0 font-mono text-[10.5px]" style={{ color: "var(--ct-muted-fg)" }}>{countLabel}</span>
       </button>
       {opener}
-      <CardChevron expanded={expanded} label={`${expanded ? "Collapse" : "Expand"} tool activity`} controls={regionId} onToggle={() => onToggle(!expanded)} />
+      <CardChevron expanded={expanded} label={expanded ? t("Collapse tool activity") : t("Expand tool activity")} controls={regionId} onToggle={() => onToggle(!expanded)} />
       </div>
       {miniView && !fullscreen && (
         <ol data-testid="chat-tool-stream-mini" aria-label="Recent actions" className="m-0 list-none px-3 pb-1.5 pl-8">

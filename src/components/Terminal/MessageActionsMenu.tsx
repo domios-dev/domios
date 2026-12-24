@@ -5,6 +5,7 @@ import { mergeMessageMenu, messageMenuGroup, writeClipboardFlavours, type ChatCa
 import { createPortal } from "react-dom";
 import { AnchoredPopover } from "../shared/AnchoredPopover";
 import { useMessageHoverBridge, useMessageHoverIntent } from "./useMessageHoverBridge";
+import { t } from "../../i18n";
 
 export type DotSide = "start" | "end";
 type OpenedBy = "hover" | "focus" | "click";
@@ -26,16 +27,16 @@ const SELECT_HINT = <span className="inline-flex items-center gap-1"><kbd classN
 /** The message's own actions, as the shared menu model; a card's items merge into them (see `mergeMessageMenu`). */
 export function messageMenuItems(clip: ClipMessage, actions: MessageMenuActions, { touch = false }: { touch?: boolean } = {}): ChatCardMenuItem[] {
   const items: ChatCardMenuItem[] = [
-    { label: "Reply", kind: "reply", icon: icon(MessageSquarePlus), onSelect: () => actions.quote(clip) },
-    { label: "Copy", kind: "copy", icon: icon(Copy), onSelect: () => writeClipboardFlavours(messageClipboard(clip)) },
+    { label: t("Reply"), kind: "reply", icon: icon(MessageSquarePlus), onSelect: () => actions.quote(clip) },
+    { label: t("Copy"), kind: "copy", icon: icon(Copy), onSelect: () => writeClipboardFlavours(messageClipboard(clip)) },
   ];
-  if (sourceDiffersFromVisible(clip)) items.push({ label: "Copy as Markdown", kind: "copy-markdown", icon: icon(Hash), onSelect: () => writeClipboardFlavours(messageMarkdownClipboard(clip)) });
+  if (sourceDiffersFromVisible(clip)) items.push({ label: t("Copy as Markdown"), kind: "copy-markdown", icon: icon(Hash), onSelect: () => writeClipboardFlavours(messageMarkdownClipboard(clip)) });
   items.push(
-    { label: "Select", kind: "select", icon: icon(ListChecks), hint: touch ? undefined : SELECT_HINT, onSelect: () => actions.select() },
+    { label: t("Select"), kind: "select", icon: icon(ListChecks), hint: touch ? undefined : SELECT_HINT, onSelect: () => actions.select() },
   );
-  if (actions.fork) items.push({ label: "Fork from here", kind: "fork", icon: icon(GitBranch), onSelect: actions.fork });
-  if (actions.revert) items.push({ label: "Revert to here", kind: "revert", icon: icon(RotateCcw), onSelect: actions.revert });
-  if (actions.delete) items.push({ label: "Delete", kind: "delete", icon: icon(Trash2), hint: "Delete", onSelect: actions.delete });
+  if (actions.fork) items.push({ label: t("Fork from here"), kind: "fork", icon: icon(GitBranch), onSelect: actions.fork });
+  if (actions.revert) items.push({ label: t("Revert to here"), kind: "revert", icon: icon(RotateCcw), onSelect: actions.revert });
+  if (actions.delete) items.push({ label: t("Delete"), kind: "delete", icon: icon(Trash2), hint: "Delete", onSelect: actions.delete });
   return items;
 }
 
@@ -194,7 +195,7 @@ export function MessageActionsDot({ metadata, clip, touch = false, whole = false
             </div>}
             {entries.map((item, index) => {
               const done = (item.kind === "copy" && copied === "copy") || (item.kind === "copy-markdown" && copied === "markdown");
-              const label = done ? (item.kind === "copy" ? "Copied" : "Copied as Markdown") : item.label;
+              const label = done ? (item.kind === "copy" ? t("Copied") : t("Copied as Markdown")) : item.label;
               const separated = index > 0 && messageMenuGroup(entries[index - 1]) !== messageMenuGroup(item);
               return <Fragment key={`${item.kind ?? "card"}:${item.label}`}>
                 {separated && <div role="separator" className="ct-menu-separator" />}

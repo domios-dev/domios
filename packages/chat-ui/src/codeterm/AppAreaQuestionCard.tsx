@@ -1,4 +1,5 @@
 import { useCallback, useId, useMemo, useRef, useState, type CSSProperties } from "react";
+import { t } from "@codeterm/chat-core";
 import {
   AppWindow,
   AudioLines,
@@ -301,7 +302,7 @@ export function AppAreaQuestionCard({ message, origin, fontScale }: AppAreaQuest
                         ))}
                         {model.elementsTruncated > 0 && (
                           <li style={{ color: "var(--ct-muted-fg)" }}>
-                            … and {model.elementsTruncated} more
+                            {t("… and {count} more", { count: model.elementsTruncated })}
                           </li>
                         )}
                       </ul>

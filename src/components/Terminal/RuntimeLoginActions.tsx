@@ -12,6 +12,7 @@ import { BusyState } from "../shared/BusyState";
 import { CredentialOwnerRecovery } from "./CredentialOwnerRecovery";
 import { openNeighborPage } from "../Neighbors/neighborFocus";
 import { RecoveryNotice, type RecoveryAction } from "./recovery/RecoveryNotice";
+import { t } from "../../i18n";
 
 function runtimeSignedIn(state: AgentRuntimeState): boolean {
   return state.auth === "signedIn" || (state.auth !== "signedOut" && state.authentication?.state === "authenticated");
@@ -172,23 +173,23 @@ function RuntimeAuthenticatedAuthorityCard({ tabId, providerId, state, isGeneral
   return (
     <section
       role="status"
-      aria-label={`${provider} account`}
+      aria-label={t("{provider} account", { provider })}
       className="mx-auto mb-2 flex w-full max-w-4xl flex-col gap-1.5 rounded-xl border border-[var(--ct-border)] bg-[color-mix(in_srgb,var(--ct-surface)_70%,transparent)] px-4 py-3 text-[12px] text-[var(--ct-muted-fg)]"
     >
       <div className="font-semibold text-[var(--ct-fg)]">{summary.title}</div>
       <p className="m-0 text-[var(--ct-fg)]">{summary.detail}</p>
       {!change && (authority?.accountLabel || profile || mode) && (
         <div className="flex flex-wrap gap-x-3 gap-y-1">
-          {authority?.accountLabel && <span>Account: {authority.accountLabel}</span>}
-          {authority?.organization && <span>Organization: {authority.organization}</span>}
-          {profile && <span>Profile: {profile}</span>}
-          {mode && !authority?.billingConfirmationRequired && <span>Paid with: {mode}</span>}
+          {authority?.accountLabel && <span>{t("Account: {account}", { account: authority.accountLabel })}</span>}
+          {authority?.organization && <span>{t("Organization: {organization}", { organization: authority.organization })}</span>}
+          {profile && <span>{t("Profile: {profile}", { profile })}</span>}
+          {mode && !authority?.billingConfirmationRequired && <span>{t("Paid with: {mode}", { mode })}</span>}
         </div>
       )}
       <div className="mt-1 flex flex-wrap items-center gap-2">
         {change && !remote && <button type="button" className={primary} disabled={busy}
           onClick={() => { void operate({ action: "accept_account", account: change.id, ownerConfirmed: true }); }}>
-          Continue with {change.to}
+          {t("Continue with {account}", { account: change.to })}
         </button>}
         {choices.map(choice => <button key={choice.id} type="button" className={primary} disabled={busy}
           onClick={() => { void operate({ action: "confirm_billing", account: choice.id, ownerConfirmed: true }); }}>
@@ -200,7 +201,7 @@ function RuntimeAuthenticatedAuthorityCard({ tabId, providerId, state, isGeneral
           onClick={openAccountSettings}>Account settings</button>}
         {!remote && isGeneralAgent && !decision && !conciergeSubscription && <button type="button" className={method} disabled={busy}
           onClick={() => openPanel("settings:agents")}>Agent settings</button>}
-        {canRecheck && <button type="button" className={method} disabled={busy} onClick={recheck}>{busy ? "Checking…" : "Check again"}</button>}
+        {canRecheck && <button type="button" className={method} disabled={busy} onClick={recheck}>{busy ? t("Checking…") : t("Check again")}</button>}
       </div>
       {error && <div className="w-full text-left">
         <InlineErrorNotice error={error} operation={decision ? "choosing the account" : "checking the account"} blocking />

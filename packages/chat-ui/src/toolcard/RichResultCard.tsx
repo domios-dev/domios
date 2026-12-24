@@ -1,6 +1,6 @@
 import { ExpandableReader } from "../ExpandableReader";
 import { attachmentPathName as fileName } from "@codeterm/chat-core";
-import { localThumbnailSource, type ThumbnailSource, type ToolEvent, type ToolRichResult } from "@codeterm/chat-core";
+import { localThumbnailSource, t, tp, type ThumbnailSource, type ToolEvent, type ToolRichResult } from "@codeterm/chat-core";
 import { CardChevron } from "../CompactCard";
 import { useId, type ReactNode } from "react";
 import { useLocalImage } from "../localImage";
@@ -13,11 +13,11 @@ import { StatusGlyph } from "./ToolActivityStream";
 
 function thumbnailNote(source: ThumbnailSource): string {
   // A local file is only described once its read has failed.
-  if (source.kind === "local") return "not shown: local file could not be read";
-  if (source.reason === "remote") return "not shown: path is not local, nothing was fetched";
-  if (source.reason === "relative") return "not shown: path is not absolute";
-  if (source.reason === "unsupported") return "not shown: not an image file";
-  return "not shown: no local path reported";
+  if (source.kind === "local") return t("not shown: local file could not be read");
+  if (source.reason === "remote") return t("not shown: path is not local, nothing was fetched");
+  if (source.reason === "relative") return t("not shown: path is not absolute");
+  if (source.reason === "unsupported") return t("not shown: not an image file");
+  return t("not shown: no local path reported");
 }
 
 function rowSummary(rich: ToolRichResult | undefined, event: ToolEvent): string {
@@ -102,36 +102,36 @@ export function RichResultCard({ event, expanded, onToggle }: { event: ToolEvent
             <span data-testid="chat-rich-result-summary" className="min-w-0 flex-1 truncate font-mono text-[12px]" style={{ color: "var(--ct-fg)" }}><LinkifiedText text={summary} /></span>
             {rich?.resultCount !== undefined && (
               <span data-testid="chat-rich-result-count" className="shrink-0 font-mono text-[10.5px]" style={{ color: "var(--ct-muted-fg)" }}>
-                {rich.resultCount} {rich.resultCount === 1 ? "result" : "results"}
+                {tp("{count} result", "{count} results", rich.resultCount)}
               </span>
             )}
             <span data-testid="chat-rich-result-status" role="img" aria-label={statusName} className="flex shrink-0 pr-1"><StatusGlyph status={event.status} /></span>
           </>
         )}
         {opener}
-        <CardChevron expanded={expanded} label={`${expanded ? "Collapse" : "Expand"} result`} controls={regionId} onToggle={onToggle} className="flex shrink-0 items-center pr-3" />
+        <CardChevron expanded={expanded} label={expanded ? t("Collapse result") : t("Expand result")} controls={regionId} onToggle={onToggle} className="flex shrink-0 items-center pr-3" />
       </div>
-      <div id={regionId} role="region" aria-label={`${visual.label} result details`} hidden={!expanded && !fullscreen} className="pb-2 pl-8 pr-3">
+      <div id={regionId} role="region" aria-label={t("{label} result details", { label: visual.label })} hidden={!expanded && !fullscreen} className="pb-2 pl-8 pr-3">
         {(expanded || fullscreen) && event.result && <ToolOutputContent text={event.result} />}
         {(expanded || fullscreen) && rich?.path && source.kind === "local" && (
           <ImageResultBody src={thumbnail.src} failed={thumbnail.failed} sized={sized} onBroken={thumbnail.markFailed} path={rich.path} localPath={source.path} name={fileName(source.path)} alt={alt} />
         )}
         {(expanded || fullscreen) && (rich ? (
           <dl data-testid="chat-rich-result-detail" className="m-0 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-0.5 font-mono text-[11.5px]">
-            {rich.origin && !pictured && <Field name="source">{rich.origin === "viewed" ? "image view" : "image generation"}</Field>}
+            {rich.origin && !pictured && <Field name="source">{rich.origin === "viewed" ? t("image view") : t("image generation")}</Field>}
             {rich.query !== undefined && <Field name="query">{rich.query}</Field>}
-            {rich.kind === "web" && <Field name="results">{rich.resultCount ?? "not reported"}</Field>}
+            {rich.kind === "web" && <Field name="results">{rich.resultCount ?? t("not reported")}</Field>}
             {rich.action && <Field name="action">{rich.action}</Field>}
             {rich.url && <Field name="url">{rich.url}</Field>}
             {rich.pattern && <Field name="pattern">{rich.pattern}</Field>}
             {rich.status && <Field name="status">{rich.status}</Field>}
             {rich.prompt && <Field name="prompt">{rich.prompt}</Field>}
-            {rich.kind === "image" && !pictured && <Field name="path">{rich.path ?? "not reported"}</Field>}
+            {rich.kind === "image" && !pictured && <Field name="path">{rich.path ?? t("not reported")}</Field>}
             {rich.kind === "image" && !pictured && <Field name="thumbnail">{thumbnailNote(source)}</Field>}
           </dl>
         ) : (
           <p data-testid="chat-rich-result-unavailable" className="m-0 break-all font-mono text-[11.5px]" style={{ color: "var(--ct-muted-fg)" }}>
-            Result details unavailable{event.detail ? <>: <LinkifiedText text={event.detail} /></> : ""}
+            {t("Result details unavailable")}{event.detail ? <>: <LinkifiedText text={event.detail} /></> : ""}
           </p>
         ))}
       </div>

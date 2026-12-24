@@ -9,6 +9,7 @@ import { uid } from "../../lib/uid";
 import { EMPTY_CAPSULES } from "./composerCapsules";
 import { attachmentHostTarget, composeAttachmentDraft } from "./meshAttachmentHandoff";
 import { composerAttachmentHandoff } from "./composerAttachmentHandoff";
+import { t } from "../../i18n";
 
 const captures = new Map<string, AttachmentUpload[]>();
 const key = (tabId: string, id: string) => JSON.stringify([tabId, id]);
@@ -64,7 +65,7 @@ export function DroppedUploadNotice({ tabId, id, names }: { tabId: string; id: s
     setBusy(false);
   }
   return <span role="note" className="inline-flex min-w-0 flex-wrap items-center gap-1 text-xs text-[var(--ct-muted-fg)]">
-    <span>{names.join(", ")} was not attached.</span>
+    <span>{t("{names} was not attached.", { names: names.join(", ") })}</span>
     {captures.get(key(tabId, id))?.length ? <button type="button" disabled={busy} onClick={() => void retry()} aria-label="Retry omitted attachments" className="shrink-0 whitespace-nowrap">Retry</button> : null}
   </span>;
 }

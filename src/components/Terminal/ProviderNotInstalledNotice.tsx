@@ -10,6 +10,7 @@ import { ProviderPrerequisitesNotice } from "../shared/ProviderPrerequisitesNoti
 import { BrandState } from "../brand/BrandState";
 import { brandStateModel } from "../brand/brandStateModel";
 import { RecoveryNotice, type RecoveryAction } from "./recovery/RecoveryNotice";
+import { t } from "../../i18n";
 
 export function ProviderNotInstalledNotice({
   tabId,
@@ -88,15 +89,15 @@ export function ProviderNotInstalledNotice({
   };
 
   const manualMessage = manualCheck && {
-    dispatched: "The installer opened on the remote machine. Retry when it finishes.",
-    missing: "The remote machine still reports the CLI is missing.",
-    unknown: statusError ?? "The remote machine could not confirm whether the CLI is installed.",
-    installed: "The remote machine confirmed the CLI is installed.",
+    dispatched: t("The installer opened on the remote machine. Retry when it finishes."),
+    missing: t("The remote machine still reports the CLI is missing."),
+    unknown: statusError ?? t("The remote machine could not confirm whether the CLI is installed."),
+    installed: t("The remote machine confirmed the CLI is installed."),
   }[manualCheck];
-  const title = manualCheck ? `${info.displayName} installation` : `${info.displayName} isn't installed`;
+  const title = manualCheck ? t("{provider} installation", { provider: info.displayName }) : t("{provider} isn't installed", { provider: info.displayName });
   const sentence = installError
-    ? `${info.displayName} could not be installed automatically. Run the command below manually or retry.`
-    : manualMessage ?? `${info.displayName} (${info.binary}) is not installed on this machine. Install it, then retry.`;
+    ? t("{provider} could not be installed automatically. Run the command below manually or retry.", { provider: info.displayName })
+    : manualMessage ?? t("{provider} ({binary}) is not installed on this machine. Install it, then retry.", { provider: info.displayName, binary: info.binary });
 
   const body = (
     <div
@@ -105,7 +106,7 @@ export function ProviderNotInstalledNotice({
     >
       {installing && (
         <p role="status" aria-live="polite" className="m-0 text-xs text-[var(--ct-muted-fg)]">
-          Installing {info.displayName}…
+          {t("Installing {provider}…", { provider: info.displayName })}
         </p>
       )}
       {installError && (

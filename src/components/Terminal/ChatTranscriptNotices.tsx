@@ -7,6 +7,7 @@ import { TabFailureNotice } from "./TabFailureNotice";
 import { RemoteChatNotice } from "./TranscriptNotice";
 import { RecoveryNotice } from "./recovery/RecoveryNotice";
 import type { useRemoteChatNotice } from "./useRemoteChatNotice";
+import { t } from "../../i18n";
 
 export function isClosedChatReadOnly(tab: Partial<Tab> | null | undefined): boolean {
   const reason = activeBootFailureReason(tab);
@@ -43,7 +44,7 @@ export const ChatTranscriptNotices = memo(function ChatTranscriptNotices({ tab, 
     onOpenMesh={() => window.dispatchEvent(new CustomEvent("codeterm:open-panel", { detail: { panel: "mesh" } }))}
   />;
   if (isClosedChatReadOnly(tab)) return <RecoveryNotice cause="runtime" severity="red" rank={6}
-    title="Recovered chat is read-only" detail="Domios could not verify the conversation can resume. Open a new chat to send messages." />;
+    title={t("Recovered chat is read-only")} detail={t("Domios could not verify the conversation can resume. Open a new chat to send messages.")} />;
   const restore = effectiveRestoreState(runtime.state);
   if (restore?.kind === "recovering") return null;
   if (restore) return showRuntime ? <AgentRuntimeBanner tabId={tab?.id} state={runtime.state} onRetry={runtime.retry} startupOwned={starting} /> : null;

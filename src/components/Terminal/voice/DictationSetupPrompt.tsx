@@ -8,6 +8,7 @@ import { focusTab } from "../../../lib/generalAgent";
 import type { Tab } from "../../../lib/types";
 import type { ExtendedState } from "../../../store/multiplexer/tree";
 import { useMuxStateStore } from "../../../store/multiplexer/selectorStore";
+import { t } from "../../../i18n";
 
 const DICTATION_SETUP_REQUEST =
   "Install local live dictation automatically now (clicking Set up with General is my explicit consent to download the ~487 MB Parakeet TDT 0.6B v3 model and its local Python runtime — do not ask again or send me to Extensions). Skip `mem search`, `domios docs`, `--help`, `channel list/diff`, and `plugin get`; run only these exact commands (note: plugin verbs do not take `--json`):\n" +
@@ -218,7 +219,7 @@ export function DictationSetupPrompt({
             <X size={14} strokeWidth={2.2} aria-hidden="true" />
           </button>
         </div>
-        <p className="ct-dictation-bubble__body">{reason} General will install the plugin and local model automatically.</p>
+        <p className="ct-dictation-bubble__body">{t("{reason} General will install the plugin and local model automatically.", { reason })}</p>
         <div className="ct-dictation-bubble__actions">
           <Button type="button" variant="primary" size="sm" loading={pending} disabled={pending} onClick={() => void install()}>
             Set up with General

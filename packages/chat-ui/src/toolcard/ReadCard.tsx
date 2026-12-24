@@ -1,4 +1,4 @@
-import type { ToolEvent } from "@codeterm/chat-core";
+import { t, type ToolEvent } from "@codeterm/chat-core";
 import { ToolOutputContent } from "../ToolOutputContent";
 import { FilePathLabel } from "./FileDiffCards";
 import { ToolCardFrame } from "./ToolCardFrame";
@@ -13,13 +13,13 @@ function readTargets(event: ToolEvent) {
   const paths = [...command.matchAll(/(?:^|\s)(?:["']?)([./~\w@-]+\/[\w@.-]+|[\w@.-]+\.(?:rs|ts|tsx|js|jsx|json|md|toml|yml|yaml|css|html|sh|ps1))(?:["']?)(?=\s|$)/g)]
     .map((match) => match[1])
     .filter((path, index, all) => all.indexOf(path) === index);
-  if (paths.length === 0) return "file contents";
+  if (paths.length === 0) return t("file contents");
   const visible = paths.slice(0, 3);
   return <>{visible.map((path, index) => <span key={path}>{index > 0 && ", "}<FilePathLabel path={path} /></span>)}{paths.length > 3 ? ` +${paths.length - 3}` : ""}</>;
 }
 
 export function ReadCard({ event, expanded, onToggle }: { event: ToolEvent; expanded: boolean; onToggle: () => void }) {
-  return <ToolCardFrame event={event} expanded={expanded} onToggle={onToggle} title="Read" summary={readTargets(event)}>
+  return <ToolCardFrame event={event} expanded={expanded} onToggle={onToggle} title={t("Read")} summary={readTargets(event)}>
     <ReadDetail event={event} />
   </ToolCardFrame>;
 }

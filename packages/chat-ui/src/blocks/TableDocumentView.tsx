@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, ArrowUpDown, Code2, Search, Table2, X } from "lucide-react";
+import { getLocale, t } from "@codeterm/chat-core";
 import { useFullscreenViewer } from "../FullscreenOverlay";
 import { nextSortState, queryTableRows, type ParsedTable, type SortDirection } from "./tableParser";
 import "./tableDocument.css";
@@ -170,14 +171,20 @@ export function TableDocumentView({
           {remaining > 0 && (
             <div className="ct-table-doc__footer">
               <span>
-                Showing {visibleRows.length.toLocaleString()} of {result.filteredRows.toLocaleString()} rows
+                {t("Showing {shown} of {total} rows", {
+                  shown: visibleRows.length.toLocaleString(getLocale()),
+                  total: result.filteredRows.toLocaleString(getLocale()),
+                })}
               </span>
               <button
                 type="button"
                 className="ct-table-doc__more"
                 onClick={() => setVisibleLimit((current) => current + pageSize)}
               >
-                Show {Math.min(pageSize, remaining).toLocaleString()} more ({remaining.toLocaleString()} remaining)
+                {t("Show {count} more ({remaining} remaining)", {
+                  count: Math.min(pageSize, remaining).toLocaleString(getLocale()),
+                  remaining: remaining.toLocaleString(getLocale()),
+                })}
               </button>
             </div>
           )}

@@ -1,4 +1,4 @@
-import type { ProviderErrorRemediation } from "@codeterm/chat-core";
+import { t, type ProviderErrorRemediation } from "@codeterm/chat-core";
 import { SquareTerminal } from "lucide-react";
 import { Button } from "./Button";
 import { CodeBlock } from "./CodeBlock";
@@ -36,7 +36,7 @@ export function ProviderErrorNotice({
             {remediation.title}
           </p>
           {count && (
-            <span className="ct-turn-stop__count" data-testid="chat-turn-stop-count" aria-label={`Occurred ${count} times`}>
+            <span className="ct-turn-stop__count" data-testid="chat-turn-stop-count" aria-label={t("Occurred {count} times", { count })}>
               ×{count}
             </span>
           )}
@@ -56,14 +56,14 @@ export function ProviderErrorNotice({
                   </span>
                   {onRunCommand && (
                     <Button variant="outline" size="compact" data-testid="provider-error-run" className="shrink-0 gap-1.5"
-                      aria-label={`Run in terminal: ${entry.command}`} onClick={() => onRunCommand(entry.command)}>
+                      aria-label={t("Run in terminal: {command}", { command: entry.command })} onClick={() => onRunCommand(entry.command)}>
                       <SquareTerminal size={13} aria-hidden="true" />
                       Run in terminal
                     </Button>
                   )}
                 </div>
               )}
-              <div role="region" aria-label={entry.label ? `Command: ${entry.label}` : "Command"} className="w-full min-w-0">
+              <div role="region" aria-label={entry.label ? t("Command: {label}", { label: entry.label }) : t("Command")} className="w-full min-w-0">
                 <CodeBlock text={entry.command} language="bash" wrapLines />
               </div>
             </div>

@@ -13,6 +13,7 @@ import { useDeferredPresence } from "../shared/DeferredPresence";
 import { roleShieldLabel } from "../Sidebar/orchestrationSections";
 import { ptyPromptStatusBadge } from "../../lib/ptyStartupPromptState";
 import { usePtyStartupPromptState } from "../../lib/ptyStartupPromptStore";
+import { t } from "../../i18n";
 
 export function TabHeaderTitle({ tab, restore }: { tab: Tab; restore?: RestoreStageView | null }) {
   const peerId = parseCompositeTabId(tab.id)?.peerId ?? tab.remote_peer_id;
@@ -24,7 +25,7 @@ export function TabHeaderTitle({ tab, restore }: { tab: Tab; restore?: RestoreSt
     ? remoteMachineName(peerId, peerName, tab.remote_peer_name)
     : hasOtherMachines ? accountNames.local ?? local_instance_name ?? localInstanceLabel() : null;
   const name = displayTitleForTab(tab);
-  const role = roleShieldLabel(tab) ?? roleKindLabel(tab) ?? "Agent";
+  const role = roleShieldLabel(tab) ?? roleKindLabel(tab) ?? t("Agent");
   const ptyPrompt = usePtyStartupPromptState(tab.id);
   const promptBadge = ptyPromptStatusBadge(ptyPrompt);
   const restoringLabel = !promptBadge && restore?.phase === "restoring" ? restore.label : null;

@@ -1,4 +1,5 @@
 import { tabProviderPlainName } from "../../lib/tabProvider";
+import { getLocale, t } from "../../i18n";
 import { createChatErrorNotice, type ChatErrorIssue } from "./chatErrorNotice";
 import { accountRecheckBinding } from "./prewriteAuthRefusal";
 import { DEV_BUILD } from "../../lib/devBuild";
@@ -659,8 +660,8 @@ function TabSessionChatBody({
   const localToday = chatLocalDay(Date.now(), CHAT_TIME_ZONE);
   const rowsPartial = !showRemoteState && chatRowsPartial(setupView, { snapshotReady, hasHeldWindow, firstTurnReady });
   const daySeparators = useStableEqualMap(useMemo(() => chatDaySeparators(renderedEnrichedMessages.map(({ msg, item, origin }) => messageRowTime(msg, item, origin)?.timestamp ?? null), {
-    now: Date.now(), timeZone: CHAT_TIME_ZONE,
-    labels: { today: "Today", yesterday: "Yesterday" },
+    now: Date.now(), timeZone: CHAT_TIME_ZONE, locale: getLocale(),
+    labels: { today: t("Today"), yesterday: t("Yesterday") },
   }, (index) => isUndatedTranscriptRow(renderedEnrichedMessages[index].msg, renderedEnrichedMessages[index].item), rowsPartial),
   [renderedEnrichedMessages, localToday, rowsPartial]));
   const streamingId = streamingMessageId(renderedEnrichedMessages, agentActivity.active);

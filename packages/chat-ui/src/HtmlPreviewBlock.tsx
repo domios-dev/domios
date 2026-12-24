@@ -1,4 +1,4 @@
-import { serializeDsBlock } from "@codeterm/chat-core";
+import { serializeDsBlock, tp } from "@codeterm/chat-core";
 import { useLocalArtifactTabId } from "./LocalArtifactScope";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Code2, Copy, Check, Eye, Maximize2, RefreshCw } from "lucide-react";
@@ -417,7 +417,7 @@ export function HtmlPreviewBlock({ text = "", filePath, fullscreenRequest = 0, b
       <span className="font-medium" style={{ color: "var(--ct-fg)" }}>HTML</span>
       {filePath && <span className="rounded border border-amber-500/40 px-1 text-amber-400">Local file</span>}
       <span className="opacity-70">·</span>
-      <span className="opacity-70">{lineCountValue} lines</span>
+      <span className="opacity-70">{tp("{count} line", "{count} lines", lineCountValue)}</span>
       {oversized && <span className="opacity-70">· too large to preview</span>}
       <span className="ml-auto" />
       {filePath && (

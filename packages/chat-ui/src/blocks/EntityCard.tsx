@@ -1,4 +1,5 @@
 import { Bot } from "lucide-react";
+import { t } from "@codeterm/chat-core";
 import { ChatBlockFrame, TONE_COLOR, type ChatBlockAction } from "./ChatBlockFrame";
 import { useChatBlockHost, type EntityCardHost } from "./ChatBlockHost";
 import { useLiveBinding } from "./liveBinding";
@@ -94,7 +95,7 @@ function EntityBody({ info, host }: { info: EntityCardInfo; host: EntityCardHost
       {shown.length > 0 && (
         <ul className="ct-entity__roster" aria-label="Members">
           {shown.map((member) => <MemberTile key={member.tabId} member={member} host={host} />)}
-          {hidden > 0 && <li className="ct-entity__more">+{hidden} more</li>}
+          {hidden > 0 && <li className="ct-entity__more">{t("+{count} more", { count: hidden })}</li>}
         </ul>
       )}
       {info.progress && <Progress progress={info.progress} label={progressLabel(info.progress, info.title)} />}

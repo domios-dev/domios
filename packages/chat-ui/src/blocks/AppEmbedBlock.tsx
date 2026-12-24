@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AppWindow, ExternalLink, Play, RefreshCw } from "lucide-react";
+import { t } from "@codeterm/chat-core";
 import { useChatBlockHost, observeBlockInteraction } from "./ChatBlockHost";
 import { useLiveBinding } from "./liveBinding";
 import {
@@ -824,7 +825,7 @@ export const AppEmbedBlock = React.memo(function AppEmbedBlock({
                   className="flex h-full flex-col justify-between p-3 text-xs text-[var(--ct-muted-fg)]"
                 >
                   <div className="space-y-1">
-                    <p className="m-0 font-medium text-[var(--ct-fg)]">Could not load {resolved.title}</p>
+                    <p className="m-0 font-medium text-[var(--ct-fg)]">{t("Could not load {title}", { title: resolved.title })}</p>
                     <p className="m-0 text-[11px]">{remoteFrameState.error}</p>
                   </div>
                   <div className="flex justify-end">
@@ -869,7 +870,7 @@ export const AppEmbedBlock = React.memo(function AppEmbedBlock({
                   data-testid="ds-app-remote-loading"
                   className="flex h-full items-center justify-center p-3 text-xs text-[var(--ct-muted-fg)]"
                 >
-                  Loading {resolved.title}…
+                  {t("Loading {title}…", { title: resolved.title })}
                 </div>
               )
             ) : slotState?.evictionReason === "ready_timeout" ? (
@@ -919,8 +920,8 @@ export const AppEmbedBlock = React.memo(function AppEmbedBlock({
               {resolved.paramSummary && <p className="m-0 truncate">{resolved.paramSummary}</p>}
               <p className="m-0 text-[11px]">
                 {resolved.readOnly
-                  ? "Read-only view — app is not running."
-                  : "App is stopped. Launch it to interact with this view."}
+                  ? t("Read-only view — app is not running.")
+                  : t("App is stopped. Launch it to interact with this view.")}
               </p>
             </div>
             {!resolved.readOnly && embedHost.launchApp && (
@@ -933,7 +934,7 @@ export const AppEmbedBlock = React.memo(function AppEmbedBlock({
                   className="ct-bar-pill ct-bar-pill--primary inline-flex items-center gap-1.5 text-xs"
                 >
                   <Play size={11} aria-hidden="true" />
-                  <span>{busy ? "Launching…" : "Launch & load"}</span>
+                  <span>{busy ? t("Launching…") : t("Launch & load")}</span>
                 </button>
               </div>
             )}
@@ -947,7 +948,7 @@ export const AppEmbedBlock = React.memo(function AppEmbedBlock({
               <p className="m-0 font-medium text-[var(--ct-fg)]">{resolved.title}</p>
               {resolved.paramSummary && <p className="m-0 truncate">{resolved.paramSummary}</p>}
               <p className="m-0 text-[11px]">
-                App “{resolved.appSlug}” is not installed or visible in this scope.
+                {t("App “{slug}” is not installed or visible in this scope.", { slug: resolved.appSlug })}
               </p>
             </div>
             {!resolved.readOnly && embedHost.openAppsCatalog && (

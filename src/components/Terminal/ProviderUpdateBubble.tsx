@@ -6,6 +6,7 @@ import { launchProviderUpdate } from "../../lib/providerUpdate";
 import { providerUpdateModel, type ProviderUpdateModel } from "../../lib/providerUpdateModel";
 import { Button } from "../shared/Button";
 import { RecoveryNotice } from "./recovery/RecoveryNotice";
+import { t } from "../../i18n";
 
 export function ProviderUpdateNotice({ model, onUpdate, onDismiss }: {
   model: ProviderUpdateModel; onUpdate: () => void; onDismiss: () => void;
@@ -54,11 +55,11 @@ export function ProviderUpdateBubble({ providerId, callerTabId, peerId, turnInPr
       if (activeTarget.current === launchedFor) setLaunching(false);
     }
   };
-  const shown = launching ? { ...model, state: "running" as const, message: "Starting CLI update…", canUpdate: false }
+  const shown = launching ? { ...model, state: "running" as const, message: t("Starting CLI update…"), canUpdate: false }
     : failure ? { ...model, state: "failed" as const, message: failure } : model;
   const dismiss = () => setDismissed(`${targetKey}:${model.key}`);
   if (shown.state === "failed") return <RecoveryNotice cause={`update:${targetKey}`} severity="grey" testId="provider-update-failed"
-    title="The CLI update failed" detail={shown.message} details={shown.message}
-    primary={shown.canUpdate ? { label: "Try again", run: () => void update() } : undefined} onDismiss={dismiss} />;
+    title={t("The CLI update failed")} detail={shown.message} details={shown.message}
+    primary={shown.canUpdate ? { label: t("Try again"), run: () => void update() } : undefined} onDismiss={dismiss} />;
   return <ProviderUpdateNotice model={shown} onUpdate={() => void update()} onDismiss={dismiss} />;
 }
