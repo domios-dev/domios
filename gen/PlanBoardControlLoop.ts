@@ -6,4 +6,4 @@ import type { CuratorRound } from "./CuratorRound";
 import type { CuratorSuspension } from "./CuratorSuspension";
 import type { PlanBoardCuratorRun } from "./PlanBoardCuratorRun";
 
-export type PlanBoardControlLoop = { mode: ControlLoopMode, heartbeat_interval_secs: number | null, next_at: number | null, last_round: CuratorRound | null, fallback_reason: CuratorFailure | null, manual_run_requested: boolean, running: PlanBoardCuratorRun | null, counts_7d: CuratorCounts, suspended_reason?: CuratorSuspension | null, };
+export type PlanBoardControlLoop = { mode: ControlLoopMode, heartbeat_interval_secs: number | null, next_at: number | null, last_round: CuratorRound | null, fallback_reason: CuratorFailure | null, manual_run_requested: boolean, running: PlanBoardCuratorRun | null, counts_7d: CuratorCounts, suspended_reason?: CuratorSuspension | null, schedule_error?: string, status_reason?: string, };

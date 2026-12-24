@@ -758,6 +758,12 @@ impl CuratorSchedulingExt for ServiceContext {
             .tab_id
             .as_deref()
             .ok_or(CuratorFailure::OrchestratorAbsent)?;
+        let tab = self
+            .mux
+            .read()
+            .get_tab(owner)
+            .cloned()
+            .ok_or(CuratorFailure::OrchestratorAbsent)?;
         let mirror = self.curator_live_seat(&plan.team_id, Some(owner))?;
         let since = read.since();
         let mut rows: std::collections::BTreeMap<String, Vec<digest::Row>> =

@@ -8,7 +8,12 @@ import type { CuratorRun } from "./CuratorRun";
 import type { CuratorSuspension } from "./CuratorSuspension";
 import type { CuratorWindow } from "./CuratorWindow";
 
-export type ControlLoop = { manual_run_requested: boolean, real_rounds_started: number, last_synthesis_group_close_at: number | null, mode: ControlLoopMode, heartbeat_interval_secs: number | null, next_at: number | null, last_round: CuratorRound | null, fallback_reason: CuratorFailure | null, suspended_reason: CuratorSuspension | null,
+export type ControlLoop = { manual_run_requested: boolean, real_rounds_started: number, last_synthesis_group_close_at: number | null, mode: ControlLoopMode, heartbeat_interval_secs: number | null, next_at: number | null, last_round: CuratorRound | null, fallback_reason: CuratorFailure | null, suspended_reason: CuratorSuspension | null, schedule_error?: string,
+/**
+ * Daemon-computed explanation when an enabled Curator has no scheduled round or is in fallback;
+ * projected on read and never persisted.
+ */
+status_reason?: string,
 /**
  * Projected from `curator_round` strides by readers; storage never supplies it.
  */
