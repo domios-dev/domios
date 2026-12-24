@@ -543,14 +543,8 @@ impl super::super::RunWatcherRegistry {
                         && record.proof == proof(&store, &record.job, &record.run)
                 };
                 let cancelled = cron.lock().run_is_cancelled(&record.job, &record.run);
-                let live_curator_owner = record.owner.as_ref().is_some_and(|owner| {
-                    cron.lock()
-                        .get(&record.job)
-                        .is_some_and(|job| job.is_plan_control_loop())
-                        && admission::owner_process_alive(svc, owner)
-                });
                 let mut lifecycle_valid = record.owner.is_some();
-                if (cancelled || receipt_valid) && !live_curator_owner {
+                if cancelled || receipt_valid {
                     match self.restore_journal_owner(svc, cron, &record, false)? {
                         Some(owner) => {
                             svc.settle_owned_cron_cleanup(&owner, TabCloseReason::AgentRunEnded)?;
@@ -993,9 +987,18 @@ impl super::super::RunWatcherRegistry {
             return Ok(None);
         }
         self.retain_cron_cleanup(&captured, None);
-        if let (Some(nonce), Some(generation)) = (&owner.pad_nonce, &owner.pad_generation) {
-            if let Some(pad) = svc.restore_cron_pad_lease(&owner.tab, nonce, generation)? {
-                self.attach_cron_pad(&captured, pad)?;
+        let keep_curator_pad = {
+            let store = cron.lock();
+            store.run_is_cancelled(&record.job, &record.run)
+                && store
+                    .get(&record.job)
+                    .is_some_and(|job| job.is_plan_control_loop())
+        };
+        if !keep_curator_pad {
+            if let (Some(nonce), Some(generation)) = (&owner.pad_nonce, &owner.pad_generation) {
+                if let Some(pad) = svc.restore_cron_pad_lease(&owner.tab, nonce, generation)? {
+                    self.attach_cron_pad(&captured, pad)?;
+                }
             }
         }
         Ok(Some(captured))

@@ -178,7 +178,79 @@ impl RunWatcherRegistry {
         else {
             return Ok(false);
         };
-        self.release_curator_terminal_collision(svc, cron, &record)
+        if self.release_curator_terminal_collision(svc, cron, &record)? {
+            return Ok(true);
+        }
+        self.release_cancelled_curator_close(svc, cron, &record)
+    }
+
+    fn release_cancelled_curator_close(
+        &self,
+        svc: &ServiceContext,
+        cron: &crate::CronState,
+        record: &Record,
+    ) -> Result<bool, String> {
+        let Some(owner) = record
+            .owner
+            .as_ref()
+            .filter(|owner| owner.nonce.as_ref().is_some_and(|nonce| !nonce.is_empty()))
+        else {
+            return Ok(false);
+        };
+        let (job, run) = (&record.job, &record.run);
+        let cancelled_curator = {
+            let store = cron.lock();
+            !store.scheduler_unavailable()
+                && store.get(job).is_some_and(|job| job.is_plan_control_loop())
+                && !store.run_is_active(job, run)
+                && store.run_is_cancelled(job, run)
+        };
+        if !cancelled_curator || self.cron_allocation_pending(job, run) {
+            return Ok(false);
+        }
+        let Ok(_admission) = self.begin_cron_cancellation(job) else {
+            return Ok(false);
+        };
+        let _release = {
+            let key = (job.clone(), run.clone());
+            let mut recovery = self.cron_recovery.lock();
+            let current = recovery.records.get(&key);
+            let finalizing = self
+                .cron_finalizers
+                .lock()
+                .get(&key)
+                .is_some_and(|finalizer| finalizer.running.load(Ordering::Acquire));
+            if finalizing
+                || !current.is_some_and(|current| current.revision == record.revision)
+                || !recovery.releasing.insert(key.clone())
+            {
+                return Ok(false);
+            }
+            TerminalRelease {
+                registry: self,
+                key,
+            }
+        };
+        let tab_present = svc.mux.read().get_tab(&owner.tab).is_some();
+        let runtime = crate::service::agent_runtime::engine::for_tab(&owner.tab);
+        if runtime.is_some_and(|session| {
+            !tab_present
+                || Some(session.context.lock().binding_nonce.as_str()) != owner.nonce.as_deref()
+        }) || (!tab_present
+            && owner
+                .pty
+                .as_ref()
+                .is_some_and(|pty| svc.pty.lock().get_session(pty).is_some()))
+        {
+            return Ok(false);
+        }
+        let Some(captured) = self.restore_journal_owner(svc, cron, record, false)? else {
+            return Ok(false);
+        };
+        cleanup(svc, cron, &captured, TabCloseReason::AgentRunEnded)?;
+        self.forget_adjudicated_finalizer(&captured);
+        self.archive_cron_record(cron, job, run, true)?;
+        Ok(true)
     }
 
     pub(super) fn release_curator_terminal_collision(
@@ -384,6 +456,28 @@ impl RunWatcherRegistry {
             pty_id: pty.map(str::to_string),
         };
         self.journal_cron_owner(&owner)
+    }
+
+    pub fn seed_unknown_live_cron_owner_for_test(
+        &self,
+        svc: &ServiceContext,
+        cron: &crate::CronState,
+        job: &str,
+        run: &str,
+        tab: &str,
+        nonce: &str,
+        pty: Option<&str>,
+    ) -> Result<(), String> {
+        self.seed_provisional_cron_owner_for_test(svc, cron, job, run, tab, nonce, pty)?;
+        let owner = CronRunAuthority {
+            job_id: job.into(),
+            run_id: run.into(),
+            tab_id: tab.into(),
+            binding_nonce: Some(nonce.into()),
+            pty_id: pty.map(str::to_string),
+        };
+        self.retain_cron_cleanup(&owner, None);
+        self.mark_cron_unknown(&owner)
     }
 
     pub fn seed_delivery_intent_for_test(

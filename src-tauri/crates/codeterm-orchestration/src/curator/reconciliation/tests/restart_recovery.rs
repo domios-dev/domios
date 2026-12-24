@@ -753,17 +753,23 @@ fn cancelled_curator_run_with_live_process_blocks_next_round_until_gone() {
     let team = service.plan_store.get(&id).unwrap().team_id.unwrap();
     let workspace = service.mux.read().team_workspace(&team).unwrap();
 
+    // Part 1: live tab + PTY owned by cron_cleanup with an unknown/cancelled record.
+    // The barrier blocks next-round admission while live; then the daemon's own
+    // reconcile_curator_plan -> recover_pad -> close_orphan -> recover_curator_close
+    // closes the tab, keeps note.md, kills the PTY, and lifts the barrier.
     let curator_tab = {
         let mut mux = service.mux.write();
         let tab_id = mux.create_tab(&workspace).unwrap();
         let tab = mux.get_tab_mut(&tab_id).unwrap();
-        tab.team_id = Some(team);
+        tab.team_id = Some(team.clone());
         tab.role = Some(AgentRole::Manager);
         tab.role_profile = Some("curator".into());
         tab.agent_type = Some("provider-neutral".into());
         tab_id
     };
-    let pty_guard = fixture.bind_test_pty_session(&curator_tab, ROUND_SESSION, ROUND_NONCE);
+    let pad = service.ensure_agent_pad(&curator_tab).unwrap();
+    std::fs::write(pad.path().join("note.md"), "live-cancelled retro").unwrap();
+    let _pty_guard = fixture.bind_test_pty_session(&curator_tab, ROUND_SESSION, ROUND_NONCE);
     let pty_id = service
         .mux
         .read()
@@ -797,8 +803,23 @@ fn cancelled_curator_run_with_live_process_blocks_next_round_until_gone() {
     })
     .unwrap();
     service
+        .plan_store
+        .edit_plan_fixture(&id, NOW, |plan| {
+            plan.control_loop.running = Some(CuratorRun {
+                number: 1,
+                tab_id: Some(curator_tab.clone()),
+                run_id: Some(ROUND_RUN_ID.into()),
+                session_id: Some(ROUND_SESSION.into()),
+                binding_nonce: Some(ROUND_NONCE.into()),
+                started_at: NOW,
+                ..Default::default()
+            });
+            Ok(())
+        })
+        .unwrap();
+    service
         .run_watcher
-        .seed_provisional_cron_owner_for_test(
+        .seed_unknown_live_cron_owner_for_test(
             service,
             &cron,
             &job_id,
@@ -809,7 +830,6 @@ fn cancelled_curator_run_with_live_process_blocks_next_round_until_gone() {
         )
         .unwrap();
 
-    // Mark the cron run Cancelled while its original tab and PTY are still live.
     finish_run_with_summary(
         &cron,
         &job_id,
@@ -820,39 +840,144 @@ fn cancelled_curator_run_with_live_process_blocks_next_round_until_gone() {
     )
     .unwrap();
 
-    // Recovery must retain the barrier while the original tab and PTY are still live.
-    let mut watcher_svc = service.clone();
-    watcher_svc.run_watcher =
-        Arc::new(codeterm_service_core::agent::run_watcher::RunWatcherRegistry::new());
-    watcher_svc
-        .run_watcher
-        .ensure_cron_recovery_for_test(&watcher_svc, &cron)
-        .unwrap();
+    // While the original tab and PTY are live, reserve_cron_slot must keep the barrier.
     assert!(
-        watcher_svc
+        service
             .run_watcher
-            .reserve_cron_slot_for_test(&watcher_svc, &cron, &job_id, "blocked-while-tab-live")
+            .reserve_cron_slot_for_test(service, &cron, &job_id, "blocked-while-live")
             .is_err(),
-        "next Curator round must be blocked while original tab is live"
+        "next Curator round must be blocked while original tab and PTY are live"
     );
 
-    // Removing the tab while its original PTY session is still alive must keep the barrier.
-    let _ = service.mux.write().close_tab(&curator_tab).unwrap();
+    // The daemon itself (start_curator_events -> reconcile_curator_plan -> recover_pad ->
+    // close_orphan -> recover_curator_close) closes the tab, keeps the note, and lifts the barrier.
+    let (tx, rx) = mpsc::channel();
+    let listener = fixture.ui.listen("plan-changed", move |_| {
+        let _ = tx.send(());
+    });
+    service.start_curator_events().unwrap();
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let settled = service
+            .plan_store
+            .get(&id)
+            .unwrap()
+            .control_loop
+            .running
+            .is_none()
+            && service.mux.read().get_tab(&curator_tab).is_none();
+        if settled {
+            break;
+        }
+        let remaining = until.saturating_duration_since(std::time::Instant::now());
+        assert!(
+            !remaining.is_zero(),
+            "daemon did not close live cancelled curator tab"
+        );
+        rx.recv_timeout(remaining).expect("plan-changed event");
+    }
+    fixture.ui.unlisten(listener);
+
     assert!(service.mux.read().get_tab(&curator_tab).is_none());
-    assert!(service.pty.lock().get_session(&pty_id).is_some());
-    assert!(
-        watcher_svc
-            .run_watcher
-            .reserve_cron_slot_for_test(&watcher_svc, &cron, &job_id, "blocked-while-pty-live")
-            .is_err(),
-        "next Curator round must stay blocked while original PTY is alive"
-    );
-
-    // Once the original PTY is gone too, admission unblocks and archives the old record.
-    drop(pty_guard);
     assert!(service.pty.lock().get_session(&pty_id).is_none());
-    watcher_svc
+    let plan = service.plan_store.get(&id).unwrap();
+    assert!(plan
+        .strides
+        .iter()
+        .any(|s| s.kind == "curator_recovery" && s.text == "live-cancelled retro"));
+    service
         .run_watcher
-        .reserve_cron_slot_for_test(&watcher_svc, &cron, &job_id, "admitted-once-gone")
-        .expect("next Curator round must be admitted once original tab and PTY are gone");
+        .reserve_cron_slot_for_test(service, &cron, &job_id, "admitted-after-daemon-close")
+        .expect("next Curator round must be admitted once the daemon closed the live tab");
+
+    // Part 2: detached live PTY (tab already removed from mux) still holds the barrier until gone.
+    let run2 = "run-orphan-live-pty";
+    let tab2 = {
+        let mut mux = service.mux.write();
+        let tab_id = mux.create_tab(&workspace).unwrap();
+        let tab = mux.get_tab_mut(&tab_id).unwrap();
+        tab.team_id = Some(team);
+        tab.role = Some(AgentRole::Manager);
+        tab.role_profile = Some("curator".into());
+        tab.agent_type = Some("provider-neutral".into());
+        tab_id
+    };
+    let pty_guard2 = fixture.bind_test_pty_session(&tab2, "session-2", "nonce-2");
+    let pty_id2 = service
+        .mux
+        .read()
+        .get_tab(&tab2)
+        .unwrap()
+        .pty_id
+        .clone()
+        .expect("second live pty linked");
+    commit(&cron, |store| {
+        store.prepare_record_run(
+            &job_id,
+            CronRunInfo {
+                scheduled_occurrence_at: None,
+                fired_at: Some(NOW + 1),
+                late_by_ms: None,
+                provider: Some("provider-neutral".into()),
+                owner_instance_id: None,
+                cancel_reason: None,
+                run_id: run2.into(),
+                started_at: NOW + 1,
+                finished_at: None,
+                status: CronRunStatus::Running,
+                tab_id: Some(tab2.clone()),
+                session_id: Some("session-2".into()),
+                cwd: None,
+                summary: None,
+                report_delivery: None,
+            },
+        )
+    })
+    .unwrap();
+    // Fresh watcher to test an orphan PTY barrier independently from run 1's reserved slot.
+    let mut watcher2 = service.clone();
+    watcher2.run_watcher =
+        Arc::new(codeterm_service_core::agent::run_watcher::RunWatcherRegistry::new());
+    let journal_path = cron
+        .lock()
+        .terminal_recovery_root()
+        .join(".terminal-owners.json");
+    let _ = std::fs::remove_file(&journal_path);
+    watcher2
+        .run_watcher
+        .seed_unknown_live_cron_owner_for_test(
+            &watcher2,
+            &cron,
+            &job_id,
+            run2,
+            &tab2,
+            "nonce-2",
+            Some(&pty_id2),
+        )
+        .unwrap();
+    finish_run_with_summary(
+        &cron,
+        &job_id,
+        run2,
+        CronRunStatus::Cancelled,
+        "Cancelled with orphan PTY",
+        Some(CronCancelReason::RestartReconcile),
+    )
+    .unwrap();
+    let _ = service.mux.write().close_tab(&tab2).unwrap();
+    assert!(service.mux.read().get_tab(&tab2).is_none());
+    assert!(service.pty.lock().get_session(&pty_id2).is_some());
+    assert!(
+        watcher2
+            .run_watcher
+            .reserve_cron_slot_for_test(&watcher2, &cron, &job_id, "blocked-by-orphan-pty")
+            .is_err(),
+        "detached live PTY must still hold the barrier"
+    );
+    drop(pty_guard2);
+    assert!(service.pty.lock().get_session(&pty_id2).is_none());
+    watcher2
+        .run_watcher
+        .reserve_cron_slot_for_test(&watcher2, &cron, &job_id, "admitted-once-pty-gone")
+        .expect("next round admitted once orphan PTY is gone");
 }
