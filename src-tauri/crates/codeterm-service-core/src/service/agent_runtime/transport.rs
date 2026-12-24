@@ -320,10 +320,18 @@ pub(crate) async fn submit_loaded(
     super::capture::validate_if_present(svc, tab, send_id)
         .map_err(|reason| before_write(tab, reason))?;
     engine::validate_binding(svc, &session).map_err(|error| before_write(tab, error))?;
-    let input = if input.attachments.is_empty() {
+    let local_image_paths = session
+        .adapter
+        .lock()
+        .as_ref()
+        .and_then(|adapter| adapter.agent_runtime())
+        .is_some_and(|cap| cap.local_image_paths);
+    let needs_prepare =
+        !input.attachments.is_empty() || (local_image_paths && input.text.contains("<domios"));
+    let input = if !needs_prepare {
         input
     } else {
-        crate::async_runtime::spawn_blocking(move || prepare_turn_input(input))
+        crate::async_runtime::spawn_blocking(move || prepare_turn_input(input, local_image_paths))
             .await
             .map_err(|reason| RuntimeFailure::HookFailed(reason.to_string()))
             .and_then(|result| result)

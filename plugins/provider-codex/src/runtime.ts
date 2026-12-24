@@ -72,7 +72,8 @@ function threadPlan(ctx: RuntimeContext, op: Extract<Operation,{kind:"openThread
     : request("thread/resume",{...params,threadId:op.threadId,excludeTurns:true},{stage:"thread/resume",...backend,...(unarchived ? {unarchived} : {})});
 }
 function turnParams(ctx: RuntimeContext, op: Extract<Operation,{kind:"submitTurn"}>): Record<string,unknown> {
-  const input: unknown[] = [{type:"text",text:op.input.text}, ...skillInputs(ctx,op.input.text)];
+  const images = op.input.attachments.flatMap(a => a.path ? [{type:"localImage",path:a.path}] : []);
+  const input: unknown[] = [{type:"text",text:op.input.text}, ...images, ...skillInputs(ctx,op.input.text)];
   return {threadId:op.threadId,clientUserMessageId:op.sendId,input,cwd:ctx.cwd,
     ...codexRuntimePolicy(op.settings),...codexServiceTier(op.settings),model:op.settings.model,effort:op.settings.effort};
 }

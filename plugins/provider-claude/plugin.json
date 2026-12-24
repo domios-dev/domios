@@ -499,7 +499,6 @@
       "runtime": "stdio-jsonrpc",
       "envelope": "jsonrpc2",
       "mcpConfig": true,
-      "localImagePaths": true,
       "hostApprovals": true,
       "storedHistory": true,
       "usage": true,

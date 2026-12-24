@@ -118,4 +118,24 @@ describe("EnvelopeContent attachment pairing", () => {
       { kind: "image", title: IMAGE_PATH_TWO },
     ]);
   });
+
+  it("pairs a domios image tag with Codex path-only localImage or legacy history image without rendering two pictures", async () => {
+    const segments: MessageSegment[] = [
+      { type: "text", text: "Inspect " },
+      { type: "attachment", kind: "image", path: IMAGE_PATH, label: "image1", reference: null, excerpt: null, status: null, body: "" },
+    ];
+    for (const attachment of [
+      { id: "item-1-image-1", mimeType: "image/png", path: IMAGE_PATH },
+      { id: "item-1-image-1", mimeType: "image/png", path: IMAGE_PATH, data: PNG_DATA },
+    ] satisfies ChatAttachment[]) {
+      const host = await renderEnvelope(segments, [attachment]);
+      const buttons = Array.from(host.querySelectorAll<HTMLButtonElement>('[data-testid="chat-inline-attachment"]'));
+      expect(buttons.map((button) => ({
+        kind: button.getAttribute("data-kind"),
+        title: button.title,
+      }))).toEqual([
+        { kind: "image", title: IMAGE_PATH },
+      ]);
+    }
+  });
 });

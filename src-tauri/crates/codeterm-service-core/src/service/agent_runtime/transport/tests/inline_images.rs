@@ -51,7 +51,7 @@ async fn acp_delivers_three_large_images_pdf_and_voice_as_text_tags_only() {
     ));
 
     let (unbound, mut context) = runtime_contexts(dir.path());
-    let input = prepare_turn_input(turn_input(&text)).unwrap();
+    let input = prepare_turn_input(turn_input(&text), false).unwrap();
     assert!(input.attachments.is_empty());
     assert_eq!(input.text, text);
 

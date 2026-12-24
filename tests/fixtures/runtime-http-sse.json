@@ -1646,7 +1646,6 @@
     "interrupt": {
       "beforeFirstTurn": true
     },
-    "localImagePaths": true,
     "usage": true,
     "turnScopedRequests": [
       "submitTurn"
