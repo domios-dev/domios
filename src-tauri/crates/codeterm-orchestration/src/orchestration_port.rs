@@ -95,6 +95,12 @@ impl OrchestrationPort for OrchestrationPortImpl {
         self.svc()
             .curator_suspended_reason_for_fields(mode, status, team_id, complete)
     }
+    fn curator_status_projection(
+        &self,
+        input: &codeterm_service_core::service::curator_runtime::CuratorStatusInput<'_>,
+    ) -> codeterm_service_core::service::curator_runtime::CuratorStatusProjection {
+        self.svc().curator_status_projection(input)
+    }
     fn heartbeat_body_for_popup(
         &self,
         plan: &ReminderCompositionRead,

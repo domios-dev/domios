@@ -8,6 +8,7 @@ import {
   type McpRequest,
   type McpServersSnapshot,
 } from "./mcpModel";
+import { t } from "../../i18n";
 
 export type McpPendingState =
   | { kind: "load" }
@@ -130,7 +131,7 @@ export function useSessionMcp(tabId: string, open: boolean) {
     if (!request) {
       setSnapshot(null);
       setNotice(null);
-      setError("Session state changed. Refresh MCP servers before trying again.");
+      setError(t("Session state changed. Refresh MCP servers before trying again."));
       return;
     }
     void runControl(nextPending, request);

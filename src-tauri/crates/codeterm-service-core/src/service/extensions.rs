@@ -118,6 +118,7 @@ impl ExtensionsBuilder {
         self.insert_late::<crate::CronState>();
         self.insert_late::<crate::CronWake>();
         self.insert_late::<crate::service::curator_runtime::CuratorTabs>();
+        self.insert_late::<crate::service::curator_runtime::CuratorEventShutdown>();
         self.insert_late::<crate::service::curator_reconciliations::CuratorReconciliations>();
         self.insert_late::<crate::ports::sentinel::SentinelPorts>();
         self.insert_late::<crate::ports::rest::LocalApiRouter>();

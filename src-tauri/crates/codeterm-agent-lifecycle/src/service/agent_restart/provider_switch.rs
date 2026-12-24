@@ -662,11 +662,13 @@ impl ProviderSwitchExt for ServiceContext {
         if let Err(error) = self.send_provider_switch_handoff(authority, &handoff) {
             self.schedule_session_persist_debounced();
             self.emit_state_changed(crate::service::MuxEmitCause::AgentRestart);
+            self.request_curator_reconcile_for_tab(&tab.id);
             return Err(format!("provider_switch_handoff_failed: target session {session_id}; input will not be replayed: {error}"));
         }
         sends.handoff_accepted(target, &session_id);
         self.schedule_session_persist_debounced();
         self.emit_state_changed(crate::service::MuxEmitCause::AgentRestart);
+        self.request_curator_reconcile_for_tab(&tab.id);
         Ok(ProviderSwitchOutcome {
             tab_id: tab.id.clone(),
             provider: target.into(),

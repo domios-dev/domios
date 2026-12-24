@@ -176,6 +176,7 @@ pub async fn finish_session_binding(
         svc.deferred_session_bindings.clear_session(tab_id, sid);
     }
     svc.emit_session_binding_state(tab_id);
+    svc.request_curator_reconcile_for_tab(tab_id);
     if claim.nonce_verified && (claim.changed || session_binding_hook_succeeded) {
         crate::service::integration_silence::record_hook_binding_source(
             svc.agent_registry.as_ref(),

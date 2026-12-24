@@ -18,7 +18,7 @@ export function selectActiveWorkspaceId(state: ExtendedState): string | null {
 }
 
 const APP_SHELL_FIELDS = [
-  "workspaces", "teams", "activeTabIds", "active_workspace_id", "focused_tab_id",
+  "workspaces", "teams", "activeTabIds", "active_workspace_id", "focused_tab_id", "selectionNavigated",
   "notifications", "notificationsLoaded", "toasts", "storageUnavailable",
 ] as const satisfies ReadonlyArray<keyof ExtendedState>;
 

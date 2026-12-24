@@ -34,6 +34,10 @@ lives in `git log` with no aggregated narrative.
 - Old failed messages no longer cover the newest messages in a chat.
 - On Windows, the command-line tool updates with the app.
 - The Curator recovers after a restart.
+- Pictures and files are passed to every agent as a path, so several large screenshots fit in one message.
+- Screenshots are saved much smaller with no loss of quality.
+- The first tab you click after start stays selected.
+- Pictures that are still uploading when you press Send are no longer left out of the message.
 
 ## [1.24.8]
 

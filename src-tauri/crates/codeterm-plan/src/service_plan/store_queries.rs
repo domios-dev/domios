@@ -298,6 +298,15 @@ impl PlanStore {
         self.database.curator_bootstrap_plan_ids()
     }
 
+    pub fn active_plan_ids_for_owner_tab(&self, tab_id: &str) -> Vec<String> {
+        if self.index.read().is_empty() {
+            return Vec::new();
+        }
+        self.database
+            .active_plan_ids_for_owner_tab(tab_id)
+            .unwrap_or_default()
+    }
+
     /// Every plan id the index knows; no plan is loaded.
     pub fn plan_ids(&self) -> Vec<String> {
         let mut ids: Vec<String> = self.index.read().keys().cloned().collect();

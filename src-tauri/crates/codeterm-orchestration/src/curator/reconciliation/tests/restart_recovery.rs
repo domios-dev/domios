@@ -439,6 +439,8 @@ fn restart_in_mid_round_settles_autonomously_without_read_and_blocks_restored_tu
 
     drop(boot2.cron);
     close(boot2.instance);
+    temp.close()
+        .expect("restart recovery temp dir removes cleanly");
 }
 
 #[test]
@@ -455,20 +457,22 @@ fn unknown_continuation_outcome_does_not_block_curator_schedule() {
         .terminal_recovery_root()
         .join(".terminal-owners.json");
     let _ = std::fs::remove_file(&journal_path);
-    let mut fresh_watcher = boot1.service().clone();
-    fresh_watcher.run_watcher =
-        Arc::new(codeterm_service_core::agent::run_watcher::RunWatcherRegistry::new());
-    fresh_watcher
-        .run_watcher
-        .seed_delivery_intent_for_test(
-            &fresh_watcher,
-            &boot1.cron,
-            &job_id,
-            ROUND_RUN_ID,
-            &curator_tab,
-            ROUND_NONCE,
-        )
-        .unwrap();
+    {
+        let mut fresh_watcher = boot1.service().clone();
+        fresh_watcher.run_watcher =
+            Arc::new(codeterm_service_core::agent::run_watcher::RunWatcherRegistry::new());
+        fresh_watcher
+            .run_watcher
+            .seed_delivery_intent_for_test(
+                &fresh_watcher,
+                &boot1.cron,
+                &job_id,
+                ROUND_RUN_ID,
+                &curator_tab,
+                ROUND_NONCE,
+            )
+            .unwrap();
+    }
 
     clock.advance_ms(60_000);
     let (boot2, retained, terminalized) = restart_daemon(boot1, root, clock.clone(), true);
@@ -495,6 +499,8 @@ fn unknown_continuation_outcome_does_not_block_curator_schedule() {
 
     drop(boot2.cron);
     close(boot2.instance);
+    temp.close()
+        .expect("restart recovery temp dir removes cleanly");
 }
 
 #[test]
@@ -551,6 +557,8 @@ fn finish_just_before_restart_keeps_real_result_without_double_settle() {
 
     drop(boot2.cron);
     close(boot2.instance);
+    temp.close()
+        .expect("restart recovery temp dir removes cleanly");
 }
 
 #[test]
@@ -622,6 +630,8 @@ fn two_restarts_in_a_row_settle_once_with_no_duplicate_curator() {
 
     drop(boot4.cron);
     close(boot4.instance);
+    temp.close()
+        .expect("restart recovery temp dir removes cleanly");
 }
 
 #[test]

@@ -1,7 +1,6 @@
 import type {AgentEvent, RuntimeContext} from "@codeterm/plugin-sdk";
-import {attachmentUrl, list, object, text} from "./runtimeProtocol";
+import {object, text} from "./runtimeProtocol";
 import {binding, type PromptClaim} from "./runtimeState";
-import {omissionNotice, transmittedAttachments} from "./runtimeAttachments";
 
 interface Execution {turn:string;start:number;end?:number}
 interface Promotion {enqueued?:number;delivered?:number;sequence?:number;created?:number}
@@ -58,16 +57,13 @@ export function inputWitness(ctx:RuntimeContext, sequence:number|undefined, send
 }
 export function exactInput(ctx:RuntimeContext, planned:PromptClaim, payload:Record<string,unknown>):boolean {
   const claim=ctx.claimedSends.find(claim=>claim.sendId === planned.sendId && claim.threadId === ctx.threadId);
-  if (!claim || payload.text !== claim.input.text) return false;
-  const files=list(payload.files).map(object), attachments=transmittedAttachments(planned,claim.input.attachments);
-  return files.length === attachments.length && files.every((file,index)=>file.uri === attachmentUrl(attachments[index]));
+  return !!claim && payload.text === claim.input.text;
 }
 export function inputEvents(ctx:RuntimeContext, planned:PromptClaim, turn:string, nextSeq:()=>number, created?:number):AgentEvent[] {
   const claim=ctx.claimedSends.find(claim=>claim.sendId === planned.sendId && claim.threadId === ctx.threadId);
   if (!claim) return [];
-  return [{kind:"chatItem",threadId:ctx.threadId!,item:{id:planned.messageId,seq:nextSeq(),type:"user",content:claim.input.text,...(created !== undefined ? {timestamp:new Date(created).toISOString()} : {}),attachments:claim.input.attachments.map(attachment=>({id:attachment.id,mimeType:attachment.mimeType,url:attachmentUrl(attachment)}))}},
-    {kind:"sendEvidence",threadId:ctx.threadId!,sendId:planned.sendId,turnId:turn,itemId:planned.messageId},
-    ...(planned.attachmentIndexes.length !== claim.input.attachments.length ? omissionNotice(ctx,planned,claim.input.attachments,nextSeq()) : [])];
+  return [{kind:"chatItem",threadId:ctx.threadId!,item:{id:planned.messageId,seq:nextSeq(),type:"user",content:claim.input.text,...(created !== undefined ? {timestamp:new Date(created).toISOString()} : {})}},
+    {kind:"sendEvidence",threadId:ctx.threadId!,sendId:planned.sendId,turnId:turn,itemId:planned.messageId}];
 }
 export function joinedInput(ctx:RuntimeContext, state:V2InputState, event:Record<string,unknown>, sequence:number|undefined):void {
   const data=object(event.data), id=text(data.inboxID), planned=binding(ctx).sends.find(send=>send.messageId === id && send.joinedTurnId);

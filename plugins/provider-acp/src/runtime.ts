@@ -5,7 +5,6 @@ import type {
 import {decodeAuthMethods, agentAuthMethod, type AuthMethod} from "./auth";
 import { methods, protocolVersion } from "./runtimeProtocol";
 import { clientRequest, reduceStream, sessionUpdate, settleResumedStream, settleStream, streamTurnUsage, type StreamCursor } from "./runtimeReduce";
-import { pathToFileUri } from "./runtimeReduceTools";
 import { usageFromReply } from "./runtimeReducePlan";
 import { fitTextReduction } from "./runtimeReduceBudget";
 import { imageAdmission } from "./runtimeOutput";
@@ -257,11 +256,6 @@ function sessionRequest(ctx:RuntimeContext, capabilities:Record<string,JsonValue
   return plan;
 }
 
-function attachmentFileName(rawPath:string):string {
-  const parts=rawPath.split(/[\\/]/).filter(Boolean);
-  return parts.length ? parts[parts.length-1] : rawPath;
-}
-
 function sessionCapabilitiesSummary(raw:unknown):{compactCommand:string;fork?:true;list?:true;close?:true} {
   const session=object(object(raw).sessionCapabilities);
   const summary:{compactCommand:string;fork?:true;list?:true;close?:true}={
@@ -298,24 +292,6 @@ function decodeListedSessions(raw:unknown):{sessionId:string;cwd:string;title?:s
     sessions.push({sessionId,cwd,...(title ? {title} : {}),...(updatedAt ? {updatedAt} : {})});
   }
   return sessions;
-}
-
-function inlineFileResourceLinks(rawText:string, seenPaths:Set<string>):JsonValue[] {
-  if (!rawText.includes("<domios")) return [];
-  const links:JsonValue[]=[];
-  const tagPattern=/<domios\b(?=[^<>]*\stype="attachment")([^<>]*?)\/?>/gi;
-  let match:RegExpExecArray|null;
-  while ((match=tagPattern.exec(rawText)) !== null && links.length < 16) {
-    const attrs=match[1];
-    const kindMatch=/\bkind="([^"]*)"/i.exec(attrs);
-    const pathMatch=/\bpath="([^"]*)"/i.exec(attrs);
-    const kind=kindMatch ? kindMatch[1] : "";
-    const path=pathMatch ? pathMatch[1].replace(/&quot;/g,'"').replace(/&lt;/g,"<").replace(/&gt;/g,">").replace(/&amp;/g,"&").trim() : "";
-    if (!path || kind === "image" || kind === "voice" || seenPaths.has(path)) continue;
-    seenPaths.add(path);
-    links.push({type:"resource_link",uri:pathToFileUri(path),name:attachmentFileName(path)});
-  }
-  return links;
 }
 
 export function supportsHttpMcp(capabilities:Record<string,JsonValue>|undefined):boolean {
@@ -449,50 +425,9 @@ export function runtimePlan(ctx:RuntimeContext, op:Operation):RuntimePlan {
       const slash=op.input.text.match(/^\/([^\s]+)(?:\s|$)/);
       if (slash && !state.settings?.commands?.some(command=>command.name === slash[1]))
         return refusePlan("Command was not advertised by this session");
-      const promptCaps=object(state.capabilities.promptCapabilities);
-      const blocks:JsonValue[] = [];
-      const seenPaths=new Set<string>();
-      for (const attachment of op.input.attachments) {
-        if (attachment.path) seenPaths.add(attachment.path);
-        if (attachment.mimeType.startsWith("image/")) {
-          if (promptCaps.image === true && attachment.data) {
-            blocks.push({type:"image",data:attachment.data,mimeType:attachment.mimeType});
-          } else if (attachment.path || attachment.url) {
-            const uri=attachment.url || pathToFileUri(attachment.path!);
-            const name=attachment.path ? attachmentFileName(attachment.path) : attachment.id;
-            blocks.push({type:"resource_link",uri,name,mimeType:attachment.mimeType});
-          } else if (promptCaps.image !== true) {
-            return refusePlan("This ACP agent did not declare image support. Remove image attachments before sending.");
-          } else {
-            return refusePlan("Image attachment bytes are unavailable. The message was not sent.");
-          }
-        } else if (attachment.mimeType.startsWith("audio/")) {
-          if (promptCaps.audio === true && attachment.data) {
-            blocks.push({type:"audio",data:attachment.data,mimeType:attachment.mimeType});
-          } else if (attachment.path || attachment.url) {
-            const uri=attachment.url || pathToFileUri(attachment.path!);
-            const name=attachment.path ? attachmentFileName(attachment.path) : attachment.id;
-            blocks.push({type:"resource_link",uri,name,mimeType:attachment.mimeType});
-          } else if (promptCaps.audio !== true) {
-            return refusePlan("This ACP agent did not declare audio support. Remove audio attachments before sending.");
-          } else {
-            return refusePlan("Audio attachment bytes are unavailable. The message was not sent.");
-          }
-        } else if (attachment.data && promptCaps.embeddedContext === true) {
-          const uri=attachment.url || (attachment.path ? pathToFileUri(attachment.path) : `urn:domios:attachment:${encodeURIComponent(attachment.id)}`);
-          blocks.push({type:"resource",resource:{uri,mimeType:attachment.mimeType,blob:attachment.data}});
-        } else if (attachment.path || attachment.url) {
-          const uri=attachment.url || pathToFileUri(attachment.path!);
-          const name=attachment.path ? attachmentFileName(attachment.path) : attachment.id;
-          blocks.push({type:"resource_link",uri,name,mimeType:attachment.mimeType});
-        } else {
-          return refusePlan("This ACP agent cannot receive this attachment kind. Remove the attachment before sending.");
-        }
-      }
-      blocks.push(...inlineFileResourceLinks(op.input.text,seenPaths));
       if (state.steering && state.inFlight && op.activeTurnId) {
         // Joins the running turn: no prompt ordinal, and first-turn instructions already went out.
-        const plan=request(methods.steering,{sessionId,prompt:[{type:"text",text:op.input.text},...blocks],_meta:{steering:{idleBehavior:"promptRequired"}}});
+        const plan=request(methods.steering,{sessionId,prompt:[{type:"text",text:op.input.text}],_meta:{steering:{idleBehavior:"promptRequired"}}});
         if (plan.action.kind === "request") plan.action.call.target={threadId:sessionId,turnId:op.activeTurnId};
         plan.state={method:methods.steering,turnId:op.activeTurnId};
         return plan;
@@ -500,7 +435,7 @@ export function runtimePlan(ctx:RuntimeContext, op:Operation):RuntimePlan {
       if (state.promptSteering && op.activeTurnId) {
         if (slash) return refusePlan("A command waits for the running ACP prompt to end");
         // The host keeps the running prompt as the turn's owner and reads this prompt's reply for it.
-        const plan=request(methods.prompt,{sessionId,prompt:[{type:"text",text:op.input.text},...blocks]});
+        const plan=request(methods.prompt,{sessionId,prompt:[{type:"text",text:op.input.text}]});
         if (plan.action.kind === "request") plan.action.call.target={threadId:sessionId,turnId:op.activeTurnId};
         return plan;
       }
@@ -508,7 +443,6 @@ export function runtimePlan(ctx:RuntimeContext, op:Operation):RuntimePlan {
       const prompt:JsonValue[] = [];
       if (state.instructions) prompt.push({type:"text", text:state.instructions});
       prompt.push({type:"text", text:op.input.text});
-      prompt.push(...blocks);
       if (state.inFlight && !ctx.activeTurnId) endAbandonedPrompts(ctx,state);
       const ordinal=Math.max(state.promptOrdinal ?? 0,state.cursor.prompt,Number(object(state.projection).turn) || 0,ctx.restoredRowOrdinal ?? 0,...(state.queued ?? []).map(value=>value.prompt))+1;
       state.promptOrdinal=ordinal;

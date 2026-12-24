@@ -65,7 +65,7 @@ fn is_framed(record: &UserSendRecord) -> bool {
         .is_some_and(|token| token.starts_with("runtime-envelope:"))
 }
 
-fn foldable(record: &UserSendRecord, text: &str, allow_owner_media: bool) -> bool {
+fn foldable(record: &UserSendRecord, text: &str) -> bool {
     !text.starts_with('/')
         && !record.capture_required
         && record.typed_follow_up.is_none()
@@ -79,9 +79,7 @@ fn foldable(record: &UserSendRecord, text: &str, allow_owner_media: bool) -> boo
             .and_then(|input| {
                 super::transport::runtime_input(&input).map_err(|reason| reason.to_string())
             })
-            .is_ok_and(|input| {
-                (allow_owner_media && record.is_person_message()) || input.attachments.is_empty()
-            })
+            .is_ok()
 }
 
 fn same_digest_queue(head: &UserSendRecord, next: &UserSendRecord) -> bool {
@@ -298,7 +296,7 @@ impl ServiceContext {
             };
             // Input the agent takes into this turn itself goes that way only.
             if turn_requests::joined::takes_input(&session, &text)
-                || !foldable(&record, &text, false)
+                || !foldable(&record, &text)
                 || bytes + text.len() > TOOL_BUDGET_BYTES
                 || !hand_off(self, tab, &record, &text, &thread, &binding)
             {
@@ -617,7 +615,6 @@ impl Digest {
 
 fn own_row(record: &UserSendRecord, text: &str) -> Option<ChatMsg> {
     let input = user_delivery::restore_input(record, text).ok()?;
-    let attachments = super::transport::runtime_input(&input).ok()?.attachments;
     let mut item = match input {
         AgentInput::Framed(frame) => frame.chat_message(record.send_id.clone()),
         _ => Some(ChatMsg {
@@ -629,9 +626,6 @@ fn own_row(record: &UserSendRecord, text: &str) -> Option<ChatMsg> {
             ..Default::default()
         }),
     }?;
-    if !attachments.is_empty() {
-        item.attachments = Some(attachments);
-    }
     item.timestamp
         .get_or_insert_with(|| chrono::Utc::now().to_rfc3339());
     Some(item)
@@ -696,7 +690,7 @@ pub(super) fn begin_digest_for_mode(
         || (!turn_requests::holds_busy_submits(session)
             && !turn_requests::boundary::has_async_compaction(session)
             && !(head.is_person_message() && stopped_head))
-        || !foldable(head, head_text, true)
+        || !foldable(head, head_text)
     {
         return None;
     }
@@ -750,7 +744,7 @@ pub(super) fn begin_digest_for_mode(
         let Ok(text) = store.prepared(&next) else {
             break;
         };
-        if !foldable(&next, &text, true) || bytes + text.len() > max_digest_bytes {
+        if !foldable(&next, &text) || bytes + text.len() > max_digest_bytes {
             break;
         }
         trial.push((next.clone(), text.clone()));

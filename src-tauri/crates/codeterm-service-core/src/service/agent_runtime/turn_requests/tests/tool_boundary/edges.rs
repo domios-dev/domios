@@ -574,7 +574,7 @@ fn slash_command_in_middle_keeps_strict_fifo_and_image_attachments_merge_in_orde
         let mut peer = BufReader::new(peer);
 
         crate::async_runtime::block_on(publish_working(svc, &session, "turn-img"));
-        // Minimal valid 1x1 PNG on disk so prepare_image_input accepts both image attachments.
+        // Minimal valid 1x1 PNG on disk for merged path-only image tags.
         let png_bytes: &[u8] = &[
             0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48,
             0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00,
@@ -616,21 +616,13 @@ fn slash_command_in_middle_keeps_strict_fifo_and_image_attachments_merge_in_orde
         assert!(
             text.contains("IMG_ONE") && text.contains("TEXT_TWO") && text.contains("IMG_THREE")
         );
-        assert!(text.find("IMG_ONE").unwrap() < text.find("TEXT_TWO").unwrap());
-        assert!(text.find("TEXT_TWO").unwrap() < text.find("IMG_THREE").unwrap());
+        assert!(text.contains(&img1_str) && text.contains(&img2_str));
+        assert!(text.find(&img1_str).unwrap() < text.find("TEXT_TWO").unwrap());
+        assert!(text.find("TEXT_TWO").unwrap() < text.find(&img2_str).unwrap());
         let attachments = merged["params"]["attachments"].as_array().unwrap();
-        assert_eq!(
-            attachments.len(),
-            2,
-            "both image attachments must travel in the merged turn"
-        );
-        assert_eq!(
-            attachments[0]["path"].as_str().unwrap().replace('\\', "/"),
-            img1_str
-        );
-        assert_eq!(
-            attachments[1]["path"].as_str().unwrap().replace('\\', "/"),
-            img2_str
+        assert!(
+            attachments.is_empty(),
+            "path-only image tags travel in merged text with no separate attachment payload"
         );
     }
 }

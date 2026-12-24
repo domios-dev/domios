@@ -154,11 +154,15 @@ pub fn curator_seat(
     }
 }
 
-fn waits_for_orchestrator(reason: Option<CuratorFailure>) -> bool {
+pub(super) fn waits_for_orchestrator(reason: Option<CuratorFailure>) -> bool {
     matches!(
         reason,
         Some(CuratorFailure::OrchestratorAbsent | CuratorFailure::OrchestratorUnbound)
     )
+}
+
+pub(super) fn unscheduled_fallback(reason: Option<CuratorFailure>) -> bool {
+    waits_for_orchestrator(reason) || reason == Some(CuratorFailure::ScheduleCreateFailed)
 }
 
 /// A Team holds one Curator seat; a live Curator tab blocks a new round until it leaves.
@@ -194,8 +198,14 @@ fn reconcile_idle_loop(
     now: u64,
 ) {
     match mirror_failure {
-        Some(reason) => state.fallback_reason = Some(reason),
-        None if waits_for_orchestrator(state.fallback_reason) => state.fallback_reason = None,
+        Some(reason) => {
+            state.fallback_reason = Some(reason);
+            state.schedule_error = None;
+        }
+        None if unscheduled_fallback(state.fallback_reason) => {
+            state.fallback_reason = None;
+            state.schedule_error = None;
+        }
         None => {}
     }
     if waits_for_orchestrator(state.fallback_reason) {
@@ -318,12 +328,13 @@ impl CuratorSchedulingExt for ServiceContext {
             self.plan_store
                 .edit_curator_state(plan_id, now, |plan| {
                     plan.control_loop.fallback_reason = Some(reason);
+                    plan.control_loop.schedule_error = None;
+                    plan.control_loop.manual_run_requested = false;
                     plan.control_loop.next_at = None;
                     Ok(())
                 })
                 .map_err(|error| error.to_string())?;
-            self.events
-                .publish_internal("curator-reconcile", json!({"plan_id":plan_id}));
+            self.request_curator_reconcile_plan(plan_id);
             return Ok(());
         }
         let round = self
@@ -332,6 +343,8 @@ impl CuratorSchedulingExt for ServiceContext {
                 let state = &mut plan.control_loop;
                 state.consecutive_failures = state.consecutive_failures.saturating_add(1);
                 state.fallback_reason = Some(reason);
+                state.schedule_error = None;
+                state.manual_run_requested = false;
                 let number = state
                     .running
                     .as_ref()
@@ -359,8 +372,7 @@ impl CuratorSchedulingExt for ServiceContext {
             .map_err(|e| e.to_string())?;
         self.journal_curator(plan_id, &round);
         self.emit_committed_plan_changed(plan_id);
-        self.events
-            .publish_internal("curator-reconcile", json!({"plan_id":plan_id}));
+        self.request_curator_reconcile_plan(plan_id);
         Ok(())
     }
 
@@ -528,18 +540,8 @@ impl CuratorSchedulingExt for ServiceContext {
         }
         let mut mirror_cause = None;
         if eligible && loop_state.running.is_none() {
-            let tab = plan
-                .owner
-                .tab_id
-                .as_ref()
-                .and_then(|id| self.mux.read().get_tab(id).cloned());
-            let mirror = tab
-                .as_ref()
-                .ok_or(CuratorFailure::OrchestratorAbsent)
-                .and_then(resolve_mirror)
-                .map_err(MirrorRefusal::from)
-                .and_then(|mirror| self.available_mirror(mirror));
-            let failure = match mirror {
+            let failure = match self.curator_live_seat(&plan.team_id, plan.owner.tab_id.as_deref())
+            {
                 Ok(_) => None,
                 Err(refusal) => {
                     mirror_cause = refusal.cause;
@@ -556,6 +558,10 @@ impl CuratorSchedulingExt for ServiceContext {
         }
         if !eligible || waits_for_orchestrator(loop_state.fallback_reason) {
             loop_state.next_at = None;
+            loop_state.schedule_error = None;
+            if loop_state.fallback_reason == Some(CuratorFailure::ScheduleCreateFailed) {
+                loop_state.fallback_reason = None;
+            }
             if let Some(id) = &loop_state.cron_id {
                 let job = { cron.lock().get(id).cloned() };
                 if let Some(mut job) = job {
@@ -591,66 +597,103 @@ impl CuratorSchedulingExt for ServiceContext {
                         || !job.enabled
                         || team_workspace
                             .as_deref()
-                            .is_some_and(|workspace| job.workspace_id != workspace)
+                            .is_none_or(|workspace| job.workspace_id != workspace)
                         || job.cwd.as_deref() != Some(plan.project_path.as_str())
                 })
             {
-                let workspace = team_workspace.ok_or("Team workspace absent")?;
-                let params = CronCreateParams {
-                    name: format!("curator:{}", plan.id),
-                    workspace_id: workspace.clone(),
-                    team_id: plan.team_id.clone(),
-                    detach_from_team: false,
-                    schedule: next.to_string(),
-                    task: plan.id.clone(),
-                    description: None,
-                    agent: Some("mirror:orchestrator".into()),
-                    model: None,
-                    reasoning_effort: None,
-                    cwd: Some(plan.project_path.clone()),
-                    role: Some(
-                        codeterm_service_core::service::role_policy::RoleProfile::Curator
-                            .as_str()
-                            .into(),
-                    ),
-                    skill: None,
-                    creator_tab_id: plan.owner.tab_id.clone(),
-                    report_target_tab_id: None,
-                    enabled: Some(true),
-                    max_history: None,
-                    oneshot: Some(true),
-                    jitter_max_ms: Some(0),
-                    tz: None,
-                    timeout_seconds: Some(CURATOR_TIMEOUT_SECS),
-                };
-                let job = commit(cron, |store| {
-                    if let Some(mut job) = existing.clone() {
-                        job.enabled = true;
-                        job.workspace_id = workspace.clone();
-                        job.cwd = Some(plan.project_path.clone());
-                        job.next_run = Some(next);
-                        job.next_occurrence_at = Some(next);
-                        job.schedule = next.to_string();
-                        Ok(Prepared::new(CronChange::Patch(job.clone()), job))
-                    } else {
-                        let mut prepared = store.prepare_create(params.clone())?;
-                        prepared.value.protected = true;
-                        prepared.changes = vec![CronChange::Create(prepared.value.clone())];
-                        Ok(prepared)
+                let scheduled: Result<CronJob, String> = (|| {
+                    let workspace =
+                        team_workspace.ok_or_else(|| "Team workspace absent".to_string())?;
+                    let params = CronCreateParams {
+                        name: format!("curator:{}", plan.id),
+                        workspace_id: workspace.clone(),
+                        team_id: plan.team_id.clone(),
+                        detach_from_team: false,
+                        schedule: next.to_string(),
+                        task: plan.id.clone(),
+                        description: None,
+                        agent: Some("mirror:orchestrator".into()),
+                        model: None,
+                        reasoning_effort: None,
+                        cwd: Some(plan.project_path.clone()),
+                        role: Some(
+                            codeterm_service_core::service::role_policy::RoleProfile::Curator
+                                .as_str()
+                                .into(),
+                        ),
+                        skill: None,
+                        creator_tab_id: plan.owner.tab_id.clone(),
+                        report_target_tab_id: None,
+                        enabled: Some(true),
+                        max_history: None,
+                        oneshot: Some(true),
+                        jitter_max_ms: Some(0),
+                        tz: None,
+                        timeout_seconds: Some(CURATOR_TIMEOUT_SECS),
+                    };
+                    let job = commit(cron, |store| {
+                        if let Some(mut job) = existing.clone() {
+                            job.enabled = true;
+                            job.workspace_id = workspace.clone();
+                            job.cwd = Some(plan.project_path.clone());
+                            job.next_run = Some(next);
+                            job.next_occurrence_at = Some(next);
+                            job.schedule = next.to_string();
+                            Ok(Prepared::new(CronChange::Patch(job.clone()), job))
+                        } else {
+                            let mut create_params = params.clone();
+                            // prepare_create rejects oneshot timestamps <= now_ms (such as manual Run now).
+                            create_params.schedule =
+                                next.max(store.now_ms().saturating_add(1)).to_string();
+                            let mut prepared = store.prepare_create(create_params)?;
+                            prepared.value.protected = true;
+                            prepared.value.next_run = Some(next);
+                            prepared.value.next_occurrence_at = Some(next);
+                            prepared.value.schedule = next.to_string();
+                            prepared.changes = vec![CronChange::Create(prepared.value.clone())];
+                            Ok(prepared)
+                        }
+                    })
+                    .map_err(|e| e.to_string())?
+                    .value;
+                    Ok(job)
+                })();
+                match scheduled {
+                    Ok(job) => {
+                        loop_state.cron_id = Some(job.id);
+                        loop_state.schedule_error = None;
+                        self.wake_curator_schedule();
                     }
-                })
-                .map_err(|e| e.to_string())?
-                .value;
-                loop_state.cron_id = Some(job.id);
-                self.wake_curator_schedule();
+                    Err(cause) => {
+                        let cause: String = cause.chars().take(MAX_MIRROR_CAUSE_CHARS).collect();
+                        log::warn!("[curator] schedule create failed plan={}: {cause}", plan.id);
+                        if let Some(mut job) = existing {
+                            if job.enabled {
+                                job.enabled = false;
+                                job.next_run = None;
+                                job.next_occurrence_at = None;
+                                let _ = commit(cron, |_| {
+                                    Ok(Prepared::new(CronChange::Patch(job.clone()), ()))
+                                });
+                                self.wake_curator_schedule();
+                            }
+                        } else {
+                            loop_state.cron_id = None;
+                        }
+                        loop_state.fallback_reason = Some(CuratorFailure::ScheduleCreateFailed);
+                        loop_state.schedule_error = Some(cause);
+                        loop_state.next_at = None;
+                        loop_state.manual_run_requested = false;
+                    }
+                }
             }
         }
         if loop_state != plan.control_loop {
-            // Waiting for the owner is loop state, not a round outcome; keep last_round.
+            // Waiting for the owner or retrying schedule creation is loop state, not a round outcome.
             let fallback = loop_state
                 .fallback_reason
                 .as_ref()
-                .filter(|reason| !waits_for_orchestrator(Some(**reason)))
+                .filter(|reason| !unscheduled_fallback(Some(**reason)))
                 .filter(|reason| plan.control_loop.fallback_reason.as_ref() != Some(reason))
                 .map(|reason| CuratorRound {
                     number: loop_state
@@ -738,13 +781,7 @@ impl CuratorSchedulingExt for ServiceContext {
             .get_tab(owner)
             .cloned()
             .ok_or(CuratorFailure::OrchestratorAbsent)?;
-        let registration = codeterm_service_core::service::team_roles::registration_for(
-            plan.team_id.as_deref(),
-            codeterm_types::agent::AgentRole::Manager,
-            codeterm_types::agent::role_kind::builtins::CURATOR,
-        );
-        let mirror = curator_seat(resolve_mirror(&tab)?, registration.as_ref());
-        let mirror = self.available_mirror(mirror)?;
+        let mirror = self.curator_live_seat(&plan.team_id, Some(owner))?;
         let since = read.since();
         let mut rows: std::collections::BTreeMap<String, Vec<digest::Row>> =
             std::collections::BTreeMap::new();

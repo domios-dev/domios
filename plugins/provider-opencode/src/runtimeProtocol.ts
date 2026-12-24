@@ -1,4 +1,4 @@
-import type {AgentEvent, ChatAttachment, JsonValue, RpcError, RuntimeContext, RuntimeFailure, RuntimePlan, RuntimeStep} from "@codeterm/plugin-sdk";
+import type {AgentEvent, JsonValue, RpcError, RuntimeContext, RuntimeFailure, RuntimePlan, RuntimeStep} from "@codeterm/plugin-sdk";
 
 export const object = (value:unknown):Record<string,unknown> => value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string,unknown> : {};
 export const list = (value:unknown):unknown[] => Array.isArray(value) ? value : [];
@@ -29,13 +29,6 @@ export function messageIdentity(sendId:string, now:number, counter:number):strin
   if (!/^[a-zA-Z0-9_-]{1,128}$/.test(sendId) || !Number.isSafeInteger(now) || now < 0) fail("invalid_schema","Invalid prompt identity");
   const prefix = ((BigInt(now) * 0x1000n + BigInt(counter)) & 0xffffffffffffn).toString(16).padStart(12,"0");
   return `msg_${prefix}${sendId.replace(/-/g,"_")}`;
-}
-export function attachmentUrl(attachment:ChatAttachment):string {
-  if (attachment.data) return `data:${attachment.mimeType};base64,${attachment.data}`;
-  if (attachment.url) return attachment.url;
-  if (!attachment.path) fail("invalid_schema","Attachment has no runtime source");
-  const normalized = attachment.path.replace(/\\/g,"/");
-  return `file://${normalized.startsWith("/") ? "" : "/"}${normalized.split("/").map(segment => encodeURIComponent(segment).replace(/%3A/gi,":")).join("/")}`;
 }
 export function utf8Length(value:string):number {
   let bytes=0;

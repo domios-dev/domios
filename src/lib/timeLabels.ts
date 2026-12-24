@@ -53,9 +53,11 @@ export function formatAge(ts: number, now: number): string {
 }
 
 /** How long until: "in <1m", "in 12m", "in 2d"; a moment already passed reads as an age. */
-export function formatUntil(ts: number, now: number): string {
+export function formatUntil(ts: number, now: number, approximate = false): string {
   if (!Number.isFinite(ts) || !Number.isFinite(now)) return "";
   const wait = ts - now;
   if (wait < 0) return formatAge(ts, now);
-  return wait < MINUTE ? t("in <1m") : t("in {span}", { span: formatSpan(wait) });
+  if (wait < MINUTE) return t("in <1m");
+  const span = formatSpan(wait);
+  return approximate ? t("in ~{span}", { span }) : t("in {span}", { span });
 }

@@ -64,6 +64,10 @@ pub(super) fn dispatch(
         "role.list" => listing(team_id),
         "role.reload" => {
             TeamRoleStore::global().reload(team_id);
+            match team_id {
+                Some(team) => svc.request_curator_reconcile_for_team(team),
+                None => svc.request_curator_reconcile_all(),
+            }
             listing(team_id)
         }
         "role.show" => {

@@ -540,38 +540,38 @@ export function describeError(input: unknown, context: ErrorContext = {}): Error
 }
 
 function describeCommandRefusal(kind: string, providerName?: string, message?: string): string | null {
-  const agent = providerName?.split(" · ")[0].trim() || "This agent";
+  const agent = providerName?.split(" · ")[0].trim() || t("This agent");
   switch (kind) {
-    case "clear_extra_input": return "/clear takes no text after it";
-    case "clear_agent_working": return "The agent is working. Stop it or wait, then clear.";
-    case "clear_background_work": return "Background work is running. Stop it or wait, then clear.";
-    case "clear_waiting_for_answer": return "Answer the question first, then clear.";
-    case "clear_message_in_flight": return "A message is still being sent. Wait for it, then clear.";
-    case "clear_conversation_moved": return "This chat already shows another conversation. Look at it, then try again.";
-    case "clear_task_bound": return "This chat works on a task and needs its history. Open a new chat.";
-    case "clear_unsupported": return `${agent} can't clear its context here. Open a new chat instead.`;
-    case "compact_extra_input": return "/compact takes no text after it";
-    case "compact_agent_working": return "The agent is working. Stop it or wait, then compact.";
-    case "compact_waiting_for_answer": return "Answer the question first, then compact.";
-    case "compact_unsupported": return `${agent} can't compact its context here. Open a new chat instead.`;
-    case "compact_not_ready": return "The agent is still starting. Try /compact again in a moment.";
-    case "compact_already_running": return "Context compaction is already in progress.";
-    case "compact_conversation_moved": return "This chat already shows another conversation. Look at it, then try again.";
+    case "clear_extra_input": return t("/clear takes no text after it");
+    case "clear_agent_working": return t("The agent is working. Stop it or wait, then clear.");
+    case "clear_background_work": return t("Background work is running. Stop it or wait, then clear.");
+    case "clear_waiting_for_answer": return t("Answer the question first, then clear.");
+    case "clear_message_in_flight": return t("A message is still being sent. Wait for it, then clear.");
+    case "clear_conversation_moved": return t("This chat already shows another conversation. Look at it, then try again.");
+    case "clear_task_bound": return t("This chat works on a task and needs its history. Open a new chat.");
+    case "clear_unsupported": return t("{agent} can't clear its context here. Open a new chat instead.", { agent });
+    case "compact_extra_input": return t("/compact takes no text after it");
+    case "compact_agent_working": return t("The agent is working. Stop it or wait, then compact.");
+    case "compact_waiting_for_answer": return t("Answer the question first, then compact.");
+    case "compact_unsupported": return t("{agent} can't compact its context here. Open a new chat instead.", { agent });
+    case "compact_not_ready": return t("The agent is still starting. Try /compact again in a moment.");
+    case "compact_already_running": return t("Context compaction is already in progress.");
+    case "compact_conversation_moved": return t("This chat already shows another conversation. Look at it, then try again.");
     case "compact_refused": {
       const clean = message?.trim();
       return clean && !/https?:\/\/|\/api\/|\bHTTP\s+\d{3}\b/.test(clean)
         ? clean
-        : "Context compaction could not finish. Try again in a moment.";
+        : t("Context compaction could not finish. Try again in a moment.");
     }
-    case "compact_unconfirmed": return "Compaction wasn't confirmed. Wait a moment before trying again.";
+    case "compact_unconfirmed": return t("Compaction wasn't confirmed. Wait a moment before trying again.");
     case "stop_refused": {
       const clean = message?.trim();
       return clean && !/https?:\/\/|\/api\/|\bHTTP\s+\d{3}\b|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}/i.test(clean)
         ? clean
-        : "The agent couldn't stop this turn. Try again in a moment.";
+        : t("The agent couldn't stop this turn. Try again in a moment.");
     }
-    case "stop_superseded": return "The session restarted while stopping. Check the chat before trying again.";
-    case "stop_unconfirmed": return "The agent didn't confirm that it stopped. Wait a moment and try again.";
+    case "stop_superseded": return t("The session restarted while stopping. Check the chat before trying again.");
+    case "stop_unconfirmed": return t("The agent didn't confirm that it stopped. Wait a moment and try again.");
     default: return null;
   }
 }

@@ -2,6 +2,7 @@ import { VIDEO_SNIFF_BYTES, attachmentKindForUpload, attachmentKindForPath, vali
 import { createAttachmentUploads, type AttachmentUpload } from "./attachmentUploadModel";
 import { addCapsule, capsuleSpans, type CapsuleRegistry, type ComposerCapsule } from "./composerCapsules";
 import { identifyOpaqueImage, imageUploadName } from "./composerTransferModel";
+import { t } from "../../i18n";
 
 export interface ComposerUpload extends AttachmentUpload { label: string }
 
@@ -27,7 +28,7 @@ function isOpaque(blob: Blob, name: string): boolean {
 export function interruptedUploads(registry: CapsuleRegistry, live: readonly ComposerUpload[]): ComposerUpload[] {
   return Object.values(registry).flatMap(({ label, uploadId, displayName }) => uploadId === undefined || uploadId >= 0 || live.some(item => item.id === uploadId)
     ? [] : [{ id: uploadId, label, name: displayName ?? label, blob: new Blob(), state: "failed" as const,
-      failure: { message: "Upload was interrupted. Remove it and attach the file again.", retryable: false } }]);
+      failure: { message: t("Upload was interrupted. Remove it and attach the file again."), retryable: false } }]);
 }
 
 export function createComposerUploads(deps: {

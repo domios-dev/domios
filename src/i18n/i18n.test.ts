@@ -4,6 +4,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { formatAge, formatDuration, formatSpan, formatUntil } from "../lib/timeLabels";
 import { formatCompact, formatExact } from "../lib/formatCompact";
 import { formatCount } from "../components/Canvas/missionControl/missionControlBoardModel";
+import { oversightLines, oversightSummary, type PlanOversight } from "../components/Canvas/missionControl/planSettingsModel";
+import { curatorTabAttention, tabAttention, tabStatusMark } from "../components/Sidebar/tabAttention";
+import type { PlanControlLoop } from "../components/Canvas/planControlLoop";
+import type { Tab } from "../lib/types";
 import { relativeTime } from "../../packages/chat-ui/src/codeterm/relativeTime";
 import {
   DEFAULT_LOCALE,
@@ -582,6 +586,61 @@ describe("i18n runtime, fallback, context, plurals, and lazy loading", () => {
     expect(formatCompact(1_200_000)).toBe("1,2 млн");
     expect(t("Value", undefined, "verdict")).toBe("Оценка");
     expect(t("Dreams", undefined, "tab")).toBe("Обработка");
+  });
+
+  it("translates Curator suspension and fallback reasons by code in Russian while preserving dynamic details", () => {
+    setLocaleRuntime("ru", ruDict);
+    const now = 1_700_000_000_000;
+    const baseOversight: PlanOversight = {
+      mode: "curator",
+      heartbeat_interval_ms: 30 * 60_000,
+      next_at: null,
+      last_round_at: null,
+      fallback_reason: null,
+      paused: false,
+      paused_at: null,
+      pause_reason: null,
+    };
+
+    expect(oversightLines({ ...baseOversight, suspended_reason: "not_approved", status_reason: "Plan is not approved yet" }, now))
+      .toEqual([{ tone: "muted", text: "План ещё не утверждён" }]);
+    expect(oversightSummary({ ...baseOversight, suspended_reason: "no_curator", status_reason: "Team has no Curator role" }, now))
+      .toBe("В команде нет роли Куратора");
+    expect(oversightLines({ ...baseOversight, suspended_reason: "waiting_on_human", status_reason: "Waiting for your answer: \"Deploy?\" (Elgar)" }, now))
+      .toEqual([{ tone: "muted", text: "Ожидание вашего ответа: \"Deploy?\" (Elgar)" }]);
+    expect(oversightLines({ ...baseOversight, fallback_reason: "schedule create failed", status_reason: "Schedule could not be created: Team workspace absent" }, now))
+      .toEqual([{ tone: "warning", text: "Куратор недоступен, работает проверка активности: Не удалось создать расписание: Team workspace absent" }]);
+    expect(oversightSummary({ ...baseOversight, fallback_reason: "orchestrator unbound", status_reason: "Orchestrator is not connected" }, now))
+      .toBe("Резервная проверка активности: Оркестратор не подключён");
+    expect(oversightLines({ ...baseOversight, status_reason: "Schedule is being prepared" }, now))
+      .toEqual([{ tone: "muted", text: "Расписание подготавливается" }]);
+    expect(oversightLines({ ...baseOversight, fallback_reason: "opaque reason", next_at: now + 18 * 60_000 }, now)[0].text)
+      .toBe("Куратор недоступен, работает проверка активности: opaque reason");
+
+    const tab: Tab = {
+      id: "curator",
+      title: "Curator",
+      tab_type: "Terminal",
+      pty_id: "pty",
+      cwd: null,
+      role_profile: "curator",
+    };
+    const attention = tabAttention(tab, "Idle", []);
+    const baseLoop = { mode: "curator", next_at: null, running: null, suspended_reason: null, fallback_reason: null } as PlanControlLoop;
+    expect(tabStatusMark(tab.title, curatorTabAttention(attention, {
+      ...baseLoop,
+      suspended_reason: "not_approved",
+      status_reason: "Plan is not approved yet",
+    }))?.label).toBe("Куратор приостановлен: План ещё не утверждён");
+    expect(tabStatusMark(tab.title, curatorTabAttention(attention, {
+      ...baseLoop,
+      fallback_reason: "schedule_create_failed",
+      status_reason: "Schedule could not be created: Team workspace absent",
+    }))?.label).toBe("Куратор недоступен: Не удалось создать расписание: Team workspace absent");
+    expect(tabStatusMark(tab.title, curatorTabAttention(attention, {
+      ...baseLoop,
+      status_reason: "Schedule is being prepared",
+    }))?.label).toBe("Куратор не запланирован: Расписание подготавливается");
   });
 
   it("cleaned ru.json has no anonymous placeholders, no fragment keys, and honors DEVELOPER.md terminology", () => {

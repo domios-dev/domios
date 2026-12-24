@@ -37,6 +37,27 @@ assert.equal(oversightSummary({ ...base, mode: "heartbeat", next_at: NOW + 18 * 
 assert.equal(oversightSummary({ ...base, fallback_reason: "x", next_at: NOW + 18 * M }, NOW), "Heartbeat fallback, Curator retry in 18m");
 assert.equal(oversightSummary({ ...base, paused: true }, NOW), "Paused");
 
+assert.deepEqual(
+  oversightLines({ ...base, next_at: null, suspended_reason: "not_approved", status_reason: "Plan is not approved yet" }, NOW),
+  [{ tone: "muted", text: "Plan is not approved yet" }],
+);
+assert.equal(
+  oversightSummary({ ...base, next_at: null, suspended_reason: "no_curator", status_reason: "Team has no Curator role" }, NOW),
+  "Team has no Curator role",
+);
+assert.deepEqual(
+  oversightLines({ ...base, next_at: null, suspended_reason: "waiting_on_human", status_reason: "Waiting for your answer: \"Deploy?\" (Elgar)" }, NOW),
+  [{ tone: "muted", text: "Waiting for your answer: \"Deploy?\" (Elgar)" }],
+);
+assert.deepEqual(
+  oversightLines({ ...base, next_at: null, fallback_reason: "schedule create failed", status_reason: "Schedule could not be created: Team workspace absent" }, NOW),
+  [{ tone: "warning", text: "Curator unavailable, heartbeat running: Schedule could not be created: Team workspace absent" }],
+);
+assert.equal(
+  oversightSummary({ ...base, next_at: null, fallback_reason: "orchestrator unbound", status_reason: "Orchestrator is not connected" }, NOW),
+  "Heartbeat fallback: Orchestrator is not connected",
+);
+
 assert.equal(pauseHint(base, NOW, "running hint"), "running hint");
 assert.equal(pauseHint({ ...base, paused: true, paused_at: NOW - 25 * M, pause_reason: "opaque" }, NOW, "running hint"),
   "Paused 25m ago: opaque. No heartbeats or dispatch until resumed.");

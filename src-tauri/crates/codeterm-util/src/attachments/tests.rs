@@ -115,6 +115,54 @@ fn test_max_bytes_eviction() {
 }
 
 #[test]
+fn test_max_bytes_older_than_evicts_old_and_keeps_young_over_limit() {
+    let bucket = unique_bucket();
+    let dir = bucket_dir(&bucket);
+    let now = SystemTime::UNIX_EPOCH + Duration::from_secs(30 * 24 * 60 * 60);
+    let specs = [
+        ("old.bin", Duration::from_secs(8 * 24 * 60 * 60)),
+        ("young-1.bin", Duration::from_secs(2 * 24 * 60 * 60)),
+        ("young-2.bin", Duration::from_secs(60 * 60)),
+    ];
+    for (name, age) in specs {
+        save(
+            &bucket,
+            name,
+            &vec![0u8; 1000],
+            EvictionPolicy::MaxBytes(100_000),
+        )
+        .unwrap();
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(dir.join(name))
+            .unwrap()
+            .set_modified(now - age)
+            .unwrap();
+    }
+
+    evict_preserving_at(
+        &dir,
+        EvictionPolicy::MaxBytesOlderThan {
+            max_bytes: 1500,
+            min_age: CHAT_UPLOAD_MIN_AGE,
+        },
+        None,
+        now,
+    );
+
+    assert!(
+        !dir.join("old.bin").exists(),
+        "file older than 7 days must be evicted"
+    );
+    assert!(
+        dir.join("young-1.bin").exists() && dir.join("young-2.bin").exists(),
+        "files younger than 7 days must stay even when total size exceeds max_bytes"
+    );
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn test_materialize_dropped_temp_screenshot_to_durable_path() {
     let temp_root = std::env::temp_dir().join(format!("codeterm-source-{}", uuid::Uuid::new_v4()));
     let temp_dir = temp_root

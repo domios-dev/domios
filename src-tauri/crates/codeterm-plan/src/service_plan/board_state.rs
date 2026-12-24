@@ -7,6 +7,7 @@ pub struct BoardStateRead {
     pub mode: PlanMode,
     pub status: PlanStatus,
     pub team_id: Option<String>,
+    pub owner_tab_id: Option<String>,
     pub complete: bool,
     pub value: PlanBoardState,
 }

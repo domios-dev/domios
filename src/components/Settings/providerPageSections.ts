@@ -1,5 +1,6 @@
 import type { ProviderDescriptor } from "../../lib/types";
 import { formatCompact } from "../../lib/formatCompact";
+import { t, tp } from "../../i18n";
 
 export interface ProviderPageSections {
   integration: boolean;
@@ -19,9 +20,9 @@ type SummaryInput = Pick<ProviderDescriptor, "transport" | "available_models" | 
 
 /** What a provider is and whether it can run, instead of its id. */
 export function providerSummary(provider: SummaryInput): string {
-  const kind = provider.transport === "chat_backend" ? "Chat backend" : "Terminal agent";
-  if (provider.cli_status?.installed === false) return `${kind} · not installed`;
+  const kind = provider.transport === "chat_backend" ? t("Chat backend") : t("Terminal agent");
+  if (provider.cli_status?.installed === false) return t("{kind} · not installed", { kind });
   const models = provider.available_models?.length ?? 0;
   if (models === 0) return kind;
-  return `${kind} · ${formatCompact(models)} ${models === 1 ? "model" : "models"}`;
+  return tp("{kind} · {formatted} model", "{kind} · {formatted} models", models, { kind, formatted: formatCompact(models) });
 }

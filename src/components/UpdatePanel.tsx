@@ -58,7 +58,7 @@ function UpdatePanelContents({ children }: { children?: ReactNode }) {
         {update.rows.length > 0 && (
           <div className="min-w-0">
             {groupUpdates(update.rows).map(section => (
-              <section key={section.group} aria-label={`${section.group} updates`} className="min-w-0">
+              <section key={section.group} aria-label={t("{group} updates", { group: section.group })} className="min-w-0">
                 {section.items.map(item => {
                   const row = update.rows.find(current => current.id === item.id)!;
                   const provider = update.providerRows.find(current => current.id === item.id);
@@ -93,23 +93,23 @@ function UpdatePanelContents({ children }: { children?: ReactNode }) {
                       )}
                       {rowFailureTooltip && (
                         <FloatingTooltip content={rowFailureTooltip} placement="left-center" touchMode={touchMode}>
-                          <span role="alert" aria-label={`${item.name} update failed: ${rowFailureTooltip}`} className="inline-flex h-6 w-6 items-center justify-center text-[var(--ct-red)]">
+                          <span role="alert" aria-label={t("{name} update failed: {reason}", { name: item.name, reason: rowFailureTooltip })} className="inline-flex h-6 w-6 items-center justify-center text-[var(--ct-red)]">
                             <CircleAlert size={14} aria-hidden="true" />
                           </span>
                         </FloatingTooltip>
                       )}
                       {row.state === "active" && (
-                        <span role="status" aria-label={`${item.name} update active`} title={item.group === "App" && update.appProgress !== null ? `${Math.round(update.appProgress)}%` : undefined} className="inline-flex h-6 w-6 items-center justify-center text-[var(--ct-accent)]">
+                        <span role="status" aria-label={t("{name} update active", { name: item.name })} title={item.group === "App" && update.appProgress !== null ? `${Math.round(update.appProgress)}%` : undefined} className="inline-flex h-6 w-6 items-center justify-center text-[var(--ct-accent)]">
                           <BusySpinner icon={RotateCw} size={14} spinning />
                         </span>
                       )}
                       {row.state === "queued" && (
-                        <span role="status" aria-label={`${item.name} update queued`} className="inline-flex h-6 w-6 items-center justify-center text-[var(--ct-muted-fg)]">
+                        <span role="status" aria-label={t("{name} update queued", { name: item.name })} className="inline-flex h-6 w-6 items-center justify-center text-[var(--ct-muted-fg)]">
                           <Clock3 size={14} aria-hidden="true" />
                         </span>
                       )}
                       {row.state === "completed" && !restart && (
-                        <span role="status" aria-label={`${item.name} update completed`} className="inline-flex h-6 w-6 items-center justify-center text-[var(--ct-green)]">
+                        <span role="status" aria-label={t("{name} update completed", { name: item.name })} className="inline-flex h-6 w-6 items-center justify-center text-[var(--ct-green)]">
                           <CheckCircle2 size={14} aria-hidden="true" />
                         </span>
                       )}
@@ -117,8 +117,8 @@ function UpdatePanelContents({ children }: { children?: ReactNode }) {
                         <button
                           type="button"
                           disabled={update.busy || update.checking}
-                          aria-label={`Update ${item.name}`}
-                          title={`Update ${item.name}`}
+                          aria-label={t("Update {name}", { name: item.name })}
+                          title={t("Update {name}", { name: item.name })}
                           onClick={() => void update.applyItem(item.id)}
                           className={`inline-flex h-6 w-6 items-center justify-center rounded-md transition-colors disabled:pointer-events-none disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--ct-accent)] ${item.targetVersion !== null ? "text-[var(--ct-accent)] hover:bg-[var(--ct-accent)]/15" : "text-[var(--ct-muted-fg)] hover:bg-[var(--ct-bg-hover)] hover:text-[var(--ct-fg)]"}`}
                         >
@@ -159,7 +159,7 @@ function UpdatePanelContents({ children }: { children?: ReactNode }) {
             </button>
             {panelErrorTooltip && (
               <FloatingTooltip content={panelErrorTooltip} placement="top-start" touchMode={touchMode}>
-                <span role="alert" aria-label={`Update failed: ${panelErrorTooltip}`} className="inline-flex h-7 w-7 items-center justify-center text-[var(--ct-red)]">
+                <span role="alert" aria-label={t("Update failed: {reason}", { reason: panelErrorTooltip })} className="inline-flex h-7 w-7 items-center justify-center text-[var(--ct-red)]">
                   <CircleAlert size={15} aria-hidden="true" />
                 </span>
               </FloatingTooltip>

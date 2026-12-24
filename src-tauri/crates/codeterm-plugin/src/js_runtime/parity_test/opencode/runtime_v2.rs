@@ -296,13 +296,12 @@ async fn opencode_v2_recorded_tool_permission_text_and_history_match_quickjs() {
         json!({"data":[{"id":"fixture","providerID":"fixture","capabilities":{"input":["text"]}}]});
     let provider = super::opencode();
     let mut context: RuntimeContext = serde_json::from_value(fixture["context"].clone()).unwrap();
-    let legacy: Value = serde_json::from_str(include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../../plugins/provider-opencode/tests/fixtures/runtime-contract.json"
-    )))
-    .unwrap();
-    context.claimed_sends[0].input.attachments =
-        serde_json::from_value(json!([legacy["imageAttachment"]])).unwrap();
+    let original_text = context.claimed_sends[0].input.text.clone();
+    let tagged = format!(
+        "<domios type=\"attachment\" kind=\"image\" path=\"/tmp/shot.png\" label=\"shot.png\" />\n{original_text}"
+    );
+    context.claimed_sends[0].input.text = tagged.clone();
+    context.claimed_sends[0].input.attachments.clear();
     assert_eq!(
         provider.usage_accounting(),
         crate::token_usage::UsageAccounting::Transcript
@@ -365,10 +364,16 @@ async fn opencode_v2_recorded_tool_permission_text_and_history_match_quickjs() {
         panic!("request required")
     };
     assert_eq!(call.method, "v2.session.prompt");
+    assert_eq!(call.params["body"]["text"], tagged);
     assert_eq!(call.params["body"]["files"], json!([]));
     let message = call.params["body"]["id"].as_str().unwrap();
-    let frames: Vec<RuntimeFrame> =
-        serde_json::from_str(&fixture["frames"].to_string().replace("@message", message)).unwrap();
+    let orig_json = serde_json::to_string(&original_text).unwrap();
+    let tagged_json = serde_json::to_string(&tagged).unwrap();
+    let frames_json = fixture["frames"]
+        .to_string()
+        .replace("@message", message)
+        .replace(&orig_json, &tagged_json);
+    let frames: Vec<RuntimeFrame> = serde_json::from_str(&frames_json).unwrap();
     context.stream_window = Some(RuntimeStreamWindow {
         frame_sequences: (101..101 + frames.len() as u64).collect(),
         turn_requests: vec![RuntimeTurnRequestWitness {
@@ -392,11 +397,9 @@ async fn opencode_v2_recorded_tool_permission_text_and_history_match_quickjs() {
         .filter(|event| event["kind"] == "chatItem" && event["item"]["type"] == "user")
         .collect();
     assert_eq!(users.len(), 1);
-    assert_eq!(
-        users[0]["item"]["attachments"][0]["id"],
-        legacy["imageAttachment"]["id"]
-    );
-    assert!(events.iter().any(|event| event["item"]["id"]
+    assert_eq!(users[0]["item"]["content"], tagged);
+    assert!(users[0]["item"]["attachments"].is_null());
+    assert!(!events.iter().any(|event| event["item"]["id"]
         .as_str()
         .is_some_and(|id| id.ends_with(":attachments"))));
     for (kind, count) in [("sendEvidence", 1), ("usage", 2), ("prompt", 2)] {
@@ -426,8 +429,11 @@ async fn opencode_v2_recorded_tool_permission_text_and_history_match_quickjs() {
         .unwrap()
         .events
         .is_empty());
-    let receipt: Value =
-        serde_json::from_str(&fixture["receipt"].to_string().replace("@message", message)).unwrap();
+    let receipt_json = fixture["receipt"]
+        .to_string()
+        .replace("@message", message)
+        .replace(&orig_json, &tagged_json);
+    let receipt: Value = serde_json::from_str(&receipt_json).unwrap();
     let reply = response(&provider, &context, &submit, &plan.state, receipt).await;
     assert!(matches!(
         reply,

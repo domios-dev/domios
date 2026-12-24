@@ -461,6 +461,8 @@ async fn apply_config_patch(
     let prev_mesh_enabled = state.config.lock().mesh.enabled;
     let prev_telegram_enabled = cfg.integrations.telegram_enabled;
     let neighbors_changed = cfg.neighbors.enabled != new_cfg.neighbors.enabled;
+    let plan_reminders_changed =
+        cfg.orchestration.plan_reminders != new_cfg.orchestration.plan_reminders;
     let prompt_suggestions_disabled =
         cfg.prompt_suggestions_enabled && !new_cfg.prompt_suggestions_enabled;
     let native_prompt_suggestions_disabled =
@@ -537,6 +539,9 @@ async fn apply_config_patch(
     );
     if neighbors_changed {
         state.svc.neighbors_config_changed();
+    }
+    if plan_reminders_changed {
+        state.svc.request_curator_reconcile_all();
     }
     if prompt_suggestions_disabled {
         state.svc.clear_all_prompt_suggestions();

@@ -2,6 +2,7 @@ import { ChevronRight, CircleAlert } from "lucide-react";
 import { PaneState } from "./PaneState";
 import { useState, type KeyboardEvent, type ReactNode } from "react";
 import { describeError, type ErrorContext, type ErrorDescription } from "../../lib/describeError";
+import { t } from "../../i18n";
 import "./ErrorNotice.css";
 
 export interface ErrorNoticeAction { label: string; onClick: () => void; disabled?: boolean; ariaLabel?: string }
@@ -34,8 +35,8 @@ export function ErrorNotice({
   const view = description ?? describeError(error, context);
   const [copyState, setCopyState] = useState("");
   const copy = async () => {
-    try { await navigator.clipboard.writeText(view.raw); setCopyState("Copied"); }
-    catch { setCopyState("Copy was unavailable. Select the details and copy them manually."); }
+    try { await navigator.clipboard.writeText(view.raw); setCopyState(t("Copied")); }
+    catch { setCopyState(t("Copy was unavailable. Select the details and copy them manually.")); }
   };
   if (blocking) return <PaneState error={error} context={{ ...context, description }} actions={actions} />;
   return <section role={role} aria-live={ariaLive} aria-label={view.title} className={`ct-error-notice${compact ? " ct-error-notice--compact" : ""}`}>

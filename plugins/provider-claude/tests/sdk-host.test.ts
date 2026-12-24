@@ -552,24 +552,19 @@ try {
   assert.equal(switched.effort, "high");
   assert.equal(switched.mode, "auto-accept-edits");
 
-  // Prewrite rejection for unsupported image MIME.
-  await assert.rejects(
-    () => fullMgr.handle("turn/start", { prompt: "bad", attachments: [{ id: "bad", mimeType: "image/svg+xml", data: "PHN2Zz4=" }] }),
-    (e: any) => e.rpcCode === RPC_ERROR.INVALID_PARAMS,
-  );
-
+  const shot1 = path.join(tmpDir, "shot-1.png");
+  const shot2 = path.join(tmpDir, "shot-2.png");
+  const shot3 = path.join(tmpDir, "shot-3.png");
+  const multiPrompt = `Describe attached PNGs <domios type="attachment" kind="image" path="${imgFile}" /> <domios type="attachment" kind="image" path="${shot1}" /> <domios type="attachment" kind="image" path="${shot2}" /> <domios type="attachment" kind="image" path="${shot3}" />`;
   await fullMgr.handle("turn/start", {
     turnId: `${iStart.threadId}:turn:s-img`,
     sendId: "s-img",
-    prompt: "Describe attached PNG",
-    attachments: [{ id: "att-1", mimeType: "image/png", path: imgFile }],
+    prompt: multiPrompt,
+    attachments: [],
   });
 
-  // I1: Image block precedes text block cleanly in interactive streaming SDKUserMessage.
-  assert.equal(sawPromptBlocks.length, 2);
-  assert.equal(sawPromptBlocks[0].type, "image");
-  assert.equal(sawPromptBlocks[0].source.media_type, "image/png");
-  assert.equal(sawPromptBlocks[1].type, "text");
+  // I1: Path-only attachment tags travel in the text block with zero base64 image blocks or size budget errors.
+  assert.deepEqual(sawPromptBlocks, [{ type: "text", text: multiPrompt }]);
   // I2: Multi-select + custom text returned in same turn keyed by q.question.
   assert.equal(sawQuestionDecision.behavior, "allow");
   assert.deepEqual(sawQuestionDecision.updatedInput.answers, {

@@ -133,7 +133,7 @@ export function ProviderNotInstalledNotice({
             data-testid="provider-install-action"
             onClick={() => { void handleInstall(); }}
           >
-            {installError || manualCheck ? "Retry install" : `Install ${info.displayName}`}
+            {installError || manualCheck ? t("Retry install") : t("Install {provider}", { provider: info.displayName })}
           </Button>
         )}
         {(onRetry || prerequisites.length > 0 || (manualCheck && manualCheck !== "installed")) && (
@@ -144,7 +144,7 @@ export function ProviderNotInstalledNotice({
             data-testid="provider-retry-action"
             onClick={() => { void handleRetry(); }}
           >
-            {manualCheck ? "Retry once installed" : "Retry"}
+            {manualCheck ? t("Retry once installed") : t("Retry")}
           </Button>
         )}
         {onClose && (
@@ -164,13 +164,13 @@ export function ProviderNotInstalledNotice({
 
   if (inline) {
     const install: RecoveryAction | undefined = installCommand && manualCheck !== "installed" && manualCheck !== "dispatched"
-      ? { label: installError || manualCheck ? "Retry install" : "Install", ariaLabel: `Install ${info.displayName}`, loading: installing, disabled: busy, testId: "provider-install-action", run: () => { void handleInstall(); } }
+      ? { label: installError || manualCheck ? t("Retry install") : t("Install"), ariaLabel: t("Install {provider}", { provider: info.displayName }), loading: installing, disabled: busy, testId: "provider-install-action", run: () => { void handleInstall(); } }
       : undefined;
     const retry: RecoveryAction | undefined = onRetry || prerequisites.length > 0 || (manualCheck && manualCheck !== "installed")
-      ? { label: "Try again", loading: retrying, disabled: busy, testId: "provider-retry-action", run: () => { void handleRetry(); } }
+      ? { label: t("Try again"), loading: retrying, disabled: busy, testId: "provider-retry-action", run: () => { void handleRetry(); } }
       : undefined;
     return <RecoveryNotice cause="runtime" severity="red" rank={4} testId="provider-not-installed-notice" busy={busy}
-      title={installing ? `Installing ${info.displayName}…` : title} detail={sentence}
+      title={installing ? t("Installing {provider}…", { provider: info.displayName }) : title} detail={sentence}
       details={[installCommand, installError, rawReason].filter(Boolean).join("\n\n")}
       primary={install ?? retry} secondary={install ? retry : undefined}
       body={prerequisites.length > 0 ? <ProviderPrerequisitesNotice prerequisites={prerequisites} /> : undefined} />;

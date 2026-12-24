@@ -1,4 +1,5 @@
 import type { ProviderDescriptor, Tab } from "../../lib/types";
+import { t, tp } from "../../i18n";
 
 export type McpServerStatus = "connected" | "failed" | "needs-auth" | "pending" | "disabled" | "unknown";
 export type McpTransport = import("../../../gen/RuntimeMcpTransport").RuntimeMcpTransport;
@@ -82,23 +83,23 @@ export function mcpVisible(runtime: ProviderDescriptor["agent_runtime"] | undefi
 export function mcpStatusLabel(status: McpServerStatus): string {
   switch (status) {
     case "connected":
-      return "Connected";
+      return t("Connected");
     case "failed":
-      return "Failed";
+      return t("Failed");
     case "needs-auth":
-      return "Needs auth";
+      return t("Needs auth");
     case "pending":
-      return "Pending";
+      return t("Pending");
     case "disabled":
-      return "Disabled";
+      return t("Disabled");
     default:
-      return "Unknown";
+      return t("Unknown");
   }
 }
 
 export function mcpToolCountLabel(count: number | undefined): string | null {
   if (typeof count !== "number" || !Number.isFinite(count) || count < 0) return null;
-  return `${count} ${count === 1 ? "tool" : "tools"}`;
+  return tp("{count} tool", "{count} tools", count);
 }
 
 export function mcpServerMeta(
@@ -112,11 +113,11 @@ export function mcpServerMeta(
 
 export function mcpUnavailableMessage(snapshot: McpServersSnapshot): string {
   if (!snapshot.supported) {
-    return "MCP server controls are unavailable for this session.";
+    return t("MCP server controls are unavailable for this session.");
   }
   const reason = snapshot.reason?.toLowerCase() ?? "";
   if (reason.includes("unavailable on this runtime") || reason.includes("unsupported")) {
-    return "MCP server inspection is unavailable for this runtime.";
+    return t("MCP server inspection is unavailable for this runtime.");
   }
   if (
     reason.includes("not active")
@@ -124,9 +125,9 @@ export function mcpUnavailableMessage(snapshot: McpServersSnapshot): string {
     || reason.includes("not bound")
     || reason.includes("no live session")
   ) {
-    return "No active connection. Send a message to establish a session.";
+    return t("No active connection. Send a message to establish a session.");
   }
-  return "MCP server controls are currently unavailable.";
+  return t("MCP server controls are currently unavailable.");
 }
 
 /** The host of a sign-in page, or nothing unless it is https or on this computer. */
@@ -158,27 +159,27 @@ export function buildMcpMutationRequest(
 export function staticMcpUiError(kind: "load" | "refresh" | "reconnect" | "toggle" | "reload" | "signIn"): string {
   switch (kind) {
     case "reload":
-      return "Could not reload MCP servers. Check the agent's settings file, then refresh.";
+      return t("Could not reload MCP servers. Check the agent's settings file, then refresh.");
     case "signIn":
-      return "Could not start the sign-in. Refresh the list, then try again.";
+      return t("Could not start the sign-in. Refresh the list, then try again.");
     case "load":
     case "refresh":
-      return "Could not load MCP server status. Refresh to check again.";
+      return t("Could not load MCP server status. Refresh to check again.");
     case "reconnect":
-      return "Could not reconnect MCP server. Refresh to check current status.";
+      return t("Could not reconnect MCP server. Refresh to check current status.");
     case "toggle":
-      return "Could not update MCP server. Refresh to check current status.";
+      return t("Could not update MCP server. Refresh to check current status.");
   }
 }
 
 /** The host's answers after which the last known list still holds. */
 export function mcpWaitMessage(kind: Parameters<typeof staticMcpUiError>[0], error: unknown): string | null {
   const said = error instanceof Error ? error.message : String(error);
-  if (kind === "reload" && said.includes("The agent is working.")) return "The agent is working. Reload the MCP servers when it has finished.";
+  if (kind === "reload" && said.includes("The agent is working.")) return t("The agent is working. Reload the MCP servers when it has finished.");
   if (!said.includes("MCP control timed out.")) return null;
   return kind === "signIn"
-    ? "The server is slow to answer. Try the sign-in again in a moment."
-    : "Still loading: a server is slow to answer. Refresh to check again.";
+    ? t("The server is slow to answer. Try the sign-in again in a moment.")
+    : t("Still loading: a server is slow to answer. Refresh to check again.");
 }
 
 export function evaluateMcpOutcome(
@@ -190,28 +191,35 @@ export function evaluateMcpOutcome(
   if (action === "signIn") {
     const offered = snapshot.servers.find((server) => server.name === serverName);
     // The link dock itself says what to do next.
-    return mcpSignInHost(offered?.signInUrl) ? null : { kind: "failed", text: `${serverName} did not offer a sign-in page.` };
+    return mcpSignInHost(offered?.signInUrl) ? null : { kind: "failed", text: t("{name} did not offer a sign-in page.", { name: serverName ?? "" }) };
   }
   if (action === "refresh" || action === "reload") {
     if (!snapshot.supported || !snapshot.available) {
       return null;
     }
     const count = snapshot.servers.length;
-    const done = action === "reload" ? "Reloaded" : "Refreshed";
+    if (action === "reload") {
+      return {
+        kind: "verified",
+        text: count === 0
+          ? t("Reloaded: no MCP servers configured.")
+          : tp("Reloaded {count} MCP server.", "Reloaded {count} MCP servers.", count),
+      };
+    }
     return {
       kind: "verified",
       text: count === 0
-        ? `${done}: no MCP servers configured.`
-        : `${done} ${count} MCP ${count === 1 ? "server" : "servers"}.`,
+        ? t("Refreshed: no MCP servers configured.")
+        : tp("Refreshed {count} MCP server.", "Refreshed {count} MCP servers.", count),
     };
   }
 
   if (!snapshot.supported || !snapshot.available || !serverName) {
-    return { kind: "failed", text: "No active connection. Refresh to check session status." };
+    return { kind: "failed", text: t("No active connection. Refresh to check session status.") };
   }
   const matches = snapshot.servers.filter((server) => server.name === serverName);
   if (matches.length !== 1) {
-    return { kind: "failed", text: `Refreshed status did not confirm ${serverName}.` };
+    return { kind: "failed", text: t("Refreshed status did not confirm {name}.", { name: serverName }) };
   }
   const target = matches[0];
   const serviceOutcome = snapshot.outcome && snapshot.outcome.serverName === serverName
@@ -220,35 +228,35 @@ export function evaluateMcpOutcome(
 
   if (action === "reconnect") {
     if (target.status === "connected" && serviceOutcome?.status !== "failed" && serviceOutcome?.status !== "pending") {
-      return { kind: "verified", text: `Reconnected ${target.name}: Connected.` };
+      return { kind: "verified", text: t("Reconnected {name}: Connected.", { name: target.name }) };
     }
     if (target.status === "pending" || serviceOutcome?.status === "pending") {
-      return { kind: "pending", text: `Reconnect for ${target.name} is still pending.` };
+      return { kind: "pending", text: t("Reconnect for {name} is still pending.", { name: target.name }) };
     }
     if (target.status === "needs-auth") {
-      return { kind: "failed", text: `Reconnect for ${target.name} requires authentication.` };
+      return { kind: "failed", text: t("Reconnect for {name} requires authentication.", { name: target.name }) };
     }
-    return { kind: "failed", text: `Reconnect for ${target.name} failed (${mcpStatusLabel(target.status)}).` };
+    return { kind: "failed", text: t("Reconnect for {name} failed ({status}).", { name: target.name, status: mcpStatusLabel(target.status) }) };
   }
 
   if (enabled === false) {
     if (target.status === "disabled" && serviceOutcome?.status !== "failed" && serviceOutcome?.status !== "pending") {
-      return { kind: "verified", text: `Disabled ${target.name}.` };
+      return { kind: "verified", text: t("Disabled {name}.", { name: target.name }) };
     }
     if (target.status === "pending" || serviceOutcome?.status === "pending") {
-      return { kind: "pending", text: `Disabling ${target.name} is still pending.` };
+      return { kind: "pending", text: t("Disabling {name} is still pending.", { name: target.name }) };
     }
-    return { kind: "failed", text: `Disabling ${target.name} was not confirmed (${mcpStatusLabel(target.status)}).` };
+    return { kind: "failed", text: t("Disabling {name} was not confirmed ({status}).", { name: target.name, status: mcpStatusLabel(target.status) }) };
   }
 
   if (target.status === "connected" && serviceOutcome?.status !== "failed" && serviceOutcome?.status !== "pending") {
-    return { kind: "verified", text: `Enabled ${target.name}: Connected.` };
+    return { kind: "verified", text: t("Enabled {name}: Connected.", { name: target.name }) };
   }
   if (target.status === "pending" || serviceOutcome?.status === "pending") {
-    return { kind: "pending", text: `Enabling ${target.name} is still pending.` };
+    return { kind: "pending", text: t("Enabling {name} is still pending.", { name: target.name }) };
   }
   if (target.status === "needs-auth") {
-    return { kind: "failed", text: `Enabled ${target.name}, but authentication is required.` };
+    return { kind: "failed", text: t("Enabled {name}, but authentication is required.", { name: target.name }) };
   }
-  return { kind: "failed", text: `Enabling ${target.name} failed (${mcpStatusLabel(target.status)}).` };
+  return { kind: "failed", text: t("Enabling {name} failed ({status}).", { name: target.name, status: mcpStatusLabel(target.status) }) };
 }

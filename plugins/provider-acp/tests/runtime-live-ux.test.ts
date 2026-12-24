@@ -239,41 +239,32 @@ test("runtimeReduce surfaces image, resource_link, resource, and audio blocks in
   assert.ok(items.some((item) => item.type === "assistant" && item.content.includes("[Audio (audio/mpeg)]")));
 });
 
-test("submitTurn sends resource_link, embedded resource, and capability-gated audio blocks", () => {
-  const context = initSession("live-attach-tab", {
-    promptCapabilities: { image: true, audio: true, embeddedContext: true },
-  }, "sess-attach");
-  const plan = runtimePlan(context, {
-    kind: "submitTurn",
-    threadId: "sess-attach",
-    sendId: "send-1",
-    input: {
-      text: 'Check <domios type="attachment" kind="file" path="/work/project/notes.md" />',
-      attachments: [
-        { id: "a1", mimeType: "audio/webm", data: "T2dn", path: "/tmp/voice.webm" },
-        { id: "f1", mimeType: "text/plain", data: "aGVsbG8=", path: "/work/project/data.txt" },
-      ],
-    },
-    settings: {},
-  });
-  assert.equal(plan.action.kind, "request");
-  if (plan.action.kind !== "request") return;
-  const prompt = (plan.action.call.params as Record<string, unknown>).prompt as Array<Record<string, unknown>>;
-  assert.ok(prompt.some((part) => part.type === "audio" && part.mimeType === "audio/webm" && part.data === "T2dn"));
-  assert.ok(prompt.some((part) => part.type === "resource"));
-  assert.ok(prompt.some((part) => part.type === "resource_link" && part.name === "notes.md"));
-
-  const noAudio = initSession("live-no-audio-tab", {
-    promptCapabilities: { image: true, audio: false, embeddedContext: false },
-  }, "sess-no-audio");
-  const refused = runtimePlan(noAudio, {
-    kind: "submitTurn",
-    threadId: "sess-no-audio",
-    sendId: "send-2",
-    input: { text: "Listen", attachments: [{ id: "a2", mimeType: "audio/webm", data: "T2dn" }] },
-    settings: {},
-  });
-  assert.equal(refused.action.kind, "refused");
+test("submitTurn sends attachment path tags as text only regardless of promptCapabilities", () => {
+  const text = 'Check <domios type="attachment" kind="file" path="/work/project/notes.md" /> '
+    + '<domios type="attachment" kind="image" path="/tmp/shot.png" />';
+  for (const [tabId, caps] of [
+    ["live-attach-caps-true", { promptCapabilities: { image: true, audio: true, embeddedContext: true } }],
+    ["live-attach-caps-false", { promptCapabilities: { image: false, audio: false, embeddedContext: false } }],
+  ] as const) {
+    const context = initSession(tabId, caps, "sess-attach");
+    const plan = runtimePlan(context, {
+      kind: "submitTurn",
+      threadId: "sess-attach",
+      sendId: "send-1",
+      input: {
+        text,
+        attachments: [
+          { id: "a1", mimeType: "audio/webm", data: "T2dn", path: "/tmp/voice.webm" },
+          { id: "f1", mimeType: "text/plain", data: "aGVsbG8=", path: "/work/project/data.txt" },
+        ],
+      },
+      settings: {},
+    });
+    assert.equal(plan.action.kind, "request");
+    if (plan.action.kind !== "request") return;
+    const prompt = (plan.action.call.params as Record<string, unknown>).prompt as Array<Record<string, unknown>>;
+    assert.deepEqual(prompt, [{ type: "text", text }]);
+  }
 });
 
 test("capability-gated session/fork, session/list, and session/close honor agentCapabilities", () => {
