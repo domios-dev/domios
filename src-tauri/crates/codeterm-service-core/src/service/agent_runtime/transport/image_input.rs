@@ -161,7 +161,9 @@ fn collect_local_image_attachments(
             MessageSegment::Attachment { kind, path, .. }
                 if kind == "image" && !path.is_empty() =>
             {
-                if seen.insert(path.clone()) {
+                if !seen.contains(&path) && std::fs::metadata(&path).is_ok_and(|meta| meta.is_file())
+                {
+                    seen.insert(path.clone());
                     out.push(ChatAttachment {
                         id: format!("attachment:{path}"),
                         mime_type: image_mime_type(&path).into(),
@@ -182,7 +184,8 @@ fn collect_local_image_attachments(
 /// Ensures every attachment travels as a `<domios type="attachment" ... path="..." />` tag
 /// in `input.text` with zero bytes in `input.attachments`. Data-only attachments are staged to
 /// the shared chat upload bucket first. When `local_image_paths` is set, fills `input.attachments`
-/// with path-only image descriptors from `parse_envelope` (no file reads).
+/// with path-only descriptors for existing image files found by `parse_envelope` (metadata only,
+/// no file reads; vanished files stay as tags in text without failing the turn).
 pub(super) fn prepare_turn_input(
     mut input: TurnInput,
     local_image_paths: bool,
