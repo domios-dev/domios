@@ -178,7 +178,7 @@ export function conciergeModelLine(tab: Tab, descriptor?: Pick<ProviderDescripto
     requestedModel: tab.agent_requested_model,
   });
   const effort = tab.reasoning_effort_identity?.actual ?? tab.reasoning_effort_identity?.resolved ?? tab.reasoning_effort_identity?.requested;
-  const name = findCatalogueModel(descriptor?.available_models, model)?.display_name ?? model ?? tab.agent_type ?? "Concierge";
+  const name = findCatalogueModel(descriptor?.available_models, model)?.display_name ?? model ?? tab.agent_type ?? t("Concierge");
   return effort ? `${name} · ${effort}` : name;
 }
 
