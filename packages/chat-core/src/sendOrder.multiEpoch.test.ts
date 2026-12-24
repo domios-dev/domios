@@ -19,8 +19,8 @@ function msg(
 }
 
 test("settled and unresolved sends from unloaded pages/epochs stay outside until their page loads, and reconcile only on exact evidence", () => {
-  const day1 = BASE_MS - 3 * DAY_MS;
-  const day2 = BASE_MS - 2 * DAY_MS;
+  const day1 = BASE_MS - 5 * DAY_MS;
+  const day2 = BASE_MS - 3 * DAY_MS;
   const day3Old = BASE_MS - DAY_MS;
   const today = BASE_MS;
 

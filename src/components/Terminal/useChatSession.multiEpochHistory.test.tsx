@@ -99,8 +99,8 @@ describe("multi-epoch paged chat history and retained bubbles", () => {
     const tabId = "multi-epoch-tab";
     const currentSession = "claude-epoch-3";
     const currentNonce = "launch-now";
-    const day1 = BASE_MS - 3 * DAY_MS;
-    const day2 = BASE_MS - 2 * DAY_MS;
+    const day1 = BASE_MS - 5 * DAY_MS;
+    const day2 = BASE_MS - 3 * DAY_MS;
     const day3Old = BASE_MS - DAY_MS;
     const today = BASE_MS;
 

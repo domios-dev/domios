@@ -333,10 +333,32 @@ function isSettledRecord(send: ChatSend): boolean {
   return (send.delivered === true || send.matchedRow != null) && !send.unconfirmed;
 }
 
+function isLiveInFlightSend(send: ChatSend): boolean {
+  return send.delivered !== true
+    && !send.unconfirmed
+    && !send.uncertain
+    && send.echoEligible !== false
+    && !send.neverWritten
+    && send.echo == null
+    && send.matchedRow == null;
+}
+
 function timePrecedesHostWindow(send: ChatSend, hostWindowStartMs: number): boolean {
   const at = send.echo?.timestampMs ?? send.flowAtMs ?? send.sentAtMs;
   if (isHostTimed(send) || isSettledRecord(send)) return at < hostWindowStartMs;
   return at + CLIENT_HOST_CLOCK_SKEW_BOUND_MS < hostWindowStartMs;
+}
+
+function foreignSessionIsOutside(
+  send: ChatSend,
+  loadedSessions: ReadonlySet<string>,
+  sendSession: string,
+  loadedWindowStartMs: number | null,
+): boolean {
+  if (send.held || loadedSessions.has(sendSession)) return false;
+  if (isSettledRecord(send) || (send.echo != null && !send.unconfirmed)) return true;
+  if (isLiveInFlightSend(send)) return false;
+  return loadedWindowStartMs != null && timePrecedesHostWindow(send, loadedWindowStartMs);
 }
 
 /** An exact claim admitted before the loaded window of its own session names a record in
@@ -397,6 +419,21 @@ export function sendIsPositivelyOutside(
   },
 ): boolean {
   if (send.held) return false;
+  let hasGap = context?.hasHistoryGap;
+  let oldest = context?.oldestOwnRowMs;
+  const ensureOwnWindowSummary = () => {
+    if (hasGap !== undefined && oldest !== undefined) return;
+    hasGap = false;
+    oldest = null;
+    for (const row of rows) {
+      if (row.timelineMarker?.kind === "history_gap") { hasGap = true; continue; }
+      if (row.inheritedFromSessionId != null) continue;
+      if (authority?.sourceSessionId != null && rowSessionId(row) === authority.sourceSessionId && row.archivedSourceItemId == null) {
+        const at = timestampMs(row.timestamp);
+        if (at != null && (oldest == null || at < oldest)) oldest = at;
+      }
+    }
+  };
   const sendSession = send.matchedRow?.source.source_session_id ?? send.echoBoundary?.sourceSessionId ?? null;
   const foreignSession = sendSession != null && authority?.sourceSessionId != null && sendSession !== authority.sourceSessionId;
   if (foreignSession) {
@@ -405,7 +442,12 @@ export function sendIsPositivelyOutside(
       const session = rowSessionId(row);
       return session ? [session] : [];
     }));
-    return !loaded.has(sendSession!);
+    let loadedWindowStartMs = typeof windowStart === "number" ? windowStart : (windowStart?.startMs ?? null);
+    if (loadedWindowStartMs == null) {
+      ensureOwnWindowSummary();
+      loadedWindowStartMs = oldest ?? null;
+    }
+    return foreignSessionIsOutside(send, loaded, sendSession!, loadedWindowStartMs);
   }
   const ownBoundary = send.echoBoundary?.sourceSessionId === authority?.sourceSessionId ? send.echoBoundary : undefined;
   if (windowStart != null) {
@@ -414,20 +456,7 @@ export function sendIsPositivelyOutside(
     return false;
   }
   if (ownBoundary == null && send.matchedRow == null) {
-    let hasGap = context?.hasHistoryGap;
-    let oldest = context?.oldestOwnRowMs;
-    if (hasGap === undefined || oldest === undefined) {
-      hasGap = false;
-      oldest = null;
-      for (const row of rows) {
-        if (row.timelineMarker?.kind === "history_gap") { hasGap = true; continue; }
-        if (row.inheritedFromSessionId != null) continue;
-        if (authority?.sourceSessionId != null && rowSessionId(row) === authority.sourceSessionId && row.archivedSourceItemId == null) {
-          const at = timestampMs(row.timestamp);
-          if (at != null && (oldest == null || at < oldest)) oldest = at;
-        }
-      }
-    }
+    ensureOwnWindowSummary();
     if (hasGap && oldest != null && timePrecedesHostWindow(send, oldest)) return true;
   }
   return false;
@@ -468,11 +497,13 @@ export function reconcileSends(
     if (row.inheritedFromSessionId != null) continue;
     const session = rowSessionId(row);
     if (session) loadedSessions.add(session);
-    if (authority?.sourceSessionId != null && session === authority.sourceSessionId && row.archivedSourceItemId == null) {
+    if (authority?.sourceSessionId != null && session === authority.sourceSessionId
+      && row.archivedSourceItemId == null && !hiddenByWindow?.(row)) {
       const at = timestampMs(row.timestamp);
       if (at != null && (oldestOwnRowMs == null || at < oldestOwnRowMs)) oldestOwnRowMs = at;
     }
   }
+  const loadedWindowStartMs = (typeof windowStart === "number" ? windowStart : windowStart?.startMs) ?? oldestOwnRowMs;
   const recorded = new Set<number>();
   const resolved = new Set<string>();
   const open: ChatSend[] = [];
@@ -612,7 +643,7 @@ export function reconcileSends(
     const foreignSession = sendSession != null && authority?.sourceSessionId != null && sendSession !== authority.sourceSessionId;
     const ownBoundary = send.echoBoundary?.sourceSessionId === authority?.sourceSessionId ? send.echoBoundary : undefined;
     if (send.echoEligible === false) {
-      if ((foreignSession && !send.held && !loadedSessions.has(sendSession!))
+      if ((foreignSession && foreignSessionIsOutside(send, loadedSessions, sendSession!, loadedWindowStartMs))
         || (!foreignSession && precedesCurrentWindow(send, ownBoundary))) {
         outside.add(send.id);
       } else {
@@ -621,7 +652,7 @@ export function reconcileSends(
       continue;
     }
     if (send.neverWritten) {
-      if ((foreignSession && !send.held && !loadedSessions.has(sendSession!))
+      if ((foreignSession && foreignSessionIsOutside(send, loadedSessions, sendSession!, loadedWindowStartMs))
         || (!foreignSession && precedesCurrentWindow(send, ownBoundary))) {
         outside.add(send.id);
       } else {
@@ -630,8 +661,8 @@ export function reconcileSends(
       continue;
     }
     if (send.matchedRow) {
-      if (foreignSession && !send.held
-        && (!loadedSessions.has(sendSession!) || (send.routed && send.delivered && !send.unconfirmed))) {
+      if (foreignSession && (foreignSessionIsOutside(send, loadedSessions, sendSession!, loadedWindowStartMs)
+        || (!send.held && send.routed && send.delivered && !send.unconfirmed))) {
         outside.add(send.id);
         continue;
       }
@@ -665,8 +696,8 @@ export function reconcileSends(
           }
         }
       }
-      if (!send.held && (!loadedSessions.has(boundarySession)
-        || ((send.delivered === true || send.echo != null) && !send.unconfirmed))) {
+      if (foreignSessionIsOutside(send, loadedSessions, boundarySession, loadedWindowStartMs)
+        || (!send.held && loadedSessions.has(boundarySession) && (send.delivered === true || send.echo != null) && !send.unconfirmed)) {
         outside.add(send.id);
       } else {
         pending.push(send);
