@@ -196,6 +196,14 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
+function nextMacrotask() {
+  return new Promise<void>((resolve) => {
+    const channel = new MessageChannel();
+    channel.port1.onmessage = () => { channel.port1.close(); channel.port2.close(); resolve(); };
+    channel.port2.postMessage(null);
+  });
+}
+
 function createMemoryDraftPersistence(initial: Record<string, string> = {}) {
   const values = new Map(Object.entries(initial));
   return new DraftPersistence({
@@ -222,6 +230,9 @@ async function mountUploadComposer(tabId: string, persistence: DraftPersistence,
     if (command === "chat_send_text") {
       sent.push(String(args?.text));
       return { send_id: "sent", tab_id: tabId, state: "delivered", ledger_id: "ledger", sequence: 1, retained_from: 0 } as T;
+    }
+    if (command === "read_local_preview_file") {
+      return { data: pixels, media_type: "image/png" } as T;
     }
     if (["list_agent_providers", "delayed_send_list", "cron_list"].includes(command)) return [] as T;
     return { items: [], receiverTargets: {} } as T;
@@ -267,16 +278,22 @@ it("keeps all three uploads alive when the second finishes between render and ef
     let u1!: Promise<string | null | undefined>;
     let u2!: Promise<string | null | undefined>;
     let u3!: Promise<string | null | undefined>;
-    await act(async () => {
+    // Outside act(), React defers passive useEffect to a MessageChannel macrotask just as in the browser,
+    // so resolving upload 2 in microtasks lands strictly between render of the 3-pending raw write and its effect.
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = false;
+    try {
       flushSync(() => {
         u1 = sink.current!.upload!(new File(["1"], "a.png", { type: "image/png" }), "a.png");
         u2 = sink.current!.upload!(new File(["2"], "b.png", { type: "image/png" }), "b.png");
         u3 = sink.current!.upload!(new File(["3"], "c.png", { type: "image/png" }), "c.png");
       });
-      // Upload 2 completes strictly between the synchronous render of the 3-pending raw write and its passive effect.
       d2.resolve("/uploads/b.png");
       await u2;
-    });
+      await nextMacrotask();
+      await nextMacrotask();
+    } finally {
+      (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    }
     expect(host.querySelector('[role="status"][aria-label^="Failed attachment"]')).toBeNull();
     await act(async () => { d1.resolve("/uploads/a.png"); await u1; });
     await act(async () => editor.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true })));
