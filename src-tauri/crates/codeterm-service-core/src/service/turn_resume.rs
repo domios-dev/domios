@@ -116,7 +116,10 @@ fn deliver_claim(
 }
 
 fn resumable_session(tab: &Tab) -> Result<&str, &'static str> {
-    if tab.agent_type.is_none() || matches!(tab.backing, TabBacking::Surface(_)) {
+    if tab.agent_type.is_none()
+        || matches!(tab.backing, TabBacking::Surface(_))
+        || crate::service::role_policy::resolve(tab.role_profile.as_deref()).is_some()
+    {
         return Err(NO_AGENT_SESSION);
     }
     tab.agent_session_id

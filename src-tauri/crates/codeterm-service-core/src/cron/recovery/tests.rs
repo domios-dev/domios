@@ -432,3 +432,152 @@ fn restart_reconcile_keeps_curator_and_past_due_schedules_enabled_in_future() {
         .wait(Duration::from_secs(30))
         .expect("close verified storage");
 }
+
+#[test]
+fn reconcile_restored_runs_cancels_snapshot_running_curator_and_non_role_runs() {
+    const START: u64 = 1_700_000_000_000;
+    const RESTART: u64 = START + 60_000;
+
+    let temp = tempfile::tempdir().expect("temporary storage root");
+    let instance = temp.path().join("instance");
+    let logs = temp.path().join("logs");
+    let (mut mux, _) = crate::multiplexer::state::MultiplexerState::new();
+    let workspace_id = mux.create_workspace("snapshot restart".into(), None).id;
+    let curator_tab = mux.create_tab(&workspace_id).expect("curator tab");
+    mux.get_tab_mut(&curator_tab).unwrap().role_profile = Some("curator".into());
+    let running_non_role_tab = mux.create_tab(&workspace_id).expect("non-role running tab");
+    let prompt_tab = mux.create_tab(&workspace_id).expect("owner prompt tab");
+    let snapshot = mux.to_session_snapshot();
+
+    let storage = Storage::open(&instance, StorageConfig::default()).expect("open storage");
+    let cron: CronState = Arc::new(Mutex::new(
+        CronStore::open_storage(
+            &storage,
+            logs.clone(),
+            MockClock::starting_at(START),
+            CronStorageOptions::default(),
+            crate::config::schema::AppConfig::default()
+                .general_agent
+                .agent_provider,
+        )
+        .expect("open cron storage"),
+    ));
+
+    let curator_job = commit(&cron, |store| {
+        store.prepare_create(CronCreateParams {
+            name: "curator:pl_snapshot".into(),
+            workspace_id: workspace_id.clone(),
+            team_id: Some("team_snapshot".into()),
+            detach_from_team: false,
+            schedule: (START + 1_000).to_string(),
+            task: "pl_snapshot".into(),
+            description: None,
+            agent: Some("mirror:orchestrator".into()),
+            model: None,
+            reasoning_effort: None,
+            cwd: None,
+            role: Some("curator".into()),
+            skill: None,
+            creator_tab_id: None,
+            report_target_tab_id: None,
+            enabled: Some(true),
+            max_history: None,
+            oneshot: Some(true),
+            jitter_max_ms: Some(0),
+            tz: None,
+            timeout_seconds: Some(900),
+        })
+    })
+    .expect("create curator job")
+    .value;
+    commit(&cron, |store| {
+        store.prepare_set_protected(&curator_job.id, true)
+    })
+    .unwrap();
+
+    let non_role_running = create_job(&cron, "visible-running", &workspace_id);
+    let non_role_prompt = create_job(&cron, "visible-prompt", &workspace_id);
+
+    let running_record = |run_id: &str, tab_id: &str| CronRunInfo {
+        scheduled_occurrence_at: None,
+        fired_at: Some(START),
+        late_by_ms: None,
+        provider: None,
+        owner_instance_id: None,
+        cancel_reason: None,
+        run_id: run_id.into(),
+        started_at: START,
+        finished_at: None,
+        status: CronRunStatus::Running,
+        tab_id: Some(tab_id.into()),
+        session_id: None,
+        cwd: None,
+        summary: None,
+        report_delivery: None,
+    };
+    commit(&cron, |store| {
+        store.prepare_record_run(&curator_job.id, running_record("curator-run", &curator_tab))
+    })
+    .unwrap();
+    commit(&cron, |store| {
+        store.prepare_record_run(
+            &non_role_running.id,
+            running_record("non-role-run", &running_non_role_tab),
+        )
+    })
+    .unwrap();
+    record_active_run(&cron, &non_role_prompt.id, "prompt-run", &prompt_tab);
+
+    storage
+        .shutdown()
+        .wait(Duration::from_secs(30))
+        .expect("close storage");
+    drop(cron);
+    drop(storage);
+
+    let reopened = Storage::open(&instance, StorageConfig::default()).expect("reopen storage");
+    let cron: CronState = Arc::new(Mutex::new(
+        CronStore::open_storage(
+            &reopened,
+            logs,
+            MockClock::starting_at(RESTART),
+            CronStorageOptions::default(),
+            crate::config::schema::AppConfig::default()
+                .general_agent
+                .agent_provider,
+        )
+        .expect("reopen cron storage"),
+    ));
+    let restored_mux =
+        crate::multiplexer::state::MultiplexerState::from_session_snapshot(&snapshot);
+    let restored = super::RestoredCronSession::from_mux(&restored_mux);
+    let (retained, terminalized) =
+        reconcile_restored_runs(&cron, &restored).expect("reconcile snapshot tabs");
+    assert_eq!((retained, terminalized), (1, 2));
+
+    let store = cron.lock();
+    let curator_run = store.run_receipt(&curator_job.id, "curator-run").unwrap();
+    assert_eq!(curator_run.status, CronRunStatus::Cancelled);
+    assert_eq!(
+        curator_run.cancel_reason,
+        Some(crate::cron::store::CronCancelReason::RestartReconcile)
+    );
+    let non_role_run = store
+        .run_receipt(&non_role_running.id, "non-role-run")
+        .unwrap();
+    assert_eq!(non_role_run.status, CronRunStatus::Cancelled);
+    assert_eq!(
+        non_role_run.cancel_reason,
+        Some(crate::cron::store::CronCancelReason::RestartReconcile)
+    );
+    let prompt_run = store
+        .run_receipt(&non_role_prompt.id, "prompt-run")
+        .unwrap();
+    assert_eq!(prompt_run.status, CronRunStatus::AwaitingOwnerPrompt);
+    drop(store);
+
+    reopened
+        .shutdown()
+        .wait(Duration::from_secs(30))
+        .expect("close reopened storage");
+}

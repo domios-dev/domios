@@ -11,7 +11,8 @@ mod tests;
 
 pub struct RestoredCronSession {
     workspaces: HashSet<String>,
-    tabs: HashSet<String>,
+    live_tabs: HashSet<String>,
+    snapshot_tabs: HashSet<String>,
 }
 
 impl RestoredCronSession {
@@ -25,13 +26,22 @@ impl RestoredCronSession {
             .iter()
             .flat_map(|workspace| workspace.tab_ids.iter().cloned())
             .collect::<HashSet<_>>();
-        let live_tabs = mux
-            .all_tabs()
-            .map(|tab| tab.id.clone())
-            .collect::<HashSet<_>>();
+        let mut live_tabs = HashSet::new();
+        let mut snapshot_tabs = HashSet::new();
+        for tab in mux.all_tabs() {
+            if !workspace_tabs.contains(&tab.id) {
+                continue;
+            }
+            if tab.restored_from_snapshot && tab.pty_id.is_none() {
+                snapshot_tabs.insert(tab.id.clone());
+            } else {
+                live_tabs.insert(tab.id.clone());
+            }
+        }
         Self {
             workspaces: workspace_ids,
-            tabs: workspace_tabs.intersection(&live_tabs).cloned().collect(),
+            live_tabs,
+            snapshot_tabs,
         }
     }
 }
@@ -45,22 +55,39 @@ pub fn reconcile_restored_runs(
     let mut terminalized = 0;
 
     for (job_id, run) in active_runs {
-        let live_tab = run
-            .tab_id
-            .as_deref()
-            .filter(|tab_id| restored.tabs.contains(*tab_id));
+        let (job_workspace, is_role_job) = {
+            let store = cron.lock();
+            match store.get(&job_id) {
+                Some(job) => (
+                    job.workspace_id.clone(),
+                    crate::service::role_policy::resolve(job.role.as_deref()).is_some()
+                        || job.is_plan_control_loop(),
+                ),
+                None => (String::new(), false),
+            }
+        };
+        let live_tab = run.tab_id.as_deref().filter(|tab_id| {
+            restored.live_tabs.contains(*tab_id)
+                || (!is_role_job
+                    && run.status == CronRunStatus::AwaitingOwnerPrompt
+                    && restored.snapshot_tabs.contains(*tab_id))
+        });
         if let Some(tab_id) = live_tab {
             cron.lock().register_tab(tab_id, &job_id, &run.run_id);
             retained += 1;
             continue;
         }
 
-        let job_workspace = cron
-            .lock()
-            .get(&job_id)
-            .map(|job| job.workspace_id.clone())
-            .unwrap_or_default();
-        let reason = orphan_reason(run.tab_id.as_deref(), &job_workspace, &restored.workspaces);
+        let snapshot_tab = run
+            .tab_id
+            .as_deref()
+            .filter(|tab_id| restored.snapshot_tabs.contains(*tab_id));
+        let reason = match snapshot_tab {
+            Some(tab_id) => format!(
+                "Run cancelled during startup reconciliation: provider process for owner tab {tab_id} did not survive restart."
+            ),
+            None => orphan_reason(run.tab_id.as_deref(), &job_workspace, &restored.workspaces),
+        };
         finish_run_with_summary(
             cron,
             &job_id,

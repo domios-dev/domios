@@ -531,6 +531,9 @@ impl super::super::RunWatcherRegistry {
                     continue;
                 }
                 if record.phase == Phase::Unknown {
+                    if self.release_curator_unknown_owner(svc, cron, &record)? {
+                        continue;
+                    }
                     svc.log_system_notice("Cron continuation remains unknown".into(), Some(format!("job={} run={}; original evidence retained for exact cron.cancel adjudication without replay", record.job, record.run)), Some("error"));
                     continue;
                 }
@@ -592,6 +595,8 @@ impl super::super::RunWatcherRegistry {
                 } else {
                     record.unknown_at.get_or_insert(record.phase);
                     record.phase = Phase::Unknown;
+                    let job = record.job.clone();
+                    let run = record.run.clone();
                     let detail = format!("job={} run={}; use cron.cancel on this exact job to acknowledge unknown effects without replay", record.job, record.run);
                     self.replace_cron_record(record)?;
                     svc.log_system_notice(
@@ -599,6 +604,9 @@ impl super::super::RunWatcherRegistry {
                         Some(detail),
                         Some("error"),
                     );
+                    if let Some(updated) = self.cron_record(&job, &run) {
+                        let _ = self.release_curator_unknown_owner(svc, cron, &updated)?;
+                    }
                 }
             }
             Ok(())
@@ -635,6 +643,23 @@ impl super::super::RunWatcherRegistry {
         if active || !cancelled && tab_present {
             return Ok(false);
         }
+        let curator_plan = cron
+            .lock()
+            .get(&record.job)
+            .filter(|job| job.is_plan_control_loop())
+            .map(|job| job.task.clone());
+        if let Some(plan_id) = curator_plan {
+            // Leave the restored tab and pad intact for Curator recovery to keep note.md.
+            self.archive_cron_record(cron, &record.job, &record.run, true)?;
+            svc.log_system_notice(
+                "Interrupted cron owner released".into(),
+                Some(format!("job={} run={}; the launch ended before terminal evidence and its run is no longer active; original evidence archived without replay", record.job, record.run)),
+                Some("info"),
+            );
+            svc.events
+                .publish_internal("curator-reconcile", serde_json::json!({"plan_id": plan_id}));
+            return Ok(true);
+        }
         let Some(captured) = self.restore_journal_owner(svc, cron, record, false)? else {
             return Ok(false);
         };
@@ -664,7 +689,9 @@ impl super::super::RunWatcherRegistry {
             .find(|record| record.job == job && record.phase == Phase::Unknown)
             .cloned();
         if let Some(record) = retained {
-            self.release_curator_terminal_collision(svc, cron, &record)?;
+            if !self.release_curator_terminal_collision(svc, cron, &record)? {
+                self.release_curator_unknown_owner(svc, cron, &record)?;
+            }
         }
         let identity = key(job, run)?;
         {
@@ -953,7 +980,7 @@ impl super::super::RunWatcherRegistry {
                     .into(),
             );
         }
-        if current && !captured.matches(&svc.mux.read()) && !allow_detached {
+        if current && !captured.matches_for_cleanup(&svc.mux.read()) && !allow_detached {
             return Ok(None);
         }
         self.retain_cron_cleanup(&captured, None);

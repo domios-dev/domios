@@ -231,6 +231,30 @@ fn reconcile_idle_loop(
     state.next_at = Some(next);
 }
 
+pub(super) fn ended_cron_run(
+    cron: &codeterm_service_core::CronState,
+    cron_id: Option<&str>,
+    run: &CuratorRun,
+) -> Option<codeterm_service_core::cron::store::CronRunInfo> {
+    let id = cron_id?;
+    let store = cron.lock();
+    let candidate = run
+        .run_id
+        .as_deref()
+        .and_then(|run_id| store.run_receipt(id, run_id).cloned())
+        .or_else(|| {
+            store
+                .get(id)
+                .and_then(|job| job.last_run.clone())
+                .filter(|r| r.started_at >= run.started_at)
+        })?;
+    (!matches!(
+        candidate.status,
+        CronRunStatus::Running | CronRunStatus::AwaitingOwnerPrompt
+    ))
+    .then_some(candidate)
+}
+
 #[cfg(test)]
 mod tests;
 
@@ -387,17 +411,7 @@ impl CuratorSchedulingExt for ServiceContext {
         }
         loop_state.suspended_reason = suspended;
         if let Some(run) = &loop_state.running {
-            let ended = loop_state
-                .cron_id
-                .as_ref()
-                .and_then(|id| cron.lock().get(id).and_then(|job| job.last_run.clone()))
-                .filter(|r| {
-                    r.started_at >= run.started_at
-                        && !matches!(
-                            r.status,
-                            CronRunStatus::Running | CronRunStatus::AwaitingOwnerPrompt
-                        )
-                });
+            let ended = ended_cron_run(cron, loop_state.cron_id.as_deref(), run);
             if ended.is_some() || now.saturating_sub(run.started_at) >= CURATOR_TIMEOUT_MS {
                 let restart_reconcile = ended.as_ref().is_some_and(|r| {
                     r.status == CronRunStatus::Cancelled
@@ -489,9 +503,8 @@ impl CuratorSchedulingExt for ServiceContext {
                     }
                 }
                 if let Some(tab) = round.tab_id.as_deref() {
-                    let present = self.mux.read().get_tab(tab).is_some();
-                    if present {
-                        super::recovery::recover_pad(self, &plan.id, tab, now)?;
+                    super::recovery::recover_pad(self, &plan.id, tab, now)?;
+                    if self.mux.read().get_tab(tab).is_some() {
                         super::recovery::close_orphan(self, &plan.id, tab)?;
                     }
                 }
@@ -931,6 +944,8 @@ impl CuratorSchedulingExt for ServiceContext {
             .write()
             .set_tab_description(tab_id, Some(format!("Round {number}")))?;
         self.emit_state_changed(codeterm_service_core::service::MuxEmitCause::TabLifecycle);
+        self.events
+            .publish_internal("curator-reconcile", json!({"plan_id": plan_id}));
         self.bind_curator_session(tab_id)?;
         if let Some(owner) = plan.owner.tab_id {
             let body=format!("Curator round {number} spawned (tab {tab_id}); it may ask you up to three questions in one message; answer with `domios send --tab {tab_id}` or skip; grants: `domios plan curator grant {plan_id} {tab_id} --blueprint <id> | --plan-skill <slug>`.");

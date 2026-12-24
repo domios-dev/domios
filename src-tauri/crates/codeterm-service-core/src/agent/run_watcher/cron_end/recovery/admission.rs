@@ -158,8 +158,9 @@ impl RunWatcherRegistry {
         record: &Record,
     ) -> Result<bool, String> {
         let Some(owner) = record.owner.as_ref().filter(|owner| {
-            record.phase == Phase::Unknown
-                && record.unknown_at == Some(Phase::FinishPending)
+            (record.phase == Phase::FinishPending
+                || (record.phase == Phase::Unknown
+                    && record.unknown_at == Some(Phase::FinishPending)))
                 && record.intent.is_some()
                 && record.proof.is_none()
                 && record.plan.is_none()
@@ -228,6 +229,60 @@ impl RunWatcherRegistry {
         self.archive_cron_record(cron, job, run, true)?;
         Ok(true)
     }
+
+    /// Archives an unknown continuation record for a plan control loop once its
+    /// cron run is terminal so adjudication notices never block future rounds.
+    pub(super) fn release_curator_unknown_owner(
+        &self,
+        svc: &ServiceContext,
+        cron: &crate::CronState,
+        record: &Record,
+    ) -> Result<bool, String> {
+        let plan_id = {
+            let store = cron.lock();
+            if store.run_is_active(&record.job, &record.run) {
+                return Ok(false);
+            }
+            let Some(job) = store
+                .get(&record.job)
+                .filter(|job| job.is_plan_control_loop())
+            else {
+                return Ok(false);
+            };
+            job.task.clone()
+        };
+        let (job, run) = (&record.job, &record.run);
+        if self.cron_allocation_pending(job, run) {
+            return Ok(false);
+        }
+        let Ok(_admission) = self.begin_cron_cancellation(job) else {
+            return Ok(false);
+        };
+        let _release = {
+            let key = (job.clone(), run.clone());
+            let mut recovery = self.cron_recovery.lock();
+            let current = recovery.records.get(&key);
+            let finalizing = self
+                .cron_finalizers
+                .lock()
+                .get(&key)
+                .is_some_and(|finalizer| finalizer.running.load(Ordering::Acquire));
+            if finalizing
+                || !current.is_some_and(|current| current.revision == record.revision)
+                || !recovery.releasing.insert(key.clone())
+            {
+                return Ok(false);
+            }
+            TerminalRelease {
+                registry: self,
+                key,
+            }
+        };
+        self.archive_cron_record(cron, job, run, true)?;
+        svc.events
+            .publish_internal("curator-reconcile", serde_json::json!({"plan_id": plan_id}));
+        Ok(true)
+    }
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -273,5 +328,72 @@ impl RunWatcherRegistry {
             None,
         )?;
         self.mark_cron_unknown(&owner)
+    }
+
+    pub fn seed_provisional_cron_owner_for_test(
+        &self,
+        svc: &ServiceContext,
+        cron: &crate::CronState,
+        job: &str,
+        run: &str,
+        tab: &str,
+        nonce: &str,
+        pty: Option<&str>,
+    ) -> Result<(), String> {
+        self.reserve_cron_slot(svc, cron, job, run)?;
+        let owner = CronRunAuthority {
+            job_id: job.into(),
+            run_id: run.into(),
+            tab_id: tab.into(),
+            binding_nonce: Some(nonce.into()),
+            pty_id: pty.map(str::to_string),
+        };
+        self.journal_cron_owner(&owner)
+    }
+
+    pub fn seed_delivery_intent_for_test(
+        &self,
+        svc: &ServiceContext,
+        cron: &crate::CronState,
+        job: &str,
+        run: &str,
+        tab: &str,
+        nonce: &str,
+    ) -> Result<(), String> {
+        self.reserve_cron_slot(svc, cron, job, run)?;
+        let owner = CronRunAuthority {
+            job_id: job.into(),
+            run_id: run.into(),
+            tab_id: tab.into(),
+            binding_nonce: Some(nonce.into()),
+            pty_id: None,
+        };
+        self.journal_cron_owner(&owner)?;
+        self.checkpoint_cron(
+            cron,
+            &owner,
+            Phase::DeliveryIntent,
+            (Some(0), ""),
+            None,
+            None,
+        )
+    }
+
+    pub fn ensure_cron_recovery_for_test(
+        &self,
+        svc: &ServiceContext,
+        cron: &crate::CronState,
+    ) -> Result<(), String> {
+        self.ensure_cron_recovery(svc, cron)
+    }
+
+    pub fn reserve_cron_slot_for_test(
+        &self,
+        svc: &ServiceContext,
+        cron: &crate::CronState,
+        job: &str,
+        run: &str,
+    ) -> Result<(), String> {
+        self.reserve_cron_slot(svc, cron, job, run)
     }
 }

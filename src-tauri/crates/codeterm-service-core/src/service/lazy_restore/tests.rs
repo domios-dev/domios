@@ -895,3 +895,23 @@ fn pre_unfreeze_wake_refusal_clears_agent_booting_and_allows_retry_after_fix() {
     assert_ne!(tab.boot_stage, Some(BootStage::SpawnFailed));
     assert!(tab.boot_failure_reason.is_none());
 }
+
+#[test]
+fn restored_curator_tab_is_refused_for_automatic_restore_and_wake() {
+    let (mut mux, id) = MultiplexerState::new();
+    let tab = mux.get_tab_mut(&id).unwrap();
+    tab.role = Some(crate::multiplexer::types::AgentRole::Manager);
+    tab.role_profile = Some("curator".into());
+    tab.agent_type = Some("provider-neutral".into());
+    tab.agent_session_id = Some("old-round-session".into());
+    tab.session_binding_nonce = Some("old-round-nonce".into());
+    tab.reported_session_binding_nonce = Some("old-round-nonce".into());
+    tab.restored_from_snapshot = true;
+    tab.pty_id = None;
+    tab.frozen = true;
+
+    let restored = mux.get_tab(&id).unwrap();
+    assert!(automatic_restore_refusal(restored).is_some());
+    assert!(!wake_eligible(restored, false));
+    assert!(!wake_eligible(restored, true));
+}
