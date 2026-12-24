@@ -24,7 +24,7 @@ REPOSITORY_REFERENCE = re.compile(
 )
 INLINE_CODE_SPAN = re.compile(r"`[^`]*`")
 PUBLIC_REFERENCE_MARKER = re.compile(r"Public-Issue:", re.IGNORECASE)
-REPOSITORY_REFERENCE_MARKER = re.compile(r"Repository-Issue:", re.IGNORECASE)
+REPOSITORY_REFERENCE_MARKER = re.compile(r"Repository-Issue:(?! COD-[1-9][0-9]*(?![0-9A-Za-z_]))", re.IGNORECASE)
 REPOSITORY_CLOSE = re.compile(r"^Closes #([1-9][0-9]*)$")
 CLOSING_KEYWORD = re.compile(
     r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+"

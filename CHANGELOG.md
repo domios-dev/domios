@@ -11,7 +11,7 @@ lives in `git log` with no aggregated narrative.
 
 ### Highlights
 
-- Analytics adds **Compare** for reviewing recorded task attempts across models and effort levels, plus **Advice** for running a model-choice review on demand or on a schedule. The overview records usage by tab, Team and Plan and shows when an attempt lacks enough data to compare. ([#827](https://github.com/domios-dev/domios/pull/827))
+- Analytics adds **Compare** for reviewing recorded task attempts across models and effort levels, plus **Advice** for running a model-choice review on demand or on a schedule. The overview records usage by tab, Team and Plan and shows when an attempt lacks enough data to compare. ([contribution](https://github.com/domios-dev/domios/pull/827))
 - Chats open at the newest page and load older messages as you scroll, including history from earlier agent sessions. Press **Home** to reach the start of the conversation and **End** to return to the latest messages.
 - Messages sent while an agent is working stay in order and can be delivered together at the next supported point in the turn. Each message still has its own bubble after reopening the chat. **Stop** keeps unread messages available for the next turn.
 - **Compact** shows its progress in chat. Claude confirms manual compaction from the active session before the chat marks it complete, and messages waiting during compaction can continue when it ends. Claude's artifact tools are available by default unless you opted out.
@@ -29,7 +29,6 @@ lives in `git log` with no aggregated narrative.
 - A Curator round interrupted during scheduling or cleanup can settle its pending work and retry with a bounded delay.
 - **Settings > Secrets** shows per-key agent access for the built-in vault. Ordinary Bitwarden entries follow the unlocked vault's access rules, and reserved system keys stay protected.
 - Workspace Apps follow their Tab, Team, or General scope, and reverting a fork preserves the app's data. On macOS, **Cmd+Z** reaches the active app. Dragging into a detached app window uses the correct drop position.
-
 - Chats that switched providers load after a restart.
 - Old failed messages no longer cover the newest messages in a chat.
 - On Windows, the command-line tool updates with the app.
@@ -38,6 +37,11 @@ lives in `git log` with no aggregated narrative.
 - Screenshots are saved much smaller with no loss of quality.
 - The first tab you click after start stays selected.
 - Pictures that are still uploading when you press Send are no longer left out of the message.
+
+### Known issues
+
+- After a page reload, the first click on a picture may fail to open it. Click again to open it.
+- A chat may briefly show **Plugin removed** while switching providers. It recovers on its own.
 
 ## [1.24.8]
 
