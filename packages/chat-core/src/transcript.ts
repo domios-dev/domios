@@ -4,7 +4,7 @@ import { projectTranscriptParts } from "./messageParts";
 import { placePendingSends } from "./sendPlacement";
 import { placeQueuedRows } from "./queuedPlacement";
 import { inServerOrder, mergeBatchesById, mergeById, reconcileRow, type ReconcileMode } from "./merge";
-import { matchesMatchedRow, reconcileSends, type ChatSend, type SendEcho, type UnloadedHistoryWindow } from "./sendOrder";
+import { matchesMatchedRow, reconcileSends, sendIsPositivelyOutside, type ChatSend, type SendEcho, type UnloadedHistoryWindow } from "./sendOrder";
 import { timestampMs } from "./time";
 import { orderTimelineItems } from "./timelineOrder";
 import { isRoutedInput, orderTiedRoutes } from "./routedPresentation";
@@ -1153,15 +1153,20 @@ export function projectTranscript(
       for (const row of segment.rows) rowStarts.set(row.id, Math.min(rowStarts.get(row.id) ?? Infinity, segment.range.start));
     }
   }
+  const unloadedWindow = sends.length > 0 ? unloadedHistoryWindow(state, committedRows) : null;
   const unplaced = unplacedLiveRows(state, routedTwins);
-  const heldSends = sends.filter(send => send.held === true);
+  const keepUnplaced = unplaced.size === 0 ? [] : sends.filter(send =>
+    send.held === true
+    || (!send.routed && (send.delivered !== true || send.unconfirmed === true)
+      && !sendIsPositivelyOutside(send, state.authority, committedRows, unloadedWindow)),
+  );
   const hiddenByWindow = (row: NormalizedChatMessage) => unplaced.has(providerSlots.get(row.id) ?? row.id)
-    && !heldSends.some(send => row.id === send.id || row.id === send.hostSendId
+    && !keepUnplaced.some(send => row.id === send.id || row.id === send.hostSendId
       || (send.correlationId != null && row.correlationId === send.correlationId)
       || (send.matchedRow != null && matchesMatchedRow(row, send.matchedRow)));
   // Match every claim before filtering so a hidden echo still settles its bubble.
   const { echoes, pending, outside } = sends.length > 0
-    ? reconcileSends(sends, committedRows, state.authority, rowStarts, unloadedHistoryWindow(state, committedRows), hiddenByWindow)
+    ? reconcileSends(sends, committedRows, state.authority, rowStarts, unloadedWindow, hiddenByWindow)
     : { echoes: new Map<string, SendEcho>(), pending: [] as ChatSend[], outside: new Set<string>() };
   const shownRows = unplaced.size === 0 ? committedRows : committedRows.filter(row => !hiddenByWindow(row));
   const orderedCommittedRows = order === "source"

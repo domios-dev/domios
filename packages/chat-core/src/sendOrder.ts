@@ -60,6 +60,12 @@ export interface ChatSend {
   afterTurn?: AfterTurnPlacement;
   /** Host row ids of failed attempts retired by retry or withdrawal; never echoes or turn starts. */
   retiredSendIds?: readonly string[];
+  /** True only in memory on the window that originated or retried this send; never hidden by time. */
+  ownedLocally?: boolean;
+  /** Loaded from storage, not made in this running client. */
+  restored?: boolean;
+  /** True when the send's timestamp comes from the host clock (e.g. routed system_send). */
+  hostTimed?: boolean;
   segments?: MessageSegment[];
   echoBoundary?: SendEchoBoundary;
 }
@@ -319,6 +325,18 @@ export interface UnloadedHistoryWindow {
   untimed?: boolean;
 }
 
+/** True only when comparing the send's timestamp against the host window start is sound:
+ *  never for a send made in this running client, and only when both times share the host clock
+ *  or the send was not made in this running client (restored, prior launch, or already settled). */
+function canCompareSendTime(send: ChatSend, authority: TranscriptAuthority | null): boolean {
+  if (send.ownedLocally === true) return false;
+  if (send.echo?.timestampMs != null || send.hostTimed === true) return true;
+  if (send.restored === true) return true;
+  if (send.echoBoundary?.sessionBindingNonce != null && authority?.sessionBindingNonce != null
+    && send.echoBoundary.sessionBindingNonce !== authority.sessionBindingNonce) return true;
+  return (send.delivered === true || send.matchedRow != null) && !send.unconfirmed;
+}
+
 /** An exact claim admitted before the loaded window of its own session names a record in
  *  history the window has not paged in, so it is settled there, never waiting at the tail. */
 function claimPrecedesWindow(
@@ -335,7 +353,7 @@ function claimPrecedesWindow(
     return record.record_start < window.byteStart;
   }
   const boundary = send.echoBoundary?.sourceSessionId === authority.sourceSessionId ? send.echoBoundary : undefined;
-  return sendPrecedesWindow(send, boundary, rows, window, boundaryIndex);
+  return sendPrecedesWindow(send, boundary, rows, window, boundaryIndex, authority);
 }
 
 function sendPrecedesWindow(
@@ -344,19 +362,77 @@ function sendPrecedesWindow(
   rows: readonly NormalizedChatMessage[],
   window: number | UnloadedHistoryWindow,
   boundaryIndex?: BoundaryIndex,
+  authority: TranscriptAuthority | null = null,
 ): boolean {
   const hasBoundaryRow = boundary?.lastRowId != null
     && (boundaryIndex
       ? resolveBoundaryRowIndex(rows, boundaryIndex, boundary.sourceSessionId, boundary.lastRowId) != null
       : rows.some(row => row.id === boundary.lastRowId && rowSessionId(row) === boundary.sourceSessionId));
   if (hasBoundaryRow) return false;
-  if (typeof window !== "number" && window.byteStart != null && boundary?.endOffset != null
-    && boundary.endOffset >= window.byteStart) return false;
+  if (typeof window !== "number" && window.byteStart != null && boundary?.endOffset != null) {
+    return boundary.endOffset < window.byteStart;
+  }
+  if (!canCompareSendTime(send, authority)) return false;
   const at = send.echo?.timestampMs ?? send.flowAtMs ?? send.sentAtMs;
   if (typeof window === "number") return at < window;
   if (window.startMs != null) return at < window.startMs;
   return window.untimed === true
     && (boundary?.lastRowId == null || !hasBoundaryRow);
+}
+
+/** Positive proof that a send's place in history lies outside the loaded transcript window.
+ *  Without positive proof (unloaded foreign session, byte offset/record before window, or
+ *  a sound host-clock / non-local time comparison), returns false so the send stays visible. */
+export function sendIsPositivelyOutside(
+  send: ChatSend,
+  authority: TranscriptAuthority | null,
+  rows: readonly NormalizedChatMessage[],
+  windowStart: number | UnloadedHistoryWindow | null,
+  context?: {
+    boundaryIndex?: BoundaryIndex;
+    loadedSessions?: ReadonlySet<string>;
+    hasHistoryGap?: boolean;
+    oldestOwnRowMs?: number | null;
+  },
+): boolean {
+  if (send.held) return false;
+  const sendSession = send.matchedRow?.source.source_session_id ?? send.echoBoundary?.sourceSessionId ?? null;
+  const foreignSession = sendSession != null && authority?.sourceSessionId != null && sendSession !== authority.sourceSessionId;
+  if (foreignSession) {
+    const loaded = context?.loadedSessions ?? new Set(rows.flatMap((row) => {
+      if (row.inheritedFromSessionId != null || row.timelineMarker?.kind === "history_gap") return [];
+      const session = rowSessionId(row);
+      return session ? [session] : [];
+    }));
+    return !loaded.has(sendSession!);
+  }
+  const ownBoundary = send.echoBoundary?.sourceSessionId === authority?.sourceSessionId ? send.echoBoundary : undefined;
+  if (windowStart != null) {
+    if (send.matchedRow != null && claimPrecedesWindow(send, authority, rows, windowStart, context?.boundaryIndex)) return true;
+    if (sendPrecedesWindow(send, ownBoundary, rows, windowStart, context?.boundaryIndex, authority)) return true;
+    return false;
+  }
+  if (ownBoundary == null && send.matchedRow == null && canCompareSendTime(send, authority)) {
+    let hasGap = context?.hasHistoryGap;
+    let oldest = context?.oldestOwnRowMs;
+    if (hasGap === undefined || oldest === undefined) {
+      hasGap = false;
+      oldest = null;
+      for (const row of rows) {
+        if (row.timelineMarker?.kind === "history_gap") { hasGap = true; continue; }
+        if (row.inheritedFromSessionId != null) continue;
+        if (authority?.sourceSessionId != null && rowSessionId(row) === authority.sourceSessionId && row.archivedSourceItemId == null) {
+          const at = timestampMs(row.timestamp);
+          if (at != null && (oldest == null || at < oldest)) oldest = at;
+        }
+      }
+    }
+    if (hasGap && oldest != null) {
+      const at = send.echo?.timestampMs ?? send.flowAtMs ?? send.sentAtMs;
+      if (at < oldest) return true;
+    }
+  }
+  return false;
 }
 
 /** A recorded echo or exact claim outside the loaded window still hides its reconciled send.
@@ -414,12 +490,14 @@ export function reconcileSends(
   const sendsById = new Map(sends.map(send => [send.id, send]));
   const precedesCurrentWindow = (send: ChatSend, ownBoundary: SendEchoBoundary | undefined): boolean => {
     const liveUnbounded = send.echoBoundary == null && send.matchedRow == null && send.echo == null
-      && !send.delivered && !send.uncertain && !send.unconfirmed && send.echoEligible !== false;
+      && !send.delivered && !send.uncertain && !send.unconfirmed && send.echoEligible !== false
+      && !send.restored && !send.hostTimed;
     if (send.held || liveUnbounded) return false;
     if (windowStart != null) {
       if (send.matchedRow != null && claimPrecedesWindow(send, authority, rows, windowStart, boundaryIndex)) return true;
-      if (sendPrecedesWindow(send, ownBoundary, rows, windowStart, boundaryIndex)) return true;
-    } else if (hasHistoryGap && ownBoundary == null && send.matchedRow == null && oldestOwnRowMs != null) {
+      if (sendPrecedesWindow(send, ownBoundary, rows, windowStart, boundaryIndex, authority)) return true;
+    } else if (hasHistoryGap && ownBoundary == null && send.matchedRow == null && oldestOwnRowMs != null
+      && canCompareSendTime(send, authority)) {
       const at = send.echo?.timestampMs ?? send.flowAtMs ?? send.sentAtMs;
       if (at < oldestOwnRowMs) return true;
     }
@@ -807,61 +885,142 @@ export function reconcileArchivedSends(
   return echoes;
 }
 
-/** Selects unresolved sends that belong in a loaded archived-epoch slice so they appear
- *  at their own chronological place once that epoch loads, without splicing into unrelated epochs. */
-export function archivedPendingSendsForRows(
-  sends: readonly ChatSend[],
-  archivedRows: readonly NormalizedChatMessage[],
-  outside: ReadonlySet<string>,
-  echoes: ReadonlyMap<string, SendEcho>,
-  hasOlderInPage: boolean,
-): ChatSend[] {
-  if (sends.length === 0 || archivedRows.length === 0 || outside.size === 0) return [];
-  const sessions = new Set<string>();
-  const oldestBySession = new Map<string, number>();
-  let oldestMs: number | null = null;
-  let newestMs: number | null = null;
-  let boundaryIndex: BoundaryIndex | undefined;
-  for (const row of archivedRows) {
-    if (row.inheritedFromSessionId != null) continue;
-    const session = rowSessionId(row);
-    const at = timestampMs(row.timestamp);
-    if (at != null) {
-      if (oldestMs == null || at < oldestMs) oldestMs = at;
-      if (newestMs == null || at > newestMs) newestMs = at;
-    }
-    if (session) {
-      sessions.add(session);
-      if (at != null) {
-        const prev = oldestBySession.get(session);
-        if (prev == null || at < prev) oldestBySession.set(session, at);
+export interface ArchivedPendingSlice {
+  key: string;
+  rows: readonly NormalizedChatMessage[];
+  hasOlder: boolean;
+}
+
+export interface ArchivedPendingPlacement {
+  send: ChatSend;
+  /** Inclusive start and exclusive end indices of the owning visit inside `slice.rows`. */
+  visitStart: number;
+  visitEnd: number;
+}
+
+interface ArchivedVisitSpan {
+  sliceKey: string;
+  session: string | null;
+  scope: string | null;
+  start: number;
+  end: number;
+  oldestMs: number | null;
+  newestMs: number | null;
+  rowTimeById: Map<string, number | null>;
+}
+
+function collectArchivedVisits(slices: readonly ArchivedPendingSlice[]): ArchivedVisitSpan[] {
+  const visits: ArchivedVisitSpan[] = [];
+  for (const slice of slices) {
+    let current: ArchivedVisitSpan | null = null;
+    const flush = () => {
+      if (current) visits.push(current);
+      current = null;
+    };
+    for (let i = 0; i < slice.rows.length; i++) {
+      const row = slice.rows[i];
+      const inherited = row.inheritedFromSessionId != null;
+      const scope = inherited ? (current?.scope ?? null) : (rowArchiveScope(row) ?? null);
+      const session = inherited ? (current?.session ?? null) : (rowSessionId(row) ?? null);
+      const sameVisit = current != null && current.scope === scope
+        && (current.session === session || session == null);
+      if (!sameVisit) {
+        flush();
+        current = {
+          sliceKey: slice.key,
+          session,
+          scope,
+          start: i,
+          end: i + 1,
+          oldestMs: null,
+          newestMs: null,
+          rowTimeById: new Map(),
+        };
+      } else {
+        current!.end = i + 1;
+        if (current!.session == null && session != null) current!.session = session;
+      }
+      if (!inherited) {
+        const at = timestampMs(row.timestamp);
+        if (at != null) {
+          if (current!.oldestMs == null || at < current!.oldestMs) current!.oldestMs = at;
+          if (current!.newestMs == null || at > current!.newestMs) current!.newestMs = at;
+        }
+        if (!current!.rowTimeById.has(row.id)) current!.rowTimeById.set(row.id, at);
+        const archivedId = rowArchivedItemId(row);
+        if (archivedId && !current!.rowTimeById.has(archivedId)) current!.rowTimeById.set(archivedId, at);
       }
     }
+    flush();
   }
-  const result: ChatSend[] = [];
+  return visits;
+}
+
+/** Assigns each unresolved outside send to at most one owning archived visit across all loaded slices,
+ *  using its exact source boundary first and a bounded visit interval `[oldestMs, newestMs]` otherwise. */
+export function assignArchivedPendingSends(
+  sends: readonly ChatSend[],
+  slices: readonly ArchivedPendingSlice[],
+  outside: ReadonlySet<string>,
+  echoes: ReadonlyMap<string, SendEcho>,
+  alreadyShownRows: readonly NormalizedChatMessage[] = [],
+): Map<string, ArchivedPendingPlacement[]> {
+  const placements = new Map<string, ArchivedPendingPlacement[]>();
+  if (sends.length === 0 || slices.length === 0 || outside.size === 0) return placements;
+  const visits = collectArchivedVisits(slices);
+  if (visits.length === 0) return placements;
+  const reservedIds = new Set<string>();
+  const reservedCorrelations = new Set<string>();
+  for (const row of alreadyShownRows) {
+    reservedIds.add(row.id);
+    if (row.correlationId) reservedCorrelations.add(row.correlationId);
+  }
+  for (const slice of slices) {
+    for (const row of slice.rows) {
+      reservedIds.add(row.id);
+      if (row.correlationId) reservedCorrelations.add(row.correlationId);
+    }
+  }
+  const pickTightestInterval = (candidates: readonly ArchivedVisitSpan[], sendAt: number): ArchivedVisitSpan | undefined => {
+    const inside = candidates.filter((v) => v.oldestMs != null && v.newestMs != null && sendAt >= v.oldestMs && sendAt <= v.newestMs);
+    if (inside.length === 0) return undefined;
+    if (inside.length === 1) return inside[0];
+    return inside.reduce((best, item) => ((item.newestMs! - item.oldestMs!) < (best.newestMs! - best.oldestMs!) ? item : best));
+  };
   for (const send of sends) {
     if (!outside.has(send.id) || echoes.has(send.id)) continue;
     if (send.delivered === true && !send.unconfirmed) continue;
+    if (reservedIds.has(send.id) || (send.correlationId != null && reservedCorrelations.has(send.correlationId))) continue;
     const sendSession = send.matchedRow?.source.source_session_id ?? send.echoBoundary?.sourceSessionId ?? null;
+    const lastRowId = send.echoBoundary?.lastRowId ?? null;
     const sendAt = send.flowAtMs ?? send.sentAtMs;
+    let owner: ArchivedVisitSpan | undefined;
     if (sendSession != null) {
-      if (!sessions.has(sendSession)) continue;
-      if (hasOlderInPage) {
-        const lastRowId = send.echoBoundary?.lastRowId;
-        if (lastRowId != null) {
-          boundaryIndex ??= buildBoundaryIndex(archivedRows);
-          if (resolveBoundaryRowIndex(archivedRows, boundaryIndex, sendSession, lastRowId) != null) {
-            result.push(send);
-            continue;
-          }
+      const sessionVisits = visits.filter((v) => v.session === sendSession);
+      if (lastRowId != null) {
+        const byBoundary = sessionVisits.filter((v) => v.rowTimeById.has(lastRowId));
+        if (byBoundary.length === 1) {
+          owner = byBoundary[0];
+        } else if (byBoundary.length > 1) {
+          owner = pickTightestInterval(byBoundary, sendAt) ?? byBoundary.reduce<ArchivedVisitSpan | undefined>((best, v) => {
+            const rowAt = v.rowTimeById.get(lastRowId);
+            if (rowAt == null || rowAt > sendAt) return best;
+            if (!best) return v;
+            const bestAt = best.rowTimeById.get(lastRowId);
+            return bestAt == null || (sendAt - rowAt) < (sendAt - bestAt) ? v : best;
+          }, undefined);
         }
-        const sessionOldest = oldestBySession.get(sendSession);
-        if (sessionOldest != null && sendAt < sessionOldest) continue;
       }
-      result.push(send);
-    } else if (oldestMs != null && newestMs != null && sendAt >= oldestMs && sendAt <= newestMs) {
-      result.push(send);
+      if (!owner) owner = pickTightestInterval(sessionVisits, sendAt);
+    } else {
+      owner = pickTightestInterval(visits, sendAt);
     }
+    if (!owner) continue;
+    reservedIds.add(send.id);
+    if (send.correlationId) reservedCorrelations.add(send.correlationId);
+    const list = placements.get(owner.sliceKey) ?? [];
+    list.push({ send, visitStart: owner.start, visitEnd: owner.end });
+    placements.set(owner.sliceKey, list);
   }
-  return result;
+  return placements;
 }

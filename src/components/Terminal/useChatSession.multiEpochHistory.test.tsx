@@ -819,7 +819,10 @@ describe("multi-epoch paged chat history and retained bubbles", () => {
         });
       }
     }
-    // 1 fresh failed owner send at today's tail.
+    // Persist the 38 old sends and reload so they hydrate as restored, then add 1 fresh failed owner send at the tail.
+    await Promise.resolve();
+    forgetChatSendsInMemory();
+    await ensureChatSendTabHydrated(tabId);
     addChatSend(tabId, {
       id: "fresh-failed-now",
       correlationId: "fresh-failed-now",
@@ -828,8 +831,6 @@ describe("multi-epoch paged chat history and retained bubbles", () => {
       echoBoundary: { sourceSessionId: currentSession, sessionBindingNonce: currentNonce, lastRowId: "today-a-11", endOffset: 400_000 },
     });
     failChatSendRequest(tabId, "fresh-failed-now", new Error("pty_unavailable"));
-
-    // Simulate reload so the 38 old sends are restored from storage, then re-add the fresh failed send as live.
     const retriedIds: string[] = [];
     const noop = () => {};
     const rowContext: ChatTranscriptRowContext = {

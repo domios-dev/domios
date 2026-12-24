@@ -110,14 +110,14 @@ test("a long live session hides questions of dropped pages, brings them back in 
   assertWholeTurns(shown(reload(turns, state)), turns - 1);
 });
 
-test("hiding a row keeps its delivery, an unloaded unconfirmed row stays outside without confirming, and queued sends stay at the tail", () => {
+test("hiding a row keeps its delivery, an unplaced live row of an own unresolved send stays visible without positive unloaded proof, and queued sends stay at the tail", () => {
   const start = 100;
   let turns = start;
   let state = reload(turns);
   while (transcriptBackfillCursor(state) !== SOURCE_END) state = grow(state, turns, ++turns);
   const hidden = start - 1;
-  const send = (delivered: boolean): ChatSend => ({
-    id: `local-${hidden}`, hostSendId: `send-${hidden}`, content: `ask ${hidden}`, sentAtMs: Date.parse(at(hidden)), delivered,
+  const send = (delivered: boolean, extra: Partial<ChatSend> = {}): ChatSend => ({
+    id: `local-${hidden}`, hostSendId: `send-${hidden}`, content: `ask ${hidden}`, sentAtMs: Date.parse(at(hidden)), delivered, ...extra,
   });
 
   const settled = projectTranscript(state, [send(true)], "source");
@@ -125,10 +125,21 @@ test("hiding a row keeps its delivery, an unloaded unconfirmed row stays outside
   assert.deepEqual(settled.pending, []);
   assert.equal(settled.rows.some(row => row.id === `send-${hidden}`), false);
 
-  const unloadedUnconfirmed = projectTranscript(state, [send(false)], "source");
-  assert.equal(unloadedUnconfirmed.rows.some(row => row.id === `send-${hidden}` || row.id === `local-${hidden}`), false);
-  assert.equal(unloadedUnconfirmed.outside.has(`local-${hidden}`), true);
-  assert.equal(unloadedUnconfirmed.echoes.has(`local-${hidden}`), false, "hiding an unloaded unconfirmed send must not confirm it");
+  // Own unresolved send with no positive proof that its source page is outside: keeps its unplaced live row visible!
+  const ownUnplaced = projectTranscript(state, [send(false)], "source");
+  assert.equal(ownUnplaced.rows.filter(row => row.id === `send-${hidden}`).length, 1);
+  assert.equal(ownUnplaced.outside.has(`local-${hidden}`), false);
+
+  // When positively proven outside (restored old send or host-timed routed send from unloaded page): hidden without confirming!
+  for (const provenOutside of [
+    send(false, { restored: true }),
+    send(false, { routed: true, hostTimed: true }),
+  ]) {
+    const unloaded = projectTranscript(state, [provenOutside], "source");
+    assert.equal(unloaded.rows.some(row => row.id === `send-${hidden}` || row.id === `local-${hidden}`), false);
+    assert.equal(unloaded.outside.has(`local-${hidden}`), true);
+    assert.equal(unloaded.echoes.has(`local-${hidden}`), false, "hiding an unloaded unconfirmed send must not confirm it");
+  }
 
   const waiting: ChatSend = { id: "send-new", content: "new", sentAtMs: Date.parse(at(turns)), flowAtMs: Date.parse(at(turns)), held: true };
   assert.equal(shown(state, [waiting]).at(-1), "send-new");

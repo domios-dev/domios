@@ -1,4 +1,4 @@
-import { isDeferredHistoryGap, useChatHistoryGaps } from "./useChatHistoryGaps";
+import { isDeferredHistoryGap, useChatHistoryGaps, type ArchivedGapSlice } from "./useChatHistoryGaps";
 import { mergeAccountNoticeRows } from "./accountNoticeRows";
 import { useContextCompaction } from "./useContextCompaction";
 import { projectCompactionRows } from "./contextCompactionModel";
@@ -6,7 +6,7 @@ import { useLatestCallback } from "../../hooks/useLatestCallback";
 import { type MutableRefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useHeldState } from "../../hooks/useHeldState";
 import {
-  archivedPendingSendsForRows,
+  assignArchivedPendingSends,
   lastSessionResetIndex,
   captureSendEchoBoundary,
   keepShownRowIds,
@@ -274,26 +274,57 @@ export function useChatWindowView({
       && (send.delivered !== true || send.unconfirmed === true),
     );
     if (unresolved.length === 0) return undefined;
-    return (slice: readonly ReturnType<typeof conversationEntries>[number][], hasOlder: boolean) => {
-      if (slice.length === 0) return slice as ReturnType<typeof conversationEntries>;
-      const sliceRows = slice.map((item) => item.msg);
-      const matched = archivedPendingSendsForRows(unresolved, sliceRows, projection.outside, allEchoes, hasOlder);
-      if (matched.length === 0) return slice as ReturnType<typeof conversationEntries>;
-      const sendEntries = conversationEntries(matched.map(sendRow), undefined, cwd);
-      const entryById = new Map(sendEntries.map((entry) => [entry.msg.id, entry]));
-      const ordered = matched
-        .filter((send) => entryById.has(send.id))
-        .sort((a, b) => (a.flowAtMs ?? a.sentAtMs) - (b.flowAtMs ?? b.sentAtMs));
-      const result = slice.slice();
-      const placedRows = sliceRows.slice();
-      for (const send of ordered) {
-        if (placedRows.some((row) => row.id === send.id || (send.correlationId != null && row.correlationId === send.correlationId))) continue;
-        const entry = entryById.get(send.id)!;
-        const pos = pendingSendPosition(placedRows, send);
-        placedRows.splice(pos, 0, entry.msg);
-        result.splice(pos, 0, entry);
+    return (slices: readonly ArchivedGapSlice[], baseEntries: readonly ReturnType<typeof conversationEntries>[number][]) => {
+      const placedByGap = new Map<string, ReturnType<typeof conversationEntries>>();
+      const sliceInputs = slices.map((slice) => ({
+        key: slice.key,
+        rows: slice.entries.map((item) => item.msg),
+        hasOlder: slice.hasOlder,
+      }));
+      const assignments = assignArchivedPendingSends(
+        unresolved,
+        sliceInputs,
+        projection.outside,
+        allEchoes,
+        baseEntries.map((item) => item.msg),
+      );
+      if (assignments.size === 0) return placedByGap;
+      for (const slice of slices) {
+        const slicePlacements = assignments.get(slice.key);
+        if (!slicePlacements?.length) continue;
+        const sendEntries = conversationEntries(slicePlacements.map((p) => sendRow(p.send)), undefined, cwd);
+        const entryById = new Map(sendEntries.map((entry) => [entry.msg.id, entry]));
+        const byVisit = new Map<string, { start: number; end: number; sends: typeof slicePlacements }>();
+        for (const placement of slicePlacements) {
+          if (!entryById.has(placement.send.id)) continue;
+          const vKey = `${placement.visitStart}:${placement.visitEnd}`;
+          const group = byVisit.get(vKey) ?? { start: placement.visitStart, end: placement.visitEnd, sends: [] };
+          group.sends.push(placement);
+          byVisit.set(vKey, group);
+        }
+        const visits = [...byVisit.values()].sort((a, b) => a.start - b.start);
+        const result: ReturnType<typeof conversationEntries> = [];
+        let cursor = 0;
+        for (const visit of visits) {
+          if (visit.start > cursor) result.push(...slice.entries.slice(cursor, visit.start));
+          const visitEntries = slice.entries.slice(visit.start, visit.end);
+          const visitRows = visitEntries.map((item) => item.msg);
+          const ordered = visit.sends
+            .map((p) => p.send)
+            .sort((a, b) => (a.flowAtMs ?? a.sentAtMs) - (b.flowAtMs ?? b.sentAtMs));
+          for (const send of ordered) {
+            const entry = entryById.get(send.id)!;
+            const pos = pendingSendPosition(visitRows, send);
+            visitRows.splice(pos, 0, entry.msg);
+            visitEntries.splice(pos, 0, entry);
+          }
+          result.push(...visitEntries);
+          cursor = visit.end;
+        }
+        if (cursor < slice.entries.length) result.push(...slice.entries.slice(cursor));
+        placedByGap.set(slice.key, result);
       }
-      return result;
+      return placedByGap;
     };
   }, [allEchoes, cwd, liveSends, projection.outside]);
   // Far from the tail, the newer pages in between are back on disk: the window shows only the rows on the reader's side.

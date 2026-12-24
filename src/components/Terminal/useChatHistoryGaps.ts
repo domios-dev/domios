@@ -4,6 +4,12 @@ import { conversationEntries, CHAT_PAGE_SIZE, earlierMessageLabel } from "./chat
 import { readChatHistoryPage } from "./chatHistorySearch";
 import type { EnrichedChatEntry } from "./chatEnrichment";
 
+export interface ArchivedGapSlice {
+  key: string;
+  entries: EnrichedChatEntry[];
+  hasOlder: boolean;
+}
+
 interface GapPage {
   rows: NormalizedChatMessage[];
   entries: EnrichedChatEntry[];
@@ -97,16 +103,33 @@ export function useChatHistoryGaps(windowKey: string,
   const project = useCallback((
     entries: EnrichedChatEntry[],
     hiddenIds?: ReadonlySet<string>,
-    pendingForSlice?: (slice: readonly EnrichedChatEntry[], hasOlder: boolean) => EnrichedChatEntry[],
-  ) => entries.flatMap(entry => {
-    const page = pages.get(entry.msg.id);
-    if (!page) return [entry];
-    const hasOlder = page.revealed < page.entries.length || page.next != null;
-    const visible = page.entries.slice(-page.revealed);
-    const filtered = hiddenIds?.size ? visible.filter(item => !hiddenIds.has(item.msg.id)) : visible;
-    const withPending = pendingForSlice ? pendingForSlice(filtered, hasOlder) : filtered;
-    return hasOlder ? [entry, ...withPending] : withPending;
-  }), [pages]);
+    placePending?: (slices: readonly ArchivedGapSlice[], baseEntries: readonly EnrichedChatEntry[]) => ReadonlyMap<string, EnrichedChatEntry[]>,
+  ) => {
+    if (pages.size === 0) return entries;
+    const slices: ArchivedGapSlice[] = [];
+    const baseEntries: EnrichedChatEntry[] = [];
+    const filteredByGap = new Map<string, { entries: EnrichedChatEntry[]; hasOlder: boolean }>();
+    for (const entry of entries) {
+      const page = pages.get(entry.msg.id);
+      if (!page) {
+        baseEntries.push(entry);
+        continue;
+      }
+      const hasOlder = page.revealed < page.entries.length || page.next != null;
+      const visible = page.entries.slice(-page.revealed);
+      const filtered = hiddenIds?.size ? visible.filter(item => !hiddenIds.has(item.msg.id)) : visible;
+      filteredByGap.set(entry.msg.id, { entries: filtered, hasOlder });
+      if (filtered.length > 0) slices.push({ key: entry.msg.id, entries: filtered, hasOlder });
+    }
+    if (filteredByGap.size === 0) return entries;
+    const placedByGap = placePending && slices.length > 0 ? placePending(slices, baseEntries) : undefined;
+    return entries.flatMap(entry => {
+      const resolved = filteredByGap.get(entry.msg.id);
+      if (!resolved) return [entry];
+      const withPending = placedByGap?.get(entry.msg.id) ?? resolved.entries;
+      return resolved.hasOlder ? [entry, ...withPending] : withPending;
+    });
+  }, [pages]);
   const load = async (message: NormalizedChatMessage, signal: AbortSignal): Promise<number> => {
     if (!loadPage || signal.aborted || inFlight.current.get(message.id) === signal) return 0;
     inFlight.current.set(message.id, signal);

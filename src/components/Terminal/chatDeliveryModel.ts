@@ -416,6 +416,7 @@ export function deliveryProjectionSends(
         ...send,
         hostSendId: send.status?.send_id,
         routed: send.status?.system_send != null,
+        hostTimed: send.status?.system_send?.sent_at_ms != null,
         segments: send.status?.system_send?.segments?.length ? send.status.system_send.segments
           : frame ? [{ type: "frame" as const, kind: (frame.attrs.from === "cli" ? "system" : frame.attrs.from) as FrameKind, from: frame.attrs.from, attrs: frame.attrs, body: frame.body,
             tip: frame.content.slice(frame.body.length).match(/<tip>([\s\S]*?)<\/tip>/)?.[1] ?? null }] : send.segments,
