@@ -13,6 +13,7 @@ import { BusyState } from "../shared/BusyState";
 import type { Tab } from "../../lib/types";
 import { useComposerBackgroundWorkStatus } from "./ComposerBackgroundWorkContext";
 import { backgroundOwnsTool } from "./composerBackgroundWorkModel";
+import { t } from "../../i18n";
 
 import type { TabActivity } from "../../lib/tabActivity";
 export type { AgentState } from "../../lib/tabActivity";
@@ -105,7 +106,7 @@ export const AgentStateIndicator = memo(function AgentStateIndicator({
   // In the composer's dim strip, still dots beside "Last turn" read as busy, so a resting strip shows the label alone.
   const restingWithoutLabel = (!animated && activity.kind !== "starting" && (!status || identityElsewhere)) || activity.kind === "failed";
   const recoveringTip = silentRecovering
-    ? `Recovering session (${restore.attempt} of ${restore.limit})`
+    ? t("Recovering session ({attempt} of {limit})", { attempt: restore.attempt, limit: restore.limit })
     : undefined;
   const dots = silentRecovering
     ? (
@@ -120,7 +121,7 @@ export const AgentStateIndicator = memo(function AgentStateIndicator({
       : !showActivity || compacting || (!dotsOnly && restingWithoutLabel) ? null : (
         <span data-testid="agent-activity-slot" className="inline-flex w-6 shrink-0 items-center justify-center">
           {activity.kind === "starting"
-            ? <TabLoadingIndicator label={tab ? tabStartingLabel(tab) : "Agent starting"} compact />
+            ? <TabLoadingIndicator label={tab ? tabStartingLabel(tab) : t("Agent starting")} compact />
             : <ActivityDots
               data-testid="agent-activity-dots"
               size="small"
@@ -141,7 +142,7 @@ export const AgentStateIndicator = memo(function AgentStateIndicator({
       data-agent-phase={phase}
       role="status"
       aria-live="polite"
-      aria-label={silentRecovering ? "Recovering session" : dotsOnly ? "Agent working" : text ? `Agent ${text}` : "Agent idle"}
+      aria-label={silentRecovering ? t("Recovering session") : dotsOnly ? t("Agent working") : text ? t("Agent {text}", { text }) : t("Agent idle")}
       title={silentRecovering ? recoveringTip : dotsOnly ? [detail, status].filter(Boolean).join(" · ") || undefined : undefined}
     >
       {identityElsewhere || (renderIdentity && identity) ? (
@@ -185,7 +186,7 @@ export const AgentStateIndicator = memo(function AgentStateIndicator({
           tabIndex={stoppable ? undefined : -1}
           className={`ct-agent-stop shrink-0 inline-flex items-center gap-1.5 px-2.5 py-0.5 text-xs font-medium${stoppable ? "" : " invisible"}`}
           aria-label="Stop the agent"
-          title={stoppable ? "Stop the agent" : undefined}
+          title={stoppable ? t("Stop the agent") : undefined}
         >
           <Square size={9} strokeWidth={0} fill="currentColor" aria-hidden />
           <span className="ct-agent-stop__label">Stop</span>
