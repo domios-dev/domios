@@ -36,7 +36,6 @@ import { ThreadRevertConfirmation } from "./ThreadRevertConfirmation";
 import { forkableTurnEnds, validateMessageForkRequest } from "./messageForkModel";
 import { AskRow, OutboundReportRow, type ChatTranscriptRowContext } from "./ChatTranscriptRow";
 import { MountedChatRows } from "./MountedChatRows";
-import { DetachedUnresolvedSends } from "./DetachedUnresolvedSends";
 import { composerRunningTool, projectChatTranscriptActivity, supportsChatTranscriptActivity } from "./chatTranscriptActivity";
 import { latestFailedToolCallId as findLatestFailedToolCallId, latestTurnStopNoticeId, submitTurnContinuation, submitUserText } from "./chatTurnTail";
 import { CompactToolRowsProvider, LocalArtifactScope } from "@codeterm/chat-ui";
@@ -287,7 +286,7 @@ function TabSessionChatBody({
     attachmentState,
     snapshotReady,
     transcriptUnavailable,
-    allMessages, documentAttachmentNames, enrichedMessages, detachedUnresolvedEntries, hasHiddenOlder, evictedOlder,
+    allMessages, documentAttachmentNames, enrichedMessages, hasHiddenOlder, evictedOlder,
     olderMessageLabel, olderProgressLabel,
     newerMessageCount,
     hasNewerMessages,
@@ -403,9 +402,11 @@ function TabSessionChatBody({
     hasBoundSession,
     attachmentState,
     attachmentPaused: remoteChat.blocked,
+    unavailable: transcriptUnavailable,
+    hostStatuses,
     localFirstTurnSends: firstTurnReady ? localFirstTurnSends : [],
     undelivered,
-  }), [hasBoundSession, attachmentState, remoteChat.blocked, firstTurnReady, localFirstTurnSends, undelivered]);
+  }), [hasBoundSession, attachmentState, remoteChat.blocked, transcriptUnavailable, hostStatuses, firstTurnReady, localFirstTurnSends, undelivered]);
   const setupView = showRemoteState ? CHAT_BODY_NONE : runtimeUnavailable && snapshotReady && !tabLock.locked && attachmentState !== "failed" && bootSetupView.kind !== "launch_failed" ? CHAT_BODY_NONE : chatBodyView({
     restoreLoadRefused,
     firstTurnReady,
@@ -1125,7 +1126,6 @@ function TabSessionChatBody({
         />
         </div>
         <div ref={mountedWindow.bottomSpacerRef} aria-hidden="true" />
-        {!closedChatReadOnly && <DetachedUnresolvedSends entries={detachedUnresolvedEntries} deliverySends={deliverySends} claimedSendIds={queue.claimed} hostStatuses={hostStatuses} autoResendEnabled={autoResendEnabled} currentRecipient={currentRecipient} lastStopAt={lastStopAt} rowContext={rowContext} />}
         {!closedChatReadOnly && runtime.questions.map((item) => <RuntimeQuestionCard key={JSON.stringify([tab?.session_binding_nonce, item.threadId, item.itemId])} tabId={tabId} item={item} onReceipt={observeChatSendStatus} />)}
         {!closedChatReadOnly && promptPart && <ChatMessageRow
           msg={{ id: promptPart.id, type: "assistant", content: promptPart.prompt.question }}

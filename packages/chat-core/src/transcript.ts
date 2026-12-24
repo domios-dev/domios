@@ -4,7 +4,7 @@ import { projectTranscriptParts } from "./messageParts";
 import { placePendingSends } from "./sendPlacement";
 import { placeQueuedRows } from "./queuedPlacement";
 import { inServerOrder, mergeBatchesById, mergeById, reconcileRow, type ReconcileMode } from "./merge";
-import { matchesMatchedRow, reconcileSends, type ChatSend, type SendEcho, type UnloadedHistoryWindow } from "./sendOrder";
+import { matchesMatchedRow, reconcileSends, sendIsPositivelyOutside, type ChatSend, type SendEcho, type UnloadedHistoryWindow } from "./sendOrder";
 import { timestampMs } from "./time";
 import { orderTimelineItems } from "./timelineOrder";
 import { isRoutedInput, orderTiedRoutes } from "./routedPresentation";
@@ -1060,10 +1060,8 @@ export interface TranscriptProjection {
   pending: ChatSend[];
   /** Echo identity of every send reconciled against this transcript. */
   echoes: Map<string, SendEcho>;
-  /** Sends whose exact record lies in older history this window has not loaded. */
+  /** Sends whose exact record or history position lies outside this loaded window. */
   outside: ReadonlySet<string>;
-  /** Unresolved pending sends (failed/uncertain) belonging to an unloaded page or epoch. */
-  detachedUnresolved: ReadonlySet<string>;
 }
 
 function finiteTimeMs(value: number | undefined): number | null {
@@ -1155,23 +1153,28 @@ export function projectTranscript(
       for (const row of segment.rows) rowStarts.set(row.id, Math.min(rowStarts.get(row.id) ?? Infinity, segment.range.start));
     }
   }
+  const unloadedWindow = sends.length > 0 ? unloadedHistoryWindow(state, committedRows) : null;
   const unplaced = unplacedLiveRows(state, routedTwins);
-  const unsettled = sends.filter(send => send.delivered !== true || send.unconfirmed === true);
+  const keepUnplaced = unplaced.size === 0 ? [] : sends.filter(send =>
+    send.held === true
+    || (!send.routed && (send.delivered !== true || send.unconfirmed === true)
+      && !sendIsPositivelyOutside(send, state.authority, committedRows, unloadedWindow)),
+  );
   const hiddenByWindow = (row: NormalizedChatMessage) => unplaced.has(providerSlots.get(row.id) ?? row.id)
-    && !unsettled.some(send => row.id === send.id || row.id === send.hostSendId
+    && !keepUnplaced.some(send => row.id === send.id || row.id === send.hostSendId
       || (send.correlationId != null && row.correlationId === send.correlationId)
       || (send.matchedRow != null && matchesMatchedRow(row, send.matchedRow)));
   // Match every claim before filtering so a hidden echo still settles its bubble.
-  const { echoes, pending, outside, detachedUnresolved } = sends.length > 0
-    ? reconcileSends(sends, committedRows, state.authority, rowStarts, unloadedHistoryWindow(state, committedRows), hiddenByWindow)
-    : { echoes: new Map<string, SendEcho>(), pending: [] as ChatSend[], outside: new Set<string>(), detachedUnresolved: new Set<string>() };
+  const { echoes, pending, outside } = sends.length > 0
+    ? reconcileSends(sends, committedRows, state.authority, rowStarts, unloadedWindow, hiddenByWindow)
+    : { echoes: new Map<string, SendEcho>(), pending: [] as ChatSend[], outside: new Set<string>() };
   const shownRows = unplaced.size === 0 ? committedRows : committedRows.filter(row => !hiddenByWindow(row));
   const orderedCommittedRows = order === "source"
     ? shownRows
     : (shownRows === loadedRows ? transcriptRows(state, order) : orderTimelineItems(shownRows));
   const projectedCommittedRows = projectTranscriptParts(orderedCommittedRows, sends, sourceSession);
   if (order === "source") {
-    const projection = { rows: placePendingSends(orderTiedRoutes(projectedCommittedRows), pending), pending, echoes, outside, detachedUnresolved };
+    const projection = { rows: placePendingSends(orderTiedRoutes(projectedCommittedRows), pending), pending, echoes, outside };
     rememberTranscriptProjection(state, sends, order, projection);
     return projection;
   }
@@ -1184,7 +1187,7 @@ export function projectTranscript(
   const orderedRows = placeQueuedRows(projectedCommittedRows, row => ownInput(row) && (
     structuredWindow || row.runtimeSourceItemId != null || structuredItems.has(row.id)
   ));
-  const projection = { rows: placePendingSends(orderTiedRoutes(orderedRows), pending), pending, echoes, outside, detachedUnresolved };
+  const projection = { rows: placePendingSends(orderTiedRoutes(orderedRows), pending), pending, echoes, outside };
   rememberTranscriptProjection(state, sends, order, projection);
   return projection;
 }

@@ -1,6 +1,6 @@
 import type { NormalizedChatMessage } from "@codeterm/chat-core";
 import type { ChatAttachmentState, ChatUnavailableReason } from "./chatSessionAuthority";
-import { deliveryState, type DeliverySend } from "./chatDeliveryModel";
+import { QUEUED_IN_TURN, deliveryState, waitsOnHost, type DeliverySend, type HostSendLedger } from "./chatDeliveryModel";
 import { isLocalSendRow } from "./firstTurnLocalRows";
 import { placeOutboundReports, type OutboundReportPlacement } from "./outboundReportPlacement";
 
@@ -76,6 +76,8 @@ type PreSnapshotDelivery = {
   hasBoundSession: boolean;
   attachmentState: ChatAttachmentState;
   attachmentPaused: boolean;
+  unavailable?: ChatUnavailableReason | null;
+  hostStatuses?: HostSendLedger;
   localFirstTurnSends: readonly DeliverySend[];
   undelivered: readonly DeliverySend[];
 };
@@ -84,19 +86,29 @@ function initialAttachmentPending(state: ChatAttachmentState | undefined): boole
   return state === undefined || state === "idle" || state === "attaching";
 }
 
-function waitsForTranscript(send: DeliverySend): boolean {
+function isActiveHostQueue(send: DeliverySend, ledger?: HostSendLedger): boolean {
+  if (waitsOnHost(send, ledger)) return true;
+  return send.status?.state === "written" && send.status.pending_reason === QUEUED_IN_TURN
+    && (ledger === undefined || ledger.get(send.status.send_id)?.state === "written");
+}
+
+function waitsForTranscript(send: DeliverySend, ledger?: HostSendLedger): boolean {
   if (!send.restored) return false;
-  const state = deliveryState(send);
-  return state !== "failed" && state !== "queued";
+  return !isActiveHostQueue(send, ledger);
 }
 
 export function preSnapshotDeliverySends(facts: PreSnapshotDelivery): readonly DeliverySend[] {
   const firstTurn = facts.localFirstTurnSends.filter(send => !send.restored && deliveryState(send) === "delivered");
   const sends = firstTurn.length ? [...facts.undelivered, ...firstTurn] : facts.undelivered;
-  const waitingForHistory = facts.hasBoundSession && initialAttachmentPending(facts.attachmentState) && !facts.attachmentPaused;
+  const loadFailed = facts.attachmentState === "failed" || facts.unavailable != null;
+  const waitingForHistory = !facts.attachmentPaused && (
+    loadFailed || (facts.hasBoundSession && initialAttachmentPending(facts.attachmentState))
+  );
 
   // Runtime and setup notices can coexist with an in-flight history read.
-  return waitingForHistory && sends.some(waitsForTranscript) ? sends.filter(send => !waitsForTranscript(send)) : sends;
+  return waitingForHistory && sends.some(send => waitsForTranscript(send, facts.hostStatuses))
+    ? sends.filter(send => !waitsForTranscript(send, facts.hostStatuses))
+    : sends;
 }
 
 export function chatRowVisible(
