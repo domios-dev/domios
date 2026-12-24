@@ -384,11 +384,11 @@ fn local_image_paths_capability_populates_path_only_image_descriptors_from_envel
         second = second,
     );
 
-    let codex_input = super::prepare_turn_input(super::turn_input(&digest), true).unwrap();
-    assert_eq!(codex_input.text, digest);
-    assert!(codex_input.text.contains(&vanished));
+    let path_input = super::prepare_turn_input(super::turn_input(&digest), true).unwrap();
+    assert_eq!(path_input.text, digest);
+    assert!(path_input.text.contains(&vanished));
     assert_eq!(
-        codex_input.attachments,
+        path_input.attachments,
         vec![
             ChatAttachment {
                 id: format!("attachment:{cyrillic}"),
@@ -417,10 +417,13 @@ fn local_image_paths_capability_populates_path_only_image_descriptors_from_envel
         let claim = ClaimedSend {
             send_id: "send-digest".into(),
             thread_id: "own".into(),
-            input: codex_input.clone(),
+            input: path_input.clone(),
         };
-        let op = super::submit_operation(&context, "own", "send-digest", codex_input.clone());
-        let RuntimeOperation::SubmitTurn { input: op_input, .. } = op else {
+        let op = super::submit_operation(&context, "own", "send-digest", path_input.clone());
+        let RuntimeOperation::SubmitTurn {
+            input: op_input, ..
+        } = op
+        else {
             panic!("expected SubmitTurn");
         };
         assert_eq!(claim.input.attachments, op_input.attachments);
@@ -500,12 +503,12 @@ fn local_image_paths_capability_populates_path_only_image_descriptors_from_envel
     );
 
     // 4. Data-only image attachment stages to chat bucket and then populates a path-only descriptor.
-    let raw_png = b"\x89PNG\r\n\x1a\ncodex-staged";
+    let raw_png = b"\x89PNG\r\n\x1a\nstaged-picture";
     let staged = super::prepare_turn_input(
         TurnInput {
             text: "from phone".into(),
             attachments: vec![ChatAttachment {
-                id: "paste-codex".into(),
+                id: "paste-picture".into(),
                 mime_type: "image/png".into(),
                 data: Some(BASE64_STANDARD.encode(raw_png)),
                 url: None,
