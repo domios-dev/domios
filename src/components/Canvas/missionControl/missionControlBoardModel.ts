@@ -1,5 +1,6 @@
 import { curatorPresentation } from "./missionControlEventPresentation";
 import { formatDuration } from "../../../lib/timeLabels";
+import { getLocale, t, tp } from "../../../i18n";
 // Pure reading of the stored Mission Control projection. Nothing here opens a
 // session log, parses note prose, or invents a figure the contract does not carry.
 
@@ -96,7 +97,9 @@ const STRONG_KINDS = new Set(["planning", "review", "decision", "gate", "inciden
 export function eventKindLabel(kind: string, declared: readonly MilestoneKind[] = []): string {
   const declaredLabel = declared.find((entry) => entry.key === kind)?.label?.trim();
   if (declaredLabel) return declaredLabel;
-  return KIND_LABELS[kind] ?? kind.replace(/[_-]+/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
+  const known = KIND_LABELS[kind];
+  if (known) return t(known);
+  return kind.replace(/[_-]+/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
 export interface EventRow {
@@ -133,10 +136,10 @@ function startOfLocalDay(ts: number): number {
 /** "Today", "Yesterday", else a short local date that names the year only when it is not this one. */
 export function formatDayLabel(ts: number, now: number): string {
   const days = Math.round((startOfLocalDay(now) - startOfLocalDay(ts)) / DAY_MS);
-  if (days === 0) return "Today";
-  if (days === 1) return "Yesterday";
+  if (days === 0) return t("Today");
+  if (days === 1) return t("Yesterday");
   const sameYear = new Date(ts).getFullYear() === new Date(now).getFullYear();
-  return new Date(ts).toLocaleDateString("en-US", {
+  return new Date(ts).toLocaleDateString(getLocale() === "ru" ? "ru-RU" : "en-US", {
     month: "short",
     day: "numeric",
     ...(sameYear ? {} : { year: "numeric" }),
@@ -189,7 +192,7 @@ function eventRow(event: PlanEvent, index: number, declared: readonly MilestoneK
     expandable: preview !== body || (event.linked_tasks?.length ?? 0) > EVENT_LINKED_TASKS_PREVIEW,
     runLabel:
       event.count > 1
-        ? `×${event.count}, ${formatClock(event.ts)} to ${formatClock(event.last_ts)}`
+        ? t("×{count}, {start} to {end}", { count: event.count, start: formatClock(event.ts), end: formatClock(event.last_ts) })
         : null,
   };
 }
@@ -286,8 +289,8 @@ export function splitRefs(text: string): RefPart[] {
 }
 
 export function eventLogCaption(log: EventLog): string {
-  const events = formatCountOf(log.recorded_events, "event", "events");
-  return log.truncated ? `latest of ${events}` : events;
+  const events = tp("{count} event", "{count} events", log.recorded_events);
+  return log.truncated ? t("latest of {events}", { events }) : events;
 }
 
 /** One thing waiting on the owner: an open decision gate or a review held for a decision. */
@@ -312,10 +315,10 @@ export function needsYouItems(held: HeldForDecision): NeedsYouItem[] {
     tabId: gate.tab_id,
     title: eventPreview(gate.question),
     facts: [
-      "decision gate",
-      `waiting ${formatDuration(gate.age_ms)}`,
+      t("decision gate"),
+      t("waiting {duration}", { duration: formatDuration(gate.age_ms) }),
       ...(gate.blocking_task_count > 0
-        ? [`blocks ${formatCountOf(gate.blocking_task_count, "task", "tasks")}`]
+        ? [t("blocks {tasks}", { tasks: tp("{count} task", "{count} tasks", gate.blocking_task_count) })]
         : []),
     ],
   }));
@@ -326,9 +329,9 @@ export function needsYouItems(held: HeldForDecision): NeedsYouItem[] {
     tabId: null,
     title: review.name,
     facts: [
-      "review held",
-      ...(review.age_ms == null ? [] : [`waiting ${formatDuration(review.age_ms)}`]),
-      formatCountOf(review.verdicts, "verdict", "verdicts"),
+      t("review held"),
+      ...(review.age_ms == null ? [] : [t("waiting {duration}", { duration: formatDuration(review.age_ms) })]),
+      tp("{count} verdict", "{count} verdicts", review.verdicts),
     ],
   }));
   return [...gates, ...reviews];
@@ -383,7 +386,7 @@ export function modelSpendRows(spend: MissionControlSpend, catalogue: ModelDispl
       provider.models.map((model, index) => ({
         key: `${provider.provider}-${model.model ?? `unassigned-${index}`}`,
         label: model.model == null
-          ? UNASSIGNED_MODEL_LABEL
+          ? t(UNASSIGNED_MODEL_LABEL)
           : resolveModelDisplayName(catalogue, provider.provider, model.model),
         unassigned: model.model == null,
         tone,
@@ -430,8 +433,8 @@ export function spendNotRecordingCopy(
   reason: KpiNotRecordingReason | null,
   enableSetting: string | null = null,
 ): string {
-  if (reason === "disabled" && enableSetting) return `not recording, enable ${enableSetting}`;
-  return reason ? SPEND_NOT_RECORDING_COPY[reason] : SPEND_NOT_RECORDING_COPY.not_read;
+  if (reason === "disabled" && enableSetting) return t("not recording, enable {setting}", { setting: enableSetting });
+  return t(reason ? SPEND_NOT_RECORDING_COPY[reason] : SPEND_NOT_RECORDING_COPY.not_read);
 }
 
 export function spendReading(spend: MissionControlSpend): SpendReading {
@@ -448,7 +451,7 @@ export function spendReading(spend: MissionControlSpend): SpendReading {
   return {
     recording,
     note,
-    emptyCopy: groups.length === 0 ? note ?? SPEND_NOT_RECORDING_COPY.no_rows_for_plan : null,
+    emptyCopy: groups.length === 0 ? note ?? t(SPEND_NOT_RECORDING_COPY.no_rows_for_plan) : null,
     groups,
   };
 }
@@ -502,7 +505,7 @@ export interface ProgressReading {
 }
 
 export function progressReading(counts: PlanTaskCounts): ProgressReading {
-  const labels = new Map<TaskStatusKey, string>(TASK_STATUS_FIELDS.map((status) => [status.key, status.label]));
+  const labels = new Map<TaskStatusKey, string>(TASK_STATUS_FIELDS.map((status) => [status.key, t(status.label)]));
   return {
     total: counts.total,
     segments: PROGRESS_BAR_ORDER.map((key) => ({ key, label: labels.get(key) ?? key, count: counts[key] })).filter(
@@ -515,15 +518,15 @@ export function progressReading(counts: PlanTaskCounts): ProgressReading {
 }
 
 export function doneCaption({ part, whole, percent }: ProgressRatio): string {
-  if (whole === 0) return "no tasks yet";
-  if (percent !== null) return `${formatCount(part)} of ${formatCount(whole)}`;
-  if (part === whole) return "all done";
-  if (part === 0) return "just started";
-  return `${formatCount(whole - part)} to go`;
+  if (whole === 0) return t("no tasks yet");
+  if (percent !== null) return t("{part} of {whole}", { part: formatCount(part), whole: formatCount(whole) });
+  if (part === whole) return t("all done");
+  if (part === 0) return t("just started");
+  return t("{remaining} to go", { remaining: formatCount(whole - part) });
 }
 
 export function openCaption(open: number): string {
-  return open === 0 ? "nothing open" : `of ${formatCount(open)} open`;
+  return open === 0 ? t("nothing open") : t("of {count} open", { count: formatCount(open) });
 }
 
 /** A plan's goal statement when it has one; the title always names the plan. */
@@ -532,5 +535,5 @@ export function planGoal(plan: { goal?: { vector: string } | null }): string | n
 }
 
 export function formatPlanDate(ms: number): string {
-  return new Date(ms).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  return new Date(ms).toLocaleDateString(getLocale() === "ru" ? "ru-RU" : "en-US", { month: "short", day: "numeric" });
 }

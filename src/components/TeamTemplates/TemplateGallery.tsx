@@ -1,4 +1,5 @@
 import { useId, useRef, useState, type RefObject } from "react";
+import { t } from "../../i18n";
 import { Loader2 } from "lucide-react";
 import { BackPill } from "../shared/BackPill";
 import { BusySpinner } from "../shared/BusyState";
@@ -62,16 +63,16 @@ function TemplateCard({ summary, selected, current, status, confirming, choice, 
   const ready = status?.kind === "ready";
   const blocked = status?.kind === "refused";
   const failure = status && status.kind !== "ready" ? status.reason : null;
-  const reason = failure ? [failure.message, ...failure.reasons].join(" ") : !ready ? "Checking…" : undefined;
+  const reason = failure ? [failure.message, ...failure.reasons].join(" ") : !ready ? t("Checking…") : undefined;
   const cardRef = useSelectedTemplateCard(selected && !confirming, reason);
   const source = templateSource(summary);
   // Built-in and Mine read plainly; a team from someone else or a channel says where it came from on its card.
   const showSource = source.unverified || source.filter === "friends" || source.filter === "channels";
   const [placement, setPlacement] = useState<"bottom-end" | "top-end">("bottom-end");
   const menuItems = [
-    ...(source.exportable ? [{ label: "Export…", onClick: () => onExport(summary) }] : []),
-    ...(source.owned ? [{ label: "Share to Neighborhood…", onClick: () => onExport(summary, true) }] : []),
-    ...(source.deletable ? [{ label: "Delete", onClick: onDelete }] : []),
+    ...(source.exportable ? [{ label: t("Export…"), onClick: () => onExport(summary) }] : []),
+    ...(source.owned ? [{ label: t("Share to Neighborhood…"), onClick: () => onExport(summary, true) }] : []),
+    ...(source.deletable ? [{ label: t("Delete"), onClick: onDelete }] : []),
   ];
   const placeMenu = (trigger: HTMLElement) => {
     const below = (footerRef.current?.getBoundingClientRect().top ?? window.innerHeight) - trigger.getBoundingClientRect().bottom;
@@ -79,9 +80,9 @@ function TemplateCard({ summary, selected, current, status, confirming, choice, 
   };
   if (confirming) {
     return (
-      <li role="group" aria-label={`Delete ${title}`} className="template-gallery-card flex flex-wrap items-center gap-2 px-3 py-2.5 text-[12px]" data-testid="template-delete-confirm">
+      <li role="group" aria-label={t("Delete {title}", { title })} className="template-gallery-card flex flex-wrap items-center gap-2 px-3 py-2.5 text-[12px]" data-testid="template-delete-confirm">
         <span className="min-w-0 flex-1">
-          <span className="block font-medium">Delete {title}?</span>
+          <span className="block font-medium">{t("Delete {title}?", { title })}</span>
           <span className="block text-[11px] text-[var(--ct-muted-fg)]">Teams already started keep running.</span>
         </span>
         <Button variant="ghost" className="text-xs" autoFocus onClick={onCancelDelete}>Cancel</Button>
@@ -125,14 +126,14 @@ function TemplateCard({ summary, selected, current, status, confirming, choice, 
           </span>}
           {status && !ready && <span className={`text-[11px] ${blocked ? "text-[var(--ct-red)]" : "text-[var(--ct-muted-fg)]"}`}
             title={reason} data-testid={blocked ? "template-card-blocked" : undefined}>
-            {blocked ? "Can't start" : "Unavailable"}
+            {blocked ? t("Can't start") : t("Unavailable")}
           </span>}
           {reason && <span id={reasonId} className="sr-only">{reason}</span>}
           {summary.provenance !== "builtin" && menuItems.length > 0 && (
             <span className="inline-flex" onPointerDownCapture={(event) => placeMenu(event.currentTarget)}
               onKeyDownCapture={(event) => placeMenu(event.currentTarget)}>
-              <DropdownMenu menuLabel={`${title} actions`} placement={placement} items={menuItems}
-                trigger={<Button variant="icon" aria-label={`More actions for ${title}`} aria-haspopup="menu"><KebabGlyph /></Button>} />
+              <DropdownMenu menuLabel={t("{title} actions", { title })} placement={placement} items={menuItems}
+                trigger={<Button variant="icon" aria-label={t("More actions for {title}", { title })} aria-haspopup="menu"><KebabGlyph /></Button>} />
             </span>
           )}
         </div>
@@ -154,10 +155,10 @@ function OpenPackage({ choice }: { choice: TeamTemplateChoice }) {
   const link = "text-[var(--ct-accent)] hover:underline";
   if (nativeBridge.dialogs) {
     const openFile = async () => {
-      const picked = await nativeBridge.dialogs?.open({ multiple: false, directory: false, filters: [{ name: "Team package", extensions: ["team", "yaml", "yml"] }] });
+      const picked = await nativeBridge.dialogs?.open({ multiple: false, directory: false, filters: [{ name: t("Team package"), extensions: ["team", "yaml", "yml"] }] });
       if (typeof picked === "string") choice.importPath(picked);
     };
-    return <>, or <button type="button" className={link} onClick={() => { void openFile(); }}>open one</button></>;
+    return <>{t(", or")} <button type="button" className={link} onClick={() => { void openFile(); }}>{t("open one")}</button></>;
   }
   const pickFolder = async (files: readonly File[]) => {
     if (files.length === 0) return;
@@ -170,8 +171,8 @@ function OpenPackage({ choice }: { choice: TeamTemplateChoice }) {
     choice.importUpload(new Blob([zip.buffer as ArrayBuffer], { type: "application/zip" }), `${folder}.team`);
   };
   return <>
-    , or <button type="button" className={link} onClick={() => fileRef.current?.click()}>open one</button>
-    {" "}or a <button type="button" className={link} onClick={() => folderRef.current?.click()}>folder</button>
+    {t(", or")} <button type="button" className={link} onClick={() => fileRef.current?.click()}>{t("open one")}</button>
+    {" "}{t("or a")} <button type="button" className={link} onClick={() => folderRef.current?.click()}>{t("folder")}</button>
     <input ref={fileRef} type="file" accept=".team,.yaml,.yml" hidden aria-label="Open a team package" data-testid="template-open-file"
       onChange={(event) => {
         const file = event.target.files?.[0];
@@ -198,7 +199,8 @@ export function TemplateGallery({ choice, onExport }: { choice: TeamTemplateChoi
   const footerRef = useRef<HTMLDivElement>(null);
   const { isDragOver } = useTauriFileDrop({ containerRef: zoneRef, onPaths: (paths) => paths[0] && choice.importPath(paths[0]), onError: choice.setNotice });
   const catalog = choice.catalog;
-  const filters = catalog?.templates.some((summary) => summary.provenance === "channel") ? [...FILTERS, CHANNELS_FILTER] : FILTERS;
+  const filters = (catalog?.templates.some((summary) => summary.provenance === "channel") ? [...FILTERS, CHANNELS_FILTER] : FILTERS)
+    .map((option) => ({ ...option, label: t(option.label) }));
   // Removing the last community channel takes its filter away; the gallery falls back to All.
   const filter = filters.some((option) => option.value === chosenFilter) ? chosenFilter : "all";
   const entries = galleryEntries(catalog?.templates ?? [], catalog?.recall ?? null, choice.defaultSummary, filter, query);
@@ -219,7 +221,7 @@ export function TemplateGallery({ choice, onExport }: { choice: TeamTemplateChoi
   return (
     <div className="flex flex-col gap-3" data-testid="template-gallery">
       <div className="flex items-center gap-2.5">
-        <BackPill label="the Team form" onBack={choice.backToForm} />
+        <BackPill label={t("the Team form")} onBack={choice.backToForm} />
         <h3 className="min-w-0 flex-1 truncate text-[14px] font-semibold text-[var(--ct-fg)] outline-none">Choose a team</h3>
         <button type="button" onClick={() => choice.openSettings("team-channels")} data-testid="template-more-teams"
           className="shrink-0 rounded px-1 text-[12px] text-[var(--ct-accent)] outline-none hover:underline focus-visible:ring-1 focus-visible:ring-[var(--ct-accent)]">
@@ -229,7 +231,7 @@ export function TemplateGallery({ choice, onExport }: { choice: TeamTemplateChoi
       <div className="flex flex-wrap items-center gap-2">
         <input type="search" aria-label="Search templates" placeholder="Search teams" value={query} onChange={(event) => setQuery(event.target.value)}
           className="min-w-[12rem] flex-1 rounded-full border border-[var(--ct-border)] bg-[var(--ct-bg)] px-3 py-1.5 text-[12px] outline-none focus-visible:border-[var(--ct-accent)]" />
-        <Segmented aria-label="Template source" value={filter} options={filters} onChange={setFilter} className="w-full sm:w-[23rem] sm:shrink-0" />
+        <Segmented aria-label={t("Template source")} value={filter} options={filters} onChange={setFilter} className="w-full sm:w-[23rem] sm:shrink-0" />
       </div>
       <div ref={zoneRef} className={`template-gallery-split ${isDragOver ? "is-drag-over" : ""}`} data-testid="template-drop-zone" data-drag-over={isDragOver || undefined}>
         {/* A fixed height, so the dialog keeps its size while the filter or the shown team changes. */}
@@ -241,7 +243,7 @@ export function TemplateGallery({ choice, onExport }: { choice: TeamTemplateChoi
               onConfirmDelete={() => { choice.remove(summary); setConfirming(null); }} />
           ))}
           {catalog && entries.length === 0 && <li className="grid flex-1 place-items-center px-6 text-center text-[12px] text-[var(--ct-muted-fg)]" data-testid="template-gallery-empty">
-            {query.trim() ? "No templates match." : EMPTY[filter]}
+            {query.trim() ? t("No templates match.") : t(EMPTY[filter])}
           </li>}
           {catalog?.error && <li className="text-[12px] text-[var(--ct-muted-fg)]">{catalog.error}</li>}
         </ul>
@@ -256,10 +258,10 @@ export function TemplateGallery({ choice, onExport }: { choice: TeamTemplateChoi
         <div ref={footerRef} data-invalid={choice.notice ? true : undefined} className={`min-w-0 flex-1 text-[12px] ${choice.notice ? "text-[var(--ct-red)]" : "text-[var(--ct-muted-fg)]"}`}>
           {choice.notice
             ? <span role="alert">{choice.notice}</span>
-            : <>Drop a <code>.team</code>, <code>.team.yaml</code> or folder on the list<OpenPackage choice={choice} /></>}
+            : <><span>{t("Drop a .team, .team.yaml or folder on the list")}</span><OpenPackage choice={choice} /></>}
         </div>
         {shown && <Button variant="primary" className="w-full text-xs sm:w-auto" data-testid="template-use" disabled={!usable} onClick={() => use(shown)}>
-          {isCurrent(shown) ? `Keep ${templateTitle(shown)}` : `Use ${templateTitle(shown)}`}
+          {isCurrent(shown) ? t("Keep {title}", { title: templateTitle(shown) }) : t("Use {title}", { title: templateTitle(shown) })}
         </Button>}
       </PinnedFooter>
     </div>

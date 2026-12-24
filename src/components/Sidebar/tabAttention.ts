@@ -5,6 +5,7 @@ import { isLiveAttention } from "../Notifications/attentionSurfaceModel";
 import { isAnswerUndeliverable } from "../../lib/notificationAnswer";
 import { asleepLabel } from "../../lib/tabSleep";
 import type { PlanControlLoop } from "../Canvas/planControlLoop";
+import { t } from "../../i18n";
 
 /** `requested`: an agent or automation asked to show the tab; only the owner moves a client to it. */
 export type TabAttentionKind = "requested" | "waiting" | "action_needed" | "failure";
@@ -60,8 +61,8 @@ export function tabAttentionByTab(tabs: Readonly<Record<string, Tab>>, statuses:
 }
 
 export function tabAttentionLabel(title: string, attention: TabAttention): string {
-  if (attention.kind === "requested") return `${title} asks you to open it`;
-  return `${title} needs your input: ${attention.reason}`;
+  if (attention.kind === "requested") return t("{title} asks you to open it", { title });
+  return t("{title} needs your input: {reason}", { title, reason: attention.reason });
 }
 
 export function attentionActions(notification: Notification | null) {
@@ -82,8 +83,8 @@ export function tabStatusMark(title: string, attention: TabAttention | null | un
     const label = tabAttentionLabel(title, attention);
     return { kind: "attention", label: attention.sleeping ? `${label} (${attention.sleepingLabel ?? "Asleep"})` : label, level: attention.kind };
   }
-  if (attention.sleeping) return { kind: "sleeping", label: attention.sleepingLabel ?? "Asleep" };
-  if (attention.starting) return { kind: "starting", label: `${title} ${attention.starting === "connecting" ? "waiting to connect" : "starting"}` };
+  if (attention.sleeping) return { kind: "sleeping", label: attention.sleepingLabel ?? t("Asleep") };
+  if (attention.starting) return { kind: "starting", label: attention.starting === "connecting" ? t("{title} waiting to connect", { title }) : t("{title} starting", { title }) };
   return null;
 }
 
@@ -109,17 +110,30 @@ export function mergeGroupAttention(groups: readonly (GroupAttention | null | un
   return groups.reduce<GroupAttention | null>((merged, group) => strongerGroup(merged, group ?? null), null);
 }
 
+function curatorSuspendedSidebarLabel(code: string): string {
+  const byCode: Record<string, string> = {
+    waiting_on_human: t("Curator suspended: waiting on your answer"),
+    reminders_disabled: t("Curator suspended: plan reminders disabled"),
+    paused: t("Curator suspended: plan paused"),
+    complete: t("Curator suspended: plan complete"),
+    no_active_team: t("Curator suspended: no active Team"),
+    archived: t("Curator suspended: plan archived"),
+  };
+  return Object.prototype.hasOwnProperty.call(byCode, code)
+    ? byCode[code]
+    : t("Curator suspended: {reason}", { reason: code.replace(/_/g, " ") });
+}
+
 export function curatorTabAttention(attention: TabAttention, loop: PlanControlLoop | undefined): TabAttention {
   if (!loop || loop.mode !== "curator") return attention;
   const base = { ...attention, sleeping: false, starting: loop.running ? null : attention.starting };
   if (loop.suspended_reason) return {
     ...base,
-    curatorSchedule: { kind: "suspended", label: loop.suspended_reason === "waiting_on_human"
-      ? "Curator suspended: waiting on your answer" : `Curator suspended: ${loop.suspended_reason.replace(/_/g, " ")}` },
+    curatorSchedule: { kind: "suspended", label: curatorSuspendedSidebarLabel(loop.suspended_reason) },
   };
   if (!loop.running && loop.next_at != null && !loop.fallback_reason) return {
     ...base, starting: null,
-    curatorSchedule: { kind: "scheduled", label: "Curator waiting for the next round" },
+    curatorSchedule: { kind: "scheduled", label: t("Curator waiting for the next round") },
   };
   return base;
 }

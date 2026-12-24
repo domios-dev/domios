@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { t } from "../../../i18n";
 import { AnchoredPopover } from "../../shared/AnchoredPopover";
 import type { MissionControlPlanView } from "./missionControlState";
 import type { ApiConfig } from "../../../lib/types";
@@ -43,7 +44,7 @@ export function NeedsYouPanel({
   return (
     <BoardPanel
       testId="mc-board-needs-you"
-      title="Needs you"
+      title={t("Needs you")}
       meta={onClear ? (
         <button
           type="button"
@@ -185,7 +186,7 @@ function PreviousPlansMenu({
         aria-controls={open ? menuId : undefined}
         onClick={() => setOpen((current) => !current)}
       >
-        Previous plans <span className="mc-board-plan-count">{formatCount(plans.length)}</span>
+        <span>Previous plans</span> <span className="mc-board-plan-count">{formatCount(plans.length)}</span>
       </button>
       <AnchoredPopover open={open} anchor={triggerRef} placement="top-start" onClose={dismiss}>
           <div
@@ -235,14 +236,14 @@ export function NoActivePlanCard({
   const listId = useId();
   const visible = showAll ? previousPlans : previousPlans.slice(0, PREVIOUS_PLANS_PREVIEW);
   return (
-    <BoardPanel testId="mc-board-plan" title="Plan">
+    <BoardPanel testId="mc-board-plan" title={t("Plan")}>
       <BoardPanelSection>
         <p data-testid="mc-board-plan-empty" className="mc-board-plan-heading">
           No active plan
         </p>
       </BoardPanelSection>
       {previousPlans.length > 0 && (
-        <BoardPanelSection testId="mc-board-previous-plans" label="Previous plans">
+        <BoardPanelSection testId="mc-board-previous-plans" label={t("Previous plans")}>
           <PreviousPlanList id={listId} plans={visible} onOpenPlan={onOpenPlan} />
           <ShowAll
             total={previousPlans.length}
@@ -282,7 +283,7 @@ export function PlanCard({
   return (
     <BoardPanel
       testId="mc-board-plan"
-      title="Plan"
+      title={t("Plan")}
     >
       <BoardPanelSection>
         {onOpenPlanView ? (
@@ -303,7 +304,7 @@ export function PlanCard({
         {draft && (
           <p className="mc-board-chips">
             <span data-testid="mc-board-plan-draft" data-planning-state={draft} className="mc-board-chip">
-              {`Draft · ${PLANNING_STATE_LABEL[draft]}`}
+              {t("Draft · {state}", { state: t(PLANNING_STATE_LABEL[draft]) })}
             </span>
           </p>
         )}

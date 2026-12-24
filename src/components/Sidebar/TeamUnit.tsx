@@ -23,6 +23,7 @@ import { groupOptionsByLabel } from "../../lib/optionGroups";
 import { SidebarDisclosure } from "./SidebarDisclosure";
 import { SidebarSectionHeader } from "./SidebarSectionHeader";
 import { mergeGroupAttention, type GroupAttention } from "./tabAttention";
+import { t, tp } from "../../i18n";
 import { AnchoredPopover } from "../shared/AnchoredPopover";
 import { WorkingIndicator } from "../shared/WorkingIndicator";
 import { KebabGlyph } from "../shared/RowMenuButton";
@@ -273,7 +274,7 @@ function TeamMenu({
                 pendingProviderFocus.current = selectedProvider.id;
                 setSelectedProviderId(null);
               }}>
-                <span className="ct-menu-row__icon"><ChevronLeft size={14} /></span> Back
+                <span className="ct-menu-row__icon"><ChevronLeft size={14} /></span> <span>Back</span>
               </button>
               <div className="ct-menu-caption">Choose model</div>
               {selectedProvider.available_models?.length ? (() => {
@@ -305,7 +306,7 @@ function TeamMenu({
                         <span
                           data-testid={`team-picker-model-${model.id}-usage`}
                           className="ml-auto shrink-0 text-[9px] tabular-nums text-[var(--ct-muted-fg)]"
-                          title={`${usage.messages} messages`}
+                          title={tp("{count} message", "{count} messages", usage.messages)}
                         >
                           {formatModelUsage(usage)}
                         </span>
@@ -350,7 +351,7 @@ function TeamMenu({
           ) : providerRole ? (
             <>
               <button type="button" role="menuitem" className="ct-menu-row ct-menu-back" onClick={() => setProviderRole(null)}>
-                <span className="ct-menu-row__icon"><ChevronLeft size={14} /></span> Back
+                <span className="ct-menu-row__icon"><ChevronLeft size={14} /></span> <span>Back</span>
               </button>
               <div className="ct-menu-caption">Choose agent</div>
               {providersLoading ? <div data-testid="team-picker-loading" role="status">Loading available harnesses…</div> : null}
@@ -380,7 +381,7 @@ function TeamMenu({
             </>
           ) : (
             <>
-              {onOpenPlan && <button className="ct-menu-row" type="button" role="menuitem" onClick={() => run(onOpenPlan)}><span className="ct-menu-row__icon"><ClipboardList size={14} /></span> Open Plan</button>}
+              {onOpenPlan && <button className="ct-menu-row" type="button" role="menuitem" onClick={() => run(onOpenPlan)}><span className="ct-menu-row__icon"><ClipboardList size={14} /></span> <span>Open Plan</span></button>}
               {(onRename || renameDisabledReason) && (
                 <button
                   className="ct-menu-row"
@@ -400,10 +401,12 @@ function TeamMenu({
                   </span>
                 </button>
               )}
-              {canSaveTemplate && teamName && <button className="ct-menu-row" type="button" role="menuitem" onClick={() => run(() => setSavingTemplate(true))}><span className="ct-menu-row__icon"><PackagePlus size={14} /></span> Save as template…</button>}
+              {canSaveTemplate && teamName && <button className="ct-menu-row" type="button" role="menuitem" onClick={() => run(() => setSavingTemplate(true))}><span className="ct-menu-row__icon"><PackagePlus size={14} /></span> <span>Save as template…</span></button>}
               {onAddMember && (addableRoles ?? (["orchestrator", "planner", "worker"] as const)).map((role) => (
                 <button className="ct-menu-row" type="button" role="menuitem" aria-haspopup="menu" key={role} onClick={() => setProviderRole(role)}>
-                  <span className="ct-menu-row__icon"><UserPlus size={14} /></span> Add {role} <ChevronRight size={14} className="ct-menu-row__chevron ml-auto" />
+                  <span className="ct-menu-row__icon"><UserPlus size={14} /></span>{" "}
+                  <span>{role === "orchestrator" ? t("Add orchestrator") : role === "planner" ? t("Add planner") : t("Add worker")}</span>{" "}
+                  <ChevronRight size={14} className="ct-menu-row__chevron ml-auto" />
                 </button>
               ))}
               {(onCloseTeam || closeTeamDisabledReason) && <>

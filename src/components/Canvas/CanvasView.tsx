@@ -1,4 +1,5 @@
 import { useProductViewEvent } from "../../hooks/useProductViewEvent";
+import { t } from "../../i18n";
 import { useCanvasStage, CANVAS_ZOOM_STEP } from "@codeterm/chat-ui/useCanvasStage";
 import type { PlanView as Plan, PlanSectionView as Section } from "./planProjection";
 import { returnToOrigin } from "../../lib/returnTo";
@@ -549,7 +550,7 @@ export function CanvasViewInner({
       buildSectionGroups(
         allNodes,
         lookups.taskById,
-        (_planId, sectionId) => sectionTitleById.get(sectionId) ?? (sectionId === "__unsectioned__" ? "Tasks" : sectionId),
+        (_planId, sectionId) => sectionTitleById.get(sectionId) ?? (sectionId === "__unsectioned__" ? t("Tasks") : sectionId),
         presenceBySection,
       ),
     [allNodes, lookups.taskById, sectionTitleById, presenceBySection],
@@ -804,8 +805,8 @@ export function CanvasViewInner({
           extras={<>
             <span data-testid="canvas-zoom-level">{Math.round(transform.scale * 100)}%</span>
             <button type="button" data-testid="canvas-zoom-reset" aria-label="Reset zoom" title="Reset zoom (100%)" className="ct-bar-pill" onClick={resetView}><RotateCcw size={14} aria-hidden="true" /></button>
-            <button type="button" data-testid="canvas-preset-overview" className="ct-bar-pill" onClick={overviewPreset}><LayoutGrid size={13} aria-hidden="true" />Overview</button>
-            <button type="button" data-testid="canvas-preset-read" className="ct-bar-pill" onClick={readPreset}><BookOpen size={13} aria-hidden="true" />Read</button>
+            <button type="button" data-testid="canvas-preset-overview" className="ct-bar-pill" onClick={overviewPreset}><LayoutGrid size={13} aria-hidden="true" /><span>Overview</span></button>
+            <button type="button" data-testid="canvas-preset-read" className="ct-bar-pill" onClick={readPreset}><BookOpen size={13} aria-hidden="true" /><span>Read</span></button>
             <button type="button" data-testid="canvas-minimap-toggle" aria-label="Toggle minimap" aria-pressed={minimapOn} className="ct-bar-pill" onClick={() => setMinimapOn((v) => !v)}><MapIcon size={14} aria-hidden="true" /></button>
           </>}
         />

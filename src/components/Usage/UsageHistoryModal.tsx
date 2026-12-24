@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { getLocale, t, tp } from "../../i18n";
 import { createPortal } from "react-dom";
 import { invoke } from "../../lib/bridge";
 import { RefreshCw, X, LineChart, Table as TableIcon } from "lucide-react";
@@ -106,7 +107,7 @@ export function UsageHistoryModal({ provider, accountId, onClose }: UsageHistory
     }
     if (range === "month") {
       const d = new Date();
-      return d.toLocaleDateString(undefined, { month: "long", year: "numeric" });
+      return d.toLocaleDateString(getLocale(), { month: "long", year: "numeric" });
     }
     return `${new Date().getFullYear()}`;
   }, [cycle.start, cycle.end, range]);
@@ -118,7 +119,7 @@ export function UsageHistoryModal({ provider, accountId, onClose }: UsageHistory
     <div className="ct-usage ct-usage-modal-overlay" onClick={onClose}>
       <div className="ct-usage-modal" onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
-          <h1>{getAgentDescriptor(provider)?.display_name ?? provider} usage</h1>
+          <h1>{t("{provider} usage", { provider: getAgentDescriptor(provider)?.display_name ?? provider })}</h1>
           <button type="button" className="close-btn" onClick={onClose} aria-label="Close">
             <X size={16} />
           </button>
@@ -140,21 +141,21 @@ export function UsageHistoryModal({ provider, accountId, onClose }: UsageHistory
                 aria-busy={refreshing}
               >
                 <RefreshCw />
-                {refreshing ? "Refreshing…" : "Refresh"}
+                {refreshing ? t("Refreshing…") : t("Refresh")}
               </button>
             </div>
           </div>
 
           <div className="ct-usage-summary">
             {summary.avgSession != null && (
-              <Stat label="avg session in samples" value={summary.avgSession} state={classify(summary.avgSession)} />
+              <Stat label={t("avg session in samples")} value={summary.avgSession} state={classify(summary.avgSession)} />
             )}
-            <Stat label="avg weekly in samples" value={summary.avgWeekly} state={classify(summary.avgWeekly)} />
-            <Stat label="weekly cycle high-water mark" value={currentPct} state={classify(currentPct)} />
+            <Stat label={t("avg weekly in samples")} value={summary.avgWeekly} state={classify(summary.avgWeekly)} />
+            <Stat label={t("weekly cycle high-water mark")} value={currentPct} state={classify(currentPct)} />
           </div>
 
           <UsageChart
-            title={range === "week" ? "% per day" : range === "month" ? "weekly peak %" : "monthly peak %"}
+            title={range === "week" ? t("% per day") : range === "month" ? t("weekly peak %") : t("monthly peak %")}
             color="var(--u-weekly)"
             buckets={buckets}
             showProjection={showProjection}
@@ -170,7 +171,7 @@ export function UsageHistoryModal({ provider, accountId, onClose }: UsageHistory
               <span>Recent samples</span>
             </div>
             <span style={{ fontFamily: "var(--u-font-mono)", fontSize: 10, color: "var(--ct-muted-fg)", letterSpacing: "0.06em" }}>
-              {summary.samples} samples
+              {tp("{count} sample", "{count} samples", summary.samples)}
             </span>
           </div>
           <UsageTable
@@ -181,7 +182,7 @@ export function UsageHistoryModal({ provider, accountId, onClose }: UsageHistory
             pageSize={sampleLimit}
           />
           <div className="ct-usage-foot-note">
-            last refresh {summary.latestAt ? formatRelative(Date.now(), summary.latestAt) : "—"}
+            {t("last refresh {when}", { when: summary.latestAt ? formatRelative(Date.now(), summary.latestAt) : "—" })}
           </div>
         </section>
       </div>
@@ -192,8 +193,14 @@ export function UsageHistoryModal({ provider, accountId, onClose }: UsageHistory
 }
 
 function formatRangeDate(ms: number): string {
-  return new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  return new Date(ms).toLocaleDateString(getLocale(), { month: "short", day: "numeric" });
 }
+
+const RANGE_LABELS: Record<Range, string> = {
+  week: "week",
+  month: "month",
+  year: "year",
+};
 
 function RangeTabs({ range, onChange }: { range: Range; onChange: (r: Range) => void }) {
   return (
@@ -207,7 +214,7 @@ function RangeTabs({ range, onChange }: { range: Range; onChange: (r: Range) => 
           className={range === r ? "active" : ""}
           onClick={() => onChange(r)}
         >
-          {r}
+          {t(RANGE_LABELS[r])}
         </button>
       ))}
     </div>

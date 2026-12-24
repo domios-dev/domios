@@ -1,4 +1,5 @@
 import type { PlanView as Plan } from "../planProjection";
+import { t } from "../../../i18n";
 import { RichMarkdown } from "@codeterm/chat-ui/MarkdownBody";
 import { latestRetrospective, showRetrospectiveBlock } from "./planRetrospective";
 
@@ -18,7 +19,7 @@ export function PlanRetrospectiveBlock({ plan }: PlanRetrospectiveBlockProps) {
         </div>
       ) : (
         <p data-testid="plan-retrospective-missing" className="plan-retrospective-missing">
-          No retrospective recorded yet. Write one with{" "}
+          {t("No retrospective recorded yet. Write one with")}{" "}
           <code>{`codeterm plan retrospective ${plan.id} --body "..."`}</code>.
         </p>
       )}

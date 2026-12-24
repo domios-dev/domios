@@ -1,4 +1,5 @@
 import type { PlanView as Plan, PlanTaskView as Task } from "../planProjection";
+import { t } from "../../../i18n";
 import type { Tab } from "../../../lib/types";
 import { flattenSections } from "../sectionRows";
 import { filterPlansForCanvas, planBelongsToWorkspace, type PlanFilterOpts } from "../planTabMatch";
@@ -131,7 +132,7 @@ function clean(value?: string | null): string | null {
 function ownerLabel(plan: Plan, tabs: Record<string, Tab>): string {
   const tabId = clean(plan.owner.tab_id);
   if (tabId && tabs[tabId]?.title) return tabs[tabId].title!.trim();
-  return clean(plan.owner.title) ?? (tabId ? tabId.slice(0, 8) : "Unassigned");
+  return clean(plan.owner.title) ?? (tabId ? tabId.slice(0, 8) : t("Unassigned"));
 }
 
 function plannerBinding(
@@ -140,13 +141,13 @@ function plannerBinding(
 ): { label: string | null; tabId: string | null } {
   const ref = plan.planner ?? null;
   if (!ref) return { label: null, tabId: null };
-  if (ref.kind === "waived") return { label: "Solo (waived)", tabId: null };
+  if (ref.kind === "waived") return { label: t("Solo (waived)"), tabId: null };
   const tabId = clean(ref.tab_id);
   const localTitle = tabId ? tabs[tabId]?.title?.trim() : undefined;
   if (localTitle) return { label: localTitle, tabId };
   const refTitle = clean(ref.title);
   if (refTitle) return { label: refTitle, tabId };
-  if (tabId) return { label: `${tabId.slice(0, 8)} (remote)`, tabId };
+  if (tabId) return { label: t("{id} (remote)", { id: tabId.slice(0, 8) }), tabId };
   return { label: null, tabId: null };
 }
 
@@ -289,13 +290,13 @@ function competitionBadge(
 
 function summaryStatusLabel(summary: PlanTaskBoardSummary): string {
   if (summary.status === TaskStatus.InReview && summary.review_stage === "qa") {
-    if (summary.qa_state === "running") return "In QA · running";
+    if (summary.qa_state === "running") return t("In QA · running");
     const position = summary.qa_queue_position ?? 0;
-    const base = position > 0 ? `In QA · queued #${position}` : "In QA · queued";
+    const base = position > 0 ? t("In QA · queued #{position}", { position }) : t("In QA · queued");
     const reason = summary.status_label?.trim();
     return reason ? `${base} — ${reason}` : base;
   }
-  return summary.status.replace(/_/g, " ");
+  return t(summary.status.replace(/_/g, " "));
 }
 
 function summaryLatestNote(text: string | null | undefined): string | null {
@@ -366,7 +367,7 @@ export function deriveBoardSpecSummary(
   const lead = flat[0]?.title?.trim() || null;
   return {
     specId,
-    title: lead ? `Spec · ${lead}` : "Specification",
+    title: lead ? t("Spec · {lead}", { lead }) : t("Specification"),
     sectionCount: flat.length,
     leadSection: lead,
   };
@@ -386,7 +387,7 @@ export function deriveBoardPlanSummary(plan: Plan, tabs: Record<string, Tab>): B
   }
   const planner = plannerBinding(plan, tabs);
   return {
-    title: plan.title.trim() || "Untitled plan",
+    title: plan.title.trim() || t("Untitled plan"),
     ownerLabel: ownerLabel(plan, tabs),
     ownerTabId: clean(plan.owner.tab_id),
     plannerLabel: planner.label,
@@ -424,7 +425,7 @@ export function groupTasksIntoColumns(
     });
     return {
       key: def.key,
-      label: def.label,
+      label: t(def.label),
       cards: tasks.map((task) => buildTaskCard(plan, task, tabs, exclusiveTabTasks, now)),
     };
   });

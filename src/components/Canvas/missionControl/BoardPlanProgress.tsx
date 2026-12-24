@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { t, tp } from "../../../i18n";
 import { AnimatedNumber } from "./AnimatedNumber";
 import {
   doneCaption,
@@ -56,29 +57,29 @@ export function PlanProgressStats({ progress, bounces }: { progress: ProgressRea
   return (
     <dl data-testid="mc-board-progress-stats" className="mc-board-progress-stats">
       <Stat
-        label="done"
+        label={t("done")}
         tone={progress.done.part === 0 ? "calm" : undefined}
         figure={<RatioFigure ratio={progress.done} testId="mc-board-done-amount" />}
         caption={doneCaption(progress.done)}
       />
       <Stat
-        label="blocked"
+        label={t("blocked")}
         tone={progress.blocked > 0 ? "danger" : "calm"}
         figure={<AnimatedNumber testId="mc-board-blocked-amount" value={progress.blocked} format={formatCount} />}
         caption={openCaption(progress.open)}
       />
       <Stat
-        label="first try"
+        label={t("first try")}
         tone={firstTry.whole === 0 ? "calm" : undefined}
         figure={<RatioFigure ratio={firstTry} testId="mc-board-done-first-try-amount" />}
         caption={
           firstTry.whole === 0 ? (
-            "no attempts yet"
+            t("no attempts yet")
           ) : bounced === 0 ? (
-            "none bounced"
+            t("none bounced")
           ) : (
-            <span title={`${formatCount(bounces.first_try_done)} of ${formatCount(bounces.total_attempts)} attempts done on the first try`}>
-              <span data-testid="mc-board-bounces-amount">{formatCount(bounced)}</span> bounced
+            <span title={t("{done} of {total} attempts done on the first try", { done: formatCount(bounces.first_try_done), total: formatCount(bounces.total_attempts) })}>
+              <span data-testid="mc-board-bounces-amount">{formatCount(bounced)}</span>{" "}<span>bounced</span>
             </span>
           )
         }
@@ -94,7 +95,7 @@ export function PlanProgressBar({ progress }: { progress: ProgressReading }) {
     <div data-testid="mc-board-task-statuses" className="mc-board-progress">
       <div
         role="img"
-        aria-label={progress.total === 0 ? "No tasks yet" : `${formatCount(progress.total)} tasks: ${summary}`}
+        aria-label={progress.total === 0 ? t("No tasks yet") : tp("{count} task: {summary}", "{count} tasks: {summary}", progress.total, { summary })}
         className="mc-board-progress-bar"
       >
         {progress.segments.length === 0 ? (

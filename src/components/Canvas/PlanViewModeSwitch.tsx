@@ -1,4 +1,5 @@
 import { X } from "lucide-react";
+import { t } from "../../i18n";
 import { Segmented, type SegmentedOption } from "../shared/Segmented";
 import { planViewModeLabel, type ActivePlanViewMode, type PlanViewMode } from "./planViewMode";
 import { usePresence, type PresenceMotion } from "./usePresence";
@@ -70,11 +71,11 @@ export function PlanViewModeSwitch({
           <div key={group.key} data-group={group.key} className="plan-view-modes__group-slot">
             <Segmented<ActivePlanViewMode>
               height={28}
-              aria-label={group.label}
+              aria-label={t(group.label)}
               data-testid={`plan-view-segmented-${group.key}`}
               className="plan-view-modes__segmented"
               value={activeInGroup}
-              options={group.options}
+              options={group.options.map((option) => ({ ...option, label: t(option.label) }))}
               onChange={onChange}
             />
           </div>
@@ -106,7 +107,7 @@ export function PlanViewModeSwitch({
             type="button"
             data-testid="plan-view-temporary-tab-close"
             aria-label={temporaryItem.closeLabel}
-            title={`${temporaryItem.closeLabel} (Esc)`}
+            title={t("{label} (Esc)", { label: temporaryItem.closeLabel })}
             className="plan-view-modes__close"
             onClick={temporaryItem.onClose}
           >

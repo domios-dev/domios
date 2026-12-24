@@ -1,4 +1,5 @@
 import type { PlanHudMetrics } from "./types";
+import { t } from "../../../i18n";
 
 interface PlanHudProps {
   planTitle: string;
@@ -23,11 +24,11 @@ export function PlanHud({ planTitle, goal, hud, compact }: PlanHudProps) {
           <div className="mc-progress-fill" style={{ width: `${hud.progressPct}%` }} />
         </div>
       </div>
-      <Metric label="Live lanes" value={hud.liveLanes} />
-      <Metric label="QA depth" value={hud.qaDepth} warn={hud.qaDepth > 3} />
-      <Metric label="Loops" value={hud.activeLoops} />
-      <Metric label="Compete" value={hud.competitiveAttempts} />
-      <Metric label="Cleanup debt" value={hud.cleanupDebt} warn={hud.cleanupDebt > 0} />
+      <Metric label={t("Live lanes")} value={hud.liveLanes} />
+      <Metric label={t("QA depth")} value={hud.qaDepth} warn={hud.qaDepth > 3} />
+      <Metric label={t("Loops")} value={hud.activeLoops} />
+      <Metric label={t("Compete")} value={hud.competitiveAttempts} />
+      <Metric label={t("Cleanup debt")} value={hud.cleanupDebt} warn={hud.cleanupDebt > 0} />
     </header>
   );
 }

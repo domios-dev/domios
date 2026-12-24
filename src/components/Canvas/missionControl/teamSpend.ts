@@ -1,4 +1,5 @@
 import { daemonFetch } from "../../../lib/webApi";
+import { t } from "../../../i18n";
 import { useEffect, useRef, useState } from "react";
 import { resolveModelDisplayName, type ModelDisplayCatalogue } from "../../../lib/agentModelName";
 import { listen, type UnlistenFn } from "../../../lib/bridge";
@@ -109,10 +110,10 @@ export const TEAM_SCOPE_CAPTION = "team";
 export function teamSpendNote(spend: TeamSpend): string | null {
   if (spend.state !== "not_recording") return null;
   if (spend.not_recording_reason === "disabled") {
-    return spend.enable_setting ? `not recording, enable ${spend.enable_setting}` : "not recording";
+    return spend.enable_setting ? t("not recording, enable {setting}", { setting: spend.enable_setting }) : t("not recording");
   }
-  if (spend.not_recording_reason === "ledger_unreadable") return "ledger unavailable";
-  if (spend.metric === "tokens" && spend.not_recording_reason === "no_rows_for_team") return "no usage reported";
+  if (spend.not_recording_reason === "ledger_unreadable") return t("ledger unavailable");
+  if (spend.metric === "tokens" && spend.not_recording_reason === "no_rows_for_team") return t("no usage reported");
   return null;
 }
 
@@ -193,7 +194,7 @@ function modelKey(provider: string | null, model: string | null): string {
 }
 
 function modelLabel(row: TeamSpendDaily, catalogue: ModelDisplayCatalogue): string {
-  return row.model == null ? UNASSIGNED_MODEL_LABEL : resolveModelDisplayName(catalogue, row.provider, row.model);
+  return row.model == null ? t(UNASSIGNED_MODEL_LABEL) : resolveModelDisplayName(catalogue, row.provider, row.model);
 }
 
 /** The team's models ranked by new input across its plans, with each one's share of the team's new input. */
@@ -287,7 +288,7 @@ export function teamTokensChart(spend: TeamSpend, byModel: boolean, catalogue: M
       ), 0);
     const segments = (byModel
       ? models.map((series) => ({ ...series, value: newInput(series.key) }))
-      : [{ ...NEW_INPUT_SERIES, value: newInput() }]
+      : [{ ...NEW_INPUT_SERIES, label: t(NEW_INPUT_SERIES.label), value: newInput() }]
     ).filter((segment) => segment.value > 0);
     return chartDay(key, segments, todayKey);
   });

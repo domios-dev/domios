@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { t } from "../../i18n";
 import { hasQuotaSample } from "./cycle";
 import { classify, type UsageSnapshot } from "../../types/usage";
 import { formatRelative } from "./format";
@@ -47,7 +48,7 @@ export function UsageTable({ rows, pageSize = 5, onLoadMore }: UsageTableProps) 
             type="button"
             onClick={onLoadMore ?? (() => setVisible((v) => v + pageSize))}
           >
-            Load more{hasMore && ` (${sorted.length - recent.length} remaining)`}
+            {hasMore ? t("Load more ({count} remaining)", { count: sorted.length - recent.length }) : t("Load more")}
           </button>
         </div>
       )}
@@ -62,7 +63,7 @@ function TableRow({ row, now, showSession }: { row: UsageSnapshot; now: number; 
       {showSession && <NumCell pct={row.session_pct} state={classify(row.session_pct)} />}
       <NumCell pct={row.weekly_pct} state={classify(row.weekly_pct)} />
       <td style={{ textAlign: "right" }}>
-        <span className="ct-usage-pill ok"><span className="d" />ok</span>
+        <span className="ct-usage-pill ok"><span className="d" /><span>ok</span></span>
       </td>
     </tr>
   );
@@ -99,7 +100,7 @@ export function usageFailureDetail(row: UsageSnapshot): string {
 }
 
 export function usageFailureLabel(row: UsageSnapshot): string {
-  return FAILURE_LABELS[usageFailureKind(row)] ?? "failed";
+  return t(FAILURE_LABELS[usageFailureKind(row)] ?? "failed");
 }
 
 function NumCell({ pct, state }: { pct: number | null; state: "neutral" | "warn" | "danger" }) {

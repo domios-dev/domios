@@ -1,4 +1,5 @@
 import { useId, useState } from "react";
+import { t } from "../../../i18n";
 import { AnimatedNumber } from "./AnimatedNumber";
 import { BoardPanel, BoardPanelSection, ShowAll } from "./BoardPanel";
 import { formatCompact } from "../../../lib/formatCompact";
@@ -26,14 +27,14 @@ export function ModelsCard({ spend = NO_MACHINE_SPEND, teamSpend = null }: { spe
   const tableId = useId();
   const visible = showAll ? rows : rows.slice(0, MODELS_PREVIEW);
   return (
-    <BoardPanel testId="mc-board-models" title="Models" meta={teamSpend ? TEAM_SCOPE_CAPTION : SPEND_SCOPE_CAPTION}>
+    <BoardPanel testId="mc-board-models" title={t("Models")} meta={t(teamSpend ? TEAM_SCOPE_CAPTION : SPEND_SCOPE_CAPTION)}>
       <BoardPanelSection>
         {teamSpend?.usage_providers?.filter((provider) => provider.state === "no_usage_reported").map((provider) => (
-          <p key={provider.provider} className="mc-board-note">{provider.provider}: no usage reported</p>
+          <p key={provider.provider} className="mc-board-note">{t("{provider}: no usage reported", { provider: provider.provider })}</p>
         ))}
         {rows.length === 0 ? (
           <p data-testid="mc-board-models-empty" className="mc-board-note">
-            {teamSpend ? teamSpendNote(teamSpend) ?? "no data" : spendReading(spend).note ?? "no data"}
+            {teamSpend ? teamSpendNote(teamSpend) ?? t("no data") : spendReading(spend).note ?? t("no data")}
           </p>
         ) : (
           <>

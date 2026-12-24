@@ -1,4 +1,5 @@
 import type { PlanSectionView as Section } from "../planProjection";
+import { t } from "../../../i18n";
 import type { PlanView as Plan } from "../planProjection";
 import { RichMarkdown } from "@codeterm/chat-ui/MarkdownBody";
 import { DsRenderContext } from "@codeterm/chat-ui";
@@ -38,7 +39,8 @@ function sectionEntries(sections: Section[], depth = 0): SectionEntry[] {
 }
 
 function pageTitle(kind: DocumentKind, plan: Plan): string {
-  return kind === "spec" ? `${plan.title.trim() || "Untitled plan"} · Spec` : plan.title.trim() || "Untitled plan";
+  const title = plan.title.trim() || t("Untitled plan");
+  return kind === "spec" ? t("{title} · Spec", { title }) : title;
 }
 
 function DocumentEmpty({ kind, message }: { kind: DocumentKind; message: string }) {
@@ -51,7 +53,7 @@ function DocumentEmpty({ kind, message }: { kind: DocumentKind; message: string 
 
 function SectionIndex({ kind, entries }: { kind: DocumentKind; entries: SectionEntry[] }) {
   if (entries.length < 3) return null;
-  const label = kind === "spec" ? "Spec sections" : "Plan sections";
+  const label = kind === "spec" ? t("Spec sections") : t("Plan sections");
   return (
     <>
       <nav className="plan-document-index plan-document-index-desktop" aria-label={label}>
@@ -120,15 +122,15 @@ function SpecDocument({ plan, sections, ask }: { plan: Plan; sections: Section[]
   );
 }
 
-function goalValues(plan: Plan): Array<{ label: string; value: string; list?: string[] }> {
+function goalValues(plan: Plan): Array<{ key: string; label: string; value: string; list?: string[] }> {
   const goal = plan.goal;
   if (!goal) return [];
   return [
-    goal.vector?.trim() ? { label: "Goal vector", value: goal.vector.trim() } : null,
-    goal.vision?.trim() ? { label: "Vision", value: goal.vision.trim() } : null,
-    goal.constraints?.length ? { label: "Constraints", value: "", list: goal.constraints } : null,
-    goal.postulates?.length ? { label: "Postulates", value: "", list: goal.postulates } : null,
-  ].filter((item): item is { label: string; value: string; list?: string[] } => Boolean(item));
+    goal.vector?.trim() ? { key: "vector", label: t("Goal vector"), value: goal.vector.trim() } : null,
+    goal.vision?.trim() ? { key: "vision", label: t("Vision"), value: goal.vision.trim() } : null,
+    goal.constraints?.length ? { key: "constraints", label: t("Constraints"), value: "", list: goal.constraints } : null,
+    goal.postulates?.length ? { key: "postulates", label: t("Postulates"), value: "", list: goal.postulates } : null,
+  ].filter((item): item is { key: string; label: string; value: string; list?: string[] } => Boolean(item));
 }
 
 function PlanGoal({ plan }: { plan: Plan }) {
@@ -137,8 +139,8 @@ function PlanGoal({ plan }: { plan: Plan }) {
     <section data-testid="plan-document-goal" className="plan-document-goal" aria-labelledby="plan-document-goal-heading">
       <h2 id="plan-document-goal-heading">Goal</h2>
       {values.length === 0 && <p className="plan-document-section-empty">No goal yet.</p>}
-      {values.map(({ label, value, list }) => (
-        <div key={label} className="plan-document-goal-field">
+      {values.map(({ key, label, value, list }) => (
+        <div key={key} className="plan-document-goal-field">
           <h3>{label}</h3>
           {list ? (
             <ul>
@@ -185,7 +187,7 @@ function PlanSectionLinks({
             onOpenSpec();
           }}
         >
-          Spec · {specSectionTitle(link.spec_section_id, specSections)}
+          {t("Spec · {title}", { title: specSectionTitle(link.spec_section_id, specSections) })}
         </a>
       ))}
     </div>
@@ -209,7 +211,7 @@ function PlanDocument({
       <PlanParagraphAsk kind="plan" plan={plan} sections={plan.sections} tabs={ask.tabs} onOpenTab={ask.onOpenTab}>
         <PlanGoal plan={plan} />
         {entries.length === 0 ? (
-          <DocumentEmpty kind="plan" message="No plan sections yet." />
+          <DocumentEmpty kind="plan" message={t("No plan sections yet.")} />
         ) : (
           entries.map((entry) => (
             <SpecSection key={entry.section.id} kind="plan" entry={entry}>
@@ -243,7 +245,7 @@ function DocumentLayout({
       <div className="plan-document-layout">
         <SectionIndex kind={kind} entries={entries} />
         <article className="plan-document-readable">
-          <p className="plan-document-eyebrow">{kind === "spec" ? "Specification" : "Plan"}</p>
+          <p className="plan-document-eyebrow">{kind === "spec" ? t("Specification") : t("Plan")}</p>
           <h1 id={`plan-${kind}-title`} data-testid={`plan-${kind}-title`} className="plan-document-title">{title}</h1>
           {children}
         </article>
@@ -275,7 +277,7 @@ export function PlanDocumentView({ kind, onOpenSpec, ...surfaceProps }: PlanDocu
         className="plan-document-reconnecting"
       />
       {data.showsData && !selectedPlan && (
-        <DocumentEmpty kind={kind} message="No active plans in this workspace." />
+        <DocumentEmpty kind={kind} message={t("No active plans in this workspace.")} />
       )}
       {data.showsData && selectedPlan && (
         <div className="plan-document-content">
@@ -285,17 +287,17 @@ export function PlanDocumentView({ kind, onOpenSpec, ...surfaceProps }: PlanDocu
               selectedId={selectedPlan.id}
               onSelect={data.selectPlan}
               onAction={data.handleAction}
-              label="Plan"
+              label={t("Plan")}
             />
           )}
           {kind === "spec" && data.specLoading && (
-            <Loader data-testid="plan-spec-loading" label="Loading the Spec" />
+            <Loader data-testid="plan-spec-loading" label={t("Loading the Spec")} />
           )}
           {kind === "spec" && !data.specLoading && !selectedPlan.primary_spec_id && (
-            <DocumentEmpty kind="spec" message="No Spec yet." />
+            <DocumentEmpty kind="spec" message={t("No Spec yet.")} />
           )}
           {kind === "spec" && !data.specLoading && selectedPlan.primary_spec_id && data.selectedSpecSections.length === 0 && (
-            <DocumentEmpty kind="spec" message="No Spec sections yet." />
+            <DocumentEmpty kind="spec" message={t("No Spec sections yet.")} />
           )}
           {kind === "spec" && !data.specLoading && data.selectedSpecSections.length > 0 && (
             <SpecDocument plan={selectedPlan} sections={data.selectedSpecSections} ask={ask} />

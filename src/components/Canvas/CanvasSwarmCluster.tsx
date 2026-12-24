@@ -1,4 +1,5 @@
 import { useState, type CSSProperties } from "react";
+import { t, tp } from "../../i18n";
 import { ChevronDown, ChevronUp, GitBranch } from "lucide-react";
 import { AgentCircle } from "./presence/AgentCircle";
 import type { SwarmMember, SwarmRoster } from "./swarmRoster";
@@ -37,10 +38,14 @@ const surface: CSSProperties = {
 function memberTitle(m: SwarmMember): string {
   const parts = [m.agent.label];
   if (m.agent.role) parts.push(`· ${m.agent.role}`);
-  if (m.agent.isPeer) parts.push("(peer)");
-  parts.push(`— ${m.live ? "working on" : "assigned"} "${m.taskTitle}"`);
-  if (m.taskCount > 1) parts.push(`(+${m.taskCount - 1} more task${m.taskCount > 2 ? "s" : ""})`);
-  if (m.branch) parts.push(`on ${m.branch}`);
+  if (m.agent.isPeer) parts.push(t("(peer)"));
+  parts.push(
+    m.live
+      ? t('— working on "{task}"', { task: m.taskTitle })
+      : t('— assigned "{task}"', { task: m.taskTitle }),
+  );
+  if (m.taskCount > 1) parts.push(tp("(+{count} more task)", "(+{count} more tasks)", m.taskCount - 1));
+  if (m.branch) parts.push(t("on {branch}", { branch: m.branch }));
   return parts.join(" ");
 }
 
@@ -114,7 +119,7 @@ function RosterRow({ member, onFly }: { member: SwarmMember; onFly: () => void }
           </span>
           {member.agent.role && (
             <span style={{ fontSize: 10, fontWeight: 600, opacity: 0.6, flexShrink: 0 }}>
-              {member.agent.isPeer ? "peer" : member.agent.role}
+              {member.agent.isPeer ? t("peer") : member.agent.role}
             </span>
           )}
         </span>
@@ -157,7 +162,7 @@ export function CanvasSwarmCluster({ roster, onFlyToTask, reserveTopRight }: Can
   const faces = roster.members.slice(0, FACE_CAP);
   const facesOverflow = roster.totalCount - faces.length;
   const Chevron = expanded ? ChevronUp : ChevronDown;
-  const headline = roster.liveCount > 0 ? `${roster.liveCount} working` : `${roster.totalCount} idle`;
+  const headline = roster.liveCount > 0 ? t("{count} working", { count: roster.liveCount }) : t("{count} idle", { count: roster.totalCount });
 
   return (
     <div
@@ -202,8 +207,8 @@ export function CanvasSwarmCluster({ roster, onFlyToTask, reserveTopRight }: Can
           type="button"
           data-testid="canvas-swarm-expand"
           aria-expanded={expanded}
-          aria-label={expanded ? "Collapse swarm roster" : "Expand swarm roster"}
-          title={expanded ? "Collapse swarm roster" : "Expand swarm roster"}
+          aria-label={expanded ? t("Collapse swarm roster") : t("Expand swarm roster")}
+          title={expanded ? t("Collapse swarm roster") : t("Expand swarm roster")}
           onClick={(e) => {
             e.stopPropagation();
             setExpanded((v) => !v);
@@ -249,7 +254,7 @@ export function CanvasSwarmCluster({ roster, onFlyToTask, reserveTopRight }: Can
               {facesOverflow > 0 && (
                 <span
                   data-testid="canvas-swarm-faces-overflow"
-                  title={`${facesOverflow} more`}
+                  title={t("{count} more", { count: facesOverflow })}
                   style={{
                     marginLeft: -6,
                     width: 22,
@@ -271,7 +276,7 @@ export function CanvasSwarmCluster({ roster, onFlyToTask, reserveTopRight }: Can
               )}
             </span>
             <span style={{ fontSize: 10.5, fontWeight: 600, opacity: 0.55, fontVariantNumeric: "tabular-nums" }}>
-              {roster.liveCount} working · {roster.totalCount} total
+              {t("{live} working · {total} total", { live: roster.liveCount, total: roster.totalCount })}
             </span>
           </div>
           {roster.members.map((m) => (
@@ -282,7 +287,7 @@ export function CanvasSwarmCluster({ roster, onFlyToTask, reserveTopRight }: Can
               data-testid="canvas-swarm-overflow"
               style={{ padding: "6px 10px 4px", fontSize: 10.5, fontWeight: 600, opacity: 0.5 }}
             >
-              +{roster.overflow} more agent{roster.overflow > 1 ? "s" : ""}
+              {tp("+{count} more agent", "+{count} more agents", roster.overflow)}
             </span>
           )}
         </div>

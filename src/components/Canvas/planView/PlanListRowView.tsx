@@ -1,4 +1,5 @@
 import type { KeyboardEvent } from "react";
+import { t } from "../../../i18n";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { TASK_STATUS_COLORS } from "../settings";
 import type { PlanListRow, PlanListRowKind, PlanListVisibleRow } from "./buildPlanListTree";
@@ -48,8 +49,8 @@ export function PlanListRowView({
         onClick={() => onToggleDoneFilter?.()}
       >
         {entry.expanded
-          ? `Show recent ${DONE_COLUMN_COLLAPSED_LIMIT}`
-          : `Show all ${entry.totalCount}`}
+          ? t("Show recent {count}", { count: DONE_COLUMN_COLLAPSED_LIMIT })
+          : t("Show all {count}", { count: entry.totalCount })}
       </button>
     );
   }
@@ -64,7 +65,7 @@ export function PlanListRowView({
         className="plan-list-rollup"
         onClick={() => onToggleSection?.(sectionRow.id)}
       >
-        {doneCount} done
+        {t("{count} done", { count: doneCount })}
       </button>
     );
   }
@@ -104,11 +105,12 @@ export function PlanListRowView({
   const executor = row.tabLabel ?? row.historicalExecutorSummary ?? "";
   const age = activityAge(row.activityTs, now ?? 0);
   const titleIndent = Math.max(0, row.depth - 2) * TASK_INDENT_STEP;
+  const sectionName = row.sectionTitle ?? t("Unsectioned");
   const chipTitle = onOpenBelonging
-    ? `Open plan document for ${row.sectionTitle ?? "Unsectioned"}`
-    : `Belongs to ${row.sectionTitle ?? "Unsectioned"}`;
+    ? t("Open plan document for {section}", { section: sectionName })
+    : t("Belongs to {section}", { section: sectionName });
   const rowTitle = isPausedTask && row.pauseReason
-    ? `Paused: ${row.pauseReason}`
+    ? t("Paused: {reason}", { reason: row.pauseReason })
     : row.focus || row.title;
 
   const activate = () => onOpenRow?.(row);
@@ -178,7 +180,7 @@ export function PlanListRowView({
           }}
           onKeyDown={handleChipKeyDown}
         >
-          {row.sectionTitle ?? "Unsectioned"}
+          {sectionName}
         </button>
       </span>
       {row.workingOn ? (

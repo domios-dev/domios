@@ -1,4 +1,5 @@
 import type { PlanView as Plan } from "../planProjection";
+import { t, tp } from "../../../i18n";
 import { ChevronDown } from "lucide-react";
 import type { PlanningState } from "../types";
 import type { ApiConfig } from "../../../lib/types";
@@ -20,12 +21,12 @@ export interface PlanContextHeaderProps {
 }
 
 function progressLabel(done: number, total: number): string {
-  if (total <= 0) return "No active tasks";
-  return `${done}/${total} done`;
+  if (total <= 0) return t("No active tasks");
+  return t("{done}/{total} done", { done, total });
 }
 
 function planningStateLabel(state: PlanningState | null | undefined): string | null {
-  return state ? PLANNING_STATE_LABEL[state] : null;
+  return state ? t(PLANNING_STATE_LABEL[state]) : null;
 }
 
 export function PlanContextHeader(props: PlanContextHeaderProps) {
@@ -54,12 +55,12 @@ export function PlanContextCompactHeader(props: PlanContextHeaderProps) {
         aria-expanded={expanded}
         aria-controls="plan-context-expanded-panel"
         onClick={toggle}
-        title={expanded ? "Collapse plan context" : "Expand plan context"}
+        title={expanded ? t("Collapse plan context") : t("Expand plan context")}
       >
         <ChevronDown
           size={16}
           aria-hidden={false}
-          aria-label={expanded ? "Collapse plan context" : "Expand plan context"}
+          aria-label={expanded ? t("Collapse plan context") : t("Expand plan context")}
           className="plan-context-compact-chevron"
         />
         {stateLabel && (
@@ -75,7 +76,7 @@ export function PlanContextCompactHeader(props: PlanContextHeaderProps) {
           {summary.title}
         </span>
         <span data-testid="plan-context-compact-progress" className="plan-context-compact-progress">
-          {parked ? "parked" : `${summary.done}/${summary.total}`}
+          {parked ? t("parked") : `${summary.done}/${summary.total}`}
         </span>
       </button>
       {expanded && (
@@ -116,7 +117,7 @@ export function PlanContextWideHeader(props: PlanContextHeaderProps) {
           <ChevronDown
             size={16}
             aria-hidden={false}
-            aria-label="Expand plan context"
+            aria-label={t("Expand plan context")}
             className="plan-context-compact-chevron"
           />
           {stateLabel && (
@@ -132,7 +133,7 @@ export function PlanContextWideHeader(props: PlanContextHeaderProps) {
             {summary.title}
           </span>
           <span data-testid="plan-context-compact-progress" className="plan-context-compact-progress">
-            {parked ? "parked" : `${summary.done}/${summary.total}`}
+            {parked ? t("parked") : `${summary.done}/${summary.total}`}
           </span>
         </button>
       </header>
@@ -173,7 +174,7 @@ function PlanContextBody({
 }: PlanContextHeaderProps) {
   const goal = summary.goalVector?.trim() ?? "";
   const stateLabel = planningStateLabel(summary.planningState);
-  const plannerLabel = summary.plannerLabel ?? "No planner";
+  const plannerLabel = summary.plannerLabel ?? t("No planner");
   const parked = isPlanParked(plan);
 
   return (
@@ -190,8 +191,8 @@ function PlanContextBody({
             className={`plan-context-chip plan-state-chip plan-state-${summary.planningState}`}
             title={
               summary.executionUnlocked
-                ? "Execution tasks unlocked"
-                : "Execution tasks locked until approved"
+                ? t("Execution tasks unlocked")
+                : t("Execution tasks locked until approved")
             }
           >
             {stateLabel}
@@ -244,8 +245,11 @@ function PlanContextBody({
             {summary.title}
           </button>
           <span data-testid="plan-board-plan-meta" className="plan-context-header-meta">
-            {summary.ownerLabel} · {parked ? "parked" : progressLabel(summary.done, summary.total)}
-            {summary.sectionCount > 0 ? ` · ${summary.sectionCount} sections` : ""}
+            {[
+              summary.ownerLabel,
+              parked ? t("parked") : progressLabel(summary.done, summary.total),
+              summary.sectionCount > 0 ? tp("{count} section", "{count} sections", summary.sectionCount) : null,
+            ].filter(Boolean).join(" · ")}
           </span>
           {spec && onOpenSpec && (
             <button
@@ -256,10 +260,9 @@ function PlanContextBody({
               title="Open spec detail"
             >
               <span data-testid="plan-board-spec-sections" className="plan-context-header-spec-meta">
-                {spec.title}
                 {spec.sectionCount > 0
-                  ? ` · ${spec.sectionCount} section${spec.sectionCount === 1 ? "" : "s"}`
-                  : ""}
+                  ? `${spec.title} · ${tp("{count} section", "{count} sections", spec.sectionCount)}`
+                  : spec.title}
               </span>
             </button>
           )}
@@ -277,7 +280,7 @@ interface PeerChipProps {
 }
 
 function PeerChip({ role, label, tabId, onOpenTab }: PeerChipProps) {
-  const roleLabel = role === "planner" ? "Planner" : "Orchestrator";
+  const roleLabel = role === "planner" ? t("Planner") : t("Orchestrator");
   const clickable = Boolean(tabId && onOpenTab);
   const content = (
     <>
@@ -292,7 +295,7 @@ function PeerChip({ role, label, tabId, onOpenTab }: PeerChipProps) {
         data-testid={`plan-peer-chip-${role}`}
         className={`plan-context-chip plan-peer-chip plan-peer-chip-${role}`}
         onClick={() => onOpenTab!(tabId!)}
-        title={`Open ${roleLabel} tab`}
+        title={role === "planner" ? t("Open Planner tab") : t("Open Orchestrator tab")}
       >
         {content}
       </button>

@@ -1,4 +1,5 @@
 import { plainModelId } from "../../../lib/agentModelName";
+import { t, tp } from "../../../i18n";
 import type { PlanSectionView as Section } from "../planProjection";
 import type { PlanView as Plan, PlanTaskView as Task } from "../planProjection";
 import { RichMarkdown } from "@codeterm/chat-ui/MarkdownBody";
@@ -85,7 +86,7 @@ function TaskSectionLinks({ task, plan, taskContext, planId, onSection }: {
   if (sections.length === 0) return null;
   const navPlanId = planId ?? plan?.id;
   return (
-    <Block label="Serves plan sections">
+    <Block label={t("Serves plan sections")}>
       <div className="ct-detail__links">
         {sections.map((section) => (
           <button
@@ -126,14 +127,14 @@ function resolveTab(tabId: string | null | undefined, tabs: Record<string, Tab>)
   };
 }
 
-function laneRows(lane: TaskLaneMetadata): { label: string; value: string }[] {
-  const rows: { label: string; value: string }[] = [];
+function laneRows(lane: TaskLaneMetadata): { key: string; label: string; value: string }[] {
+  const rows: { key: string; label: string; value: string }[] = [];
   const branch = lane.branch?.trim();
   const worktree = lane.worktree_path?.trim();
   const workspace = lane.workspace_name?.trim() || lane.workspace_id?.trim();
-  if (branch) rows.push({ label: "branch", value: branch });
-  if (worktree) rows.push({ label: "worktree", value: worktree });
-  if (workspace) rows.push({ label: "workspace", value: workspace });
+  if (branch) rows.push({ key: "branch", label: t("branch"), value: branch });
+  if (worktree) rows.push({ key: "worktree", label: t("worktree"), value: worktree });
+  if (workspace) rows.push({ key: "workspace", label: t("workspace"), value: workspace });
   return rows;
 }
 
@@ -148,7 +149,7 @@ function LaneTab({ tab, onOpenTab }: { tab: TabIdentity; onOpenTab?: (tabId: str
         data-tab-id={tab.tabId}
         data-alive={tab.alive || undefined}
         disabled={!canFocus}
-        title={tab.alive ? `Focus tab (${tab.tabId})` : `Tab ${tab.tabId} is closed`}
+        title={tab.alive ? t("Focus tab ({tabId})", { tabId: tab.tabId }) : t("Tab {tabId} is closed", { tabId: tab.tabId })}
         onClick={() => canFocus && onOpenTab?.(tab.tabId)}
       >
         <span className="ct-detail__dot" aria-hidden="true" />
@@ -167,7 +168,7 @@ function AgentCard({ task, tabs, persona, agentTab, onOpenTab }: {
   agentTab: TabIdentity | null;
   onOpenTab?: (tabId: string) => void;
 }) {
-  const name = persona ?? agentTab?.title ?? (agentTab && !agentTab.alive ? `${agentTab.tabId} (closed)` : null);
+  const name = persona ?? agentTab?.title ?? (agentTab && !agentTab.alive ? t("{tabId} (closed)", { tabId: agentTab.tabId }) : null);
   const lane = task.lane;
   const laneTab = resolveTab(lane?.tab_id, tabs);
   const rows = lane ? laneRows(lane) : [];
@@ -198,7 +199,7 @@ function AgentCard({ task, tabs, persona, agentTab, onOpenTab }: {
       {(name || agentTab?.provider || agentTab?.model) && (canOpen ? (
         <button type="button" className="ct-detail__agent-head" data-testid="plan-detail-open-tab" onClick={() => tabId && onOpenTab?.(tabId)}>
           <span className="contents" data-testid="task-agent-identity">{identity}</span>
-          <span className="ct-detail__open">Open chat<ChevronRight size={13} aria-hidden="true" /></span>
+          <span className="ct-detail__open"><span>Open chat</span><ChevronRight size={13} aria-hidden="true" /></span>
         </button>
       ) : (
         <div className="ct-detail__agent-head" data-testid="task-agent-identity">{identity}</div>
@@ -209,7 +210,7 @@ function AgentCard({ task, tabs, persona, agentTab, onOpenTab }: {
             <div><dt>tab</dt><dd><LaneTab tab={laneTab} onOpenTab={onOpenTab} /></dd></div>
           )}
           {rows.map((row) => (
-            <div key={row.label}><dt>{row.label}</dt><dd className="ct-detail__mono" data-testid={`task-lane-${row.label}`}>{row.value}</dd></div>
+            <div key={row.key}><dt>{row.label}</dt><dd className="ct-detail__mono" data-testid={`task-lane-${row.key}`}>{row.value}</dd></div>
           ))}
         </dl>
       )}
@@ -234,7 +235,7 @@ function TaskDetail({ api, task, taskContext, plan, planId, tabs = {}, onOpenTab
   const attachmentThumbnails = renderTaskAttachmentThumbnails?.(task);
   const blockedOnSubtasks = taskContext?.has_open_subtasks
     && (task.status === "pending" || task.status === "in_progress");
-  const statusLabel = blockedOnSubtasks ? "blocked on subtasks" : canonicalTaskStatusLabel(task, plan);
+  const statusLabel = blockedOnSubtasks ? t("blocked on subtasks") : canonicalTaskStatusLabel(task, plan);
   return (
     <div className="ct-detail" data-testid="canvas-detail-content">
       <div className="ct-detail__meta">
@@ -247,33 +248,33 @@ function TaskDetail({ api, task, taskContext, plan, planId, tabs = {}, onOpenTab
       {(task.executor_role?.trim() || task.role_guidance?.trim()) && (
         <section className="ct-detail__role" data-testid="task-role-guidance">
           <h3 className="ct-detail__heading">
-            Role{task.executor_role?.trim() && <span className="ct-detail__role-name" data-testid="task-executor-role">{task.executor_role}</span>}
+            <span>Role</span>{task.executor_role?.trim() && <span className="ct-detail__role-name" data-testid="task-executor-role">{task.executor_role}</span>}
           </h3>
           {task.role_guidance?.trim() && <Markdown text={task.role_guidance} />}
         </section>
       )}
       <AgentCard task={task} tabs={tabs} persona={persona} agentTab={agentTab} onOpenTab={onOpenTab} />
-      <Block label="Description" testId="canvas-detail-description">
+      <Block label={t("Description")} testId="canvas-detail-description">
         {body ? <Markdown text={body} /> : <span className="ct-detail__empty" data-testid="canvas-detail-empty-body">No description</span>}
       </Block>
       {task.acceptance_criteria?.length ? (
-        <Block label="Acceptance criteria">
+        <Block label={t("Acceptance criteria")}>
           <ul className="ct-detail__checks">
             {task.acceptance_criteria.map((c, i) => <li key={i}>{c}</li>)}
           </ul>
         </Block>
       ) : null}
-      {task.test_plan?.trim() && <Block label="Test plan"><Markdown text={task.test_plan} /></Block>}
-      {task.correctness?.trim() && <Block label="Correctness"><Markdown text={task.correctness} /></Block>}
+      {task.test_plan?.trim() && <Block label={t("Test plan")}><Markdown text={task.test_plan} /></Block>}
+      {task.correctness?.trim() && <Block label={t("Correctness")}><Markdown text={task.correctness} /></Block>}
       <AttachmentGallery api={api} planId={planId} attachments={task.attachments} />
       {attachmentThumbnails && (
-        <Block label="Attachments">
+        <Block label={t("Attachments")}>
           <div data-testid="plan-detail-attachment-thumbnails">{attachmentThumbnails}</div>
         </Block>
       )}
       <TaskSectionLinks task={task} plan={plan} taskContext={taskContext} planId={planId} onSection={onSection} />
       {task.external_refs?.length ? (
-        <Block label="External references" testId="task-external-references">
+        <Block label={t("External references")} testId="task-external-references">
           <div className="ct-detail__list">
             {task.external_refs.map((reference) => (
               <a
@@ -291,7 +292,7 @@ function TaskDetail({ api, task, taskContext, plan, planId, tabs = {}, onOpenTab
         </Block>
       ) : null}
       {task.links?.length ? (
-        <Block label="Links">
+        <Block label={t("Links")}>
           <div className="ct-detail__list">
             {task.links.map((l, i) => (
               isOpenableMarkdownLink(l)
@@ -348,13 +349,13 @@ function SectionRelations({ section, ctx }: { section: Section; ctx?: RelationCo
   const sectionLinks = ctx.variant === "plan"
     ? specLinks.filter((link) => link.plan_section_id === section.id).map((link) => ({
       id: link.spec_section_id,
-      label: specTitles.get(link.spec_section_id) ?? "linked section",
+      label: specTitles.get(link.spec_section_id) ?? t("linked section"),
       variant: "spec" as const,
       testId: "canvas-detail-spec-section-chip",
     }))
     : specLinks.filter((link) => link.spec_section_id === section.id).map((link) => ({
       id: link.plan_section_id,
-      label: planTitles.get(link.plan_section_id) ?? "linked section",
+      label: planTitles.get(link.plan_section_id) ?? t("linked section"),
       variant: "plan" as const,
       testId: "canvas-detail-plan-section-chip",
     }));
@@ -372,7 +373,7 @@ function SectionRelations({ section, ctx }: { section: Section; ctx?: RelationCo
           disabled={!ctx.onSection}
           onClick={() => ctx.onSection?.(link.id, link.variant)}
         >
-          {link.variant === "spec" ? "Spec: " : "Plan: "}{link.label}
+          {link.variant === "spec" ? t("Spec: {label}", { label: link.label }) : t("Plan: {label}", { label: link.label })}
         </button>
       ))}
       {shown.map((task) => (
@@ -390,7 +391,7 @@ function SectionRelations({ section, ctx }: { section: Section; ctx?: RelationCo
       ))}
       {hidden > 0 && (
         <button type="button" className="ct-detail__more" data-testid="canvas-detail-more-tasks" onClick={() => setExpanded(true)}>
-          +{hidden} more
+          {t("+{count} more", { count: hidden })}
         </button>
       )}
     </div>
@@ -407,19 +408,19 @@ function SectionTree({ sections, depth = 0, ctx }: { sections: Section[]; depth?
         return (
           <div key={s.id} data-testid="canvas-detail-section" data-section-id={s.id} data-depth={depth || undefined} className="ct-detail__section">
             <div className="ct-detail__section-head" style={tone(GLYPH_ACCENT[glyph])}>
-              {ctx && <span className="ct-detail__dot" title={GLYPH_TITLE[glyph]} />}
+              {ctx && <span className="ct-detail__dot" title={t(GLYPH_TITLE[glyph])} />}
               <button
                 type="button"
                 className="ct-detail__section-title"
                 data-testid="canvas-detail-section-nav"
-                title={taskCount > 0 ? `Go to ${taskCount} task${taskCount > 1 ? "s" : ""} in this section` : "No tasks in this section"}
+                title={taskCount > 0 ? tp("Go to {count} task in this section", "Go to {count} tasks in this section", taskCount) : t("No tasks in this section")}
                 onClick={() => ctx?.onSection?.(s.id, ctx.variant)}
               >
                 {s.title}
               </button>
               {taskCount > 0 && (
                 <span className="ct-detail__count" data-testid="canvas-detail-section-task-count">
-                  {taskCount} task{taskCount > 1 ? "s" : ""}
+                  {tp("{count} task", "{count} tasks", taskCount)}
                 </span>
               )}
             </div>
@@ -462,9 +463,9 @@ function SpecCoverageHeader({ plan }: { plan: Plan }) {
       <div className="ct-detail__progress-line">
         <span className="ct-detail__progress-value" data-testid="canvas-detail-spec-total">{done}/{total}</span>
         <span>tasks done</span>
-        {done > 0 && <span className="ct-detail__fact" data-testid="canvas-detail-spec-covered" style={tone(GLYPH_ACCENT.done)}><span className="ct-detail__dot" aria-hidden="true" />{done} done</span>}
-        {active > 0 && <span className="ct-detail__fact" data-testid="canvas-detail-spec-partial" style={tone(GLYPH_ACCENT.progress)}><span className="ct-detail__dot" aria-hidden="true" />{active} active</span>}
-        <span className="ct-detail__faint" data-testid="canvas-detail-spec-percent">{pct}% done</span>
+        {done > 0 && <span className="ct-detail__fact" data-testid="canvas-detail-spec-covered" style={tone(GLYPH_ACCENT.done)}><span className="ct-detail__dot" aria-hidden="true" />{t("{count} done", { count: done })}</span>}
+        {active > 0 && <span className="ct-detail__fact" data-testid="canvas-detail-spec-partial" style={tone(GLYPH_ACCENT.progress)}><span className="ct-detail__dot" aria-hidden="true" />{t("{count} active", { count: active })}</span>}
+        <span className="ct-detail__faint" data-testid="canvas-detail-spec-percent">{t("{pct}% done", { pct })}</span>
       </div>
     </Progress>
   );
@@ -489,10 +490,10 @@ function PlanDetail({ plan, variant, planSections, specSections = [], tabs = {},
   const ownerLabel = ownerTab?.title?.trim() || plan.owner.title?.trim() || null;
   const goal = plan.goal?.vector?.trim();
   const metaBits = [
-    plan.mode === "paused" ? "Parked" : plan.status === "active" ? "Active" : plan.status,
-    ownerLabel ? `led by ${ownerLabel}` : null,
-    plan.primary_spec_id ? "linked spec" : null,
-    plan.loops?.length ? `${plan.loops.length} loop${plan.loops.length > 1 ? "s" : ""}` : null,
+    plan.mode === "paused" ? t("Parked") : plan.status === "active" ? t("Active") : plan.status,
+    ownerLabel ? t("led by {owner}", { owner: ownerLabel }) : null,
+    plan.primary_spec_id ? t("linked spec") : null,
+    plan.loops?.length ? tp("{count} loop", "{count} loops", plan.loops.length) : null,
   ].filter(Boolean) as string[];
   const relationCtx: RelationContext = {
     variant,
@@ -513,7 +514,7 @@ function PlanDetail({ plan, variant, planSections, specSections = [], tabs = {},
           {total > 0 && (
             <Progress done={done} total={total} testId="canvas-detail-progress">
               <div className="ct-detail__progress-line">
-                <span>{done} / {total} tasks done</span>
+                <span>{t("{done} / {total} tasks done", { done, total })}</span>
                 {metaBits.length > 0 && <span className="ct-detail__faint">{metaBits.join(" · ")}</span>}
               </div>
             </Progress>
@@ -523,7 +524,7 @@ function PlanDetail({ plan, variant, planSections, specSections = [], tabs = {},
       )}
       {variant === "spec" && <SpecCoverageHeader plan={plan} />}
       {variant === "plan" && <PlanRetrospectiveBlock plan={plan} />}
-      <Block label={variant === "spec" ? "Specification" : "Sections"}>
+      <Block label={variant === "spec" ? t("Specification") : t("Sections")}>
         <div className="ct-detail__sections">
           {sections.length
             ? <SectionTree sections={sections} ctx={relationCtx} />

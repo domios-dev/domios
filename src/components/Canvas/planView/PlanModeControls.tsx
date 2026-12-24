@@ -1,4 +1,5 @@
 import type { PlanView as Plan } from "../planProjection";
+import { t } from "../../../i18n";
 import { useCallback, useRef, useState } from "react";
 import { publishNotice } from "../../../lib/notices";
 import { PauseCircle, PlayCircle } from "lucide-react";
@@ -44,13 +45,13 @@ export function PlanModeControls({ plan, api, reason, hint = false, noun }: Plan
 
   const onPark = useCallback(() => {
     if (!api) return;
-    const trimmed = (reason ?? window.prompt("Reason for pausing this plan:") ?? "").trim();
+    const trimmed = (reason ?? window.prompt(t("Reason for pausing this plan:")) ?? "").trim();
     if (!trimmed) return;
-    void run(() => parkPlan(api, plan.id, trimmed), "Plan pause failed");
+    void run(() => parkPlan(api, plan.id, trimmed), t("Plan pause failed"));
   }, [api?.host, api?.port, api?.token, plan.id, reason, run]);
 
   const onResume = useCallback(() => {
-    if (api) void run(() => resumePlan(api, plan.id), "Plan resume failed");
+    if (api) void run(() => resumePlan(api, plan.id), t("Plan resume failed"));
   }, [api?.host, api?.port, api?.token, plan.id, run]);
 
   return (
@@ -62,10 +63,10 @@ export function PlanModeControls({ plan, api, reason, hint = false, noun }: Plan
           className="plan-mode-button plan-mode-button-resume"
           onClick={onResume}
           disabled={!api || busy}
-          title={api ? "Resume the paused plan" : "Connect to Domios to resume"}
+          title={api ? t("Resume the paused plan") : t("Connect to Domios to resume")}
         >
           <PlayCircle size={15} />
-          <span>{noun ? `Resume ${noun}` : "Resume"}</span>
+          <span>{noun === "plan" ? t("Resume plan") : noun ? t("Resume {noun}", { noun }) : t("Resume")}</span>
         </button>
       ) : (
         <button
@@ -74,13 +75,13 @@ export function PlanModeControls({ plan, api, reason, hint = false, noun }: Plan
           className="plan-mode-button plan-mode-button-park"
           onClick={onPark}
           disabled={!api || busy || plan.status !== "active" || plan.mode === "complete"}
-          title={api ? PLAN_PAUSE_HINT : "Connect to Domios to pause"}
+          title={api ? t(PLAN_PAUSE_HINT) : t("Connect to Domios to pause")}
         >
           <PauseCircle size={15} />
-          <span>{noun ? `Pause ${noun}` : "Pause"}</span>
+          <span>{noun === "plan" ? t("Pause plan") : noun ? t("Pause {noun}", { noun }) : t("Pause")}</span>
         </button>
       )}
-      {hint && <span className="plan-mode-hint">{parked ? "Paused: no heartbeats or dispatch until resumed." : PLAN_PAUSE_HINT}</span>}
+      {hint && <span className="plan-mode-hint">{parked ? t("Paused: no heartbeats or dispatch until resumed.") : t(PLAN_PAUSE_HINT)}</span>}
     </div>
   );
 }

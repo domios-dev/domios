@@ -1,4 +1,5 @@
 import type { PlanView as Plan, PlanTaskView as Task } from "../planProjection";
+import { t, tp } from "../../../i18n";
 import { useMemo, useState } from "react";
 import type { ApiConfig, Tab } from "../../../lib/types";
 import { milestoneColorMap } from "../milestoneColors";
@@ -140,7 +141,7 @@ function TaskActivityTimelineBody({
               data-testid="plan-task-activity-show-all"
               onClick={() => setExpanded(true)}
             >
-              Show all {(task.milestones?.length ?? 0)} strides
+              {tp("Show all {count} stride", "Show all {count} strides", task.milestones?.length ?? 0)}
             </button>
           )}
           {expanded && (task.milestones?.length ?? 0) > VISIBLE_MILESTONE_COLLAPSE && (
@@ -150,7 +151,7 @@ function TaskActivityTimelineBody({
               data-testid="plan-task-activity-show-less"
               onClick={() => setExpanded(false)}
             >
-              Show latest {VISIBLE_MILESTONE_COLLAPSE}
+              {t("Show latest {count}", { count: VISIBLE_MILESTONE_COLLAPSE })}
             </button>
           )}
         </div>

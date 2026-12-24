@@ -1,4 +1,5 @@
 import type { PlanView as Plan } from "../planProjection";
+import { t } from "../../../i18n";
 import { useTabActivity } from "../../../lib/useTabActivity";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { ExternalLink, MessageCircle, X } from "lucide-react";
@@ -70,7 +71,7 @@ export function PlanCompanionBubble({
 
   const tab = tabs[resolution.tabId];
   const color = presenceColor(resolution.tabId);
-  const kindLabel = KIND_LABEL[resolution.kind];
+  const kindLabel = t(KIND_LABEL[resolution.kind]);
   const name = tab?.title?.trim() || kindLabel;
   const working = activity.active;
   const chatBackend = tab?.backing?.kind === "chat_backend";
@@ -79,11 +80,11 @@ export function PlanCompanionBubble({
   const orchestratorName =
     ownerTabId && tabs[ownerTabId]?.title?.trim()
       ? tabs[ownerTabId]!.title!.trim()
-      : "Orchestrator";
+      : t("Orchestrator");
   const plannerName =
     plannerTabId && tabs[plannerTabId]?.title?.trim()
       ? tabs[plannerTabId]!.title!.trim()
-      : "Planner";
+      : t("Planner");
   const peerPairTitle =
     ownerTabId && plannerTabId
       ? `${orchestratorName} ⟷ ${plannerName}`
@@ -99,7 +100,7 @@ export function PlanCompanionBubble({
         <div
           data-testid="plan-companion-popover"
           role="dialog"
-          aria-label={`${kindLabel} chat`}
+          aria-label={resolution.kind === "planner" ? t("Planner chat") : t("Orchestrator chat")}
           className="pointer-events-auto flex flex-col overflow-hidden rounded-xl border shadow-2xl"
           style={{
             width: 380,
@@ -120,7 +121,7 @@ export function PlanCompanionBubble({
                 {name}
               </div>
               <div className="truncate text-[11px]" style={{ color: "var(--ct-muted-fg)" }}>
-                {kindLabel} · {activity.label || "Idle"}
+                {kindLabel} · {activity.label || t("Idle")}
               </div>
             </div>
             {onOpenTab && (
@@ -155,7 +156,11 @@ export function PlanCompanionBubble({
         type="button"
         data-testid="plan-companion-bubble"
         data-companion-kind={resolution.kind}
-        aria-label={peerPairTitle ? `Talk to orchestration group (${peerPairTitle})` : `Talk to ${kindLabel}`}
+        aria-label={peerPairTitle
+          ? t("Talk to orchestration group ({pair})", { pair: peerPairTitle })
+          : resolution.kind === "planner"
+            ? t("Talk to Planner")
+            : t("Talk to Orchestrator")}
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
         title={bubbleTitle}

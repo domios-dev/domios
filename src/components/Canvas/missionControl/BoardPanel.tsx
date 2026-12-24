@@ -1,4 +1,5 @@
 import { useId, type ReactNode } from "react";
+import { t } from "../../../i18n";
 import { formatCount } from "./missionControlBoardModel";
 
 /** Reveals a capped list; absent when everything already fits. */
@@ -27,7 +28,7 @@ export function ShowAll({
       aria-controls={controls}
       onClick={onToggle}
     >
-      {open ? "Show fewer" : `Show all ${formatCount(total)}`}
+      {open ? t("Show fewer") : t("Show all {count}", { count: formatCount(total) })}
     </button>
   );
 }
