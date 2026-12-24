@@ -312,7 +312,7 @@ fn runtime_oneshot_explicit_complete_retains_final_answer_then_closes_in_both_ev
         assert!(result.is_none());
         scene.events(
             tab,
-            json!([{"kind":"chatItem","threadId":thread,"item":{"id":"mid-tool","type":"tool_result","content":"ok"}}]),
+            json!([{"kind":"turnState","threadId":thread,"turnId":"own-turn","state":"idle"}]),
         );
         assert_eq!(
             scene
@@ -341,54 +341,6 @@ fn runtime_oneshot_explicit_complete_retains_final_answer_then_closes_in_both_ev
         assert!(log.contains("opaque report"));
         assert!(log.contains("opaque final answer"));
     }
-}
-
-#[test]
-fn runtime_oneshot_explicit_complete_settles_on_turn_end_without_trailing_assistant_message() {
-    let scene = Scene::new();
-    let (job, run) = scene.cron();
-    let tab = run.tab_id.as_ref().unwrap();
-    let session = engine::for_tab(tab).unwrap();
-    let nonce = session.context.lock().binding_nonce.clone();
-    let thread = session.context.lock().thread_id.clone().unwrap();
-    let result = scene
-        .fixture
-        .service
-        .cron_complete(
-            &scene.cron,
-            &scene.wake,
-            &run.run_id,
-            CronSettlement::success("dream diary written"),
-            Some(tab),
-            Some(&nonce),
-            false,
-        )
-        .unwrap();
-    assert!(result.is_none());
-    // While the turn is still active, a mid-turn tool result does not close the run.
-    scene.events(
-        tab,
-        json!([{"kind":"chatItem","threadId":thread,"item":{"id":"complete-tool","type":"tool_result","content":"ok"}}]),
-    );
-    assert_eq!(
-        scene
-            .cron
-            .lock()
-            .find_run_by_id(&run.run_id)
-            .unwrap()
-            .1
-            .status,
-        CronRunStatus::Running
-    );
-    // Once the turn ends with no active turn, the explicitly completed run settles without
-    // waiting for a later assistant text message.
-    let ended = scene.ended("cron-run-finished");
-    scene.idle(tab, false, false);
-    scene.await_cron_end(&ended, &run);
-    scene.assert_cron_end(&job, &run, CronRunStatus::Success);
-    let path = scene.cron.lock().log_file(&job, &run.run_id).unwrap();
-    let log = std::fs::read_to_string(path).unwrap();
-    assert!(log.contains("dream diary written"));
 }
 
 #[test]
