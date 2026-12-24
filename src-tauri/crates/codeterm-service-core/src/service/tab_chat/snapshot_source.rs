@@ -1,4 +1,7 @@
-use crate::{multiplexer::types::TabBacking, service::ServiceContext};
+use crate::{
+    multiplexer::types::{Tab, TabBacking},
+    service::ServiceContext,
+};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum SnapshotSource {
@@ -14,6 +17,66 @@ pub struct SnapshotState {
     pub has_session: bool,
 }
 
+pub fn runtime_backing_provider(svc: &ServiceContext, tab: &Tab) -> Option<String> {
+    if tab.restorable_launch.execution_mode.is_some() {
+        return None;
+    }
+    if let Some(provider) = tab.agent_type.as_deref() {
+        if crate::service::agent_runtime::engine::requested(svc, provider) {
+            return Some(provider.to_owned());
+        }
+    }
+    if let TabBacking::ChatBackend { plugin_id, .. } = &tab.backing {
+        if crate::service::agent_runtime::engine::requested(svc, plugin_id) {
+            return Some(plugin_id.clone());
+        }
+    }
+    None
+}
+
+pub fn runtime_backing_session(tab: &Tab, provider: &str) -> Option<String> {
+    if tab.agent_type.as_deref() == Some(provider) {
+        if let Some(session) = tab.agent_session_id.as_deref().filter(|id| !id.is_empty()) {
+            return Some(session.to_owned());
+        }
+    }
+    if let TabBacking::ChatBackend {
+        plugin_id,
+        session_id,
+    } = &tab.backing
+    {
+        if plugin_id == provider && !session_id.is_empty() {
+            return Some(session_id.clone());
+        }
+    }
+    tab.exited_chat_recipient()
+        .or_else(|| tab.resuming_exited_chat_recipient())
+        .filter(|exit| exit.provider_id == provider && !exit.session_id.is_empty())
+        .map(|exit| exit.session_id.clone())
+}
+
+pub fn effective_tab_provider_session(tab: &Tab) -> Option<(String, String)> {
+    if let (Some(provider), Some(session)) = (
+        tab.agent_type.as_deref(),
+        tab.agent_session_id.as_deref().filter(|id| !id.is_empty()),
+    ) {
+        return Some((provider.to_owned(), session.to_owned()));
+    }
+    if let TabBacking::ChatBackend {
+        plugin_id,
+        session_id,
+    } = &tab.backing
+    {
+        if !session_id.is_empty() {
+            return Some((plugin_id.clone(), session_id.clone()));
+        }
+    }
+    tab.exited_chat_recipient()
+        .or_else(|| tab.resuming_exited_chat_recipient())
+        .filter(|exit| !exit.session_id.is_empty())
+        .map(|exit| (exit.provider_id.clone(), exit.session_id.clone()))
+}
+
 pub fn snapshot_source(state: SnapshotState) -> SnapshotSource {
     if state.frozen {
         SnapshotSource::Stored
@@ -27,21 +90,28 @@ pub fn snapshot_source(state: SnapshotState) -> SnapshotSource {
 }
 
 pub fn for_tab(svc: &ServiceContext, tab_id: &str) -> Result<SnapshotSource, String> {
-    let (frozen, has_session) = {
-        let mux = svc.mux.read();
-        let tab = mux.get_tab(tab_id).ok_or("Tab not found")?;
-        let session = match &tab.backing {
-            TabBacking::ChatBackend { session_id, .. } => Some(session_id.as_str()),
-            _ => tab.agent_session_id.as_deref(),
-        };
-        (tab.frozen, session.is_some_and(|id| !id.is_empty()))
+    let tab = svc
+        .mux
+        .read()
+        .get_tab(tab_id)
+        .cloned()
+        .ok_or("Tab not found")?;
+    let runtime_provider = runtime_backing_provider(svc, &tab);
+    let session = match &tab.backing {
+        TabBacking::ChatBackend { session_id, .. } if !session_id.is_empty() => {
+            Some(session_id.as_str())
+        }
+        _ => tab.agent_session_id.as_deref(),
     };
-    let tab = { svc.mux.read().get_tab(tab_id).cloned() };
+    let has_session = session.is_some_and(|id| !id.is_empty())
+        || runtime_provider
+            .as_deref()
+            .and_then(|provider| runtime_backing_session(&tab, provider))
+            .is_some();
     Ok(snapshot_source(SnapshotState {
-        frozen,
-        runtime_requested: crate::service::agent_runtime::requested_for_tab(svc, tab_id),
-        runtime_present: tab
-            .is_some_and(|tab| crate::service::agent_runtime::engine::has_live_bound_session(&tab)),
+        frozen: tab.frozen,
+        runtime_requested: runtime_provider.is_some(),
+        runtime_present: crate::service::agent_runtime::engine::has_live_bound_session(&tab),
         has_session,
     }))
 }

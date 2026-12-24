@@ -114,7 +114,13 @@ impl ServiceContext {
         };
 
         let provider = self.chatbackend_registry.get(&plugin_id).ok_or_else(|| {
-            ModelSwitchError::NotSwitchable(super::removed_chatbackend_error(&plugin_id))
+            if self.agent_registry.provider_arc(&plugin_id).is_some() {
+                ModelSwitchError::NotSwitchable(
+                    "Provider session is transitioning; retry once ready".into(),
+                )
+            } else {
+                ModelSwitchError::NotSwitchable(super::removed_chatbackend_error(&plugin_id))
+            }
         })?;
         let mechanism = provider.model_switch();
         if mechanism == ModelSwitchMode::Unsupported {

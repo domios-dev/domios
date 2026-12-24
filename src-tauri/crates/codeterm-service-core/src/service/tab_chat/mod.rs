@@ -815,6 +815,22 @@ pub fn tab_chat_snapshot(
     tab_id: &str,
     since: usize,
 ) -> Result<(Vec<ChatMsg>, usize), String> {
+    match tab_chat_snapshot_once(svc, tab_id, since) {
+        Err(error)
+            if error.contains("Transcript binding changed during stored read")
+                || error.starts_with("provider_switch_superseded:") =>
+        {
+            tab_chat_snapshot_once(svc, tab_id, since)
+        }
+        other => other,
+    }
+}
+
+fn tab_chat_snapshot_once(
+    svc: &crate::service::ServiceContext,
+    tab_id: &str,
+    since: usize,
+) -> Result<(Vec<ChatMsg>, usize), String> {
     let (current_messages, _) = tab_current_transcript_snapshot(svc, tab_id, 0)?;
     let (mut archives, current) = {
         let mux = svc.mux.read();
@@ -851,12 +867,17 @@ pub fn tab_chat_snapshot(
     };
     let current_tab = { svc.mux.read().get_tab(tab_id).cloned() };
     let current_messages = if let Some(tab) = current_tab {
-        if archives.iter().any(|archive| {
-            archive.visit.is_some()
-                && Some(&archive.session_id) == tab.agent_session_id.as_ref()
-                && Some(&archive.provider) == tab.agent_type.as_ref()
-        }) {
-            session_segments::current_visit_messages(svc, &archives, &tab, current_messages)?
+        let effective = snapshot_source::effective_tab_provider_session(&tab);
+        if let Some((provider, session)) = effective.as_ref() {
+            if archives.iter().any(|archive| {
+                archive.visit.is_some()
+                    && archive.session_id == *session
+                    && archive.provider == *provider
+            }) {
+                session_segments::current_visit_messages(svc, &archives, &tab, current_messages)?
+            } else {
+                current_messages
+            }
         } else {
             current_messages
         }
@@ -934,18 +955,22 @@ pub fn tab_current_transcript_snapshot(
             plugin_id,
             session_id,
         } => {
-            let provider = svc
-                .chatbackend_registry
-                .get(&plugin_id)
-                .ok_or_else(|| super::tab_transport_chat::removed_chatbackend_error(&plugin_id))?;
-            let path = chatbackend_history::session_path(provider.id(), &session_id);
-            let mut rows = chatbackend_rows(provider.as_ref(), &session_id, &path)?;
-            history_gap::continue_in_backend_log(
-                svc.chatbackend_pages_history(tab_id, &session_id),
-                &session_id,
-                &mut rows,
-            );
-            Ok(snapshot_slice(rows, since))
+            if let Some(provider) = svc.chatbackend_registry.get(&plugin_id) {
+                let path = chatbackend_history::session_path(provider.id(), &session_id);
+                let mut rows = chatbackend_rows(provider.as_ref(), &session_id, &path)?;
+                history_gap::continue_in_backend_log(
+                    svc.chatbackend_pages_history(tab_id, &session_id),
+                    &session_id,
+                    &mut rows,
+                );
+                Ok(snapshot_slice(rows, since))
+            } else if svc.agent_registry.provider_arc(&plugin_id).is_some() {
+                stored_snapshot::read(svc, tab_id, since)
+            } else {
+                Err(super::tab_transport_chat::removed_chatbackend_error(
+                    &plugin_id,
+                ))
+            }
         }
         crate::multiplexer::types::TabBacking::Surface(_) => Ok((Vec::new(), 0)),
         crate::multiplexer::types::TabBacking::Pty => {
