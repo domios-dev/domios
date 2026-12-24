@@ -103,6 +103,9 @@ impl ExtensionsBuilder {
     }
 
     pub(crate) fn insert_service_slots(&mut self) {
+        self.insert::<crate::service::status_reconciliation::SnapshotReleaseWake>(
+            Default::default(),
+        );
         self.insert::<crate::service::dictation::DictationSessions>(Default::default());
         self.insert::<Arc<crate::service::local_recording::hotplug::LocalRecordingHotplug>>(
             Default::default(),
@@ -115,6 +118,7 @@ impl ExtensionsBuilder {
         self.insert_late::<crate::CronState>();
         self.insert_late::<crate::CronWake>();
         self.insert_late::<crate::service::curator_runtime::CuratorTabs>();
+        self.insert_late::<crate::service::curator_runtime::CuratorEventShutdown>();
         self.insert_late::<crate::service::curator_reconciliations::CuratorReconciliations>();
         self.insert_late::<crate::ports::sentinel::SentinelPorts>();
         self.insert_late::<crate::ports::rest::LocalApiRouter>();
@@ -132,6 +136,8 @@ impl ExtensionsBuilder {
         self.insert_late::<crate::service::model_providers::ModelProviderClientState>();
         self.insert_late::<crate::service::cloud_machines::CloudMachinesHandle>();
         self.insert_late::<crate::service::workspace_apps::app_server::AppHostOrigins>();
+        // A lazy slot is leaked, so the follow worker's Drop would never stop its thread.
+        self.insert_late::<std::sync::Mutex<crate::service::kpi_usage_follow::UsageFollows>>();
         #[cfg(test)]
         self.insert_late::<crate::service::provider_accounts::provisioning::QueueLimit>();
     }

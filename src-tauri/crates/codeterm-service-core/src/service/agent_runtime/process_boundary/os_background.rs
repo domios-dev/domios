@@ -42,6 +42,16 @@ pub(in crate::service::agent_runtime) struct SelectedBackgroundProcess {
     pub children: Vec<SelectedBackgroundChild>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::service::agent_runtime) enum SnapshotFreshness {
+    /// Always take an uncached OS snapshot (list, stop, watched-process exit).
+    Exact,
+    /// Reuse a shared parent snapshot within TTL if it started at or after `min_taken_at`.
+    Shared {
+        min_taken_at: Option<std::time::Instant>,
+    },
+}
+
 #[derive(Default)]
 pub(in crate::service::agent_runtime) struct OsBackgroundSnapshot {
     pub entries: Vec<SelectedBackgroundProcess>,
@@ -833,80 +843,92 @@ impl Boundary {
         baseline: &[(u32, u128)],
         host_mcp: Option<&HostMcpFilter>,
         fallback_cwd: &str,
+        freshness: SnapshotFreshness,
     ) -> Result<OsBackgroundSnapshot, RuntimeFailure> {
         let effective_baseline = self.live_infrastructure_identities(baseline);
         #[cfg(windows)]
         let (observed, mut members) = {
-            let descendants = native::tree(self).map_err(failure)?;
-            let mut members: HashMap<u32, (u32, native::Member)> = HashMap::new();
-            for descendant in descendants {
+            let parents = super::parent_cache::parents_for_observe(freshness, native::parents)
+                .map_err(failure)?;
+            let mut descendants = Vec::new();
+            for descendant in native::tree_with_parents(self, &parents).map_err(failure)? {
                 let member = Arc::try_unwrap(descendant.member).map_err(|_| {
                     failure(format!(
                         "process {} has a shared exit handle",
                         descendant.pid
                     ))
                 })?;
-                members.insert(descendant.pid, (descendant.parent, member));
+                descendants.push((descendant.pid, descendant.parent, member));
             }
-            if let Ok(job_pids) = native::ids(self) {
-                let parent_map = native::parents().unwrap_or_default();
-                for pid in job_pids {
-                    if pid == self.pid || members.contains_key(&pid) || members.len() >= 256 {
+            let members = super::parent_cache::collect_members_with_parents(
+                self.pid,
+                &parents,
+                descendants,
+                native::ids(self).ok(),
+                |pid| native::Member::open(self, pid).ok().flatten(),
+            );
+            let live_pids: Vec<u32> = members
+                .iter()
+                .filter_map(|(&pid, (_, member))| {
+                    (pid != self.pid && !member.exited().unwrap_or(true)).then_some(pid)
+                })
+                .collect();
+            let observed = if live_pids.is_empty() {
+                Vec::new()
+            } else {
+                let system = process_commands(live_pids.iter().copied());
+                let mut observed = Vec::with_capacity(live_pids.len());
+                for pid in live_pids {
+                    let Some((parent_pid, member)) = members.get(&pid) else {
                         continue;
-                    }
-                    if let Ok(Some(member)) = native::Member::open(self, pid) {
-                        let parent = parent_map.get(&pid).copied().unwrap_or(self.pid);
-                        members.insert(pid, (parent, member));
-                    }
+                    };
+                    let (argv, cwd) = super::process_command(&system, pid).unwrap_or_default();
+                    observed.push(ObservedProcess {
+                        pid,
+                        parent_pid: *parent_pid,
+                        born: member.token(),
+                        argv,
+                        cwd,
+                    });
                 }
-            }
-            let system = process_commands(members.keys().copied());
-            let mut observed = Vec::with_capacity(members.len());
-            for (&pid, (parent_pid, member)) in &members {
-                if pid == self.pid || member.exited().unwrap_or(true) {
-                    continue;
-                }
-                let (argv, cwd) = super::process_command(&system, pid).unwrap_or_default();
-                observed.push(ObservedProcess {
-                    pid,
-                    parent_pid: *parent_pid,
-                    born: member.token(),
-                    argv,
-                    cwd,
-                });
-            }
+                observed
+            };
             (observed, members)
         };
 
         #[cfg(unix)]
         let (observed, mut members) = {
+            let _ = match freshness {
+                SnapshotFreshness::Exact => None,
+                SnapshotFreshness::Shared { min_taken_at } => min_taken_at,
+            };
             let ids = native::ids(self).map_err(failure)?;
             if ids.len() > 256 {
                 return Err(failure("process snapshot exceeds 256 members"));
             }
-            let system = process_commands(ids.iter().copied());
+            let non_root: Vec<u32> = ids.into_iter().filter(|&pid| pid != self.pid).collect();
             let mut members: HashMap<u32, (u32, native::Member)> = HashMap::new();
             let mut observed = Vec::new();
-            for pid in ids {
-                if pid == self.pid {
-                    continue;
+            if !non_root.is_empty() {
+                let system = process_commands(non_root.iter().copied());
+                for pid in non_root {
+                    let Some(member) = native::Member::open(self, pid).map_err(failure)? else {
+                        continue;
+                    };
+                    if member.exited().unwrap_or(true) {
+                        continue;
+                    }
+                    let (argv, cwd, parent_pid) =
+                        super::process_command_with_parent(&system, pid).unwrap_or_default();
+                    observed.push(ObservedProcess {
+                        pid,
+                        parent_pid,
+                        born: member.token(),
+                        argv,
+                        cwd,
+                    });
+                    members.insert(pid, (parent_pid, member));
                 }
-                let Some(member) = native::Member::open(self, pid).map_err(failure)? else {
-                    continue;
-                };
-                if member.exited().unwrap_or(true) {
-                    continue;
-                }
-                let (argv, cwd, parent_pid) =
-                    super::process_command_with_parent(&system, pid).unwrap_or_default();
-                observed.push(ObservedProcess {
-                    pid,
-                    parent_pid,
-                    born: member.token(),
-                    argv,
-                    cwd,
-                });
-                members.insert(pid, (parent_pid, member));
             }
             (observed, members)
         };

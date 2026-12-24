@@ -17,6 +17,7 @@ import { formatSpend } from "./format";
 import { groupBalance, groupSpendSnapshot, hasGroupSpend } from "./groupSpend";
 import { UsageDetail, UsageSpendDetail } from "./UsageDetail";
 import { UsageHistoryModal } from "./UsageHistoryModal";
+import { hasQuotaSample } from "./cycle";
 import type {UsageSnapshot} from "../../types/usage";
 import { unreportedBillingLabel, usageMetricsAriaLabel, visibleUsageMetrics, usagePillText } from "./metrics";
 import { UsageMetricGlyph } from "./UsageMetricGlyph";
@@ -76,7 +77,6 @@ export function UsageBubble({
   profileQuotaModelId = modelId,
 }: UsageBubbleProps) {
   const peerId = useUsageMachine();
-  const showHistory = !borrowedAccount && (provider === "codex" || provider === "claude");
   const sourceTabId = peerId ? parseCompositeTabId(tabId)?.remoteTabId : tabId;
   const { usage: modelUsage, refresh: refreshModelUsage } = useProviderModelUsageState(
     provider,
@@ -98,6 +98,7 @@ export function UsageBubble({
   const runtime = borrowedAccount || balance ? null : ownRuntimeUsage(snapshot,sourceTabId,threadId);
   const active = balance ? groupSnapshot : borrowedAccount ? accountUsageSnapshot(snapshot)
     : (!chatBackend && !snapshot?.runtime_usage ? groupSnapshot : null) ?? latestUsageSnapshot(snapshot, sourceTabId, threadId);
+  const showHistory = !borrowedAccount && active != null && hasQuotaSample(active);
   // The reading whose account rows (credits, session resets) this popover shows; a borrowing tab shows the native tab's.
   const accountReading = borrowedAccount ? accountRuntimeUsage(snapshot) : runtime;
   const accountCreditsLabel = runtimeAccountCreditsLabel(accountReading?.account_credits);
@@ -145,7 +146,7 @@ export function UsageBubble({
   const profileReset = trackingEnabled && !balance && !hasQuota(active) ? activeQuotaReset(profileSnapshot, resetNow) : null;
   useQuotaResetTick(profileQuota ? null : profileReset?.resetsAt ?? null, resetNow);
   // Shared context projection across every harness: remaining until compaction/window, or honest unknown state.
-  const contextReading = contextUsage(context, trackingEnabled ? runtime : null);
+  const contextReading = contextUsage(context, trackingEnabled ? runtime : null, active?.billing_mode);
   const pillContext = hasReportedContext(contextReading) ? contextReading : null;
 
   if (profileQuota) {

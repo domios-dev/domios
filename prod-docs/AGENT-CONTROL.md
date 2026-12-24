@@ -186,11 +186,11 @@ Domios tracks and restores terminal state across sessions:
 
 Agents that negotiate ACP v1 can receive the `domios` stdio tool server from the host. Available tools are `send`, `agent_report`, `agent_startup_ack`, `mem_search`, `mem_get`, `task_show`, `notify_send`, and `messages_check`. They use the same tab authority and CLI checks as commands from that tab. `send`, `agent_report`, and `notify_send` take `from_pad` paths; write the payload into your own pad first. Reports use your own inherited task binding; in a task-bound tab `agent_startup_ack` performs this tab's `agent ack`. No tool accepts caller, instance, URL, credential or mesh overrides.
 
-While a turn runs, a successful result from these tools can end with an `Inbound messages` block holding reports and owner messages that arrived for this tab, oldest first; `messages_check` runs no command and exists to collect them between long steps. Each message is delivered once and is not repeated at the end of the turn. `send` returns the receipt of a send held for a busy target; do not send it again.
+While a turn runs on a runtime without native mid-turn input, a successful result from these tools can end with an `Inbound messages` block holding reports and owner messages that arrived for this tab, oldest first; `messages_check` runs no command and exists to collect them between long steps. Each message is delivered once and is not repeated at the end of the turn. `send` returns the receipt of a send held for a busy target; do not send it again.
 
 The host supplies the tab-scoped credential, API URL and matching tab binding in the descriptor environment; Domios does not log or persist credential values. The agent receives this tab’s credential in session parameters and may store its session configuration. Missing credentials or a changed tab or binding nonce refuses MCP startup. If session creation or restoration fails with MCP offered, the host retries that session method once without tools and says in the chat that the Domios tools did not start; a second failure remains visible. ACP v1 requires stdio MCP support; `mcpCapabilities` advertises optional HTTP/SSE transports and does not gate this stdio server. Without a host descriptor, the agent receives no server.
 
-<!-- revision: 48 -->
+<!-- revision: 49 -->
 
 Builtin Worker roles (`worker`, `qa`, `reviewer`, `release_manager`) remain available through `agent spawn --role` and `plan task dispatch --role` even when the Team omits them. Team registrations recommend specialists; unknown roles refuse. Respawn inherits the recorded role; override it with:
 

@@ -1188,7 +1188,7 @@ check("Fast mode maps both values through thread settings and the next turn with
 
 console.log(`runtime Fast mode regressions: ${count} checks passed`);
 
-check("runtime image attachments reach turn start once",()=> {
+check("runtime image attachments emit path-only localImage inputs after the text tag",()=> {
   const text = '<domios type="attachment" kind="image" path="C:/images/a.png" />';
   const input = {text,attachments:[{id:"attachment:C:/images/a.png",mimeType:"image/png",path:"C:/images/a.png"}]};
   const operation:Operation = {kind:"submitTurn",threadId:ctx.threadId!,sendId:"image-send",input,settings:ctx.settings};

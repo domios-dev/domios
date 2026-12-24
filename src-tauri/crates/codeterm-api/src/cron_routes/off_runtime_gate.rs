@@ -20,6 +20,7 @@ const DEADLINE: Duration = Duration::from_secs(30);
 pub(crate) struct StorageCron {
     pub(crate) cron: CronState,
     pub(crate) wake: CronWake,
+    pub(crate) clock: Arc<MockClock>,
     storage: Storage,
     _temp: tempfile::TempDir,
 }
@@ -35,10 +36,11 @@ impl StorageCron {
         let temp = tempfile::tempdir().expect("temp root");
         let storage = Storage::open(temp.path().join("instance"), StorageConfig::default())
             .expect("open storage");
+        let clock = MockClock::starting_at(1_700_000_000_000);
         let store = CronStore::open_storage(
             &storage,
             temp.path().join("crons"),
-            MockClock::starting_at(1_700_000_000_000),
+            clock.clone(),
             CronStorageOptions::default(),
             codeterm_service_core::config::schema::AppConfig::default()
                 .general_agent
@@ -48,6 +50,7 @@ impl StorageCron {
         Self {
             cron: Arc::new(Mutex::new(store)),
             wake: Default::default(),
+            clock,
             storage,
             _temp: temp,
         }

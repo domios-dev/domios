@@ -97,7 +97,7 @@ export function classifyUpdateFailure(detail: unknown): UpdateFailure {
   try {
     const refusal: unknown = JSON.parse(raw.replace(/^Error: /, ""));
     if (typeof refusal === "object" && refusal !== null && "kind" in refusal && "message" in refusal && typeof refusal.message === "string") {
-      if (refusal.kind === "native_update_admission_refused") {
+      if (refusal.kind === "native_update_admission_refused" || refusal.kind === "install_same_build") {
         return { message: refusal.message, details: raw, channelUnavailable: false };
       }
       if (refusal.kind === "install_handoff_failed") {

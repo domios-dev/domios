@@ -258,6 +258,48 @@ fn handoff_round_trip_keeps_caller_target_operation_and_sequence_across_restart(
 }
 
 #[test]
+fn the_target_version_on_an_unchanged_build_is_not_an_update() {
+    let mut record = handoff();
+    record.target_version = Some("1.15.2".into());
+    record.started_build = Some("replacement-build".into());
+    record.advance(NativeUpdateApplyPhase::Relaunching).unwrap();
+    let (connection, ready) = replacement(&record);
+    assert_eq!(record.install_result("replacement-build"), None);
+
+    assert_eq!(
+        record.reconcile("1.15.2", "replacement-build", &connection, &ready),
+        Ok(true)
+    );
+
+    let result = record.install_result("replacement-build").unwrap();
+    assert!(!result.installed);
+    assert!(result
+        .reason
+        .unwrap()
+        .contains("installed build changed=false"));
+    assert!(!record.client_build_changed_since("replacement-build"));
+    assert!(record.client_build_changed_since("later-build"));
+}
+
+#[test]
+fn a_mismatched_pair_stays_current_for_both_of_its_builds() {
+    let mut record = handoff();
+    record.target_version = Some("1.15.2".into());
+    record.started_build = Some("old-build".into());
+    record.advance(NativeUpdateApplyPhase::Relaunching).unwrap();
+    let (connection, ready) = replacement(&record);
+
+    assert_eq!(
+        record.reconcile("1.15.2", "old-build", &connection, &ready),
+        Ok(true)
+    );
+
+    assert!(!record.client_build_changed_since("old-build"));
+    assert!(!record.server_build_changed_since("replacement-build"));
+    assert!(record.server_build_changed_since("later-build"));
+}
+
+#[test]
 fn installed_version_mismatch_is_failure_and_never_reexecutes_the_installer() {
     let mut record = handoff();
     record.target_version = Some("1.15.2".into());

@@ -23,6 +23,9 @@ impl PluginHostCtx for HeldMemory {
     fn analytics_query_json(&self, _: &str) -> String {
         "null".into()
     }
+    fn analytics_compare_json(&self, _: &str) -> String {
+        "null".into()
+    }
     fn workspace_ensure_json(&self, _: &str) -> String {
         "null".into()
     }

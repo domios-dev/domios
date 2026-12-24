@@ -160,6 +160,10 @@ pub async fn finish_session_binding(
         let claim = identity_claim;
         let source = binding_source_name.as_str();
     if claim.changed {
+        // The new session is recorded and the previous one read through its end now,
+        // not at the next settled turn, which a refused or lost hook may never deliver.
+        svc.request_kpi_usage_ingest(tab_id);
+        svc.arm_usage_follow(tab_id);
         crate::service::provider_signals::refresh_auth(svc, tab_id);
         if let Some(previous_session_id) = claim.prev.as_deref() {
             crate::service::integration_silence::clear_hook_binding_fallback_session(
@@ -172,6 +176,7 @@ pub async fn finish_session_binding(
         svc.deferred_session_bindings.clear_session(tab_id, sid);
     }
     svc.emit_session_binding_state(tab_id);
+    svc.request_curator_reconcile_for_tab(tab_id);
     if claim.nonce_verified && (claim.changed || session_binding_hook_succeeded) {
         crate::service::integration_silence::record_hook_binding_source(
             svc.agent_registry.as_ref(),

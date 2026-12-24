@@ -14,15 +14,23 @@ const ATTEMPT_TIMEOUT: Duration = Duration::from_secs(60);
 const LARGE_CHAT_BYTES: u64 = 200 * 1024 * 1024;
 const LARGE_CHAT_TIMEOUT: Duration = Duration::from_secs(300);
 
-#[derive(Default)]
 struct Budget {
     attempts: u8,
+    limit: u8,
     deadline: Option<Instant>,
 }
 
 impl Budget {
+    fn new(limit: u8) -> Self {
+        Self {
+            attempts: 0,
+            limit,
+            deadline: None,
+        }
+    }
+
     fn claim(&mut self, now: Instant, reason: &RuntimeFailure, eligible: bool) -> Option<Instant> {
-        if !eligible || !transient(reason) || self.attempts == ATTEMPT_LIMIT {
+        if !eligible || !transient(reason) || self.attempts == self.limit {
             return None;
         }
         let deadline = *self.deadline.get_or_insert(now + RECOVERY_WINDOW);
@@ -52,6 +60,7 @@ pub(in crate::service::agent_runtime) fn transient(reason: &RuntimeFailure) -> b
 struct StopClock {
     seq: u64,
     last_wake: u64,
+    last_send_admission: u64,
     last_stop: u64,
     quiet_stop: bool,
 }
@@ -71,7 +80,7 @@ struct StoppedTurns {
 pub(in crate::service::agent_runtime) struct Control {
     cancelled: watch::Sender<bool>,
     active: AtomicBool,
-    terminal: Mutex<Option<RuntimeFailure>>,
+    terminal: Mutex<Option<ExhaustedRecovery>>,
     exhausted: Mutex<Option<(u32, u32)>>,
     recovering: Mutex<Option<model::RuntimeRestoreState>>,
     starting: AtomicBool,
@@ -82,6 +91,12 @@ pub(in crate::service::agent_runtime) struct Control {
     may_be_large: AtomicBool,
     /// The chat is known to be large, or it already takes as long as one.
     opening_large: AtomicBool,
+}
+
+#[derive(Clone)]
+struct ExhaustedRecovery {
+    reason: RuntimeFailure,
+    send_admission: u64,
 }
 
 impl Control {
@@ -209,18 +224,38 @@ impl Control {
     }
 
     pub(in crate::service::agent_runtime) fn clear_person_stop(&self) {
+        self.record_wake(false);
+    }
+
+    fn record_wake(&self, send_admitted: bool) {
         let mut clock = self.stop_clock.lock();
         clock.seq += 1;
         clock.last_wake = clock.seq;
+        if send_admitted {
+            clock.last_send_admission = clock.seq;
+        }
         clock.quiet_stop = false;
+    }
+
+    fn latch_failure(&self, reason: RuntimeFailure, send_admission: u64, attempts: u8, limit: u8) {
+        *self.terminal.lock() = Some(ExhaustedRecovery {
+            reason,
+            send_admission,
+        });
+        *self.exhausted.lock() = Some((u32::from(attempts), u32::from(limit)));
+    }
+
+    /// Clears latched recovery failure state without disturbing person-stop state.
+    pub(in crate::service::agent_runtime) fn clear_failure(&self) {
+        self.terminal.lock().take();
+        self.exhausted.lock().take();
+        self.recovering.lock().take();
     }
 
     pub(in crate::service::agent_runtime) fn reset(&self) {
         self.stop_clock.lock().quiet_stop = false;
         *self.stopped_turns.lock() = StoppedTurns::default();
-        self.terminal.lock().take();
-        self.exhausted.lock().take();
-        self.recovering.lock().take();
+        self.clear_failure();
     }
 
     pub(in crate::service::agent_runtime) fn record_person_stopped_turn(
@@ -384,6 +419,12 @@ pub(crate) fn person_stopped(tab: &str) -> bool {
 pub(crate) fn clear_person_stop(tab: &str) {
     if let Some(session) = for_tab(tab) {
         session.recovery.clear_person_stop();
+    }
+}
+
+pub(crate) fn note_send_admission(tab: &str) {
+    if let Some(session) = for_tab(tab) {
+        session.recovery.record_wake(true);
     }
 }
 
@@ -601,14 +642,33 @@ pub(super) async fn ensure(
     if cancelled.has_changed().unwrap_or(true) {
         return Err(RuntimeFailure::Superseded);
     }
-    if let Some(reason) = session.recovery.terminal.lock().clone() {
-        return Err(reason);
-    }
     let resume = fork
         .is_none()
         .then(|| Resume::from_session(session))
         .flatten();
-    let mut budget = Budget::default();
+    let send_admission = session.recovery.stop_clock.lock().last_send_admission;
+    let terminal = session.recovery.terminal.lock().clone();
+    let rearmed = match terminal {
+        Some(terminal)
+            if initial_failure.is_none()
+                && send_admission > terminal.send_admission
+                && resume
+                    .as_ref()
+                    .is_some_and(|resume| resume.eligible(svc, tab, session)) =>
+        {
+            Some(terminal.reason)
+        }
+        Some(terminal) => return Err(terminal.reason),
+        None => None,
+    };
+    let reopening_exhausted = rearmed.is_some();
+    let attempt_limit = if reopening_exhausted {
+        1
+    } else {
+        ATTEMPT_LIMIT
+    };
+    let initial_failure = initial_failure.or(rearmed);
+    let mut budget = Budget::new(attempt_limit);
     let _active = Active(&session.recovery);
     let alive = session
         .process
@@ -676,17 +736,23 @@ pub(super) async fn ensure(
             let Some(next_deadline) = budget.claim(Instant::now(), &reason, eligible) else {
                 session.recovery.recovering.lock().take();
                 if transient(&reason) && budget.attempts != 0 {
-                    *session.recovery.terminal.lock() = Some(reason.clone());
-                    *session.recovery.exhausted.lock() =
-                        Some((u32::from(budget.attempts), u32::from(ATTEMPT_LIMIT)));
+                    session.recovery.latch_failure(
+                        reason.clone(),
+                        send_admission,
+                        budget.attempts,
+                        attempt_limit,
+                    );
                     launch::retire(svc, session).await;
                 }
                 return Err(reason);
             };
+            if reopening_exhausted {
+                session.recovery.clear_failure();
+            }
             session.recovery.active.store(true, Ordering::Release);
             let recovering_state = model::RuntimeRestoreState::Recovering {
                 attempt: u32::from(budget.attempts),
-                limit: u32::from(ATTEMPT_LIMIT),
+                limit: u32::from(attempt_limit),
                 trigger: Some(trigger.to_owned()),
             };
             *session.recovery.recovering.lock() = Some(recovering_state);
@@ -694,7 +760,7 @@ pub(super) async fn ensure(
             if session.state.lock().set_recovering(
                 epoch,
                 u32::from(budget.attempts),
-                u32::from(ATTEMPT_LIMIT),
+                u32::from(attempt_limit),
                 trigger,
             ) {
                 publish(svc, tab, session);
@@ -777,8 +843,9 @@ pub(super) async fn ensure(
                     && transient(&reason)
                     && !matches!(reason, RuntimeFailure::OwnedCleanupPending(_)) =>
             {
-                *session.recovery.terminal.lock() = Some(reason.clone());
-                *session.recovery.exhausted.lock() = Some((1, 1));
+                session
+                    .recovery
+                    .latch_failure(reason.clone(), send_admission, 1, 1);
                 launch::retire(svc, session).await;
                 return Err(reason);
             }

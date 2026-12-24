@@ -1,60 +1,53 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { DEV_BUILD } from "../../lib/devBuild";
+import { useMemo, useState } from "react";
+import { hasQuotaSample } from "./cycle";
 import { classify, type UsageSnapshot } from "../../types/usage";
 import { formatRelative } from "./format";
 
 interface UsageTableProps {
   rows: UsageSnapshot[];
   pageSize?: number;
+  onLoadMore?: () => void;
 }
 
-export function UsageTable({ rows, pageSize = 5 }: UsageTableProps) {
+export function UsageTable({ rows, pageSize = 5, onLoadMore }: UsageTableProps) {
   const sorted = useMemo(
-    () => [...rows].sort((a, b) => b.captured_at - a.captured_at),
+    () => rows.filter(hasQuotaSample).sort((a, b) => b.captured_at - a.captured_at),
     [rows],
   );
   const [visible, setVisible] = useState(pageSize);
-  const recent = sorted.slice(0, visible);
-  const loggedFailures = useRef(new Set<number>());
-  const hasMore = visible < sorted.length;
+  const recent = sorted.slice(0, Math.max(pageSize, visible));
+  const showSession = sorted.some((row) => row.session_pct != null);
+  const hasMore = recent.length < sorted.length;
   const now = Date.now();
-  useEffect(() => {
-    if (!DEV_BUILD) return;
-    for (const row of recent) {
-      if (row.parsed_ok || loggedFailures.current.has(row.id)) continue;
-      loggedFailures.current.add(row.id);
-      console.debug("Background provider usage refresh failed", { provider: row.provider, kind: usageFailureKind(row) });
-    }
-  }, [recent]);
   return (
     <div className="ct-usage-table-wrap">
       <table>
         <thead>
           <tr>
             <th style={{ width: "20%" }}>When</th>
-            <th style={{ width: "28%" }}>Session</th>
-            <th style={{ width: "22%" }}>Weekly</th>
+            {showSession && <th style={{ width: "28%" }}>Session</th>}
+            <th style={{ width: "22%" }}>Weekly reading</th>
             <th style={{ width: "16%", textAlign: "right" }}>Status</th>
           </tr>
         </thead>
         <tbody>
           {recent.length === 0 && (
             <tr>
-              <td colSpan={4} style={{ textAlign: "center", color: "var(--ct-muted)" }}>no samples</td>
+              <td colSpan={showSession ? 4 : 3} style={{ textAlign: "center", color: "var(--ct-muted)" }}>no samples</td>
             </tr>
           )}
           {recent.map((r) => (
-            <TableRow key={r.id} row={r} now={now} />
+            <TableRow key={r.id} row={r} now={now} showSession={showSession} />
           ))}
         </tbody>
       </table>
-      {hasMore && (
+      {(hasMore || onLoadMore) && (
         <div className="ct-usage-loadmore">
           <button
             type="button"
-            onClick={() => setVisible((v) => v + pageSize)}
+            onClick={onLoadMore ?? (() => setVisible((v) => v + pageSize))}
           >
-            load more ({sorted.length - visible} remaining)
+            Load more{hasMore && ` (${sorted.length - recent.length} remaining)`}
           </button>
         </div>
       )}
@@ -62,26 +55,16 @@ export function UsageTable({ rows, pageSize = 5 }: UsageTableProps) {
   );
 }
 
-function TableRow({ row, now }: { row: UsageSnapshot; now: number }) {
-  const ok = row.parsed_ok;
-  const sessionState = classify(row.session_pct);
-  const weeklyState = classify(row.weekly_pct);
+function TableRow({ row, now, showSession }: { row: UsageSnapshot; now: number; showSession: boolean }) {
   return (
-    <>
-      <tr>
-        <td className="ts">{formatRelative(now, row.captured_at)}</td>
-        <NumCell ok={ok} pct={row.session_pct} state={sessionState} />
-        <NumCell ok={ok} pct={row.weekly_pct} state={weeklyState} />
-        <td style={{ textAlign: "right" }}>
-          {ok ? (
-            <span className="ct-usage-pill ok">
-              <span className="d" />
-              ok
-            </span>
-          ) : <span aria-label="No usage sample">—</span>}
-        </td>
-      </tr>
-    </>
+    <tr>
+      <td className="ts">{formatRelative(now, row.captured_at)}</td>
+      {showSession && <NumCell pct={row.session_pct} state={classify(row.session_pct)} />}
+      <NumCell pct={row.weekly_pct} state={classify(row.weekly_pct)} />
+      <td style={{ textAlign: "right" }}>
+        <span className="ct-usage-pill ok"><span className="d" />ok</span>
+      </td>
+    </tr>
   );
 }
 
@@ -119,9 +102,9 @@ export function usageFailureLabel(row: UsageSnapshot): string {
   return FAILURE_LABELS[usageFailureKind(row)] ?? "failed";
 }
 
-function NumCell({ ok, pct, state }: { ok: boolean; pct: number | null; state: "neutral" | "warn" | "danger" }) {
-  if (!ok || pct == null) {
-    return <td className="num" style={{ color: "var(--ct-muted)" }}>— —</td>;
+function NumCell({ pct, state }: { pct: number | null; state: "neutral" | "warn" | "danger" }) {
+  if (!Number.isFinite(pct) || pct == null) {
+    return <td className="num" style={{ color: "var(--ct-muted)" }}>—</td>;
   }
   const color = state === "warn" ? "var(--u-warn)" : state === "danger" ? "var(--u-danger)" : undefined;
   return (

@@ -32,6 +32,8 @@ commands.allow = [
   "screenshot_cancel",
   "screenshot_set_global_hotkey",
   "screenshot_request_permission",
+  "screen_record_stop",
+  "screen_record_set_global_hotkey",
   "capture_window_region",
   "get_windows_build_number",
   "materialize_dropped_files",

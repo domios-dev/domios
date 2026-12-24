@@ -2,6 +2,7 @@ import { createTransportClient, type TransportClient } from "./transportClient";
 import { createRemoteChannelRecovery, createSilenceDeadline, streamResponseFailureReason, type RemoteChannelRecovery, type StreamEndReason, } from "./remoteChannelRecovery";
 import { classifyTabTarget, onRemoteTransportCredentials, parseCompositeTabId, remoteTabTransportHttp, } from "./remoteTabTransport";
 import { publishRemoteTransportState } from "./remoteTabTransportState";
+import { recoverRemoteChatRoute } from "./remoteChatStatus";
 let eventClient: TransportClient | undefined;
 export type RemoteTabEventSignal = "ready" | "resync" | "lost";
 const lifecycleListeners = new Map<string, Set<(signal: RemoteTabEventSignal) => void>>();
@@ -113,6 +114,7 @@ function connect(record: SubscriptionRecord): void {
         if (progressed && message.data && record.kind === "chat"
             && message.event_type === `tab-chat-msg-${record.remoteTabId}`
             && (message.data.tab_id == null || message.data.tab_id === record.remoteTabId)) {
+            recoverRemoteChatRoute(record.ordinaryTabId);
             publishRemoteTransportState(record.ordinaryTabId, "chat", "available");
             record.handler({ payload: { ...message.data, tab_id: record.ordinaryTabId } });
         }
@@ -136,12 +138,14 @@ function connect(record: SubscriptionRecord): void {
         }
     }, {
         signal: controller.signal, raw: true, onStarting: () => deadline.clear(), onReady: () => {
-            if (!controller.signal.aborted && record.recovery.isCurrent(generation))
-                record.ready = true;
+            if (controller.signal.aborted || !record.recovery.isCurrent(generation))
+                return;
+            record.ready = true;
             deadline.arm();
             if (record.kind === "provider-switch-status")
                 signalRemoteTabEvent(record.event, "ready");
             if (record.kind === "chat") {
+                recoverRemoteChatRoute(record.ordinaryTabId);
                 publishRemoteTransportState(record.ordinaryTabId, "chat", "available");
                 if (generation > 1)
                     signalRemoteTabEvent(record.event, "resync");

@@ -314,6 +314,10 @@ pub trait SecretStore: Send + Sync {
     /// identifier for display and storage only; never branch behaviour on it.
     fn id(&self) -> &'static str;
 
+    fn active_delegate(&self) -> Option<std::sync::Arc<dyn SecretStore>> {
+        None
+    }
+
     fn fallback(&self) -> Option<BackendFallback> {
         None
     }
@@ -401,6 +405,12 @@ pub trait SecretStore: Send + Sync {
 /// the active store atomically when the user changes backend in Settings. It is
 /// an `Arc<dyn SecretStore>` so calls can retain the selected store during a swap.
 pub type SecretStoreState = std::sync::Arc<RwLock<std::sync::Arc<dyn SecretStore>>>;
+
+/// Select one delegate for a transaction that needs the same backend for policy and I/O.
+pub async fn snapshot_store(state: &SecretStoreState) -> std::sync::Arc<dyn SecretStore> {
+    let store = state.read().await.clone();
+    store.active_delegate().unwrap_or(store)
+}
 
 /// Build the active backend from a full config snapshot. Registered plugins
 /// resolve through the registry on each call; built-ins use the factory.

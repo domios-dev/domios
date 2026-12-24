@@ -219,6 +219,26 @@ pub(crate) fn transport_for(command: &Commands) -> Transport {
             socket_unsupported("canvas control is local-only — run it on the target machine")
         }
         Commands::Sessions { .. } => socket_rest(),
+        Commands::Usage {
+            action: crate::UsageAction::Compare { .. },
+        } => socket_unsupported(
+            "usage compare is machine-local only; run on the owning machine",
+        ),
+        Commands::Usage {
+            action: crate::UsageAction::Overview { .. },
+        } => socket_unsupported(
+            "usage overview is machine-local only; run on the owning machine",
+        ),
+        Commands::Usage {
+            action: crate::UsageAction::Quality { .. },
+        } => socket_unsupported(
+            "usage quality record is machine-local only; run on the owning machine",
+        ),
+        Commands::Usage {
+            action: crate::UsageAction::Unit { .. },
+        } => socket_unsupported(
+            "usage unit new is machine-local only; run on the owning machine",
+        ),
         Commands::Usage { .. } => socket_rest(),
         Commands::System { .. } => pre_socket_unsupported(
             "system configuration is local-only — run it on the target machine",

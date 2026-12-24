@@ -72,6 +72,26 @@ fn a_started_handoff_reports_one_successful_json_document_and_exit_zero() {
 }
 
 #[test]
+fn a_peer_report_names_the_installed_builds_its_status_shows() {
+    let before = serde_json::json!({ "current_build": "old" });
+    let after = serde_json::json!({
+        "current_build": "new",
+        "last_install": { "before_build": "old", "after_build": "new", "installed": true }
+    });
+    let mut report = serde_json::json!({});
+    super::add_install_builds(&mut report, Some(&before), Some(&after));
+    assert_eq!(report["installed_build_before"], "old");
+    assert_eq!(report["installed_build_after"], "new");
+    assert_eq!(report["last_install"], after["last_install"]);
+
+    let mut unobserved = serde_json::json!({});
+    super::add_install_builds(&mut unobserved, Some(&after), Some(&after));
+    assert!(unobserved.get("last_install").is_none());
+    super::add_install_builds(&mut unobserved, Some(&before), None);
+    assert_eq!(unobserved["installed_build_after"], serde_json::Value::Null);
+}
+
+#[test]
 fn an_unverifiable_peer_ending_still_reports_failure_and_exit_two() {
     let outcome = MeshInstallOutcome::RestartingUnverified {
         target_version: Some("1.23.3".into()),

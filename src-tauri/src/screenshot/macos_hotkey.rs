@@ -5,7 +5,9 @@ use std::sync::mpsc;
 use codeterm_client_shell::app_runtime::AppHandle;
 use parking_lot::Mutex;
 
-use super::hotkey::{conflict_response, disabled_response, emit_global_hotkey, ok_response};
+use super::hotkey::{
+    conflict_response, disabled_response, emit_global_hotkey, ok_response, HotkeySlot,
+};
 use super::types::{GlobalHotkeyResponse, HotkeyKey, ParsedShortcut};
 
 type OSStatus = i32;
@@ -33,7 +35,9 @@ struct EventHotKeyID {
 const K_EVENT_CLASS_KEYBOARD: u32 = 0x6b65_7962;
 const K_EVENT_HOT_KEY_PRESSED: u32 = 5;
 const HOTKEY_SIGNATURE: u32 = 0x444d_5348; // 'DMSH'
-const HOTKEY_ID: u32 = 1;
+                                           // FourCC `'----'` (kEventParamDirectObject) and `'hkid'` (typeEventHotKeyID).
+const K_EVENT_PARAM_DIRECT_OBJECT: u32 = 0x2d2d_2d2d;
+const TYPE_EVENT_HOT_KEY_ID: u32 = 0x686b_6964;
 
 const CMD_KEY: u32 = 1 << 8;
 const SHIFT_KEY: u32 = 1 << 9;
@@ -60,28 +64,53 @@ extern "C" {
         out_ref: *mut EventHotKeyRef,
     ) -> OSStatus;
     fn UnregisterEventHotKey(in_hot_key: EventHotKeyRef) -> OSStatus;
+    fn GetEventParameter(
+        in_event: EventRef,
+        in_name: u32,
+        in_desired_type: u32,
+        out_actual_type: *mut u32,
+        in_buffer_size: usize,
+        out_actual_size: *mut usize,
+        out_data: *mut c_void,
+    ) -> OSStatus;
 }
 
 struct CarbonState {
     handler_installed: bool,
-    hotkey_ref: usize,
+    hotkey_refs: [usize; HotkeySlot::COUNT],
     app: Option<AppHandle>,
 }
 
 static STATE: Mutex<CarbonState> = Mutex::new(CarbonState {
     handler_installed: false,
-    hotkey_ref: 0,
+    hotkey_refs: [0; HotkeySlot::COUNT],
     app: None,
 });
 
 unsafe extern "C" fn carbon_hotkey_callback(
     _next_handler: EventHandlerCallRef,
-    _event: EventRef,
+    event: EventRef,
     _user_data: *mut c_void,
 ) -> OSStatus {
+    let mut pressed = EventHotKeyID {
+        signature: 0,
+        id: 0,
+    };
+    let status = GetEventParameter(
+        event,
+        K_EVENT_PARAM_DIRECT_OBJECT,
+        TYPE_EVENT_HOT_KEY_ID,
+        ptr::null_mut(),
+        std::mem::size_of::<EventHotKeyID>(),
+        ptr::null_mut(),
+        (&mut pressed as *mut EventHotKeyID).cast(),
+    );
+    let Some(slot) = HotkeySlot::from_id(pressed.id).filter(|_| status == 0) else {
+        return 0;
+    };
     let app = STATE.lock().app.clone();
     if let Some(app) = app {
-        emit_global_hotkey(&app);
+        emit_global_hotkey(&app, slot);
     }
     0
 }
@@ -89,6 +118,7 @@ unsafe extern "C" fn carbon_hotkey_callback(
 /// Registers a global shortcut via Carbon `RegisterEventHotKey` (requires no Accessibility or Input Monitoring permissions).
 pub(crate) fn set_hotkey(
     app: AppHandle,
+    slot: HotkeySlot,
     shortcut: &str,
     parsed: Option<ParsedShortcut>,
 ) -> GlobalHotkeyResponse {
@@ -97,7 +127,7 @@ pub(crate) fn set_hotkey(
     let (tx, rx) = mpsc::sync_channel(1);
 
     let scheduled = app.run_on_main_thread(move || {
-        let response = apply_on_main_thread(app_for_thread, &shortcut_owned, parsed);
+        let response = apply_on_main_thread(app_for_thread, slot, &shortcut_owned, parsed);
         let _ = tx.send(response);
     });
     if scheduled.is_err() {
@@ -115,29 +145,25 @@ pub(crate) fn set_hotkey(
         })
 }
 
-pub(crate) fn unregister() {
+pub(crate) fn unregister(slot: HotkeySlot) {
     let app = STATE.lock().app.clone();
     if let Some(app) = app {
-        let _ = app.run_on_main_thread(|| {
-            unregister_on_main_thread();
+        let _ = app.run_on_main_thread(move || {
+            unregister_on_main_thread(slot);
         });
     } else {
-        unregister_on_main_thread();
+        unregister_on_main_thread(slot);
     }
 }
 
 pub(crate) fn shutdown() {
-    unregister();
+    unregister(HotkeySlot::Screenshot);
+    unregister(HotkeySlot::Recording);
     STATE.lock().app = None;
 }
 
-fn unregister_on_main_thread() {
-    let prev = {
-        let mut state = STATE.lock();
-        let raw = state.hotkey_ref;
-        state.hotkey_ref = 0;
-        raw
-    };
+fn unregister_on_main_thread(slot: HotkeySlot) {
+    let prev = std::mem::take(&mut STATE.lock().hotkey_refs[slot.index()]);
     if prev != 0 {
         unsafe {
             let _ = UnregisterEventHotKey(prev as EventHotKeyRef);
@@ -147,10 +173,11 @@ fn unregister_on_main_thread() {
 
 fn apply_on_main_thread(
     app: AppHandle,
+    slot: HotkeySlot,
     shortcut: &str,
     parsed: Option<ParsedShortcut>,
 ) -> GlobalHotkeyResponse {
-    unregister_on_main_thread();
+    unregister_on_main_thread(slot);
     let mut state = STATE.lock();
     state.app = Some(app);
 
@@ -208,12 +235,12 @@ fn apply_on_main_thread(
 
         let id = EventHotKeyID {
             signature: HOTKEY_SIGNATURE,
-            id: HOTKEY_ID,
+            id: slot.id(),
         };
         let mut hotkey_ref: EventHotKeyRef = ptr::null_mut();
         let status = RegisterEventHotKey(keycode, mods, id, target, 0, &mut hotkey_ref);
         if status == 0 && !hotkey_ref.is_null() {
-            state.hotkey_ref = hotkey_ref as usize;
+            state.hotkey_refs[slot.index()] = hotkey_ref as usize;
             ok_response(shortcut)
         } else {
             conflict_response(shortcut)

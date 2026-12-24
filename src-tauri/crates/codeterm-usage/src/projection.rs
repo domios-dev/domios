@@ -4,30 +4,26 @@
 //! (validated against synthetic profiles + a SQL integration test there).
 //!
 //! Strategy in one paragraph:
-//! - Look at the last 14 days of `usage_snapshots` (excluding today).
-//! - For each day, bucket samples by weekday/weekend and by hour-of-day,
-//!   computing per-hour delta = `MAX(weekly_pct) - MIN(weekly_pct)`.
-//! - Average those hour buckets to build an "expected %/hour" curve per
-//!   weekday and per weekend.
-//! - "Rest of today" = sum of expected hourly rates from the current hour
-//!   through midnight, with the current hour's slice blended 60/40 against
-//!   the user's recent rate (last 30 min) when there's recent activity.
-//! - "End of cycle" = end-of-today + Σ (per-future-day baseline).
-//! - When we have less than 3 historical days of data we still emit a
-//!   projection but flag confidence = "low" and fall back to a hardcoded
-//!   office-hours hourly profile so the markers don't disappear.
+//! Use the selected source's historical weekday and weekend hourly profiles,
+//! the active cycle's observed spend, and the recent pace to project quota use.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
 use chrono::{DateTime, Datelike, Local, TimeZone, Timelike};
-use rusqlite::params;
+use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
-use super::store::UsageStoreHandle;
+use super::store::{
+    series::{head, Head, Metric},
+    UsageStoreHandle,
+};
 
 mod calendar;
+mod cycle;
 use calendar::Calendar;
+pub use cycle::WeeklyEnvelope;
+use cycle::{cycle_actuals, cycle_samples, same_reset, WeeklySample};
 
 const DAY_MS: i64 = 86_400_000;
 const RECENT_WINDOW_MS: i64 = 30 * 60 * 1000;
@@ -70,6 +66,9 @@ pub enum Confidence {
 
 #[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
 pub struct WeeklyProjection {
+    pub cycle_start_ms: i64,
+    pub cycle_end_ms: i64,
+    pub current_pct: f64,
     pub end_of_today_pct: f64,
     pub end_of_cycle_pct: f64,
     pub avg_weekday_spend: f64,
@@ -132,6 +131,7 @@ struct Baseline {
 struct CacheKey {
     provider: String,
     account_id: Option<String>,
+    source: Option<i64>,
 }
 
 static BASELINE_CACHE: OnceLock<Mutex<HashMap<CacheKey, Baseline>>> = OnceLock::new();
@@ -152,12 +152,8 @@ fn yyyymmdd(dt: chrono::NaiveDate) -> i32 {
 /// the next projection request picks up fresh data — cheap, and avoids
 /// staleness without polling.
 pub fn invalidate_cache(provider: &str, account_id: Option<&str>) {
-    let key = CacheKey {
-        provider: provider.to_string(),
-        account_id: account_id.map(str::to_string),
-    };
     if let Ok(mut guard) = cache().lock() {
-        guard.remove(&key);
+        guard.retain(|key, _| key.provider != provider || key.account_id.as_deref() != account_id);
     }
 }
 
@@ -167,8 +163,14 @@ pub fn compute(
     account_id: Option<&str>,
     now_ms: i64,
 ) -> Result<ProjectionResponse, String> {
-    let session = compute_session(store, provider, account_id, now_ms)?;
-    let weekly = compute_weekly(store, provider, account_id, now_ms)?;
+    let (session_source, weekly_source) = store.with_conn(|conn| -> Result<_, String> {
+        Ok((
+            head(conn, provider, account_id, Metric::Session, now_ms)?,
+            head(conn, provider, account_id, Metric::Weekly, now_ms)?.map(|head| head.source),
+        ))
+    })?;
+    let session = compute_session(store, provider, account_id, session_source, now_ms)?;
+    let weekly = compute_weekly(store, provider, account_id, weekly_source, now_ms)?;
     Ok(ProjectionResponse { session, weekly })
 }
 
@@ -176,37 +178,29 @@ fn compute_session(
     store: &UsageStoreHandle,
     provider: &str,
     account_id: Option<&str>,
+    selected: Option<Head>,
     now_ms: i64,
 ) -> Result<Option<SessionProjection>, String> {
+    let Some((selected, resets_at)) =
+        selected.and_then(|head| head.reset.map(|reset| (head, reset)))
+    else {
+        return Ok(None);
+    };
+    if resets_at <= now_ms {
+        return Ok(None);
+    }
     store.with_conn(|conn| {
-        let mut stmt = conn
-            .prepare(
-                r#"SELECT captured_at, session_pct, session_resets_at
-                     FROM usage_snapshots
-                     WHERE provider = ?1
-                       AND parsed_ok = 1
-                       AND account_id IS ?2
-                       AND captured_at <= ?3
-                       AND session_pct IS NOT NULL
-                       AND session_resets_at IS NOT NULL
-                     ORDER BY captured_at DESC
-                     LIMIT 1"#,
+        let current_pct = conn
+            .query_row(
+                "SELECT session_pct FROM usage_snapshots WHERE id = ?1",
+                [selected.id],
+                |row| row.get::<_, f64>(0),
             )
-            .map_err(|e| format!("prepare latest: {}", e))?;
-        let latest: Option<(i64, f64, i64)> = stmt
-            .query_row(params![provider, account_id, now_ms], |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    r.get::<_, f64>(1)?,
-                    r.get::<_, i64>(2)?,
-                ))
-            })
-            .ok();
-        let (_, current_pct, resets_at) = match latest {
-            Some(t) => t,
-            None => return Ok(None),
+            .optional()
+            .map_err(|error| error.to_string())?;
+        let Some(current_pct) = current_pct else {
+            return Ok(None);
         };
-
         let mut window_stmt = conn
             .prepare(
                 r#"SELECT captured_at, session_pct
@@ -215,15 +209,23 @@ fn compute_session(
                        AND parsed_ok = 1
                        AND account_id IS ?2
                        AND captured_at <= ?3
-                       AND ABS(session_resets_at - ?4) <= 60000
+                       AND source = ?5
+                       AND (ABS(session_resets_at - ?4) <= 60000 OR (
+                         session_resets_at IS NULL AND captured_at >= (
+                           SELECT MIN(captured_at) FROM usage_snapshots
+                           WHERE provider = ?1 AND account_id IS ?2 AND source = ?5 AND parsed_ok = 1
+                             AND session_pct IS NOT NULL AND ABS(session_resets_at - ?4) <= 60000
+                         )
+                       ))
                        AND session_pct IS NOT NULL
                      ORDER BY captured_at ASC"#,
             )
             .map_err(|e| format!("prepare session window: {}", e))?;
         let rows: Vec<(i64, f64)> = window_stmt
-            .query_map(params![provider, account_id, now_ms, resets_at], |r| {
-                Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)?))
-            })
+            .query_map(
+                params![provider, account_id, now_ms, resets_at, selected.source],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)?)),
+            )
             .map_err(|e| format!("query session window: {}", e))?
             .filter_map(Result::ok)
             .collect();
@@ -255,22 +257,31 @@ fn compute_weekly(
     store: &UsageStoreHandle,
     provider: &str,
     account_id: Option<&str>,
+    source: Option<i64>,
     now_ms: i64,
 ) -> Result<Option<WeeklyProjection>, String> {
-    let (current_pct, cycle_end_ms) = match latest_weekly(store, provider, account_id, now_ms)? {
-        Some(t) => t,
-        None => return Ok(None),
+    let calendar = Calendar(Local);
+    let Some(ActiveWeek {
+        start: cycle_start,
+        end: cycle_end_ms,
+        samples,
+    }) = active_weekly_samples(store, provider, account_id, source, now_ms, &calendar)?
+    else {
+        return Ok(None);
     };
-    let baseline = baseline_for(store, provider, account_id, now_ms)?;
-    let rate_per_min = recent_rate(store, provider, account_id, now_ms)?;
-    let today_so_far = today_delta(
-        store,
-        provider,
-        account_id,
-        now_ms,
-        current_pct,
-        cycle_end_ms,
-    )?;
+    let windows = calendar.windows(cycle_start, cycle_end_ms)?;
+    let (current_pct, day_actuals) = cycle_actuals(&samples, &windows, cycle_start, cycle_end_ms);
+    let Some(current_pct) = current_pct else {
+        return Ok(None);
+    };
+    let baseline = baseline_for(store, provider, account_id, source, now_ms)?;
+    let today_start = calendar.start_of_day(now_ms)?;
+    let today_so_far = day_actuals
+        .iter()
+        .find(|day| day.day_start_ms == today_start)
+        .and_then(|day| day.pct)
+        .unwrap_or(0.0);
+    let rate_per_min = recent_envelope_rate(&samples, cycle_start, cycle_end_ms, now_ms);
 
     let now_local = local_from_ms(now_ms);
     let today_dow = now_local.weekday().num_days_from_sunday();
@@ -344,13 +355,13 @@ fn compute_weekly(
     let est_wd_total = (1..=5).map(|d| dow_estimate(d)).sum::<f64>() / 5.0;
     let est_we_total = (dow_estimate(0) + dow_estimate(6)) / 2.0;
     let dow_estimates: [f64; 7] = std::array::from_fn(dow_estimate);
-    let calendar = Calendar(Local);
     let end_of_cycle =
         end_of_today + calendar.future_spend(now_ms, cycle_end_ms, &dow_estimates)?;
 
-    let day_actuals = compute_day_actuals(store, provider, account_id, cycle_end_ms, &calendar)?;
-
     Ok(Some(WeeklyProjection {
+        cycle_start_ms: cycle_start,
+        cycle_end_ms,
+        current_pct,
         end_of_today_pct: end_of_today.min(200.0),
         end_of_cycle_pct: end_of_cycle.min(200.0),
         avg_weekday_spend: est_wd_total,
@@ -364,232 +375,131 @@ fn compute_weekly(
     }))
 }
 
-fn today_delta(
+struct ActiveWeek {
+    start: i64,
+    end: i64,
+    samples: Vec<WeeklySample>,
+}
+
+fn active_weekly_samples<Tz: TimeZone>(
     store: &UsageStoreHandle,
     provider: &str,
     account_id: Option<&str>,
+    source: Option<i64>,
     now_ms: i64,
-    _current_pct: f64,
-    current_resets_at: i64,
-) -> Result<f64, String> {
-    let today_start_ms = Calendar(Local).start_of_day(now_ms)?;
-    Ok(day_delta_for_window(
-        store,
-        provider,
-        account_id,
-        today_start_ms,
-        now_ms + 1,
-        current_resets_at,
-    )?
-    .unwrap_or(0.0))
-}
-
-/// Providers restamp the same reset with millisecond jitter on every snapshot.
-const RESET_MATCH_TOLERANCE_MS: i64 = 60_000;
-
-fn same_reset(a: i64, b: i64) -> bool {
-    (a - b).abs() <= RESET_MATCH_TOLERANCE_MS
-}
-
-// Pair-walk within day + midnight bridge if prev sample ≤ 2h before day start.
-fn day_delta_for_window(
-    store: &UsageStoreHandle,
-    provider: &str,
-    account_id: Option<&str>,
-    day_start_ms: i64,
-    day_end_ms: i64,
-    cycle_end_ms: i64,
-) -> Result<Option<f64>, String> {
-    const MAX_MIDNIGHT_GAP_MS: i64 = 2 * 60 * 60 * 1000;
-    store.with_conn(|conn| {
-        let mut stmt = conn
-            .prepare(
-                r#"SELECT captured_at, weekly_pct, weekly_resets_at
-                     FROM usage_snapshots
-                     WHERE provider = ?1
-                       AND parsed_ok = 1
-                       AND account_id IS ?2
-                       AND captured_at >= ?3
-                       AND captured_at < ?4
-                       AND weekly_pct IS NOT NULL
-                     ORDER BY captured_at ASC"#,
-            )
-            .map_err(|e| format!("prepare day samples: {}", e))?;
-        let samples: Vec<(i64, f64, Option<i64>)> = stmt
-            .query_map(
-                params![provider, account_id, day_start_ms, day_end_ms],
-                |r| {
-                    Ok((
-                        r.get::<_, i64>(0)?,
-                        r.get::<_, f64>(1)?,
-                        r.get::<_, Option<i64>>(2)?,
-                    ))
-                },
-            )
-            .map_err(|e| format!("query day samples: {}", e))?
-            .filter_map(Result::ok)
-            .filter(|(_, _, reset)| reset.map(|r| same_reset(r, cycle_end_ms)).unwrap_or(true))
-            .collect();
-
-        let yest: Option<(f64, i64, i64)> = conn
-            .prepare(
-                r#"SELECT weekly_pct, weekly_resets_at, captured_at
-                     FROM usage_snapshots
-                     WHERE provider = ?1
-                       AND parsed_ok = 1
-                       AND account_id IS ?2
-                       AND captured_at < ?3
-                       AND weekly_pct IS NOT NULL
-                       AND ABS(weekly_resets_at - ?4) <= 60000
-                     ORDER BY captured_at DESC
-                     LIMIT 1"#,
-            )
-            .map_err(|e| format!("prepare yest: {}", e))?
-            .query_row(
-                params![provider, account_id, day_start_ms, cycle_end_ms],
-                |r| {
-                    Ok((
-                        r.get::<_, f64>(0)?,
-                        r.get::<_, i64>(1)?,
-                        r.get::<_, i64>(2)?,
-                    ))
-                },
-            )
-            .ok();
-
-        if samples.is_empty() && yest.is_none() {
-            return Ok(None);
-        }
-
-        let mut total = 0.0_f64;
-        if let (Some(first), Some((prev_pct, _prev_resets, prev_at))) = (samples.first(), yest) {
-            let gap = day_start_ms - prev_at;
-            if gap <= MAX_MIDNIGHT_GAP_MS && prev_pct <= first.1 {
-                total += first.1 - prev_pct;
-            }
-        }
-        for w in samples.windows(2) {
-            let delta = w[1].1 - w[0].1;
-            if delta > 0.0 {
-                total += delta;
-            }
-        }
-
-        if samples.is_empty() {
-            return Ok(None);
-        }
-        Ok(Some(total))
-    })
-}
-
-fn compute_day_actuals<Tz: TimeZone>(
-    store: &UsageStoreHandle,
-    provider: &str,
-    account_id: Option<&str>,
-    cycle_end_ms: i64,
     calendar: &Calendar<Tz>,
-) -> Result<Vec<DayActual>, String> {
-    let cycle_start_ms = cycle_end_ms - 7 * DAY_MS;
-    calendar
-        .windows(cycle_start_ms, cycle_end_ms)?
-        .into_iter()
-        .map(|day| {
-            let pct = day_delta_for_window(
-                store,
-                provider,
-                account_id,
-                day.start_ms,
-                day.end_ms,
-                cycle_end_ms,
-            )?;
-            Ok(DayActual {
-                day_start_ms: day.start_ms,
-                pct,
-            })
-        })
-        .collect()
-}
-
-fn latest_weekly(
-    store: &UsageStoreHandle,
-    provider: &str,
-    account_id: Option<&str>,
-    now_ms: i64,
-) -> Result<Option<(f64, i64)>, String> {
+) -> Result<Option<ActiveWeek>, String> {
     store.with_conn(|conn| {
-        let mut stmt = conn
-            .prepare(
-                r#"SELECT weekly_pct, weekly_resets_at
-                     FROM usage_snapshots
-                     WHERE provider = ?1
-                       AND parsed_ok = 1
-                       AND account_id IS ?2
-                       AND captured_at <= ?3
-                       AND weekly_pct IS NOT NULL
-                       AND weekly_resets_at IS NOT NULL
-                     ORDER BY captured_at DESC
-                     LIMIT 1"#,
-            )
-            .map_err(|e| format!("prepare latest weekly: {}", e))?;
-        let row: Option<(f64, i64)> = stmt
-            .query_row(params![provider, account_id, now_ms], |r| {
-                Ok((r.get::<_, f64>(0)?, r.get::<_, i64>(1)?))
-            })
-            .ok();
-        Ok(row)
+        let samples = weekly_samples(
+            conn,
+            provider,
+            account_id,
+            source,
+            now_ms - 8 * DAY_MS,
+            now_ms,
+        )?;
+        let Some(latest) = samples.last() else {
+            return Ok(None);
+        };
+        let reset = cycle::stable_reset(
+            samples
+                .iter()
+                .filter(|sample| sample.pct.is_finite())
+                .rev()
+                .filter_map(|sample| sample.reset),
+        );
+        let (start, end) = match reset {
+            Some(reset) if reset > now_ms => (reset - 7 * DAY_MS, reset),
+            Some(reset) if latest.at < reset => return Ok(None),
+            Some(reset) => {
+                let start = reset + (now_ms - reset).div_euclid(7 * DAY_MS) * (7 * DAY_MS);
+                (start, start + 7 * DAY_MS)
+            }
+            None => {
+                let weekday = calendar.at(now_ms)?.weekday().num_days_from_monday() as i64;
+                (
+                    calendar.shift_start(now_ms, -weekday)?,
+                    calendar.shift_start(now_ms, 7 - weekday)?,
+                )
+            }
+        };
+        Ok(Some(ActiveWeek {
+            start,
+            end,
+            samples,
+        }))
     })
 }
 
-fn recent_rate(
-    store: &UsageStoreHandle,
+fn weekly_samples(
+    conn: &rusqlite::Connection,
     provider: &str,
     account_id: Option<&str>,
-    now_ms: i64,
-) -> Result<f64, String> {
-    store.with_conn(|conn| {
-        let mut stmt = conn
-            .prepare(
-                r#"SELECT captured_at, weekly_pct
-                     FROM usage_snapshots
-                     WHERE provider = ?1
-                       AND parsed_ok = 1
-                       AND account_id IS ?2
-                       AND captured_at >= ?3
-                       AND captured_at <= ?4
-                       AND weekly_pct IS NOT NULL
-                     ORDER BY captured_at ASC"#,
-            )
-            .map_err(|e| format!("prepare recent: {}", e))?;
-        let recent: Vec<(i64, f64)> = stmt
-            .query_map(
-                params![provider, account_id, now_ms - RECENT_WINDOW_MS, now_ms],
-                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)?)),
-            )
-            .map_err(|e| format!("query recent: {}", e))?
-            .filter_map(Result::ok)
-            .collect();
-        if recent.len() < 2 {
-            return Ok(0.0);
+    source: Option<i64>,
+    start: i64,
+    through: i64,
+) -> Result<Vec<WeeklySample>, String> {
+    let mut statement = conn
+        .prepare(
+            "SELECT captured_at, weekly_pct, weekly_resets_at FROM usage_snapshots
+             WHERE provider = ?1 AND account_id IS ?2 AND source = ?3 AND parsed_ok = 1
+               AND captured_at >= ?4 AND captured_at <= ?5 AND weekly_pct IS NOT NULL
+             ORDER BY captured_at, id",
+        )
+        .map_err(|error| error.to_string())?;
+    let rows = statement
+        .query_map(
+            params![provider, account_id, source, start, through],
+            |row| {
+                Ok(WeeklySample {
+                    at: row.get(0)?,
+                    pct: row.get(1)?,
+                    reset: row.get(2)?,
+                })
+            },
+        )
+        .map_err(|error| error.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())
+}
+
+fn recent_envelope_rate(
+    samples: &[WeeklySample],
+    cycle_start: i64,
+    cycle_end: i64,
+    now: i64,
+) -> f64 {
+    let mut peak: Option<f64> = None;
+    let mut recent = None;
+    let mut last = None;
+    for sample in cycle_samples(samples, cycle_start, cycle_end) {
+        let pct = sample.pct.clamp(0.0, 100.0);
+        let before = *peak.get_or_insert(pct);
+        if sample.at >= now - RECENT_WINDOW_MS {
+            recent.get_or_insert((sample.at, before.max(pct)));
+            last = Some(sample.at);
         }
-        let first = recent.first().copied().unwrap();
-        let last = recent.last().copied().unwrap();
-        let dt_min = (last.0 - first.0) as f64 / 60_000.0;
-        if dt_min <= 0.0 {
-            return Ok(0.0);
+        peak = Some(before.max(pct));
+    }
+    match (recent, last, peak) {
+        (Some((first_at, first_peak)), Some(last_at), Some(peak)) if last_at > first_at => {
+            (peak - first_peak) / ((last_at - first_at) as f64 / 60_000.0)
         }
-        Ok(((last.1 - first.1) / dt_min).max(0.0))
-    })
+        _ => 0.0,
+    }
 }
 
 fn baseline_for(
     store: &UsageStoreHandle,
     provider: &str,
     account_id: Option<&str>,
+    source: Option<i64>,
     now_ms: i64,
 ) -> Result<Baseline, String> {
     let key = CacheKey {
         provider: provider.to_string(),
         account_id: account_id.map(str::to_string),
+        source,
     };
     let today_yyyymmdd = local_yyyymmdd(now_ms);
     if let Ok(guard) = cache().lock() {
@@ -600,7 +510,7 @@ fn baseline_for(
             }
         }
     }
-    let fresh = compute_baseline(store, provider, account_id, now_ms)?;
+    let fresh = compute_baseline(store, provider, account_id, source, now_ms)?;
     if let Ok(mut guard) = cache().lock() {
         guard.insert(key, fresh.clone());
     }
@@ -611,59 +521,48 @@ fn compute_baseline(
     store: &UsageStoreHandle,
     provider: &str,
     account_id: Option<&str>,
+    source: Option<i64>,
     now_ms: i64,
 ) -> Result<Baseline, String> {
-    compute_baseline_with_calendar(store, provider, account_id, now_ms, &Calendar(Local))
+    compute_baseline_with_calendar(
+        store,
+        provider,
+        account_id,
+        source,
+        now_ms,
+        &Calendar(Local),
+    )
 }
 
 fn compute_baseline_with_calendar<Tz: TimeZone>(
     store: &UsageStoreHandle,
     provider: &str,
     account_id: Option<&str>,
+    source: Option<i64>,
     now_ms: i64,
     calendar: &Calendar<Tz>,
 ) -> Result<Baseline, String> {
     let today_start_ms = calendar.start_of_day(now_ms)?;
     let lookback_start_ms = calendar.shift_start(now_ms, -BASELINE_LOOKBACK_DAYS)?;
 
-    store.with_conn(|conn| {
-        let mut stmt = conn
-            .prepare(
-                r#"SELECT
-                       captured_at,
-                       weekly_pct,
-                       weekly_resets_at
-                     FROM usage_snapshots
-                     WHERE provider = ?1
-                       AND parsed_ok = 1
-                       AND account_id IS ?2
-                       AND captured_at >= ?3
-                       AND captured_at < ?4
-                       AND weekly_pct IS NOT NULL
-                     ORDER BY captured_at ASC"#,
+    {
+        let samples = store.with_conn(|conn| {
+            weekly_samples(
+                conn,
+                provider,
+                account_id,
+                source,
+                lookback_start_ms,
+                today_start_ms - 1,
             )
-            .map_err(|e| format!("prepare samples: {}", e))?;
-        let samples: Vec<(i64, f64, Option<i64>)> = stmt
-            .query_map(
-                params![provider, account_id, lookback_start_ms, today_start_ms],
-                |r| {
-                    Ok((
-                        r.get::<_, i64>(0)?,
-                        r.get::<_, f64>(1)?,
-                        r.get::<_, Option<i64>>(2)?,
-                    ))
-                },
-            )
-            .map_err(|e| format!("query samples: {}", e))?
-            .filter_map(Result::ok)
-            .collect();
+        })?;
 
         // Bucket samples per local day; assign each delta to the later sample's local hour.
         // This works on sparse histories — even one sample per hour produces signal.
         let mut day_buckets: HashMap<String, (bool, [f64; 24], Vec<(i64, f64, Option<i64>)>)> =
             HashMap::new();
-        for (captured_at, pct, resets_at) in samples {
-            let local = calendar.at(captured_at)?;
+        for sample in samples.into_iter().filter(|sample| sample.pct.is_finite()) {
+            let local = calendar.at(sample.at)?;
             let day = local.date_naive().to_string();
             let dow = local.weekday().num_days_from_sunday();
             let is_we = dow == 0 || dow == 6;
@@ -671,7 +570,9 @@ fn compute_baseline_with_calendar<Tz: TimeZone>(
                 .entry(day)
                 .or_insert((is_we, [0.0; 24], Vec::new()));
             entry.0 = is_we;
-            entry.2.push((captured_at, pct, resets_at));
+            entry
+                .2
+                .push((sample.at, sample.pct.clamp(0.0, 100.0), sample.reset));
         }
 
         // shape keeps the intra-day hour distribution signal stable.
@@ -685,18 +586,18 @@ fn compute_baseline_with_calendar<Tz: TimeZone>(
             }
             let mut hours = [0.0_f64; 24];
             let mut day_total = 0.0_f64;
+            let mut peak = samples.first().map_or(0.0, |sample| sample.1);
             for w in samples.windows(2) {
-                let (ts_a, pct_a, reset_a) = w[0];
+                let (ts_a, _, reset_a) = w[0];
                 let (ts_b, pct_b, reset_b) = w[1];
-                let mut delta = pct_b - pct_a;
                 if let (Some(a), Some(b)) = (reset_a, reset_b) {
-                    if a != b {
-                        continue; // cycle reset boundary — drop pair entirely
+                    if !same_reset(a, b) {
+                        peak = pct_b;
+                        continue;
                     }
                 }
-                if delta < 0.0 {
-                    delta = 0.0;
-                }
+                let delta = (pct_b - peak).max(0.0);
+                peak = peak.max(pct_b);
                 // ALWAYS counts toward day total (capture genuine activity).
                 day_total += delta;
                 // hours[] without losing the magnitude from day_total.
@@ -845,7 +746,7 @@ fn compute_baseline_with_calendar<Tz: TimeZone>(
             computed_day: yyyymmdd(calendar.at(now_ms)?.date_naive()),
             computed_at_ms: now_ms,
         })
-    })
+    }
 }
 
 fn local_from_ms(ms: i64) -> DateTime<Local> {

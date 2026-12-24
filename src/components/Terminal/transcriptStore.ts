@@ -22,7 +22,7 @@ import {
 import type { ChatSendStatus } from "./chatSendStatus";
 import { createPendingEchoStamps, echoStampOf, type EchoStamp, type PendingEchoStamps } from "./chatSendReconcileTrigger";
 import { frameNotifications } from "./frameNotifications";
-import type { KnownChatWindow } from "./chatSessionAuthority";
+import { transcriptHoldsKnownTail, type KnownChatWindow } from "./chatSessionAuthority";
 
 export interface TranscriptWindow {
   transcript: TranscriptState;
@@ -177,7 +177,10 @@ export function readTranscriptMemo(key: string): KnownChatWindow | undefined {
 }
 
 export function retainedTranscriptMemo(key: string): KnownChatWindow | undefined {
-  return windows.get(key)?.snapshotBinding ? readTranscriptMemo(key) : undefined;
+  const win = windows.get(key);
+  if (!win?.snapshotBinding) return undefined;
+  const known = readTranscriptMemo(key);
+  return known && transcriptHoldsKnownTail(win.transcript, known) ? known : undefined;
 }
 
 export function forgetTranscriptWindowCursor(key: string): void {

@@ -527,3 +527,41 @@ fn assisted_login_and_browser_action_routes_enforce_full_peer_or_local_only_boun
         );
     }
 }
+
+#[test]
+fn usage_analytics_and_ledger_routes_are_local_only() {
+    for (method, path) in [
+        (Method::POST, "/api/usage/quality/record"),
+        (Method::POST, "/api/usage/overview"),
+        (Method::POST, "/api/usage/compare"),
+        (Method::GET, "/api/usage/audit"),
+        (Method::POST, "/api/usage/ledger/clean-history"),
+        (Method::POST, "/api/usage/unit/new"),
+    ] {
+        let with_query = format!("{path}?extra=1");
+        for candidate in [path, with_query.as_str()] {
+            assert!(is_local_only_path(candidate), "{candidate}");
+            assert!(request_scope(&method, candidate).is_none(), "{candidate}");
+            assert!(
+                !peer_access_allowed(&AccessLevel::Full, "peer-a", &method, candidate, |_| None),
+                "{method} {candidate}"
+            );
+            assert!(
+                !peer_access_allowed(&AccessLevel::ReadOnly, "peer-a", &method, candidate, |_| {
+                    None
+                }),
+                "{method} {candidate}"
+            );
+            assert!(
+                !peer_access_allowed(
+                    &AccessLevel::AgentIsolated,
+                    "peer-a",
+                    &method,
+                    candidate,
+                    |_| None
+                ),
+                "{method} {candidate}"
+            );
+        }
+    }
+}

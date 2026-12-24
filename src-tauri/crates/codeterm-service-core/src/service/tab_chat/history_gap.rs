@@ -80,7 +80,11 @@ pub fn bounded(
 
 enum Owner {
     Current,
-    Archived { provider: String, cwd: String },
+    Archived {
+        provider: String,
+        cwd: String,
+        session_id: String,
+    },
     Visit(ContextEpochArchive),
     CurrentVisit(ContextEpochArchive, Box<crate::multiplexer::types::Tab>),
 }
@@ -194,6 +198,7 @@ fn owner(
                 Owner::Archived {
                     provider: archive.provider.clone(),
                     cwd: archive.cwd.clone(),
+                    session_id: archive.session_id.clone(),
                 },
                 archive.provider.clone(),
             )
@@ -211,6 +216,42 @@ pub fn page(
     before_offset: u64,
 ) -> Result<Vec<ChatMsg>, String> {
     let (owner, provider_id) = owner(svc, tab_id, source, session_id)?;
+    let current_log = matches!(owner, Owner::Current) && source == ChatHistorySource::ChatBackend;
+    let mut rows = page_for_owner(svc, owner, provider_id, source, session_id, before_offset)?;
+    if current_log {
+        let pages = svc.chatbackend_pages_history(tab_id, session_id);
+        backend_log::continue_below(pages, session_id, &mut rows);
+    }
+    Ok(rows)
+}
+
+pub(super) fn page_archive_entry(
+    svc: &ServiceContext,
+    archive: &ContextEpochArchive,
+    source: ChatHistorySource,
+    entry: &str,
+    before: u64,
+) -> Result<Vec<ChatMsg>, String> {
+    let owner = if archive.visit.is_some() {
+        Owner::Visit(archive.clone())
+    } else {
+        Owner::Archived {
+            provider: archive.provider.clone(),
+            cwd: archive.cwd.clone(),
+            session_id: archive.session_id.clone(),
+        }
+    };
+    page_for_owner(svc, owner, archive.provider.clone(), source, entry, before)
+}
+
+fn page_for_owner(
+    svc: &ServiceContext,
+    owner: Owner,
+    provider_id: String,
+    source: ChatHistorySource,
+    session_id: &str,
+    before_offset: u64,
+) -> Result<Vec<ChatMsg>, String> {
     if let Owner::Visit(archive) | Owner::CurrentVisit(archive, _) = &owner {
         let visit = archive
             .visit
@@ -226,13 +267,7 @@ pub fn page(
             page_scoped(svc, owner, provider_id, source, session_id, before_offset)
         });
     }
-    let current_log = matches!(owner, Owner::Current) && source == ChatHistorySource::ChatBackend;
-    let mut rows = page_scoped(svc, owner, provider_id, source, session_id, before_offset)?;
-    if current_log {
-        let pages = svc.chatbackend_pages_history(tab_id, session_id);
-        backend_log::continue_below(pages, session_id, &mut rows);
-    }
-    Ok(rows)
+    page_scoped(svc, owner, provider_id, source, session_id, before_offset)
 }
 
 fn page_scoped(
@@ -243,13 +278,21 @@ fn page_scoped(
     session_id: &str,
     before_offset: u64,
 ) -> Result<Vec<ChatMsg>, String> {
+    let owner = match owner {
+        Owner::Visit(archive) => Owner::Visit(super::session_segments::validate_visit_records(
+            svc, &archive,
+        )?),
+        Owner::CurrentVisit(archive, tab) => Owner::CurrentVisit(
+            super::session_segments::validate_visit_records(svc, &archive)?,
+            tab,
+        ),
+        other => other,
+    };
     let native_session = match &owner {
+        Owner::Archived { session_id, .. } => session_id.as_str(),
         Owner::Visit(archive) | Owner::CurrentVisit(archive, _) => archive.session_id.as_str(),
         _ => session_id,
     };
-    if let Owner::Visit(archive) | Owner::CurrentVisit(archive, _) = &owner {
-        super::session_segments::validate_visit_records(svc, archive)?;
-    }
     if let Owner::Visit(archive) = &owner {
         let end =
             visit_end_offset(svc, archive)?.ok_or("History visit end cursor is unavailable")?;
@@ -285,7 +328,7 @@ fn page_scoped(
         }
         ChatHistorySource::ProviderSession => {
             let (provider, cwd) = match &owner {
-                Owner::Archived { provider, cwd } => (provider, cwd),
+                Owner::Archived { provider, cwd, .. } => (provider, cwd),
                 Owner::Visit(archive) | Owner::CurrentVisit(archive, _) => {
                     (&archive.provider, &archive.cwd)
                 }
@@ -404,7 +447,7 @@ fn page_scoped(
     }
     if matches!(owner, Owner::Archived { .. } | Owner::Visit(_)) {
         for row in &mut rows {
-            super::session_segments::scope_archived(row, session_id);
+            super::session_segments::scope_archived(row, session_id, native_session);
         }
     }
     Ok(rows)

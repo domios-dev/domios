@@ -127,6 +127,7 @@ interface MessageBubbleProps {
   onOpenJobs?: (origin?: Extract<ChatOrigin, { kind: "automation" }>) => void;
   /** Scroll to a quoted message; a user bubble's reply block calls it with the quoted id. */
   onJumpToMessage?: (messageId: string) => void;
+  onRevealNeighborMessage?: (messageId: string) => void;
   /** Continue a turn that stopped at an output or turn limit. */
   onContinueTurn?: () => void;
   /** Runs a provider error's fix command in a new terminal. */
@@ -169,7 +170,7 @@ function recordBubbleRender(id: string): void {
   counts[id] = (counts[id] ?? 0) + 1;
 }
 
-const MessageBubbleContent = React.memo(function MessageBubbleContent({ message, streaming, onContentLayout, userFooter, noticeStatus, noticeFooter, userProgress, queued, item, origin, originAvatar, onOriginClick, resolveTabName, resolvePeerName, onFocusTab, onOpenPlan, resolvePlanRef, fontScale, onRerunShellCommand, onJumpToShellCommand, onStopReminder, onOpenJobs, onJumpToMessage, onContinueTurn, onRunCommand }: MessageBubbleProps) {
+const MessageBubbleContent = React.memo(function MessageBubbleContent({ message, streaming, onContentLayout, userFooter, noticeStatus, noticeFooter, userProgress, queued, item, origin, originAvatar, onOriginClick, resolveTabName, resolvePeerName, onFocusTab, onOpenPlan, resolvePlanRef, fontScale, onRerunShellCommand, onJumpToShellCommand, onStopReminder, onOpenJobs, onJumpToMessage, onRevealNeighborMessage, onContinueTurn, onRunCommand }: MessageBubbleProps) {
   const dsScope = useContext(DsRenderContext);
   const sourceIdentity = `${dsScope.authority}:${message.sourceSessionId ?? ""}:${message.sourceMessageId ?? message.id}:${message.contextEpoch ?? 0}`;
   const renderedText = message.content;
@@ -514,7 +515,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
 
     // The bubble already names the command, so a header above it would draw it twice.
     const originHeader = effectiveOrigin && effectiveOrigin.kind !== "command" ? (() => {
-      if (effectiveOrigin.kind === "neighbor") return <NeighborOriginHeader origin={effectiveOrigin} />;
+      if (effectiveOrigin.kind === "neighbor") return <NeighborOriginHeader origin={effectiveOrigin} onRevealMessage={onRevealNeighborMessage} />;
       const OriginIcon =
         effectiveOrigin.kind === "plugin_config" ? Settings :
         effectiveOrigin.kind === "plugin"       ? Puzzle :

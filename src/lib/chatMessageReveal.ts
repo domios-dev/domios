@@ -8,6 +8,7 @@ export interface ChatRevealRequest {
   tabId: string;
   messageId: string;
   outcome: ChatRevealOutcome;
+  alignment?: "start" | "center";
 }
 
 let nextId = 1;
@@ -24,8 +25,10 @@ export function requestChatMessageReveal(
   tabId: string,
   messageId: string,
   notificationId: string | null = null,
+  alignment?: "start" | "center",
 ): ChatRevealRequest {
   const request: ChatRevealRequest = { id: nextId++, notificationId, tabId, messageId, outcome: "pending" };
+  if (alignment) request.alignment = alignment;
   publish(request);
   return request;
 }

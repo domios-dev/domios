@@ -1,6 +1,6 @@
 import { CHAT_TAIL_TOLERANCE_PX, chatTailGap, chatUserScrollChanged, chatViewportLayoutChanged } from "./chatScrollDecisions";
 import { editFrontendScroll } from "../../lib/frontendUpdate/appState";
-import { ChatScrollMemory, type ChatScrollState } from "./chatScrollMemory";
+import { ChatScrollMemory, type ChatScrollBookmark, type ChatScrollState } from "./chatScrollMemory";
 import { apiHost, relayTarget } from "../../lib/webApi";
 export type { ChatScrollState } from "./chatScrollMemory";
 
@@ -10,20 +10,112 @@ export interface ChatViewportGeometry {
   clientHeight: number;
 }
 
-const programmaticScrollTargets = new WeakSet<HTMLElement>();
+export type ChatRevealAlignment = "start" | "center" | "nearest";
+export type ChatViewportIntent =
+  | { kind: "start"; seeking?: boolean }
+  | { kind: "tail" }
+  | { kind: "restore"; bookmark: ChatScrollBookmark }
+  | { kind: "reveal"; element: HTMLElement; alignment: ChatRevealAlignment }
+  | { kind: "position"; top: number }
+  | { kind: "disclosure"; intent: "expand" | "collapse"; shift: number; scrollTopBefore: number };
 
-/** Marks a synchronous `scrollTop` write so scroll listeners fired synchronously by test mocks skip nested `flushSync`. */
-export function runProgrammaticScrollWrite(el: HTMLElement, write: () => void): void {
-  programmaticScrollTargets.add(el);
-  try {
-    write();
-  } finally {
-    programmaticScrollTargets.delete(el);
+interface ChatScrollCorrection {
+  delta: number;
+  expected: number | null;
+  writing: boolean;
+}
+
+const scrollCorrections = new WeakMap<HTMLElement, ChatScrollCorrection>();
+const integerScrollElements = new WeakSet<HTMLElement>();
+const mountedScrollSamples = new WeakMap<HTMLElement, {
+  reconciled: ChatViewportGeometry;
+  eventTop: number;
+  clampFrom: number | null;
+}>();
+
+export function recordMountedScrollGeometry(el: HTMLElement, reconciled: ChatViewportGeometry | null): void {
+  if (reconciled) {
+    mountedScrollSamples.set(el, { reconciled, eventTop: reconciled.scrollTop, clampFrom: null });
+  } else {
+    mountedScrollSamples.delete(el);
+    scrollCorrections.delete(el);
+    integerScrollElements.delete(el);
   }
 }
 
-export function isProgrammaticScrollWrite(el: HTMLElement): boolean {
-  return programmaticScrollTargets.has(el);
+export function writeChatScrollPosition(el: HTMLElement, top: number, placement?: {
+  before: number;
+  nativeBefore: number;
+  request?: number;
+}): number {
+  const before = placement?.before ?? el.scrollTop;
+  const nativeBefore = placement?.nativeBefore ?? before;
+  const truncates = placement?.request == null && integerScrollElements.has(el);
+  const target = truncates ? Math.round(top) : top;
+  if (target === before && before === nativeBefore) return before;
+  const previous = scrollCorrections.get(el)?.delta ?? 0;
+  const sample: ChatScrollCorrection = {
+    delta: previous + target - nativeBefore, expected: target, writing: true,
+  };
+  scrollCorrections.set(el, sample);
+  let actual = before;
+  try {
+    if (target !== before) {
+      el.scrollTop = placement?.request ?? target;
+      actual = el.scrollTop;
+      // Only a scrollport that truncates fractional scrollTop (error > 0.5px to an integer) needs nearest-pixel rounding.
+      if (placement?.request == null && !truncates && !Number.isInteger(top) && Number.isInteger(actual)) {
+        const maximum = Math.max(0, el.scrollHeight - el.clientHeight);
+        if (top > 0 && top < maximum - 1 && Math.abs(actual - top) > 0.5) {
+          integerScrollElements.add(el);
+          const rounded = Math.round(top);
+          if (rounded !== actual && Math.abs(rounded - top) < Math.abs(actual - top)) {
+            el.scrollTop = rounded;
+            actual = el.scrollTop;
+          }
+        }
+      }
+    }
+  } finally {
+    sample.writing = false;
+  }
+  sample.delta = previous + actual - nativeBefore;
+  sample.expected = actual;
+  return actual;
+}
+
+export function isWritingChatScrollPosition(el: HTMLElement): boolean {
+  return scrollCorrections.get(el)?.writing === true;
+}
+
+export function isProgrammaticScrollWrite(el: HTMLElement, top = el.scrollTop): boolean {
+  const sample = scrollCorrections.get(el);
+  if (sample?.writing || sample?.expected === top) return true;
+  if (sample) sample.expected = null;
+  const mounted = mountedScrollSamples.get(el);
+  if (!mounted) return false;
+  const priorTop = mounted.eventTop;
+  mounted.eventTop = top;
+  mounted.clampFrom = null;
+  if (top >= priorTop) return false;
+  const maximum = Math.max(0, el.scrollHeight - el.clientHeight);
+  const oldMaximum = Math.max(0, mounted.reconciled.scrollHeight - mounted.reconciled.clientHeight);
+  if (maximum < oldMaximum && priorTop > maximum && Math.abs(top - maximum) < CHAT_TAIL_TOLERANCE_PX) {
+    mounted.clampFrom = priorTop;
+    scrollCorrections.set(el, { delta: (sample?.delta ?? 0) + top - priorTop, expected: top, writing: false });
+    return true;
+  }
+  return false;
+}
+
+export function chatScrollAnchorTop(el: HTMLElement, top: number): number {
+  isProgrammaticScrollWrite(el, top);
+  return mountedScrollSamples.get(el)?.clampFrom ?? top;
+}
+
+export function chatNativeScrollTop(el: HTMLElement, top = el.scrollTop): number {
+  isProgrammaticScrollWrite(el, top);
+  return top - (scrollCorrections.get(el)?.delta ?? 0);
 }
 
 export type ChatViewportMode = "pinned" | "detached";

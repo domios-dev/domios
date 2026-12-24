@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { UPDATE_NOT_INSTALLED_TITLE } from "./installFailure";
 import { updatePresentation, updateStatusForPhase } from "./updatePresentation";
 import { updateStageView } from "./updateStageView";
 
@@ -30,7 +31,7 @@ describe("app update presentation", () => {
   it("replaces background progress with a non-blocking error and Retry", () => {
     expect(updateStatusForPhase("error", true)).toBe("error");
     expect(updatePresentation("error", true, "1.17.2")).toEqual({
-      blocking: false, background: true, retry: true, title: "Update failed",
+      blocking: false, background: true, retry: true, title: UPDATE_NOT_INSTALLED_TITLE,
     });
     expect(updatePresentation("error", false, "1.17.2").blocking).toBe(false);
   });

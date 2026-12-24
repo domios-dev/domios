@@ -252,6 +252,37 @@ export function projectBoundedChatWindow<
         unprojectedNewerCount: len - rawEnd,
       };
     }
+    // Anchors inside expanded leading-gap archive pages live in projectSlice(rawStart=0), not in raw `messages`.
+    if (rawLeadingGap != null) {
+      let afterBudget = Math.max(newerHeadroom * 2, 160);
+      let rawEnd = len;
+      let projection!: TProjection;
+      let anchorEntryIdx = -1;
+      for (let round = 0; round < MAX_EXPANSION_ROUNDS; round += 1) {
+        rawEnd = alignRawSliceEnd(messages, Math.min(len, contentStart + afterBudget));
+        projection = projectSlice(
+          rawEnd === len ? (messages as NormalizedChatMessage[]) : messages.slice(0, rawEnd),
+          true,
+          0,
+          rawEnd,
+        );
+        anchorEntryIdx = findEntryAnchorIndex(projection.entries, anchorKey, endIdentity);
+        if (anchorEntryIdx < 0) break;
+        const entriesAfter = projection.entries.length - anchorEntryIdx - 1;
+        if (entriesAfter >= newerHeadroom || rawEnd >= len) break;
+        afterBudget *= 2;
+      }
+      if (anchorEntryIdx >= 0) {
+        return {
+          projection,
+          leadingGap: projection.leadingGap,
+          sliceStart: 0,
+          sliceEnd: rawEnd,
+          unprojectedOlderCount: 0,
+          unprojectedNewerCount: len - rawEnd,
+        };
+      }
+    }
   }
 
   // Detached tail-reaching mode: start row stays pinned while arrivals append at the tail.
@@ -282,6 +313,19 @@ export function projectBoundedChatWindow<
         unprojectedOlderCount: Math.max(0, rawStart - contentStart),
         unprojectedNewerCount: 0,
       };
+    }
+    if (rawLeadingGap != null) {
+      const projection = projectSlice(messages as NormalizedChatMessage[], true, 0, len);
+      if (findEntryAnchorIndex(projection.entries, startIdentity.sourceId, startIdentity) >= 0) {
+        return {
+          projection,
+          leadingGap: projection.leadingGap,
+          sliceStart: 0,
+          sliceEnd: len,
+          unprojectedOlderCount: 0,
+          unprojectedNewerCount: 0,
+        };
+      }
     }
   }
 

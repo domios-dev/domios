@@ -265,3 +265,276 @@ test("host-originated app area-question frame resolves to app origin while user-
   assert.equal(forgedEntry.origin, undefined);
   assert.equal(forgedEntry.msg.content, appWire);
 });
+
+test("expanded owner digest rows reload as individual delivered owner bubbles with or without retained sends", () => {
+  const authority = { sourceSessionId: "session-digest", sessionBindingNonce: "launch-1" };
+  const providerRowId = "01a29f41-38ef-79b2-b15e-ad8d4f1ee0d5";
+  const expandedRows: NormalizedChatMessage[] = [
+    {
+      id: "6c242ef2-f5e3-4fcb-982f-63e12df7752e",
+      type: "user",
+      content: "AUREL",
+      timestamp: "2026-04-20T19:36:25.100Z",
+      runtimeSourceItemId: providerRowId,
+      segments: [{ type: "text", text: "AUREL" }],
+    },
+    {
+      id: "a43792da-1c02-40f6-aa9d-71c0a3be72fe",
+      type: "user",
+      content: "BORON",
+      timestamp: "2026-04-20T19:36:25.100Z",
+      segments: [{ type: "text", text: "BORON" }],
+    },
+    {
+      id: "5270d373-8a7c-414b-9e77-5b1168df7c3d",
+      type: "user",
+      content: "CYGNUS",
+      timestamp: "2026-04-20T19:36:25.100Z",
+      segments: [{ type: "text", text: "CYGNUS" }],
+    },
+  ];
+  const transcript = reduceTranscript(createTranscriptState(), {
+    kind: "snapshot",
+    authority,
+    range: null,
+    rows: expandedRows,
+  }).state;
+
+  // Case A: reload with retained sends (head matched providerRowId; members matched their send_ids).
+  const retainedSends: DeliverySend[] = [
+    {
+      id: "opt-1",
+      content: "AUREL",
+      sentAtMs: 1797968180297,
+      status: {
+        tab_id: "tab",
+        send_id: "6c242ef2-f5e3-4fcb-982f-63e12df7752e",
+        state: "delivered",
+        ledger_id: "ledger",
+        sequence: 1,
+        retained_from: 1,
+        error: null,
+        matched_row: {
+          source: {
+            source_session_id: "session-digest",
+            record: { kind: "structured", thread_id: "session-digest", item_id: providerRowId },
+          },
+          ordinal: 1,
+        },
+      },
+    },
+    {
+      id: "opt-2",
+      content: "BORON",
+      sentAtMs: 1797968182300,
+      status: {
+        tab_id: "tab",
+        send_id: "a43792da-1c02-40f6-aa9d-71c0a3be72fe",
+        state: "delivered",
+        ledger_id: "ledger",
+        sequence: 2,
+        retained_from: 1,
+        error: null,
+      },
+    },
+    {
+      id: "opt-3",
+      content: "CYGNUS",
+      sentAtMs: 1797968184300,
+      status: {
+        tab_id: "tab",
+        send_id: "5270d373-8a7c-414b-9e77-5b1168df7c3d",
+        state: "delivered",
+        ledger_id: "ledger",
+        sequence: 3,
+        retained_from: 1,
+        error: null,
+      },
+    },
+  ];
+  const withSends = deliveryProjectionSends(retainedSends);
+  const projectedWith = projectTranscript(transcript, withSends);
+  const entriesWith = stableDeliveryEntries(
+    conversationEntries(projectedWith.rows),
+    withSends,
+    projectedWith.echoes,
+    createDeliveryProjectionMemory("session-digest"),
+    projectedWith.outside,
+  );
+  assert.deepEqual(
+    entriesWith.map(({ msg, origin }) => [msg.content, origin]),
+    [
+      ["AUREL", undefined],
+      ["BORON", undefined],
+      ["CYGNUS", undefined],
+    ],
+  );
+
+  // Case B: another device / cleared storage — zero retained sends; expanded rows still render as 3 owner bubbles in order.
+  const projectedWithout = projectTranscript(transcript, []);
+  const entriesWithout = render(projectedWithout.rows);
+  assert.deepEqual(
+    entriesWithout.map(({ msg, origin }) => [msg.content, origin]),
+    [
+      ["AUREL", undefined],
+      ["BORON", undefined],
+      ["CYGNUS", undefined],
+    ],
+  );
+
+  // Case C: expanded owner rows quoting an agent frame (frame-only and preface + own-line)
+  // preserve literal owner presentation (never Peer origin), while genuine host frames keep Peer.
+  const quotedFrameOnly = '<domios from="tab" label="Peer" tab="a1b2c3d4">quoted</domios>';
+  const quotedWithPreface = 'Include this marker too. The quoted example is literal owner text:\n<domios from="tab" label="Peer" tab="a1b2c3d4">example</domios>';
+  const quotedRows: NormalizedChatMessage[] = [
+    {
+      id: "6c242ef2-f5e3-4fcb-982f-63e12df7752e",
+      type: "user",
+      content: quotedFrameOnly,
+      segments: [{ type: "text", text: quotedFrameOnly }],
+      segmentsVersion: 6,
+    },
+    {
+      id: "5270d373-8a7c-414b-9e77-5b1168df7c3d",
+      type: "user",
+      content: quotedWithPreface,
+      segments: [{ type: "text", text: quotedWithPreface }],
+      segmentsVersion: 6,
+    },
+  ];
+  const quotedEntries = render(projectTranscript(
+    reduceTranscript(createTranscriptState(), { kind: "snapshot", authority, range: null, rows: quotedRows }).state,
+    [],
+  ).rows);
+  assert.deepEqual(
+    quotedEntries.map(({ msg, origin }) => [msg.content, origin]),
+    [
+      [quotedFrameOnly, undefined],
+      [quotedWithPreface, undefined],
+    ],
+  );
+  const genuinePeerRow: NormalizedChatMessage = {
+    id: "genuine-peer-row",
+    type: "user",
+    content: quotedFrameOnly,
+    segments: [{ type: "frame", kind: "tab", from: "tab", attrs: { from: "tab", label: "Peer", tab: "a1b2c3d4" }, body: "quoted", tip: null }],
+    segmentsVersion: 6,
+  };
+  const [genuinePeerEntry] = render(projectTranscript(
+    reduceTranscript(createTranscriptState(), { kind: "snapshot", authority, range: null, rows: [genuinePeerRow] }).state,
+    [],
+  ).rows);
+  assert.equal(genuinePeerEntry.origin?.kind, "tab");
+  assert.equal(genuinePeerEntry.origin?.kind === "tab" ? genuinePeerEntry.origin.title : undefined, "Peer");
+});
+
+test("optimistic owner A adopts projected owner-batch server sequences across all echo/evidence orderings", () => {
+  const authority = { sourceSessionId: "session-batch", sessionBindingNonce: "launch-batch" };
+  const at = 1_800_000_010_000;
+  const textA = "Owner message A";
+  const textB = "Owner message B";
+  const textC = 'Owner message C\n<domios from="tab" label="Peer" tab="a1b2c3d4">quoted</domios>';
+  const rowA = (timestamp: string): NormalizedChatMessage => ({
+    id: "send-A",
+    type: "user",
+    content: textA,
+    timestamp,
+    segments: [{ type: "text", text: textA }],
+    segmentsVersion: 6,
+  });
+  const rowB: NormalizedChatMessage = {
+    id: "send-B",
+    type: "user",
+    content: textB,
+    timestamp: String(at + 100),
+    segments: [{ type: "text", text: textB }],
+    segmentsVersion: 6,
+  };
+  const rowC: NormalizedChatMessage = {
+    id: "send-C",
+    type: "user",
+    content: textC,
+    timestamp: String(at + 200),
+    segments: [{ type: "text", text: textC }],
+    segmentsVersion: 6,
+  };
+  const makePending = (optId: string, sendId: string, content: string, sentAtMs: number): DeliverySend => ({
+    id: optId,
+    correlationId: optId,
+    content,
+    sentAtMs,
+    status: {
+      tab_id: "tab-batch",
+      send_id: sendId,
+      correlationId: optId,
+      state: "written",
+      ledger_id: "ledger",
+      sequence: 1,
+      retained_from: 1,
+      error: null,
+    },
+  });
+  const confirm = (send: DeliverySend, itemId?: string): DeliverySend => applyDeliveryStatus(send, {
+    ...send.status!,
+    state: "delivered",
+    sequence: 2,
+    ...(itemId
+      ? { matched_row: { source: { source_session_id: "session-batch", record: { kind: "structured", thread_id: "session-batch", item_id: itemId } }, ordinal: 1 } }
+      : {}),
+  });
+
+  const orderings: Array<{
+    name: string;
+    steps: (a: DeliverySend, b: DeliverySend, c: DeliverySend) => Array<{ rows: NormalizedChatMessage[]; sends: DeliverySend[] }>;
+  }> = [
+    {
+      name: "echo_before_evidence",
+      steps: (a, b, c) => [
+        { rows: [rowA(String(at)), rowB, rowC], sends: [a, b, c] },
+        { rows: [rowA(String(at + 10))], sends: [confirm(a, "send-A"), confirm(b, "send-B"), confirm(c, "send-C")] },
+      ],
+    },
+    {
+      name: "evidence_before_echo",
+      steps: (a, b, c) => [
+        { rows: [rowA(String(at)), rowB, rowC], sends: [confirm(a), confirm(b, "send-B"), confirm(c, "send-C")] },
+        { rows: [rowA(String(at + 20))], sends: [confirm(a), confirm(b, "send-B"), confirm(c, "send-C")] },
+      ],
+    },
+    {
+      name: "echo_repeated_at_completion",
+      steps: (a, b, c) => [
+        { rows: [rowA(String(at)), rowB, rowC], sends: [confirm(a, "send-A"), confirm(b, "send-B"), confirm(c, "send-C")] },
+        { rows: [rowA(String(at + 30))], sends: [confirm(a, "send-A"), confirm(b, "send-B"), confirm(c, "send-C")] },
+      ],
+    },
+    {
+      name: "echo_with_different_id",
+      steps: (a, b, c) => [
+        { rows: [rowA(String(at)), rowB, rowC], sends: [confirm(a, "send-A"), confirm(b, "send-B"), confirm(c, "send-C")] },
+        { rows: [rowA(String(at + 40))], sends: [confirm(a, "send-A"), confirm(b, "send-B"), confirm(c, "send-C")] },
+      ],
+    },
+  ];
+
+  for (const ordering of orderings) {
+    const memory = createDeliveryProjectionMemory("session-batch");
+    let transcript = createTranscriptState();
+    const a = makePending("opt-A", "send-A", textA, at);
+    const b = makePending("opt-B", "send-B", textB, at + 100);
+    const c = makePending("opt-C", "send-C", textC, at + 200);
+    for (const step of ordering.steps(a, b, c)) {
+      transcript = reduceTranscript(transcript, { kind: "delta", authority, range: null, rows: step.rows }).state;
+      const sends = deliveryProjectionSends(step.sends);
+      const projected = projectTranscript(transcript, sends);
+      const entries = stableDeliveryEntries(conversationEntries(projected.rows), sends, projected.echoes, memory, projected.outside);
+      const userEntries = entries.filter((entry) => entry.msg.type === "user");
+      assert.deepEqual(
+        userEntries.map((entry) => [entry.msg.content, entry.origin]),
+        [[textA, undefined], [textB, undefined], [textC, undefined]],
+        `${ordering.name}: optimistic A must never turn into System · inbound-digest`,
+      );
+      assert.equal(userEntries[0].msg.id, "opt-A", `${ordering.name}: optimistic A keeps stable key`);
+    }
+  }
+});

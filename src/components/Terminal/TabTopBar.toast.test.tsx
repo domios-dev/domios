@@ -28,7 +28,7 @@ vi.mock("./TabModeSwitch", () => ({ TabModeSwitch: () => null }));
 vi.mock("../Extensions/PluginBubbles", () => ({ PluginBubbles: () => null }));
 
 import { TabTopBar, type HeaderTabMenu } from "./TabTopBar";
-import { TabHeaderOverflow } from "./TabHeaderOverflow";
+import { canExitHeaderOverflow, OVERFLOW_EXIT_HYSTERESIS_PX, TabHeaderOverflow } from "./TabHeaderOverflow";
 import { TabHeaderTitle } from "./TabHeaderTitle";
 import { restoreStageView, transcriptLoadingStageView } from "../../lib/restoreStageView";
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -298,6 +298,160 @@ it("detects a wrapped chip below a short first row in a narrow header and reache
     vi.spyOn(branch, "getBoundingClientRect").mockReturnValue(new DOMRect(212, 6, 68, 27));
     await act(async () => callbacks[callbacks.length - 1]([], {} as ResizeObserver));
     expect(host.querySelector('button[aria-haspopup="dialog"]')).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("canExitHeaderOverflow enforces latch, 0 px inline guard, in-flow gaps, 1 px boundary, and DPR-3 fractions", () => {
+  const chipWidths = [145 + 1 / 3, 76 + 2 / 3, 78 + 1 / 3];
+  const gap = 6;
+  const triggerSpace = 52 + 2 / 3;
+  const required = chipWidths.reduce((sum, width) => sum + width, 0) + gap * 2;
+
+  expect(canExitHeaderOverflow({
+    hasTrigger: false,
+    inlineWidth: required + 20,
+    triggerSpace: 0,
+    chipWidths,
+    inFlowCount: 3,
+    gap,
+    enterWidth: null,
+  })).toBe(false);
+
+  expect(canExitHeaderOverflow({
+    hasTrigger: true,
+    inlineWidth: 0,
+    triggerSpace: required + 20,
+    chipWidths,
+    inFlowCount: 3,
+    gap,
+    enterWidth: null,
+  })).toBe(false);
+
+  // Within 1 px of the boundary (and below the 3 px hysteresis), unlatched exit stays false at DPR-3 fractions.
+  for (const delta of [-0.5, -1 / 3, 0, 1 / 3, 0.5, 0.99, 2.99]) {
+    const fullWidth = required + delta;
+    expect(canExitHeaderOverflow({
+      hasTrigger: true,
+      inlineWidth: fullWidth - triggerSpace,
+      triggerSpace,
+      chipWidths,
+      inFlowCount: 3,
+      gap,
+      enterWidth: null,
+    }), `unlatched delta=${delta}`).toBe(false);
+  }
+
+  expect(canExitHeaderOverflow({
+    hasTrigger: true,
+    inlineWidth: required + OVERFLOW_EXIT_HYSTERESIS_PX - triggerSpace,
+    triggerSpace,
+    chipWidths,
+    inFlowCount: 3,
+    gap,
+    enterWidth: null,
+  })).toBe(true);
+
+  // Latched enterWidth blocks exit even when required shrank well below fullWidth until width grows by >= 3 px.
+  expect(canExitHeaderOverflow({
+    hasTrigger: true,
+    inlineWidth: 242 + 2 / 3,
+    triggerSpace: 48,
+    chipWidths: [120, 60],
+    inFlowCount: 2,
+    gap,
+    enterWidth: 290,
+  })).toBe(false);
+
+  expect(canExitHeaderOverflow({
+    hasTrigger: true,
+    inlineWidth: 245,
+    triggerSpace: 48,
+    chipWidths: [120, 60],
+    inFlowCount: 2,
+    gap,
+    enterWidth: 290,
+  })).toBe(true);
+
+  // In-flow zero-width flex children contribute a column-gap.
+  expect(canExitHeaderOverflow({
+    hasTrigger: true,
+    inlineWidth: 162,
+    triggerSpace: 48,
+    chipWidths: [100, 0, 100],
+    inFlowCount: 3,
+    gap: 6,
+    enterWidth: null,
+  })).toBe(false);
+
+  expect(canExitHeaderOverflow({
+    hasTrigger: true,
+    inlineWidth: 167,
+    triggerSpace: 48,
+    chipWidths: [100, 0, 100],
+    inFlowCount: 3,
+    gap: 6,
+    enterWidth: null,
+  })).toBe(true);
+});
+
+it("keeps the overflow trigger mounted when squeezed to 0 px or latched on shrink and counts DOM-wrapped boundary chips", async () => {
+  const callbacks: ResizeObserverCallback[] = [];
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(callback: ResizeObserverCallback) { callbacks.push(callback); }
+    observe() {}
+    disconnect() {}
+  });
+  const host = document.createElement("div");
+  host.className = "ct-tab-top-bar";
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<TabHeaderOverflow isActive isFocused>
+      <div data-testid="chip-a">Usage</div>
+      <span role="status">qa shell · Running</span>
+      <button type="button">master</button>
+    </TabHeaderOverflow>));
+    const chipA = host.querySelector<HTMLElement>('[data-testid="chip-a"]')!;
+    const status = host.querySelector<HTMLElement>('[role="status"]')!;
+    const branch = host.querySelector<HTMLButtonElement>("button")!;
+    const chips = chipA.parentElement!;
+
+    // (a) Trigger mounts and squeezes inlineSlot to 0 px while chips still have height > 0 and scrollWidth > 0.
+    vi.spyOn(host, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 120, 39));
+    vi.spyOn(chips, "getBoundingClientRect").mockReturnValue(new DOMRect(12, 6, 44, 27));
+    vi.spyOn(chipA, "getBoundingClientRect").mockReturnValue(new DOMRect(12, 6, 44, 27));
+    vi.spyOn(status, "getBoundingClientRect").mockReturnValue(new DOMRect(12, 39, 44, 15));
+    vi.spyOn(branch, "getBoundingClientRect").mockReturnValue(new DOMRect(12, 60, 44, 27));
+    Object.defineProperty(chipA, "scrollWidth", { configurable: true, value: 140 });
+    Object.defineProperty(status, "scrollWidth", { configurable: true, value: 120 });
+    Object.defineProperty(branch, "scrollWidth", { configurable: true, value: 68 });
+    await act(async () => callbacks[callbacks.length - 1]([], {} as ResizeObserver));
+
+    const trigger = host.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!;
+    expect(trigger).not.toBeNull();
+    vi.spyOn(trigger, "getBoundingClientRect").mockReturnValue(new DOMRect(12, 6, 48, 27));
+    vi.spyOn(chips, "getBoundingClientRect").mockReturnValue(new DOMRect(12, 6, 0, 27));
+    vi.spyOn(chipA, "getBoundingClientRect").mockReturnValue(new DOMRect(12, 6, 0, 27));
+    vi.spyOn(status, "getBoundingClientRect").mockReturnValue(new DOMRect(12, 6, 0, 15));
+    vi.spyOn(branch, "getBoundingClientRect").mockReturnValue(new DOMRect(12, 6, 0, 27));
+    await act(async () => callbacks[callbacks.length - 1]([], {} as ResizeObserver));
+    await act(async () => callbacks[callbacks.length - 1]([], {} as ResizeObserver));
+    expect(host.querySelector<HTMLButtonElement>('button[aria-label="Show all 3 hidden details"]')).not.toBeNull();
+
+    // (b) A DOM-wrapped chip near the boundary is always counted in "+N" and stays latched without bouncing.
+    vi.spyOn(chips, "getBoundingClientRect").mockReturnValue(new DOMRect(12, 6, 220, 27));
+    vi.spyOn(chipA, "getBoundingClientRect").mockReturnValue(new DOMRect(12, 6, 140, 27));
+    Object.defineProperty(chipA, "scrollWidth", { configurable: true, value: 140 });
+    vi.spyOn(status, "getBoundingClientRect").mockReturnValue(new DOMRect(12, 39, 78, 27));
+    Object.defineProperty(status, "scrollWidth", { configurable: true, value: 78 });
+    vi.spyOn(branch, "getBoundingClientRect").mockReturnValue(new DOMRect(96, 39, 60, 27));
+    Object.defineProperty(branch, "scrollWidth", { configurable: true, value: 60 });
+    await act(async () => callbacks[callbacks.length - 1]([], {} as ResizeObserver));
+    expect(host.querySelector<HTMLButtonElement>('button[aria-label="Show all 2 hidden details"]')).not.toBeNull();
   } finally {
     await act(async () => root.unmount());
     host.remove();

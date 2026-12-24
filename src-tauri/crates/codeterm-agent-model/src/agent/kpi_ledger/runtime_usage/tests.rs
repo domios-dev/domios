@@ -98,6 +98,12 @@ fn usage(response: &str, input: u64) -> KpiEventInput {
         dedup_key: Some(format!("usage:runtime:{response}")),
         workspace_id: Some("workspace".into()),
         tab_kind: None,
+        team_id: None,
+        effort: None,
+        quota_weekly_pct: None,
+        work_unit_id: None,
+        // A span-less response must stay NULL through upsert and rebuild.
+        duration_ms: None,
     }
 }
 
@@ -161,6 +167,18 @@ fn runtime_usage_archive_refuses_unknown_usage_and_foreign_owners() {
     unknown.tokens = None;
     assert!(ledger.record_runtime_usage(&unknown).is_err());
     assert!(ledger.list_all().unwrap().is_empty());
+    let mut zero = usage("zero", 0);
+    zero.tokens = Some(TokenCounts {
+        input: 0,
+        uncached_input: 0,
+        output: 0,
+    });
+    zero.bytes = 0;
+    assert!(
+        ledger.record_runtime_usage(&zero).is_err(),
+        "token_usage without tokens is refused"
+    );
+    assert!(ledger.list_all().unwrap().is_empty());
     ledger.remember_usage_provider("source", "owner").unwrap();
     assert!(ledger.remember_usage_provider("source", "other").is_err());
     assert_eq!(
@@ -168,4 +186,22 @@ fn runtime_usage_archive_refuses_unknown_usage_and_foreign_owners() {
         Some("owner")
     );
     assert_eq!(ledger.usage_provider("unseen").unwrap(), None);
+}
+
+#[test]
+fn runtime_usage_persists_quota_duration_and_work_unit() {
+    let root = tempfile::tempdir().unwrap();
+    let ledger = KpiLedger::open(root.path()).unwrap();
+    let mut event = usage("quota-turn", 11);
+    event.quota_weekly_pct = Some(42.5);
+    event.duration_ms = Some(1500);
+    event.work_unit_id = Some("task-wu".into());
+    event.effort = Some("high".into());
+    ledger.record_runtime_usage(&event).unwrap();
+    let row = ledger.list_all().unwrap().into_iter().next().unwrap();
+    assert_eq!(row.quota_weekly_pct, Some(42.5));
+    assert_eq!(row.duration_ms, Some(1500));
+    assert_eq!(row.work_unit_id.as_deref(), Some("task-wu"));
+    assert_eq!(row.effort.as_deref(), Some("high"));
+    assert!(row.tokens.is_some());
 }

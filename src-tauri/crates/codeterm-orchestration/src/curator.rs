@@ -56,6 +56,53 @@ fn curator_started_envelope(
     ))
 }
 
+pub(crate) fn project_control_loop(
+    service: &ServiceContext,
+    plan_id: &str,
+    now: u64,
+) -> Result<ControlLoop, String> {
+    let read = service
+        .plan_store
+        .curator_schedule_projection(plan_id)
+        .map_err(|error| error.to_string())?;
+    let metadata = read.metadata();
+    let mut state = read
+        .projected_control_loop(now)
+        .map_err(|error| error.to_string())?;
+    let last_cause = state
+        .last_round
+        .as_ref()
+        .zip(state.fallback_reason)
+        .and_then(|(round, reason)| {
+            (round.outcome == codeterm_types::plan::CuratorOutcome::Fallback
+                && round.reason == reason.as_str()
+                && !round.summary.trim().is_empty()
+                && round.summary.trim() != reason.as_str())
+            .then_some(round.summary.as_str())
+        });
+    let projected = service.curator_status_projection(
+        &codeterm_service_core::service::curator_runtime::CuratorStatusInput {
+            plan_id: Some(plan_id),
+            plan_mode: &metadata.mode,
+            plan_status: &metadata.status,
+            team_id: &metadata.team_id,
+            owner_tab_id: metadata.owner.tab_id.as_deref(),
+            complete: read.complete(),
+            loop_mode: state.mode,
+            running: state.running.is_some(),
+            next_at: state.next_at,
+            fallback_reason: state.fallback_reason,
+            schedule_error: state.schedule_error.as_deref(),
+            last_round_cause: last_cause,
+        },
+    );
+    state.suspended_reason = projected.suspended_reason;
+    state.fallback_reason = projected.fallback_reason;
+    state.status_reason = projected.status_reason;
+    state.next_at = projected.next_at;
+    Ok(state)
+}
+
 impl CuratorExt for ServiceContext {
     fn curator_turn_settled(&self, tab_id: &str) {
         if !self.is_curator_tab(tab_id) {
@@ -151,24 +198,7 @@ impl CuratorExt for ServiceContext {
         let now = self.curator_now()?;
         self.reconcile_curator_id(plan_id, now)
             .map_err(|error| error.to_string())?;
-        let read = self
-            .plan_store
-            .curator_schedule_projection(plan_id)
-            .map_err(|error| error.to_string())?;
-        let metadata = read.metadata();
-        let mut state = read
-            .projected_control_loop(now)
-            .map_err(|error| error.to_string())?;
-        state.suspended_reason = self.curator_suspended_reason_for_fields(
-            &metadata.mode,
-            &metadata.status,
-            &metadata.team_id,
-            read.complete(),
-        );
-        if state.suspended_reason.is_some() {
-            state.next_at = None;
-        }
-        Ok(state)
+        project_control_loop(self, plan_id, now)
     }
 
     fn control_loop_set(
@@ -205,6 +235,13 @@ impl CuratorExt for ServiceContext {
             Some(CuratorSuspension::Paused)
         } else if *mode == PlanMode::Complete || *status == PlanStatus::Archived || complete {
             Some(CuratorSuspension::Complete)
+        } else if team_id
+            .as_deref()
+            .is_none_or(|team| self.mux.read().get_team(team).is_none())
+        {
+            Some(CuratorSuspension::NoTeam)
+        } else if *mode == PlanMode::Planning {
+            Some(CuratorSuspension::NotApproved)
         } else if codeterm_service_core::service::team_roles::curator_window(team_id.as_deref())
             .is_none()
         {
@@ -216,22 +253,194 @@ impl CuratorExt for ServiceContext {
         }
     }
 
-    fn curator_human_wait(&self, team_id: &Option<String>) -> bool {
-        let team_tabs: Vec<_> = self
+    fn curator_waiting_question(&self, team_id: &Option<String>) -> Option<String> {
+        let team_id = team_id.as_deref()?;
+        let team_tabs: Vec<(String, String)> = self
             .mux
             .read()
             .all_tabs()
-            .filter(|tab| &tab.team_id == team_id)
-            .map(|tab| tab.id.clone())
+            .filter(|tab| tab.team_id.as_deref() == Some(team_id))
+            .map(|tab| (tab.id.clone(), tab.title.clone()))
             .collect();
-        self.notif.lock().list(false).iter().any(|n| {
-            !n.resolved
-                && n.level == Some(codeterm_notification_core::contract::NotifyLevel::ActionNeeded)
-                && n.tab_id.as_ref().is_some_and(|tab| team_tabs.contains(tab))
-                && n.answer
+        self.notif.lock().list(false).iter().find_map(|n| {
+            if n.resolved
+                || n.level != Some(codeterm_notification_core::contract::NotifyLevel::ActionNeeded)
+                || n.answer
                     .as_ref()
-                    .is_none_or(|answer| answer.answered.is_none())
+                    .is_some_and(|answer| answer.answered.is_some())
+            {
+                return None;
+            }
+            let (_, tab_title) = team_tabs
+                .iter()
+                .find(|(id, _)| n.tab_id.as_deref() == Some(id.as_str()))?;
+            let title = n.title.trim();
+            let tab_title = tab_title.trim();
+            Some(match (title.is_empty(), tab_title.is_empty()) {
+                (false, false) => format!("\"{title}\" ({tab_title})"),
+                (false, true) => format!("\"{title}\""),
+                (true, false) => format!("question from {tab_title}"),
+                (true, true) => format!("question {}", n.id),
+            })
         })
+    }
+
+    fn curator_human_wait(&self, team_id: &Option<String>) -> bool {
+        self.curator_waiting_question(team_id).is_some()
+    }
+
+    fn curator_live_seat(
+        &self,
+        team_id: &Option<String>,
+        owner_tab_id: Option<&str>,
+    ) -> Result<scheduling::Mirror, scheduling::MirrorRefusal> {
+        let owner = owner_tab_id.ok_or(CuratorFailure::OrchestratorAbsent)?;
+        let tab = self
+            .mux
+            .read()
+            .get_tab(owner)
+            .cloned()
+            .ok_or(CuratorFailure::OrchestratorAbsent)?;
+        let registration = codeterm_service_core::service::team_roles::registration_for(
+            team_id.as_deref(),
+            codeterm_types::agent::AgentRole::Manager,
+            codeterm_types::agent::role_kind::builtins::CURATOR,
+        );
+        let mirror =
+            scheduling::curator_seat(scheduling::resolve_mirror(&tab)?, registration.as_ref());
+        self.available_mirror(mirror)
+    }
+
+    fn curator_status_projection(
+        &self,
+        input: &codeterm_service_core::service::curator_runtime::CuratorStatusInput<'_>,
+    ) -> codeterm_service_core::service::curator_runtime::CuratorStatusProjection {
+        use codeterm_service_core::service::curator_runtime::CuratorStatusProjection;
+        let suspended = self.curator_suspended_reason_for_fields(
+            input.plan_mode,
+            input.plan_status,
+            input.team_id,
+            input.complete,
+        );
+        if input.loop_mode != codeterm_types::plan::ControlLoopMode::Curator {
+            return CuratorStatusProjection {
+                suspended_reason: suspended,
+                fallback_reason: input.fallback_reason,
+                status_reason: None,
+                next_at: if suspended.is_some() {
+                    None
+                } else {
+                    input.next_at
+                },
+            };
+        }
+        if let Some(reason) = suspended {
+            let question = (reason == CuratorSuspension::WaitingOnHuman)
+                .then(|| self.curator_waiting_question(input.team_id))
+                .flatten();
+            return CuratorStatusProjection {
+                suspended_reason: Some(reason),
+                fallback_reason: input.fallback_reason,
+                status_reason: Some(reason.description(question.as_deref())),
+                next_at: None,
+            };
+        }
+        if input.running {
+            return CuratorStatusProjection {
+                suspended_reason: None,
+                fallback_reason: input.fallback_reason,
+                status_reason: None,
+                next_at: input.next_at,
+            };
+        }
+        if let Some(reason) = input.fallback_reason {
+            let cause = match reason {
+                CuratorFailure::ScheduleCreateFailed => input.schedule_error,
+                _ => input.last_round_cause.or(input.schedule_error),
+            };
+            let next_at = if scheduling::unscheduled_fallback(Some(reason)) {
+                None
+            } else {
+                input.next_at
+            };
+            return CuratorStatusProjection {
+                suspended_reason: None,
+                fallback_reason: Some(reason),
+                status_reason: Some(reason.description(cause)),
+                next_at,
+            };
+        }
+        if input.next_at.is_some() {
+            return CuratorStatusProjection {
+                suspended_reason: None,
+                fallback_reason: None,
+                status_reason: None,
+                next_at: input.next_at,
+            };
+        }
+        // Read paths never validate launch profiles on disk; check only cheap in-memory
+        // readiness here and request one reconcile when a stored schedule is still missing.
+        let owner_state = match input.owner_tab_id {
+            None => Err(CuratorFailure::OrchestratorAbsent),
+            Some(owner) => {
+                let mux = self.mux.read();
+                match mux.get_tab(owner) {
+                    None => Err(CuratorFailure::OrchestratorAbsent),
+                    Some(tab)
+                        if codeterm_service_core::service::heartbeat_gate::binding_digest(
+                            tab, None,
+                        )
+                        .is_none() =>
+                    {
+                        Err(CuratorFailure::OrchestratorUnbound)
+                    }
+                    Some(_) => Ok(()),
+                }
+            }
+        };
+        if let Err(reason) = owner_state {
+            return CuratorStatusProjection {
+                suspended_reason: None,
+                fallback_reason: Some(reason),
+                status_reason: Some(reason.description(None)),
+                next_at: None,
+            };
+        }
+        if input
+            .team_id
+            .as_deref()
+            .and_then(|team| self.mux.read().team_workspace(team))
+            .is_none()
+        {
+            return CuratorStatusProjection {
+                suspended_reason: None,
+                fallback_reason: Some(CuratorFailure::ScheduleCreateFailed),
+                status_reason: Some(
+                    CuratorFailure::ScheduleCreateFailed.description(Some("Team workspace absent")),
+                ),
+                next_at: None,
+            };
+        }
+        if self.try_ext::<codeterm_service_core::CronState>().is_none() {
+            return CuratorStatusProjection {
+                suspended_reason: None,
+                fallback_reason: Some(CuratorFailure::ScheduleCreateFailed),
+                status_reason: Some(
+                    CuratorFailure::ScheduleCreateFailed
+                        .description(Some("Curator scheduler is unavailable")),
+                ),
+                next_at: None,
+            };
+        }
+        if let Some(plan_id) = input.plan_id {
+            self.request_curator_reconcile_once(plan_id);
+        }
+        CuratorStatusProjection {
+            suspended_reason: None,
+            fallback_reason: None,
+            status_reason: Some("Schedule is being prepared".into()),
+            next_at: None,
+        }
     }
 
     fn curator_finish(
@@ -315,8 +524,7 @@ impl CuratorExt for ServiceContext {
             .0
             .lock()
             .remove(tab);
-        self.events
-            .publish_internal("curator-reconcile", json!({"plan_id": plan}));
+        self.request_curator_reconcile_plan(plan);
         result
     }
 
@@ -423,7 +631,17 @@ pub trait CuratorExt {
         team_id: &Option<String>,
         complete: bool,
     ) -> Option<CuratorSuspension>;
+    fn curator_waiting_question(&self, team_id: &Option<String>) -> Option<String>;
     fn curator_human_wait(&self, team_id: &Option<String>) -> bool;
+    fn curator_live_seat(
+        &self,
+        team_id: &Option<String>,
+        owner_tab_id: Option<&str>,
+    ) -> Result<scheduling::Mirror, scheduling::MirrorRefusal>;
+    fn curator_status_projection(
+        &self,
+        input: &codeterm_service_core::service::curator_runtime::CuratorStatusInput<'_>,
+    ) -> codeterm_service_core::service::curator_runtime::CuratorStatusProjection;
     fn curator_finish(
         &self,
         caller: &AuthenticatedPlanCaller,

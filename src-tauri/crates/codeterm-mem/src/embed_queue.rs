@@ -116,14 +116,30 @@ impl EmbedQueue {
 
     /// Queue `text` for `id`, superseding any pending chunks from an earlier save.
     pub fn enqueue(&self, id: impl Into<String>, text: impl Into<String>) {
-        let Some(shared) = self.shared() else { return };
-        let id = id.into();
-        let chunks = chunks_for(&text.into());
+        let _ = self.submit_text(id.into(), text.into(), true);
+    }
+
+    /// Queue `text` for `id` only if `id` is not already queued or in flight.
+    pub fn enqueue_if_absent(&self, id: impl Into<String>, text: impl Into<String>) -> bool {
+        self.submit_text(id.into(), text.into(), false)
+    }
+
+    fn submit_text(&self, id: String, text: String, replace_existing: bool) -> bool {
+        let Some(shared) = self.shared() else {
+            return false;
+        };
+        if !replace_existing && shared.state.lock().schedule.contains(&id) {
+            return false;
+        }
+        let chunks = chunks_for(&text);
         let chunk_count = chunks.len();
         let mut state = shared.state.lock();
         if state.closed {
             log::warn!("[mem] embed queue worker gone, dropping {id}");
-            return;
+            return false;
+        }
+        if !replace_existing && state.schedule.contains(&id) {
+            return false;
         }
         match state.schedule.submit(&id, chunks, QUEUE_CAPACITY) {
             SubmitOutcome::Queued {
@@ -135,6 +151,7 @@ impl EmbedQueue {
                 );
                 drop(state);
                 shared.work.notify_one();
+                true
             }
             SubmitOutcome::Full => {
                 state.failed += 1;
@@ -143,6 +160,7 @@ impl EmbedQueue {
                     state.schedule.pending_items(),
                     id
                 );
+                false
             }
         }
     }
@@ -208,6 +226,7 @@ fn run_worker(
     layout: Arc<LayoutCache>,
     embedder: Arc<ActiveEmbedder>,
 ) {
+    let _ = codeterm_util::thread_priority::lower_current("mem-embed-queue");
     while let Some(unit) = next_unit(&shared) {
         let _permit = runtime
             .as_ref()

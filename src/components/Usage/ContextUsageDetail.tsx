@@ -2,36 +2,47 @@ import { ArrowRight } from "lucide-react";
 import type { Ref } from "react";
 import { formatRelative } from "./format";
 import { UsageGauge } from "./UsageGauge";
-import { formatCostMicros, formatTokensPerSecond, type ContextTokenDetails, type ContextUsage, type SessionUsageSummary } from "./contextUsage";
+import { formatCompactTokens, formatCostMicros, formatTokensPerSecond, type ContextTokenDetails, type ContextUsage, type SessionUsageSummary } from "./contextUsage";
 
-function breakdownRows(details: ContextTokenDetails): Array<[string, number]> {
-  const rows: Array<[string, number]> = [
-    ["Input", details.input],
-    ["Output", details.output],
+interface BreakdownRow {
+  label: string;
+  value: number;
+  separate?: boolean;
+}
+
+function breakdownRows(details: ContextTokenDetails): BreakdownRow[] {
+  const rows: BreakdownRow[] = [
+    { label: "Input", value: details.input },
+    { label: "Output", value: details.output },
   ];
-  if (details.cacheRead > 0) rows.push(["Cached", details.cacheRead]);
-  if (details.cacheWrite > 0) rows.push(["Cache write", details.cacheWrite]);
+  if (details.cacheWrite > 0) rows.push({ label: "Cache write", value: details.cacheWrite });
+  if (details.cacheRead > 0) rows.push({ label: "Cache read", value: details.cacheRead, separate: true });
   return rows;
 }
 
 function SessionUsageSection({ session }: { session: SessionUsageSummary }) {
   if (session.tokens == null && session.costMicros == null && session.tokensPerSecond == null) return null;
   const breakdown = session.details ? breakdownRows(session.details) : null;
+  const isApiEquivalent = session.costKind === "api_equivalent";
   return (
     <section className="ct-usage-session-section" aria-label="Session usage">
       <div className="ct-usage-section-label">Session usage</div>
       {session.tokens != null && (
         <div className="ct-usage-account-credits">
           <span className="k">Session tokens</span>
-          <span className="v">{session.tokens.toLocaleString("en-US")}</span>
+          <span className="v" title={session.tokens.toLocaleString("en-US")}>
+            {formatCompactTokens(session.tokens)}
+          </span>
         </div>
       )}
       {breakdown ? (
         <dl className="ct-usage-breakdown" aria-label="Token breakdown">
-          {breakdown.map(([label, value]) => (
-            <div key={label} className="ct-usage-breakdown-item">
+          {breakdown.map(({ label, value, separate }) => (
+            <div key={label} className={separate ? "ct-usage-breakdown-item ct-usage-breakdown-item--separate" : "ct-usage-breakdown-item"}>
               <dt className="k">{label}</dt>
-              <dd className="v">{value.toLocaleString("en-US")}</dd>
+              <dd className="v" title={value.toLocaleString("en-US")}>
+                {formatCompactTokens(value)}
+              </dd>
             </div>
           ))}
         </dl>
@@ -46,7 +57,9 @@ function SessionUsageSection({ session }: { session: SessionUsageSummary }) {
       )}
       {session.costMicros != null && (
         <div className="ct-usage-account-credits">
-          <span className="k">Session cost</span>
+          <span className="k" title={isApiEquivalent ? "Estimated API value on a subscription plan" : undefined}>
+            {isApiEquivalent ? "Est. API cost" : "Session cost"}
+          </span>
           <span className="v">{formatCostMicros(session.costMicros)}</span>
         </div>
       )}

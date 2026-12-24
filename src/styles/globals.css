@@ -3607,11 +3607,13 @@ button {
 .ct-capsule-button:focus-visible .ct-capsule__plate { box-shadow: inset 0 0 0 1.5px var(--ct-accent, #58a6ff); }
 
 .ct-capsule-button { display: inline-flex; align-items: baseline; vertical-align: baseline; margin-block: -2px; }
-.ct-capsule-button .ct-capsule--padded { align-items: baseline; gap: .3em; padding: 2px .5em; line-height: 1; font-family: var(--ct-font-mono); }
-.ct-capsule-button .ct-capsule__name { line-height: 1; padding-block: calc((16px - 1cap) / 2); }
-.ct-capsule-button .ct-capsule__name > span { text-box: trim-both cap alphabetic; }
+.ct-capsule-button .ct-capsule--padded { align-items: baseline; gap: 0.35em; padding: 2px 0.55em; font-family: inherit; font-size: 12px; line-height: 1; }
+.ct-capsule-button .ct-capsule__name,
+.ct-capsule-button .ct-capsule__detail { line-height: 1; padding-block: calc((14px - 1cap) / 2); }
+.ct-capsule-button .ct-capsule__name > span,
+.ct-capsule-button .ct-capsule__detail { text-box: trim-both cap alphabetic; }
 .ct-capsule-button .ct-capsule__name > :first-child { overflow-x: clip; overflow-y: visible; }
-.ct-capsule-button .ct-capsule__icon { position: static; align-self: center; transform: none; }
+.ct-capsule-button .ct-capsule__icon { position: static; align-self: center; width: 10px; height: 10px; flex-shrink: 0; transform: none; }
 .ct-capsule-button .ct-capsule__plate { top: 0; bottom: 0; height: auto; transform: none; }
 @media (prefers-reduced-motion: reduce) {
   .ct-capsule__plate, .ct-capsule__icon { transition: none; }
@@ -5928,29 +5930,19 @@ button.plan-recent-activity-item:hover .plan-recent-activity-task {
 .ct-capsule__fit::after {
   content: attr(data-fit);
   position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  overflow: hidden;
+  inset-inline: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  overflow-x: clip;
+  overflow-y: visible;
+  text-align: center;
   white-space: nowrap;
   color: var(--ct-fg);
   font-size: 12px;
+  line-height: 1;
+  text-box: trim-both cap alphabetic;
 }
+.ct-capsule__fit--detail::after { color: var(--ct-muted-fg, #8b949e); }
 /* The draft's plate and icon take the same size as the sent capsule's (12px text). */
-[data-testid="composer-capsule-mirror"] .ct-capsule__plate { height: 18px; }
-[data-testid="composer-capsule-mirror"] .ct-capsule__icon { width: 10px; height: 10px; }
-/* A sent message's capsule is the same small tag as the draft's: 12px name, 18px plate, 10px icon, centred on the
-   text line (not sitting on its baseline). */
-.ct-user-bubble .ct-capsule-button { vertical-align: middle; margin-block: 0; }
-.ct-user-bubble .ct-capsule-button .ct-capsule--padded {
-  align-items: center;
-  height: 18px;
-  padding: 0 0.6em 0 1.5em;
-  font-family: inherit;
-  font-size: 12px;
-  line-height: 18px;
-}
-.ct-user-bubble .ct-capsule-button .ct-capsule__name { padding-block: 0; }
-.ct-user-bubble .ct-capsule-button .ct-capsule__plate { height: 18px; }
-.ct-user-bubble .ct-capsule-button .ct-capsule__icon { position: absolute; left: 0.45em; top: 50%; width: 10px; height: 10px; transform: translateY(-50%); }
+[data-testid="composer-capsule-mirror"] .ct-capsule__plate { inset-inline: 1px; height: 18px; }
+[data-testid="composer-capsule-mirror"] .ct-capsule__icon { left: 0.45em; width: 10px; height: 10px; }

@@ -669,6 +669,8 @@ export interface ViewHostBridge {
   // The app's own picker (system dialog, or the browser's on the web mirror). `accept` may only narrow
   // the declared `viewInputs.accept`; `multiple` is honored up to `viewInputs.maxFiles`.
   pickFile(options?: PickFileOptions): Promise<PickFileResult>;
+  // Focuses the General Agent tab and nothing else: no arguments, no prefill, no send.
+  focusMainTab(): Promise<ViewHostResult>;
 }
 
 // ── onAgentCommand (the inverse seam) ──

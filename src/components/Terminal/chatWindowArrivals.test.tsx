@@ -18,6 +18,7 @@ import { isChatScrollReady } from "./chatScrollReadiness";
 import {
   clearTranscriptWindows,
   commitTranscriptBatch,
+  flushTranscriptWindow,
   readTranscriptWindow,
   setTranscriptAnchor,
   useTranscriptWindow,
@@ -178,7 +179,8 @@ let frames = new Map<number, FrameRequestCallback>();
 function extent(el: HTMLElement): number {
   if (el.dataset.height) return Number(el.dataset.height);
   if (el.style.height) return Number.parseFloat(el.style.height) || 0;
-  return Array.from(el.children).reduce((sum, child) => sum + extent(child as HTMLElement), 0);
+  return Math.max(Number.parseFloat(el.style.minHeight) || 0,
+    Array.from(el.children).reduce((sum, child) => sum + extent(child as HTMLElement), 0));
 }
 
 function offset(el: HTMLElement): number {
@@ -189,7 +191,7 @@ function offset(el: HTMLElement): number {
     if (sibling === el) break;
     top += extent(sibling as HTMLElement);
   }
-  return top;
+  return top + (Number.parseFloat(el.style.transform.slice(11)) || 0);
 }
 
 function WiredHarness({ active, loading }: { active: boolean; loading: boolean }) {
@@ -223,6 +225,7 @@ function WiredHarness({ active, loading }: { active: boolean; loading: boolean }
     contentVersion,
     prependVersion: viewApi.enrichedMessages[0]?.msg.id ?? null,
     followTailRef: followTail,
+    reconcileDetachedLayout: mounted.reconcileDetachedLayout, applyViewportIntent: mounted.applyViewportIntent, readMountedAnchor: mounted.readContentAnchor, finishLayoutGesture: mounted.finishLayoutGesture,
     onViewportChange: mounted.syncViewport,
     onModeChange: (mode) => viewApi.setHistoryReading(mode === "detached"),
     newerCount: viewApi.newerMessageCount,
@@ -248,8 +251,8 @@ function WiredHarness({ active, loading }: { active: boolean; loading: boolean }
       }}
       onScroll={scrollApi.handleScroll}
     >
-      <div>
-        <div ref={mounted.topSpacerRef} style={{ height: mounted.topSpacer }} />
+      <div ref={mounted.extentGuardRef}><div ref={mounted.contentRef}>
+        <div ref={mounted.topSpacerRef} />
         <div ref={mounted.rowsRef}>
           {viewApi.enrichedMessages.slice(mounted.range.start, mounted.range.end).map(({ msg }, index) => (
             <div key={msg.id} data-chat-window-row={msg.id} data-height={ROW_HEIGHT}>
@@ -263,8 +266,8 @@ function WiredHarness({ active, loading }: { active: boolean; loading: boolean }
             </div>
           ))}
         </div>
-        <div style={{ height: mounted.range.bottom }} />
-      </div>
+        <div ref={mounted.bottomSpacerRef} />
+      </div></div>
     </div>
   );
 }
@@ -297,6 +300,8 @@ function append(from: number, count: number): void {
     range: { start: from * 100, end: (from + count) * 100 },
     rows: makeMessages(count, from),
   });
+  // Prose pacing can defer publication past the fixture's single mocked animation frame.
+  flushTranscriptWindow(SESSION);
 }
 
 let rectDescriptor: PropertyDescriptor | undefined;

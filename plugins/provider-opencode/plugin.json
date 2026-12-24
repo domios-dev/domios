@@ -1,7 +1,7 @@
 {
   "id": "opencode",
-  "version": "1.14.50",
-  "minCodeterm": "1.24.7",
+  "version": "1.14.53",
+  "minCodeterm": "1.25.0",
   "hostApi": 2,
   "capabilities": {
     "attachments": {
@@ -84,6 +84,7 @@
       "agentTasks": false
     },
     "agentRuntime": {
+      "mcpConfig": true,
       "runtime": "http-sse",
       "command": {
         "binary": "opencode",
@@ -380,11 +381,12 @@
       "interrupt": {
         "beforeFirstTurn": true
       },
-      "localImagePaths": true,
       "usage": true,
       "turnScopedRequests": [
         "submitTurn"
       ],
+      "toolBoundary": true,
+      "asyncCompaction": true,
       "requestMethods": {
         "initialize": [
           "health",

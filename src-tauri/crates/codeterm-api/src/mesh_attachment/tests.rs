@@ -242,6 +242,38 @@ fn mesh_attachment_path_guard_rejects_unrewritten_source_paths() {
         serde_json::json!({ "batch": [{ "text": "hi" }, { "text": format!("x {image}") }] });
     assert!(guard_remote_send("POST", "/api/tabs/t1/send", &batch, &roots, &host_is_file).is_err());
 
+    // A non-temp dropped file outside host attachment roots must also fail if un-transferred.
+    let outside = scratch("guard-outside");
+    let desktop_shot = outside.join("desktop-shot.png");
+    std::fs::write(&desktop_shot, b"png").unwrap();
+    let tag = format!(
+        r#"inspect <domios type="attachment" kind="image" path="{}" />"#,
+        desktop_shot.to_string_lossy()
+    );
+    assert_eq!(
+        guard_remote_send(
+            "POST",
+            "/api/tabs/t1/chat-send",
+            &send_body(&tag),
+            &roots,
+            &host_is_file
+        ),
+        Err(SOURCE_PATH_REFUSAL.to_string())
+    );
+    let rewritten_tag = format!(
+        r#"inspect <domios type="attachment" kind="image" path="{}" />"#,
+        outside.join("target-only-copy.png").to_string_lossy()
+    );
+    assert!(guard_remote_send(
+        "POST",
+        "/api/tabs/t1/chat-send",
+        &send_body(&rewritten_tag),
+        &roots,
+        &host_is_file
+    )
+    .is_ok());
+
+    let _ = std::fs::remove_dir_all(outside);
     let _ = std::fs::remove_dir_all(root);
 }
 

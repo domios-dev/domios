@@ -96,8 +96,16 @@ impl ServiceInstance {
     }
 
     pub fn restart(self, root: &Path) -> Self {
-        self.fixture.service.kpi.drain();
         let svc = &self.fixture.service;
+        if let Some(curator) =
+            svc.try_ext::<crate::service::curator_runtime::CuratorEventShutdown>()
+        {
+            assert!(
+                curator.stop(DEADLINE),
+                "the old Curator event loop stops before restart"
+            );
+        }
+        svc.kpi.drain();
         crate::service::session_persist::stop_worker(svc)
             .expect("the old daemon drains desk persistence before shutdown");
         drop(self.fixture);
@@ -115,8 +123,11 @@ pub fn started(root: &Path) -> ServiceInstance {
 }
 
 pub fn close(instance: ServiceInstance) {
-    instance.fixture.service.kpi.drain();
     let svc = &instance.fixture.service;
+    if let Some(curator) = svc.try_ext::<crate::service::curator_runtime::CuratorEventShutdown>() {
+        assert!(curator.stop(DEADLINE), "Curator event loop stops cleanly");
+    }
+    svc.kpi.drain();
     crate::service::session_persist::stop_worker(svc)
         .expect("desk persistence worker stops cleanly");
     drop(instance.fixture);

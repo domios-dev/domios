@@ -28,7 +28,7 @@ export const NATIVE_COMMANDS: Record<string, CommandAdapter> = {
   get_windows_build_number: () => nativeBridge.windowsBuildNumber(),
   check_for_update: (a) => requireCapability(nativeBridge.updater, "app updater").check(a.force === true, typeof a.channel === "string" ? a.channel : undefined),
   get_update_status: () => requireCapability(nativeBridge.updater, "app updater").status(),
-  install_app_update: (a) => requireCapability(nativeBridge.updater, "app updater").install(typeof a.channel === "string" ? a.channel : undefined),
+  install_app_update: (a) => requireCapability(nativeBridge.updater, "app updater").install(typeof a.channel === "string" ? a.channel : undefined, a.retry === true),
 };
 function localRecording(command: LocalRecordingCommand, args: CommandArgs): Promise<unknown> {
   return requireCapability(nativeBridge.localRecording, "local recording")[command](args);

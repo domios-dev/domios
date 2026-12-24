@@ -1,8 +1,8 @@
 use super::*;
 use crate::agent::kpi::KpiRecorder;
-use crate::agent::kpi_ledger::{KpiEventKind, KpiLedger};
-use crate::multiplexer::types::AgentRole;
+use crate::agent::kpi_ledger::{identity_missing, KpiEventKind, KpiLedger};
 use crate::service::agent_runtime::engine::test_support::runtime_fixture_with;
+use codeterm_plan::service_plan::state::analytics::BucketBound;
 
 fn turn(thread: &str, state: RuntimeTurnState) -> AgentRuntimeEvent {
     AgentRuntimeEvent::TurnState {
@@ -52,7 +52,7 @@ fn runtime_completion_ingests_provider_transcript_once_without_a_pty() {
     {
         let mut mux = fixture.service.mux.write();
         let target = mux.get_tab_mut(&tab).unwrap();
-        target.role = Some(AgentRole::Worker);
+        target.role = None;
         target.pty_id = None;
     }
     let session = engine::for_tab(&tab).unwrap();
@@ -79,7 +79,7 @@ fn runtime_completion_ingests_provider_transcript_once_without_a_pty() {
         row.kind == KpiEventKind::TokenUsage
             && row.tab_id == tab
             && row.provider == session.provider
-            && row.role.as_deref() == Some("Worker")
+            && row.role.as_deref() == Some(identity_missing::NO_ROLE)
     }));
     assert_eq!(
         recorded
@@ -98,6 +98,21 @@ fn runtime_completion_ingests_provider_transcript_once_without_a_pty() {
 
     publish(turn(thread, RuntimeTurnState::Idle));
     assert_eq!(ledger.list_all().unwrap(), recorded);
+    let aggregates = ledger
+        .analytics_aggregates(&[BucketBound {
+            start: 0,
+            end: 1_790_000_000,
+            label: "fixture".into(),
+        }])
+        .unwrap();
+    let [usage] = aggregates.tokens.as_slice() else {
+        panic!("expected one transcript usage group");
+    };
+    assert_eq!(usage.role, None);
+    assert_eq!(usage.turns, 3);
+    assert_eq!(usage.input_tokens, 50_000);
+    assert_eq!(usage.uncached_input_tokens, 10_000);
+    assert_eq!(usage.output_tokens, 700);
     fixture.service.kpi.rebuild_usage().unwrap();
     assert_eq!(ledger.list_all().unwrap(), recorded);
 }
@@ -116,9 +131,11 @@ fn runtime_usage_contract_archives_only_declared_runtime_responses_once() {
         std::fs::write(&shadow, "{}\n").unwrap();
         let source = format!("module.exports = {{ usageAccounting() {{ return '{mode}'; }}, runtimeUsageAccounting() {{ return '{bound_mode}'; }}, usageSources(cwd,sid) {{ return [{{path:{},sessionId:sid}}]; }}, parseUsageRecord() {{ return {{kind:'response',timestamp:123,response_id:'shadow',tokens:{{input:100,uncached_input:100,output:1}}}}; }} }};", serde_json::to_string(&shadow).unwrap());
         let (mut fixture, tab, _peer, _cleanup) = runtime_fixture_with(&source);
+        fixture.service.mux.write().get_tab_mut(&tab).unwrap().role = None;
         let ledger = Arc::new(KpiLedger::open(directory.path()).unwrap());
         fixture.service.kpi = KpiRecorder::with_ledger(ledger.clone());
         let session = engine::for_tab(&tab).unwrap();
+        session.state.lock().active_turn_started_at_ms = Some(122_000);
         let context = session.context.lock().clone();
         if mode == "transcript" && bound_mode == "runtime_turn" {
             let prefix = &tab[..8];
@@ -175,9 +192,28 @@ fn runtime_usage_contract_archives_only_declared_runtime_responses_once() {
         fixture.service.kpi.drain();
         let rows = ledger.list_all().unwrap();
         assert_eq!(rows.len(), expected, "{mode}");
+        let aggregates = ledger
+            .analytics_aggregates(&[BucketBound {
+                start: 122,
+                end: 124,
+                label: "fixture".into(),
+            }])
+            .unwrap();
+        assert_eq!(aggregates.tokens.len(), expected, "{mode} / {bound_mode}");
         if expected > 0 {
+            let usage = &aggregates.tokens[0];
+            assert_eq!(usage.role, None);
+            assert_eq!(usage.turns, 1);
+            assert_eq!(usage.input_tokens, 20);
+            assert_eq!(usage.uncached_input_tokens, 15);
+            assert_eq!(usage.output_tokens, 6);
             assert_eq!(rows[0].tokens.unwrap().uncached_input, 15);
             assert_eq!(rows[0].timestamp, 123);
+            assert_eq!(
+                rows[0].duration_ms,
+                Some(1_000),
+                "turn start to usage stamp"
+            );
         }
         fixture.service.kpi.rebuild_usage().unwrap();
         assert_eq!(ledger.list_all().unwrap(), rows);

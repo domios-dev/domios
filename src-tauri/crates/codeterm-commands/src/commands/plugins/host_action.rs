@@ -33,6 +33,10 @@ pub struct HostActionRequest {
     /// `saveAs` only: the path the user picked in the native save dialog.
     #[serde(default)]
     pub destination: Option<String>,
+    /// Set by the app only after it observed a user click for this request; `focusMainTab` is
+    /// refused without it. The frame never builds this request.
+    #[serde(default)]
+    pub click: bool,
 }
 
 fn refused(code: &str, reason: &str) -> Value {
@@ -176,8 +180,46 @@ pub(super) fn perform(
                 })
             })
             .ok_or_else(|| refused("denied", "undeclared")),
+        // Needs the service to find the tab: `view_host_action` answers it through `focus_main_tab`.
+        ViewHostAction::FocusMainTab => Err(refused("invalid", "action")),
     };
     result.unwrap_or_else(|refusal| refusal)
+}
+
+/// `focusMainTab`: declared, click-marked and argument-free, then `focus` runs once. No other tab
+/// is named by the request, so no other tab can be focused.
+pub(super) fn focus_main_tab(
+    registry: &ViewRegistry,
+    request: &HostActionRequest,
+    focus: impl FnOnce() -> Result<(), String>,
+) -> Value {
+    if let Err(refusal) = declared(registry, &request.plugin_id, request.action) {
+        return refusal;
+    }
+    if request.handle.is_some() || request.destination.is_some() {
+        return refused("invalid", "arguments");
+    }
+    if !request.click {
+        return refused("denied", "gesture");
+    }
+    match focus() {
+        Ok(()) => json!({ "ok": true }),
+        Err(error) => {
+            log::warn!("[plugin] host action focusMainTab failed: {error}");
+            refused("unavailable", "main_tab")
+        }
+    }
+}
+
+/// Focuses the machine's General Agent tab through the existing tab focus path.
+fn focus_general_agent(svc: &codeterm_service_core::service::ServiceState) -> Result<(), String> {
+    use codeterm_service_core::service::general_agent::{is_general_agent, GENERAL_ALIAS};
+    let main = {
+        let mux = svc.mux.read();
+        let id = mux.resolve_tab_id(GENERAL_ALIAS);
+        id.filter(|id| mux.get_tab(id).is_some_and(is_general_agent))
+    };
+    svc.focus_tab(&main.ok_or("General Agent tab is unavailable")?)
 }
 
 /// `saveAs` without a native dialog (the web mirror): the declared, opened file to stream as a download.
@@ -236,7 +278,11 @@ pub fn view_host_action(
         Ok((frame, _)) => request.frame = Some(frame),
         Err(refusal) => return refusal,
     }
-    perform(svc.ext::<ViewRegistryHandle>(), Some(&FrameMedia), request)
+    let registry = svc.ext::<ViewRegistryHandle>();
+    if request.action == ViewHostAction::FocusMainTab {
+        return focus_main_tab(registry, &request, || focus_general_agent(svc));
+    }
+    perform(registry, Some(&FrameMedia), request)
 }
 
 /// Backs `POST /api/plugins/view-host-action/download`.

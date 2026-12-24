@@ -5,8 +5,13 @@ mod canvas_file;
 mod file;
 pub use canvas_file::{is_canvas_file, CANVAS_FILE_LIMIT};
 pub use file::checked_path;
+mod media_header;
+mod media_info;
 mod pad_inbox;
+mod video_header;
 use file::{PinnedFile, PreviewSource};
+pub use media_header::inspect_image_header;
+pub use media_info::{inspect_preview_media, LocalPreviewMedia};
 pub use pad_inbox::write_pad_inbox;
 
 pub fn open_pad_share_source(
@@ -322,6 +327,8 @@ pub fn read_local_image_file(
 pub struct LocalPreviewFiles {
     pub paths: Vec<String>,
     pub home: Option<String>,
+    /// Sizes of the named pictures and videos; `inspect_preview_media` fills them.
+    pub media: Vec<LocalPreviewMedia>,
 }
 
 pub fn check_local_preview_files_guarded(
@@ -359,6 +366,7 @@ pub fn check_local_preview_files_guarded(
     LocalPreviewFiles {
         paths,
         home: dirs::home_dir().map(|path| path.to_string_lossy().into_owned()),
+        media: Vec::new(),
     }
 }
 

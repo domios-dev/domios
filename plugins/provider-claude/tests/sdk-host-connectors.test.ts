@@ -36,6 +36,11 @@ async function connectorsSeen(ownerChat: string | undefined, origin: string | un
               const { value } = await prompt[Symbol.asyncIterator]().next();
               sessionId = value.session_id;
               yield { type: "user", session_id: sessionId, uuid: value.uuid, message: { role: "user", content: "x" } };
+            } else {
+              yield {
+                type: "system", subtype: "compact_boundary", session_id: sessionId,
+                uuid: "fixture-compact", compact_metadata: { trigger: "manual", post_tokens: 100 },
+              };
             }
             yield { type: "result", subtype: "success", session_id: sessionId, result: "done" };
           })();

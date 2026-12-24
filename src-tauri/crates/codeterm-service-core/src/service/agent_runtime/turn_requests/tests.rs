@@ -48,10 +48,26 @@ pub(in crate::service::agent_runtime) fn operation(context: &RuntimeContext) -> 
     }
 }
 
+pub(in crate::service::agent_runtime) async fn wait_written(session: &Session, send_id: &str) {
+    let witness = session
+        .turn_requests
+        .lock()
+        .get(send_id)
+        .map(|pending| pending.witness.clone());
+    if let Some(witness) = witness {
+        tokio::time::timeout(Duration::from_secs(5), witness.wait())
+            .await
+            .expect("pending turn request reaches written witness")
+            .expect("pending turn request write witness succeeds");
+    }
+}
+
 pub(in crate::service::agent_runtime) async fn accept(
     svc: &ServiceContext,
     session: &Arc<Session>,
 ) {
+    // Wait for the writer receipt before injecting direct evidence.
+    wait_written(session, "send").await;
     let context = session.context.lock().clone();
     let thread = context.thread_id.clone().unwrap();
     session.context.lock().claimed_sends.push(ClaimedSend {
@@ -401,10 +417,9 @@ fn silent_written_submit_releases_transport_gate_and_interrupts() {
     );
     let context = session.context.lock().clone();
     let request_start = started_at(&session, &context, Some("turn")).unwrap();
-    assert_eq!(
-        session.state.lock().active_turn_started_at_ms,
-        Some(request_start)
-    );
+    // begin_turn stamps the turn before the request is built; Working keeps that earlier stamp.
+    let turn_start = session.state.lock().active_turn_started_at_ms.unwrap();
+    assert!(turn_start <= request_start);
     assert!(super::super::controls::interrupt(&fixture.service, &tab).unwrap());
     assert!(session.context.lock().active_turn_id.is_none());
     assert!(session.context.lock().active_turns.is_empty());
@@ -527,12 +542,7 @@ fn written_send_echo(image: bool) {
     assert_eq!(early.len(), 1);
     assert_eq!(early[0].content, text);
     assert_eq!(early[0].id, pending.send_id);
-    if image {
-        let attachments = early[0].attachments.as_ref().unwrap();
-        assert_eq!(attachments.len(), 1);
-        assert!(attachments[0].data.is_none());
-        assert_eq!(attachments[0].path.as_deref(), path.to_str());
-    }
+    assert!(early[0].attachments.as_ref().is_none_or(Vec::is_empty));
     let original_id = early[0].id.clone();
     let context = session.context.lock().clone();
     let echoed_attachments = context
@@ -543,9 +553,7 @@ fn written_send_echo(image: bool) {
         .input
         .attachments
         .clone();
-    if image {
-        assert!(echoed_attachments[0].data.is_some());
-    }
+    assert!(echoed_attachments.is_empty());
     crate::async_runtime::block_on(subscriber::publish_events(
         &fixture.service,
         &session,
@@ -608,7 +616,8 @@ fn written_send_echo(image: bool) {
     assert_eq!(users.iter().filter(|row| row.kind == "user").count(), 1);
     if image {
         let row = users.iter().find(|row| row.kind == "user").unwrap();
-        assert!(row.attachments.as_ref().unwrap()[0].data.is_none());
+        assert!(row.attachments.as_ref().is_none_or(Vec::is_empty));
+        assert!(row.content.contains(&path.to_string_lossy().to_string()));
         assert_eq!(row.runtime_source_item_id.as_deref(), Some("late-user"));
     }
     assert_eq!(
@@ -846,6 +855,7 @@ mod busy_refusal;
 mod cancelled_delivery;
 mod early_input;
 mod own_turn_stop;
+mod tool_boundary;
 
 #[tokio::test]
 async fn provider_refusal_before_handoff_is_a_prewrite_failure() {
@@ -952,6 +962,8 @@ fn switch_handoff_awaits_turn_scoped_own_session_evidence_before_failing_unconfi
             .next()
             .cloned()
             .expect("turn-scoped request must be registered");
+        // Wait for the writer receipt before injecting direct evidence.
+        wait_written(&session_for_driver, &send_id).await;
         let context = session_for_driver.context.lock().clone();
         let thread = context.thread_id.clone().unwrap();
         subscriber::publish_events(

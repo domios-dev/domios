@@ -1351,6 +1351,7 @@
     }
   },
   "capability": {
+    "mcpConfig": true,
     "runtime": "http-sse",
     "command": {
       "binary": "opencode",
@@ -1645,11 +1646,12 @@
     "interrupt": {
       "beforeFirstTurn": true
     },
-    "localImagePaths": true,
     "usage": true,
     "turnScopedRequests": [
       "submitTurn"
     ],
+    "toolBoundary": true,
+    "asyncCompaction": true,
     "requestMethods": {
       "initialize": [
         "health",

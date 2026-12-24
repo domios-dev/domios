@@ -113,9 +113,3 @@ Tail the dev daemon log:
 ```bash
 tail -f ~/.domios-dev/logs/domios.log | grep "bridge\] voice"
 ```
-
-## Internal references
-
-Moved out of the embedded `domios docs` pages because they describe Domios's own source:
-
-- [references/dictation-design.md](references/dictation-design.md) — the historical native dictation proposal

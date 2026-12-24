@@ -5,7 +5,34 @@ fn install_script() -> String {
         std::path::Path::new("install.log"),
         "Domios_setup.exe",
         std::path::Path::new(r"C:\Users\me\AppData\Local\Domios\domios-app.exe"),
+        std::path::Path::new("install-attempt.exit"),
     )
+}
+
+#[test]
+fn an_attempt_whose_helper_never_started_is_forgotten() {
+    use codeterm_types::native_update::install_result;
+    let dir = tempfile::tempdir().unwrap();
+    for launched in [false, true] {
+        std::fs::write(install_result::attempt_path(dir.path()), "{}").unwrap();
+        drop(super::PendingAttempt {
+            data: dir.path().to_owned(),
+            launched,
+        });
+        assert_eq!(install_result::attempt_path(dir.path()).exists(), launched);
+    }
+}
+
+#[test]
+fn helper_keeps_the_installer_result_for_the_relaunched_app() {
+    let script = install_script();
+    let position = |needle: &str| script.find(needle).unwrap();
+
+    let clear = position(r"Domios\.domios-installer-refusal.json");
+    let install = position("\"Domios_setup.exe\" /S");
+    let keep = position("> \"install-attempt.exit\" echo %errorlevel%");
+    let launch = position("start \"\"");
+    assert!(clear < install && install < keep && keep < launch);
 }
 
 #[test]
@@ -61,7 +88,7 @@ fn missing_installer_returns_failure_before_the_caller_withdraws_resume() {
     let dir = tempfile::tempdir().unwrap();
     let missing = dir.path().join("missing-installer.exe");
 
-    let result = super::run_install_from_file(missing.to_str().unwrap(), false);
+    let result = super::run_install_from_file(missing.to_str().unwrap(), "build", false);
 
     assert!(result.is_err());
 }

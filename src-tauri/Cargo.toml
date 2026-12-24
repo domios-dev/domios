@@ -1,7 +1,7 @@
 [package]
 license = "AGPL-3.0-only"
 name = "codeterm"
-version = "1.24.8"
+version = "1.25.0"
 edition = "2021"
 default-run = "domios-app"
 
@@ -82,6 +82,7 @@ windows = { version = "0.62", features = [
     "Win32_Graphics_Dxgi_Common",
     "Win32_Graphics_Gdi",
     "Win32_System_Com",
+    "Win32_Media_MediaFoundation",
     "Win32_System_DataExchange",
     "Win32_System_LibraryLoader",
     "Win32_System_Memory",
@@ -138,6 +139,24 @@ opt-level = 3
 
 # QuickJS interprets provider reducers and JSON codecs on every runtime frame.
 [profile.dev.package.rquickjs-sys]
+opt-level = 3
+
+# Local BERT inference uses candle-core + gemm; unoptimized matrix kernels turn a few seconds of startup indexing into >10 min of 2-core burn in dev builds.
+[profile.dev.package.candle-core]
+opt-level = 3
+[profile.dev.package.gemm]
+opt-level = 3
+[profile.dev.package.gemm-common]
+opt-level = 3
+[profile.dev.package.gemm-f16]
+opt-level = 3
+[profile.dev.package.gemm-f32]
+opt-level = 3
+[profile.dev.package.gemm-f64]
+opt-level = 3
+[profile.dev.package.gemm-c32]
+opt-level = 3
+[profile.dev.package.gemm-c64]
 opt-level = 3
 
 # Building the CLI's clap command is ~10^4x slower unoptimized; dev/test parsing otherwise hangs for minutes.

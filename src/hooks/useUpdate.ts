@@ -97,7 +97,7 @@ interface UpdateContextValue {
   setChannel: (next: UpdateChannel) => Promise<void>;
   captureFailureBoundary: () => UpdateFailureBoundary;
   refresh: (force?: boolean, opts?: { silent?: boolean; retirementBoundary?: UpdateFailureBoundary }) => Promise<void>;
-  applyUpdate: (opts?: { failureSurface: "inline" | "toast" }) => Promise<InstallResponse | null>;
+  applyUpdate: (opts?: { failureSurface?: "inline" | "toast"; retry?: boolean }) => Promise<InstallResponse | null>;
   dismissUpdateToast: () => void;
   error: string | null;
 }
@@ -432,7 +432,7 @@ export function UpdateProvider({ children }: { children: ReactNode }) {
     [applyRuntimeStatus],
   );
 
-  const applyUpdate = useCallback(async (opts?: { failureSurface: "inline" | "toast" }): Promise<InstallResponse | null> => {
+  const applyUpdate = useCallback(async (opts?: { failureSurface?: "inline" | "toast"; retry?: boolean }): Promise<InstallResponse | null> => {
     if (installingRef.current) return { status: "already_in_flight" };
     checkRevisionRef.current++;
     installingRef.current = true;
@@ -448,7 +448,7 @@ export function UpdateProvider({ children }: { children: ReactNode }) {
     setProgress((prev) => Math.max(prev, 8));
     setError(null);
     try {
-      const response = normalizeInstallResponse(await installAppUpdate(channelRef.current ?? undefined));
+      const response = normalizeInstallResponse(await installAppUpdate(channelRef.current ?? undefined, opts?.retry));
       if (response.status === "already_in_flight") throw new Error(response.message ?? "An update is already being applied.");
       installCallReturnedRef.current = true;
       await fetchRuntimeStatus();

@@ -10,6 +10,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 mod routed;
+pub(super) use routed::StopAdmissions;
 
 pub const LIVE_ITEM_CAP: usize = 1000;
 pub const LIVE_ITEM_BYTES: usize = 8 * 1024 * 1024;
@@ -88,6 +89,7 @@ pub enum RuntimeEvent {
     RateLimitsUpdated {
         thread_id: Option<String>,
         rate_limits: Vec<RuntimeRateLimit>,
+        source: Option<codeterm_plugin::agent_runtime::RuntimeQuotaSource>,
         resets: Option<codeterm_plugin::agent_runtime::ResetCredits>,
         account_credits: Option<RuntimeAccountCredits>,
     },
@@ -172,8 +174,11 @@ pub struct RuntimeMaps {
     evidence: HashMap<String, (String, String, Option<String>)>,
     refused_claims: HashMap<String, RefusedClaim>,
     pub(in crate::service::agent_runtime) late_inputs: super::turn_requests::late::RetainedInputs,
-    routed_inputs: HashMap<String, (String, ChatMsg)>,
+    routed_inputs: HashMap<String, routed::RoutedInput>,
+    owner_digests: VecDeque<routed::OwnerDigestHead>,
     digest_members: HashMap<String, Vec<String>>,
+    stop_batch: Option<(RestoreBinding, StopAdmissions)>,
+    digest_fallback: HashSet<String>,
     usage: HashMap<String, TokenUsage>,
     rate_limits: HashMap<String, Vec<RuntimeRateLimit>>,
     auth: Option<RuntimeAuthState>,
@@ -298,12 +303,17 @@ impl RuntimeMaps {
             for stored in &mut self.items {
                 stored.terminal_output = None;
             }
+            self.owner_digests.clear();
+        } else {
+            self.owner_digests
+                .retain(|digest| digest.survives_sync(context));
         }
-        self.routed_inputs.retain(|send, (thread, _)| {
-            context
-                .claimed_sends
-                .iter()
-                .any(|claim| &claim.send_id == send && &claim.thread_id == thread)
+        self.routed_inputs.retain(|send, input| {
+            input.staged_for(context)
+                || context
+                    .claimed_sends
+                    .iter()
+                    .any(|claim| &claim.send_id == send && claim.thread_id == input.thread)
         });
         self.restore_binding = Some(RestoreBinding::from_context(context));
         if let Some(thread) = &context.thread_id {
@@ -375,6 +385,7 @@ impl RuntimeMaps {
         for send in &expired {
             self.refused_claims.remove(send);
             self.routed_inputs.remove(send);
+            self.owner_digests.retain(|digest| digest.send_id() != send);
             self.evidence.remove(send);
         }
         expired
@@ -389,6 +400,8 @@ impl RuntimeMaps {
     pub(in crate::service::agent_runtime) fn forget_input_claim(&mut self, send_id: &str) {
         self.take_evidence(send_id);
         self.routed_inputs.remove(send_id);
+        self.owner_digests
+            .retain(|digest| digest.send_id() != send_id);
     }
 
     pub(in crate::service::agent_runtime) fn remember_turn_opener(
@@ -421,6 +434,24 @@ impl RuntimeMaps {
                 self.turn_openers
                     .get(&(thread.to_owned(), turn.to_owned()))
                     .cloned()
+            })
+            .flatten()
+    }
+
+    pub(in crate::service::agent_runtime) fn turn_opened_by(
+        &self,
+        epoch: u64,
+        thread: &str,
+        send_id: &str,
+    ) -> Option<String> {
+        (self.epoch == epoch)
+            .then(|| {
+                self.turn_openers
+                    .iter()
+                    .find(|((known_thread, _), opener)| {
+                        known_thread == thread && opener.as_str() == send_id
+                    })
+                    .map(|((_, turn), _)| turn.clone())
             })
             .flatten()
     }
@@ -550,11 +581,13 @@ pub fn translate(event: &AgentRuntimeEvent) -> RuntimeEvent {
         AgentRuntimeEvent::RateLimits {
             thread_id,
             rate_limits,
+            source,
             resets,
             account_credits,
         } => RuntimeEvent::RateLimitsUpdated {
             thread_id: thread_id.clone(),
             rate_limits: rate_limits.clone(),
+            source: *source,
             resets: resets.clone(),
             account_credits: account_credits.clone(),
         },

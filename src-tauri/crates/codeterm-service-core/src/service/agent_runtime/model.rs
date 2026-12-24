@@ -276,6 +276,8 @@ pub enum RuntimePhase {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct RuntimeState {
+    #[serde(skip)]
+    pending_degradation: Option<RuntimeDegradation>,
     #[serde(
         default,
         rename = "failureCode",
@@ -319,6 +321,9 @@ pub struct RuntimeState {
     /// What the reply to such joined input proves.
     #[serde(skip)]
     pub mid_turn_reply: codeterm_plugin::agent_runtime::RuntimeMidTurnReply,
+    #[serde(skip)]
+    pub(in crate::service::agent_runtime) tool_boundary:
+        super::turn_requests::boundary::ToolBoundaryState,
     #[serde(
         default,
         rename = "sessionCapabilities",
@@ -409,6 +414,35 @@ pub fn runtime_failure_pending(
 }
 
 impl RuntimeFailure {
+    fn diagnostic_reason(&self) -> String {
+        match self {
+            Self::ProcessExited { code, signal, .. } => {
+                return format!("process_exited exit_code={code:?} signal={signal:?}");
+            }
+            Self::ProtocolError { code, .. } => return format!("protocol_error code={code}"),
+            Self::ReplyRefused { status } => return format!("reply_refused status={status}"),
+            Self::SpawnFailed { .. } => "spawn_failed",
+            Self::PipeEof => "pipe_eof",
+            Self::PipeFailure { .. } => "pipe_failure",
+            Self::SseEventTooLarge { .. } => "sse_event_too_large",
+            Self::InvalidFrame(_) => "invalid_frame",
+            Self::Deadline => "deadline",
+            Self::OwnedCleanupPending(_) => "owned_cleanup_pending",
+            Self::HookFailed(_) => "hook_failed",
+            Self::Refused(_) => "provider_refused",
+            Self::SignInRequired => "sign_in_required",
+            Self::ConversationMissing => "conversation_missing",
+            Self::ModelUnavailable { .. } => "model_unavailable",
+            Self::SessionLoadRefused(_) => "session_load_refused",
+            Self::SessionStoreUnavailable { .. } => "session_store_unavailable",
+            Self::PrewriteRefused(_) => "prewrite_refused",
+            Self::WrittenAwaitingEvidence => "written_awaiting_evidence",
+            Self::StoppedByPerson => "stopped_by_person",
+            Self::Superseded => "superseded",
+        }
+        .into()
+    }
+
     fn code(&self) -> Option<codeterm_plugin::agent_runtime::RuntimeFailureCode> {
         use codeterm_plugin::agent_runtime::RuntimeFailureCode as Code;
         Some(match self {
@@ -557,6 +591,7 @@ impl RuntimeState {
 
     pub fn unloaded(thread_id: Option<String>) -> Self {
         Self {
+            pending_degradation: None,
             failure_code: None,
             store_mismatch: None,
             restore_state: None,
@@ -570,6 +605,7 @@ impl RuntimeState {
             pending_load_notice: None,
             mid_turn_input: false,
             mid_turn_reply: Default::default(),
+            tool_boundary: Default::default(),
             session_capabilities: None,
             pending_prompt_detail: None,
             thread_id,
@@ -638,11 +674,16 @@ impl RuntimeState {
     }
     pub fn completed(&mut self, at: u64, completed_at: Option<u64>) {
         if let Some(start) = self.active_turn_started_at_ms.take() {
-            self.last_turn_duration_ms = Some(completed_at.unwrap_or(at).saturating_sub(start));
+            let ms = completed_at.unwrap_or(at).saturating_sub(start);
+            if ms > 0 {
+                self.last_turn_duration_ms = Some(ms);
+            }
         }
     }
+
     pub fn begin(&mut self) -> u64 {
         self.epoch = self.epoch.wrapping_add(1);
+        self.pending_degradation = None;
         self.failure_code = None;
         self.store_mismatch = None;
         self.restore_state = None;
@@ -650,6 +691,7 @@ impl RuntimeState {
         self.notice = None;
         self.access_failure = None;
         self.pending_load_notice = None;
+        self.tool_boundary.clear();
         self.epoch
     }
     pub fn set_recovering(
@@ -662,6 +704,7 @@ impl RuntimeState {
         if self.epoch != epoch {
             return false;
         }
+        self.tool_boundary.clear();
         self.failure_code = None;
         self.store_mismatch = None;
         self.restore_state = Some(RuntimeRestoreState::Recovering {
@@ -711,9 +754,29 @@ impl RuntimeState {
         true
     }
     pub fn degrade(&mut self, epoch: u64, reason: &RuntimeFailure) -> bool {
+        self.degrade_with_budget(epoch, reason, None)
+    }
+
+    fn degrade_with_budget(
+        &mut self,
+        epoch: u64,
+        reason: &RuntimeFailure,
+        exhausted: Option<(u32, u32)>,
+    ) -> bool {
         if self.epoch != epoch {
             return false;
         }
+        self.tool_boundary.clear();
+        let previous_budget = match &self.restore_state {
+            Some(RuntimeRestoreState::BudgetExhausted {
+                attempts, limit, ..
+            }) => Some((*attempts, *limit)),
+            _ => None,
+        };
+        let previous_attempt = match &self.restore_state {
+            Some(RuntimeRestoreState::Recovering { attempt, .. }) => *attempt,
+            _ => 0,
+        };
         if matches!(reason, RuntimeFailure::Refused(message) if message.starts_with("neighbor_restore_grant_required:"))
         {
             self.access_failure = Some("neighbor_restore_grant_required".into());
@@ -730,7 +793,7 @@ impl RuntimeState {
         };
         self.store_mismatch = store_mismatch_from(reason);
         self.restore_state = restore_state_from(reason);
-        self.phase = match reason {
+        let phase = match reason {
             RuntimeFailure::SignInRequired => RuntimePhase::LoginPending,
             _ => {
                 self.active_turn_started_at_ms = None;
@@ -739,6 +802,25 @@ impl RuntimeState {
                 }
             }
         };
+        if self.restore_state.is_none() {
+            if let Some((attempts, limit)) = exhausted {
+                self.restore_state = Some(RuntimeRestoreState::BudgetExhausted {
+                    attempts,
+                    limit,
+                    reason: reason.to_string(),
+                });
+            }
+        }
+        if !matches!(phase, RuntimePhase::Degraded { .. }) || reason.is_requested_stop() {
+            self.pending_degradation = None;
+        } else if self.phase != phase || (exhausted.is_some() && previous_budget != exhausted) {
+            self.pending_degradation = Some(RuntimeDegradation {
+                attempts: exhausted.map_or(previous_attempt, |(attempts, _)| attempts),
+                exhausted: exhausted.is_some(),
+                reason: reason.diagnostic_reason(),
+            });
+        }
+        self.phase = phase;
         true
     }
     pub fn degrade_budget_exhausted(
@@ -748,18 +830,23 @@ impl RuntimeState {
         limit: u32,
         reason: &RuntimeFailure,
     ) -> bool {
-        if !self.degrade(epoch, reason) {
-            return false;
-        }
-        if self.restore_state.is_none() {
-            self.restore_state = Some(RuntimeRestoreState::BudgetExhausted {
-                attempts,
-                limit,
-                reason: reason.to_string(),
-            });
-        }
-        true
+        self.degrade_with_budget(epoch, reason, Some((attempts, limit)))
     }
+
+    pub(super) fn take_degradation(&mut self, epoch: u64) -> Option<RuntimeDegradation> {
+        if self.epoch == epoch && matches!(self.phase, RuntimePhase::Degraded { .. }) {
+            self.pending_degradation.take()
+        } else {
+            None
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct RuntimeDegradation {
+    pub reason: String,
+    pub attempts: u32,
+    pub exhausted: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

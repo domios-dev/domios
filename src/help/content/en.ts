@@ -589,6 +589,7 @@ export const enHelpContent: HelpLocaleContent = {
             { label: "Settings", source: { kind: "config", key: "open_settings" } },
             { label: "Dictation", source: { kind: "config", key: "dictation" } },
             { label: "Screenshot", source: { kind: "config", key: "screenshot" } },
+            { label: "Screen recording", source: { kind: "config", key: "screen_recording" } },
             { label: "Toggle sidebar", source: { kind: "app", id: "toggle_sidebar" } },
           ],
         },

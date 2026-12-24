@@ -213,15 +213,17 @@ struct ControlRead {
     mode: ControlLoopMode,
     next_at: Option<u64>,
     fallback: Option<crate::plan::CuratorFailure>,
+    suspended: Option<crate::plan::CuratorSuspension>,
 }
 
 pub(super) fn control_line(connection: &Connection, id: &str) -> Result<String, PlanError> {
     record_query();
-    let encoded:String=connection.query_row("SELECT json_object('mode',CASE WHEN json_type(header_json,'$.control_loop.mode') IS NULL THEN 'curator' ELSE json_extract(header_json,'$.control_loop.mode') END,'next_at',json(header_json->'$.control_loop.next_at'),'fallback',json_extract(header_json,'$.control_loop.fallback_reason')) FROM plans WHERE id=?1",[id],|row|column(row,0)).map_err(db_error)?;
+    let encoded:String=connection.query_row("SELECT json_object('mode',CASE WHEN json_type(header_json,'$.control_loop.mode') IS NULL THEN 'curator' ELSE json_extract(header_json,'$.control_loop.mode') END,'next_at',json(header_json->'$.control_loop.next_at'),'fallback',json_extract(header_json,'$.control_loop.fallback_reason'),'suspended',json_extract(header_json,'$.control_loop.suspended_reason')) FROM plans WHERE id=?1",[id],|row|column(row,0)).map_err(db_error)?;
     let control: ControlRead = decode(id, &encoded)?;
     Ok(heartbeat::view::control_line(
         &control.mode,
         control.next_at,
+        control.suspended,
         control.fallback.map(|reason| reason.as_str()),
     ))
 }

@@ -6,8 +6,8 @@ use crate::service::parked_user_delivery::UserDrain;
 use crate::service::pending_delivery_payloads::user_sends::UserSendRecord;
 use codeterm_plugin::chatbackend_provider::inbound::{
     ConsumeInboundBoundary, InboundBoundaryClaim, InboundBoundaryIdentity, InboundBoundaryKind,
-    InboundBoundaryReceipt, InboundBoundaryState, MAX_INBOUND_ATTACHMENT_BYTES, MAX_INBOUND_BYTES,
-    MAX_INBOUND_CLAIMS, MAX_INBOUND_ID_BYTES,
+    InboundBoundaryReceipt, InboundBoundaryState, MAX_INBOUND_BYTES, MAX_INBOUND_CLAIMS,
+    MAX_INBOUND_ID_BYTES,
 };
 use parking_lot::Mutex;
 use std::collections::VecDeque;
@@ -18,24 +18,43 @@ pub(super) mod settlement;
 
 const RETAINED_BOUNDARIES: usize = 8;
 
+fn attachments_supported(
+    segments: &[codeterm_wire::envelope::MessageSegment],
+    capabilities: codeterm_plugin::provider::AttachmentCapabilities,
+) -> bool {
+    use codeterm_wire::envelope::MessageSegment;
+    segments.iter().all(|segment| match segment {
+        MessageSegment::Attachment { kind, path, .. } if kind != "folder" && !path.is_empty() => {
+            if kind == "image" {
+                capabilities.image_paths || capabilities.file_paths
+            } else {
+                capabilities.file_paths
+            }
+        }
+        MessageSegment::Frame { segments, .. } => attachments_supported(segments, capabilities),
+        _ => true,
+    })
+}
+
 fn inbound_input_supported(
     input: &crate::service::messenger::AgentInput,
     capabilities: codeterm_plugin::provider::AttachmentCapabilities,
 ) -> bool {
+    use crate::service::messenger::{AgentInput, InputProvenance};
     let text = input.text();
     if text.is_empty() || text.len() > MAX_INBOUND_BYTES {
         return false;
     }
-    let Ok(turn) = crate::service::agent_runtime::transport::runtime_input(input) else {
-        return false;
-    };
-    turn.attachments.iter().all(|attachment| {
-        if attachment.mime_type.starts_with("image/") {
-            capabilities.image_paths || capabilities.file_paths
-        } else {
-            capabilities.file_paths
+    match input {
+        AgentInput::Shell(_) => return false,
+        AgentInput::Launch(_) => return true,
+        AgentInput::Framed(frame) if frame.provenance() == InputProvenance::Neighbor => {
+            return true;
         }
-    })
+        _ => {}
+    }
+    let segments = codeterm_wire::envelope::parse_envelope(text.as_ref());
+    attachments_supported(&segments, capabilities)
 }
 
 pub(super) struct PendingBoundary {
@@ -301,7 +320,6 @@ impl ServiceContext {
         let mut records = Vec::new();
         let mut inputs = Vec::new();
         let mut bytes = 0;
-        let mut attachment_budget = MAX_INBOUND_ATTACHMENT_BYTES;
         let attachment_caps = bound.provider.attachment_capabilities();
         for record in store.queued(tab)?.into_iter().take(MAX_INBOUND_CLAIMS) {
             self.chat_send_ledger.restore_user_record(&record);
@@ -351,16 +369,11 @@ impl ServiceContext {
             {
                 break;
             }
-            let attachments = super::attachments::extract_attachments(
-                &input,
-                attachment_caps,
-                &mut attachment_budget,
-            );
             bytes += text.len();
             inputs.push(InboundBoundaryClaim {
                 send_id: record.send_id.clone(),
                 text,
-                attachments,
+                attachments: Vec::new(),
             });
             records.push(record);
         }

@@ -16,10 +16,12 @@ pub(crate) struct LiveProvenance {
     pub(crate) positions: Vec<TurnPosition>,
 }
 
+use crate::service::tab_chat::registry::BootIncarnationId;
+
 pub(super) struct LiveEvidenceProgress {
     session_id: String,
     binding_nonce: String,
-    incarnation_id: Arc<str>,
+    incarnation_id: BootIncarnationId,
     evidence_scope_id: Arc<str>,
     end_offset: u64,
 }
@@ -27,7 +29,7 @@ pub(super) struct LiveEvidenceProgress {
 pub(super) struct ConsumedTurnWatermark {
     session_id: String,
     binding_nonce: String,
-    incarnation_id: Arc<str>,
+    incarnation_id: BootIncarnationId,
     evidence_scope_id: Arc<str>,
     record_start: u64,
     record_row: u32,
@@ -106,7 +108,7 @@ impl ChatSendLedger {
         }
         let evidence_scope_id = source_witness
             .cloned()
-            .unwrap_or_else(|| incarnation.id.clone());
+            .unwrap_or_else(|| incarnation.boot_id.as_arc().clone());
 
         let same_incarnation =
             state
@@ -115,7 +117,7 @@ impl ChatSendLedger {
                 .is_some_and(|progress| {
                     progress.session_id == session_id
                         && progress.binding_nonce == nonce
-                        && progress.incarnation_id == incarnation.id
+                        && progress.incarnation_id == incarnation.boot_id
                         && progress.evidence_scope_id == evidence_scope_id
                 });
         if let Some(progress) = state.live_evidence_progress_by_tab.get(tab_id) {
@@ -132,7 +134,7 @@ impl ChatSendLedger {
             .is_some_and(|watermark| {
                 watermark.session_id == session_id
                     && watermark.binding_nonce == nonce
-                    && watermark.incarnation_id == incarnation.id
+                    && watermark.incarnation_id == incarnation.boot_id
                     && watermark.evidence_scope_id == evidence_scope_id
                     && range.start_offset >= watermark.after
             });
@@ -144,7 +146,7 @@ impl ChatSendLedger {
             LiveEvidenceProgress {
                 session_id: session_id.to_string(),
                 binding_nonce: nonce.to_string(),
-                incarnation_id: incarnation.id.clone(),
+                incarnation_id: incarnation.boot_id.clone(),
                 evidence_scope_id,
                 end_offset: range.offset,
             },
@@ -198,7 +200,7 @@ impl ChatSendLedger {
         let source_witness = incarnation.absence_witness.as_ref();
         let evidence_scope_id = source_witness
             .cloned()
-            .unwrap_or_else(|| incarnation.id.clone());
+            .unwrap_or_else(|| incarnation.boot_id.as_arc().clone());
         if provenance.source_session_id != session_id
             || provenance.source_binding_nonce.as_deref() != Some(nonce)
             || record_start < provenance.range.start_offset
@@ -213,7 +215,7 @@ impl ChatSendLedger {
             };
             if progress.session_id != session_id
                 || progress.binding_nonce != nonce
-                || progress.incarnation_id != incarnation.id
+                || progress.incarnation_id != incarnation.boot_id
                 || progress.evidence_scope_id != evidence_scope_id
                 || progress.end_offset != provenance.range.offset
             {
@@ -225,7 +227,7 @@ impl ChatSendLedger {
                 .is_some_and(|watermark| {
                     watermark.session_id == session_id
                         && watermark.binding_nonce == nonce
-                        && watermark.incarnation_id == incarnation.id
+                        && watermark.incarnation_id == incarnation.boot_id
                         && watermark.evidence_scope_id == evidence_scope_id
                         && (record_start < watermark.record_start
                             || (record_start == watermark.record_start
@@ -323,7 +325,7 @@ impl ChatSendLedger {
                 .is_some_and(|progress| {
                     progress.session_id == session_id
                         && progress.binding_nonce == nonce
-                        && progress.incarnation_id == incarnation.id
+                        && progress.incarnation_id == incarnation.boot_id
                         && progress.evidence_scope_id == evidence_scope_id
                         && progress.end_offset == provenance.range.offset
                 });
@@ -342,7 +344,8 @@ impl ChatSendLedger {
         if !still_owned || !still_current {
             return Vec::new();
         }
-        let Some(source_row) = super::jsonl_source_row(session_id, &incarnation.id, position)
+        let Some(source_row) =
+            super::jsonl_source_row(session_id, &incarnation.durable_id, position)
         else {
             return Vec::new();
         };
@@ -360,7 +363,7 @@ impl ChatSendLedger {
             ConsumedTurnWatermark {
                 session_id: session_id.to_string(),
                 binding_nonce: nonce.to_string(),
-                incarnation_id: incarnation.id.clone(),
+                incarnation_id: incarnation.boot_id.clone(),
                 evidence_scope_id,
                 record_start,
                 record_row: position.record_row,

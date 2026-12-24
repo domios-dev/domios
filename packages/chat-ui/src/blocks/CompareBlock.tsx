@@ -1,10 +1,12 @@
-import React, { useRef, useState } from "react";
-import { Columns2, MoveHorizontal } from "lucide-react";
+import React, { useRef, useState, type CSSProperties } from "react";
+import { Columns2, MoveHorizontal, RefreshCw } from "lucide-react";
 import { useLocalArtifactTabId } from "../LocalArtifactScope";
 import { useFullscreenViewer } from "../FullscreenOverlay";
 import { useMediaLease } from "./mediaLease";
+import { MediaLoading, MediaUnavailable, useMediaReveal } from "../media/MediaPlaceholder";
+import { stageRatio } from "../media/mediaSizeModel";
+import { rememberMediaSize, useMediaSize, useShownSize } from "../media/mediaSizeStore";
 import {
-  MediaErrorNotice,
   MediaFullscreenLightbox,
   MediaHeaderActions,
   mediaTitle,
@@ -98,6 +100,19 @@ export function CompareBlock({
   const ready = beforeLease.status === "ready" && afterLease.status === "ready";
   const failed = beforeLease.status === "error" ? beforeLease : afterLease.status === "error" ? afterLease : null;
   const undecodable = ready && (brokenUrl === beforeLease.url || brokenUrl === afterLease.url);
+  // The stage takes the "after" picture's shape and keeps it from loading to failure.
+  const sized = useMediaSize(after, "original");
+  const pair = ready ? `${beforeLease.url} ${afterLease.url}` : undefined;
+  const shown = useMediaReveal(pair);
+  const size = useShownSize(sized.size, shown.revealed);
+  const decoded = useRef(new Set<string>());
+  const reason = undecodable ? "This image could not be shown. It may be damaged or in an unsupported format." : failed?.error;
+  const stageStyle = { "--ct-media-ratio": stageRatio(size) } as CSSProperties;
+
+  const handleLoaded = (url: string | null) => {
+    if (url) decoded.current.add(url);
+    if ([beforeLease.url, afterLease.url].every((each) => each && decoded.current.has(each))) shown.onDecoded();
+  };
 
   const handleInspect = () => {
     inspectAction.inspect({ kind: "compare", tabId, before, after, label, meta, source });
@@ -136,45 +151,73 @@ export function CompareBlock({
           />
         </header>
       )}
-      {undecodable ? (
-        <MediaErrorNotice message="This image could not be shown. It may be damaged or in an unsupported format." onRetry={retryBoth} />
-      ) : ready ? (
+      {reason ? (
+        <div className="ct-media-compare__stage ct-media-compare__stage--unavailable" style={stageStyle}>
+          <MediaUnavailable name={title} kind="Comparison" reason={reason}>
+            <button type="button" className="ct-media-btn" onClick={retryBoth} aria-label="Retry loading media">
+              <RefreshCw size={12} aria-hidden />
+              <span>Retry</span>
+            </button>
+          </MediaUnavailable>
+        </div>
+      ) : (
         <div
           ref={stageRef}
-          className="ct-media-compare__stage"
+          className={`ct-media-compare__stage${sized.unsized && !shown.revealed ? " ct-media-frame--unsized" : ""}`}
+          style={stageStyle}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerUp}
         >
-          <img className="ct-media-compare__img" src={afterLease.url} alt={`After: ${title}`} draggable={false} onLoad={afterLease.loaded} onError={() => { if (!afterLease.renew()) setBrokenUrl(afterLease.url); }} />
-          <div
-            className="ct-media-compare__before"
-            style={{ clipPath: `inset(0 ${100 - percent}% 0 0)` }}
-          >
-            <img className="ct-media-compare__img" src={beforeLease.url} alt={`Before: ${title}`} draggable={false} onLoad={beforeLease.loaded} onError={() => { if (!beforeLease.renew()) setBrokenUrl(beforeLease.url); }} />
-          </div>
-          <span className="ct-media-compare__badge ct-media-compare__badge--before">Before</span>
-          <span className="ct-media-compare__badge ct-media-compare__badge--after">After</span>
-          <div className="ct-media-compare__divider" style={{ left: `${percent}%` }} aria-hidden />
-          <div
-            role="slider"
-            tabIndex={0}
-            aria-label={`Compare ${title}`}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={Math.round(percent)}
-            className="ct-media-compare__handle"
-            style={{ left: `${percent}%` }}
-            onKeyDown={handleKeyDown}
-          >
-            <MoveHorizontal size={14} aria-hidden />
-          </div>
+          {shown.covered && <MediaLoading label={title} leaving={shown.fading} onShown={shown.onWaited} />}
+          {ready && (
+            <div className={`absolute inset-0 ${shown.className}`} onAnimationEnd={shown.onFaded}>
+              <img
+                className="ct-media-compare__img"
+                src={afterLease.url}
+                alt={`After: ${title}`}
+                draggable={false}
+                onLoad={(event) => {
+                  afterLease.loaded();
+                  const { naturalWidth: width, naturalHeight: height } = event.currentTarget;
+                  rememberMediaSize("original", tabId, after, { width, height });
+                  handleLoaded(afterLease.url);
+                }}
+                onError={() => { if (!afterLease.renew()) setBrokenUrl(afterLease.url); }}
+              />
+              <div
+                className="ct-media-compare__before"
+                style={{ clipPath: `inset(0 ${100 - percent}% 0 0)` }}
+              >
+                <img
+                  className="ct-media-compare__img"
+                  src={beforeLease.url}
+                  alt={`Before: ${title}`}
+                  draggable={false}
+                  onLoad={() => { beforeLease.loaded(); handleLoaded(beforeLease.url); }}
+                  onError={() => { if (!beforeLease.renew()) setBrokenUrl(beforeLease.url); }}
+                />
+              </div>
+              <span className="ct-media-compare__badge ct-media-compare__badge--before">Before</span>
+              <span className="ct-media-compare__badge ct-media-compare__badge--after">After</span>
+              <div className="ct-media-compare__divider" style={{ left: `${percent}%` }} aria-hidden />
+              <div
+                role="slider"
+                tabIndex={0}
+                aria-label={`Compare ${title}`}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={Math.round(percent)}
+                className="ct-media-compare__handle"
+                style={{ left: `${percent}%` }}
+                onKeyDown={handleKeyDown}
+              >
+                <MoveHorizontal size={14} aria-hidden />
+              </div>
+            </div>
+          )}
         </div>
-      ) : failed ? (
-        <MediaErrorNotice message={failed.error} onRetry={retryBoth} />
-      ) : (
-        <div role="status" className="p-6 text-center text-xs text-[var(--ct-muted-fg)]">Loading comparison…</div>
       )}
       {!bare && !inspector && !inFullscreen && fullscreen && (
         <MediaFullscreenLightbox

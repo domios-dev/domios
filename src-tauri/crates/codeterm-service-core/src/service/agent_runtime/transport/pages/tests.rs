@@ -565,3 +565,75 @@ fn evicted_span_above_older_anchor_flags_older_lost_without_jumping() {
         PagePlan::Older { before, .. } if before == anchor
     ));
 }
+
+#[test]
+fn transcript_start_page_returns_initial_tail_and_unchanged_until_cache_mutates() {
+    let cwd = tempfile::tempdir().unwrap();
+    let provider = format!("pages-start-{}", uuid::Uuid::new_v4());
+    let (mut mux, root) = MultiplexerState::new();
+    let workspace = mux.find_workspace_for_tab(&root).unwrap();
+    let tab_id = mux.create_tab(&workspace).unwrap();
+    {
+        let tab = mux.get_tab_mut(&tab_id).unwrap();
+        tab.agent_type = Some(provider.clone());
+        tab.agent_session_id = Some("own-thread".into());
+        tab.session_binding_nonce = Some("own-nonce".into());
+        tab.reported_session_binding_nonce = Some("own-nonce".into());
+        tab.cwd = Some(cwd.path().to_string_lossy().into_owned());
+    }
+    let fixture = ServiceFixture::new(mux);
+    let tab = fixture.service.mux.read().get_tab(&tab_id).unwrap().clone();
+    let _live = test_support::loaded_runtime(&tab, None);
+    {
+        let session = engine::for_tab(&tab_id).unwrap();
+        let mut cache = session.cache.lock();
+        for n in 0..250usize {
+            cache.reconcile_live(msg(&format!("m{n}"), &format!("row {n}")), n as u64);
+        }
+    }
+
+    let first = transcript_start_page(&fixture.service, &tab_id, None).unwrap();
+    assert_eq!(first.kind, ChatStartKind::Snapshot);
+    assert_eq!(first.page.messages.len(), INITIAL_PAGE_ROWS);
+    assert_eq!(first.page.messages.first().unwrap().id, "m170");
+    assert_eq!(first.page.messages.last().unwrap().id, "m249");
+    let revision = first.file_length.expect("live start must emit revision");
+
+    let known = KnownChatWindow {
+        source_session_id: "own-thread".into(),
+        session_binding_nonce: Some("own-nonce".into()),
+        end_offset: first.page.end,
+        file_length: revision,
+        cursor: first.page.cursor.clone().expect("items cursor"),
+    };
+    let unchanged = transcript_start_page(&fixture.service, &tab_id, Some(&known)).unwrap();
+    assert_eq!(unchanged.kind, ChatStartKind::Unchanged);
+    assert!(unchanged.page.messages.is_empty());
+    assert_eq!(unchanged.page.end, first.page.end);
+    assert_eq!(unchanged.file_length, Some(revision));
+
+    // Amending the tail row in place keeps `end_offset` identical, so `revision` must reject `Unchanged`.
+    {
+        let session = engine::for_tab(&tab_id).unwrap();
+        session
+            .cache
+            .lock()
+            .reconcile_live(msg("m249", "amended body"), 999);
+    }
+    let amended = transcript_start_page(&fixture.service, &tab_id, Some(&known)).unwrap();
+    assert_eq!(amended.kind, ChatStartKind::Snapshot);
+    assert_ne!(amended.file_length, Some(revision));
+    assert_eq!(amended.page.messages.len(), INITIAL_PAGE_ROWS);
+    assert_eq!(
+        amended.page.messages.last().unwrap().content,
+        "amended body"
+    );
+
+    // Backfill directly before the initial tail returns m0..m169 with zero gaps or duplicates.
+    let older = transcript_page(&fixture.service, &tab_id, Some(first.page.start)).unwrap();
+    assert_eq!(older.start, 0);
+    assert_eq!(older.end, first.page.start);
+    assert_eq!(older.messages.len(), 170);
+    assert_eq!(older.messages.first().unwrap().id, "m0");
+    assert_eq!(older.messages.last().unwrap().id, "m169");
+}

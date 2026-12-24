@@ -39,7 +39,7 @@ impl Link {
 }
 
 pub(in crate::service::agent_runtime) fn reply_meaning(session: &Session) -> RuntimeMidTurnReply {
-    session.state.lock().mid_turn_reply
+    super::boundary::effective_mid_turn_reply(session)
 }
 
 pub(in crate::service::agent_runtime) fn replies_with_turn(session: &Session) -> bool {
@@ -53,7 +53,7 @@ pub(in crate::service::agent_runtime) fn takes_input(session: &Session, text: &s
 
 /// A stopped turn takes no more input: what was not written yet waits for the next turn.
 pub(super) fn stopped(session: &Session) -> bool {
-    !reply_meaning(session).is_delivered() && session.prompts_cancelled.load(Ordering::Acquire)
+    session.prompts_cancelled.load(Ordering::Acquire)
 }
 
 fn shares_turn(left: &PendingTurn, right: &PendingTurn) -> bool {
@@ -225,7 +225,11 @@ pub(super) fn final_prompt_evidence(
 }
 
 /// A whole later turn passed without proof: "not read yet" would no longer be true.
-pub(super) async fn note_worked_on(svc: &ServiceContext, session: &Session, turn: &PendingTurn) {
+pub(super) async fn note_worked_on(
+    svc: &ServiceContext,
+    session: &Arc<Session>,
+    turn: &PendingTurn,
+) {
     for send in late::unproven_before(session, turn) {
         if let Some(status) = svc.chat_send_ledger.release_rpc_kept(
             &send,
@@ -233,6 +237,7 @@ pub(super) async fn note_worked_on(svc: &ServiceContext, session: &Session, turn
         ) {
             emit(svc, Some(status));
             persist(svc, &send).await;
+            super::super::inbound::sync_digest_members(svc, session, &turn.context, &send).await;
         }
     }
     session.control_changes.send_replace(());
@@ -352,7 +357,7 @@ pub(in crate::service::agent_runtime) fn await_evidence(
         pending.observed.store(true, Ordering::Release);
     }
     let (owner, runtime, process) = (svc.clone(), session.clone(), process.clone());
-    tokio::spawn(async move {
+    spawn_turn_task(svc, &context.tab_id, async move {
         settle_at_turn_end(&owner, &runtime, &process, &pending, false).await;
         release(&owner, &runtime, &pending);
     });
@@ -402,6 +407,13 @@ async fn settle_at_turn_end(
     }
     if !(*pending.cancelled.borrow() && pending.observed.load(Ordering::Acquire)) {
         persist(svc, &pending.send_id).await;
+        super::super::inbound::sync_digest_members(
+            svc,
+            session,
+            &pending.context,
+            &pending.send_id,
+        )
+        .await;
     }
 }
 

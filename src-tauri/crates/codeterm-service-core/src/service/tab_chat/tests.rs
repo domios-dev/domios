@@ -19,7 +19,7 @@ fn flattened_rows_expose_exact_record_coordinates_in_snapshot_and_live() {
     let mut snapshot = rich_to_chat_msgs_at(&rich, RowOrigin::at(800_000_000, 99));
     let mut live = rich_to_chat_msgs_live(&rich, 400);
     for rows in [&mut snapshot, &mut live] {
-        stamp_record_incarnation(rows, "own-file");
+        stamp_record_incarnation(rows, &registry::DurableFileId::new_for_test("own-file"));
         assert!(!rows.is_empty());
         assert_eq!(
             serde_json::to_value(&rows[0]).unwrap()["sourceRecord"],

@@ -197,6 +197,24 @@ fn non_allowlisted_cmd_is_denied_by_same_gate_as_blocking_exec() {
 }
 
 #[test]
+fn exec_cwd_must_be_readable_and_is_refused_when_detached() {
+    let readable = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let sandbox = PluginSandbox::restricted(vec![readable.path().to_path_buf()], vec![]);
+    let refused = |cwd: &std::path::Path, detach: bool| {
+        let opts = serde_json::json!({ "bin": "never-run", "cwd": cwd, "detach": detach });
+        let out = run_with_host_env(&opts.to_string(), &HashMap::new(), &sandbox);
+        serde_json::from_str::<serde_json::Value>(&out).unwrap()["error"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string()
+    };
+
+    assert!(refused(outside.path(), false).contains("exec cwd denied"));
+    assert!(refused(readable.path(), true).contains("not supported for a detached process"));
+}
+
+#[test]
 fn detached_exec_rejects_log_paths_outside_plugin_write_roots() {
     let _guard = TEST_LOCK.lock();
     reset_exec_jobs();

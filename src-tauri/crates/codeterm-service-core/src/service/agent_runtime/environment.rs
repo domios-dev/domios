@@ -86,7 +86,10 @@ pub(super) fn prepare_spawn(
     }
     let scope = super::cli_exception::SCOPE_ENV;
     env.remove(scope);
-    mark_runtime_agent(env, !launch.capability.turn_scoped_requests.is_empty());
+    mark_runtime_agent(
+        env,
+        launch.capability.holds_busy_submits() && !launch.capability.mid_turn_input,
+    );
     if restricted_cli {
         env.insert(scope.into(), super::cli_exception::SCOPE.into());
     }

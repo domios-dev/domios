@@ -428,6 +428,19 @@ fn timing_survives_snapshot_restore_and_completion_is_recorded_once() {
 }
 
 #[test]
+fn last_turn_duration_ms_skips_zero_and_positive_turn_wall_filters() {
+    let mut state = RuntimeState::unloaded(Some("own".into()));
+    state.working(false, 1000, None);
+    state.completed(1000, Some(1000));
+    assert!(state.active_turn_started_at_ms.is_none());
+    assert!(state.last_turn_duration_ms.is_none());
+
+    state.working(false, 1000, None);
+    state.completed(1500, None);
+    assert_eq!(state.last_turn_duration_ms, Some(500));
+}
+
+#[test]
 fn autonomous_following_turn_is_allowed_and_old_completion_cannot_stop_it() {
     use codeterm_plugin::agent_runtime::RuntimeTurnState;
     assert!(accepts_turn_transition(
@@ -1112,4 +1125,39 @@ fn requested_exit_unloads_cleanly_without_failure_code_or_reason() {
         snapshot.failure_code,
         Some(codeterm_plugin::agent_runtime::RuntimeFailureCode::ProcessUnavailable)
     );
+}
+#[test]
+fn degradation_diagnostic_is_emitted_once_per_transition_and_excludes_stderr() {
+    let mut state = RuntimeState::unloaded(Some("own-thread".into()));
+    let epoch = state.begin();
+    let failure = RuntimeFailure::ProcessExited {
+        code: Some(17),
+        signal: None,
+        stderr: "opaque output".into(),
+        requested: false,
+    };
+
+    assert!(state.degrade(epoch, &failure));
+    assert!(state.take_degradation(epoch + 1).is_none());
+    let first = state.take_degradation(epoch).unwrap();
+    assert_eq!(
+        first.reason,
+        "process_exited exit_code=Some(17) signal=None"
+    );
+    assert_eq!(first.attempts, 0);
+    assert!(!first.exhausted);
+    assert!(state.degrade(epoch, &failure));
+    assert!(state.take_degradation(epoch).is_none());
+
+    assert!(state.degrade_budget_exhausted(epoch, 2, 2, &failure));
+    let exhausted = state.take_degradation(epoch).unwrap();
+    assert_eq!(exhausted.reason, first.reason);
+    assert_eq!(exhausted.attempts, 2);
+    assert!(exhausted.exhausted);
+    assert!(state.degrade_budget_exhausted(epoch, 2, 2, &failure));
+    assert!(state.take_degradation(epoch).is_none());
+
+    let next = state.begin();
+    assert!(state.degrade(next, &failure));
+    assert!(state.take_degradation(next).is_some());
 }

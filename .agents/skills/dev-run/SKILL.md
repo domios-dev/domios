@@ -137,7 +137,7 @@ window cannot recover, the DEV owner may explicitly stop the selected instance w
 ## Firebase emulator DEV
 
 Start and seed the Firebase Emulator Suite using the sibling repository's
-[LOCAL-DEV.md](../../../../codeterm-firebase/docs/LOCAL-DEV.md) (published source:
+`codeterm-firebase/docs/LOCAL-DEV.md` (published source:
 [codeterm-firebase/docs/LOCAL-DEV.md](https://github.com/rollacode/codeterm-firebase/blob/master/docs/LOCAL-DEV.md)).
 It uses the synthetic `demo-domios` project, Auth `19099`, Firestore `18080`,
 Functions `15001` and Hosting `15000`, all on `127.0.0.1`.

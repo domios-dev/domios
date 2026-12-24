@@ -363,15 +363,26 @@ fn team_spend_weekly_days_count_points_used_per_day_across_a_reset() {
     let mut later = usage_row("codex", Some("account-a"), "2026-01-03", Some(45.0));
     later.captured_at += 3_600_000;
     let mut reset = usage_row("codex", Some("account-a"), "2026-01-04", Some(5.0));
-    reset.weekly_resets_at = Some(2_000 + 7 * 86_400_000);
-    let rows = vec![
+    let previous_reset = reset.captured_at;
+    reset.weekly_resets_at = Some(previous_reset + 7 * 86_400_000);
+    let mut dip = later.clone();
+    dip.captured_at += 3_600_000;
+    dip.weekly_pct = Some(24.0);
+    let mut recovery = later.clone();
+    recovery.captured_at += 7_200_000;
+    let mut rows = vec![
         usage_row("codex", Some("account-a"), "2026-01-01", Some(10.0)),
         usage_row("codex", Some("account-a"), "2026-01-02", Some(25.0)),
         usage_row("codex", Some("account-a"), "2026-01-03", Some(40.0)),
         later,
-        reset,
-        usage_row("claude", None, "2026-01-03", Some(80.0)),
+        dip,
+        recovery,
     ];
+    for row in &mut rows {
+        row.weekly_resets_at = Some(previous_reset);
+    }
+    rows.push(reset);
+    rows.push(usage_row("claude", None, "2026-01-03", Some(80.0)));
     let days = weekly_limit_days_from_rows(&rows, range("2026-01-02", "2026-01-04"));
     let codex: Vec<_> = days
         .iter()

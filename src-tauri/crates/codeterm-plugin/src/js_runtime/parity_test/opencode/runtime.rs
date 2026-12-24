@@ -47,8 +47,12 @@ async fn opencode_runtime_source_fixture_matches_native_quickjs_projection() {
         json!({"model":{"capabilities":{"input":{"image":false}}}});
     let provider = super::opencode();
     let mut context: RuntimeContext = serde_json::from_value(fixture["context"].clone()).unwrap();
-    context.claimed_sends[0].input.attachments =
-        serde_json::from_value(json!([fixture["imageAttachment"]])).unwrap();
+    let original_text = context.claimed_sends[0].input.text.clone();
+    let tagged = format!(
+        "<domios type=\"attachment\" kind=\"image\" path=\"/tmp/shot.png\" label=\"shot.png\" />\n{original_text}"
+    );
+    context.claimed_sends[0].input.text = tagged.clone();
+    context.claimed_sends[0].input.attachments.clear();
     initialize(&provider, &context, &fixture).await;
     let resume = RuntimeOperation::ResumeThread {
         thread_id: "ses_owned".into(),
@@ -83,10 +87,19 @@ async fn opencode_runtime_source_fixture_matches_native_quickjs_projection() {
         panic!("prompt must use the shared request action")
     };
     assert_eq!(call.method, "session.prompt");
-    assert_eq!(call.params["body"]["parts"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        call.params["body"]["parts"],
+        json!([{"type": "text", "text": tagged}])
+    );
     let message = call.params["body"]["messageID"].as_str().unwrap();
-    let frames: Vec<RuntimeFrame> =
-        serde_json::from_str(&fixture["frames"].to_string().replace("@message", message)).unwrap();
+    let frames_json = fixture["frames"]
+        .to_string()
+        .replace("@message", message)
+        .replace(
+            &serde_json::to_string(&original_text).unwrap(),
+            &serde_json::to_string(&tagged).unwrap(),
+        );
+    let frames: Vec<RuntimeFrame> = serde_json::from_str(&frames_json).unwrap();
     context.stream_window = Some(RuntimeStreamWindow {
         frame_sequences: (101..101 + frames.len() as u64).collect(),
         turn_requests: vec![RuntimeTurnRequestWitness {
@@ -109,9 +122,7 @@ async fn opencode_runtime_source_fixture_matches_native_quickjs_projection() {
         .iter()
         .map(|event| event["kind"].clone())
         .collect();
-    let mut expected = fixture["expectedKinds"].as_array().unwrap().clone();
-    expected.insert(2, json!("chatItem"));
-    assert_eq!(json!(kinds), json!(expected));
+    assert_eq!(json!(kinds), fixture["expectedKinds"]);
     let users: Vec<_> = events
         .as_array()
         .unwrap()
@@ -119,10 +130,15 @@ async fn opencode_runtime_source_fixture_matches_native_quickjs_projection() {
         .filter(|event| event["kind"] == "chatItem" && event["item"]["type"] == "user")
         .collect();
     assert_eq!(users.len(), 1);
-    assert_eq!(
-        users[0]["item"]["attachments"][0]["id"],
-        fixture["imageAttachment"]["id"]
-    );
+    assert_eq!(users[0]["item"]["content"], tagged);
+    assert!(users[0]["item"]["attachments"].is_null());
+    assert!(!events
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|event| event["item"]["id"]
+            .as_str()
+            .is_some_and(|id| id.ends_with(":attachments"))));
     assert_eq!(
         events
             .as_array()

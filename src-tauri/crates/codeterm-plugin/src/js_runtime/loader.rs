@@ -230,7 +230,11 @@ fn compute_sandbox(
         crate::js_runtime::plugin_config::resolve_settings_json(bundle_dir, &manifest.id);
 
     let mut perms = manifest.permissions.clone();
-    crate::js_runtime::grants::apply_persisted(&mut perms, bundle_dir);
+    crate::js_runtime::grants::apply_persisted_for_plugin(
+        &mut perms,
+        bundle_dir,
+        crate::system_plugins::is_bundled_id(&manifest.id),
+    );
     let roots = serde_json::from_str::<serde_json::Value>(&settings_json)
         .ok()
         .and_then(|settings| {

@@ -22,6 +22,7 @@ import {
   serializeCapsuleDraft,
   type CapsuleRegistry,
   type CapsuleSpan,
+  type ComposerCapsule,
 } from "./composerCapsules";
 
 export interface InlineAttachment {
@@ -61,6 +62,44 @@ function insertWithPadding(el: HTMLTextAreaElement, text: string, focus = true) 
   replaceTextareaRange(el, start, end, `${lead}${text}${trail}`, focus);
 }
 
+const isCompositionInput = (type: string) => /composition/i.test(type);
+
+/** Handles native beforeinput on a textarea holding capsule tokens (e.g. iOS virtual keyboards). */
+export function handleCapsuleBeforeInput(el: HTMLTextAreaElement, event: globalThis.InputEvent, composing = false) {
+  if (event.defaultPrevented || el.readOnly || el.disabled || event.isComposing || composing) return;
+  const type = event.inputType;
+  if (type === "historyUndo" || type === "historyRedo" || isCompositionInput(type)) return;
+  if (!hasCapsuleTokens(el.value)) return;
+  const direction = type === "deleteContentBackward" || type === "deleteWordBackward" ? "Backspace"
+    : type === "deleteContentForward" || type === "deleteWordForward" ? "Delete" : null;
+  if (direction) {
+    const range = capsuleDeletionRange(el.value, el.selectionStart, el.selectionEnd, direction, type.includes("Word"));
+    if (range && event.cancelable) {
+      event.preventDefault();
+      replaceTextareaRange(el, range.start, range.end, "");
+    }
+    return;
+  }
+  const { start, end } = expandToCapsules(el.value, el.selectionStart, el.selectionEnd);
+  if (start !== el.selectionStart || end !== el.selectionEnd) el.setSelectionRange(start, end, el.selectionDirection ?? "none");
+}
+
+function preserveLiveUploads(
+  adopted: CapsuleRegistry,
+  current: CapsuleRegistry,
+  isUploading: (id: number) => boolean,
+): CapsuleRegistry {
+  let merged: Record<string, ComposerCapsule> | null = null;
+  for (const label of Object.keys(adopted)) {
+    const live = current[label];
+    if (live?.uploadId !== undefined && isUploading(live.uploadId)) {
+      merged ??= { ...adopted };
+      merged[label] = live;
+    }
+  }
+  return merged ?? adopted;
+}
+
 export function useComposerCapsules({ tabId, textareaRef, sinkRef, onError, keepTextInline = false, focusAttachments = true }: {
   tabId: string;
   textareaRef: RefObject<HTMLTextAreaElement | null>;
@@ -72,7 +111,10 @@ export function useComposerCapsules({ tabId, textareaRef, sinkRef, onError, keep
   const [raw, setRaw, draftStatus] = usePersistentDraft(`tab-session-chat-capsules:${tabId}`);
   const [registry, setRegistry] = useState(() => decodeCapsuleRegistry(raw));
   const registryRef = useRef<CapsuleRegistry>(registry);
-  registryRef.current = registry;
+  const tabIdRef = useRef(tabId);
+  const lastRawRef = useRef(raw);
+  const ownWritesRef = useRef<string[]>([]);
+  const isUploadingRef = useRef<(id: number) => boolean>(() => false);
   const onErrorRef = useRef(onError);
   onErrorRef.current = onError;
 
@@ -80,22 +122,48 @@ export function useComposerCapsules({ tabId, textareaRef, sinkRef, onError, keep
     if (next === registryRef.current) return;
     registryRef.current = next;
     setRegistry(next);
-    setRaw(encodeCapsuleRegistry(next));
+    const encoded = encodeCapsuleRegistry(next);
+    if (encoded !== lastRawRef.current) {
+      lastRawRef.current = encoded;
+      ownWritesRef.current.push(encoded);
+      if (ownWritesRef.current.length > 64) ownWritesRef.current.splice(0, ownWritesRef.current.length - 64);
+    }
+    setRaw(encoded);
   }, [setRaw]);
 
   useEffect(() => {
-    if (raw !== encodeCapsuleRegistry(registryRef.current)) {
+    if (tabIdRef.current !== tabId) {
+      tabIdRef.current = tabId;
+      ownWritesRef.current = [];
+      lastRawRef.current = raw;
       const next = decodeCapsuleRegistry(raw);
       registryRef.current = next;
       setRegistry(next);
+      return;
     }
-  }, [raw]);
+    const ownIndex = ownWritesRef.current.indexOf(raw);
+    if (ownIndex >= 0) {
+      ownWritesRef.current.splice(0, ownIndex + 1);
+      return;
+    }
+    if (raw === encodeCapsuleRegistry(registryRef.current)) {
+      ownWritesRef.current = [];
+      lastRawRef.current = raw;
+      return;
+    }
+    ownWritesRef.current = [];
+    lastRawRef.current = raw;
+    const next = preserveLiveUploads(decodeCapsuleRegistry(raw), registryRef.current, isUploadingRef.current);
+    registryRef.current = next;
+    setRegistry(next);
+  }, [raw, tabId]);
 
   const uploads = useComposerUploads({
     registry: () => registryRef.current, commit,
     draft: () => textareaRef.current?.value,
     insert: (capsule) => { const el = textareaRef.current; if (el) insertWithPadding(el, capsuleToken(capsule.label), focusAttachments); },
   });
+  isUploadingRef.current = uploads.isUploading;
   const clear = () => { uploads.clear(); commit(EMPTY_CAPSULES); };
 
   const insert = useCallback<InlineAttachmentSink>((items) => {
@@ -197,33 +265,49 @@ export function useComposerCapsules({ tabId, textareaRef, sinkRef, onError, keep
     if (cut) replaceTextareaRange(el, start, end, "");
   }, []);
 
+  const snapSelection = useCallback((el: HTMLTextAreaElement) => {
+    if (!hasCapsuleTokens(el.value)) return;
+    const { start, end } = expandToCapsules(el.value, el.selectionStart, el.selectionEnd);
+    if (start !== el.selectionStart || end !== el.selectionEnd) el.setSelectionRange(start, end, el.selectionDirection ?? "none");
+  }, []);
+
   /** True when the key acted on a whole capsule. */
   const handleKeyDown = useCallback((event: KeyboardEvent<HTMLTextAreaElement>): boolean => {
     const el = event.currentTarget;
     if (!hasCapsuleTokens(el.value)) return false;
-    const { selectionStart: start, selectionEnd: end } = el;
-    if (event.code === "Backspace" || event.code === "Delete") {
-      const range = capsuleDeletionRange(el.value, start, end, event.code);
+    const { selectionStart: start, selectionEnd: end, selectionDirection } = el;
+    const deleteKey = event.code === "Backspace" || event.key === "Backspace"
+      ? "Backspace"
+      : event.code === "Delete" || event.key === "Delete"
+        ? "Delete"
+        : null;
+    if (deleteKey) {
+      const range = capsuleDeletionRange(el.value, start, end, deleteKey, event.ctrlKey || event.altKey);
       if (!range) return false;
       event.preventDefault();
       replaceTextareaRange(el, range.start, range.end, "");
       return true;
     }
-    const plainArrow = !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey && start === end;
-    if (plainArrow && (event.code === "ArrowLeft" || event.code === "ArrowRight")) {
-      const target = capsuleArrowTarget(el.value, start, event.code === "ArrowLeft" ? "left" : "right");
+    const arrow = event.code === "ArrowLeft" || event.key === "ArrowLeft"
+      ? "left"
+      : event.code === "ArrowRight" || event.key === "ArrowRight"
+        ? "right"
+        : null;
+    if (arrow && !event.altKey && !event.ctrlKey && !event.metaKey) {
+      const backward = selectionDirection === "backward";
+      const focus = event.shiftKey ? (backward ? start : end) : start === end ? start : null;
+      const target = focus === null ? null : capsuleArrowTarget(el.value, focus, arrow);
       if (target === null) return false;
       event.preventDefault();
-      el.setSelectionRange(target, target);
+      if (event.shiftKey) {
+        const anchor = backward ? end : start;
+        el.setSelectionRange(Math.min(anchor, target), Math.max(anchor, target), target < anchor ? "backward" : "forward");
+      } else {
+        el.setSelectionRange(target, target);
+      }
       return true;
     }
     return false;
-  }, []);
-
-  const snapSelection = useCallback((el: HTMLTextAreaElement) => {
-    if (!hasCapsuleTokens(el.value)) return;
-    const { start, end } = expandToCapsules(el.value, el.selectionStart, el.selectionEnd);
-    if (start !== el.selectionStart || end !== el.selectionEnd) el.setSelectionRange(start, end, el.selectionDirection ?? "none");
   }, []);
 
   const remove = useCallback((span: CapsuleSpan) => {

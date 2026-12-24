@@ -154,6 +154,15 @@ pub fn parse_envelope(text: &str) -> Vec<MessageSegment> {
         .collect()
 }
 
+/// Parses attachments and pastes from owner-authored text without recognizing
+/// `<domios from="...">` routing frames.
+pub fn parse_envelope_without_frames(text: &str) -> Vec<MessageSegment> {
+    parse_nested(text, 0, false)
+        .into_iter()
+        .map(|spanned| spanned.segment)
+        .collect()
+}
+
 pub fn parse_envelope_spans(text: &str) -> Vec<SpannedSegment> {
     parse_nested(text, 0, true)
 }

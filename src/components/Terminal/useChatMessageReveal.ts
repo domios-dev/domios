@@ -6,7 +6,7 @@ export interface UseChatMessageRevealOptions {
   /** The transcript is visible and no longer loading, so an absent row is really absent. */
   ready: boolean;
   contentVersion: unknown;
-  revealMessage: (messageId: string) => boolean;
+  revealMessage: (messageId: string, alignment?: "start" | "center") => boolean;
   prepareMessage?: (messageId: string) => boolean;
 }
 
@@ -15,7 +15,7 @@ export function useChatMessageReveal({ tabId, ready, contentVersion, revealMessa
   const request = useChatReveal();
   useLayoutEffect(() => {
     if (!request || request.outcome !== "pending" || request.tabId !== tabId || !ready) return;
-    if (revealMessage(request.messageId)) settleChatMessageReveal(request.id, "revealed");
+    if (request.alignment ? revealMessage(request.messageId, request.alignment) : revealMessage(request.messageId)) settleChatMessageReveal(request.id, "revealed");
     else if (!prepareMessage?.(request.messageId)) settleChatMessageReveal(request.id, "missing");
   }, [request, tabId, ready, contentVersion, revealMessage, prepareMessage]);
 }

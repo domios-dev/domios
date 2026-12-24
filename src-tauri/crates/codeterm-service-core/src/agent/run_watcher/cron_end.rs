@@ -104,16 +104,26 @@ where
 }
 
 /// Live cron-run-end threads; a detached thread keeps writing cron state after its caller returns.
-#[derive(Default)]
 pub(crate) struct CronEndThreads {
     live: Mutex<usize>,
     idle: parking_lot::Condvar,
+    admissions: Arc<tokio::sync::Semaphore>,
+}
+
+impl Default for CronEndThreads {
+    fn default() -> Self {
+        Self {
+            live: Mutex::new(0),
+            idle: parking_lot::Condvar::new(),
+            admissions: Arc::new(tokio::sync::Semaphore::new(recovery::MAX_OWNERS)),
+        }
+    }
 }
 
 pub(super) struct CronEndThreadGuard(Arc<CronEndThreads>);
 
 impl CronEndThreads {
-    pub(super) fn enter(self: &Arc<Self>) -> CronEndThreadGuard {
+    fn enter(self: &Arc<Self>) -> CronEndThreadGuard {
         *self.live.lock() += 1;
         CronEndThreadGuard(self.clone())
     }
@@ -269,6 +279,52 @@ pub(crate) fn finish_after_response(
     }))
 }
 
+fn admit_finalizer(
+    watcher: &super::RunWatcherRegistry,
+    cron: &crate::CronState,
+    key: &(String, String),
+    candidate: Finalizer,
+) -> Option<Arc<Finalizer>> {
+    // Recovery uses the same journal lock to exclude new finalizers through archival.
+    let recovery = {
+        let store = cron.lock();
+        let recovery = watcher.cron_recovery.lock();
+        if recovery.releasing.contains(key)
+            || (!recovery.records.contains_key(key) && !store.run_is_active(&key.0, &key.1))
+        {
+            return None;
+        }
+        recovery
+    };
+    let mut owners = watcher.cron_finalizers.lock();
+    let existing = owners.get(key);
+    if existing.is_some_and(|finalizer| finalizer.unknown.load(Ordering::Acquire))
+        || recovery.records.get(key).is_some_and(|record| {
+            record.phase.outcome_unknown(|| {
+                existing.is_some_and(|finalizer| {
+                    finalizer.report.try_lock().is_some_and(|report| {
+                        report.as_ref().is_some_and(|(_, label)| !label.is_empty())
+                    })
+                })
+            })
+        })
+    {
+        return None;
+    }
+    if owners.len() >= recovery::MAX_OWNERS && !owners.contains_key(key) {
+        log::error!("Cron terminal owner capacity reached; original launch remains owned for explicit cancellation");
+        return None;
+    }
+    let owner = candidate.owner.clone();
+    let entry = owners
+        .entry(key.clone())
+        .or_insert_with(|| Arc::new(candidate));
+    if entry.owner != owner || entry.running.swap(true, Ordering::AcqRel) {
+        return None;
+    }
+    Some(entry.clone())
+}
+
 fn start_gated(
     svc: &ServiceContext,
     run: EndedCronRun<'_>,
@@ -286,72 +342,67 @@ fn start_gated(
         binding_nonce: run.binding_nonce.map(str::to_string),
         pty_id: run.pty_id.map(str::to_string),
     };
-    if svc.run_watcher.unknown_cron_outcome(run.run_id) {
-        return None;
-    }
-    let finalizer = {
-        let mut owners = svc.run_watcher.cron_finalizers.lock();
-        if owners.len() >= recovery::MAX_OWNERS && !owners.contains_key(&key) {
-            log::error!("Cron terminal owner capacity reached; original launch remains owned for explicit cancellation");
-            return None;
-        }
-        let entry = owners.entry(key.clone()).or_insert_with(|| {
-            Arc::new(Finalizer {
-                owner: own.clone(),
-                request: Mutex::new(TerminalRun {
-                    job_id: run.job_id.into(),
-                    run_id: run.run_id.into(),
-                    status: if run.success {
-                        CronRunStatus::Success
-                    } else {
-                        CronRunStatus::Failed
-                    },
-                    summary: recovery::bounded(&run.summary, recovery::MAX_SUMMARY),
-                    session_id: run
-                        .session_id
-                        .filter(|value| value.len() <= 1024)
-                        .map(str::to_string),
-                    cwd: run
-                        .cwd
-                        .filter(|value| value.len() <= 4096)
-                        .map(str::to_string),
-                    tab_id: Some(run.tab_id.into()),
-                }),
-                raw_output: recovery::tail(run.raw_output),
-                raw_bytes: complete_output.then_some(run.raw_output.len()),
-                known_finished: Mutex::new(None),
-                cancelled: AtomicBool::new(false),
-                delivery_gate: Mutex::new(()),
-                unknown: AtomicBool::new(false),
-                plain_shell: response.is_some(),
-                attempt: Mutex::new(None),
-                deliver: Mutex::new(
-                    deliver
-                        .map(DeliveryPort::Injected)
-                        .unwrap_or(DeliveryPort::Production),
-                ),
-                running: AtomicBool::new(false),
-                resume_after_allocation: AtomicBool::new(false),
-                effects_started: AtomicBool::new(false),
-                role_settled: AtomicBool::new(false),
-                failure: Mutex::new(None),
-                failed_start_epoch: run.failed_start_epoch,
-                rejection,
-                phase: Mutex::new(FinalPhase::Terminal),
-                report: Mutex::new(None),
-            })
-        });
-        if entry.owner != own || entry.running.swap(true, Ordering::AcqRel) {
-            return None;
-        }
-        entry.clone()
+    let candidate = Finalizer {
+        owner: own,
+        request: Mutex::new(TerminalRun {
+            job_id: run.job_id.into(),
+            run_id: run.run_id.into(),
+            status: if run.success {
+                CronRunStatus::Success
+            } else {
+                CronRunStatus::Failed
+            },
+            summary: recovery::bounded(&run.summary, recovery::MAX_SUMMARY),
+            session_id: run
+                .session_id
+                .filter(|value| value.len() <= 1024)
+                .map(str::to_string),
+            cwd: run
+                .cwd
+                .filter(|value| value.len() <= 4096)
+                .map(str::to_string),
+            tab_id: Some(run.tab_id.into()),
+        }),
+        raw_output: recovery::tail(run.raw_output),
+        raw_bytes: complete_output.then_some(run.raw_output.len()),
+        known_finished: Mutex::new(None),
+        cancelled: AtomicBool::new(false),
+        delivery_gate: Mutex::new(()),
+        unknown: AtomicBool::new(false),
+        plain_shell: response.is_some(),
+        attempt: Mutex::new(None),
+        deliver: Mutex::new(
+            deliver
+                .map(DeliveryPort::Injected)
+                .unwrap_or(DeliveryPort::Production),
+        ),
+        running: AtomicBool::new(false),
+        resume_after_allocation: AtomicBool::new(false),
+        effects_started: AtomicBool::new(false),
+        role_settled: AtomicBool::new(false),
+        failure: Mutex::new(None),
+        failed_start_epoch: run.failed_start_epoch,
+        rejection,
+        phase: Mutex::new(FinalPhase::Terminal),
+        report: Mutex::new(None),
     };
     let svc = svc.clone();
     let (settled, terminal) = std::sync::mpsc::channel();
-    let live = svc.run_watcher.cron_end_threads.enter();
+    let threads = &svc.run_watcher.cron_end_threads;
+    let Ok(admission) = threads.admissions.clone().try_acquire_owned() else {
+        log::error!("Cron settlement admission capacity reached; original launch remains owned");
+        return None;
+    };
+    let live = threads.enter();
     let thread = codeterm_util::named_thread::spawn("cron-run-end", move || {
         // Declared first so it is released after every write and emit below.
         let _live = live;
+        let finalizer = admit_finalizer(&svc.run_watcher, &cron, &key, candidate);
+        drop(admission);
+        let Some(finalizer) = finalizer else {
+            let _ = settled.send(Ok(false));
+            return;
+        };
         let _running = Running {
             owner: &finalizer,
             svc: &svc,

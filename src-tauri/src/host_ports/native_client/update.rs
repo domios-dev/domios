@@ -192,7 +192,50 @@ fn persist_at(data: &std::path::Path, record: &NativeUpdateHandoff) -> Result<()
     .map_err(|e| e.to_string())
 }
 
+/// Leaves the builds before and after where the server can answer remote callers with them.
+fn publish_install_result(record: &NativeUpdateHandoff) {
+    let Some(result) = record.install_result(codeterm_build_info::sha()) else {
+        return;
+    };
+    let data = &record.request.expected_server.identity.data;
+    if let Err(error) = codeterm_update::install_result::write_result(data, &result) {
+        log::warn!("[updater] could not keep the install result: {error}");
+    }
+}
+
 pub(super) fn recover(client: &NativeHostClient) -> Result<(), String> {
+    recover_handoff(client)?;
+    settle_local_install(client);
+    Ok(())
+}
+
+/// The attempt stays pending until its helper reports, so reopening mid-install records nothing.
+fn settle_local_install(client: &NativeHostClient) {
+    let refusal = std::env::current_exe().ok().and_then(|executable| {
+        codeterm_update::native_handoff::installer_refusal::message(executable.parent()?)
+    });
+    match codeterm_update::install_result::settle(
+        &client.ready.identity.data,
+        codeterm_build_info::sha(),
+        refusal.as_deref(),
+        codeterm_update::install_result::now_ms(),
+    ) {
+        Ok(Some(result)) => {
+            if let Some(notice) = result.notice() {
+                log::warn!(target: "native_updater", "local_install outcome=unchanged cause={notice}");
+                client
+                    .app
+                    .state::<UpdateStateHandle>()
+                    .lock()
+                    .set_error(notice);
+            }
+        }
+        Ok(None) => {}
+        Err(error) => log::warn!("[updater] could not settle the local install: {error}"),
+    }
+}
+
+fn recover_handoff(client: &NativeHostClient) -> Result<(), String> {
     if client
         .app
         .state::<Arc<UpdateOperation>>()
@@ -217,24 +260,27 @@ pub(super) fn recover(client: &NativeHostClient) -> Result<(), String> {
                     false
                 })
         });
-    if installer_refused
+    let changed = installer_refused
         || record.recover(
             codeterm_build_info::version(),
             codeterm_build_info::sha(),
             &client.connection,
             &client.ready,
-        )
-    {
+        );
+    if changed {
         if let Err(error) = persist_at(&client.ready.identity.data, &record) {
             log::warn!("[updater] could not persist recovered native handoff: {error}");
         }
+        publish_install_result(&record);
     }
     if let Phase::Failed { message } = &record.result.phase {
-        client
-            .app
-            .state::<UpdateStateHandle>()
-            .lock()
-            .set_error(message.clone());
+        if changed || !record.client_build_changed_since(codeterm_build_info::sha()) {
+            client
+                .app
+                .state::<UpdateStateHandle>()
+                .lock()
+                .set_error(message.clone());
+        }
     }
     let operation = client.app.state::<Arc<UpdateOperation>>();
     operation.changed.send_replace(record.result.sequence);
@@ -243,6 +289,31 @@ pub(super) fn recover(client: &NativeHostClient) -> Result<(), String> {
 }
 
 impl NativeHostClient {
+    /// The host request behind `update install --auto` and mesh; a Try again never takes this path.
+    pub(super) async fn apply_requested_update(
+        self: &Arc<Self>,
+        request: NativeUpdateRequest,
+        options: NativeUpdateApplyOptions,
+    ) -> Result<NativeUpdateApplyResult, NativeHostRejection> {
+        // A replay of an admitted request keeps what that operation published.
+        let is_new = matches!(
+            self.app
+                .state::<Arc<UpdateOperation>>()
+                .recorded_result(&request, &options),
+            Ok(None)
+        );
+        if is_new {
+            let data = self.ready.identity.data.clone();
+            let cleared =
+                tokio::task::spawn_blocking(move || codeterm_update::install_result::clear(&data))
+                    .await;
+            if !matches!(cleared, Ok(Ok(()))) {
+                log::warn!("[updater] could not retire the last install result: {cleared:?}");
+            }
+        }
+        self.apply_update(request, options).await
+    }
+
     pub(super) async fn apply_update(
         self: &Arc<Self>,
         request: NativeUpdateRequest,
@@ -300,7 +371,15 @@ impl NativeHostClient {
             let start = operation.clone();
             let outcome = tauri::async_runtime::spawn(async move {
                 tokio::task::spawn_blocking(move || {
-                    start.mutate(|record| record.advance(Phase::Downloading))
+                    start.mutate(|record| {
+                        let data = &record.request.expected_server.identity.data;
+                        if let Err(error) = codeterm_update::install_result::clear(data) {
+                            log::warn!(
+                                "[updater] could not retire the last install result: {error}"
+                            );
+                        }
+                        record.advance(Phase::Downloading)
+                    })
                 })
                 .await
                 .map_err(|e| e.to_string())??;
@@ -334,7 +413,11 @@ impl NativeHostClient {
                 }
             };
             match tokio::task::spawn_blocking(move || {
-                operation.mutate(|record| record.advance(phase))
+                operation.mutate(|record| {
+                    record.advance(phase)?;
+                    publish_install_result(record);
+                    Ok(())
+                })
             })
             .await
             {

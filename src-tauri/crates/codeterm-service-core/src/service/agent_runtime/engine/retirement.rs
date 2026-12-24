@@ -153,6 +153,7 @@ async fn stop_session_scoped(
         cancel_stop_retry(svc, tab);
     }
     svc.clear_prompt_suggestion(tab);
+    super::super::subscriber::compaction::clear_on_session_end(svc, &session);
     if retirement.is_none() {
         turn_requests::end_for_lifecycle(
             svc,

@@ -168,6 +168,7 @@ impl ServiceContext {
         }
         self.revoke_tab_credential(tab_id);
         super::local_preview::pad_shares::revoke(self, tab_id);
+        self.revoke_image_grants(tab_id);
         super::supporter_tab_state::forget_observations(tab_id);
         self.release_managed_tabs(tab_id);
         self.ext::<std::sync::Arc<crate::service::reply_relay::ReplyRelayRegistry>>()
@@ -396,7 +397,7 @@ impl ServiceContext {
         ) -> Result<(), String>,
         cleanup: TabCloseCleanup,
     ) -> Result<(), String> {
-        let (pre_focus, reservation, provider_id, canonical_tab_id, session_id) = {
+        let (pre_focus, reservation, provider_id, canonical_tab_id, session_id, curator_meta) = {
             let mut mux = self.mux.write();
             let canonical_tab_id = tab_id.to_string();
             self.remote_teams
@@ -404,14 +405,37 @@ impl ServiceContext {
             let tab = mux.get_tab(&canonical_tab_id);
             let provider_id = tab.and_then(|tab| tab.agent_type.clone());
             let session_id = tab.and_then(|tab| tab.agent_session_id.clone());
+            let curator_meta = Self::closed_tab_curator_meta(tab);
+            let cron_owner = tab
+                .filter(|tab| {
+                    cleanup != TabCloseCleanup::KeepPad
+                        && tab.role_profile.as_deref() == Some("curator")
+                })
+                .and_then(|tab| self.run_watcher.cron_cleanup_owner_for_tab(tab));
+            let reservation = reserve(&mut mux, &canonical_tab_id)?;
+            if let Some(owner) = cron_owner {
+                mux.abort_tab_close(&reservation);
+                drop(mux);
+                if self.run_watcher.recover_curator_close(self, &owner)? {
+                    return Ok(());
+                }
+                if let Some(policy) = self.role_policy_for_tab(&canonical_tab_id) {
+                    return policy.tab_closed(self, &canonical_tab_id);
+                }
+                return Ok(());
+            }
             (
                 mux.get_focused_tab_id().map(str::to_string),
-                reserve(&mut mux, &canonical_tab_id)?,
+                reservation,
                 provider_id,
                 canonical_tab_id,
                 session_id,
+                curator_meta,
             )
         };
+        // Hookless providers can still be appending usage when the tab goes away.
+        self.read_bound_usage_to_eof(tab_id);
+        self.disarm_usage_follow(tab_id);
         let role_policy = self.role_policy_for_tab(&canonical_tab_id);
         let _neighbor_mutation = match self
             .neighbors()
@@ -493,6 +517,7 @@ impl ServiceContext {
         self.release_bridge_threads(&canonical_tab_id);
         session_persist::persist_session_after_close(self);
         self.emit_state_changed(MuxEmitCause::TabLifecycle);
+        self.request_curator_reconcile_for_closed_tab(&canonical_tab_id, curator_meta);
         if pre_focus != post_focus {
             if let Some(new) = post_focus {
                 self.emit_tab_focus_changed(&new);

@@ -72,6 +72,7 @@ export function createTabsTransport(client: TabsTransportClient, cursors: PtyCur
         agent_runtime_answer_question: (a: Args) => clientFor(a).json("POST", `/api/tabs/${enc(s(a, "tabId"))}/agent/runtime/questions/${enc(s(a, "itemId"))}/answer`, { answers: a.answers }),
         agent_runtime_goal: (a: Args) => clientFor(a).json("POST", `/api/tabs/${enc(s(a, "tabId"))}/agent/runtime/goal`, a.request),
         agent_runtime_mcp: (a: Args) => clientFor(a).json("POST", `/api/tabs/${enc(s(a, "tabId"))}/agent/runtime/mcp`, a.request),
+        agent_mcp_config: (a: Args) => clientFor(a).json("POST", `/api/tabs/${enc(s(a, "tabId"))}/agent/mcp-config`, a.request),
         agent_runtime_thread_history: (a: Args) => clientFor(a).json("POST", `/api/tabs/${enc(s(a, "tabId"))}/agent/runtime/thread-history`, a.request),
         agent_runtime_reset_credits: (a: Args) => clientFor(a).json("POST", `/api/tabs/${enc(s(a, "tabId"))}/agent/runtime/reset-credits`, a.request),
         agent_runtime_controls: (a: Args) => clientFor(a).json("POST", `/api/tabs/${enc(s(a, "tabId"))}/agent/runtime/controls`, a.request),
@@ -182,13 +183,13 @@ export function createTabsTransport(client: TabsTransportClient, cursors: PtyCur
         chat_backfill: (a: Args) => clientFor(a).json<ChatBackfillResult>("POST", `/api/tabs/${enc(s(a, "tabId"))}/chat-raw/backfill`, {
             before_offset: a.beforeOffset,
             offset_kind: a.offsetKind,
-        }, { timeoutMs: REST_READ_TIMEOUT_MS }),
+        }, { signal: a.signal as AbortSignal | undefined, timeoutMs: REST_READ_TIMEOUT_MS }),
         chat_history_page: (a: Args) => clientFor(a).json("POST", `/api/tabs/${enc(s(a, "tabId"))}/chat-raw/history`, {
             source: s(a, "source"),
             session_id: s(a, "sessionId"),
             before_offset: a.beforeOffset,
             ...(typeof a.cursor === "string" ? { cursor: a.cursor } : {}),
-        }, { timeoutMs: REST_READ_TIMEOUT_MS }),
+        }, { signal: a.signal as AbortSignal | undefined, timeoutMs: REST_READ_TIMEOUT_MS }),
         chat_resume: (a: Args) => {
             const tabId = s(a, "tabId");
             const interest = claimChatStartInterest(tabId);
@@ -347,7 +348,7 @@ export function createTabsTransport(client: TabsTransportClient, cursors: PtyCur
             }
             if (!relay.ok) {
                 const refusal = (relay.data as { error?: { code?: string; bytes_written?: boolean } } | null)?.error;
-                throw new PeerTabRelayError(relay.status, "/api/mesh/relay-to", relay.error ?? "Remote tab unavailable",
+                throw new PeerTabRelayError(relay.status, readChatSuffix ? path : "/api/mesh/relay-to", relay.error ?? "Remote tab unavailable",
                     refusal?.code, refusal?.bytes_written);
             }
             if (suffix === "/chat-send" && relay.data != null) {

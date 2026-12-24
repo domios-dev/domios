@@ -8,6 +8,7 @@ import {
   capsuleSegments,
   capsuleSpans,
   capsuleToken,
+  capsuleTokenTail,
   capsulesForPaths,
   capsulesInDraft,
   decodeCapsuleRegistry,
@@ -106,6 +107,15 @@ const NOTES = String.raw`C:\Users\dev\AppData\Local\Temp\codeterm-chat\c3-pasted
   assert.equal(capsuleDeletionRange(text, 0, text.length, "Delete"), null, "a selection already covering capsules stays native");
   const removed = text.slice(0, start) + text.slice(end);
   assert.equal(removed, "abcd");
+  // word deletion across whitespace touching a capsule removes both the whitespace and the whole capsule
+  const spaced = `see ${token}  after`;
+  const afterSpaces = spaced.indexOf("after");
+  assert.deepEqual(capsuleDeletionRange(spaced, afterSpaces, afterSpaces, "Backspace", true), { start: 4, end: afterSpaces });
+  assert.deepEqual(capsuleDeletionRange(spaced, 3, 3, "Delete", true), { start: 3, end: 4 + token.length });
+  assert.equal(capsuleDeletionRange(spaced, afterSpaces, afterSpaces, "Backspace", false), null);
+  assert.equal(capsuleTokenTail(token), "\u200B");
+  assert.equal(capsuleTokenTail("\u2068\u2007\u2007\u00A0image\u2060\u00A0\u2069\u2005\u200B"), "\u2005\u200B");
+  assert.equal(capsuleTokenTail("\u2068\u2007\u2007\u00A0image\u2060\u00A0\u2069"), "");
 }
 
 // arrows jump over a capsule; a caret inside one snaps to the nearest edge

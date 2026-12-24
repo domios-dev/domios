@@ -416,6 +416,8 @@ fn a_user_send_during_an_active_turn_scoped_prompt_is_held_then_written_once_whe
     assert_eq!(second["method"], "fixture/submit");
     assert_eq!(second["params"]["sendId"], record.send_id.as_str());
 
+    // Wait for the writer receipt and owner handoff before injecting direct evidence.
+    crate::service::parked_user_delivery::test_support::await_owner_idle(&fixture, &tab);
     // Own-session evidence confirms it as today.
     let (thread, epoch) = {
         let context = session.context.lock();
@@ -639,5 +641,336 @@ fn recovery_resumes_the_interrupted_turn_first_and_the_held_send_follows_it_once
             Poll::Pending
         ),
         "the held send is written exactly once"
+    );
+}
+
+fn admit_queued_text(
+    svc: &ServiceContext,
+    tab: &str,
+    text: &str,
+    into_ledger: bool,
+) -> crate::service::pending_delivery_payloads::user_sends::UserSendRecord {
+    let store = &svc.pending_delivery_payloads.user_sends;
+    let reservation = store
+        .reserve(svc.user_send_authority(tab).unwrap(), None, || {
+            svc.chat_send_ledger.reserve_identity()
+        })
+        .unwrap();
+    let record = store.admit(&reservation, text, text, None).unwrap();
+    drop(reservation);
+    if into_ledger {
+        svc.chat_send_ledger.admit_user(&record);
+    }
+    record
+}
+
+#[test]
+fn multiple_queued_sends_behind_active_turn_all_receive_active_turn_hold_and_merge_on_stop() {
+    let source = SOURCE.replace("turnId:'turn'", "turnId:op.sendId").replace(
+        "method:'fixture/submit',params:{threadId:op.threadId}",
+        "method:'fixture/submit',params:{threadId:op.threadId,sendId:op.sendId,text:op.input.text}",
+    );
+    let (fixture, tab, peer, _cleanup) = runtime_fixture_turn_scoped(&source);
+    let svc = &fixture.service;
+    svc.bind_user_send_owner();
+    let session = engine::for_tab(&tab).unwrap();
+    let process = session.process.lock().clone().unwrap();
+    let (thread, epoch) = {
+        let context = session.context.lock();
+        (context.thread_id.clone().unwrap(), context.epoch)
+    };
+    let (busy_started_tx, busy_started_rx) = tokio::sync::oneshot::channel::<()>();
+    let (merged_tx, merged_rx) = tokio::sync::oneshot::channel::<Value>();
+    let server_svc = svc.clone();
+    let server_session = session.clone();
+    let server_thread = thread.clone();
+    let server = crate::async_runtime::spawn(async move {
+        let mut peer = BufReader::new(peer);
+        let mut line = String::new();
+        peer.read_line(&mut line).await.unwrap();
+        let first: Value = serde_json::from_str(&line).unwrap();
+        subscriber::publish_events(
+            &server_svc,
+            &server_session,
+            epoch,
+            vec![AgentRuntimeEvent::TurnState {
+                thread_id: server_thread.clone(),
+                turn_id: Some("busy".into()),
+                parent_thread_id: None,
+                state: RuntimeTurnState::Working,
+                detail: None,
+                status_line: None,
+                started_at: None,
+                completed_at: None,
+            }],
+            now(),
+        )
+        .await
+        .unwrap();
+        busy_started_tx.send(()).unwrap();
+
+        line.clear();
+        peer.read_line(&mut line).await.unwrap();
+        let cancel: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(cancel["method"], "fixture/cancel");
+        let reply = json!({"id": first["id"], "result": {"stopReason": "cancelled"}});
+        peer.get_mut()
+            .write_all(format!("{reply}\n").as_bytes())
+            .await
+            .unwrap();
+
+        line.clear();
+        peer.read_line(&mut line).await.unwrap();
+        let merged: Value = serde_json::from_str(&line).unwrap();
+        merged_tx.send(merged.clone()).unwrap();
+        let done = json!({"id": merged["id"], "result": {"stopReason": "end_turn"}});
+        peer.get_mut()
+            .write_all(format!("{done}\n").as_bytes())
+            .await
+            .unwrap();
+        peer
+    });
+
+    let mut busy = operation(&session.context.lock());
+    if let RuntimeOperation::SubmitTurn { send_id, .. } = &mut busy {
+        *send_id = "busy".into();
+    }
+    let (_, written) =
+        crate::async_runtime::block_on(engine::run_submit(svc, &session, &process, busy));
+    assert!(written);
+    crate::async_runtime::block_on(async {
+        tokio::time::timeout(Duration::from_secs(5), busy_started_rx)
+            .await
+            .unwrap()
+            .unwrap();
+    });
+
+    // Queue 3 messages without relying on admission stamping; omit ledger admission on the 3rd
+    // to prove drain restores and marks followers too.
+    let q1 = admit_queued_text(svc, &tab, "first queued", true);
+    let q2 = admit_queued_text(svc, &tab, "second queued", true);
+    let q3 = admit_queued_text(svc, &tab, "third queued", false);
+    assert!(matches!(
+        crate::service::agent_runtime::user_delivery::drain(svc, &tab).unwrap(),
+        UserDrain::Idle
+    ));
+    for record in [&q1, &q2, &q3] {
+        let status = svc
+            .chat_send_ledger
+            .status(&record.send_id)
+            .expect("every queued follower must exist in the ledger");
+        assert_eq!(status.state, ChatSendState::Pending);
+        assert_eq!(
+            status.pending_reason.as_deref(),
+            Some(ACTIVE_TURN_HOLD),
+            "every queued send behind an active turn must carry held_active_turn"
+        );
+    }
+
+    let stop = crate::async_runtime::block_on(async {
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            crate::service::stop_execution::stop_agent_turn(svc.clone(), tab.clone()),
+        )
+        .await
+        .unwrap()
+    })
+    .unwrap();
+    assert_eq!(stop["stopped"], json!(true));
+
+    let merged = crate::async_runtime::block_on(async {
+        tokio::time::timeout(Duration::from_secs(5), merged_rx)
+            .await
+            .expect("Stop must flush all queued messages in one turn")
+            .unwrap()
+    });
+    assert_eq!(merged["method"], "fixture/submit");
+    assert_eq!(merged["params"]["sendId"], q1.send_id.as_str());
+    let body = merged["params"]["text"].as_str().unwrap();
+    let i1 = body.find("first queued").expect("first payload in digest");
+    let i2 = body
+        .find("second queued")
+        .expect("second payload in digest");
+    let i3 = body.find("third queued").expect("third payload in digest");
+    assert!(i1 < i2 && i2 < i3, "digest must preserve arrival order");
+
+    let mut peer = crate::async_runtime::block_on(server).unwrap();
+    crate::service::parked_user_delivery::test_support::await_owner_idle(&fixture, &tab);
+    assert!(svc
+        .pending_delivery_payloads
+        .user_sends
+        .queued(&tab)
+        .unwrap()
+        .is_empty());
+    use std::{
+        pin::Pin,
+        task::{Context, Poll, Waker},
+    };
+    use tokio::io::AsyncBufRead;
+    assert!(
+        matches!(
+            Pin::new(&mut peer).poll_fill_buf(&mut Context::from_waker(Waker::noop())),
+            Poll::Pending
+        ),
+        "all three queued sends must go out as a single provider turn"
+    );
+}
+
+#[test]
+fn admission_during_active_turn_stamps_active_turn_hold_by_runtime_capability() {
+    use crate::service::messenger::HumanInput;
+
+    let source = source_with_send_ids();
+    let (fixture, tab, peer, _cleanup) = runtime_fixture_turn_scoped(&source);
+    let svc = &fixture.service;
+    let session = engine::for_tab(&tab).unwrap();
+    let process = session.process.lock().clone().unwrap();
+    let (thread, epoch) = {
+        let context = session.context.lock();
+        (context.thread_id.clone().unwrap(), context.epoch)
+    };
+    let server = crate::async_runtime::spawn(async move {
+        let mut peer = BufReader::new(peer);
+        let mut line = String::new();
+        peer.read_line(&mut line).await.unwrap();
+        peer
+    });
+    let mut busy = operation(&session.context.lock());
+    if let RuntimeOperation::SubmitTurn { send_id, .. } = &mut busy {
+        *send_id = "busy".into();
+    }
+    let (_, written) =
+        crate::async_runtime::block_on(engine::run_submit(svc, &session, &process, busy));
+    assert!(written);
+    let _peer = crate::async_runtime::block_on(server).unwrap();
+    crate::async_runtime::block_on(subscriber::publish_events(
+        svc,
+        &session,
+        epoch,
+        vec![AgentRuntimeEvent::TurnState {
+            thread_id: thread,
+            turn_id: Some("busy".into()),
+            parent_thread_id: None,
+            state: RuntimeTurnState::Working,
+            detail: None,
+            status_line: None,
+            started_at: None,
+            completed_at: None,
+        }],
+        now(),
+    ))
+    .unwrap();
+
+    // Host-queued runtime (mid_turn_input = false, e.g. non-steering ACP): stamped immediately on admission.
+    let s1 = svc
+        .start_human_chat_send(&tab, HumanInput::composer("host queued 1"), None, None)
+        .unwrap();
+    let s2 = svc
+        .start_human_chat_send(&tab, HumanInput::composer("host queued 2"), None, None)
+        .unwrap();
+    assert_eq!(s1.state, ChatSendState::Pending);
+    assert_eq!(s1.pending_reason.as_deref(), Some(ACTIVE_TURN_HOLD));
+    assert_eq!(s2.state, ChatSendState::Pending);
+    assert_eq!(s2.pending_reason.as_deref(), Some(ACTIVE_TURN_HOLD));
+
+    // A runtime that proves withdrawal stamps queued input on admission with no 0-count gap.
+    {
+        let mut state = session.state.lock();
+        state.mid_turn_input = true;
+        state.mid_turn_reply = RuntimeMidTurnReply::Queued;
+    }
+    let s_queued = svc
+        .start_human_chat_send(&tab, HumanInput::composer("queued mid-turn"), None, None)
+        .unwrap();
+    assert_eq!(s_queued.state, ChatSendState::Pending);
+    assert_eq!(s_queued.pending_reason.as_deref(), Some(ACTIVE_TURN_HOLD));
+
+    // Immediate mid-turn runtimes (ACP Delivered / Turn): plain text is not marked held behind turn,
+    // while slash commands still wait behind the running turn.
+    for reply in [RuntimeMidTurnReply::Delivered, RuntimeMidTurnReply::Turn] {
+        session.state.lock().mid_turn_reply = reply;
+        let plain = svc
+            .start_human_chat_send(&tab, HumanInput::composer("immediate steer"), None, None)
+            .unwrap();
+        assert_eq!(plain.state, ChatSendState::Pending);
+        assert_eq!(plain.pending_reason, None);
+        let cmd = svc
+            .start_human_chat_send(&tab, HumanInput::composer("/opaque-cmd"), None, None)
+            .unwrap();
+        assert_eq!(cmd.state, ChatSendState::Pending);
+        assert_eq!(cmd.pending_reason.as_deref(), Some(ACTIVE_TURN_HOLD));
+    }
+}
+
+#[test]
+fn drain_preserves_sending_after_stop_while_marking_regular_followers_active_turn_hold() {
+    use crate::service::{
+        chat_send_transaction::RPC_SENDING_AFTER_STOP,
+        pending_delivery_payloads::user_sends::continuity::WithdrawnRequeue,
+    };
+
+    let (fixture, tab, _peer, _cleanup) = runtime_fixture_turn_scoped(SOURCE);
+    let svc = &fixture.service;
+    let session = engine::for_tab(&tab).unwrap();
+    let (thread, epoch, nonce) = {
+        let context = session.context.lock();
+        (
+            context.thread_id.clone().unwrap(),
+            context.epoch,
+            context.binding_nonce.clone(),
+        )
+    };
+    crate::async_runtime::block_on(subscriber::publish_events(
+        svc,
+        &session,
+        epoch,
+        vec![AgentRuntimeEvent::TurnState {
+            thread_id: thread.clone(),
+            turn_id: Some("winding-down".into()),
+            parent_thread_id: None,
+            state: RuntimeTurnState::Working,
+            detail: None,
+            status_line: None,
+            started_at: None,
+            completed_at: None,
+        }],
+        now(),
+    ))
+    .unwrap();
+
+    let store = &svc.pending_delivery_payloads.user_sends;
+    let requeued = admit_queued_text(svc, &tab, "requeued after stop", true);
+    assert!(store.claim(&requeued, Some(thread.as_str())).unwrap());
+    store.finish_handoff(&requeued, false).unwrap();
+    assert!(matches!(
+        store
+            .commit_withdrawn_requeue(&tab, &requeued.send_id, &nonce)
+            .unwrap(),
+        WithdrawnRequeue::PersonNextTurn(_)
+    ));
+    let _ = svc
+        .chat_send_ledger
+        .set_user_pending_reason(&requeued.send_id, Some(RPC_SENDING_AFTER_STOP));
+    let follower = admit_queued_text(svc, &tab, "new follower while stopping", true);
+
+    assert!(matches!(
+        crate::service::agent_runtime::user_delivery::drain(svc, &tab).unwrap(),
+        UserDrain::Idle
+    ));
+    assert_eq!(
+        svc.chat_send_ledger
+            .status(&requeued.send_id)
+            .unwrap()
+            .pending_reason
+            .as_deref(),
+        Some(RPC_SENDING_AFTER_STOP)
+    );
+    assert_eq!(
+        svc.chat_send_ledger
+            .status(&follower.send_id)
+            .unwrap()
+            .pending_reason
+            .as_deref(),
+        Some(ACTIVE_TURN_HOLD)
     );
 }

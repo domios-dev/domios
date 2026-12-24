@@ -521,7 +521,7 @@ impl WorkspaceAppsRegistry {
         let bundled = find_bundled(svc, &upstream_slug).ok_or_else(|| {
             WorkspaceAppError::NotFound(format!("Bundled app '{}' not found", upstream_slug))
         })?;
-        self.delete_saved(svc, None, None, &req.slug)?;
+        self.delete_saved_with_data_policy(svc, None, None, &req.slug, true)?;
         Ok(bundled.saved)
     }
 }

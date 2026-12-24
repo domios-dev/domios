@@ -266,6 +266,10 @@ pub(super) fn compact_origin_path(plugin_id: &str, session_id: &str) -> PathBuf 
     archive_path(plugin_id, session_id).with_extension("compact.json")
 }
 
+pub(crate) fn digest_origin_path(plugin_id: &str, session_id: &str) -> PathBuf {
+    archive_path(plugin_id, session_id).with_extension("digest.json")
+}
+
 /// Past this size a session log rotates once, bounding one session to about twice it.
 pub const ARCHIVE_ROTATE_BYTES: u64 = 32 * 1024 * 1024;
 

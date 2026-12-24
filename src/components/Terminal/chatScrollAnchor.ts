@@ -1,4 +1,4 @@
-import { captureChatAnchor, chatAnchorIdentities, resolveChatAnchorTop, type ChatAnchorGeometry, type ChatContentAnchor } from "./chatAnchorModel";
+import { captureChatAnchor, chatAnchorIdentities, resolveChatAnchorTop, resolveChatPrependAnchorTop, type ChatAnchorGeometry, type ChatContentAnchor } from "./chatAnchorModel";
 export type { ChatContentAnchor } from "./chatAnchorModel";
 
 function renderedRows(el: HTMLElement): ChatAnchorGeometry[] {
@@ -15,11 +15,19 @@ function renderedRows(el: HTMLElement): ChatAnchorGeometry[] {
 
 export function captureChatContentAnchor(el: HTMLElement): ChatContentAnchor | null {
   const rows = renderedRows(el);
-  const anchor = captureChatAnchor(rows, el.scrollTop);
-  const below = anchor?.id === rows[0]?.id ? captureChatAnchor(rows.slice(1), el.scrollTop) : null;
+  const scrollTop = el.scrollTop;
+  const viewportHeight = el.clientHeight;
+  const visible = viewportHeight > 0
+    ? rows.find((row) => (row.height ?? 0) > 0 && row.top >= scrollTop && row.top < scrollTop + viewportHeight)
+    : undefined;
+  const anchor = visible
+    ? { id: visible.id, key: visible.key, ordinal: visible.ordinal, offset: (visible.contentTop ?? visible.top) - scrollTop }
+    : captureChatAnchor(rows, scrollTop);
+  const below = anchor?.id === rows[0]?.id ? captureChatAnchor(rows.slice(1), scrollTop) : null;
   return anchor && below ? { ...anchor, below } : anchor;
 }
 
-export function chatScrollTopForAnchor(el: HTMLElement, anchor: ChatContentAnchor): number | null {
-  return resolveChatAnchorTop(renderedRows(el), anchor);
+export function chatScrollTopForAnchor(el: HTMLElement, anchor: ChatContentAnchor, prepend = false): number | null {
+  const rows = renderedRows(el);
+  return prepend ? resolveChatPrependAnchorTop(rows, anchor) : resolveChatAnchorTop(rows, anchor);
 }

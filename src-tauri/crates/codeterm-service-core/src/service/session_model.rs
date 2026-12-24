@@ -609,6 +609,7 @@ impl ServiceContext {
         }
         if update.state_changed {
             self.emit_state_changed(MuxEmitCause::Model);
+            self.request_curator_reconcile_for_tab(tab_id);
         }
         self.persist_attempt_session_model(tab_id, agent_id, sid, &model);
     }

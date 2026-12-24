@@ -9,10 +9,10 @@ How to test the `domios agent restart` flow against a dev instance —
 both the graceful path (default) and the forced path (`--force`).
 
 Cross-references:
-- Service code: `src-tauri/src/service/agent_restart.rs`
-- REST route: `src-tauri/src/api/tab_agent_routes.rs`; handler: `src-tauri/src/api/agent_routes.rs::agent_restart_handler`
-- CLI: `cli/src/main.rs::Agent { Restart { ... } }`
-- API doc: [`prod-docs/API.md` §Agent Restart](../../prod-docs/API.md#agent-restart-post-apitabsidagentrestart)
+- Service code: `src-tauri/crates/codeterm-agent-lifecycle/src/service/agent_restart.rs`
+- REST route and handler: `src-tauri/crates/codeterm-api/src/agent_restart_routes.rs::agent_restart_handler`
+- CLI: `cli/src/args/agent.rs` / `cli/src/cmd/agent_restart.rs`
+- API doc: [`prod-docs/API-AGENTS.md` §Agent Restart](../../../prod-docs/API-AGENTS.md#agent-restart-post-apitabsidagentrestart)
 
 ## What the flow does
 

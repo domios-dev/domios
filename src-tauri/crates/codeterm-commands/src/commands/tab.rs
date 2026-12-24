@@ -56,7 +56,7 @@ pub fn chat_start_core(
     subscription_id: String,
     known_window: Option<KnownChatWindow>,
 ) -> Result<ChatStartResult, String> {
-    chat_start_core_with_follow(svc, tab_id, subscription_id, known_window, true)
+    chat_start_core_with_follow(svc, tab_id, subscription_id, known_window, true, true)
 }
 
 pub fn chat_start_core_with_follow(
@@ -65,6 +65,7 @@ pub fn chat_start_core_with_follow(
     subscription_id: String,
     known_window: Option<KnownChatWindow>,
     follow_tail: bool,
+    defer_archived_history: bool,
 ) -> Result<ChatStartResult, String> {
     let started = std::time::Instant::now();
     let mut result = chat_start_inner(
@@ -134,22 +135,28 @@ pub fn chat_start_core_with_follow(
                         && Some(&archive.session_id) == tab.agent_session_id.as_ref()
                 }) {
                     let current = result.messages.take().unwrap_or_default();
-                    let scoped = codeterm_service_core::service::tab_chat::session_segments::current_visit_messages(svc, &archives, &tab, current)?;
-                    if !scoped.iter().any(|row| {
-                        row.system_subtype.as_deref()
-                            == Some(codeterm_service_core::service::tab_chat::history_gap::SUBTYPE)
-                    }) {
+                    let scoped = codeterm_service_core::service::tab_chat::session_segments::current_visit_rows(svc, &archives, &tab, current)?;
+                    if scoped.visit_scoped {
+                        // Visit-scoped history pages through its inline gap cursor, never raw whole-session backfill.
                         result.start_offset = 0;
                     }
-                    result.messages = Some(scoped);
+                    result.messages = Some(scoped.messages);
                 }
             }
-            let archived = super::context_epochs::materialize_archived_context_epochs(
-                svc,
-                &tab_id,
-                &archives,
-                result.source_session_id.as_deref().unwrap_or_default(),
-            );
+            let archived = if defer_archived_history {
+                codeterm_service_core::service::tab_chat::session_segments::archived_history_gap(
+                    &tab_id, &archives,
+                )
+                .into_iter()
+                .collect()
+            } else {
+                super::context_epochs::materialize_archived_context_epochs(
+                    svc,
+                    &tab_id,
+                    &archives,
+                    result.source_session_id.as_deref().unwrap_or_default(),
+                )
+            };
             result.archived_messages = Some(archived);
         }
     }
@@ -177,10 +184,12 @@ fn chat_start_inner(
     );
     if runtime_requested {
         let mut stored_failure = None;
-        match codeterm_service_core::service::tab_chat::runtime_stored::start(
+        match codeterm_service_core::service::tab_chat::runtime_stored::start_with_known(
             svc,
             &tab_id,
             &subscription_id,
+            known_window.as_ref(),
+            follow_tail,
         ) {
             Ok(Some(snapshot)) => return Ok(snapshot),
             Ok(None) => {}
@@ -197,30 +206,35 @@ fn chat_start_inner(
                 }
             }
         }
-        let page = match codeterm_service_core::service::agent_runtime::transport::transcript_page(
-            svc, &tab_id, None,
-        ) {
-            Ok(page) => page,
-            Err(runtime_error) => {
-                let store_unavailable = svc.mux.read().get_tab(&tab_id).is_some_and(|tab| {
-                    tab.agent_runtime_state
-                        .as_ref()
-                        .is_some_and(|state| state["failureCode"] == "session_store_unavailable")
-                });
-                if store_unavailable {
-                    return Err(runtime_error);
+        let started =
+            match codeterm_service_core::service::agent_runtime::transport::transcript_start_page(
+                svc,
+                &tab_id,
+                known_window.as_ref(),
+            ) {
+                Ok(started) => started,
+                Err(runtime_error) => {
+                    let store_unavailable = svc.mux.read().get_tab(&tab_id).is_some_and(|tab| {
+                        tab.agent_runtime_state.as_ref().is_some_and(|state| {
+                            state["failureCode"] == "session_store_unavailable"
+                        })
+                    });
+                    if store_unavailable {
+                        return Err(runtime_error);
+                    }
+                    return Err(stored_failure.unwrap_or(runtime_error));
                 }
-                return Err(stored_failure.unwrap_or(runtime_error));
-            }
-        };
+            };
+        let page = started.page;
         log::debug!(
-            "[chat-attach] tab={tab_id} phase=runtime_snapshot elapsed_ms={} rows={}",
+            "[chat-attach] tab={tab_id} phase=runtime_snapshot elapsed_ms={} kind={:?} rows={}",
             attached_at.elapsed().as_millis(),
+            started.kind,
             page.messages.len()
         );
         return Ok(ChatStartResult {
-            kind: Default::default(),
-            file_length: None,
+            kind: started.kind,
+            file_length: started.file_length,
             text: String::new(),
             offset_kind: ChatOffsetKind::Items,
             start_offset: page.start,
@@ -558,7 +572,7 @@ fn chat_start_inner(
         svc.chat_registry.row_cache.attach(
             &tab_id,
             &resume_epoch,
-            &held.id,
+            held.boot_id.as_str(),
             total,
             known_window.as_ref(),
             |known| {
@@ -591,7 +605,9 @@ fn chat_start_inner(
                     session_id: session_id.clone(),
                     binding_nonce: session_binding_nonce.clone(),
                     path: path.clone(),
-                    incarnation: incarnation.as_ref().map(|current| current.id.to_string()),
+                    incarnation: incarnation
+                        .as_ref()
+                        .map(|current| current.boot_id.as_str().to_owned()),
                 },
                 || {
                     codeterm_service_core::service::tab_chat::fork_history::snapshot(
@@ -652,7 +668,7 @@ fn chat_start_inner(
                         svc.chat_registry.row_cache.extend_delta(
                             &tab_id,
                             &resume_epoch,
-                            &held.id,
+                            held.boot_id.as_str(),
                             cursor.clone(),
                             &snap,
                         );
@@ -712,7 +728,10 @@ fn chat_start_inner(
     let mut messages = Vec::new();
     messages.extend(snap.messages.iter().cloned());
     if let Some(held) = incarnation.as_ref().filter(|_| cursor.is_some()) {
-        codeterm_service_core::service::tab_chat::stamp_record_incarnation(&mut messages, &held.id);
+        codeterm_service_core::service::tab_chat::stamp_record_incarnation(
+            &mut messages,
+            &held.durable_id,
+        );
     }
 
     // is already running so one client's stop() cannot kill another's stream.
@@ -870,7 +889,7 @@ pub fn chat_backfill_core(
         }
         codeterm_service_core::service::tab_chat::stamp_record_incarnation(
             &mut page.messages,
-            &held.id,
+            &held.durable_id,
         );
     }
     page.source_session_id = Some(session_id);

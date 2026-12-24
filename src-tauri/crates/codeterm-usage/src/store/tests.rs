@@ -22,6 +22,15 @@ fn guarded_snapshot(
     s
 }
 
+fn failed_rows(store: &UsageStore, provider: &str) -> Vec<UsageSnapshotRow> {
+    store.with_conn(|conn| {
+        let sql = format!("{SELECT_HEADER} WHERE provider = ?1 AND parsed_ok = 0 ORDER BY id DESC");
+        let mut stmt = conn.prepare(&sql).unwrap();
+        let rows = stmt.query_map([provider], row_to_header).unwrap();
+        rows.collect::<Result<Vec<_>, _>>().unwrap()
+    })
+}
+
 #[test]
 fn add_missing_columns_migrates_pre_spend_db() {
     // Pre-spend schema: original columns only, no spend_* yet.
@@ -119,7 +128,8 @@ fn get_latest_skips_parse_failures() {
     assert!(latest.parsed_ok, "get_latest must skip failed snapshots");
     assert_eq!(latest.session_pct, Some(42.0));
     let hist = store.get_history("claude", 0, 10, None).unwrap();
-    assert_eq!(hist.len(), 2, "history still contains the failure row");
+    assert_eq!(hist.len(), 1, "history contains only the good reading");
+    let hist = failed_rows(&store, &good.provider);
     assert_eq!(
         hist[0].failure_reason.as_deref(),
         Some("PARSE_ERROR: regex panic")
@@ -156,7 +166,7 @@ fn codex_zero_zero_with_backward_resets_is_rejected() {
 
     let latest = store.get_latest("codex", None).unwrap().unwrap();
     assert_eq!(latest.session_pct, Some(6.0));
-    let hist = store.get_history("codex", 0, 10, None).unwrap();
+    let hist = failed_rows(&store, "codex");
     assert!(!hist[0].parsed_ok);
     assert_eq!(hist[0].session_pct, Some(0.0));
     assert_eq!(hist[0].weekly_pct, Some(0.0));
@@ -193,7 +203,7 @@ fn codex_hundred_hundred_with_identical_resets_is_rejected() {
     );
     store.insert_snapshot(&bad).unwrap();
 
-    let hist = store.get_history("codex", 0, 10, None).unwrap();
+    let hist = failed_rows(&store, "codex");
     assert!(!hist[0].parsed_ok);
     assert!(hist[0]
         .failure_reason
@@ -308,8 +318,12 @@ fn a_reading_newer_than_the_last_failure_is_not_marked_stale() {
             None,
         )
         .unwrap();
+    store.with_conn(|conn| {
+        conn.execute("UPDATE usage_snapshots SET captured_at = ?1", [now - 1000])
+            .unwrap();
+    });
     store
-        .insert_snapshot(&guarded_snapshot(now + 3_600_000, 12.0, 7.0, 0, 0))
+        .insert_snapshot(&guarded_snapshot(now, 12.0, 7.0, 0, 0))
         .unwrap();
 
     let row = store
@@ -390,7 +404,8 @@ fn failure_taxonomy_is_persisted_in_reason_prefix() {
             .unwrap();
     }
 
-    let hist = store.get_history("cursor", 0, 10, None).unwrap();
+    assert!(store.get_history("cursor", 0, 10, None).unwrap().is_empty());
+    let hist = failed_rows(&store, "cursor");
     let mut reasons: Vec<_> = hist
         .iter()
         .filter_map(|row| row.failure_reason.as_deref())
@@ -490,7 +505,7 @@ fn account_id_filter_isolation() {
             .get_provider_history(&s1.provider, 0, 10)
             .unwrap()
             .len(),
-        4
+        3
     );
     let absent = store
         .get_daily_rollup(&s1.provider, 0, Some("absent"))
@@ -526,13 +541,14 @@ fn trim_to_cap_keeps_only_last_n() {
 fn prune_older_than_removes_old_rows() {
     let store = UsageStore::open_in_memory().unwrap();
     let s1 = make_snapshot(1_000_000_000_000);
-    let s2 = make_snapshot(2_000_000_000_000);
+    let s2 = make_snapshot(1_500_000_000_000);
     store.insert_snapshot(&s1).unwrap();
     store.insert_snapshot(&s2).unwrap();
-    let n = store.prune_older_than(1_500_000_000_000).unwrap();
+    let n = store.prune_older_than(1_250_000_000_000).unwrap();
     assert_eq!(n, 1);
     let hist = store.get_history("claude", 0, 10, None).unwrap();
     assert_eq!(hist.len(), 1);
+    assert_eq!(hist[0].captured_at, s2.captured_at_ms);
 }
 #[test]
 fn validated_runtime_snapshots_accept_extremes_without_text_probe_heuristics() {
@@ -543,8 +559,25 @@ fn validated_runtime_snapshots_accept_extremes_without_text_probe_heuristics() {
     store.insert_runtime_snapshot(&full).unwrap();
     let zero = guarded_snapshot(3000, 0.0, 0.0, 4000, 8000);
     store.insert_runtime_snapshot(&zero).unwrap();
+    store
+        .insert_failure(&previous.provider, None, None, "foreign source", None)
+        .unwrap();
+    store.with_conn(|conn| {
+        conn.execute(
+            "INSERT INTO usage_snapshots (provider, captured_at, parsed_ok, weekly_pct)
+             VALUES (?1, 4000, 1, 99)",
+            [&previous.provider],
+        )
+        .unwrap();
+    });
+    let current = store
+        .get_latest_with_stale_reason(&previous.provider, None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(current.captured_at, 3000);
+    assert_eq!(current.failure_reason, None);
     let rows = store.get_history(&previous.provider, 0, 10, None).unwrap();
-    assert_eq!(rows.len(), 3);
+    assert_eq!(rows.len(), 2);
     assert!(rows
         .iter()
         .all(|row| row.parsed_ok && row.failure_reason.is_none()));
@@ -571,5 +604,99 @@ fn runtime_snapshots_share_retention_with_probe_snapshots() {
     assert_eq!(
         rows.iter().map(|row| row.captured_at).collect::<Vec<_>>(),
         vec![3000, 2000]
+    );
+}
+
+#[test]
+fn weekly_pct_at_uses_the_latest_parsed_row_at_or_before() {
+    let store = UsageStore::open_in_memory().unwrap();
+    let mut early = make_snapshot(1_000);
+    early.provider = "fixture-a".into();
+    early.account_id = Some("acct".into());
+    early.weekly_pct = Some(10.0);
+    let mut later = make_snapshot(3_000);
+    later.provider = "fixture-a".into();
+    later.account_id = Some("acct".into());
+    later.weekly_pct = Some(40.0);
+    let mut other = make_snapshot(2_000);
+    other.provider = "fixture-b".into();
+    other.weekly_pct = Some(99.0);
+    store.insert_snapshot(&early).unwrap();
+    store.insert_snapshot(&later).unwrap();
+    store.insert_snapshot(&other).unwrap();
+    store
+        .insert_failure("fixture-a", Some("acct"), Some("bad"), "unparsed", None)
+        .unwrap();
+    assert_eq!(
+        store
+            .weekly_pct_at("fixture-a", Some("acct"), 2_500)
+            .unwrap(),
+        Some(10.0)
+    );
+    assert_eq!(
+        store
+            .weekly_pct_at("fixture-a", Some("acct"), 3_000)
+            .unwrap(),
+        Some(40.0)
+    );
+    assert_eq!(
+        store.weekly_pct_at("fixture-a", Some("acct"), 999).unwrap(),
+        None
+    );
+    assert_eq!(
+        store.weekly_pct_at("fixture-a", None, 2_500).unwrap(),
+        Some(10.0)
+    );
+}
+
+#[test]
+fn real_observations_select_separate_meter_sources_and_fall_back_after_reset() {
+    let store = UsageStore::open_in_memory().unwrap();
+    let mut turn = UsageSample::empty("fixture", "", 100);
+    turn.weekly_pct = Some(8.0);
+    turn.weekly_resets_at_ms = Some(500);
+    store
+        .insert_snapshot_from(&turn, UsageSource::Turn)
+        .unwrap();
+    assert_eq!(
+        store
+            .latest_at("fixture", None, 100)
+            .unwrap()
+            .unwrap()
+            .weekly_pct,
+        Some(8.0)
+    );
+
+    let mut plan = turn.clone();
+    plan.captured_at_ms = 200;
+    plan.weekly_pct = Some(9.0);
+    store
+        .insert_snapshot_from(&plan, UsageSource::Plan)
+        .unwrap();
+    turn.captured_at_ms = 300;
+    turn.session_pct = Some(45.0);
+    turn.session_resets_at_ms = Some(550);
+    store
+        .insert_snapshot_from(&turn, UsageSource::Turn)
+        .unwrap();
+    let current = store.latest_at("fixture", None, 300).unwrap().unwrap();
+    assert_eq!(
+        (current.session_pct, current.weekly_pct),
+        (Some(45.0), Some(9.0))
+    );
+
+    turn.captured_at_ms = 501;
+    turn.weekly_pct = Some(2.0);
+    turn.weekly_resets_at_ms = Some(1000);
+    store
+        .insert_snapshot_from(&turn, UsageSource::Turn)
+        .unwrap();
+    assert_eq!(
+        store
+            .latest_at("fixture", None, 501)
+            .unwrap()
+            .unwrap()
+            .weekly_pct,
+        Some(2.0)
     );
 }

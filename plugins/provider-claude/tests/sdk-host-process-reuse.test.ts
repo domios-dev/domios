@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { mock } from "node:test";
 import fs from "node:fs";
 import path from "node:path";
 import {
@@ -10,6 +11,7 @@ import {
   OWNER_ORIGIN,
 } from "../sdk-host/environment.mjs";
 import { RPC_ERROR } from "../sdk-host/protocol.mjs";
+import { QUERY_TEARDOWN_TIMEOUT_MS } from "../sdk-host/queryLifecycle.mjs";
 import { cleanup, liveTurn, SID, tmpDir } from "./fixtures/live-turn";
 
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
@@ -297,11 +299,232 @@ try {
     const compactQuery = t.queries.at(-1);
     assert.equal(t.queries.length, 2, "standalone compaction runs once background work has ended");
     compactQuery.emit({ type: "system", subtype: "compact_boundary", uuid: "cmp-idle-1", compact_metadata: { trigger: "manual", pre_tokens: 50000 } });
-    compactQuery.emit({ type: "user", isCompactSummary: true, message: { role: "user", content: "Compact summary" } });
-    compactQuery.emit({ type: "result", subtype: "success", is_error: false });
-    compactQuery.end();
     const compacted = await compactPromise;
     assert.equal(compacted.compacted, true);
+    assert.equal(compactQuery.closed, true);
+    assert.ok(t.events.some((e) => e.method === "compaction/completed" && e.params.itemId === "cmp-idle-1"));
+
+    mock.timers.enable({ apis: ["setTimeout"] });
+    try {
+      const stalled = t.mgr.handle("session/compact", { hostControlOrigin: OWNER_ORIGIN, hostCompactTimeoutMs: 1 });
+      const rejected = assert.rejects(stalled, /timed out/);
+      await tick();
+      assert.equal(t.queries.length, 3);
+      const stalledQuery = t.queries.at(-1);
+      stalledQuery.query.close = () => new Promise(() => {});
+      mock.timers.tick(1);
+      await rejected;
+      assert.equal(stalledQuery.options.abortController.signal.aborted, true);
+      assert.ok((t.mgr as any).compaction);
+      mock.timers.tick(QUERY_TEARDOWN_TIMEOUT_MS);
+      await tick();
+      assert.equal((t.mgr as any).compaction, null);
+    } finally {
+      mock.timers.reset();
+    }
+
+    const next = t.mgr.handle("session/compact", { hostControlOrigin: OWNER_ORIGIN });
+    const rejected = assert.rejects(next, /session closed or changed/);
+    await tick();
+    assert.equal(t.queries.length, 4);
+    const stalledQuery = t.queries.at(-1);
+    assert.equal(stalledQuery.options.abortController.signal.aborted, false);
+    await t.mgr.close();
+    await rejected;
+    assert.equal(stalledQuery.options.abortController.signal.aborted, true);
+    assert.equal(stalledQuery.closed, true);
+  }
+
+  {
+    const t = await liveTurn();
+    await t.acceptUser();
+    t.ownResult();
+    await t.turn;
+    const manager = t.mgr as any;
+    manager.authState = null;
+    let probing!: () => void;
+    const probeStarted = new Promise<void>((resolve) => { probing = resolve; });
+    let closing!: () => void;
+    const closeStarted = new Promise<void>((resolve) => { closing = resolve; });
+    let probeSignal!: AbortSignal;
+    manager.sdk.query = ({ options }: any) => {
+      assert.equal(options.persistSession, false);
+      probeSignal = options.abortController.signal;
+      return {
+        accountInfo() { probing(); return new Promise(() => {}); },
+        close() { closing(); return new Promise(() => {}); },
+      };
+    };
+    const initialEvents = t.events.length;
+    mock.timers.enable({ apis: ["setTimeout"] });
+    try {
+      const request = t.mgr.handle("session/compact", { hostControlOrigin: OWNER_ORIGIN });
+      const refused = assert.rejects(request, /session closed or changed/);
+      await probeStarted;
+      let stopped = false;
+      const shutdown = t.mgr.close().then(() => { stopped = true; });
+      await closeStarted;
+      await refused;
+      assert.equal(probeSignal.aborted, true);
+      assert.equal(stopped, false);
+      mock.timers.tick(QUERY_TEARDOWN_TIMEOUT_MS);
+      await shutdown;
+      assert.equal(manager.compaction, null);
+      assert.equal(t.events.slice(initialEvents).some((event) => event.method === "account/updated"), false);
+      assert.equal(manager.authState, null);
+    } finally {
+      mock.timers.reset();
+    }
+  }
+
+  // 6. A turn sent right after Compact (while compaction query teardown is still finishing)
+  //    or during Compact waits for compaction to settle and delivers exactly once.
+  {
+    const t = await liveTurn();
+    await t.acceptUser();
+    t.ownResult();
+    await t.turn;
+    t.events.length = 0;
+
+    const compactPromise = t.mgr.handle("session/compact", { hostControlOrigin: DIRECT_LOCAL_OWNER_ORIGIN });
+    await tick();
+    const compactQuery = t.queries.at(-1);
+    let releaseClose!: () => void;
+    compactQuery.query.close = () => new Promise<void>((resolve) => {
+      compactQuery.closed = true;
+      compactQuery.end();
+      releaseClose = resolve;
+    });
+    compactQuery.emit({ type: "system", subtype: "compact_boundary", uuid: "cmp-teardown-1", compact_metadata: { trigger: "manual", pre_tokens: 53400, post_tokens: 7600 } });
+    const compacted = await compactPromise;
+    assert.equal(compacted.compacted, true);
+    assert.ok((t.mgr as any).compaction, "compaction teardown is still settling right after boundary");
+
+    const queriesBefore = t.queries.length;
+    const received = t.nextUser();
+    let settled = false;
+    const afterCompact = t.mgr.handle("turn/start", {
+      prompt: "reply with codeword",
+      turnId: "t-after-compact",
+      sendId: "s-after-compact",
+      hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
+    }).finally(() => { settled = true; });
+    await tick();
+    assert.equal(settled, false, "turn right after compact must wait for teardown rather than failing");
+    assert.equal(t.queries.length, queriesBefore, "turn waits until compaction teardown finishes");
+
+    releaseClose();
+    const user: any = await received;
+    assert.equal(t.queries.length, queriesBefore + 1);
+    const active = t.queries.at(-1);
+    active.emit({ type: "user", isReplay: true, uuid: user.uuid, parent_tool_use_id: null, message: user.message });
+    active.emit({ type: "assistant", message: { id: "msg-after-compact", content: [{ type: "text", text: "LARCH" }] } });
+    active.emit({ type: "result", subtype: "success", is_error: false, user_message_uuid: user.uuid, user_message_uuids: [user.uuid] });
+    const result = await afterCompact;
+    assert.equal(result.status, "completed");
+    assert.equal(result.sendId, "s-after-compact");
+    assert.equal(t.events.filter((e) => e.method === "user/delivered" && e.params.sendId === "s-after-compact").length, 1);
+
+    // A turn sent during an in-progress compaction is held until compaction finishes,
+    // and Stop withdraws a turn waiting on compaction without waiting for compaction to end.
+    const duringCompact = t.mgr.handle("session/compact", { hostControlOrigin: DIRECT_LOCAL_OWNER_ORIGIN });
+    await tick();
+    const activeCompact = t.queries.at(-1);
+    const queriesDuringCompact = t.queries.length;
+    const writtenBeforeStop = t.written.length;
+    const stoppedWaiter = t.mgr.handle("turn/start", {
+      prompt: "withdraw during compact",
+      turnId: "t-stop-during-compact",
+      sendId: "s-stop-during-compact",
+      hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
+    });
+    await tick();
+    const interrupted = await t.mgr.handle("turn/interrupt", { turnId: "t-stop-during-compact" });
+    assert.equal(interrupted.interrupted, true);
+    const stoppedResult = await stoppedWaiter;
+    assert.equal(stoppedResult.status, "interrupted");
+    assert.equal(t.queries.length, queriesDuringCompact, "stopped waiter never starts a query");
+    assert.equal(t.written.length, writtenBeforeStop, "stopped waiter never writes its prompt");
+    assert.ok(t.events.some((e) => e.method === "user/withdrawn" && e.params.sendId === "s-stop-during-compact"));
+
+    const queuedReceived = t.nextUser();
+    const queuedDuringCompact = t.mgr.handle("turn/start", {
+      prompt: "deliver after in-flight compact",
+      turnId: "t-during-compact",
+      sendId: "s-during-compact",
+      hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
+    });
+    await tick();
+    activeCompact.emit({ type: "system", subtype: "compact_boundary", uuid: "cmp-during-1", compact_metadata: { trigger: "manual", pre_tokens: 12000, post_tokens: 4000 } });
+    assert.equal((await duringCompact).compacted, true);
+    const queuedUser: any = await queuedReceived;
+    const postCompactQuery = t.queries.at(-1);
+    postCompactQuery.emit({ type: "user", isReplay: true, uuid: queuedUser.uuid, parent_tool_use_id: null, message: queuedUser.message });
+    postCompactQuery.emit({ type: "result", subtype: "success", is_error: false, user_message_uuid: queuedUser.uuid, user_message_uuids: [queuedUser.uuid] });
+    assert.equal((await queuedDuringCompact).status, "completed");
+    assert.equal(t.events.filter((e) => e.method === "user/delivered" && e.params.sendId === "s-during-compact").length, 1);
+
+    // Turnless turn/interrupt while compaction is running aborts the compaction cleanly with diagnostic "interrupted".
+    const stoppableCompact = t.mgr.handle("session/compact", { hostControlOrigin: DIRECT_LOCAL_OWNER_ORIGIN });
+    const stoppableCompactRejected = assert.rejects(
+      stoppableCompact,
+      (error: any) => error.message === "Compaction was stopped." && error.rpcData?.diagnostic === "interrupted",
+    );
+    await tick();
+    const stopCompactReply = await t.mgr.handle("turn/interrupt", {});
+    assert.equal(stopCompactReply.interrupted, true);
+    await stoppableCompactRejected;
+    assert.equal((t.mgr as any).compaction, null, "aborted compaction clears manager compaction handle");
+
+    // If compaction fails without reaching a boundary (even with a stalled close),
+    // a waiting message is still released once teardown finishes or times out, never stuck forever.
+    mock.timers.enable({ apis: ["setTimeout"] });
+    try {
+      const failedCompact = t.mgr.handle("session/compact", { hostControlOrigin: DIRECT_LOCAL_OWNER_ORIGIN });
+      const compactFailed = assert.rejects(failedCompact, /enough|compact/i);
+      await tick();
+      const failingQuery = t.queries.at(-1);
+      failingQuery.query.close = () => new Promise(() => {});
+      const afterFailedReceived = t.nextUser();
+      const afterFailedTurn = t.mgr.handle("turn/start", {
+        prompt: "deliver after failed compact",
+        turnId: "t-after-failed-compact",
+        sendId: "s-after-failed-compact",
+        hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
+      });
+      await tick();
+      failingQuery.emit({ type: "result", subtype: "error_during_execution", is_error: true, errors: ["Not enough messages to compact."] });
+      failingQuery.end();
+      await compactFailed;
+      assert.ok((t.mgr as any).compaction, "stalled teardown still owns compaction until bounded timeout");
+      mock.timers.tick(QUERY_TEARDOWN_TIMEOUT_MS);
+      const afterFailedUser: any = await afterFailedReceived;
+      const resumedQuery = t.queries.at(-1);
+      resumedQuery.emit({ type: "user", isReplay: true, uuid: afterFailedUser.uuid, parent_tool_use_id: null, message: afterFailedUser.message });
+      resumedQuery.emit({ type: "result", subtype: "success", is_error: false, user_message_uuid: afterFailedUser.uuid, user_message_uuids: [afterFailedUser.uuid] });
+      assert.equal((await afterFailedTurn).status, "completed");
+      assert.equal(t.events.filter((e) => e.method === "user/delivered" && e.params.sendId === "s-after-failed-compact").length, 1);
+    } finally {
+      mock.timers.reset();
+    }
+
+    // If the session changes while a turn waits on compaction, the waiting turn never delivers to the new session.
+    const thirdCompact = t.mgr.handle("session/compact", { hostControlOrigin: DIRECT_LOCAL_OWNER_ORIGIN });
+    await tick();
+    const sessionSwitchWaiter = assert.rejects(
+      t.mgr.handle("turn/start", {
+        prompt: "must not cross session",
+        turnId: "t-cross-session",
+        sendId: "s-cross-session",
+        hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
+      }),
+      (error: any) => error.rpcCode === RPC_ERROR.RUNTIME_UNAVAILABLE,
+    );
+    await tick();
+    const compactAborted = assert.rejects(thirdCompact, /session closed or changed/);
+    await t.mgr.handle("session/start", { cwd: tmpDir });
+    await compactAborted;
+    await sessionSwitchWaiter;
     await t.mgr.close();
   }
 

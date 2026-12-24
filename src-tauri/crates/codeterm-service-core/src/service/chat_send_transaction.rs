@@ -44,7 +44,7 @@ pub(crate) const RPC_KEPT_BY_AGENT: &str = "agent_kept_unread";
 
 /// Marks such a message once the agent worked on or ended without proof either way; the rest says which.
 pub(crate) const RPC_MAY_HAVE_READ: &str = "agent_may_have_read";
-const RPC_PROCESS_ENDED: &str = "The agent stopped before it showed it had read this";
+pub(crate) const RPC_PROCESS_ENDED: &str = "The agent stopped before it showed it had read this";
 
 /// Pending reason of a message written into a running turn: the row the host drew for it is no proof.
 pub(crate) const RPC_AWAITS_READ: &str = "awaiting_agent_read";

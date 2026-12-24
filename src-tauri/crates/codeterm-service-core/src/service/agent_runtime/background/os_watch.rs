@@ -11,7 +11,7 @@ use crate::service::{
         process::Process,
         process_boundary::{
             format_os_process_id, parse_os_process_id, wait_for_any_exit, ExitWaitCancel,
-            HostMcpFilter, OsBackgroundSnapshot, SelectedBackgroundProcess,
+            HostMcpFilter, OsBackgroundSnapshot, SelectedBackgroundProcess, SnapshotFreshness,
         },
     },
     ServiceContext,
@@ -52,6 +52,48 @@ impl TrackedOsBackground {
     pub(super) fn clear(&mut self) {
         self.thread_id = None;
         self.entries.clear();
+    }
+
+    pub(super) fn has_entries_for(&self, root_thread_id: &str) -> bool {
+        self.thread_id.as_deref() == Some(root_thread_id) && !self.entries.is_empty()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RefreshMode {
+    /// Background watcher wake: skips OS probing during an active turn with no tracked entries
+    /// and may share a short-TTL parent snapshot across concurrent runtimes.
+    Background,
+    /// Explicit list/stop or watched-process exit: always takes a fresh uncached OS snapshot.
+    Exact,
+}
+
+impl RefreshMode {
+    pub(super) fn snapshot_freshness(
+        self,
+        last_turn_ended_at: Option<std::time::Instant>,
+    ) -> SnapshotFreshness {
+        match self {
+            Self::Exact => SnapshotFreshness::Exact,
+            Self::Background => SnapshotFreshness::Shared {
+                min_taken_at: last_turn_ended_at,
+            },
+        }
+    }
+}
+
+pub(super) fn should_probe_os_processes(
+    looks_at_os: bool,
+    mode: RefreshMode,
+    active_turn: bool,
+    has_tracked_entries: bool,
+) -> bool {
+    if !looks_at_os {
+        return false;
+    }
+    match mode {
+        RefreshMode::Exact => true,
+        RefreshMode::Background => !active_turn || has_tracked_entries,
     }
 }
 
@@ -200,16 +242,18 @@ pub(super) fn watch(svc: &ServiceContext, session: &Arc<Session>, process: &Arc<
                     _ = process.background_changed.notified() => Wake::Refresh,
                 }
             };
-            match wake {
+            let mode = match wake {
                 Wake::Stop => break,
                 Wake::WaitExited => {
                     wait_cancel = None;
                     wait_handle = None;
+                    RefreshMode::Exact
                 }
                 Wake::Refresh => {
                     cancel_wait(&mut wait_cancel, &mut wait_handle);
+                    RefreshMode::Background
                 }
-            }
+            };
             let context = session.context.lock().clone();
             if context.epoch != epoch || engine::validate_binding(&svc, &session).is_err() {
                 break;
@@ -222,7 +266,7 @@ pub(super) fn watch(svc: &ServiceContext, session: &Arc<Session>, process: &Arc<
                 binding_nonce: context.binding_nonce.clone(),
                 epoch,
             };
-            match refresh_with_handles(&svc, &session, &process, &context, &authority).await {
+            match refresh_with_handles(&svc, &session, &process, &context, &authority, mode).await {
                 Ok((_, handles)) if !handles.is_empty() => match ExitWaitCancel::new() {
                     Ok(cancel) => {
                         let cancel = Arc::new(cancel);
@@ -264,6 +308,7 @@ async fn refresh_with_handles(
     process: &Arc<Process>,
     context: &RuntimeContext,
     authority: &BackgroundProcessAuthority,
+    mode: RefreshMode,
 ) -> Result<
     (
         BackgroundProcessSnapshot,
@@ -272,7 +317,7 @@ async fn refresh_with_handles(
     RuntimeFailure,
 > {
     let _operation = process.background_operation.lock().await;
-    refresh_locked(svc, session, process, context, authority).await
+    refresh_locked(svc, session, process, context, authority, mode).await
 }
 
 async fn refresh_locked(
@@ -281,6 +326,7 @@ async fn refresh_locked(
     process: &Arc<Process>,
     context: &RuntimeContext,
     authority: &BackgroundProcessAuthority,
+    mode: RefreshMode,
 ) -> Result<
     (
         BackgroundProcessSnapshot,
@@ -289,9 +335,23 @@ async fn refresh_locked(
     RuntimeFailure,
 > {
     validate_current_session(svc, &context.tab_id, authority, session)?;
-    let observed = if looks_at_processes(svc, &session.provider) {
+    let active_turn_before = session.context.lock().active_turn_id.is_some();
+    let has_tracked = process
+        .tracked_os_background
+        .lock()
+        .has_entries_for(&authority.root_thread_id);
+    let observed = if should_probe_os_processes(
+        looks_at_processes(svc, &session.provider),
+        mode,
+        active_turn_before,
+        has_tracked,
+    ) {
         process
-            .observe_background(host_mcp_filter(context), context.cwd.clone())
+            .observe_background(
+                host_mcp_filter(context),
+                context.cwd.clone(),
+                mode.snapshot_freshness(process.last_turn_ended_at()),
+            )
             .await?
     } else {
         OsBackgroundSnapshot::default()
@@ -327,7 +387,15 @@ pub(super) async fn list(
     context: &RuntimeContext,
     authority: &BackgroundProcessAuthority,
 ) -> Result<BackgroundProcessSnapshot, RuntimeFailure> {
-    let (snap, _) = refresh_with_handles(svc, session, process, context, authority).await?;
+    let (snap, _) = refresh_with_handles(
+        svc,
+        session,
+        process,
+        context,
+        authority,
+        RefreshMode::Exact,
+    )
+    .await?;
     Ok(snap)
 }
 
@@ -389,7 +457,15 @@ pub(super) async fn stop(
             plan_os_stop(&tracked, &authority.root_thread_id, pid, born)
         };
         let Some(planned) = planned else {
-            let _ = refresh_locked(svc, session, process, context, authority).await;
+            let _ = refresh_locked(
+                svc,
+                session,
+                process,
+                context,
+                authority,
+                RefreshMode::Exact,
+            )
+            .await;
             process.background_changed.notify_one();
             return Err(refused("Background process is not owned by this session"));
         };
@@ -408,7 +484,15 @@ pub(super) async fn stop(
     } else {
         return Err(refused("Unknown background process id"));
     };
-    let (snap, _) = refresh_locked(svc, session, process, context, authority).await?;
+    let (snap, _) = refresh_locked(
+        svc,
+        session,
+        process,
+        context,
+        authority,
+        RefreshMode::Exact,
+    )
+    .await?;
     process.background_changed.notify_one();
     Ok(match cleanup {
         Ok(()) => BackgroundStopResult::Stopped { snapshot: snap },

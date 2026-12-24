@@ -1,11 +1,11 @@
 import type {AgentEvent, JsonValue, Operation, RpcReply, RuntimeContext, RuntimePlan, RuntimeStep} from "@codeterm/plugin-sdk";
 import {authEvents, loginPlan, loginResponse, methods, providerListParams, providerSummary} from "./runtimeAuth";
-import {attachmentUrl, done, fail, httpRefused, messageIdentity, modelParts, next, object, own, refused, request, text} from "./runtimeProtocol";
+import {done, fail, httpRefused, messageIdentity, modelParts, next, object, own, refused, request, text} from "./runtimeProtocol";
 import {historyRows} from "./runtimeProjection";
 import {answerPlan} from "./runtimeRequests";
 import {binding, claimed, loaded} from "./runtimeState";
 import {v2Plan, v2Response} from "./runtimeV2";
-import {attachmentIndexes, capabilitiesPlan, capabilitiesResponse, imageOnlyRefusal} from "./runtimeAttachments";
+import {capabilitiesPlan, capabilitiesResponse} from "./runtimeAttachments";
 export {runtimeReduce} from "./runtimeReduce";
 
 function directory(value:string):string { return value.replace(/\\/g,"/").replace(/\/$/,""); }
@@ -45,13 +45,10 @@ export function runtimePlan(ctx:RuntimeContext, op:Operation):RuntimePlan {
       if (op.activeTurnId) fail("provider_refused","OpenCode does not accept concurrent prompt turns");
       if (state.sends.some(send=>send.sendId === op.sendId)) fail("provider_refused","Prompt handoff already planned; replay refused");
       if (op.settings.model !== state.settings.model) return {action:{kind:"refused",reason:"OpenCode model changes require restarting the same session"},state:null};
-      const indexes=attachmentIndexes(ctx,op.settings.model,op.input.attachments);
-      const refusal=imageOnlyRefusal(indexes,op.input.attachments,op.input.text);
-      if (refusal) return refusal;
       const messageId=messageIdentity(op.sendId,Date.now(),++state.counter), model=modelParts(op.settings.model);
-      claimed(ctx,{sendId:op.sendId,messageId,turnId:messageId,attachmentIndexes:indexes});
+      claimed(ctx,{sendId:op.sendId,messageId,turnId:messageId});
       const plan=request("session.prompt",{path:{sessionID:op.threadId},body:{messageID:messageId,
-        parts:[{type:"text",text:op.input.text},...indexes.map(index=>op.input.attachments[index]).map(attachment=>({type:"file",mime:attachment.mimeType,url:attachmentUrl(attachment)}))],
+        parts:[{type:"text",text:op.input.text}],
         ...(model ? {model} : {}),...(op.settings.effort ? {variant:op.settings.effort} : {}),...(state.instructions ? {system:state.instructions} : {}),
         tools:{...(ctx.hostOwned?.questions ? {question:false} : {}),...(ctx.hostOwned?.todos ? {todoread:false,todowrite:false} : {})}}}, {stage:"session.prompt",messageId});
       if (plan.action.kind === "request") plan.action.call.target={threadId:op.threadId,turnId:messageId};

@@ -307,9 +307,17 @@ fn runtime_and_stored_views_keep_resets_after_partial_and_credit_only_events() {
             ),
             (2, vec![]),
         ] {
-            rate_limits(&fixture.service, &session, windows, None, None, at + offset)
-                .await
-                .unwrap();
+            rate_limits(
+                &fixture.service,
+                &session,
+                windows,
+                None,
+                None,
+                None,
+                at + offset,
+            )
+            .await
+            .unwrap();
         }
     });
     let stored = fixture
@@ -332,6 +340,15 @@ fn runtime_and_stored_views_keep_resets_after_partial_and_credit_only_events() {
         .get_latest(&session.provider, None)
         .unwrap()
         .is_none());
+    let history = fixture
+        .service
+        .usage_store
+        .get_history(&session.provider, at as i64, 10, Some("usage-account"))
+        .unwrap();
+    assert_eq!(history.len(), 2);
+    assert_eq!(history[0].session_pct, Some(20.0));
+    assert_eq!(history[0].weekly_pct, None);
+    assert_eq!(history[1].weekly_pct, Some(40.0));
     let readings = USAGE.lock();
     assert_eq!(readings[&tab].account_id.as_deref(), Some("usage-account"));
     let runtime = readings[&tab].rate_limits.as_ref().unwrap();
@@ -612,9 +629,9 @@ fn runtime_turn_usage_accumulates_distinct_responses_and_resets_on_thread_change
             output_tokens: 200,
             cache_read_tokens: Some(400),
             cache_write_tokens: Some(100),
-            used_tokens: None,
-            window_tokens: None,
-            compaction_threshold_tokens: None,
+            used_tokens: Some(1_000),
+            window_tokens: Some(100_000),
+            compaction_threshold_tokens: Some(80_000),
         },
         10,
     );
@@ -628,9 +645,9 @@ fn runtime_turn_usage_accumulates_distinct_responses_and_resets_on_thread_change
             output_tokens: 250,
             cache_read_tokens: Some(400),
             cache_write_tokens: Some(100),
-            used_tokens: None,
-            window_tokens: None,
-            compaction_threshold_tokens: None,
+            used_tokens: Some(1_000),
+            window_tokens: Some(100_000),
+            compaction_threshold_tokens: Some(80_000),
         },
         11,
     );
@@ -644,9 +661,9 @@ fn runtime_turn_usage_accumulates_distinct_responses_and_resets_on_thread_change
             output_tokens: 500,
             cache_read_tokens: Some(1_200),
             cache_write_tokens: None,
-            used_tokens: None,
-            window_tokens: None,
-            compaction_threshold_tokens: None,
+            used_tokens: Some(3_000),
+            window_tokens: Some(100_000),
+            compaction_threshold_tokens: Some(80_000),
         },
         12,
     );
@@ -661,6 +678,48 @@ fn runtime_turn_usage_accumulates_distinct_responses_and_resets_on_thread_change
     assert_eq!(accumulated.cache_read_tokens, Some(1_600));
     assert_eq!(accumulated.cache_write_tokens, Some(100));
     assert_eq!(accumulated.cost_micros, Some(6_000));
+    let tab_context = fixture
+        .service
+        .mux
+        .read()
+        .get_tab(&tab)
+        .unwrap()
+        .context
+        .clone()
+        .unwrap();
+    assert_eq!(tab_context.used_tokens, 3_000);
+    assert_eq!(tab_context.cost_usd, Some(0.006));
+
+    // A zero-cost local command turn without context occupancy must not overwrite session cost.
+    usage(
+        &fixture.service,
+        &session,
+        TokenUsage {
+            response_id: Some("turn-cost-cmd".into()),
+            cost_micros: Some(0),
+            input_tokens: 0,
+            output_tokens: 0,
+            cache_read_tokens: Some(0),
+            cache_write_tokens: Some(0),
+            used_tokens: None,
+            window_tokens: None,
+            compaction_threshold_tokens: None,
+        },
+        12,
+    );
+    assert_eq!(
+        fixture
+            .service
+            .mux
+            .read()
+            .get_tab(&tab)
+            .unwrap()
+            .context
+            .as_ref()
+            .unwrap()
+            .cost_usd,
+        Some(0.006)
+    );
 
     session.context.lock().thread_id = Some("next-thread".into());
     usage(

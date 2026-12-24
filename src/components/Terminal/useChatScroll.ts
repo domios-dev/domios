@@ -8,13 +8,18 @@ import {
 } from "react";
 import {
   chatViewportModeAfterScroll,
+  chatNativeScrollTop,
   chatScrollTopAfterPrepend,
   getPersistedChatScrollState,
+  isProgrammaticScrollWrite,
+  isWritingChatScrollPosition,
   isChatViewportAtBottom,
   isChatViewportNearBottom,
-  runProgrammaticScrollWrite,
+  writeChatScrollPosition,
   setPersistedChatScrollState,
   shouldRestoreChatViewport,
+  type ChatRevealAlignment,
+  type ChatViewportIntent,
   type ChatViewportMode,
   type ChatViewportGeometry,
 } from "./chatViewport";
@@ -24,12 +29,20 @@ import {
   type ChatContentAnchor,
 } from "./chatScrollAnchor";
 
-import { chatLayoutScrollTarget, chatScrollWriteTarget, chatUserScrollChanged, chatViewportLayoutChanged, shouldCaptureChatAnchor, shouldNotifyChatViewportChange,
+import { CHAT_TAIL_TOLERANCE_PX, chatScrollWriteTarget, chatUserScrollChanged, chatViewportLayoutChanged, nextChatStartSeekAction, shouldCaptureChatAnchor, shouldNotifyChatViewportChange,
   shouldRevealNewerChatRows, type ChatViewportNotice } from "./chatScrollDecisions";
+import {
+  chatDisclosureAnchorShift,
+  clearPendingChatDisclosure,
+  measureChatDisclosureAfter,
+  reconcilePendingChatDisclosure,
+  registerChatDisclosureHost,
+  type PendingChatDisclosure,
+} from "./chatDisclosureAnchor";
 import { chatOverflowAnchorFor } from "./chatAnchorAuthority";
 import { chatScrollDiagnostic } from "./chatScrollDiagnostic";
 import { chatRevealIndex } from "./chatAnchorModel";
-import { useChatScrollGesture } from "./useChatScrollGesture";
+import { useChatScrollGesture, type ChatScrollGestureStart } from "./useChatScrollGesture";
 import { chatScrollBookmark, chatScrollRestoreTarget, initialChatScrollAnchor, type ChatScrollState } from "./chatScrollMemory";
 import { useHeldState } from "../../hooks/useHeldState";
 import { isChatScrollReady } from "./chatScrollReadiness";
@@ -37,8 +50,17 @@ import { journalChatNewerRevealed, journalChatViewportMode, type ChatViewportCau
 
 const SHOW_SCROLL_DOWN_THRESHOLD_PX = 240;
 
+export interface ChatOlderHistoryControl {
+  hasMore: boolean;
+  loading: boolean;
+  stopped?: boolean;
+  resume?: () => void;
+  load: () => boolean | Promise<unknown> | void;
+}
+
 export interface UseChatScrollOptions {
   scrollRef?: RefObject<HTMLDivElement | null>;
+  contentRef?: RefObject<HTMLDivElement | null>;
   sessionKey: string;
   active: boolean;
   loading: boolean;
@@ -54,10 +76,14 @@ export interface UseChatScrollOptions {
   onNewerEdge?: () => boolean;
   journalTabId?: string;
   userScrollingRef?: MutableRefObject<boolean>;
-  /** Releases layout shift held off-screen during the gesture; returns the scroll delta that keeps the view still. */
-  foldLayoutDrift?: () => number;
+  reconcileDetachedLayout?: () => ChatViewportGeometry | null;
+  applyViewportIntent?: (intent: ChatViewportIntent) => (ChatViewportGeometry & { mode: ChatViewportMode }) | null;
+  readMountedAnchor?: (top?: number) => ChatContentAnchor | null;
+  finishLayoutGesture?: (el: HTMLDivElement) => ChatViewportGeometry | null | void;
   /** Synchronously prepares the mounted window at the start of loaded history for instant Home navigation. */
-  onJumpToTop?: () => void;
+  onJumpToTop?: (seeking?: boolean) => void;
+  /** Paged older-history control so Home walks back to the true conversation start through the viewport intent path. */
+  olderHistory?: ChatOlderHistoryControl;
   /** Synchronously prepares the logical and mounted window at the latest message for instant End navigation. */
   onJumpToLatest?: () => void;
 }
@@ -73,11 +99,14 @@ export interface UseChatScrollResult {
   handleScroll: (event: React.UIEvent<HTMLDivElement>) => void;
   handleContentLayout: () => void;
   /** Scrolls to the row whose `data-source-message-id` equals this id exactly; false when no such row is rendered. */
-  revealMessage: (messageId: string) => boolean;
+  revealMessage: (messageId: string, alignment?: "start" | "center") => boolean;
+  revealElement: (element: HTMLElement, alignment: ChatRevealAlignment) => void;
+  revealNeighborMessage: (messageId: string) => void;
 }
 
 export function useChatScroll({
   scrollRef: externalScrollRef,
+  contentRef,
   sessionKey,
   active,
   loading,
@@ -91,8 +120,12 @@ export function useChatScroll({
   onNewerEdge,
   journalTabId,
   userScrollingRef: sharedUserScrollingRef,
-  foldLayoutDrift,
+  reconcileDetachedLayout,
+  applyViewportIntent,
+  readMountedAnchor,
+  finishLayoutGesture,
   onJumpToTop,
+  olderHistory,
   onJumpToLatest,
 }: UseChatScrollOptions): UseChatScrollResult {
   const ownScrollRef = useRef<HTMLDivElement | null>(null);
@@ -105,16 +138,45 @@ export function useChatScroll({
   const repairedRef = useRef<{ prependVersion: unknown; scrollHeight: number } | null>(null);
   const messageCountRef = useRef(messageCount);
   messageCountRef.current = messageCount;
+  const prependVersionRef = useRef(prependVersion);
+  prependVersionRef.current = prependVersion;
   const activeRef = useRef(active);
   activeRef.current = active;
+  const wasActiveRef = useRef(active);
   const loadingRef = useRef(loading);
   loadingRef.current = loading;
+  const hasOlderHistory = olderHistory?.hasMore ?? false;
+  const olderHistoryLoading = olderHistory?.loading ?? false;
+  const olderHistoryStopped = olderHistory?.stopped ?? false;
+  const olderHistoryRef = useRef({
+    hasMore: hasOlderHistory,
+    loading: olderHistoryLoading,
+    stopped: olderHistoryStopped,
+    resume: olderHistory?.resume,
+    load: olderHistory?.load,
+  });
+  olderHistoryRef.current = {
+    hasMore: hasOlderHistory,
+    loading: olderHistoryLoading,
+    stopped: olderHistoryStopped,
+    resume: olderHistory?.resume,
+    load: olderHistory?.load,
+  };
+  const seekingStartRef = useRef(false);
+  const seekingFocusRef = useRef(false);
+  const preparingStartSeekRef = useRef(false);
+  const lastSeekLoadRef = useRef<{ prependVersion: unknown; messageCount: number } | null>(null);
+  const cancelStartSeek = useCallback(() => {
+    seekingStartRef.current = false;
+    seekingFocusRef.current = false;
+    lastSeekLoadRef.current = null;
+  }, []);
   const lastViewportRef = useRef<ChatViewportGeometry>({
     scrollTop: initial.top, scrollHeight: 0, clientHeight: 0,
   });
   const contentAnchorRef = useRef<ChatContentAnchor | null>(initial.anchor);
   const visibleSnapshotRef = useRef<{ key: string; state: ChatScrollState | null }>({ key: sessionKey, state: persisted });
-  const hookScrollTopRef = useRef<number | null>(null);
+  const lastNativeTopRef = useRef<number | null>(null);
   const notifiedViewportRef = useRef<ChatViewportNotice | null>(null);
   const observerRef = useRef<ResizeObserver | null>(null);
   const observedRef = useRef(new Set<Element>());
@@ -127,14 +189,11 @@ export function useChatScroll({
   // Pins, resizes and scrolls repeat the held value many times a switch.
   const [showScrollDown, setShowScrollDown] = useHeldState(false);
   const gestureEndRef = useRef<() => void>(() => {});
-  const gestureStartRef = useRef<() => void>(() => {});
+  const gestureStartRef = useRef<(detail?: ChatScrollGestureStart) => void>(() => {});
   const gestureReachedBottomRef = useRef(false);
   const instantKeyRef = useRef<(target: "top" | "bottom") => boolean>(() => false);
-  gestureStartRef.current = () => {
-    hookScrollTopRef.current = null;
-    gestureReachedBottomRef.current = false;
-    if (scrollRef.current) scrollRef.current.style.overflowAnchor = chatOverflowAnchorFor(modeRef.current, true);
-  };
+  const overflowAnchor = useCallback((mode: ChatViewportMode, owned: boolean) =>
+    reconcileDetachedLayout ? "none" : chatOverflowAnchorFor(mode, owned), [reconcileDetachedLayout]);
   const gesture = useChatScrollGesture(scrollRef, active, sessionKey, gestureEndRef, gestureStartRef, sharedUserScrollingRef, instantKeyRef);
   const userScrollingRef = gesture.userScrolling;
   const gestureOwnedRef = useRef(gesture.owned);
@@ -144,7 +203,37 @@ export function useChatScroll({
   const holdingView = gesture.holding;
   const heldView = gesture.held;
 
-  if (sessionKeyRef.current !== sessionKey) {
+  if (!active && wasActiveRef.current && !loadingRef.current) {
+    const el = scrollRef.current;
+    if (el && el.clientHeight > 0) {
+      const liveMode: ChatViewportMode = modeRef.current === "pinned" && userScrollingRef.current && !isChatViewportAtBottom(el)
+        ? "detached"
+        : modeRef.current;
+      const anchor = liveMode === "detached"
+        ? readMountedAnchor?.(el.scrollTop) ?? captureChatContentAnchor(el) ?? contentAnchorRef.current
+        : null;
+      modeRef.current = liveMode;
+      contentAnchorRef.current = anchor;
+      const state: ChatScrollState = { mode: liveMode, scrollTop: el.scrollTop, anchor };
+      if (visibleSnapshotRef.current.key === sessionKeyRef.current) visibleSnapshotRef.current.state = state;
+      else visibleSnapshotRef.current = { key: sessionKeyRef.current, state };
+      setPersistedChatScrollState(sessionKeyRef.current, state);
+    } else if (modeRef.current === "detached" && readMountedAnchor) {
+      const anchor = readMountedAnchor();
+      if (anchor) {
+        contentAnchorRef.current = anchor;
+        const state: ChatScrollState = {
+          mode: "detached",
+          scrollTop: visibleSnapshotRef.current.state?.scrollTop ?? lastViewportRef.current.scrollTop,
+          anchor,
+        };
+        if (visibleSnapshotRef.current.key === sessionKeyRef.current) visibleSnapshotRef.current.state = state;
+        else visibleSnapshotRef.current = { key: sessionKeyRef.current, state };
+        setPersistedChatScrollState(sessionKeyRef.current, state);
+      }
+    }
+  }
+  if (sessionKeyRef.current !== sessionKey || (active && !wasActiveRef.current)) {
     sessionKeyRef.current = sessionKey;
     const next = getPersistedChatScrollState(sessionKey);
     const initial = initialChatScrollAnchor(next);
@@ -153,8 +242,10 @@ export function useChatScroll({
     repairedRef.current = null;
     contentAnchorRef.current = initial.anchor;
     visibleSnapshotRef.current = { key: sessionKey, state: next };
-    hookScrollTopRef.current = null;
+    lastNativeTopRef.current = null;
+    cancelStartSeek();
   }
+  wasActiveRef.current = active;
   if (followTailRef) followTailRef.current = modeRef.current === "pinned";
 
   const persist = useCallback((el: HTMLDivElement) => {
@@ -181,29 +272,73 @@ export function useChatScroll({
     };
   }, [active, sessionKey]);
 
-  // The scroll event a write produces must not read as the user moving the view.
-  const writeScrollTop = useCallback((el: HTMLDivElement, value: number) => {
-    if (userScrollingRef.current) return;
-    const target = chatScrollWriteTarget(el, value, userScrollingRef.current);
+  const moveViewport = useCallback((el: HTMLDivElement, intent: ChatViewportIntent): ChatViewportMode => {
+    if (userScrollingRef.current) return modeRef.current;
     const before = el.scrollTop;
-    if (target != null) runProgrammaticScrollWrite(el, () => { el.scrollTop = target; });
-    lastViewportRef.current = { scrollTop: el.scrollTop, scrollHeight: el.scrollHeight, clientHeight: el.clientHeight };
-    if (target != null) chatScrollDiagnostic(sessionKeyRef.current, "write", { before, after: el.scrollTop, owned: userScrollingRef.current });
-    if (el.scrollTop !== before) {
-      hookScrollTopRef.current = el.scrollTop;
+    lastNativeTopRef.current ??= chatNativeScrollTop(el, before);
+    let mode = modeRef.current;
+    const placed = applyViewportIntent?.(intent);
+    if (placed) {
+      mode = placed.mode;
+      lastViewportRef.current = placed;
+    } else if (!applyViewportIntent) {
+      let requested = before;
+      switch (intent.kind) {
+        case "tail": requested = el.scrollHeight; break;
+        case "start": requested = 0; break;
+        case "position": requested = intent.top; break;
+        case "restore": {
+          const bookmark = intent.bookmark;
+          const anchored = bookmark.mode === "detached" ? chatScrollTopForAnchor(el, bookmark.anchor) : null;
+          const restored = chatScrollRestoreTarget(bookmark, anchored, el.scrollHeight - el.clientHeight);
+          requested = restored.mode === "pinned" ? el.scrollHeight : restored.top;
+          mode = restored.mode;
+          break;
+        }
+        case "reveal": {
+          const rect = intent.element.getBoundingClientRect();
+          const top = rect.top - el.getBoundingClientRect().top + before;
+          requested = intent.alignment === "center" ? top - (el.clientHeight - rect.height) / 2 : top;
+          if (intent.alignment === "nearest" && top >= before) requested = Math.max(before, top + rect.height - el.clientHeight);
+          break;
+        }
+        case "disclosure": {
+          const max = Math.max(0, el.scrollHeight - el.clientHeight);
+          const clamped = Math.max(0, Math.min(max, intent.scrollTopBefore + intent.shift));
+          if (intent.intent === "expand" && mode === "pinned" && clamped < max - CHAT_TAIL_TOLERANCE_PX) {
+            mode = "detached";
+          }
+          requested = clamped;
+          break;
+        }
+      }
+      const target = intent.kind === "disclosure"
+        ? (Math.abs(requested - before) >= 0.01 ? requested : null)
+        : chatScrollWriteTarget(el, requested, false);
+      if (target != null) writeChatScrollPosition(el, target);
+      lastViewportRef.current = { scrollTop: el.scrollTop, scrollHeight: el.scrollHeight, clientHeight: el.clientHeight };
     }
-    const notice = { ...lastViewportRef.current, pinned: modeRef.current === "pinned" };
-    if (!shouldNotifyChatViewportChange(notifiedViewportRef.current, notice, el.scrollTop !== before)) return;
-    notifiedViewportRef.current = notice;
-    onViewportChange?.();
-  }, [onViewportChange, userScrollingRef]);
+    lastNativeTopRef.current = chatNativeScrollTop(el, lastViewportRef.current.scrollTop);
+    const moved = lastViewportRef.current.scrollTop !== before;
+    if (moved) chatScrollDiagnostic(sessionKeyRef.current, "write", { before, after: lastViewportRef.current.scrollTop, owned: false });
+    const notice = { ...lastViewportRef.current, pinned: mode === "pinned" };
+    if (shouldNotifyChatViewportChange(notifiedViewportRef.current, notice, moved)) {
+      notifiedViewportRef.current = notice;
+      if (!applyViewportIntent) onViewportChange?.();
+    }
+    return mode;
+  }, [applyViewportIntent, onViewportChange, userScrollingRef]);
 
   const setMode = useCallback((mode: ChatViewportMode, el: HTMLDivElement, cause: ChatViewportCause) => {
     const changed = modeRef.current !== mode;
     modeRef.current = mode;
-    if (el.style.overflowAnchor !== chatOverflowAnchorFor(mode, userScrollingRef.current)) el.style.overflowAnchor = chatOverflowAnchorFor(mode, userScrollingRef.current);
-    contentAnchorRef.current = mode === "detached" ? captureChatContentAnchor(el) : null;
+    const anchoring = overflowAnchor(mode, userScrollingRef.current);
+    if (el.style.overflowAnchor !== anchoring) el.style.overflowAnchor = anchoring;
     if (followTailRef) followTailRef.current = mode === "pinned";
+    contentAnchorRef.current = mode === "detached"
+      ? readMountedAnchor?.(cause === "scroll" ? el.scrollTop : undefined)
+        ?? (changed || !readMountedAnchor ? captureChatContentAnchor(el) : null)
+      : null;
     if (changed) {
       chatScrollDiagnostic(sessionKeyRef.current, "mode", { mode, cause, scrollTop: el.scrollTop, scrollHeight: el.scrollHeight, clientHeight: el.clientHeight });
       if (mode === "detached") detachCauseRef.current = cause;
@@ -211,17 +346,42 @@ export function useChatScroll({
       onModeChangeRef.current?.(mode);
     }
     persist(el);
-  }, [followTailRef, persist]);
+  }, [followTailRef, overflowAnchor, persist, readMountedAnchor, userScrollingRef]);
+
+  gestureStartRef.current = (detail) => {
+    const el = scrollRef.current;
+    clearPendingChatDisclosure(el);
+    const previousNativeTop = lastNativeTopRef.current;
+    const currentNativeTop = el ? chatNativeScrollTop(el) : null;
+    const alreadyMovedUp = el != null
+      && !isChatViewportAtBottom(el)
+      && (
+        (previousNativeTop != null && currentNativeTop != null && currentNativeTop < previousNativeTop - 0.5)
+        || el.scrollTop < lastViewportRef.current.scrollTop - 0.5
+      );
+    if (detail?.awayFromBottom && alreadyMovedUp && modeRef.current === "pinned") {
+      setMode("detached", el, "scroll");
+    }
+    if (detail?.detachOnly) return;
+    cancelStartSeek();
+    // Preserve the pre-gesture baseline when a passive compositor scroll already lowered scrollTop before the listener ran.
+    if (!alreadyMovedUp) lastNativeTopRef.current = currentNativeTop;
+    else lastNativeTopRef.current ??= currentNativeTop;
+    gestureReachedBottomRef.current = false;
+    if (el) el.style.overflowAnchor = overflowAnchor(modeRef.current, true);
+    if (reconcileDetachedLayout) onViewportChange?.();
+  };
 
   const pinToBottom = useCallback(() => {
     const el = scrollRef.current;
     if (!el || !activeRef.current || !isChatScrollReady("pinned", loadingRef.current, messageCountRef.current) || userScrollingRef.current) return;
+    cancelStartSeek();
     const wasPinned = modeRef.current === "pinned";
-    writeScrollTop(el, chatLayoutScrollTarget("pinned", el, null));
+    moveViewport(el, { kind: "tail" });
     setMode("pinned", el, "pin");
     if (wasPinned && newerRef.current.count > 0) onModeChangeRef.current?.("pinned");
     setShowScrollDown(false);
-  }, [setMode, userScrollingRef, writeScrollTop]);
+  }, [cancelStartSeek, setMode, userScrollingRef, moveViewport]);
 
   const scrollToBottom = useCallback(() => {
     if (userScrollingRef.current) {
@@ -257,25 +417,54 @@ export function useChatScroll({
   /** Keeps the row being read in place. `heightBefore` is given when older rows have just come in above. */
   const holdContentAnchor = useCallback((el: HTMLDivElement, heightBefore?: number) => {
     if (userScrollingRef.current) return;
+    if (reconcileDetachedLayout) {
+      const placed = reconcileDetachedLayout();
+      if (placed) lastViewportRef.current = placed;
+      contentAnchorRef.current = readMountedAnchor ? readMountedAnchor() : captureChatContentAnchor(el);
+      persist(el);
+      if (heightBefore == null) updateScrollDown(el);
+      return;
+    }
     const anchor = contentAnchorRef.current;
     const older = heightBefore != null;
     const unhandledUserScroll = shouldCaptureChatAnchor(lastViewportRef.current, el, userScrollingRef.current);
-    const target = !anchor || unhandledUserScroll ? null : chatScrollTopForAnchor(el, (older && anchor.below) || anchor);
-    if (target != null) writeScrollTop(el, chatLayoutScrollTarget("detached", el, target));
-    else if (older) writeScrollTop(el, chatScrollTopAfterPrepend({ scrollHeight: heightBefore, scrollTop: el.scrollTop }, el.scrollHeight));
+    const target = !anchor || unhandledUserScroll ? null : chatScrollTopForAnchor(el, anchor, older);
+    if (target != null) moveViewport(el, { kind: "position", top: target });
+    else if (older) moveViewport(el, { kind: "position", top: chatScrollTopAfterPrepend({ scrollHeight: heightBefore, scrollTop: el.scrollTop }, el.scrollHeight) });
     if (target == null || anchor?.below) contentAnchorRef.current = captureChatContentAnchor(el);
     if (target != null || older) persist(el);
     if (!older) updateScrollDown(el);
-  }, [persist, updateScrollDown, userScrollingRef, writeScrollTop]);
+  }, [persist, readMountedAnchor, reconcileDetachedLayout, updateScrollDown, userScrollingRef, moveViewport]);
 
   const followSend = useCallback(() => {
     resetGesture();
     pinToBottom();
   }, [pinToBottom, resetGesture]);
 
+  const applyDisclosureAnchor = useCallback((pending: PendingChatDisclosure): boolean => {
+    const el = scrollRef.current;
+    if (!el || !activeRef.current || loadingRef.current || el.clientHeight === 0) return false;
+    const shift = chatDisclosureAnchorShift(pending, measureChatDisclosureAfter(el, pending));
+    if (shift == null) return false;
+    cancelStartSeek();
+    if (userScrollingRef.current) resetGesture();
+    const mode = moveViewport(el, {
+      kind: "disclosure",
+      intent: pending.intent,
+      shift,
+      scrollTopBefore: pending.scrollTop,
+    });
+    setMode(mode, el, mode === "pinned" ? "pin" : "scroll");
+    if (mode === "pinned") setShowScrollDown(false);
+    else updateScrollDown(el);
+    return true;
+  }, [cancelStartSeek, moveViewport, resetGesture, scrollRef, setMode, updateScrollDown, userScrollingRef]);
+
   const handleContentLayout = useCallback(() => {
+    const el = scrollRef.current;
+    if (el && reconcilePendingChatDisclosure(el)) return;
     if (activeRef.current && modeRef.current === "pinned") pinToBottom();
-  }, [pinToBottom]);
+  }, [pinToBottom, scrollRef]);
 
   const detach = useCallback(() => {
     const el = scrollRef.current;
@@ -284,62 +473,95 @@ export function useChatScroll({
 
   const handleScroll = useCallback((event: React.UIEvent<HTMLDivElement>) => {
     const el = event.currentTarget;
-    if (!active || loading || el.clientHeight === 0) return;
-    const hookScrollTop = hookScrollTopRef.current;
-    hookScrollTopRef.current = null;
-    if (!(hookScrollTop != null && el.scrollTop === hookScrollTop && !userScrollingRef.current)) {
-      recordGestureScroll(lastViewportRef.current, el);
-    }
+    if (!active || loading || el.clientHeight === 0 || isWritingChatScrollPosition(el)) return;
+    reconcilePendingChatDisclosure(el);
+    const scrollTop = el.scrollTop;
+    const fromHookWrite = isProgrammaticScrollWrite(el, scrollTop);
+    const nativeTop = chatNativeScrollTop(el, scrollTop);
+    const previousNativeTop = lastNativeTopRef.current;
+    const nativeMoved = previousNativeTop != null && Math.abs(nativeTop - previousNativeTop) > 0.5;
+    const programmaticOnly = fromHookWrite && !nativeMoved;
+    const previous = previousNativeTop == null ? lastViewportRef.current
+      : { ...lastViewportRef.current, scrollTop: scrollTop - (nativeTop - previousNativeTop) };
+    lastNativeTopRef.current = nativeTop;
+    if (!programmaticOnly) recordGestureScroll(previous, el);
     const userScrolling = userScrollingRef.current;
-    const fromHookWrite = !userScrolling && hookScrollTop != null
-      && el.scrollTop === hookScrollTop;
-    const mode = fromHookWrite
+    const mode = programmaticOnly
       ? modeRef.current
       : chatViewportModeAfterScroll(
         modeRef.current,
-        lastViewportRef.current,
+        previous,
         el,
         userScrolling,
         !userScrolling && newerRef.current.count === 0,
       );
     const layoutChanged = chatViewportLayoutChanged(lastViewportRef.current, el);
-    if (userScrolling && !fromHookWrite) {
-      if (isChatViewportAtBottom(el) && (!layoutChanged || chatUserScrollChanged(lastViewportRef.current, el))) {
+    if (seekingStartRef.current && !programmaticOnly && (userScrolling || chatUserScrollChanged(previous, el))) {
+      cancelStartSeek();
+    }
+    if (userScrolling && !programmaticOnly) {
+      if (isChatViewportAtBottom(el) && (!layoutChanged || chatUserScrollChanged(previous, el))) {
         gestureReachedBottomRef.current = true;
-      } else if (el.scrollTop < lastViewportRef.current.scrollTop) {
+      } else if (el.scrollTop < previous.scrollTop) {
         gestureReachedBottomRef.current = false;
       }
     }
-    chatScrollDiagnostic(sessionKeyRef.current, "scroll", { fromHookWrite, userScrolling, layoutChanged, previous: lastViewportRef.current,
+    chatScrollDiagnostic(sessionKeyRef.current, "scroll", { fromHookWrite: programmaticOnly, userScrolling, layoutChanged, previous: lastViewportRef.current,
       modeBefore: modeRef.current, modeAfter: mode, scrollTop: el.scrollTop, scrollHeight: el.scrollHeight, clientHeight: el.clientHeight });
-    if (mode === "detached" && layoutChanged && !userScrolling) holdContentAnchor(el);
-    if (mode === "pinned" && !isChatViewportAtBottom(el)) writeScrollTop(el, el.scrollHeight);
+    if (mode === "detached" && layoutChanged && !userScrolling) {
+      if (seekingStartRef.current) moveViewport(el, { kind: "start", seeking: true });
+      else holdContentAnchor(el);
+    }
+    if (mode === "pinned" && (!programmaticOnly || layoutChanged) && !isChatViewportAtBottom(el)) {
+      moveViewport(el, { kind: "tail" });
+    }
     lastViewportRef.current = { scrollTop: el.scrollTop, scrollHeight: el.scrollHeight, clientHeight: el.clientHeight };
-    if (fromHookWrite || (layoutChanged && !userScrolling)) persist(el);
+    if (programmaticOnly || (layoutChanged && !userScrolling && mode === modeRef.current) || seekingStartRef.current) {
+      if (modeRef.current === "detached" && !seekingStartRef.current && readMountedAnchor) {
+        contentAnchorRef.current = readMountedAnchor(el.scrollTop) ?? contentAnchorRef.current;
+      }
+      persist(el);
+    }
     else if (!userScrolling || mode !== modeRef.current) setMode(mode, el, "scroll");
     updateScrollDown(el);
-  }, [active, loading, holdContentAnchor, persist, recordGestureScroll, setMode, updateScrollDown, userScrollingRef, writeScrollTop]);
+  }, [active, cancelStartSeek, loading, holdContentAnchor, persist, readMountedAnchor, recordGestureScroll, setMode, updateScrollDown, userScrollingRef, moveViewport]);
 
-  const revealMessage = useCallback((messageId: string) => {
+  const revealElement = useCallback((element: HTMLElement, alignment: ChatRevealAlignment) => {
+    const el = scrollRef.current;
+    if (!el?.contains(element)) return;
+    const before = el.scrollTop;
+    cancelStartSeek();
+    resetGesture();
+    moveViewport(el, { kind: "reveal", element, alignment });
+    if (alignment === "nearest" && before === lastViewportRef.current.scrollTop) return;
+    setMode("detached", el, "reveal");
+    contentAnchorRef.current = readMountedAnchor ? readMountedAnchor() : captureChatContentAnchor(el);
+    persist(el);
+    updateScrollDown(el);
+  }, [cancelStartSeek, moveViewport, persist, readMountedAnchor, resetGesture, scrollRef, setMode, updateScrollDown]);
+
+  const revealMessage = useCallback((messageId: string, alignment: "start" | "center" = "start") => {
     const el = scrollRef.current;
     if (!el) return false;
     const rows = Array.from(el.querySelectorAll<HTMLElement>("[data-message-id]"));
     const index = chatRevealIndex(rows.map((row) => ({ id: row.dataset.messageId ?? "", sourceMessageId: row.dataset.sourceMessageId })), messageId);
     const row = rows[index];
     if (!row) return false;
-    resetGesture();
-    writeScrollTop(el, row.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop);
-    // Detached, so a pinned tail cannot pull the revealed row back out of view.
-    setMode("detached", el, "reveal");
-    updateScrollDown(el);
+    revealElement(row, alignment);
     return true;
-  }, [resetGesture, setMode, updateScrollDown, writeScrollTop]);
+  }, [revealElement, scrollRef]);
+
+  const revealNeighborMessage = useCallback((messageId: string) => {
+    const target = scrollRef.current?.querySelector<HTMLElement>(`[data-neighbor-message="${CSS.escape(messageId)}"]`);
+    if (target) revealElement(target, "center");
+  }, [revealElement, scrollRef]);
 
   const observeContent = useCallback((el: HTMLDivElement) => {
     const observer = observerRef.current;
     if (!observer) return;
     const observed = observedRef.current;
     const children = new Set<Element>([...Array.from(el.children), ...Array.from(el.querySelectorAll("[data-chat-window-row]"))]);
+    if (contentRef?.current) children.add(contentRef.current);
     for (const child of observed) {
       if (children.has(child)) continue;
       observer.unobserve(child);
@@ -350,63 +572,130 @@ export function useChatScroll({
       observer.observe(child, { box: "border-box" });
       observed.add(child);
     }
-  }, []);
+  }, [contentRef]);
 
   // Geometry outside React commits reaches the writer only here: scroller box, content border box (insets) and rows.
   useLayoutEffect(() => {
     const el = scrollRef.current;
-    if (!el || !active || typeof ResizeObserver === "undefined") return;
+    if (!el || !active) return;
+    const unregisterDisclosure = registerChatDisclosureHost(el, "scroll", applyDisclosureAnchor);
+    if (typeof ResizeObserver === "undefined") return unregisterDisclosure;
     const observed = observedRef.current;
     const observer = new ResizeObserver(() => {
       if (el.clientHeight === 0) return;
+      if (reconcilePendingChatDisclosure(el)) return;
       // A finger holding a pinned view (longer than a tap) keeps it where it is: content arriving underneath detaches
       // the view and offers the jump, rather than snapping to the new bottom when the finger lifts. A tap still re-pins.
       if (modeRef.current === "pinned" && holdingView() && !isChatViewportAtBottom(el)) {
         setMode("detached", el, "hold");
         updateScrollDown(el);
       } else if (modeRef.current === "pinned") pinToBottom();
+      else if (seekingStartRef.current) moveViewport(el, { kind: "start", seeking: true });
       else holdContentAnchor(el);
     });
     observerRef.current = observer;
     observer.observe(el);
     observeContent(el);
     return () => {
+      unregisterDisclosure();
       observer.disconnect();
       observed.clear();
       observerRef.current = null;
     };
-  }, [active, holdContentAnchor, holdingView, observeContent, pinToBottom, setMode, updateScrollDown]);
+  }, [active, applyDisclosureAnchor, holdContentAnchor, holdingView, moveViewport, observeContent, pinToBottom, sessionKey, setMode, updateScrollDown]);
 
   useLayoutEffect(() => {
     const el = scrollRef.current;
     if (el) observeContent(el);
   }, [contentVersion, observeContent]);
 
+  const restoreStartFocus = useCallback((el: HTMLDivElement) => {
+    if (!seekingFocusRef.current) return;
+    const doc = el.ownerDocument;
+    const activeElement = doc.activeElement;
+    if (activeElement != null && el.contains(activeElement)) return;
+    if (activeElement == null || activeElement === doc.body) el.focus({ preventScroll: true });
+    else seekingFocusRef.current = false;
+  }, []);
+
+  const settleStartSeek = useCallback((el: HTMLDivElement) => {
+    seekingStartRef.current = false;
+    lastSeekLoadRef.current = null;
+    moveViewport(el, { kind: "start" });
+    contentAnchorRef.current = readMountedAnchor ? readMountedAnchor() : captureChatContentAnchor(el);
+    repairedRef.current = { prependVersion: prependVersionRef.current, scrollHeight: el.scrollHeight };
+    persist(el);
+    updateScrollDown(el);
+    restoreStartFocus(el);
+    seekingFocusRef.current = false;
+  }, [moveViewport, persist, readMountedAnchor, restoreStartFocus, updateScrollDown]);
+
+  const requestOlderForStartSeek = useCallback((el: HTMLDivElement) => {
+    const load = olderHistoryRef.current.load;
+    if (!load) {
+      settleStartSeek(el);
+      return;
+    }
+    const currentPrependVersion = prependVersionRef.current;
+    const currentMessageCount = messageCountRef.current;
+    const last = lastSeekLoadRef.current;
+    if (last && Object.is(last.prependVersion, currentPrependVersion) && last.messageCount === currentMessageCount) {
+      settleStartSeek(el);
+      return;
+    }
+    lastSeekLoadRef.current = { prependVersion: currentPrependVersion, messageCount: currentMessageCount };
+    if (load() === false && !olderHistoryRef.current.loading) settleStartSeek(el);
+  }, [settleStartSeek]);
+
   const repairViewport = useCallback(() => {
     const el = scrollRef.current;
-    if (!active) { restoredKeyRef.current = ""; return; }
+    if (!active) {
+      restoredKeyRef.current = "";
+      lastNativeTopRef.current = null;
+      repairedRef.current = null;
+      cancelStartSeek();
+      return;
+    }
     if (!el || el.clientHeight === 0 || !isChatScrollReady(modeRef.current, loading, messageCount) || userScrollingRef.current) return;
-    if (el.style.overflowAnchor !== chatOverflowAnchorFor(modeRef.current, userScrollingRef.current)) el.style.overflowAnchor = chatOverflowAnchorFor(modeRef.current, userScrollingRef.current);
+    const anchoring = overflowAnchor(modeRef.current, false);
+    if (el.style.overflowAnchor !== anchoring) el.style.overflowAnchor = anchoring;
 
     const repaired = repairedRef.current;
     repairedRef.current = { prependVersion, scrollHeight: el.scrollHeight };
+    if (preparingStartSeekRef.current) return;
     if (shouldRestoreChatViewport(active, loading, messageCount, sessionKey, restoredKeyRef.current)) {
       restoredKeyRef.current = sessionKey;
-      const bookmark = chatScrollBookmark(getPersistedChatScrollState(sessionKey));
-      const anchored = bookmark.mode === "detached" ? chatScrollTopForAnchor(el, bookmark.anchor) : null;
-      const target = chatScrollRestoreTarget(bookmark, anchored, el.scrollHeight - el.clientHeight);
-      if (target.mode === "detached") {
-        writeScrollTop(el, target.top);
-        setMode("detached", el, "restore");
-        updateScrollDown(el);
-      } else {
-        pinToBottom();
-      }
+      const mode = moveViewport(el, { kind: "restore", bookmark: chatScrollBookmark(getPersistedChatScrollState(sessionKey)) });
+      setMode(mode, el, mode === "pinned" ? "pin" : "restore");
+      if (mode === "pinned") setShowScrollDown(false);
+      else updateScrollDown(el);
       return;
     }
 
     if (modeRef.current === "pinned") {
       pinToBottom();
+      return;
+    }
+    if (seekingStartRef.current) {
+      const action = nextChatStartSeekAction({
+        seeking: true,
+        active,
+        loading,
+        userScrolling: userScrollingRef.current,
+        hasOlderHistory,
+        olderHistoryLoading,
+        olderHistoryStopped,
+      });
+      if (action === "wait") {
+        moveViewport(el, { kind: "start", seeking: true });
+        restoreStartFocus(el);
+      } else if (action === "load") {
+        moveViewport(el, { kind: "start", seeking: true });
+        restoreStartFocus(el);
+        requestOlderForStartSeek(el);
+      } else if (action === "settle") {
+        settleStartSeek(el);
+      }
       return;
     }
     if (repaired == null || Object.is(repaired.prependVersion, prependVersion)) {
@@ -419,45 +708,77 @@ export function useChatScroll({
     if (newerRef.current.count > 0 && el.scrollTop >= before) suppressNewerRevealRef.current = true;
   }, [
     active,
+    cancelStartSeek,
     contentVersion,
+    hasOlderHistory,
     holdContentAnchor,
     loading,
     messageCount,
-    persist,
+    olderHistoryLoading,
+    olderHistoryStopped,
+    overflowAnchor,
     prependVersion,
     pinToBottom,
+    requestOlderForStartSeek,
+    restoreStartFocus,
     userScrollingRef,
     sessionKey,
     setMode,
+    settleStartSeek,
     updateScrollDown,
-    writeScrollTop,
+    moveViewport,
   ]);
 
   const jumpToTop = useCallback(() => {
     const el = scrollRef.current;
     if (!el || !active || loading || el.clientHeight === 0) return false;
-    if (el.scrollTop <= 0 && modeRef.current === "detached") return false;
+    const older = olderHistoryRef.current;
+    const shouldSeek = Boolean(older.hasMore || older.loading);
+    if (!shouldSeek && el.scrollTop <= 0 && modeRef.current === "detached") return false;
     const doc = el.ownerDocument;
     const hadFocus = doc.activeElement != null && el.contains(doc.activeElement);
     resetGesture();
+    restoredKeyRef.current = sessionKeyRef.current;
+    seekingStartRef.current = false;
+    seekingFocusRef.current = hadFocus;
+    lastSeekLoadRef.current = null;
     contentAnchorRef.current = null;
-    if (el.scrollTop !== 0) {
-      runProgrammaticScrollWrite(el, () => { el.scrollTop = 0; });
-      hookScrollTopRef.current = 0;
-      lastViewportRef.current = { scrollTop: 0, scrollHeight: el.scrollHeight, clientHeight: el.clientHeight };
+    preparingStartSeekRef.current = true;
+    try {
+      flushSync(() => {
+        onJumpToTop?.(shouldSeek);
+        if (shouldSeek) older.resume?.();
+        setMode("detached", el, "scroll");
+        contentAnchorRef.current = null;
+      });
+    } finally {
+      preparingStartSeekRef.current = false;
     }
-    flushSync(() => {
-      onJumpToTop?.();
-      setMode("detached", el, "scroll");
-      contentAnchorRef.current = null;
-    });
-    writeScrollTop(el, 0);
-    contentAnchorRef.current = captureChatContentAnchor(el);
+    if (!shouldSeek) {
+      settleStartSeek(el);
+      return true;
+    }
+    seekingStartRef.current = true;
+    moveViewport(el, { kind: "start", seeking: true });
     persist(el);
     updateScrollDown(el);
-    if (hadFocus && !el.contains(doc.activeElement)) el.focus({ preventScroll: true });
+    restoreStartFocus(el);
+    if (!olderHistoryRef.current.loading) requestOlderForStartSeek(el);
     return true;
-  }, [active, loading, onJumpToTop, persist, resetGesture, scrollRef, setMode, updateScrollDown, writeScrollTop]);
+  }, [
+    active,
+    loading,
+    moveViewport,
+    onJumpToTop,
+    persist,
+    requestOlderForStartSeek,
+    resetGesture,
+    restoreStartFocus,
+    scrollRef,
+    setMode,
+    settleStartSeek,
+    updateScrollDown,
+  ]);
 
   const jumpToLatest = useCallback(() => {
     const el = scrollRef.current;
@@ -465,6 +786,7 @@ export function useChatScroll({
     if (modeRef.current === "pinned" && newerRef.current.count === 0 && isChatViewportAtBottom(el)) return false;
     const doc = el.ownerDocument;
     const hadFocus = doc.activeElement != null && el.contains(doc.activeElement);
+    cancelStartSeek();
     resetGesture();
     flushSync(() => {
       setMode("pinned", el, "pin");
@@ -474,7 +796,7 @@ export function useChatScroll({
     pinToBottom();
     if (hadFocus && !el.contains(doc.activeElement)) el.focus({ preventScroll: true });
     return true;
-  }, [active, loading, onJumpToLatest, pinToBottom, resetGesture, scrollRef, setMode]);
+  }, [active, cancelStartSeek, loading, onJumpToLatest, pinToBottom, resetGesture, scrollRef, setMode]);
 
   instantKeyRef.current = (target) => (target === "top" ? jumpToTop() : jumpToLatest());
 
@@ -483,15 +805,17 @@ export function useChatScroll({
     const reachedBottom = gestureReachedBottomRef.current;
     gestureReachedBottomRef.current = false;
     if (el) {
-      // Capture scrollTop before folding drift: shrinking the top spacer lowers scrollHeight and lets the browser
-      // clamp el.scrollTop immediately, which would otherwise double-subtract the clamp from scrollBy.
-      const scrollTopBeforeFold = el.scrollTop;
-      const scrollBy = foldLayoutDrift?.() ?? 0;
-      if (scrollBy !== 0) writeScrollTop(el, scrollTopBeforeFold + scrollBy);
-      el.style.overflowAnchor = chatOverflowAnchorFor(modeRef.current, false);
-      const computed = chatViewportModeAfterScroll(
+      const scrollTop = el.scrollTop;
+      const fromHookWrite = isProgrammaticScrollWrite(el, scrollTop);
+      const nativeTop = chatNativeScrollTop(el, scrollTop);
+      const previousNativeTop = lastNativeTopRef.current;
+      const nativeMoved = previousNativeTop != null && Math.abs(nativeTop - previousNativeTop) > 0.5;
+      const programmaticOnly = fromHookWrite && !nativeMoved;
+      const previous = previousNativeTop == null ? lastViewportRef.current
+        : { ...lastViewportRef.current, scrollTop: scrollTop - (nativeTop - previousNativeTop) };
+      const computed = programmaticOnly ? modeRef.current : chatViewportModeAfterScroll(
         modeRef.current,
-        lastViewportRef.current,
+        previous,
         el,
         true,
         newerRef.current.count === 0,
@@ -501,7 +825,13 @@ export function useChatScroll({
         : computed;
       // Released after a hold with the bottom moved away underneath: stay put and offer the jump instead of snapping.
       const mode = afterScroll === "pinned" && heldView() && !isChatViewportAtBottom(el) ? "detached" : afterScroll;
-      if (mode !== modeRef.current || mode === "detached" || shouldCaptureChatAnchor(lastViewportRef.current, el, true)) {
+      const modeBefore = modeRef.current;
+      if (followTailRef) followTailRef.current = mode === "pinned";
+      const placed = finishLayoutGesture?.(el);
+      if (placed) lastViewportRef.current = placed;
+      lastNativeTopRef.current = chatNativeScrollTop(el, el.scrollTop);
+      el.style.overflowAnchor = overflowAnchor(mode, false);
+      if (mode !== modeBefore || mode === "detached" || shouldCaptureChatAnchor(previous, placed || el, true)) {
         setMode(mode, el, mode === afterScroll ? "scroll" : "hold");
       }
       if (mode === "detached") updateScrollDown(el);
@@ -538,5 +868,7 @@ export function useChatScroll({
     handleScroll,
     handleContentLayout,
     revealMessage,
+    revealElement,
+    revealNeighborMessage,
   };
 }

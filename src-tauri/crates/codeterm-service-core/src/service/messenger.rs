@@ -42,6 +42,7 @@ pub struct MessageEnvelope {
     pub from_neighbor: Option<String>,
     /// Sent by a paired machine without full access.
     pub from_limited_peer: bool,
+    pub from_remote_caller: bool,
     pub neighbor_friend: Option<String>,
     pub neighbor_message: Option<NeighborMessage>,
     pub plugin_icon_svg: Option<String>,
@@ -409,6 +410,8 @@ impl Messenger {
                 flow.as_deref(),
             );
         }
+        let records_send = svc.records_send_unit(to_tab, &envelope);
+        svc.record_image_grants(to_tab, &envelope, body);
         let result = Self::deliver_inner(svc, to_tab, envelope, body);
         if let Some(id) = trace_id.as_deref() {
             let (outcome, related) = match &result {
@@ -438,9 +441,10 @@ impl Messenger {
                 );
             }
         }
-        if result
-            .as_ref()
-            .is_ok_and(|(delivery, _)| delivery.is_written())
+        if records_send
+            && result
+                .as_ref()
+                .is_ok_and(|(delivery, _)| delivery.is_written())
         {
             svc.record_kpi_delivery(to_tab, kind, body.len());
         }
@@ -535,7 +539,9 @@ impl Messenger {
             super::provider_signals::warn_dispatch(svc, &envelope.from_tab, &resolved_target);
         }
         let messenger = Self::from(envelope.clone());
-        let routed_frame = messenger.delivery_frame(should_prefix, body);
+        let routed_frame = messenger.delivery_frame(should_prefix, body).map(|frame| {
+            frame.with_optional_host_hint(svc.unit_hint_for(&resolved_target, &envelope).as_deref())
+        });
         let text = if let Some(frame) = &routed_frame {
             frame.to_message()
         } else {
@@ -670,6 +676,7 @@ impl Messenger {
                 .ok_or_else(|| "agent_unavailable: planner Tab missing".to_string())?;
             planner_delivery_target(tab, expected_session_id, expected_binding_nonce)?
         };
+        svc.record_image_grants(to_tab, &envelope, body);
         if target != PlannerDeliveryTarget::ChatBackend {
             let observer = envelope.delivery_observer.clone();
             let idempotency_key = envelope.id.clone().or(Some(message_id.clone()));
@@ -785,14 +792,12 @@ impl Messenger {
         {
             let token = envelope.id.clone().unwrap_or(message_id);
             let observer = envelope.delivery_observer.clone();
+            let hint = svc.unit_hint_for(to_tab, &envelope);
             // A Neighbor tab can reach an owner tab through routes that stamp no friendship.
-            let from_neighbor_tab = {
-                let mux = svc.mux.read();
-                mux.resolve_tab_id(&envelope.from_tab)
-                    .and_then(|id| mux.get_tab(&id))
-                    .is_some_and(|tab| tab.neighbor_authority.is_some())
-            };
-            let frame = Self::from(envelope).framed_delivery(body);
+            let from_neighbor_tab = svc.is_neighbor_tab(&envelope.from_tab);
+            let frame = Self::from(envelope)
+                .framed_delivery(body)
+                .with_optional_host_hint(hint.as_deref());
             let wrapped = frame.to_message();
             let (body, _) =
                 svc.substitute_oversized_routed_body(to_tab, body.to_string(), wrapped.len())?;

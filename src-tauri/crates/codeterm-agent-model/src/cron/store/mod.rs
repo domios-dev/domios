@@ -302,6 +302,10 @@ impl CronStore {
         self.clock.now_ms()
     }
 
+    pub fn clock(&self) -> SharedClock {
+        self.clock.clone()
+    }
+
     /// Legacy JSON save; a Storage-backed store refuses it.
     #[cfg(any(test, feature = "test-support"))]
     pub fn save(&self) -> Result<(), String> {
@@ -328,7 +332,7 @@ fn validate_cron_file(text: &str) -> Result<(), String> {
     parse_cron_file(text).map(|_| ())
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 pub struct CronCreateParams {
     pub name: String,
     pub workspace_id: String,
@@ -370,7 +374,7 @@ pub struct CronCreateParams {
     pub timeout_seconds: Option<u64>,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct CronUpdateParams {
     #[serde(default)]
     pub name: Option<String>,

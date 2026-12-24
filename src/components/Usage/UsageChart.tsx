@@ -21,11 +21,11 @@ interface UsageChartProps {
 
 export function UsageChart({ title, color, buckets, showProjection, rangeLabel, resetsAt }: UsageChartProps) {
   const [hover, setHover] = useState<BarHover | null>(null);
-  const max = Math.max(
-    25,
-    ...buckets.map((b) => (b.pct == null ? 0 : Math.ceil(b.pct))),
-  );
-  const niceMax = roundUpNice(max);
+  const max = Math.max(20, ...buckets.map((bucket) => Math.max(bucket.pct ?? 0, bucket.target ?? 0)));
+  const magnitude = 10 ** Math.floor(Math.log10(max / 4));
+  const step = ([1, 2, 2.5, 5, 10].find((factor) => factor * magnitude * 4 >= max) ?? 10) * magnitude;
+  const tickCount = Math.ceil(max / step);
+  const niceMax = tickCount * step;
   const overspendIdx = showProjection ? findOverspendIndex(buckets) : -1;
   const cum = cumByBucket(buckets);
   const chartW = 680;
@@ -33,7 +33,7 @@ export function UsageChart({ title, color, buckets, showProjection, rangeLabel, 
   const innerH = CHART_H - PAD_TOP - PAD_BOTTOM;
   const slot = buckets.length > 0 ? innerW / buckets.length : 0;
   const barW = Math.max(6, slot * 0.55);
-  const ticks = [0, niceMax / 4, niceMax / 2, (niceMax / 4) * 3, niceMax];
+  const ticks = Array.from({ length: tickCount + 1 }, (_, index) => index * step);
 
   return (
     <div className="ct-usage-chart-wrap">
@@ -75,27 +75,11 @@ export function UsageChart({ title, color, buckets, showProjection, rangeLabel, 
           const showTarget = showProjection && b.target != null && (b.current || isFutureOnly);
           const dim = b.isFuture && !showProjection;
           const labelVal = isFutureOnly ? null : b.pct;
-          // Tooltip anchor: top edge of whichever visible element is highest on screen.
-          const tipY = (() => {
-            if (isFutureOnly) return targetY;
-            if (b.current && showTarget) return Math.min(actualY, targetY);
-            if (b.pct != null) return actualY;
-            return PAD_TOP + innerH - 8;
-          })();
-          const onEnter = (e: React.MouseEvent<SVGGElement>) => {
-            const g = e.currentTarget as SVGGElement;
-            const svg = g.ownerSVGElement;
-            if (!svg) return;
-            const ctm = svg.getScreenCTM();
-            if (!ctm) return;
-            const pt = svg.createSVGPoint();
-            pt.x = cx;
-            pt.y = tipY;
-            const scr = pt.matrixTransform(ctm);
+          const onEnter = () => {
             setHover({
               bucket: b,
-              x: scr.x,
-              y: scr.y,
+              x: (cx / chartW) * 100,
+              y: 0,
               cumEnd: cum[i],
               isOverspendStart: i === overspendIdx,
               isAfterOverspend: overspendIdx >= 0 && i > overspendIdx,
@@ -258,7 +242,7 @@ export function UsageChart({ title, color, buckets, showProjection, rangeLabel, 
           </g>
         )}
       </svg>
-      {hover && <BarTooltip hover={hover} showProjection={showProjection} />}
+      {hover && <BarTooltip hover={hover} showProjection={showProjection} insideChart />}
     </div>
   );
 }
@@ -268,11 +252,4 @@ function formatResetMoment(ms: number): string {
   const date = d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
   const time = d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hour12: false });
   return `${date} ${time}`;
-}
-
-function roundUpNice(v: number): number {
-  if (v <= 25) return 25;
-  if (v <= 50) return 50;
-  if (v <= 75) return 75;
-  return 100;
 }

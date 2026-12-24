@@ -57,6 +57,29 @@ fn create_notification_announcing_resolution(
     id
 }
 
+pub(crate) fn log_system_notice_in_store(
+    notif: &NotifState,
+    title: String,
+    body: Option<String>,
+    severity: Option<&str>,
+) -> String {
+    create_notification_with_delivery(
+        NotificationAdmission::Diagnostic,
+        notif,
+        |_, _| {},
+        title,
+        body,
+        severity,
+        Ask::default(),
+        None,
+        NotificationOrigin::default(),
+        |_| None,
+        PushDispatch::inert(),
+        SurfaceDispatch::silent(),
+        |_| {},
+    )
+}
+
 impl ServiceContext {
     pub fn create_in_app_notice(
         &self,
@@ -126,21 +149,7 @@ impl ServiceContext {
         body: Option<String>,
         severity: Option<&str>,
     ) -> String {
-        create_notification_with_delivery(
-            NotificationAdmission::Diagnostic,
-            &self.notif,
-            |_, _| {},
-            title,
-            body,
-            severity,
-            Ask::default(),
-            None,
-            NotificationOrigin::default(),
-            |_| None,
-            PushDispatch::inert(),
-            SurfaceDispatch::silent(),
-            |_| {},
-        )
+        log_system_notice_in_store(&self.notif, title, body, severity)
     }
 
     pub fn create_local_warning_notice(&self, title: String, body: Option<String>) -> String {

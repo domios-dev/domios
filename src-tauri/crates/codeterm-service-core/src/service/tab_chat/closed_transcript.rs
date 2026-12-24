@@ -26,57 +26,80 @@ pub fn snapshot(
         record.account_id.as_deref(),
         record.account_namespace.as_deref(),
     )?;
-    let (mut current, start) = codeterm_plugin::provider_account::with_context(invocation, || {
-        for archive in &record.archives {
-            if archive.provider == record.provider
-                && archive.session_id == record.session_id
-                && archive.visit.as_ref().is_some_and(|visit| {
-                    visit.tab_id == record.tab_id
-                        && visit.account_id == record.account_id
-                        && visit.account_namespace == record.account_namespace
-                        && visit.launch_profile == record.launch_profile
-                })
+    let (mut current, start, validated_previous) = codeterm_plugin::provider_account::with_context(
+        invocation,
+        || {
+            let (mut rows, start) = current_rows(svc, record)?;
+            if record
+                .archives
+                .iter()
+                .any(|archive| archive.visit.is_some())
             {
-                super::session_segments::validate_visit_records(svc, archive)?;
+                super::stamp_session_incarnation(
+                    svc,
+                    &record.provider,
+                    &record.cwd,
+                    &record.session_id,
+                    &mut rows,
+                )?;
+            }
+            let validated_previous = record
+                .archives
+                .iter()
+                .rev()
+                .find(|archive| {
+                    archive.provider == record.provider
+                        && archive.session_id == record.session_id
+                        && archive.cwd == record.cwd
+                        && archive.visit.as_ref().is_some_and(|visit| {
+                            visit.tab_id == record.tab_id
+                                && visit.account_id == record.account_id
+                                && visit.account_namespace == record.account_namespace
+                                && visit.launch_profile == record.launch_profile
+                        })
+                })
+                .and_then(|previous| {
+                    match super::session_segments::validate_visit_records(svc, previous) {
+                        Ok(validated) => Some(validated),
+                        Err(error) => {
+                            log::warn!(
+                                "[closed-history] tab={} provider={} session={} prior visit unverified: {}",
+                                record.tab_id,
+                                record.provider,
+                                record.session_id,
+                                error
+                            );
+                            None
+                        }
+                    }
+                });
+            Ok::<_, String>((rows, start, validated_previous))
+        },
+    )?;
+    let mut truncated = start > 0;
+    if let Some(previous) = validated_previous.as_ref() {
+        match super::session_segments::rows_after_visit_at(previous, current.clone(), Some(start)) {
+            Ok(sliced) => {
+                if previous
+                    .visit
+                    .as_ref()
+                    .and_then(|visit| visit.end_offset)
+                    .is_some_and(|prior_end| start <= prior_end)
+                {
+                    truncated = false;
+                }
+                current = sliced;
+            }
+            Err(error) => {
+                log::warn!(
+                    "[closed-history] tab={} provider={} session={} prior visit boundary unavailable: {}",
+                    record.tab_id,
+                    record.provider,
+                    record.session_id,
+                    error
+                );
             }
         }
-        let (mut rows, start) = current_rows(svc, record)?;
-        if record
-            .archives
-            .iter()
-            .any(|archive| archive.visit.is_some())
-        {
-            super::stamp_session_incarnation(
-                svc,
-                &record.provider,
-                &record.cwd,
-                &record.session_id,
-                &mut rows,
-            )?;
-        }
-        Ok::<_, String>((rows, start))
-    })?;
-    let mut truncated = start > 0;
-    if let Some(previous) = record.archives.iter().rev().find(|archive| {
-        archive.provider == record.provider
-            && archive.session_id == record.session_id
-            && archive.cwd == record.cwd
-            && archive.visit.as_ref().is_some_and(|visit| {
-                visit.tab_id == record.tab_id
-                    && visit.account_id == record.account_id
-                    && visit.account_namespace == record.account_namespace
-                    && visit.launch_profile == record.launch_profile
-            })
-    }) {
-        if previous
-            .visit
-            .as_ref()
-            .and_then(|visit| visit.end_offset)
-            .is_some_and(|prior_end| start <= prior_end)
-        {
-            truncated = false;
-        }
-        current = super::session_segments::rows_after_visit_at(previous, current, Some(start))?;
     }
     let archives: Vec<_> = record
         .archives

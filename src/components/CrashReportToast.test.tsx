@@ -132,7 +132,7 @@ test("failed update Retry reaches the installer once", async () => {
   fakes.update.error = "opaque blocker";
   await render(<UpdateProgressLayer />);
   await showCapturedToast();
-  const retry = [...host.querySelectorAll("button")].find(button => button.textContent === "Retry");
+  const retry = [...host.querySelectorAll("button")].find(button => button.textContent === "Try again");
   expect(retry).toBeDefined();
   await act(async () => retry!.click());
   expect(fakes.update.applyUpdate).toHaveBeenCalledTimes(1);

@@ -61,7 +61,7 @@ struct RuntimeFixture {
     requests: Arc<parking_lot::Mutex<Vec<Value>>>,
     request_events: tokio::sync::watch::Receiver<usize>,
     exits: Arc<parking_lot::Mutex<Vec<tokio::sync::oneshot::Sender<()>>>>,
-    _process_ports: agent_runtime::process::test_ports::Registration,
+    _process_ports: Option<agent_runtime::process::test_ports::Registration>,
     _storage: Option<crate::storage::Storage>,
     extra_processes: Vec<(String, agent_runtime::process::test_ports::Registration)>,
 }
@@ -246,7 +246,7 @@ impl RuntimeFixture {
             requests,
             request_events,
             exits,
-            _process_ports: process_ports,
+            _process_ports: Some(process_ports),
             _storage: storage,
             extra_processes: Vec::new(),
         }

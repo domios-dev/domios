@@ -873,7 +873,23 @@ it("refreshes only its chat attachment while retaining draft, authority, transcr
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(composer, "unsent refresh draft");
       composer.dispatchEvent(new Event("input", { bubbles: true }));
-      Object.defineProperties(scroll, { scrollHeight: { configurable: true, value: 1000 }, clientHeight: { configurable: true, value: 200 } });
+      scroll.style.padding = "0px";
+      let scrollPosition = 0;
+      Object.defineProperties(scroll, {
+        scrollHeight: { configurable: true, value: 1000 },
+        clientHeight: { configurable: true, value: 200 },
+        scrollTop: { configurable: true, get: () => scrollPosition,
+          set: (value: number) => { scrollPosition = Math.max(0, Math.min(800, value)); } },
+        getBoundingClientRect: { configurable: true, value: () => new DOMRect(0, 0, 800, 200) },
+      });
+      const content = scroll.firstElementChild!.firstElementChild!;
+      const wrapper = scroll.querySelector("[data-chat-window-row]")!;
+      const body = wrapper.querySelector("[data-message-id]")!;
+      for (const element of [content, wrapper.parentElement!, wrapper, body]) {
+        Object.defineProperty(element, "getBoundingClientRect", {
+          configurable: true, value: () => new DOMRect(0, -scroll.scrollTop, 800, 1000),
+        });
+      }
       scroll.scrollTop = 800;
       scroll.dispatchEvent(new Event("scroll", { bubbles: true }));
     });

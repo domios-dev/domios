@@ -24,6 +24,19 @@ export { runtimeReduce } from "./runtimeReduce";
 
 // Definite pre-write RPC error codes where no inference prompt left the host.
 const PREWRITE_RPC_ERROR_CODES = new Set([-32601, -32602, -32010, -32011, -32012, -32013, -32096]);
+const ACTIVE_COMPACTIONS = new Set<string>();
+
+function compactionBindingKey(ctx: RuntimeContext, threadId?: string | null): string | null {
+  const thread = threadId ?? ctx.threadId;
+  return thread ? `${ctx.tabId}\0${ctx.bindingNonce}\0${ctx.epoch}\0${thread}` : null;
+}
+
+function clearTabCompactions(tabId: string): void {
+  const prefix = `${tabId}\0`;
+  for (const key of ACTIVE_COMPACTIONS) {
+    if (key.startsWith(prefix)) ACTIVE_COMPACTIONS.delete(key);
+  }
+}
 
 function asObject(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value)
@@ -461,10 +474,12 @@ export function runtimePlan(ctx: RuntimeContext, op: Operation): RuntimePlan {
       const isActive = turnId
         ? ctx.activeTurns.some((t) => t.threadId === op.threadId && t.turnId === turnId)
         : false;
+      const compactKey = compactionBindingKey(ctx, op.threadId);
+      const isCompacting = !turnId && !ctx.activeTurnId && compactKey !== null && ACTIVE_COMPACTIONS.has(compactKey);
       const beforeFirst = !turnId
         && !ctx.activeTurnId
         && ctx.claimedSends.some((c) => c.threadId === op.threadId);
-      if (!isActive && !beforeFirst) {
+      if (!isActive && !beforeFirst && !isCompacting) {
         fail("provider_refused", "Interrupt requires an active Claude turn or pending first send");
       }
       return rpcRequest(
@@ -500,10 +515,16 @@ export function runtimePlan(ctx: RuntimeContext, op: Operation): RuntimePlan {
       }
       if (op.action === "compact") {
         const typed = Boolean(op.value && typeof op.value === "object" && (op.value as Record<string, unknown>).typed === true);
+        const threadId = op.threadId ?? ctx.threadId;
+        const compactKey = compactionBindingKey(ctx, threadId);
+        if (compactKey) {
+          clearTabCompactions(ctx.tabId);
+          ACTIVE_COMPACTIONS.add(compactKey);
+        }
         return rpcRequest(
           "session/compact",
-          { threadId: op.threadId ?? ctx.threadId, ...(typed ? { typed: true } : {}) },
-          { stage: "compact" },
+          { threadId, ...(typed ? { typed: true } : {}) },
+          { stage: "compact", ...(compactKey ? { compactKey } : {}) },
         );
       }
       if (op.action === "commands") {
@@ -577,6 +598,10 @@ export function runtimeResponse(
 ): RuntimeStep {
   validateBinding(ctx, op);
   const state = asObject(rawState);
+  if (state.stage === "compact") {
+    const compactKey = asText(state.compactKey) ?? compactionBindingKey(ctx, "threadId" in op ? op.threadId : undefined);
+    if (compactKey) ACTIVE_COMPACTIONS.delete(compactKey);
+  }
 
   if (reply.kind === "error") {
     if (op.kind === "resumeThread" && reply.error.code === -32004
@@ -640,6 +665,7 @@ export function runtimeResponse(
   const value = asObject(reply.value);
   switch (op.kind) {
     case "initialize": {
+      clearTabCompactions(ctx.tabId);
       const caps = asObject(value.sessionCapabilities);
       return {
         kind: "complete",

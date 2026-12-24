@@ -62,11 +62,17 @@ type SdkRuntimeMcpView = {
   liveMcpControls?: boolean;
 };
 
-export function liveMcpVisible(
-  runtime: ProviderDescriptor["agent_runtime"] | undefined,
-  tab: Pick<Tab, "remote_peer_id"> | { remote_peer_id?: string | null } | null | undefined,
-): boolean {
+type McpTab = Pick<Tab, "remote_peer_id"> | { remote_peer_id?: string | null } | null | undefined;
+
+/** The harness reads and edits its own MCP server settings. */
+export function mcpConfigurable(runtime: ProviderDescriptor["agent_runtime"] | undefined, tab: McpTab): boolean {
+  return !tab?.remote_peer_id && (runtime as { mcpConfig?: boolean } | undefined)?.mcpConfig === true;
+}
+
+/** Whether the tab has anything to show about MCP servers: live controls or its settings. */
+export function mcpVisible(runtime: ProviderDescriptor["agent_runtime"] | undefined, tab: McpTab): boolean {
   if (tab?.remote_peer_id) return false;
+  if (mcpConfigurable(runtime, tab)) return true;
   const sdk = runtime?.sdkRuntime as SdkRuntimeMcpView | undefined;
   if (sdk) return sdk.liveMcpControls === true;
   const methods = runtime?.requestMethods as Record<string, readonly string[]> | undefined;

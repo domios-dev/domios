@@ -153,19 +153,45 @@ pub(in crate::service::agent_runtime) async fn ensure_addressed(
     super::ensure(svc, tab).await
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum EnsureMode {
+    Standard,
+    IfNotStopped,
+    ForStop,
+}
+
+impl EnsureMode {
+    pub(super) fn respect_person_stop(self) -> bool {
+        matches!(self, Self::IfNotStopped)
+    }
+
+    pub(super) fn finish_ensure(self, svc: &ServiceContext, tab: &str) {
+        if !matches!(self, Self::ForStop) {
+            svc.wake_user_owner_on_state_change(tab);
+        }
+    }
+}
+
 pub(super) async fn ensure(
     svc: &ServiceContext,
     tab: &str,
     fork: Option<(String, String)>,
 ) -> Result<Arc<Session>, RuntimeFailure> {
-    ensure_account(svc, tab, fork, None, None, false).await
+    ensure_account(svc, tab, fork, None, None, EnsureMode::Standard).await
 }
 
 pub(super) async fn ensure_if_not_stopped(
     svc: &ServiceContext,
     tab: &str,
 ) -> Result<Arc<Session>, RuntimeFailure> {
-    ensure_account(svc, tab, None, None, None, true).await
+    ensure_account(svc, tab, None, None, None, EnsureMode::IfNotStopped).await
+}
+
+pub(in crate::service::agent_runtime) async fn ensure_for_stop(
+    svc: &ServiceContext,
+    tab: &str,
+) -> Result<Arc<Session>, RuntimeFailure> {
+    ensure_account(svc, tab, None, None, None, EnsureMode::ForStop).await
 }
 
 #[cfg(test)]
@@ -193,7 +219,7 @@ pub(crate) async fn ensure_expected_observed(
         fork.map(|(thread, turn)| (thread.into(), turn.into())),
         Some(expected_nonce.into()),
         observation.clone(),
-        false,
+        EnsureMode::Standard,
     )
     .await;
     ExpectedEnsureOutcome {
@@ -209,7 +235,7 @@ async fn ensure_account(
     fork: Option<(String, String)>,
     expected_nonce: Option<String>,
     acquisition: Option<Arc<ExpectedAcquisition>>,
-    respect_person_stop: bool,
+    mode: EnsureMode,
 ) -> Result<Arc<Session>, RuntimeFailure> {
     check_expected_nonce(svc, tab, expected_nonce.as_deref())?;
     let authority = if expected_nonce.is_some() {
@@ -348,15 +374,7 @@ async fn ensure_account(
             invocation,
             codeterm_plugin::provider_account::scope_store_environment(
                 store_env,
-                ensure_scoped(
-                    svc,
-                    tab,
-                    fork,
-                    expected_nonce,
-                    original,
-                    acquisition,
-                    respect_person_stop,
-                ),
+                ensure_scoped(svc, tab, fork, expected_nonce, original, acquisition, mode),
             ),
         )
         .await
@@ -484,7 +502,7 @@ pub async fn ensure_with_invocation(
             invocation,
             codeterm_plugin::provider_account::scope_store_environment(
                 store_env,
-                ensure_scoped(svc, tab, None, None, None, None, false),
+                ensure_scoped(svc, tab, None, None, None, None, EnsureMode::Standard),
             ),
         ),
     )

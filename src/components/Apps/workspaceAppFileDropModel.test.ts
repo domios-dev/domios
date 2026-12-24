@@ -1,29 +1,14 @@
-// Run: npx tsx src/components/Apps/workspaceAppFileDropModel.test.ts
 import assert from "node:assert/strict";
+import { test } from "vitest";
+import { nativeDropPositionToClient } from "../../lib/nativeBridge";
 import {
   buildDomiosDragMessage,
+  buildDomiosFilesMessage,
   dragMetaFromPaths,
   extractDragKinds,
   hitTestAppDropTarget,
-  physicalToClientPoint,
   type AppDropCandidate,
 } from "./workspaceAppFileDropModel";
-
-let passed = 0;
-let failed = 0;
-
-function test(name: string, fn: () => void) {
-  try {
-    fn();
-    console.log(`  ✓ ${name}`);
-    passed += 1;
-  } catch (error) {
-    console.error(`  ✗ ${name}:`, error);
-    failed += 1;
-  }
-}
-
-console.log("workspaceAppFileDropModel:");
 
 test("routes drops inside docked or full app frame to the app with frame-relative coords, leaving terminal outside", () => {
   const candidates: AppDropCandidate[] = [
@@ -106,9 +91,53 @@ test("prefers highest z-index floating app over docked/full apps and ignores hid
   });
 });
 
-test("converts physical coordinates using devicePixelRatio cleanly", () => {
-  assert.deepEqual(physicalToClientPoint({ x: 1600, y: 800 }, 2), { x: 800, y: 400 });
-  assert.deepEqual(physicalToClientPoint({ x: 500, y: 300 }, 0), { x: 500, y: 300 });
+const detachedFrame: AppDropCandidate = {
+  appId: "art-refs",
+  mode: "detached",
+  zIndex: 1,
+  visible: true,
+  rect: { left: 0, top: 40, right: 800, bottom: 640 },
+};
+
+test.each([
+  { windowPoint: { x: 202, y: 282 }, framePoint: { x: 202, y: 242 } },
+  { windowPoint: { x: 232, y: 323 }, framePoint: { x: 232, y: 283 } },
+])(
+  "hits the same detached frame point at DPR 2 with logical or physical input ($framePoint)",
+  ({ windowPoint, framePoint }) => {
+    const logicalPoint = nativeDropPositionToClient(windowPoint, false, 2);
+    const physicalPoint = nativeDropPositionToClient({ x: windowPoint.x * 2, y: windowPoint.y * 2 }, true, 2);
+    const expectedHit = { appId: detachedFrame.appId, ...framePoint };
+    assert.deepEqual(hitTestAppDropTarget(logicalPoint, [detachedFrame]), expectedHit);
+    assert.deepEqual(hitTestAppDropTarget(physicalPoint, [detachedFrame]), expectedHit);
+  },
+);
+
+test("puts the release point in both successful and rejected inbox receipts", () => {
+  const hover = hitTestAppDropTarget(nativeDropPositionToClient({ x: 202, y: 282 }, false, 2), [detachedFrame]);
+  const release = hitTestAppDropTarget(nativeDropPositionToClient({ x: 232, y: 323 }, false, 2), [detachedFrame]);
+  assert.ok(hover && release);
+  const drag = buildDomiosDragMessage("over", dragMetaFromPaths(["/tmp/picture.png"]), hover);
+  assert.deepEqual([drag.x, drag.y], [202, 242]);
+
+  const file = { path: ".domios-inbox/picture.png", name: "picture.png", size: 10, mime: "image/png" };
+  const receipt = buildDomiosFilesMessage({ ok: true, drop_id: "release", files: [file] }, release);
+  assert.deepEqual(receipt, {
+    protocol: "domios.app/1",
+    type: "domios:files",
+    ok: true,
+    source: "host-inbox",
+    x: 232,
+    y: 283,
+    dropId: "release",
+    files: [file],
+  });
+  const rejection = buildDomiosFilesMessage({
+    ok: false,
+    error: "directory_not_allowed",
+    message: "Directories cannot be dropped",
+  }, release);
+  assert.deepEqual([rejection.x, rejection.y], [232, 283]);
 });
 
 test("extracts deduplicated lowercase extensions only without leaking paths or basenames", () => {
@@ -150,6 +179,3 @@ test("extracts deduplicated lowercase extensions only without leaking paths or b
     kinds: [],
   });
 });
-
-console.log(`\n${passed} passed, ${failed} failed`);
-if (failed > 0) throw new Error(`${failed} workspaceAppFileDropModel test(s) failed`);

@@ -39,7 +39,7 @@ Model-agnostic, provider-agnostic. Claude, Codex, local models, custom agents �
 
 Each agent has its own scope:
 - **General Agent** — machine-level brain in the protected General workspace
-- **Project agents** — live in project workspaces, get the `/codeterm` control surface, and don't inherit the General Agent's role or knowledge
+- **Project agents** — live in project workspaces, get the Domios control surface, and don't inherit the General Agent's role or knowledge
 - **Workers** — task-scoped: their identity is the one their task gives them; they report and finish
 
 Domios provides the environment and the control surface; a Worker's character comes from its task, never from another agent.

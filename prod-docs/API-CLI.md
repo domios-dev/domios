@@ -17,7 +17,7 @@ Cron JSON exposes `protected: true` for system jobs. System jobs refuse deletion
 
 ### Messages after command output
 
-A `domios` command run by an ACP agent with a turn in progress can end its output with an `Inbound messages` block holding reports and owner messages for that tab, oldest first. Each message is delivered once and is not repeated at the end of the turn.
+A `domios` command run by a busy runtime agent that does not take native mid-turn input can end its output with an `Inbound messages` block holding reports and owner messages for that tab, oldest first. Each message is delivered once and is not repeated at the end of the turn.
 
 The block is added only when all of these hold:
 
@@ -273,4 +273,4 @@ saved sessions and notifications omit login values.
 
 Account installations connect automatically after same-account sign-in. `domios mesh peers` lists each installation once; `domios mesh status` is read-only for local agents.
 
-<!-- revision: 92 -->
+<!-- revision: 93 -->

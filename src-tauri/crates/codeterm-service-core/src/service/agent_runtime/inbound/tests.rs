@@ -10,7 +10,11 @@ use std::{
 };
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream};
 
+mod drain;
 mod joined_input;
+mod live_digest_boundary;
+mod mock_turn;
+use mock_turn::MockTurn;
 
 const SOURCE: &str = r#"
 module.exports = {
@@ -356,36 +360,6 @@ fn a_new_turn_in_the_same_launch_cannot_keep_an_old_tool_claim_alive() {
     assert_nothing_written(&mut peer);
 }
 
-fn blocking_turn_server(
-    peer: DuplexStream,
-) -> (
-    tokio::sync::oneshot::Sender<()>,
-    tokio::sync::oneshot::Receiver<Value>,
-    tokio::task::JoinHandle<BufReader<DuplexStream>>,
-) {
-    let (release, released) = tokio::sync::oneshot::channel::<()>();
-    let (next_written, next) = tokio::sync::oneshot::channel::<Value>();
-    let server = crate::async_runtime::spawn(async move {
-        let mut peer = BufReader::new(peer);
-        let mut line = String::new();
-        peer.read_line(&mut line).await.unwrap();
-        let busy: Value = serde_json::from_str(&line).unwrap();
-        released.await.unwrap();
-        let reply = json!({"id":busy["id"],"result":{"stopReason":"end_turn"}});
-        peer.get_mut()
-            .write_all(format!("{reply}\n").as_bytes())
-            .await
-            .unwrap();
-        line.clear();
-        peer.read_line(&mut line).await.unwrap();
-        next_written
-            .send(serde_json::from_str(&line).unwrap())
-            .unwrap();
-        peer
-    });
-    (release, next, server)
-}
-
 fn submit_busy_turn(svc: &ServiceContext, tab: &str) -> Arc<Session> {
     svc.bind_user_send_owner();
     let session = engine::for_tab(tab).unwrap();
@@ -419,25 +393,16 @@ fn hold_behind_turn(svc: &ServiceContext, tab: &str, text: &str) -> UserSendReco
     record
 }
 
-fn await_next(next: tokio::sync::oneshot::Receiver<Value>) -> Value {
-    crate::async_runtime::block_on(async {
-        tokio::time::timeout(Duration::from_secs(5), next).await
-    })
-    .expect("the next prompt is written once its turn settles")
-    .unwrap()
-}
-
 #[test]
 fn messages_held_at_turn_end_go_out_as_one_framed_digest_in_order_and_settle_together() {
     let (fixture, tab, peer, _cleanup) = runtime_fixture_turn_scoped(SOURCE);
     let svc = &fixture.service;
-    let (release, next, server) = blocking_turn_server(peer);
-    let session = submit_busy_turn(svc, &tab);
+    let (session, mut mock) = MockTurn::start(&fixture, &tab, peer);
     let held = ["opaque first", "opaque second", "opaque third"]
         .map(|text| hold_behind_turn(svc, &tab, text));
 
-    release.send(()).unwrap();
-    let digest = await_next(next);
+    mock.end_busy();
+    let digest = mock.next();
     assert_eq!(digest["params"]["sendId"], held[0].send_id.as_str());
     let wire = digest["params"]["text"].as_str().unwrap();
     let frame = codeterm_wire::domios::parse_message(wire).expect("one complete leading frame");
@@ -454,9 +419,8 @@ fn messages_held_at_turn_end_go_out_as_one_framed_digest_in_order_and_settle_tog
         assert!(from <= id && id < body, "arrival order is preserved");
         from = body;
     }
-    let mut peer = crate::async_runtime::block_on(server).unwrap();
-    assert_nothing_written(&mut peer);
-
+    // Wait for the writer receipt and digest member handoff before injecting direct evidence.
+    await_owner_idle(&fixture, &tab);
     let (thread, epoch) = {
         let context = session.context.lock();
         (context.thread_id.clone().unwrap(), context.epoch)
@@ -474,36 +438,39 @@ fn messages_held_at_turn_end_go_out_as_one_framed_digest_in_order_and_settle_tog
         now(),
     ))
     .unwrap();
-    let owner = svc.pending_delivery_payloads.user_sends.tab(&tab);
-    crate::async_runtime::block_on(async {
-        let _settled = tokio::time::timeout(Duration::from_secs(5), owner.runtime_drain.acquire())
-            .await
-            .expect("the digest drain finishes after head evidence")
-            .unwrap();
-    });
+    mock.accept(&digest);
+    mock.finish(&fixture, &tab, &session);
     assert_eq!(state(svc, &held[0]), ChatSendState::Sent);
     assert_delivered_row(svc, &session, &held[1], "opaque second");
     assert_delivered_row(svc, &session, &held[2], "opaque third");
-    assert!(queued(svc, &tab).is_empty());
-    assert_nothing_written(&mut peer);
 }
 
 #[test]
 fn a_digest_never_folds_past_a_send_that_needs_its_own_prompt() {
-    let (fixture, tab, peer, _cleanup) = runtime_fixture_turn_scoped(SOURCE);
+    let (fixture, tab, peer, cleanup) = runtime_fixture_turn_scoped(SOURCE);
     let svc = &fixture.service;
-    let (release, next, _server) = blocking_turn_server(peer);
-    submit_busy_turn(svc, &tab);
+    let (session, mut mock) = MockTurn::start(&fixture, &tab, peer);
+    let epoch = session.context.lock().epoch;
     hold_behind_turn(svc, &tab, "opaque first");
     let command = hold_behind_turn(svc, &tab, "/opaque-command");
 
-    release.send(()).unwrap();
+    mock.end_busy();
+    let first = mock.next();
     assert_eq!(
-        await_next(next)["params"]["text"],
-        "opaque first",
+        first["params"]["text"], "opaque first",
         "a lone message keeps its own wire text"
     );
-    assert_eq!(queued(svc, &tab), [command.send_id]);
+    assert_eq!(queued(svc, &tab), [command.send_id.clone()]);
+
+    mock.accept(&first);
+    let request = mock.next();
+    assert_eq!(request["params"]["sendId"], command.send_id);
+    assert_eq!(request["params"]["text"], "/opaque-command");
+    mock.accept(&request);
+    mock.finish(&fixture, &tab, &session);
+    assert!(Arc::ptr_eq(&session, &engine::for_tab(&tab).unwrap()));
+    assert_eq!(session.context.lock().epoch, epoch);
+    drop(cleanup);
 }
 
 fn claimed_head(
@@ -560,56 +527,12 @@ fn a_digest_with_an_uncertain_write_leaves_every_member_uncertain_and_never_repl
     assert_eq!(state(svc, &member), ChatSendState::Unknown);
 }
 
-fn steering_turn_server(
-    peer: DuplexStream,
-    outcome: Value,
-) -> (
-    tokio::sync::oneshot::Sender<()>,
-    tokio::sync::oneshot::Receiver<Value>,
-    tokio::sync::oneshot::Receiver<Value>,
-    tokio::task::JoinHandle<BufReader<DuplexStream>>,
-) {
-    let (release, released) = tokio::sync::oneshot::channel::<()>();
-    let (joined_written, joined) = tokio::sync::oneshot::channel::<Value>();
-    let (next_written, next) = tokio::sync::oneshot::channel::<Value>();
-    let server = crate::async_runtime::spawn(async move {
-        let mut peer = BufReader::new(peer);
-        let mut line = String::new();
-        peer.read_line(&mut line).await.unwrap();
-        let busy: Value = serde_json::from_str(&line).unwrap();
-        line.clear();
-        peer.read_line(&mut line).await.unwrap();
-        let steer: Value = serde_json::from_str(&line).unwrap();
-        let reply = json!({"id":steer["id"],"result":{"outcome":outcome}});
-        peer.get_mut()
-            .write_all(format!("{reply}\n").as_bytes())
-            .await
-            .unwrap();
-        joined_written.send(steer).unwrap();
-        released.await.unwrap();
-        let reply = json!({"id":busy["id"],"result":{"stopReason":"end_turn"}});
-        peer.get_mut()
-            .write_all(format!("{reply}\n").as_bytes())
-            .await
-            .unwrap();
-        line.clear();
-        if outcome == "promptRequired" {
-            peer.read_line(&mut line).await.unwrap();
-            next_written
-                .send(serde_json::from_str(&line).unwrap())
-                .unwrap();
-        }
-        peer
-    });
-    (release, joined, next, server)
-}
-
 #[test]
 fn an_agent_that_declared_it_takes_a_send_into_its_running_turn_without_waiting_for_the_end() {
     let (fixture, tab, peer, _cleanup) = runtime_fixture_turn_scoped(SOURCE);
     let svc = &fixture.service;
-    let (release, joined, _next, server) = steering_turn_server(peer, json!("injected"));
-    let session = submit_busy_turn(svc, &tab);
+    let (session, mut mock) = MockTurn::start(&fixture, &tab, peer);
+    mock.expect_steer("injected");
     session.state.lock().mid_turn_input = true;
 
     let record = admit(svc, &tab, "opaque steer");
@@ -617,11 +540,7 @@ fn an_agent_that_declared_it_takes_a_send_into_its_running_turn_without_waiting_
         user_delivery::drain(svc, &tab).unwrap(),
         UserDrain::Idle
     ));
-    let steer = crate::async_runtime::block_on(async {
-        tokio::time::timeout(Duration::from_secs(5), joined).await
-    })
-    .expect("the send is written while the turn is still running")
-    .unwrap();
+    let steer = mock.joined();
     assert_eq!(steer["params"]["sendId"], record.send_id.as_str());
     assert_eq!(state(svc, &record), ChatSendState::Sent);
     assert!(queued(svc, &tab).is_empty());
@@ -632,17 +551,16 @@ fn an_agent_that_declared_it_takes_a_send_into_its_running_turn_without_waiting_
     );
     assert!(!session.turn_requests.lock().contains_key(&record.send_id));
 
-    release.send(()).unwrap();
-    let mut peer = crate::async_runtime::block_on(server).unwrap();
-    assert_nothing_written(&mut peer);
+    mock.end_busy();
+    mock.finish(&fixture, &tab, &session);
 }
 
 #[test]
 fn input_the_agent_declined_stays_held_and_is_written_once_when_the_turn_ends() {
     let (fixture, tab, peer, _cleanup) = runtime_fixture_turn_scoped(SOURCE);
     let svc = &fixture.service;
-    let (release, joined, next, server) = steering_turn_server(peer, json!("promptRequired"));
-    let session = submit_busy_turn(svc, &tab);
+    let (session, mut mock) = MockTurn::start(&fixture, &tab, peer);
+    mock.expect_steer("promptRequired");
     session.state.lock().mid_turn_input = true;
 
     let record = admit(svc, &tab, "opaque declined");
@@ -650,28 +568,23 @@ fn input_the_agent_declined_stays_held_and_is_written_once_when_the_turn_ends() 
         user_delivery::drain(svc, &tab).unwrap(),
         UserDrain::ZeroWriteRefusal { .. }
     ));
-    crate::async_runtime::block_on(async {
-        tokio::time::timeout(Duration::from_secs(5), joined).await
-    })
-    .unwrap()
-    .unwrap();
+    mock.joined();
     assert_eq!(state(svc, &record), ChatSendState::Pending);
     assert_eq!(queued(svc, &tab), [record.send_id.clone()]);
     assert!(!svc.chat_send_ledger.has_rpc_handoff(&record.send_id));
 
-    release.send(()).unwrap();
-    let prompt = await_next(next);
+    mock.end_busy();
+    let prompt = mock.next();
     assert_eq!(prompt["params"]["sendId"], record.send_id.as_str());
-    let mut peer = crate::async_runtime::block_on(server).unwrap();
-    assert_nothing_written(&mut peer);
+    mock.accept(&prompt);
+    mock.finish(&fixture, &tab, &session);
 }
 
 #[test]
 fn a_command_waits_for_the_turn_even_when_the_agent_takes_input_into_it() {
     let (fixture, tab, peer, _cleanup) = runtime_fixture_turn_scoped(SOURCE);
     let svc = &fixture.service;
-    let (_release, _next, _server) = blocking_turn_server(peer);
-    let session = submit_busy_turn(svc, &tab);
+    let (session, mut mock) = MockTurn::start(&fixture, &tab, peer);
     session.state.lock().mid_turn_input = true;
 
     let command = hold_behind_turn(svc, &tab, "/opaque-command");
@@ -683,7 +596,12 @@ fn a_command_waits_for_the_turn_even_when_the_agent_takes_input_into_it() {
             .as_deref(),
         Some(turn_requests::ACTIVE_TURN_HOLD)
     );
-    assert_eq!(queued(svc, &tab), [command.send_id]);
+    assert_eq!(queued(svc, &tab), [command.send_id.clone()]);
+    mock.end_busy();
+    let prompt = mock.next();
+    assert_eq!(prompt["params"]["sendId"], command.send_id);
+    mock.accept(&prompt);
+    mock.finish(&fixture, &tab, &session);
 }
 
 fn persist_trace(
@@ -846,8 +764,9 @@ fn digest_and_abandoned_claim_traces_distinguish_zero_write_release_from_postwri
 }
 
 #[test]
-fn begin_digest_breaks_at_requeued_after_stop_to_preserve_fifo_while_folding_adjacent_envelopes() {
-    // Part 1: [env1, m_requeued, env2] must NOT skip m_requeued to fold env2 ahead of it.
+fn begin_digest_keeps_owner_and_envelope_classes_separate_while_folding_each_class() {
+    // Part 1: [env1, m_requeued, env2] never mixes owner text and agent envelopes in one frame;
+    // the owner message runs first and the envelopes batch together in their own arrival order.
     let (fixture, tab, peer, _cleanup) = runtime_fixture_turn_scoped(SOURCE);
     let svc = &fixture.service;
     svc.bind_user_send_owner();
@@ -888,21 +807,21 @@ fn begin_digest_breaks_at_requeued_after_stop_to_preserve_fifo_while_folding_adj
     );
     assert!(queued[1].requeued_after_stop);
 
-    let (env1_id, mr_id, env2_id) = (
-        env1.send_id.clone(),
-        m_requeued.send_id.clone(),
-        env2.send_id.clone(),
-    );
+    let (env1_id, mr_id) = (env1.send_id.clone(), m_requeued.send_id.clone());
+    mock_turn::track_turn_tasks(&fixture);
     let server = crate::async_runtime::spawn(async move {
         let mut peer = BufReader::new(peer);
         let mut seen = Vec::new();
-        for idx in 1..=3 {
+        for idx in 1..=2 {
             let mut line = String::new();
             let bytes = tokio::time::timeout(Duration::from_secs(5), peer.read_line(&mut line))
                 .await
-                .unwrap_or_else(|_| panic!("timed out waiting for FIFO submit #{idx}"))
+                .unwrap_or_else(|_| panic!("timed out waiting for mixed-class submit #{idx}"))
                 .unwrap();
-            assert!(bytes > 0, "unexpected peer EOF before FIFO submit #{idx}");
+            assert!(
+                bytes > 0,
+                "unexpected peer EOF before mixed-class submit #{idx}"
+            );
             let req: Value = serde_json::from_str(&line).unwrap();
             seen.push((
                 req["params"]["sendId"].as_str().unwrap().to_owned(),
@@ -921,18 +840,17 @@ fn begin_digest_breaks_at_requeued_after_stop_to_preserve_fifo_while_folding_adj
     let (mut peer, seen) = crate::async_runtime::block_on(async {
         tokio::time::timeout(Duration::from_secs(5), server)
             .await
-            .expect("timed out waiting for FIFO drain server")
+            .expect("timed out waiting for mixed-class drain server")
             .unwrap()
     });
-    await_owner_idle(&fixture, &tab);
-    assert_eq!(
-        seen,
-        vec![
-            (env1_id, env1_text.to_owned()),
-            (mr_id, "requeued person".to_owned()),
-            (env2_id, env2_text.to_owned()),
-        ]
-    );
+    mock_turn::settle_turn_tasks(&fixture, &tab, &session);
+    assert_eq!(seen.len(), 2);
+    assert_eq!(seen[0], (mr_id, "requeued person".to_owned()));
+    assert_eq!(seen[1].0, env1_id);
+    assert!(!seen[1].1.contains("requeued person"));
+    let first_pos = seen[1].1.find("first envelope").expect("env1 in digest");
+    let second_pos = seen[1].1.find("second envelope").expect("env2 in digest");
+    assert!(first_pos < second_pos);
     assert!(matches!(
         Pin::new(&mut peer).poll_fill_buf(&mut Context::from_waker(Waker::noop())),
         Poll::Pending
@@ -971,6 +889,7 @@ fn digest_head_row_survives_sync_active_turn_so_member_is_not_shown_twice() {
         Some("runtime-envelope:cli-2"),
     );
 
+    mock_turn::track_turn_tasks(&fixture);
     let server = crate::async_runtime::spawn(async move {
         let mut peer = BufReader::new(peer);
         let mut line = String::new();
@@ -995,7 +914,7 @@ fn digest_head_row_survives_sync_active_turn_so_member_is_not_shown_twice() {
             .expect("timed out waiting for digest server")
             .unwrap()
     });
-    await_owner_idle(&fixture, &tab);
+    mock_turn::settle_turn_tasks(&fixture, &tab, &session);
     assert_eq!(req["params"]["sendId"], head.send_id);
     assert!(req["params"]["text"]
         .as_str()
@@ -1036,4 +955,182 @@ fn digest_budget_respects_provider_max_message_bytes() {
         digest_budget_bytes(Some(DIGEST_BUDGET_BYTES * 2)),
         DIGEST_BUDGET_BYTES
     );
+}
+
+#[test]
+fn owner_digest_combines_requeued_and_unwritten_input_with_media_in_admission_order() {
+    use crate::service::messenger::WorkOrigin;
+    use crate::service::pending_delivery_payloads::user_sends::continuity::WithdrawnRequeue;
+
+    let (fixture, tab, _peer, _cleanup) =
+        super::super::engine::test_support::runtime_fixture_with(SOURCE);
+    let svc = &fixture.service;
+    svc.bind_user_send_owner();
+    let store = &svc.pending_delivery_payloads.user_sends;
+    let session = engine::for_tab(&tab).unwrap();
+    let context = session.context.lock().clone();
+    let thread = context.thread_id.as_deref().unwrap();
+    let admit_owner = |text| {
+        let reservation = store
+            .reserve(svc.user_send_authority(&tab).unwrap(), None, || {
+                svc.chat_send_ledger.reserve_identity()
+            })
+            .unwrap();
+        let record = store
+            .admit_with_follow_up_deferred_with_origin(
+                &reservation,
+                text,
+                text,
+                None,
+                None,
+                false,
+                false,
+                WorkOrigin::DirectOwner,
+            )
+            .unwrap();
+        svc.chat_send_ledger.admit_user(&record);
+        record
+    };
+    let first = r#"opaque first <domios type="attachment" kind="image" path="/images/a.png" />"#;
+    let next = r#"opaque second <domios type="attachment" kind="voice" path="/audio/b.wav" />"#;
+    let head = admit_owner(first);
+    let member = admit_owner(next);
+    let admissions = super::super::events::StopAdmissions::capture(
+        store.records(&tab).unwrap(),
+        &context.binding_nonce,
+    );
+    session.maps.lock().mark_stop_batch(&context, admissions);
+    let later = admit_owner("opaque later");
+    assert!(store.claim(&head, Some(thread)).unwrap());
+    store.finish_handoff(&head, false).unwrap();
+    let WithdrawnRequeue::PersonNextTurn(head) = store
+        .commit_withdrawn_requeue(&tab, &head.send_id, &context.binding_nonce)
+        .unwrap()
+    else {
+        panic!("proven unread owner input must rejoin the queue");
+    };
+    assert!(store.claim(&head, Some(thread)).unwrap());
+    let digest = begin_digest(svc, &tab, &session, &head, first, &context).unwrap();
+    assert_eq!(digest.input.work_origin(), WorkOrigin::DirectOwner);
+    assert_eq!(digest.members.len(), 1);
+    assert_eq!(digest.members[0].0.send_id, member.send_id);
+    let input = super::super::transport::runtime_input(&digest.input).unwrap();
+    assert!(input.text.find(first).unwrap() < input.text.find(next).unwrap());
+    assert!(input.attachments.is_empty());
+    let displayed_head = session.maps.lock().written_input_row(
+        &head.send_id,
+        thread,
+        &input.text,
+        &input.attachments,
+    );
+    assert_eq!(displayed_head.content, first);
+    assert!(displayed_head.attachments.is_none());
+    assert_eq!(queued(svc, &tab), [later.send_id]);
+}
+
+#[test]
+fn owner_digest_live_cache_and_serialized_events_keep_quoted_frames_literal_while_routed_keeps_card(
+) {
+    use crate::service::messenger::WorkOrigin;
+    use codeterm_wire::envelope::ENVELOPE_GRAMMAR_VERSION;
+
+    let (fixture, tab, _peer, _cleanup) = runtime_fixture_turn_scoped(SOURCE);
+    let svc = &fixture.service;
+    svc.bind_user_send_owner();
+    let store = &svc.pending_delivery_payloads.user_sends;
+    let session = engine::for_tab(&tab).unwrap();
+    let context = session.context.lock().clone();
+    let thread = context.thread_id.as_deref().unwrap();
+    let admit_owner = |text: &str| {
+        let reservation = store
+            .reserve(svc.user_send_authority(&tab).unwrap(), None, || {
+                svc.chat_send_ledger.reserve_identity()
+            })
+            .unwrap();
+        let record = store
+            .admit_with_follow_up_deferred_with_origin(
+                &reservation,
+                text,
+                text,
+                None,
+                None,
+                false,
+                false,
+                WorkOrigin::DirectOwner,
+            )
+            .unwrap();
+        svc.chat_send_ledger.admit_user(&record);
+        record
+    };
+
+    let frame_only = r#"<domios from="tab" label="Peer" tab="a1b2c3d4">frame-only</domios>"#;
+    let preface_own_line = "Include this marker too. The quoted example is literal owner text:\n<domios from=\"tab\" label=\"Peer\" tab=\"a1b2c3d4\">example</domios>";
+    let head = admit_owner(frame_only);
+    let member = admit_owner(preface_own_line);
+    assert!(store.claim(&head, Some(thread)).unwrap());
+
+    let digest = begin_digest(svc, &tab, &session, &head, frame_only, &context).unwrap();
+    let input = super::super::transport::runtime_input(&digest.input).unwrap();
+    let mut head_row = session.maps.lock().written_input_row(
+        &head.send_id,
+        thread,
+        &input.text,
+        &input.attachments,
+    );
+    head_row.id = super::super::events::RuntimeMaps::written_input_id(thread, &head.send_id);
+    session.cache.lock().reconcile(head_row);
+    finish_digest(svc, &tab, &session, digest, false, Ok(()));
+
+    // Exact live-cache reload path (`runtime_stored::start_runtime` reads `session.cache.tail(200)`
+    // and normalizes each row with `ChatMsg::with_segments` before serializing `tab-chat-msg`).
+    let emitted: Vec<serde_json::Value> = session
+        .cache
+        .lock()
+        .tail(200)
+        .into_iter()
+        .map(|row| serde_json::to_value(row.with_segments()).unwrap())
+        .collect();
+    for (id, expected_text) in [
+        (&head.send_id, frame_only),
+        (&member.send_id, preface_own_line),
+    ] {
+        let row = emitted
+            .iter()
+            .find(|row| row["id"].as_str() == Some(id.as_str()))
+            .expect("owner batch row in live cache");
+        assert_eq!(row["type"], "user");
+        assert_eq!(row["content"], expected_text);
+        assert!(row.get("inboundKind").is_none());
+        assert_eq!(row["segmentsVersion"], ENVELOPE_GRAMMAR_VERSION);
+        assert_eq!(
+            row["segments"],
+            serde_json::json!([{ "type": "text", "text": expected_text }])
+        );
+    }
+
+    // Genuine host-framed routed batch keeps its sender card (`inboundKind` and `fromLabel`).
+    let (fixture2, tab2, _peer2, _cleanup2) = runtime_fixture_turn_scoped(SOURCE);
+    let svc2 = &fixture2.service;
+    svc2.bind_user_send_owner();
+    let store2 = &svc2.pending_delivery_payloads.user_sends;
+    let session2 = engine::for_tab(&tab2).unwrap();
+    let context2 = session2.context.lock().clone();
+    let thread2 = context2.thread_id.as_deref().unwrap();
+    let wire_one = r#"<domios from="tab" label="Peer" tab="a1b2c3d4">real peer one</domios>"#;
+    let wire_two = r#"<domios from="tab" label="Peer" tab="a1b2c3d4">real peer two</domios>"#;
+    let routed_head = admit_with_token(svc2, &tab2, wire_one, Some("runtime-envelope:tab-1"));
+    let routed_member = admit_with_token(svc2, &tab2, wire_two, Some("runtime-envelope:tab-2"));
+    assert!(store2.claim(&routed_head, Some(thread2)).unwrap());
+    let routed_digest =
+        begin_digest(svc2, &tab2, &session2, &routed_head, wire_one, &context2).unwrap();
+    finish_digest(svc2, &tab2, &session2, routed_digest, false, Ok(()));
+    let routed_row = session2
+        .cache
+        .lock()
+        .get(&routed_member.send_id)
+        .expect("routed member row in live cache")
+        .clone()
+        .with_segments();
+    assert_eq!(routed_row.inbound_kind.as_deref(), Some("tab"));
+    assert_eq!(routed_row.from_label.as_deref(), Some("Peer"));
 }

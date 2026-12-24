@@ -1,7 +1,11 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { askPerson, newRequestId, worksOn } from "./askPerson.mjs";
 import { claudeExecutable } from "./environment.mjs";
 import { buildPermissionRequestParams, parsePermissionReply } from "./permissionRequest.mjs";
 import { buildPlanApprovalRequest, isPlanApproval, parsePlanReply } from "./planMode.mjs";
+import { teardownQueryHandle } from "./queryLifecycle.mjs";
 import {
   MAX_PENDING_REQUESTS,
   RPC_ERROR,
@@ -72,7 +76,61 @@ function matchesToolRule(rule, toolName, input) {
   return cmd === pattern;
 }
 
-export function evaluateToolPermissionPolicy({ toolName, input, session, toolUseID }) {
+export function attachmentStagingReadDirs() {
+  const tmp = os.tmpdir();
+  return [
+    path.join(tmp, "codeterm-chat"),
+    path.join(tmp, "codeterm-images"),
+    path.join(tmp, "codeterm-files"),
+  ];
+}
+
+function realpathSafe(target) {
+  try {
+    const resolved = typeof fs.realpathSync.native === "function"
+      ? fs.realpathSync.native(target)
+      : fs.realpathSync(target);
+    return process.platform === "win32" ? resolved.replace(/^\\\\\?\\/, "") : resolved;
+  } catch {
+    return null;
+  }
+}
+
+function isPathInsideDir(candidate, dir) {
+  if (typeof candidate !== "string" || !candidate.trim() || candidate.includes("\0")) return false;
+  if (typeof dir !== "string" || !dir.trim()) return false;
+  const trimmed = candidate.trim();
+  if (trimmed.startsWith("\\\\") || trimmed.startsWith("//")) return false;
+  if (/(?:^|[\\/])\.\.(?:[\\/]|$)/.test(trimmed)) return false;
+  if (!path.isAbsolute(trimmed)) return false;
+  const realFile = realpathSafe(trimmed);
+  const realDir = realpathSafe(dir);
+  if (realFile === null || realDir === null) return false;
+  if (process.platform === "win32") {
+    const fileLower = realFile.toLowerCase();
+    const dirLower = realDir.toLowerCase();
+    if (path.win32.parse(fileLower).root !== path.win32.parse(dirLower).root) return false;
+    const rel = path.win32.relative(dirLower, fileLower);
+    return rel !== "" && !rel.startsWith("..") && !path.win32.isAbsolute(rel);
+  }
+  const rel = path.relative(realDir, realFile);
+  return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
+}
+
+export function isAttachmentStagingRead(toolName, input, stagingDirs = attachmentStagingReadDirs()) {
+  if (toolName !== "Read") return false;
+  const filePath = typeof input?.file_path === "string" ? input.file_path.trim() : "";
+  if (!filePath) return false;
+  return stagingDirs.some((dir) => isPathInsideDir(filePath, dir));
+}
+
+export function evaluateToolPermissionPolicy({
+  toolName,
+  input,
+  session,
+  toolUseID,
+  stagingDirs = attachmentStagingReadDirs(),
+}) {
   // Interactive domain prompts are never auto-answered by any allow rule or permission mode.
   if (toolName === "AskUserQuestion") {
     return null;
@@ -102,6 +160,14 @@ export function evaluateToolPermissionPolicy({ toolName, input, session, toolUse
         ...(toolUseID ? { toolUseID } : {}),
       };
     }
+  }
+
+  if (allowed.length === 0 && isAttachmentStagingRead(toolName, input, stagingDirs)) {
+    return {
+      behavior: "allow",
+      updatedInput: input && typeof input === "object" ? input : {},
+      ...(toolUseID ? { toolUseID } : {}),
+    };
   }
 
   if (session?.permissionMode === "bypassPermissions" && session?.allowDangerouslySkipPermissions === true) {
@@ -233,18 +299,23 @@ export function parseQuestionReply(result, error, { input, questions, toolUseID 
 }
 
 export function createCanUseToolHandler(ports) {
-  const { turnId, getSession, pendingControls, secrets, onModeChosen = () => {} } = ports;
+  const { turnId, getSession, pendingControls, secrets, onModeChosen = () => {}, stagingDirs } = ports;
+  const effectiveStagingDirs = stagingDirs ?? attachmentStagingReadDirs();
   return async (toolName, input, options) => {
     const toolUseID = typeof options?.toolUseID === "string" ? options.toolUseID : undefined;
     if (toolName !== "AskUserQuestion") {
+      const session = getSession();
       const immediate = evaluateToolPermissionPolicy({
         toolName,
         input,
-        session: getSession(),
+        session,
         toolUseID,
+        stagingDirs: effectiveStagingDirs,
       });
-      // An action Auto mode could not check needs a person, so no standing rule allows it.
-      if (immediate && !(options?.autoModeUnchecked === true && immediate.behavior === "allow")) return immediate;
+      const stagingRead = (Array.isArray(session?.allowedTools) ? session.allowedTools.length === 0 : true)
+        && isAttachmentStagingRead(toolName, input, effectiveStagingDirs);
+      // An action Auto mode could not check needs a person, except read-only staging attachments.
+      if (immediate && !(options?.autoModeUnchecked === true && immediate.behavior === "allow" && !stagingRead)) return immediate;
     }
 
     if (pendingControls.size >= MAX_PENDING_REQUESTS) {
@@ -520,7 +591,10 @@ export function buildTurnQueryOptions({
     includePartialMessages: true,
     ...(promptSuggestionsEnabled ? { promptSuggestions: true } : {}),
     thinking: { type: "adaptive", display: "summarized" },
-    settings: { showThinkingSummaries: true },
+    settings: {
+      showThinkingSummaries: true,
+      ...(scopedEnv?.CLAUDE_CODE_ARTIFACT === "1" ? { enableArtifact: true } : {}),
+    },
     settingsDelivery: "argv",
     ...claudeExecutable(executablePath),
     env: scopedEnv,
@@ -1004,14 +1078,17 @@ export async function probeQueryAccountAndCommands({
   hasCachedCommands,
   setCommands,
   setModels,
+  signal,
 }) {
+  signal?.throwIfAborted();
+  const wait = (promise, label) => withTimeout(promise, timeoutMs, label, signal);
   if (activeQuery) {
     const info = typeof activeQuery.accountInfo === "function"
-      ? await withTimeout(activeQuery.accountInfo(), timeoutMs, "Query.accountInfo")
+      ? await wait(activeQuery.accountInfo(), "Query.accountInfo")
       : null;
     if (typeof activeQuery.supportedCommands === "function") {
       try {
-        const cmds = await withTimeout(activeQuery.supportedCommands(), timeoutMs, "Query.supportedCommands");
+        const cmds = await wait(activeQuery.supportedCommands(), "Query.supportedCommands");
         const normalized = normalizeCommandsList(cmds);
         if (normalized.length > 0) setCommands(normalized);
       } catch {
@@ -1020,7 +1097,8 @@ export async function probeQueryAccountAndCommands({
     }
     if (typeof activeQuery.supportedModels === "function") {
       try {
-        setModels(await withTimeout(activeQuery.supportedModels(), timeoutMs, "Query.supportedModels"));
+        signal?.throwIfAborted();
+        setModels(await wait(activeQuery.supportedModels(), "Query.supportedModels"));
       } catch {
         // Keep the models known so far.
       }
@@ -1029,26 +1107,29 @@ export async function probeQueryAccountAndCommands({
   }
 
   const controller = new AbortController();
-  const probeQuery = sdk.query({
-    prompt: emptyPromptStream(controller.signal),
-    options: {
-      cwd,
-      persistSession: false,
-      ...claudeExecutable(executablePath),
-      env: scopedEnv,
-      abortController: controller,
-    },
-  });
+  const abort = () => controller.abort(signal.reason);
+  signal?.addEventListener("abort", abort, { once: true });
+  let probeQuery;
   try {
+    probeQuery = sdk.query({
+      prompt: emptyPromptStream(controller.signal),
+      options: {
+        cwd,
+        persistSession: false,
+        ...claudeExecutable(executablePath),
+        env: scopedEnv,
+        abortController: controller,
+      },
+    });
     if (typeof probeQuery?.initializationResult === "function") {
-      const init = await withTimeout(probeQuery.initializationResult(), timeoutMs, "Query.initializationResult");
+      const init = await wait(probeQuery.initializationResult(), "Query.initializationResult");
       const normalized = normalizeCommandsList(init?.commands);
       if (normalized.length > 0) setCommands(normalized);
       setModels(init?.models);
     }
     if (typeof probeQuery?.supportedCommands === "function" && !hasCachedCommands()) {
       try {
-        const cmds = await withTimeout(probeQuery.supportedCommands(), timeoutMs, "Query.supportedCommands");
+        const cmds = await wait(probeQuery.supportedCommands(), "Query.supportedCommands");
         const normalized = normalizeCommandsList(cmds);
         if (normalized.length > 0) setCommands(normalized);
       } catch {
@@ -1056,18 +1137,14 @@ export async function probeQueryAccountAndCommands({
       }
     }
     if (typeof probeQuery?.accountInfo === "function") {
-      return await withTimeout(probeQuery.accountInfo(), timeoutMs, "Query.accountInfo");
+      signal?.throwIfAborted();
+      return await wait(probeQuery.accountInfo(), "Query.accountInfo");
     }
     return null;
   } finally {
+    signal?.removeEventListener("abort", abort);
     controller.abort();
-    if (typeof probeQuery?.close === "function") {
-      try {
-        await probeQuery.close();
-      } catch {
-        // Bounded probe teardown ignores late close errors.
-      }
-    }
+    await teardownQueryHandle(null, probeQuery);
   }
 }
 

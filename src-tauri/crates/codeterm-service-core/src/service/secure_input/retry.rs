@@ -63,6 +63,8 @@ impl SecureInputRegistry {
                 awaiting_owner_start: false,
                 owner_start_methods: None,
                 vault_destination: source.vault_destination,
+                vault_access_managed_by_backend: !source.allow_agent_access_toggle
+                    && source.default_agent_access,
             },
             now,
         )?;

@@ -1,5 +1,5 @@
 import type { NormalizedChatMessage } from "./types";
-import { retainRoutedPresentation } from "./routedPresentation";
+import { isRoutedInput, retainRoutedPresentation } from "./routedPresentation";
 import { timestampMs } from "./time";
 
 export type ReconcileMode = "delta" | "snapshot";
@@ -104,9 +104,13 @@ export function reconcileRow<T extends NormalizedChatMessage>(
       : previous;
   }
   const updated = retainRoutedPresentation(previous, incoming);
-  const base = updated.timestamp == null && previous.timestamp != null
-    ? { ...updated, timestamp: previous.timestamp }
-    : updated;
+  const recordedRoute = mode === "delta" && sameAuthority && isRoutedInput(previous) && updated.type === "user"
+    && previous.sourceRecord != null && updated.sourceRecord == null;
+  const base = recordedRoute
+    ? { ...updated, sourceRecord: previous.sourceRecord, timestamp: previous.timestamp ?? updated.timestamp }
+    : updated.timestamp == null && previous.timestamp != null
+      ? { ...updated, timestamp: previous.timestamp }
+      : updated;
   if (
     mode === "delta"
     && sameAuthority

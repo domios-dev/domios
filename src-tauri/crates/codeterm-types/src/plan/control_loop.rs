@@ -71,6 +71,7 @@ pub enum CuratorFailure {
     OrchestratorUnbound,
     LaunchFailed,
     ConsecutiveFailures,
+    ScheduleCreateFailed,
 }
 impl CuratorFailure {
     pub fn as_str(self) -> &'static str {
@@ -82,6 +83,53 @@ impl CuratorFailure {
             Self::OrchestratorUnbound => "orchestrator_unbound",
             Self::LaunchFailed => "launch_failed",
             Self::ConsecutiveFailures => "consecutive_failures",
+            Self::ScheduleCreateFailed => "schedule_create_failed",
+        }
+    }
+
+    pub fn description(self, cause: Option<&str>) -> String {
+        let cause = cause.map(str::trim).filter(|text| !text.is_empty());
+        match self {
+            Self::ProviderUnavailable => "Orchestrator provider is unavailable".into(),
+            Self::MirrorUnavailable => "Orchestrator provider or model is unknown".into(),
+            Self::ProfileUnavailable => match cause {
+                Some(detail) => format!("Curator launch profile is unavailable: {detail}"),
+                None => "Curator launch profile is unavailable".into(),
+            },
+            Self::OrchestratorAbsent => "Orchestrator tab is missing".into(),
+            Self::OrchestratorUnbound => "Orchestrator is not connected".into(),
+            Self::LaunchFailed => match cause {
+                Some(detail) => format!("Curator failed to start: {detail}"),
+                None => "Curator failed to start".into(),
+            },
+            Self::ConsecutiveFailures => "Curator paused after repeated failures".into(),
+            Self::ScheduleCreateFailed => match cause {
+                Some(detail) => format!("Schedule could not be created: {detail}"),
+                None => "Schedule could not be created".into(),
+            },
+        }
+    }
+
+    pub fn action_hint(self) -> &'static str {
+        match self {
+            Self::ProviderUnavailable => {
+                "Switch the Orchestrator to an available provider or install the provider plugin."
+            }
+            Self::MirrorUnavailable => {
+                "Wait for the Orchestrator session to report its provider and model, or configure a Curator model."
+            }
+            Self::ProfileUnavailable => {
+                "Fix the Orchestrator launch profile or switch to an available profile."
+            }
+            Self::OrchestratorAbsent => "Attach or start an Orchestrator tab for this plan.",
+            Self::OrchestratorUnbound => {
+                "Wait for the Orchestrator session to connect, or restart the Orchestrator tab."
+            }
+            Self::LaunchFailed => "Check the Orchestrator provider and retry with Run now.",
+            Self::ConsecutiveFailures => "Inspect the last round error and retry with Run now.",
+            Self::ScheduleCreateFailed => {
+                "Ensure the Team has a workspace and scheduler access, then retry."
+            }
         }
     }
 }
@@ -105,6 +153,53 @@ pub enum CuratorSuspension {
     WaitingOnHuman,
     /// The Team registers no curator manager with a schedule, so it has no Curator rounds.
     NoCurator,
+    /// The plan is still in planning mode and has not been approved yet.
+    NotApproved,
+    /// The plan is not bound to an active Team.
+    NoTeam,
+}
+impl CuratorSuspension {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::RemindersDisabled => "reminders_disabled",
+            Self::Paused => "paused",
+            Self::Complete => "complete",
+            Self::WaitingOnHuman => "waiting_on_human",
+            Self::NoCurator => "no_curator",
+            Self::NotApproved => "not_approved",
+            Self::NoTeam => "no_team",
+        }
+    }
+
+    pub fn description(self, question: Option<&str>) -> String {
+        let question = question.map(str::trim).filter(|text| !text.is_empty());
+        match self {
+            Self::RemindersDisabled => "Plan reminders are disabled in Settings > Agents".into(),
+            Self::Paused => "No rounds or reminders while the plan is paused".into(),
+            Self::Complete => "Plan complete: no rounds or reminders".into(),
+            Self::WaitingOnHuman => match question {
+                Some(label) => format!("Waiting for your answer: {label}"),
+                None => "Waiting for your answer: no rounds or reminders".into(),
+            },
+            Self::NoCurator => "Team has no Curator role".into(),
+            Self::NotApproved => "Plan is not approved yet".into(),
+            Self::NoTeam => "Plan has no Team".into(),
+        }
+    }
+
+    pub fn action_hint(self) -> &'static str {
+        match self {
+            Self::RemindersDisabled => "Enable Plan reminders in Settings > Agents.",
+            Self::Paused => "Resume the plan to restart Curator rounds.",
+            Self::Complete => "Reopen the plan if further Curator rounds are needed.",
+            Self::WaitingOnHuman => "Answer or resolve the pending question in Notifications.",
+            Self::NoCurator => {
+                "Add a scheduled Curator role to this Team or switch oversight to Heartbeat."
+            }
+            Self::NotApproved => "Approve the plan to start Curator rounds.",
+            Self::NoTeam => "Bind the plan to a Team before starting Curator rounds.",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq, ts_rs::TS)]
@@ -254,6 +349,14 @@ pub struct ControlLoop {
     pub last_round: Option<CuratorRound>,
     pub fallback_reason: Option<CuratorFailure>,
     pub suspended_reason: Option<CuratorSuspension>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub schedule_error: Option<String>,
+    /// Daemon-computed explanation when an enabled Curator has no scheduled round or is in fallback;
+    /// projected on read and never persisted.
+    #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub status_reason: Option<String>,
     /// Projected from `curator_round` strides by readers; storage never supplies it.
     #[serde(skip_deserializing)]
     pub counts_7d: CuratorCounts,

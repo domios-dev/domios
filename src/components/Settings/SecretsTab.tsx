@@ -891,7 +891,7 @@ function LocalSecretsTab({
             ) : (
               <div className="space-y-2">
                 {items.map((it) => {
-                  const hideSwitch = it.always_owner_only === true || it.owner === "system";
+                  const hideSwitch = it.agent_usable === undefined || it.always_owner_only === true || it.owner === "system";
                   const agentUsable = it.always_owner_only !== true && it.agent_usable !== false;
                   const busy = Boolean(togglingItems[it.item_id]);
                   return (

@@ -380,7 +380,7 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
     { kind: "notification", method: "context/updated", params: { threadId: "sess-1", used_tokens: 1500, window_tokens: 200000 } },
     { kind: "notification", method: "cache/updated", params: { threadId: "sess-1", contextTokens: 1500, ageMs: 40, ttlMs: 3600000 } },
     { kind: "notification", method: "cache/updated", params: { threadId: "sess-1", contextTokens: 1600, ageMs: 0 } },
-    { kind: "notification", method: "rateLimits/updated", params: { threadId: "sess-1", rateLimits: [{ window: "primary", usedPercent: 35, windowMinutes: 300 }] } },
+    { kind: "notification", method: "rateLimits/updated", params: { threadId: "sess-1", source: "plan", rateLimits: [{ window: "primary", usedPercent: 35, windowMinutes: 300 }] } },
   ]);
   assert.ok(!promptReduced.events.some((e) => e.kind === "prompt" && e.requestId === "spoof"));
   const permEvent = promptReduced.events.find((e) => e.kind === "prompt" && e.requestId === "perm-1");
@@ -397,7 +397,10 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
     { kind: "promptCache", threadId: "sess-1", contextTokens: 1500, ageMs: 40, ttlMs: 3600000 },
     { kind: "promptCache", threadId: "sess-1", contextTokens: 1600, ageMs: 0 },
   ]);
-  assert.ok(promptReduced.events.some((e) => e.kind === "rateLimits" && e.rateLimits[0].usedPercent === 35));
+  assert.deepEqual(promptReduced.events.find((e) => e.kind === "rateLimits"), {
+    kind: "rateLimits", threadId: "sess-1", source: "plan",
+    rateLimits: [{ window: "primary", usedPercent: 35, windowMinutes: 300 }],
+  });
 
   // Answer produces RuntimeAction::Reply for both permission and AskUserQuestion and rejects foreign question keys.
   const permAnsPlan = runtimePlan(
@@ -851,6 +854,43 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
     },
   );
   assert.equal(invalidUnavailable.kind, "refused");
+}
+
+// 9. Turnless interrupt is permitted while compaction is active for the exact binding and refused once it settles.
+{
+  const bound = makeCtx({ threadId: "sess-cmp-stop", tabId: "tab-cmp-stop", bindingNonce: "nonce-cmp", epoch: 3 });
+  assert.throws(
+    () => runtimePlan(bound, { kind: "interrupt", threadId: "sess-cmp-stop" }),
+    "turnless interrupt is refused when idle with no active compaction",
+  );
+  const compactOp = { kind: "control" as const, threadId: "sess-cmp-stop", action: "compact", value: { typed: false } };
+  const compactPlan = runtimePlan(bound, compactOp);
+  assert.equal(compactPlan.action.kind, "request");
+  assert.equal(compactPlan.action.call.method, "session/compact");
+
+  const interruptPlan = runtimePlan(bound, { kind: "interrupt", threadId: "sess-cmp-stop" });
+  assert.equal(interruptPlan.action.kind, "request");
+  assert.equal(interruptPlan.action.call.method, "turn/interrupt");
+  assert.deepEqual(interruptPlan.action.call.params, { threadId: "sess-cmp-stop" });
+
+  // Foreign binding nonce or epoch cannot piggyback on the active compaction.
+  assert.throws(
+    () => runtimePlan({ ...bound, bindingNonce: "other-nonce" }, { kind: "interrupt", threadId: "sess-cmp-stop" }),
+  );
+  assert.throws(
+    () => runtimePlan({ ...bound, epoch: 4 }, { kind: "interrupt", threadId: "sess-cmp-stop" }),
+  );
+
+  // Settling compaction (ok or error) clears the active compaction allowance.
+  const settled = runtimeResponse(bound, compactOp, compactPlan.state, {
+    kind: "error",
+    error: { code: -32003, message: "Compaction was stopped." },
+  });
+  assert.equal(settled.kind, "refused");
+  assert.throws(
+    () => runtimePlan(bound, { kind: "interrupt", threadId: "sess-cmp-stop" }),
+    "turnless interrupt is refused again once compaction ends",
+  );
 }
 
 // Only a proven absence reports a missing thread; an empty or unreadable transcript does not.

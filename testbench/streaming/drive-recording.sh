@@ -9,7 +9,7 @@ source "$REPO_ROOT/evals/_lib/lib.sh"
 TAB="${1:?usage: drive-recording.sh <tab-id> <label> [questions.json] }"
 PROVIDER="${2:?usage: drive-recording.sh <tab-id> <label> [questions.json] }"
 QUESTIONS="${3:-$REPO_ROOT/testbench/streaming/questions.json}"
-OUT_DIR="$REPO_ROOT/captures/streaming/$PROVIDER"
+OUT_DIR="$REPO_ROOT/testbench/streaming/captures/$PROVIDER"
 CAST_PATH="$OUT_DIR/session.cast"
 mkdir -p "$OUT_DIR"
 CAPTURE_ACTIVE=0

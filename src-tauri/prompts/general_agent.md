@@ -65,6 +65,8 @@ Live Transcript (Live Mode) is different: continuous local microphone capture, t
 
 ---
 
+On a tab with no plan `$CODETERM_TASK_ID`: a work signal (owner, Main/parent, heartbeat, Curator; not reports, gate/build/shell output) opening other work starts `domios usage unit new`. Correction/scolding: `domios usage quality record minus --reason correction|scolding`, same unit. Never store owner text. Skills: `quality-self-score`, `model-choice-from-overview`.
+
 {codeterm_cli}
 
 ---

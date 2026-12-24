@@ -396,19 +396,21 @@ pub fn context(
 }
 
 pub fn usage(svc: &ServiceContext, session: &Session, usage: TokenUsage, at: u64) {
-    if let (Some(used), Some(window)) = (usage.used_tokens, usage.window_tokens) {
-        context(
-            svc,
-            session,
-            used,
-            window,
-            usage.compaction_threshold_tokens,
-            usage.cost_micros,
-        );
-    }
+    let ctx_update = usage
+        .used_tokens
+        .zip(usage.window_tokens)
+        .map(|(used, window)| (used, window, usage.compaction_threshold_tokens));
     let context = session.context.lock().clone();
     if let Some(thread_id) = &context.thread_id {
-        svc.record_kpi_runtime_usage(&context.tab_id, &session.provider, thread_id, &usage, at);
+        let turn_started_at_ms = session.state.lock().active_turn_started_at_ms;
+        svc.record_kpi_runtime_usage(
+            &context.tab_id,
+            &session.provider,
+            thread_id,
+            &usage,
+            at,
+            turn_started_at_ms,
+        );
     }
     if !publishes_usage(svc, session) {
         return;
@@ -425,6 +427,9 @@ pub fn usage(svc: &ServiceContext, session: &Session, usage: TokenUsage, at: u64
     } else {
         usage
     };
+    if let Some((used, window, threshold)) = ctx_update {
+        self::context(svc, session, used, window, threshold, projected.cost_micros);
+    }
     let mut readings = USAGE.lock();
     let reading = projection(
         &mut readings,
@@ -451,6 +456,7 @@ pub async fn rate_limits(
     svc: &ServiceContext,
     session: &Session,
     limits: Vec<RuntimeRateLimit>,
+    source: Option<codeterm_plugin::agent_runtime::RuntimeQuotaSource>,
     resets: Option<codeterm_plugin::agent_runtime::ResetCredits>,
     account_credits: Option<RuntimeAccountCredits>,
     at: u64,
@@ -461,28 +467,25 @@ pub async fn rate_limits(
     let supported = super::reset_credits::supported(session).await;
     let context = session.context.lock().clone();
     let account = selected_account(session);
-    let reported = rate_sample(&session.provider, &limits, at);
-    let merged = {
-        let mut readings = USAGE.lock();
-        let reading = projection(
-            &mut readings,
-            &session.provider,
-            &context,
-            account.as_deref(),
-        );
-        limits::merge(reading.rate_limits.clone(), limits.clone(), at)
-            .map_err(|error| RuntimeFailure::InvalidFrame(error.message))?
-    };
-    let mut sample = rate_sample(&session.provider, &merged.value, at);
+    let observed = limits::merge(None, limits.clone(), at)
+        .map_err(|error| RuntimeFailure::InvalidFrame(error.message))?;
+    let mut sample = rate_sample(&session.provider, &observed.value, at);
     sample.account_id = account.clone();
-    sample.session_resets_at_ms = reported.session_resets_at_ms;
-    sample.weekly_resets_at_ms = reported.weekly_resets_at_ms;
+    let source = match source {
+        Some(codeterm_plugin::agent_runtime::RuntimeQuotaSource::Plan) => {
+            codeterm_usage::store::UsageSource::Plan
+        }
+        Some(codeterm_plugin::agent_runtime::RuntimeQuotaSource::Turn) => {
+            codeterm_usage::store::UsageSource::Turn
+        }
+        None => codeterm_usage::store::UsageSource::Runtime,
+    };
     let store = svc.usage_store.clone();
-    let snapshot_id = if limits.is_empty() || merged.value.is_empty() {
+    let snapshot_id = if observed.value.is_empty() {
         None
     } else {
         Some(
-            tokio::task::spawn_blocking(move || store.insert_runtime_snapshot(&sample))
+            tokio::task::spawn_blocking(move || store.insert_snapshot_from(&sample, source))
                 .await
                 .map_err(|error| RuntimeFailure::HookFailed(error.to_string()))?
                 .map_err(RuntimeFailure::HookFailed)?,

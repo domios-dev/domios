@@ -1,13 +1,15 @@
 use std::time::Duration;
 
 use crate::secrets::{
-    SaveRequest, SecretError, SecretRef, SecretStore, SecretString as VaultSecretString,
-    SecretValue,
+    snapshot_store, SaveRequest, SecretError, SecretRef, SecretStore,
+    SecretString as VaultSecretString, SecretValue,
 };
 use crate::service::agent_runtime::login::SecretString;
 use crate::service::ServiceContext;
 
-use super::protected_slots::{is_always_owner_only_vault_slot, is_system_vault_slot};
+use super::protected_slots::{
+    is_always_owner_only_vault_slot, is_system_vault_slot, supports_vault_slot_agent_access,
+};
 use super::retry::CODE_ALREADY_EXISTS;
 use super::{
     emit_secrets_changed, scrub_secret, SecureInputDeliveryResult, SecureInputStatus,
@@ -38,6 +40,7 @@ fn some_if_nonempty(s: &str) -> Option<String> {
 /// omitted, and notifying Settings > Secrets immediately on success.
 pub async fn save_vault_secret(
     svc: &ServiceContext,
+    store: &dyn SecretStore,
     input: VaultSaveInput,
 ) -> Result<SecretRef, SecretError> {
     if crate::startup::is_telegram_host_secret_slot(&input.name) {
@@ -61,7 +64,6 @@ pub async fn save_vault_secret(
     let organization = input.organization.or(default_org);
     let collection = input.collection.or(default_coll);
 
-    let store = svc.secrets.read().await.clone();
     let req = SaveRequest {
         name: input.name,
         value: input.value,
@@ -152,12 +154,21 @@ pub(super) async fn deliver_vault_slot(
     allow_agent_access: bool,
     value: SecretString,
 ) -> SecureInputDeliveryResult {
-    let effective_allow = allow_agent_access && !is_system_vault_slot(name);
-    let was_protected = svc.secure_input().is_protected_vault_slot(name);
+    let store = snapshot_store(&svc.secrets).await;
+    let manage_access = supports_vault_slot_agent_access(store.id());
+    let system_slot = is_system_vault_slot(name);
+    if !manage_access && !system_slot && !allow_agent_access {
+        return SecureInputDeliveryResult::refused(
+            "Bitwarden entries are available to agents. Request a new secure input to save this key.",
+        );
+    }
+    let effective_allow = allow_agent_access && !system_slot;
+    let protect_on_save = manage_access && !effective_allow;
+    let was_protected = manage_access && svc.secure_input().is_protected_vault_slot(name);
     // Persist protection before saving whenever the owner chose protected (or the slot is reserved)
     // so even an uncertain write cannot be revealed, overwritten, or deleted by agents.
     // Fail closed if protection cannot be recorded: refuse before writing anything to the vault.
-    if !effective_allow && !is_always_owner_only_vault_slot(name) {
+    if protect_on_save && !is_always_owner_only_vault_slot(name) {
         if let Err(err) = svc.secure_input().try_mark_protected_vault_slot(name) {
             return SecureInputDeliveryResult::refused(format!(
                 "Domios could not record protection for this secret, so nothing was saved ({err})."
@@ -169,6 +180,7 @@ pub(super) async fn deliver_vault_slot(
         let expected = value.as_str().trim().to_owned();
         let save_outcome = save_vault_secret(
             svc,
+            &*store,
             VaultSaveInput {
                 name: name.to_owned(),
                 value: VaultSecretString::from(value.as_str().to_owned()),
@@ -223,7 +235,7 @@ pub(super) async fn deliver_vault_slot(
     };
     let save_outcome = tokio::time::timeout(
         Duration::from_secs(VAULT_SAVE_TIMEOUT_SECS),
-        save_vault_secret(svc, save_input),
+        save_vault_secret(svc, &*store, save_input),
     )
     .await;
     let saved_ref = match save_outcome {
@@ -233,7 +245,7 @@ pub(super) async fn deliver_vault_slot(
             );
         }
         Ok(Err(error)) => {
-            if !effective_allow && !was_protected && is_definite_prewrite_failure(&error) {
+            if protect_on_save && !was_protected && is_definite_prewrite_failure(&error) {
                 svc.secure_input().unmark_protected_vault_slot(name);
             }
             return save_failed(name, error, value.as_str());
@@ -241,7 +253,6 @@ pub(super) async fn deliver_vault_slot(
         Ok(Ok(saved_ref)) => saved_ref,
     };
 
-    let store = svc.secrets.read().await.clone();
     let check = tokio::time::timeout(
         Duration::from_secs(VAULT_SAVE_TIMEOUT_SECS),
         verify_vault_readback(&*store, &saved_ref.item_id, name, value.as_str()),
@@ -265,7 +276,7 @@ pub(super) async fn deliver_vault_slot(
             SecureInputDeliveryResult::delivered_vault(effective_allow)
         }
         Ok(ReadbackCheck::Empty) => {
-            if !effective_allow && !was_protected {
+            if protect_on_save && !was_protected {
                 svc.secure_input().unmark_protected_vault_slot(name);
             }
             SecureInputDeliveryResult::refused(

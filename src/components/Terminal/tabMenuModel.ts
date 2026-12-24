@@ -22,7 +22,7 @@ import {
 } from "./tabSessionActions";
 import { TELEGRAM_THREAD_LABELS, telegramThreadHint, type TelegramThreadMenuState } from "./telegramThreadActions";
 import type { DockMoveDirection, SurfaceWindowMode } from "../Apps/surfaceWindowModel";
-import { liveMcpVisible } from "./mcpModel";
+import { mcpVisible } from "./mcpModel";
 
 export type TabMenuSurface = "sidebar" | "header";
 
@@ -673,7 +673,7 @@ export function buildTabMenu(input: TabMenuInput): TabMenuEntry[] {
   if (plugins) entries.push(plugins);
   if (
     input.canOpenMcpServers
-    && liveMcpVisible(input.descriptor?.agent_runtime, tab)
+    && mcpVisible(input.descriptor?.agent_runtime, tab)
     && !tab.remote_peer_id
     && !tab.ownership
     && !tab.neighbor_authority

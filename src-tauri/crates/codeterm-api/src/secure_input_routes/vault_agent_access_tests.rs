@@ -83,6 +83,93 @@ async fn setup_mock_store(state: &AppState) {
     *state.svc.secrets.write().await = store;
 }
 
+struct SyncedBitwardenFixture;
+
+impl codeterm_service_core::secrets::js_backend::PluginCalls for SyncedBitwardenFixture {
+    fn has_method(&self, method: &str) -> bool {
+        matches!(method, "secretList" | "secretGetItem")
+    }
+
+    fn call(
+        &self,
+        method: &str,
+        args: &[serde_json::Value],
+    ) -> Result<serde_json::Value, codeterm_service_core::plugin::js_runtime::VmError> {
+        let item = serde_json::json!({"item_id": "fixture-item-id", "name": "synced-fixture-key"});
+        match method {
+            "secretList" => Ok(serde_json::json!({"ok": [item]})),
+            "secretGetItem"
+                if args.first().and_then(serde_json::Value::as_str) == Some("fixture-item-id") =>
+            {
+                let mut item = item;
+                item["value"] = serde_json::json!("synthetic-fixture-value");
+                Ok(serde_json::json!({"ok": item}))
+            }
+            "secretGetItem" => Ok(serde_json::json!({"error": {"kind": "not_found"}})),
+            _ => Err(
+                codeterm_service_core::plugin::js_runtime::VmError::MissingFunction(
+                    method.to_owned(),
+                ),
+            ),
+        }
+    }
+}
+
+#[tokio::test]
+async fn bitwarden_entries_ignore_local_name_protection_and_have_no_switch() {
+    let (mux, tab) = MultiplexerState::new();
+    let fixture = ServiceFixture::new(mux);
+    let state = crate::test_support::app_state(&fixture);
+    state.config.lock().api.token = Some("owner-token".into());
+    let secure_input = state.svc.secure_input();
+    secure_input
+        .try_mark_protected_vault_slot("synced-fixture-key")
+        .unwrap();
+    *state.svc.secrets.write().await = Arc::new(
+        codeterm_service_core::secrets::js_backend::JsSecretBackend::new(
+            Arc::new(SyncedBitwardenFixture),
+            "bitwarden",
+            false,
+        ),
+    );
+    let agent_token = state
+        .svc
+        .frontend_pty_env(Some(&tab))
+        .unwrap()
+        .remove("CODETERM_API_TOKEN")
+        .unwrap();
+    let app = test_app(state.clone());
+
+    let (status, body) = json_request(&app, "GET", "/api/secrets/items", &agent_token, None).await;
+    assert_eq!(status, StatusCode::OK);
+    let list: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(list["items"][0]["name"], "synced-fixture-key");
+    assert!(list["items"][0].get("agent_usable").is_none());
+
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        "/api/secrets/items/fixture-item-id/value",
+        &agent_token,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let entry: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(entry["name"], "synced-fixture-key");
+
+    let (status, _) = json_request(
+        &app,
+        "POST",
+        "/api/secrets/items/synced-fixture-key/agent-access",
+        "owner-token",
+        Some(serde_json::json!({"agent_usable": true})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(secure_input.is_protected_vault_slot("synced-fixture-key"));
+}
+
 #[tokio::test]
 async fn vault_request_with_switch_on_allows_local_agent_read_and_applies_defaults() {
     let (mux, tab) = MultiplexerState::new();

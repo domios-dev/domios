@@ -229,7 +229,8 @@ export async function invoke<T>(cmd: string, args?: Args, signal?: AbortSignal):
         return await recoverPreview(tabId, () => invokeTransport<T>(cmd, args), signal);
       }
       // A batch check omits refused paths silently, so it settles the index first when it can.
-      await preparePreviews(tabId).catch(() => {});
+      // `sizesOnly` only reserves media boxes: no answer is harmless, and it must not wait.
+      if (args?.sizesOnly !== true) await preparePreviews(tabId).catch(() => {});
     }
     return await invokeTransport<T>(cmd, args);
   } catch (err) {

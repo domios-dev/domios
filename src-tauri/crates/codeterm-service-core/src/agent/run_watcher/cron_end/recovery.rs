@@ -1,9 +1,11 @@
 use super::*;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::path::PathBuf;
+
+mod admission;
 
 pub(super) const MAX_OWNERS: usize = 64;
 pub(super) const MAX_SUMMARY: usize = 16 * 1024;
@@ -14,6 +16,7 @@ const MAX_JOURNAL: usize = MAX_OWNERS * MAX_RECORD + 4096;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum Phase {
     Planned,
+    Unspawned,
     Allocating,
     Provisional,
     FinishPending,
@@ -50,6 +53,12 @@ pub(super) struct Record {
     pub(super) delivery: Option<String>,
     input_bytes: Option<u64>,
     projection_digest: String,
+}
+
+impl Phase {
+    pub(super) fn outcome_unknown(self, delivery_known: impl FnOnce() -> bool) -> bool {
+        self == Self::Unknown || (self == Self::DeliveryIntent && !delivery_known())
+    }
 }
 
 impl Record {
@@ -135,6 +144,8 @@ pub(crate) struct Recovery {
     root: Option<PathBuf>,
     digest: Option<String>,
     pub(super) records: BTreeMap<(String, String), Record>,
+    abandoned: BTreeSet<(String, String)>,
+    pub(super) releasing: BTreeSet<(String, String)>,
     incident: Option<String>,
     restored: bool,
     restoring: bool,
@@ -317,6 +328,7 @@ impl Recovery {
             .save(&bytes)?;
         self.digest = Some(digest(bytes.as_bytes()));
         self.records = next;
+        self.abandoned.retain(|key| self.records.contains_key(key));
         Ok(())
     }
 }
@@ -503,6 +515,14 @@ impl super::super::RunWatcherRegistry {
         };
         let result = (|| {
             for mut record in records {
+                if record.unspawned_on_recovery() {
+                    self.settle_unspawned_cron(cron, &record)
+                        .map_err(|error| error.to_string())?;
+                    continue;
+                }
+                if self.release_curator_terminal_collision(svc, cron, &record)? {
+                    continue;
+                }
                 if record.acknowledged_uncaptured_allocation() {
                     svc.log_system_notice("Cron uncaptured allocation remains owned".into(), Some(format!("job={} run={}; effects were acknowledged, original tab identity was not durably captured; its per-job admission barrier and global capacity remain reserved and no resource close is authorized", record.job, record.run)), Some("error"));
                     continue;
@@ -511,6 +531,9 @@ impl super::super::RunWatcherRegistry {
                     continue;
                 }
                 if record.phase == Phase::Unknown {
+                    if self.release_curator_unknown_owner(svc, cron, &record)? {
+                        continue;
+                    }
                     svc.log_system_notice("Cron continuation remains unknown".into(), Some(format!("job={} run={}; original evidence retained for exact cron.cancel adjudication without replay", record.job, record.run)), Some("error"));
                     continue;
                 }
@@ -572,6 +595,8 @@ impl super::super::RunWatcherRegistry {
                 } else {
                     record.unknown_at.get_or_insert(record.phase);
                     record.phase = Phase::Unknown;
+                    let job = record.job.clone();
+                    let run = record.run.clone();
                     let detail = format!("job={} run={}; use cron.cancel on this exact job to acknowledge unknown effects without replay", record.job, record.run);
                     self.replace_cron_record(record)?;
                     svc.log_system_notice(
@@ -579,6 +604,9 @@ impl super::super::RunWatcherRegistry {
                         Some(detail),
                         Some("error"),
                     );
+                    if let Some(updated) = self.cron_record(&job, &run) {
+                        let _ = self.release_curator_unknown_owner(svc, cron, &updated)?;
+                    }
                 }
             }
             Ok(())
@@ -615,6 +643,26 @@ impl super::super::RunWatcherRegistry {
         if active || !cancelled && tab_present {
             return Ok(false);
         }
+        let curator_plan = cron
+            .lock()
+            .get(&record.job)
+            .filter(|job| job.is_plan_control_loop())
+            .map(|job| job.task.clone());
+        if let Some(plan_id) = curator_plan {
+            if admission::owner_process_alive(svc, owner) {
+                return Ok(false);
+            }
+            // Leave a snapshot-restored tab and pad intact for Curator recovery to keep note.md.
+            self.archive_cron_record(cron, &record.job, &record.run, true)?;
+            svc.log_system_notice(
+                "Interrupted cron owner released".into(),
+                Some(format!("job={} run={}; the launch ended before terminal evidence and its run is no longer active; original evidence archived without replay", record.job, record.run)),
+                Some("info"),
+            );
+            svc.events
+                .publish_internal("curator-reconcile", serde_json::json!({"plan_id": plan_id}));
+            return Ok(true);
+        }
         let Some(captured) = self.restore_journal_owner(svc, cron, record, false)? else {
             return Ok(false);
         };
@@ -636,6 +684,18 @@ impl super::super::RunWatcherRegistry {
         run: &str,
     ) -> Result<(), String> {
         self.ensure_cron_recovery(svc, cron)?;
+        let retained = self
+            .cron_recovery
+            .lock()
+            .records
+            .values()
+            .find(|record| record.job == job && record.phase == Phase::Unknown)
+            .cloned();
+        if let Some(record) = retained {
+            if !self.release_curator_terminal_collision(svc, cron, &record)? {
+                self.release_curator_unknown_owner(svc, cron, &record)?;
+            }
+        }
         let identity = key(job, run)?;
         {
             let store = cron.lock();
@@ -649,7 +709,7 @@ impl super::super::RunWatcherRegistry {
             return Err("Cron cancellation owns admission; no new occurrence was reserved".into());
         }
         if let Some(record) = recovery.records.get(&identity) {
-            return if record.phase == Phase::Planned {
+            return if record.phase == Phase::Planned && !recovery.abandoned.contains(&identity) {
                 Ok(())
             } else {
                 Err("The original launch already owns this occurrence; replacement allocation is refused".into())
@@ -689,8 +749,8 @@ impl super::super::RunWatcherRegistry {
         let record = next
             .get_mut(&identity)
             .ok_or("Cron allocation has no original reservation")?;
-        if record.phase != Phase::Planned {
-            return Err("Cron allocation already has an original owner".into());
+        if record.phase != Phase::Planned || recovery.abandoned.contains(&identity) {
+            return Err("Cron allocation reservation is no longer available".into());
         }
         record.phase = Phase::Allocating;
         record.revision = record
@@ -923,13 +983,22 @@ impl super::super::RunWatcherRegistry {
                     .into(),
             );
         }
-        if current && !captured.matches(&svc.mux.read()) && !allow_detached {
+        if current && !captured.matches_for_cleanup(&svc.mux.read()) && !allow_detached {
             return Ok(None);
         }
         self.retain_cron_cleanup(&captured, None);
-        if let (Some(nonce), Some(generation)) = (&owner.pad_nonce, &owner.pad_generation) {
-            if let Some(pad) = svc.restore_cron_pad_lease(&owner.tab, nonce, generation)? {
-                self.attach_cron_pad(&captured, pad)?;
+        let keep_curator_pad = {
+            let store = cron.lock();
+            store.run_is_cancelled(&record.job, &record.run)
+                && store
+                    .get(&record.job)
+                    .is_some_and(|job| job.is_plan_control_loop())
+        };
+        if !keep_curator_pad {
+            if let (Some(nonce), Some(generation)) = (&owner.pad_nonce, &owner.pad_generation) {
+                if let Some(pad) = svc.restore_cron_pad_lease(&owner.tab, nonce, generation)? {
+                    self.attach_cron_pad(&captured, pad)?;
+                }
             }
         }
         Ok(Some(captured))
@@ -948,17 +1017,24 @@ impl super::super::RunWatcherRegistry {
         {
             return true;
         }
-        self.cron_recovery.lock().records.values().any(|record| {
-            record.run == run
-                && (record.phase == Phase::Unknown
-                    || record.phase == Phase::DeliveryIntent
-                        && !live.as_ref().is_some_and(|finalizer| {
-                            finalizer
-                                .report
-                                .lock()
-                                .as_ref()
-                                .is_some_and(|(_, label)| !label.is_empty())
-                        }))
+        let phases: Vec<_> = self
+            .cron_recovery
+            .lock()
+            .records
+            .values()
+            .filter(|record| record.run == run)
+            .map(|record| record.phase)
+            .collect();
+        phases.into_iter().any(|phase| {
+            phase.outcome_unknown(|| {
+                live.as_ref().is_some_and(|finalizer| {
+                    finalizer
+                        .report
+                        .lock()
+                        .as_ref()
+                        .is_some_and(|(_, label)| !label.is_empty())
+                })
+            })
         })
     }
 

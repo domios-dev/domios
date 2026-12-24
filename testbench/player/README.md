@@ -14,7 +14,7 @@ python3 -m http.server 8097 --bind 127.0.0.1
 Then open:
 
 ```text
-http://127.0.0.1:8097/testbench/player/index.html?src=/testbench/replays/claude/snake_incremental_build_browser_v1-canonical-20260621-085835/timeline.json
+http://127.0.0.1:8097/testbench/player/index.html?src=/testbench/player/sample-timeline.json
 ```
 
 The player also accepts drag-and-drop of a `timeline.json` file.
@@ -26,7 +26,7 @@ pending prompt card, last input anchor, and replay quality counters.
 Use `frame=N` to open a permalink to a specific frame:
 
 ```text
-http://127.0.0.1:8097/testbench/player/index.html?src=/testbench/replays/claude/snake_incremental_build_browser_v1-canonical-20260621-085835/timeline.json&frame=7348
+http://127.0.0.1:8097/testbench/player/index.html?src=/testbench/player/sample-timeline.json&frame=0
 ```
 
 The `Copy Frame Link` button writes the current frame URL to the clipboard.

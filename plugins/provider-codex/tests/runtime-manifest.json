@@ -1,6 +1,7 @@
 {
   "agentRuntime": {
     "localImagePaths": true,
+    "mcpConfig": true,
     "hostMcp": {
       "param": "neighborReplyStdio",
       "methods": [
@@ -13,6 +14,11 @@
       "metadataDirectory": ".codex"
     },
     "storedHistory": true,
+    "holdsBusySends": true,
+    "toolBoundary": true,
+    "midTurnInput": true,
+    "midTurnReply": "queued",
+    "asyncCompaction": true,
     "runtime": "stdio-jsonrpc",
     "runtimeModes": [
       {

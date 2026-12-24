@@ -1,15 +1,19 @@
-import { appShortcutBinding, type AppShortcutBindings } from "../appShortcuts";
+import { appShortcutBinding, type AppShortcutAction, type AppShortcutBindings } from "../appShortcuts";
 import type { ComposerMention, MentionQuery } from "../composerMentions";
 import { formatBindingCaps, isMac } from "../keybindings";
 
 export const DICTATION_ACTION = "action:dictation";
 export const SCREENSHOT_ACTION = "action:screenshot";
+export const SCREEN_RECORDING_ACTION = "action:screen_recording";
 
 export interface ComposerActionOptions {
   /** False on web/phone browsers without getDisplayMedia so Screenshot is hidden. */
   screenshotAvailable?: boolean;
   /** True when the global screenshot hotkey could not be claimed (conflict/unsupported); leaves row right edge blank. */
   screenshotHotkeyInactive?: boolean;
+  /** True only where the native recorder exists. */
+  screenRecordingAvailable?: boolean;
+  screenRecordingHotkeyInactive?: boolean;
   /** Current user keybindings (used to show the live shortcut caps). */
   bindings?: AppShortcutBindings;
   /** Explicit platform override for tests; defaults to `isMac`. */
@@ -37,57 +41,64 @@ function dictationShortcutDisplay(bindings: AppShortcutBindings | undefined, mac
   return caps.length > 0 ? { caps } : { prefix: "Hold", caps: ["Space"] };
 }
 
-function screenshotShortcutCaps(
+function globalShortcutCaps(
+  action: AppShortcutAction,
   bindings: AppShortcutBindings | undefined,
   mac: boolean,
   inactive: boolean | undefined,
 ): string[] {
   if (inactive) return [];
-  const binding = appShortcutBinding("screenshot", bindings ?? {}, mac);
-  return formatBindingCaps(binding, mac);
+  return formatBindingCaps(appShortcutBinding(action, bindings ?? {}, mac), mac);
 }
 
 export function composerActions(query: string, options?: ComposerActionOptions): ComposerMention[] {
   const needle = query.toLowerCase();
   const mac = options?.mac ?? isMac;
   const rows: ComposerMention[] = [];
-
-  const dictationLabel = "Dictation";
-  if (dictationLabel.toLowerCase().startsWith(needle)) {
-    const shortcut = dictationShortcutDisplay(options?.bindings, mac);
+  const add = (
+    row: Pick<ComposerMention, "id" | "icon" | "label" | "description" | "shortcutPrefix" | "shortcutCaps">,
+  ) => {
+    const label = row.label.toLowerCase();
+    if (!label.startsWith(needle)) return;
     rows.push({
-      id: DICTATION_ACTION,
+      ...row,
       kind: "action",
-      icon: "mic",
-      label: dictationLabel,
-      description: "Speak into this draft",
-      shortcutPrefix: shortcut.prefix,
-      shortcutCaps: shortcut.caps,
       insertText: "",
       group: "Actions",
-      exact: needle === dictationLabel.toLowerCase(),
+      exact: needle === label,
       titlePrefix: true,
       match: 0,
     });
-  }
+  };
+
+  const shortcut = dictationShortcutDisplay(options?.bindings, mac);
+  add({
+    id: DICTATION_ACTION,
+    icon: "mic",
+    label: "Dictation",
+    description: "Speak into this draft",
+    shortcutPrefix: shortcut.prefix,
+    shortcutCaps: shortcut.caps,
+  });
 
   if (options?.screenshotAvailable !== false) {
-    const screenshotLabel = "Screenshot";
-    if (screenshotLabel.toLowerCase().startsWith(needle)) {
-      rows.push({
-        id: SCREENSHOT_ACTION,
-        kind: "action",
-        icon: "camera",
-        label: screenshotLabel,
-        description: "Capture screen or window",
-        shortcutCaps: screenshotShortcutCaps(options?.bindings, mac, options?.screenshotHotkeyInactive),
-        insertText: "",
-        group: "Actions",
-        exact: needle === screenshotLabel.toLowerCase(),
-        titlePrefix: true,
-        match: 0,
-      });
-    }
+    add({
+      id: SCREENSHOT_ACTION,
+      icon: "camera",
+      label: "Screenshot",
+      description: "Capture screen or window",
+      shortcutCaps: globalShortcutCaps("screenshot", options?.bindings, mac, options?.screenshotHotkeyInactive),
+    });
+  }
+
+  if (options?.screenRecordingAvailable) {
+    add({
+      id: SCREEN_RECORDING_ACTION,
+      icon: "video",
+      label: "Screen recording",
+      description: "Record an area or window",
+      shortcutCaps: globalShortcutCaps("screen_recording", options.bindings, mac, options.screenRecordingHotkeyInactive),
+    });
   }
 
   return rows;

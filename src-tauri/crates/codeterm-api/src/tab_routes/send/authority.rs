@@ -119,5 +119,14 @@ pub(super) fn bind_source(
             "Service push cannot claim a tab sender",
         )));
     }
+    // Another machine that names no peer to reply to has no tab here to speak as.
+    if body.source_peer.as_deref().is_none_or(str::is_empty)
+        && matches!(
+            crate::auth::caller_identity(state, headers),
+            Ok(crate::auth::CallerIdentity::Peer { .. } | crate::auth::CallerIdentity::Relayed)
+        )
+    {
+        body.source_tab = None;
+    }
     Ok(())
 }

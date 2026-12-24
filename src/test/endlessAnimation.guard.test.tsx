@@ -30,6 +30,7 @@ const ALLOWED_CSS_INFINITE: Record<string, { max: number; reason: string }> = {
   "src/components/Terminal/statusLinePicker.css": { max: 1, reason: "transient status-line apply highlight" },
   "src/components/Usage/styles.css": { max: 3, reason: "Usage popover/modal refresh and overshoot pulse" },
   "src/styles/globals.css": { max: 4, reason: "active voice pulse, transient skeleton/progress/terminal-loading" },
+  "packages/chat-ui/src/media/mediaPlaceholder.css": { max: 3, reason: "transient media loading placeholder (removed on load or failure)" },
 };
 
 const ALLOWED_TAILWIND_ANIMATE: Record<string, { max: number; reason: string }> = {

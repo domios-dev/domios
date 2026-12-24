@@ -33,7 +33,8 @@ function extent(element: HTMLElement): number {
   if (element.dataset.height) return Number(element.dataset.height);
   if (element.style.height) return Number.parseFloat(element.style.height) || 0;
   const padding = Number.parseFloat(element.style.paddingBottom) || 0;
-  return padding + Array.from(element.children).reduce((sum, child) => sum + extent(child as HTMLElement), 0);
+  return Math.max(Number.parseFloat(element.style.minHeight) || 0,
+    padding + Array.from(element.children).reduce((sum, child) => sum + extent(child as HTMLElement), 0));
 }
 
 function offset(element: HTMLElement): number {
@@ -44,7 +45,7 @@ function offset(element: HTMLElement): number {
     if (sibling === element) break;
     top += extent(sibling as HTMLElement);
   }
-  return top;
+  return top + (Number.parseFloat(element.style.transform.slice(11)) || 0);
 }
 
 // Chromium at 125%: layout in whole device pixels, CSS extents rounded, offsets fractional.
@@ -73,16 +74,19 @@ function Harness({ inset = 0 }: { inset?: number }) {
   const mountApi = useMountedChatWindow({ rows, scrollRef, active: true, followTailRef: followTail, sessionKey: SESSION });
   const contentVersion = useMemo(() => ({ rows, revision: mountApi.revision }),
     [rows, mountApi.range.start, mountApi.range.end, mountApi.revision]);
-  scrollApi = useChatScroll({ scrollRef, sessionKey: SESSION, active: true, loading: false,
+  scrollApi = useChatScroll({ scrollRef, contentRef: mountApi.contentRef, sessionKey: SESSION, active: true, loading: false,
+    reconcileDetachedLayout: mountApi.reconcileDetachedLayout, applyViewportIntent: mountApi.applyViewportIntent, readMountedAnchor: mountApi.readContentAnchor, finishLayoutGesture: mountApi.finishLayoutGesture,
     onViewportChange: mountApi.syncViewport, messageCount: rows.length, contentVersion, prependVersion: rows[0]?.msg.id, followTailRef: followTail });
   return <div data-testid="scroller" ref={(element) => { scrollRef.current = element; if (element) attachGeometry(element); }} onScroll={scrollApi.handleScroll}>
-    <div data-testid="content" style={{ paddingBottom: inset }}>
-      <div ref={mountApi.topSpacerRef} style={{ height: mountApi.range.top }} />
+    <div ref={mountApi.extentGuardRef}><div ref={mountApi.contentRef} data-testid="content" style={{ paddingBottom: inset }}>
+      <div ref={mountApi.topSpacerRef} />
+      <div ref={mountApi.rowsRef}>
       {rows.slice(mountApi.range.start, mountApi.range.end).map(({ msg, height }) => <div key={msg.id} data-chat-window-row={msg.id}>
         <div data-message-id={msg.id} data-source-message-id={msg.sourceMessageId} data-height={height}>{msg.id}</div>
       </div>)}
-      <div style={{ height: mountApi.range.bottom }} />
-    </div>
+      </div>
+      <div ref={mountApi.bottomSpacerRef} />
+    </div></div>
   </div>;
 }
 
@@ -136,7 +140,8 @@ beforeEach(() => {
   vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockImplementation(function(this: HTMLElement) { return offset(this); });
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function(this: HTMLElement) {
     const top = this === scroller() ? 0 : offset(this) - scroller().scrollTop;
-    return { top, bottom: top + extent(this), height: extent(this), left: 0, right: 800, width: 800, x: 0, y: top, toJSON: () => ({}) };
+    const height = this === scroller() ? viewportPhysical / ZOOM : extent(this);
+    return { top, bottom: top + height, height, left: 0, right: 800, width: 800, x: 0, y: top, toJSON: () => ({}) };
   });
   host = document.createElement("div");
   document.body.append(host);

@@ -10,6 +10,7 @@ import {
 } from "./remoteChatState";
 import { MuxAdmissionError, OutcomeUnknown, RetryableMuxError } from "./streamMux";
 import { TransportError } from "./transportClient";
+import { readRemoteChatStatus, recoverRemoteChatRoute, resetRemoteChatStatus, setRemoteChatFailure } from "./remoteChatStatus";
 
 const relay = (status: number, code?: string, bytesWritten?: boolean) =>
   remoteChatFailure(new PeerTabRelayError(status, "/api/mesh/relay-to", "opaque", code, bytesWritten), 1);
@@ -22,15 +23,19 @@ describe("remote chat state", () => {
     ["old protocol", relay(400, "version_unsupported"), "too-old"],
     ["protocol mismatch", relay(426, "peer_relay_protocol_mismatch"), "too-old"],
     ["signed out", relay(401), "signed-out"],
-    ["network", remoteChatFailure(new TypeError("Failed to fetch")), "unreachable"],
-    ["refused connection", remoteChatFailure(new Error("connection refused")), "unreachable"],
-    ["timeout", remoteChatFailure(new Error("request timed out")), "unreachable"],
-    ["relay 5xx", relay(503), "unreachable"],
-    ["retryable mux", remoteChatFailure(new RetryableMuxError("/api/mesh/relay-to", "Mux connection lost")), "unreachable"],
-    ["mux admission", remoteChatFailure(new MuxAdmissionError("/api/mesh/relay-to")), "unreachable"],
-    ["outcome unknown", remoteChatFailure(new OutcomeUnknown("POST", "/api/mesh/relay-to")), "unreachable"],
-    ["admission unknown", remoteChatFailure(new Error("admission_unknown: send request is still unconfirmed")), "unreachable"],
-    ["mesh disabled", remoteChatFailure(new TransportError(503, "/api/mesh/relay-to", "Mesh networking is disabled")), "unreachable"],
+    ["network", remoteChatFailure(new TypeError("Failed to fetch")), "generic"],
+    ["refused connection", remoteChatFailure(new Error("connection refused")), "generic"],
+    ["timeout", remoteChatFailure(new Error("request timed out")), "generic"],
+    ["relay 5xx", relay(503), "generic"],
+    ["late relay", relay(504, "relay_delivery_deadline_exceeded"), "generic"],
+    ["retryable mux", remoteChatFailure(new RetryableMuxError("/api/mesh/relay-to", "Mux connection lost")), "generic"],
+    ["mux admission", remoteChatFailure(new MuxAdmissionError("/api/mesh/relay-to")), "generic"],
+    ["outcome unknown", remoteChatFailure(new OutcomeUnknown("POST", "/api/mesh/relay-to")), "generic"],
+    ["admission unknown", remoteChatFailure(new Error("admission_unknown: send request is still unconfirmed")), "generic"],
+    ["mesh disabled", remoteChatFailure(new TransportError(503, "/api/mesh/relay-to", "Mesh networking is disabled")), "generic"],
+    ["missing peer route", relay(503, "peer_unroutable"), "unreachable"],
+    ["peer disconnected", relay(503, "peer_unreachable"), "unreachable"],
+    ["peer daemon connection refused", relay(502, "peer_local_api_unreachable"), "unreachable"],
     ["missing tab", relay(404), "generic"],
     ["local auth", remoteChatFailure(new Error("/api/mesh/relay-to → HTTP 401: opaque")), "generic"],
     ["unknown", relay(400), "generic"],
@@ -43,6 +48,22 @@ describe("remote chat state", () => {
     expect(remoteChatState("signed-out")).toBe("signed-out");
     expect(remoteChatState("online")).toBe(null);
     expect(remoteChatState()).toBe(null);
+  });
+  it("holds an explicit route failure through deadlines until fresh route evidence", () => {
+    const tab = "mesh:peer/tab";
+    resetRemoteChatStatus();
+    try {
+      setRemoteChatFailure(tab, relay(503, "peer_unroutable"));
+      setRemoteChatFailure(tab, remoteChatFailure(new Error("request timed out"), 2));
+      expect(readRemoteChatStatus(tab, "peer").state).toBe("unreachable");
+      recoverRemoteChatRoute(tab);
+      expect(readRemoteChatStatus(tab, "peer").state).toBe(null);
+      setRemoteChatFailure(tab, remoteChatFailure(new Error("request timed out"), 3));
+      recoverRemoteChatRoute(tab);
+      expect(readRemoteChatStatus(tab, "peer").state).toBe("generic");
+    } finally {
+      resetRemoteChatStatus();
+    }
   });
   it("only trusts evidence that no write happened", () => {
     expect(relay(504, "mesh_transport_submit_unconfirmed").neverWritten).toBe(false);

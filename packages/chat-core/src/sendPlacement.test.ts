@@ -31,6 +31,13 @@ test("later rows push two written sends up without sorting source rows", () => {
   assert.deepEqual(placePendingSends(growing, JSON.parse(JSON.stringify(sends))), placed);
 });
 
+test("equal-time owner sends keep acceptance order and delimit routed tie runs", () => {
+  const route = (id: string) => ({ ...send(id, 0), routed: true });
+  const pending = [send("owner-z", 0), route("route-z"), route("route-a"), send("owner-a", 0), route("route-0")];
+  assert.deepEqual(placePendingSends([], pending).map(item => item.id),
+    ["owner-z", "route-a", "route-z", "owner-a", "route-0"]);
+});
+
 test("absent timestamps do not fabricate placement or delivery", () => {
   const sends = [send("written", 0), { id: "held", content: "held", sentAtMs: at }];
   assert.deepEqual(placePendingSends([row("unknown"), row("later", 1000)], sends).map((item) => item.id),

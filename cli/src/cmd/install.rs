@@ -33,11 +33,61 @@ fn windows_helper_broker_script() -> &'static str {
      if ($result.ReturnValue -ne 0) { Write-Error ('Win32_Process.Create failed: ' + $result.ReturnValue); exit 1 }"
 }
 
+/// Recorded before the helper detaches, and forgotten again unless the helper actually starts.
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+struct PendingAttempt {
+    data: std::path::PathBuf,
+    launched: bool,
+}
+
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+impl Drop for PendingAttempt {
+    fn drop(&mut self) {
+        use codeterm_types::native_update::install_result;
+        if !self.launched {
+            if let Err(error) = install_result::abandon(&self.data) {
+                eprintln!("[install --from-file] WARN: could not forget the attempt: {error}");
+            }
+        }
+    }
+}
+
+/// The app that starts after the helper compares builds and reports what happened.
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+fn record_attempt(installer_path: &str, before_build: &str) -> Result<PendingAttempt, String> {
+    use codeterm_types::native_update::install_result;
+    let data = codeterm_paths::data_dir();
+    std::fs::create_dir_all(&data)
+        .map_err(|error| format!("Failed to create data directory: {error}"))?;
+    let installer = std::path::absolute(installer_path)
+        .map_err(|error| format!("Installer path unresolved: {error}"))?;
+    install_result::abandon(&data)?;
+    // Against an unnamed build every result would read as installed.
+    if before_build == "unknown" {
+        eprintln!("[install --from-file] WARN: this build has no id; the result is not reported");
+    } else {
+        install_result::begin(
+            &data,
+            &install_result::InstallAttempt {
+                before_build: before_build.to_owned(),
+                installer,
+                started_at_ms: install_result::now_ms(),
+                failure: None,
+            },
+        )?;
+    }
+    Ok(PendingAttempt {
+        data,
+        launched: false,
+    })
+}
+
 #[cfg(target_os = "windows")]
 fn windows_install_script(
     log_path: &std::path::Path,
     installer_path: &str,
     target_exe: &std::path::Path,
+    exit_code_path: &std::path::Path,
 ) -> String {
     let install_dir = target_exe
         .parent()
@@ -51,7 +101,9 @@ fn windows_install_script(
         echo [self-install] starting at %date% %time% > \"%LOG%\"\r\n\
         powershell.exe -NoProfile -NonInteractive -Command \"$p = Get-Process | Where-Object {{ $_.Path -and $_.Path.StartsWith('{install_dir}\\', 'OrdinalIgnoreCase') }}; $p | ForEach-Object {{ 'stopping ' + $_.Name + ' ' + $_.Id }}; $p | Stop-Process -Force; $p | Wait-Process -Timeout 15 -ErrorAction SilentlyContinue\" >> \"%LOG%\" 2>&1\r\n\
         echo [self-install] running installer >> \"%LOG%\"\r\n\
+        del \"{install_dir_path}\\.domios-installer-refusal.json\" 2>nul\r\n\
         \"{installer}\" /S >> \"%LOG%\" 2>&1\r\n\
+        > \"{exit_code}\" echo %errorlevel%\r\n\
         echo [self-install] installer exited %errorlevel% >> \"%LOG%\"\r\n\
         {runtime_env_scrub}\
         start \"\" \"{target}\"\r\n\
@@ -61,12 +113,21 @@ fn windows_install_script(
         installer = installer_path.replace('/', "\\"),
         target = target_exe.display(),
         runtime_env_scrub = windows_runtime_env_scrub_block(),
+        install_dir_path = target_exe
+            .parent()
+            .map(|dir| dir.display().to_string())
+            .unwrap_or_default(),
+        exit_code = exit_code_path.display(),
     )
 }
 
 // The relaunched daemon owns every continuation; the helper only swaps and relaunches.
 #[cfg(target_os = "windows")]
-pub fn run_install_from_file(installer_path: &str, json_output: bool) -> Result<(), String> {
+pub fn run_install_from_file(
+    installer_path: &str,
+    before_build: &str,
+    json_output: bool,
+) -> Result<(), String> {
     use std::io::Write;
     use std::os::windows::process::CommandExt;
 
@@ -90,7 +151,10 @@ pub fn run_install_from_file(installer_path: &str, json_output: bool) -> Result<
     let bat_path =
         std::env::temp_dir().join(format!("codeterm-self-install-{}.bat", std::process::id()));
 
-    let bat = windows_install_script(&log_path, installer_path, &target_exe);
+    let mut attempt = record_attempt(installer_path, before_build)?;
+    let exit_code_path =
+        codeterm_types::native_update::install_result::exit_code_path(&attempt.data);
+    let bat = windows_install_script(&log_path, installer_path, &target_exe, &exit_code_path);
 
     if let Err(e) = std::fs::write(&bat_path, bat) {
         return Err(format!("Failed to write self-install helper: {e}"));
@@ -127,6 +191,7 @@ pub fn run_install_from_file(installer_path: &str, json_output: bool) -> Result<
         }
         Err(e) => return Err(format!("Failed to start self-install broker: {e}")),
     };
+    attempt.launched = true;
     if !broker.stderr.is_empty() {
         eprintln!("{}", String::from_utf8_lossy(&broker.stderr).trim());
     }
@@ -143,7 +208,11 @@ pub fn run_install_from_file(installer_path: &str, json_output: bool) -> Result<
 }
 
 #[cfg(target_os = "macos")]
-pub fn run_install_from_file(installer_path: &str, json_output: bool) -> Result<(), String> {
+pub fn run_install_from_file(
+    installer_path: &str,
+    before_build: &str,
+    json_output: bool,
+) -> Result<(), String> {
     use std::io::Write;
     use std::os::unix::process::CommandExt;
 
@@ -154,25 +223,30 @@ pub fn run_install_from_file(installer_path: &str, json_output: bool) -> Result<
     let tmp = std::env::temp_dir();
     let log = tmp.join("codeterm-self-install.log");
     let script = tmp.join(format!("codeterm-self-install-{}.sh", std::process::id()));
+    let mut attempt = record_attempt(installer_path, before_build)?;
+    let exit_code = codeterm_types::native_update::install_result::exit_code_path(&attempt.data);
 
     // The old app is rm -rf'd in the body before this, so ditto never overwrites a busy Mach-O (ETXTBSY on a running binary).
+    // The installer path arrives as $1, so the shell never parses its text.
     let install_block = if installer_path.to_lowercase().ends_with(".dmg") {
         format!(
             "echo '[self-install] mounting dmg'\n\
              MP=$(mktemp -d)\n\
-             hdiutil attach -nobrowse -readonly -mountpoint \"$MP\" \"{dmg}\"\n\
+             hdiutil attach -nobrowse -readonly -mountpoint \"$MP\" \"$1\"\n\
              APP=$(ls -d \"$MP\"/*.app | head -1)\n\
              echo \"[self-install] installing $APP\"\n\
              ditto \"$APP\" /Applications/Domios.app\n\
+             echo $? > \"{exit_code}\"\n\
              hdiutil detach \"$MP\" >/dev/null 2>&1 || true\n\
              rmdir \"$MP\" 2>/dev/null || true\n",
-            dmg = installer_path,
+            exit_code = exit_code.display(),
         )
     } else {
         format!(
-            "echo '[self-install] installing {app}'\n\
-             ditto \"{app}\" /Applications/Domios.app\n",
-            app = installer_path,
+            "echo \"[self-install] installing $1\"\n\
+             ditto \"$1\" /Applications/Domios.app\n\
+             echo $? > \"{exit_code}\"\n",
+            exit_code = exit_code.display(),
         )
     };
 
@@ -217,12 +291,14 @@ pub fn run_install_from_file(installer_path: &str, json_output: bool) -> Result<
     apply_relaunch_env(&mut helper);
     helper
         .arg(&script)
+        .arg(installer_path)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .process_group(0)
         .spawn()
         .map_err(|e| format!("Failed to spawn self-install helper: {e}"))?;
+    attempt.launched = true;
     if json_output {
         crate::cmd::print::print_json(&serde_json::json!({
             "status": "helper_detached", "log": log.display().to_string()
@@ -246,6 +322,10 @@ mod tests;
 mod mac_failure_tests;
 
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-pub fn run_install_from_file(_installer_path: &str, _json_output: bool) -> Result<(), String> {
+pub fn run_install_from_file(
+    _installer_path: &str,
+    _before_build: &str,
+    _json_output: bool,
+) -> Result<(), String> {
     Err("--from-file is currently Windows/macOS-only".into())
 }

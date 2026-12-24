@@ -1,22 +1,96 @@
 use parking_lot::Mutex;
 use sha2::{Digest, Sha256};
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::SystemTime;
 
 use super::tailer::TailerHandle;
 
 const SOURCE_IDENTITY_SAMPLE_BYTES: u64 = 64;
+static BOOT_SOURCE_SALT: LazyLock<Arc<str>> =
+    LazyLock::new(|| uuid::Uuid::new_v4().simple().to_string().into());
+
+thread_local! {
+    static TEST_BOOT_SOURCE_SALT: RefCell<Option<Arc<str>>> = const { RefCell::new(None) };
+}
+
+fn current_boot_salt() -> Arc<str> {
+    TEST_BOOT_SOURCE_SALT
+        .with(|slot| slot.borrow().clone())
+        .unwrap_or_else(|| BOOT_SOURCE_SALT.clone())
+}
+
+#[doc(hidden)]
+pub fn with_boot_salt_for_test<T>(salt: &str, f: impl FnOnce() -> T) -> T {
+    struct Reset(Option<Arc<str>>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            let previous = self.0.take();
+            TEST_BOOT_SOURCE_SALT.with(|slot| *slot.borrow_mut() = previous);
+        }
+    }
+    let previous = TEST_BOOT_SOURCE_SALT.with(|slot| slot.borrow_mut().replace(salt.into()));
+    let _reset = Reset(previous);
+    f()
+}
+
+/// Stable file identity across daemon restarts (`domios-jsonl-source-v1`).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct DurableFileId(Arc<str>);
+
+impl DurableFileId {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn into_string(self) -> String {
+        self.0.to_string()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn new_for_test(id: impl Into<Arc<str>>) -> Self {
+        Self(id.into())
+    }
+}
+
+/// Per-boot file incarnation salted with this daemon's boot salt (`domios-jsonl-source-v2`).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct BootIncarnationId(Arc<str>);
+
+impl BootIncarnationId {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    pub fn as_arc(&self) -> &Arc<str> {
+        &self.0
+    }
+
+    pub fn into_string(self) -> String {
+        self.0.to_string()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn new_for_test(id: impl Into<Arc<str>>) -> Self {
+        Self(id.into())
+    }
+}
 
 /// One materialization of a tab's JSONL transcript as observed by its reader.
 /// `absence_witness` names the send capture that saw the exact path absent
 /// before this file existed, so every row read from it postdates that capture.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SourceIncarnation {
-    pub id: Arc<str>,
+    pub boot_id: BootIncarnationId,
+    pub durable_id: DurableFileId,
     pub absence_witness: Option<Arc<str>>,
 }
 
@@ -74,10 +148,17 @@ fn source_file_identity(path: &Path, held_offset: u64) -> io::Result<SourceFileI
     })
 }
 
+pub fn durable_file_identity(path: &Path) -> io::Result<DurableFileId> {
+    Ok(source_file_identity(path, 0)?.durable_file_id())
+}
+
+#[doc(hidden)]
+pub fn boot_incarnation_for_test(path: &Path, boot_salt: &str) -> io::Result<BootIncarnationId> {
+    Ok(source_file_identity(path, 0)?.boot_incarnation_id_with_salt(boot_salt))
+}
+
 impl SourceFileIdentity {
-    fn incarnation_id(&self) -> Arc<str> {
-        let mut hash = Sha256::new();
-        hash.update(b"domios-jsonl-source-v1\0");
+    fn hash_file_fields(&self, hash: &mut Sha256) {
         hash.update(self.volume.to_le_bytes());
         hash.update(self.file.to_le_bytes());
         if let Some(created) = self.created {
@@ -91,7 +172,22 @@ impl SourceFileIdentity {
             hash.update([0]);
         }
         hash.update(&self.prefix);
-        format!("{:x}", hash.finalize()).into()
+    }
+
+    fn durable_file_id(&self) -> DurableFileId {
+        let mut hash = Sha256::new();
+        hash.update(b"domios-jsonl-source-v1\0");
+        self.hash_file_fields(&mut hash);
+        DurableFileId(format!("{:x}", hash.finalize()).into())
+    }
+
+    fn boot_incarnation_id_with_salt(&self, boot_salt: &str) -> BootIncarnationId {
+        let mut hash = Sha256::new();
+        hash.update(b"domios-jsonl-source-v2\0");
+        hash.update(boot_salt.as_bytes());
+        hash.update([0]);
+        self.hash_file_fields(&mut hash);
+        BootIncarnationId(format!("{:x}", hash.finalize()).into())
     }
 }
 
@@ -150,9 +246,18 @@ fn read_identity_window(file: &mut File, start: u64, len: u64) -> io::Result<Vec
 
 /// Send captures and transcript readers stat the exact path under one lock, so
 /// an absence a capture saw always precedes the presence a reader later sees.
-#[derive(Default)]
 pub struct JsonlSource {
     state: Mutex<SourceState>,
+    boot_salt: Option<Arc<str>>,
+}
+
+impl Default for JsonlSource {
+    fn default() -> Self {
+        Self {
+            state: Mutex::default(),
+            boot_salt: TEST_BOOT_SOURCE_SALT.with(|slot| slot.borrow().clone()),
+        }
+    }
 }
 
 fn opaque_id() -> Arc<str> {
@@ -250,8 +355,10 @@ impl JsonlSource {
             || identity_changed
         {
             let absence_witness = state.pending_absence.take();
+            let boot_salt = self.boot_salt.clone().unwrap_or_else(current_boot_salt);
             state.current = Some(SourceIncarnation {
-                id: observed_identity.incarnation_id(),
+                boot_id: observed_identity.boot_incarnation_id_with_salt(&boot_salt),
+                durable_id: observed_identity.durable_file_id(),
                 absence_witness,
             });
         }
@@ -538,14 +645,18 @@ mod tests {
         std::fs::write(&path, b"first\n").unwrap();
         let first = incarnation(&source, &path);
         let rebuilt = incarnation(&JsonlSource::default(), &path);
-        assert_eq!(first.id, rebuilt.id);
+        assert_eq!(first.boot_id, rebuilt.boot_id);
+        assert_eq!(first.durable_id, rebuilt.durable_id);
         assert!(first.absence_witness.is_some());
         assert!(rebuilt.absence_witness.is_none());
         let mut file = File::options().append(true).open(&path).unwrap();
         file.write_all(b"second\n").unwrap();
         let appended = incarnation(&source, &path);
-        assert_eq!(first.id, appended.id);
-        assert_eq!(first.id, incarnation(&JsonlSource::default(), &path).id);
+        assert_eq!(first.boot_id, appended.boot_id);
+        assert_eq!(first.durable_id, appended.durable_id);
+        let after_append = incarnation(&JsonlSource::default(), &path);
+        assert_eq!(first.boot_id, after_append.boot_id);
+        assert_eq!(first.durable_id, after_append.durable_id);
     }
 
     #[test]
@@ -559,8 +670,11 @@ mod tests {
         std::fs::rename(&path, temp.path().join("retired.jsonl")).unwrap();
         std::fs::write(&path, bytes).unwrap();
         let second = incarnation(&source, &path);
-        assert_ne!(first.id, second.id);
-        assert_eq!(second.id, incarnation(&JsonlSource::default(), &path).id);
+        assert_ne!(first.boot_id, second.boot_id);
+        assert_ne!(first.durable_id, second.durable_id);
+        let after_recreate = incarnation(&JsonlSource::default(), &path);
+        assert_eq!(second.boot_id, after_recreate.boot_id);
+        assert_eq!(second.durable_id, after_recreate.durable_id);
     }
 
     #[test]
@@ -571,12 +685,35 @@ mod tests {
         let first = source_file_identity(&path, 0).unwrap();
         let second = source_file_identity(&path, 10).unwrap();
         assert_ne!(first.held_window, second.held_window);
-        assert_eq!(first.incarnation_id(), second.incarnation_id());
+        assert_eq!(first.durable_file_id(), second.durable_file_id());
+        assert_eq!(
+            first.boot_incarnation_id_with_salt("boot-a"),
+            second.boot_incarnation_id_with_salt("boot-a")
+        );
         let mut absent = first.clone();
         absent.created = None;
         let mut epoch = absent.clone();
         epoch.created = Some(std::time::UNIX_EPOCH);
-        assert_ne!(absent.incarnation_id(), epoch.incarnation_id());
+        assert_ne!(absent.durable_file_id(), epoch.durable_file_id());
+        assert_ne!(
+            absent.boot_incarnation_id_with_salt("boot-a"),
+            epoch.boot_incarnation_id_with_salt("boot-a")
+        );
+    }
+
+    #[test]
+    fn boot_incarnation_changes_across_boot_salts_while_durable_identity_stays_stable() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("session.jsonl");
+        std::fs::write(&path, b"first\nsecond\n").unwrap();
+        let first =
+            with_boot_salt_for_test("boot-a", || incarnation(&JsonlSource::default(), &path));
+        let second =
+            with_boot_salt_for_test("boot-b", || incarnation(&JsonlSource::default(), &path));
+        assert_eq!(first.durable_id, second.durable_id);
+        assert_eq!(first.durable_id, durable_file_identity(&path).unwrap());
+        assert_ne!(first.boot_id, second.boot_id);
+        assert_ne!(first.durable_id.as_str(), first.boot_id.as_str());
     }
 
     #[test]
@@ -622,7 +759,8 @@ mod tests {
             restart,
             "changed sampled bytes invalidate the held position"
         );
-        assert_ne!(first.id, second.id);
+        assert_ne!(first.boot_id, second.boot_id);
+        assert_ne!(first.durable_id, second.durable_id);
         assert_eq!(second.absence_witness, None);
     }
 

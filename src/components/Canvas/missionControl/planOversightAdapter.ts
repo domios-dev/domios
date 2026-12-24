@@ -11,6 +11,7 @@ export function planOversight(plan: Pick<Plan, "mode" | "status" | "pause_operat
     running_round: loop?.running?.number ?? null,
     last_round_at: loop?.last_round?.ended_at ?? null,
     fallback_reason: loop?.fallback_reason?.replace(/_/g, " ") ?? null,
+    status_reason: loop?.status_reason ?? null,
     paused: plan.mode === "paused",
     paused_at: pause?.paused_at ?? null,
     pause_reason: pause?.reason ?? null,

@@ -387,9 +387,7 @@ CODETERM_API_URL=http://127.0.0.1:7686 pytest tests/e2e/test_hooks.py -v
 **Windows:**
 ```bash
 ./build.sh dev --wait       # starts dev on 7686 and leaves production on 7685 alone
-bash dev.local.sh dev       # local fallback: starts dev and waits for API on 7686
-bash dev.local.sh test      # runs pytest against dev instance
-bash dev.local.sh all       # dev + wait + test
+./build.sh e2e              # runs pytest against dev instance
 ```
 
 **Remote testing:**

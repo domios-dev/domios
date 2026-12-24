@@ -54,7 +54,7 @@ function recordingHandlers(calls: AppShortcutAction[], refuse: AppShortcutAction
 
 describe("app shortcut dispatcher", () => {
   it("covers every binding the daemon config declares", () => {
-    const schema = readFileSync(resolve(process.cwd(), "src-tauri/crates/codeterm-types/src/config/schema.rs"), "utf8");
+    const schema = readFileSync(resolve(process.cwd(), "src-tauri/crates/codeterm-types/src/config/schema/keybindings.rs"), "utf8");
     const body = /pub struct KeybindingsConfig \{([\s\S]*?)\n\}/.exec(schema)?.[1] ?? "";
     const declared = [...body.matchAll(/pub (\w+): String/g)].map((match) => match[1]);
     expect(declared.length).toBeGreaterThan(0);
@@ -111,6 +111,14 @@ describe("app shortcut dispatcher", () => {
     expect(dispatchAppShortcut(event, {}, recordingHandlers(calls, ["copy"]), false)).toBeNull();
     expect(calls).toEqual(["copy"]);
     expect(event.prevented).toBe(false);
+  });
+
+  it("records the screen on Alt+5, or Cmd+5 on mac, until the person clears the chord", () => {
+    expect(resolveAppShortcut(press("Alt+5", false), {}, false)).toBe("screen_recording");
+    expect(resolveAppShortcut(press("Cmd+5", true), {}, true)).toBe("screen_recording");
+    expect(resolveAppShortcut(press("Alt+4", false), {}, false)).toBe("screenshot");
+    expect(appShortcutBinding("screen_recording", { screen_recording: "" }, false)).toBe("");
+    expect(resolveAppShortcut(press("Alt+5", false), { screen_recording: "" }, false)).toBeNull();
   });
 
   it("zooms the font size within the Settings range", () => {

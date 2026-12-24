@@ -401,7 +401,7 @@ pub fn telegram_routed(
     }
     crate::domios::DomiosFrame {
         opening_tag: crate::domios::build_opening_tag(&attrs),
-        body: body.to_string(),
+        body: crate::domios::defuse_frames(body),
         suffix: String::new(),
     }
     .to_message()

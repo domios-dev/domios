@@ -131,6 +131,9 @@ fn cron_completion_tool_reply_keeps_run_open_until_final_record_is_appended() {
         Default::default(),
     );
     plan.team_id = Some("fixture-team".into());
+    plan.control_loop.cron_id = Some(job.id.clone());
+    plan.control_loop.consecutive_failures = 3;
+    plan.control_loop.fallback_reason = Some(codeterm_types::plan::CuratorFailure::LaunchFailed);
     plan.control_loop.running = Some(CuratorRun {
         number: 1,
         started_at: 1,
@@ -158,7 +161,12 @@ fn cron_completion_tool_reply_keeps_run_open_until_final_record_is_appended() {
     assert_eq!(round.summary, "Dispatch remaining work [pl_fixture]");
     let persisted = fixture.service.plan_store.get(&plan.id).unwrap();
     assert!(persisted.control_loop.running.is_none());
+    assert_eq!(persisted.control_loop.consecutive_failures, 0);
+    assert_eq!(persisted.control_loop.fallback_reason, None);
     assert_eq!(persisted.control_loop.last_round.as_ref(), Some(&round));
+    use crate::curator::events::CuratorEventsExt;
+    fixture.service.reconcile_curator_for_test(&plan.id, 2);
+    assert!(fixture.service.mux.read().get_tab(&tab_id).is_some());
     assert_eq!(
         persisted
             .strides

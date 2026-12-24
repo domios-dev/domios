@@ -7,6 +7,42 @@ Changelog](https://keepachangelog.com/), versioning is
 This file starts at the v1.0.1 → v1.1.0 cutover; pre-v1.0.1 history
 lives in `git log` with no aggregated narrative.
 
+## [1.25.0]
+
+### Highlights
+
+- Analytics adds **Compare** for reviewing recorded task attempts across models and effort levels, plus **Advice** for running a model-choice review on demand or on a schedule. The overview records usage by tab, Team and Plan and shows when an attempt lacks enough data to compare. ([contribution](https://github.com/domios-dev/domios/pull/827))
+- Chats open at the newest page and load older messages as you scroll, including history from earlier agent sessions. Press **Home** to reach the start of the conversation and **End** to return to the latest messages.
+- Messages sent while an agent is working stay in order and can be delivered together at the next supported point in the turn. Each message still has its own bubble after reopening the chat. **Stop** keeps unread messages available for the next turn.
+- **Compact** shows its progress in chat. Claude confirms manual compaction from the active session before the chat marks it complete, and messages waiting during compaction can continue when it ends. Claude's artifact tools are available by default unless you opted out.
+- Open **MCP servers** from the chat menu to view and manage server settings for supported agents. Project servers show their settings before you confirm running them, and Claude remembers changes to its server toggles.
+- Start or stop a screen recording with **Alt+5** on Windows and Linux or **Cmd+5** on macOS. You can draw on a paused video frame with the same markup tools used for screenshots.
+- Usage history keeps track of quota resets, separates session and weekly limits, and clears stale details when a provider no longer reports them. Subscription cost estimates are labeled as API-equivalent.
+
+### Fixed
+
+- Desktop and phone chats hold your place while older history loads, images finish loading, or you expand and collapse thinking, diagnostics, and tool details. Scrolling the transcript lets you read away from the latest message, while scrolling inside a report or code block keeps the transcript's follow setting.
+- Returning to a chat on your phone restores where you were reading. Closing the expanded message editor restores the caret and keyboard focus.
+- Remote chats open with the latest messages and fetch older history in bounded pages. The chat distinguishes an unreachable computer from a tab that is no longer available.
+- Messages sent around **Compact**, after an agent switch, or while a chat was reconnecting keep their delivery state and place in the conversation. Reopened chats match saved sends to the right session, keep unresolved sends visible, and preserve attachment order.
+- If an agent exhausts its automatic restart attempts after sleep, a new message can reopen the same conversation. Agent updates can resume existing sessions, and a failed app update explains what happened and offers **Try again**.
+- A Curator round interrupted during scheduling or cleanup can settle its pending work and retry with a bounded delay.
+- **Settings > Secrets** shows per-key agent access for the built-in vault. Ordinary Bitwarden entries follow the unlocked vault's access rules, and reserved system keys stay protected.
+- Workspace Apps follow their Tab, Team, or General scope, and reverting a fork preserves the app's data. On macOS, **Cmd+Z** reaches the active app. Dragging into a detached app window uses the correct drop position.
+- Chats that switched providers load after a restart.
+- Old failed messages no longer cover the newest messages in a chat.
+- On Windows, the command-line tool updates with the app.
+- The Curator recovers after a restart.
+- Pictures and files are passed to every agent as a path, so several large screenshots fit in one message.
+- Screenshots are saved much smaller with no loss of quality.
+- The first tab you click after start stays selected.
+- Pictures that are still uploading when you press Send are no longer left out of the message.
+
+### Known issues
+
+- After a page reload, the first click on a picture may fail to open it. Click again to open it.
+- A chat may briefly show **Plugin removed** while switching providers. It recovers on its own.
+
 ## [1.24.8]
 
 ### Highlights

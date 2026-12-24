@@ -67,6 +67,8 @@ jobs:
       matrix:
         suite: [full]
     env:
+      # Linking many test binaries at once exhausts a 16 GB runner and gets it shut down.
+      CARGO_BUILD_JOBS: '2'
       # GitHub withholds secrets from fork pull requests; our hosted jobs use the private store over its public edge.
       AWS_ACCESS_KEY_ID: ${{ secrets.SCCACHE_AWS_ACCESS_KEY_ID }}
       AWS_SECRET_ACCESS_KEY: ${{ secrets.SCCACHE_AWS_SECRET_ACCESS_KEY }}
@@ -376,6 +378,13 @@ jobs:
       CODETERM_ALLOW_EXTERNAL_TARGET: '1'
       CODETERM_SCCACHE_CREDENTIAL_SOURCE: runner
     steps:
+      - name: Keep Rust intermediates off the Windows system drive
+        # Hosted C: runs out of space mid-compile; CI_TARGET_ROOT moves only final outputs.
+        if: runner.environment == 'github-hosted' && runner.os == 'Windows'
+        shell: bash
+        run: |
+          echo "CODETERM_RUST_CACHE_ROOT=$GITHUB_WORKSPACE/../ci-rust-cache" >> "$GITHUB_ENV"
+          df -h /c "$(cygpath -u "$GITHUB_WORKSPACE")"
       - name: Select runner environment
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
         env:

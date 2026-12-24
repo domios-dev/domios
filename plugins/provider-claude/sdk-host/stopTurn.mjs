@@ -7,24 +7,28 @@ import { userMessagesSince } from "./transcriptWindow.mjs";
 export function createStartingTurns() {
   const pending = new Set();
   return {
-    begin(params, sessionRef) {
+    begin(params, sessionRef, { waitingForCompaction = false } = {}) {
       const turnId = typeof params?.turnId === "string" && params.turnId.trim()
         ? params.turnId.trim()
         : `turn-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
       const sendId = typeof params?.sendId === "string" ? params.sendId : "";
       let resolveFinished;
+      let resolveStopped;
       const entry = {
-        turnId, sendId, sessionRef, stopped: false, turn: null,
+        turnId, sendId, sessionRef, stopped: false, waitingForCompaction, turn: null,
         finished: new Promise((resolve) => { resolveFinished = resolve; }),
-        done: () => { pending.delete(entry); resolveFinished(); },
+        stopSignal: new Promise((resolve) => { resolveStopped = resolve; }),
+        markStopped: () => { entry.stopped = true; resolveStopped(); },
+        done: () => { pending.delete(entry); resolveStopped(); resolveFinished(); },
       };
       pending.add(entry);
       return entry;
     },
-    stopAll() { for (const entry of pending) entry.stopped = true; },
+    hasUnblocked() { return [...pending].some((entry) => !entry.waitingForCompaction && !entry.stopped); },
+    stopAll() { for (const entry of pending) entry.markStopped(); },
     markMatching(requestedTurnId) {
       const matching = [...pending].filter((entry) => !requestedTurnId || entry.turnId === requestedTurnId);
-      for (const entry of matching) entry.stopped = true;
+      for (const entry of matching) entry.markStopped();
       return matching;
     },
     async awaitMarked(matching, getActive) {
@@ -111,11 +115,19 @@ export async function reportWithdrawn(active, receipt, { env, session, emit, isC
   }
 }
 
-export async function interruptSessionTurn({ params, getActive, startingTurns, session, cancelIdleTail, stopHost }) {
+export async function interruptSessionTurn({
+  params, getActive, getCompaction = () => null, startingTurns, session, cancelIdleTail, stopHost,
+}) {
   const requestedTurnId = typeof params?.turnId === "string" && params.turnId.trim() ? params.turnId.trim() : null;
   let active = getActive();
   const matchingStarting = startingTurns.markMatching(requestedTurnId);
   if (!active) {
+    const compaction = !requestedTurnId ? getCompaction() : null;
+    if (compaction) {
+      compaction.controller.abort("interrupted");
+      await Promise.all([compaction.done, startingTurns.awaitMarked(matchingStarting, getActive)]);
+      return { interrupted: true };
+    }
     const stopped = await startingTurns.awaitMarked(matchingStarting, getActive);
     if (!stopped) {
       if (!hasLiveBackgroundTasks(session)) cancelIdleTail();

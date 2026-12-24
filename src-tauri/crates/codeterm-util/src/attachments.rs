@@ -1,9 +1,16 @@
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 /// Default eviction: keep total bucket size under 100 MB.
 pub const DEFAULT_MAX_BYTES: u64 = 100 * 1024 * 1024;
 pub const CHAT_UPLOAD_CACHE_BYTES: u64 = 1024 * 1024 * 1024;
+/// Minimum age before a chat attachment bucket file may be evicted under size pressure.
+pub const CHAT_UPLOAD_MIN_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+/// Shared retention policy for chat attachment staging buckets (`chat`, `images`, `files`).
+pub const CHAT_ATTACHMENT_EVICTION: EvictionPolicy = EvictionPolicy::MaxBytesOlderThan {
+    max_bytes: CHAT_UPLOAD_CACHE_BYTES,
+    min_age: CHAT_UPLOAD_MIN_AGE,
+};
 
 /// Inbound chat files land here as short safe ASCII paths: `codeterm-chat/<id>.<ext>`.
 const CHAT_BUCKET: &str = "chat";
@@ -13,6 +20,8 @@ const CHAT_BUCKET: &str = "chat";
 pub enum EvictionPolicy {
     /// Keep total size under this many bytes (delete oldest first).
     MaxBytes(u64),
+    /// Keep total size under `max_bytes`, deleting oldest files only once they are older than `min_age`.
+    MaxBytesOlderThan { max_bytes: u64, min_age: Duration },
     /// Keep this many most-recent files (delete oldest first).
     MaxCount(usize),
 }
@@ -102,11 +111,7 @@ pub fn materialize_dropped_path(path: &Path) -> Result<PathBuf, String> {
         None => dir.join(id),
     };
     copy_complete_file(path, &target, CHAT_UPLOAD_CACHE_BYTES)?;
-    evict_preserving(
-        &dir,
-        EvictionPolicy::MaxBytes(CHAT_UPLOAD_CACHE_BYTES),
-        Some(&target),
-    );
+    evict_preserving(&dir, CHAT_ATTACHMENT_EVICTION, Some(&target));
     Ok(target)
 }
 
@@ -123,6 +128,42 @@ pub fn evict(dir: &Path, policy: EvictionPolicy) {
 }
 
 fn evict_preserving(dir: &Path, policy: EvictionPolicy, retained: Option<&Path>) {
+    evict_preserving_at(dir, policy, retained, SystemTime::now());
+}
+
+fn evict_by_bytes(
+    files: &[(PathBuf, u64, SystemTime)],
+    limit: u64,
+    min_age: Option<Duration>,
+    retained: Option<&Path>,
+    now: SystemTime,
+) {
+    let total: u64 = files.iter().map(|(_, sz, _)| sz).sum();
+    if total <= limit {
+        return;
+    }
+    let cutoff = min_age.and_then(|age| now.checked_sub(age));
+    let mut remaining = total;
+    for (path, sz, modified) in files {
+        if remaining <= limit {
+            break;
+        }
+        if cutoff.is_some_and(|cutoff| *modified > cutoff) {
+            break;
+        }
+        if retained != Some(path.as_path()) && std::fs::remove_file(path).is_ok() {
+            log::debug!("[attachments] evicted {} ({} bytes)", path.display(), sz);
+            remaining -= sz;
+        }
+    }
+}
+
+fn evict_preserving_at(
+    dir: &Path,
+    policy: EvictionPolicy,
+    retained: Option<&Path>,
+    now: SystemTime,
+) {
     let entries: Vec<_> = match std::fs::read_dir(dir) {
         Ok(rd) => rd.filter_map(|e| e.ok()).collect(),
         Err(_) => return,
@@ -143,21 +184,9 @@ fn evict_preserving(dir: &Path, policy: EvictionPolicy, retained: Option<&Path>)
     files.sort_by_key(|(_, _, t)| *t);
 
     match policy {
-        EvictionPolicy::MaxBytes(limit) => {
-            let total: u64 = files.iter().map(|(_, sz, _)| sz).sum();
-            if total <= limit {
-                return;
-            }
-            let mut remaining = total;
-            for (path, sz, _) in &files {
-                if remaining <= limit {
-                    break;
-                }
-                if retained != Some(path.as_path()) && std::fs::remove_file(path).is_ok() {
-                    log::debug!("[attachments] evicted {} ({} bytes)", path.display(), sz);
-                    remaining -= sz;
-                }
-            }
+        EvictionPolicy::MaxBytes(limit) => evict_by_bytes(&files, limit, None, retained, now),
+        EvictionPolicy::MaxBytesOlderThan { max_bytes, min_age } => {
+            evict_by_bytes(&files, max_bytes, Some(min_age), retained, now)
         }
         EvictionPolicy::MaxCount(limit) => {
             if files.len() <= limit {

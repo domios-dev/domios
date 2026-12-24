@@ -403,10 +403,12 @@ function BackgroundWorkRow({
 export function ComposerBackgroundWorkPanel({
   items,
   internalAgentLabel,
+  onRevealMessage,
   ...actions
 }: PanelActions & {
   items: readonly ComposerBackgroundWorkItem[];
   internalAgentLabel: string;
+  onRevealMessage?: (messageId: string) => void;
 }) {
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -420,7 +422,8 @@ export function ComposerBackgroundWorkPanel({
       ?.closest('[data-testid="tab-session-chat"]')
       ?.querySelector<HTMLElement>('[data-testid="tab-session-chat-messages"], [role="log"]')
       ?? document.querySelector<HTMLElement>('[data-testid="tab-session-chat-messages"]');
-    jumpToMessage(surface, messageId);
+    if (onRevealMessage && surface?.hasAttribute("data-chat-viewport")) onRevealMessage(messageId);
+    else jumpToMessage(surface, messageId);
   };
 
   return (

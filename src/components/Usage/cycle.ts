@@ -86,23 +86,17 @@ export function buildWeekBuckets(
   cycleStart: number,
   cycleEnd: number,
   projection: BucketProjection | null,
+  now = Date.now(),
 ): Bucket[] {
-  const now = Date.now();
   const todayStart = localStartOfDay(now);
-  const dayStart = localStartOfDay(cycleStart);
-
-  const actualByDay = new Map<number, number | null>();
-  if (projection?.dayActuals) {
-    for (const a of projection.dayActuals) {
-      actualByDay.set(localStartOfDay(a.day_start_ms), a.pct);
-    }
-  } else {
-    fallbackDeltas(rows, cycleEnd, dayStart, todayStart, actualByDay);
-  }
+  const days = weekDayWindows(cycleStart, cycleEnd);
+  const actualByDay = new Map(
+    (projection?.dayActuals ?? weeklyActuals(rows, days, cycleStart, cycleEnd, now).dayActuals)
+      .map((day) => [day.day_start_ms, day.pct]),
+  );
 
   const buckets: Bucket[] = [];
-  for (let d = dayStart; d < cycleEnd; d += DAY) {
-    const dayEnd = d + DAY;
+  for (const { start: d, end: dayEnd } of days) {
     const label = new Date(d).toLocaleDateString(undefined, { weekday: "short" });
     const isToday = d === todayStart;
     const isFuture = d > todayStart;
@@ -119,6 +113,8 @@ export function buildWeekBuckets(
       isFuture,
     });
   }
+
+  if (!projection && !buckets.some((bucket) => bucket.pct != null)) return buckets;
 
   const dayBaseline = (b: Bucket): number => {
     if (!projection) return 0;
@@ -168,39 +164,66 @@ export function buildWeekBuckets(
   return buckets;
 }
 
-// Mirrors backend day_delta_for_window — used until the projection lands.
-function fallbackDeltas(
-  rows: UsageSnapshot[],
-  cycleEnd: number,
-  dayStart: number,
-  todayStart: number,
-  out: Map<number, number | null>,
-) {
-  const cycleRows = rows
-    .filter((r) => r.parsed_ok && r.weekly_pct != null)
-    .filter((r) => r.weekly_resets_at == null || sameReset(r.weekly_resets_at, cycleEnd))
-    .sort((a, b) => a.captured_at - b.captured_at);
-  const MAX_BRIDGE_GAP_MS = 2 * 60 * 60 * 1000;
-  for (let d = dayStart; d < cycleEnd; d += DAY) {
-    if (d > todayStart) break;
-    const dayEnd = d + DAY;
-    const inDay = cycleRows.filter((r) => r.captured_at >= d && r.captured_at < dayEnd);
-    if (inDay.length === 0) {
-      out.set(d, null);
-      continue;
-    }
-    let total = 0;
-    const prevBefore = cycleRows.filter((r) => r.captured_at < d).pop();
-    if (prevBefore && d - prevBefore.captured_at <= MAX_BRIDGE_GAP_MS) {
-      const first = inDay[0].weekly_pct!;
-      if (prevBefore.weekly_pct! <= first) total += first - prevBefore.weekly_pct!;
-    }
-    for (let i = 1; i < inDay.length; i++) {
-      const delta = inDay[i].weekly_pct! - inDay[i - 1].weekly_pct!;
-      if (delta > 0) total += delta;
-    }
-    out.set(d, total);
+export interface WeekDayWindow {
+  start: number;
+  end: number;
+}
+
+export function weekDayWindows(cycleStart: number, cycleEnd: number): WeekDayWindow[] {
+  const days: WeekDayWindow[] = [];
+  for (let start = localStartOfDay(cycleStart); start < cycleEnd;) {
+    const next = new Date(start);
+    next.setDate(next.getDate() + 1);
+    next.setHours(0, 0, 0, 0);
+    const end = Math.min(next.getTime(), cycleEnd);
+    days.push({ start, end });
+    start = end;
   }
+  return days;
+}
+
+export function hasQuotaSample(row: UsageSnapshot): boolean {
+  return row.parsed_ok && (Number.isFinite(row.session_pct) || Number.isFinite(row.weekly_pct));
+}
+
+type WeeklySample = Pick<UsageSnapshot, "captured_at" | "parsed_ok" | "weekly_pct" | "weekly_resets_at">;
+
+export function weeklyActuals(
+  rows: WeeklySample[],
+  days: WeekDayWindow[],
+  cycleStart: number,
+  cycleEnd: number,
+  now: number,
+): { currentPct: number | null; dayActuals: DayActualInput[] } {
+  const samples = rows
+    .filter((row) => row.parsed_ok && Number.isFinite(row.weekly_pct)
+      && row.captured_at >= cycleStart && row.captured_at < cycleEnd && row.captured_at <= now)
+    .sort((a, b) => a.captured_at - b.captured_at);
+  const midnightBridge = 2 * 60 * 60 * 1000;
+  let peak: number | null = null;
+  let previousAt: number | null = null;
+  let index = 0;
+  let observedReset: number | null = null;
+  const dayActuals = days.map((day) => {
+    let pct: number | null = null;
+    while (index < samples.length && samples[index].captured_at < day.end) {
+      const row = samples[index++];
+      observedReset = row.weekly_resets_at ?? observedReset;
+      if ((row.weekly_resets_at != null && !sameReset(row.weekly_resets_at, cycleEnd))
+        || (observedReset != null && !sameReset(observedReset, cycleEnd) && row.captured_at < observedReset)) {
+        continue;
+      }
+      const value = Math.max(0, Math.min(100, row.weekly_pct!));
+      const before = peak ?? value;
+      const next = Math.max(before, value);
+      const attributable: boolean = pct != null || (previousAt != null && row.captured_at - previousAt <= midnightBridge);
+      pct = (pct ?? 0) + (attributable ? next - before : 0);
+      peak = next;
+      previousAt = row.captured_at;
+    }
+    return { day_start_ms: day.start, pct };
+  });
+  return { currentPct: peak, dayActuals };
 }
 
 export function buildMonthBuckets(rows: UsageSnapshot[], now: number): Bucket[] {
@@ -292,19 +315,29 @@ export function zeroExpiredResets(snap: UsageSnapshot, nowMs: number): UsageSnap
   return next;
 }
 
-export function activeWeeklyCycle(rows: UsageSnapshot[]): { start: number; end: number } {
-  const now = Date.now();
-  // ended" and future-day buckets would render off the chart's right edge.
-  const withReset = rows.find(
-    (r) => r.weekly_resets_at != null && r.weekly_resets_at > now,
-  );
-  if (withReset && withReset.weekly_resets_at != null) {
-    const end = withReset.weekly_resets_at;
-    const start = end - 7 * DAY;
-    return { start, end };
+export function activeWeeklyCycle(rows: UsageSnapshot[], now = Date.now()): { start: number; end: number } {
+  const resets = rows
+    .filter((row) => row.parsed_ok && Number.isFinite(row.weekly_pct)
+      && row.weekly_resets_at != null && row.captured_at <= now && row.captured_at >= now - 8 * DAY)
+    .sort((a, b) => b.captured_at - a.captured_at || b.id - a.id)
+    .map((row) => row.weekly_resets_at!);
+  const newestReset = resets[0];
+  let latestReset = newestReset;
+  for (const reset of resets) {
+    if (!sameReset(reset, newestReset)) break;
+    latestReset = reset;
   }
-  const d = new Date(now);
-  const dayOfWeek = (d.getDay() + 6) % 7;
-  const start = localStartOfDay(now - dayOfWeek * DAY);
-  return { start, end: start + 7 * DAY };
+  const week = 7 * DAY;
+  if (latestReset != null) {
+    const start = latestReset > now
+      ? latestReset - week
+      : latestReset + Math.floor((now - latestReset) / week) * week;
+    return { start, end: start + week };
+  }
+  const start = new Date(localStartOfDay(now));
+  start.setDate(start.getDate() - (start.getDay() + 6) % 7);
+  const end = new Date(start);
+  end.setDate(end.getDate() + 7);
+  end.setHours(0, 0, 0, 0);
+  return { start: start.getTime(), end: end.getTime() };
 }

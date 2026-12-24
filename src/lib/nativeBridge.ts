@@ -1,5 +1,6 @@
 import type { TransportClient } from "./transportClient";
 import { handleNeighborLink } from "./notificationActions";
+import type { NativeRecordingUpdate } from "./screenshot/recordingModel";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -20,6 +21,15 @@ export type FileDropEvent =
   | { type: "enter" | "drop"; paths: string[]; position: { x: number; y: number } }
   | { type: "over"; position: { x: number; y: number } }
   | { type: "leave" };
+
+export function nativeDropPositionToClient(
+  position: { x: number; y: number },
+  isPhysical: boolean,
+  devicePixelRatio: number,
+): { x: number; y: number } {
+  if (!isPhysical || !Number.isFinite(devicePixelRatio) || devicePixelRatio <= 0) return position;
+  return { x: position.x / devicePixelRatio, y: position.y / devicePixelRatio };
+}
 
 export type NativeOutputFlowUpdate =
   | { action: "rendered"; tab_id: string; pty_id: string; attachment: string; offset: number; attach: boolean }
@@ -57,7 +67,7 @@ export interface NativeBridge {
   updater: {
     check(force?: boolean, channel?: string, retireErrorRevision?: string | null): Promise<unknown>;
     status(): Promise<unknown>;
-    install(channel?: string): Promise<{ status: string }>;
+    install(channel?: string, retry?: boolean): Promise<{ status: string }>;
   } | undefined;
   deepLinks: { subscribe(handler: (urls: string[]) => void): Promise<NativeUnsubscribe> } | undefined;
   /** `.team` packages the OS opened Domios with, delivered once each, including one waiting from before the subscription. */
@@ -73,7 +83,8 @@ export interface NativeBridge {
     viewportHeight: number;
   }) => Promise<number[]>;
   screenshot: {
-    begin(args: { tabId: string | null; hideDomios: boolean; fromGlobalHotkey: boolean }): Promise<
+    /** `record` turns the confirmed selection into a screen recording instead of a still. */
+    begin(args: { tabId: string | null; hideDomios: boolean; fromGlobalHotkey: boolean; record?: boolean }): Promise<
       | { kind: "overlay"; sessionId: string }
       | { kind: "captured"; path: string }
       | { kind: "cancelled" }
@@ -99,6 +110,12 @@ export interface NativeBridge {
     onSessionStart(handler: (payload: { sessionId: string; assignments: Array<{ slot: number; monitorId: string }> }) => void): Promise<NativeUnsubscribe>;
     onReveal(handler: (payload: { sessionId: string }) => void): Promise<NativeUnsubscribe>;
     onClear(handler: (payload: { sessionId?: string }) => void): Promise<NativeUnsubscribe>;
+  } | undefined;
+  screenRecording: {
+    stop(args: { discard: boolean }): Promise<void>;
+    setGlobalHotkey(shortcut: string): Promise<{ status: "ok" | "disabled" | "conflict" | "unsupported" | "error"; shortcut: string; message: string | null }>;
+    onGlobalHotkey(handler: () => void): Promise<NativeUnsubscribe>;
+    onState(handler: (update: NativeRecordingUpdate) => void): Promise<NativeUnsubscribe>;
   } | undefined;
   screenCapture: { capture(): Promise<MediaStream> } | undefined;
   fileDrop: { subscribe(handler: (event: FileDropEvent) => void): Promise<NativeUnsubscribe> } | undefined;
@@ -152,10 +169,21 @@ function nativeEventFanout<T>(name: string, register: (emit: (value: T) => void)
 }
 
 export function createNativeBridge(native: boolean = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window, platform = typeof navigator === "undefined" ? "" : navigator.platform): NativeBridge {
-  const outputFlowEnabled = native && !platform.startsWith("Win");
+  const isWindows = platform?.startsWith("Win") ?? false;
+  const outputFlowEnabled = native && !isWindows;
   const unavailable = (name: string): never => { throw new NativeCapabilityUnavailable(name); };
   const terminalFocus = nativeEventFanout<boolean>("terminal focus", emit => getCurrentWindow().onFocusChanged(event => emit(event.payload)));
-  const fileDrop = nativeEventFanout<FileDropEvent>("file drop", (emit) => getCurrentWebview().onDragDropEvent((event) => emit(event.payload)));
+  const fileDrop = nativeEventFanout<FileDropEvent>("file drop", (emit) =>
+    getCurrentWebview().onDragDropEvent(({ payload }) => {
+      if (payload.type === "leave") {
+        emit(payload);
+        return;
+      }
+      // Wry reports physical pixels on WebView2 and logical coordinates on AppKit and GTK.
+      const position = nativeDropPositionToClient(payload.position, isWindows, window.devicePixelRatio);
+      emit({ ...payload, position });
+    }),
+  );
   const resizeStart = nativeEventFanout<void>("resize", (emit) => listen("terminal-window-resize-start", () => emit()));
   const resizeCommit = nativeEventFanout<void>("resize", (emit) => listen("terminal-window-resize-commit", () => emit()));
   const clipboard = () => {
@@ -250,7 +278,7 @@ export function createNativeBridge(native: boolean = typeof window !== "undefine
     updater: native ? {
       check: (force = false, channel?: string, retireErrorRevision?: string | null) => invoke("check_for_update", { force, channel, retireErrorRevision }),
       status: () => invoke("get_update_status"),
-      install: (channel?: string) => invoke("install_app_update", { channel }),
+      install: (channel?: string, retry?: boolean) => invoke("install_app_update", retry ? { channel, retry } : { channel }),
     } : undefined,
     deepLinks: undefined,
     openedTeamFiles: native ? {
@@ -287,6 +315,12 @@ export function createNativeBridge(native: boolean = typeof window !== "undefine
       onSessionStart: (handler) => listen<{ sessionId: string; assignments: Array<{ slot: number; monitorId: string }> }>("screenshot-session-start", (event) => handler(event.payload)),
       onReveal: (handler) => listen<{ sessionId: string }>("screenshot-reveal", (event) => handler(event.payload)),
       onClear: (handler) => listen<{ sessionId?: string }>("screenshot-clear", (event) => handler(event.payload ?? {})),
+    } : undefined,
+    screenRecording: native ? {
+      stop: (args) => invoke("screen_record_stop", args),
+      setGlobalHotkey: (shortcut) => invoke("screen_record_set_global_hotkey", { shortcut }),
+      onGlobalHotkey: (handler) => listen("screen-record-global-hotkey", () => handler()),
+      onState: (handler) => listen<NativeRecordingUpdate>("screen-record-state", (event) => handler(event.payload)),
     } : undefined,
     screenCapture: typeof globalThis.navigator?.mediaDevices?.getDisplayMedia === "function" ? {
       capture: () => navigator.mediaDevices.getDisplayMedia({ video: true }),

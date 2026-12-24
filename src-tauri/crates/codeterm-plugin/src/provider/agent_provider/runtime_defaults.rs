@@ -53,6 +53,14 @@ macro_rules! agent_provider_runtime_defaults {
             None
         }
 
+        /// Reads or edits the harness's own MCP settings; `None` when it has no such export.
+        fn mcp_config(
+            &self,
+            _request: &serde_json::Value,
+        ) -> Option<Result<serde_json::Value, String>> {
+            None
+        }
+
         fn runtime_stored_history_available(&self, _cwd: &str, _session_id: &str) -> bool {
             self.agent_runtime()
                 .is_some_and(|runtime| runtime.stored_history)

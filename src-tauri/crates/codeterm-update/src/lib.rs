@@ -20,6 +20,7 @@ pub mod single_flight;
 pub mod update_state;
 
 pub use channel::Channel;
+pub use codeterm_types::native_update::install_result;
 pub use manifest::Manifest;
 pub use update_state::{InstallMethod, UpdatePhase, UpdateState};
 

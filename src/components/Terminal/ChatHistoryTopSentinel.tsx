@@ -11,12 +11,13 @@ import {
   type HistorySentinelController,
   type HistorySentinelObserverFactory,
 } from "./chatHistorySentinelModel";
+import { chatNativeScrollTop, isProgrammaticScrollWrite } from "./chatViewport";
 import { chatScrollKeyDirection } from "./chatScrollGesture";
 
 /** Wheel events further apart than this belong to different gestures; momentum sends them every frame. */
 const WHEEL_GESTURE_GAP_MS = 150;
 
-export type ChatHistoryLoadSource = "sentinel" | "manual";
+export type ChatHistoryLoadSource = "sentinel" | "scroll" | "manual";
 
 export interface ChatHistoryTopSentinelProps {
   scrollRef: RefObject<HTMLDivElement | null>;
@@ -35,6 +36,7 @@ export interface ChatHistoryTopSentinelProps {
   progressLabel?: string;
   sessionKey: string;
   userScrollingRef?: RefObject<boolean>;
+  gestureOwned?: boolean;
   /** The reader scrolled up by hand, which also asks a resting history to go on. */
   onReadUp?: () => void;
   /** Answers false when there was nothing to start. */
@@ -54,18 +56,20 @@ function useChatHistorySentinel({
   sessionKey,
   config,
   userScrollingRef,
+  gestureOwned,
   onReadUp,
   onLoad,
   createObserver,
-}: Pick<ChatHistoryTopSentinelProps, "scrollRef" | "sessionKey" | "userScrollingRef" | "onReadUp" | "createObserver"> & {
+}: Pick<ChatHistoryTopSentinelProps, "scrollRef" | "sessionKey" | "userScrollingRef" | "gestureOwned" | "onReadUp" | "createObserver"> & {
   sentinelRef: RefObject<HTMLDivElement | null>;
   mounted: boolean;
   config: ChatHistorySentinelConfig;
-  onLoad: () => boolean | void;
+  onLoad: (source?: "scroll") => boolean | void;
 }) {
   const controllerRef = useRef<HistorySentinelController | null>(null);
   /** A gesture began since the history came to rest; the momentum of an earlier one asks for nothing. */
   const newGestureRef = useRef(false);
+  const readUpDuringGestureRef = useRef(false);
   const wheelAtRef = useRef(-Infinity);
   const latestConfigRef = useRef(config);
   latestConfigRef.current = config;
@@ -84,8 +88,8 @@ function useChatHistorySentinel({
     setShortIdle(!started);
   }, []);
 
-  const handleSentinelLoad = useLatestCallback(() => {
-    const started = latestOnLoad() !== false;
+  const handleSentinelLoad = useLatestCallback((source?: "scroll") => {
+    const started = latestOnLoad(source) !== false;
     if (shortRef.current) setShortIdle(!started);
     return started;
   }, []);
@@ -103,21 +107,42 @@ function useChatHistorySentinel({
     });
     controllerRef.current = controller;
     const scroller = scrollRef.current;
-    let top = scroller?.scrollTop ?? 0;
+    let top = scroller ? chatNativeScrollTop(scroller) : 0;
+    let touch: { id: number; y: number } | null = null;
     const onScroll = () => {
-      const up = scroller!.scrollTop < top;
-      top = scroller!.scrollTop;
-      if (up && userScrollingRef?.current) readUp();
+      const nativeTop = chatNativeScrollTop(scroller!);
+      const up = !isProgrammaticScrollWrite(scroller!) && nativeTop < top;
+      top = nativeTop;
+      if (up && userScrollingRef?.current) {
+        readUpDuringGestureRef.current = true;
+        readUp();
+      }
       controller.ask();
     };
     const readUp = () => { if (newGestureRef.current) latestOnReadUp(); };
     const onPointer = () => { newGestureRef.current = true; };
-    // At the very top nothing scrolls any more, so the wheel and the keys speak for the reader.
+    const requestAtTop = () => {
+      readUp();
+      controller.ask("scroll");
+    };
+    const onTouchStart = (event: TouchEvent) => {
+      const finger = event.touches.length === 1 ? event.touches[0] : null;
+      touch = finger ? { id: finger.identifier, y: finger.clientY } : null;
+      newGestureRef.current = true;
+    };
+    const onTouchMove = (event: TouchEvent) => {
+      const finger = event.touches.length === 1 ? event.touches[0] : null;
+      if (!finger || !touch || finger.identifier !== touch.id) return;
+      const up = finger.clientY > touch.y;
+      touch.y = finger.clientY;
+      if (up && scroller!.scrollTop <= 0) requestAtTop();
+    };
+    // At the top edge an upward input may never produce a scroll event.
     const onWheel = (event: WheelEvent) => {
-      if (event.ctrlKey) return;
+      if (event.ctrlKey || event.defaultPrevented) return;
       if (event.timeStamp - wheelAtRef.current > WHEEL_GESTURE_GAP_MS) newGestureRef.current = true;
       wheelAtRef.current = event.timeStamp;
-      if (event.deltaY < 0 && scroller!.scrollTop <= 0) readUp();
+      if (event.deltaY < 0 && scroller!.scrollTop <= 0) requestAtTop();
     };
     const onKey = (event: KeyboardEvent) => {
       if (event.target !== scroller || chatScrollKeyDirection(event.code, event.shiftKey) >= 0) return;
@@ -125,16 +150,21 @@ function useChatHistorySentinel({
       readUp();
     };
     scroller?.addEventListener("pointerdown", onPointer, { passive: true });
+    scroller?.addEventListener("touchstart", onTouchStart, { passive: true });
+    scroller?.addEventListener("touchmove", onTouchMove, { passive: true });
     scroller?.addEventListener("scroll", onScroll, { passive: true });
     scroller?.addEventListener("wheel", onWheel, { passive: true });
     scroller?.addEventListener("keydown", onKey);
     return () => {
       scroller?.removeEventListener("pointerdown", onPointer);
+      scroller?.removeEventListener("touchstart", onTouchStart);
+      scroller?.removeEventListener("touchmove", onTouchMove);
       scroller?.removeEventListener("scroll", onScroll);
       scroller?.removeEventListener("wheel", onWheel);
       scroller?.removeEventListener("keydown", onKey);
       controller.dispose();
       controllerRef.current = null;
+      readUpDuringGestureRef.current = false;
     };
   }, [createObserver, handleSentinelLoad, latestOnReadUp, mounted, scrollRef, sentinelRef, sessionKey, userScrollingRef]);
 
@@ -202,6 +232,11 @@ function useChatHistorySentinel({
       tryFillShort();
     }
   }, [active, hasMore, loading, paused, focusSuspended, stalled, tryFillShort]);
+  useEffect(() => {
+    if (gestureOwned || !readUpDuringGestureRef.current) return;
+    readUpDuringGestureRef.current = false;
+    controllerRef.current?.ask("scroll");
+  }, [gestureOwned]);
 
   return { controllerRef, showShortButton: cannotScroll && shortIdle && !loading };
 }
@@ -220,6 +255,7 @@ export const ChatHistoryTopSentinel = memo(function ChatHistoryTopSentinel({
   progressLabel = "Loading earlier messages",
   sessionKey,
   userScrollingRef,
+  gestureOwned,
   onReadUp,
   onLoadOlder,
   createObserver,
@@ -241,13 +277,14 @@ export const ChatHistoryTopSentinel = memo(function ChatHistoryTopSentinel({
   sentinelConfigRef.current = sentinelConfig;
   const { controllerRef, showShortButton } = useChatHistorySentinel({
     userScrollingRef,
+    gestureOwned,
     onReadUp,
     scrollRef,
     sentinelRef,
     mounted: showHistoryRail,
     sessionKey,
     config: sentinelConfig,
-    onLoad: () => onLoadOlder("sentinel"),
+    onLoad: (source) => onLoadOlder(source ?? "sentinel"),
     createObserver,
   });
 

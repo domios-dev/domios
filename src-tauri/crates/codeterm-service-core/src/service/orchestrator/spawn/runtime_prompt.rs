@@ -157,12 +157,17 @@ pub fn compose_runtime_system_prompt(params: &mut SpawnAgentParams) -> Option<St
         crate::prompts::WORKER_CODETERM_CONTEXT.trim().to_string()
     } else if preset.is_none() {
         format!(
-            "{}\n\n{}",
+            "{}\n\n{}\n\n{}",
             crate::prompts::UTILITY_TAB_GUIDANCE.trim(),
+            crate::prompts::UNIT_QUALITY_GUIDANCE.trim(),
             crate::prompts::MEM_MANAGEMENT.trim()
         )
     } else {
-        crate::prompts::UTILITY_TAB_GUIDANCE.trim().to_string()
+        format!(
+            "{}\n\n{}",
+            crate::prompts::UTILITY_TAB_GUIDANCE.trim(),
+            crate::prompts::UNIT_QUALITY_GUIDANCE.trim()
+        )
     };
     let fragments = RuntimeFragments {
         primer: crate::prompts::AGENT_CODETERM_PRIMER.trim(),

@@ -2,6 +2,10 @@ import { useCallback, useRef, useState } from "react";
 import { Check, Copy, FolderOpen, Maximize2 } from "lucide-react";
 import { ImageFullscreen, REVEAL_UNAVAILABLE, revealLocalFile } from "../ImageFullscreen";
 import { localArtifactOpeningAvailable } from "../localArtifactLoader";
+import { MediaLoading, MediaUnavailable, useMediaReveal } from "../media/MediaPlaceholder";
+import { resultImageBox } from "../media/mediaSizeModel";
+import { rememberMediaSize, useShownSize, type useMediaSize } from "../media/mediaSizeStore";
+import { useLocalArtifactTabId } from "../LocalArtifactScope";
 
 const FOOTER_ACTION = "ct-liquid-interactive inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11px] hover:bg-[var(--ct-surface)] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ct-accent)]";
 
@@ -24,21 +28,60 @@ function CopyPathButton({ path }: { path: string }) {
 }
 
 /** An agent-viewed or generated image at reading size; click opens the shared fullscreen viewer. */
-export function ImageResultBody({ src, path, localPath, name, alt }: { src: string; path: string; localPath: string; name: string; alt: string }) {
+export function ImageResultBody({ src, failed, sized, onBroken, path, localPath, name, alt }: {
+  src: string | undefined;
+  failed: boolean;
+  /** Measured by the card, so the box is usually known before the result is expanded. */
+  sized: ReturnType<typeof useMediaSize>;
+  onBroken: () => void;
+  path: string;
+  localPath: string;
+  name: string;
+  alt: string;
+}) {
   const [fullscreen, setFullscreen] = useState(false);
   const close = useCallback(() => setFullscreen(false), []);
   const figureRef = useRef<HTMLElement>(null);
   const canReveal = localArtifactOpeningAvailable();
+  const tabId = useLocalArtifactTabId();
+  const shown = useMediaReveal(src);
+  const box = resultImageBox(useShownSize(sized.size, shown.revealed));
   return (
     <figure ref={figureRef} data-testid="chat-rich-result-figure" className="m-0 mb-1.5 overflow-hidden rounded-lg border" style={{ borderColor: "var(--ct-border)" }}>
       <button
         type="button"
         aria-label={`Open ${alt} fullscreen`}
+        disabled={!src}
         onClick={() => setFullscreen(true)}
-        className="group relative flex w-full cursor-zoom-in justify-center focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--ct-accent)]"
+        className={`group relative flex w-full cursor-zoom-in justify-center disabled:cursor-default focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--ct-accent)]${sized.unsized && !failed && !shown.revealed ? " ct-media-frame--unsized" : ""}`}
         style={{ background: "color-mix(in srgb, var(--ct-bg) 82%, black)" }}
       >
-        <img data-testid="chat-rich-result-image" src={src} alt={alt} draggable={false} className="block max-h-[28rem] w-auto max-w-full object-contain" />
+        <span className="relative block max-w-full" style={{ width: box.width, aspectRatio: box.ratio ?? undefined }}>
+          {failed ? (
+            <MediaUnavailable name={name} />
+          ) : (
+            <>
+              {shown.covered && <MediaLoading label={name} leaving={shown.fading} onShown={shown.onWaited} />}
+              {src && (
+                <img
+                  data-testid="chat-rich-result-image"
+                  src={src}
+                  alt={alt}
+                  draggable={false}
+                  className={`absolute inset-0 h-full w-full object-contain ${shown.className}`}
+                  onLoad={(event) => {
+                    // The decode is the truth: it corrects an overwritten file or an unanswered probe.
+                    const { naturalWidth: width, naturalHeight: height } = event.currentTarget;
+                    rememberMediaSize("preview", tabId, localPath, { width, height });
+                    shown.onDecoded();
+                  }}
+                  onError={onBroken}
+                  onAnimationEnd={shown.onFaded}
+                />
+              )}
+            </>
+          )}
+        </span>
         <span
           aria-hidden
           className="absolute right-2 top-2 inline-flex h-6 w-6 items-center justify-center rounded-md opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 motion-safe:transition-opacity"
@@ -55,7 +98,7 @@ export function ImageResultBody({ src, path, localPath, name, alt }: { src: stri
           Reveal
         </button>
       </figcaption>
-      {fullscreen && <ImageFullscreen image={{ name, src, path: localPath }} anchorRef={figureRef} onClose={close} />}
+      {fullscreen && src && <ImageFullscreen image={{ name, src, path: localPath }} anchorRef={figureRef} onClose={close} />}
     </figure>
   );
 }

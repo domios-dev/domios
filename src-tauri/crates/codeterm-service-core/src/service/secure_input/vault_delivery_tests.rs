@@ -166,6 +166,10 @@ async fn bitwarden_fake_bw_delivery_uses_configured_defaults_and_verifies_readba
         true,
     ));
     *fixture.service.secrets.write().await = backend;
+    let secure_input = fixture.service.secure_input();
+    secure_input
+        .try_mark_protected_vault_slot("synthetic-api-key")
+        .unwrap();
 
     let delivered = deliver_to_consumer(
         &fixture.service,
@@ -188,10 +192,8 @@ async fn bitwarden_fake_bw_delivery_uses_configured_defaults_and_verifies_readba
     .await;
     assert_eq!(delivered.status, SecureInputStatus::Delivered);
     assert_eq!(delivered.agent_usable, Some(true));
-    assert!(!fixture
-        .service
-        .secure_input()
-        .is_protected_vault_slot("synthetic-api-key"));
+    assert!(secure_input.is_protected_vault_slot("synthetic-api-key"));
+    assert!(!secure_input.is_protected_vault_slot_in("bitwarden", "synthetic-api-key"));
 
     // Verify configured default organization + collection reached Bitwarden and sync+readback ran.
     let g = bw_state.lock().unwrap();
@@ -204,6 +206,7 @@ async fn bitwarden_fake_bw_delivery_uses_configured_defaults_and_verifies_readba
     // The shared save path used by `mem secret save` applies the exact same defaults.
     let saved = save_vault_secret(
         &fixture.service,
+        &*crate::secrets::snapshot_store(&fixture.service.secrets).await,
         VaultSaveInput {
             name: "cli-saved-key".into(),
             value: crate::secrets::SecretString::from("FAKE-CLI-VALUE-99"),
