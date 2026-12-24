@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
-import type { AgentRuntime, Operation, RuntimeContext, RuntimeFrame } from "@codeterm/plugin-sdk";
+import type { AgentRuntime, ChatAttachment, Operation, RuntimeContext, RuntimeFrame } from "@codeterm/plugin-sdk";
 
 const sandbox = vm.createContext({ module: { exports: {} }, exports: {}, host: new Proxy({}, {
   get: () => { throw new Error("Image planning accessed host"); },
@@ -14,12 +14,15 @@ const context: RuntimeContext = { tabId: "images", cwd: "/work", hostVersion: "1
   bindingNonce: "nonce", threadId: "thread", settings: {}, providerSettings: {}, claimedSends: [], activeTurns: [], threadParents: [] };
 let checks = 0;
 for (const count of [1, 3]) {
-  for (const legacyAttachments of [false, true]) {
+  for (const withExtraFields of [false, true]) {
     const paths = Array.from({ length: count }, (_, index) => `/var/folders/temp/Screenshot ${index}.png`);
     const text = `inspect ${paths.map((p, i) => `<domios type="attachment" kind="image" path="${p}" label="image${i + 1}" />`).join(" ")}`;
-    const attachments = legacyAttachments
-      ? paths.map((p, index) => ({ id: `image-${index}`, mimeType: "image/png", path: p, data: "cGl4ZWxz" }))
-      : [];
+    const attachments: ChatAttachment[] = [
+      ...paths.map((p, index) => withExtraFields
+        ? { id: `image-${index}`, mimeType: "image/png", path: p, data: "cGl4ZWxz", url: "https://example.invalid/x.png" }
+        : { id: `attachment:${p}`, mimeType: "image/png", path: p }),
+      ...(withExtraFields ? [{ id: "pathless", mimeType: "image/png", data: "cGl4ZWxz" }] : []),
+    ];
     const input = { text, attachments };
     const expected = [{ type: "text", text }, ...paths.map(path => ({ type: "localImage", path }))];
     for (const busy of [false, true]) {
@@ -45,9 +48,10 @@ for (const count of [1, 3]) {
   }
 }
 
-// Delivery evidence matches for path-only echoes AND for pre-update turns echoing localImage/image blocks.
+// Delivery evidence matches for path-only localImage claims/echoes AND pre-update transitions.
 const tagText = 'inspect <domios type="attachment" kind="image" path="C:/images/shot.png" />';
 for (const [label, claimAttachments, echoParts] of [
+  ["path-only localImage claim and localImage echo", [{ id: "attachment:C:/images/shot.png", mimeType: "image/png", path: "C:/images/shot.png" }], [{ type: "text", text: tagText }, { type: "localImage", path: "C:/images/shot.png" }]],
   ["path-only send and path-only echo", [], [{ type: "text", text: tagText }]],
   ["pre-update echo with localImage against path-only claim", [], [{ type: "text", text: tagText }, { type: "localImage", path: "C:/images/shot.png" }]],
   ["pre-update claim with attachment against path-only echo", [{ id: "att-1", mimeType: "image/png", path: "C:/images/shot.png" }], [{ type: "text", text: tagText }]],

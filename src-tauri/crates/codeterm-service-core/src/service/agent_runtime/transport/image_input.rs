@@ -1,10 +1,14 @@
 use super::RuntimeFailure;
 use crate::attachments::{save_with_uuid, CHAT_ATTACHMENT_EVICTION};
 use base64::{prelude::BASE64_STANDARD, Engine};
-use codeterm_plugin::agent_runtime::{validate_runtime_size, TurnInput, MAX_RUNTIME_VALUE_BYTES};
+use codeterm_plugin::{
+    agent_runtime::{validate_runtime_size, TurnInput, MAX_RUNTIME_VALUE_BYTES},
+    chatbackend_provider::inbound::MAX_INBOUND_ATTACHMENTS,
+};
+use codeterm_types::agent::chat_types::ChatAttachment;
 use codeterm_wire::{
     domios::build_opening_tag,
-    envelope::{parse_envelope, MessageSegment},
+    envelope::{parse_envelope, FrameKind, MessageSegment},
 };
 use std::collections::HashSet;
 use std::path::Path;
@@ -127,10 +131,62 @@ fn append_tag(text: &mut String, tag: &str) {
     text.push_str(tag);
 }
 
-/// Ensures every attachment travels only as a `<domios type="attachment" ... path="..." />` tag
+fn image_mime_type(path: &str) -> &'static str {
+    match Path::new(path)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("gif") => "image/gif",
+        Some("webp") => "image/webp",
+        Some("bmp") => "image/bmp",
+        Some("avif") => "image/avif",
+        Some("svg") => "image/svg+xml",
+        _ => "image/png",
+    }
+}
+
+fn collect_local_image_attachments(
+    segments: Vec<MessageSegment>,
+    seen: &mut HashSet<String>,
+    out: &mut Vec<ChatAttachment>,
+) {
+    for segment in segments {
+        if out.len() >= MAX_INBOUND_ATTACHMENTS {
+            return;
+        }
+        match segment {
+            MessageSegment::Attachment { kind, path, .. }
+                if kind == "image" && !path.is_empty() =>
+            {
+                if seen.insert(path.clone()) {
+                    out.push(ChatAttachment {
+                        id: format!("attachment:{path}"),
+                        mime_type: image_mime_type(&path).into(),
+                        data: None,
+                        url: None,
+                        path: Some(path),
+                    });
+                }
+            }
+            MessageSegment::Frame { kind, segments, .. } if kind != FrameKind::Neighbor => {
+                collect_local_image_attachments(segments, seen, out);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Ensures every attachment travels as a `<domios type="attachment" ... path="..." />` tag
 /// in `input.text` with zero bytes in `input.attachments`. Data-only attachments are staged to
-/// the shared chat upload bucket first.
-pub(super) fn prepare_turn_input(mut input: TurnInput) -> Result<TurnInput, RuntimeFailure> {
+/// the shared chat upload bucket first. When `local_image_paths` is set, fills `input.attachments`
+/// with path-only image descriptors from `parse_envelope` (no file reads).
+pub(super) fn prepare_turn_input(
+    mut input: TurnInput,
+    local_image_paths: bool,
+) -> Result<TurnInput, RuntimeFailure> {
     if !input.attachments.is_empty() {
         let mut existing = HashSet::new();
         collect_existing_paths(parse_envelope(&input.text), &mut existing);
@@ -183,6 +239,14 @@ pub(super) fn prepare_turn_input(mut input: TurnInput) -> Result<TurnInput, Runt
                 "Attachment has neither a local path nor data".into(),
             ));
         }
+    }
+    if local_image_paths && input.text.contains("<domios") {
+        let mut seen = HashSet::new();
+        collect_local_image_attachments(
+            parse_envelope(&input.text),
+            &mut seen,
+            &mut input.attachments,
+        );
     }
     validate_runtime_size(&input, MAX_RUNTIME_VALUE_BYTES).map_err(|_| {
         RuntimeFailure::Refused("Turn input exceeds runtime payload size limit.".into())

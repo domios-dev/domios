@@ -1190,7 +1190,7 @@ console.log(`runtime Fast mode regressions: ${count} checks passed`);
 
 check("runtime image attachments emit path-only localImage inputs after the text tag",()=> {
   const text = '<domios type="attachment" kind="image" path="C:/images/a.png" />';
-  const input = {text,attachments:[]};
+  const input = {text,attachments:[{id:"attachment:C:/images/a.png",mimeType:"image/png",path:"C:/images/a.png"}]};
   const operation:Operation = {kind:"submitTurn",threadId:ctx.threadId!,sendId:"image-send",input,settings:ctx.settings};
   const plan = plain(hooks.runtimePlan({...ctx,activeTurnId:undefined},operation));
   assert.equal(plan.action.kind,"request");

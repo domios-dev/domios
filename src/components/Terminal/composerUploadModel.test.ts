@@ -104,7 +104,8 @@ test("extensionless iOS JPEG retains mixed text and reaches the image attachment
   assert.equal(capsuleSpans(h.draft()).length, 1);
   const context: RuntimeContext = { epoch: 1, tabId: "opaque-tab", bindingNonce: "opaque-nonce", threadId: "opaque-thread", cwd: "/lane", hostVersion: "1.14.9", settings: {}, activeTurns: [], threadParents: [], claimedSends: [], providerSettings: {} };
   const plan = runtimePlan(context, { kind: "submitTurn", threadId: "opaque-thread", sendId: "opaque-send", settings: {}, input: {
-    text: serialized, attachments: [],
+    text: serialized,
+    attachments: markers.attachments.map(({ path }) => ({ id: `attachment:${path}`, mimeType: "image/jpeg", path })),
   } });
   assert.equal(plan.action.kind, "request");
   if (plan.action.kind !== "request") throw new Error("Expected image turn request");
