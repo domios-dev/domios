@@ -5,13 +5,13 @@ import { idleBackgroundLabel, tabActivity } from "../../lib/tabActivity";
 import { isFirstRunGeneralTab } from "../AgentPicker/constants";
 import { ShellPurposeIcon } from "../shared/ShellStatus";
 import { isUtilityShell, shellPurposeLabel } from "../../lib/shellCommandState";
-import { createContext, memo, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Globe, SquareTerminal } from "lucide-react";
 import { surfaceBacking, tabRowLabel } from "../../lib/surfaceTab";
 import { SurfaceIcon } from "../Surface/surfaceIcon";
 import { usePluginTabMenu } from "../../lib/pluginTabMenu";
 import { useTabProvider } from "../../lib/useTabProvider";
-import { getAgentDescriptor, listAgentDescriptors } from "../../lib/agentDescriptorCache";
+import { listAgentDescriptors } from "../../lib/agentDescriptorCache";
 import { useAgentDescriptor } from "../../lib/useAgentDescriptor";
 import { useTabAccounts } from "../../hooks/useAccountSelectors";
 import { AccountAvatar } from "../shared/AccountAvatar";
@@ -276,9 +276,7 @@ function TabItemInner({
   checklistToggle = null,
   observedMachine = null,
   readOnly = false,
-  trailingSlot,
-  accounts,
-}: TabItemProps & { trailingSlot?: ReactNode; accounts?: ReturnType<typeof useTabAccounts> }) {
+}: TabItemProps) {
   const tab = useLiveRowTab(rowTab);
   const focusSource = useFocusedTabSource();
   const muxActions = useContext(MultiplexerActionsContext);
@@ -305,9 +303,15 @@ function TabItemInner({
   // Unified identity for agent (agent_type) AND chatBackend shell (backing.plugin_id)
   // tabs — drives the icon, tooltip, and (for shells) the model badge.
   const provider = useTabProvider(tab);
-  // useTabProvider already subscribes to the descriptor cache, so this read
-  // re-resolves with it — the menu needs the models the glyph does not.
-  const descriptor = getAgentDescriptor(tab.agent_type);
+  const descriptor = useAgentDescriptor(tab.agent_type);
+  const showAccountControls = Boolean(descriptor?.accounts && !tab.remote_peer_id && !observedMachine);
+  const [accounts, setAccounts] = useState<TabAccountsView | undefined>(undefined);
+  const updateAccounts = useCallback((next: TabAccountsView | undefined) => {
+    setAccounts((prev) => (sameTabAccounts(prev, next) ? prev : next));
+  }, []);
+  const accountBadge = showAccountControls && accounts
+    ? tabAccountIndicator(accounts.snapshot, accounts.currentAccountId)
+    : null;
   const providerName = provider?.displayName || "Agent";
   const restoreFailure = restoreFailurePresentation(
     {
@@ -479,7 +483,7 @@ function TabItemInner({
   const tabMenu = menuEntries.length > 0 || remote ? (
     <TabMenu
       tab={readOnly ? undefined : tab}
-      accounts={accounts}
+      accounts={accounts ?? null}
       entries={menuEntries}
       onAction={runMenuAction}
       onOpenChange={(open) => {
@@ -660,7 +664,9 @@ function TabItemInner({
               {reportCount}
             </span>
           )}
-          {trailingSlot}
+          {accountBadge && descriptor && (
+            <AccountAvatar account={accountBadge} size={14} other label={`Account: ${accountIdentity(accountBadge, descriptor.display_name)}`} />
+          )}
         </span>
         {(!attachment || remote) && (
           <span className="sidebar-tab-body__sub">
@@ -718,6 +724,7 @@ function TabItemInner({
         {touchMode && tabMenu}
       </div>
       {!touchMode && tabMenu}
+      {showAccountControls && <TabAccountsBridge tab={tab} onChange={updateAccounts} />}
       {providerSwitchDialog}
     </div>
   );
@@ -784,17 +791,29 @@ export function tabItemPropsEqual(prev: TabItemState, next: TabItemState): boole
   return sameRowTab(prev.tab, next.tab);
 }
 
-function AccountTabItem({ providerName, ...props }: TabItemProps & { providerName: string }) {
-  const accounts = useTabAccounts(props.tab);
-  const account = tabAccountIndicator(accounts.snapshot, accounts.currentAccountId);
-  return <TabItemInner {...props} accounts={accounts} trailingSlot={account && (
-    <AccountAvatar account={account} size={14} other label={`Account: ${accountIdentity(account, providerName)}`} />
-  )} />;
+type TabAccountsView = ReturnType<typeof useTabAccounts>;
+
+function sameTabAccounts(a: TabAccountsView | undefined, b: TabAccountsView | undefined): boolean {
+  return a === b || Boolean(
+    a && b &&
+    a.snapshot === b.snapshot &&
+    a.currentAccountId === b.currentAccountId &&
+    a.switching === b.switching &&
+    a.canVerify === b.canVerify &&
+    a.turnActive === b.turnActive &&
+    a.blockedReason === b.blockedReason &&
+    a.error === b.error &&
+    a.transition === b.transition &&
+    a.choose === b.choose,
+  );
 }
 
-export const TabItem = memo(function TabItem(props: TabItemProps) {
-  const descriptor = useAgentDescriptor(props.tab.agent_type);
-  return descriptor?.accounts && !props.tab.remote_peer_id && !props.observedMachine
-    ? <AccountTabItem {...props} providerName={descriptor.display_name} />
-    : <TabItemInner {...props} />;
-}, tabItemPropsEqual);
+// Subscribes to tab accounts inside the stable row tree so descriptor arrival never remounts the activation button.
+function TabAccountsBridge({ tab, onChange }: { tab: Tab; onChange: (next: TabAccountsView | undefined) => void }) {
+  const accounts = useTabAccounts(tab);
+  useLayoutEffect(() => { onChange(accounts); });
+  useLayoutEffect(() => () => onChange(undefined), [onChange]);
+  return null;
+}
+
+export const TabItem = memo(TabItemInner, tabItemPropsEqual);

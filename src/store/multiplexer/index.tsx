@@ -147,6 +147,11 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
 
   useEffect(() => {
     if (!IS_WEB) return;
+    if (stateRef.current.generation === HYDRATED_GENERATION) {
+      writeGateRef.current.lock();
+      window.dispatchEvent(new Event("codeterm-cache-hydrated"));
+      return;
+    }
     let active = true;
     void loadCachedStateAsync().then((cached) => {
       if (!active) return;
@@ -155,9 +160,11 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
         return;
       }
       if (reconciledRef.current) return;
+      writeGateRef.current.lock();
       const displayState = { ...cached, generation: HYDRATED_GENERATION };
       dispatch({ type: "SET_STATE", state: displayState, pageOwnedSelection: true,
         initialSelection: initialPageSelection(displayState, loadClientPageSelection()) });
+      window.dispatchEvent(new Event("codeterm-cache-hydrated"));
     });
     return () => { active = false; };
   }, []);
@@ -622,19 +629,6 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
   // The mux-state-changed listener above owns the first authoritative read and
   // every read after a refusal, so no timer or caller-side retry is needed.
   useEffect(() => {
-    const hydratedAtBoot = IS_WEB && stateRef.current.generation === HYDRATED_GENERATION;
-    if (hydratedAtBoot) {
-      writeGateRef.current.lock();
-      window.dispatchEvent(new Event("codeterm-cache-hydrated"));
-    } else if (IS_WEB) {
-      loadCachedStateAsync().then((cached) => {
-        if (!cached || reconciledRef.current) return;
-        writeGateRef.current.lock();
-        dispatch({ type: "SET_STATE", state: { ...cached, generation: HYDRATED_GENERATION } });
-        window.dispatchEvent(new Event("codeterm-cache-hydrated"));
-      });
-    }
-
     return mountNotificationHistory(
       () => invoke<Notification[]>("list_notifications", { unreadOnly: false }),
       (notifications) =>

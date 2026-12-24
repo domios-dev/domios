@@ -200,7 +200,7 @@ function TabMenuHead({ session, onAction }: { session?: TabMenuHeaderEntry; onAc
 
 interface TabMenuProps {
   tab?: Tab;
-  accounts?: ReturnType<typeof useTabAccounts>;
+  accounts?: ReturnType<typeof useTabAccounts> | null;
   entries: TabMenuEntry[];
   onAction: ActionHandler;
   trigger: ReactNode;
@@ -218,7 +218,11 @@ export function TabMenu(props: TabMenuProps) {
 function TabMenuWithAccounts(props: TabMenuProps & { tab: Tab }) {
   const descriptor = useAgentDescriptor(props.tab.agent_type);
   if (!descriptor?.accounts) return <PlainTabMenu {...props} />;
-  if (props.accounts) return <AccountTabMenu {...props} accounts={props.accounts} providerName={descriptor.display_name} />;
+  if (props.accounts !== undefined) {
+    return props.accounts
+      ? <AccountTabMenu {...props} accounts={props.accounts} providerName={descriptor.display_name} />
+      : <PlainTabMenu {...props} />;
+  }
   return <SubscribedTabMenu {...props} providerName={descriptor.display_name} />;
 }
 
