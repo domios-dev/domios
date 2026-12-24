@@ -115,6 +115,129 @@ fn interactive_tabs_always_ask() {
 }
 
 #[test]
+fn staging_folder_reads_allow_once_for_opencode_and_acp_without_widening_writes_or_escapes() {
+    let dir = tempfile::tempdir().unwrap();
+    let chat = dir.path().join("codeterm-chat");
+    let images = dir.path().join("codeterm-images");
+    let files = dir.path().join("codeterm-files");
+    let outside = dir.path().join("outside");
+    for d in [&chat, &images, &files, &outside] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    let shot = chat.join("shot.png");
+    let pasted = images.join("paste.png");
+    let doc = files.join("spec.pdf");
+    let secret = outside.join("secret.txt");
+    for f in [&shot, &pasted, &doc, &secret] {
+        std::fs::write(f, b"opaque").unwrap();
+    }
+    let roots = vec![chat.clone(), images, files];
+
+    let ask = |access, action, question: String| {
+        let (permission, mut prompt) = request(action, ALL);
+        prompt.question = question;
+        decide_with_roots(access, &permission, &prompt, &roots)
+    };
+
+    for access in [
+        Access::Interactive,
+        Access::WorkspaceWrite,
+        Access::ReadOnly,
+    ] {
+        assert_eq!(
+            ask(access, Read, format!("read: {}", shot.display())).as_deref(),
+            Some("o1"),
+            "OpenCode staging read must pick AllowOnce only"
+        );
+        assert_eq!(
+            ask(
+                access,
+                Read,
+                format!(
+                    "Read file\nKind: read\nPath: {}\nAllow this tool call?",
+                    pasted.display()
+                )
+            )
+            .as_deref(),
+            Some("o1"),
+            "ACP staging read must pick AllowOnce only"
+        );
+        assert_eq!(
+            ask(
+                access,
+                Read,
+                format!("read: {}, {}", shot.display(), doc.display())
+            )
+            .as_deref(),
+            Some("o1")
+        );
+    }
+
+    // Write/Command/Other on staging files must never be auto-allowed.
+    assert_eq!(
+        ask(
+            Access::Interactive,
+            Write,
+            format!("read: {}", shot.display())
+        ),
+        None
+    );
+    assert_eq!(
+        ask(
+            Access::Interactive,
+            Command,
+            format!("Path: {}", shot.display())
+        ),
+        None
+    );
+    assert_eq!(
+        ask(Access::ReadOnly, Write, format!("read: {}", shot.display())).as_deref(),
+        Some("o3")
+    );
+
+    // Outside paths, '..' traversal, and mixed staging+outside must ask.
+    assert_eq!(
+        ask(
+            Access::Interactive,
+            Read,
+            format!("read: {}", secret.display())
+        ),
+        None
+    );
+    assert_eq!(
+        ask(
+            Access::Interactive,
+            Read,
+            format!(
+                "read: {}",
+                chat.join("..").join("outside").join("secret.txt").display()
+            )
+        ),
+        None
+    );
+    assert_eq!(
+        ask(
+            Access::Interactive,
+            Read,
+            format!("read: {}, {}", shot.display(), secret.display())
+        ),
+        None
+    );
+    assert_eq!(
+        ask(
+            Access::Interactive,
+            Read,
+            format!(
+                "Read\nPath: {}\nCommand: cat {}",
+                shot.display(),
+                shot.display()
+            )
+        ),
+        None
+    );
+}
+
+#[test]
 fn a_host_mode_that_asks_is_not_answered_by_the_full_access_launch() {
     let live = |settings: serde_json::Value| {
         asks_in_live_mode(&serde_json::from_value::<RuntimeSettings>(settings).unwrap())

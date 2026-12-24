@@ -290,6 +290,10 @@ fn data_only_attachment_stages_to_chat_bucket_and_becomes_path_tag() {
     let _ = std::fs::remove_file(&staged);
 
     // A path-backed attachment carrying redundant bytes drops the bytes and keeps only its path tag.
+    let dir = tempfile::tempdir().unwrap();
+    let pdf_path = dir.path().join("report.pdf");
+    std::fs::write(&pdf_path, b"%PDF-1.7").unwrap();
+    let pdf_str = pdf_path.to_string_lossy().into_owned();
     let path_only = prepare_turn_input(TurnInput {
         text: "inspect".into(),
         attachments: vec![ChatAttachment {
@@ -297,14 +301,30 @@ fn data_only_attachment_stages_to_chat_bucket_and_becomes_path_tag() {
             mime_type: "application/pdf".into(),
             data: Some(BASE64_STANDARD.encode(b"%PDF-1.7")),
             url: None,
-            path: Some("/work/report.pdf".into()),
+            path: Some(pdf_str.clone()),
         }],
     })
     .unwrap();
     assert!(path_only.attachments.is_empty());
-    assert!(path_only
-        .text
-        .contains(r#"<domios type="attachment" kind="file" path="/work/report.pdf" />"#));
+    assert!(path_only.text.contains(&pdf_str));
+
+    // A missing structured path attachment is refused before delivery.
+    let missing = prepare_turn_input(TurnInput {
+        text: "inspect".into(),
+        attachments: vec![ChatAttachment {
+            id: "missing-1".into(),
+            mime_type: "application/pdf".into(),
+            data: None,
+            url: None,
+            path: Some(
+                dir.path()
+                    .join("missing.pdf")
+                    .to_string_lossy()
+                    .into_owned(),
+            ),
+        }],
+    });
+    assert!(missing.is_err());
 
     let bad = prepare_turn_input(TurnInput {
         text: "bad".into(),

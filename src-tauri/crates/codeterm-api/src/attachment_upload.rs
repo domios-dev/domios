@@ -13,7 +13,7 @@ use crate::{
     routes::AppState,
     web_routes::{sanitize_filename, MAX_TEMP_FILE_DECODED_BYTES},
 };
-use codeterm_util::attachments::{bucket_dir, evict, EvictionPolicy, CHAT_UPLOAD_CACHE_BYTES};
+use codeterm_util::attachments::{bucket_dir, evict, CHAT_ATTACHMENT_EVICTION};
 
 pub(crate) struct UploadError {
     status: StatusCode,
@@ -95,7 +95,7 @@ fn write_upload(
                 file.flush().map_err(UploadError::io)?;
                 let path = dir.join(format!("{}-{name}", uuid::Uuid::new_v4().simple()));
                 file.persist(&path).map_err(UploadError::io)?;
-                evict(&dir, EvictionPolicy::MaxBytes(CHAT_UPLOAD_CACHE_BYTES));
+                evict(&dir, CHAT_ATTACHMENT_EVICTION);
                 return Ok(path);
             }
         }

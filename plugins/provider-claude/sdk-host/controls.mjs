@@ -1,3 +1,6 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { askPerson, newRequestId, worksOn } from "./askPerson.mjs";
 import { claudeExecutable } from "./environment.mjs";
 import { buildPermissionRequestParams, parsePermissionReply } from "./permissionRequest.mjs";
@@ -73,7 +76,69 @@ function matchesToolRule(rule, toolName, input) {
   return cmd === pattern;
 }
 
-export function evaluateToolPermissionPolicy({ toolName, input, session, toolUseID }) {
+export function attachmentStagingReadDirs() {
+  const tmp = os.tmpdir();
+  return [
+    path.join(tmp, "codeterm-chat"),
+    path.join(tmp, "codeterm-images"),
+    path.join(tmp, "codeterm-files"),
+  ];
+}
+
+function realpathSafe(target) {
+  try {
+    return typeof fs.realpathSync.native === "function"
+      ? fs.realpathSync.native(target)
+      : fs.realpathSync(target);
+  } catch {
+    return null;
+  }
+}
+
+function canonicalForContainment(rawPath) {
+  let current = path.resolve(rawPath);
+  const tail = [];
+  for (;;) {
+    const real = realpathSafe(current);
+    if (real !== null) {
+      let resolved = tail.length ? path.join(real, ...tail.reverse()) : real;
+      if (process.platform === "win32") resolved = resolved.replace(/^\\\\\?\\/, "");
+      return resolved;
+    }
+    const parent = path.dirname(current);
+    if (parent === current) {
+      return process.platform === "win32" ? current.replace(/^\\\\\?\\/, "") : current;
+    }
+    tail.push(path.basename(current));
+    current = parent;
+  }
+}
+
+function isPathInsideDir(candidate, dir) {
+  if (typeof candidate !== "string" || !candidate.trim() || candidate.includes("\0")) return false;
+  if (typeof dir !== "string" || !dir.trim()) return false;
+  const resolvedCandidate = canonicalForContainment(candidate.trim());
+  const resolvedDir = canonicalForContainment(dir);
+  const rel = process.platform === "win32"
+    ? path.win32.relative(resolvedDir.toLowerCase(), resolvedCandidate.toLowerCase())
+    : path.relative(resolvedDir, resolvedCandidate);
+  return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
+}
+
+export function isAttachmentStagingRead(toolName, input, stagingDirs = attachmentStagingReadDirs()) {
+  if (toolName !== "Read") return false;
+  const filePath = typeof input?.file_path === "string" ? input.file_path.trim() : "";
+  if (!filePath) return false;
+  return stagingDirs.some((dir) => isPathInsideDir(filePath, dir));
+}
+
+export function evaluateToolPermissionPolicy({
+  toolName,
+  input,
+  session,
+  toolUseID,
+  stagingDirs = attachmentStagingReadDirs(),
+}) {
   // Interactive domain prompts are never auto-answered by any allow rule or permission mode.
   if (toolName === "AskUserQuestion") {
     return null;
@@ -103,6 +168,14 @@ export function evaluateToolPermissionPolicy({ toolName, input, session, toolUse
         ...(toolUseID ? { toolUseID } : {}),
       };
     }
+  }
+
+  if (allowed.length === 0 && isAttachmentStagingRead(toolName, input, stagingDirs)) {
+    return {
+      behavior: "allow",
+      updatedInput: input && typeof input === "object" ? input : {},
+      ...(toolUseID ? { toolUseID } : {}),
+    };
   }
 
   if (session?.permissionMode === "bypassPermissions" && session?.allowDangerouslySkipPermissions === true) {
@@ -234,18 +307,23 @@ export function parseQuestionReply(result, error, { input, questions, toolUseID 
 }
 
 export function createCanUseToolHandler(ports) {
-  const { turnId, getSession, pendingControls, secrets, onModeChosen = () => {} } = ports;
+  const { turnId, getSession, pendingControls, secrets, onModeChosen = () => {}, stagingDirs } = ports;
+  const effectiveStagingDirs = stagingDirs ?? attachmentStagingReadDirs();
   return async (toolName, input, options) => {
     const toolUseID = typeof options?.toolUseID === "string" ? options.toolUseID : undefined;
     if (toolName !== "AskUserQuestion") {
+      const session = getSession();
       const immediate = evaluateToolPermissionPolicy({
         toolName,
         input,
-        session: getSession(),
+        session,
         toolUseID,
+        stagingDirs: effectiveStagingDirs,
       });
-      // An action Auto mode could not check needs a person, so no standing rule allows it.
-      if (immediate && !(options?.autoModeUnchecked === true && immediate.behavior === "allow")) return immediate;
+      const stagingRead = (Array.isArray(session?.allowedTools) ? session.allowedTools.length === 0 : true)
+        && isAttachmentStagingRead(toolName, input, effectiveStagingDirs);
+      // An action Auto mode could not check needs a person, except read-only staging attachments.
+      if (immediate && !(options?.autoModeUnchecked === true && immediate.behavior === "allow" && !stagingRead)) return immediate;
     }
 
     if (pendingControls.size >= MAX_PENDING_REQUESTS) {

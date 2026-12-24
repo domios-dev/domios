@@ -1,5 +1,5 @@
 use super::RuntimeFailure;
-use crate::attachments::{save_with_uuid, EvictionPolicy, CHAT_UPLOAD_CACHE_BYTES};
+use crate::attachments::{save_with_uuid, CHAT_ATTACHMENT_EVICTION};
 use base64::{prelude::BASE64_STANDARD, Engine};
 use codeterm_plugin::agent_runtime::{validate_runtime_size, TurnInput, MAX_RUNTIME_VALUE_BYTES};
 use codeterm_wire::{
@@ -7,6 +7,51 @@ use codeterm_wire::{
     envelope::{parse_envelope, MessageSegment},
 };
 use std::collections::HashSet;
+use std::path::Path;
+
+pub(in crate::service) fn validate_path_readable(path: &Path, label: &str) -> Result<(), String> {
+    let meta = std::fs::metadata(path)
+        .map_err(|_| format!("{label} is missing or unreadable: {}", path.display()))?;
+    if meta.is_file() {
+        std::fs::File::open(path)
+            .map(|_| ())
+            .map_err(|_| format!("{label} is unreadable: {}", path.display()))
+    } else if meta.is_dir() {
+        std::fs::read_dir(path)
+            .map(|_| ())
+            .map_err(|_| format!("{label} folder is unreadable: {}", path.display()))
+    } else {
+        Err(format!(
+            "{label} is not a regular file or folder: {}",
+            path.display()
+        ))
+    }
+}
+
+/// Validates only top-level user attachment tags (never nested forwarded/quoted frames).
+/// Loads no file bytes; must run off the async runtime.
+pub(in crate::service) fn validate_top_level_attachments_readable(
+    text: &str,
+) -> Result<(), String> {
+    if !text.contains("<domios") {
+        return Ok(());
+    }
+    for segment in parse_envelope(text) {
+        if let MessageSegment::Attachment { kind, path, .. } = segment {
+            if path.is_empty() || kind == "quote" {
+                continue;
+            }
+            let label = match kind.as_str() {
+                "image" => "Image attachment",
+                "folder" => "Folder attachment",
+                "voice" => "Voice attachment",
+                _ => "Attachment",
+            };
+            validate_path_readable(Path::new(&path), label)?;
+        }
+    }
+    Ok(())
+}
 
 fn collect_existing_paths(segments: Vec<MessageSegment>, out: &mut HashSet<String>) {
     for segment in segments {
@@ -97,6 +142,8 @@ pub(super) fn prepare_turn_input(mut input: TurnInput) -> Result<TurnInput, Runt
                 .map(str::trim)
                 .filter(|path| !path.is_empty())
             {
+                validate_path_readable(Path::new(path), "Attachment")
+                    .map_err(RuntimeFailure::Refused)?;
                 if existing.insert(path.to_owned()) {
                     append_tag(&mut input.text, &attachment_tag(kind, path));
                 }
@@ -119,7 +166,7 @@ pub(super) fn prepare_turn_input(mut input: TurnInput) -> Result<TurnInput, Runt
                     "chat",
                     ext_from_mime(&attachment.mime_type),
                     &bytes,
-                    EvictionPolicy::MaxBytes(CHAT_UPLOAD_CACHE_BYTES),
+                    CHAT_ATTACHMENT_EVICTION,
                 )
                 .map_err(|reason| {
                     RuntimeFailure::Refused(format!("Attachment was not sent: {reason}"))

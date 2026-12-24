@@ -8,7 +8,11 @@ use codeterm_plugin::agent_runtime::{
     RuntimePermissionDecision, RuntimeSettings,
 };
 use codeterm_types::pty::PendingPrompt;
-use std::{sync::Arc, time::Duration};
+use std::{
+    path::{Component, Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 
 const PERMIT_DEADLINE: Duration = Duration::from_secs(30);
 pub(super) const HOST_APPROVALS_KEY: &str = "hostApprovals";
@@ -339,11 +343,130 @@ pub(super) fn record_selected_mode(svc: &ServiceContext, session: &Arc<Session>,
     svc.emit_state_changed(MuxEmitCause::Prompt);
 }
 
+fn attachment_staging_roots() -> [PathBuf; 3] {
+    ["chat", "images", "files"].map(crate::attachments::bucket_dir)
+}
+
+fn normalize_lexical(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+fn canonical_for_containment(path: &Path) -> PathBuf {
+    let lexical = normalize_lexical(path);
+    let mut current = lexical.as_path();
+    let mut tail = Vec::new();
+    loop {
+        if let Ok(real) = std::fs::canonicalize(current) {
+            let mut resolved = codeterm_paths::simplified_path(&real);
+            for part in tail.into_iter().rev() {
+                resolved.push(part);
+            }
+            return resolved;
+        }
+        let Some(parent) = current.parent() else {
+            return codeterm_paths::simplified_path(&lexical);
+        };
+        if let Some(name) = current.file_name() {
+            tail.push(name.to_os_string());
+        }
+        current = parent;
+    }
+}
+
+fn path_inside_root(candidate: &Path, root: &Path) -> bool {
+    if !candidate.is_absolute() || candidate.to_string_lossy().contains('\0') {
+        return false;
+    }
+    let canon_target = canonical_for_containment(candidate);
+    let canon_root = canonical_for_containment(root);
+    #[cfg(windows)]
+    {
+        let target = canon_target
+            .to_string_lossy()
+            .replace('/', "\\")
+            .to_ascii_lowercase();
+        let root_str = canon_root
+            .to_string_lossy()
+            .replace('/', "\\")
+            .trim_end_matches('\\')
+            .to_ascii_lowercase();
+        target
+            .strip_prefix(&root_str)
+            .is_some_and(|rest| rest.starts_with('\\') && rest.len() > 1)
+    }
+    #[cfg(not(windows))]
+    {
+        canon_target != canon_root && canon_target.starts_with(&canon_root)
+    }
+}
+
+fn staging_read_paths(prompt: &PendingPrompt) -> Vec<PathBuf> {
+    let question = prompt.question.as_str();
+    if !question.contains('\n') {
+        if let Some(rest) = question.strip_prefix("read: ") {
+            return rest
+                .split(", ")
+                .map(str::trim)
+                .filter(|p| !p.is_empty())
+                .map(PathBuf::from)
+                .collect();
+        }
+        return Vec::new();
+    }
+    let mut paths = Vec::new();
+    for line in question.lines() {
+        if line.starts_with("Command: ") {
+            return Vec::new();
+        }
+        if let Some(path) = line.strip_prefix("Path: ") {
+            let trimmed = path.trim();
+            if !trimmed.is_empty() {
+                paths.push(PathBuf::from(trimmed));
+            }
+        }
+    }
+    paths
+}
+
+fn is_staging_read_prompt(
+    permission: &RuntimePermission,
+    prompt: &PendingPrompt,
+    roots: &[PathBuf],
+) -> bool {
+    if permission.action != RuntimePermissionAction::Read || roots.is_empty() {
+        return false;
+    }
+    let paths = staging_read_paths(prompt);
+    !paths.is_empty()
+        && paths
+            .iter()
+            .all(|path| roots.iter().any(|root| path_inside_root(path, root)))
+}
+
 /// The option the launch policy picks for an agent permission request; `None` asks the user.
 pub(super) fn decide(
     access: Access,
     permission: &RuntimePermission,
     prompt: &PendingPrompt,
+) -> Option<String> {
+    decide_with_roots(access, permission, prompt, &attachment_staging_roots())
+}
+
+pub(super) fn decide_with_roots(
+    access: Access,
+    permission: &RuntimePermission,
+    prompt: &PendingPrompt,
+    staging_roots: &[PathBuf],
 ) -> Option<String> {
     let kind = match permission.action {
         RuntimePermissionAction::Read => Kind::SensitiveRead,
@@ -361,6 +484,9 @@ pub(super) fn decide(
                 RuntimePermissionDecision::RejectOnce,
                 RuntimePermissionDecision::RejectAlways,
             ],
+            _ if is_staging_read_prompt(permission, prompt, staging_roots) => {
+                &[RuntimePermissionDecision::AllowOnce]
+            }
             _ => return None,
         };
     preference.iter().find_map(|decision| {
@@ -404,10 +530,18 @@ pub(super) fn answer(
     let Ok(access) = gate::access(svc, &context) else {
         return false;
     };
-    if matches!(access, Access::Full) && asks_in_live_mode(&context.settings) {
-        return false;
-    }
-    let Some(value) = decide(access, permission, prompt) else {
+    let effective_access = if matches!(access, Access::Full) && asks_in_live_mode(&context.settings)
+    {
+        Access::Interactive
+    } else {
+        access
+    };
+    let grant_bound = tab_policy(svc, &context.tab_id).is_some_and(|policy| policy.grant_bound);
+    let Some(value) = (if grant_bound {
+        decide_with_roots(effective_access, permission, prompt, &[])
+    } else {
+        decide(effective_access, permission, prompt)
+    }) else {
         return false;
     };
     let owner = svc.clone();

@@ -4,9 +4,7 @@ use std::sync::OnceLock;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use codeterm_client_shell::app_runtime::{AppHandle, Window};
-use codeterm_util::attachments::{
-    save_with_prefixed_name, EvictionPolicy, CHAT_UPLOAD_CACHE_BYTES,
-};
+use codeterm_util::attachments::{save_with_prefixed_name, CHAT_ATTACHMENT_EVICTION};
 use parking_lot::Mutex;
 use tauri::{Emitter, Manager};
 
@@ -645,7 +643,7 @@ pub(crate) async fn screenshot_confirm(
             "chat",
             &format!("screenshot-{ts}.png"),
             &cropped.png,
-            EvictionPolicy::MaxBytes(CHAT_UPLOAD_CACHE_BYTES),
+            CHAT_ATTACHMENT_EVICTION,
         )?;
         Ok((path.to_string_lossy().into_owned(), cropped))
     })

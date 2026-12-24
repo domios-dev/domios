@@ -341,7 +341,7 @@ for (const resume of [false, true, null, "unsupported"]) {
   hooks.runtimeResponse(context,init,plan.state,{kind:"success",value:{protocolVersion:1,agentCapabilities:{loadSession:false,sessionCapabilities:{resume}},authMethods:[]}});
   assertPlanRefusal(hooks.runtimePlan(context,{kind:"resumeThread",threadId:"saved",instructions:"",settings:{}}));
 }
-assertPlanRefusal(hooks.runtimePlan(bound,{...submit,input:{text:"hello",attachments:[{id:"image",mimeType:"image/png"}]}}));
+assertPlanRefusal(hooks.runtimePlan(bound,{...submit,input:{text:"/unadvertised",attachments:[]}}));
 const cancel:Operation = {kind:"interrupt",threadId:"own",activeTurnId:"turn"};
 assert.throws(()=>hooks.runtimePlan({...bound,activeTurnId:"turn",activeTurns:[{threadId:"foreign",turnId:"turn"}]},cancel),/active descendant has no known ancestry/);
 assert.throws(()=>hooks.runtimePlan(bound,cancel),/interrupt retargets turn/);

@@ -525,6 +525,9 @@ impl super::ServiceContext {
         } else {
             text
         };
+        super::agent_runtime::transport::image_input::validate_top_level_attachments_readable(
+            &text,
+        )?;
         if defer_pty_images
             && !is_chat_backend
             && super::image_attachments::inspect_for_admission(&text)?

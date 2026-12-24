@@ -991,3 +991,102 @@ fn plain_text_only_chat_backend_rejects_image_attachment_before_admission() {
     );
     assert_eq!(backend.state.lock().invocations, 0);
 }
+
+#[test]
+fn top_level_missing_attachment_is_refused_while_nested_and_vanished_queued_files_stay_tolerant() {
+    use codeterm_plugin::provider::AttachmentCapabilities;
+
+    let (fixture, tab, session, backend) = fixture_with_attachments(AttachmentCapabilities {
+        file_paths: true,
+        inline_text: true,
+        image_paths: true,
+    });
+    let dir = tempfile::tempdir().unwrap();
+
+    // 1. Top-level missing file is refused before admission.
+    let missing_top = dir.path().join("missing-top.png");
+    let res_missing = fixture
+        .service
+        .reserve_user_send(&tab, Some("top-missing-1".into()))
+        .unwrap();
+    let err = fixture
+        .service
+        .prepare_and_admit_user_send(
+            res_missing,
+            HumanInput::composer(format!(
+                r#"<domios type="attachment" kind="image" path="{}" /> describe"#,
+                missing_top.display()
+            )),
+            false,
+        )
+        .err()
+        .expect("missing top-level attachment must be refused at admission");
+    assert!(err.contains("missing or unreadable"), "{err}");
+    assert_eq!(backend.state.lock().invocations, 0);
+
+    // 2. Nested missing attachment inside a forwarded/quoted frame stays tolerant.
+    let missing_nested = dir.path().join("deleted-quoted.png");
+    let nested_input = format!(
+        r#"<domios from="tab" tab="other">quoted <domios type="attachment" kind="image" path="{}" /></domios> follow up"#,
+        missing_nested.display()
+    );
+    let res_nested = fixture
+        .service
+        .reserve_user_send(&tab, Some("nested-missing-1".into()))
+        .unwrap();
+    let nested_send_id = res_nested.send_id.clone();
+    fixture
+        .service
+        .prepare_and_admit_user_send(res_nested, HumanInput::composer(nested_input), false)
+        .unwrap();
+
+    // 3. File that exists at admission but disappears while queued must not block or drop the batch.
+    let transient = dir.path().join("vanishes-in-queue.png");
+    std::fs::write(&transient, b"\x89PNG").unwrap();
+    let res_vanished = fixture
+        .service
+        .reserve_user_send(&tab, Some("vanished-queued-1".into()))
+        .unwrap();
+    let vanished_send_id = res_vanished.send_id.clone();
+    fixture
+        .service
+        .prepare_and_admit_user_send(
+            res_vanished,
+            HumanInput::composer(format!(
+                r#"<domios type="attachment" kind="image" path="{}" /> queued"#,
+                transient.display()
+            )),
+            false,
+        )
+        .unwrap();
+    std::fs::remove_file(&transient).unwrap();
+
+    await_owner_idle(&fixture, &tab);
+    {
+        let mut state = backend.state.lock();
+        state.done = true;
+        state.boundary = Some(idle(&session, "boundary-nonce", 2));
+    }
+    poll(&fixture, &tab, &session);
+
+    for send_id in [&nested_send_id, &vanished_send_id] {
+        assert_eq!(
+            fixture
+                .service
+                .chat_send_ledger
+                .status(send_id)
+                .unwrap()
+                .state,
+            ChatSendState::Sent
+        );
+    }
+    let consumed = backend.state.lock().consumed.clone();
+    assert_eq!(consumed.len(), 1);
+    assert_eq!(consumed[0].claims.len(), 2);
+    assert!(consumed[0].claims[0]
+        .text
+        .contains(&missing_nested.display().to_string()));
+    assert!(consumed[0].claims[1]
+        .text
+        .contains(&transient.display().to_string()));
+}
