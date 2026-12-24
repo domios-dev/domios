@@ -1188,7 +1188,7 @@ check("Fast mode maps both values through thread settings and the next turn with
 
 console.log(`runtime Fast mode regressions: ${count} checks passed`);
 
-check("runtime image attachments travel as text tags without localImage blocks",()=> {
+check("runtime image attachments emit path-only localImage inputs after the text tag",()=> {
   const text = '<domios type="attachment" kind="image" path="C:/images/a.png" />';
   const input = {text,attachments:[]};
   const operation:Operation = {kind:"submitTurn",threadId:ctx.threadId!,sendId:"image-send",input,settings:ctx.settings};
@@ -1196,5 +1196,5 @@ check("runtime image attachments travel as text tags without localImage blocks",
   assert.equal(plan.action.kind,"request");
   if (plan.action.kind !== "request") throw new Error("request absent");
   assert.equal(plan.action.call.method,"turn/start");
-  assert.deepEqual((plan.action.call.params as {input:unknown}).input,[{type:"text",text}]);
+  assert.deepEqual((plan.action.call.params as {input:unknown}).input,[{type:"text",text},{type:"localImage",path:"C:/images/a.png"}]);
 });

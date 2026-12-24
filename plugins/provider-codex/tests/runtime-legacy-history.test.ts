@@ -70,4 +70,21 @@ assert.ok(turns.kind === "continue");
 const goal = runtimeResponse(ctx,read,turns.plan.state,{kind:"error",error:{code:-32601,message:"thread/items/list is not supported yet"}});
 assert.ok(goal.kind === "continue" && goal.plan.action.kind === "request");
 assert.equal(goal.plan.action.call.method,"thread/goal/get");
+
+{
+  const shot = "C:\\Users\\dev\\AppData\\Local\\Temp\\codeterm-chat\\shot1.png";
+  const tagged = `look <domios type="attachment" kind="image" path="${shot}" label="image1" />`;
+  const imageHistory = [
+    meta("own"),
+    ...turn("t-img",
+      record("event_msg", { type: "user_message", message: tagged, images: [], local_images: [shot], client_id: "send-img" }),
+      answer("m-img", "Saw the screenshot")),
+  ];
+  const projected = project(imageHistory);
+  assert.equal(projected.length, 2);
+  assert.equal(projected[0].type, "user");
+  assert.equal(projected[0].content, tagged);
+  assert.deepEqual(projected[0].attachments, [{ id: "send-img-image-1", mimeType: "image/png", path: shot }]);
+}
+
 console.log("PASS legacy history: content, page borders, live ids, forks, unreadable turns");

@@ -109,7 +109,10 @@ test("extensionless iOS JPEG retains mixed text and reaches the image attachment
   assert.equal(plan.action.kind, "request");
   if (plan.action.kind !== "request") throw new Error("Expected image turn request");
   assert.equal(plan.action.call.method, "turn/start");
-  assert.deepEqual((plan.action.call.params as { input: unknown[] }).input, [{ type: "text", text: serialized }]);
+  assert.deepEqual((plan.action.call.params as { input: unknown[] }).input, [
+    { type: "text", text: serialized },
+    { type: "localImage", path: "/uploads/photo.jpg" },
+  ]);
 });
 
 test("HEIC uploads its original bytes without a renderer decoder", async () => {

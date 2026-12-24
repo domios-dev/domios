@@ -26,6 +26,7 @@ import { codexServiceTier, codexRuntimePolicy, codexThreadConfig, codexAccessNot
 import { modelServiceTiers, serviceTierSelection, tierAvailable } from "./runtimeServiceTiers";
 import { liveModels, retiredModel } from "./liveModels";
 import { skillCommands, skillInputs } from "./runtimeSkills";
+import { localImageInputs } from "./runtimeLocalImages";
 import { mcpCall, mcpNextCall, mcpResult } from "./runtimeMcp";
 import { isReviewTurn, REVIEW_COMMAND, reviewTarget, saidStart } from "./runtimeReview";
 import { windowsStoreShellWarningRow } from "./runtimeWarnings";
@@ -72,7 +73,7 @@ function threadPlan(ctx: RuntimeContext, op: Extract<Operation,{kind:"openThread
     : request("thread/resume",{...params,threadId:op.threadId,excludeTurns:true},{stage:"thread/resume",...backend,...(unarchived ? {unarchived} : {})});
 }
 function turnParams(ctx: RuntimeContext, op: Extract<Operation,{kind:"submitTurn"}>): Record<string,unknown> {
-  const input: unknown[] = [{type:"text",text:op.input.text}, ...skillInputs(ctx,op.input.text)];
+  const input: unknown[] = [{type:"text",text:op.input.text}, ...localImageInputs(op.input.text), ...skillInputs(ctx,op.input.text)];
   return {threadId:op.threadId,clientUserMessageId:op.sendId,input,cwd:ctx.cwd,
     ...codexRuntimePolicy(op.settings),...codexServiceTier(op.settings),model:op.settings.model,effort:op.settings.effort};
 }

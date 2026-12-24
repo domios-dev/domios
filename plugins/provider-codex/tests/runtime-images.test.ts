@@ -21,7 +21,7 @@ for (const count of [1, 3]) {
       ? paths.map((p, index) => ({ id: `image-${index}`, mimeType: "image/png", path: p, data: "cGl4ZWxz" }))
       : [];
     const input = { text, attachments };
-    const expected = [{ type: "text", text }];
+    const expected = [{ type: "text", text }, ...paths.map(path => ({ type: "localImage", path }))];
     for (const busy of [false, true]) {
       const ctx = { ...context, ...(busy ? { activeTurnId: "active" } : {}) };
       const op: Operation = { kind: "submitTurn", threadId: "thread", sendId: "send", input, settings: {},
