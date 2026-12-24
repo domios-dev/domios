@@ -435,7 +435,7 @@ function MarkdownProse({
           <li className="my-1 pl-0.5" {...props}>{children}</li>
         ),
         table: ({ node: _node, ...props }) => (
-          <ExpandableReader label="Table">{() => <div className="overflow-x-auto my-2">
+          <ExpandableReader label={t("Table")}>{() => <div className="overflow-x-auto my-2">
             <table
               className="text-xs border-collapse"
               style={{ borderColor: "color-mix(in srgb, var(--ct-muted-fg) 30%, transparent)" }}

@@ -62,7 +62,7 @@ export function MediaLoading({ label, onShown, leaving = false }: { label?: stri
     <DeferredLoader
       state="present"
       role={announced ? "status" : undefined}
-      aria-label={announced ? t("Loading {label}", { label }) : undefined}
+      aria-label={announced && label ? t("Loading {label}", { label }) : undefined}
       aria-hidden={announced ? undefined : true}
       className="ct-media-loading"
       onAnimationStart={(event) => { if (event.target === event.currentTarget) onShown?.(); }}

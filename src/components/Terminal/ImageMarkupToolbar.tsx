@@ -450,7 +450,7 @@ export function ImageMarkupToolbar(props: ImageMarkupToolbarProps) {
               >
                 <div className="ct-markup-size-bubble" aria-hidden="true">
                   <BrushPreviewDab tool={activeDrawingTool} color={color} size={size} maxDiameter={28} />
-                  <span className="ct-markup-size-bubble__value">{size} px</span>
+                  <span className="ct-markup-size-bubble__value">{t("{value} px", { value: size })}</span>
                 </div>
               </AnchoredPopover>
               <ToolTip name={t("Size")} shortcut="[ ]" disabled={drawingChromeHidden || sliderDragging}>

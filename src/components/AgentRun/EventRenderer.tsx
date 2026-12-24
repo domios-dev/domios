@@ -86,7 +86,7 @@ function ResultRow({
       <span>{event.is_error ? t("failed") : event.subtype ?? t("done")}</span>
       {event.duration_ms !== undefined && (
         <span className="opacity-70">
-          · {(event.duration_ms / 1000).toFixed(1)}s
+          {`· ${t("{seconds}s", { seconds: (event.duration_ms / 1000).toFixed(1) })}`}
         </span>
       )}
       {event.total_cost_usd !== undefined && (

@@ -390,7 +390,7 @@ export function StreamSurfaceView({ visible = true, transport, chrome, surfaceTi
       {!watching && otherViewer && <p role="status">{t("{viewer} has control", { viewer: otherViewer })}</p>}
       {surfaceTabId && <SurfaceFlowLine surfaceTabId={surfaceTabId} />}
       {(stream.unavailable || inputFailure) && (
-        <p role="alert">{stream.unavailable?.text ?? t("{failure}. Interact again to retry; the failed action will not be replayed.", { failure: inputFailure })}</p>
+        <p role="alert">{stream.unavailable?.text ?? (inputFailure ? t("{failure}. Interact again to retry; the failed action will not be replayed.", { failure: inputFailure }) : "")}</p>
       )}
       {browserGate.view && browserGate.needs ? (
         <div className="ct-surface-runtime-gate" data-testid="browser-runtime-gate">
@@ -461,7 +461,7 @@ export function StreamSurfaceView({ visible = true, transport, chrome, surfaceTi
           </div>
           <section className="ct-surface-watch__activity" aria-label="Recent browser activity">
             <header>
-              <Activity size={13} aria-hidden="true" /> Activity
+              <Activity size={13} aria-hidden="true" />{" "}{t("Activity")}
               <span className="ct-surface-watch__owner" role={otherViewer ? "status" : undefined}>
                 {otherViewer
                   ? t("{viewer} has control", { viewer: otherViewer })

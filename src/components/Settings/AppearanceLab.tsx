@@ -430,7 +430,7 @@ function AppearanceLab({ config, open, showWallpaperOwn, state, panelRef, onProj
             <div className="ct-appearance-knob"><span>Interface text</span>
               <div className="ct-appearance-size" role="group" aria-label="Interface text">
                 <button type="button" aria-label="Decrease interface text size" data-appearance-field="appearance.font_size" disabled={tuning.font_size <= -1} onClick={() => editTuning({ font_size: tuning.font_size - 1 })}>A−</button>
-                <output>{13 + tuning.font_size} px</output>
+                <output>{t("{value} px", { value: 13 + tuning.font_size })}</output>
                 <button type="button" aria-label="Increase interface text size" data-appearance-field="appearance.font_size" disabled={tuning.font_size >= 2} onClick={() => editTuning({ font_size: tuning.font_size + 1 })}>A+</button>
                 {tuning.font_size === 0 && <small>Default</small>}
               </div>

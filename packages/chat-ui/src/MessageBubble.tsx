@@ -356,8 +356,8 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
           testId="chat-system-prompt-card"
           tone="var(--ct-green)"
           icon={<Info size={14} strokeWidth={2} aria-hidden="true" />}
-          title="System prompt"
-          subtitle="This is the shell system prompt."
+          title={t("System prompt")}
+          subtitle={t("This is the shell system prompt.")}
           expanded={expanded}
           onToggle={() => setExpandedPersistent(!expanded)}
           bodyClassName={`${userText} ${TEXT_WRAP_CLASS}`}
@@ -788,7 +788,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
     if (isCompactSummary) {
       return (
         <LongArtifact
-          label="Session continued from summary"
+          label={t("Session continued from summary")}
           text={message.content}
           expanded={expanded}
           onToggle={() => setExpandedPersistent(!expanded)}
@@ -799,7 +799,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
     if (isAgentInstructions || isEnvironmentContext) {
       return (
         <LongArtifact
-          label={isEnvironmentContext ? "Environment context" : "System context"}
+          label={isEnvironmentContext ? t("Environment context") : t("System context")}
           text={message.content}
           expanded={expanded}
           onToggle={() => setExpandedPersistent(!expanded)}
@@ -810,7 +810,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
     if (isSkillContext || isLargeArtifact(message.content)) {
       return (
         <LongArtifact
-          label={isSkillContext ? "skill context" : label}
+          label={isSkillContext ? t("skill context") : label}
           text={message.content}
           expanded={expanded}
           onToggle={() => setExpandedPersistent(!expanded)}
@@ -908,7 +908,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
     if (isLargeArtifact(message.content)) {
       return (
         <LongArtifact
-          label="tool result"
+          label={t("tool result")}
           text={message.content}
           expanded={expanded}
           onToggle={() => setExpandedPersistent(!expanded)}

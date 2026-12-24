@@ -118,7 +118,7 @@ export function VideoBlock({
       )}
       <div className="ct-media-video__stage" style={{ "--ct-media-ratio": stageRatio(sized.size) } as CSSProperties}>
         {videoLease.status === "error" ? (
-          <MediaUnavailable name={title} kind={t("Video")} reason={videoLease.error}>
+          <MediaUnavailable name={title} kind="Video" reason={videoLease.error}>
             <button type="button" className="ct-media-btn" onClick={videoLease.retry} aria-label="Retry loading media">
               <RefreshCw size={12} aria-hidden />
               <span>Retry</span>

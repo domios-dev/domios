@@ -538,7 +538,7 @@ function SvcDrawer({
                 <>
                   {" · "}
                   <span>latency:</span>{" "}
-                  <span className="font-mono">{service.health.latency_ms}ms</span>
+                  <span className="font-mono">{t("{ms}ms", { ms: service.health.latency_ms })}</span>
                 </>
               )}
             </div>
@@ -551,7 +551,7 @@ function SvcDrawer({
             {service.health.uptime_secs != null && (
               <div>
                 <span>uptime:</span>{" "}
-                <span className="font-mono">{service.health.uptime_secs}s</span>
+                <span className="font-mono">{t("{seconds}s", { seconds: service.health.uptime_secs })}</span>
               </div>
             )}
             {service.health.probed_at != null && (

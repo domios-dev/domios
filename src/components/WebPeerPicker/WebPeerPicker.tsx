@@ -339,11 +339,11 @@ export function WebPeerPicker({ compact = false }: { compact?: boolean }) {
             <div className="ct-machine-footer__actions">
               <button type="button" tabIndex={-1} className="ct-machine-footer__add" onClick={() => openMesh(true)}>
                 <span className="ct-machine-footer__plus" aria-hidden="true"><Plus size={14} /></span>
-                Add machine
+                {t("Add machine")}
               </button>
               <button type="button" tabIndex={-1} className="ct-machine-footer__mesh" onClick={() => openMesh()}>
                 {!singleMachine && <Network size={13} aria-hidden="true" />}
-                Open Mesh
+                {t("Open Mesh")}
                 <ArrowRight size={12} aria-hidden="true" />
               </button>
             </div>

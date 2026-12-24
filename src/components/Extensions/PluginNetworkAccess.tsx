@@ -169,7 +169,7 @@ export function PluginNetworkAccess({
             value={draft}
             onChange={(event) => { setDraft(event.currentTarget.value); setError(null); }}
             onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); add(); } }}
-            placeholder="api.example.com:8443"
+            placeholder={"api.example.com:8443"}
             autoComplete="off"
             disabled={busy}
           />

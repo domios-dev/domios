@@ -281,7 +281,7 @@ function RuntimeLoginContext({ tabId, state, iconSvg, onCheck, providerId, varia
       {/* In the dock the sign-in page is already its one filled button; the row does not repeat it. */}
       {login.url && variant !== "dock" && <a href={login.url} target="_blank" rel="noopener noreferrer" aria-label="Open sign-in page"
         className={primary} onClick={openLink(login.url)}>Open sign-in page</a>}
-      {!login.url && <BusyState inline label="Waiting for sign-in" className="px-1 text-[13px] text-[var(--ct-muted-fg)]" />}
+      {!login.url && <BusyState inline label={t("Waiting for sign-in")} className="px-1 text-[13px] text-[var(--ct-muted-fg)]" />}
       {login.url && <button className={method} type="button" disabled={busy || sentLogin === login.loginId}
         onClick={() => { void operate({ action: "notify" }).then(sent => { if (sent) setSentLogin(login.loginId); }); }}>{sentLogin === login.loginId ? "Notification requested" : "Send to my phone"}</button>}
       <button className={quiet} type="button" disabled={!login.loginId} onClick={() => { if(onCancel)onCancel();else void operate({ action: "cancel" }); }}>Cancel</button>

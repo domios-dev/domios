@@ -105,7 +105,7 @@ export function BlueprintNodeDetails({ node, model, call, expanded, onExpand, on
       <dt>Kind</dt><dd>{node.kindLabel}{definition.uses ? ` (${definition.uses})` : ""}</dd>
       {definition.in && <><dt>Input</dt><dd>{portType(definition.in)}</dd></>}
       {definition.out && <><dt>Output</dt><dd>{portType(definition.out)}</dd></>}
-      {node.inputs.filter((pin) => pin.id.startsWith("bind:")).map((pin) => <Fragment key={pin.id}><dt>{pin.label}</dt><dd className="ct-detail__mono">{t("from {source}", { source: pin.detail })}</dd></Fragment>)}
+      {node.inputs.filter((pin) => pin.id.startsWith("bind:")).map((pin) => <Fragment key={pin.id}><dt>{pin.label}</dt><dd className="ct-detail__mono">{t("from {source}", { source: pin.detail ?? "" })}</dd></Fragment>)}
     </Facts>
       <div className="flex flex-col gap-2">
         {definition.in && <BlueprintProjectionValue value={definition.in} label={t("Input port")} />}

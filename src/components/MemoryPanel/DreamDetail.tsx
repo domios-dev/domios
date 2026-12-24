@@ -20,13 +20,14 @@ export function DreamDetail({ night, api, onClose, onLog, onRun, onViewInGraph }
   const lead = insight.match(/^.*?[.!?]+(?=\s|$)/su)?.[0] ?? insight;
   const rest = insight.slice(lead.length).trim();
   const c = night.counters;
-  const counterRows: [number, string, string][] = [
+  const allCounterRows: [number, string, string][] = [
     [c.links, t("Linked"), tp("{count} island or orphan", "{count} islands and orphans", c.links)],
     [c.merged, t("Merged"), tp("{count} duplicate", "{count} duplicates", c.merged)],
     [c.reweighted, t("Re-weighted"), tp("{count} memory", "{count} memories", c.reweighted)],
     [c.collapsed + c.backlinks, t("Tidied"), t("{collapsed} duplicate edges, {backlinks} diary backlinks", { collapsed: c.collapsed, backlinks: c.backlinks })],
     [c.archived, t("Archived"), String(c.archived)],
-  ].filter(([count]) => count > 0) as [number, string, string][];
+  ];
+  const counterRows = allCounterRows.filter(([count]) => count > 0);
   const hasMerged = data.actions.some(([, action]) => action === "merged");
   const hasArchived = data.actions.some(([, action]) => action === "archived");
   return <section className="dream-detail" aria-label="Selected night" data-testid="memory-dream-detail" data-dream-id={night.id}>

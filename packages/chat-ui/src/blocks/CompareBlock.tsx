@@ -154,7 +154,7 @@ export function CompareBlock({
       )}
       {reason ? (
         <div className="ct-media-compare__stage ct-media-compare__stage--unavailable" style={stageStyle}>
-          <MediaUnavailable name={title} kind={t("Comparison")} reason={reason}>
+          <MediaUnavailable name={title} kind="Comparison" reason={reason}>
             <button type="button" className="ct-media-btn" onClick={retryBoth} aria-label="Retry loading media">
               <RefreshCw size={12} aria-hidden />
               <span>Retry</span>

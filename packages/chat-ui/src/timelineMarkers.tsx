@@ -188,7 +188,7 @@ function ContextCompactionMarkerRow({ message }: { message: ChatMessage }): Reac
     <>
       {running && <MotionSpinner size={12} />}
       {label}
-      {duration != null && <span className="tabular-nums opacity-70">{(duration / 1000).toFixed(1)}s</span>}
+      {duration != null && <span className="tabular-nums opacity-70">{t("{seconds}s", { seconds: (duration / 1000).toFixed(1) })}</span>}
     </>
   );
 

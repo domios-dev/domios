@@ -88,7 +88,7 @@ function MemorySpawnWorkerDialogImpl({ onSpawn, onClose }: Props) {
             className={fieldClass}
             value={intent}
             onChange={(e) => setIntent(e.target.value)}
-            placeholder="dedup area=db"
+            placeholder={"dedup area=db"}
             autoFocus
           />
         </div>

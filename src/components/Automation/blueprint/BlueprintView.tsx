@@ -213,7 +213,7 @@ export function BlueprintView({ pipeline, initialRunId, initialRoute, onRouteCha
   };
   const runRow = (pressed: boolean) => `ct-row ct-run-row${pressed ? " ct-row--selected" : ""}`;
   const runCount = pipeline.runs?.length ?? 0;
-  const runsToggle = <button type="button" className={AUTOMATION_TOOL} aria-expanded={runsOpen} aria-controls="blueprint-run-log" onClick={() => setRunsOpen(!runsOpen)}><List size={13} aria-hidden="true" />Runs<span className="text-[var(--ct-muted-fg)]">{runCount}</span></button>;
+  const runsToggle = <button type="button" className={AUTOMATION_TOOL} aria-expanded={runsOpen} aria-controls="blueprint-run-log" onClick={() => setRunsOpen(!runsOpen)}><List size={13} aria-hidden="true" />{t("Runs")}<span className="text-[var(--ct-muted-fg)]">{runCount}</span></button>;
   const journal = runId !== null && replayEvents.length
     ? replayEvents.map((entry, index) => ({ name: entry.evidence.journal?.step_name ?? shown?.retained?.steps[index]?.step ?? t("Node"), state: entry.evidence.state,
       detail: [entry.evidence.outcome, entry.evidence.summary].filter(Boolean).join(" · "), at: entry.evidence.at, row: entry.evidence.journal ?? null }))

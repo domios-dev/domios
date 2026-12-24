@@ -224,7 +224,7 @@ function CompareFilterControls({
             data-testid="analytics-compare-class-tag"
             className="analytics-compare-class-input"
             value={compareFilters.taskClassTag}
-            placeholder="work:frontend"
+            placeholder={"work:frontend"}
             onChange={(event) =>
               onCompareFilters({
                 ...compareFilters,
