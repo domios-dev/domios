@@ -9,12 +9,12 @@ import { recognize } from "../../packages/chat-ui/src/codeterm/recognize";
 import { AgentRuntimeBanner } from "../components/Terminal/AgentRuntimeBanner";
 import { ChatDeliveryState, UnreadMessageNotice } from "../components/Terminal/ChatDeliveryState";
 import {
-  __resetChatSendStoreForTest,
   __setChatSendRepositoryForTest,
   addChatSend,
-  MemoryChatSendRepository,
+  forgetChatSendsInMemory,
   readChatSends,
 } from "../components/Terminal/chatSendStore";
+import { MemoryChatSendRepository } from "../components/Terminal/chatSendRepository.testSupport";
 import { sendTrackedChatMessage } from "../components/Terminal/chatSendStatus";
 import { deliveryError, deliveryState } from "../components/Terminal/chatDeliveryModel";
 import { chatLiveTailAriaLabel } from "../components/Terminal/chatLiveTailLabel";
@@ -41,7 +41,7 @@ beforeEach(() => {
   document.body.appendChild(container);
   root = createRoot(container);
   setLocaleRuntime("ru", ruDict);
-  __resetChatSendStoreForTest();
+  forgetChatSendsInMemory();
   __setChatSendRepositoryForTest(new MemoryChatSendRepository());
 });
 
@@ -49,7 +49,7 @@ afterEach(() => {
   act(() => { root.unmount(); });
   container.remove();
   setLocaleRuntime(DEFAULT_LOCALE, null);
-  __resetChatSendStoreForTest();
+  forgetChatSendsInMemory();
 });
 
 describe("Russian-active behavior invariants (no translated strings treated as English)", () => {
@@ -60,7 +60,6 @@ describe("Russian-active behavior invariants (no translated strings treated as E
         <AgentRuntimeBanner
           tabId="tab-1"
           state={{ state: "degraded", epoch: 1, reason: rawDetail }}
-          retrying={false}
           onRetry={async () => {}}
         />,
       );
@@ -203,7 +202,7 @@ describe("Russian-active behavior invariants (no translated strings treated as E
       workspace_id: "ws-1",
       enabled: false,
       last_run: { status: "Running", started_at: Date.now() },
-    } as CronJob;
+    } as unknown as CronJob;
     const merged = mergeJobs({ workspaceId: null, teamId: null }, [runningCron], []);
     expect(merged[0].active).toBe(true);
     expect(canStopJob(merged[0])).toBe(true);

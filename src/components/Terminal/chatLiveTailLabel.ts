@@ -843,6 +843,7 @@ export function chatLiveTailAriaLabel(input: string | NormalizedChatMessage): st
     return formatLiveTailOpAriaLabel(resolveLiveTailOp(input).op);
   }
   if (getLocale() === "en" && GERUND_PREFIX.test(input)) {
+    // i18n-ignore: English-only gerund compatibility branch for legacy string overload; structured message path translates whole phrases
     return `Still ${input[0].toLowerCase()}${input.slice(1)}`;
   }
   return t("Still running {label}", { label: input });
