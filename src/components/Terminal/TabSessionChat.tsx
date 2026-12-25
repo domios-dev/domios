@@ -285,7 +285,7 @@ function TabSessionChatBody({
     error,
     retry: retryAttachment,
     attachmentState,
-    snapshotReady, holdingSwitchWindow,
+    snapshotReady,
     transcriptUnavailable,
     allMessages, documentAttachmentNames, enrichedMessages, hasHiddenOlder, evictedOlder,
     olderMessageLabel, olderProgressLabel,
@@ -357,8 +357,9 @@ function TabSessionChatBody({
   const supportsMessageFork = supportsExplicitTurnFork || runtime.state?.sessionCapabilities?.fork === true;
   const turnInProgress = agentActivity.active || agentActivity.kind === "waiting-on-user";
   const heldAuthority = readTranscriptWindow(transcriptWindowKey(tabId, agentSessionId)).transcript.authority;
-  const hasHeldWindow = holdingSwitchWindow || (heldAuthority != null && heldAuthority.sourceSessionId === agentSessionId
-    && heldAuthority.sessionBindingNonce === (tab?.session_binding_nonce ?? null));
+  const hasHeldWindow = heldAuthority != null
+    && heldAuthority.sourceSessionId === agentSessionId
+    && heldAuthority.sessionBindingNonce === (tab?.session_binding_nonce ?? null);
   const runtimeDeadlinePending = runtimeResponseDeadlinePending(runtime.state);
   const runtimeUnavailable = runtimeStatusPresentation(runtime.state) !== null && !runtimeDeadlinePending;
   const urgentStreamKey = [runtime.questions.map((q) => q.itemId).join(","), tab?.pending_prompt?.question ?? "", runtime.state?.state === "unloaded" || runtime.state?.state === "degraded" ? runtime.state.state : "", tab?.provider_signals?.api_error ? "err" : ""].join("|");
@@ -416,7 +417,7 @@ function TabSessionChatBody({
     snapshotReady,
     chatLoading,
     unavailable: transcriptUnavailable,
-    bootView: holdingSwitchWindow ? CHAT_BODY_NONE : bootSetupView,
+    bootView: bootSetupView,
     attachmentError: attachmentState === "failed" ? error : null,
     locked: tabLock.locked,
   });

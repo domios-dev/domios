@@ -60,6 +60,34 @@ impl Process {
         }
     }
 
+    #[cfg(test)]
+    pub(super) fn for_controlled_stop(
+        client: Client,
+    ) -> (
+        Self,
+        watch::Receiver<Option<bool>>,
+        watch::Sender<Option<RuntimeFailure>>,
+    ) {
+        let (stop, stopping) = watch::channel(None::<bool>);
+        let (ended, exit) = watch::channel(None);
+        let process = Self {
+            client,
+            binary_fingerprint: None,
+            ended: exit,
+            stop,
+            boundary: None,
+            pid: None,
+            session_baseline: parking_lot::Mutex::new(HashSet::new()),
+            first_turn_started: AtomicBool::new(false),
+            tracked_os_background: parking_lot::Mutex::new(Default::default()),
+            last_turn_ended_at: parking_lot::Mutex::new(None),
+            background_changed: Arc::new(tokio::sync::Notify::new()),
+            background_operation: Default::default(),
+            turn_members: parking_lot::Mutex::new(Vec::new()),
+        };
+        (process, stopping, ended)
+    }
+
     pub(super) async fn observe(
         &self,
     ) -> Result<Vec<super::process_boundary::Member>, RuntimeFailure> {

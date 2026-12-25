@@ -54,7 +54,7 @@ struct SwitchRetirement {
 pub fn stop_switch_source_blocking(
     svc: &ServiceContext,
     source: &crate::service::messenger::switch_handoff::SwitchSourceAuthority,
-) -> Result<Option<transcript::FallbackMirrorFlush>, String> {
+) -> Result<Option<transcript::SwitchFallbackMirror>, String> {
     let expected = source.snapshot();
     let session =
         for_tab(&expected.id).ok_or("provider_switch_superseded: source runtime unavailable")?;
@@ -161,7 +161,7 @@ async fn stop_session_scoped(
     tab: &str,
     session: Arc<Session>,
     retirement: Option<&SwitchRetirement>,
-) -> Result<Option<transcript::FallbackMirrorFlush>, String> {
+) -> Result<Option<transcript::SwitchFallbackMirror>, String> {
     if !SESSIONS
         .lock()
         .get(tab)
@@ -184,7 +184,7 @@ async fn stop_session_scoped(
         .await;
     }
     let permit = session.gate.try_acquire().ok();
-    let mut fallback_flush = None;
+    let mut check_fallback_mirror = false;
     if let Some(retirement) = retirement {
         {
             let mux = svc.mux.read();
@@ -205,16 +205,16 @@ async fn stop_session_scoped(
                 return Err("provider_switch_superseded: exact source runtime changed before process retirement".into());
             }
         }
-        // Flush and verify the fallback mirror while holding the turn gate, before stopping the process.
+        // Verify the fallback mirror is writable and non-empty before stopping the live process.
         if retirement.require_fallback_mirror && transcript::is_fallback_mirror_session(&session) {
             let flushed = transcript::flush_switch_fallback_mirror(&session).await?;
-            let Some(flushed) = flushed else {
+            if flushed.is_none() {
                 return Err(
                     "provider_switch_history_unavailable: source transcript mirror has no rows to flush"
                         .into(),
                 );
-            };
-            fallback_flush = Some(flushed);
+            }
+            check_fallback_mirror = true;
         }
         session.gate.close();
     }
@@ -285,9 +285,25 @@ async fn stop_session_scoped(
             .await
             .map_err(|reason| reason.to_string())?;
     }
-    if fallback_flush.is_none() {
+    // Take the final checked snapshot after the live process stops so rows streamed during stop are kept.
+    let fallback_flush = if check_fallback_mirror {
+        Some(
+            match transcript::flush_switch_fallback_mirror(&session).await {
+                Ok(Some(flushed)) => transcript::SwitchFallbackMirror::Flushed(flushed),
+                Ok(None) => transcript::SwitchFallbackMirror::PostStopFailed(
+                    "provider_switch_history_unavailable: source transcript mirror has no rows after stop"
+                        .into(),
+                ),
+                Err(reason) if reason.starts_with("provider_switch_superseded:") => {
+                    return Err(reason);
+                }
+                Err(reason) => transcript::SwitchFallbackMirror::PostStopFailed(reason),
+            },
+        )
+    } else {
         transcript::archive(&session).await;
-    }
+        None
+    };
     {
         let mux = retirement.map(|_| svc.mux.read());
         if retirement.is_some_and(|retirement| {
@@ -387,5 +403,420 @@ mod tests {
         remember_retired_epoch(&fixture.service, &tab, "nonce-a", 4);
         let after_close = initial_state(&tab, "nonce-a", Some("thread".into()), None);
         assert_eq!(after_close.epoch, 0);
+    }
+
+    struct MirrorTestProvider(String);
+
+    impl crate::agent::provider::AgentProvider for MirrorTestProvider {
+        fn id(&self) -> &str {
+            &self.0
+        }
+        fn display_name(&self) -> &str {
+            &self.0
+        }
+        fn build_launch_command(&self, _: &crate::agent::provider::AgentLaunchParams) -> String {
+            String::new()
+        }
+        fn readiness_strategy(&self) -> crate::agent::provider::ReadinessStrategy {
+            crate::agent::provider::ReadinessStrategy::FixedDelay {
+                duration: Duration::ZERO,
+            }
+        }
+        fn task_delivery(&self) -> crate::agent::provider::TaskDelivery {
+            crate::agent::provider::TaskDelivery::PtyInput
+        }
+        fn detect_from_title(&self, _: &str) -> bool {
+            false
+        }
+        fn detect_from_output(&self, _: &str) -> bool {
+            false
+        }
+        fn session_file_path(&self, _: &str, _: &str) -> Option<std::path::PathBuf> {
+            None
+        }
+        fn detect_session_id(&self, _: &str, _: &[String], _: Option<Duration>) -> Option<String> {
+            None
+        }
+        fn build_resume_command(&self, _: &str, _: bool) -> Option<String> {
+            None
+        }
+        fn agent_runtime(&self) -> Option<AgentRuntimeCapability> {
+            Some(
+                serde_json::from_value(serde_json::json!({
+                    "runtime": "stdio-jsonrpc",
+                    "command": { "binary": "git", "args": [] },
+                    "requestMethods": {
+                        "initialize": ["initialize"],
+                        "readHistory": ["session.messages"]
+                    },
+                    "notificationMethods": []
+                }))
+                .unwrap(),
+            )
+        }
+    }
+
+    struct RemoveMirrorOnDrop(std::path::PathBuf);
+    impl Drop for RemoveMirrorOnDrop {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    fn controlled_mirror_session(
+        provider: &str,
+        tab: &crate::multiplexer::types::Tab,
+        initial_rows: Vec<codeterm_types::agent::chat_types::ChatMsg>,
+    ) -> (
+        Arc<Session>,
+        tokio::io::DuplexStream,
+        tokio::sync::watch::Receiver<Option<bool>>,
+        tokio::sync::watch::Sender<Option<RuntimeFailure>>,
+    ) {
+        let (host, peer) = tokio::io::duplex(4096);
+        let (reader, writer) = tokio::io::split(host);
+        let (process, stop_rx, ended_tx) = Process::for_controlled_stop(
+            crate::service::agent_runtime::rpc::Client::attach(reader, writer),
+        );
+        let mut state = RuntimeState::unloaded(tab.agent_session_id.clone());
+        let epoch = state.begin();
+        assert!(state.load(epoch, tab.agent_session_id.as_deref().unwrap()));
+        let mut cache = ItemCache::default();
+        for row in initial_rows {
+            cache.reconcile(row);
+        }
+        let session = Arc::new(Session {
+            account: TimedMutex::new("session.account", "default".into()),
+            invocation: Mutex::new(None),
+            recovery: Default::default(),
+            update_generation: std::sync::atomic::AtomicU64::new(0),
+            update_recovery_available: std::sync::atomic::AtomicBool::new(false),
+            provider: provider.to_owned(),
+            adapter: Mutex::new(Some(Arc::new(MirrorTestProvider(provider.to_owned())))),
+            context: TimedMutex::new(
+                "session.context",
+                RuntimeContext {
+                    restricted_cli: None,
+                    host_owned: Default::default(),
+                    epoch,
+                    tab_id: tab.id.clone(),
+                    binding_nonce: tab.session_binding_nonce.clone().unwrap(),
+                    thread_id: tab.agent_session_id.clone(),
+                    cwd: tab.cwd.clone().unwrap_or_default(),
+                    host_version: codeterm_build_info::version().into(),
+                    ..Default::default()
+                },
+            ),
+            controls_confirmation: Mutex::new(None),
+            control_changes: tokio::sync::watch::channel(()).0,
+            reverted_thread: Mutex::new(None),
+            completions: Mutex::new(Default::default()),
+            state: TimedMutex::new("session.state", state),
+            cache: Mutex::new(cache),
+            auth: Mutex::new(RuntimeAuthState::SignedIn),
+            login: TimedMutex::new("session.login", Default::default()),
+            credential_stamp: Mutex::new(None),
+            thread_loaded: std::sync::atomic::AtomicBool::new(true),
+            stream_progress: tokio::sync::watch::channel(0).0,
+            turn_requests: Mutex::new(HashMap::new()),
+            hook_state: Mutex::new(Value::Null),
+            maps: Mutex::new(crate::service::agent_runtime::events::RuntimeMaps::default()),
+            bookkeeping: Default::default(),
+            transcript_io: Default::default(),
+            prompts: Mutex::new(HashMap::new()),
+            prompts_cancelled: std::sync::atomic::AtomicBool::new(false),
+            process: ProcessSlot::new(Some(Arc::new(process))),
+            gate: tokio::sync::Semaphore::new(1),
+            initialization: Default::default(),
+            compaction: Mutex::new(Default::default()),
+            abort_note: Mutex::new(None),
+            history_retry: Mutex::new(None),
+            older_history: Default::default(),
+            pending_store_binding: Mutex::new(None),
+            capacity_retry: Mutex::new(Default::default()),
+        });
+        (session, peer, stop_rx, ended_tx)
+    }
+
+    #[tokio::test]
+    async fn stop_switch_flushes_rows_arriving_between_pre_stop_check_and_process_exit() {
+        let (mut mux, tab_id) = MultiplexerState::new();
+        let provider = format!("mirror-retire-{}", uuid::Uuid::new_v4());
+        let thread = format!("thread-retire-{}", uuid::Uuid::new_v4());
+        let _cleanup = RemoveMirrorOnDrop(
+            crate::service::tab_chat::chatbackend_history::runtime_fallback_path(
+                &provider, &thread,
+            ),
+        );
+        {
+            let tab = mux.get_tab_mut(&tab_id).unwrap();
+            tab.cwd = Some("/tmp/mirror-retire".into());
+            tab.agent_type = Some(provider.clone());
+            tab.agent_session_id = Some(thread.clone());
+            tab.session_binding_nonce = Some("nonce-1".into());
+            tab.reported_session_binding_nonce = Some("nonce-1".into());
+            tab.backing = crate::multiplexer::types::TabBacking::ChatBackend {
+                plugin_id: provider.clone(),
+                session_id: thread.clone(),
+            };
+        }
+        let fixture = ServiceFixture::new(mux);
+        let snapshot = fixture
+            .service
+            .mux
+            .read()
+            .get_tab(&tab_id)
+            .cloned()
+            .unwrap();
+        let initial = codeterm_types::agent::chat_types::ChatMsg {
+            id: "r1".into(),
+            seq: 0,
+            kind: "user".into(),
+            content: "before-stop-line".into(),
+            ..Default::default()
+        };
+        let (session, _peer, mut stop_rx, ended_tx) =
+            controlled_mirror_session(&provider, &snapshot, vec![initial]);
+        SESSIONS.lock().insert(tab_id.clone(), session.clone());
+
+        let retirement = SwitchRetirement {
+            source: crate::service::messenger::switch_handoff::SwitchSourceAuthority::admitted(
+                &snapshot,
+            ),
+            context: session.context.lock().clone(),
+            process: session.process.lock().clone(),
+            require_fallback_mirror: true,
+            cli: Mutex::new(None),
+        };
+        let svc = fixture.service.clone();
+        let tab_for_task = tab_id.clone();
+        let session_for_task = session.clone();
+        let stop_task = tokio::spawn(async move {
+            stop_session_scoped(&svc, &tab_for_task, session_for_task, Some(&retirement)).await
+        });
+
+        // Wait until pre-stop flush succeeded and process.finish() requested shutdown.
+        stop_rx.changed().await.unwrap();
+        let mid_rows = transcript::fallback_rows(&provider, &thread)
+            .unwrap()
+            .expect("pre-stop check must have flushed initial row");
+        assert_eq!(mid_rows.len(), 1);
+        assert_eq!(mid_rows[0].content, "before-stop-line");
+
+        // Streamed tail arrives after the pre-stop check and before the process exits.
+        session
+            .cache
+            .lock()
+            .reconcile(codeterm_types::agent::chat_types::ChatMsg {
+                id: "r2".into(),
+                seq: 1,
+                kind: "assistant".into(),
+                content: "streamed-during-stop-line".into(),
+                ..Default::default()
+            });
+        ended_tx.send_replace(Some(RuntimeFailure::ProcessExited {
+            code: Some(0),
+            signal: None,
+            stderr: String::new(),
+            requested: true,
+        }));
+
+        let outcome = stop_task.await.unwrap().unwrap();
+        assert_eq!(
+            outcome,
+            Some(transcript::SwitchFallbackMirror::Flushed(
+                transcript::FallbackMirrorFlush { truncated: false }
+            ))
+        );
+        let final_rows = transcript::fallback_rows(&provider, &thread)
+            .unwrap()
+            .expect("post-stop snapshot must contain both initial and streamed rows");
+        let texts: Vec<&str> = final_rows.iter().map(|row| row.content.as_str()).collect();
+        assert_eq!(texts, vec!["before-stop-line", "streamed-during-stop-line"]);
+
+        // Both pre-stop and streamed-during-stop rows enter the incremental return handoff.
+        fixture
+            .service
+            .agent_registry
+            .register_provider(Box::new(MirrorTestProvider(provider.clone())));
+        let target_visit = crate::multiplexer::types::ContextEpochArchive {
+            provider: "prior-provider".into(),
+            cwd: "/tmp/mirror-retire".into(),
+            session_id: "prior-s1".into(),
+            transport: crate::multiplexer::types::ContextEpochTransport::ChatBackend,
+            boundary: crate::multiplexer::types::ContextEpochBoundary::ProviderHandoff,
+            visit: Some(crate::multiplexer::types::ProviderSessionVisit {
+                id: "v-prior".into(),
+                tab_id: tab_id.clone(),
+                account_id: None,
+                account_namespace: None,
+                launch_profile: None,
+                model: None,
+                session_name: None,
+                last_used_ms: 1,
+                start_after: None,
+                end_at: None,
+                end_offset: Some(1),
+                start_digest: None,
+                end_digest: None,
+                source_identity: Some("structured:prior-s1".into()),
+            }),
+            empty: false,
+        };
+        let mirror_visit = crate::multiplexer::types::ContextEpochArchive {
+            provider: provider.clone(),
+            cwd: "/tmp/mirror-retire".into(),
+            session_id: thread.clone(),
+            transport: crate::multiplexer::types::ContextEpochTransport::ChatBackend,
+            boundary: crate::multiplexer::types::ContextEpochBoundary::ProviderHandoff,
+            visit: Some(crate::multiplexer::types::ProviderSessionVisit {
+                id: "v-mirror".into(),
+                tab_id: tab_id.clone(),
+                account_id: None,
+                account_namespace: None,
+                launch_profile: None,
+                model: None,
+                session_name: None,
+                last_used_ms: 2,
+                start_after: None,
+                end_at: None,
+                end_offset: None,
+                start_digest: None,
+                end_digest: None,
+                source_identity: Some(
+                    crate::service::tab_chat::session_segments::retained_visit_identity(
+                        &thread, false,
+                    ),
+                ),
+            }),
+            empty: false,
+        };
+        let handoff = crate::service::tab_chat::session_segments::incremental_handoff(
+            &fixture.service,
+            &tab_id,
+            &[target_visit.clone(), mirror_visit],
+            &target_visit,
+        )
+        .unwrap();
+        let handoff_texts: Vec<&str> = handoff
+            .messages
+            .iter()
+            .map(|row| row.content.as_str())
+            .collect();
+        assert_eq!(
+            handoff_texts,
+            vec!["before-stop-line", "streamed-during-stop-line"]
+        );
+    }
+
+    #[tokio::test]
+    async fn stop_switch_keeps_process_live_on_pre_stop_empty_and_reports_post_stop_failure() {
+        let (mut mux, tab_id) = MultiplexerState::new();
+        let provider = format!("mirror-fail-{}", uuid::Uuid::new_v4());
+        let thread = format!("thread-fail-{}", uuid::Uuid::new_v4());
+        let _cleanup = RemoveMirrorOnDrop(
+            crate::service::tab_chat::chatbackend_history::runtime_fallback_path(
+                &provider, &thread,
+            ),
+        );
+        {
+            let tab = mux.get_tab_mut(&tab_id).unwrap();
+            tab.cwd = Some("/tmp/mirror-fail".into());
+            tab.agent_type = Some(provider.clone());
+            tab.agent_session_id = Some(thread.clone());
+            tab.session_binding_nonce = Some("nonce-1".into());
+            tab.reported_session_binding_nonce = Some("nonce-1".into());
+            tab.backing = crate::multiplexer::types::TabBacking::ChatBackend {
+                plugin_id: provider.clone(),
+                session_id: thread.clone(),
+            };
+        }
+        let fixture = ServiceFixture::new(mux);
+        let snapshot = fixture
+            .service
+            .mux
+            .read()
+            .get_tab(&tab_id)
+            .cloned()
+            .unwrap();
+
+        // 1. Pre-stop empty cache refuses BEFORE closing gate or signalling stop.
+        let (empty_session, _peer1, stop_rx1, _ended1) =
+            controlled_mirror_session(&provider, &snapshot, Vec::new());
+        SESSIONS
+            .lock()
+            .insert(tab_id.clone(), empty_session.clone());
+        let retirement1 = SwitchRetirement {
+            source: crate::service::messenger::switch_handoff::SwitchSourceAuthority::admitted(
+                &snapshot,
+            ),
+            context: empty_session.context.lock().clone(),
+            process: empty_session.process.lock().clone(),
+            require_fallback_mirror: true,
+            cli: Mutex::new(None),
+        };
+        let pre_err = stop_session_scoped(
+            &fixture.service,
+            &tab_id,
+            empty_session.clone(),
+            Some(&retirement1),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            pre_err.starts_with("provider_switch_history_unavailable:"),
+            "{pre_err}"
+        );
+        assert!(!pre_err.contains("[source_stopped]"));
+        assert!(!stop_rx1.has_changed().unwrap());
+        assert!(!empty_session.gate.is_closed());
+        assert!(SESSIONS.lock().contains_key(&tab_id));
+        SESSIONS.lock().remove(&tab_id);
+
+        // 2. Post-stop failure (cache emptied before exit) finishes teardown and reports PostStopFailed.
+        let initial = codeterm_types::agent::chat_types::ChatMsg {
+            id: "r1".into(),
+            seq: 0,
+            kind: "user".into(),
+            content: "initial-line".into(),
+            ..Default::default()
+        };
+        let (session2, _peer2, mut stop_rx2, ended_tx2) =
+            controlled_mirror_session(&provider, &snapshot, vec![initial]);
+        SESSIONS.lock().insert(tab_id.clone(), session2.clone());
+        let retirement2 = SwitchRetirement {
+            source: crate::service::messenger::switch_handoff::SwitchSourceAuthority::admitted(
+                &snapshot,
+            ),
+            context: session2.context.lock().clone(),
+            process: session2.process.lock().clone(),
+            require_fallback_mirror: true,
+            cli: Mutex::new(None),
+        };
+        let svc = fixture.service.clone();
+        let tab_for_task = tab_id.clone();
+        let session_for_task = session2.clone();
+        let stop_task = tokio::spawn(async move {
+            stop_session_scoped(&svc, &tab_for_task, session_for_task, Some(&retirement2)).await
+        });
+        stop_rx2.changed().await.unwrap();
+        session2.cache.lock().reset();
+        ended_tx2.send_replace(Some(RuntimeFailure::ProcessExited {
+            code: Some(0),
+            signal: None,
+            stderr: String::new(),
+            requested: true,
+        }));
+        let outcome = stop_task.await.unwrap().unwrap();
+        match outcome {
+            Some(transcript::SwitchFallbackMirror::PostStopFailed(reason)) => {
+                assert!(
+                    reason.starts_with("provider_switch_history_unavailable:"),
+                    "{reason}"
+                );
+            }
+            other => panic!("expected PostStopFailed after post-stop mirror loss, got {other:?}"),
+        }
+        assert!(!SESSIONS.lock().contains_key(&tab_id));
     }
 }

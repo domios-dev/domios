@@ -76,7 +76,7 @@ pub trait ProviderSwitchExt {
         &self,
         tab_id: &str,
         source: &Tab,
-        fallback_flush: Option<agent_runtime::FallbackMirrorFlush>,
+        fallback_flush: Option<agent_runtime::SwitchFallbackMirror>,
     ) -> Result<(), String>;
     fn provider_switch_idle(&self, tab_id: &str, route: TargetRoute) -> bool;
     fn provider_switch_launch(
@@ -710,7 +710,7 @@ impl ProviderSwitchExt for ServiceContext {
         &self,
         tab_id: &str,
         source: &Tab,
-        fallback_flush: Option<agent_runtime::FallbackMirrorFlush>,
+        fallback_flush: Option<agent_runtime::SwitchFallbackMirror>,
     ) -> Result<(), String> {
         let (provider, session_id, transport) = match &source.backing {
             TabBacking::Pty => (

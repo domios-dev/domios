@@ -150,6 +150,12 @@ pub struct FallbackMirrorFlush {
     pub truncated: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SwitchFallbackMirror {
+    Flushed(FallbackMirrorFlush),
+    PostStopFailed(String),
+}
+
 pub(crate) fn enabled(capability: &AgentRuntimeCapability) -> bool {
     !capability.stored_history
         && !capability

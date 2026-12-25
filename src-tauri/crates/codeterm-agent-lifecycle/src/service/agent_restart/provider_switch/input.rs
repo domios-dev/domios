@@ -168,7 +168,7 @@ fn prepare_retired_source_handoff(
     model: Option<&str>,
     archive: &std::path::Path,
     mode: SwitchHandoffMode<'_>,
-    fallback_flush: Option<agent_runtime::FallbackMirrorFlush>,
+    fallback_flush: Option<agent_runtime::SwitchFallbackMirror>,
 ) -> Result<crate::service::messenger::AgentInput, String> {
     if !svc
         .mux
@@ -219,7 +219,7 @@ pub(super) fn finalize_retired_source_handoff(
     model: Option<&str>,
     archive: &std::path::Path,
     mode: SwitchHandoffMode<'_>,
-    fallback_flush: Option<agent_runtime::FallbackMirrorFlush>,
+    fallback_flush: Option<agent_runtime::SwitchFallbackMirror>,
 ) -> Result<crate::service::messenger::AgentInput, String> {
     prepare_retired_source_handoff(
         svc,

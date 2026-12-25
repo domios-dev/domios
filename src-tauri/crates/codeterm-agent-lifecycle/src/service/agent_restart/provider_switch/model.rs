@@ -442,10 +442,20 @@ pub(super) fn archive_fallback_mirror_visit(
     provider: &str,
     session_id: &str,
     transport: ContextEpochTransport,
-    fallback_flush: Option<crate::service::agent_runtime::FallbackMirrorFlush>,
+    fallback_flush: Option<crate::service::agent_runtime::SwitchFallbackMirror>,
 ) -> Result<(), String> {
-    let flush = fallback_flush
-        .ok_or("provider_switch_history_unavailable: source transcript mirror was not flushed")?;
+    let flush = match fallback_flush {
+        Some(crate::service::agent_runtime::SwitchFallbackMirror::Flushed(flush)) => flush,
+        Some(crate::service::agent_runtime::SwitchFallbackMirror::PostStopFailed(reason)) => {
+            return Err(reason);
+        }
+        None => {
+            return Err(
+                "provider_switch_history_unavailable: source transcript mirror was not flushed"
+                    .into(),
+            );
+        }
+    };
     let source_identity = crate::service::tab_chat::session_segments::retained_visit_identity(
         session_id,
         flush.truncated,

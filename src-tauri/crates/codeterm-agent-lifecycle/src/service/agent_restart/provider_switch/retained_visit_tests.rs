@@ -238,7 +238,9 @@ fn stored_mirror_stored_writes_owned_retained_visit_and_returns_with_mirror_rows
         None,
         std::path::Path::new("archive-return"),
         SwitchHandoffMode::Return(&stored_a_target),
-        Some(agent_runtime::FallbackMirrorFlush { truncated: false }),
+        Some(agent_runtime::SwitchFallbackMirror::Flushed(
+            agent_runtime::FallbackMirrorFlush { truncated: false },
+        )),
     )
     .expect("returning to provider-a after mirror runtime must succeed");
 
@@ -413,7 +415,9 @@ fn stored_a_stored_b_mirror_stored_a_three_provider_return_includes_both_interve
         None,
         std::path::Path::new("a3"),
         SwitchHandoffMode::Return(&stored_a_target),
-        Some(agent_runtime::FallbackMirrorFlush { truncated: false }),
+        Some(agent_runtime::SwitchFallbackMirror::Flushed(
+            agent_runtime::FallbackMirrorFlush { truncated: false },
+        )),
     )
     .expect("provider-a -> provider-b -> mirror runtime -> provider-a must succeed");
 
@@ -642,6 +646,63 @@ fn foreign_tab_id_legacy_unvisited_and_missing_mirror_are_refused() {
         rolled_back.context_epoch_archives,
         before.context_epoch_archives
     );
+
+    // 4. Post-stop fallback mirror write failure rolls back and reports [source_stopped] with the write error.
+    set_active_chat_backend(
+        &fixture.service,
+        &tab_id,
+        &mirror_rt,
+        &unflushed_session,
+        "n-post-stop-fail",
+    );
+    let before_post_fail = fixture
+        .service
+        .mux
+        .read()
+        .get_tab(&tab_id)
+        .cloned()
+        .unwrap();
+    let post_fail_auth = SwitchSourceAuthority::admitted(&before_post_fail);
+    fixture
+        .service
+        .finish_provider_switch_source_exit(&post_fail_auth, false)
+        .unwrap();
+    let post_fail_err = finalize_retired_source_handoff(
+        &fixture.service,
+        &before_post_fail,
+        &post_fail_auth,
+        &stored_a,
+        None,
+        std::path::Path::new("a-post-fail"),
+        SwitchHandoffMode::Return(&stored_a_target),
+        Some(agent_runtime::SwitchFallbackMirror::PostStopFailed(
+            "provider_switch_history_unavailable: source transcript mirror flush failed: disk full"
+                .into(),
+        )),
+    )
+    .unwrap_err();
+    assert!(
+        post_fail_err.starts_with(
+            "provider_switch_history_unavailable: source transcript mirror flush failed: disk full"
+        ),
+        "{post_fail_err}"
+    );
+    assert!(
+        post_fail_err.contains("[source_stopped]"),
+        "post-stop flush failure must report [source_stopped]: {post_fail_err}"
+    );
+    let rolled_back_post = fixture
+        .service
+        .mux
+        .read()
+        .get_tab(&tab_id)
+        .cloned()
+        .unwrap();
+    assert_eq!(rolled_back_post.boot_stage, Some(BootStage::SpawnFailed));
+    assert_eq!(
+        rolled_back_post.agent_type.as_deref(),
+        Some(mirror_rt.as_str())
+    );
 }
 
 #[test]
@@ -722,7 +783,9 @@ fn truncated_fallback_mirror_shows_gap_row_and_omission_sentence_in_handoff() {
         None,
         std::path::Path::new("t-a2"),
         SwitchHandoffMode::Return(&stored_a_target),
-        Some(agent_runtime::FallbackMirrorFlush { truncated: true }),
+        Some(agent_runtime::SwitchFallbackMirror::Flushed(
+            agent_runtime::FallbackMirrorFlush { truncated: true },
+        )),
     )
     .expect("long truncated mirror runtime chat must still return to provider-a");
 
@@ -907,7 +970,9 @@ fn daemon_restart_between_visits_preserves_return_handoff_and_archived_paging() 
             None,
             std::path::Path::new("boot2-a2"),
             SwitchHandoffMode::Return(&stored_a_target),
-            Some(agent_runtime::FallbackMirrorFlush { truncated: false }),
+            Some(agent_runtime::SwitchFallbackMirror::Flushed(
+                agent_runtime::FallbackMirrorFlush { truncated: false },
+            )),
         )
         .expect("mirror runtime -> provider-a after daemon restart must succeed");
         let frame = codeterm_wire::message_markers::parse_host_injected(&handoff.text()).unwrap();
