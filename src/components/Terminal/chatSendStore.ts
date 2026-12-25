@@ -4,6 +4,7 @@ import { applyDeliveryStatus, canAutoResend, canRetryChatSend, canDeleteChatSend
 import type { ChatSendStatus } from "./chatSendStatus";
 import { authoredCause } from "../../lib/describeError";
 import { formatPrewriteAuthRefusal, isProvenPrewriteAuthRefusal } from "./prewriteAuthRefusal";
+import { ZERO_WRITE_REFUSAL_CODE } from "./chatZeroWriteRefusal";
 import { sameDeliveryStatus } from "./chatDeliveryModel";
 import { applyQueuedSendEdit, EMPTY_QUEUE, sameComposerQueue, type ComposerSendQueue, type QueuedSendEdit } from "./composerQueueModel";
 import {
@@ -601,9 +602,21 @@ export function recordRemoteChatSendFailure(tabId: string, correlationId: string
   const current = readChatSends(tabId);
   const next = current.map(send => send.correlationId === correlationId && !send.status && deliveryState(send) !== "delivered"
     ? { ...send, remoteFailure: failure, requestFailed: failure.neverWritten === true, requestUncertain: failure.neverWritten !== true,
-        requestError: undefined, admissionSettled: failure.neverWritten === true }
+        requestError: failure.neverWritten === true ? ZERO_WRITE_REFUSAL_CODE : undefined, admissionSettled: failure.neverWritten === true }
     : send);
   if (next.some((send, index) => send !== current[index])) publish(tabId, next);
+}
+
+export function tabsWithUnsettledChatSendsForPeer(peerId: string): string[] {
+  const prefix = `mesh:${peerId}/`;
+  const tabs: string[] = [];
+  for (const [tabId, sends] of sendsByTab) {
+    if (!tabId.startsWith(prefix)) continue;
+    if (sends.some(send => !send.dismissed && !send.status && !send.admissionSettled && Boolean(send.correlationId))) {
+      tabs.push(tabId);
+    }
+  }
+  return tabs;
 }
 
 export function recordChatSendAdmissionFailure(tabId: string, correlationId: string, hadResponse: boolean, reason?: unknown): void {

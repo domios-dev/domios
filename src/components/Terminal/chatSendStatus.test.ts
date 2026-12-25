@@ -3,13 +3,15 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { beforeEach, test, vi } from "vitest";
 
-import { applyDeliveryStatus, canDeleteChatSend, deliveryError, deliveryPresentation, deliveryState, type DeliverySend } from "./chatDeliveryModel";
+import { applyDeliveryStatus, canAutoResend, canDeleteChatSend, canRetryChatSend, deliveryError, deliveryPresentation, deliveryState, type DeliverySend } from "./chatDeliveryModel";
 import { encodeChatSend } from "./chatSendDurableModel";
 import { __setInvokeForTest } from "../../lib/bridge";
-import { readRemoteChatStatus, resetRemoteChatStatus, updateRemoteChatPeers } from "../../lib/remoteChatStatus";
+import { PeerTabRelayError } from "../../lib/remoteChatState";
+import { readRemoteChatStatus, resetRemoteChatStatus, setRemoteChatFailure, updateRemoteChatPeers } from "../../lib/remoteChatStatus";
 import { createPeerEventRail, peerEventRail } from "../../lib/peerEventRail";
 import type { TransportClient } from "../../lib/transportClient";
-import { deleteTrackedChatMessage, holdChatSendAdmission, isProvenAdmissionRefusal, reconcileTrackedChatMessages, sendTrackedChatMessage, useChatSendStatusSubscription, type ChatSendStatus } from "./chatSendStatus";
+import { deleteTrackedChatMessage, holdChatSendAdmission, isProvenAdmissionRefusal, reconcilePeerChatSends, reconcileTrackedChatMessages, sendTrackedChatMessage, useChatSendStatusSubscription, type ChatSendStatus } from "./chatSendStatus";
+import { ZERO_WRITE_REFUSAL_CODE } from "./chatZeroWriteRefusal";
 import { addChatSend, beginChatSendRetry, forgetChatSendsInMemory, observeDeliveryStatus, readChatSends,
   __setChatSendRepositoryForTest, ensureChatSendTabHydrated, chatSendTabHydrationState } from "./chatSendStore";
 import { MemoryChatSendRepository } from "./chatSendRepository.testSupport";
@@ -719,4 +721,115 @@ test("a retried bubble stays sending through a reconcile while its retry is prep
     await sendTrackedChatMessage(tabId, retried.correlationId!, "opaque");
     assert.equal(deliveryPresentation(readChatSends(tabId)[0]), "written");
   } finally { release(); }
+});
+
+test("uncertain remote send reconciles on peer return: absent becomes Not sent + Retry with zero auto-sends, admitted becomes delivered", async () => {
+  resetRemoteChatStatus();
+  updateRemoteChatPeers({ paired: [{ instance_id: "peer-c", instance_name: "PeerC", online: true } as never], local_instance_name: "Local" });
+  const tabAbsent = "mesh:peer-c/tab-absent";
+  const tabAdmitted = "mesh:peer-c/tab-admitted";
+  const connections: Parameters<TransportClient["subscribe"]>[] = [];
+  const subscribe: TransportClient["subscribe"] = (...args) => { connections.push(args); return () => {}; };
+  const rail = createPeerEventRail(() => ({ subscribe }) as TransportClient);
+  const observe = vi.spyOn(peerEventRail, "observe").mockImplementation(rail.observe);
+  const stopRail = rail.subscribe("peer-c", "link-c", () => {});
+  let peerReachable = false;
+  let sendCalls = 0;
+  let admissionCalls = 0;
+  __setInvokeForTest(async <T,>(command: string, args?: Record<string, unknown>) => {
+    if (command === "chat_send_text") {
+      sendCalls += 1;
+      throw new PeerTabRelayError(504, "/api/mesh/relay-to", "mesh_transport_submit_unconfirmed: peer reset", "mesh_transport_submit_unconfirmed");
+    }
+    if (!peerReachable) throw new PeerTabRelayError(502, "/api/mesh/relay-to", "mesh_transport_nothing_sent: refused", "mesh_transport_nothing_sent", false);
+    if (command === "chat_send_status") {
+      if (args?.tabId === tabAdmitted) {
+        return [{ ...heldStatus(), tab_id: "tab-admitted", correlationId: "tok-admitted", state: "delivered", sequence: 2 }] as T;
+      }
+      return [] as T;
+    }
+    if (command === "chat_send_admissions") {
+      admissionCalls += 1;
+      return [{ correlationId: "tok-absent", evidence: "absent" }] as T;
+    }
+    if (command === "chat_send_dismissals") return [] as T;
+    if (command === "chat_send_queue") return { items: [], claimed: [], edits: [] } as T;
+    throw new Error(command);
+  });
+  const refreshes: Promise<ChatSendStatus[]>[] = [];
+  function Watcher({ tabId }: { tabId: string }) {
+    useChatSendStatusSubscription(tabId, observeDeliveryStatus, () => { refreshes.push(reconcileTrackedChatMessages(tabId)); });
+    return null;
+  }
+  const root = createRoot(document.createElement("div"));
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  try {
+    await act(async () => root.render(createElement(Watcher, { tabId: tabAbsent })));
+    await Promise.allSettled(refreshes.splice(0));
+
+    addChatSend(tabAbsent, { id: "bubble-absent", correlationId: "tok-absent", content: "lost in cut", sentAtMs: 1 });
+    addChatSend(tabAdmitted, { id: "bubble-admitted", correlationId: "tok-admitted", content: "made it", sentAtMs: 2 });
+    await assert.rejects(sendTrackedChatMessage(tabAbsent, "tok-absent", "lost in cut"));
+    await assert.rejects(sendTrackedChatMessage(tabAdmitted, "tok-admitted", "made it"));
+    for (let tick = 0; tick < 4; tick += 1) await Promise.resolve();
+    assert.equal(sendCalls, 2);
+    assert.equal(deliveryState(readChatSends(tabAbsent)[0]!), "uncertain");
+    assert.equal(deliveryState(readChatSends(tabAdmitted)[0]!), "uncertain");
+    assert.equal(canRetryChatSend(readChatSends(tabAbsent)[0]!), false);
+    assert.equal(canAutoResend(readChatSends(tabAbsent)[0]!), false);
+    assert.equal(readRemoteChatStatus(tabAbsent, "peer-c").state, null, "transient send failure does not stamp Couldn't open this chat");
+
+    // Stale chat failure from a failed open clears once the peer returns and ledger read succeeds.
+    setRemoteChatFailure(tabAbsent, { status: 502, code: "mesh_transport_nothing_sent", raw: "refused", at: 1 });
+    assert.equal(readRemoteChatStatus(tabAbsent, "peer-c").state, "unreachable");
+
+    // Peer returns: rail emits reconcile and background tabs also reconcile via reconcilePeerChatSends.
+    peerReachable = true;
+    connections[0][1]("message", { event_type: "peer-replay-complete", data: null, boot: "boot-2", seq: 1 });
+    reconcilePeerChatSends("peer-c");
+    await Promise.all(refreshes.splice(0));
+    await reconcileTrackedChatMessages(tabAdmitted);
+
+    const absentSend = readChatSends(tabAbsent)[0]!;
+    assert.equal(deliveryState(absentSend), "failed");
+    assert.equal(absentSend.requestError, ZERO_WRITE_REFUSAL_CODE);
+    assert.equal(canRetryChatSend(absentSend), true, "ledger absence enables manual Retry");
+    assert.equal(canAutoResend(absentSend), false, "remote send never auto-resends");
+    assert.equal(admissionCalls, 1);
+    assert.equal(readRemoteChatStatus(tabAbsent, "peer-c").state, null, "live ledger read clears stale tab failure");
+
+    const admittedSend = readChatSends(tabAdmitted)[0]!;
+    assert.equal(deliveryState(admittedSend), "delivered");
+    assert.equal(admittedSend.remoteFailure, undefined);
+    assert.equal(sendCalls, 2, "zero automatic resends happened on recovery");
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+    observe.mockRestore();
+    stopRail();
+    __setInvokeForTest(null);
+    resetRemoteChatStatus();
+  }
+});
+
+test("connect-refused mesh_transport_nothing_sent fails immediately to Not sent + Retry without marking the chat unavailable", async () => {
+  resetRemoteChatStatus();
+  updateRemoteChatPeers({ paired: [{ instance_id: "peer-d", instance_name: "PeerD", online: true } as never], local_instance_name: "Local" });
+  const tabId = "mesh:peer-d/tab-connect";
+  addChatSend(tabId, { id: "bubble-connect", correlationId: "tok-connect", content: "connect refused", sentAtMs: 1 });
+  __setInvokeForTest(async () => {
+    throw new PeerTabRelayError(502, "/api/mesh/relay-to", "mesh_transport_nothing_sent: connection refused", "mesh_transport_nothing_sent", false);
+  });
+  try {
+    await assert.rejects(sendTrackedChatMessage(tabId, "tok-connect", "connect refused"));
+    const [send] = readChatSends(tabId);
+    assert.equal(deliveryState(send!), "failed");
+    assert.equal(send!.requestError, ZERO_WRITE_REFUSAL_CODE);
+    assert.equal(canRetryChatSend(send!), true);
+    assert.equal(canAutoResend(send!), false);
+    assert.equal(readRemoteChatStatus(tabId, "peer-d").state, null);
+  } finally {
+    __setInvokeForTest(null);
+    resetRemoteChatStatus();
+  }
 });

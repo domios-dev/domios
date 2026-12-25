@@ -12,6 +12,7 @@ let loaded = false;
 let peers = new Map<string, Peer>();
 const failures = new Map<string, RemoteChatFailure>();
 const listeners = new Set<() => void>();
+const onlineListeners = new Map<string, Set<() => void>>();
 let revision = 0;
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
@@ -45,12 +46,31 @@ export function updateRemoteChatPeers(response: MeshPeersResponse) {
   peers = next;
   loaded = true;
   if (!changed) return;
+  const becameOnline: string[] = [];
+  for (const [id, peer] of next) {
+    if (peer.presence === "online" && previous.has(id) && previous.get(id)?.presence !== "online") {
+      becameOnline.push(id);
+    }
+  }
   for (const [tabId, failure] of failures) {
     const id = parseCompositeTabId(tabId)?.peerId;
     if (id && next.get(id)?.presence === "online" && previous.get(id)?.presence !== "online"
       && !isPeerRouteFailure(failure)) failures.delete(tabId);
   }
   publish();
+  for (const id of becameOnline) {
+    for (const listener of [...(onlineListeners.get(id) ?? [])]) listener();
+  }
+}
+
+export function onRemotePeerOnline(peerId: string, listener: () => void): () => void {
+  const peerListeners = onlineListeners.get(peerId) ?? new Set();
+  peerListeners.add(listener);
+  onlineListeners.set(peerId, peerListeners);
+  return () => {
+    peerListeners.delete(listener);
+    if (!peerListeners.size) onlineListeners.delete(peerId);
+  };
 }
 
 export function resetRemoteChatStatus() {

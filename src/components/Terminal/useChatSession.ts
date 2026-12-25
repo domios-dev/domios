@@ -407,11 +407,11 @@ export function useChatSession({
     liveEventFailedRecoveryRef.current = false;
     markTranscriptSnapshotReady(windowKeyRef.current, sessionBindingNonceRef.current);
     adoptChatStartTiming(tabId);
+    attachmentStateRef.current = "attached";
     if (parseCompositeTabId(tabId)) {
       setRemoteChatFailure(tabId);
       publishRemoteTransportState(tabId, "chat", "available");
     }
-    attachmentStateRef.current = "attached";
     setAttachmentState("attached");
     setError(null);
     setTranscriptUnavailable(null);
@@ -713,7 +713,7 @@ export function useChatSession({
       }
     }) : undefined;
     const stopPeerRail = remote ? peerEventRail.observe(remote.peerId, event => {
-      if (event.type === "reconcile" && attachmentStateRef.current === "failed") {
+      if (event.type === "reconcile" && (attachmentStateRef.current === "failed" || attachmentStateRef.current === "attaching")) {
         requestRecoveryAttach(false, "stream_reconnected");
       }
     }) : undefined;

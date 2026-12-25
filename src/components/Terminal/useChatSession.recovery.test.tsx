@@ -233,6 +233,75 @@ async function verifyRemoteReconnectRecovery() {
     await act(async () => root.unmount());
     resetRemoteChatStatus();
   }
+
+  // Race: reconcile arrives while a slow chat_start against the dead peer is still in flight; the stale rejection must not leave Couldn't open this chat stuck.
+  const raceTabId = "mesh:peer-air/remote-race";
+  const raceRailListeners: Array<(event: import("../../lib/peerEventRail").PeerEvent) => void> = [];
+  peerEventRail.observe = (_peerId, listener) => {
+    raceRailListeners.push(listener);
+    return () => {
+      const idx = raceRailListeners.indexOf(listener);
+      if (idx >= 0) raceRailListeners.splice(idx, 1);
+    };
+  };
+  let raceAttempts = 0;
+  const raceAttemptCount = () => raceAttempts;
+  let rejectSlowStart!: (error: Error) => void;
+  __setInvokeForTest((async (cmd: string) => {
+    if (cmd === "chat_start") {
+      raceAttempts++;
+      if (raceAttempts === 1) {
+        return await new Promise((_resolve, reject) => { rejectSlowStart = reject; });
+      }
+      return {
+        text: "",
+        offset: 1,
+        start_offset: 0,
+        pending: false,
+        source_session_id: "remote-session-race",
+        session_binding_nonce: "nonce-race",
+        subscription_id: `remote-race-sub-${raceAttempts}`,
+        messages: [{ id: "m2", type: "assistant", content: "recovered", timestamp: "t2" }],
+      };
+    }
+    if (cmd === "chat_send_status" || cmd === "chat_send_dismissals") return [];
+    return {};
+  }) as never);
+  let raceState: ChatAttachmentState = "idle";
+  const currentRaceState = (): ChatAttachmentState => raceState;
+  function RaceHarness() {
+    const session = useChatSession({ tabId: raceTabId, agentSessionId: "remote-session-race", sessionBindingNonce: "nonce-race" });
+    raceState = session.attachmentState;
+    return null;
+  }
+  const raceHost = document.createElement("div");
+  const raceRoot = createRoot(raceHost);
+  try {
+    updateRemoteChatPeers({
+      paired: [{ instance_id: "peer-air", instance_name: "Air", online: true } as never],
+      local_instance_name: "Local",
+    });
+    await act(async () => raceRoot.render(<RaceHarness />));
+    assert(raceAttemptCount() === 1, "initial slow remote chat_start started");
+    assert(currentRaceState() === "attaching", "remote chat is still attaching when reconcile fires");
+
+    await act(async () => {
+      for (const listener of [...raceRailListeners]) listener({ type: "reconcile" });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      rejectSlowStart(new Error("/api/mesh/relay-to → HTTP 502: mesh_transport_nothing_sent: refused"));
+      await Promise.resolve();
+    });
+    assert(raceAttemptCount() === 2, "reconcile superseded the stale in-flight chat_start");
+    assert(currentRaceState() === "attached", "stale rejection cannot leave the chat failed");
+    assert(readRemoteChatStatus(raceTabId, "peer-air").failure === undefined, "stale rejection cannot stamp Couldn't open this chat");
+  } finally {
+    peerEventRail.observe = originalObserve;
+    await act(async () => raceRoot.unmount());
+    resetRemoteChatStatus();
+  }
 }
 
 void main();

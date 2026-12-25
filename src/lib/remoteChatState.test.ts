@@ -36,6 +36,7 @@ describe("remote chat state", () => {
     ["missing peer route", relay(503, "peer_unroutable"), "unreachable"],
     ["peer disconnected", relay(503, "peer_unreachable"), "unreachable"],
     ["peer daemon connection refused", relay(502, "peer_local_api_unreachable"), "unreachable"],
+    ["connect failed nothing sent", relay(502, "mesh_transport_nothing_sent", false), "unreachable"],
     ["missing tab", relay(404), "generic"],
     ["local auth", remoteChatFailure(new Error("/api/mesh/relay-to → HTTP 401: opaque")), "generic"],
     ["unknown", relay(400), "generic"],
@@ -67,6 +68,9 @@ describe("remote chat state", () => {
   });
   it("only trusts evidence that no write happened", () => {
     expect(relay(504, "mesh_transport_submit_unconfirmed").neverWritten).toBe(false);
+    expect(relay(502, "mesh_transport_nothing_sent", false).neverWritten).toBe(true);
+    expect(relay(502, "mesh_transport_nothing_sent").neverWritten).toBe(true);
+    expect(relay(502, "mesh_transport_nothing_sent", true).neverWritten).toBe(false);
     expect(relay(403, "peer_relay_not_authorized", true).neverWritten).toBe(false);
     expect(relay(403, "peer_relay_not_authorized", false).neverWritten).toBe(true);
     expect(remoteChatFailure(new Error("/api/mesh/relay-to → HTTP 404: peer_not_paired: opaque")).neverWritten).toBe(true);

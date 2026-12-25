@@ -9,7 +9,7 @@ import type { Tab } from "../../lib/types";
 import type { PairedPeer } from "../../../gen/PairedPeer";
 import { resetRemoteChatStatus, updateRemoteChatPeers } from "../../lib/remoteChatStatus";
 import { addChatSend, readChatSends, __setChatSendRepositoryForTest } from "./chatSendStore";
-import { sendTrackedChatMessage } from "./chatSendStatus";
+import { reconcileTrackedChatMessages, sendTrackedChatMessage } from "./chatSendStatus";
 import { MemoryChatSendRepository } from "./chatSendRepository.testSupport";
 import { MultiplexerActionsContext, MuxStateStoreContext, type MultiplexerActionsContextType } from "../../store/multiplexer/context";
 import { createMuxStateStore } from "../../store/multiplexer/selectorStore";
@@ -274,7 +274,7 @@ test("remote chat keeps selectable cached rows and the composer when pairing is 
   }
 });
 
-test("remote retry sends proven offline messages only and checks uncertain delivery without replay", async () => {
+test("remote retry sends proven offline messages on the bubble and reconciles uncertain delivery without blocking the open chat", async () => {
   resetRemoteChatStatus();
   meshPeer(false);
   __setChatSendRepositoryForTest(new MemoryChatSendRepository());
@@ -282,46 +282,48 @@ test("remote retry sends proven offline messages only and checks uncertain deliv
   const tab = tabBase(id, { remote_peer_id: "remote-fixture", remote_tab_id: "send",
     agent_session_id: "session", session_binding_nonce: "nonce" });
   let writes = 0;
-  let reads = 0;
-  let finishStatus: ((value: unknown) => void) | undefined;
-  let holdStatus = false;
+  let admissionEvidence: "unknown" | "absent" = "unknown";
   const { host, root, commands } = await renderTabSessionChat(id, muxStateFor({ [id]: tab }),
     undefined, (command, args) => {
-      if (command === "chat_send_status") { reads++; return holdStatus ? new Promise(resolve => { finishStatus = resolve; }) : []; }
+      if (command === "chat_send_status") return [];
+      if (command === "chat_send_admissions") {
+        return ((args?.clientTokens as string[]) ?? []).map(correlationId => ({ correlationId, evidence: admissionEvidence }));
+      }
       if (command !== "chat_send_text") return;
       writes++;
       if (args?.text === "uncertain payload") throw new Error("relay request timed out");
       return { tab_id: id, send_id: "one", correlationId: args?.clientToken, state: "delivered", sequence: 1, ledger_id: "fixture", retained_from: 1, error: null };
     });
-  const card = () => host.querySelector('[data-testid="remote-chat-notice"]')!;
-  const retry = () => [...card().querySelectorAll("button")].find(button => button.textContent === "Try again")!;
+  const card = () => host.querySelector('[data-testid="remote-chat-notice"]');
+  const bubbleButton = (label: string) => [...host.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === label);
   try {
     assert(!commands.includes("chat_start"), "known offline skips attachment");
-    assert(!retry(), "offline has no retry before the machine comes back");
+    assert(card() && !bubbleButton("Try again"), "offline has no retry before the machine comes back");
     await act(async () => {
       addChatSend(id, { id: "offline", correlationId: "offline", content: "offline payload", sentAtMs: 1 });
       await sendTrackedChatMessage(id, "offline", "offline payload").catch(() => {});
     });
     assert(writes === 0 && readChatSends(id)[0]?.requestFailed, "offline retains a failed bubble without transport");
-    assert(host.querySelector('[role="status"][aria-label="Not delivered"]'), "the failed bubble uses the shared delivery state");
+    assert(host.textContent?.includes("Not sent."), "the failed bubble shows Not sent. right away");
     await act(async () => meshPeer(true));
-    await act(async () => retry().click());
-    assert(Number(writes) === 1, "the proven refusal can be resent once");
+    assert(!card(), "peer returning clears the offline notice even while a failed bubble remains");
+    await act(async () => {
+      bubbleButton("Retry")!.click();
+      for (let tick = 0; tick < 4; tick += 1) await Promise.resolve();
+    });
+    assert(Number(writes) === 1, "the proven refusal can be resent once from the bubble");
     await act(async () => {
       addChatSend(id, { id: "uncertain", correlationId: "uncertain", content: "uncertain payload", sentAtMs: 2 });
       await sendTrackedChatMessage(id, "uncertain", "uncertain payload").catch(() => {});
     });
-    const cardBefore = card();
-    const button = retry();
-    const readsBefore = reads;
-    holdStatus = true;
-    await act(async () => button.click());
-    assert(button.disabled && button.textContent === "Try again" && card() === cardBefore, "checking updates the shared action in place");
-    holdStatus = false;
-    await act(async () => finishStatus?.([]));
-    assert(reads > readsBefore && Number(writes) === 2, "retry checked status without another write");
+    assert(!card(), "a send timeout does not replace the open chat with Couldn't open this chat");
+    assert(host.textContent?.includes("Delivery unconfirmed; may have reached the agent"), "uncertain send copy is visible at once");
+    assert(bubbleButton("Edit and resend") && !bubbleButton("Retry"), "uncertain send offers Edit and resend, never Retry");
     assert(readChatSends(id).find(send => send.id === "uncertain")?.requestUncertain, "uncertain message stays retained");
-    assert(host.querySelectorAll('[data-testid="remote-chat-notice"]').length === 1, "attempts share one card");
+    admissionEvidence = "absent";
+    await act(async () => { await reconcileTrackedChatMessages(id); });
+    assert(Number(writes) === 2, "reconciling ledger absence never auto-resends");
+    assert(host.textContent?.includes("Not sent.") && bubbleButton("Retry"), "absent admission settles the bubble to Not sent. + Retry");
   } finally {
     await act(async () => root.unmount());
     host.remove();

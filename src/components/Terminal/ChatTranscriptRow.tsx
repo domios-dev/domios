@@ -16,6 +16,7 @@ import { VoiceTranscriptionProgress } from "./voice/VoiceTranscriptionProgress";
 import { isTranscriptionFailure, TranscriberSetupAction } from "./voice/TranscriberSetupAction";
 import { isRemoteMessageAttachmentRefusal } from "../../lib/remoteChatState";
 import { STOPPED_BY_PERSON, canRetryChatSend, canDeleteChatSend, canEditChatSend, deliveryError, resendsWithCli, type DeliverySend, type DeliveryState } from "./chatDeliveryModel";
+import { ZERO_WRITE_REFUSAL_CODE } from "./chatZeroWriteRefusal";
 import { editChatDelivery } from "./chatDeliveryComposer";
 import { messageForkCursor, messageTurnId, type ForkCursorMode } from "./messageForkModel";
 import type { EnrichedChatEntry } from "./chatEnrichment";
@@ -163,7 +164,12 @@ export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySep
   const pendingDelivery = deliverySend && deliveryView && deliveryView !== "delivered";
   const remoteFailure = deliverySend?.remoteFailure && !isRemoteMessageAttachmentRefusal(deliverySend.remoteFailure)
     ? deliverySend.remoteFailure : undefined;
-  const error = deliverySend && !remoteFailure ? deliveryError(deliverySend) : null;
+  const error = deliverySend
+    ? (remoteFailure
+      ? (deliveryView === "failed" ? (deliverySend.status?.error || deliverySend.requestError || ZERO_WRITE_REFUSAL_CODE)
+        : deliveryView === "uncertain" ? "remote_send_unconfirmed" : null)
+      : deliveryError(deliverySend))
+    : null;
   const transcriptionFailed = deliveryView === "failed" && Boolean(deliverySend?.draft?.recordedVoiceAttachments.length) && isTranscriptionFailure(error);
   // Stable handlers keep the memoized message row and its menu consumers still when this row renders again.
   const { retrySend, deleteSend, forkFrom, revertTo, tabId } = context;
@@ -171,9 +177,9 @@ export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySep
   const retry = useCallback(() => { if (sendId) retrySend(sendId); }, [retrySend, sendId]);
   const remove = useCallback(() => { if (sendId) deleteSend(sendId); }, [deleteSend, sendId]);
   const edit = useCallback(() => { if (deliverySend) editChatDelivery(tabId, deliverySend); }, [deliverySend, tabId]);
-  const onRetry = !remoteFailure && deliverySend && canRetryChatSend(deliverySend) ? retry : undefined;
+  const onRetry = deliverySend && canRetryChatSend(deliverySend) ? retry : undefined;
   const onRemove = !transcriptionFailed && deliverySend && canDeleteChatSend(deliverySend) ? remove : undefined;
-  const onEdit = !remoteFailure && deliverySend && canEditChatSend(deliverySend) ? edit : undefined;
+  const onEdit = deliverySend && canEditChatSend(deliverySend) ? edit : undefined;
   const resendWithCli = Boolean(deliverySend && resendsWithCli(deliverySend));
   const message = useMemo(() => context.promptAnswers ? msg : { ...msg, interactive: [] }, [msg, context.promptAnswers]);
   const turnId = messageTurnId(msg);
@@ -225,16 +231,16 @@ export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySep
             userProgress={deliveryView === "sending" && deliverySend?.draft?.voiceTranscribing
               ? <VoiceTranscriptionProgress /> : undefined}
             userFooter={deliverySend ? <>
-              {pendingDelivery && <ChatDeliveryState state={deliveryView} error={error} pendingReason={deliverySend.status?.pending_reason} systemSend={Boolean(deliverySend.status?.system_send)} queuedBehindTurn={deliveryBehindTurn} onRetry={onRetry} onRemove={onRemove} onEdit={onEdit} resendWithCli={resendWithCli} quietFailure={Boolean(remoteFailure)} agentName={context.agentName} />}
+              {pendingDelivery && <ChatDeliveryState state={deliveryView} error={error} pendingReason={deliverySend.status?.pending_reason} systemSend={Boolean(deliverySend.status?.system_send)} queuedBehindTurn={deliveryBehindTurn} onRetry={onRetry} onRemove={onRemove} onEdit={onEdit} resendWithCli={resendWithCli} agentName={context.agentName} />}
               <div className="mt-1.5 min-w-0 break-words empty:hidden">
               {waitingNotice}
-              <UnreadMessageNotice state={deliveryView} error={error} onResend={onRetry} onEdit={onEdit} quietFailure={Boolean(remoteFailure || transcriptionFailed)} agentName={context.agentName} />
+              <UnreadMessageNotice state={deliveryView} error={error} onResend={onRetry} onRetry={remoteFailure ? onRetry : undefined} onEdit={onEdit} quietFailure={transcriptionFailed} agentName={context.agentName} />
               {transcriptionFailed && <TranscriberSetupAction reason={error!} />}
               <DroppedUploadNotice tabId={context.tabId} id={deliverySend.id} names={deliverySend.droppedUploads} />
               </div>
             </> : undefined}
             noticeStatus={pendingDelivery ? <>
-              <ChatDeliveryState inline state={deliveryView} error={error} pendingReason={deliverySend?.status?.pending_reason} systemSend={Boolean(deliverySend?.status?.system_send)} queuedBehindTurn={deliveryBehindTurn} onRetry={onRetry} onRemove={onRemove} onEdit={onEdit} resendWithCli={resendWithCli} quietFailure={Boolean(remoteFailure)} agentName={context.agentName} />
+              <ChatDeliveryState inline state={deliveryView} error={error} pendingReason={deliverySend?.status?.pending_reason} systemSend={Boolean(deliverySend?.status?.system_send)} queuedBehindTurn={deliveryBehindTurn} onRetry={onRetry} onRemove={onRemove} onEdit={onEdit} resendWithCli={resendWithCli} agentName={context.agentName} />
               {transcriptionFailed && <TranscriberSetupAction reason={error!} />}
             </> : transcriptionFailed ? <TranscriberSetupAction reason={error!} /> : undefined}
             noticeFooter={waitingNotice}
