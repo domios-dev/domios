@@ -265,6 +265,7 @@ async fn lease(
         Err(retry_after) => return preview_refusal::busy(retry_after),
     };
     let tab_for_open = tab.clone();
+    let phone_pairing = state.svc.phone_pairing.clone();
     let result = tokio::task::spawn_blocking(move || {
         let _permit = permit;
         let configured = state.config.lock().api.preview_secret_paths.clone();
@@ -313,7 +314,7 @@ async fn lease(
         }
     };
     let phone_revoked = if let Some(Extension(CallerIdentity::Phone { ref phone_id })) = caller {
-        let Some(rx) = state.svc.phone_pairing.subscribe_revocation(phone_id) else {
+        let Some(rx) = phone_pairing.subscribe_revocation(phone_id) else {
             return (StatusCode::UNAUTHORIZED, "Phone access revoked").into_response();
         };
         if *rx.borrow() {

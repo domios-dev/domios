@@ -26,7 +26,7 @@ mod spool;
 mod tests;
 mod ws;
 
-pub(crate) use ws::is_ws_upgrade_path;
+pub(crate) use ws::{is_ws_upgrade_path, WS_PATH, WS_TICKET_PATH};
 
 use scheduler::{Scheduler, Traffic};
 type Failure = (StatusCode, String);

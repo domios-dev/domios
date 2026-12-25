@@ -89,8 +89,8 @@ fn collect_registered_api_routes() -> BTreeSet<String> {
     }
     for constant in [
         crate::mobile_pairing_routes::EXCHANGE_PATH,
-        crate::stream_mux::ws::WS_PATH,
-        crate::stream_mux::ws::WS_TICKET_PATH,
+        crate::stream_mux::WS_PATH,
+        crate::stream_mux::WS_TICKET_PATH,
         codeterm_service_core::service::web_access::PEBBLE_WEBHOOK_PATH,
         crate::inbound_webhook::ci::PATH,
     ] {

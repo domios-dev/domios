@@ -399,7 +399,7 @@ fn forwarded_client_ip(headers: &HeaderMap) -> Option<IpAddr> {
         .and_then(|value| value.to_str().ok())
         .and_then(|raw| raw.split(',').next())
         .and_then(|first| first.trim().parse::<IpAddr>().ok())
-        .map(IpAddr::to_canonical)
+        .map(|ip| ip.to_canonical())
 }
 
 fn verify_exchange_transport(
@@ -430,7 +430,7 @@ fn verify_exchange_transport(
 async fn exchange_code(
     AxumState(state): AxumState<AppState>,
     headers: HeaderMap,
-    connect_info: Option<ConnectInfo<SocketAddr>>,
+    connect_info: Option<Extension<ConnectInfo<SocketAddr>>>,
     tailnet: Option<
         Extension<codeterm_neighbors_service::service::account_mesh::tailnet::TailnetListener>,
     >,
@@ -447,7 +447,7 @@ async fn exchange_code(
     }
     let Ok(client_ip) = verify_exchange_transport(
         &headers,
-        connect_info.map(|ConnectInfo(addr)| addr),
+        connect_info.map(|Extension(ConnectInfo(addr))| addr),
         tailnet.is_some(),
     ) else {
         return no_store_json(
