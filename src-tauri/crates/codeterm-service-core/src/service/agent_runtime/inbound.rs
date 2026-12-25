@@ -25,7 +25,8 @@ use std::time::Instant;
 mod digest_sync;
 mod owner_digest;
 pub(super) use digest_sync::{
-    confirm_digest_members, requeue_withdrawn_digest_members, sync_digest_members,
+    confirm_digest_members, requeue_declined_digest_members, requeue_withdrawn_digest_members,
+    retire_kept_record, sync_digest_members,
 };
 pub(crate) use owner_digest::{
     expand_rows_for_session as expand_owner_digest_rows_for_session,
@@ -734,6 +735,11 @@ pub(super) fn begin_digest_for_mode(
                 .as_ref()
                 .is_some_and(|admissions| admissions.includes(&next) != stopped_head))
             || session.maps.lock().needs_individual_delivery(&next.send_id)
+            || (joining_turn
+                && session
+                    .maps
+                    .lock()
+                    .was_declined_in_turn(context, &next.send_id))
             || !same_digest_queue(head, &next)
             || !store.eligible(&next)
             || svc

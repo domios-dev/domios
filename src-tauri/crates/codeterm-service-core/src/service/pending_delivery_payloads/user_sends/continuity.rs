@@ -277,6 +277,44 @@ impl UserSendStore {
         Ok(Some(IdleStopQueue::Withdrawn(record.send_id)))
     }
 
+    fn eligible_uncertain_requeue(
+        &self,
+        tab: &UserTab,
+        index: &UserIndex,
+        send_id: &str,
+        expected_nonce: &str,
+    ) -> Option<UserSendRecord> {
+        let record = index
+            .records
+            .iter()
+            .find(|item| item.send_id == send_id && item.state == UserSendState::Uncertain)
+            .cloned()?;
+        if record.owner_epoch != self.epoch || record.authority.binding_nonce != expected_nonce {
+            return None;
+        }
+        if index.dismissals.iter().any(|item| {
+            item.send_id == record.send_id
+                || record.client_token.as_deref() == Some(item.send.correlation_id.as_str())
+        }) {
+            return None;
+        }
+        if index
+            .receipts
+            .iter()
+            .any(|receipt| receipt.send_id == send_id && receipt.state == ReceiptState::Delivered)
+        {
+            return None;
+        }
+        let payload_suffix = if record.prepared_finalized {
+            "prepared_final"
+        } else {
+            "prepared"
+        };
+        tab.payload_path(&record.send_id, payload_suffix)
+            .is_ok_and(|path| path.is_file())
+            .then_some(record)
+    }
+
     fn eligible_withdrawn_requeue(
         &self,
         tab: &UserTab,
@@ -284,43 +322,12 @@ impl UserSendStore {
         send_id: &str,
         expected_nonce: &str,
     ) -> WithdrawnRequeue {
-        let Some(record) = index
-            .records
-            .iter()
-            .find(|item| item.send_id == send_id && item.state == UserSendState::Uncertain)
-            .cloned()
+        let Some(record) = self.eligible_uncertain_requeue(tab, index, send_id, expected_nonce)
         else {
             return WithdrawnRequeue::NotRequeued;
         };
-        if record.owner_epoch != self.epoch || record.authority.binding_nonce != expected_nonce {
-            return WithdrawnRequeue::NotRequeued;
-        }
-        if index.dismissals.iter().any(|item| {
-            item.send_id == record.send_id
-                || record.client_token.as_deref() == Some(item.send.correlation_id.as_str())
-        }) {
-            return WithdrawnRequeue::NotRequeued;
-        }
-        if index
-            .receipts
-            .iter()
-            .any(|receipt| receipt.send_id == send_id && receipt.state == ReceiptState::Delivered)
-        {
-            return WithdrawnRequeue::NotRequeued;
-        }
         let person = record.is_person_message();
         if person && record.requeued_after_stop {
-            return WithdrawnRequeue::NotRequeued;
-        }
-        let payload_suffix = if record.prepared_finalized {
-            "prepared_final"
-        } else {
-            "prepared"
-        };
-        if !tab
-            .payload_path(&record.send_id, payload_suffix)
-            .is_ok_and(|path| path.is_file())
-        {
             return WithdrawnRequeue::NotRequeued;
         }
         if person {
@@ -328,6 +335,73 @@ impl UserSendStore {
         } else {
             WithdrawnRequeue::HeldEnvelope(record)
         }
+    }
+
+    /// Read-only eligibility check for a joined prompt proven refused before replacing the running
+    /// turn. Leaves the record `Uncertain` until the ledger transition succeeds.
+    pub(crate) fn prepare_declined_requeue(
+        &self,
+        tab_id: &str,
+        send_id: &str,
+        expected_nonce: &str,
+    ) -> Result<Option<UserSendRecord>, String> {
+        if !self.has_unsettled(tab_id) {
+            return Ok(None);
+        }
+        let tab = self.tab(tab_id);
+        if tab.revoked.load(Ordering::Acquire) || tab.failed.load(Ordering::Acquire) {
+            return Ok(None);
+        }
+        let mut data = tab.data.lock();
+        let loaded = self.load(&tab, &mut data)?;
+        tab.check_available()?;
+        Ok(self.eligible_uncertain_requeue(&tab, &loaded.index, send_id, expected_nonce))
+    }
+
+    /// Returns a refused joined prompt from `Uncertain` back to `Queued` so it waits for turn end
+    /// and is written once, without setting Stop-specific hold flags.
+    pub(crate) fn commit_declined_requeue(
+        &self,
+        tab_id: &str,
+        send_id: &str,
+        expected_nonce: &str,
+    ) -> Result<Option<UserSendRecord>, String> {
+        if !self.has_unsettled(tab_id) {
+            return Ok(None);
+        }
+        let tab = self.tab(tab_id);
+        if tab.revoked.load(Ordering::Acquire) || tab.failed.load(Ordering::Acquire) {
+            return Ok(None);
+        }
+        let mut data = tab.data.lock();
+        let loaded = self.load(&tab, &mut data)?;
+        tab.check_available()?;
+        if self
+            .eligible_uncertain_requeue(&tab, &loaded.index, send_id, expected_nonce)
+            .is_none()
+        {
+            return Ok(None);
+        }
+        let mut next = loaded.index.clone();
+        let current = next
+            .records
+            .iter_mut()
+            .find(|item| item.send_id == send_id)
+            .ok_or("user record disappeared during declined requeue")?;
+        current.state = UserSendState::Queued;
+        current.handoff_session = None;
+        current.queue_claimed = false;
+        current.held_after_stop = false;
+        let updated = current.clone();
+        next.receipts.retain(|receipt| receipt.send_id != send_id);
+        validate_index(&next, tab_id)?;
+        self.persist(&tab, &next)?;
+        loaded.index = next;
+        tab.unsettled
+            .store(unsettled_count(&loaded.index), Ordering::Release);
+        drop(data);
+        self.emit_queue_change(tab_id);
+        Ok(Some(updated))
     }
 
     /// Read-only eligibility check: leaves the record `Uncertain` (invisible to drain) until the

@@ -14,7 +14,11 @@ use crate::service::{
 use codeterm_plugin::agent_runtime::RuntimeContext;
 use std::sync::Arc;
 
-fn retire_kept_record(svc: &ServiceContext, tab: &str, send_id: &str) {
+pub(in crate::service::agent_runtime) fn retire_kept_record(
+    svc: &ServiceContext,
+    tab: &str,
+    send_id: &str,
+) {
     let store = &svc.pending_delivery_payloads.user_sends;
     if let Ok(records) = store.records(tab) {
         if let Some(record) = records.into_iter().find(|r| r.send_id == send_id) {
@@ -306,5 +310,102 @@ pub(in crate::service::agent_runtime) async fn requeue_withdrawn_digest_members(
     }
     if any_requeued {
         svc.chat_send_ledger.wake_requeued_owner(&context.tab_id);
+    }
+}
+
+/// When a joined digest prompt is proven refused before replacing the running turn, returns every
+/// folded member to the queue alongside the head, or fails any unreclaimable member honestly.
+#[allow(clippy::too_many_arguments)]
+pub(in crate::service::agent_runtime) async fn requeue_declined_digest_members(
+    svc: &ServiceContext,
+    session: &Arc<Session>,
+    context: &RuntimeContext,
+    thread_id: &str,
+    head: &str,
+    turn_id: &str,
+    stopped_by_person: bool,
+    reason: &str,
+) {
+    if stopped_by_person {
+        requeue_withdrawn_digest_members(svc, session, context, thread_id, head, turn_id).await;
+        return;
+    }
+    let members = session.maps.lock().take_digest(head);
+    if members.is_empty() {
+        return;
+    }
+    for member in members {
+        let store = svc.pending_delivery_payloads.user_sends.clone();
+        let tab = context.tab_id.clone();
+        let send = member.clone();
+        let nonce = context.binding_nonce.clone();
+        let prepared = match tokio::task::spawn_blocking(move || {
+            store.prepare_declined_requeue(&tab, &send, &nonce)
+        })
+        .await
+        {
+            Ok(Ok(record)) => record,
+            _ => None,
+        };
+        let mut requeued = false;
+        if let Some(record) = prepared {
+            if let Some((status, rollback)) = svc.chat_send_ledger.requeue_withdrawn_rpc_send(
+                &context.tab_id,
+                thread_id,
+                &context.binding_nonce,
+                &member,
+                record.authority,
+                super::super::turn_requests::ACTIVE_TURN_HOLD,
+            ) {
+                let binding_still_live = engine::validate_binding(svc, session).is_ok()
+                    && session.context.lock().binding_nonce == context.binding_nonce;
+                let committed = if binding_still_live {
+                    let store = svc.pending_delivery_payloads.user_sends.clone();
+                    let tab = context.tab_id.clone();
+                    let send = member.clone();
+                    let nonce = context.binding_nonce.clone();
+                    matches!(
+                        tokio::task::spawn_blocking(move || {
+                            store.commit_declined_requeue(&tab, &send, &nonce)
+                        })
+                        .await,
+                        Ok(Ok(Some(_)))
+                    )
+                } else {
+                    false
+                };
+                if committed {
+                    session
+                        .maps
+                        .lock()
+                        .remember_declined_in_turn(context.epoch, turn_id, &member);
+                    let written_id = events::RuntimeMaps::written_input_id(thread_id, &member);
+                    super::super::transcript::withdraw(session, &written_id);
+                    emit_status(svc, status);
+                    log::info!(
+                        "[runtime-send] tab={} head={head} send_id={member} turn={turn_id} digest member refused before replacing turn; held for next turn",
+                        context.tab_id
+                    );
+                    requeued = true;
+                } else {
+                    svc.chat_send_ledger.rollback_requeued_rpc_send(rollback);
+                }
+            }
+        }
+        if !requeued {
+            let written_id = events::RuntimeMaps::written_input_id(thread_id, &member);
+            super::super::transcript::withdraw(session, &written_id);
+            if let Some(status) = svc.chat_send_ledger.fail_rpc_unwritten(&member, reason) {
+                emit_status(svc, status);
+            }
+            let owner = svc.clone();
+            let tab = context.tab_id.clone();
+            let send = member.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                retire_kept_record(&owner, &tab, &send);
+                persist_outcome(&owner, &send);
+            })
+            .await;
+        }
     }
 }

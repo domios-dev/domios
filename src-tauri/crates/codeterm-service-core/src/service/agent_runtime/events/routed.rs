@@ -456,6 +456,47 @@ impl RuntimeMaps {
         self.digest_members.remove(head).unwrap_or_default()
     }
 
+    pub(in crate::service::agent_runtime) fn remember_declined_in_turn(
+        &mut self,
+        epoch: u64,
+        turn: &str,
+        send_id: &str,
+    ) {
+        if self.epoch < epoch {
+            self.reset(epoch);
+        }
+        if self.epoch != epoch {
+            return;
+        }
+        match &mut self.declined_in_turn {
+            Some((recorded_epoch, recorded_turn, sends))
+                if *recorded_epoch == epoch && recorded_turn == turn =>
+            {
+                if sends.len() < MAX_RUNTIME_BATCH {
+                    sends.insert(send_id.to_owned());
+                }
+            }
+            slot => {
+                *slot = Some((epoch, turn.to_owned(), HashSet::from([send_id.to_owned()])));
+            }
+        }
+    }
+
+    pub(in crate::service::agent_runtime) fn was_declined_in_turn(
+        &self,
+        context: &RuntimeContext,
+        send_id: &str,
+    ) -> bool {
+        let Some(active) = context.active_turn_id.as_deref() else {
+            return false;
+        };
+        self.declined_in_turn
+            .as_ref()
+            .is_some_and(|(epoch, turn, sends)| {
+                *epoch == context.epoch && turn == active && sends.contains(send_id)
+            })
+    }
+
     pub(in crate::service::agent_runtime) fn project_routed_response_item(
         &self,
         send: &str,

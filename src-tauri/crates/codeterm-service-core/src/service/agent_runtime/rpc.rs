@@ -25,7 +25,10 @@ use frame::{read_frame, Inbound, Origin, INBOUND_FRAME_LIMIT};
 pub(super) const REPLY_LIMIT: Duration = Duration::from_secs(30);
 
 pub type Reply = Result<Value, RpcFailure>;
-type Pending = oneshot::Sender<Result<TurnReply, RuntimeFailure>>;
+struct Pending {
+    reply: oneshot::Sender<Result<TurnReply, RuntimeFailure>>,
+    witness: Option<Arc<WriteWitness>>,
+}
 type PendingResponse = oneshot::Receiver<Result<TurnReply, RuntimeFailure>>;
 type WriteReceipt = oneshot::Receiver<Result<(), RuntimeFailure>>;
 
@@ -33,16 +36,19 @@ type WriteReceipt = oneshot::Receiver<Result<(), RuntimeFailure>>;
 pub(super) struct TurnReply {
     pub result: Reply,
     pub through: u64,
+    pub received: u64,
 }
 
 pub(super) struct WriteWitness {
     boundary: AtomicU64,
+    replied: AtomicU64,
     admission: watch::Sender<Admission>,
 }
 impl Default for WriteWitness {
     fn default() -> Self {
         Self {
             boundary: AtomicU64::new(0),
+            replied: AtomicU64::new(0),
             admission: watch::channel(Admission::Pending).0,
         }
     }
@@ -50,6 +56,17 @@ impl Default for WriteWitness {
 impl WriteWitness {
     pub(super) fn after_sequence(&self) -> Option<u64> {
         self.boundary.load(Ordering::Acquire).checked_sub(1)
+    }
+    pub(super) fn reply_order(&self) -> Option<u64> {
+        let order = self.replied.load(Ordering::Acquire);
+        (order > 0).then_some(order)
+    }
+    fn record_reply(&self, order: u64) {
+        self.replied.store(order, Ordering::Release);
+    }
+    #[cfg(test)]
+    pub(super) fn record_reply_for_test(&self, order: u64) {
+        self.record_reply(order);
     }
     pub(super) fn written(&self) -> bool {
         matches!(&*self.admission.borrow(), Admission::Written)
@@ -185,6 +202,7 @@ enum WireFrame {
 struct State {
     closed: Option<RuntimeFailure>,
     pending: HashMap<RpcId, Pending>,
+    reply_sequence: u64,
 }
 struct Inner {
     scoped_thread: Mutex<Option<String>>,
@@ -366,6 +384,7 @@ impl Client {
             state: Mutex::new(State {
                 closed: None,
                 pending: HashMap::new(),
+                reply_sequence: 0,
             }),
             next_id: AtomicI64::new(1),
             outgoing,
@@ -383,10 +402,22 @@ impl Client {
     fn ingest(&self, frame: WireFrame) {
         match frame {
             WireFrame::Response { id, result } => {
-                if let Some(reply) = self.0.state.lock().pending.remove(&id) {
+                let entry = {
+                    let mut state = self.0.state.lock();
+                    state.pending.remove(&id).map(|pending| {
+                        state.reply_sequence += 1;
+                        let received = state.reply_sequence;
+                        if let Some(witness) = &pending.witness {
+                            witness.record_reply(received);
+                        }
+                        (pending.reply, received)
+                    })
+                };
+                if let Some((reply, received)) = entry {
                     let _ = reply.send(Ok(TurnReply {
                         result,
                         through: self.0.event_sequence.load(Ordering::Acquire),
+                        received,
                     }));
                 }
             }
@@ -503,8 +534,8 @@ impl Client {
             state.closed = Some(reason.clone());
             std::mem::take(&mut state.pending)
         };
-        for (_, reply) in pending {
-            let _ = reply.send(Err(reason.clone()));
+        for (_, pending) in pending {
+            let _ = pending.reply.send(Err(reason.clone()));
         }
         if self.0.trace_bound.swap(false, Ordering::Relaxed) {
             super::model::responsiveness::dispose();
@@ -618,7 +649,13 @@ impl Client {
             if let Some(reason) = &state.closed {
                 return Err(reason.clone());
             }
-            state.pending.insert(id.clone(), reply);
+            state.pending.insert(
+                id.clone(),
+                Pending {
+                    reply,
+                    witness: turn_write.clone(),
+                },
+            );
         }
         let pending = PendingRequest {
             client: self.clone(),

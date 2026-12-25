@@ -777,13 +777,18 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
         if temp_auth_hold::hold_while_turn_active(svc, tab, &session, &context, &record)? {
             return Ok(UserDrain::Idle);
         }
-        if super::turn_requests::holds_submit(&session, &text) {
+        let declined_in_turn = session
+            .maps
+            .lock()
+            .was_declined_in_turn(&context, &record.send_id);
+        if declined_in_turn || super::turn_requests::holds_submit(&session, &text) {
             #[cfg(debug_assertions)]
             let ensure_diag = Some((_ensure_mode, ensure_us));
             #[cfg(not(debug_assertions))]
             let ensure_diag: Option<(&str, u128)> = None;
-            let envelope_can_join =
-                record.is_person_message() && !super::turn_requests::holds_submit(&session, "");
+            let envelope_can_join = !declined_in_turn
+                && record.is_person_message()
+                && !super::turn_requests::holds_submit(&session, "");
             if envelope_can_join {
                 // An owner barrier (e.g. slash command) cannot join mid-turn; keep owner sends held
                 // and let eligible agent envelopes flush at this open boundary.
@@ -1007,10 +1012,14 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
             }
         }
         drop(gate);
-        let keep_digest_for_stop = submit_ok
+        let keep_for_refusal = submit_ok
             && open_mid_turn_wait
-            && proves_withdrawal
-            && (!record.requeued_after_stop || !record.is_person_message());
+            && super::turn_requests::joined::replies_with_turn(&session);
+        let keep_digest_for_stop = keep_for_refusal
+            || submit_ok
+                && open_mid_turn_wait
+                && proves_withdrawal
+                && (!record.requeued_after_stop || !record.is_person_message());
         if let Some(digest) = digest {
             super::inbound::finish_digest_with_wait(
                 svc,
@@ -1135,11 +1144,12 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
                 ChatSendState::Sent | ChatSendState::Failed | ChatSendState::Unknown
             )
         });
-        let keep_for_stop = submit_ok
-            && open_mid_turn_wait
-            && proves_withdrawal
-            && !already_settled
-            && (!record.requeued_after_stop || !record.is_person_message());
+        let keep_for_stop = !already_settled
+            && (keep_for_refusal
+                || submit_ok
+                    && open_mid_turn_wait
+                    && proves_withdrawal
+                    && (!record.requeued_after_stop || !record.is_person_message()));
         if !keep_for_stop {
             store.complete(&record)?;
         }

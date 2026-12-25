@@ -173,6 +173,7 @@ pub struct RuntimeMaps {
     requests: HashMap<String, bool>,
     evidence: HashMap<String, (String, String, Option<String>)>,
     refused_claims: HashMap<String, RefusedClaim>,
+    declined_in_turn: Option<(u64, String, HashSet<String>)>,
     pub(in crate::service::agent_runtime) late_inputs: super::turn_requests::late::RetainedInputs,
     routed_inputs: HashMap<String, routed::RoutedInput>,
     owner_digests: VecDeque<routed::OwnerDigestHead>,
