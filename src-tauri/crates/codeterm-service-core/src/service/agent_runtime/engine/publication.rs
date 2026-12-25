@@ -250,6 +250,7 @@ fn publish_state(svc: &ServiceContext, tab: &str, session: &Session, lifecycle: 
         }
         if let Some(previous) = &target.agent_runtime_state {
             super::super::background::preserve_projection(previous, &mut value, &context);
+            crate::service::kpi_hooks::preserve_kpi_work_unit(Some(previous), &mut value);
         }
         target.agent_runtime_state = Some(value.clone());
         if conversation_account.is_some() {

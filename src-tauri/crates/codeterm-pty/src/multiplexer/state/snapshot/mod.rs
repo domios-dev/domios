@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
+mod runtime_state;
 mod shutdown_failure;
 pub use shutdown_failure::is_shutdown_failure;
 
@@ -787,7 +788,7 @@ fn install_leaf(
 
             agent_runtime_state: agent_identity
                 .as_ref()
-                .and_then(|identity| identity.agent_runtime_state.clone()),
+                .and_then(runtime_state::restored_runtime_state),
             agent_runtime_config: agent_identity
                 .as_ref()
                 .and_then(|identity| identity.agent_runtime_config.clone()),

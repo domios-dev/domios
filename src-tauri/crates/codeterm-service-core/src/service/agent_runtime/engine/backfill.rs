@@ -420,22 +420,34 @@ impl HistoryPort for RpcPort {
         if context.thread_id.as_deref() != Some(self.thread.as_str()) {
             return;
         }
-        let mut mux = self.svc.mux.write();
-        let Some(tab) = mux.get_tab_mut(&self.tab).filter(|tab| {
-            tab.agent_session_id.as_deref() == Some(self.thread.as_str())
-                && tab.session_binding_nonce.as_deref() == Some(context.binding_nonce.as_str())
-                && tab.agent_state.is_none()
-        }) else {
-            return;
+        let applied_idle = {
+            let mut mux = self.svc.mux.write();
+            let Some(tab) = mux.get_tab_mut(&self.tab).filter(|tab| {
+                tab.agent_session_id.as_deref() == Some(self.thread.as_str())
+                    && tab.session_binding_nonce.as_deref() == Some(context.binding_nonce.as_str())
+                    && tab.agent_state.is_none()
+            }) else {
+                return;
+            };
+            log::debug!(
+                "[restore-status] tab={} thread={} history={state:?}",
+                self.tab,
+                self.thread
+            );
+            tab.agent_state = Some(crate::agent::state_verdict::live_state_for_runtime(
+                &state, None, None,
+            ));
+            matches!(state, RuntimeTurnState::Idle)
         };
-        log::debug!(
-            "[restore-status] tab={} thread={} history={state:?}",
-            self.tab,
-            self.thread
-        );
-        tab.agent_state = Some(crate::agent::state_verdict::live_state_for_runtime(
-            &state, None, None,
-        ));
+        if applied_idle {
+            let live_turn = {
+                let ctx = self.session.context.lock();
+                ctx.active_turn_id.is_some() || !ctx.active_turns.is_empty()
+            };
+            if !live_turn {
+                self.session.state.lock().active_turn_started_at_ms = None;
+            }
+        }
     }
 }
 

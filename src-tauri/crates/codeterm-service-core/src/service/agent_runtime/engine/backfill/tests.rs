@@ -924,3 +924,41 @@ async fn replay_records_restored_row_ordinal_only_when_history_has_rows() {
     assert_eq!(replay.rows, 0);
     assert_eq!(echo_session.context.lock().restored_row_ordinal, Some(1));
 }
+
+#[test]
+fn restored_idle_history_clears_lingering_turn_start_without_clearing_live_turns() {
+    let (fixture, tab, _peer, _cleanup) =
+        crate::service::agent_runtime::engine::test_support::runtime_fixture_with(
+            "module.exports = {};",
+        );
+    let session = crate::service::agent_runtime::engine::for_tab(&tab).unwrap();
+    let thread = session.context.lock().thread_id.clone().unwrap();
+    {
+        let mut mux = fixture.service.mux.write();
+        mux.get_tab_mut(&tab).unwrap().agent_state = None;
+    }
+    session.state.lock().active_turn_started_at_ms = Some(1_700_000_000_000);
+    let process = session.process.lock().clone().unwrap();
+    let mut port = RpcPort {
+        svc: fixture.service.clone(),
+        session: session.clone(),
+        process,
+        tab: tab.clone(),
+        thread: thread.clone(),
+        reader: false,
+    };
+    port.restored_state(RuntimeTurnState::Idle);
+    assert!(session.state.lock().active_turn_started_at_ms.is_none());
+    assert_eq!(
+        fixture
+            .service
+            .mux
+            .read()
+            .get_tab(&tab)
+            .unwrap()
+            .agent_state
+            .as_ref()
+            .map(|live| live.state),
+        Some(codeterm_types::pty::TimelineState::Idle)
+    );
+}
