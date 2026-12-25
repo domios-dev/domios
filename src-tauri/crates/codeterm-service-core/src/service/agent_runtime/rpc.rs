@@ -281,14 +281,15 @@ impl Client {
         });
         let receiver = client.clone();
         let mut ended = client.ended();
-        crate::async_runtime::spawn(async move {
-            struct ReaderDoneGuard(Client);
-            impl Drop for ReaderDoneGuard {
-                fn drop(&mut self) {
-                    self.0.mark_reader_done(false);
-                }
+        struct ReaderDoneGuard(Client);
+        impl Drop for ReaderDoneGuard {
+            fn drop(&mut self) {
+                self.0.mark_reader_done(false);
             }
-            let _done_guard = ReaderDoneGuard(receiver.clone());
+        }
+        let done_guard = ReaderDoneGuard(receiver.clone());
+        crate::async_runtime::spawn(async move {
+            let _done_guard = done_guard;
             let mut reader = BufReader::new(reader);
             loop {
                 let inbound = tokio::select! { _ = ended.changed() => break, frame = read_frame(&mut reader) => frame };

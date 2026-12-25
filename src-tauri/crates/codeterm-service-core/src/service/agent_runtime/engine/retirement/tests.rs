@@ -761,12 +761,11 @@ const rl = require('readline').createInterface({ input: process.stdin });
 const emit = (id, seq, kind, content) => JSON.stringify({
   jsonrpc: '2.0',
   method: 'item/updated',
-  params: { threadId: process.env.TEST_THREAD, item: { id, seq, kind, content } },
+  params: { threadId: process.env.TEST_THREAD, item: { id, seq, type: kind, content } },
 }) + '\n';
 fs.writeSync(1, emit('r1', 0, 'user', 'before-stop-line'));
 rl.once('line', () => {
   fs.writeSync(1, emit('r2', 1, 'assistant', 'last-pipe-line'));
-  process.exit(0);
 });
 "#;
     let cap: AgentRuntimeCapability = serde_json::from_value(serde_json::json!({
@@ -870,7 +869,7 @@ rl.once('line', () => {
     let mut progress = session.stream_progress.subscribe();
     progress.wait_for(|&seq| seq >= 1).await.unwrap();
 
-    // Child writes r2 synchronously to stdout and exits immediately; stdio reader must reach EOF before ended.
+    // Child writes r2 synchronously to stdout and stays alive until stop_session_scoped stops it (requested=true).
     process
         .client
         .notify(&RpcCall {
@@ -881,9 +880,6 @@ rl.once('line', () => {
         .await
         .unwrap();
     entered.notified().await;
-    let mut ended = process.ended.clone();
-    ended.wait_for(|reason| reason.is_some()).await.unwrap();
-    assert!(process.client.stdio_eof_clean());
 
     let retirement = SwitchRetirement {
         source: crate::service::messenger::switch_handoff::SwitchSourceAuthority::admitted(
@@ -900,6 +896,9 @@ rl.once('line', () => {
     let stop_task = tokio::spawn(async move {
         stop_session_scoped(&svc, &tab_for_task, session_for_task, Some(&retirement)).await
     });
+    let mut ended = process.ended.clone();
+    ended.wait_for(|reason| reason.is_some()).await.unwrap();
+    assert!(process.client.stdio_eof_clean());
     release.notify_one();
 
     let outcome = stop_task.await.unwrap().unwrap();
@@ -1073,5 +1072,91 @@ async fn stop_switch_marks_active_turn_incomplete_without_stdio_eof_but_keeps_id
                 }
             ))
         );
+    }
+}
+
+#[tokio::test]
+async fn publish_exit_skips_eof_wait_on_unexpected_exit_and_drains_on_requested_stop() {
+    use crate::service::agent_runtime::{process::publish_exit, rpc::Client};
+
+    let far_deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+
+    // 1. Unexpected exit while another writer keeps stdout open publishes immediately without waiting for EOF.
+    let (host_crash, _open_writer) = tokio::io::duplex(4096);
+    let (reader_crash, writer_crash) = tokio::io::split(host_crash);
+    let crash_client = Client::attach(reader_crash, writer_crash);
+    let (crash_ended_tx, crash_ended_rx) = tokio::sync::watch::channel(None);
+    publish_exit(
+        &crash_client,
+        &crash_ended_tx,
+        RuntimeFailure::ProcessExited {
+            code: Some(1),
+            signal: None,
+            stderr: String::new(),
+            requested: false,
+        },
+        false,
+        false,
+        far_deadline,
+    )
+    .await;
+    // Event order: ended is already published while _open_writer still holds the pipe open.
+    assert!(crash_ended_rx.borrow().is_some());
+    assert!(!crash_client.stdio_eof_clean());
+    drop(_open_writer);
+
+    // 2. Requested stop waits for stdio EOF, delivers the last message written before EOF, then publishes ended.
+    let (host_stop, mut peer_stop) = tokio::io::duplex(4096);
+    let (reader_stop, writer_stop) = tokio::io::split(host_stop);
+    let stop_client = Client::attach(reader_stop, writer_stop);
+    let mut stop_events = stop_client.subscribe();
+    let (stop_ended_tx, stop_ended_rx) = tokio::sync::watch::channel(None);
+    let stop_client_task = stop_client.clone();
+    let publish_task = tokio::spawn(async move {
+        publish_exit(
+            &stop_client_task,
+            &stop_ended_tx,
+            RuntimeFailure::ProcessExited {
+                code: Some(0),
+                signal: None,
+                stderr: String::new(),
+                requested: true,
+            },
+            true,
+            false,
+            far_deadline,
+        )
+        .await;
+    });
+    for _ in 0..8 {
+        tokio::task::yield_now().await;
+    }
+    assert!(
+        stop_ended_rx.borrow().is_none(),
+        "requested stop must wait for stdio EOF before publishing ended"
+    );
+    push_chat_item_notification(
+        &mut peer_stop,
+        "thread-eof-order",
+        &codeterm_types::agent::chat_types::ChatMsg {
+            id: "r-last".into(),
+            seq: 0,
+            kind: "assistant".into(),
+            content: "last-before-eof".into(),
+            ..Default::default()
+        },
+    )
+    .await;
+    drop(peer_stop);
+    publish_task.await.unwrap();
+    assert!(stop_ended_rx.borrow().is_some());
+    assert!(stop_client.stdio_eof_clean());
+    let drained = stop_events.try_recv().unwrap();
+    match drained.frame {
+        Some(RuntimeFrame::Notification { method, params }) => {
+            assert_eq!(method, "item/updated");
+            assert_eq!(params["item"]["content"], "last-before-eof");
+        }
+        other => panic!("expected drained notification frame, got {other:?}"),
     }
 }
