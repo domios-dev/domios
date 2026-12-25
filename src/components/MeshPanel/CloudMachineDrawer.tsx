@@ -20,7 +20,7 @@ import { InlineErrorNotice } from "../shared/ErrorNotice";
 import { MachineGlyph } from "../shared/MachineGlyph";
 import { useEscapeDismissal } from "../shared/useEscapeDismissal";
 import { CloudBootstrapPanel } from "../CloudBootstrap/CloudBootstrapPanel";
-import { cloudHoursStatus } from "../../lib/cloudMachines/usageModel";
+import { cloudHoursStatusKind } from "../../lib/cloudMachines/usageModel";
 import { CloudUsageMeter } from "./CloudUsageMeter";
 import { t } from "../../i18n";
 import "./cloudMachines.css";
@@ -132,7 +132,7 @@ function CloudMachineDrawerContent({
                 />
               )}
               <span>{view.drawerStatusLabel}</span>
-              {onTopUp && isOutOfCredits && cloudHoursStatus(usage) !== "Out of hours" && (
+              {onTopUp && isOutOfCredits && cloudHoursStatusKind(usage) !== "exhausted" && (
                 <span className="ct-mesh-tag ct-mesh-tone--warning">Out of hours</span>
               )}
             </div>

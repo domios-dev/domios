@@ -3,8 +3,18 @@ import type { CodetermInvocation } from "./recognize";
 import { decodeCliMessageText } from "./messageText";
 import { describePluginAction, type PluginNameResolver } from "./pluginAction";
 
+export type CardStatusKind =
+  | "pending"
+  | "submit_unconfirmed"
+  | "sent"
+  | "delivered"
+  | "failed"
+  | "interrupted"
+  | "unresolved";
+
 export interface CardStatus {
   ok: boolean;
+  kind?: CardStatusKind;
   label: string;
   pending?: boolean;
   detail?: string;
@@ -548,38 +558,38 @@ function deliveredStatus(result?: string): CardStatus | undefined {
     const delivery = parsed?.delivery ?? parsed?.status;
     if (parsed?.ok === false || parsed?.failed?.length || parsed?.error) {
       const error = parsed?.error;
-      return { ok: false, label: t("failed"), detail: typeof error === "string" ? error : typeof error?.message === "string" ? error.message : undefined };
+      return { ok: false, kind: "failed", label: t("failed"), detail: typeof error === "string" ? error : typeof error?.message === "string" ? error.message : undefined };
     }
-    if (delivery === "submit_unconfirmed") return { ok: false, label: "submit_unconfirmed", pending: true };
-    if (delivery === "interrupted") return { ok: false, label: t("interrupted") };
-    if (delivery === "unresolved") return { ok: false, label: t("unresolved") };
+    if (delivery === "submit_unconfirmed") return { ok: false, kind: "submit_unconfirmed", label: "submit_unconfirmed", pending: true };
+    if (delivery === "interrupted") return { ok: false, kind: "interrupted", label: t("interrupted") };
+    if (delivery === "unresolved") return { ok: false, kind: "unresolved", label: t("unresolved") };
     if (delivery === "error" || delivery === "failed") {
       const error = parsed?.error;
-      return { ok: false, label: t("failed"), detail: typeof error === "string" ? error : typeof error?.message === "string" ? error.message : undefined };
+      return { ok: false, kind: "failed", label: t("failed"), detail: typeof error === "string" ? error : typeof error?.message === "string" ? error.message : undefined };
     }
-    if (delivery === "pending" || parsed?.pending?.length) return { ok: false, label: t("pending"), pending: true };
-    if (delivery === "sent" || parsed?.sent?.length) return { ok: true, label: t("sent") };
-    if (delivery === "delivered" || parsed?.delivered?.length) return { ok: true, label: t("delivered") };
-    if (parsed?.ok === true) return { ok: false, label: t("pending"), pending: true };
+    if (delivery === "pending" || parsed?.pending?.length) return { ok: false, kind: "pending", label: t("pending"), pending: true };
+    if (delivery === "sent" || parsed?.sent?.length) return { ok: true, kind: "sent", label: t("sent") };
+    if (delivery === "delivered" || parsed?.delivered?.length) return { ok: true, kind: "delivered", label: t("delivered") };
+    if (parsed?.ok === true) return { ok: false, kind: "pending", label: t("pending"), pending: true };
   } catch {}
-  if (/\bsubmit[_ -]unconfirmed\b/i.test(result)) return { ok: false, label: "submit_unconfirmed", pending: true };
-  if (/\binterrupted\b/i.test(result)) return { ok: false, label: t("interrupted") };
-  if (/\bunresolved\b/i.test(result)) return { ok: false, label: t("unresolved") };
+  if (/\bsubmit[_ -]unconfirmed\b/i.test(result)) return { ok: false, kind: "submit_unconfirmed", label: "submit_unconfirmed", pending: true };
+  if (/\binterrupted\b/i.test(result)) return { ok: false, kind: "interrupted", label: t("interrupted") };
+  if (/\bunresolved\b/i.test(result)) return { ok: false, kind: "unresolved", label: t("unresolved") };
   const explicitError = result.match(/^\s*(?:error|failed?|exit code:\s*[1-9]\d*)\b[^\r\n]*/im)?.[0]?.trim();
   if (explicitError) {
     const detail = explicitError.replace(/^(?:error|failed?)\s*:\s*/i, "").trim();
-    return { ok: false, label: t("failed"), detail: (detail || explicitError).slice(0, 500) };
+    return { ok: false, kind: "failed", label: t("failed"), detail: (detail || explicitError).slice(0, 500) };
   }
   const statusLine = result.split(/\r?\n/).map((line) => line.trim()).find(Boolean);
   if (/^OK\s*\(pending\)$/i.test(statusLine ?? "")) {
-    return { ok: false, label: t("pending"), pending: true };
+    return { ok: false, kind: "pending", label: t("pending"), pending: true };
   }
-  if (/^(?:OK\s*\(delivered\)|delivered)$/i.test(statusLine ?? "")) return { ok: true, label: t("delivered") };
-  if (/^OK\s*\(sent\)$/i.test(statusLine ?? "")) return { ok: true, label: t("sent") };
+  if (/^(?:OK\s*\(delivered\)|delivered)$/i.test(statusLine ?? "")) return { ok: true, kind: "delivered", label: t("delivered") };
+  if (/^OK\s*\(sent\)$/i.test(statusLine ?? "")) return { ok: true, kind: "sent", label: t("sent") };
   if (/error|fail|not found/i.test(result)) {
     const detail = result.match(/^\s*(?:error|failed?)\s*:\s*([^\r\n]{1,500})/im)?.[1]
       ?? result.split(/\r?\n/).map((line) => line.trim()).find(Boolean)?.slice(0, 500);
-    return { ok: false, label: t("failed"), detail };
+    return { ok: false, kind: "failed", label: t("failed"), detail };
   }
   return undefined;
 }

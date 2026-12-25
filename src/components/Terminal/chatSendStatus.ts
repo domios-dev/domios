@@ -14,6 +14,7 @@ import { beginChatSendDeletion, chatSendTabHydrationState, endChatSendDeletion, 
   reconcileChatSendAdmission, reconcileDeliveryStatuses, readChatSends, recordChatSendAdmissionFailure, recordRemoteChatSendFailure,
   persistLocalChatSendDismissal, type ChatSendDismissal } from "./chatSendStore";
 import { authoredCause, describeError, parseMissingFolderFailure } from "../../lib/describeError";
+import { t } from "../../i18n";
 import { formatPrewriteAuthRefusal, isProvenPrewriteAuthRefusal } from "./prewriteAuthRefusal";
 import { needsAdmissionEvidence, type AdmissionEvidence } from "./chatDeliveryModel";
 import { EVENT_STREAM_READY } from "../../lib/eventStreamReady";
@@ -239,7 +240,7 @@ export async function sendTrackedChatMessage(
     } else if (isProvenAdmissionRefusal(error)) {
       failChatSendRequest(tabId, messageId, error);
     } else if (!peer && isProvenZeroWriteRefusal(error)) {
-      failChatSendRequest(tabId, messageId, formatProvenZeroWriteRefusal(error), {
+      failChatSendRequest(tabId, messageId, rawProvenZeroWriteRefusal(error), {
         autoResendable: isTransientZeroWriteRefusal(error),
       });
     } else if (peer) {
@@ -355,17 +356,25 @@ export function isTransientZeroWriteRefusal(error: unknown): boolean {
   }
 }
 
+export function rawProvenZeroWriteRefusal(error: unknown): string {
+  const raw = refusalBodyText(error).trim();
+  for (const marker of ["runtime_rejected_before_write:", "runtime_preflight_before_write:", "expired_not_delivered:"]) {
+    if (raw.includes(marker)) return raw.slice(raw.indexOf(marker));
+  }
+  return raw || "zero_write_refusal";
+}
+
 export function formatProvenZeroWriteRefusal(error: unknown): string {
-  if (parseMissingFolderFailure(error)) return "Not sent — the folder of this chat is gone.";
+  if (parseMissingFolderFailure(error)) return t("Not sent — the folder of this chat is gone.");
   const raw = refusalBodyText(error);
   for (const marker of ["runtime_rejected_before_write:", "runtime_preflight_before_write:", "expired_not_delivered:"]) {
     if (raw.includes(marker)) return raw.slice(raw.indexOf(marker));
   }
   const described = describeError(error, { operation: "sending this message" });
-  if (described.title && !described.title.startsWith("Something went wrong")) {
-    return `Not sent — ${described.title}`;
+  if (described.title && !described.genericFallback) {
+    return t("Not sent — {detail}", { detail: described.title });
   }
-  return "Not sent.";
+  return t("Not sent.");
 }
 
 export function isProvenAdmissionRefusal(error: unknown): boolean {

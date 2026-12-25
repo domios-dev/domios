@@ -31,11 +31,11 @@ function resultError(result?: string): string | undefined {
 }
 
 function activityStatusValue(status: Props["activityStatus"], result?: string): CardStatus | undefined {
-  if (status === "pending" || status === "running") return { ok: false, label: t("pending"), pending: true };
-  if (status === "submit_unconfirmed") return { ok: false, label: "submit_unconfirmed", pending: true };
-  if (status === "error") return { ok: false, label: t("failed"), detail: resultError(result) };
-  if (status === "unresolved") return { ok: false, label: t("unresolved") };
-  if (status === "interrupted") return { ok: false, label: t("interrupted") };
+  if (status === "pending" || status === "running") return { ok: false, kind: "pending", label: t("pending"), pending: true };
+  if (status === "submit_unconfirmed") return { ok: false, kind: "submit_unconfirmed", label: "submit_unconfirmed", pending: true };
+  if (status === "error") return { ok: false, kind: "failed", label: t("failed"), detail: resultError(result) };
+  if (status === "unresolved") return { ok: false, kind: "unresolved", label: t("unresolved") };
+  if (status === "interrupted") return { ok: false, kind: "interrupted", label: t("interrupted") };
   return undefined;
 }
 
@@ -43,9 +43,9 @@ export function SentMessageBubble({ inv, result, resolveTabName, resolvePeerName
   const liveResolveTabName = useLiveTabNameResolver(resolveTabName);
   const parsed = parseSend(inv, result, liveResolveTabName, resolvePeerName);
   const activity = activityStatusValue(activityStatus, result);
-  const deliveryStatus = parsed.status?.label === "failed"
-    ? { ...parsed.status, detail: parsed.status.detail ?? (activity?.label === "failed" ? activity.detail : undefined) }
-    : activity?.label === "failed"
+  const deliveryStatus = parsed.status?.kind === "failed"
+    ? { ...parsed.status, detail: parsed.status.detail ?? (activity?.kind === "failed" ? activity.detail : undefined) }
+    : activity?.kind === "failed"
       ? { ...activity, detail: parsed.status?.detail ?? activity.detail }
       : activity ?? parsed.status;
   const msg = { ...parsed, status: deliveryStatus };
@@ -53,8 +53,8 @@ export function SentMessageBubble({ inv, result, resolveTabName, resolvePeerName
   const [expanded, setExpanded] = useState(true);
   const cardStatus = msg.status?.pending ? "pending"
     : msg.status?.ok ? "success"
-      : msg.status?.label === "interrupted" ? "interrupted"
-        : msg.status?.label === "unresolved" ? "unresolved"
+      : msg.status?.kind === "interrupted" ? "interrupted"
+        : msg.status?.kind === "unresolved" ? "unresolved"
           : msg.status ? "error"
             : activityStatus === "error" ? "error"
               : activityStatus === "pending" || activityStatus === "running" ? "pending"
@@ -68,7 +68,7 @@ export function SentMessageBubble({ inv, result, resolveTabName, resolvePeerName
       fontScale={fontScale}
       expandTestId="chat-sent-expand"
     />
-    {msg.status?.label === "failed" && msg.status.detail && <p role="alert" className="mt-1 text-xs" style={{ color: "var(--ct-err, #ff6b6b)" }}>{msg.status.detail.slice(0, 500)}</p>}
+    {msg.status?.kind === "failed" && msg.status.detail && <p role="alert" className="mt-1 text-xs" style={{ color: "var(--ct-err, #ff6b6b)" }}>{msg.status.detail.slice(0, 500)}</p>}
     {msg.truncated && <p role="note" className="mt-1 text-[11px]" style={{ color: "var(--ct-muted-fg)" }}>Message preview capped at 16 KB.</p>}
   </div>;
   if (embedded) {
@@ -88,7 +88,7 @@ export function SentMessageBubble({ inv, result, resolveTabName, resolvePeerName
     testId="chat-sent-to-card"
     headerTestId="chat-sent-header"
     statusTestId="chat-sent-status"
-    statusLabel={msg.status?.label ?? (cardStatus === "unresolved" ? "unresolved" : undefined)}
+    statusLabel={msg.status?.label ?? (cardStatus === "unresolved" ? t("unresolved") : undefined)}
     message={{ id: eventId ?? generatedId, type: "user", content: msg.body }}
     title={sentTitle}
     subtitle={msg.recipientTitleResolved && msg.recipientId ? t("Tab ID {id}", { id: msg.recipientId }) : undefined}

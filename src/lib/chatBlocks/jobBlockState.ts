@@ -1,5 +1,5 @@
 import type { ChatBlockTone, JobBlockInfo, JobBlockState, JobRunState } from "@codeterm/chat-ui";
-import { blueprintJobs, cronState, type BlueprintJob } from "../../components/Jobs/jobsModel";
+import { blueprintJobs, cronState, cronStateCode, jobStateLabel, type BlueprintJob } from "../../components/Jobs/jobsModel";
 import type { BlueprintSnapshot } from "../../components/Automation/types";
 import { describeSchedule, formatFuture, timeAgo } from "../formatters";
 import type { CronJob, CronRunStatus } from "../types";
@@ -41,18 +41,19 @@ const RUN_RESULT: Record<CronRunStatus, { label: string; tone: ChatBlockTone } |
 
 export function cronBlockInfo(cron: CronJob, now = Date.now()): JobBlockInfo {
   const label = cronState(cron);
-  const state: JobRunState = label === "Running" ? "running" : cron.enabled ? "enabled" : "paused";
+  const state: JobRunState = cronStateCode(cron);
   const result = cron.last_run ? RUN_RESULT[cron.last_run.status] : null;
   const at = cron.last_run ? cron.last_run.finished_at ?? cron.last_run.started_at : null;
+  const resultLabel = result ? t(result.label) : null;
   return {
     id: cron.id,
     kind: "cron",
     name: cron.name,
     state,
     stateLabel: label,
-    schedule: cron.oneshot ? `Once, ${describeSchedule(cron.schedule)}` : describeSchedule(cron.schedule),
+    schedule: cron.oneshot ? t("Once, {schedule}", { schedule: describeSchedule(cron.schedule) }) : describeSchedule(cron.schedule),
     nextRun: cron.enabled && cron.next_run && cron.next_run > now ? formatFuture(cron.next_run) : null,
-    lastResult: result && at ? { label: `${result.label} ${timeAgo(at)}`, tone: result.tone } : result,
+    lastResult: result && resultLabel && at ? { label: `${resultLabel} ${timeAgo(at)}`, tone: result.tone } : result && resultLabel ? { label: resultLabel, tone: result.tone } : null,
     canRunNow: true,
     canPause: true,
     canStop: true,
@@ -73,8 +74,8 @@ export function blueprintBlockInfo(entry: Extract<ResolvedJob, { kind: "blueprin
     kind: "blueprint",
     name: snapshot.name ?? snapshot.id,
     state: BLUEPRINT_STATE[snapshot.state] ?? "enabled",
-    stateLabel: snapshot.state.charAt(0).toUpperCase() + snapshot.state.slice(1),
-    schedule: snapshot.trigger?.summary?.trim() || "No trigger",
+    stateLabel: jobStateLabel(snapshot.state),
+    schedule: snapshot.trigger?.summary?.trim() || t("No trigger"),
     nextRun: null,
     lastResult: lastResult && at ? { ...lastResult, label: `${lastResult.label} ${timeAgo(at)}` } : lastResult,
     canRunNow: false,

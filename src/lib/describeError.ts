@@ -11,6 +11,7 @@ export interface ErrorDescription {
   raw: string;
   pending?: boolean;
   retryAfterSeconds?: number;
+  genericFallback?: true;
 }
 export interface ErrorContext { operation?: string; cwd?: string | null; providerName?: string }
 
@@ -603,8 +604,11 @@ export function describeError(input: unknown, context: ErrorContext = {}): Error
   if (kind === "chat_backend_inbound_plain_text_required_before_admission" || /\bchat_backend_inbound_plain_text_required_before_admission\b/.test(raw)) {
     return result("This harness accepts plain text only", "Remove attachments before sending, or update the harness to support attachments.", []);
   }
-  return result(t("Something went wrong while {operation}", { operation: translateOperation(context.operation) }),
-    t("The operation could not finish. Review the details before trying again."), ["retry"]);
+  return {
+    ...result(t("Something went wrong while {operation}", { operation: translateOperation(context.operation) }),
+      t("The operation could not finish. Review the details before trying again."), ["retry"]),
+    genericFallback: true,
+  };
 }
 
 function describeCommandRefusal(kind: string, providerName?: string, message?: string): string | null {

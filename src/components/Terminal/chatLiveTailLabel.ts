@@ -1,6 +1,6 @@
-import { msg } from "../../i18n";
 import { commandArgvStart,
   commandBasename,
+  getLocale,
   parseShellComposition,
   unwrapShellLauncher,
   type NormalizedChatMessage,
@@ -13,13 +13,24 @@ export interface ChatLiveTailPresentation {
   summary?: string;
 }
 
+type LiveTailOp =
+  | { kind: "read"; target?: string; more?: number }
+  | { kind: "list"; target?: string; more?: number }
+  | { kind: "search"; query?: string; path?: string; more?: number }
+  | { kind: "run"; target?: string; more?: number }
+  | { kind: "tests"; crate?: string; more?: number }
+  | { kind: "check_types"; more?: number }
+  | { kind: "build"; sub?: string; more?: number }
+  | { kind: "edit"; target?: string; more?: number }
+  | { kind: "write"; target?: string; more?: number }
+  | { kind: "custom"; text: string; more?: number };
+
 const MAX_LABEL_CHARS = 64;
 const MAX_SUMMARY_CHARS = 80;
 const MAX_QUERY_CHARS = 32;
 const MAX_PARSE_CHARS = 16_384;
 const MAX_PARSE_ARGV = 256;
 const MAX_ACTIONS = 32;
-const FALLBACK_COMMAND_LABEL = msg("Running command");
 
 const POSIX_SHELLS = new Set(["bash", "sh", "zsh", "dash", "ksh"]);
 const POWERSHELL_SHELLS = new Set(["pwsh", "powershell"]);
@@ -276,11 +287,100 @@ function extractPowerShellPath(args: readonly string[]): string | null {
   return null;
 }
 
-function formatReadTokens(exeLower: string, tokens: readonly string[]): string {
+function appendMore(text: string, more?: number): string {
+  return more && more > 0 ? `${text} +${more}` : text;
+}
+
+function formatLiveTailOpLabel(op: LiveTailOp): string {
+  let text: string;
+  switch (op.kind) {
+    case "read":
+      text = op.target && op.more
+        ? t("Reading {name} +{more}", { name: op.target, more: op.more })
+        : op.target
+          ? t("Reading {name}", { name: op.target })
+          : appendMore(t("Reading files"), op.more);
+      return clip(text);
+    case "list":
+      text = op.target && op.more
+        ? t("Listing {path} +{more}", { path: op.target, more: op.more })
+        : op.target
+          ? t("Listing {path}", { path: op.target })
+          : appendMore(t("Listing files"), op.more);
+      return clip(text);
+    case "search":
+      text = op.query && op.path
+        ? t("Searching for {query} in {path}", { query: op.query, path: op.path })
+        : op.query
+          ? t("Searching for {query}", { query: op.query })
+          : op.path
+            ? t("Searching in {path}", { path: op.path })
+            : t("Searching");
+      return clip(appendMore(text, op.more));
+    case "run":
+      text = op.target ? t("Running {target}", { target: op.target }) : t("Running command");
+      return clip(appendMore(text, op.more));
+    case "tests":
+      text = op.crate ? t("Running tests ({crate})", { crate: op.crate }) : t("Running tests");
+      return clip(appendMore(text, op.more));
+    case "check_types":
+      return clip(appendMore(t("Checking types"), op.more));
+    case "build":
+      text = op.sub ? t("Build: {sub}", { sub: op.sub }) : t("Building");
+      return clip(appendMore(text, op.more));
+    case "edit":
+      text = op.target ? t("Editing {name}", { name: op.target }) : t("Editing files");
+      return clip(appendMore(text, op.more));
+    case "write":
+      text = op.target ? t("Writing {name}", { name: op.target }) : t("Running command");
+      return clip(appendMore(text, op.more));
+    case "custom":
+      return clip(appendMore(op.text, op.more));
+  }
+}
+
+function formatLiveTailOpAriaLabel(op: LiveTailOp): string {
+  switch (op.kind) {
+    case "read":
+      if (op.target && op.more) return t("Still reading {name} +{more}", { name: op.target, more: op.more });
+      if (op.target) return t("Still reading {name}", { name: op.target });
+      return appendMore(t("Still reading files"), op.more);
+    case "list":
+      if (op.target && op.more) return t("Still listing {path} +{more}", { path: op.target, more: op.more });
+      if (op.target) return t("Still listing {path}", { path: op.target });
+      return appendMore(t("Still listing files"), op.more);
+    case "search": {
+      const base = op.query && op.path
+        ? t("Still searching for {query} in {path}", { query: op.query, path: op.path })
+        : op.query
+          ? t("Still searching for {query}", { query: op.query })
+          : op.path
+            ? t("Still searching in {path}", { path: op.path })
+            : t("Still searching");
+      return appendMore(base, op.more);
+    }
+    case "run":
+      return appendMore(op.target ? t("Still running {target}", { target: op.target }) : t("Still running command"), op.more);
+    case "tests":
+      return appendMore(op.crate ? t("Still running tests ({crate})", { crate: op.crate }) : t("Still running tests"), op.more);
+    case "check_types":
+      return appendMore(t("Still checking types"), op.more);
+    case "build":
+      return appendMore(op.sub ? t("Still building ({sub})", { sub: op.sub }) : t("Still building"), op.more);
+    case "edit":
+      return appendMore(op.target ? t("Still editing {name}", { name: op.target }) : t("Still editing files"), op.more);
+    case "write":
+      return appendMore(op.target ? t("Still writing {name}", { name: op.target }) : t("Still running command"), op.more);
+    case "custom":
+      return t("Still running {label}", { label: formatLiveTailOpLabel(op) });
+  }
+}
+
+function formatReadOp(exeLower: string, tokens: readonly string[]): LiveTailOp {
   const args = tokens.slice(1);
   if (exeLower === "get-content" || exeLower === "gc") {
     const file = extractPowerShellPath(args);
-    return file ? `Reading ${file}` : "Reading files";
+    return file ? { kind: "read", target: file } : { kind: "read" };
   }
   if (exeLower === "sed") {
     let sawExpr = false;
@@ -297,9 +397,9 @@ function formatReadTokens(exeLower: string, tokens: readonly string[]): string {
         continue;
       }
       const file = safeBasename(token);
-      return file ? `Reading ${file}` : "Reading files";
+      return file ? { kind: "read", target: file } : { kind: "read" };
     }
-    return "Reading files";
+    return { kind: "read" };
   }
   for (let i = 0; i < args.length; i++) {
     const token = args[i];
@@ -309,12 +409,12 @@ function formatReadTokens(exeLower: string, tokens: readonly string[]): string {
     }
     if (token.startsWith("-")) continue;
     const file = safeBasename(token);
-    return file ? `Reading ${file}` : "Reading files";
+    return file ? { kind: "read", target: file } : { kind: "read" };
   }
-  return "Reading files";
+  return { kind: "read" };
 }
 
-function formatSearchTokens(exeLower: string, tokens: readonly string[]): string {
+function formatSearchOp(exeLower: string, tokens: readonly string[]): LiveTailOp {
   const args = tokens.slice(1);
   let rawQuery: string | undefined;
   let rawPath: string | undefined;
@@ -347,38 +447,35 @@ function formatSearchTokens(exeLower: string, tokens: readonly string[]): string
       else if (rawPath === undefined) rawPath = token;
     }
   }
-  return formatSearchLabel(rawQuery, rawPath);
+  return buildSearchOp(rawQuery, rawPath);
 }
 
-function formatSearchLabel(rawQuery: unknown, rawPath: unknown): string {
-  const query = safeSearchQuery(rawQuery);
-  const path = safeShortPath(rawPath);
-  if (query && path) return t("Searching for {query} in {path}", { query, path });
-  if (query) return t("Searching for {query}", { query });
-  if (path) return t("Searching in {path}", { path });
-  return t("Searching");
+function buildSearchOp(rawQuery: unknown, rawPath: unknown): LiveTailOp {
+  const query = safeSearchQuery(rawQuery) ?? undefined;
+  const path = safeShortPath(rawPath) ?? undefined;
+  return { kind: "search", ...(query ? { query } : {}), ...(path ? { path } : {}) };
 }
 
-function formatListTokens(exeLower: string, tokens: readonly string[]): string {
+function formatListOp(exeLower: string, tokens: readonly string[]): LiveTailOp {
   const args = tokens.slice(1);
   if (exeLower === "get-childitem" || exeLower === "gci") {
     for (let i = 0; i < args.length; i++) {
       const lower = args[i].toLowerCase();
       if ((lower === "-path" || lower === "-literalpath") && args[i + 1] != null) {
         const target = safeShortPath(args[++i]);
-        return target ? `Listing ${target}` : "Listing files";
+        return target ? { kind: "list", target } : { kind: "list" };
       }
     }
   }
   for (const token of args) {
     if (token.startsWith("-")) continue;
     const target = safeShortPath(token);
-    return target ? `Listing ${target}` : "Listing files";
+    return target ? { kind: "list", target } : { kind: "list" };
   }
-  return "Listing files";
+  return { kind: "list" };
 }
 
-function formatTestRunnerTokens(tokens: readonly string[]): string {
+function formatTestRunnerOp(tokens: readonly string[]): LiveTailOp {
   for (let i = 1; i < tokens.length; i++) {
     const token = tokens[i];
     if (token === "run" || token === "watch" || token === "--") continue;
@@ -388,13 +485,13 @@ function formatTestRunnerTokens(tokens: readonly string[]): string {
     }
     const file = safeBasename(token);
     if (file && /\.(?:test|spec)\.[A-Za-z0-9]+$|^test_.*\.py$|_test\.[A-Za-z0-9]+$/i.test(file)) {
-      return `Running ${file}`;
+      return { kind: "run", target: file };
     }
   }
-  return "Running tests";
+  return { kind: "tests" };
 }
 
-function formatInterpreterTokens(exeLower: string, tokens: readonly string[]): string | null {
+function formatInterpreterOp(exeLower: string, tokens: readonly string[]): LiveTailOp | null {
   const args = tokens.slice(1);
   if (exeLower === "blender") {
     let blendFile: string | null = null;
@@ -402,20 +499,20 @@ function formatInterpreterTokens(exeLower: string, tokens: readonly string[]): s
       const token = args[i];
       if ((token === "--python" || token === "-P") && args[i + 1] != null) {
         const script = safeBasename(args[i + 1]);
-        if (script) return `Running ${script}`;
+        if (script) return { kind: "run", target: script };
         i++;
         continue;
       }
       if (!token.startsWith("-") && /\.blend$/i.test(token)) blendFile ??= safeBasename(token);
     }
-    return blendFile ? `Running ${blendFile}` : "Running blender";
+    return { kind: "run", target: blendFile ?? "blender" };
   }
   if (POWERSHELL_SHELLS.has(exeLower)) {
     for (let i = 0; i < args.length; i++) {
       const lower = args[i].toLowerCase();
       if ((lower === "-file" || lower === "-f") && args[i + 1] != null) {
         const script = safeBasename(args[i + 1]);
-        return script ? `Running ${script}` : null;
+        return script ? { kind: "run", target: script } : null;
       }
     }
     return null;
@@ -425,90 +522,90 @@ function formatInterpreterTokens(exeLower: string, tokens: readonly string[]): s
     const lower = token.toLowerCase();
     if (["python", "python3", "python2", "py"].includes(exeLower) && token === "-m" && args[i + 1] != null) {
       const mod = args[i + 1];
-      if (mod === "pytest" || mod === "unittest") return formatTestRunnerTokens(args.slice(i + 1));
-      return SAFE_MODULE_PATTERN.test(mod) ? `Running ${mod}` : `Running ${exeLower}`;
+      if (mod === "pytest" || mod === "unittest") return formatTestRunnerOp(args.slice(i + 1));
+      return { kind: "run", target: SAFE_MODULE_PATTERN.test(mod) ? mod : exeLower };
     }
     if (["-c", "-e", "--eval", "-p", "--print"].includes(lower) || (exeLower === "php" && lower === "-r")) {
-      return SHELL_LAUNCHERS.has(exeLower) ? null : `Running ${exeLower}`;
+      return SHELL_LAUNCHERS.has(exeLower) ? null : { kind: "run", target: exeLower };
     }
     if (token.startsWith("-")) {
       if (!token.includes("=") && INTERPRETER_VALUE_FLAGS.has(lower)) i++;
       continue;
     }
     const script = safeBasename(token);
-    if (script) return `Running ${script}`;
+    if (script) return { kind: "run", target: script };
     break;
   }
-  return SHELL_LAUNCHERS.has(exeLower) ? null : `Running ${safeProgramName(tokens[0]) ?? exeLower}`;
+  return SHELL_LAUNCHERS.has(exeLower) ? null : { kind: "run", target: safeProgramName(tokens[0]) ?? exeLower };
 }
 
-function formatCargoTokens(tokens: readonly string[]): string {
+function formatCargoOp(tokens: readonly string[]): LiveTailOp {
   let index = 1;
   while (index < tokens.length && (tokens[index].startsWith("+") || tokens[index].startsWith("-"))) index++;
   const sub = safeSubcommandWord(tokens[index]);
-  if (!sub) return "Running cargo";
+  if (!sub) return { kind: "run", target: "cargo" };
   const lower = sub.toLowerCase();
   if (lower === "test" || lower === "nextest") {
     for (let i = index + 1; i < tokens.length; i++) {
       if ((tokens[i] === "-p" || tokens[i] === "--package") && tokens[i + 1] != null) {
         const crate = safeSubcommandWord(tokens[i + 1]);
-        if (crate) return `Running tests (${crate})`;
+        if (crate) return { kind: "tests", crate };
       }
     }
-    return "Running tests";
+    return { kind: "tests" };
   }
-  return `Running cargo ${lower}`;
+  return { kind: "run", target: `cargo ${lower}` };
 }
 
-function formatPackageRunnerTokens(exeLower: string, tokens: readonly string[]): string | null {
+function formatPackageRunnerOp(exeLower: string, tokens: readonly string[]): LiveTailOp | null {
   let index = 1;
   if (tokens[index] === "exec" || tokens[index] === "run" || tokens[index] === "x") index++;
   const inner = tokens.slice(index);
-  if (inner.length === 0) return `Running ${exeLower}`;
+  if (inner.length === 0) return { kind: "run", target: exeLower };
   if (exeLower === "bun" && index === 1 && /\.(?:[cm]?[jt]sx?)$/i.test(inner[0])) {
-    return formatInterpreterTokens("bun", tokens);
+    return formatInterpreterOp("bun", tokens);
   }
   const innerExe = commandBasename(inner[0]);
-  if (innerExe === "tsc") return "Checking types";
+  if (innerExe === "tsc") return { kind: "check_types" };
   if (TEST_RUNNERS.has(innerExe) || innerExe === "test" || innerExe.startsWith("test:")) {
-    return formatTestRunnerTokens(inner);
+    return formatTestRunnerOp(inner);
   }
   if (["biome", "eslint", "prettier", "tsx", "ts-node"].includes(innerExe)) {
-    return formatTokens(inner, "");
+    return formatTokensOp(inner, "");
   }
   const script = safeSubcommandWord(inner[0]);
-  return script ? `Running ${exeLower} ${script}` : `Running ${exeLower}`;
+  return { kind: "run", target: script ? `${exeLower} ${script}` : exeLower };
 }
 
-function formatTokens(rawTokens: readonly string[], segmentText: string): string | null {
+function formatTokensOp(rawTokens: readonly string[], segmentText: string): LiveTailOp | null {
   let tokens = [...rawTokens];
   if (tokens.length === 0) return null;
   if (POSIX_SHELLS.has(commandBasename(tokens[0])) && /build\.(?:sh|ps1)$/i.test(tokens[1] ?? "")) {
     tokens = tokens.slice(1);
   }
   const exeLower = commandBasename(tokens[0]);
-  if (PACKAGE_RUNNERS.has(exeLower)) return formatPackageRunnerTokens(exeLower, tokens);
-  if (exeLower === "tsc") return "Checking types";
+  if (PACKAGE_RUNNERS.has(exeLower)) return formatPackageRunnerOp(exeLower, tokens);
+  if (exeLower === "tsc") return { kind: "check_types" };
   if (exeLower === "build.sh" || exeLower === "build.ps1") {
     const sub = safeSubcommandWord(tokens[1]);
-    return sub ? `Build: ${sub}` : "Building";
+    return sub ? { kind: "build", sub } : { kind: "build" };
   }
   if (TEST_RUNNERS.has(exeLower) || (exeLower === "node" && tokens.includes("--test"))) {
-    return formatTestRunnerTokens(tokens);
+    return formatTestRunnerOp(tokens);
   }
-  if (exeLower === "cargo") return formatCargoTokens(tokens);
+  if (exeLower === "cargo") return formatCargoOp(tokens);
   if (exeLower === "git") {
     let index = 1;
     while (index < tokens.length && tokens[index].startsWith("-")) {
       index += !tokens[index].includes("=") && GIT_VALUE_FLAGS.has(tokens[index]) ? 2 : 1;
     }
     const sub = safeSubcommandWord(tokens[index]);
-    return sub ? `git ${sub}` : "Running git";
+    return sub ? { kind: "custom", text: `git ${sub}` } : { kind: "run", target: "git" };
   }
   if (exeLower === "apply_patch") {
     const match = segmentText.match(/\*\*\* (?:Update|Add|Delete) File: ([^\r\n]+)/);
     const file = safeBasename(match?.[1]);
-    return file ? `Editing ${file}` : "Editing files";
+    return file ? { kind: "edit", target: file } : { kind: "edit" };
   }
   if (DOMIOS_BINARIES.has(exeLower)) {
     const subs: string[] = [];
@@ -517,30 +614,32 @@ function formatTokens(rawTokens: readonly string[], segmentText: string): string
       if (!word) break;
       subs.push(word);
     }
-    return subs.length ? `domios ${subs.join(" ")}` : "Running domios";
+    return subs.length ? { kind: "custom", text: `domios ${subs.join(" ")}` } : { kind: "run", target: "domios" };
   }
-  if (READERS.has(exeLower) || (exeLower === "sed" && tokens[1] === "-n")) return formatReadTokens(exeLower, tokens);
-  if (SEARCHERS.has(exeLower)) return formatSearchTokens(exeLower, tokens);
-  if (LISTERS.has(exeLower)) return formatListTokens(exeLower, tokens);
+  if (READERS.has(exeLower) || (exeLower === "sed" && tokens[1] === "-n")) return formatReadOp(exeLower, tokens);
+  if (SEARCHERS.has(exeLower)) return formatSearchOp(exeLower, tokens);
+  if (LISTERS.has(exeLower)) return formatListOp(exeLower, tokens);
   if (WRITERS.has(exeLower)) {
     const file = extractPowerShellPath(tokens.slice(1));
-    return file ? `Writing ${file}` : `Running ${safeProgramName(tokens[0]) ?? "command"}`;
+    if (file) return { kind: "write", target: file };
+    const program = safeProgramName(tokens[0]);
+    return program ? { kind: "run", target: program } : { kind: "run" };
   }
   if (SCRIPT_INTERPRETERS.has(exeLower) || SHELL_LAUNCHERS.has(exeLower) || exeLower === "blender") {
-    return formatInterpreterTokens(exeLower, tokens);
+    return formatInterpreterOp(exeLower, tokens);
   }
   const program = safeProgramName(tokens[0]);
-  return program ? `Running ${program}` : null;
+  return program ? { kind: "run", target: program } : null;
 }
 
-function formatSegment(segment: ShellSegment): string | null {
+function formatSegmentOp(segment: ShellSegment): LiveTailOp | null {
   let start = commandArgvStart(segment.argv);
   while (start < segment.argv.length && (segment.argv[start] === "command" || segment.argv[start] === "nohup")) start++;
   if (segment.script) {
     const program = safeProgramName(segment.argv[start]);
-    return program ? `Running ${program}` : null;
+    return program ? { kind: "run", target: program } : null;
   }
-  return formatTokens(segment.argv.slice(start), segment.text);
+  return formatTokensOp(segment.argv.slice(start), segment.text);
 }
 
 function parseCommandWithDialect(command: string, argv: readonly string[] | undefined, dialectHint?: ShellDialect) {
@@ -551,11 +650,11 @@ function parseCommandWithDialect(command: string, argv: readonly string[] | unde
   return null;
 }
 
-function summarizeCommandString(
+function summarizeCommandOp(
   command: string,
   argv?: readonly string[],
   dialectHint?: ShellDialect,
-): string | null {
+): LiveTailOp | null {
   if (!command || command.length > MAX_PARSE_CHARS) return null;
   const composition = parseCommandWithDialect(command, argv, dialectHint);
   if (!composition) return null;
@@ -571,9 +670,9 @@ function summarizeCommandString(
     const domiosChain = chains.find((chain) => isDomiosSegment(chain[0]));
     if (domiosChain) primary = domiosChain;
   }
-  const label = formatSegment(primary[0]);
-  if (!label) return null;
-  return clip(chains.length > 1 ? `${label} +${chains.length - 1}` : label);
+  const op = formatSegmentOp(primary[0]);
+  if (!op) return null;
+  return chains.length > 1 ? { ...op, more: chains.length - 1 } : op;
 }
 
 function uniqueStrings(values: readonly (string | null | undefined)[]): string[] {
@@ -589,98 +688,106 @@ function uniqueStrings(values: readonly (string | null | undefined)[]): string[]
   return out;
 }
 
+function uniqueOps(ops: readonly (LiveTailOp | null)[]): LiveTailOp[] {
+  const seen = new Set<string>();
+  const out: LiveTailOp[] = [];
+  for (const op of ops) {
+    if (!op) continue;
+    const key = normalizeCompare(formatLiveTailOpLabel(op));
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(op);
+  }
+  return out;
+}
+
 function formatStructuredActions(
   rawActions: unknown,
   outerDialect: ShellDialect,
-): { label: string; structured: boolean } | null {
+): { op: LiveTailOp; structured: boolean } | null {
   if (!Array.isArray(rawActions) || rawActions.length === 0) return null;
   const actions = rawActions.slice(0, MAX_ACTIONS).map(asRecord);
   if (actions.every((action) => action.type === "read")) {
     const names = uniqueStrings(actions.map((action) => safeBasename(action.name) ?? safeBasename(action.path)));
-    const label = names.length > 1
-      ? t("Reading {name} +{more}", { name: names[0], more: names.length - 1 })
+    const op: LiveTailOp = names.length > 1
+      ? { kind: "read", target: names[0], more: names.length - 1 }
       : names.length === 1
-        ? t("Reading {name}", { name: names[0] })
-        : t("Reading files");
-    return { label: clip(label), structured: true };
+        ? { kind: "read", target: names[0] }
+        : { kind: "read" };
+    return { op, structured: true };
   }
   if (actions.every((action) => action.type === "listFiles")) {
     const paths = uniqueStrings(actions.map((action) => safeShortPath(action.path)));
-    const label = paths.length > 1
-      ? t("Listing {path} +{more}", { path: paths[0], more: paths.length - 1 })
+    const op: LiveTailOp = paths.length > 1
+      ? { kind: "list", target: paths[0], more: paths.length - 1 }
       : paths.length === 1
-        ? t("Listing {path}", { path: paths[0] })
-        : t("Listing files");
-    return { label: clip(label), structured: true };
+        ? { kind: "list", target: paths[0] }
+        : { kind: "list" };
+    return { op, structured: true };
   }
   if (actions.every((action) => action.type === "search" || action.type === "listFiles")) {
-    const labels = uniqueStrings(actions.map((action) => {
+    const ops = uniqueOps(actions.map((action): LiveTailOp => {
       if (action.type === "listFiles") {
         const path = safeShortPath(action.path);
-        return path ? `Listing ${path}` : "Listing files";
+        return path ? { kind: "list", target: path } : { kind: "list" };
       }
-      return formatSearchLabel(action.query, action.path);
+      return buildSearchOp(action.query, action.path);
     }));
-    const label = labels.length ? `${labels[0]}${labels.length > 1 ? ` +${labels.length - 1}` : ""}` : t("Searching");
-    return { label: clip(label), structured: true };
+    const first = ops[0] ?? { kind: "search" as const };
+    const op: LiveTailOp = ops.length > 1 ? { ...first, more: ops.length - 1 } : first;
+    return { op, structured: true };
   }
-  const labels = uniqueStrings(actions.map((action) => {
+  const ops = uniqueOps(actions.map((action): LiveTailOp | null => {
     if (action.type === "read") {
       const name = safeBasename(action.name) ?? safeBasename(action.path);
-      return name ? `Reading ${name}` : "Reading files";
+      return name ? { kind: "read", target: name } : { kind: "read" };
     }
     if (action.type === "listFiles") {
       const path = safeShortPath(action.path);
-      return path ? `Listing ${path}` : "Listing files";
+      return path ? { kind: "list", target: path } : { kind: "list" };
     }
-    if (action.type === "search") return formatSearchLabel(action.query, action.path);
+    if (action.type === "search") return buildSearchOp(action.query, action.path);
     return typeof action.command === "string"
-      ? summarizeCommandString(action.command, undefined, outerDialect)
+      ? summarizeCommandOp(action.command, undefined, outerDialect)
       : null;
   }));
-  if (labels.length === 0) return null;
-  return {
-    label: clip(labels.length > 1 ? `${labels[0]} +${labels.length - 1}` : labels[0]),
-    structured: false,
-  };
+  if (ops.length === 0) return null;
+  const op: LiveTailOp = ops.length > 1 ? { ...ops[0], more: ops.length - 1 } : ops[0];
+  return { op, structured: false };
 }
 
-function projectedNonCommandKindLabel(message: NormalizedChatMessage, rawCommand: string): string | null {
+function projectedNonCommandKindOp(message: NormalizedChatMessage, rawCommand: string): LiveTailOp | null {
   const title = typeof message.toolTitle === "string" ? compactLine(message.toolTitle) : "";
   if (message.toolKind === "read") {
     if (/^read\s+/i.test(title)) {
       const target = title.replace(/^read\s+/i, "").trim();
-      if (target && !hasSecret(target) && !hasExpansion(target)) return clip(`Reading ${target}`);
+      if (target && !hasSecret(target) && !hasExpansion(target)) return { kind: "read", target };
     }
     const cleanTitle = meaningfulHumanSummary(title, rawCommand);
-    if (cleanTitle) return clip(cleanTitle);
+    if (cleanTitle) return { kind: "custom", text: cleanTitle };
     const file = safeBasename(message.toolSummary);
-    return file ? clip(`Reading ${file}`) : t("Reading files");
+    return file ? { kind: "read", target: file } : { kind: "read" };
   }
   if (message.toolKind === "search") {
     if (/^search\s+/i.test(title)) {
       const target = title.replace(/^search\s+/i, "").trim();
-      if (target && !hasSecret(target) && !hasExpansion(target)) return clip(`Searching for ${target}`);
+      if (target && !hasSecret(target) && !hasExpansion(target)) return { kind: "search", query: target };
     }
     const cleanTitle = meaningfulHumanSummary(title, rawCommand);
-    if (cleanTitle) return clip(cleanTitle);
+    if (cleanTitle) return { kind: "custom", text: cleanTitle };
     const query = safeSearchQuery(message.toolSummary);
-    return query ? clip(`Searching for ${query}`) : t("Searching");
+    return query ? { kind: "search", query } : { kind: "search" };
   }
   return null;
 }
 
-export function chatLiveTailAriaLabel(label: string): string {
-  return GERUND_PREFIX.test(label) ? t("Still {lowerCase}{slice}", { lowerCase: label[0].toLowerCase(), slice: label.slice(1) }) : t("Still running {label}", { label });
-}
-
-export function chatLiveTailPresentation(message: NormalizedChatMessage): ChatLiveTailPresentation {
+function resolveLiveTailOp(message: NormalizedChatMessage): { op: LiveTailOp; summary?: string } {
   const fields = asRecord(message.toolInput);
   if (!isCommandBacked(message, fields)) {
     const label = chatLiveOperationFullLabel(message);
     const rawSummary = typeof fields.toolSummary === "string" ? fields.toolSummary.trim() : "";
     const summary = rawSummary && normalizeCompare(rawSummary) !== normalizeCompare(label) ? rawSummary : undefined;
-    return { label, ...(summary ? { summary } : {}) };
+    return { op: { kind: "custom", text: label }, ...(summary ? { summary } : {}) };
   }
 
   const raw = boundedRawCommand(message, fields);
@@ -696,37 +803,54 @@ export function chatLiveTailPresentation(message: NormalizedChatMessage): ChatLi
 
   const actions = formatStructuredActions(fields.commandActions, outerDialect);
   if (actions?.structured) {
-    const extra = explicitSummaries.find((item) => normalizeCompare(item) !== normalizeCompare(actions.label));
-    return { label: actions.label, ...(extra ? { summary: extra } : {}) };
+    const label = formatLiveTailOpLabel(actions.op);
+    const extra = explicitSummaries.find((item) => normalizeCompare(item) !== normalizeCompare(label));
+    return { op: actions.op, ...(extra ? { summary: extra } : {}) };
   }
 
-  const projected = projectedNonCommandKindLabel(message, raw.command);
+  const projected = projectedNonCommandKindOp(message, raw.command);
   if (projected) {
-    const extra = explicitSummaries.find((item) => normalizeCompare(item) !== normalizeCompare(projected));
-    return { label: projected, ...(extra ? { summary: extra } : {}) };
+    const label = formatLiveTailOpLabel(projected);
+    const extra = explicitSummaries.find((item) => normalizeCompare(item) !== normalizeCompare(label));
+    return { op: projected, ...(extra ? { summary: extra } : {}) };
   }
 
   if (explicitSummaries.length > 0) {
     const [primary, secondary] = explicitSummaries;
-    return { label: clip(primary), ...(secondary ? { summary: secondary } : {}) };
+    return { op: { kind: "custom", text: primary }, ...(secondary ? { summary: secondary } : {}) };
   }
 
-  if (actions) return { label: actions.label };
+  if (actions) return { op: actions.op };
 
   if (!raw.oversized && raw.command) {
-    const parsed = summarizeCommandString(raw.command, raw.argv, outerDialect);
-    if (parsed) return { label: parsed };
+    const parsed = summarizeCommandOp(raw.command, raw.argv, outerDialect);
+    if (parsed) return { op: parsed };
   }
 
   // Only inspect toolSummary when no raw command was supplied, avoiding raw-script fallback dumps.
   if (!raw.oversized && !raw.command && typeof message.toolSummary === "string" && message.toolSummary.trim()) {
     const cleanSummary = meaningfulHumanSummary(message.toolSummary, "");
-    if (cleanSummary) return { label: clip(cleanSummary) };
-    const parsedSummary = summarizeCommandString(message.toolSummary);
-    if (parsedSummary) return { label: parsedSummary };
+    if (cleanSummary) return { op: { kind: "custom", text: cleanSummary } };
+    const parsedSummary = summarizeCommandOp(message.toolSummary);
+    if (parsedSummary) return { op: parsedSummary };
   }
 
-  return { label: FALLBACK_COMMAND_LABEL };
+  return { op: { kind: "run" } };
+}
+
+export function chatLiveTailAriaLabel(input: string | NormalizedChatMessage): string {
+  if (typeof input !== "string") {
+    return formatLiveTailOpAriaLabel(resolveLiveTailOp(input).op);
+  }
+  if (getLocale() === "en" && GERUND_PREFIX.test(input)) {
+    return `Still ${input[0].toLowerCase()}${input.slice(1)}`;
+  }
+  return t("Still running {label}", { label: input });
+}
+
+export function chatLiveTailPresentation(message: NormalizedChatMessage): ChatLiveTailPresentation {
+  const { op, summary } = resolveLiveTailOp(message);
+  return { label: formatLiveTailOpLabel(op), ...(summary ? { summary } : {}) };
 }
 
 export function chatLiveTailLabel(message: NormalizedChatMessage): string {

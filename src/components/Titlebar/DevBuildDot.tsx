@@ -4,11 +4,14 @@ import { buildHash } from "../../lib/buildStamp";
 import { localJson } from "../../lib/webApi";
 import { AnchoredPopover } from "../shared/AnchoredPopover";
 import { Button } from "../shared/Button";
+import { t } from "../../i18n";
+
+type CopyState = "" | "copied" | "failed";
 
 export function DevBuildDot({ label, version }: { label: string; version: string }) {
   const [open, setOpen] = useState(false);
   const [daemonRevision, setDaemonRevision] = useState<string>();
-  const [copyState, setCopyState] = useState("");
+  const [copyState, setCopyState] = useState<CopyState>("");
   const panelId = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const frontendRevision = buildHash();
@@ -29,11 +32,17 @@ export function DevBuildDot({ label, version }: { label: string; version: string
     if (daemonRevision) lines.push(`Daemon revision: ${daemonRevision}`);
     try {
       await navigator.clipboard.writeText(lines.join("\n"));
-      setCopyState("Build details copied");
+      setCopyState("copied");
     } catch {
-      setCopyState("Could not copy build details");
+      setCopyState("failed");
     }
   };
+
+  const copyStatusLabel = copyState === "copied"
+    ? t("Build details copied")
+    : copyState === "failed"
+      ? t("Could not copy build details")
+      : "";
 
   return (
     <span
@@ -44,7 +53,7 @@ export function DevBuildDot({ label, version }: { label: string; version: string
         ref={triggerRef}
         type="button"
         className="ct-dev-dot__button"
-        aria-label={`Development build, version ${version}`}
+        aria-label={t("Development build, version {version}", { version })}
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
@@ -57,7 +66,7 @@ export function DevBuildDot({ label, version }: { label: string; version: string
           <div className="flex items-center gap-1">
             <strong className="mr-auto pr-2 text-sm text-[var(--ct-fg)]">{label}</strong>
             <Button variant="icon" size="compact" aria-label="Copy build details" title="Copy build details" onClick={() => { void copy(); }}>
-              {copyState === "Build details copied" ? <Check size={13} aria-hidden /> : <Copy size={13} aria-hidden />}
+              {copyState === "copied" ? <Check size={13} aria-hidden /> : <Copy size={13} aria-hidden />}
             </Button>
             <Button variant="icon" size="compact" aria-label="Close build details" title="Close" onClick={() => {
               setOpen(false);
@@ -73,7 +82,7 @@ export function DevBuildDot({ label, version }: { label: string; version: string
               <dd className="break-all font-mono select-text">{daemonRevision}</dd>
             </>}
           </dl>
-          <span className="sr-only" role="status">{copyState}</span>
+          <span className="sr-only" role="status">{copyStatusLabel}</span>
         </section>
       </AnchoredPopover>
     </span>

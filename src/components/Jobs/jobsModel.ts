@@ -43,9 +43,15 @@ export function isCronRunning(job: Pick<CronJob, "last_run">): boolean {
   return job.last_run?.status === "Running" || job.last_run?.status === "AwaitingOwnerPrompt";
 }
 
+export function cronStateCode(job: CronJob): "running" | "enabled" | "paused" {
+  if (isCronRunning(job)) return "running";
+  return job.enabled ? "enabled" : "paused";
+}
+
 export function cronState(job: CronJob): string {
-  if (isCronRunning(job)) return t("Running");
-  return job.enabled ? t("Enabled") : t("Paused");
+  const code = cronStateCode(job);
+  if (code === "running") return t("Running");
+  return code === "enabled" ? t("Enabled") : t("Paused");
 }
 
 export function matchesJobsFilter(filter: JobsFilter, workspaceId: string, teamId: string | null | undefined): boolean {
@@ -62,7 +68,7 @@ export function mergeJobs(filter: JobsFilter, crons: readonly CronJob[], sentine
       title: cron.role === "curator"
         ? t("Curator rounds · {name}", { name: (cron.team_id && teamNames.get(cron.team_id)) || cron.curator_team_name || cron.curator_plan_name || cron.task })
         : cron.name,
-      active: cron.enabled || cronState(cron) === "Running",
+      active: cron.enabled || isCronRunning(cron),
       state: cronState(cron),
     })),
     ...blueprints.filter((job) => matchesJobsFilter(filter, job.identity.workspace_id, job.identity.team_id)).map((blueprint): MergedJob => ({
@@ -83,7 +89,7 @@ export function mergeJobs(filter: JobsFilter, crons: readonly CronJob[], sentine
 
 export function clearableJobs(jobs: readonly MergedJob[]): MergedJob[] {
   return jobs.filter((job) => job.kind === "cron"
-    ? !job.cron.protected && !job.cron.enabled && cronState(job.cron) !== "Running"
+    ? !job.cron.protected && !job.cron.enabled && !isCronRunning(job.cron)
     : ["stopped", "expired", "finished"].includes(job.state.toLowerCase()));
 }
 
@@ -114,7 +120,7 @@ export function jobsAccessibleName({ count, running }: JobsIndicator): string {
 export function canStopJob(job: MergedJob): boolean {
   if (job.kind === "blueprint") return job.state !== "stopped" && job.blueprint.stopAllowed;
   return job.kind === "cron"
-    ? cronState(job.cron) === "Running"
+    ? isCronRunning(job.cron)
     : ["active", "running", "finishing"].includes(job.state.toLowerCase()) && Boolean(job.sentinel.root?.stop.allowed);
 }
 

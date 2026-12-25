@@ -31,7 +31,7 @@ function LoadedCanvasFile({ src, view, fullscreenRequest = 0, onLoaded, onOpen }
   }, [onLoaded, file.text]);
   if (file.text === null) {
     if (file.read.status === "error") {
-      const machineState = file.read.reason.startsWith("The machine that has this file ");
+      const machineState = Boolean(file.read.machineState) || file.read.reason.startsWith("The machine that has this file ");
       return <CanvasNotice text={machineState ? file.read.reason : t("This canvas file is not available.")} reason={machineState ? undefined : file.read.reason} />;
     }
     return <div role="status" aria-label="Loading canvas" data-testid="chat-ds-canvas" className="my-2" style={{ height: 320 }} />;

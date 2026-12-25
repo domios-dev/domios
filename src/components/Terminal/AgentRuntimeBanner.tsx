@@ -95,7 +95,7 @@ export function AgentRuntimeBanner({ state, onRetry, tabId, startupOwned = false
   }
   const missing = Boolean(tabId && isMissingRuntimeConversation(view.details));
   const sentence = missing ? t("This conversation is no longer available")
-    : view.label === "Agent runtime unavailable" ? describeRuntimeConnectionError(view.details).title : view.reason;
+    : view.kind === "unavailable" ? describeRuntimeConnectionError(view.details).title : view.reason;
 
   return <RecoveryNotice cause="runtime" severity="red" rank={1} testId="runtime-chat-notice" busy={retrying || fresh.startingNewSession}
     title={retrying ? t("Reconnecting to the agent…") : sentence.replace(/\.$/, "")}

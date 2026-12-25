@@ -94,8 +94,7 @@ export function plainPluginErrorReason(error: unknown, operation: string, fallba
   }
 
   const described = describeError(error, { operation });
-  const genericTitle = t("Something went wrong while {operation}", { operation });
-  if (described.title !== genericTitle && !described.title.startsWith("Something went wrong while ")) {
+  if (!described.genericFallback) {
     return described.cause ? `${described.title}. ${described.cause}` : described.title;
   }
 

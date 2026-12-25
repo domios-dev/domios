@@ -17,7 +17,7 @@ import {
   MAX_AUTO_RESEND_ATTEMPTS,
   resolveAutoResendTarget,
 } from "./chatAutoResendModel";
-import { t } from "../../i18n";
+import { msg } from "../../i18n";
 
 export type DeliveryState = "sending" | "written" | "queued" | "uncertain" | "delivered" | "failed";
 export interface DeliveryDraft {
@@ -54,10 +54,13 @@ export type DeliverySend = ChatSend & { target?: ChatSendTarget; localAttempt?: 
   /** Loaded from storage, not sent from this window: whatever turn runs now is not the one it was sent behind. */
   restored?: boolean };
 
+export const UNAVAILABLE_SEND_FAILURE_REASON = msg("Message was not sent; the failure reason is unavailable.");
+export const NO_ADMISSION_FAILURE_REASON = msg("No admission was recorded for the failed send request; no further failure reason is available.");
+
 export function chatSendFailureReason(reason?: unknown): string {
   const message = typeof reason === "string" ? reason
     : reason && typeof reason === "object" && "message" in reason && typeof reason.message === "string" ? reason.message : "";
-  return message.trim().slice(0, 4096) || t("Message was not sent; the failure reason is unavailable.");
+  return message.trim().slice(0, 4096) || UNAVAILABLE_SEND_FAILURE_REASON;
 }
 
 export function deliveryError(send: DeliverySend): string | null | undefined {
@@ -292,7 +295,7 @@ export function reconcileAdmissionEvidence(send: DeliverySend, evidence: Admissi
   if (send.requestFailed === failed && send.requestUncertain === uncertain && (!failed || send.autoResendable === true)) return send;
   return { ...send, requestFailed: failed, requestUncertain: uncertain,
     ...(failed ? { autoResendable: true } : {}),
-    ...(failed && !send.requestError ? { requestError: "No admission was recorded for the failed send request; no further failure reason is available." } : {}) };
+    ...(failed && !send.requestError ? { requestError: NO_ADMISSION_FAILURE_REASON } : {}) };
 }
 
 export function reconcileDeliverySnapshot(send: DeliverySend, statuses: readonly ChatSendStatus[]): DeliverySend {

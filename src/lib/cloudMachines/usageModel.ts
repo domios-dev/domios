@@ -38,15 +38,26 @@ export function formatResetDate(periodEndAt: number | null | undefined): string 
   return t("Resets {value}", { value: RESET_MONTH_DAY.format(new Date(ms)) });
 }
 
+export type CloudHoursStatusKind = "exhausted" | "low";
+
+export function cloudHoursStatusKind(
+  usage: CloudUsagePayload | null | undefined,
+  outOfCredits = false,
+): CloudHoursStatusKind | null {
+  if (outOfCredits) return "exhausted";
+  if (!usage) return null;
+  const { exhausted, lowBalance } = cloudUsageMeterView(usage);
+  if (exhausted) return "exhausted";
+  return lowBalance ? "low" : null;
+}
+
 export function cloudHoursStatus(
   usage: CloudUsagePayload | null | undefined,
   outOfCredits = false,
 ): string | null {
-  if (outOfCredits) return t("Out of hours");
-  if (!usage) return null;
-  const { exhausted, lowBalance } = cloudUsageMeterView(usage);
-  if (exhausted) return t("Out of hours");
-  return lowBalance ? t("Low on hours") : null;
+  const kind = cloudHoursStatusKind(usage, outOfCredits);
+  if (kind === "exhausted") return t("Out of hours");
+  return kind === "low" ? t("Low on hours") : null;
 }
 
 export function cloudUsageMeterView(

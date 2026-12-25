@@ -5,7 +5,7 @@ import { invoke } from "../../lib/bridge";
 import { daemonTransportForPeer } from "../../lib/daemonBootstrap";
 import { cronSelectionStore } from "../Cron/cronSelectionStore";
 import { cronMeta } from "../Jobs/jobRowModel";
-import { cronState, jobStateLabel } from "../Jobs/jobsModel";
+import { cronStateCode, jobStateLabel } from "../Jobs/jobsModel";
 import { DropdownMenu } from "../shared/DropdownMenu";
 import { RowMenuButton } from "../shared/RowMenuButton";
 import { cronRowMenu } from "./cronRowMenu";
@@ -87,9 +87,9 @@ export function SidebarCronRow({
     }));
   const row = <SidebarResourceRow
     name={job.name}
-    state={jobStateLabel(cronState(job))}
+    state={jobStateLabel(cronStateCode(job))}
     meta={meta}
-    accessibleName={`Open job ${job.name}`}
+    accessibleName={t("Open job {name}", { name: job.name })}
     icon={<Clock3 size={11} aria-hidden="true" />}
     title={tooltip}
     onOpen={() => {

@@ -375,26 +375,27 @@ export function runtimeRetryFailed(current: AgentRuntimeState | null, reason: st
 
 export function runtimeStatusPresentation(state: AgentRuntimeState | null, startupOwned = false) {
   if (effectiveRestoreState(state) !== null || runtimeSessionUnavailable(state)) return null;
-  if (state?.state === "loginPending") return { severity: "action_needed" as const,
-    label: t("Sign-in required"), reason: "Sign in to continue.", details: null, canRetry: true };
+  if (state?.state === "loginPending") return { kind: "login_required" as const, severity: "action_needed" as const,
+    label: t("Sign-in required"), reason: t("Sign in to continue."), details: null, canRetry: true };
   if (runtimeResponseDeadlinePending(state)) {
     if (startupOwned) return null;
-    return { severity: "transient" as const, label: t("The agent is taking longer than usual"),
-      reason: "It is still working.",
+    return { kind: "deadline" as const, severity: "transient" as const, label: t("The agent is taking longer than usual"),
+      reason: t("It is still working."),
       details: state?.reason?.trim() || state?.historyError?.trim() || null, canRetry: false };
   }
   if (state?.state === "loaded" && state.history === "failed") {
     const details = state.historyError?.trim() || `History page ${(state.historyPages ?? 0)+1} could not be loaded`;
-    return { severity:"action_needed" as const, label:t("Chat history incomplete"),
+    return { kind: "history_incomplete" as const, severity:"action_needed" as const, label:t("Chat history incomplete"),
       reason:describeError(details,{operation:"loading older messages"}).title, details, canRetry:true };
   }
   if (!state || state.state === "loaded" || (state.state === "unloaded" && !state.reason?.trim())) return null;
   if (startupOwned && state.state === "loading") return null;
   const loading = state.state === "loading";
   return {
+    kind: loading ? "loading" as const : "unavailable" as const,
     severity: loading ? "transient" as const : "action_needed" as const,
     label: loading ? t("Recovering agent runtime") : t("Agent runtime unavailable"),
-    reason: loading ? "Loading the agent runtime."
+    reason: loading ? t("Loading the agent runtime.")
       : describeError(state.reason, { operation: "connecting to the agent runtime" }).title,
     details: state.reason?.trim() ? state.reason : null,
     canRetry: !loading,

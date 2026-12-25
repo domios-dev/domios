@@ -1,0 +1,220 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { NormalizedChatMessage } from "@codeterm/chat-core";
+import { SentMessageBubble } from "../../packages/chat-ui/src/codeterm/SentMessageBubble";
+import { recognize } from "../../packages/chat-ui/src/codeterm/recognize";
+import { AgentRuntimeBanner } from "../components/Terminal/AgentRuntimeBanner";
+import { ChatDeliveryState, UnreadMessageNotice } from "../components/Terminal/ChatDeliveryState";
+import {
+  __resetChatSendStoreForTest,
+  __setChatSendRepositoryForTest,
+  addChatSend,
+  MemoryChatSendRepository,
+  readChatSends,
+} from "../components/Terminal/chatSendStore";
+import { sendTrackedChatMessage } from "../components/Terminal/chatSendStatus";
+import { deliveryError, deliveryState } from "../components/Terminal/chatDeliveryModel";
+import { chatLiveTailAriaLabel } from "../components/Terminal/chatLiveTailLabel";
+import { plainPluginErrorReason } from "../components/Extensions/pluginUpdatesModel";
+import { canStopJob, clearableJobs, mergeJobs } from "../components/Jobs/jobsModel";
+import { cronBlockInfo } from "../lib/chatBlocks/jobBlockState";
+import { cloudHoursStatusKind } from "../lib/cloudMachines/usageModel";
+import { previewFailureMessage } from "../lib/configureLocalPreviews";
+import { describeError } from "../lib/describeError";
+import { __setInvokeForTest } from "../lib/bridge";
+import type { CronJob } from "../lib/types";
+import { DEFAULT_LOCALE, setLocaleRuntime, type LocaleDictionary } from "./index";
+
+(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const RU_JSON_PATH = path.resolve(__dirname, "./locales/ru.json");
+const ruDict = JSON.parse(readFileSync(RU_JSON_PATH, "utf8")) as LocaleDictionary;
+
+let container: HTMLDivElement;
+let root: Root;
+
+beforeEach(() => {
+  container = document.createElement("div");
+  document.body.appendChild(container);
+  root = createRoot(container);
+  setLocaleRuntime("ru", ruDict);
+  __resetChatSendStoreForTest();
+  __setChatSendRepositoryForTest(new MemoryChatSendRepository());
+});
+
+afterEach(() => {
+  act(() => { root.unmount(); });
+  container.remove();
+  setLocaleRuntime(DEFAULT_LOCALE, null);
+  __resetChatSendStoreForTest();
+});
+
+describe("Russian-active behavior invariants (no translated strings treated as English)", () => {
+  it("P2-1: AgentRuntimeBanner uses structured kind and maps unavailable runtime via describeRuntimeConnectionError", () => {
+    const rawDetail = "provider_refused: internal stack frame 0xdeadbeef";
+    act(() => {
+      root.render(
+        <AgentRuntimeBanner
+          tabId="tab-1"
+          state={{ state: "degraded", epoch: 1, reason: rawDetail }}
+          retrying={false}
+          onRetry={async () => {}}
+        />,
+      );
+    });
+
+    const notice = container.querySelector('[data-testid="runtime-chat-notice"]');
+    expect(notice).not.toBeNull();
+    // Must show the mapped connection error title, NOT leak raw opaque error text or generic fallback
+    const heading = notice!.querySelector("strong, h2, h3, p")?.textContent ?? notice!.textContent ?? "";
+    expect(heading).not.toContain("0xdeadbeef");
+    expect(heading).not.toContain("provider_refused");
+  });
+
+  it("P2-2: describeError flags genericFallback so plainPluginErrorReason reaches the HTTP status branch in Russian", () => {
+    const generic = describeError("opaque-unmatched-failure HTTP 503", { operation: "loading plugins" });
+    expect(generic.genericFallback).toBe(true);
+
+    const specific = describeError("ENOENT: no such file", { operation: "opening this file" });
+    expect(specific.genericFallback).toBeUndefined();
+
+    const reason = plainPluginErrorReason(
+      new Error("upstream gateway error HTTP 503"),
+      "loading plugins",
+      "fallback",
+    );
+    expect(reason).toContain("503");
+    expect(reason).not.toBe(generic.title);
+  });
+
+  it("P2-3: stored requestError stays language-neutral across locale switches while legacy stored rows still render", async () => {
+    const tabId = "ru-send-tab";
+    const zeroWritePayload = JSON.stringify({
+      ok: false,
+      error: { code: "plan_limit_locked", bytes_written: false, delivery_state: "refused", detail: "plan_limit_locked" },
+    });
+
+    addChatSend(tabId, { id: "b-1", correlationId: "tok-1", content: "hello", sentAtMs: 1000 });
+    __setInvokeForTest(async () => {
+      throw new Error(zeroWritePayload);
+    });
+
+    await expect(sendTrackedChatMessage(tabId, "tok-1", "hello")).rejects.toThrow();
+    const [stored] = readChatSends(tabId);
+    expect(deliveryState(stored)).toBe("failed");
+    // Stored requestError must NOT contain a frozen Russian sentence
+    expect(stored.requestError).toBeDefined();
+    expect(/[А-Яа-яЁё]/.test(stored.requestError!)).toBe(false);
+
+    // Renders in Russian when locale is ru
+    act(() => {
+      root.render(
+        <>
+          <ChatDeliveryState state={deliveryState(stored)} error={deliveryError(stored)} onRetry={() => {}} />
+          <UnreadMessageNotice state={deliveryState(stored)} error={deliveryError(stored)} />
+        </>,
+      );
+    });
+    const ruStatus = container.querySelector('[role="status"]')?.getAttribute("aria-label") ?? "";
+    const ruNotice = container.querySelector("span")?.textContent ?? "";
+    expect(ruStatus).not.toContain("{");
+    expect(/[А-Яа-яЁё]/.test(ruStatus)).toBe(true);
+
+    // Switching back to English re-renders the SAME stored record in English (not stuck in Russian)
+    setLocaleRuntime("en", null);
+    act(() => {
+      root.render(
+        <>
+          <ChatDeliveryState state={deliveryState(stored)} error={deliveryError(stored)} onRetry={() => {}} />
+          <UnreadMessageNotice state={deliveryState(stored)} error={deliveryError(stored)} />
+        </>,
+      );
+    });
+    const enStatus = container.querySelector('[role="status"]')?.getAttribute("aria-label") ?? "";
+    expect(enStatus).not.toBe(ruStatus);
+    expect(/[А-Яа-яЁё]/.test(enStatus)).toBe(false);
+    expect(ruNotice.length).toBeGreaterThan(0);
+
+    // Legacy pre-formatted stored rows must still display cleanly
+    setLocaleRuntime("ru", ruDict);
+    act(() => {
+      root.render(<UnreadMessageNotice state="failed" error="Not sent — legacy detail" />);
+    });
+    expect(container.textContent).toContain("Not sent — legacy detail");
+  });
+
+  it("P2-4: SentMessageBubble preserves failed alert detail and interrupted status kind in Russian", () => {
+    const inv = recognize('domios send "hello" --tab tab-1')!;
+    expect(inv).not.toBeNull();
+
+    // Failed send must keep error status AND render the alert detail
+    act(() => {
+      root.render(
+        <SentMessageBubble
+          inv={inv}
+          result={JSON.stringify({ ok: false, error: { message: "target tab closed" } })}
+          activityStatus="error"
+        />,
+      );
+    });
+    const failedAlert = container.querySelector('[role="alert"]');
+    expect(failedAlert?.textContent).toContain("target tab closed");
+    expect(container.querySelector('[data-testid="chat-sent-to-card"]')?.getAttribute("data-tool-status")).toBe("error");
+
+    // Interrupted send must keep interrupted card status (NOT become an error card)
+    act(() => {
+      root.render(
+        <SentMessageBubble
+          inv={inv}
+          result={JSON.stringify({ delivery: "interrupted" })}
+          activityStatus="interrupted"
+        />,
+      );
+    });
+    expect(container.querySelector('[data-testid="chat-sent-to-card"]')?.getAttribute("data-tool-status")).toBe("interrupted");
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("P3-5/P3-6 & audit extras: live-tail aria label, running cron state, cloud hours exhausted, and preview offline work in Russian", () => {
+    // Live-tail aria label translates whole phrase with no English gerund leftovers
+    const readMsg: NormalizedChatMessage = {
+      id: "t-read",
+      type: "tool_call",
+      content: "",
+      toolKind: "read",
+      toolTitle: "Read a.ts",
+      toolInput: { command: "cat a.ts", commandActions: [{ type: "read", name: "a.ts", path: "src/a.ts" }] },
+      toolStatus: "running",
+    };
+    const aria = chatLiveTailAriaLabel(readMsg);
+    expect(aria).toContain("a.ts");
+    expect(aria).not.toMatch(/\breading\b/i);
+    expect(/[А-Яа-яЁё]/.test(aria)).toBe(true);
+
+    // Running cron job stays active, stoppable, non-clearable, and state === "running" in Russian
+    const runningCron: CronJob = {
+      id: "c-1",
+      name: "Nightly job",
+      schedule: "0 4 * * *",
+      prompt: "run",
+      workspace_id: "ws-1",
+      enabled: false,
+      last_run: { status: "Running", started_at: Date.now() },
+    } as CronJob;
+    const merged = mergeJobs({ workspaceId: null, teamId: null }, [runningCron], []);
+    expect(merged[0].active).toBe(true);
+    expect(canStopJob(merged[0])).toBe(true);
+    expect(clearableJobs(merged)).toHaveLength(0);
+    expect(cronBlockInfo(runningCron).state).toBe("running");
+
+    // Cloud hours exhausted uses structured kind in Russian
+    expect(cloudHoursStatusKind(null, true)).toBe("exhausted");
+
+    // Preview offline message translates in Russian
+    const offlineMsg = previewFailureMessage(new Error("peer_unreachable"), "mesh:rog/tab-1", true);
+    expect(/[А-Яа-яЁё]/.test(offlineMsg)).toBe(true);
+  });
+});

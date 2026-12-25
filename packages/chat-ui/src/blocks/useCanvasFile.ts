@@ -3,7 +3,7 @@ import { parseDsCanvasFile, reconcileDsCanvas, type DsCanvas, type DsCanvasParse
 import { loadLocalArtifact } from "../localArtifactLoader";
 import { localArtifactMemory, localArtifactMemoryKey } from "../localArtifactMemory";
 
-export type CanvasFileRead = { status: "loading" } | { status: "ready" } | { status: "error"; reason: string };
+export type CanvasFileRead = { status: "loading" } | { status: "ready" } | { status: "error"; reason: string; machineState?: boolean };
 
 export interface CanvasFile {
   read: CanvasFileRead;
@@ -40,7 +40,8 @@ export function useCanvasFile(path: string, tabId: string | undefined): CanvasFi
       },
       (error: unknown) => {
         if (!alive) return;
-        setRead({ status: "error", reason: error instanceof Error ? error.message : String(error) });
+        const machineState = Boolean(error && typeof error === "object" && "machineState" in error && (error as { machineState?: unknown }).machineState === true);
+        setRead({ status: "error", reason: error instanceof Error ? error.message : String(error), ...(machineState ? { machineState: true } : {}) });
       },
     );
     return () => {

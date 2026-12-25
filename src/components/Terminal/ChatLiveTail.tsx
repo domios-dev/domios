@@ -23,6 +23,7 @@ export function ChatLiveTail({ message, revealElement }: {
   const started = message.toolStartedAtMs;
   const now = useVisibleSecondClock(started !== undefined);
   const { label, summary } = useMemo(() => chatLiveTailPresentation(message), [message]);
+  const ariaLabel = useMemo(() => chatLiveTailAriaLabel(message), [message]);
   const reveal = (event: MouseEvent<HTMLButtonElement>) => {
     const surface = event.currentTarget.closest("[role=log]") ?? (revealElement ? null : document);
     const row = surface?.querySelector<HTMLElement>(
@@ -34,7 +35,7 @@ export function ChatLiveTail({ message, revealElement }: {
   };
   return (
     <div className="ct-command-inline ct-chat-live-tail" data-live="true" data-testid="chat-live-tail"
-      role="status" aria-label={chatLiveTailAriaLabel(label)}>
+      role="status" aria-label={ariaLabel}>
       <div className="ct-command-inline__head flex min-w-0 items-center">
         <ActivityDots size="small" tone="accent" rhythm="work" active={!reducedMotion} />
         <span className="ct-chat-live-tail__label">{label}</span>

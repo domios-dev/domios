@@ -8,7 +8,7 @@ export type AccountAccessKind = typeof ACCESS_CODES[keyof typeof ACCESS_CODES];
 export type AccountAccessIssue = { kind: AccountAccessKind; key: string; startedAt: number };
 export type AccountAccessResult = AccountAccessKind | "ready" | "stopped";
 const AUTH_AUTHORITY_BLOCKED = "auth_authority_blocked";
-const DEFAULT_AUTH_BLOCKED_MESSAGE =
+export const DEFAULT_AUTH_BLOCKED_MESSAGE =
   msg("Your message wasn't sent because Domios couldn't use the account. It's still here; check the account, then send it again.");
 
 export function accountRecheckBinding(tabId: string, tab: Tab | null | undefined, state: AgentRuntimeState | null | undefined) {
