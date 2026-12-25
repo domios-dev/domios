@@ -120,6 +120,7 @@ pub fn stop_switch_source_blocking(
                     Some(&retirement),
                     None,
                     None,
+                    None,
                 ),
             ))
         })
@@ -171,7 +172,7 @@ pub(super) async fn stop_session(
     tab: &str,
     session: Arc<Session>,
 ) -> Result<(), String> {
-    stop_session_scoped_with_deadlines(svc, tab, session, None, None, None)
+    stop_session_scoped_with_deadlines(svc, tab, session, None, None, None, None)
         .await
         .map(|_| ())
 }
@@ -183,7 +184,7 @@ async fn stop_session_scoped(
     session: Arc<Session>,
     retirement: Option<&SwitchRetirement>,
 ) -> Result<Option<transcript::SwitchFallbackMirror>, String> {
-    stop_session_scoped_with_deadlines(svc, tab, session, retirement, None, None)
+    stop_session_scoped_with_deadlines(svc, tab, session, retirement, None, None, None)
         .await
         .map(|outcome| outcome.fallback_mirror)
 }
@@ -196,7 +197,7 @@ async fn stop_session_scoped_with_deadline(
     retirement: Option<&SwitchRetirement>,
     drain_deadline: Option<tokio::time::Instant>,
 ) -> Result<Option<transcript::SwitchFallbackMirror>, String> {
-    stop_session_scoped_with_deadlines(svc, tab, session, retirement, drain_deadline, None)
+    stop_session_scoped_with_deadlines(svc, tab, session, retirement, None, drain_deadline, None)
         .await
         .map(|outcome| outcome.fallback_mirror)
 }
@@ -456,11 +457,13 @@ fn retire_closed_session_on_exit(
     });
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn stop_session_scoped_with_deadlines(
     svc: &ServiceContext,
     tab: &str,
     session: Arc<Session>,
     retirement: Option<&SwitchRetirement>,
+    stop_deadline_override: Option<tokio::time::Instant>,
     drain_deadline: Option<tokio::time::Instant>,
     interrupt_deadline: Option<tokio::time::Instant>,
 ) -> Result<SwitchRetirementOutcome, String> {
@@ -536,8 +539,9 @@ async fn stop_session_scoped_with_deadlines(
     if retirement.is_none() {
         session.gate.close();
     }
-    let stop_deadline = drain_deadline
+    let stop_deadline = stop_deadline_override
         .unwrap_or_else(|| tokio::time::Instant::now() + super::super::process::STOP_TIMEOUT);
+    let drain_deadline = drain_deadline.unwrap_or(stop_deadline);
     let process = retirement
         .map(|retirement| retirement.process.clone())
         .unwrap_or_else(|| session.process.lock().clone());
@@ -649,7 +653,7 @@ async fn stop_session_scoped_with_deadlines(
     }
     let subscriber_complete = match process.as_ref() {
         Some(process) if check_fallback_mirror || interrupted_turn => {
-            process.wait_subscriber_drained(stop_deadline).await
+            process.wait_subscriber_drained(drain_deadline).await
         }
         _ => true,
     };

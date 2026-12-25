@@ -439,6 +439,7 @@ async fn forced_switch_interrupts_active_turn_waits_for_settlement_and_keeps_hel
             Some(&retirement),
             None,
             None,
+            None,
         )
         .await
     });
@@ -613,6 +614,7 @@ async fn forced_switch_completes_when_provider_ignores_interrupt_until_deadline(
             session_for_task,
             Some(&retirement),
             None,
+            None,
             Some(short_interrupt_deadline),
         )
         .await
@@ -683,6 +685,7 @@ async fn idle_unforced_and_refused_switches_never_send_interrupt() {
             Some(&retirement),
             None,
             None,
+            None,
         )
         .await
     });
@@ -736,6 +739,7 @@ async fn idle_unforced_and_refused_switches_never_send_interrupt() {
         &tab_id2,
         session2.clone(),
         Some(&refused_retirement),
+        None,
         None,
         None,
     )
@@ -812,6 +816,7 @@ async fn ignored_interrupt_bounds_cleanup_and_finish_inside_single_stop_deadline
         &tab_id,
         session.clone(),
         Some(&retirement),
+        Some(shared_deadline),
         Some(shared_deadline),
         Some(shared_deadline),
     )
