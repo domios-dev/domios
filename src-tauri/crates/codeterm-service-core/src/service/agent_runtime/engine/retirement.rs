@@ -876,7 +876,7 @@ mod tests {
                 "queued-behind-stop-line",
             ]
         );
-        assert!(!handoff.omitted_earlier_history);
+        assert!(handoff.reference.get("truncated_visits").is_none());
     }
 
     #[tokio::test]

@@ -323,10 +323,14 @@ impl Process {
         if let Some(complete) = *drained.borrow_and_update() {
             return complete;
         }
-        match tokio::time::timeout_at(deadline, drained.wait_for(|state| state.is_some())).await {
-            Ok(Ok(state)) => state.unwrap_or(false),
-            _ => false,
-        }
+        let outcome = tokio::time::timeout_at(deadline, async {
+            while drained.borrow_and_update().is_none() {
+                drained.changed().await.ok()?;
+            }
+            *drained.borrow()
+        })
+        .await;
+        outcome.ok().flatten().unwrap_or(false)
     }
 
     async fn finish_with_intent(&self, requested: bool) -> Result<(), RuntimeFailure> {
