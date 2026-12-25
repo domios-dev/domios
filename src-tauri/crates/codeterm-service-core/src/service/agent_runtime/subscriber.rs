@@ -41,17 +41,27 @@ pub fn start(
     process: Arc<Process>,
 ) -> crate::async_runtime::JoinHandle<()> {
     super::background::watch(&svc, &session, &process);
+    process.mark_subscriber_started();
     process.client.trace_binding(&session.context.lock());
     let mut events = process.client.subscribe();
     let mut ended = process.client.ended();
     let mut exited = process.ended.clone();
     let epoch = session.context.lock().epoch;
     crate::async_runtime::spawn(async move {
+        struct SubscriberDrainGuard(Arc<Process>);
+        impl Drop for SubscriberDrainGuard {
+            fn drop(&mut self) {
+                self.0.mark_subscriber_drained(false);
+            }
+        }
+        let _drain_guard = SubscriberDrainGuard(process.clone());
+        let mut saw_incomplete = false;
         let mut coalescer = batch::DeltaCoalescer::default();
         loop {
             if session.context.lock().epoch != epoch
                 || engine::validate_binding(&svc, &session).is_err()
             {
+                saw_incomplete = true;
                 break;
             }
             let first = match events.try_recv() {
@@ -126,6 +136,9 @@ pub fn start(
                     break;
                 }
                 batch::Drained::Ready { frames, lagged } => {
+                    if lagged || frames.iter().any(|frame| frame.frame.is_none()) {
+                        saw_incomplete = true;
+                    }
                     let deltas_only = !lagged
                         && !frames.is_empty()
                         && frames.iter().all(batch::is_coalescable_delta);
@@ -138,9 +151,13 @@ pub fn start(
             };
             match step {
                 bookkeeping::Step::Continue => {}
-                bookkeeping::Step::Break => break,
+                bookkeeping::Step::Break => {
+                    saw_incomplete = true;
+                    break;
+                }
             }
         }
+        process.mark_subscriber_drained(!saw_incomplete);
         if session.context.lock().epoch == epoch {
             let client_failure = ended.borrow().clone();
             let observed = observed_exit(

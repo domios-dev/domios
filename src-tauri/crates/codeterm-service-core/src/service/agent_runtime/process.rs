@@ -11,12 +11,16 @@ use std::{
 };
 use tokio::{io::AsyncReadExt, sync::watch};
 
+pub(super) const STOP_TIMEOUT: Duration = Duration::from_secs(10);
+
 pub struct Process {
     pub client: Client,
     pub(in crate::service) pid: Option<u32>,
     pub(super) binary_fingerprint: Option<codeterm_plugin::model_catalog::BinaryFingerprint>,
     pub ended: watch::Receiver<Option<RuntimeFailure>>,
     stop: watch::Sender<Option<bool>>,
+    subscriber_started: AtomicBool,
+    subscriber_drained: watch::Sender<Option<bool>>,
     turn_members: parking_lot::Mutex<Vec<super::process_boundary::Member>>,
     session_baseline: parking_lot::Mutex<HashSet<(u32, u128)>>,
     first_turn_started: AtomicBool,
@@ -48,6 +52,8 @@ impl Process {
             binary_fingerprint: None,
             ended: exit,
             stop,
+            subscriber_started: AtomicBool::new(false),
+            subscriber_drained: watch::channel(None).0,
             boundary: None,
             pid: None,
             session_baseline: parking_lot::Mutex::new(HashSet::new()),
@@ -58,6 +64,36 @@ impl Process {
             background_operation: Default::default(),
             turn_members: parking_lot::Mutex::new(Vec::new()),
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn for_controlled_stop(
+        client: Client,
+    ) -> (
+        Self,
+        watch::Receiver<Option<bool>>,
+        watch::Sender<Option<RuntimeFailure>>,
+    ) {
+        let (stop, stopping) = watch::channel(None::<bool>);
+        let (ended, exit) = watch::channel(None);
+        let process = Self {
+            client,
+            binary_fingerprint: None,
+            ended: exit,
+            stop,
+            subscriber_started: AtomicBool::new(false),
+            subscriber_drained: watch::channel(None).0,
+            boundary: None,
+            pid: None,
+            session_baseline: parking_lot::Mutex::new(HashSet::new()),
+            first_turn_started: AtomicBool::new(false),
+            tracked_os_background: parking_lot::Mutex::new(Default::default()),
+            last_turn_ended_at: parking_lot::Mutex::new(None),
+            background_changed: Arc::new(tokio::sync::Notify::new()),
+            background_operation: Default::default(),
+            turn_members: parking_lot::Mutex::new(Vec::new()),
+        };
+        (process, stopping, ended)
     }
 
     pub(super) async fn observe(
@@ -262,10 +298,45 @@ impl Process {
     pub(super) async fn finish_after_failure(&self) -> Result<(), RuntimeFailure> {
         self.finish_with_intent(false).await
     }
+    pub(super) fn mark_subscriber_started(&self) {
+        self.subscriber_started.store(true, Ordering::Release);
+    }
+
+    pub(super) fn mark_subscriber_drained(&self, complete: bool) {
+        self.subscriber_drained.send_if_modified(|current| {
+            if current.is_some() {
+                return false;
+            }
+            *current = Some(complete);
+            true
+        });
+    }
+
+    /// Wait until `subscriber::start` finishes draining and applying queued events up to
+    /// `deadline`. Returns `true` when drained cleanly (or no subscriber started), `false`
+    /// if the deadline elapsed or the event broadcast lagged.
+    pub(super) async fn wait_subscriber_drained(&self, deadline: tokio::time::Instant) -> bool {
+        if !self.subscriber_started.load(Ordering::Acquire) {
+            return true;
+        }
+        let mut drained = self.subscriber_drained.subscribe();
+        if let Some(complete) = *drained.borrow_and_update() {
+            return complete;
+        }
+        let outcome = tokio::time::timeout_at(deadline, async {
+            while drained.borrow_and_update().is_none() {
+                drained.changed().await.ok()?;
+            }
+            *drained.borrow()
+        })
+        .await;
+        outcome.ok().flatten().unwrap_or(false)
+    }
+
     async fn finish_with_intent(&self, requested: bool) -> Result<(), RuntimeFailure> {
         self.signal_stop(requested);
         let mut ended = self.ended.clone();
-        tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::time::timeout(STOP_TIMEOUT, async {
             while ended.borrow_and_update().is_none() {
                 ended.changed().await.map_err(|_| RuntimeFailure::PipeEof)?;
             }
@@ -575,6 +646,8 @@ pub(super) fn spawn_with_env_removals(
         client,
         ended: exit,
         stop,
+        subscriber_started: AtomicBool::new(false),
+        subscriber_drained: watch::channel(None).0,
         boundary: Some(boundary),
         pid: Some(pid),
         session_baseline: parking_lot::Mutex::new(HashSet::new()),

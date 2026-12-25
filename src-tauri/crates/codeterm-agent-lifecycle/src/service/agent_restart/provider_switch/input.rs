@@ -99,11 +99,22 @@ impl ProviderSwitchInputExt for ServiceContext {
         let completed = task
             .as_ref()
             .is_some_and(|detail| detail.task.status == crate::plan::TaskStatus::Done);
-        let instructions = match (returning, completed) {
+        let base_instructions = match (returning, completed) {
             (true, true) => COMPLETED_RETURN_INSTRUCTIONS,
             (true, false) => RETURN_INSTRUCTIONS,
             (false, true) => COMPLETED_INSTRUCTIONS,
             (false, false) => INSTRUCTIONS,
+        };
+        let truncated_mirror = returning
+            && return_reference
+                .and_then(|value| value["truncated_visits"].as_u64())
+                .is_some_and(|count| count > 0);
+        let instructions = if truncated_mirror {
+            std::borrow::Cow::Owned(format!(
+                "{base_instructions} Earlier messages from one or more intervening sessions were not retained in the local mirror and are omitted."
+            ))
+        } else {
+            std::borrow::Cow::Borrowed(base_instructions)
         };
         let provider = self.agent_registry.get(target);
         let provider_name = provider.as_ref().map(|provider| provider.display_name());
@@ -128,7 +139,7 @@ impl ProviderSwitchInputExt for ServiceContext {
         let history = provider_handoff::input::select_history_literal(&recent, available);
         let payload =
             provider_handoff::input::assemble(provider_handoff::input::HandoffFragments {
-                instructions,
+                instructions: &instructions,
                 context: &context,
                 history: &history,
             })?;
@@ -157,6 +168,7 @@ fn prepare_retired_source_handoff(
     model: Option<&str>,
     archive: &std::path::Path,
     mode: SwitchHandoffMode<'_>,
+    fallback_flush: Option<agent_runtime::SwitchFallbackMirror>,
 ) -> Result<crate::service::messenger::AgentInput, String> {
     if !svc
         .mux
@@ -169,7 +181,7 @@ fn prepare_retired_source_handoff(
                 .into(),
         );
     }
-    svc.archive_provider_switch_source(&tab.id, tab)?;
+    svc.archive_provider_switch_source_with_flush(&tab.id, tab, fallback_flush)?;
     match mode {
         SwitchHandoffMode::Return(return_target) => {
             let archives = svc
@@ -207,11 +219,24 @@ pub(super) fn finalize_retired_source_handoff(
     model: Option<&str>,
     archive: &std::path::Path,
     mode: SwitchHandoffMode<'_>,
+    fallback_flush: Option<agent_runtime::SwitchFallbackMirror>,
 ) -> Result<crate::service::messenger::AgentInput, String> {
-    prepare_retired_source_handoff(svc, tab, source_authority, target, model, archive, mode)
-        .inspect_err(|reason| {
-            if !reason.starts_with("provider_switch_superseded:") {
-                model::rollback_failed_source_retirement(svc, source_authority, reason);
-            }
-        })
+    prepare_retired_source_handoff(
+        svc,
+        tab,
+        source_authority,
+        target,
+        model,
+        archive,
+        mode,
+        fallback_flush,
+    )
+    .map_err(|reason| {
+        if !reason.starts_with("provider_switch_superseded:")
+            && model::rollback_failed_source_retirement(svc, source_authority, &reason)
+        {
+            return format!("{reason} [source_stopped]");
+        }
+        reason
+    })
 }

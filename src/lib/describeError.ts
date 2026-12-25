@@ -448,6 +448,28 @@ export function describeError(input: unknown, context: ErrorContext = {}): Error
     if (kind === "provider_switch_binding_missing" || /\bprovider_switch_binding_missing\b/i.test(raw)) {
       return result("The conversation binding is unavailable", "The switch requires a verified session binding. Check the details before switching again.", []);
     }
+    const historyUnverified = kind === "provider_switch_history_unverified"
+      || kind === "provider_switch_resume_unverified"
+      || /\bprovider_switch_(?:history|resume)_unverified\b/.test(raw);
+    const historyUnavailable = kind === "provider_switch_history_unavailable"
+      || /\bprovider_switch_history_unavailable\b/.test(raw);
+    if (historyUnverified || historyUnavailable) {
+      const provider = context.providerName?.trim();
+      const sourceStopped = /\[source_stopped\]/.test(raw);
+      return result(
+        provider
+          ? t("This chat can't go back to {provider}", { provider })
+          : t("This chat can't go back"),
+        sourceStopped
+          ? provider
+            ? t("Part of its history can't be confirmed. The previous agent stopped — start it again in this tab, or open a new tab to use {provider}.", { provider })
+            : t("Part of its history can't be confirmed. The previous agent stopped — start it again in this tab, or open a new tab to use that provider.")
+          : provider
+            ? t("Part of its history can't be confirmed. The chat stays as it is. To use {provider}, open a new tab.", { provider })
+            : t("Part of its history can't be confirmed. The chat stays as it is. Open a new tab to use that provider."),
+        historyUnavailable && !sourceStopped ? ["retry"] : [],
+      );
+    }
     if (/\bprovider_switch_superseded\b|runtime transcript binding (?:is not current|changed)/i.test(raw)) {
       return result("The conversation changed before the switch", "Reopen this dialog and try again.", ["retry"]);
     }

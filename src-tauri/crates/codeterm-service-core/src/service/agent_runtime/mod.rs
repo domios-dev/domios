@@ -61,6 +61,7 @@ pub mod session_list;
 pub mod session_store;
 pub mod thread_history;
 pub(crate) mod transcript;
+pub use transcript::{FallbackMirrorFlush, SwitchFallbackMirror};
 mod turn_end;
 pub(crate) mod update;
 pub use projections::latest as projections_latest;
