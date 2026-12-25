@@ -53,7 +53,7 @@ fn selects_posix_locale_with_gettext_precedence() {
 
 #[test]
 fn registered_native_commands_match_allow_native_shell_permission() {
-    let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let manifest_dir = crate::test_support::fixture_manifest_dir();
     let reg_src = std::fs::read_to_string(manifest_dir.join("src/command_registration.rs"))
         .expect("read command_registration.rs");
     let start = reg_src
