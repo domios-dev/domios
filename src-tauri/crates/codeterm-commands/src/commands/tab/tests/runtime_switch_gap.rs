@@ -473,9 +473,12 @@ fn removed_plugin_error_is_returned_only_when_plugin_is_actually_not_installed()
     assert_eq!(snap_err["code"], "chat_backend_plugin_removed");
     assert_eq!(snap_err["plugin_id"], "truly-missing-plugin");
 
-    let start_err: serde_json::Value =
-        serde_json::from_str(&chat_start_core(&svc, tab_id, "missing".into(), None).unwrap_err())
-            .unwrap();
+    let start_err: serde_json::Value = serde_json::from_str(
+        &chat_start_core(&svc, tab_id, "missing".into(), None)
+            .err()
+            .expect("a missing plugin must be refused"),
+    )
+    .unwrap();
     assert_eq!(start_err["code"], "chat_backend_plugin_removed");
     assert_eq!(start_err["plugin_id"], "truly-missing-plugin");
 }
