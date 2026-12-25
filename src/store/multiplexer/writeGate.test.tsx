@@ -367,6 +367,111 @@ test("paired General cache restores rows before reconciliation without enabling 
   }
 });
 
+test("paired workspace cache shows workspaces before first read and strips private fields", async () => {
+  const { act, createRoot, React } = await setupHappyDom();
+  const { setFrontendCacheStorageForTests } = await import("../../lib/frontendCacheRecords");
+  const { __setInvokeForTest, __setListenForTest } = await import("../../lib/bridge");
+  const { setWorkspaceBrowseTarget } = await import("../../lib/workspaceBrowseTarget");
+  const { MultiplexerProvider, usePairedWorkspaceInventory } = await import("./index");
+  const { pairedGeneralCacheScope, readPairedGeneralCache, writePairedGeneralCache } = await import("./pairedGeneralCache");
+  const { RELAY_PROTOCOL_VERSION } = await import("../../lib/types");
+  type Tab = import("../../lib/types").Tab;
+  type MultiplexerState = import("../../lib/types").MultiplexerState;
+  setFrontendCacheStorageForTests(cacheStorage);
+  configureDaemonTransport({ origin: "http://localhost:7686", token: "paired-workspace-cache-test" });
+  const account = "ws-cache-owner";
+  const scope = pairedGeneralCacheScope(account)!;
+  const peerId = "peer-ws-cache";
+  const peerTransport = daemonTransportForPeer(peerId);
+  const readPeerJson = peerTransport.json;
+  const mainViewerId = `mesh:${peerId}/main`;
+  const workerViewerId = `mesh:${peerId}/worker-1`;
+  const savedMain: Tab = {
+    id: "main", title: "Saved General", tab_type: "Terminal", cwd: "/private", pty_id: "pty-priv",
+    protected: true, role: "Manager", role_profile: "general_agent", agent_session_id: "secret-session",
+  };
+  const savedWorker: Tab = {
+    id: "worker-1", title: "Pulse", tab_type: "Terminal", cwd: "/private/repo", pty_id: "pty-worker",
+    workspace_id: "ws-remote", team_id: "team-1", role: "Worker", sort_order: 2, agent_session_id: "secret-worker",
+  };
+  await writePairedGeneralCache(scope, new Map([[peerId, {
+    publicKey: "ws-key-1",
+    sessions: [{ viewerId: mainViewerId, tab: savedMain, status: "Idle" }],
+    workspaces: [{
+      peerId,
+      workspace: { id: "ws-remote", name: "Domios", tabs: ["worker-1"], active_tab_id: "worker-1", cwd: "/private/repo", protected: false, sort_order: 1 },
+      teams: [{ id: "team-1", name: "Core", lifecycle: "active", created_at: 10, workspace_id: "ws-remote", remote_peer_id: peerId }],
+      tabs: [{ viewerId: workerViewerId, tab: savedWorker, status: "Working" }],
+      tabIds: [workerViewerId],
+      selected: true,
+    }],
+  }]]));
+
+  const storedPeer = (await readPairedGeneralCache(scope)).get(peerId);
+  const storedWs = storedPeer?.workspaces?.[0];
+  assert(storedWs?.workspace.name === "Domios" && storedWs.workspace.cwd === null, "workspace cache keeps title and strips cwd");
+  assert(storedWs?.teams[0]?.name === "Core", "workspace cache keeps team presentation");
+  assert(
+    storedWs?.tabs[0]?.tab.title === "Pulse"
+      && storedWs.tabs[0].tab.team_id === "team-1"
+      && storedWs.tabs[0].tab.cwd === null
+      && storedWs.tabs[0].tab.pty_id === null
+      && !storedWs.tabs[0].tab.agent_session_id,
+    "workspace tab cache keeps presentation and strips private fields",
+  );
+  assert((await readPairedGeneralCache(pairedGeneralCacheScope("foreign-account")!)).size === 0, "another account sees no cached workspaces");
+
+  const mainWorkspace = { id: "local-general", name: "General", protected: true, tabs: [], active_tab_id: null, cwd: null };
+  let publishLive!: (state: MultiplexerState) => void;
+  const livePeer = new Promise<MultiplexerState>(resolve => { publishLive = resolve; });
+  __setInvokeForTest(async <T,>(command: string): Promise<T> => {
+    if (command === "mesh_list_peers") return {
+      local_instance_name: "Local",
+      paired: [{ instance_id: peerId, instance_name: "Blackstar", public_key: "ws-key-1", online: true, relay_protocol_version: RELAY_PROTOCOL_VERSION }],
+    } as T;
+    if (command === "mesh_peer_mux_state") return await livePeer as T;
+    if (command === "mux_get_state") return { ...sampleCachedState(mainWorkspace.id), workspaces: [mainWorkspace] } as T;
+    return [] as T;
+  });
+  __setListenForTest(async () => () => {});
+  let inventory!: ReturnType<typeof usePairedWorkspaceInventory>;
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  function Probe() {
+    inventory = usePairedWorkspaceInventory();
+    return null;
+  }
+  try {
+    peerTransport.json = async <T,>(): Promise<T> => [] as T;
+    await act(async () => setWorkspaceBrowseTarget({ id: peerId, name: "Blackstar" }));
+    await act(async () => root.render(React.createElement(MultiplexerProvider, { pairedCacheAccount: account, children: React.createElement(Probe) })));
+    assert(inventory.peerWorkspaces[0]?.workspace.name === "Domios", "cached workspace shows in peerWorkspaces before the first read");
+    assert(inventory.browse?.workspaces[0]?.workspace.name === "Domios", "cached workspace shows in browse before the first read");
+    assert(inventory.browse?.workspaces[0]?.tabs[0]?.tab.title === "Pulse", "cached workspace tabs show before the first read");
+
+    // Live read arrives with a workspace closed/renamed: fresh data replaces the cached list.
+    await act(async () => publishLive({
+      ...sampleCachedState("peer-general"),
+      workspaces: [
+        { ...mainWorkspace, id: "peer-general", tabs: ["main"], active_tab_id: "main" },
+        { id: "ws-live", name: "LiveProject", tabs: [], active_tab_id: null, cwd: null },
+      ],
+      tabs: { main: { ...savedMain, workspace_id: "peer-general" } },
+      tab_statuses: { main: "Idle" },
+    }));
+    assert(inventory.browse?.workspaces.map(w => w.workspace.name).join(",") === "LiveProject", "live read replaces cached workspaces");
+    assert(inventory.peerWorkspaces.map(w => w.workspace.name).join(",") === "LiveProject", "closed cached workspace disappears on live read");
+  } finally {
+    await act(async () => setWorkspaceBrowseTarget(null));
+    await act(async () => root.unmount());
+    peerTransport.json = readPeerJson;
+    host.remove();
+    __setInvokeForTest(null);
+    __setListenForTest(null);
+  }
+});
+
 test("mux status-only updates persist one status row and identical status writes nothing", async () => {
   const { frontendCacheScope, setFrontendCacheStorageForTests } = await import("../../lib/frontendCacheRecords");
   setFrontendCacheStorageForTests(cacheStorage);
