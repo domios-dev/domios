@@ -562,18 +562,22 @@ fn archived_session_messages_scoped(
     let missing_cache = svc.ext_or_init(missing_cache::MissingArchiveCache::default);
     let missing_key = missing_cache::MissingKey::of(archive);
     if let Some(error) = missing_cache.lookup(&missing_key) {
-        return unavailable_archive_message(&archive.session_id, &error);
+        let mut rows = unavailable_archive_message(&archive.session_id, &error);
+        append_cut_off_rows(&mut rows, archive);
+        return rows;
     }
     let validated_archive = match validate_visit_records(svc, archive) {
         Ok(validated) => validated,
         Err(error) => {
-            return vec![ChatMsg {
+            let mut rows = vec![ChatMsg {
                 id: format!("archived-visit-unverified-{}", archive.session_id),
                 kind: "system".into(),
                 content: format!("Archived provider visit is unavailable: {error}"),
                 system_subtype: Some("archived_session_unavailable".into()),
                 ..Default::default()
             }];
+            append_cut_off_rows(&mut rows, archive);
+            return rows;
         }
     };
     let archive = &validated_archive;
@@ -703,13 +707,17 @@ fn archived_session_messages_scoped(
                     append_cut_off_rows(&mut messages, archive);
                     messages
                 }
-                Err(error) => vec![ChatMsg {
-                    id: format!("archived-visit-unavailable-{}", archive.session_id),
-                    kind: "system".into(),
-                    content: format!("Archived provider visit is unavailable: {error}"),
-                    system_subtype: Some("archived_session_unavailable".into()),
-                    ..Default::default()
-                }],
+                Err(error) => {
+                    let mut rows = vec![ChatMsg {
+                        id: format!("archived-visit-unavailable-{}", archive.session_id),
+                        kind: "system".into(),
+                        content: format!("Archived provider visit is unavailable: {error}"),
+                        system_subtype: Some("archived_session_unavailable".into()),
+                        ..Default::default()
+                    }];
+                    append_cut_off_rows(&mut rows, archive);
+                    rows
+                }
             }
         }
         Err(error) => {
@@ -722,7 +730,9 @@ fn archived_session_messages_scoped(
                     error
                 );
             }
-            unavailable_archive_message(&archive.session_id, &error)
+            let mut rows = unavailable_archive_message(&archive.session_id, &error);
+            append_cut_off_rows(&mut rows, archive);
+            rows
         }
     }
 }

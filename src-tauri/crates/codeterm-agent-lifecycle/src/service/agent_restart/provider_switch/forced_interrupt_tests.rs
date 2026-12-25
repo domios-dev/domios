@@ -549,8 +549,25 @@ fn stored_prefix_only_with_same_id_marks_cutoff_and_replaces_handoff_turn_with_s
         .clone();
     assert_eq!(
         archives[0].cut_off_answer.as_deref(),
-        Some(shown_full),
-        "shorter stored prefix with same id must store cut_off_answer"
+        Some("Second sentence lost on disk."),
+        "shorter stored prefix must retain only the uncovered rest on archive"
+    );
+    let direct = session_segments::archived_session_messages(&fixture.service, &archives[0]);
+    let combined: String = direct
+        .iter()
+        .filter(|row| row.kind == "assistant")
+        .map(|row| row.content.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert_eq!(
+        combined.matches("First sentence.").count(),
+        1,
+        "stored prefix must appear once in chat archive, not duplicated: {combined}"
+    );
+    assert_eq!(
+        combined.matches("Second sentence lost on disk.").count(),
+        1,
+        "uncovered tail must appear once in chat archive: {combined}"
     );
     let text = handoff_body(&handoff);
     assert_eq!(
@@ -564,6 +581,41 @@ fn stored_prefix_only_with_same_id_marks_cutoff_and_replaces_handoff_turn_with_s
         "stored prefix must be replaced, not duplicated alongside shown text: {text}"
     );
     assert!(text.contains("[Interrupted before completion]"));
+
+    // Deleting the provider file afterwards must still surface the retained cut-off answer + notice
+    // on both the fresh unavailable read and the cached-unavailable read, but never for a foreign tab.
+    std::fs::remove_file(cwd.path().join(format!("{source_session}.runtime"))).unwrap();
+    for pass in ["fresh-unavailable", "cached-unavailable"] {
+        let rows = session_segments::archived_session_messages(&fixture.service, &archives[0]);
+        assert!(
+            rows.iter()
+                .any(|row| row.system_subtype.as_deref() == Some("archived_session_unavailable")),
+            "{pass}: expected unavailable notice row"
+        );
+        let ans_idx = rows
+            .iter()
+            .position(|row| row.system_subtype.as_deref() == Some("archived_visit_cutoff_answer"))
+            .unwrap_or_else(|| panic!("{pass}: expected retained cut-off answer row"));
+        let cut_idx = rows
+            .iter()
+            .position(|row| row.system_subtype.as_deref() == Some("archived_visit_cutoff"))
+            .unwrap_or_else(|| panic!("{pass}: expected cut-off notice row"));
+        assert_eq!(ans_idx + 1, cut_idx);
+        assert_eq!(rows[ans_idx].content, "Second sentence lost on disk.");
+    }
+    let foreign = session_segments::archived_provider_sessions(
+        &fixture.service,
+        "foreign-tab-id",
+        &archives,
+        "target-session",
+    );
+    assert!(
+        !foreign.iter().any(|row| matches!(
+            row.system_subtype.as_deref(),
+            Some("archived_visit_cutoff_answer" | "archived_visit_cutoff")
+        )),
+        "foreign tab ownership refusal must not expose cut-off rows"
+    );
 }
 
 #[test]

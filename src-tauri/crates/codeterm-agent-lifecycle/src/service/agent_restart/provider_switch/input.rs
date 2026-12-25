@@ -252,6 +252,7 @@ fn decide_interrupted_turn_patch(
                 true,
                 Some(InterruptedTurnPatch::ReplaceStored {
                     stored_turn_assistant_count,
+                    stored_prefix_non_ws_chars: stored.chars().count(),
                     shown_assistant_rows,
                 }),
             );
@@ -272,7 +273,26 @@ fn decide_interrupted_turn_patch(
     (false, append_unwritten_user)
 }
 
-fn bounded_cut_off_answer(rows: &[crate::agent::chat_types::ChatMsg]) -> Option<String> {
+fn uncovered_shown_tail(joined: &str, stored_prefix_non_ws_chars: usize) -> &str {
+    if stored_prefix_non_ws_chars == 0 {
+        return joined;
+    }
+    let mut remaining = stored_prefix_non_ws_chars;
+    for (idx, ch) in joined.char_indices() {
+        if !ch.is_whitespace() {
+            remaining -= 1;
+            if remaining == 0 {
+                return joined[idx + ch.len_utf8()..].trim();
+            }
+        }
+    }
+    ""
+}
+
+fn bounded_cut_off_answer(
+    rows: &[crate::agent::chat_types::ChatMsg],
+    stored_prefix_non_ws_chars: usize,
+) -> Option<String> {
     let joined = rows
         .iter()
         .filter(|row| is_assistant_text_row(row))
@@ -280,10 +300,11 @@ fn bounded_cut_off_answer(rows: &[crate::agent::chat_types::ChatMsg]) -> Option<
         .filter(|text| !text.is_empty())
         .collect::<Vec<_>>()
         .join("\n\n");
-    if joined.is_empty() {
+    let uncovered = uncovered_shown_tail(&joined, stored_prefix_non_ws_chars);
+    if uncovered.is_empty() {
         return None;
     }
-    let redacted = crate::service::launch_diagnostics::redact_secrets(&joined);
+    let redacted = crate::service::launch_diagnostics::redact_secrets(uncovered);
     if redacted.len() <= MAX_CUT_OFF_ANSWER_BYTES {
         return Some(redacted);
     }
@@ -297,6 +318,7 @@ fn bounded_cut_off_answer(rows: &[crate::agent::chat_types::ChatMsg]) -> Option<
 enum InterruptedTurnPatch {
     ReplaceStored {
         stored_turn_assistant_count: usize,
+        stored_prefix_non_ws_chars: usize,
         shown_assistant_rows: Vec<crate::agent::chat_types::ChatMsg>,
     },
     AppendLiveTurn {
@@ -318,6 +340,16 @@ impl InterruptedTurnPatch {
             } => shown_assistant_rows,
         }
     }
+
+    fn stored_prefix_non_ws_chars(&self) -> usize {
+        match self {
+            Self::ReplaceStored {
+                stored_prefix_non_ws_chars,
+                ..
+            } => *stored_prefix_non_ws_chars,
+            Self::AppendLiveTurn { .. } => 0,
+        }
+    }
 }
 
 fn apply_interrupted_turn_patch(
@@ -328,6 +360,7 @@ fn apply_interrupted_turn_patch(
         InterruptedTurnPatch::ReplaceStored {
             stored_turn_assistant_count,
             shown_assistant_rows,
+            ..
         } => {
             let mut remaining = *stored_turn_assistant_count;
             let mut index = messages.len();
@@ -457,7 +490,12 @@ fn prepare_retired_source_handoff(
             if needs_cutoff {
                 let stored_cut_off = patch
                     .as_ref()
-                    .and_then(|patch| bounded_cut_off_answer(patch.shown_assistant_rows()))
+                    .and_then(|patch| {
+                        bounded_cut_off_answer(
+                            patch.shown_assistant_rows(),
+                            patch.stored_prefix_non_ws_chars(),
+                        )
+                    })
                     .unwrap_or_default();
                 let mut mux = svc.mux.write();
                 let current = mux
