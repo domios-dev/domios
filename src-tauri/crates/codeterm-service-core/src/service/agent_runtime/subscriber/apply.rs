@@ -857,6 +857,9 @@ fn apply(
                             }
                         }
                     }
+                    let already_completed = turn_id
+                        .as_deref()
+                        .is_some_and(|turn| session.completions.lock().contains(&thread_id, turn));
                     if let Some(turn) = turn_id.as_deref() {
                         session.completions.lock().record_with_detail(
                             &thread_id,
@@ -865,8 +868,26 @@ fn apply(
                         );
                         session.control_changes.send_replace(());
                     }
-                    completed_live_turn = session.state.lock().completed(at, completed_at)
-                        || context.active_turn_id.is_some();
+                    let (ended_live_turn, ready_phase) = {
+                        let mut runtime_state = session.state.lock();
+                        let ready = matches!(runtime_state.phase, RuntimePhase::Ready);
+                        let ended = runtime_state.completed(at, completed_at);
+                        (ended, ready)
+                    };
+                    let compacting = session.compaction.lock().is_compacting(epoch);
+                    completed_live_turn = ready_phase
+                        && !already_completed
+                        && (ended_live_turn || context.active_turn_id.is_some())
+                        && !compacting
+                        && !matches!(
+                            detail,
+                            Some(RuntimeTurnDetail::Interrupted | RuntimeTurnDetail::Failed)
+                        )
+                        && !matches!(
+                            origin,
+                            PublishOrigin::HostRows
+                                | PublishOrigin::TurnReply { settles: false, .. }
+                        );
                 }
                 RuntimeTurnState::NeedsInput => {}
             }
@@ -900,7 +921,6 @@ fn apply(
                 RuntimeTurnState::Idle => None,
                 _ => turn_id.or(context.active_turn_id.clone()),
             };
-            let mut completed_live_turn = false;
             match state {
                 RuntimeTurnState::Working => {
                     crate::service::prompt_suggestions::on_runtime_turn_working(
