@@ -34,6 +34,17 @@ impl Agent {
         crate::async_runtime::block_on(self.0.get_mut().write_all(format!("{reply}\n").as_bytes()))
             .unwrap();
     }
+
+    fn refuse(&mut self, request: &Value, code: i64, message: &str) {
+        let reply = json!({"id":request["id"],"error":{"code":code,"message":message}});
+        crate::async_runtime::block_on(self.0.get_mut().write_all(format!("{reply}\n").as_bytes()))
+            .unwrap();
+    }
+
+    fn write_raw(&mut self, line: &str) {
+        crate::async_runtime::block_on(self.0.get_mut().write_all(format!("{line}\n").as_bytes()))
+            .unwrap();
+    }
 }
 
 fn until(session: &Session, what: &str, done: impl Fn() -> bool) {
@@ -433,4 +444,463 @@ fn queued_input_joins_a_turn_the_agent_started_itself_and_that_turns_end_settles
         assert!(queued(svc, &tab).is_empty());
         assert_nothing_written(&mut peer);
     }
+}
+
+fn interrupt_source() -> String {
+    r#"
+module.exports = {
+  runtimePlan(ctx, op) {
+    if (op.kind === 'interrupt') {
+      return {action:{kind:'request',call:{method:'fixture/interrupt',params:{threadId:op.threadId}}},state:null};
+    }
+    const turn = op.activeTurnId || op.sendId;
+    return {action:{kind:'request',call:{method:'fixture/submit',params:{threadId:op.threadId,sendId:op.sendId,text:op.input.text},target:{threadId:op.threadId,turnId:turn}}},state:null};
+  },
+  runtimeResponse(ctx, op, state, reply) {
+    if (op.kind === 'interrupt') return {kind:'complete',result:{kind:'done'},events:[]};
+    if (reply.kind === 'error') return {kind:'refused',reason:{code:'provider_refused',message:reply.error.message},beforeAcceptance:false};
+    const turn = op.activeTurnId || op.sendId;
+    const events = [{kind:'turnState',threadId:op.threadId,turnId:turn,state:'idle',...(reply.value.stopReason === 'cancelled' ? {detail:'interrupted'} : {})}];
+    return {kind:'complete',result:{kind:'turnAccepted',threadId:op.threadId,sendId:op.sendId,turnId:turn},events};
+  },
+  runtimeReduce(ctx, state, frames) { return {state,events:[]}; }
+};
+"#
+    .into()
+}
+
+fn echo_source() -> String {
+    source().replace(
+        "runtimeReduce(ctx, state, frames) { return {state,events:[]}; }",
+        "runtimeReduce(ctx, state, frames) { const events = []; for (const frame of frames) { if (frame.kind === 'notification' && frame.method === 'fixture/echo') { events.push({kind:'sendEvidence',threadId:frame.params.threadId,sendId:frame.params.sendId,turnId:frame.params.turnId}); } } return {state,events}; }",
+    )
+}
+
+fn has_failure_stop_row(session: &Session) -> bool {
+    session.cache.lock().rows().any(|row| {
+        row.system_subtype.as_deref() == Some("turn_stop_reason")
+            && row
+                .tool_input
+                .as_ref()
+                .and_then(|input| input.get("stopReason"))
+                .and_then(Value::as_str)
+                == Some("provider_refused")
+    })
+}
+
+fn assert_not_delivered(svc: &ServiceContext, record: &UserSendRecord) {
+    let status = svc.chat_send_ledger.status(&record.send_id).unwrap();
+    assert_eq!(status.state, ChatSendState::Failed);
+    assert!(
+        status
+            .error
+            .as_deref()
+            .is_some_and(|error| error.starts_with("runtime_rejected_before_write:")),
+        "expected not-delivered rejection reason, got {:?}",
+        status.error
+    );
+}
+
+#[test]
+fn a_refused_joined_prompt_does_not_fail_the_turn_and_settles_not_delivered() {
+    let source = source();
+    let (fixture, tab, peer, _cleanup) = runtime_fixture_turn_scoped(&source);
+    let svc = &fixture.service;
+    let (session, mut agent, busy) = busy_prompt_turn(svc, &tab, peer);
+    let completed = session.completions.lock().sequence();
+
+    let first = join(svc, &tab, "opaque refused");
+    let first_prompt = agent.read();
+    assert_eq!(first_prompt["params"]["sendId"], first.send_id.as_str());
+
+    // Non-standard JSON-RPC error code arriving while `busy` is still unanswered.
+    agent.refuse(&first_prompt, -32000, "opaque busy permission refusal");
+    until(&session, "the refused prompt settles not delivered", || {
+        !open(&session, &first) && state(svc, &first) == ChatSendState::Failed
+    });
+    assert_eq!(
+        session.context.lock().active_turn_id.as_deref(),
+        Some("busy"),
+        "a refused joined prompt must never end the running turn"
+    );
+    assert_eq!(session.completions.lock().sequence(), completed);
+    assert!(!has_failure_stop_row(&session));
+    assert_not_delivered(svc, &first);
+    assert!(
+        session.cache.lock().get(&first.send_id).is_none(),
+        "the premature written row is withdrawn when refused before acceptance"
+    );
+    assert!(queued(svc, &tab).is_empty());
+    assert_nothing_written(&mut agent.0);
+
+    // Finish the running turn normally: no failure status and no automatic resend.
+    agent.answer(&busy, "end_turn");
+    until(&session, "the running turn completes normally", || {
+        session.turn_requests.lock().is_empty() && session.context.lock().active_turn_id.is_none()
+    });
+    assert!(!has_failure_stop_row(&session));
+    assert_not_delivered(svc, &first);
+    assert!(queued(svc, &tab).is_empty());
+    assert_nothing_written(&mut agent.0);
+}
+
+#[test]
+fn an_error_from_a_joined_prompt_that_replaced_the_running_one_still_fails_the_turn_and_never_replays(
+) {
+    for code in [-32602, -32000] {
+        let source = source();
+        let (fixture, tab, peer, _cleanup) = runtime_fixture_turn_scoped(&source);
+        let svc = &fixture.service;
+        let (session, mut agent, busy) = busy_prompt_turn(svc, &tab, peer);
+
+        let replaced = join(svc, &tab, "opaque replaced");
+        let replaced_prompt = agent.read();
+        assert_eq!(
+            replaced_prompt["params"]["sendId"],
+            replaced.send_id.as_str()
+        );
+
+        // Agent answers the running prompt FIRST, proving `replaced` took over the turn, then fails it.
+        agent.answer(&busy, "end_turn");
+        agent.refuse(&replaced_prompt, code, "opaque failure after replacement");
+        until(&session, "the failed turn settles", || {
+            session.turn_requests.lock().is_empty()
+                && session.context.lock().active_turn_id.is_none()
+        });
+        assert!(
+            has_failure_stop_row(&session),
+            "error from a prompt that replaced the running one (code {code}) must fail the turn"
+        );
+        assert_eq!(state(svc, &replaced), ChatSendState::Unknown);
+        assert!(queued(svc, &tab).is_empty());
+        assert_nothing_written(&mut agent.0);
+    }
+}
+
+#[test]
+fn evidence_before_the_error_applied_after_it_stays_delivered_never_not_delivered() {
+    use engine::test_support::{runtime_fixture_with_capabilities, FixtureCapabilities};
+
+    let caps = FixtureCapabilities {
+        turn_scoped: true,
+        mid_turn_input: true,
+        mid_turn_reply: Some("turn"),
+        notifications: &["fixture/echo"],
+        ..Default::default()
+    };
+    let source = echo_source();
+    let (fixture, tab, peer, _cleanup) = runtime_fixture_with_capabilities(&source, caps);
+    let svc = &fixture.service;
+    let (session, mut agent, busy) = busy_prompt_turn(svc, &tab, peer);
+    let process = session.process.lock().clone().unwrap();
+    let thread = session.context.lock().thread_id.clone().unwrap();
+
+    let echoed = join(svc, &tab, "opaque echoed then errored");
+    let echoed_prompt = agent.read();
+    let echo = json!({
+        "method": "fixture/echo",
+        "params": {
+            "threadId": thread,
+            "sendId": echoed.send_id,
+            "turnId": "busy",
+        }
+    });
+    let refusal = json!({
+        "id": echoed_prompt["id"],
+        "error": {"code": -32000, "message": "opaque late error"}
+    });
+    // Write the echo notification and error reply BEFORE starting the subscriber: the error reply
+    // wakes `joined::drive` while the echo is still queued in `initial_events`, yet `refuse_joined`
+    // waits for `through` before deciding.
+    agent.write_raw(&format!("{echo}\n{refusal}"));
+    let _sub = subscriber::start(
+        svc.clone(),
+        session.provider.clone(),
+        session.clone(),
+        process,
+    );
+    until(&session, "the echoed send confirms delivered", || {
+        state(svc, &echoed) == ChatSendState::Sent
+    });
+    assert_eq!(
+        session.context.lock().active_turn_id.as_deref(),
+        Some("busy")
+    );
+    assert!(!has_failure_stop_row(&session));
+
+    agent.answer(&busy, "end_turn");
+    until(&session, "the running turn finishes normally", || {
+        session.turn_requests.lock().is_empty() && session.context.lock().active_turn_id.is_none()
+    });
+    assert_eq!(state(svc, &echoed), ChatSendState::Sent);
+    assert!(!has_failure_stop_row(&session));
+    assert!(queued(svc, &tab).is_empty());
+    assert_nothing_written(&mut agent.0);
+}
+
+#[test]
+fn a_middle_refused_joined_prompt_settles_not_delivered_while_earlier_and_later_prompts_finish_the_turn(
+) {
+    let source = source();
+    let (fixture, tab, peer, _cleanup) = runtime_fixture_turn_scoped(&source);
+    let svc = &fixture.service;
+    let (session, mut agent, busy) = busy_prompt_turn(svc, &tab, peer);
+
+    let first = join(svc, &tab, "opaque first");
+    let middle = join(svc, &tab, "opaque middle");
+    let third = join(svc, &tab, "opaque third");
+    let first_prompt = agent.read();
+    let middle_prompt = agent.read();
+    let third_prompt = agent.read();
+
+    // `first` replaces `busy`; then `middle` is refused while `first` is still unanswered.
+    agent.answer(&busy, "end_turn");
+    until(&session, "first takes over the turn", || {
+        accepted(&session, &first)
+    });
+    agent.refuse(&middle_prompt, -32000, "opaque middle refusal");
+    until(&session, "middle settles not delivered", || {
+        !open(&session, &middle) && state(svc, &middle) == ChatSendState::Failed
+    });
+    assert_not_delivered(svc, &middle);
+    assert!(!has_failure_stop_row(&session));
+
+    // `first` finishes and `third` replaces it, then `third` finishes the turn normally.
+    prove(svc, &session, &first);
+    agent.answer(&first_prompt, "end_turn");
+    until(&session, "third takes over the turn", || {
+        accepted(&session, &third)
+    });
+    agent.answer(&third_prompt, "end_turn");
+    until(&session, "the turn finishes normally", || {
+        session.turn_requests.lock().is_empty() && session.context.lock().active_turn_id.is_none()
+    });
+
+    assert!(!has_failure_stop_row(&session));
+    assert_eq!(state(svc, &first), ChatSendState::Sent);
+    assert_not_delivered(svc, &middle);
+    assert_eq!(state(svc, &third), ChatSendState::Sent);
+    assert!(queued(svc, &tab).is_empty());
+    assert_nothing_written(&mut agent.0);
+}
+
+#[test]
+fn a_refused_joined_digest_settles_all_members_not_delivered_without_failing_the_turn() {
+    use engine::test_support::{runtime_fixture_with_capabilities, FixtureCapabilities};
+
+    let caps = FixtureCapabilities {
+        turn_scoped: true,
+        tool_boundary: true,
+        mid_turn_input: true,
+        mid_turn_reply: Some("turn"),
+        proves_withdrawal: false,
+        ..Default::default()
+    };
+    let source = source();
+    let (fixture, tab, peer, _cleanup) = runtime_fixture_with_capabilities(&source, caps);
+    let svc = &fixture.service;
+    let session = submit_busy_turn(svc, &tab);
+    let mut agent = Agent(BufReader::new(peer));
+    let busy = agent.read();
+    publish_turn(svc, &session, "busy", RuntimeTurnState::Working);
+
+    let (thread, epoch) = {
+        let context = session.context.lock();
+        (context.thread_id.clone().unwrap(), context.epoch)
+    };
+    let tool = |status: &str| AgentRuntimeEvent::ChatItem {
+        thread_id: thread.clone(),
+        item: ChatMsg {
+            id: "tool-1".into(),
+            kind: "tool_call".into(),
+            tool_flow_id: Some("busy".into()),
+            tool_status: Some(status.into()),
+            ..Default::default()
+        },
+    };
+    crate::async_runtime::block_on(subscriber::publish_events(
+        svc,
+        &session,
+        epoch,
+        vec![tool("running")],
+        now(),
+    ))
+    .unwrap();
+
+    let m1 = hold_behind_turn(svc, &tab, "opaque digest one");
+    let m2 = hold_behind_turn(svc, &tab, "opaque digest two");
+
+    // Completing the tool flushes [m1, m2] together as one joined digest prompt.
+    crate::async_runtime::block_on(subscriber::publish_events(
+        svc,
+        &session,
+        epoch,
+        vec![tool("completed")],
+        now(),
+    ))
+    .unwrap();
+    let digest_prompt = agent.read();
+    assert_eq!(digest_prompt["params"]["sendId"], m1.send_id.as_str());
+    let wire = digest_prompt["params"]["text"].as_str().unwrap();
+    assert!(wire.contains("opaque digest one") && wire.contains("opaque digest two"));
+    await_owner_idle(&fixture, &tab);
+
+    // Agent refuses the entire joined digest before answering `busy`.
+    agent.refuse(&digest_prompt, -32000, "opaque digest refusal");
+    until(&session, "both digest members settle not delivered", || {
+        !open(&session, &m1)
+            && state(svc, &m1) == ChatSendState::Failed
+            && state(svc, &m2) == ChatSendState::Failed
+    });
+    assert_eq!(
+        session.context.lock().active_turn_id.as_deref(),
+        Some("busy")
+    );
+    assert!(!has_failure_stop_row(&session));
+    assert_not_delivered(svc, &m1);
+    assert_not_delivered(svc, &m2);
+    assert!(session.cache.lock().get(&m1.send_id).is_none());
+    assert!(session.cache.lock().get(&m2.send_id).is_none());
+    assert!(queued(svc, &tab).is_empty());
+    assert_nothing_written(&mut agent.0);
+
+    // Finish `busy` normally: no failure and neither member is resent.
+    agent.answer(&busy, "end_turn");
+    until(&session, "the running turn completes normally", || {
+        session.turn_requests.lock().is_empty() && session.context.lock().active_turn_id.is_none()
+    });
+    assert!(!has_failure_stop_row(&session));
+    assert_not_delivered(svc, &m1);
+    assert_not_delivered(svc, &m2);
+    assert_nothing_written(&mut agent.0);
+}
+
+#[test]
+fn stop_during_a_refused_joined_prompt_stops_cleanly_without_resending() {
+    // Sub-case 1: Stop pressed after the joined prompt was refused while the turn still runs.
+    {
+        let source = interrupt_source();
+        let (fixture, tab, peer, _cleanup) = runtime_fixture_turn_scoped(&source);
+        let svc = &fixture.service;
+        let (session, mut agent, busy) = busy_prompt_turn(svc, &tab, peer);
+
+        let refused = join(svc, &tab, "opaque refused before stop");
+        let refused_prompt = agent.read();
+        agent.refuse(&refused_prompt, -32000, "opaque refusal");
+        until(&session, "refused prompt settles not delivered", || {
+            !open(&session, &refused) && state(svc, &refused) == ChatSendState::Failed
+        });
+
+        let stop = std::thread::spawn({
+            let svc = svc.clone();
+            let tab = tab.clone();
+            move || {
+                crate::async_runtime::block_on(crate::service::stop_execution::stop_agent_turn(
+                    svc, tab,
+                ))
+                .unwrap()
+            }
+        });
+        let interrupt_req = agent.read();
+        assert_eq!(interrupt_req["method"], "fixture/interrupt");
+        let reply = json!({"id": interrupt_req["id"], "result": {}});
+        crate::async_runtime::block_on(
+            agent.0.get_mut().write_all(format!("{reply}\n").as_bytes()),
+        )
+        .unwrap();
+        agent.answer(&busy, "cancelled");
+        assert_eq!(stop.join().unwrap()["stopped"], json!(true));
+        await_owner_idle(&fixture, &tab);
+
+        assert_not_delivered(svc, &refused);
+        assert!(queued(svc, &tab).is_empty());
+        assert_nothing_written(&mut agent.0);
+    }
+
+    // Sub-case 2: Stop is in flight when the joined prompt's refusal arrives before `busy` cancels.
+    {
+        let source = interrupt_source();
+        let (fixture, tab, peer, _cleanup) = runtime_fixture_turn_scoped(&source);
+        let svc = &fixture.service;
+        let (session, mut agent, busy) = busy_prompt_turn(svc, &tab, peer);
+
+        let refused = join(svc, &tab, "opaque refused during stop");
+        let refused_prompt = agent.read();
+
+        let stop = std::thread::spawn({
+            let svc = svc.clone();
+            let tab = tab.clone();
+            move || {
+                crate::async_runtime::block_on(crate::service::stop_execution::stop_agent_turn(
+                    svc, tab,
+                ))
+                .unwrap()
+            }
+        });
+        let interrupt_req = agent.read();
+        assert_eq!(interrupt_req["method"], "fixture/interrupt");
+        let reply = json!({"id": interrupt_req["id"], "result": {}});
+        crate::async_runtime::block_on(
+            agent.0.get_mut().write_all(format!("{reply}\n").as_bytes()),
+        )
+        .unwrap();
+        agent.refuse(&refused_prompt, -32000, "opaque refusal during stop");
+        agent.answer(&busy, "cancelled");
+        assert_eq!(stop.join().unwrap()["stopped"], json!(true));
+        until(&session, "refused prompt settles not delivered", || {
+            session.turn_requests.lock().is_empty() && state(svc, &refused) == ChatSendState::Failed
+        });
+        await_owner_idle(&fixture, &tab);
+
+        assert_not_delivered(svc, &refused);
+        assert!(queued(svc, &tab).is_empty());
+        assert_nothing_written(&mut agent.0);
+    }
+}
+
+#[test]
+fn a_refusal_arriving_after_the_turn_ended_stays_uncertain_and_is_never_written_again() {
+    let source = source();
+    let (fixture, tab, peer, _cleanup) = runtime_fixture_turn_scoped(&source);
+    let svc = &fixture.service;
+    let (session, mut agent, _busy) = busy_prompt_turn(svc, &tab, peer);
+
+    let late = join(svc, &tab, "opaque late refusal");
+    let late_prompt = agent.read();
+
+    // End the turn externally before any refusal arrives.
+    publish_turn(svc, &session, "busy", RuntimeTurnState::Idle);
+    until(&session, "late joined prompt settles on turn end", || {
+        !open(&session, &late)
+    });
+    agent.refuse(&late_prompt, -32000, "opaque late refusal");
+    await_owner_idle(&fixture, &tab);
+
+    assert_eq!(state(svc, &late), ChatSendState::Unknown);
+    assert!(queued(svc, &tab).is_empty());
+    assert_nothing_written(&mut agent.0);
+}
+
+#[test]
+fn an_unreadable_reply_on_a_joined_prompt_stays_uncertain_and_is_never_written_again() {
+    let source = source();
+    let (fixture, tab, peer, _cleanup) = runtime_fixture_turn_scoped(&source);
+    let svc = &fixture.service;
+    let (session, mut agent, busy) = busy_prompt_turn(svc, &tab, peer);
+
+    let damaged = join(svc, &tab, "opaque damaged reply");
+    let damaged_prompt = agent.read();
+    let id = &damaged_prompt["id"];
+
+    // Send a malformed JSON line carrying the joined prompt's id BEFORE answering `busy`.
+    agent.write_raw(&format!(r#"{{"id":{id},"result":{{"broken":"#));
+    agent.answer(&busy, "end_turn");
+    until(&session, "damaged joined prompt settles", || {
+        session.turn_requests.lock().is_empty()
+    });
+    await_owner_idle(&fixture, &tab);
+
+    assert_eq!(state(svc, &damaged), ChatSendState::Unknown);
+    assert!(queued(svc, &tab).is_empty());
+    assert_nothing_written(&mut agent.0);
 }
