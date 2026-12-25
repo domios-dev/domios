@@ -10,9 +10,9 @@ import {
 } from "../../lib/remoteChatState";
 import { remoteChatPeer, setRemoteChatFailure } from "../../lib/remoteChatStatus";
 import { beginChatSendDeletion, chatSendTabHydrationState, endChatSendDeletion, ensureChatSendTabHydrated,
-  failChatSendRequest, observeChatSendDismissal, observeDeliveryStatus,
+  failChatSendRequest, flushChatSendPersistence, observeChatSendDismissal, observeDeliveryStatus,
   reconcileChatSendAdmission, reconcileDeliveryStatuses, readChatSends, recordChatSendAdmissionFailure, recordRemoteChatSendFailure,
-  setChatSendRemoteMeta, persistLocalChatSendDismissal, type ChatSendDismissal } from "./chatSendStore";
+  setChatSendRemoteAuthority, syncChatSendTabFromRepository, persistLocalChatSendDismissal, type ChatSendDismissal } from "./chatSendStore";
 import { authoredCause } from "../../lib/describeError";
 import { formatPrewriteAuthRefusal, isProvenPrewriteAuthRefusal } from "./prewriteAuthRefusal";
 import {
@@ -27,8 +27,8 @@ export {
   isTransientZeroWriteRefusal,
   rawProvenZeroWriteRefusal,
 };
-import { needsAdmissionEvidence, type AdmissionEvidence, type RemotePeerWaitState } from "./chatDeliveryModel";
-import { hasEarlierRemoteQueueBarrier, REMOTE_CHAT_CHANGED_ERROR, type RemoteWaitAuthority } from "./remoteSendWaitModel";
+import { isRemotePeerWaitFailure, needsAdmissionEvidence, type AdmissionEvidence, type RemotePeerWaitState } from "./chatDeliveryModel";
+import { hasEarlierRemoteQueueBarrier, REMOTE_CHAT_CHANGED_ERROR, remoteFlushLockName, resolveWebLocks, type RemoteWaitAuthority, type WebLockManager } from "./remoteSendWaitModel";
 import { EVENT_STREAM_READY } from "../../lib/eventStreamReady";
 import { onResync } from "../../lib/resync";
 import { observeComposerQueue, observeComposerQueueEdit, readHostChatSendStatuses } from "./chatSendStore";
@@ -74,30 +74,13 @@ export function hasPendingRemoteSend(
       ));
 }
 
-export function reserveRemoteSendSlot(
-  tabId: string,
-  sendId: string,
-  authority: RemoteWaitAuthority | null | undefined,
-  preparing: boolean,
-): void {
-  if (parseCompositeTabId(tabId) === null) return;
-  setChatSendRemoteMeta(tabId, sendId, {
-    ...(authority ? { remoteAuthority: authority } : {}),
-    ...(preparing ? { remotePreparing: true } : {}),
-  });
-}
-
-export function clearRemoteSendPreparing(tabId: string, sendId: string): void {
-  if (parseCompositeTabId(tabId) === null) return;
-  setChatSendRemoteMeta(tabId, sendId, { remotePreparing: false });
-}
-
 export function parkRemoteWaitingSend(
   tabId: string,
   correlationId: string,
   state: RemotePeerWaitState,
   authority?: RemoteWaitAuthority | null,
 ): void {
+  preparingAdmissions.delete(admissionKey(tabId, correlationId));
   recordRemoteChatSendFailure(tabId, correlationId, { state, raw: state, at: Date.now(), neverWritten: true }, authority);
 }
 
@@ -108,6 +91,64 @@ export function waitStateForRemoteSend(
   currentAuthority?: RemoteWaitAuthority | null,
 ): RemotePeerWaitState | null {
   return remoteWaitState ?? (hasPendingRemoteSend(tabId, beforeSendId, currentAuthority) ? "reconnecting" : null);
+}
+
+export type RemoteOrderedSendResult =
+  | { kind: "sent"; status: import("../../../gen/ChatSendResult").ChatSendResult }
+  | { kind: "parked" }
+  | { kind: "blocked_media" };
+
+class RemoteMediaBlockedError extends Error {}
+
+/** Routes explicit remote sends through the same per-tab Web Lock + repository refresh + order check as the flusher. */
+export async function executeRemoteOrderedSend(options: {
+  tabId: string;
+  sendId: string;
+  content: string;
+  target?: import("./chatDeliveryModel").ChatSendTarget;
+  remoteAuthority?: RemoteWaitAuthority | null;
+  hasMedia: boolean;
+  webLocks?: WebLockManager | null;
+}): Promise<RemoteOrderedSendResult> {
+  const { tabId, sendId, content, target, remoteAuthority, hasMedia, webLocks } = options;
+  const peer = parseCompositeTabId(tabId);
+  if (!peer) {
+    const status = await sendTrackedChatMessage(tabId, sendId, content, target);
+    return { kind: "sent", status };
+  }
+  const locks = resolveWebLocks(webLocks);
+  const run = async (): Promise<RemoteOrderedSendResult> => {
+    await syncChatSendTabFromRepository(tabId);
+    const barrier = hasEarlierRemoteQueueBarrier(
+      readChatSends(tabId),
+      sendId,
+      send => isChatSendAdmissionOwned(tabId, send.correlationId),
+      remoteAuthority,
+    );
+    const beforeRequest = remoteChatState(remoteChatPeer(peer.peerId)?.presence);
+    const peerWaiting = beforeRequest != null
+      && isRemotePeerWaitFailure({ state: beforeRequest, raw: beforeRequest, at: 0, neverWritten: true });
+    if (barrier || peerWaiting) {
+      if (hasMedia) return { kind: "blocked_media" };
+      const waitState: RemotePeerWaitState = beforeRequest === "offline" || beforeRequest === "unreachable"
+        ? beforeRequest : "reconnecting";
+      parkRemoteWaitingSend(tabId, sendId, waitState, remoteAuthority);
+      await flushChatSendPersistence(tabId);
+      return { kind: "parked" };
+    }
+    if (!hasMedia) setChatSendRemoteAuthority(tabId, sendId, remoteAuthority);
+    const token = readChatSends(tabId).find(send => send.id === sendId)?.correlationId ?? sendId;
+    try {
+      const status = await sendTrackedChatMessage(tabId, token, content, target, { allowRemoteWait: !hasMedia });
+      return { kind: "sent", status };
+    } catch (error) {
+      if (error instanceof RemoteMediaBlockedError) return { kind: "blocked_media" };
+      throw error;
+    } finally {
+      await flushChatSendPersistence(tabId);
+    }
+  };
+  return locks ? locks.request(remoteFlushLockName(tabId), run) : run();
 }
 
 /** Owns a bubble from its creation until its send request starts: preparation has written nothing, so no
@@ -277,6 +318,7 @@ export async function sendTrackedChatMessage(
   messageId: string,
   message: string,
   target?: import("./chatDeliveryModel").ChatSendTarget,
+  options?: { allowRemoteWait?: boolean },
 ): Promise<import("../../../gen/ChatSendResult").ChatSendResult> {
   if (typeof tabId !== "string" || !tabId.trim() || tabId === "null" || tabId === "undefined") {
     throw new Error("Chat tab is not bound");
@@ -286,6 +328,7 @@ export async function sendTrackedChatMessage(
   const beforeRequest = remoteChatState(presence);
   if (peer && beforeRequest) {
     const failure = { state: beforeRequest, raw: beforeRequest, at: Date.now(), neverWritten: true };
+    if (options?.allowRemoteWait === false && isRemotePeerWaitFailure(failure)) throw new RemoteMediaBlockedError(beforeRequest);
     recordRemoteChatSendFailure(tabId, messageId, failure);
     throw new Error(beforeRequest);
   }
@@ -324,7 +367,12 @@ export async function sendTrackedChatMessage(
       });
     } else if (peer) {
       const state = remoteChatState(undefined, parsedFailure)!;
-      recordRemoteChatSendFailure(tabId, messageId, { ...parsedFailure, raw: parsedFailure.raw.slice(0, 4096), state });
+      const failure = { ...parsedFailure, raw: parsedFailure.raw.slice(0, 4096), state };
+      if (options?.allowRemoteWait === false && isRemotePeerWaitFailure(failure)) {
+        setRemoteChatFailure(tabId, parsedFailure);
+        throw new RemoteMediaBlockedError(state);
+      }
+      recordRemoteChatSendFailure(tabId, messageId, failure);
       setRemoteChatFailure(tabId, parsedFailure);
       if (!parsedFailure.neverWritten) void reconcileTrackedChatMessages(tabId).catch(() => {});
       throw error;

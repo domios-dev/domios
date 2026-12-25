@@ -41,7 +41,7 @@ import { runComposerCommand } from "./composerCommand";
 import { COMPOSER_MIN_HEIGHT, COMPOSER_MAX_HEIGHT } from "./composerAutosize";
 import { ComposerExpandHandle, ExpandedComposer } from "./ExpandedComposer";
 import { beginComposition, createCompositionGate, endComposition, isImeKeyEvent } from "./composerComposition";
-import { clearRemoteSendPreparing, holdChatSendAdmission, parkRemoteWaitingSend, reserveRemoteSendSlot, sendTrackedChatMessage, waitStateForRemoteSend, type ChatSendStatus } from "./chatSendStatus";
+import { executeRemoteOrderedSend, holdChatSendAdmission, parkRemoteWaitingSend, type ChatSendStatus } from "./chatSendStatus";
 import { failChatSendRequest, readChatSends, removeChatSend, setChatSendDraft } from "./chatSendStore";
 import { prepareChatDelivery } from "./chatDeliveryPreparation";
 import { attachmentHostTarget, composeAttachmentDraft, remoteOptimisticContent } from "./meshAttachmentHandoff";
@@ -122,7 +122,7 @@ function ChatComposerImpl({
   sessionIntent,
   contextSlot = null,
   isActive = true,
-  sendUnavailableReason, remoteWaitState, remoteAuthority,
+  sendUnavailableReason, remoteWaitState, remoteAuthority, remoteFilesWaitNotice,
   queueItems,
   queueEditable = false,
 }: {
@@ -132,7 +132,7 @@ function ChatComposerImpl({
    *  When false, refocusComposer is a no-op — prevents background tabs
    *  from stealing focus after an async send completes. */
   isActive?: boolean;
-  sendUnavailableReason?: string | null; remoteWaitState?: import("./chatDeliveryModel").RemotePeerWaitState | null; remoteAuthority?: import("./remoteSendWaitModel").RemoteWaitAuthority | null;
+  sendUnavailableReason?: string | null; remoteWaitState?: import("./chatDeliveryModel").RemotePeerWaitState | null; remoteAuthority?: import("./remoteSendWaitModel").RemoteWaitAuthority | null; remoteFilesWaitNotice?: string | null;
   pendingPrompt: PendingPrompt | null;
   attachments: string[];
   addAttachments: (paths: string[]) => void;
@@ -306,6 +306,7 @@ function ChatComposerImpl({
     textareaRef.current?.focus({ preventScroll: true });
   });
   const [composing, setComposing] = useState(false);
+  const [filesWaitShown, setFilesWaitShown] = useState(false); useEffect(() => { if (!remoteWaitState) setFilesWaitShown(false); }, [remoteWaitState]);
   const [voiceComposerHidden, setVoiceComposerHidden] = useState(false);
   const [mentionPickerOpen, setMentionPickerOpen] = useState(false);
   const suggestionDescId = useId();
@@ -593,6 +594,8 @@ function ChatComposerImpl({
     if (sendUnavailableReason) { if (draft) flagComposerError(sendUnavailableReason); return; }
     if (!draft) { openQuestion.submit(); return; }
     const { text, allAttachments, recordedVoiceAttachments, quoted } = draft;
+    const hasMedia = allAttachments.length > 0 || recordedVoiceAttachments.length > 0 || capsulesInDraft(text, capsules.registryRef.current).length > 0 || capsules.uploads.uploads.length > 0;
+    if (remoteWaitState && hasMedia) { setFilesWaitShown(true); return; }
     const command = resolveComposerCommand(muxStore.getState().tabs[tabId], provider, {
       text,
       hasAttachments: allAttachments.length > 0 || recordedVoiceAttachments.length > 0,
@@ -657,7 +660,7 @@ function ChatComposerImpl({
     const deliveryDraft = { text, attachments: allAttachments, recordedVoiceAttachments,
       ...(recordedVoiceAttachments.length ? { voiceTranscribing: true } : {}),
       capsules: registry, reply: quoted, ...(keepReplyInline ? { inlineReply: true } : {}) };
-    setChatSendDraft(tabId, optimisticId, deliveryDraft, target); reserveRemoteSendSlot(tabId, optimisticId, remoteAuthority, capturedUploads.length > 0 || waitStateForRemoteSend(tabId, remoteWaitState, optimisticId, remoteAuthority) !== null);
+    setChatSendDraft(tabId, optimisticId, deliveryDraft, target);
     setComposerInvalid(false);
     refocusComposer();
     let composed: string;
@@ -675,9 +678,8 @@ function ChatComposerImpl({
       const readyDraft = { ...deliveryDraft, ...resolved, voiceTranscribing: false };
       setChatSendDraft(tabId, optimisticId, readyDraft);
       prewriteRefusal.trackReady(optimisticId, serializeCapsuleDraft(resolved.text, resolved.capsules));
-      const waitState = waitStateForRemoteSend(tabId, remoteWaitState, optimisticId, remoteAuthority);
-      if (waitState) { updateOptimistic(optimisticId, recordedVoiceAttachments.length > 0 ? voicePendingContent : remoteOptimisticContent(resolved.text, resolved.capsules, allAttachments, quoted, keepReplyInline)); parkRemoteWaitingSend(tabId, optimisticId, waitState, remoteAuthority); recall.remember(portable); releaseAdmission(); pendingDraftsRef.current.delete(dupKey); refocusComposer(); return; }
-      clearRemoteSendPreparing(tabId, optimisticId); composed = await prepareChatDelivery(tabId, { ...send, draft: readyDraft }, expandDsTasks);
+      if (remoteWaitState) { updateOptimistic(optimisticId, remoteOptimisticContent(resolved.text, resolved.capsules, allAttachments, quoted, keepReplyInline)); parkRemoteWaitingSend(tabId, optimisticId, remoteWaitState, remoteAuthority); recall.remember(portable); releaseAdmission(); pendingDraftsRef.current.delete(dupKey); refocusComposer(); return; }
+      composed = await prepareChatDelivery(tabId, { ...send, draft: readyDraft }, expandDsTasks);
       if (!composed.trim()) {
         releaseAdmission();
         failChatSendRequest(tabId, optimisticId, "No message was sent because the prepared message is empty.");
@@ -702,7 +704,10 @@ function ChatComposerImpl({
       return;
     }
     try {
-      const status = await sendTrackedChatMessage(tabId, optimisticId, composed, target);
+      const outcome = await executeRemoteOrderedSend({ tabId, sendId: optimisticId, content: composed, target, remoteAuthority, hasMedia });
+      if (outcome.kind === "parked") { recall.remember(portable); return; }
+      if (outcome.kind === "blocked_media") { removeChatSend(tabId, optimisticId); if (lastSendRef.current.text === dupKey) lastSendRef.current = { text: "", at: 0 }; restoreRefusedDraft(portable, { attachments: allAttachments, voice: recordedVoiceAttachments, reply: quoted }); setFilesWaitShown(true); return; }
+      const status = outcome.status;
       if (status.send_id) prewriteRefusal.bindSendId(optimisticId, status.send_id);
       observeChatSendStatus(status);
       if (status.state !== "failed") { onSendAccepted?.(); openQuestion.passedBy(); }
@@ -875,7 +880,8 @@ function ChatComposerImpl({
         {reply.reply && <ReplyQuote label={reply.reply.label} excerpt={reply.reply.excerpt} onRemove={() => { reply.clear(); refocusComposer(); }} />}
         {attachments.length > 0 && <ComposerBubbleRow attachments={attachments} onRemove={removeAttachment} />}
       </>}
-      cardFooter={(draftSaveHint || paste.notice) ? <>
+      cardFooter={(draftSaveHint || paste.notice || (remoteFilesWaitNotice && (attachments.length > 0 || hasCapsuleTokens(input) || capsules.uploads.uploads.length > 0 || filesWaitShown))) ? <>
+        {remoteFilesWaitNotice && (attachments.length > 0 || hasCapsuleTokens(input) || capsules.uploads.uploads.length > 0 || filesWaitShown) && <span role="status" className="text-[11px] text-[var(--ct-muted-fg)]">{remoteFilesWaitNotice}</span>}
         {paste.notice && <span role="status" className="text-[11px] text-[var(--ct-muted-fg)]">{paste.notice}</span>}
         {draftSaveHint && <span role="note" data-testid="draft-save-hint" className="text-[11px] text-[var(--ct-muted-fg)]">
           Draft kept in memory — local save unavailable
@@ -1171,30 +1177,13 @@ function ChatComposerImpl({
 }
 
 export const ChatComposer = memo(ChatComposerImpl, (a, b) =>
-  a.tabId === b.tabId
-  && a.tabProvider === b.tabProvider
-  && a.pendingPrompt === b.pendingPrompt
-  && a.attachments === b.attachments
-  && a.addAttachments === b.addAttachments
-  && a.removeAttachment === b.removeAttachment
-  && a.clearAttachments === b.clearAttachments
-  && a.handlePasteEvent === b.handlePasteEvent
-  && a.onWillSendMessage === b.onWillSendMessage
-  && a.addOptimistic === b.addOptimistic
-  && a.updateOptimistic === b.updateOptimistic
-  && a.observeChatSendStatus === b.observeChatSendStatus
-  && a.showComposerError === b.showComposerError
-  && a.accountRecheckKey === b.accountRecheckKey
-  && a.replacement === b.replacement
-  && a.promptDock === b.promptDock
-  && a.idlePlaceholder === b.idlePlaceholder
-  && a.awaitingFirstRunChoice === b.awaitingFirstRunChoice
-  && a.inlineAttachmentSink === b.inlineAttachmentSink
-  && a.pluginError === b.pluginError
-  && a.sessionIntent === b.sessionIntent
-  && a.contextSlot === b.contextSlot
-  && a.queueItems === b.queueItems
-  && a.queueEditable === b.queueEditable
-  && a.isActive === b.isActive
-  && a.sendUnavailableReason === b.sendUnavailableReason && a.remoteWaitState === b.remoteWaitState && a.remoteAuthority === b.remoteAuthority
+  a.tabId === b.tabId && a.tabProvider === b.tabProvider && a.pendingPrompt === b.pendingPrompt
+  && a.attachments === b.attachments && a.addAttachments === b.addAttachments && a.removeAttachment === b.removeAttachment
+  && a.clearAttachments === b.clearAttachments && a.handlePasteEvent === b.handlePasteEvent && a.onWillSendMessage === b.onWillSendMessage
+  && a.addOptimistic === b.addOptimistic && a.updateOptimistic === b.updateOptimistic && a.observeChatSendStatus === b.observeChatSendStatus
+  && a.showComposerError === b.showComposerError && a.accountRecheckKey === b.accountRecheckKey && a.replacement === b.replacement
+  && a.promptDock === b.promptDock && a.idlePlaceholder === b.idlePlaceholder && a.awaitingFirstRunChoice === b.awaitingFirstRunChoice
+  && a.inlineAttachmentSink === b.inlineAttachmentSink && a.pluginError === b.pluginError && a.sessionIntent === b.sessionIntent
+  && a.contextSlot === b.contextSlot && a.queueItems === b.queueItems && a.queueEditable === b.queueEditable && a.isActive === b.isActive
+  && a.sendUnavailableReason === b.sendUnavailableReason && a.remoteWaitState === b.remoteWaitState && a.remoteAuthority === b.remoteAuthority && a.remoteFilesWaitNotice === b.remoteFilesWaitNotice
 );

@@ -1,5 +1,6 @@
+import { t } from "../../i18n";
 import type { TabStatus } from "../../lib/types";
-import { REMOTE_CHAT_COPY, type RemoteChatState } from "../../lib/remoteChatState";
+import { REMOTE_CHAT_COPY, type RemoteChatPeer, type RemoteChatState } from "../../lib/remoteChatState";
 import type { RemoteTransportAvailability } from "../../lib/remoteTabTransportState";
 import type { BrowsedWorkspace, GeneralAvailability, PairedGeneral } from "../../store/multiplexer/pairedWorkspaceProjection";
 
@@ -56,4 +57,26 @@ export function remoteViewerWaitState(state: RemoteViewerConnectionState | null)
 export function remoteViewerSendUnavailableReason(state: RemoteViewerConnectionState | null, machine: string): string | null {
   if (!state || state === "generic" || state === "reconnecting" || state === "offline" || state === "unreachable") return null;
   return REMOTE_CHAT_COPY[state].sendReason(machine);
+}
+
+export function remoteViewerFilesWaitNotice(state: RemoteWaitConnectionState | null, machine: string): string | null {
+  return state ? t("Files can be sent when {machine} is back", { machine: machine || t("the other computer") }) : null;
+}
+
+/** True only when live (non-cached) peer inventory and transport state verify this computer is currently online. */
+export function remotePeerVerifiedOnline(options: {
+  general?: Pick<PairedGeneral, "availability" | "cached" | "account" | "publicKey"> | null;
+  connectionState: RemoteViewerConnectionState | null;
+  peer?: Pick<RemoteChatPeer, "presence"> | null;
+}): boolean {
+  const { general, connectionState, peer } = options;
+  return Boolean(
+    general
+    && general.account !== undefined
+    && general.publicKey
+    && general.availability === "online"
+    && !general.cached
+    && connectionState === null
+    && (peer == null || peer.presence === "online"),
+  );
 }

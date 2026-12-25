@@ -13,6 +13,7 @@ import {
   failChatSendRequest,
   flushChatSendPersistence,
   readChatSends,
+  restoreRemoteWaitingSend,
   setChatSendDraft,
   settleRemoteWaitChatChanged,
   syncChatSendTabFromRepository,
@@ -20,6 +21,8 @@ import {
   type ChatSendHydrationState,
 } from "./chatSendStore";
 import {
+  classifyRemoteWaitAuthority,
+  hasWaitingMedia,
   nextRemoteFlushAction,
   REMOTE_CHAT_CHANGED_ERROR,
   remoteFlushLockName,
@@ -100,7 +103,81 @@ export function useChatSendRetry({
     options?: { automatic?: boolean; remoteFlush?: boolean; target?: ChatSendTarget; remoteAuthority?: RemoteWaitAuthority; currentRecipient?: ExpectedChatRecipient; lastStopAt?: number; retriedAtMs?: number },
   ): Promise<"sent" | "failed" | "skipped"> => {
     if (recoveryBlocksSend() || inFlightRef.current.has(id)) return "skipped";
-    const prior = !options?.automatic && !options?.remoteFlush
+    if (options?.remoteFlush) {
+      const waiting = readChatSends(tabId).find((item) => item.id === id);
+      if (!waiting || !isWaitingForRemotePeer(waiting) || hasWaitingMedia(waiting)) return "skipped";
+      const peerId = parseCompositeTabId(tabId)?.peerId;
+      let content = waiting.content;
+      try {
+        content = await prepareChatDelivery(tabId, waiting, expandDeliveryTasks);
+        updateChatSendContent(tabId, id, content);
+      } catch (error) {
+        failChatSendRequest(tabId, id, error);
+        await flushChatSendPersistence(tabId);
+        bumpSettled();
+        return "failed";
+      }
+      const auth = latestAuthorityRef.current;
+      const verdict = classifyRemoteWaitAuthority(waiting.remoteAuthority, auth);
+      if (verdict === "conversation_changed" && latestRemotePeerOnlineRef.current) {
+        settleRemoteWaitChatChanged(tabId, id);
+        await flushChatSendPersistence(tabId);
+        bumpSettled();
+        return "skipped";
+      }
+      if (!mountedRef.current || activeTabIdRef.current !== tabId || !latestRemoteFlushReadyRef.current
+        || recoveryBlocksSend() || (peerId && readRemoteChatStatus(tabId, peerId).state)
+        || verdict !== "match" || !auth?.providerId || !auth.bindingNonce) {
+        return "skipped";
+      }
+      const target: ChatSendTarget = {
+        expectedRecipient: {
+          provider_id: auth.providerId,
+          session_id: auth.sessionId,
+          binding_nonce: auth.bindingNonce,
+        },
+      };
+      const priorRemoteFailure = waiting.remoteFailure;
+      const send = beginChatSendRetry(tabId, id, {
+        echoBoundary: captureEchoBoundary(),
+        preserveToken: true,
+        target,
+        expectedRemoteAuthority: auth,
+        retriedAtMs: options.retriedAtMs,
+      });
+      if (!send) return "skipped";
+      inFlightRef.current.add(id);
+      const token = send.correlationId ?? send.id;
+      const releaseAdmission = holdChatSendAdmission(tabId, token);
+      try {
+        await flushChatSendPersistence(tabId);
+        const postAuth = latestAuthorityRef.current;
+        const postVerdict = classifyRemoteWaitAuthority(send.remoteAuthority, postAuth);
+        if (!mountedRef.current || activeTabIdRef.current !== tabId || !latestRemoteFlushReadyRef.current
+          || recoveryBlocksSend() || (peerId && readRemoteChatStatus(tabId, peerId).state)
+          || postVerdict !== "match" || !postAuth?.providerId || !postAuth.bindingNonce) {
+          if (postVerdict === "conversation_changed" && latestRemotePeerOnlineRef.current) {
+            failChatSendRequest(tabId, id, REMOTE_CHAT_CHANGED_ERROR, { autoResendable: false });
+          } else if (priorRemoteFailure) {
+            restoreRemoteWaitingSend(tabId, id, priorRemoteFailure, send.remoteAuthority);
+          }
+          return "skipped";
+        }
+        const status = await sendTrackedChatMessage(tabId, token, content, send.target);
+        inFlightRef.current.delete(id);
+        observeChatSendStatus(status);
+        return "sent";
+      } catch {
+        inFlightRef.current.delete(id);
+        return "failed";
+      } finally {
+        releaseAdmission();
+        inFlightRef.current.delete(id);
+        await flushChatSendPersistence(tabId);
+        bumpSettled();
+      }
+    }
+    const prior = !options?.automatic
       ? readChatSends(tabId).find((item) => item.id === id)
       : undefined;
     const retargetChanged = prior?.requestError === REMOTE_CHAT_CHANGED_ERROR;
@@ -117,7 +194,6 @@ export function useChatSendRetry({
     const send = beginChatSendRetry(tabId, id, {
       echoBoundary: captureEchoBoundary(),
       automatic: options?.automatic,
-      preserveToken: options?.remoteFlush,
       ...(options?.retriedAtMs !== undefined ? { retriedAtMs: options.retriedAtMs } : {}),
       ...(options && "currentRecipient" in options ? { currentRecipient: options.currentRecipient } : {}),
       ...(options && "lastStopAt" in options ? { lastStopAt: options.lastStopAt } : {}),
@@ -128,7 +204,6 @@ export function useChatSendRetry({
     inFlightRef.current.add(id);
     const token = send.correlationId ?? send.id;
     const releaseAdmission = holdChatSendAdmission(tabId, token);
-    if (options?.remoteFlush) await flushChatSendPersistence(tabId);
     const voiceRetry = Boolean(send.draft?.recordedVoiceAttachments.length);
     if (voiceRetry && send.draft) setChatSendDraft(tabId, id, { ...send.draft, voiceTranscribing: true });
     let content = send.content;
@@ -141,7 +216,6 @@ export function useChatSendRetry({
       inFlightRef.current.delete(id);
       if (voiceRetry && send.draft) setChatSendDraft(tabId, id, { ...send.draft, voiceTranscribing: false });
       failChatSendRequest(tabId, id, error);
-      if (options?.remoteFlush) await flushChatSendPersistence(tabId);
       bumpSettled();
       return "failed";
     }
@@ -166,7 +240,6 @@ export function useChatSendRetry({
     } finally {
       releaseAdmission();
       inFlightRef.current.delete(id);
-      if (options?.remoteFlush) await flushChatSendPersistence(tabId);
       bumpSettled();
     }
   }, [tabId]);
@@ -199,19 +272,7 @@ export function useChatSendRetry({
           }
           if (!latestRemoteFlushReadyRef.current || recoveryBlocksSend()) break;
           if (peerId && readRemoteChatStatus(tabId, peerId).state) break;
-          const auth = latestAuthorityRef.current;
-          if (!auth?.providerId || !auth.bindingNonce) break;
-          const outcome = await runRetry(action.send.id, {
-            remoteFlush: true,
-            target: {
-              expectedRecipient: {
-                provider_id: auth.providerId,
-                session_id: auth.sessionId,
-                binding_nonce: auth.bindingNonce,
-              },
-            },
-            retriedAtMs: now(),
-          });
+          const outcome = await runRetry(action.send.id, { remoteFlush: true, retriedAtMs: now() });
           if (outcome !== "sent") break;
         }
       } while (flushDirtyRef.current && mountedRef.current && activeTabIdRef.current === tabId);

@@ -68,7 +68,10 @@ export function useRemoteChatNotice(tabId: string, tab: Tab | null | undefined, 
   const sendUnavailableReason = connection ? connection.sendUnavailableReason
     : remoteViewerSendUnavailableReason(connectionState, machine);
   const waitState = peerId ? remoteViewerWaitState(connectionState) : null;
-  const canFlushWaiting = Boolean(peerId && connectionState === null && !effectiveState && !blocked);
+  const canFlushWaiting = Boolean(
+    peerId && connectionState === null && !effectiveState && !blocked
+    && (connection ? connection.peerVerifiedOnline : peer?.presence === "online"),
+  );
   const effectiveFailure = failure ?? delivery;
   const canRetrySend = Boolean(delivery && !(connection ? connection.connectionState : state));
   const pendingSend = Boolean(delivery);

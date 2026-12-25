@@ -1,8 +1,8 @@
-import { msg } from "../../i18n";
 import type { DeliverySend } from "./chatDeliveryModel";
 import { deliveryState, isWaitingForRemotePeer } from "./chatDeliveryModel";
+import { capsulesInDraft } from "./composerCapsules";
 
-export const REMOTE_CHAT_CHANGED_ERROR = msg("Not sent: the chat has changed since");
+export const REMOTE_CHAT_CHANGED_ERROR = "chat_changed";
 
 export interface RemoteWaitAuthority {
   account: string | null;
@@ -80,7 +80,27 @@ export function classifyRemoteWaitAuthority(
   return "match";
 }
 
-/** Waiting/unwritten remote records from another account, peer key, or pairing are dropped from this view. */
+function isUnwrittenRemoteWaitRecord(
+  send: Pick<DeliverySend, "remoteAuthority" | "remoteFailure" | "requestError" | "dismissed" | "status" | "echo">,
+): boolean {
+  if (send.status || send.echo) return false;
+  return Boolean(send.remoteAuthority)
+    || isWaitingForRemotePeer(send as DeliverySend)
+    || send.requestError === REMOTE_CHAT_CHANGED_ERROR;
+}
+
+/** Fail closed for the view: unknown/missing current identity or foreign account/key/pairing hides waiting records while keeping storage intact. */
+export function isHiddenRemoteWait(
+  send: Pick<DeliverySend, "remoteAuthority" | "remoteFailure" | "requestError" | "dismissed" | "status" | "echo">,
+  current: RemoteWaitAuthority | null | undefined,
+): boolean {
+  if (!isUnwrittenRemoteWaitRecord(send)) return false;
+  if (!current) return true;
+  return Boolean(send.remoteAuthority)
+    && classifyRemoteWaitAuthority(send.remoteAuthority, current) === "foreign_identity";
+}
+
+/** True only when `current` is known and this unwritten record belongs to a different account, peer key, or pairing. */
 export function isForeignRemoteWait(
   send: Pick<DeliverySend, "remoteAuthority" | "status" | "echo">,
   current: RemoteWaitAuthority | null | undefined,
@@ -89,11 +109,24 @@ export function isForeignRemoteWait(
   return classifyRemoteWaitAuthority(send.remoteAuthority, current) === "foreign_identity";
 }
 
+/** Only plain text waits; files, pictures, or voice never wait or auto-flush. */
+export function hasWaitingMedia(send: Pick<DeliverySend, "draft">): boolean {
+  const draft = send.draft;
+  if (!draft) return false;
+  return draft.attachments.length > 0
+    || draft.recordedVoiceAttachments.length > 0
+    || capsulesInDraft(draft.text, draft.capsules).length > 0;
+}
+
 export type RemoteFlushHeadAction =
   | { kind: "idle" }
   | { kind: "barrier" }
   | { kind: "settle_changed"; send: DeliverySend }
   | { kind: "flush"; send: DeliverySend };
+
+function isUnadmittedRemoteSending(send: DeliverySend): boolean {
+  return !send.status && !send.echo && deliveryState(send) === "sending";
+}
 
 export function nextRemoteFlushAction(
   sends: readonly DeliverySend[],
@@ -107,8 +140,9 @@ export function nextRemoteFlushAction(
   for (const send of sends) {
     if (send.dismissed || deliveryState(send) === "delivered") continue;
     if (isForeignRemoteWait(send, currentAuthority)) continue;
-    if (send.remotePreparing || isClaimed(send) || deliveryState(send) === "sending") return { kind: "barrier" };
+    if (isClaimed(send) || isUnadmittedRemoteSending(send)) return { kind: "barrier" };
     if (!isWaitingForRemotePeer(send)) continue;
+    if (hasWaitingMedia(send)) continue;
     const verdict = classifyRemoteWaitAuthority(send.remoteAuthority, currentAuthority);
     if (verdict === "pending_identity") return { kind: "barrier" };
     if (verdict === "foreign_identity") continue;
@@ -119,7 +153,7 @@ export function nextRemoteFlushAction(
   return { kind: "idle" };
 }
 
-/** True when any earlier non-settled record (uploading, claimed, or waiting) precedes `beforeSendId`. */
+/** True when any earlier non-settled record (claimed, in-flight unadmitted, or waiting) precedes `beforeSendId`. */
 export function hasEarlierRemoteQueueBarrier(
   sends: readonly DeliverySend[],
   beforeSendId: string | undefined,
@@ -132,7 +166,7 @@ export function hasEarlierRemoteQueueBarrier(
     if (isForeignRemoteWait(send, currentAuthority)) continue;
     const state = deliveryState(send);
     if (state === "delivered" || state === "failed" || state === "uncertain") continue;
-    if (send.remotePreparing || isWaitingForRemotePeer(send) || isClaimed(send) || state === "sending") return true;
+    if (isWaitingForRemotePeer(send) || isClaimed(send) || isUnadmittedRemoteSending(send)) return true;
   }
   return false;
 }

@@ -3,7 +3,7 @@ import { remoteMachineName } from "../../lib/remoteChatState";
 import type { Tab } from "../../lib/types";
 import { usePairedWorkspaceInventory } from "../../store/multiplexer/context";
 import { useRemoteChatStatus } from "../../lib/remoteChatStatus";
-import { remoteViewerConnectionState, remoteViewerObservation, remoteViewerSendUnavailableReason } from "./remoteViewerStatus";
+import { remotePeerVerifiedOnline, remoteViewerConnectionState, remoteViewerObservation, remoteViewerSendUnavailableReason } from "./remoteViewerStatus";
 
 export function useRemoteViewerConnection(tabId: string, tab: Tab | null | undefined) {
   const peerId = parseCompositeTabId(tabId)?.peerId ?? tab?.remote_peer_id ?? null;
@@ -18,12 +18,22 @@ export function useRemoteViewerConnection(tabId: string, tab: Tab | null | undef
   const peerIdentity = general && general.account !== undefined && general.publicKey
     ? { account: general.account, peerPublicKey: general.publicKey, pairedAt: general.pairedAt ?? "" }
     : null;
+  const peerVerifiedOnline = remotePeerVerifiedOnline({ general, connectionState, peer: remote.peer });
+  const tabPresentInLiveInventory = Boolean(
+    peerVerifiedOnline && (
+      general?.sessions.some(item => item.viewerId === tabId)
+      || inventory.peerWorkspaces?.some(ws => ws.peerId === peerId
+        && (ws.tabs.some(item => item.viewerId === tabId) || ws.hiddenTabs?.some(item => item.viewerId === tabId)))
+    ),
+  );
   const machine = remoteMachineName(peerId ?? "", observation?.name, remote.peer?.name, tab?.remote_peer_name);
 
   return {
     peerId,
     peer: remote.peer,
     peerIdentity,
+    peerVerifiedOnline,
+    tabPresentInLiveInventory,
     failure: remote.failure,
     state,
     connectionState,

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import type { ChatSend, NormalizedChatMessage, SendEcho } from "@codeterm/chat-core";
 import { applyDeliveryStatus, canAutoResend, canRetryChatSend, canDeleteChatSend, canDismissSettledChatSend, chatSendFailureReason, deliveryState, isRemotePeerWaitFailure, isWaitingForRemotePeer, reconcileDeliveryStatusesModel, reconcileAdmissionEvidence, unownedHeldSends, type AdmissionEvidence, type DeliveryDraft, type DeliverySend } from "./chatDeliveryModel";
-import { REMOTE_CHAT_CHANGED_ERROR, type RemoteWaitAuthority } from "./remoteSendWaitModel";
+import { classifyRemoteWaitAuthority, REMOTE_CHAT_CHANGED_ERROR, type RemoteWaitAuthority } from "./remoteSendWaitModel";
 import type { ChatSendStatus } from "./chatSendStatus";
 import { authoredCause } from "../../lib/describeError";
 import { formatPrewriteAuthRefusal, isProvenPrewriteAuthRefusal } from "./prewriteAuthRefusal";
@@ -255,6 +255,22 @@ export async function syncChatSendTabFromRepository(tabId: string): Promise<void
   const { records, state } = await activeRepository.hydrateTab(tabId);
   if (state !== "ready") return;
   for (const record of records) applyPersistedRecord(tabId, record.sendId, record);
+  const current = sendsByTab.get(tabId) ?? EMPTY;
+  if (current.length <= 1) return;
+  const persistedOrder = records.filter((record) => !record.deleted).map((record) => record.sendId);
+  const byId = new Map(current.map((send) => [send.id, send]));
+  const orderedIds = new Set(persistedOrder);
+  const ordered = [
+    ...persistedOrder.flatMap((sendId) => {
+      const send = byId.get(sendId);
+      return send ? [send] : [];
+    }),
+    ...current.filter((send) => !orderedIds.has(send.id)),
+  ];
+  if (!sameList(current, ordered)) {
+    setTab(tabId, retainTabSends(ordered));
+    notify(tabId);
+  }
 }
 
 function persistDiff(
@@ -605,7 +621,6 @@ export function failChatSendRequest(
   const next = current.map((send) => (send.id === id || send.correlationId === id) && deliveryState(send) !== "delivered"
     ? {
         ...send,
-        remotePreparing: undefined,
         requestFailed: true,
         requestUncertain: false,
         admissionSettled: true,
@@ -616,19 +631,37 @@ export function failChatSendRequest(
   if (next.some((send, index) => send !== current[index])) publish(tabId, next);
 }
 
-export function setChatSendRemoteMeta(
+export function setChatSendRemoteAuthority(
   tabId: string,
   id: string,
-  meta: { remoteAuthority?: RemoteWaitAuthority; remotePreparing?: boolean },
+  remoteAuthority: RemoteWaitAuthority | null | undefined,
+): void {
+  if (!remoteAuthority) return;
+  const current = readChatSends(tabId);
+  const next = current.map((send) => (send.id === id || send.correlationId === id) && send.remoteAuthority !== remoteAuthority
+    ? { ...send, remoteAuthority }
+    : send);
+  if (next.some((send, index) => send !== current[index])) publish(tabId, next);
+}
+
+export function restoreRemoteWaitingSend(
+  tabId: string,
+  id: string,
+  remoteFailure: NonNullable<DeliverySend["remoteFailure"]>,
+  remoteAuthority?: RemoteWaitAuthority,
 ): void {
   const current = readChatSends(tabId);
-  const next = current.map((send) => {
-    if (send.id !== id && send.correlationId !== id) return send;
-    const remoteAuthority = "remoteAuthority" in meta ? meta.remoteAuthority : send.remoteAuthority;
-    const remotePreparing = "remotePreparing" in meta ? (meta.remotePreparing || undefined) : send.remotePreparing;
-    if (remoteAuthority === send.remoteAuthority && remotePreparing === send.remotePreparing) return send;
-    return { ...send, remoteAuthority, remotePreparing };
-  });
+  const next = current.map((send) => (send.id === id || send.correlationId === id) && !send.status && deliveryState(send) !== "delivered"
+    ? {
+        ...send,
+        remoteFailure,
+        ...(remoteAuthority ? { remoteAuthority } : {}),
+        requestFailed: false,
+        requestUncertain: false,
+        requestError: undefined,
+        admissionSettled: true,
+      }
+    : send);
   if (next.some((send, index) => send !== current[index])) publish(tabId, next);
 }
 
@@ -639,7 +672,6 @@ export function settleRemoteWaitChatChanged(tabId: string, id: string): void {
     ? {
         ...send,
         remoteFailure: undefined,
-        remotePreparing: undefined,
         requestFailed: true,
         requestUncertain: false,
         admissionSettled: true,
@@ -665,11 +697,10 @@ export function recordRemoteChatSendFailure(
 ): void {
   const current = readChatSends(tabId);
   const waiting = isRemotePeerWaitFailure(failure);
-  const next = current.map(send => send.correlationId === correlationId && !send.status && deliveryState(send) !== "delivered"
+  const next = current.map(send => (send.id === correlationId || send.correlationId === correlationId) && !send.status && deliveryState(send) !== "delivered"
     ? {
         ...send,
         remoteFailure: failure,
-        remotePreparing: undefined,
         ...(authority ? { remoteAuthority: authority } : {}),
         requestFailed: failure.neverWritten === true && !waiting,
         requestUncertain: failure.neverWritten !== true,
@@ -738,6 +769,7 @@ export function beginChatSendRetry(
     preserveToken?: boolean;
     target?: DeliverySend["target"];
     remoteAuthority?: RemoteWaitAuthority;
+    expectedRemoteAuthority?: RemoteWaitAuthority | null;
     currentRecipient?: NonNullable<DeliverySend["target"]>["expectedRecipient"] | null;
     lastStopAt?: number;
   },
@@ -745,6 +777,8 @@ export function beginChatSendRetry(
   const current = readChatSends(tabId);
   const send = current.find((item) => item.id === id);
   if (!send || deleting.has(deletionKey(tabId, id))) return;
+  if (options?.expectedRemoteAuthority !== undefined
+    && classifyRemoteWaitAuthority(send.remoteAuthority, options.expectedRemoteAuthority) !== "match") return;
   const retryClockMs = options?.retriedAtMs ?? nowMs();
   if (options?.automatic
     ? !canAutoResend(send, {
@@ -771,7 +805,6 @@ export function beginChatSendRetry(
     ...(autoResendCount ? { autoResendCount } : {}),
     ...(options && "target" in options ? { target: options.target } : {}),
     ...(options && "remoteAuthority" in options ? { remoteAuthority: options.remoteAuthority } : {}),
-    remotePreparing: undefined,
     echo: undefined,
     echoBoundary: options && "echoBoundary" in options ? options.echoBoundary : undefined,
     wasHeld: undefined,

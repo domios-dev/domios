@@ -1,6 +1,7 @@
 // Run: npx tsx src/store/multiplexer/index.test.tsx
 // codeterm#336 part B: mux_get_state call counts against an injected fake, gated on observed signals only.
 
+import type { ReactNode } from "react";
 import type { RemotePeerTabs } from "../../lib/remoteTabPortal";
 import type { PeerEvent } from "../../lib/peerEventRail";
 import { RELAY_PROTOCOL_VERSION, type MeshPeersResponse, type MultiplexerState, type Tab } from "../../lib/types";
@@ -141,11 +142,13 @@ async function mountProvider(options: {
   pairedPeerCount?: number;
   roster?: () => MeshPeersResponse["paired"];
   installations?: () => MeshPeersResponse["installations"];
-  pairedCacheAccount?: string | null;
+  pairedCacheAccount?: string | false | null;
   peerMux?: (peerId: string) => Promise<MultiplexerState>;
   peerTabs?: (peerId: string) => RemotePeerTabs;
   selectedLeaf?: boolean;
   ordinaryTabs?: () => Tab[];
+  onChatSendText?: (args: Record<string, unknown>) => unknown;
+  extraChild?: ReactNode;
 } = {}) {
   (globalThis as unknown as { localStorage: FakeStorage }).localStorage.clear();
   (globalThis as unknown as { sessionStorage: FakeStorage }).sessionStorage.clear();
@@ -199,6 +202,7 @@ async function mountProvider(options: {
       return response as T;
     }
     if (cmd === "mesh_peer_mux_state" && options.peerMux) return await options.peerMux(String(args?.peerId)) as T;
+    if (cmd === "chat_send_text" && options.onChatSendText) return await options.onChatSendText(args ?? {}) as T;
     if (cmd === "mux_set_focused_tab") focusCalls.push(String(args?.tabId));
     if (cmd === "mesh_peer_tabs_list") {
       const peerId = args?.peerId;
@@ -257,10 +261,13 @@ async function mountProvider(options: {
   window.document.body.appendChild(host);
   const root = createRoot(host as unknown as Element);
   let activeCacheAccount = options.pairedCacheAccount;
-  const renderWithAccount = (account: string | null | undefined) => {
+  const renderWithAccount = (account: string | false | null | undefined) => {
     activeCacheAccount = account;
     return act(async () => {
-      root.render(React.createElement(MultiplexerProvider, { pairedCacheAccount: activeCacheAccount, children: React.createElement(StorageStatusProbe) }));
+      root.render(React.createElement(MultiplexerProvider, {
+        pairedCacheAccount: activeCacheAccount,
+        children: React.createElement(React.Fragment, null, React.createElement(StorageStatusProbe), options.extraChild ?? null),
+      }));
     });
   };
   await renderWithAccount(activeCacheAccount);
@@ -864,6 +871,165 @@ test("account change, public key rotation, and signed-out peer never show old wo
   } finally {
     await harness.act(async () => setWorkspaceBrowseTarget(null));
     await harness.unmount();
+  }
+});
+
+test("real viewer wiring fails closed while identity is pending or peer removed and settles chat_changed only on live peer evidence", async () => {
+  const { React } = await setupHappyDom();
+  const { useMuxState } = await import("./index");
+  const { useRemoteViewerConnection } = await import("../../components/Terminal/useRemoteViewerConnection");
+  const { useRemoteChatNotice } = await import("../../components/Terminal/useRemoteChatNotice");
+  const { useChatSendRetry } = await import("../../components/Terminal/useChatSendRetry");
+  const { buildRemoteWaitAuthority, isHiddenRemoteWait, REMOTE_CHAT_CHANGED_ERROR } = await import("../../components/Terminal/remoteSendWaitModel");
+  const { MemoryChatSendRepository } = await import("../../components/Terminal/chatSendRepository.testSupport");
+  const { __setChatSendRepositoryForTest, addChatSend, ensureChatSendTabHydrated, observeDeliveryStatus, readChatSends, useChatSendSnapshot } = await import("../../components/Terminal/chatSendStore");
+  const { parkRemoteWaitingSend } = await import("../../components/Terminal/chatSendStatus");
+  const { deliveryState, isWaitingForRemotePeer } = await import("../../components/Terminal/chatDeliveryModel");
+  const { resetRemoteChatStatus } = await import("../../lib/remoteChatStatus");
+
+  resetRemoteChatStatus();
+  const repo = new MemoryChatSendRepository();
+  __setChatSendRepositoryForTest(repo);
+
+  const peerId = "wired-peer";
+  const viewerId = `mesh:${peerId}/main`;
+  let peer = { ...onlinePeer, instance_id: peerId, instance_name: "Blackstar", public_key: "wired-key-1", paired_at: "2026-01-01T00:00:00Z", relay_protocol_version: RELAY_PROTOCOL_VERSION };
+  let roster: MeshPeersResponse["paired"] = [peer];
+  let holdMux: Deferred<MultiplexerState> | null = deferred<MultiplexerState>();
+  let liveSessionId = "sess-1";
+  let liveNonce = "nonce-1";
+  let liveTabPresent = true;
+  const sentCalls: string[] = [];
+
+  const locks = {
+    request<T>(_name: string, cb: () => Promise<T>): Promise<T> { return cb(); },
+  };
+  let observed = { peerVerifiedOnline: false, canFlushWaiting: false, hasIdentity: false, visibleCount: -1 };
+  const makeRemoteTab = (): Tab => ({
+    ...peerMain(peerId),
+    agent_type: "claude",
+    agent_session_id: liveSessionId,
+    session_binding_nonce: liveNonce,
+  });
+
+  function WiringProbe() {
+    const state = useMuxState();
+    const tab = state.tabs[viewerId];
+    const { sends: rawSends, hydration } = useChatSendSnapshot(viewerId);
+    const connection = useRemoteViewerConnection(viewerId, tab);
+    const authority = (!tab && connection.tabPresentInLiveInventory)
+      ? null
+      : buildRemoteWaitAuthority(connection.peerIdentity, viewerId, tab, tab?.agent_session_id ?? null);
+    const visibleSends = rawSends.filter(s => !isHiddenRemoteWait(s, authority));
+    const remoteChat = useRemoteChatNotice(viewerId, tab, visibleSends, connection);
+    useChatSendRetry({
+      tabId: viewerId,
+      sends: visibleSends,
+      hydration,
+      autoResendEnabled: false,
+      remoteFlushReady: remoteChat.canFlushWaiting && hydration === "ready",
+      remotePeerOnline: connection.peerVerifiedOnline,
+      remoteAuthority: authority,
+      webLocks: locks,
+      currentRecipient: tab?.agent_type
+        ? { provider_id: tab.agent_type, session_id: tab.agent_session_id ?? null, binding_nonce: tab.session_binding_nonce ?? null }
+        : undefined,
+      recoveryBlocksSend: () => false,
+      captureEchoBoundary: () => undefined,
+      expandDeliveryTasks: (text) => ({ kind: "expanded", text }),
+      observeChatSendStatus: observeDeliveryStatus,
+    });
+    observed = {
+      peerVerifiedOnline: connection.peerVerifiedOnline,
+      canFlushWaiting: remoteChat.canFlushWaiting,
+      hasIdentity: connection.peerIdentity !== null,
+      visibleCount: visibleSends.length,
+    };
+    return null;
+  }
+
+  const savedAuth = {
+    account: "acct-1",
+    peerPublicKey: "wired-key-1",
+    pairedAt: "2026-01-01T00:00:00Z",
+    tabId: viewerId,
+    providerId: "claude",
+    sessionId: "sess-1",
+    bindingNonce: "nonce-1",
+  };
+  const liveSnapshot = (): MultiplexerState => {
+    const snap = peerSnapshot(peerId, "Domios");
+    if (liveTabPresent) {
+      snap.tabs.main = makeRemoteTab();
+    } else {
+      snap.workspaces[0].tabs = [];
+      snap.workspaces[0].active_tab_id = null;
+      delete snap.tabs.main;
+    }
+    return snap;
+  };
+
+  const harness = await mountProvider({
+    roster: () => roster,
+    pairedCacheAccount: false,
+    peerMux: () => holdMux ? holdMux.promise : Promise.resolve(liveSnapshot()),
+    peerTabs: () => ({ peer_id: peerId, peer_name: "Blackstar", tabs: liveTabPresent ? [makeRemoteTab()] : [] }),
+    onChatSendText: (args) => {
+      const token = String(args.clientToken ?? "");
+      sentCalls.push(token);
+      return { tab_id: "main", send_id: `tx-${sentCalls.length}`, correlationId: token, state: "written", error: null, ledger_id: "ledger", sequence: sentCalls.length, retained_from: 1 };
+    },
+    extraChild: React.createElement(WiringProbe),
+  });
+  try {
+    await harness.act(async () => {
+      await ensureChatSendTabHydrated(viewerId);
+      addChatSend(viewerId, { id: "m-wait", correlationId: "tok-wait", content: "waiting text", sentAtMs: 1_000 });
+      parkRemoteWaitingSend(viewerId, "tok-wait", "reconnecting", savedAuth);
+    });
+
+    // 1. Account still loading (false): fail closed -> hidden from view, not verified online, not sent, not falsely settled.
+    assert(!observed.hasIdentity, "account loading leaves peerIdentity null");
+    assert(observed.visibleCount === 0, "waiting record hidden while account is unknown");
+    assert(!observed.peerVerifiedOnline, "peer is not verified online before live inventory");
+    assert(isWaitingForRemotePeer(readChatSends(viewerId).find(s => s.id === "m-wait")!), "stored waiting record stays intact");
+    assert(sentCalls.length === 0, "nothing sent while account loading");
+
+    // 2. Account resolves to acct-1, but peer inventory read has not completed yet (no live evidence): NOT verified online, NOT settled.
+    await harness.setCacheAccount("acct-1");
+    assert(observed.hasIdentity, "peerIdentity populated once account resolves");
+    assert(observed.visibleCount === 1, "matching waiting record becomes visible");
+    assert(!observed.peerVerifiedOnline, "peer still not verified online before live inventory resolves");
+    assert(!observed.canFlushWaiting, "canFlushWaiting stays false without verified online peer");
+    assert(isWaitingForRemotePeer(readChatSends(viewerId).find(s => s.id === "m-wait")!), "never settles chat_changed without live peer evidence");
+
+    // 3. Live peer inventory arrives with the tab closed on remote peer: verified online -> settles chat_changed immediately, 0 POSTs.
+    liveTabPresent = false;
+    const firstRead = holdMux!;
+    holdMux = null;
+    await harness.act(async () => { firstRead.resolve(liveSnapshot()); });
+    await harness.act(async () => { for (let i = 0; i < 16; i += 1) await Promise.resolve(); });
+    assert(observed.peerVerifiedOnline, "live inventory verifies peer online");
+    const settled = readChatSends(viewerId).find(s => s.id === "m-wait")!;
+    assert(deliveryState(settled) === "failed", "closed remote tab settles waiting send as failed on live evidence");
+    assert(settled.requestError === REMOTE_CHAT_CHANGED_ERROR, "settled reason is chat_changed");
+    assert(sentCalls.length === 0, "closed tab never posts waiting message");
+
+    // 4. Peer removed from roster: fail closed -> waiting records hidden, never sent, storage intact.
+    await harness.act(async () => {
+      addChatSend(viewerId, { id: "m-removed", correlationId: "tok-removed", content: "for removed peer", sentAtMs: 2_000 });
+      parkRemoteWaitingSend(viewerId, "tok-removed", "offline", savedAuth);
+    });
+    roster = [];
+    await harness.act(async () => harness.emit("mesh-state-changed"));
+    assert(!observed.hasIdentity, "removed peer drops peerIdentity");
+    assert(observed.visibleCount === 0, "removed peer hides waiting records");
+    assert(readChatSends(viewerId).some(s => s.id === "m-removed"), "record stays in storage for later");
+    assert(sentCalls.length === 0, "removed peer never posts");
+  } finally {
+    await harness.unmount();
+    resetRemoteChatStatus();
+    __setChatSendRepositoryForTest(null);
   }
 });
 

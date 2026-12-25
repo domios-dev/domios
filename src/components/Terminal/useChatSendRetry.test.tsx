@@ -9,11 +9,9 @@ import { AUTO_RESEND_WINDOW_MS, MAX_AUTO_RESEND_ATTEMPTS } from "./chatAutoResen
 import { canAutoResend, deliveryPresentation, deliveryState, isWaitingForRemotePeer } from "./chatDeliveryModel";
 import { MemoryChatSendRepository } from "./chatSendRepository.testSupport";
 import {
-  clearRemoteSendPreparing,
   deleteTrackedChatMessage,
-  holdChatSendAdmission,
+  executeRemoteOrderedSend,
   parkRemoteWaitingSend,
-  reserveRemoteSendSlot,
   waitStateForRemoteSend,
   type ChatSendStatus,
 } from "./chatSendStatus";
@@ -32,6 +30,7 @@ import {
   observeDeliveryStatus,
   readChatSends,
   recordRemoteChatSendFailure,
+  removeChatSend,
   useChatSendSnapshot,
 } from "./chatSendStore";
 import { useChatSendRetry, type AutoResendScheduler } from "./useChatSendRetry";
@@ -523,7 +522,7 @@ test("remote sends parked while reconnecting or offline flush once in order on r
   }
 });
 
-test("remote flush serializes across windows via Web Lock, falls back to owning window without locks, and respects upload/claimed barriers", async () => {
+test("remote flush serializes across windows via Web Lock, falls back to owning window without locks, and routes explicit sends through the same lock + repository refresh", async () => {
   resetRemoteChatStatus();
   const tabId = remoteTabId;
   const repo = new MemoryChatSendRepository();
@@ -594,32 +593,113 @@ test("remote flush serializes across windows via Web Lock, falls back to owning 
     });
     await act(async () => { for (let i = 0; i < 12; i += 1) await Promise.resolve(); });
     assert.deepEqual(sent, ["tok-restored"], "repository sync inside Web Lock prevents duplicate send");
-
-    // 3. Queue slot reserved before upload blocks a later send; failed upload settles head and frees the queue.
-    let releaseUpload!: () => void;
-    await act(async () => {
-      addChatSend(tabId, { id: "m-up", correlationId: "tok-up", content: "uploading", sentAtMs: T0 + 10 });
-      releaseUpload = holdChatSendAdmission(tabId, "tok-up");
-      reserveRemoteSendSlot(tabId, "m-up", remoteAuth, true);
-      addChatSend(tabId, { id: "m-after", correlationId: "tok-after", content: "after upload", sentAtMs: T0 + 11 });
-      assert.equal(waitStateForRemoteSend(tabId, null, "m-after", remoteAuth), "reconnecting", "later send sees uploading barrier");
-      parkRemoteWaitingSend(tabId, "tok-after", "reconnecting", remoteAuth);
-    });
-    await act(async () => { for (let i = 0; i < 12; i += 1) await Promise.resolve(); });
-    assert.deepEqual(sent, ["tok-restored"], "later send stays parked behind uploading head");
-
-    // Upload fails -> settles as failed and immediately frees m-after to flush.
-    await act(async () => {
-      releaseUpload();
-      clearRemoteSendPreparing(tabId, "m-up");
-      failChatSendRequest(tabId, "m-up", "Attachment upload failed");
-    });
-    await act(async () => { for (let i = 0; i < 16; i += 1) await Promise.resolve(); });
-    assert.equal(deliveryState(readChatSends(tabId).find(s => s.id === "m-up")!), "failed");
-    assert.deepEqual(sent, ["tok-restored", "tok-after"], "later send flushes once failed upload settles");
   } finally {
     await winA.unmount();
     await winB.unmount();
+  }
+
+  // 3. Explicit remote send refreshes from repository under the same Web Lock and never jumps ahead of an earlier waiting record in storage.
+  const tabOrder = "mesh:blackstar/tab-order";
+  const orderAuth: RemoteWaitAuthority = { ...remoteAuth, tabId: tabOrder };
+  await repo.persist(tabOrder, undefined, {
+    id: "m-db-first", correlationId: "tok-db-first", content: "earlier from window A", sentAtMs: T0 + 20,
+    remoteFailure: { state: "reconnecting", raw: "reconnecting", at: T0 + 20, neverWritten: true },
+    remoteAuthority: orderAuth,
+  });
+  forgetChatSendsInMemory();
+  // Window B has NOT hydrated m-db-first into memory yet; explicit plain-text send must refresh from repo and park behind it.
+  addChatSend(tabOrder, { id: "m-explicit", correlationId: "tok-explicit", content: "later from window B", sentAtMs: T0 + 21 });
+  const ordered = await executeRemoteOrderedSend({
+    tabId: tabOrder,
+    sendId: "m-explicit",
+    content: "later from window B",
+    target: { expectedRecipient: recipient },
+    remoteAuthority: orderAuth,
+    hasMedia: false,
+    webLocks: locks,
+  });
+  assert.equal(ordered.kind, "parked", "explicit plain-text send parks behind earlier waiting record from storage");
+  assert.deepEqual(sent, ["tok-restored"], "explicit send did not jump ahead of earlier waiting record");
+
+  // Media send seeing an earlier waiting record is blocked instead of parked or sent out of order.
+  addChatSend(tabOrder, { id: "m-media", correlationId: "tok-media", content: "image", sentAtMs: T0 + 22 });
+  const mediaOutcome = await executeRemoteOrderedSend({
+    tabId: tabOrder,
+    sendId: "m-media",
+    content: "image",
+    target: { expectedRecipient: recipient },
+    remoteAuthority: orderAuth,
+    hasMedia: true,
+    webLocks: locks,
+  });
+  assert.equal(mediaOutcome.kind, "blocked_media", "media send never parks or jumps ahead of waiting text");
+  removeChatSend(tabOrder, "m-media");
+
+  // Now flusher recovers tabOrder and sends m-db-first followed by m-explicit in strict FIFO order.
+  const orderWin = makeHarness(tabOrder, scheduler, { enabled: true, remoteFlushReady: true, remoteAuthority: orderAuth, webLocks: locks });
+  try {
+    await orderWin.mount();
+    await act(async () => { await ensureChatSendTabHydrated(tabOrder); });
+    await act(async () => { for (let i = 0; i < 20; i += 1) await Promise.resolve(); });
+    assert.deepEqual(sent, ["tok-restored", "tok-db-first", "tok-explicit"], "earlier waiting record and explicit follow-up flush in exact order");
+  } finally {
+    await orderWin.unmount();
+    resetRemoteChatStatus();
+    __setInvokeForTest(null);
+    __setChatSendClockForTest(null);
+    __setChatSendRepositoryForTest(null);
+  }
+});
+
+test("identity change right before POST aborts flush without posting and settles or restores cleanly", async () => {
+  resetRemoteChatStatus();
+  const tabId = remoteTabId;
+  const repo = new MemoryChatSendRepository();
+  __setChatSendRepositoryForTest(repo);
+  __setChatSendClockForTest(() => T0 + 100);
+  const scheduler = createManualScheduler();
+  const sent: string[] = [];
+  __setInvokeForTest(async <T,>(command: string, args?: Record<string, unknown>) => {
+    if (command === "chat_send_text") {
+      sent.push(String(args?.clientToken ?? ""));
+      return { tab_id: "tab-1", send_id: "tx-unexpected", correlationId: String(args?.clientToken ?? ""), state: "written", error: null, ledger_id: "ledger", sequence: 1, retained_from: 1 } as T;
+    }
+    return [] as T;
+  });
+
+  const locks = createTestWebLocks();
+  const harness = makeHarness(tabId, scheduler, { enabled: true, remoteFlushReady: false, remoteAuthority: remoteAuth, webLocks: locks });
+  try {
+    await harness.mount();
+    await act(async () => { await ensureChatSendTabHydrated(tabId); });
+    await act(async () => {
+      addChatSend(tabId, { id: "m-race", correlationId: "tok-race", content: "race text", sentAtMs: T0 });
+      parkRemoteWaitingSend(tabId, "tok-race", "reconnecting", remoteAuth);
+    });
+
+    // Pause durable persistence right after beginChatSendRetry marks the record as sending, then change session identity before POST.
+    let releasePersist!: () => void;
+    repo.persistGate = new Promise<void>(resolve => { releasePersist = resolve; });
+    await harness.update({ remoteFlushReady: true });
+    await act(async () => { for (let i = 0; i < 4; i += 1) await Promise.resolve(); });
+    assert.equal(sent.length, 0, "no POST before durable persist completes");
+
+    // Identity changes while flush is awaiting persistence, right before POST!
+    const changedAuth: RemoteWaitAuthority = { ...remoteAuth, sessionId: "sess-rotated", bindingNonce: "nonce-rotated" };
+    await harness.update({ remoteFlushReady: true, remotePeerOnline: true, remoteAuthority: changedAuth });
+    repo.persistGate = null;
+    await act(async () => {
+      releasePersist();
+      for (let i = 0; i < 16; i += 1) await Promise.resolve();
+    });
+
+    assert.equal(sent.length, 0, "identity change immediately before POST aborts without posting");
+    const settled = readChatSends(tabId).find(s => s.id === "m-race")!;
+    assert.equal(deliveryState(settled), "failed");
+    assert.equal(settled.requestError, REMOTE_CHAT_CHANGED_ERROR);
+  } finally {
+    repo.persistGate = null;
+    await harness.unmount();
     resetRemoteChatStatus();
     __setInvokeForTest(null);
     __setChatSendClockForTest(null);

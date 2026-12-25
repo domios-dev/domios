@@ -59,7 +59,7 @@ const FAILURE_COPY: Record<string, string> = {
   [NO_ADMISSION_FAILURE_REASON]: NO_ADMISSION_FAILURE_REASON,
   "No message was sent because the prepared message is empty.": msg("No message was sent because the prepared message is empty."),
   [DEFAULT_AUTH_BLOCKED_MESSAGE]: DEFAULT_AUTH_BLOCKED_MESSAGE,
-  [REMOTE_CHAT_CHANGED_ERROR]: REMOTE_CHAT_CHANGED_ERROR,
+  [REMOTE_CHAT_CHANGED_ERROR]: msg("Not sent: the chat has changed since"),
 };
 
 const RAW_TRANSPORT_PATTERN = /\/api\/|\bHTTP\s+\d{3}\b|^\s*\{/;

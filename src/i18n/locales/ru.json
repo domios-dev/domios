@@ -1853,6 +1853,7 @@
     "File sync": "Синхронизация файлов",
     "Files": "Файлы",
     "Files and docs": "Файлы и документы",
+    "Files can be sent when {machine} is back": "Файлы можно будет отправить, когда {machine} снова подключится",
     "Files can be up to {size} each.": "Размер каждого файла не должен превышать {size}.",
     "Files from {name} are blocked.": "Файлы от {name} заблокированы.",
     "Files per day from this friend": "Файлы в день от этого контакта",

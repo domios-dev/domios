@@ -36,7 +36,7 @@ export interface ChatSendTarget {
 export type RemotePeerWaitState = "reconnecting" | "offline" | "unreachable";
 
 export type DeliverySend = ChatSend & { target?: ChatSendTarget; localAttempt?: { ptyId: string; bindingNonce: string }; droppedUploads?: string[]; dismissed?: boolean; status?: ChatSendStatus; requestFailed?: boolean; requestError?: string; requestUncertain?: boolean; requestHadResponse?: boolean; admissionSettled?: boolean; draft?: DeliveryDraft;
-  wasHeld?: boolean; queueEdit?: { version: number; appended: string }; remoteFailure?: RemoteChatFailure & { state: RemoteChatState | "reconnecting" }; remoteAuthority?: RemoteWaitAuthority; remotePreparing?: boolean;
+  wasHeld?: boolean; queueEdit?: { version: number; appended: string }; remoteFailure?: RemoteChatFailure & { state: RemoteChatState | "reconnecting" }; remoteAuthority?: RemoteWaitAuthority;
   /** True once the host wrote this send as the active turn's own prompt (not queued inside an earlier turn). */
   startedTurn?: boolean;
   /** True when this send was promoted by Stop to run as the next turn. */

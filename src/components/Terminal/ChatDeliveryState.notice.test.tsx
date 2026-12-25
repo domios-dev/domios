@@ -367,7 +367,7 @@ test("waiting remote message settled after chat change shows Copy and Send here"
       onSendHere={() => { sentHere += 1; }}
     />,
   ));
-  assert.equal(host.querySelector("span")?.textContent, REMOTE_CHAT_CHANGED_ERROR);
+  assert.equal(host.querySelector("span")?.textContent, "Not sent: the chat has changed since");
   const buttons = [...host.querySelectorAll<HTMLButtonElement>("button")];
   assert.deepEqual(buttons.map(button => button.textContent), ["Copy", "Send here"]);
   await act(async () => buttons[0].click());

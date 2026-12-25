@@ -264,3 +264,54 @@ it("transfers remote pasted attachment tags once and keeps viewer-local paths ou
     host.remove();
   }
 });
+
+it("keeps files in the composer untouched with one quiet line while a remote computer is offline or reconnecting", async () => {
+  const tabId = "mesh:blackstar/files-offline";
+  uploads.store = async () => "/var/folders/temp/shot.png";
+  const sent: string[] = [];
+  const optimistic: string[] = [];
+  __setInvokeForTest(async <T,>(command: string, args?: Record<string, unknown>): Promise<T> => {
+    if (command === "chat_send_text") {
+      sent.push(String(args?.text ?? ""));
+      return { tab_id: tabId, send_id: "s1", correlationId: String(args?.clientToken), state: "delivered", error: null, ledger_id: "l", sequence: 1, retained_from: 0 } as T;
+    }
+    if (["chat_send_status", "chat_send_dismissals", "delayed_send_list", "cron_list", "list_agent_providers"].includes(command)) return [] as T;
+    return { items: [], receiverTargets: {} } as T;
+  });
+  __setListenForTest(async () => () => {});
+  const state = {
+    workspaces: [],
+    tabs: { [tabId]: { id: tabId, pty_id: null, tab_type: "Terminal", title: "Remote", cwd: null } },
+    teams: [], notifications: [], tabStatuses: {}, toasts: [], activeTabIds: {}, generation: 1, pendingCloses: [],
+    active_workspace_id: null, focused_tab_id: null,
+  } as ExtendedState;
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  const store = createMuxStateStore(() => state);
+  const notice = "Files can be sent when Blackstar is back";
+  try {
+    await act(async () => root.render(
+      <DraftStorageFixture><MuxStateStoreContext.Provider value={store}><>
+        <ChatComposer tabId={tabId} tabProvider={null} pendingPrompt={null}
+          remoteWaitState="offline" remoteFilesWaitNotice={notice}
+          attachments={["/tmp/report.pdf"]} addAttachments={() => {}} removeAttachment={() => {}} clearAttachments={() => {}}
+          handlePasteEvent={() => {}} onWillSendMessage={() => {}}
+          addOptimistic={(content) => { optimistic.push(content); return "opt-1"; }}
+          updateOptimistic={() => {}} observeChatSendStatus={() => {}} showComposerError={() => {}} />
+      </></MuxStateStoreContext.Provider></DraftStorageFixture>,
+    ));
+    const editor = host.querySelector<HTMLTextAreaElement>('[data-testid="chat-composer"]')!;
+    await act(async () => {
+      editor.value = "check this file";
+      editor.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(host.textContent).toContain(notice);
+    await act(async () => { editor.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true })); });
+    expect(sent).toHaveLength(0);
+    expect(optimistic).toHaveLength(0);
+    expect(editor.value).toBe("check this file");
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
