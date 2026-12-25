@@ -52,6 +52,7 @@ import {
   type ChatSessionDiagnosticSink,
 } from "./chatSessionDiagnostics";
 import {
+  carryPendingArchivedWindow,
   commitTranscriptBatch,
   commitTranscriptReplay,
   forgetTranscriptWindowCursor,
@@ -216,6 +217,7 @@ export function useChatSession({
   const retainWindow = active || (retainAttachment && activatedRef.current);
   const attachmentActive = retainWindow && !pauseAttachment;
   const windowKey = transcriptWindowKey(tabId, agentSessionId);
+  carryPendingArchivedWindow(tabId, agentSessionId, sessionBindingNonce);
   const { transcript, anchorKey, snapshotBinding } = useTranscriptWindow(windowKey, live, retainWindow);
   const hasHeldWindow = (key: string, nonce: string | null | undefined) =>
     hasHeldSnapshotBinding(readTranscriptWindow(key).snapshotBinding, key, nonce);

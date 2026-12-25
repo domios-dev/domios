@@ -110,7 +110,7 @@ describe("useChatSession pending and short-segment archived history", () => {
             offset_kind: "bytes",
             pending: true,
             source_session_id: null,
-            session_binding_nonce: null,
+            session_binding_nonce: "codex-nonce",
             subscription_id: String(args?.subscriptionId ?? "sub-pending"),
             messages: [],
             archived_messages: [gapOlder, prevRow, prevBoundary("")],
@@ -175,7 +175,7 @@ describe("useChatSession pending and short-segment archived history", () => {
     //    Synthetic system/provider_handoff boundaries stay suppressed by chatEnrichment (the real
     //    continuation divider is the bound session's user/provider-handoff row).
     await act(async () => {
-      root!.render(createElement(Harness, { sessionId: null, nonce: null }));
+      root!.render(createElement(Harness, { sessionId: null, nonce: "codex-nonce" }));
     });
     await act(async () => { await Promise.resolve(); });
 
@@ -189,7 +189,7 @@ describe("useChatSession pending and short-segment archived history", () => {
     const pendingAuthority = readTranscriptWindow(transcriptWindowKey(tabId, null)).transcript.authority;
     const pendingHasHeldWindow = pendingAuthority != null
       && pendingAuthority.sourceSessionId === null
-      && pendingAuthority.sessionBindingNonce === null;
+      && pendingAuthority.sessionBindingNonce === "codex-nonce";
     expect(pendingHasHeldWindow).toBe(true);
     const pendingSetupView = chatBodyView({
       hasTranscript: true,
@@ -251,5 +251,203 @@ describe("useChatSession pending and short-segment archived history", () => {
       codexHandoff.id,
     ]);
     expect(latest.committedRows.map((row) => row.id)).not.toContain(gapPrevBare.id);
+  });
+
+  it("carries pending archived rows across same-tab same-nonce null-to-session bind without blinking, and never across foreign nonces or rollback", async () => {
+    __setChatSendRepositoryForTest(new MemoryChatSendRepository());
+    __setListenForTest(async () => () => {});
+
+    const tabId = "switch-carry-tab";
+    const otherTabId = "switch-other-tab";
+    const gapOlder = archivedGap("0:older");
+    const oldRow: NormalizedChatMessage = {
+      id: "old-live-0",
+      sourceSessionId: "old-session",
+      type: "user",
+      content: "OLD-LIVE-SESSION-ROW",
+      seq: 0,
+    };
+    const prevRow: NormalizedChatMessage = {
+      id: "provider-session:1:prev:u-0",
+      sourceSessionId: "codex-prev",
+      type: "user",
+      content: "ARCHIVED-BEFORE-OPENCODE",
+      seq: 0,
+    };
+    const prevBoundary = (nextSession: string): NormalizedChatMessage => ({
+      id: `session-boundary:1:prev:${nextSession}`,
+      type: "system",
+      systemSubtype: "provider_handoff",
+      content: "Provider handoff.",
+      seq: 1,
+    });
+    const boundHandoff: NormalizedChatMessage = {
+      id: "opencode-handoff-0",
+      sourceSessionId: "opencode-s1",
+      type: "user",
+      inboundKind: "system",
+      fromContext: "provider-handoff",
+      fromLabel: "OpenCode",
+      content: "Continued in OpenCode",
+      seq: 0,
+    };
+
+    let resolveBoundStart: ((value: ChatStartResult) => void) | null = null;
+    __setInvokeForTest(async <T,>(command: string, args?: Record<string, unknown>) => {
+      if (command === "chat_start") {
+        const reqTab = String(args?.tabId ?? "");
+        const reqSession = args?.agentSessionId as string | null;
+        if (reqTab === tabId && reqSession === "old-session") {
+          const res: ChatStartResult = {
+            kind: "snapshot",
+            text: "",
+            offset: 1,
+            start_offset: 0,
+            offset_kind: "items",
+            pending: false,
+            source_session_id: "old-session",
+            session_binding_nonce: "old-nonce",
+            subscription_id: String(args?.subscriptionId ?? "sub-old"),
+            messages: [oldRow],
+            archived_messages: [],
+          };
+          return res as T;
+        }
+        if (reqTab === tabId && reqSession == null) {
+          const res: ChatStartResult = {
+            kind: "snapshot",
+            text: "",
+            offset: 0,
+            start_offset: 0,
+            offset_kind: "bytes",
+            pending: true,
+            source_session_id: null,
+            session_binding_nonce: "target-nonce",
+            subscription_id: String(args?.subscriptionId ?? "sub-pending"),
+            messages: [],
+            archived_messages: [gapOlder, prevRow, prevBoundary("")],
+          };
+          return res as T;
+        }
+        if (reqTab === tabId && reqSession === "opencode-s1") {
+          return await new Promise<ChatStartResult>((resolve) => {
+            resolveBoundStart = resolve;
+          }) as T;
+        }
+        return await new Promise<ChatStartResult>(() => {}) as T;
+      }
+      if (command === "chat_send_status" || command === "chat_send_dismissals") return [] as T;
+      return {} as T;
+    });
+
+    let latest!: ReturnType<typeof useChatSession>;
+    function Harness({
+      currentTabId,
+      sessionId,
+      nonce,
+    }: {
+      currentTabId: string;
+      sessionId: string | null;
+      nonce: string | null;
+    }) {
+      latest = useChatSession({
+        tabId: currentTabId,
+        agentSessionId: sessionId,
+        sessionBindingNonce: nonce,
+        active: true,
+        allowUnboundAuthority: true,
+      });
+      return createElement("div", null, latest.enrichedMessages.length);
+    }
+
+    const host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+
+    // 1. Original session is attached before the switch begins.
+    await act(async () => {
+      root!.render(createElement(Harness, { currentTabId: tabId, sessionId: "old-session", nonce: "old-nonce" }));
+    });
+    await act(async () => { await Promise.resolve(); });
+    expect(latest.enrichedMessages.map(({ msg }) => msg.id)).toEqual([oldRow.id]);
+
+    // 2. Switch reserves target-nonce (unbound session = null); pending chat_start loads archived rows.
+    await act(async () => {
+      root!.render(createElement(Harness, { currentTabId: tabId, sessionId: null, nonce: "target-nonce" }));
+    });
+    await act(async () => { await Promise.resolve(); });
+    expect(latest.attachmentState).toBe("awaiting_store");
+    expect(latest.enrichedMessages.map(({ msg }) => msg.id)).toEqual([prevRow.id]);
+
+    // 3. Target binds opencode-s1 with the SAME target-nonce while its chat_start is STILL IN FLIGHT.
+    //    Archived rows must stay visible immediately with held-window authority (no blank frame).
+    await act(async () => {
+      root!.render(createElement(Harness, { currentTabId: tabId, sessionId: "opencode-s1", nonce: "target-nonce" }));
+    });
+    const inFlightAuthority = readTranscriptWindow(transcriptWindowKey(tabId, "opencode-s1")).transcript.authority;
+    const inFlightHasHeldWindow = inFlightAuthority != null
+      && inFlightAuthority.sourceSessionId === "opencode-s1"
+      && inFlightAuthority.sessionBindingNonce === "target-nonce";
+    expect(inFlightHasHeldWindow).toBe(true);
+    expect(latest.enrichedMessages.map(({ msg }) => msg.id)).toEqual([prevRow.id]);
+    const inFlightSetupView = chatBodyView({
+      hasTranscript: true,
+      hasHeldWindow: inFlightHasHeldWindow,
+      snapshotReady: latest.snapshotReady,
+      chatLoading: true,
+      unavailable: null,
+      bootView: { kind: "starting", label: "Starting" },
+    });
+    expect(inFlightSetupView).toEqual(CHAT_BODY_NONE);
+    expect(
+      latest.enrichedMessages.every(({ msg }) => chatRowVisible(msg, {
+        setupView: inFlightSetupView,
+        snapshotReady: latest.snapshotReady,
+        hasHeldWindow: inFlightHasHeldWindow,
+        attachmentState: latest.attachmentState,
+        preSnapshotSends: [],
+      })),
+    ).toBe(true);
+
+    // 4. Once the bound chat_start resolves, rows merge in order with no duplicates or stale unbound boundary.
+    await act(async () => {
+      resolveBoundStart!({
+        kind: "snapshot",
+        text: "",
+        offset: 1,
+        start_offset: 0,
+        offset_kind: "items",
+        pending: false,
+        source_session_id: "opencode-s1",
+        session_binding_nonce: "target-nonce",
+        subscription_id: "sub-opencode",
+        messages: [boundHandoff],
+        archived_messages: [gapOlder, prevRow, prevBoundary("opencode-s1")],
+      });
+      await Promise.resolve();
+    });
+    expect(latest.attachmentState).toBe("attached");
+    expect(latest.enrichedMessages.map(({ msg }) => msg.id)).toEqual([prevRow.id, boundHandoff.id]);
+    expect(latest.committedRows.map((row) => row.id)).not.toContain(prevBoundary("").id);
+    expect(latest.committedRows.map((row) => row.id)).toContain(prevBoundary("opencode-s1").id);
+
+    // 5. Foreign nonce on the same tab (and another tab with the same nonce) NEVER inherits pending rows.
+    await act(async () => {
+      root!.render(createElement(Harness, { currentTabId: tabId, sessionId: "foreign-session", nonce: "other-nonce" }));
+    });
+    expect(readTranscriptWindow(transcriptWindowKey(tabId, "foreign-session")).transcript.authority).toBeNull();
+    expect(latest.enrichedMessages).toEqual([]);
+
+    await act(async () => {
+      root!.render(createElement(Harness, { currentTabId: otherTabId, sessionId: "other-session", nonce: "target-nonce" }));
+    });
+    expect(readTranscriptWindow(transcriptWindowKey(otherTabId, "other-session")).transcript.authority).toBeNull();
+    expect(latest.enrichedMessages).toEqual([]);
+
+    // 6. Rollback back to (old-session, old-nonce) restores the original chat untouched.
+    await act(async () => {
+      root!.render(createElement(Harness, { currentTabId: tabId, sessionId: "old-session", nonce: "old-nonce" }));
+    });
+    expect(latest.enrichedMessages.map(({ msg }) => msg.id)).toEqual([oldRow.id]);
   });
 });

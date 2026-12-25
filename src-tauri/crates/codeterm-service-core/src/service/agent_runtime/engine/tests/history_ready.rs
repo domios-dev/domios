@@ -997,3 +997,61 @@ fn local_resume_completes_without_rpc_and_refuses_foreign_or_retired_binding() {
         .await;
     });
 }
+
+#[test]
+fn reserve_switch_launch_publishes_target_binding_nonce_and_archives_before_target_launch() {
+    use crate::service::messenger::switch_handoff::{launch_authority, with_switch_launch};
+    let (fixture, id, _peer, _cleanup) =
+        runtime_fixture_without_remote_history(RUNTIME_FIXTURE_SOURCE);
+    let expected = {
+        let mut mux = fixture.service.mux.write();
+        let tab = mux.get_tab_mut(&id).unwrap();
+        let cwd = tab.cwd.clone().unwrap_or_default();
+        tab.archive_provider_handoff(
+            "previous-provider",
+            &cwd,
+            "previous-session",
+            crate::multiplexer::types::ContextEpochTransport::ChatBackend,
+        );
+        tab.agent_session_id = None;
+        tab.session_binding_nonce = None;
+        tab.reported_session_binding_nonce = None;
+        tab.agent_booting = true;
+        if let crate::multiplexer::types::TabBacking::ChatBackend { session_id, .. } =
+            &mut tab.backing
+        {
+            session_id.clear();
+        }
+        tab.clone()
+    };
+    let (published_tx, published_rx) = std::sync::mpsc::channel();
+    let observed_tab_id = id.clone();
+    let observed_service = fixture.service.clone();
+    let listener = fixture.ui.listen("mux-state-changed", move |_| {
+        let snapshot: serde_json::Value =
+            serde_json::from_slice(&observed_service.published_mux_state()).unwrap();
+        if let Some(tab) = snapshot["tabs"].get(&observed_tab_id) {
+            if tab["session_binding_nonce"].is_string() && tab["agent_session_id"].is_null() {
+                let _ = published_tx.send(tab.clone());
+            }
+        }
+    });
+    let nonce = with_switch_launch(&fixture.service, &expected, || {
+        let authority = launch_authority(&fixture.service, &id).unwrap();
+        reserve_switch_launch(&fixture.service, &authority)
+    })
+    .unwrap();
+    let published = published_rx.recv_timeout(Duration::from_secs(10));
+    fixture.ui.unlisten(listener);
+    let published =
+        published.expect("reserve_switch_launch publishes target binding nonce before launch");
+    assert_eq!(published["session_binding_nonce"], serde_json::json!(nonce));
+    assert!(published["agent_session_id"].is_null());
+    assert_eq!(published["agent_booting"], serde_json::json!(true));
+    assert_eq!(
+        published["context_epoch_archives"]
+            .as_array()
+            .map(Vec::len),
+        Some(1)
+    );
+}
