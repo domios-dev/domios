@@ -41,7 +41,7 @@ import { runComposerCommand } from "./composerCommand";
 import { COMPOSER_MIN_HEIGHT, COMPOSER_MAX_HEIGHT } from "./composerAutosize";
 import { ComposerExpandHandle, ExpandedComposer } from "./ExpandedComposer";
 import { beginComposition, createCompositionGate, endComposition, isImeKeyEvent } from "./composerComposition";
-import { holdChatSendAdmission, sendTrackedChatMessage, type ChatSendStatus } from "./chatSendStatus";
+import { holdChatSendAdmission, parkRemoteWaitingSend, sendTrackedChatMessage, waitStateForRemoteSend, type ChatSendStatus } from "./chatSendStatus";
 import { failChatSendRequest, readChatSends, removeChatSend, setChatSendDraft } from "./chatSendStore";
 import { prepareChatDelivery } from "./chatDeliveryPreparation";
 import { attachmentHostTarget, composeAttachmentDraft, remoteOptimisticContent } from "./meshAttachmentHandoff";
@@ -122,7 +122,7 @@ function ChatComposerImpl({
   sessionIntent,
   contextSlot = null,
   isActive = true,
-  sendUnavailableReason,
+  sendUnavailableReason, remoteWaitState,
   queueItems,
   queueEditable = false,
 }: {
@@ -132,7 +132,7 @@ function ChatComposerImpl({
    *  When false, refocusComposer is a no-op — prevents background tabs
    *  from stealing focus after an async send completes. */
   isActive?: boolean;
-  sendUnavailableReason?: string | null;
+  sendUnavailableReason?: string | null; remoteWaitState?: import("./chatDeliveryModel").RemotePeerWaitState | null;
   pendingPrompt: PendingPrompt | null;
   attachments: string[];
   addAttachments: (paths: string[]) => void;
@@ -675,6 +675,8 @@ function ChatComposerImpl({
       const readyDraft = { ...deliveryDraft, ...resolved, voiceTranscribing: false };
       setChatSendDraft(tabId, optimisticId, readyDraft);
       prewriteRefusal.trackReady(optimisticId, serializeCapsuleDraft(resolved.text, resolved.capsules));
+      const waitState = waitStateForRemoteSend(tabId, remoteWaitState);
+      if (waitState) { updateOptimistic(optimisticId, recordedVoiceAttachments.length > 0 ? voicePendingContent : remoteOptimisticContent(resolved.text, resolved.capsules, allAttachments, quoted, keepReplyInline)); parkRemoteWaitingSend(tabId, optimisticId, waitState); recall.remember(portable); releaseAdmission(); pendingDraftsRef.current.delete(dupKey); refocusComposer(); return; }
       composed = await prepareChatDelivery(tabId, { ...send, draft: readyDraft }, expandDsTasks);
       if (!composed.trim()) {
         releaseAdmission();
@@ -1194,5 +1196,5 @@ export const ChatComposer = memo(ChatComposerImpl, (a, b) =>
   && a.queueItems === b.queueItems
   && a.queueEditable === b.queueEditable
   && a.isActive === b.isActive
-  && a.sendUnavailableReason === b.sendUnavailableReason
+  && a.sendUnavailableReason === b.sendUnavailableReason && a.remoteWaitState === b.remoteWaitState
 );

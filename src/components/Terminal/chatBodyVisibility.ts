@@ -1,7 +1,7 @@
 import { msg } from "../../i18n";
 import type { NormalizedChatMessage } from "@codeterm/chat-core";
 import type { ChatAttachmentState, ChatUnavailableReason } from "./chatSessionAuthority";
-import { QUEUED_IN_TURN, deliveryState, waitsOnHost, type DeliverySend, type HostSendLedger } from "./chatDeliveryModel";
+import { QUEUED_IN_TURN, deliveryState, isWaitingForRemotePeer, waitsOnHost, type DeliverySend, type HostSendLedger } from "./chatDeliveryModel";
 import { isLocalSendRow } from "./firstTurnLocalRows";
 import { placeOutboundReports, type OutboundReportPlacement } from "./outboundReportPlacement";
 
@@ -95,7 +95,7 @@ function isActiveHostQueue(send: DeliverySend, ledger?: HostSendLedger): boolean
 
 function waitsForTranscript(send: DeliverySend, ledger?: HostSendLedger): boolean {
   if (!send.restored) return false;
-  return !isActiveHostQueue(send, ledger);
+  return !isActiveHostQueue(send, ledger) && !isWaitingForRemotePeer(send);
 }
 
 export function preSnapshotDeliverySends(facts: PreSnapshotDelivery): readonly DeliverySend[] {

@@ -388,7 +388,7 @@ function TabSessionChatBody({
   const autoResendEnabled = !readOnly && !closedChatReadOnly && !runtimeFailed && !signInState
     && !authBlockedState && !accessRecovery && !showRemoteState && !remoteChat.blocked && sendHydration === "ready";
   const retryChatDelivery = useChatSendRetry({
-    tabId, sends: deliverySends, hydration: sendHydration, autoResendEnabled, currentRecipient, lastStopAt,
+    tabId, sends: deliverySends, hydration: sendHydration, autoResendEnabled, remoteFlushReady: remoteChat.canFlushWaiting && !readOnly && !closedChatReadOnly && sendHydration === "ready", currentRecipient, lastStopAt,
     recoveryBlocksSend, captureEchoBoundary, expandDeliveryTasks, observeChatSendStatus,
   });
   const remoteChatReconnecting = remoteChat.connectionState === "reconnecting";
@@ -891,13 +891,13 @@ function TabSessionChatBody({
     forkFrom,
     revertTo,
     forkMode: usesAssistantCursorFork ? "assistant-cursor" : "turn",
-    expectedSessionId: agentSessionId, agentName: plainProviderName,
+    expectedSessionId: agentSessionId, agentName: plainProviderName, remoteMachine: remoteChat.peerId ? remoteChat.machine : undefined, remoteConnectionState: remoteChat.peerId ? remoteChat.connectionState : undefined,
     onContinueTurn: readOnly || authBlocked ? undefined : continueTurn, onSendText: readOnly || authBlocked ? undefined : resendRecovery,
     onRunCommand: readOnly || remoteChat.peerId || !workspaceId ? undefined : runCommand,
   }), [tabId, promptAnswers, uiFontScale, answeredInteractiveIds, messageSelection.rowHandlers, handleContentLayout, resolveTabName,
     resolvePeerName, onOpenPlan, resolvePlanRef, handleAnswerInteractive, handleRerunShellCommand, handleStopReminder, openJobs,
     onOpenTerminalFallback, handleJumpToShellCommand, resolveFocusTab, jumpToQuoted, revealNeighborMessage, answerNotification, deleteSend, retryChatDelivery,
-    forkFrom, revertTo, usesAssistantCursorFork, agentSessionId, plainProviderName, continueTurn, resendRecovery, readOnly, authBlocked, remoteChat.peerId, workspaceId, runCommand]);
+    forkFrom, revertTo, usesAssistantCursorFork, agentSessionId, plainProviderName, continueTurn, resendRecovery, readOnly, authBlocked, remoteChat.peerId, remoteChat.machine, remoteChat.connectionState, workspaceId, runCommand]);
 
   const handleScrollToLatestClick = useLatestCallback(() => {
     showLatest();
@@ -998,7 +998,7 @@ function TabSessionChatBody({
                 handlePasteEvent={pasteIntoComposer} inlineAttachmentSink={inlineSinkRef} pluginError={composerPluginError} sessionIntent={sessionIntent}
                 contextSlot={contextSlot} queueItems={sendFeedback.items} queueEditable={queueEditable} onWillSendMessage={willSendMessage}
                 addOptimistic={addOptimistic} updateOptimistic={updateOptimistic} observeChatSendStatus={observeChatSendStatus}
-                showComposerError={showComposerError} onSendAccepted={composerErrorNotice.sent} accountRecheckKey={accountRecheckKey} sendUnavailableReason={composerUnavailableReason} />
+                showComposerError={showComposerError} onSendAccepted={composerErrorNotice.sent} accountRecheckKey={accountRecheckKey} sendUnavailableReason={composerUnavailableReason} remoteWaitState={remoteChat.waitState} />
             </ComposerToolbarProvider>}
           </>
         )}
@@ -1008,7 +1008,7 @@ function TabSessionChatBody({
     handleStopAgent, inputStatus, pendingThreadRevertTurn, runThreadHistory, conciergeHint, toolbarLabel, toolbarOnStop, questionOpen, queuedSendCount,
     ptyComposerPlaceholder, signInState, isActive, pendingPrompt, awaitingFirstRunChoice, dockPrompt, readOnly, answerDocked, attachments, addAttachments,
     removeAttachment, clearAttachments, pasteIntoComposer, inlineSinkRef, composerPluginError, sessionIntent, contextSlot, willSendMessage,
-    addOptimistic, updateOptimistic, observeChatSendStatus, showComposerError, composerErrorNotice, accountRecheckKey, composerUnavailableReason]);
+    addOptimistic, updateOptimistic, observeChatSendStatus, showComposerError, composerErrorNotice, accountRecheckKey, composerUnavailableReason, remoteChat.waitState]);
   return (
     <ChatHighlightBudgetProvider>
     <ChildTranscriptScope tabId={tabId} authority={childTranscriptAuthority}>

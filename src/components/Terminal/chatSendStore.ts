@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import type { ChatSend, NormalizedChatMessage, SendEcho } from "@codeterm/chat-core";
-import { applyDeliveryStatus, canAutoResend, canRetryChatSend, canDeleteChatSend, canDismissSettledChatSend, chatSendFailureReason, deliveryState, reconcileDeliveryStatusesModel, reconcileAdmissionEvidence, unownedHeldSends, type AdmissionEvidence, type DeliveryDraft, type DeliverySend } from "./chatDeliveryModel";
+import { applyDeliveryStatus, canAutoResend, canRetryChatSend, canDeleteChatSend, canDismissSettledChatSend, chatSendFailureReason, deliveryState, isRemotePeerWaitFailure, reconcileDeliveryStatusesModel, reconcileAdmissionEvidence, unownedHeldSends, type AdmissionEvidence, type DeliveryDraft, type DeliverySend } from "./chatDeliveryModel";
 import type { ChatSendStatus } from "./chatSendStatus";
 import { authoredCause } from "../../lib/describeError";
 import { formatPrewriteAuthRefusal, isProvenPrewriteAuthRefusal } from "./prewriteAuthRefusal";
@@ -599,8 +599,9 @@ export function reconcileChatSendAdmission(tabId: string, correlationId: string,
 
 export function recordRemoteChatSendFailure(tabId: string, correlationId: string, failure: NonNullable<DeliverySend["remoteFailure"]>): void {
   const current = readChatSends(tabId);
+  const waiting = isRemotePeerWaitFailure(failure);
   const next = current.map(send => send.correlationId === correlationId && !send.status && deliveryState(send) !== "delivered"
-    ? { ...send, remoteFailure: failure, requestFailed: failure.neverWritten === true, requestUncertain: failure.neverWritten !== true,
+    ? { ...send, remoteFailure: failure, requestFailed: failure.neverWritten === true && !waiting, requestUncertain: failure.neverWritten !== true,
         requestError: undefined, admissionSettled: failure.neverWritten === true }
     : send);
   if (next.some((send, index) => send !== current[index])) publish(tabId, next);
@@ -661,6 +662,7 @@ export function beginChatSendRetry(
     retriedAtMs?: number;
     echoBoundary?: DeliverySend["echoBoundary"];
     automatic?: boolean;
+    preserveToken?: boolean;
     target?: DeliverySend["target"];
     currentRecipient?: NonNullable<DeliverySend["target"]>["expectedRecipient"] | null;
     lastStopAt?: number;
@@ -679,7 +681,9 @@ export function beginChatSendRetry(
     })
     : !canRetryChatSend(send)) return;
   // Named after the failed attempt: every window that retries it asks with one token, and the host accepts a token once.
-  const correlationId = `retry:${send.status?.send_id ?? send.correlationId ?? send.id}`;
+  const correlationId = options?.preserveToken && !send.status && send.correlationId
+    ? send.correlationId
+    : `retry:${send.status?.send_id ?? send.correlationId ?? send.id}`;
   const retriedAtMs = Math.max(send.sentAtMs, send.retriedAtMs ?? 0, retryClockMs);
   const retiredSendIds = send.status
     ? [...new Set([...(send.retiredSendIds ?? []), send.status.send_id])]

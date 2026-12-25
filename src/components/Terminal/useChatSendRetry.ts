@@ -1,11 +1,13 @@
 import { useEffect, useReducer, useRef } from "react";
 import { invoke } from "../../lib/bridge";
+import { readRemoteChatStatus } from "../../lib/remoteChatStatus";
+import { parseCompositeTabId } from "../../lib/remoteTabTransport";
 import type { ExpectedChatRecipient } from "../../lib/types";
 import { useLatestCallback } from "../../hooks/useLatestCallback";
 import { autoResendDelayMs, resolveAutoResendTarget } from "./chatAutoResendModel";
-import { canAutoResend, type ChatSendTarget, type DeliverySend } from "./chatDeliveryModel";
+import { canAutoResend, isWaitingForRemotePeer, type ChatSendTarget, type DeliverySend } from "./chatDeliveryModel";
 import { prepareChatDelivery } from "./chatDeliveryPreparation";
-import { holdChatSendAdmission, sendTrackedChatMessage, type ChatSendStatus } from "./chatSendStatus";
+import { holdChatSendAdmission, isRemoteSendFlushActive, sendTrackedChatMessage, setRemoteSendFlushActive, type ChatSendStatus } from "./chatSendStatus";
 import {
   beginChatSendRetry,
   failChatSendRequest,
@@ -27,6 +29,7 @@ interface UseChatSendRetryOptions {
   sends: readonly DeliverySend[];
   hydration: ChatSendHydrationState;
   autoResendEnabled: boolean;
+  remoteFlushReady?: boolean;
   currentRecipient?: ExpectedChatRecipient;
   lastStopAt?: number;
   recoveryBlocksSend: () => boolean;
@@ -43,6 +46,7 @@ export function useChatSendRetry({
   sends,
   hydration,
   autoResendEnabled,
+  remoteFlushReady = false,
   currentRecipient,
   lastStopAt,
   recoveryBlocksSend,
@@ -54,28 +58,34 @@ export function useChatSendRetry({
 }: UseChatSendRetryOptions): (id: string) => Promise<void> {
   const pendingTimersRef = useRef(new Map<string, { key: string; cancel: () => void }>());
   const inFlightRef = useRef(new Set<string>());
+  const activeTabIdRef = useRef(tabId);
+  activeTabIdRef.current = tabId;
+  const mountedRef = useRef(true);
   const [settledSeq, bumpSettled] = useReducer((count: number) => count + 1, 0);
   const latestRecipientRef = useRef(currentRecipient);
   latestRecipientRef.current = currentRecipient;
   const latestEnabledRef = useRef(autoResendEnabled);
   latestEnabledRef.current = autoResendEnabled;
+  const latestRemoteFlushReadyRef = useRef(remoteFlushReady);
+  latestRemoteFlushReadyRef.current = remoteFlushReady;
   const latestLastStopAtRef = useRef(lastStopAt);
   latestLastStopAtRef.current = lastStopAt;
 
   const runRetry = useLatestCallback(async (
     id: string,
-    options?: { automatic?: boolean; target?: ChatSendTarget; currentRecipient?: ExpectedChatRecipient; lastStopAt?: number; retriedAtMs?: number },
-  ) => {
-    if (recoveryBlocksSend() || inFlightRef.current.has(id)) return;
+    options?: { automatic?: boolean; remoteFlush?: boolean; target?: ChatSendTarget; currentRecipient?: ExpectedChatRecipient; lastStopAt?: number; retriedAtMs?: number },
+  ): Promise<"sent" | "failed" | "skipped"> => {
+    if (recoveryBlocksSend() || inFlightRef.current.has(id)) return "skipped";
     const send = beginChatSendRetry(tabId, id, {
       echoBoundary: captureEchoBoundary(),
       automatic: options?.automatic,
+      preserveToken: options?.remoteFlush,
       ...(options?.retriedAtMs !== undefined ? { retriedAtMs: options.retriedAtMs } : {}),
       ...(options && "currentRecipient" in options ? { currentRecipient: options.currentRecipient } : {}),
       ...(options && "lastStopAt" in options ? { lastStopAt: options.lastStopAt } : {}),
       ...(options && "target" in options ? { target: options.target } : {}),
     });
-    if (!send) return;
+    if (!send) return "skipped";
     inFlightRef.current.add(id);
     const token = send.correlationId ?? send.id;
     const releaseAdmission = holdChatSendAdmission(tabId, token);
@@ -92,27 +102,61 @@ export function useChatSendRetry({
       if (voiceRetry && send.draft) setChatSendDraft(tabId, id, { ...send.draft, voiceTranscribing: false });
       failChatSendRequest(tabId, id, error);
       bumpSettled();
-      return;
+      return "failed";
     }
     try {
       if (!recoveryBlocksSend()) {
         const status = await sendTrackedChatMessage(tabId, token, content, send.target);
         inFlightRef.current.delete(id);
         observeChatSendStatus(status);
+        return "sent";
       } else {
         inFlightRef.current.delete(id);
         failChatSendRequest(tabId, id, new Error("Recovered chat is read-only"));
+        return "failed";
       }
     } catch {
       inFlightRef.current.delete(id);
-      void invoke<ChatSendStatus[]>("chat_send_status", { tabId })
-        .then((statuses) => statuses.forEach(observeChatSendStatus)).catch(() => {});
+      if (!parseCompositeTabId(tabId)) {
+        void invoke<ChatSendStatus[]>("chat_send_status", { tabId })
+          .then((statuses) => statuses.forEach(observeChatSendStatus)).catch(() => {});
+      }
+      return "failed";
     } finally {
       releaseAdmission();
       inFlightRef.current.delete(id);
       bumpSettled();
     }
   }, [tabId]);
+
+  const flushWaitingRemoteSends = useLatestCallback(async () => {
+    if (isRemoteSendFlushActive(tabId)) return;
+    setRemoteSendFlushActive(tabId, true);
+    try {
+      const peerId = parseCompositeTabId(tabId)?.peerId;
+      while (mountedRef.current && activeTabIdRef.current === tabId && latestRemoteFlushReadyRef.current && !recoveryBlocksSend()) {
+        if (peerId && readRemoteChatStatus(tabId, peerId).state) break;
+        const next = readChatSends(tabId).find((send) => isWaitingForRemotePeer(send) && !inFlightRef.current.has(send.id));
+        if (!next) break;
+        const resolved = resolveAutoResendTarget(next, latestRecipientRef.current);
+        if (!resolved.allowed) break;
+        const outcome = await runRetry(next.id, {
+          remoteFlush: true,
+          target: resolved.target,
+          retriedAtMs: now(),
+        });
+        if (outcome !== "sent") break;
+      }
+    } finally {
+      setRemoteSendFlushActive(tabId, false);
+    }
+  }, [tabId]);
+
+  useEffect(() => {
+    if (!remoteFlushReady || hydration !== "ready") return;
+    if (!sends.some(isWaitingForRemotePeer)) return;
+    void flushWaitingRemoteSends();
+  }, [tabId, sends, hydration, remoteFlushReady, currentRecipient, flushWaitingRemoteSends, settledSeq]);
 
   useEffect(() => {
     const timers = pendingTimersRef.current;
@@ -162,10 +206,17 @@ export function useChatSendRetry({
     }
   }, [tabId, sends, hydration, autoResendEnabled, currentRecipient, lastStopAt, runRetry, schedule, now, settledSeq]);
 
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   useEffect(() => () => {
     for (const entry of pendingTimersRef.current.values()) entry.cancel();
     pendingTimersRef.current.clear();
   }, [tabId]);
 
-  return useLatestCallback((id: string) => runRetry(id), [runRetry]);
+  return useLatestCallback(async (id: string) => { await runRetry(id); }, [runRetry]);
 }

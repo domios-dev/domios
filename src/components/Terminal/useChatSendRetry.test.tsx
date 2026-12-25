@@ -4,10 +4,11 @@ import { test } from "node:test";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { __setInvokeForTest } from "../../lib/bridge";
+import { resetRemoteChatStatus } from "../../lib/remoteChatStatus";
 import { AUTO_RESEND_WINDOW_MS, MAX_AUTO_RESEND_ATTEMPTS } from "./chatAutoResendModel";
-import { canAutoResend, deliveryPresentation, deliveryState } from "./chatDeliveryModel";
+import { canAutoResend, deliveryPresentation, deliveryState, isWaitingForRemotePeer } from "./chatDeliveryModel";
 import { MemoryChatSendRepository } from "./chatSendRepository.testSupport";
-import type { ChatSendStatus } from "./chatSendStatus";
+import { deleteTrackedChatMessage, parkRemoteWaitingSend, type ChatSendStatus } from "./chatSendStatus";
 import {
   __setChatSendClockForTest,
   __setChatSendRepositoryForTest,
@@ -17,6 +18,7 @@ import {
   forgetChatSendsInMemory,
   observeDeliveryStatus,
   readChatSends,
+  recordRemoteChatSendFailure,
   useChatSendSnapshot,
 } from "./chatSendStore";
 import { useChatSendRetry, type AutoResendScheduler } from "./useChatSendRetry";
@@ -44,6 +46,7 @@ function createManualScheduler() {
 
 interface HarnessOptions {
   enabled?: boolean;
+  remoteFlushReady?: boolean;
   currentRecipient?: typeof recipient;
   lastStopAt?: number;
   now?: () => number;
@@ -72,6 +75,7 @@ function makeHarness(
       sends,
       hydration,
       autoResendEnabled: Boolean(props.enabled),
+      remoteFlushReady: Boolean(props.remoteFlushReady),
       currentRecipient: props.currentRecipient,
       lastStopAt: props.lastStopAt,
       recoveryBlocksSend: () => false,
@@ -366,6 +370,100 @@ test("uncertain sends and withdrawn_unread never trigger automatic resend", asyn
     assert.equal(calls, 0, "uncertain send is never written twice");
   } finally {
     await harness.unmount();
+    __setInvokeForTest(null);
+    __setChatSendClockForTest(null);
+    __setChatSendRepositoryForTest(null);
+  }
+});
+
+test("remote sends parked while reconnecting or offline flush once in order on recovery, survive reload, allow removal, and never repeat uncertain sends", async () => {
+  resetRemoteChatStatus();
+  const tabId = "mesh:blackstar/tab-1";
+  const repo = new MemoryChatSendRepository();
+  __setChatSendRepositoryForTest(repo);
+  __setChatSendClockForTest(() => T0 + 100);
+  const scheduler = createManualScheduler();
+  const sent: Array<{ token: string; text: string }> = [];
+  let seq = 0;
+  __setInvokeForTest(async <T,>(command: string, args?: Record<string, unknown>) => {
+    if (command === "chat_send_text") {
+      const token = String(args?.clientToken ?? "");
+      const text = String(args?.text ?? "");
+      sent.push({ token, text });
+      seq += 1;
+      const status: ChatSendStatus = {
+        tab_id: "tab-1", send_id: `tx-${seq}`, correlationId: token, state: "written",
+        error: null, ledger_id: "ledger", sequence: seq, retained_from: 1,
+      };
+      return status as T;
+    }
+    return [] as T;
+  });
+
+  const first = makeHarness(tabId, scheduler, { enabled: true, remoteFlushReady: false });
+  try {
+    await first.mount();
+    await act(async () => { await ensureChatSendTabHydrated(tabId); });
+    await act(async () => {
+      addChatSend(tabId, { id: "m1", correlationId: "tok-1", content: "first", sentAtMs: T0, target: { expectedRecipient: recipient } });
+      parkRemoteWaitingSend(tabId, "tok-1", "reconnecting");
+      addChatSend(tabId, { id: "m2", correlationId: "tok-2", content: "removed before send", sentAtMs: T0 + 1, target: { expectedRecipient: recipient } });
+      parkRemoteWaitingSend(tabId, "tok-2", "offline");
+      addChatSend(tabId, { id: "m3", correlationId: "tok-3", content: "third", sentAtMs: T0 + 2, target: { expectedRecipient: recipient } });
+      parkRemoteWaitingSend(tabId, "tok-3", "reconnecting");
+      addChatSend(tabId, { id: "m-unc", correlationId: "tok-unc", content: "maybe reached", sentAtMs: T0 + 3, target: { expectedRecipient: recipient } });
+      recordRemoteChatSendFailure(tabId, "tok-unc", { state: "generic", raw: "dropped mid-flight", at: T0 + 3, neverWritten: false });
+    });
+
+    const beforeRemove = readChatSends(tabId);
+    assert.equal(deliveryState(beforeRemove.find(s => s.id === "m1")!), "queued");
+    assert.equal(isWaitingForRemotePeer(beforeRemove.find(s => s.id === "m1")!), true);
+    assert.equal(deliveryState(beforeRemove.find(s => s.id === "m-unc")!), "uncertain");
+    assert.equal(isWaitingForRemotePeer(beforeRemove.find(s => s.id === "m-unc")!), false);
+    assert.equal(sent.length, 0, "nothing sent while reconnecting or offline");
+
+    // Delete m2 before recovery.
+    await act(async () => { await deleteTrackedChatMessage(tabId, "m2"); });
+    assert.equal(readChatSends(tabId).find(s => s.id === "m2")?.dismissed, true);
+  } finally {
+    await first.unmount();
+  }
+
+  // Simulate full reload: waiting sends survive in IndexedDB and still flush once on recovery.
+  forgetChatSendsInMemory();
+  const reloaded = makeHarness(tabId, scheduler, { enabled: true, remoteFlushReady: false });
+  try {
+    await reloaded.mount();
+    await act(async () => { await ensureChatSendTabHydrated(tabId); });
+    const afterReload = readChatSends(tabId);
+    assert.equal(isWaitingForRemotePeer(afterReload.find(s => s.id === "m1")!), true, "m1 survives reload");
+    assert.equal(afterReload.find(s => s.id === "m2"), undefined, "deleted m2 stays gone after reload");
+    assert.equal(isWaitingForRemotePeer(afterReload.find(s => s.id === "m3")!), true, "m3 survives reload");
+    assert.equal(deliveryState(afterReload.find(s => s.id === "m-unc")!), "uncertain", "uncertain stays uncertain after reload");
+    assert.equal(sent.length, 0, "still held until connection recovers");
+
+    // Connection recovers: m1 and m3 flush automatically in exact order, once each; uncertain never repeats.
+    await reloaded.update({ remoteFlushReady: true });
+    await act(async () => {
+      for (let tick = 0; tick < 12; tick += 1) await Promise.resolve();
+    });
+    assert.deepEqual(sent, [
+      { token: "tok-1", text: "first" },
+      { token: "tok-3", text: "third" },
+    ], "waiting sends flush once each in exact order");
+    assert.equal(deliveryState(readChatSends(tabId).find(s => s.id === "m-unc")!), "uncertain", "uncertain send untouched");
+
+    // Repeated reconnect cycles must never re-send already flushed messages.
+    await reloaded.update({ remoteFlushReady: false });
+    await reloaded.update({ remoteFlushReady: true });
+    await act(async () => {
+      for (let tick = 0; tick < 8; tick += 1) await Promise.resolve();
+    });
+    assert.equal(sent.length, 2, "never sends twice");
+    assert.equal(scheduler.pending().length, 0, "remote flush uses no timers");
+  } finally {
+    await reloaded.unmount();
+    resetRemoteChatStatus();
     __setInvokeForTest(null);
     __setChatSendClockForTest(null);
     __setChatSendRepositoryForTest(null);

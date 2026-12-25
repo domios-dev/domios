@@ -27,7 +27,7 @@ export {
   isTransientZeroWriteRefusal,
   rawProvenZeroWriteRefusal,
 };
-import { needsAdmissionEvidence, type AdmissionEvidence } from "./chatDeliveryModel";
+import { isWaitingForRemotePeer, needsAdmissionEvidence, type AdmissionEvidence, type RemotePeerWaitState } from "./chatDeliveryModel";
 import { EVENT_STREAM_READY } from "../../lib/eventStreamReady";
 import { onResync } from "../../lib/resync";
 import { observeComposerQueue, observeComposerQueueEdit, readHostChatSendStatuses } from "./chatSendStore";
@@ -35,12 +35,35 @@ import { EMPTY_QUEUE, type ComposerSendQueue, type QueuedSendAction, type Queued
 
 const activeAdmissions = new Set<string>();
 const preparingAdmissions = new Set<string>();
+const activeRemoteFlushes = new Set<string>();
 const ADMISSION_DEADLINE_MS = 60_000;
 const admissionKey = (tabId: string, token: string) => JSON.stringify([tabId, token]);
 const ownsAdmission = (tabId: string, token: string) => {
   const key = admissionKey(tabId, token);
   return activeAdmissions.has(key) || preparingAdmissions.has(key);
 };
+
+export function setRemoteSendFlushActive(tabId: string, active: boolean): void {
+  if (active) activeRemoteFlushes.add(tabId);
+  else activeRemoteFlushes.delete(tabId);
+}
+
+export function isRemoteSendFlushActive(tabId: string): boolean {
+  return activeRemoteFlushes.has(tabId);
+}
+
+export function hasPendingRemoteSend(tabId: string): boolean {
+  return parseCompositeTabId(tabId) !== null
+    && (activeRemoteFlushes.has(tabId) || readChatSends(tabId).some(isWaitingForRemotePeer));
+}
+
+export function parkRemoteWaitingSend(tabId: string, correlationId: string, state: RemotePeerWaitState): void {
+  recordRemoteChatSendFailure(tabId, correlationId, { state, raw: state, at: Date.now(), neverWritten: true });
+}
+
+export function waitStateForRemoteSend(tabId: string, remoteWaitState?: RemotePeerWaitState | null): RemotePeerWaitState | null {
+  return remoteWaitState ?? (hasPendingRemoteSend(tabId) ? "reconnecting" : null);
+}
 
 /** Owns a bubble from its creation until its send request starts: preparation has written nothing, so no
     reconcile may judge its admission meanwhile. Returns the release; the request start also releases it. */

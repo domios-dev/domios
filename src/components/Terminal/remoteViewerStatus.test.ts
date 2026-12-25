@@ -15,6 +15,11 @@ test("peer reachability uses route and presence evidence independently of chat f
   assert.equal(remoteViewerConnectionState("online", undefined, "unreachable"), "unreachable");
   const routeFailure = remoteViewerConnectionState("online", "available", "unreachable");
   assert.equal(routeFailure, "unreachable");
-  assert.ok(remoteViewerSendUnavailableReason(routeFailure, "peer"));
+  assert.equal(remoteViewerSendUnavailableReason(routeFailure, "peer"), null);
+  assert.equal(remoteViewerSendUnavailableReason("reconnecting", "peer"), null);
+  assert.equal(remoteViewerSendUnavailableReason("offline", "peer"), null);
   assert.equal(remoteViewerConnectionState("offline", "available", "generic"), "offline");
+  for (const blocked of ["not-paired", "signed-out", "refused", "too-old"] as const) {
+    assert.ok(remoteViewerSendUnavailableReason(blocked, "peer"), `${blocked} still refuses send`);
+  }
 });

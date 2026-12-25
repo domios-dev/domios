@@ -24,7 +24,7 @@ interface GeneralSnapshot {
   teamNames?: PairedGeneral["teamNames"];
   workspaces?: BrowsedWorkspace[];
   lastActiveTab?: PeerLastActiveSelection | null;
-  availability: "online" | "unreachable";
+  availability: "online" | "reconnecting" | "unreachable";
   revision: number;
 }
 
@@ -105,6 +105,7 @@ export function usePairedWorkspaces(roster: PairedRoster | null, rosterSettled: 
     if (!cacheScope || !cachedPeers || !peers) return;
     const next = new Map<string, CachedPeerGeneral>();
     for (const peer of peers.paired) {
+      if (pairedAvailability(peer, peers.installations) === "signed-out") continue;
       const fresh = general.get(peer.instance_id);
       const saved = cachedPeers.get(peer.instance_id);
       if (fresh?.account === cacheAccount && fresh.publicKey === peer.public_key && fresh.sessions) {
@@ -124,15 +125,20 @@ export function usePairedWorkspaces(roster: PairedRoster | null, rosterSettled: 
     const peer = peerRoster.current?.paired.find(item => item.instance_id === peerId);
     if (!peer) return;
     const account = accountRef.current;
-    setGeneral(previous => new Map(previous).set(peerId, {
-      account,
-      publicKey: peer.public_key,
-      sessions: [],
-      workspaces: [],
-      lastActiveTab: null,
-      availability: "unreachable",
-      revision: ++snapshotRevisionRef.current,
-    }));
+    setGeneral(previous => {
+      const known = previous.get(peerId);
+      const valid = known?.account === account && known.publicKey === peer.public_key ? known : undefined;
+      return new Map(previous).set(peerId, {
+        account,
+        publicKey: peer.public_key,
+        sessions: valid?.sessions,
+        teamNames: valid?.teamNames,
+        workspaces: valid?.workspaces,
+        lastActiveTab: valid?.lastActiveTab,
+        availability: "reconnecting",
+        revision: ++snapshotRevisionRef.current,
+      });
+    });
   }, []);
 
   const refreshPeerInventory = useCallback((peerId: string) => {
@@ -247,10 +253,15 @@ export function usePairedWorkspaces(roster: PairedRoster | null, rosterSettled: 
       read.controller.abort();
     }
     setGeneral(previous => {
-      const missing = [...previous.keys()].filter(id => !paired.has(id));
-      if (!missing.length) return previous;
+      const stale = [...previous.entries()].filter(([id, snapshot]) => {
+        const peer = peers.paired.find(item => item.instance_id === id);
+        if (!peer) return true;
+        if (snapshot.account !== cacheAccount || snapshot.publicKey !== peer.public_key) return true;
+        return pairedAvailability(peer, peers.installations) === "signed-out";
+      });
+      if (!stale.length) return previous;
       const next = new Map(previous);
-      for (const id of missing) next.delete(id);
+      for (const [id] of stale) next.delete(id);
       return next;
     });
     for (const id of paired) refreshPeerInventory(id);
@@ -290,27 +301,35 @@ export function usePairedWorkspaces(roster: PairedRoster | null, rosterSettled: 
     if (availability === "reconnecting" && snapshotValid && snapshot) {
       return { target, availability: snapshot.availability, workspaces: snapshot.workspaces ?? [], synced };
     }
+    if (availability === "offline" && snapshotValid && snapshot) {
+      return { target, availability: "offline", workspaces: snapshot.workspaces ?? [], synced };
+    }
     return { target, availability, workspaces: [], synced };
   }, [target, selected, peers, general, cacheAccount, switchBaseRevision]);
 
   const generals = useMemo<PairedGeneral[]>(() => (peers?.paired ?? []).map(peer => {
     const live = general.get(peer.instance_id);
     const saved = cachedPeers?.get(peer.instance_id);
-    const known = live?.account === cacheAccount && live.publicKey === peer.public_key ? live : undefined;
     const observed = pairedAvailability(peer, peers?.installations);
+    const allowRetained = observed === "reconnecting" || observed === "offline";
+    const known = allowRetained && live?.account === cacheAccount && live.publicKey === peer.public_key ? live : undefined;
+    const retainedCache = allowRetained && saved?.publicKey === peer.public_key ? saved : undefined;
     return {
       ...pairedPeerIdentity(peer, peers?.installations, accountNames.peers.get(peer.instance_id)),
       teamNames: known?.teamNames,
       lastActiveTab: known?.lastActiveTab,
       availability: observed === "reconnecting" ? known?.availability ?? observed : observed,
-      sessions: known?.sessions ?? (saved?.publicKey === peer.public_key ? saved.sessions : []),
-      cached: !known?.sessions && saved !== undefined && saved.publicKey === peer.public_key,
+      sessions: known?.sessions ?? retainedCache?.sessions ?? [],
+      cached: !known?.sessions && retainedCache !== undefined,
     };
   }), [general, peers, cachedPeers, cacheAccount, accountNames]);
   const peerWorkspaces = useMemo(() => generals.flatMap(peer => {
     const paired = peers?.paired.find(item => item.instance_id === peer.peerId);
+    if (!paired) return [];
+    const observed = pairedAvailability(paired, peers?.installations);
+    if (observed !== "reconnecting" && observed !== "offline") return [];
     const known = general.get(peer.peerId);
-    if (!known || known.account !== cacheAccount || known.publicKey !== paired?.public_key) return [];
+    if (!known || known.account !== cacheAccount || known.publicKey !== paired.public_key) return [];
     if (browse?.target.id === peer.peerId && browse.availability === "online") {
       const planTitles = known.workspaces?.[0]?.planTitles;
       return browse.workspaces.map(workspace => ({ ...workspace, planTitles }));

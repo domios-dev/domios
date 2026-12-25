@@ -1,11 +1,12 @@
 import { useMemo, useRef, useState } from "react";
 import { useLatestCallback } from "../../hooks/useLatestCallback";
 import { readRemoteChatStatus, setRemoteChatFailure, useRemoteChatStatus } from "../../lib/remoteChatStatus";
-import { isRemoteMessageAttachmentRefusal, REMOTE_CHAT_COPY, remoteChatFailure, remoteMachineName } from "../../lib/remoteChatState";
+import { isRemoteMessageAttachmentRefusal, remoteChatFailure, remoteMachineName } from "../../lib/remoteChatState";
 import type { Tab } from "../../lib/types";
 import { parseCompositeTabId } from "../../lib/remoteTabTransport";
 import { reconcileTrackedChatMessages } from "./chatSendStatus";
-import type { DeliverySend } from "./chatDeliveryModel";
+import { isWaitingForRemotePeer, type DeliverySend } from "./chatDeliveryModel";
+import { remoteViewerSendUnavailableReason, remoteViewerWaitState } from "./remoteViewerStatus";
 import type { RemoteViewerConnection } from "./useRemoteViewerConnection";
 
 const disclosures = new Map<string, boolean>();
@@ -19,7 +20,8 @@ export function useRemoteChatNotice(tabId: string, tab: Tab | null | undefined, 
   const peerId = connection?.peerId ?? fallbackPeerId;
   const state = connection ? connection.state : fallback.state;
   const pending = peerId
-    ? sends.filter(send => !send.dismissed && send.remoteFailure && !isRemoteMessageAttachmentRefusal(send.remoteFailure))
+    ? sends.filter(send => !send.dismissed && send.remoteFailure
+      && !isRemoteMessageAttachmentRefusal(send.remoteFailure) && !isWaitingForRemotePeer(send))
     : [];
   const delivery = pending[0]?.remoteFailure;
   const [, renderDisclosure] = useState(0);
@@ -57,12 +59,17 @@ export function useRemoteChatNotice(tabId: string, tab: Tab | null | undefined, 
   }, [tabId]);
 
   const blocked = peer?.presence != null && peer.presence !== "online";
-  const deliveryState = delivery?.state === "unreachable" ? "generic" : delivery?.state;
+  const deliveryState = delivery?.state === "unreachable" ? "generic"
+    : delivery?.state === "reconnecting" ? null : delivery?.state;
   const effectiveState = state ?? deliveryState ?? null;
-  const connectionState = connection ? connection.connectionState : tab?.remote_channels?.chat === "reconnecting" ? "reconnecting" : null;
-  const sendUnavailableReason = connection ? connection.sendUnavailableReason : state ? REMOTE_CHAT_COPY[state].sendReason(remoteMachineName(peerId ?? "", peer?.name, tab?.remote_peer_name)) : null;
-  const effectiveFailure = failure ?? delivery;
   const machine = connection ? connection.machine : remoteMachineName(peerId ?? "", peer?.name, tab?.remote_peer_name);
+  const connectionState = connection ? connection.connectionState
+    : (state ?? (tab?.remote_channels?.chat === "reconnecting" ? "reconnecting" : null));
+  const sendUnavailableReason = connection ? connection.sendUnavailableReason
+    : remoteViewerSendUnavailableReason(connectionState, machine);
+  const waitState = peerId ? remoteViewerWaitState(connectionState) : null;
+  const canFlushWaiting = Boolean(peerId && connectionState === null && !effectiveState && !blocked);
+  const effectiveFailure = failure ?? delivery;
   const canRetrySend = Boolean(delivery && !(connection ? connection.connectionState : state));
   const pendingSend = Boolean(delivery);
 
@@ -72,6 +79,8 @@ export function useRemoteChatNotice(tabId: string, tab: Tab | null | undefined, 
     state: effectiveState,
     connectionState,
     sendUnavailableReason,
+    waitState,
+    canFlushWaiting,
     failure: effectiveFailure,
     machine,
     canRetrySend,
@@ -80,5 +89,5 @@ export function useRemoteChatNotice(tabId: string, tab: Tab | null | undefined, 
     expanded,
     toggle,
     checkDelivery,
-  }), [peerId, blocked, effectiveState, connectionState, sendUnavailableReason, effectiveFailure, machine, canRetrySend, pendingSend, checking, expanded, toggle, checkDelivery]);
+  }), [peerId, blocked, effectiveState, connectionState, sendUnavailableReason, waitState, canFlushWaiting, effectiveFailure, machine, canRetrySend, pendingSend, checking, expanded, toggle, checkDelivery]);
 }

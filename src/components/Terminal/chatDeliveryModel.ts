@@ -32,8 +32,10 @@ export interface DeliveryDraft {
 export interface ChatSendTarget {
   expectedRecipient?: ExpectedChatRecipient;
 }
+export type RemotePeerWaitState = "reconnecting" | "offline" | "unreachable";
+
 export type DeliverySend = ChatSend & { target?: ChatSendTarget; localAttempt?: { ptyId: string; bindingNonce: string }; droppedUploads?: string[]; dismissed?: boolean; status?: ChatSendStatus; requestFailed?: boolean; requestError?: string; requestUncertain?: boolean; requestHadResponse?: boolean; admissionSettled?: boolean; draft?: DeliveryDraft;
-  wasHeld?: boolean; queueEdit?: { version: number; appended: string }; remoteFailure?: RemoteChatFailure & { state: RemoteChatState };
+  wasHeld?: boolean; queueEdit?: { version: number; appended: string }; remoteFailure?: RemoteChatFailure & { state: RemoteChatState | "reconnecting" };
   /** True once the host wrote this send as the active turn's own prompt (not queued inside an earlier turn). */
   startedTurn?: boolean;
   /** True when this send was promoted by Stop to run as the next turn. */
@@ -136,8 +138,21 @@ function hostDoubtsDelivery(send: DeliverySend): boolean {
     || (send.status?.state === "submit_unconfirmed" && Boolean(send.status.error?.startsWith("agent_turn_unanswered:")));
 }
 
+export function isRemotePeerWaitFailure(
+  failure?: DeliverySend["remoteFailure"] | null,
+): failure is NonNullable<DeliverySend["remoteFailure"]> & { neverWritten: true } {
+  if (!failure || failure.neverWritten !== true) return false;
+  if (failure.state === "reconnecting" || failure.state === "offline" || failure.state === "unreachable") return true;
+  return failure.state === "generic" && failure.status === 503 && /mesh networking is disabled/i.test(failure.raw);
+}
+
+export function isWaitingForRemotePeer(send: DeliverySend): boolean {
+  return !send.dismissed && !send.status && !send.echo && isRemotePeerWaitFailure(send.remoteFailure);
+}
+
 export function deliveryState(send: DeliverySend): DeliveryState {
   if (!send.correlationId && !send.status && !send.echo) return "uncertain";
+  if (!send.status && !send.echo && isRemotePeerWaitFailure(send.remoteFailure)) return "queued";
   if (send.status?.state === "failed" || (!send.status && (send.requestFailed || isRemoteMessageAttachmentRefusal(send.remoteFailure)))) return "failed";
   if (hostSaysUnread(send)) return "uncertain";
   if (awaitsAgentRead(send)) return "sending";
@@ -453,11 +468,11 @@ export function deliveryProjectionSends(
 export function canDeleteChatSend(send: DeliverySend): boolean {
   if (send.dismissed || deliveryState(send) === "delivered") return false;
   if (!send.correlationId || send.status?.system_send) return canDismissSettledChatSend(send);
-  return !!send.status || deliveryState(send) === "failed" || deliveryState(send) === "uncertain";
+  return !!send.status || isWaitingForRemotePeer(send) || deliveryState(send) === "failed" || deliveryState(send) === "uncertain";
 }
 
 export function canDismissSettledChatSend(send: DeliverySend): boolean {
-  return !send.dismissed && (deliveryState(send) === "failed" || send.status?.state === "submit_unconfirmed"
+  return !send.dismissed && (isWaitingForRemotePeer(send) || deliveryState(send) === "failed" || send.status?.state === "submit_unconfirmed"
     || (!send.correlationId && !send.status && deliveryState(send) === "uncertain"));
 }
 
@@ -507,7 +522,8 @@ export function resendsWithCli(send: DeliverySend): boolean {
 }
 
 export function canRetryChatSend(send: DeliverySend): boolean {
-  if (send.dismissed || send.status?.system_send || deliveryState(send) !== "failed") return false;
+  if (send.dismissed || send.status?.system_send) return false;
+  if (deliveryState(send) !== "failed" && !isWaitingForRemotePeer(send)) return false;
   const draft = send.draft;
   return !draft || Boolean(draft.text.trim() || draft.attachments.length || draft.recordedVoiceAttachments.length || draft.reply);
 }

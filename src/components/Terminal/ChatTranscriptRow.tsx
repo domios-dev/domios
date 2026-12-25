@@ -15,7 +15,8 @@ import { ChatQueueDivider, ChatQueueMore, type ChatQueueHead } from "./ChatQueue
 import { VoiceTranscriptionProgress } from "./voice/VoiceTranscriptionProgress";
 import { isTranscriptionFailure, TranscriberSetupAction } from "./voice/TranscriberSetupAction";
 import { isRemoteMessageAttachmentRefusal } from "../../lib/remoteChatState";
-import { STOPPED_BY_PERSON, canRetryChatSend, canDeleteChatSend, canEditChatSend, deliveryError, resendsWithCli, type DeliverySend, type DeliveryState } from "./chatDeliveryModel";
+import { STOPPED_BY_PERSON, canRetryChatSend, canDeleteChatSend, canEditChatSend, deliveryError, isWaitingForRemotePeer, resendsWithCli, type DeliverySend, type DeliveryState } from "./chatDeliveryModel";
+import type { RemoteViewerConnectionState } from "./remoteViewerStatus";
 import { editChatDelivery } from "./chatDeliveryComposer";
 import { messageForkCursor, messageTurnId, type ForkCursorMode } from "./messageForkModel";
 import type { EnrichedChatEntry } from "./chatEnrichment";
@@ -63,6 +64,8 @@ export interface ChatTranscriptRowContext {
   forkMode?: ForkCursorMode;
   expectedSessionId?: string | null;
   agentName?: string;
+  remoteMachine?: string;
+  remoteConnectionState?: RemoteViewerConnectionState | null;
   onContinueTurn?: () => void;
   onSendText?: (text: string) => void;
   onRunCommand?: (command: string) => void;
@@ -191,11 +194,22 @@ export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySep
   }
   if (queueFolded) return <ChatWindowRow message={msg}><div hidden data-testid="chat-queue-folded" /></ChatWindowRow>;
   const queued = deliveryView === "queued" && !queuePending;
-  const waitingNotice = waitsForLargeChat
-    ? <p role="status" className="text-xs text-[var(--ct-muted-fg)]">Opening a large chat, this can take a few minutes</p>
-    : (waitsForStoppedAgent || (deliveryView === "queued" && deliverySend?.status?.pending_reason === STOPPED_BY_PERSON))
-      ? <p role="status" className="text-xs text-[var(--ct-muted-fg)]">Waiting. Send a message or press Restart to start the agent.</p>
-      : undefined;
+  const remoteWaitingText = deliverySend && isWaitingForRemotePeer(deliverySend)
+    ? ((context.remoteConnectionState === "offline"
+      || (!context.remoteConnectionState && deliverySend.remoteFailure?.state === "offline"))
+      ? t("Will send when {machine} is back", { machine: context.remoteMachine || t("the other computer") })
+      : t("Waiting for {machine} to reconnect", { machine: context.remoteMachine || t("the other computer") }))
+    : null;
+  const waitingNotice = remoteWaitingText
+    ? <div role="status" className="flex flex-wrap items-center gap-x-2 text-xs text-[var(--ct-muted-fg)]">
+        <span>{remoteWaitingText}</span>
+        {onRemove && <button type="button" className="underline hover:text-[var(--ct-fg)]" onClick={onRemove}>{t("Remove")}</button>}
+      </div>
+    : waitsForLargeChat
+      ? <p role="status" className="text-xs text-[var(--ct-muted-fg)]">Opening a large chat, this can take a few minutes</p>
+      : (waitsForStoppedAgent || (deliveryView === "queued" && deliverySend?.status?.pending_reason === STOPPED_BY_PERSON))
+        ? <p role="status" className="text-xs text-[var(--ct-muted-fg)]">Waiting. Send a message or press Restart to start the agent.</p>
+        : undefined;
   return (
     <ChatWindowRow message={msg} liveActivityLabel={liveActivityLabel}>
       <ChatDaySeparator label={daySeparator} />
@@ -225,7 +239,7 @@ export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySep
             userProgress={deliveryView === "sending" && deliverySend?.draft?.voiceTranscribing
               ? <VoiceTranscriptionProgress /> : undefined}
             userFooter={deliverySend ? <>
-              {pendingDelivery && <ChatDeliveryState state={deliveryView} error={error} pendingReason={deliverySend.status?.pending_reason} systemSend={Boolean(deliverySend.status?.system_send)} queuedBehindTurn={deliveryBehindTurn} onRetry={onRetry} onRemove={onRemove} onEdit={onEdit} resendWithCli={resendWithCli} quietFailure={Boolean(remoteFailure)} agentName={context.agentName} />}
+              {pendingDelivery && <ChatDeliveryState state={deliveryView} error={error} pendingReason={deliverySend.status?.pending_reason} waitingLabel={remoteWaitingText} systemSend={Boolean(deliverySend.status?.system_send)} queuedBehindTurn={deliveryBehindTurn} onRetry={onRetry} onRemove={onRemove} onEdit={onEdit} resendWithCli={resendWithCli} quietFailure={Boolean(remoteFailure)} agentName={context.agentName} />}
               <div className="mt-1.5 min-w-0 break-words empty:hidden">
               {waitingNotice}
               <UnreadMessageNotice state={deliveryView} error={error} onResend={onRetry} onEdit={onEdit} quietFailure={Boolean(remoteFailure || transcriptionFailed)} agentName={context.agentName} />
@@ -234,7 +248,7 @@ export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySep
               </div>
             </> : undefined}
             noticeStatus={pendingDelivery ? <>
-              <ChatDeliveryState inline state={deliveryView} error={error} pendingReason={deliverySend?.status?.pending_reason} systemSend={Boolean(deliverySend?.status?.system_send)} queuedBehindTurn={deliveryBehindTurn} onRetry={onRetry} onRemove={onRemove} onEdit={onEdit} resendWithCli={resendWithCli} quietFailure={Boolean(remoteFailure)} agentName={context.agentName} />
+              <ChatDeliveryState inline state={deliveryView} error={error} pendingReason={deliverySend?.status?.pending_reason} waitingLabel={remoteWaitingText} systemSend={Boolean(deliverySend?.status?.system_send)} queuedBehindTurn={deliveryBehindTurn} onRetry={onRetry} onRemove={onRemove} onEdit={onEdit} resendWithCli={resendWithCli} quietFailure={Boolean(remoteFailure)} agentName={context.agentName} />
               {transcriptionFailed && <TranscriberSetupAction reason={error!} />}
             </> : transcriptionFailed ? <TranscriberSetupAction reason={error!} /> : undefined}
             noticeFooter={waitingNotice}
