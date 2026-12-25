@@ -71,6 +71,13 @@ export function roleShieldLabel(
     : null;
 }
 
+/** Stable language-neutral key for a role badge testid (never derived from translated display text). */
+export function roleShieldTestIdKey(
+  tab: Pick<Tab, "role" | "role_profile" | "role_label"> | null | undefined,
+): string | null {
+  return roleKind(tab) ?? (tab?.role_label?.trim() || null) ?? (tab?.role || null);
+}
+
 /** testid suffix for a role badge — role-badge-orchestrator, role-badge-planner. */
 export function roleBadgeTestId(label: string): string {
   return `role-badge-${label.toLowerCase()}`;

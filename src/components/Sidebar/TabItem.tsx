@@ -28,7 +28,7 @@ import { RowMenuButton } from "../shared/RowMenuButton";
 import { ChoiceIcon, TelegramIcon, TerminalIcon } from "../Icons";
 import { ProviderGlyph } from "../ProviderGlyph";
 import type { Tab, TabStatus } from "../../lib/types";
-import { anchorsTeam, isGeneralAgent as isGeneralAgentTab, roleKind } from "../../lib/roleKind";
+import { anchorsTeam, isGeneralAgent as isGeneralAgentTab } from "../../lib/roleKind";
 import { pickUiFontScaleValue } from "../../lib/uiFontScale";
 import { useLiveTranscriptHost } from "../Terminal/useLiveTranscriptPanel";
 import { directTranscriptAvailable } from "../../lib/transport/liveTranscript";
@@ -41,7 +41,7 @@ import { remoteObservedTabAllowedMenuIds, remoteTabCloseAction } from "./remoteS
 import { RemoteMachineSummary, RemoteTabIcon, RemoteTabMachineGlyph, useRemoteTabPresentation, type ObservedTabMachine } from "./RemoteTabPresentation";
 import { matchesSidebarMachine, SidebarWholeTeam, SidebarWholeWorkspace, useSidebarMachineFilter } from "./sidebarMachineFilter";
 import { managedTabPresentation } from "../../lib/managedTab";
-import { roleShieldLabel } from "./orchestrationSections";
+import { roleShieldLabel, roleShieldTestIdKey } from "./orchestrationSections";
 import { ActiveTabPill } from "./ActiveTabPill";
 import { useSidebarSelectedRow } from "./sidebarSelectedRow";
 import type { TabTabActivity } from "../Canvas/tabTabActivity";
@@ -704,7 +704,7 @@ function TabItemInner({
             ) : !attachment && (rowText.typeLabel || rowText.description?.trim()) ? (
               // Role and description share one line ("Director · Video Studio Orchestrator"), so a row stays two lines tall.
               <span className="sidebar-tab-subline min-w-0">
-                <TabSubline role={rowText.typeLabel} roleTestIdKey={tab.role_label?.trim() ? undefined : roleKind(tab)} generalAgent={isGeneralAgent} local={!remote} />
+                <TabSubline role={rowText.typeLabel} roleTestIdKey={roleShieldTestIdKey(tab)} generalAgent={isGeneralAgent} local={!remote} />
                 <TabDescriptionSubtitle description={rowText.description} />
               </span>
             ) : remote?.name ? (

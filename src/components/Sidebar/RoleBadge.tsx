@@ -11,9 +11,10 @@ interface RoleBadgeProps {
 }
 
 export function RoleBadge({ label, testIdKey, title, className = "" }: RoleBadgeProps) {
+  const key = testIdKey?.trim() || label;
   return (
     <span
-      data-testid={roleBadgeTestId(testIdKey ?? label)}
+      data-testid={roleBadgeTestId(key)}
       data-role-badge={label}
       className={`sidebar-role-badge text-[10px] leading-3 font-normal text-[var(--ct-accent)] ${className}`}
       title={title}

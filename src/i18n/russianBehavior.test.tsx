@@ -33,6 +33,7 @@ import { roleKindLabel } from "../lib/roleKind";
 import { effortDisplayLabel } from "../lib/tabMetaLabel";
 import { memoryKindLabel, MEMORY_KIND_LABELS } from "../components/MemoryPanel/nodeKind";
 import { RoleBadge } from "../components/Sidebar/RoleBadge";
+import { roleShieldLabel, roleShieldTestIdKey } from "../components/Sidebar/orchestrationSections";
 import { composePlanReviewMessage } from "../components/Canvas/planView/planAskModel";
 import { ThoughtLine } from "../../packages/chat-ui/src/toolcard/ThoughtLine";
 import { __setInvokeForTest } from "../lib/bridge";
@@ -271,7 +272,7 @@ describe("Russian-active behavior invariants (no translated strings treated as E
       expect(/[А-Яа-яЁё]/.test(label), `expected Russian for memory kind "${kind}", got "${label}"`).toBe(true);
     }
 
-    // Roles: translated display, stable English testIdKey, custom team role preserved
+    // Roles: translated display, stable English testIdKey even when role_label repeats a built-in role
     const orchLabel = roleKindLabel({ role: "Manager", role_profile: "orchestrator" });
     expect(orchLabel).not.toBeNull();
     expect(/[А-Яа-яЁё]/.test(orchLabel!)).toBe(true);
@@ -281,6 +282,19 @@ describe("Russian-active behavior invariants (no translated strings treated as E
     const badge = container.querySelector('[data-testid="role-badge-orchestrator"]');
     expect(badge).not.toBeNull();
     expect(/[А-Яа-яЁё]/.test(badge!.textContent ?? "")).toBe(true);
+
+    const curatorTab = { role: "Manager" as const, role_profile: "curator", role_label: "Curator" };
+    const curatorLabel = roleShieldLabel(curatorTab);
+    const curatorKey = roleShieldTestIdKey(curatorTab);
+    expect(curatorLabel).not.toBeNull();
+    expect(/[А-Яа-яЁё]/.test(curatorLabel!)).toBe(true);
+    expect(curatorKey).toBe("curator");
+    act(() => {
+      root.render(<RoleBadge label={curatorLabel!} testIdKey={curatorKey} />);
+    });
+    const curatorBadge = container.querySelector('[data-testid="role-badge-curator"]');
+    expect(curatorBadge).not.toBeNull();
+    expect(/[А-Яа-яЁё]/.test(curatorBadge!.textContent ?? "")).toBe(true);
 
     // Effort suffix translates lowercase & title-case in RU; preserves fallback in EN
     const ruLow = effortDisplayLabel("low", { lowercase: true });
