@@ -87,8 +87,11 @@ describe("useChatSession pending and short-segment archived history", () => {
     const codexHandoff: NormalizedChatMessage = {
       id: "codex-handoff-0",
       sourceSessionId: "codex-s1",
-      type: "system",
-      systemSubtype: "provider_handoff",
+      type: "user",
+      inboundKind: "system",
+      fromContext: "provider-handoff",
+      fromLabel: "Codex",
+      fromModel: "GPT-6.2-Sol",
       content: "Continued in Codex",
       seq: 0,
     };
@@ -169,13 +172,17 @@ describe("useChatSession pending and short-segment archived history", () => {
 
     // 1. While the new provider is still starting (pending), archived rows are already visible
     //    and held-window authority suppresses the full-screen loading cover.
+    //    Synthetic system/provider_handoff boundaries stay suppressed by chatEnrichment (the real
+    //    continuation divider is the bound session's user/provider-handoff row).
     await act(async () => {
       root!.render(createElement(Harness, { sessionId: null, nonce: null }));
     });
     await act(async () => { await Promise.resolve(); });
 
     expect(latest.attachmentState).toBe("awaiting_store");
-    expect(latest.enrichedMessages.map(({ msg }) => msg.id)).toEqual([
+    expect(latest.enrichedMessages.map(({ msg }) => msg.id)).toEqual([prevRow.id]);
+    expect(latest.committedRows.map((row) => row.id)).toEqual([
+      gapOlder.id,
       prevRow.id,
       prevBoundary("").id,
     ]);
@@ -204,7 +211,7 @@ describe("useChatSession pending and short-segment archived history", () => {
     ).toBe(true);
     expect(followTailRef.current).toBe(true);
 
-    // 2. Once Codex binds with a short segment, archived rows + divider + Codex row appear in order
+    // 2. Once Codex binds with a short segment, archived rows + Codex handoff divider appear in order
     //    with zero duplicates and bottom scroll preserved.
     mode = "short";
     await act(async () => {
@@ -215,7 +222,6 @@ describe("useChatSession pending and short-segment archived history", () => {
     expect(latest.attachmentState).toBe("attached");
     expect(latest.enrichedMessages.map(({ msg }) => msg.id)).toEqual([
       prevRow.id,
-      prevBoundary("codex-s1").id,
       codexHandoff.id,
     ]);
     expect(followTailRef.current).toBe(true);
@@ -228,9 +234,7 @@ describe("useChatSession pending and short-segment archived history", () => {
     const afterLoadEarlierIds = latest.enrichedMessages.map(({ msg }) => msg.id);
     expect(afterLoadEarlierIds).toEqual([
       olderRow.id,
-      olderBoundary.id,
       prevRow.id,
-      prevBoundary("codex-s1").id,
       codexHandoff.id,
     ]);
     expect(new Set(afterLoadEarlierIds).size).toBe(afterLoadEarlierIds.length);
@@ -241,8 +245,11 @@ describe("useChatSession pending and short-segment archived history", () => {
     await act(async () => { latest.retry(); });
     await act(async () => { await Promise.resolve(); });
     const afterRecoveryIds = latest.enrichedMessages.map(({ msg }) => msg.id);
-    expect(afterRecoveryIds).not.toContain(gapPrevBare.id);
-    expect(afterRecoveryIds).toContain(prevRow.id);
-    expect(new Set(afterRecoveryIds).size).toBe(afterRecoveryIds.length);
+    expect(afterRecoveryIds).toEqual([
+      olderRow.id,
+      prevRow.id,
+      codexHandoff.id,
+    ]);
+    expect(latest.committedRows.map((row) => row.id)).not.toContain(gapPrevBare.id);
   });
 });
