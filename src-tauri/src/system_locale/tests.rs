@@ -14,8 +14,14 @@ fn parses_first_entry_of_win32_multi_sz_buffer() {
 
 #[test]
 fn normalizes_posix_locale_tags() {
-    assert_eq!(normalize_posix_locale("ru_RU.UTF-8").as_deref(), Some("ru-RU"));
-    assert_eq!(normalize_posix_locale("de_DE.UTF-8@euro").as_deref(), Some("de-DE"));
+    assert_eq!(
+        normalize_posix_locale("ru_RU.UTF-8").as_deref(),
+        Some("ru-RU")
+    );
+    assert_eq!(
+        normalize_posix_locale("de_DE.UTF-8@euro").as_deref(),
+        Some("de-DE")
+    );
     assert_eq!(normalize_posix_locale("uk_UA").as_deref(), Some("uk-UA"));
     assert_eq!(normalize_posix_locale("C.UTF-8"), None);
     assert_eq!(normalize_posix_locale("POSIX"), None);
