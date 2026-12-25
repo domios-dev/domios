@@ -50,7 +50,7 @@ impl MachineLoad {
 }
 
 struct Sampler {
-    system: sysinfo::System,
+    system: Option<sysinfo::System>,
     pressure: PressureModel,
     last: Option<(Instant, MachineLoad)>,
 }
@@ -61,7 +61,7 @@ pub fn read() -> MachineLoad {
     SAMPLER
         .get_or_init(|| {
             Mutex::new(Sampler {
-                system: sysinfo::System::new(),
+                system: sysinfo::System::new().ok(),
                 pressure: PressureModel::default(),
                 last: None,
             })
@@ -77,24 +77,45 @@ impl Sampler {
             Some((at, _)) => Some(at.elapsed()).filter(|window| *window <= MAX_CPU_WINDOW),
             None => None,
         };
-        let window = since_last.unwrap_or_else(|| {
-            self.pressure = PressureModel::default();
-            self.system.refresh_cpu_usage();
-            let started = Instant::now();
-            // The measurement itself: CPU usage is the difference between two counter reads.
-            std::thread::sleep(FIRST_CPU_WINDOW);
-            started.elapsed()
-        });
-        self.system.refresh_cpu_usage();
-        self.system.refresh_memory();
-        let cpus = self.system.cpus().len();
-        let cpu_percent = f64::from(self.system.global_cpu_usage());
-        let reading = Reading {
-            cpu_percent: (cpus > 0 && cpu_percent.is_finite())
-                .then(|| cpu_percent.clamp(0.0, 100.0)),
-            window,
-            memory: measured_memory(self.system.available_memory(), self.system.total_memory()),
-            disk: disk_capacity(&codeterm_paths::data_dir_path()),
+        if self.system.is_none() {
+            self.system = sysinfo::System::new().ok();
+        }
+        let (cpus, reading) = if let Some(system) = self.system.as_mut() {
+            let window = match since_last {
+                Some(window) => window,
+                None => {
+                    self.pressure = PressureModel::default();
+                    system.refresh_cpu_usage();
+                    let started = Instant::now();
+                    // The measurement itself: CPU usage is the difference between two counter reads.
+                    std::thread::sleep(FIRST_CPU_WINDOW);
+                    started.elapsed()
+                }
+            };
+            system.refresh_cpu_usage();
+            system.refresh_memory();
+            let cpus = system.cpus().len();
+            let cpu_percent = f64::from(system.global_cpu_usage());
+            (
+                cpus,
+                Reading {
+                    cpu_percent: (cpus > 0 && cpu_percent.is_finite())
+                        .then(|| cpu_percent.clamp(0.0, 100.0)),
+                    window,
+                    memory: measured_memory(system.available_memory(), system.total_memory()),
+                    disk: disk_capacity(&codeterm_paths::data_dir_path()),
+                },
+            )
+        } else {
+            (
+                0,
+                Reading {
+                    cpu_percent: None,
+                    window: Duration::ZERO,
+                    memory: None,
+                    disk: disk_capacity(&codeterm_paths::data_dir_path()),
+                },
+            )
         };
         let load = MachineLoad::new(self.pressure.observe(&reading), cpus, &reading);
         self.last = Some((Instant::now(), load.clone()));

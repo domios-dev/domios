@@ -876,7 +876,7 @@ impl Boundary {
             let observed = if live_pids.is_empty() {
                 Vec::new()
             } else {
-                let system = process_commands(live_pids.iter().copied());
+                let system = process_commands(live_pids.iter().copied())?;
                 let mut observed = Vec::with_capacity(live_pids.len());
                 for pid in live_pids {
                     let Some((parent_pid, member)) = members.get(&pid) else {
@@ -910,7 +910,7 @@ impl Boundary {
             let mut members: HashMap<u32, (u32, native::Member)> = HashMap::new();
             let mut observed = Vec::new();
             if !non_root.is_empty() {
-                let system = process_commands(non_root.iter().copied());
+                let system = process_commands(non_root.iter().copied())?;
                 for pid in non_root {
                     let Some(member) = native::Member::open(self, pid).map_err(failure)? else {
                         continue;
@@ -995,7 +995,7 @@ impl Boundary {
             let infra_set = if self.declared_infrastructure.is_empty() {
                 effective_baseline.iter().copied().collect()
             } else {
-                let system = process_commands(tree.nodes.iter().map(|node| node.pid));
+                let system = process_commands(tree.nodes.iter().map(|node| node.pid))?;
                 let observed: Vec<ObservedProcess> = tree
                     .nodes
                     .iter()
@@ -1113,7 +1113,7 @@ impl Boundary {
                 if ids.len() > 256 {
                     return Err(failure("process snapshot exceeds 256 members"));
                 }
-                let system = process_commands(ids.iter().copied());
+                let system = process_commands(ids.iter().copied())?;
                 let mut observed = Vec::new();
                 for pid in ids {
                     if pid == self.pid {
