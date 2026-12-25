@@ -1,4 +1,5 @@
 import { spawnAiHelper, withAiHelperContext, type AiHelperSpawned } from "../../lib/aiHelperSpawn";
+import { t } from "../../i18n";
 import type { DaemonApiConfig } from "../../lib/webApi";
 import type { ServeStatus } from "../../lib/webAccess";
 import type { MachineStatus } from "./accountMachines";
@@ -19,7 +20,7 @@ export const TAILSCALE_DOWNLOAD_URL = "https://tailscale.com/download";
 
 export function privateNetworkLabel(state: TailscaleState | undefined): string | null {
   if (!state || state.kind === "checking" || state.kind === "unknown") return null;
-  return state.kind === "connected" ? "Private network on" : "Private network off";
+  return state.kind === "connected" ? t("Private network on") : t("Private network off");
 }
 
 export interface TailscalePrompt { title: string; message: string }
@@ -28,14 +29,14 @@ export interface TailscalePrompt { title: string; message: string }
 export function tailscalePrompt(state: TailscaleState): TailscalePrompt | null {
   switch (state.kind) {
     case "not_installed":
-      return { title: "Connect this computer", message: "Domios links your computers through a free, encrypted private network called Tailscale. Nothing is exposed to your Wi-Fi or the internet." };
+      return { title: t("Connect this computer"), message: t("Domios links your computers through a free, encrypted private network called Tailscale. Nothing is exposed to your Wi-Fi or the internet.") };
     case "not_running":
-      return { title: "Private network is off", message: "Tailscale is installed but not running on this computer, so your other machines can't reach it." };
+      return { title: t("Private network is off"), message: t("Tailscale is installed but not running on this computer, so your other machines can't reach it.") };
     case "permission_needed":
-      return { title: "Permission needed", message: "Domios could not read the Tailscale connection because access was denied. Allow Domios to access Tailscale data in macOS Privacy & Security settings, then check again." };
+      return { title: t("Permission needed"), message: t("Domios could not read the Tailscale connection because access was denied. Allow Domios to access Tailscale data in macOS Privacy & Security settings, then check again.") };
     case "signed_out":
     case "not_connected":
-      return { title: "Sign in to your private network", message: "Sign in to Tailscale with the same account you use on your other computers." };
+      return { title: t("Sign in to your private network"), message: t("Sign in to Tailscale with the same account you use on your other computers.") };
     default:
       return null;
   }

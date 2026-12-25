@@ -1,5 +1,4 @@
 import type { PlanView as Plan, PlanTaskView as Task } from "../planProjection";
-import { t } from "../../../i18n";
 import type { Tab } from "../../../lib/types";
 import { flattenSections } from "../sectionRows";
 import { filterPlansForCanvas, planBelongsToWorkspace, type PlanFilterOpts } from "../planTabMatch";

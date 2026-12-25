@@ -1,4 +1,4 @@
-import { msg } from "@codeterm/chat-core";
+import { msg, t } from "@codeterm/chat-core";
 import type { PlanView as Plan, PlanTaskView as Task } from "../planProjection";
 import type { Tab } from "../../../lib/types";
 import { resolvePlanExclusiveTabTasks } from "../tabCurrentTask";
@@ -187,7 +187,7 @@ export function buildMissionControl(
 
   const zones: MissionZone[] = MISSION_ZONE_DEFS.map((def) => ({
     key: def.key,
-    label: def.label,
+    label: t(def.label),
     stations: zoneStations.get(def.key)!,
   }));
 

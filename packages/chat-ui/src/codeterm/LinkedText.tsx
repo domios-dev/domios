@@ -1,5 +1,5 @@
 import React from "react";
-import { hasYoutubeMarkers, splitYoutubeMarkers, msg } from "@codeterm/chat-core";
+import { hasYoutubeMarkers, splitYoutubeMarkers, msg, t } from "@codeterm/chat-core";
 import { DsText } from "../blocks/DsText";
 import { LinkifiedText } from "../MarkdownLink";
 import { YoutubeEmbedCard } from "../YoutubeEmbedCard";
@@ -215,7 +215,7 @@ export function PlanRefCards({
           data-plan-id={ref.planId}
           data-ref-state={resolved?.state ?? "loading"}
           disabled={disabled}
-          aria-label={`${REF_LABEL[ref.targetKind]} ${label}${status ? ` (${status})` : ""}. ${fullRef}`}
+          aria-label={`${t(REF_LABEL[ref.targetKind])} ${label}${status ? ` (${status})` : ""}. ${fullRef}`}
           title={status ? `${label} (${status})\n${fullRef}` : `${label}\n${fullRef}`}
           onClick={(e) => {
             e.stopPropagation();
@@ -235,7 +235,7 @@ export function PlanRefCards({
         >
           <RefIcon kind={ref.targetKind} size={13} />
           <span className="shrink-0 font-medium" style={{ color: "var(--ct-accent, #58a6ff)" }}>
-            {REF_LABEL[ref.targetKind]}
+            {t(REF_LABEL[ref.targetKind])}
           </span>
           <span className="min-w-0 truncate font-mono" style={{ color: "var(--ct-muted-fg)" }}>
             {label}

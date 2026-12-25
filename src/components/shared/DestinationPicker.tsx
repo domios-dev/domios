@@ -61,7 +61,7 @@ export function DestinationPicker({ value, onChange, workspaces, teams, kinds = 
     : teams.map((team) => ({ destination: { kind: "team" as const, id: team.id }, name: team.name || team.id, hint: workspaceName(team.workspace_id) }));
   const shown = needle ? rows.filter((row) => `${row.name} ${row.hint ?? ""}`.toLowerCase().includes(needle)) : rows;
   const enabled = kinds.includes(kind);
-  const options: SegmentedOption<DestinationKind>[] = (["general", "workspace", "team"] as const).map((entry) => ({ value: entry, label: KIND_LABEL[entry], disabled: !kinds.includes(entry) }));
+  const options: SegmentedOption<DestinationKind>[] = (["general", "workspace", "team"] as const).map((entry) => ({ value: entry, label: t(KIND_LABEL[entry]), disabled: !kinds.includes(entry) }));
   const choose = (next: Destination) => { onChange(next); setOpen(false); trigger.current?.focus(); };
 
   // Opening lands on the current choice, or the first one, so arrows and Enter work at once.
@@ -91,11 +91,11 @@ export function DestinationPicker({ value, onChange, workspaces, teams, kinds = 
     <AnchoredPopover open={open} anchor={trigger} width={Math.max(MIN_POPOVER_WIDTH, trigger.current?.getBoundingClientRect().width ?? 0)} onClose={() => setOpen(false)}>
       <div role="dialog" aria-label={ariaLabel} className="ct-menu flex flex-col gap-1.5 p-1.5">
         <Segmented<DestinationKind> aria-label={`${ariaLabel} kind`} className="self-start" value={kind} options={options} onChange={(next) => { setKind(next); setQuery(""); }} />
-        {kind !== "general" && <input type="search" className={UI_INPUT.fullCompact} aria-label={`Search ${KIND_LABEL[kind].toLowerCase()}`} placeholder={t("Search {lowerCase}", { lowerCase: KIND_LABEL[kind].toLowerCase() })}
+        {kind !== "general" && <input type="search" className={UI_INPUT.fullCompact} aria-label={t("Search {kind}", { kind: t(KIND_LABEL[kind]).toLowerCase() })} placeholder={t("Search {kind}", { kind: t(KIND_LABEL[kind]).toLowerCase() })}
           value={query} disabled={!enabled} onChange={(event) => setQuery(event.target.value)}
           onKeyDown={(event) => { if (event.key !== "ArrowDown") return; event.preventDefault(); list.current?.querySelector<HTMLElement>(OPTION)?.focus(); }} />}
-        <div ref={list} id={listId} role="listbox" aria-label={KIND_LABEL[kind]} className="flex max-h-60 flex-col overflow-y-auto" onKeyDown={onListKey}>
-          {shown.length === 0 && <p className="ct-menu-caption">{needle ? `Nothing matches “${query.trim()}”.` : `No ${KIND_LABEL[kind].toLowerCase()} yet.`}</p>}
+        <div ref={list} id={listId} role="listbox" aria-label={t(KIND_LABEL[kind])} className="flex max-h-60 flex-col overflow-y-auto" onKeyDown={onListKey}>
+          {shown.length === 0 && <p className="ct-menu-caption">{needle ? t("Nothing matches “{query}”.", { query: query.trim() }) : t("No {kind} yet.", { kind: t(KIND_LABEL[kind]).toLowerCase() })}</p>}
           {shown.map((row) => {
             const selected = sameDestination(row.destination, value);
             return <div key={row.destination.kind === "general" ? "general" : row.destination.id} role="option" tabIndex={-1} aria-selected={selected} aria-disabled={!enabled || undefined}

@@ -11,7 +11,6 @@ import { StatusGlyph, statusName } from "./ToolActivityStream";
 import { toolKindVisual } from "./toolKindVisual";
 import { toolDurationLabel } from "./toolDuration";
 import { ToolCallProgress } from "./ToolCallProgress";
-import { t } from "@codeterm/chat-core";
 
 const QUIET = "var(--ct-muted-fg)";
 const RAIL = { color: QUIET, opacity: 0.6 };

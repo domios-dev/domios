@@ -41,7 +41,7 @@ export function formatResetDate(periodEndAt: number | null | undefined): string 
 export function cloudHoursStatus(
   usage: CloudUsagePayload | null | undefined,
   outOfCredits = false,
-): "Out of hours" | "Low on hours" | null {
+): string | null {
   if (outOfCredits) return t("Out of hours");
   if (!usage) return null;
   const { exhausted, lowBalance } = cloudUsageMeterView(usage);

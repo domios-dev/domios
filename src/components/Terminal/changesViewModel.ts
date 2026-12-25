@@ -70,7 +70,8 @@ export function fenced(body: string, language = ""): string {
 export function hunkReference(path: string, hunk: FileDiffHunk): string {
   const end = hunk.newStart + Math.max(0, hunk.newLines - 1);
   const lines = hunk.newLines > 1 ? `${hunk.newStart}-${end}` : `${hunk.newStart}`;
-  return t("Recorded change in `{path}:{lines}`:\n{fenced}", { path, lines, fenced: fenced([hunkHeader(hunk), ...hunk.lines].join("\n"), "diff") });
+  // i18n-ignore: diff hunk reference inserted into composer and sent to agent
+  return `Recorded change in \`${path}:${lines}\`:\n${fenced([hunkHeader(hunk), ...hunk.lines].join("\n"), "diff")}`;
 }
 
 function baseName(path: string): string {

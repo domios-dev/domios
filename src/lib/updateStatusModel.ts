@@ -40,7 +40,10 @@ export function updateCheckDetails(snapshot: UpdateAvailabilitySnapshot): CheckD
   const errors = classifyUpdateStatus(snapshot).errors;
   const details = Object.entries(snapshot.served_by ?? {})
     .filter(([source]) => !errors[source])
-    .map(([source, path]) => ({ source, line: `${updateSourceLabel(source)}: served by ${PATH_LABEL[path] ?? path}` }));
+    .map(([source, path]) => {
+      const pathLabel = PATH_LABEL[path];
+      return { source, line: t("{source}: served by {path}", { source: updateSourceLabel(source), path: pathLabel ? t(pathLabel) : path }) };
+    });
   return [...details, ...Object.entries(errors).map(([source, message]) => ({
     source, line: `${updateSourceLabel(source)}: ${updateSourceMessage(message)}`,
   }))];

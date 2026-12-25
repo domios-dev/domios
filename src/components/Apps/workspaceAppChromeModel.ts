@@ -41,29 +41,29 @@ export function resolveAskButtonChrome(mode: WorkspaceAppWindowMode): AskButtonC
 }
 
 export type MoreMenuWindowAction =
-  | { id: "float"; label: "Float" }
-  | { id: "move-to"; label: "Move to" }
-  | { id: "open-as-tab"; label: "Open as tab" }
-  | { id: "pop-out"; label: "Pop out" }
-  | { id: "close"; label: "Close panel" | "Close"; title: "Close panel" }
-  | { id: "dock-right-in-domios"; label: "Dock right in Domios" };
+  | { id: "float"; label: string }
+  | { id: "move-to"; label: string }
+  | { id: "open-as-tab"; label: string }
+  | { id: "pop-out"; label: string }
+  | { id: "close"; label: string; title: string }
+  | { id: "dock-right-in-domios"; label: string };
 
 export type MoreMenuAppAction =
   | {
       id: "agent";
-      label: "Connect to an agent" | "Change agent";
-      submenuLabel: "Connected agent";
+      label: string;
+      submenuLabel: string;
       canDisconnect: boolean;
     }
-  | { id: "reload"; label: "Reload app" }
-  | { id: "copy-link"; label: "Copy link" }
-  | { id: "save"; label: "Save to workspace" }
+  | { id: "reload"; label: string }
+  | { id: "copy-link"; label: string }
+  | { id: "save"; label: string }
   | {
       id: "developer";
-      label: "Developer";
-      items: [{ id: "open-handles"; label: "Open handles"; count: number }];
+      label: string;
+      items: [{ id: "open-handles"; label: string; count: number }];
     }
-  | { id: "stop"; label: "Stop app"; danger: true };
+  | { id: "stop"; label: string; danger: true };
 
 export interface WorkspaceAppMoreMenuModel {
   windowGroup: MoreMenuWindowAction[];

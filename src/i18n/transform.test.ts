@@ -8,6 +8,7 @@ import {
   isTranslatableFile,
   transformSource,
 } from "../../scripts/i18n/transform.mjs";
+import { auditDisplayStrings } from "../../scripts/i18n/audit-display.mjs";
 
 const REPO_ROOT = path.resolve(__dirname, "../..");
 
@@ -172,5 +173,67 @@ describe("build-time JSX i18n transform", () => {
     const choice = analyzeSource(choiceCode, choicePath);
     // Agent-authored option `{label}` must never appear in wrapped literals
     expect(choice.wrapped.every((w) => w.key !== "label")).toBe(true);
+  });
+});
+
+describe("display-string and msg() consumer audit", () => {
+  it("flags untranslated display fields, view-model returns, and cross-file un-t()-ed msg() consumers", () => {
+    const root = "/virtual";
+    const files = [
+      {
+        path: "/virtual/src/model/menuModel.ts",
+        code: `
+          import { msg } from "../i18n";
+          export const SECTIONS = [{ id: "general", label: msg("General"), desc: msg("Theme and language") }];
+          export function statusLabel(active: boolean) {
+            return active ? "Running now" : "Stopped now";
+          }
+          export const RAW_CARD = {
+            title: "Open workspace",
+            description: \`Manage \${1} item\`,
+          };
+        `,
+      },
+      {
+        path: "/virtual/src/ui/Menu.tsx",
+        code: `
+          import { SECTIONS } from "../model/menuModel";
+          export function Menu() {
+            return <div>{SECTIONS.map((s) => <span key={s.id}>{s.label} — {s.desc}</span>)}</div>;
+          }
+        `,
+      },
+    ];
+
+    const res = auditDisplayStrings(files, root);
+    expect(res.untranslatedDisplayFields.map((x) => x.field)).toEqual(["title", "description"]);
+    expect(res.untranslatedViewModelReturns.map((x) => x.text)).toEqual(["Running now", "Stopped now"]);
+    expect(res.untranslatedMsgUsages.map((x) => x.expr)).toEqual(["s.label", "s.desc"]);
+    expect(res.reasonlessIgnores).toHaveLength(0);
+  });
+
+  it("accepts reasoned i18n-ignore comments and rejects reasonless ignores", () => {
+    const root = "/virtual";
+    const files = [
+      {
+        path: "/virtual/src/model/ignoredModel.ts",
+        code: `
+          export const GOOD = {
+            // i18n-ignore: prompt sent verbatim to agent
+            message: "Explain this diff",
+          };
+          export const BAD = {
+            // i18n-ignore
+            label: "Missing reason",
+          };
+        `,
+      },
+    ];
+
+    const res = auditDisplayStrings(files, root);
+    expect(res.exceptions).toHaveLength(1);
+    expect(res.exceptions[0].reason).toBe("prompt sent verbatim to agent");
+    expect(res.reasonlessIgnores).toHaveLength(1);
+    expect(res.untranslatedDisplayFields.map((x) => x.text)).toEqual(["Missing reason"]);
   });
 });

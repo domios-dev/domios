@@ -64,14 +64,14 @@ function sanitizeFailureReason(trimmedError: string, agentName?: string): string
   if (!trimmedError) return null;
   if (trimmedError === WITHDRAWN_UNREAD) return withdrawnNoticeText(agentName);
   if (parseMissingFolderFailure(trimmedError)) return t("Not sent — the folder of this chat is gone.");
-  if (FAILURE_COPY[trimmedError]) return FAILURE_COPY[trimmedError];
+  if (FAILURE_COPY[trimmedError]) return t(FAILURE_COPY[trimmedError]);
   if (!isSafeVisibleReason(trimmedError)) return t("Not sent.");
   return trimmedError;
 }
 
 function visibleNotSentText(reason: string): string {
   if (parseMissingFolderFailure(reason)) return t("Not sent — the folder of this chat is gone.");
-  if (FAILURE_COPY[reason]) return FAILURE_COPY[reason];
+  if (FAILURE_COPY[reason]) return t(FAILURE_COPY[reason]);
   if (reason === "expired_not_delivered" || reason === "wake_deadline_exceeded") return EXPIRED_NOT_DELIVERED;
   const detail = stripFailedRefusalMarker(reason);
   if (!isSafeVisibleReason(detail)) return t("Not sent");
@@ -97,7 +97,7 @@ export function UnreadMessageNotice({ state, error, onResend, onEdit, quietFailu
   const kept = reason.startsWith(KEPT_BY_AGENT);
   const unproven = reason.startsWith(MAY_HAVE_READ);
   const text = withdrawn ? withdrawnNoticeText(agentName) : kept ? "Not read yet; the agent may still read it"
-    : unproven ? reason.slice(MAY_HAVE_READ.length).trim() : reason.startsWith(REFUSED_WHILE_BUSY) ? "Not read; the agent was busy" : LABEL.uncertain;
+    : unproven ? reason.slice(MAY_HAVE_READ.length).trim() : reason.startsWith(REFUSED_WHILE_BUSY) ? t("Not read; the agent was busy") : t(LABEL.uncertain);
   const action = withdrawn ? { label: t("Resend"), run: onResend } : { label: kept || unproven ? RESEND_MAY_REPEAT : EDIT_AND_RESEND, run: onEdit };
   return <div className="flex flex-wrap items-center gap-x-2 text-xs text-[var(--ct-muted-fg)]">
     <span>{text}</span>
@@ -131,7 +131,7 @@ export function ChatDeliveryState({ state, error, pendingReason, systemSend = fa
       : state === "queued" && queuedBehindTurn
         ? QUEUED_BEHIND_TURN
         : null;
-  const reason = refusal || failure || (unanswered && `${LABEL.uncertain}. ${unanswered}`) || waitingLabel || LABEL[state];
+  const reason = refusal || failure || (unanswered && `${t(LABEL.uncertain)}. ${unanswered}`) || waitingLabel || t(LABEL[state]);
   const label = resendHint ? `${reason} ${RESEND_WITH_CLI}` : reason;
   const actions = state === "failed" || state === "uncertain"
     ? [{ label: t("Retry"), run: state === "failed" ? onRetry : undefined },

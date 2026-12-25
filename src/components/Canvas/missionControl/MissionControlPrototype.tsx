@@ -6,6 +6,7 @@ import { VariantAssemblyLine } from "./variants/VariantAssemblyLine";
 import { VariantControlRoom } from "./variants/VariantControlRoom";
 import { VariantHangar } from "./variants/VariantHangar";
 import { FlowCanvasPreview } from "./FlowCanvasPreview";
+import { t } from "@codeterm/chat-core";
 
 function prototypeView(): "flow" | "gallery" {
   if (typeof window === "undefined") return "flow";
@@ -48,7 +49,7 @@ function MissionControlGallery() {
               data-active={variant === v}
               onClick={() => setVariant(v)}
             >
-              {VARIANT_LABELS[v]}
+              {t(VARIANT_LABELS[v])}
             </button>
           ))}
         </div>

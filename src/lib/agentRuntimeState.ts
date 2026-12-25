@@ -138,7 +138,7 @@ export function runtimeAuthBlockedSummary(
     const chosen = runtimeAccountMode({ ...authority, apiProvider: null, billingMode: authority.confirmedBillingMethod! });
     const now = runtimeAccountMode(authority);
     return {
-      title: t("You chose {chosen}, but this computer now uses {now}", { chosen, now }),
+      title: t("You chose {chosen}, but this computer now uses {now}", { chosen: chosen ?? "", now: now ?? "" }),
       detail: `${changedTo === "subscription" ? "" : `${now} is paid for separately. `}Continue with ${now}, or set up ${chosen} again in your terminal.`,
       composerReason: "Confirm the billing change before sending.",
     };

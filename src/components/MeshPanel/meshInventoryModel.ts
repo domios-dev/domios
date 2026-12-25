@@ -128,7 +128,7 @@ function operationSummary(resource: Service): { operations: InventoryOperation[]
     .map(([operation]) => operation)
     .sort();
   if (operations.length === 0) return { operations, label: t("No operations available") };
-  return { operations, label: operations.map((operation) => OPERATION_LABELS[operation]).join(", ") };
+  return { operations, label: operations.map((operation) => t(OPERATION_LABELS[operation])).join(", ") };
 }
 
 export function buildInventoryRows(resources: Service[], thisMachineName = "This machine"): InventoryRow[] {

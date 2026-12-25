@@ -149,7 +149,8 @@ function boundTabIds(job: MergedJob): (string | null | undefined)[] {
 }
 
 export function tabJobState(job: MergedJob): TabJobState {
-  if (job.kind === "cron" && job.cron.last_run?.status === "AwaitingOwnerPrompt") return t("waiting on you");
+  // i18n-ignore: TabJobState discriminant enum value
+  if (job.kind === "cron" && job.cron.last_run?.status === "AwaitingOwnerPrompt") return "waiting on you";
   if (isJobRunning(job) || (job.kind !== "cron" && job.state.toLowerCase() === "active")) return "active";
   return (job.kind === "cron" && job.cron.enabled) || (job.kind === "blueprint" && job.state === "idle") ? "scheduled" : "stopped";
 }

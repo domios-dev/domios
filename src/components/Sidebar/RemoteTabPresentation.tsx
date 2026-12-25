@@ -12,6 +12,7 @@ import { cloudMachineCardView } from "../../lib/cloudMachines/stateModel";
 import type { Tab } from "../../lib/types";
 import type { GeneralAvailability } from "../../store/multiplexer/pairedWorkspaceProjection";
 import { CursorTooltip } from "../shared/CursorTooltip";
+import { t } from "../../i18n";
 import { MachineGlyph } from "../shared/MachineGlyph";
 import { MachineStatus } from "../shared/MachineRow";
 import { namedManagerRole, useRemoteTabTeamName } from "./remoteOwnership";

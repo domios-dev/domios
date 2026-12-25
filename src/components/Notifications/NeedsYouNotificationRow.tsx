@@ -50,7 +50,7 @@ export function NeedsYouNotificationRow({
   const { state } = item;
   const askingTab = item.sourceTabId ? tabs[item.sourceTabId] : undefined;
   const canOpenAsker = state.kind === "unavailable" && state.reason === "no_target" && Boolean(askingTab && item.workspaceId);
-  const unavailable = state.kind === "unavailable" && state.reason !== "no_target" ? DEEP_LINK_UNAVAILABLE_COPY[state.reason] : null;
+  const unavailable = state.kind === "unavailable" && state.reason !== "no_target" ? t(DEEP_LINK_UNAVAILABLE_COPY[state.reason]) : null;
   const title = refPlainText(item.title, refs);
   const activate = () => {
     if (canOpenAsker && askingTab && item.workspaceId) {

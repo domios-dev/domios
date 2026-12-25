@@ -17,6 +17,7 @@
  */
 
 import { spawnAiHelper, withAiHelperContext, type AiHelperSpawned } from "./aiHelperSpawn";
+import { t } from "../i18n";
 import type { DaemonApiConfig } from "./webApi";
 
 export interface WebAccessNetworkInfo {
@@ -106,7 +107,7 @@ export function webLinkWithTokenAndRelay(
 /** Curriculum hint shown when falling back to an IP+port URL: the one command
  * that turns a raw IP link into a clean, phone-friendly HTTPS URL. */
 export function serveHint(port: number): string {
-  return `Tip: run 'tailscale serve --bg --https=443 http://127.0.0.1:${port}' for a clean HTTPS URL — phones prefer it.`;
+  return t("Tip: run 'tailscale serve --bg --https=443 http://127.0.0.1:{port}' for a clean HTTPS URL — phones prefer it.", { port });
 }
 
 // ── One-click "Enable Web Access" (Tailscale Serve auto-setup) ──────────────

@@ -1,5 +1,5 @@
 import { authoredCause } from "../../lib/describeError";
-import { attachmentKindForPath, t } from "@codeterm/chat-core";
+import { attachmentKindForPath } from "@codeterm/chat-core";
 
 export interface DroppedFileEntry {
   isFile?: boolean;
@@ -79,9 +79,11 @@ export function clipboardFileName(file: File, transferTypes: readonly string[] =
   const textUti = PLAIN_TEXT_UTI.test(type) || transferTypes.some(value => PLAIN_TEXT_UTI.test(value));
   const name = file.name;
   if (PLAIN_TEXT_UTI.test(name?.replace(/\.txt$/i, "") ?? "")
-    || (textUti && /^(?:blob|file|text)(?:\.txt)?$/i.test(name))) return t("Pasted text.txt");
+    // i18n-ignore: stored attachment filename sent to agent
+    || (textUti && /^(?:blob|file|text)(?:\.txt)?$/i.test(name))) return "Pasted text.txt";
   if (name?.trim()) return name;
-  return textUti || type === "text/plain" ? t("Pasted text.txt") : "file.bin";
+  // i18n-ignore: stored attachment filename sent to agent
+  return textUti || type === "text/plain" ? "Pasted text.txt" : "file.bin";
 }
 
 function isReadableDropFile(file: File, imageTypes: readonly string[]): boolean {

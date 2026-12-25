@@ -161,6 +161,7 @@ export function DelayedMessageModal({ target, busy, onSubmit, onStash, onDelete,
           {mode !== "every" && (
             <div className="ct-delayed-modal__presets" role="group" aria-label="Quick times">
               {QUICK_PRESETS.map((preset) => (
+                // i18n-ignore: preset.label is React key and regex selector; display uses t(preset.label)
                 <button key={preset.label} type="button" onClick={() => applyPreset(preset.resolve, preset.label)}>{t(preset.label)}</button>
               ))}
             </div>

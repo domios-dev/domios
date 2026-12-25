@@ -96,7 +96,7 @@ function RuntimeAuthenticatedAuthorityCard({ tabId, providerId, state, isGeneral
         ? { id: "subscription", label: t("Use subscription") } : { id: "account", label: t("Use my sign-in") },
       { id: "console", label: t("Use API key") }]
       : changedTo
-        ? [{ id: changedTo === "api" ? "console" : changedTo, label: t("Use {mode}", { mode }) }]
+        ? [{ id: changedTo === "api" ? "console" : changedTo, label: t("Use {mode}", { mode: mode ?? "" }) }]
         : [];
   const decision = Boolean(change) || choices.length > 0;
   const conciergeSubscription = isConcierge && !decision && authority?.billingMode === "subscription";

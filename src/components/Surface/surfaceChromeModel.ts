@@ -227,7 +227,7 @@ export function selectChoice(item: Pick<ToolbarItemSpec, "source">, value: strin
 export function validateProfileName(name: string): string | null {
   const value = name.trim();
   if (!value) return t("Enter a profile name");
-  if (value.length > PROFILE_NAME_MAX) return t("Use at most {pROFILE_NAME_MAX} characters", { pROFILE_NAME_MAX });
+  if (value.length > PROFILE_NAME_MAX) return t("Use at most {max} characters", { max: PROFILE_NAME_MAX });
   if (!PROFILE_NAME.test(value)) return t("Use letters, digits, - or _");
   const lower = value.toLowerCase();
   if (lower === CLEAN_PROFILE || lower === ATTACHED_PROFILE) return t("\"{value}\" is reserved", { value });

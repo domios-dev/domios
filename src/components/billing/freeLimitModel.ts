@@ -132,7 +132,7 @@ export function limitHeadline(key: FreeLimitKey, max?: number | null): string {
   switch (key) {
     case "workspaces": return tp("Your plan includes {count} workspace.", "Your plan includes {count} workspaces.", count);
     case "teams": return tp("Your plan includes {count} Team across all workspaces.", "Your plan includes {count} Teams across all workspaces.", count);
-    case "agent.tabs": return t("Your plan allows {count} {tAB_LIMIT_NOUN}.", { count, tAB_LIMIT_NOUN });
+    case "agent.tabs": return t("Your plan allows {count} {noun}.", { count, noun: TAB_LIMIT_NOUN });
     case "mesh.machines": return tp("Your plan includes {count} machine in your mesh.", "Your plan includes {count} machines in your mesh.", count);
   }
 }

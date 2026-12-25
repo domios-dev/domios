@@ -165,13 +165,13 @@ export function expandDsTasksMention(text: string, plans: readonly Plan[], scope
       return {
         kind: "error",
         message: mention.args.planId
-          ? t("{dS_TASKS_MENTION}: plan {planId} was not found.", { dS_TASKS_MENTION, planId: mention.args.planId })
-          : t("{dS_TASKS_MENTION}: this tab has no Team plan and the workspace has no active plan.", { dS_TASKS_MENTION }),
+          ? t("{mention}: plan {planId} was not found.", { mention: DS_TASKS_MENTION, planId: mention.args.planId })
+          : t("{mention}: this tab has no Team plan and the workspace has no active plan.", { mention: DS_TASKS_MENTION }),
       };
     }
     const selection = selectDsTasks(plan, mention.args);
     if (!selection.ok) {
-      return { kind: "error", message: t("{dS_TASKS_MENTION}: {join} not found in {title}.", { dS_TASKS_MENTION, join: selection.missing.join(", "), title: plan.title }) };
+      return { kind: "error", message: t("{mention}: {join} not found in {title}.", { mention: DS_TASKS_MENTION, join: selection.missing.join(", "), title: plan.title }) };
     }
     output += text.slice(offset, mention.start) + formatDsTasksBlock(buildDsTasksBlock(plan, selection.tasks, mention.args));
     offset = mention.end;
@@ -259,7 +259,7 @@ export function groupDsTaskRows(rows: readonly DsTaskRow[]): DsTaskGroup[] {
     if (!bucket) return [];
     return [{
       key,
-      label: GROUP_LABELS[key],
+      label: t(GROUP_LABELS[key]),
       rows: [...bucket].sort(compareTaskKeys),
       collapsedByDefault: COLLAPSED_GROUPS.has(key),
     }];

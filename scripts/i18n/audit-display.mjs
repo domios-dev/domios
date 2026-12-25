@@ -349,10 +349,10 @@ function classifyMsgInitializer(initNode, msgFnNames, msgScalarNames) {
       }
     }
     if (msgPropCount > 0) {
-      if (msgPropCount === totalProps && totalProps >= 2 && ![...msgFields].every((f) => DISPLAY_FIELD_NAMES.has(f))) {
+      if (msgPropCount === totalProps) {
         return { kind: "map", fields: msgFields };
       }
-      return { kind: "map", fields: msgFields };
+      return { kind: "objectWithFields", fields: msgFields };
     }
   }
   if (expr.type === "ArrayExpression") {
@@ -845,9 +845,10 @@ export function auditDisplayStrings(files, repoRoot) {
         );
         const itemFields = activeScoped?.fields;
         const isMsgMapRead = sym?.kind === "map" && propName !== "length" && propName !== "map" && propName !== "filter";
+        const isMsgObjFieldRead = Boolean(sym?.kind === "objectWithFields" && propName && sym.fields.has(propName));
         const isMsgItemFieldRead = Boolean(itemFields && propName && itemFields.has(propName));
 
-        if ((isMsgMapRead || isMsgItemFieldRead) && !isWrappedInTCall(parents) && !isBoundToTranslatedVar()) {
+        if ((isMsgMapRead || isMsgObjFieldRead || isMsgItemFieldRead) && !isWrappedInTCall(parents) && !isBoundToTranslatedVar()) {
           // Ignore safe condition-only checks like `if (MAP[k])`, `a && MAP[k] ? t(MAP[k]) : ""`, `!MAP[k]`
           let isConditionOnly = false;
           let child = node;
@@ -870,6 +871,13 @@ export function auditDisplayStrings(files, repoRoot) {
               continue;
             }
             break;
+          }
+          // Ignore React JSX `key={item.label}` identity props
+          const jsxAttrParent = parents.length >= 2 && parents[parents.length - 1]?.type === "JSXExpressionContainer" && parents[parents.length - 2]?.type === "JSXAttribute"
+            ? parents[parents.length - 2]
+            : null;
+          if (jsxAttrParent?.name?.type === "JSXIdentifier" && jsxAttrParent.name.name === "key") {
+            isConditionOnly = true;
           }
           if (!isConditionOnly) {
             const line = lineNumberFromOffsets(offsets, node.start);

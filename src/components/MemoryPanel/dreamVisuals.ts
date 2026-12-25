@@ -1,4 +1,3 @@
-import { msg } from "../../i18n";
 export interface ParsedDream {
   insight: string;
   log: string | null;
@@ -55,17 +54,28 @@ interface CounterPhrase {
 }
 
 // Diary <log> counters as the REM prompt writes them; zero or unfilled values drop out.
+// i18n-ignore: uppercase REM diary log counter keys parsed from daemon log
 const COUNTER_PHRASES: CounterPhrase[] = [
-  { label: msg("DREAM_BACKLINKS"), key: null, verb: "pruned", one: "dream backlink", many: "dream backlinks" },
-  { label: msg("PARALLEL_EDGES"), key: null, verb: "collapsed", one: "parallel edge", many: "parallel edges" },
-  { label: msg("ISLANDS"), key: "bridged", verb: "bridged", one: "island", many: "islands" },
-  { label: msg("ISLANDS"), key: "promoted", verb: "promoted", one: "island", many: "islands" },
-  { label: msg("ISLANDS"), key: "deleted", verb: "deleted", one: "island", many: "islands" },
-  { label: msg("ORPHANS"), key: "bridged", verb: "linked", one: "orphan", many: "orphans" },
-  { label: msg("ORPHANS"), key: "deleted", verb: "deleted", one: "orphan", many: "orphans" },
-  { label: msg("DEDUP"), key: "aliases", verb: "merged", one: "alias", many: "aliases" },
-  { label: msg("DEDUP"), key: "duplicates", verb: "removed", one: "duplicate", many: "duplicates" },
-  { label: msg("VECTOR_HYGIENE"), key: null, verb: "pruned", one: "thin vector", many: "thin vectors" },
+  // i18n-ignore: REM diary log counter key
+  { label: "DREAM_BACKLINKS", key: null, verb: "pruned", one: "dream backlink", many: "dream backlinks" },
+  // i18n-ignore: REM diary log counter key
+  { label: "PARALLEL_EDGES", key: null, verb: "collapsed", one: "parallel edge", many: "parallel edges" },
+  // i18n-ignore: REM diary log counter key
+  { label: "ISLANDS", key: "bridged", verb: "bridged", one: "island", many: "islands" },
+  // i18n-ignore: REM diary log counter key
+  { label: "ISLANDS", key: "promoted", verb: "promoted", one: "island", many: "islands" },
+  // i18n-ignore: REM diary log counter key
+  { label: "ISLANDS", key: "deleted", verb: "deleted", one: "island", many: "islands" },
+  // i18n-ignore: REM diary log counter key
+  { label: "ORPHANS", key: "bridged", verb: "linked", one: "orphan", many: "orphans" },
+  // i18n-ignore: REM diary log counter key
+  { label: "ORPHANS", key: "deleted", verb: "deleted", one: "orphan", many: "orphans" },
+  // i18n-ignore: REM diary log counter key
+  { label: "DEDUP", key: "aliases", verb: "merged", one: "alias", many: "aliases" },
+  // i18n-ignore: REM diary log counter key
+  { label: "DEDUP", key: "duplicates", verb: "removed", one: "duplicate", many: "duplicates" },
+  // i18n-ignore: REM diary log counter key
+  { label: "VECTOR_HYGIENE", key: null, verb: "pruned", one: "thin vector", many: "thin vectors" },
 ];
 
 function logCounters(log: string): Map<string, CounterValue> {

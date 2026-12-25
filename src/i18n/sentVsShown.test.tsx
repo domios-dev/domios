@@ -12,6 +12,9 @@ import { LiquidFlip } from "../components/shared/LiquidToggle";
 import { ComposerStopButton } from "../components/Terminal/ComposerStopButton";
 import { ComposerQueueTray } from "../components/Terminal/ComposerQueueTray";
 import { PromptSuggestionOverlay } from "../components/Terminal/PromptSuggestionOverlay";
+import { MEMORY_KIND_LABELS, memoryKindLabel } from "../components/MemoryPanel/MemoryListTab";
+import { hunkReference } from "../components/Terminal/changesViewModel";
+import { clipboardFileName } from "../components/Terminal/composerTransferModel";
 import type { TransientChatMount } from "../components/Terminal/transientTabChat";
 import type { Notification } from "../lib/types";
 import { DEFAULT_LOCALE, setLocaleRuntime, t, type LocaleDictionary } from "./index";
@@ -237,5 +240,39 @@ describe("Property 2 & 3: shown UI translates in Russian while user data and sen
     expect(prompt).toBe("Question about Memory panel:\nExplain this value\n\nQuoted:\n> Settings");
     expect(prompt).not.toContain("Настройки");
     expect(prompt).not.toContain("Память");
+  });
+
+  it("Memory filter chips translate displayed labels while preserving raw English filter values", () => {
+    expect(Object.keys(MEMORY_KIND_LABELS)).toEqual([
+      "skill",
+      "fact",
+      "note",
+      "learning",
+      "rule",
+      "preference",
+      "conversation",
+      "peer",
+      "script",
+      "daily",
+      "summary",
+    ]);
+    expect(memoryKindLabel("skill")).toBe("Навык");
+    expect(memoryKindLabel("fact")).toBe("Факт");
+    expect(memoryKindLabel("unknown_custom_kind")).toBe("unknown_custom_kind");
+  });
+
+  it("diff hunk references and pasted attachment filenames sent to agents stay English in Russian mode", () => {
+    const ref = hunkReference("src/app.ts", {
+      oldStart: 1,
+      oldLines: 1,
+      newStart: 1,
+      newLines: 2,
+      header: "",
+      lines: [" const a = 1;", "+const b = 2;"],
+    });
+    expect(ref.startsWith("Recorded change in `src/app.ts:1-2`:")).toBe(true);
+
+    const pasted = new File(["hello"], "", { type: "text/plain" });
+    expect(clipboardFileName(pasted)).toBe("Pasted text.txt");
   });
 });

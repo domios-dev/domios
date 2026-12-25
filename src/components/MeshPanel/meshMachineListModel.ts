@@ -13,6 +13,7 @@ import {
 import type { MachineRowView, MachineStatus } from "./accountMachines";
 import type { MeshTarget } from "./accountMeshClient";
 import { ACCESS_LABELS } from "./MachineFooter";
+import { msg, t } from "../../i18n";
 import type { CanvasAccount } from "./MeshCanvas";
 import type { MeshCollapsedGroupOverrides } from "./meshViewModeModel";
 import { findMachineStorageEntry, machineStorageTier, storageTierLabel, type CloudStorageTier } from "../Usage/cloudStorageModel";
@@ -35,11 +36,11 @@ export const MESH_MACHINE_GROUP_ORDER: readonly MeshMachineGroupId[] = [
 ];
 
 export const MESH_MACHINE_GROUP_LABELS: Record<MeshMachineGroupId, string> = {
-  this_machine: "This machine",
-  online: "Online",
-  cloud: "Cloud",
-  needs_attention: "Needs attention",
-  offline: "Offline",
+  this_machine: msg("This machine"),
+  online: msg("Online"),
+  cloud: msg("Cloud"),
+  needs_attention: msg("Needs attention"),
+  offline: msg("Offline"),
 };
 
 export const OFFLINE_AUTO_COLLAPSE_THRESHOLD = 3;
@@ -541,5 +542,5 @@ export function collapsedGroupSummary(rows: readonly MeshMachineRow[], maxNames:
   const shown = rows.slice(0, maxNames).map((row) => row.name);
   const remaining = rows.length - shown.length;
   if (remaining <= 0) return shown.join(", ");
-  return `${shown.join(", ")} and ${remaining} more`;
+  return t("{shown} and {remaining} more", { shown: shown.join(", "), remaining });
 }

@@ -65,7 +65,7 @@ export function capabilitySummary(service: Service): string {
   const available = availableOperations(service);
   return available.length === 0
     ? t("No operations available")
-    : available.map((operation) => OPERATION_LABELS[operation]).join(", ");
+    : available.map((operation) => t(OPERATION_LABELS[operation])).join(", ");
 }
 
 export function createMeshResourceActionAdapter(transportForPeer = daemonTransportForPeer): MeshResourceActionAdapter {

@@ -425,7 +425,7 @@ function WorkspaceItemInner({
           </button>
         )}
         <LockBadge view={lock} />
-        {workspace.cwd_missing && <span role="img" aria-label={`Folder missing for ${workspace.name}`} title={t("Folder not found: {cwd}", { cwd: workspace.cwd })} className="shrink-0 text-[var(--ct-red)]"><AlertTriangle size={13} aria-hidden /></span>}
+        {workspace.cwd_missing && <span role="img" aria-label={t("Folder missing for {name}", { name: workspace.name })} title={t("Folder not found: {cwd}", { cwd: workspace.cwd ?? "" })} className="shrink-0 text-[var(--ct-red)]"><AlertTriangle size={13} aria-hidden /></span>}
         <span className={`${workspaceCountText} text-[var(--ct-muted)]`}>
           {workspace.tabs.length}
         </span>

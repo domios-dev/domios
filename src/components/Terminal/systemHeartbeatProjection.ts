@@ -1,4 +1,4 @@
-import { msg } from "../../i18n";
+import { msg, t } from "../../i18n";
 export type TickFact =
   | { kind: "not_due" }
   | { kind: "unchanged_content" }
@@ -80,10 +80,11 @@ export const TICK_REASON_LABELS: Record<string, string> = {
 };
 
 export function presentTick(tick: { atMs: number; outcome: string; spinalReason: string }) {
+  const known = TICK_REASON_LABELS[tick.spinalReason];
   return {
     time: formatTickAt(tick.atMs),
     outcome: tick.outcome,
-    reason: TICK_REASON_LABELS[tick.spinalReason] ?? tick.spinalReason.replaceAll("_", " "),
+    reason: known ? t(known) : tick.spinalReason.replaceAll("_", " "),
   };
 }
 

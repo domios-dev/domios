@@ -60,5 +60,5 @@ function AccountTransition({tab,displayName}:{tab:Tab;displayName:string}) {
   return <RecoveryNotice cause="account" severity="yellow" testId="account-transition" title={title} detail={failure?"Couldn't switch accounts. Try again.":hint}
     details={[failure && String(failure),transition.reason,exhausted].filter(Boolean).join("\n")}
     primary={all || !next ? {label:limit?t("Add account"):t("Open accounts"),run:()=>{window.dispatchEvent(new CustomEvent("codeterm:open-panel",{detail:{panel:`settings:accounts:${tab.agent_type}`}}));}}
-      : {label:supported?t("Continue on {nextIdentity}", { nextIdentity }):t("Start a new tab on {nextIdentity}", { nextIdentity }),loading:busy,disabled:locked,run:()=>{void act();}}}/>;
+      : {label:supported?t("Continue on {nextIdentity}", { nextIdentity: nextIdentity ?? "" }):t("Start a new tab on {nextIdentity}", { nextIdentity: nextIdentity ?? "" }),loading:busy,disabled:locked,run:()=>{void act();}}}/>;
 }

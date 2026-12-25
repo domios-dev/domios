@@ -37,7 +37,8 @@ function makeTestTrack(): MediaStreamTrack {
   return {
     id: "codeterm-test-audio-track",
     kind: "audio",
-    label: t("CodeTerm Test Microphone"),
+    // i18n-ignore: synthetic test harness audio track label
+    label: "CodeTerm Test Microphone",
     enabled: true,
     muted: false,
     get readyState() {
