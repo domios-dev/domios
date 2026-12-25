@@ -71,3 +71,7 @@ mod persistence_roundtrip_tests;
 mod run_binding_tests;
 
 pub mod blueprint_viewer;
+
+pub(crate) fn hex_bytes(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
