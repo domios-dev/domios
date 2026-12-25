@@ -420,7 +420,7 @@ impl HistoryPort for RpcPort {
         if context.thread_id.as_deref() != Some(self.thread.as_str()) {
             return;
         }
-        let applied_idle = {
+        let clear_candidate = {
             let mut mux = self.svc.mux.write();
             let Some(tab) = mux.get_tab_mut(&self.tab).filter(|tab| {
                 tab.agent_session_id.as_deref() == Some(self.thread.as_str())
@@ -438,17 +438,47 @@ impl HistoryPort for RpcPort {
                 &state, None, None,
             ));
             matches!(state, RuntimeTurnState::Idle)
+                && tab
+                    .turn_resume
+                    .as_ref()
+                    .is_none_or(|mark| mark.settled.is_some())
         };
-        if applied_idle {
-            let live_turn = {
-                let ctx = self.session.context.lock();
-                ctx.active_turn_id.is_some() || !ctx.active_turns.is_empty()
-            };
-            if !live_turn {
-                self.session.state.lock().active_turn_started_at_ms = None;
-            }
+        if clear_candidate {
+            clear_restored_turn_start_if_idle(
+                &self.session,
+                &self.thread,
+                &context.binding_nonce,
+                context.epoch,
+            );
         }
     }
+}
+
+/// Clears only an unchanged restored turn-start timestamp when no live turn or
+/// submitted turn request is in flight. Uses the session lock order
+/// `context -> turn_requests -> state` with no guards held across `.await`.
+fn clear_restored_turn_start_if_idle(
+    session: &Session,
+    thread: &str,
+    binding_nonce: &str,
+    epoch: u64,
+) -> bool {
+    let ctx = session.context.lock();
+    if ctx.thread_id.as_deref() != Some(thread)
+        || ctx.binding_nonce != binding_nonce
+        || ctx.epoch != epoch
+        || ctx.active_turn_id.is_some()
+        || !ctx.active_turns.is_empty()
+        || ctx.pending_request.is_some()
+    {
+        return false;
+    }
+    let requests = session.turn_requests.lock();
+    if !requests.is_empty() {
+        return false;
+    }
+    let mut state = session.state.lock();
+    state.clear_unchanged_restored_turn_start()
 }
 
 pub(super) struct Reopen {

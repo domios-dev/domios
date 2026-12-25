@@ -335,6 +335,8 @@ pub struct RuntimeState {
     pub thread_id: Option<String>,
     pub phase: RuntimePhase,
     pub active_turn_started_at_ms: Option<u64>,
+    #[serde(skip)]
+    pub(in crate::service::agent_runtime) restored_active_turn_started_at_ms: Option<u64>,
     pub last_turn_duration_ms: Option<u64>,
 }
 
@@ -611,6 +613,7 @@ impl RuntimeState {
             thread_id,
             phase: RuntimePhase::Unloaded { reason: None },
             active_turn_started_at_ms: None,
+            restored_active_turn_started_at_ms: None,
             last_turn_duration_ms: None,
         }
     }
@@ -665,20 +668,40 @@ impl RuntimeState {
         };
         self.epoch = safe("epoch").unwrap_or_default();
         self.active_turn_started_at_ms = safe("active_turn_started_at_ms");
+        self.restored_active_turn_started_at_ms = self.active_turn_started_at_ms;
         self.last_turn_duration_ms = safe("last_turn_duration_ms");
     }
     pub fn working(&mut self, same_turn: bool, at: u64, started_at: Option<u64>) {
         if !same_turn || self.active_turn_started_at_ms.is_none() {
             self.active_turn_started_at_ms = Some(started_at.unwrap_or(at));
         }
+        self.restored_active_turn_started_at_ms = None;
     }
     pub fn completed(&mut self, at: u64, completed_at: Option<u64>) {
+        self.restored_active_turn_started_at_ms = None;
         if let Some(start) = self.active_turn_started_at_ms.take() {
             let ms = completed_at.unwrap_or(at).saturating_sub(start);
             if ms > 0 {
                 self.last_turn_duration_ms = Some(ms);
             }
         }
+    }
+    pub(in crate::service::agent_runtime) fn clear_active_turn(&mut self) {
+        self.active_turn_started_at_ms = None;
+        self.restored_active_turn_started_at_ms = None;
+    }
+    pub(in crate::service::agent_runtime) fn clear_unchanged_restored_turn_start(
+        &mut self,
+    ) -> bool {
+        let Some(restored) = self.restored_active_turn_started_at_ms else {
+            return false;
+        };
+        if self.active_turn_started_at_ms == Some(restored) {
+            self.active_turn_started_at_ms = None;
+            self.restored_active_turn_started_at_ms = None;
+            return true;
+        }
+        false
     }
 
     pub fn begin(&mut self) -> u64 {
@@ -796,7 +819,7 @@ impl RuntimeState {
         let phase = match reason {
             RuntimeFailure::SignInRequired => RuntimePhase::LoginPending,
             _ => {
-                self.active_turn_started_at_ms = None;
+                self.clear_active_turn();
                 RuntimePhase::Degraded {
                     reason: reason.to_string(),
                 }
