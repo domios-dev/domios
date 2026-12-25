@@ -756,7 +756,6 @@ fn apply(
                 detail,
                 turn_id.as_deref(),
             );
-            let mut completed_live_turn = false;
             match state {
                 RuntimeTurnState::Working => {
                     if super::super::turn_requests::opens_own_turn(
@@ -857,9 +856,6 @@ fn apply(
                             }
                         }
                     }
-                    let already_completed = turn_id
-                        .as_deref()
-                        .is_some_and(|turn| session.completions.lock().contains(&thread_id, turn));
                     if let Some(turn) = turn_id.as_deref() {
                         session.completions.lock().record_with_detail(
                             &thread_id,
@@ -868,26 +864,7 @@ fn apply(
                         );
                         session.control_changes.send_replace(());
                     }
-                    let (ended_live_turn, ready_phase) = {
-                        let mut runtime_state = session.state.lock();
-                        let ready = matches!(runtime_state.phase, RuntimePhase::Ready);
-                        let ended = runtime_state.completed(at, completed_at);
-                        (ended, ready)
-                    };
-                    let compacting = session.compaction.lock().is_compacting(epoch);
-                    completed_live_turn = ready_phase
-                        && !already_completed
-                        && (ended_live_turn || context.active_turn_id.is_some())
-                        && !compacting
-                        && !matches!(
-                            detail,
-                            Some(RuntimeTurnDetail::Interrupted | RuntimeTurnDetail::Failed)
-                        )
-                        && !matches!(
-                            origin,
-                            PublishOrigin::HostRows
-                                | PublishOrigin::TurnReply { settles: false, .. }
-                        );
+                    session.state.lock().completed(at, completed_at);
                 }
                 RuntimeTurnState::NeedsInput => {}
             }
@@ -934,9 +911,6 @@ fn apply(
                 }
                 RuntimeTurnState::Idle => {
                     svc.mark_agent_turn_complete(&context.tab_id);
-                    if completed_live_turn {
-                        svc.count_unit_round(&context.tab_id);
-                    }
                 }
                 RuntimeTurnState::NeedsInput => {
                     svc.clear_prompt_suggestion(&context.tab_id);
