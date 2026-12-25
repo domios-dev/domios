@@ -42,9 +42,9 @@ export function BlueprintOwnerCloseDialog({
       subtitleKind={kind}
       machineName={machineName}
       machineKind={machineKind}
-      consequence={blueprints.length === 1 ? "Its running Blueprint stops." : "Its running Blueprints stop."}
+      consequence={blueprints.length === 1 ? t("Its running Blueprint stops.") : t("Its running Blueprints stop.")}
       groups={groups}
-      confirmLabel="Close tab"
+      confirmLabel={t("Close tab")}
       ariaLabel={machineName ? t("Close {name} on {machine}", { name, machine: machineName }) : t("Close {name}", { name })}
       onCancel={onCancel}
       onConfirm={onConfirm}

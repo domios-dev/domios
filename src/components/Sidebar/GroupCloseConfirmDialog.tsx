@@ -96,7 +96,7 @@ export function GroupCloseConfirmDialog({
     if (crons.length > 0) {
       groups.push({
         id: "jobs",
-        header: "Jobs",
+        header: t("Jobs"),
         summary: String(crons.length),
         rows: crons.map((cron, index) => ({ id: `job-${index}-${cron}`, name: cron, icon: "job" })),
         testId: "close-group-jobs",
@@ -106,7 +106,7 @@ export function GroupCloseConfirmDialog({
     if (blueprints.length > 0) {
       groups.push({
         id: "blueprints",
-        header: "Blueprints",
+        header: t("Blueprints"),
         summary: String(blueprints.length),
         rows: blueprints.map((blueprint, index) => ({
           id: `blueprint-${index}-${blueprint}`,
@@ -120,7 +120,7 @@ export function GroupCloseConfirmDialog({
     if (lanes.length > 0) {
       groups.push({
         id: "lanes",
-        header: "Lanes",
+        header: t("Lanes"),
         summary: String(lanes.length),
         rows: lanes.map((lane, index) => ({ id: `lane-${index}-${lane}`, name: lane, icon: "lane" })),
         testId: "close-group-lanes",

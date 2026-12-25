@@ -874,6 +874,14 @@ function fileDiffFromEdit(edit2) {
   };
 }
 
+// packages/chat-core/src/i18n.ts
+function msg(text2) {
+  return text2;
+}
+
+// packages/chat-core/src/originLabels.ts
+var SYSTEM_ORIGIN_LABEL = msg("System");
+
 // packages/chat-core/src/systemReminderText.ts
 var MARKER_TOKEN = /<\/?codeterm-[a-z][a-z-]*(?:\s+[a-z_]+="[^"]*")*\s*>/;
 var STRAY_MARKER = new RegExp(MARKER_TOKEN.source, "g");
@@ -902,6 +910,9 @@ var CLIENT_HOST_CLOCK_SKEW_BOUND_MS = 24 * 60 * 60 * 1e3;
 
 // packages/chat-core/src/transcript.ts
 var SOURCE_END = Number.MAX_SAFE_INTEGER;
+
+// packages/chat-core/src/dsCanvas.ts
+var DS_CANVAS_OLD_FORMAT_MESSAGE = msg("This board uses an old format and cannot be shown.");
 
 // plugins/provider-opencode/src/fileDiffs.ts
 function record3(value) {

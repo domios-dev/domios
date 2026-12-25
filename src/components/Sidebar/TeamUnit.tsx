@@ -927,7 +927,7 @@ export function TeamUnit({
             </div>
           )}
           {(cronCount > 0 || jobsUnavailable) && (
-            <div role="group" aria-label={`${displayTitle} jobs`} data-testid="crons-section" className="sidebar-team-section" hidden={!cronsExpanded}>
+            <div role="group" aria-label={t("{title} jobs", { title: displayTitle })} data-testid="crons-section" className="sidebar-team-section" hidden={!cronsExpanded}>
               {cronsExpanded && <div className="sidebar-team-member-list">{crons}</div>}
             </div>
           )}
@@ -938,8 +938,15 @@ export function TeamUnit({
         data-testid="team-collapse-toggle"
         className="sidebar-team-disclosure-bar"
         aria-label={expanded
-          ? "Hide Team tabs"
-          : `Show Team tabs, ${teamTabCount} ${teamTabCount === 1 ? "tab" : "tabs"}${teamAttention ? `, ${teamAttention.count} needs attention` : ""}`}
+          ? t("Hide Team tabs")
+          : teamAttention
+            ? tp(
+              "Show Team tabs, {count} tab, {attention} needs attention",
+              "Show Team tabs, {count} tabs, {attention} needs attention",
+              teamTabCount,
+              { count: teamTabCount, attention: teamAttention.count },
+            )
+            : tp("Show Team tabs, {count} tab", "Show Team tabs, {count} tabs", teamTabCount, { count: teamTabCount })}
         aria-expanded={expanded}
         onClick={toggleExpanded}
       >
@@ -948,7 +955,7 @@ export function TeamUnit({
           <path d="M1 4 L13 4 L25 4" />
         </svg>
         <span className="sidebar-team-disclosure-label" aria-hidden="true">
-          {expanded ? "Hide" : "Show"}
+          {expanded ? t("Hide") : t("Show")}
         </span>
       </button>
     </section>

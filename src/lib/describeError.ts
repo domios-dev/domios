@@ -121,6 +121,74 @@ export function describeNeighborWakeRefusal(input: unknown): NeighborWakeRefusal
 const NODE_NOT_DOWNLOADED = /(?:^|: )([^:]+) needs Node\.js, and Domios could not download its own copy\./;
 /** A downloaded copy that did not start, see `blocked_host_runtime_diagnostic`. */
 const NODE_BLOCKED = /(?:^|: )([^:]+) needs Node\.js, and the copy Domios downloaded did not start\./;
+const KNOWN_OPERATIONS: Record<string, string> = {
+  "adding a Team member": msg("adding a Team member"),
+  "answering the agent": msg("answering the agent"),
+  "backing up saved sign-in": msg("backing up saved sign-in"),
+  "changing the agent model": msg("changing the agent model"),
+  "changing the recipient": msg("changing the recipient"),
+  "choosing a workspace account": msg("choosing a workspace account"),
+  "choosing a workspace folder": msg("choosing a workspace folder"),
+  "connecting Telegram": msg("connecting Telegram"),
+  "connecting to the agent runtime": msg("connecting to the agent runtime"),
+  "creating the project map": msg("creating the project map"),
+  "exporting this Blueprint": msg("exporting this Blueprint"),
+  "inspecting this media": msg("inspecting this media"),
+  "installing this provider": msg("installing this provider"),
+  "loading agent providers": msg("loading agent providers"),
+  "loading logs": msg("loading logs"),
+  "loading older messages": msg("loading older messages"),
+  "loading plan settings": msg("loading plan settings"),
+  "loading plugins": msg("loading plugins"),
+  "loading task details": msg("loading task details"),
+  "loading this plan": msg("loading this plan"),
+  "looking up this surface": msg("looking up this surface"),
+  "managing plugins": msg("managing plugins"),
+  "opening the plugin interface": msg("opening the plugin interface"),
+  "opening this file": msg("opening this file"),
+  "opening this surface": msg("opening this surface"),
+  "previewing this file": msg("previewing this file"),
+  "putting this tab to sleep": msg("putting this tab to sleep"),
+  "reading the agent conversation": msg("reading the agent conversation"),
+  "reading the agent log": msg("reading the agent log"),
+  "reading the remote task": msg("reading the remote task"),
+  "reading this change": msg("reading this change"),
+  "reading this document": msg("reading this document"),
+  "recording this voice note": msg("recording this voice note"),
+  "refreshing agent capabilities": msg("refreshing agent capabilities"),
+  "reloading the interface": msg("reloading the interface"),
+  "restoring this session": msg("restoring this session"),
+  "resuming this session": msg("resuming this session"),
+  "running the remote task": msg("running the remote task"),
+  "sending the sign-in code": msg("sending the sign-in code"),
+  "sending this message": msg("sending this message"),
+  "setting up the General agent": msg("setting up the General agent"),
+  "setting up voice recording": msg("setting up voice recording"),
+  "signing in": msg("signing in"),
+  "starting a new session": msg("starting a new session"),
+  "starting this plan": msg("starting this plan"),
+  "starting this shell": msg("starting this shell"),
+  "starting this tab": msg("starting this tab"),
+  "switching accounts": msg("switching accounts"),
+  "switching providers": msg("switching providers"),
+  "switching the memory embedder": msg("switching the memory embedder"),
+  "updating account sign-in": msg("updating account sign-in"),
+  "updating components": msg("updating components"),
+  "updating the composer context": msg("updating the composer context"),
+  "updating this job": msg("updating this job"),
+  "updating this plan": msg("updating this plan"),
+  "updating this setting": msg("updating this setting"),
+  "updating this tab": msg("updating this tab"),
+  "updating this Team": msg("updating this Team"),
+  "using web gate": msg("using web gate"),
+};
+
+function translateOperation(operation?: string): string {
+  if (!operation) return t("completing this operation");
+  const known = KNOWN_OPERATIONS[operation];
+  return known ? t(known) : operation;
+}
+
 const NODE_BLOCKED_NEXT = msg("A virus scanner may still be checking it. Wait a moment, then try again.");
 /** A system without a Node.js build for it,see `unsupported_host_runtime_diagnostic`. */
 const NODE_UNSUPPORTED = /(?:^|: )([^:]+ needs Node\.js \S+ or newer), and Domios has no copy that runs on this system\./;
@@ -535,7 +603,7 @@ export function describeError(input: unknown, context: ErrorContext = {}): Error
   if (kind === "chat_backend_inbound_plain_text_required_before_admission" || /\bchat_backend_inbound_plain_text_required_before_admission\b/.test(raw)) {
     return result("This harness accepts plain text only", "Remove attachments before sending, or update the harness to support attachments.", []);
   }
-  return result(t("Something went wrong while {operation}", { operation: context.operation ?? t("completing this operation") }),
+  return result(t("Something went wrong while {operation}", { operation: translateOperation(context.operation) }),
     t("The operation could not finish. Review the details before trying again."), ["retry"]);
 }
 

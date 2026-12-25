@@ -271,7 +271,7 @@ function JobsSurface({ solutionsApi, adapter, connectionId, sources, cronWorkspa
     {solutionSaved && <p role="status">Solution saved.</p>}
     {missing && <div ref={removed} tabIndex={-1} role="status" className="mb-3 rounded-md border border-[var(--ct-border)] px-3 py-2 outline-none"><InlineErrorNotice error={{ code: "blueprint_unavailable", raw: "" }} /></div>}
     {crons.failed && crons.jobs === null && <p role="status" aria-label="Jobs unavailable" className="ct-job-note">Jobs are unavailable.</p>}
-    <AutomationNotices state={notices} noun="Blueprints" />
+    <AutomationNotices state={notices} noun={t("Blueprints")} />
     {reading && <BusyState inline label={t("Reading jobs…")} phase="work" className="mb-3 text-[var(--ct-muted-fg)]" />}
     <div role="status" aria-label={empty ? t("No jobs") : undefined} className={empty ? "flex flex-1 flex-col items-center justify-center gap-1.5 py-10 text-center" : undefined}>
       {empty && <EmptyJobs scope={emptyScope} canWiden={canWiden} />}

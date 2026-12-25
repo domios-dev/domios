@@ -139,7 +139,7 @@ export function WorkspaceCloseConfirmDialog({
     if (crons.length > 0) {
       groups.push({
         id: "jobs",
-        header: "Jobs",
+        header: t("Jobs"),
         summary: String(crons.length),
         rows: crons.map((cron, index) => ({
           id: `job-${index}-${cron}`,
@@ -153,7 +153,7 @@ export function WorkspaceCloseConfirmDialog({
     if (blueprints.length > 0) {
       groups.push({
         id: "blueprints",
-        header: "Blueprints",
+        header: t("Blueprints"),
         summary: String(blueprints.length),
         rows: blueprints.map((blueprint, index) => ({
           id: `blueprint-${index}-${blueprint}`,

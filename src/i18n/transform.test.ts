@@ -178,10 +178,10 @@ describe("build-time JSX i18n transform", () => {
 
 describe("display-string and msg() consumer audit", () => {
   it("flags untranslated display fields, view-model returns, and cross-file un-t()-ed msg() consumers", () => {
-    const root = "/virtual";
+    const root = path.resolve(REPO_ROOT, "__virtual_audit__");
     const files = [
       {
-        path: "/virtual/src/model/menuModel.ts",
+        path: path.join(root, "src/model/menuModel.ts"),
         code: `
           import { msg } from "../i18n";
           export const SECTIONS = [{ id: "general", label: msg("General"), desc: msg("Theme and language") }];
@@ -195,7 +195,7 @@ describe("display-string and msg() consumer audit", () => {
         `,
       },
       {
-        path: "/virtual/src/ui/Menu.tsx",
+        path: path.join(root, "src/ui/Menu.tsx"),
         code: `
           import { SECTIONS } from "../model/menuModel";
           export function Menu() {
@@ -213,10 +213,10 @@ describe("display-string and msg() consumer audit", () => {
   });
 
   it("accepts reasoned i18n-ignore comments and rejects reasonless ignores", () => {
-    const root = "/virtual";
+    const root = path.resolve(REPO_ROOT, "__virtual_audit__");
     const files = [
       {
-        path: "/virtual/src/model/ignoredModel.ts",
+        path: path.join(root, "src/model/ignoredModel.ts"),
         code: `
           export const GOOD = {
             // i18n-ignore: prompt sent verbatim to agent
