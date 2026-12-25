@@ -1,6 +1,7 @@
 use super::*;
 use crate::worker_lane::{
     git_value, provision_lane_for_test, provision_lane_with_settings_for_test, run_git,
+    verify_worker_lane, LaneProtection,
 };
 
 const PROVIDER_FILES: [&str; 2] = [
@@ -89,28 +90,22 @@ fn provisioning_disables_lane_builds_without_dirt_or_canonical_settings() {
         .unwrap()
         .is_empty());
     assert!(!Path::new(&cwd).join(".gitignore").exists());
+    assert!(!Path::new(&lane.cwd).join(".gitignore").exists());
+    let exclude = std::fs::read_to_string(Path::new(&cwd).join(".git/info/exclude")).unwrap();
+    assert!(exclude.contains(EXCLUDE_START_MARKER));
+    assert!(exclude.contains("/.vscode/settings.json"));
+    assert!(exclude.contains("/rust-analyzer.toml"));
+    assert!(!exclude.contains("/.gitignore"));
     lane.cleanup().unwrap();
 }
 
 #[test]
-fn inherited_settings_are_preserved_and_lane_overrides_never_stage() {
+fn tracked_files_are_never_modified_and_merging_main_gitignore_changes_works() {
     let (_root, cwd) = fixture();
     let files = [
         (
-            ".fixture-agent/settings.json",
-            r#"{"enabledPlugins":{"other@market":true,"fixture-lsp@fixture-market":true}}"#,
-        ),
-        (
             ".fixture-agent/settings.local.json",
             r#"{"permissions":{"allow":["Read"]}}"#,
-        ),
-        (
-            ".vscode/settings.json",
-            r#"{"editor.fontSize":14,"rust-analyzer.checkOnSave":true}"#,
-        ),
-        (
-            "rust-analyzer.toml",
-            "checkOnSave = true\n[cargo]\nallTargets = false\n",
         ),
         (".gitignore", "node_modules/\n"),
     ];
@@ -120,26 +115,47 @@ fn inherited_settings_are_preserved_and_lane_overrides_never_stage() {
         std::fs::write(path, content).unwrap();
     }
     commit(&cwd);
+    let main_branch = git_value(&cwd, ["rev-parse", "--abbrev-ref", "HEAD"]).unwrap();
+
     let lane =
-        provision_lane_with_settings_for_test(&cwd, "inherited", &provider_settings()).unwrap();
-    let provider = read_json(&lane.cwd, PROVIDER_FILES[0]);
-    assert_eq!(provider["enabledPlugins"]["other@market"], true);
-    assert_eq!(provider["enabledPlugins"][PROVIDER_PLUGIN], false);
-    assert_eq!(
-        read_json(&lane.cwd, PROVIDER_FILES[1])["permissions"]["allow"],
-        json!(["Read"])
-    );
-    assert_eq!(
-        read_json(&lane.cwd, SETTINGS_FILES[0])["editor.fontSize"],
-        14
-    );
+        provision_lane_with_settings_for_test(&cwd, "tracked", &provider_settings()).unwrap();
+    // Tracked files stay byte-identical and never receive skip-worktree.
     for (relative, content) in files {
         assert_eq!(
-            std::fs::read_to_string(Path::new(&cwd).join(relative)).unwrap(),
+            std::fs::read_to_string(Path::new(&lane.cwd).join(relative)).unwrap(),
             content
         );
+        let ls = git_value(&lane.cwd, ["ls-files", "-v", "--", relative]).unwrap();
+        assert!(
+            !ls.starts_with("S "),
+            "tracked file {relative} must not have skip-worktree: {ls}"
+        );
     }
-    run_git(&lane.cwd, ["add", "-A"]).unwrap();
+    // Untracked settings were still written and excluded.
+    assert!(Path::new(&lane.cwd)
+        .join(".fixture-agent/settings.json")
+        .is_file());
+    assert!(Path::new(&lane.cwd).join(".vscode/settings.json").is_file());
+
+    // Main changes .gitignore and tracked settings.local.json; merging into the lane must work.
+    std::fs::write(Path::new(&cwd).join(".gitignore"), "node_modules/\ndist/\n").unwrap();
+    std::fs::write(
+        Path::new(&cwd).join(".fixture-agent/settings.local.json"),
+        r#"{"permissions":{"allow":["Read","Edit"]}}"#,
+    )
+    .unwrap();
+    commit(&cwd);
+
+    run_git(&lane.cwd, ["merge", "--no-edit", &main_branch]).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(Path::new(&lane.cwd).join(".gitignore")).unwrap(),
+        "node_modules/\ndist/\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(Path::new(&lane.cwd).join(".fixture-agent/settings.local.json"))
+            .unwrap(),
+        r#"{"permissions":{"allow":["Read","Edit"]}}"#
+    );
     assert!(git_value(&lane.cwd, ["status", "--porcelain"])
         .unwrap()
         .is_empty());
@@ -147,21 +163,101 @@ fn inherited_settings_are_preserved_and_lane_overrides_never_stage() {
 }
 
 #[test]
-fn invalid_settings_refuse_provisioning_and_remove_the_lane() {
-    let (root, cwd) = fixture();
-    std::fs::create_dir(Path::new(&cwd).join(".vscode")).unwrap();
-    std::fs::write(Path::new(&cwd).join(".vscode/settings.json"), "invalid").unwrap();
+fn repair_legacy_gitignore_restores_exact_domios_block_and_allows_merge() {
+    let (_root, cwd) = fixture();
+    std::fs::write(Path::new(&cwd).join(".gitignore"), "node_modules/\n").unwrap();
     commit(&cwd);
-    assert!(provision_lane_for_test(&cwd, "invalid").is_err());
+    let main_branch = git_value(&cwd, ["rev-parse", "--abbrev-ref", "HEAD"]).unwrap();
+
+    let lane = provision_lane_for_test(&cwd, "legacy-repair").unwrap();
+    // Simulate a legacy lane created before Part D.
+    std::fs::write(
+        Path::new(&lane.cwd).join(".gitignore"),
+        "node_modules/\n\n# Worker lane language-server settings stay out of integration.\n/.gitignore\n/.vscode/settings.json\n/rust-analyzer.toml\n",
+    )
+    .unwrap();
+    run_git(
+        &lane.cwd,
+        ["update-index", "--skip-worktree", "--", ".gitignore"],
+    )
+    .unwrap();
+    // Remove common exclude so repair must migrate them back cleanly.
+    let _ = std::fs::remove_file(Path::new(&cwd).join(".git/info/exclude"));
+
+    // Next open via verify_worker_lane repairs the legacy skip-worktree .gitignore.
+    verify_worker_lane(
+        &cwd,
+        &lane.cwd,
+        Some(&lane.branch),
+        None,
+        LaneProtection::Enforced,
+    )
+    .unwrap();
+    let ls = git_value(&lane.cwd, ["ls-files", "-v", "--", ".gitignore"]).unwrap();
+    assert!(!ls.starts_with("S "), "skip-worktree should be cleared: {ls}");
     assert_eq!(
-        std::fs::read_dir(root.path().join("project-worktrees"))
-            .unwrap()
-            .count(),
-        0
+        std::fs::read_to_string(Path::new(&lane.cwd).join(".gitignore")).unwrap(),
+        "node_modules/\n"
     );
-    assert!(git_value(&cwd, ["branch", "--list", "lane/*"])
+    assert!(git_value(&lane.cwd, ["status", "--porcelain"])
         .unwrap()
         .is_empty());
+
+    // Main changes .gitignore; merge in the repaired lane now succeeds cleanly.
+    std::fs::write(
+        Path::new(&cwd).join(".gitignore"),
+        "node_modules/\ntarget/\n",
+    )
+    .unwrap();
+    commit(&cwd);
+    run_git(&lane.cwd, ["merge", "--no-edit", &main_branch]).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(Path::new(&lane.cwd).join(".gitignore")).unwrap(),
+        "node_modules/\ntarget/\n"
+    );
+    assert!(git_value(&lane.cwd, ["status", "--porcelain"])
+        .unwrap()
+        .is_empty());
+    lane.cleanup().unwrap();
+}
+
+#[test]
+fn repair_legacy_gitignore_leaves_user_modified_gitignore_alone() {
+    let (_root, cwd) = fixture();
+    std::fs::write(Path::new(&cwd).join(".gitignore"), "node_modules/\n").unwrap();
+    commit(&cwd);
+
+    let lane = provision_lane_for_test(&cwd, "legacy-user-edit").unwrap();
+    let custom = "node_modules/\n\n# Worker lane language-server settings stay out of integration.\n/.gitignore\n/.vscode/settings.json\n/my-custom.log\n";
+    std::fs::write(Path::new(&lane.cwd).join(".gitignore"), custom).unwrap();
+    run_git(
+        &lane.cwd,
+        ["update-index", "--skip-worktree", "--", ".gitignore"],
+    )
+    .unwrap();
+
+    let outcome = repair_legacy_gitignore(&lane.cwd).unwrap();
+    assert!(
+        matches!(outcome, LegacyGitignoreRepair::SkippedModified { .. }),
+        "expected SkippedModified, got {outcome:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(Path::new(&lane.cwd).join(".gitignore")).unwrap(),
+        custom
+    );
+    let ls = git_value(&lane.cwd, ["ls-files", "-v", "--", ".gitignore"]).unwrap();
+    assert!(ls.starts_with("S "), "user-modified skip-worktree stays untouched");
+    lane.cleanup().unwrap();
+}
+
+#[test]
+fn invalid_untracked_settings_refuse_configure() {
+    let (_root, cwd) = fixture();
+    commit(&cwd);
+    let lane = provision_lane_for_test(&cwd, "invalid").unwrap();
+    std::fs::write(Path::new(&lane.cwd).join(".vscode/settings.json"), "invalid").unwrap();
+    assert!(configure(&lane.cwd, &[]).is_err());
+    lane.cleanup().unwrap();
 }
 
 #[cfg(unix)]
