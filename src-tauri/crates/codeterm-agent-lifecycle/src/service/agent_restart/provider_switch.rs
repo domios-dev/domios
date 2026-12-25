@@ -1010,6 +1010,7 @@ impl ProviderSwitchExt for ServiceContext {
                 .ok_or("provider_switch_launch_failed: target did not reserve a launch")?;
                 binding = operations::TargetBinding::capture(self, &snap.tab_id, target, &nonce)?;
                 operations::target_launched(&binding);
+                self.emit_state_changed(crate::service::MuxEmitCause::SessionBinding);
             }
         }
         let session = operations::await_target_binding(

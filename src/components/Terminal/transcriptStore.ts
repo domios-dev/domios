@@ -496,6 +496,42 @@ export function reconcileArchivedWindow(
   });
 }
 
+/** Carry materialized archived rows across a same-tab, same-nonce `null -> sessionId` bind
+ *  so the pane stays populated while the newly bound session's first `chat_start` is in flight. */
+export function carryPendingArchivedWindow(
+  tabId: string,
+  sessionId: string | null,
+  nonce: string | null | undefined,
+): void {
+  if (sessionId == null || !nonce) return;
+  const targetKey = transcriptWindowKey(tabId, sessionId);
+  const existing = windows.get(targetKey);
+  if (
+    existing?.transcript.authority != null
+    && existing.transcript.authority.sourceSessionId === sessionId
+    && existing.transcript.authority.sessionBindingNonce === nonce
+  ) {
+    return;
+  }
+  const pending = windows.get(transcriptWindowKey(tabId, null));
+  if (!pending) return;
+  const authority = pending.transcript.authority;
+  if (authority?.sourceSessionId !== null || authority.sessionBindingNonce !== nonce) return;
+  const archived = pending.transcript.segments.filter(
+    (segment) => segment.range == null && segment.placement === "oldest" && segment.rows.length > 0,
+  );
+  if (archived.length === 0 || archived.length !== pending.transcript.segments.length) return;
+  windows.set(targetKey, {
+    transcript: {
+      ...createTranscriptState(),
+      authority: { sourceSessionId: sessionId, sessionBindingNonce: nonce },
+      segments: archived,
+      ...(pending.transcript.expandedGaps ? { expandedGaps: [...pending.transcript.expandedGaps] } : {}),
+    },
+    anchorKey: pending.anchorKey,
+  });
+}
+
 export function clearTranscriptWindows(): void {
   knownWindows.clear();
   pendingEchoStamps.clear();
