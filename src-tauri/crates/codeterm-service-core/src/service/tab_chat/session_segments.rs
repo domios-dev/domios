@@ -210,6 +210,7 @@ pub fn incremental_handoff(
     result.retain(|row| {
         row.system_subtype.as_deref() != Some("archived_visit_truncated")
             && row.system_subtype.as_deref() != Some("archived_visit_cutoff")
+            && row.system_subtype.as_deref() != Some("archived_visit_cutoff_answer")
             && row.from_context.as_deref()
                 != Some(crate::service::provider_handoff::input::HANDOFF_CONTEXT)
             && !codeterm_wire::message_markers::parse_host_injected(&row.content).is_some_and(
@@ -699,9 +700,7 @@ fn archived_session_messages_scoped(
                     if is_truncated_retained_visit(archive) {
                         messages.insert(0, truncated_retained_visit_message(&archive.session_id));
                     }
-                    if archive.answer_cut_off {
-                        messages.push(cut_off_visit_message(&archive.session_id));
-                    }
+                    append_cut_off_rows(&mut messages, archive);
                     messages
                 }
                 Err(error) => vec![ChatMsg {
@@ -738,7 +737,23 @@ fn truncated_retained_visit_message(session_id: &str) -> ChatMsg {
     }
 }
 
-pub(super) fn cut_off_visit_message(session_id: &str) -> ChatMsg {
+pub(super) fn append_cut_off_rows(messages: &mut Vec<ChatMsg>, archive: &ContextEpochArchive) {
+    let Some(answer) = archive.cut_off_answer.as_deref() else {
+        return;
+    };
+    if !answer.trim().is_empty() {
+        messages.push(ChatMsg {
+            id: format!("archived-visit-cutoff-answer-{}", archive.session_id),
+            kind: "assistant".into(),
+            content: answer.to_owned(),
+            system_subtype: Some("archived_visit_cutoff_answer".into()),
+            ..Default::default()
+        });
+    }
+    messages.push(cut_off_visit_message(&archive.session_id));
+}
+
+fn cut_off_visit_message(session_id: &str) -> ChatMsg {
     ChatMsg {
         id: format!("archived-visit-cutoff-{session_id}"),
         kind: "system".into(),

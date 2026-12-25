@@ -417,7 +417,7 @@ async fn stop_switch_waits_for_subscriber_drain_and_includes_queued_delta_in_han
             source_identity: Some("structured:prior-s1".into()),
         }),
         empty: false,
-        answer_cut_off: false,
+        cut_off_answer: None,
     };
     let mirror_visit = crate::multiplexer::types::ContextEpochArchive {
         provider: provider.clone(),
@@ -444,7 +444,7 @@ async fn stop_switch_waits_for_subscriber_drain_and_includes_queued_delta_in_han
             ),
         }),
         empty: false,
-        answer_cut_off: false,
+        cut_off_answer: None,
     };
     let handoff = crate::service::tab_chat::session_segments::incremental_handoff(
         &fixture.service,
@@ -945,7 +945,7 @@ rl.once('line', () => {
             source_identity: Some("structured:prior-s1".into()),
         }),
         empty: false,
-        answer_cut_off: false,
+        cut_off_answer: None,
     };
     let mirror_visit = crate::multiplexer::types::ContextEpochArchive {
         provider: provider.clone(),
@@ -972,7 +972,7 @@ rl.once('line', () => {
             ),
         }),
         empty: false,
-        answer_cut_off: false,
+        cut_off_answer: None,
     };
     let handoff = crate::service::tab_chat::session_segments::incremental_handoff(
         &fixture.service,

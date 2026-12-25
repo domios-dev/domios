@@ -28,7 +28,7 @@ fn return_visit_requires_tab_recorded_account_profile_and_cwd() {
             source_identity: Some("identity".into()),
         }),
         empty: false,
-        answer_cut_off: false,
+        cut_off_answer: None,
     };
     let archives = vec![visit("old"), visit("new")];
     let mut context = ReturnContext {
