@@ -359,6 +359,7 @@ fn source_retirement_failure_rolls_back_main_cleanly_without_leaving_half_retire
             source_identity: Some("structured:stored-session-1".into()),
         }),
         empty: false,
+        cut_off_user: None,
         cut_off_answer: None,
     };
     let foreign_intervening = ContextEpochArchive {
@@ -384,6 +385,7 @@ fn source_retirement_failure_rolls_back_main_cleanly_without_leaving_half_retire
             source_identity: Some("identity".into()),
         }),
         empty: false,
+        cut_off_user: None,
         cut_off_answer: None,
     };
     {

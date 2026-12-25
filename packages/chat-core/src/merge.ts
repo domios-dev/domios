@@ -207,15 +207,16 @@ export function mergeOldestArchivedRows<T extends NormalizedChatMessage>(
   if (prev.length > 0 && !isBareArchivedVisitGap(prev) && isBareArchivedVisitGap(incoming)) {
     return prev;
   }
-  if (isBareArchivedVisitGap(prev) && incoming.length > 0 && !isBareArchivedVisitGap(incoming)) {
-    return inServerOrder(uniqueRows(incoming, mode));
+  const orderedIncoming = uniqueRows(incoming, mode);
+  if (isBareArchivedVisitGap(prev) && orderedIncoming.length > 0 && !isBareArchivedVisitGap(orderedIncoming)) {
+    return orderedIncoming;
   }
-  const incomingIds = new Set(incoming.map((row) => row.id));
+  const incomingIds = new Set(orderedIncoming.map((row) => row.id));
   const base = prev.filter((row) => !(
     row.pendingBoundaryReplacementId != null
     && incomingIds.has(row.pendingBoundaryReplacementId)
   ));
-  return mergeById(base, incoming, mode);
+  return mergeBatchesById([base, orderedIncoming], (index) => (index === 0 ? "delta" : mode));
 }
 
 /** Source segments already carry order; cached segments can contain restarted local ordinals. */

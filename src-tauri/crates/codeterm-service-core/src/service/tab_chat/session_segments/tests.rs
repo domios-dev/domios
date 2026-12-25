@@ -40,6 +40,7 @@ fn visit_range_excludes_prior_and_later_session_rows() {
             source_identity: None,
         }),
         empty: false,
+        cut_off_user: None,
         cut_off_answer: None,
     };
     let selected = visit_messages(&archive, rows).unwrap();
@@ -189,6 +190,7 @@ fn current_visit_rows_handles_null_end_at_and_cursorless_live_runtime_rows() {
                 source_identity: Some("inc-1".into()),
             }),
             empty: false,
+            cut_off_user: None,
             cut_off_answer: None,
         };
 
@@ -345,6 +347,7 @@ fn reentered_visit_suppresses_history_gap_when_window_covers_visit_start() {
         boundary: ContextEpochBoundary::ProviderHandoff,
         visit: Some(visit),
         empty: false,
+        cut_off_user: None,
         cut_off_answer: None,
     };
     let visit2_rows = || {
@@ -450,6 +453,7 @@ fn empty_cleared_archive_shows_nothing_while_missing_non_empty_archive_still_war
             boundary: ContextEpochBoundary::ContextReset,
             visit: None,
             empty: false,
+            cut_off_user: None,
             cut_off_answer: None,
         },
         ContextEpochArchive {
@@ -460,6 +464,7 @@ fn empty_cleared_archive_shows_nothing_while_missing_non_empty_archive_still_war
             boundary: ContextEpochBoundary::ContextReset,
             visit: None,
             empty: true,
+            cut_off_user: None,
             cut_off_answer: None,
         },
     ];
@@ -595,6 +600,7 @@ fn permanently_missing_archive_is_cached_logged_once_and_recovers_when_file_appe
         boundary: ContextEpochBoundary::ContextReset,
         visit: None,
         empty: false,
+        cut_off_user: None,
         cut_off_answer: None,
     }];
 
@@ -765,6 +771,7 @@ fn archive_without_known_file_path_is_logged_once_but_not_cached_as_permanently_
         boundary: ContextEpochBoundary::ContextReset,
         visit: None,
         empty: false,
+        cut_off_user: None,
         cut_off_answer: None,
     }];
 

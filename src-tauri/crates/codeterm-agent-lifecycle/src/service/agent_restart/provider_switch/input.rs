@@ -289,6 +289,22 @@ fn uncovered_shown_tail(joined: &str, stored_prefix_non_ws_chars: usize) -> &str
     ""
 }
 
+fn bounded_cut_off_text(text: &str) -> Option<String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let redacted = crate::service::launch_diagnostics::redact_secrets(trimmed);
+    if redacted.len() <= MAX_CUT_OFF_ANSWER_BYTES {
+        return Some(redacted);
+    }
+    let mut end = MAX_CUT_OFF_ANSWER_BYTES;
+    while end > 0 && !redacted.is_char_boundary(end) {
+        end -= 1;
+    }
+    Some(redacted[..end].to_owned())
+}
+
 fn bounded_cut_off_answer(
     rows: &[crate::agent::chat_types::ChatMsg],
     stored_prefix_non_ws_chars: usize,
@@ -301,18 +317,7 @@ fn bounded_cut_off_answer(
         .collect::<Vec<_>>()
         .join("\n\n");
     let uncovered = uncovered_shown_tail(&joined, stored_prefix_non_ws_chars);
-    if uncovered.is_empty() {
-        return None;
-    }
-    let redacted = crate::service::launch_diagnostics::redact_secrets(uncovered);
-    if redacted.len() <= MAX_CUT_OFF_ANSWER_BYTES {
-        return Some(redacted);
-    }
-    let mut end = MAX_CUT_OFF_ANSWER_BYTES;
-    while end > 0 && !redacted.is_char_boundary(end) {
-        end -= 1;
-    }
-    Some(redacted[..end].to_owned())
+    bounded_cut_off_text(uncovered)
 }
 
 enum InterruptedTurnPatch {
@@ -348,6 +353,13 @@ impl InterruptedTurnPatch {
                 ..
             } => *stored_prefix_non_ws_chars,
             Self::AppendLiveTurn { .. } => 0,
+        }
+    }
+
+    fn unstored_user_row(&self) -> Option<&crate::agent::chat_types::ChatMsg> {
+        match self {
+            Self::ReplaceStored { .. } => None,
+            Self::AppendLiveTurn { user_row, .. } => user_row.as_ref(),
         }
     }
 }
@@ -404,7 +416,12 @@ fn apply_interrupted_turn_patch(
 fn is_handoff_or_notice_row(row: &crate::agent::chat_types::ChatMsg) -> bool {
     matches!(
         row.system_subtype.as_deref(),
-        Some("archived_visit_truncated" | "archived_visit_cutoff" | "archived_visit_cutoff_answer")
+        Some(
+            "archived_visit_truncated"
+                | "archived_visit_cutoff"
+                | "archived_visit_cutoff_user"
+                | "archived_visit_cutoff_answer"
+        )
     ) || row.from_context.as_deref()
         == Some(crate::service::provider_handoff::input::HANDOFF_CONTEXT)
         || codeterm_wire::message_markers::parse_host_injected(&row.content).is_some_and(|frame| {
@@ -450,7 +467,11 @@ fn prepare_retired_source_handoff(
                 .into(),
         );
     }
-    let has_shown_rows = !retirement_outcome.shown_assistant_rows.is_empty();
+    let has_shown_rows = !retirement_outcome.shown_assistant_rows.is_empty()
+        || retirement_outcome
+            .shown_user_row
+            .as_ref()
+            .is_some_and(|row| !row.content.trim().is_empty());
     svc.archive_provider_switch_source_for_retirement(
         &tab.id,
         tab,
@@ -487,16 +508,22 @@ fn prepare_retired_source_handoff(
                 retirement_outcome.shown_user_row,
                 retirement_outcome.shown_assistant_rows,
             );
-            if needs_cutoff {
-                let stored_cut_off = patch
-                    .as_ref()
-                    .and_then(|patch| {
-                        bounded_cut_off_answer(
-                            patch.shown_assistant_rows(),
-                            patch.stored_prefix_non_ws_chars(),
-                        )
-                    })
-                    .unwrap_or_default();
+            let stored_cut_off_user = patch
+                .as_ref()
+                .and_then(|patch| patch.unstored_user_row())
+                .and_then(|row| bounded_cut_off_text(&row.content));
+            if needs_cutoff || stored_cut_off_user.is_some() {
+                let stored_cut_off = needs_cutoff.then(|| {
+                    patch
+                        .as_ref()
+                        .and_then(|patch| {
+                            bounded_cut_off_answer(
+                                patch.shown_assistant_rows(),
+                                patch.stored_prefix_non_ws_chars(),
+                            )
+                        })
+                        .unwrap_or_default()
+                });
                 let mut mux = svc.mux.write();
                 let current = mux
                     .get_tab_mut(&tab.id)
@@ -509,7 +536,12 @@ fn prepare_retired_source_handoff(
                     );
                 }
                 if let Some(entry) = current.context_epoch_archives.last_mut() {
-                    entry.cut_off_answer = Some(stored_cut_off);
+                    if let Some(user) = stored_cut_off_user {
+                        entry.cut_off_user = Some(user);
+                    }
+                    if let Some(answer) = stored_cut_off {
+                        entry.cut_off_answer = Some(answer);
+                    }
                 }
             }
             interrupted_patch = patch;

@@ -358,6 +358,21 @@ fn forced_switch_missing_shown_row_emits_cutoff_notice_and_preserves_partial_in_
     assert_eq!(initial_answer_idx + 1, initial_cutoff_idx);
     assert_eq!(initial[initial_answer_idx].kind, "assistant");
     assert_eq!(initial[initial_answer_idx].content, shown_partial);
+    let initial_boundary_idx = initial
+        .iter()
+        .position(|row| row.system_subtype.as_deref() == Some("provider_handoff"))
+        .expect("initial archived page must include provider_handoff boundary");
+    assert_eq!(initial_cutoff_idx + 1, initial_boundary_idx);
+    assert!(
+        initial.windows(2).all(|pair| pair[0].seq < pair[1].seq),
+        "initial archived page must have strictly monotonic seq: {:?}",
+        initial.iter().map(|r| (&r.id, r.seq)).collect::<Vec<_>>()
+    );
+    assert!(
+        direct.windows(2).all(|pair| pair[0].seq < pair[1].seq),
+        "direct archived messages must have strictly monotonic seq: {:?}",
+        direct.iter().map(|r| (&r.id, r.seq)).collect::<Vec<_>>()
+    );
     let gap = session_segments::archived_history_gap(&tab_id, &archives).unwrap();
     let Some(ChatTimelineMarker::HistoryGap {
         source,
@@ -394,7 +409,9 @@ fn forced_switch_missing_shown_row_emits_cutoff_notice_and_preserves_partial_in_
             .unwrap();
     assert!(!inc.messages.iter().any(|row| matches!(
         row.system_subtype.as_deref(),
-        Some("archived_visit_cutoff" | "archived_visit_cutoff_answer")
+        Some(
+            "archived_visit_cutoff" | "archived_visit_cutoff_user" | "archived_visit_cutoff_answer"
+        )
     )));
 
     // 4. Return handoff still includes the shown partial row ONCE and marks it interrupted.
@@ -739,8 +756,8 @@ fn newest_user_not_stored_preserves_previous_answer_and_appends_live_turn() {
         cwd.path(),
         source_session,
         serde_json::json!([
-            { "id": "u-1", "type": "user", "content": "Turn one question", "runtimeSourceItemId": "u-1" },
-            { "id": "a-1", "type": "assistant", "content": "Turn one complete answer.", "runtimeSourceItemId": "a-1" }
+            { "id": "u-1", "type": "user", "seq": 0, "content": "Turn one question", "runtimeSourceItemId": "u-1" },
+            { "id": "a-1", "type": "assistant", "seq": 1, "content": "Turn one complete answer.", "runtimeSourceItemId": "a-1" }
         ]),
     );
     mux.get_tab_mut(&tab_id).unwrap().cwd = Some(cwd.path().to_string_lossy().to_string());
@@ -815,9 +832,35 @@ fn newest_user_not_stored_preserves_previous_answer_and_appends_live_turn() {
         .context_epoch_archives
         .clone();
     assert_eq!(
+        archives[0].cut_off_user.as_deref(),
+        Some("Turn two newest question"),
+        "unstored newest user message must be retained on archive for chat display"
+    );
+    assert_eq!(
         archives[0].cut_off_answer.as_deref(),
         Some("Turn two partial answer."),
         "unstored newest turn with shown answer must store cut_off_answer"
+    );
+    let page = session_segments::initial_archived_page(&fixture.service, &tab_id, &archives);
+    let page_summary: Vec<(&str, &str, i64)> = page
+        .iter()
+        .map(|row| (row.kind.as_str(), row.content.as_str(), row.seq))
+        .collect();
+    assert_eq!(
+        page_summary,
+        vec![
+            ("user", "Turn one question", 0),
+            ("assistant", "Turn one complete answer.", 1),
+            ("user", "Turn two newest question", 2),
+            ("assistant", "Turn two partial answer.", 3),
+            ("system", "The answer was cut off by the provider switch.", 4),
+            (
+                "system",
+                "Provider handoff. Earlier conversation remains archived above.",
+                5
+            ),
+        ],
+        "archived page must place unstored user, cut-off answer, and cut-off notice at visit end before divider with monotonic seq"
     );
     let text = handoff_body(&handoff);
     assert_eq!(

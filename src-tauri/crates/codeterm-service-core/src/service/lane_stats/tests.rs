@@ -565,6 +565,7 @@ fn settled_transcript_turn_key_reads_only_current_transcript_ignoring_archived_e
             boundary: ContextEpochBoundary::ContextReset,
             visit: None,
             empty: false,
+            cut_off_user: None,
             cut_off_answer: None,
         }];
     }

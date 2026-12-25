@@ -210,6 +210,7 @@ pub fn incremental_handoff(
     result.retain(|row| {
         row.system_subtype.as_deref() != Some("archived_visit_truncated")
             && row.system_subtype.as_deref() != Some("archived_visit_cutoff")
+            && row.system_subtype.as_deref() != Some("archived_visit_cutoff_user")
             && row.system_subtype.as_deref() != Some("archived_visit_cutoff_answer")
             && row.from_context.as_deref()
                 != Some(crate::service::provider_handoff::input::HANDOFF_CONTEXT)
@@ -748,19 +749,43 @@ fn truncated_retained_visit_message(session_id: &str) -> ChatMsg {
 }
 
 pub(super) fn append_cut_off_rows(messages: &mut Vec<ChatMsg>, archive: &ContextEpochArchive) {
+    let mut next_seq = messages
+        .iter()
+        .map(|row| row.seq)
+        .max()
+        .map_or(0, |max| max.saturating_add(1));
+    if let Some(user) = archive
+        .cut_off_user
+        .as_deref()
+        .filter(|text| !text.trim().is_empty())
+    {
+        messages.push(ChatMsg {
+            id: format!("archived-visit-cutoff-user-{}", archive.session_id),
+            seq: next_seq,
+            kind: "user".into(),
+            content: user.to_owned(),
+            system_subtype: Some("archived_visit_cutoff_user".into()),
+            ..Default::default()
+        });
+        next_seq = next_seq.saturating_add(1);
+    }
     let Some(answer) = archive.cut_off_answer.as_deref() else {
         return;
     };
     if !answer.trim().is_empty() {
         messages.push(ChatMsg {
             id: format!("archived-visit-cutoff-answer-{}", archive.session_id),
+            seq: next_seq,
             kind: "assistant".into(),
             content: answer.to_owned(),
             system_subtype: Some("archived_visit_cutoff_answer".into()),
             ..Default::default()
         });
+        next_seq = next_seq.saturating_add(1);
     }
-    messages.push(cut_off_visit_message(&archive.session_id));
+    let mut notice = cut_off_visit_message(&archive.session_id);
+    notice.seq = next_seq;
+    messages.push(notice);
 }
 
 fn cut_off_visit_message(session_id: &str) -> ChatMsg {

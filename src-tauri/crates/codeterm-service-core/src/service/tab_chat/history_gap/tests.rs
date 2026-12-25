@@ -248,6 +248,7 @@ fn repeated_provider_visits_page_within_their_own_boundaries() {
             source_identity: Some(incarnation.clone()),
         }),
         empty: false,
+        cut_off_user: None,
         cut_off_answer: None,
     };
     mux.get_tab_mut(&tab_id).unwrap().context_epoch_archives = vec![
@@ -413,6 +414,7 @@ fn an_archived_session_past_the_window_starts_with_a_gap_that_pages_to_its_start
         boundary: ContextEpochBoundary::ContextReset,
         visit: None,
         empty: false,
+        cut_off_user: None,
         cut_off_answer: None,
     });
     let fixture = ServiceFixture::new(mux);
@@ -588,6 +590,7 @@ fn incremental_handoff_accepts_host_retained_runtime_visit_and_still_refuses_for
             source_identity: Some("identity".into()),
         }),
         empty: false,
+        cut_off_user: None,
         cut_off_answer: None,
     };
     let retained_archive = ContextEpochArchive {
@@ -598,6 +601,7 @@ fn incremental_handoff_accepts_host_retained_runtime_visit_and_still_refuses_for
         boundary: ContextEpochBoundary::ProviderHandoff,
         visit: None,
         empty: false,
+        cut_off_user: None,
         cut_off_answer: None,
     };
     let empty_archive = ContextEpochArchive {
@@ -608,6 +612,7 @@ fn incremental_handoff_accepts_host_retained_runtime_visit_and_still_refuses_for
         boundary: ContextEpochBoundary::ProviderHandoff,
         visit: None,
         empty: false,
+        cut_off_user: None,
         cut_off_answer: None,
     };
     let archives = vec![target_archive.clone(), retained_archive, empty_archive];
@@ -713,6 +718,7 @@ fn incremental_handoff_accepts_host_retained_runtime_visit_and_still_refuses_for
             boundary: ContextEpochBoundary::ProviderHandoff,
             visit: None,
             empty: false,
+            cut_off_user: None,
             cut_off_answer: None,
         },
     ];
@@ -751,6 +757,7 @@ fn incremental_handoff_accepts_host_retained_runtime_visit_and_still_refuses_for
                 source_identity: Some("identity".into()),
             }),
             empty: false,
+            cut_off_user: None,
             cut_off_answer: None,
         },
     ];
