@@ -1115,3 +1115,30 @@ async fn settle_failure_emits_structured_turn_stop_reason_with_or_without_reason
         );
     }
 }
+
+pub(in crate::service::agent_runtime) fn insert_pending_for_test(
+    session: &Session,
+    context: RuntimeContext,
+    send_id: &str,
+    turn: &str,
+) {
+    let pending = Arc::new(PendingTurn {
+        context,
+        send_id: send_id.into(),
+        settled: AtomicBool::new(false),
+        refused: AtomicBool::new(false),
+        observed: AtomicBool::new(false),
+        had_predecessor: false,
+        input_only: false,
+        link: joined::Link::new(false),
+        started_at: now(),
+        order: NEXT_REQUEST.fetch_add(1, Ordering::Relaxed),
+        activity: tokio::sync::OnceCell::new(),
+        written_input: tokio::sync::OnceCell::new(),
+        turn: turn.into(),
+        witness: Arc::new(rpc::WriteWitness::default()),
+        outcome: watch::channel(None).0,
+        cancelled: watch::channel(false).0,
+    });
+    session.turn_requests.lock().insert(send_id.into(), pending);
+}

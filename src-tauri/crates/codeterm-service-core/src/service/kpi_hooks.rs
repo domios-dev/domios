@@ -148,7 +148,6 @@ impl ServiceContext {
                 &snapshot.resolved,
                 mint_kpi_work_unit_id(),
                 plan_id.as_deref().unwrap_or_default(),
-                false,
             )
             .map_err(|error| super::plan::PlanError::Validation(error))?
         };
@@ -404,7 +403,6 @@ impl ServiceContext {
             &resolved,
             work_unit_id.clone(),
             &kpi_plan_identity(context.plan_id),
-            true,
         )?;
         Ok(serde_json::json!({
             "work_unit_id": work_unit_id,
@@ -417,7 +415,6 @@ impl ServiceContext {
         tab_id: &str,
         work_unit_id: String,
         plan_id: &str,
-        restart_clock: bool,
     ) -> Result<String, String> {
         let at_ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -427,30 +424,22 @@ impl ServiceContext {
         let tab = mux
             .get_tab_mut(tab_id)
             .ok_or_else(|| format!("unresolvable tab for usage unit: {tab_id}"))?;
-        {
-            let state = tab
-                .agent_runtime_state
-                .get_or_insert_with(|| serde_json::json!({}));
-            let Some(map) = state.as_object_mut() else {
-                return Err("agent runtime state is not an object".into());
-            };
-            map.insert(
-                "kpi_work_unit_id".into(),
-                serde_json::json!(work_unit_id.clone()),
-            );
-            map.insert("kpi_work_unit_plan".into(), serde_json::json!(plan_id));
-            map.insert(
-                super::unit_hint::STARTED_AT_KEY.into(),
-                serde_json::json!(at_ms),
-            );
-            map.insert(super::unit_hint::ROUNDS_KEY.into(), serde_json::json!(0));
-            if restart_clock {
-                restart_tab_turn_clock_map(map, at_ms);
-            }
-        }
-        if !restart_clock {
-            stamp_tab_turn_started(&mut tab.agent_runtime_state, at_ms);
-        }
+        let state = tab
+            .agent_runtime_state
+            .get_or_insert_with(|| serde_json::json!({}));
+        let Some(map) = state.as_object_mut() else {
+            return Err("agent runtime state is not an object".into());
+        };
+        map.insert(
+            "kpi_work_unit_id".into(),
+            serde_json::json!(work_unit_id.clone()),
+        );
+        map.insert("kpi_work_unit_plan".into(), serde_json::json!(plan_id));
+        map.insert(
+            super::unit_hint::STARTED_AT_KEY.into(),
+            serde_json::json!(at_ms),
+        );
+        map.insert(super::unit_hint::ROUNDS_KEY.into(), serde_json::json!(0));
         Ok(work_unit_id)
     }
 
@@ -685,9 +674,38 @@ fn mint_kpi_work_unit_id() -> String {
     format!("unit:{}", uuid::Uuid::new_v4())
 }
 
-fn restart_tab_turn_clock_map(map: &mut serde_json::Map<String, serde_json::Value>, at_ms: u64) {
-    map.remove("last_turn_duration_ms");
-    map.insert("active_turn_started_at_ms".into(), serde_json::json!(at_ms));
+pub(crate) fn preserve_kpi_work_unit(
+    previous: Option<&serde_json::Value>,
+    next: &mut serde_json::Value,
+) {
+    let (Some(prev), Some(dest)) = (
+        previous.and_then(serde_json::Value::as_object),
+        next.as_object_mut(),
+    ) else {
+        return;
+    };
+    for key in [
+        "kpi_work_unit_id",
+        "kpi_work_unit_plan",
+        super::unit_hint::STARTED_AT_KEY,
+        super::unit_hint::ROUNDS_KEY,
+    ] {
+        if !dest.contains_key(key) {
+            if let Some(value) = prev.get(key) {
+                dest.insert(key.into(), value.clone());
+            }
+        }
+    }
+}
+
+pub(crate) fn with_preserved_kpi_work_unit(
+    previous: Option<&serde_json::Value>,
+    mut next: Option<serde_json::Value>,
+) -> Option<serde_json::Value> {
+    if let Some(dest) = next.as_mut() {
+        preserve_kpi_work_unit(previous, dest);
+    }
+    next
 }
 
 pub(crate) fn stamp_tab_turn_started(runtime_state: &mut Option<serde_json::Value>, at_ms: u64) {

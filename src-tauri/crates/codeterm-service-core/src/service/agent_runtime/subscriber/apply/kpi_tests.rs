@@ -268,3 +268,159 @@ fn non_mux_runtime_events_do_not_request_runtime_signal_emit() {
     .unwrap();
     assert_eq!(runtime_requests(), before + 1);
 }
+
+#[test]
+fn runtime_turn_completion_and_kpi_ingest_keep_turn_clock_empty_preserve_unit_and_allow_sleep_after_restart(
+) {
+    let directory = tempfile::tempdir().unwrap();
+    let transcript = directory.path().join("rollout.jsonl");
+    std::fs::write(&transcript, "").unwrap();
+    let source = format!(
+        "module.exports = {{ usageAccounting() {{ return 'transcript'; }}, parseUsageRecord() {{ return null; }}, usageSources() {{ return [{{path:{}}}]; }} }};",
+        serde_json::to_string(&transcript).unwrap()
+    );
+    let (mut fixture, tab, _peer, _cleanup) = runtime_fixture_with(&source);
+    let ledger = Arc::new(KpiLedger::open(directory.path()).unwrap());
+    fixture.service.kpi = KpiRecorder::with_ledger(ledger);
+    {
+        let mut mux = fixture.service.mux.write();
+        let target = mux.get_tab_mut(&tab).unwrap();
+        target.role = None;
+        target.pty_id = None;
+        target.protected = false;
+        target.cwd = Some(directory.path().display().to_string());
+        target.boot_stage = Some(codeterm_types::pty::BootStage::AgentReady);
+        target.reported_session_binding_nonce = target.session_binding_nonce.clone();
+    }
+    let session = engine::for_tab(&tab).unwrap();
+    let context = session.context.lock().clone();
+    let thread = context.thread_id.clone().unwrap();
+    let publish = |event, at| {
+        crate::async_runtime::block_on(publish_events(
+            &fixture.service,
+            &session,
+            context.epoch,
+            vec![event],
+            at,
+        ))
+        .unwrap();
+        fixture.service.kpi.drain();
+    };
+
+    let turn_event = |turn_id: &str, state, detail| AgentRuntimeEvent::TurnState {
+        thread_id: thread.clone(),
+        turn_id: Some(turn_id.into()),
+        parent_thread_id: None,
+        state,
+        detail,
+        status_line: None,
+        started_at: None,
+        completed_at: None,
+    };
+
+    // Turn 1: Working -> Idle triggers engine::publish and KPI ingest.
+    publish(
+        turn_event("turn-1", RuntimeTurnState::Working, None),
+        1_789_000_000_000,
+    );
+    assert!(session.state.lock().active_turn_started_at_ms.is_some());
+    publish(
+        turn_event("turn-1", RuntimeTurnState::Idle, None),
+        1_789_000_001_500,
+    );
+
+    let (unit_id, unit_started) = {
+        let mux = fixture.service.mux.read();
+        let state = mux
+            .get_tab(&tab)
+            .unwrap()
+            .agent_runtime_state
+            .as_ref()
+            .expect("published runtime state");
+        assert!(
+            state["active_turn_started_at_ms"].is_null(),
+            "KPI ingest must not stamp active_turn_started_at_ms on an idle tab: {state}"
+        );
+        assert!(session.state.lock().active_turn_started_at_ms.is_none());
+        let id = state["kpi_work_unit_id"]
+            .as_str()
+            .expect("KPI work unit minted")
+            .to_string();
+        assert!(id.starts_with("unit:"));
+        let started = state[crate::service::unit_hint::STARTED_AT_KEY]
+            .as_u64()
+            .expect("KPI unit start recorded");
+        (id, started)
+    };
+
+    // Turn 2: engine::publish must preserve kpi_work_unit_* across turns instead of minting anew.
+    publish(
+        turn_event("turn-2", RuntimeTurnState::Working, None),
+        1_789_000_005_000,
+    );
+    publish(
+        turn_event("turn-2", RuntimeTurnState::Idle, None),
+        1_789_000_006_200,
+    );
+
+    {
+        let mux = fixture.service.mux.read();
+        let state = mux
+            .get_tab(&tab)
+            .unwrap()
+            .agent_runtime_state
+            .as_ref()
+            .expect("published runtime state after turn 2");
+        assert_eq!(state["state"], "loaded");
+        assert!(
+            state["active_turn_started_at_ms"].is_null(),
+            "active_turn_started_at_ms must remain empty after turn 2: {state}"
+        );
+        assert_eq!(state["kpi_work_unit_id"].as_str(), Some(unit_id.as_str()));
+        assert_eq!(
+            state[crate::service::unit_hint::STARTED_AT_KEY].as_u64(),
+            Some(unit_started)
+        );
+    }
+
+    // Capture pre-sleep snapshot for restart check, then verify live sleep succeeds.
+    let snapshot = fixture.service.mux.read().to_session_snapshot();
+    let slept = fixture
+        .service
+        .sleep_tab(&tab)
+        .expect("idle runtime tab must allow sleep after turn completion and KPI ingest");
+    assert!(slept.frozen);
+
+    // Simulated restart: restored tab stays clean, does not falsely auto-wake, and allows sleep.
+    let restored_mux =
+        crate::multiplexer::state::MultiplexerState::from_session_snapshot(&snapshot);
+    let restored_fixture = crate::service::test_fixture::ServiceFixture::new(restored_mux);
+    crate::service::lazy_restore::initialize(&restored_fixture.service, 48);
+    {
+        let mux = restored_fixture.service.mux.read();
+        let restored = mux.get_tab(&tab).unwrap();
+        assert!(restored.frozen);
+        let state = restored
+            .agent_runtime_state
+            .as_ref()
+            .expect("restored runtime state");
+        assert!(
+            state
+                .get("active_turn_started_at_ms")
+                .is_none_or(serde_json::Value::is_null),
+            "restarted idle tab must not carry active_turn_started_at_ms: {state}"
+        );
+        assert_eq!(state["kpi_work_unit_id"].as_str(), Some(unit_id.as_str()));
+    }
+    {
+        let mut mux = restored_fixture.service.mux.write();
+        let restored = mux.get_tab_mut(&tab).unwrap();
+        restored.frozen = false;
+        restored.boot_stage = Some(codeterm_types::pty::BootStage::AgentReady);
+    }
+    let slept_after_restart = restored_fixture
+        .service
+        .sleep_tab(&tab)
+        .expect("idle runtime tab must still allow sleep after restart");
+    assert!(slept_after_restart.frozen);
+}

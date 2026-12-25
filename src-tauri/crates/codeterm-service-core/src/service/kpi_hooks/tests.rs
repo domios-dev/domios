@@ -743,9 +743,11 @@ fn settle_tab_turn_duration_clears_the_sticky_start() {
 }
 
 #[test]
-fn open_kpi_work_unit_mints_and_restarts_clock_for_orchestrator() {
+fn open_kpi_work_unit_mints_and_restarts_unit_clock_without_touching_turn_clock() {
     let (mut mux, orch) = crate::multiplexer::state::MultiplexerState::new();
     mux.set_orchestrator_role(&orch).unwrap();
+    let ws = mux.list_workspaces()[0].id.clone();
+    let idle = mux.create_tab(&ws).unwrap();
     {
         let tab = mux.get_tab_mut(&orch).unwrap();
         tab.role = Some(AgentRole::Manager);
@@ -753,6 +755,8 @@ fn open_kpi_work_unit_mints_and_restarts_clock_for_orchestrator() {
         tab.agent_runtime_state = Some(json!({
             "kpi_work_unit_id": "unit:old",
             "kpi_work_unit_plan": "no_plan",
+            "kpi_work_unit_started_at_ms": 1,
+            "kpi_work_unit_rounds": 7,
             "last_turn_duration_ms": 9_654_016,
             "active_turn_started_at_ms": 1
         }));
@@ -776,18 +780,45 @@ fn open_kpi_work_unit_mints_and_restarts_clock_for_orchestrator() {
         .expect("new unit sticks")
         .work_unit_id;
     assert_eq!(after.as_deref(), Some(next));
+    {
+        let mux = fixture.service.mux.read();
+        let state = mux
+            .get_tab(&orch)
+            .unwrap()
+            .agent_runtime_state
+            .as_ref()
+            .unwrap();
+        assert_eq!(state["last_turn_duration_ms"], 9_654_016);
+        assert_eq!(state["active_turn_started_at_ms"], 1);
+        assert_eq!(state["kpi_work_unit_rounds"], 0);
+        assert!(state
+            .get("kpi_work_unit_started_at_ms")
+            .and_then(|value| value.as_u64())
+            .is_some_and(|ms| ms > 1));
+    }
+
+    // Minting a unit on an idle tab must never create active_turn_started_at_ms.
+    let minted = fixture
+        .service
+        .kpi_attribution(&idle)
+        .expect("idle lazy unit");
+    assert!(minted
+        .work_unit_id
+        .as_deref()
+        .is_some_and(|id| id.starts_with("unit:")));
+    fixture.service.open_kpi_work_unit(&idle).expect("idle new");
     let mux = fixture.service.mux.read();
-    let state = mux
-        .get_tab(&orch)
+    let idle_state = mux
+        .get_tab(&idle)
         .unwrap()
         .agent_runtime_state
         .as_ref()
         .unwrap();
-    assert!(state.get("last_turn_duration_ms").is_none());
-    assert!(state
-        .get("active_turn_started_at_ms")
+    assert!(idle_state.get("active_turn_started_at_ms").is_none());
+    assert!(idle_state
+        .get("kpi_work_unit_started_at_ms")
         .and_then(|value| value.as_u64())
-        .is_some_and(|ms| ms > 1));
+        .is_some_and(|ms| ms > 0));
 }
 
 #[test]
