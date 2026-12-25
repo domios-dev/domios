@@ -190,6 +190,7 @@ fn claude_opencode_claude_writes_owned_retained_visit_and_returns_with_mirror_ro
         None,
         std::path::Path::new("archive-forward"),
         SwitchHandoffMode::Fresh(prepare_handoff("forward-handoff").unwrap()),
+        None,
     )
     .unwrap();
     let claude_target = fixture
@@ -223,6 +224,7 @@ fn claude_opencode_claude_writes_owned_retained_visit_and_returns_with_mirror_ro
         None,
         std::path::Path::new("archive-return"),
         SwitchHandoffMode::Return(&claude_target),
+        Some(agent_runtime::FallbackMirrorFlush { truncated: false }),
     )
     .expect("returning to Claude after OpenCode must succeed");
 
@@ -246,10 +248,39 @@ fn claude_opencode_claude_writes_owned_retained_visit_and_returns_with_mirror_ro
     );
     assert!(opencode_visit.end_offset.is_none());
 
+    // Reader 1: incremental_handoff / handoff payload contains the actual OpenCode messages.
     let frame = codeterm_wire::message_markers::parse_host_injected(&handoff.text()).unwrap();
     assert!(frame.payload.contains("opencode user turn"));
     assert!(frame.payload.contains("opencode assistant reply"));
     assert!(!frame.payload.contains("forward handoff"));
+
+    // Reader 2: archived_provider_sessions includes both Claude and OpenCode rows.
+    let materialized = session_segments::archived_provider_sessions(
+        &fixture.service,
+        &tab_id,
+        &archives,
+        claude_session,
+    );
+    assert!(materialized
+        .iter()
+        .any(|row| row.content == "opencode user turn"));
+    assert!(materialized
+        .iter()
+        .any(|row| row.content == "opencode assistant reply"));
+    assert!(materialized
+        .iter()
+        .all(|row| row.system_subtype.as_deref() != Some("archived_session_unavailable")));
+
+    // Reader 3: initial_archived_page loads OpenCode rows and keeps the older Claude gap.
+    let page = session_segments::initial_archived_page(&fixture.service, &tab_id, &archives);
+    assert!(page.iter().any(|row| row.content == "opencode user turn"));
+    assert!(page
+        .iter()
+        .any(|row| row.content == "opencode assistant reply"));
+    assert!(matches!(
+        page[0].timeline_marker.as_ref(),
+        Some(ChatTimelineMarker::HistoryGap { .. })
+    ));
 
     // OpenCode stays non-resumable on a later switch back to OpenCode.
     set_active_chat_backend(&fixture.service, &tab_id, &claude, claude_session, "n3");
@@ -301,6 +332,7 @@ fn claude_codex_opencode_claude_three_provider_return_includes_both_intervening_
         None,
         std::path::Path::new("a1"),
         SwitchHandoffMode::Fresh(prepare_handoff("h1").unwrap()),
+        None,
     )
     .unwrap();
     let claude_target = fixture
@@ -328,6 +360,7 @@ fn claude_codex_opencode_claude_three_provider_return_includes_both_intervening_
         None,
         std::path::Path::new("a2"),
         SwitchHandoffMode::Fresh(prepare_handoff("h2").unwrap()),
+        None,
     )
     .unwrap();
 
@@ -353,6 +386,7 @@ fn claude_codex_opencode_claude_three_provider_return_includes_both_intervening_
         None,
         std::path::Path::new("a3"),
         SwitchHandoffMode::Return(&claude_target),
+        Some(agent_runtime::FallbackMirrorFlush { truncated: false }),
     )
     .expect("Claude -> Codex -> OpenCode -> Claude must succeed");
 
@@ -366,6 +400,21 @@ fn claude_codex_opencode_claude_three_provider_return_includes_both_intervening_
         .find("opencode a3")
         .expect("OpenCode reply present");
     assert!(codex_pos < opencode_pos);
+
+    let archives = fixture
+        .service
+        .mux
+        .read()
+        .get_tab(&tab_id)
+        .unwrap()
+        .context_epoch_archives
+        .clone();
+    let materialized =
+        session_segments::archived_provider_sessions(&fixture.service, &tab_id, &archives, "claude-s1");
+    assert!(materialized.iter().any(|row| row.content == "codex a2"));
+    assert!(materialized.iter().any(|row| row.content == "opencode a3"));
+    let page = session_segments::initial_archived_page(&fixture.service, &tab_id, &archives);
+    assert!(page.iter().any(|row| row.content == "opencode a3"));
 }
 
 #[test]
@@ -478,7 +527,9 @@ fn foreign_tab_id_legacy_unvisited_and_missing_mirror_are_refused() {
         "{legacy_err}"
     );
 
-    // 3. OpenCode whose fallback mirror was not flushed refuses honestly and rolls back.
+    // 3. Stale mirror file on disk without proof of this final flush still refuses and marks source_stopped.
+    let _stale_mirror =
+        write_fallback_mirror(&opencode, &unflushed_session, "yesterday q", "yesterday a");
     fixture
         .service
         .mux
@@ -493,6 +544,17 @@ fn foreign_tab_id_legacy_unvisited_and_missing_mirror_are_refused() {
         &unflushed_session,
         "n-unflushed",
     );
+    // Preflight catches an unauthenticated active source BEFORE stopping anything.
+    let mut unauth_tab = fixture.service.mux.read().get_tab(&tab_id).cloned().unwrap();
+    unauth_tab.reported_session_binding_nonce = None;
+    let preflight_err = model::preflight_source_archive(&fixture.service, &unauth_tab, true)
+        .unwrap_err();
+    assert!(
+        preflight_err.starts_with("provider_switch_history_unverified:"),
+        "{preflight_err}"
+    );
+    assert!(!preflight_err.contains("[source_stopped]"));
+
     let before = fixture.service.mux.read().get_tab(&tab_id).cloned().unwrap();
     let authority = SwitchSourceAuthority::admitted(&before);
     fixture
@@ -507,11 +569,16 @@ fn foreign_tab_id_legacy_unvisited_and_missing_mirror_are_refused() {
         None,
         std::path::Path::new("a-missing"),
         SwitchHandoffMode::Return(&claude_target),
+        None,
     )
     .unwrap_err();
     assert!(
         missing_err.starts_with("provider_switch_history_unavailable:"),
         "{missing_err}"
+    );
+    assert!(
+        missing_err.contains("[source_stopped]"),
+        "post-stop rollback must disclose stopped source: {missing_err}"
     );
     let rolled_back = fixture.service.mux.read().get_tab(&tab_id).cloned().unwrap();
     assert_eq!(rolled_back.agent_type.as_deref(), Some(opencode.as_str()));
@@ -523,6 +590,143 @@ fn foreign_tab_id_legacy_unvisited_and_missing_mirror_are_refused() {
         rolled_back.context_epoch_archives,
         before.context_epoch_archives
     );
+}
+
+#[test]
+fn truncated_fallback_mirror_shows_gap_row_and_omission_sentence_in_handoff() {
+    let (mut mux, tab_id) = MultiplexerState::new();
+    let cwd = tempfile::tempdir().unwrap();
+    let cwd_str = cwd.path().to_string_lossy().to_string();
+    let claude = format!("claude-trunc-{}", uuid::Uuid::new_v4());
+    let opencode = format!("opencode-trunc-{}", uuid::Uuid::new_v4());
+    let opencode_session = format!("opencode-trunc-s-{}", uuid::Uuid::new_v4());
+    write_stored_session(cwd.path(), "claude-s1", "claude q1", "claude a1");
+    let _mirror = write_fallback_mirror(
+        &opencode,
+        &opencode_session,
+        "opencode tail q",
+        "opencode tail a",
+    );
+
+    mux.get_tab_mut(&tab_id).unwrap().cwd = Some(cwd_str);
+    let fixture = ServiceFixture::new(mux);
+    fixture
+        .service
+        .agent_registry
+        .register_provider(Box::new(StoredRuntimeProvider::new(&claude)));
+    register_read_history_runtime(&fixture.service, &opencode);
+
+    set_active_chat_backend(&fixture.service, &tab_id, &claude, "claude-s1", "t1");
+    let s1 = fixture.service.mux.read().get_tab(&tab_id).cloned().unwrap();
+    let a1 = SwitchSourceAuthority::admitted(&s1);
+    fixture
+        .service
+        .finish_provider_switch_source_exit(&a1, false)
+        .unwrap();
+    finalize_retired_source_handoff(
+        &fixture.service,
+        &s1,
+        &a1,
+        &opencode,
+        None,
+        std::path::Path::new("t-a1"),
+        SwitchHandoffMode::Fresh(prepare_handoff("t-h1").unwrap()),
+        None,
+    )
+    .unwrap();
+    let claude_target = fixture
+        .service
+        .mux
+        .read()
+        .get_tab(&tab_id)
+        .unwrap()
+        .context_epoch_archives[0]
+        .clone();
+
+    set_active_chat_backend(&fixture.service, &tab_id, &opencode, &opencode_session, "t2");
+    let s2 = fixture.service.mux.read().get_tab(&tab_id).cloned().unwrap();
+    let a2 = SwitchSourceAuthority::admitted(&s2);
+    fixture
+        .service
+        .finish_provider_switch_source_exit(&a2, false)
+        .unwrap();
+    let handoff = finalize_retired_source_handoff(
+        &fixture.service,
+        &s2,
+        &a2,
+        &claude,
+        None,
+        std::path::Path::new("t-a2"),
+        SwitchHandoffMode::Return(&claude_target),
+        Some(agent_runtime::FallbackMirrorFlush { truncated: true }),
+    )
+    .expect("long truncated OpenCode chat must still return to Claude");
+
+    let archives = fixture
+        .service
+        .mux
+        .read()
+        .get_tab(&tab_id)
+        .unwrap()
+        .context_epoch_archives
+        .clone();
+    assert_eq!(
+        archives[1]
+            .visit
+            .as_ref()
+            .and_then(|visit| visit.source_identity.as_deref()),
+        Some(format!("retained-truncated:{opencode_session}").as_str())
+    );
+
+    // Agent handoff includes the retained tail and one plain English omission sentence.
+    let frame = codeterm_wire::message_markers::parse_host_injected(&handoff.text()).unwrap();
+    let parts: Vec<_> = frame.payload.split("\n\n").collect();
+    assert!(parts[0].contains(
+        "Earlier messages from one or more intervening sessions were not retained in the local mirror and are omitted."
+    ));
+    let context: serde_json::Value = serde_json::from_str(parts[1]).unwrap();
+    assert_eq!(context["intervening_history"]["truncated_visits"], 1);
+    assert_eq!(context["intervening_history"]["visits"][0]["truncated"], true);
+    assert!(frame.payload.contains("opencode tail a"));
+    assert!(!parts[2].contains("were not kept in the local archive"));
+
+    // Person sees the truncation gap row before the OpenCode tail, and can still page Claude above it.
+    let materialized =
+        session_segments::archived_provider_sessions(&fixture.service, &tab_id, &archives, "claude-s1");
+    let trunc_pos = materialized
+        .iter()
+        .position(|row| row.system_subtype.as_deref() == Some("archived_visit_truncated"))
+        .expect("truncation gap row must appear in materialized archive");
+    let tail_pos = materialized
+        .iter()
+        .position(|row| row.content == "opencode tail q")
+        .expect("OpenCode tail must appear after truncation gap row");
+    assert!(trunc_pos < tail_pos);
+
+    let page = session_segments::initial_archived_page(&fixture.service, &tab_id, &archives);
+    let (source, gap_key, before_offset) = match page[0].timeline_marker.as_ref() {
+        Some(ChatTimelineMarker::HistoryGap {
+            source,
+            session_id,
+            before_offset,
+            ..
+        }) => (*source, session_id.clone(), *before_offset),
+        other => panic!("expected clickable Claude gap above truncated OpenCode page, got {other:?}"),
+    };
+    assert_eq!(
+        page[1].system_subtype.as_deref(),
+        Some("archived_visit_truncated")
+    );
+    assert!(page.iter().any(|row| row.content == "opencode tail a"));
+    let older = session_segments::archived_history_page(
+        &fixture.service,
+        &tab_id,
+        source,
+        &gap_key,
+        before_offset,
+    )
+    .unwrap();
+    assert!(older.iter().any(|row| row.content == "claude a1"));
 }
 
 #[test]
@@ -566,6 +770,7 @@ fn daemon_restart_between_visits_preserves_return_handoff_and_archived_paging() 
             None,
             std::path::Path::new("boot1-a1"),
             SwitchHandoffMode::Fresh(prepare_handoff("boot1-h1").unwrap()),
+            None,
         )
         .unwrap();
         set_active_chat_backend(
@@ -606,6 +811,7 @@ fn daemon_restart_between_visits_preserves_return_handoff_and_archived_paging() 
             None,
             std::path::Path::new("boot2-a2"),
             SwitchHandoffMode::Return(&claude_target),
+            Some(agent_runtime::FallbackMirrorFlush { truncated: false }),
         )
         .expect("OpenCode -> Claude after daemon restart must succeed");
         let frame = codeterm_wire::message_markers::parse_host_injected(&handoff.text()).unwrap();

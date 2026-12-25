@@ -2,17 +2,44 @@ use crate::multiplexer::types::{ContextEpochArchive, ContextEpochTransport};
 use crate::service::ServiceContext;
 use codeterm_types::agent::delivery::SourceRecord;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::service::tab_chat) enum RetainedVisitKind {
+    Complete,
+    Truncated,
+}
+
+pub(in crate::service::tab_chat) fn retained_visit_kind(
+    archive: &ContextEpochArchive,
+) -> Option<RetainedVisitKind> {
+    if archive.transport != ContextEpochTransport::ChatBackend {
+        return None;
+    }
+    let identity = archive.visit.as_ref()?.source_identity.as_deref()?;
+    if let Some(thread) = identity.strip_prefix("retained:") {
+        (thread == archive.session_id.as_str()).then_some(RetainedVisitKind::Complete)
+    } else if let Some(thread) = identity.strip_prefix("retained-truncated:") {
+        (thread == archive.session_id.as_str()).then_some(RetainedVisitKind::Truncated)
+    } else {
+        None
+    }
+}
+
 pub(in crate::service::tab_chat) fn is_retained_visit(archive: &ContextEpochArchive) -> bool {
-    archive.transport == ContextEpochTransport::ChatBackend
-        && archive
-            .visit
-            .as_ref()
-            .and_then(|visit| visit.source_identity.as_deref())
-            .is_some_and(|identity| {
-                identity
-                    .strip_prefix("retained:")
-                    .is_some_and(|thread| thread == archive.session_id.as_str())
-            })
+    retained_visit_kind(archive).is_some()
+}
+
+pub(in crate::service::tab_chat) fn is_truncated_retained_visit(
+    archive: &ContextEpochArchive,
+) -> bool {
+    retained_visit_kind(archive) == Some(RetainedVisitKind::Truncated)
+}
+
+pub fn retained_visit_identity(session_id: &str, truncated: bool) -> String {
+    if truncated {
+        format!("retained-truncated:{session_id}")
+    } else {
+        format!("retained:{session_id}")
+    }
 }
 
 pub fn uses_fallback_mirror_visit(
@@ -26,27 +53,8 @@ pub fn uses_fallback_mirror_visit(
             .with_provider(provider, |adapter| adapter.agent_runtime())
             .flatten()
             .is_some_and(|capability| {
-                !capability.stored_history
-                    && !crate::service::agent_runtime::transcript::enabled(&capability)
+                crate::service::agent_runtime::transcript::uses_fallback_mirror(&capability)
             })
-}
-
-pub fn require_flushed_fallback_mirror(
-    provider: &str,
-    session_id: &str,
-) -> Result<String, String> {
-    let rows = crate::service::agent_runtime::transcript::fallback_rows(provider, session_id)
-        .map_err(|error| {
-            format!(
-                "provider_switch_history_unavailable: source transcript mirror could not be read: {error}"
-            )
-        })?;
-    if rows.is_none_or(|rows| rows.is_empty()) {
-        return Err(
-            "provider_switch_history_unavailable: source transcript mirror was not flushed".into(),
-        );
-    }
-    Ok(format!("retained:{session_id}"))
 }
 
 fn is_sha256_hex(value: &str) -> bool {
@@ -101,7 +109,10 @@ pub(in crate::service::tab_chat) fn validate_visit_records(
         }
         return Ok(archive.clone());
     }
-    if let Some(thread) = expected_identity.strip_prefix("retained:") {
+    if let Some(thread) = expected_identity
+        .strip_prefix("retained:")
+        .or_else(|| expected_identity.strip_prefix("retained-truncated:"))
+    {
         if thread != archive.session_id.as_str()
             || archive.transport != ContextEpochTransport::ChatBackend
             || visit.end_at.is_some()

@@ -369,6 +369,72 @@ pub(super) fn has_resumable_visit_history(
             .unwrap_or(false)
 }
 
+pub(super) fn preflight_source_archive(
+    svc: &ServiceContext,
+    source: &Tab,
+    returning: bool,
+) -> Result<(), String> {
+    if !returning {
+        return Ok(());
+    }
+    let (provider, session_id, transport) = match &source.backing {
+        TabBacking::Pty => (
+            source.agent_type.as_deref(),
+            source.agent_session_id.as_deref(),
+            ContextEpochTransport::AgentProvider,
+        ),
+        TabBacking::ChatBackend {
+            plugin_id,
+            session_id,
+        } => (
+            Some(plugin_id.as_str()),
+            Some(session_id.as_str())
+                .filter(|id| !id.is_empty())
+                .or(source.agent_session_id.as_deref()),
+            ContextEpochTransport::ChatBackend,
+        ),
+        TabBacking::Surface(_) => (None, None, ContextEpochTransport::AgentProvider),
+    };
+    let (Some(provider), Some(session_id)) = (provider, session_id) else {
+        return Ok(());
+    };
+    if never_had_a_turn(source, provider, session_id) {
+        return Ok(());
+    }
+    let host_retained = transport == ContextEpochTransport::ChatBackend
+        && svc
+            .agent_registry
+            .with_provider(provider, |adapter| adapter.agent_runtime())
+            .flatten()
+            .is_some_and(|capability| {
+                !capability.stored_history
+                    && !capability
+                        .request_methods
+                        .get("readHistory")
+                        .is_some_and(|methods| !methods.is_empty())
+            });
+    if host_retained {
+        return Ok(());
+    }
+    if !source.launch_session_authenticated() || source.cwd.as_deref().is_none_or(str::is_empty) {
+        return Err(
+            "provider_switch_history_unverified: active source session ownership cannot be verified"
+                .into(),
+        );
+    }
+    if !has_resumable_visit_history(svc, provider, transport)
+        && !crate::service::tab_chat::session_segments::uses_fallback_mirror_visit(
+            svc, provider, transport,
+        )
+    {
+        return Err(
+            "provider_switch_history_unverified: active source has no verifiable visit history"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
 pub(super) fn archive_fallback_mirror_visit(
     svc: &ServiceContext,
     tab_id: &str,
@@ -376,11 +442,14 @@ pub(super) fn archive_fallback_mirror_visit(
     provider: &str,
     session_id: &str,
     transport: ContextEpochTransport,
+    fallback_flush: Option<crate::service::agent_runtime::FallbackMirrorFlush>,
 ) -> Result<(), String> {
-    let source_identity =
-        crate::service::tab_chat::session_segments::require_flushed_fallback_mirror(
-            provider, session_id,
-        )?;
+    let flush = fallback_flush
+        .ok_or("provider_switch_history_unavailable: source transcript mirror was not flushed")?;
+    let source_identity = crate::service::tab_chat::session_segments::retained_visit_identity(
+        session_id,
+        flush.truncated,
+    );
     let mut mux = svc.mux.write();
     let tab = mux
         .get_tab_mut(tab_id)
@@ -424,6 +493,37 @@ pub(super) fn archive_fallback_mirror_visit(
             end_digest: None,
             source_identity: Some(source_identity),
         },
+    );
+    Ok(())
+}
+
+pub(super) fn archive_unvisited_handoff(
+    svc: &ServiceContext,
+    tab_id: &str,
+    source: &Tab,
+    provider: &str,
+    session_id: &str,
+    transport: ContextEpochTransport,
+) -> Result<(), String> {
+    let mut mux = svc.mux.write();
+    let tab = mux
+        .get_tab_mut(tab_id)
+        .ok_or("provider_switch_superseded: tab closed after source retirement")?;
+    if !crate::service::messenger::switch_handoff::SwitchSourceAuthority::admitted(source)
+        .matches_retired(tab)
+        || tab.context_epoch_archives != source.context_epoch_archives
+        || crate::service::agent_runtime::launch_profile::of_tab(tab)
+            != crate::service::agent_runtime::launch_profile::of_tab(source)
+    {
+        return Err(
+            "provider_switch_superseded: source authority changed before archive commit".into(),
+        );
+    }
+    tab.archive_provider_handoff(
+        provider,
+        source.cwd.as_deref().unwrap_or_default(),
+        session_id,
+        transport,
     );
     Ok(())
 }

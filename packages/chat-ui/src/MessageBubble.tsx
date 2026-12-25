@@ -727,6 +727,22 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
         </div>
       );
     }
+    if (message.systemSubtype === "archived_visit_truncated") {
+      const label = t("Earlier messages from this session were not kept in the local archive.");
+      return (
+        <div
+          role="separator"
+          aria-label={label}
+          data-testid="chat-archived-truncated"
+          className="mb-3 flex w-full min-w-0 items-center gap-3"
+          style={{ color: "var(--ct-muted-fg)" }}
+        >
+          <span className="h-px flex-1" style={{ background: "var(--ct-border)" }} />
+          <span className="max-w-[70%] text-center text-[11px]">{label}</span>
+          <span className="h-px flex-1" style={{ background: "var(--ct-border)" }} />
+        </div>
+      );
+    }
     if (message.systemSubtype === "context_epoch_boundary") {
       return (
         <div

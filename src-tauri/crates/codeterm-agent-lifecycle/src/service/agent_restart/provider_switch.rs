@@ -72,6 +72,12 @@ pub trait ProviderSwitchExt {
     ) -> Result<ProviderSwitchOutcome, String>;
     fn retire_provider_switch_input(&self, tab: &str) -> Result<(), String>;
     fn archive_provider_switch_source(&self, tab_id: &str, source: &Tab) -> Result<(), String>;
+    fn archive_provider_switch_source_with_flush(
+        &self,
+        tab_id: &str,
+        source: &Tab,
+        fallback_flush: Option<agent_runtime::FallbackMirrorFlush>,
+    ) -> Result<(), String>;
     fn provider_switch_idle(&self, tab_id: &str, route: TargetRoute) -> bool;
     fn provider_switch_launch(
         &self,
@@ -343,6 +349,7 @@ impl ProviderSwitchExt for ServiceContext {
                 visit,
             )?;
         }
+        model::preflight_source_archive(self, &tab, return_target.is_some())?;
         let admitted_source =
             crate::service::messenger::switch_handoff::SwitchSourceAuthority::admitted(&tab);
         let carry = self.authorize_provider_switch_binding_from_source(&admitted_source, target)?;
@@ -488,10 +495,12 @@ impl ProviderSwitchExt for ServiceContext {
             interrupt_on_failure: carry_required,
             preserve: false,
         };
-        match route.source {
+        let fallback_flush = match route.source {
             TargetRoute::Runtime => {
-                agent_runtime::engine::stop_switch_source_blocking(self, &source_authority)?;
+                let flush =
+                    agent_runtime::engine::stop_switch_source_blocking(self, &source_authority)?;
                 self.finish_provider_switch_source_exit(&source_authority, false)?;
+                flush
             }
             TargetRoute::Pty => {
                 let _pty_claim = self.pty_ownership.acquire(&tab.id)?;
@@ -513,8 +522,9 @@ impl ProviderSwitchExt for ServiceContext {
                     std::time::Duration::from_secs(super::DEFAULT_GRACE_SECS),
                 );
                 self.tear_down_switch_pty(&snap, &source_authority)?;
+                None
             }
-        }
+        };
         let handoff = match finalize_retired_source_handoff(
             self,
             &tab,
@@ -523,6 +533,7 @@ impl ProviderSwitchExt for ServiceContext {
             model.as_deref(),
             &archive,
             handoff_mode,
+            fallback_flush,
         ) {
             Ok(handoff) => handoff,
             Err(reason) => {
@@ -692,6 +703,15 @@ impl ProviderSwitchExt for ServiceContext {
     }
 
     fn archive_provider_switch_source(&self, tab_id: &str, source: &Tab) -> Result<(), String> {
+        self.archive_provider_switch_source_with_flush(tab_id, source, None)
+    }
+
+    fn archive_provider_switch_source_with_flush(
+        &self,
+        tab_id: &str,
+        source: &Tab,
+        fallback_flush: Option<agent_runtime::FallbackMirrorFlush>,
+    ) -> Result<(), String> {
         let (provider, session_id, transport) = match &source.backing {
             TabBacking::Pty => (
                 source.agent_type.clone(),
@@ -731,34 +751,21 @@ impl ProviderSwitchExt for ServiceContext {
                 &provider,
                 &session_id,
                 transport,
+                fallback_flush,
             );
         }
         if !source.launch_session_authenticated()
             || !resumable_history
             || source.cwd.as_deref().is_none_or(str::is_empty)
         {
-            let mut mux = self.mux.write();
-            let tab = mux
-                .get_tab_mut(tab_id)
-                .ok_or("provider_switch_superseded: tab closed after source retirement")?;
-            if !crate::service::messenger::switch_handoff::SwitchSourceAuthority::admitted(source)
-                .matches_retired(tab)
-                || tab.context_epoch_archives != source.context_epoch_archives
-                || crate::service::agent_runtime::launch_profile::of_tab(tab)
-                    != crate::service::agent_runtime::launch_profile::of_tab(source)
-            {
-                return Err(
-                    "provider_switch_superseded: source authority changed before archive commit"
-                        .into(),
-                );
-            }
-            tab.archive_provider_handoff(
+            return model::archive_unvisited_handoff(
+                self,
+                tab_id,
+                source,
                 &provider,
-                source.cwd.as_deref().unwrap_or_default(),
                 &session_id,
                 transport,
             );
-            return Ok(());
         }
         let invocation = crate::service::provider_accounts::recorded_invocation(
             self,

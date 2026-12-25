@@ -177,6 +177,19 @@ test("provider switch history verification and unavailability distinguish futile
   assert.equal(unavailable.title, "This chat can't go back to Claude");
   assert.equal(unavailable.cause, "Part of its history can't be confirmed. The chat stays as it is. To use Claude, open a new tab.");
   assert.deepEqual(unavailable.actions, ["retry"]);
+
+  for (const code of ["provider_switch_history_unverified", "provider_switch_history_unavailable"]) {
+    const stopped = describeError(
+      `${code}: opaque detail [source_stopped]`,
+      { operation: "switching providers", providerName: "Claude" },
+    );
+    assert.equal(stopped.title, "This chat can't go back to Claude");
+    assert.equal(
+      stopped.cause,
+      "Part of its history can't be confirmed. The previous agent stopped — start it again in this tab, or open a new tab to use Claude.",
+    );
+    assert.deepEqual(stopped.actions, []);
+  }
 });
 
 test("authored causes keep optional backend raw details and chat-backend refusals classify clearly", () => {

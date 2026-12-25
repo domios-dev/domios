@@ -47,13 +47,14 @@ struct SwitchRetirement {
     source: crate::service::messenger::switch_handoff::SwitchSourceAuthority,
     context: RuntimeContext,
     process: Option<Arc<Process>>,
+    require_fallback_mirror: bool,
     cli: Mutex<Option<cli_exception::OwnedLease>>,
 }
 
 pub fn stop_switch_source_blocking(
     svc: &ServiceContext,
     source: &crate::service::messenger::switch_handoff::SwitchSourceAuthority,
-) -> Result<(), String> {
+) -> Result<Option<transcript::FallbackMirrorFlush>, String> {
     let expected = source.snapshot();
     let session =
         for_tab(&expected.id).ok_or("provider_switch_superseded: source runtime unavailable")?;
@@ -71,10 +72,23 @@ pub fn stop_switch_source_blocking(
             return Err("provider_switch_superseded: source runtime authority changed".into());
         }
     }
+    let unused_thread = context.thread_id.as_deref().is_none_or(|thread_id| {
+        expected.agent_runtime_config.as_ref().is_some_and(|config| {
+            config["unusedThreadId"].as_str() == Some(thread_id)
+                && config.get("usedThreadId").is_none()
+        }) && !expected
+            .context_epoch_archives
+            .iter()
+            .any(|archive| archive.provider == session.provider && archive.session_id == thread_id)
+    });
+    let require_fallback_mirror = !unused_thread
+        && expected.launch_session_authenticated()
+        && expected.cwd.as_deref().is_some_and(|cwd| !cwd.is_empty());
     let retirement = SwitchRetirement {
         source: source.clone(),
         context,
         process,
+        require_fallback_mirror,
         cli: Mutex::new(None),
     };
     let finish = || {
@@ -101,7 +115,9 @@ pub fn stop_switch_source_blocking(
         .map(cli_exception::revoke_owned)
         .transpose()
         .map(|_| ());
-    result.and(cleanup)
+    let flush = result?;
+    cleanup?;
+    Ok(flush)
 }
 
 pub(crate) fn stop_removed_provider(svc: &ServiceContext, provider: &str) {
@@ -132,7 +148,9 @@ pub(super) async fn stop_session(
     tab: &str,
     session: Arc<Session>,
 ) -> Result<(), String> {
-    stop_session_scoped(svc, tab, session, None).await
+    stop_session_scoped(svc, tab, session, None)
+        .await
+        .map(|_| ())
 }
 
 async fn stop_session_scoped(
@@ -140,7 +158,7 @@ async fn stop_session_scoped(
     tab: &str,
     session: Arc<Session>,
     retirement: Option<&SwitchRetirement>,
-) -> Result<(), String> {
+) -> Result<Option<transcript::FallbackMirrorFlush>, String> {
     if !SESSIONS
         .lock()
         .get(tab)
@@ -163,23 +181,37 @@ async fn stop_session_scoped(
         .await;
     }
     let permit = session.gate.try_acquire().ok();
+    let mut fallback_flush = None;
     if let Some(retirement) = retirement {
-        let mux = svc.mux.read();
-        let context = session.context.lock().clone();
-        let current = session.process.lock().clone();
-        if permit.is_none()
-            || !mux
-                .get_tab(tab)
-                .is_some_and(|tab| retirement.source.matches_retired(tab))
-            || context.epoch != retirement.context.epoch
-            || context.binding_nonce != retirement.context.binding_nonce
-            || context.thread_id != retirement.context.thread_id
-            || !current
-                .as_ref()
-                .zip(retirement.process.as_ref())
-                .is_some_and(|(current, expected)| Arc::ptr_eq(current, expected))
         {
-            return Err("provider_switch_superseded: exact source runtime changed before process retirement".into());
+            let mux = svc.mux.read();
+            let context = session.context.lock().clone();
+            let current = session.process.lock().clone();
+            if permit.is_none()
+                || !mux
+                    .get_tab(tab)
+                    .is_some_and(|tab| retirement.source.matches_retired(tab))
+                || context.epoch != retirement.context.epoch
+                || context.binding_nonce != retirement.context.binding_nonce
+                || context.thread_id != retirement.context.thread_id
+                || !current
+                    .as_ref()
+                    .zip(retirement.process.as_ref())
+                    .is_some_and(|(current, expected)| Arc::ptr_eq(current, expected))
+            {
+                return Err("provider_switch_superseded: exact source runtime changed before process retirement".into());
+            }
+        }
+        // Flush and verify the fallback mirror while holding the turn gate, before stopping the process.
+        if retirement.require_fallback_mirror && transcript::is_fallback_mirror_session(&session) {
+            let flushed = transcript::flush_switch_fallback_mirror(&session).await?;
+            let Some(flushed) = flushed else {
+                return Err(
+                    "provider_switch_history_unavailable: source transcript mirror has no rows to flush"
+                        .into(),
+                );
+            };
+            fallback_flush = Some(flushed);
         }
         session.gate.close();
     }
@@ -250,7 +282,9 @@ async fn stop_session_scoped(
             .await
             .map_err(|reason| reason.to_string())?;
     }
-    transcript::archive(&session).await;
+    if fallback_flush.is_none() {
+        transcript::archive(&session).await;
+    }
     {
         let mux = retirement.map(|_| svc.mux.read());
         if retirement.is_some_and(|retirement| {
@@ -328,7 +362,7 @@ async fn stop_session_scoped(
             thread_id,
         );
     }
-    cli_cleanup
+    cli_cleanup.map(|()| fallback_flush)
 }
 
 #[cfg(test)]

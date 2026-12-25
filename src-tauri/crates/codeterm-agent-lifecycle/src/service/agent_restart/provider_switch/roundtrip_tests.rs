@@ -280,6 +280,7 @@ fn roundtrip_stored_runtime_to_profile_runtime_and_back_preserves_handoff_and_re
         None,
         std::path::Path::new("archive-token"),
         SwitchHandoffMode::Return(&return_target),
+        None,
     )
     .expect("switch-back after host-retained profile runtime must succeed");
     let frame = codeterm_wire::message_markers::parse_host_injected(&handoff.text()).unwrap();
@@ -429,6 +430,7 @@ fn source_retirement_failure_rolls_back_main_cleanly_without_leaving_half_retire
         None,
         std::path::Path::new("archive-token"),
         SwitchHandoffMode::Return(&return_target),
+        None,
     )
     .unwrap_err();
     assert!(
@@ -627,6 +629,7 @@ fn stored_runtime_rows_without_explicit_source_cursor_roundtrip_and_slice_cleanl
         None,
         std::path::Path::new("archive-token"),
         SwitchHandoffMode::Return(&return_target),
+        None,
     )
     .expect("switch-back after profile runtime must succeed");
 

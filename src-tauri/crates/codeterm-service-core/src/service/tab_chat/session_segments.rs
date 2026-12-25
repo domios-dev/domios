@@ -10,8 +10,10 @@ mod visit_validation;
 pub use archive_pages::{
     archived_history_gap, archived_history_page, initial_archived_page, ARCHIVED_VISIT_CURSOR,
 };
-pub(super) use visit_validation::{is_retained_visit, validate_visit_records};
-pub use visit_validation::{require_flushed_fallback_mirror, uses_fallback_mirror_visit};
+pub(super) use visit_validation::{
+    is_retained_visit, is_truncated_retained_visit, validate_visit_records,
+};
+pub use visit_validation::{retained_visit_identity, uses_fallback_mirror_visit};
 
 pub(crate) struct TimelineSegment {
     pub session_id: String,
@@ -125,6 +127,7 @@ pub fn incremental_handoff(
     let mut result = Vec::new();
     let mut references = std::collections::VecDeque::new();
     let mut intervening = 0usize;
+    let mut truncated_visits = 0usize;
     for (archive_index, archive) in archives.iter().enumerate().skip(index + 1) {
         let host_retained = is_host_retained_handoff(svc, archive);
         if !host_retained
@@ -155,6 +158,10 @@ pub fn incremental_handoff(
             continue;
         }
         intervening += 1;
+        let truncated = is_truncated_retained_visit(archive);
+        if truncated {
+            truncated_visits += 1;
+        }
         let rows = archived_session_messages(svc, archive);
         if rows
             .iter()
@@ -184,7 +191,7 @@ pub fn incremental_handoff(
         if references.len() == 16 {
             references.pop_front();
         }
-        references.push_back(serde_json::json!({
+        let mut entry = serde_json::json!({
             "archive_index": archive_index,
             "provider": archive.provider,
             "session_id": session_id,
@@ -193,12 +200,17 @@ pub fn incremental_handoff(
                 ContextEpochTransport::ChatBackend => "chat_backend",
             },
             "before_offset": end,
-        }));
+        });
+        if truncated {
+            entry["truncated"] = serde_json::json!(true);
+        }
+        references.push_back(entry);
         result.extend(rows);
     }
     result.retain(|row| {
-        row.from_context.as_deref()
-            != Some(crate::service::provider_handoff::input::HANDOFF_CONTEXT)
+        row.system_subtype.as_deref() != Some("archived_visit_truncated")
+            && row.from_context.as_deref()
+                != Some(crate::service::provider_handoff::input::HANDOFF_CONTEXT)
             && !codeterm_wire::message_markers::parse_host_injected(&row.content).is_some_and(
                 |frame| {
                     frame.attrs.get("context").is_some_and(|context| {
@@ -207,16 +219,20 @@ pub fn incremental_handoff(
                 },
             )
     });
+    let mut reference = serde_json::json!({
+        "tab_id": tab_id,
+        "archive_index_after": index,
+        "archive_index_through": archives.len().saturating_sub(1),
+        "intervening_visits": intervening,
+        "earlier_references_omitted": intervening.saturating_sub(references.len()),
+        "visits": references,
+    });
+    if truncated_visits > 0 {
+        reference["truncated_visits"] = serde_json::json!(truncated_visits);
+    }
     Ok(IncrementalHandoff {
         messages: result,
-        reference: serde_json::json!({
-            "tab_id": tab_id,
-            "archive_index_after": index,
-            "archive_index_through": archives.len().saturating_sub(1),
-            "intervening_visits": intervening,
-            "earlier_references_omitted": intervening.saturating_sub(references.len()),
-            "visits": references,
-        }),
+        reference,
     })
 }
 
@@ -675,7 +691,12 @@ fn archived_session_messages_scoped(
                 }
                 visit_messages(archive, messages)
             })() {
-                Ok(messages) => messages,
+                Ok(mut messages) => {
+                    if is_truncated_retained_visit(archive) {
+                        messages.insert(0, truncated_retained_visit_message(&archive.session_id));
+                    }
+                    messages
+                }
                 Err(error) => vec![ChatMsg {
                     id: format!("archived-visit-unavailable-{}", archive.session_id),
                     kind: "system".into(),
@@ -697,6 +718,16 @@ fn archived_session_messages_scoped(
             }
             unavailable_archive_message(&archive.session_id, &error)
         }
+    }
+}
+
+fn truncated_retained_visit_message(session_id: &str) -> ChatMsg {
+    ChatMsg {
+        id: format!("archived-visit-truncated-{session_id}"),
+        kind: "system".into(),
+        content: "Earlier messages from this session were not kept in the local archive.".into(),
+        system_subtype: Some("archived_visit_truncated".into()),
+        ..Default::default()
     }
 }
 
@@ -855,6 +886,9 @@ pub(super) fn visit_messages(
     archive: &ContextEpochArchive,
     rows: Vec<ChatMsg>,
 ) -> Result<Vec<ChatMsg>, String> {
+    if is_retained_visit(archive) {
+        return Ok(rows);
+    }
     let Some(visit) = &archive.visit else {
         return Ok(rows);
     };
