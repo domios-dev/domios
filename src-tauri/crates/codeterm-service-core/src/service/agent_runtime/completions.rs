@@ -5,6 +5,7 @@ pub(super) struct Completions {
     sequence: u64,
     turns: VecDeque<(String, String)>,
     natural_turns: VecDeque<(String, String)>,
+    applied_turns: VecDeque<(String, String)>,
     transcript_turns: Option<(String, HashSet<String>)>,
 }
 impl Completions {
@@ -43,10 +44,9 @@ impl Completions {
     /// Several observers report one turn end; only the first of them advances the sequence.
     /// Generic completion stays separate from verified natural completion (`record_with_detail(..., true)`).
     pub fn record(&mut self, thread: &str, turn: &str) {
-        let _ = self.record_with_detail(thread, turn, false);
+        self.record_with_detail(thread, turn, false);
     }
-    /// Returns `true` iff this call was the first to record `(thread, turn)`.
-    pub fn record_with_detail(&mut self, thread: &str, turn: &str, natural: bool) -> bool {
+    pub fn record_with_detail(&mut self, thread: &str, turn: &str, natural: bool) {
         if let Some((tracked, turns)) = &mut self.transcript_turns {
             if tracked == thread && turns.len() < 128 {
                 turns.insert(turn.into());
@@ -59,12 +59,28 @@ impl Completions {
             }
         }
         if self.contains(thread, turn) {
-            return false;
+            return;
         }
         self.sequence = self.sequence.saturating_add(1);
         self.turns.push_back((thread.into(), turn.into()));
         if self.turns.len() > 128 {
             self.turns.pop_front();
+        }
+    }
+    /// Claims the single live `apply()` completion for `(thread, turn)` under one guard,
+    /// independent of earlier `record_completed_turn` observations in `controls::observe_event`.
+    pub fn claim_applied_completion(&mut self, thread: &str, turn: &str, natural: bool) -> bool {
+        self.record_with_detail(thread, turn, natural);
+        if self
+            .applied_turns
+            .iter()
+            .any(|(known_thread, known_turn)| known_thread == thread && known_turn == turn)
+        {
+            return false;
+        }
+        self.applied_turns.push_back((thread.into(), turn.into()));
+        if self.applied_turns.len() > 128 {
+            self.applied_turns.pop_front();
         }
         true
     }
@@ -105,11 +121,13 @@ mod tests {
     #[test]
     fn a_repeated_report_of_one_turn_end_does_not_block_the_next_receipt() {
         let mut completions = Completions::default();
-        assert!(completions.record_with_detail("thread", "old", true));
+        completions.record("thread", "old");
         let before = completions.sequence();
-        assert!(!completions.record_with_detail("thread", "old", true));
+        assert!(completions.claim_applied_completion("thread", "old", true));
+        assert!(!completions.claim_applied_completion("thread", "old", true));
         assert!(completions.permits_receipt("thread", "new", None, None, before));
-        assert!(completions.record_with_detail("thread", "other", false));
+        assert!(completions.claim_applied_completion("thread", "other", false));
+        assert!(!completions.claim_applied_completion("thread", "other", true));
         assert!(!completions.permits_receipt("thread", "new", None, None, before));
     }
     #[test]

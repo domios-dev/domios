@@ -873,7 +873,7 @@ fn apply(
                         }
                     }
                     let first_turn_completion = turn_id.as_deref().map(|turn| {
-                        let first = session.completions.lock().record_with_detail(
+                        let first = session.completions.lock().claim_applied_completion(
                             &thread_id,
                             turn,
                             detail.is_none(),
