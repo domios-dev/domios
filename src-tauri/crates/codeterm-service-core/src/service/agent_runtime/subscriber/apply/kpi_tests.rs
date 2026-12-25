@@ -353,7 +353,8 @@ fn runtime_turn_completion_and_kpi_ingest_keep_turn_clock_empty_preserve_unit_an
         (id, started)
     };
 
-    // Turn 2: engine::publish must preserve kpi_work_unit_* across turns instead of minting anew.
+    // Turn 2: engine::publish must preserve kpi_work_unit_* across turns instead of minting anew,
+    // and completing a live runtime turn must increment kpi_work_unit_rounds once (not on duplicate Idle).
     publish(
         turn_event("turn-2", RuntimeTurnState::Working, None),
         1_789_000_005_000,
@@ -362,6 +363,93 @@ fn runtime_turn_completion_and_kpi_ingest_keep_turn_clock_empty_preserve_unit_an
         turn_event("turn-2", RuntimeTurnState::Idle, None),
         1_789_000_006_200,
     );
+    publish(
+        turn_event("turn-2", RuntimeTurnState::Idle, None),
+        1_789_000_006_300,
+    );
+
+    // Non-settling steered reply must not count as a completed round.
+    crate::service::agent_runtime::turn_requests::tests::insert_pending_for_test(
+        &session,
+        context.clone(),
+        "send-steer",
+        "turn-steer",
+    );
+    let steered = session
+        .turn_requests
+        .lock()
+        .get("send-steer")
+        .cloned()
+        .unwrap();
+    publish(
+        turn_event("turn-steer", RuntimeTurnState::Working, None),
+        1_789_000_006_500,
+    );
+    crate::async_runtime::block_on(publish_turn_reply(
+        &fixture.service,
+        &session,
+        context.epoch,
+        &steered,
+        false,
+        vec![turn_event("turn-steer", RuntimeTurnState::Idle, None)],
+        1_789_000_006_700,
+    ))
+    .unwrap();
+    session.turn_requests.lock().remove("send-steer");
+
+    // Stopped (interrupted) turn and compaction turns must not increment rounds.
+    publish(
+        turn_event("turn-stopped", RuntimeTurnState::Working, None),
+        1_789_000_007_000,
+    );
+    publish(
+        turn_event(
+            "turn-stopped",
+            RuntimeTurnState::Idle,
+            Some(RuntimeTurnDetail::Interrupted),
+        ),
+        1_789_000_007_500,
+    );
+    publish(
+        turn_event("turn-stopped", RuntimeTurnState::Idle, None),
+        1_789_000_007_600,
+    );
+    publish(
+        turn_event(
+            "turn-compact",
+            RuntimeTurnState::Working,
+            Some(RuntimeTurnDetail::Compacting),
+        ),
+        1_789_000_008_000,
+    );
+    publish(
+        turn_event("turn-compact", RuntimeTurnState::Idle, None),
+        1_789_000_008_500,
+    );
+    session
+        .compaction
+        .lock()
+        .begin_compacting(context.epoch, Some("turn-compact-host".into()));
+    publish(
+        turn_event("turn-compact-host", RuntimeTurnState::Idle, None),
+        1_789_000_008_700,
+    );
+
+    // Loading/replay phase must not increment rounds either.
+    {
+        let mut st = session.state.lock();
+        st.phase = crate::service::agent_runtime::model::RuntimePhase::Loading;
+    }
+    publish(
+        turn_event("turn-replay", RuntimeTurnState::Working, None),
+        1_789_000_009_000,
+    );
+    publish(
+        turn_event("turn-replay", RuntimeTurnState::Idle, None),
+        1_789_000_009_500,
+    );
+    assert!(session.state.lock().load(context.epoch, &thread));
+    engine::publish(&fixture.service, &tab, &session);
 
     {
         let mux = fixture.service.mux.read();
@@ -380,6 +468,35 @@ fn runtime_turn_completion_and_kpi_ingest_keep_turn_clock_empty_preserve_unit_an
         assert_eq!(
             state[crate::service::unit_hint::STARTED_AT_KEY].as_u64(),
             Some(unit_started)
+        );
+        assert_eq!(
+            state[crate::service::unit_hint::ROUNDS_KEY].as_u64(),
+            Some(1),
+            "only the single live completed turn 2 must increment rounds"
+        );
+    }
+
+    // Turn 3 after compaction and reload counts cleanly again.
+    publish(
+        turn_event("turn-3", RuntimeTurnState::Working, None),
+        1_789_000_010_000,
+    );
+    publish(
+        turn_event("turn-3", RuntimeTurnState::Idle, None),
+        1_789_000_010_500,
+    );
+    {
+        let mux = fixture.service.mux.read();
+        let state = mux
+            .get_tab(&tab)
+            .unwrap()
+            .agent_runtime_state
+            .as_ref()
+            .expect("published runtime state after turn 3");
+        assert_eq!(
+            state[crate::service::unit_hint::ROUNDS_KEY].as_u64(),
+            Some(2),
+            "subsequent live completed turn must increment rounds to 2"
         );
     }
 
@@ -411,6 +528,10 @@ fn runtime_turn_completion_and_kpi_ingest_keep_turn_clock_empty_preserve_unit_an
             "restarted idle tab must not carry active_turn_started_at_ms: {state}"
         );
         assert_eq!(state["kpi_work_unit_id"].as_str(), Some(unit_id.as_str()));
+        assert_eq!(
+            state[crate::service::unit_hint::ROUNDS_KEY].as_u64(),
+            Some(2)
+        );
     }
     {
         let mut mux = restored_fixture.service.mux.write();

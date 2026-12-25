@@ -677,14 +677,16 @@ impl RuntimeState {
         }
         self.restored_active_turn_started_at_ms = None;
     }
-    pub fn completed(&mut self, at: u64, completed_at: Option<u64>) {
+    pub fn completed(&mut self, at: u64, completed_at: Option<u64>) -> bool {
         self.restored_active_turn_started_at_ms = None;
         if let Some(start) = self.active_turn_started_at_ms.take() {
             let ms = completed_at.unwrap_or(at).saturating_sub(start);
             if ms > 0 {
                 self.last_turn_duration_ms = Some(ms);
             }
+            return true;
         }
+        false
     }
     pub(in crate::service::agent_runtime) fn clear_active_turn(&mut self) {
         self.active_turn_started_at_ms = None;
