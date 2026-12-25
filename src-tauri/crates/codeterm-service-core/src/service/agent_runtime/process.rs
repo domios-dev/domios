@@ -358,7 +358,7 @@ impl Drop for Process {
 }
 
 #[cfg(test)]
-pub(super) fn spawn(
+pub(in crate::service::agent_runtime) fn spawn(
     launch: &super::launch_profile::ResolvedLaunch,
     tab_cwd: &str,
     env: HashMap<String, String>,
@@ -579,6 +579,7 @@ pub(super) fn spawn_with_env_removals(
             _ = transport_ended.changed(), if http_transport => matches!(&*transport_ended.borrow(), Some(RuntimeFailure::Superseded)),
             _ = stopping.changed() => stopping.borrow().unwrap_or(false),
         };
+        let stop_deadline = tokio::time::Instant::now() + STOP_TIMEOUT;
         if let Some(
             reason @ (RuntimeFailure::PipeFailure { .. } | RuntimeFailure::SseEventTooLarge { .. }),
         ) = &*transport_ended.borrow()
@@ -637,6 +638,10 @@ pub(super) fn spawn_with_env_removals(
             RuntimeFailure::ProcessExited { code, signal, requested, .. } =>
                 log::debug!("[runtime-policy] phase=child_exit tab={process_tab} pid={pid} requested={requested} code={code:?} signal={signal:?}"),
             _ => log::debug!("[runtime-policy] phase=child_exit tab={process_tab} pid={pid} outcome=retirement_or_wait_failure"),
+        }
+        if !http_transport {
+            // Let the stdio reader drain buffered bytes to EOF before closing the client.
+            let _ = dying.wait_stdio_eof(stop_deadline).await;
         }
         dying.close(end.clone());
         ended.send_replace(Some(end));
