@@ -10,7 +10,8 @@ mod visit_validation;
 pub use archive_pages::{
     archived_history_gap, archived_history_page, initial_archived_page, ARCHIVED_VISIT_CURSOR,
 };
-pub(super) use visit_validation::validate_visit_records;
+pub(super) use visit_validation::{is_retained_visit, validate_visit_records};
+pub use visit_validation::{require_flushed_fallback_mirror, uses_fallback_mirror_visit};
 
 pub(crate) struct TimelineSegment {
     pub session_id: String,
@@ -272,6 +273,7 @@ pub fn current_visit_rows(
         archive.provider == provider
             && archive.session_id == session
             && archive.cwd == source.cwd.as_deref().unwrap_or_default()
+            && !is_retained_visit(archive)
             && archive.visit.as_ref().is_some_and(|visit| {
                 visit.tab_id == source.id
                     && visit.account_id
@@ -610,7 +612,13 @@ fn archived_session_messages_scoped(
                 })
         }
         ContextEpochTransport::ChatBackend => {
-            if let Some(visit) = &archive.visit {
+            if is_retained_visit(archive) {
+                super::runtime_stored::archived_messages(svc, archive).and_then(|stored| {
+                    stored.ok_or_else(|| {
+                        "Recorded runtime visit transcript is unavailable".to_owned()
+                    })
+                })
+            } else if let Some(visit) = &archive.visit {
                 let end = visit
                     .end_offset
                     .ok_or_else(|| "Recorded runtime visit has no history cursor".to_owned());
@@ -656,7 +664,7 @@ fn archived_session_messages_scoped(
         Ok(mut messages) => {
             missing_cache.clear_warned(&missing_key);
             match (|| {
-                if archive.visit.is_some() {
+                if archive.visit.is_some() && !is_retained_visit(archive) {
                     super::stamp_session_incarnation(
                         svc,
                         &archive.provider,

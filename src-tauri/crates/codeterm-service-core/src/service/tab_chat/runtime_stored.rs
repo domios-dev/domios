@@ -719,7 +719,8 @@ pub(super) fn archived_messages(
         .with_provider(&archive.provider, |provider| provider.agent_runtime())
         .flatten()
     {
-        if archive.visit.is_some() && !capability.stored_history {
+        let retained_visit = super::session_segments::is_retained_visit(archive);
+        if archive.visit.is_some() && !capability.stored_history && !retained_visit {
             return Err("Recorded runtime visit has no account-scoped stored history".into());
         }
         if let Some(messages) = crate::service::agent_runtime::engine::retained_transcript(
@@ -733,6 +734,20 @@ pub(super) fn archived_messages(
         }
         if crate::service::agent_runtime::transcript::enabled(&capability) {
             return Ok(Some(Vec::new()));
+        }
+        if !capability.stored_history {
+            if let Some(messages) = crate::service::agent_runtime::transcript::fallback_rows(
+                &archive.provider,
+                &archive.session_id,
+            )
+            .map_err(|error| StoredHistoryFailure::Unavailable.error(error))?
+            {
+                return Ok(Some(messages));
+            }
+            if retained_visit {
+                return Err(StoredHistoryFailure::Missing
+                    .error("Recorded runtime visit transcript mirror is unavailable"));
+            }
         }
     }
     Ok(

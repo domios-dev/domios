@@ -1,6 +1,53 @@
-use crate::multiplexer::types::ContextEpochArchive;
+use crate::multiplexer::types::{ContextEpochArchive, ContextEpochTransport};
 use crate::service::ServiceContext;
 use codeterm_types::agent::delivery::SourceRecord;
+
+pub(in crate::service::tab_chat) fn is_retained_visit(archive: &ContextEpochArchive) -> bool {
+    archive.transport == ContextEpochTransport::ChatBackend
+        && archive
+            .visit
+            .as_ref()
+            .and_then(|visit| visit.source_identity.as_deref())
+            .is_some_and(|identity| {
+                identity
+                    .strip_prefix("retained:")
+                    .is_some_and(|thread| thread == archive.session_id.as_str())
+            })
+}
+
+pub fn uses_fallback_mirror_visit(
+    svc: &ServiceContext,
+    provider: &str,
+    transport: ContextEpochTransport,
+) -> bool {
+    transport == ContextEpochTransport::ChatBackend
+        && svc
+            .agent_registry
+            .with_provider(provider, |adapter| adapter.agent_runtime())
+            .flatten()
+            .is_some_and(|capability| {
+                !capability.stored_history
+                    && !crate::service::agent_runtime::transcript::enabled(&capability)
+            })
+}
+
+pub fn require_flushed_fallback_mirror(
+    provider: &str,
+    session_id: &str,
+) -> Result<String, String> {
+    let rows = crate::service::agent_runtime::transcript::fallback_rows(provider, session_id)
+        .map_err(|error| {
+            format!(
+                "provider_switch_history_unavailable: source transcript mirror could not be read: {error}"
+            )
+        })?;
+    if rows.is_none_or(|rows| rows.is_empty()) {
+        return Err(
+            "provider_switch_history_unavailable: source transcript mirror was not flushed".into(),
+        );
+    }
+    Ok(format!("retained:{session_id}"))
+}
 
 fn is_sha256_hex(value: &str) -> bool {
     value.len() == 64
@@ -49,6 +96,17 @@ pub(in crate::service::tab_chat) fn validate_visit_records(
                 Some(SourceRecord::Structured { thread_id, .. }) if thread_id.as_str() == thread
             )
             || matches!(visit.start_after.as_ref(), Some(SourceRecord::Jsonl { .. }))
+        {
+            return Err("History visit session identity changed".into());
+        }
+        return Ok(archive.clone());
+    }
+    if let Some(thread) = expected_identity.strip_prefix("retained:") {
+        if thread != archive.session_id.as_str()
+            || archive.transport != ContextEpochTransport::ChatBackend
+            || visit.end_at.is_some()
+            || visit.start_after.is_some()
+            || visit.end_offset.is_some()
         {
             return Err("History visit session identity changed".into());
         }

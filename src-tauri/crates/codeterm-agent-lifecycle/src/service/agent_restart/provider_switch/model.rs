@@ -369,6 +369,65 @@ pub(super) fn has_resumable_visit_history(
             .unwrap_or(false)
 }
 
+pub(super) fn archive_fallback_mirror_visit(
+    svc: &ServiceContext,
+    tab_id: &str,
+    source: &Tab,
+    provider: &str,
+    session_id: &str,
+    transport: ContextEpochTransport,
+) -> Result<(), String> {
+    let source_identity =
+        crate::service::tab_chat::session_segments::require_flushed_fallback_mirror(
+            provider, session_id,
+        )?;
+    let mut mux = svc.mux.write();
+    let tab = mux
+        .get_tab_mut(tab_id)
+        .ok_or("provider_switch_superseded: tab closed after source retirement")?;
+    if !crate::service::messenger::switch_handoff::SwitchSourceAuthority::admitted(source)
+        .matches_retired(tab)
+        || tab.context_epoch_archives != source.context_epoch_archives
+        || crate::service::agent_runtime::launch_profile::of_tab(tab)
+            != crate::service::agent_runtime::launch_profile::of_tab(source)
+    {
+        return Err(
+            "provider_switch_superseded: source authority changed before archive commit".into(),
+        );
+    }
+    tab.archive_provider_visit(
+        provider,
+        source.cwd.as_deref().unwrap_or_default(),
+        session_id,
+        transport,
+        crate::multiplexer::types::ProviderSessionVisit {
+            id: uuid::Uuid::new_v4().to_string(),
+            tab_id: source.id.clone(),
+            account_id: source
+                .restorable_launch
+                .account_id
+                .clone()
+                .filter(|id| id != "default"),
+            account_namespace: source.restorable_launch.account_namespace.clone(),
+            launch_profile: crate::service::agent_runtime::launch_profile::of_tab(source),
+            model: source.agent_session_model.clone(),
+            session_name: source.agent_session_name.clone(),
+            last_used_ms: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis()
+                .min(u64::MAX as u128) as u64,
+            start_after: None,
+            end_at: None,
+            end_offset: None,
+            start_digest: None,
+            end_digest: None,
+            source_identity: Some(source_identity),
+        },
+    );
+    Ok(())
+}
+
 pub(super) fn restore_retired_source(current: &mut Tab, expected: &Tab, reason: &str) {
     current.agent_type = expected.agent_type.clone();
     current.agent_type_locked = expected.agent_type_locked;

@@ -15,10 +15,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-struct StoredRuntimeProvider(MockProvider);
+pub(super) struct StoredRuntimeProvider(MockProvider);
 
 impl StoredRuntimeProvider {
-    fn new(id: &str) -> Self {
+    pub(super) fn new(id: &str) -> Self {
         Self(MockProvider::new(id))
     }
 }

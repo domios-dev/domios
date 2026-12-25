@@ -17,6 +17,8 @@ pub use operations::{
 };
 
 #[cfg(test)]
+mod retained_visit_tests;
+#[cfg(test)]
 mod roundtrip_tests;
 #[cfg(test)]
 mod tests;
@@ -715,6 +717,22 @@ impl ProviderSwitchExt for ServiceContext {
             return Ok(());
         }
         let resumable_history = model::has_resumable_visit_history(self, &provider, transport);
+        if source.launch_session_authenticated()
+            && !resumable_history
+            && source.cwd.as_deref().is_some_and(|cwd| !cwd.is_empty())
+            && crate::service::tab_chat::session_segments::uses_fallback_mirror_visit(
+                self, &provider, transport,
+            )
+        {
+            return model::archive_fallback_mirror_visit(
+                self,
+                tab_id,
+                source,
+                &provider,
+                &session_id,
+                transport,
+            );
+        }
         if !source.launch_session_authenticated()
             || !resumable_history
             || source.cwd.as_deref().is_none_or(str::is_empty)
