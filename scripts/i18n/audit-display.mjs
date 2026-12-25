@@ -47,6 +47,7 @@ export const DISPLAY_FIELD_NAMES = new Set([
   "badge",
   "headline",
   "phrase",
+  "sentence",
   "fallbackHint",
 ]);
 

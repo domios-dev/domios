@@ -3,6 +3,7 @@ import type { RuntimeServiceTierSelection as ServiceTierSelection } from "../../
 import { getLocale, msg, t } from "../i18n";
 
 const EFFORT_LOWER_LABELS: Record<string, string> = {
+  default: msg("default"),
   none: msg("none"),
   off: msg("off"),
   minimal: msg("minimal"),
@@ -14,6 +15,7 @@ const EFFORT_LOWER_LABELS: Record<string, string> = {
 };
 
 const EFFORT_TITLE_LABELS: Record<string, string> = {
+  default: msg("Default"),
   none: msg("None"),
   off: msg("Off"),
   minimal: msg("Minimal"),

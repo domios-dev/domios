@@ -1,5 +1,6 @@
 import { blueprintMeta } from "../Automation/blueprintMeta";
 import { probeStateLabel } from "../Automation/probeProgress";
+import { runStatusLabel } from "../MeshPanel/CronDrawerSection/parts";
 import { describeSchedule, formatFuture } from "../../lib/formatters";
 import { formatDuration } from "../../lib/timeLabels";
 import type { CronJob } from "../../lib/types";
@@ -11,7 +12,7 @@ export function cronMeta(job: CronJob): string {
   const next = job.enabled && job.next_run
     ? `${schedule} · ${t("next {when}", { when: formatFuture(job.next_run) })}`
     : schedule;
-  return `${next} · ${t("last run: {status}", { status: job.last_run?.status ?? t("none") })}`;
+  return `${next} · ${t("last run: {status}", { status: job.last_run?.status ? runStatusLabel(job.last_run.status) : t("none") })}`;
 }
 
 /** A Blueprint row's secondary line describes what it does; ids live only in the hover hint. */
