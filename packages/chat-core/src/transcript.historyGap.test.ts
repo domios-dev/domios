@@ -70,4 +70,36 @@ const gap = (id: string, before: number): NormalizedChatMessage => ({
   "a fully paged archive is never evicted by current-session growth");
 }
 
-console.log("9 passed, 0 failed");
+{
+  const archivedGap = (id: string, sessionId: string): NormalizedChatMessage => ({
+    id, type: "system", content: "gap",
+    timelineMarker: {
+      kind: "history_gap", source: "provider_session", session_id: sessionId, before_offset: 0, cursor: "archived_visit",
+    },
+  });
+  const materialized = reduceTranscript(createTranscriptState(), {
+    kind: "snapshot", authority: SESSION, range: null, placement: "oldest",
+    rows: [archivedGap("gap-older", "0:older"), row("prev-1"), row("boundary")],
+  }).state;
+  const afterGrowthReconnect = reduceTranscript(materialized, {
+    kind: "snapshot", authority: SESSION, range: null, placement: "oldest",
+    rows: [archivedGap("gap-prev-bare", "1:prev")],
+  }).state;
+  eq(transcriptRows(afterGrowthReconnect).map((message) => message.id),
+    ["gap-older", "prev-1", "boundary"],
+    "a later bare archived_visit gap never appends after already-loaded archived rows");
+
+  const bareFirst = reduceTranscript(createTranscriptState(), {
+    kind: "snapshot", authority: SESSION, range: null, placement: "oldest",
+    rows: [archivedGap("gap-prev-bare", "1:prev")],
+  }).state;
+  const upgraded = reduceTranscript(bareFirst, {
+    kind: "snapshot", authority: SESSION, range: null, placement: "oldest",
+    rows: [archivedGap("gap-older", "0:older"), row("prev-1"), row("boundary")],
+  }).state;
+  eq(transcriptRows(upgraded).map((message) => message.id),
+    ["gap-older", "prev-1", "boundary"],
+    "materialized archived rows cleanly replace a bare archived_visit placeholder");
+}
+
+console.log("11 passed, 0 failed");

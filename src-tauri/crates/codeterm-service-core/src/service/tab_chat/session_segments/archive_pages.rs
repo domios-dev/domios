@@ -67,6 +67,29 @@ pub fn archived_history_gap(tab_id: &str, archives: &[ContextEpochArchive]) -> O
     Some(row)
 }
 
+pub fn initial_archived_page(
+    svc: &ServiceContext,
+    tab_id: &str,
+    archives: &[ContextEpochArchive],
+) -> Vec<ChatMsg> {
+    let Some(gap) = archived_history_gap(tab_id, archives) else {
+        return Vec::new();
+    };
+    let page = {
+        let Some(ChatTimelineMarker::HistoryGap {
+            source,
+            session_id,
+            before_offset,
+            ..
+        }) = gap.timeline_marker.as_ref()
+        else {
+            return vec![gap];
+        };
+        archived_history_page(svc, tab_id, *source, session_id, *before_offset)
+    };
+    page.unwrap_or_else(|_| vec![gap])
+}
+
 fn is_cursor_error(error: &str) -> bool {
     matches!(
         error,

@@ -147,6 +147,10 @@ export type ChatBackfillResult = Omit<import("../../../gen/ChatBackfillResult").
 
 export type ChatMsgEvent = Omit<import("../../../gen/ChatMsgEvent").ChatMsgEvent, "messages" | "cursor" | "appends"> & Partial<Pick<import("../../../gen/ChatMsgEvent").ChatMsgEvent, "cursor">> & { messages: ChatMessage[]; appends?: readonly LiveRowAppend[] } & Partial<Pick<import("../../../gen/ChatStartResult").ChatStartResult, "offset_kind">>;
 
+export function hasMaterializedArchivedRows(rows: readonly ChatMessage[] | undefined): boolean {
+  return Boolean(rows?.some((row) => row.timelineMarker?.kind !== "history_gap"));
+}
+
 export function canAdoptTranscriptAuthority(
   incoming: TranscriptAuthority,
   tabSessionId: string | null,

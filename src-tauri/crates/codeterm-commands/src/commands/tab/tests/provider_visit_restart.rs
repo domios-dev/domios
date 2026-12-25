@@ -760,7 +760,8 @@ fn truly_replaced_file_degrades_bad_visit_to_one_unavailable_row_while_rest_load
         ]
     );
 
-    // 2. Chat start loads current rows and deferred paging walks good beta -> unavailable replaced alpha (skipping foreign).
+    // 2. Chat start on the short new segment already returns one bounded page of beta
+    //    and keeps the archived_visit gap above it for replaced alpha (skipping foreign).
     let started =
         chat_start_core_with_follow(&svc, tab_id.clone(), "s1".into(), None, true, true).unwrap();
     assert_eq!(
@@ -772,18 +773,16 @@ fn truly_replaced_file_degrades_bad_visit_to_one_unavailable_row_while_rest_load
             "new-alpha-0003"
         ]
     );
-    let (source, key, before, cursor) = gap_marker(&started.archived_messages.unwrap()[0]).unwrap();
+    let initial_archived = started.archived_messages.unwrap();
+    assert_eq!(
+        conversation_texts(&initial_archived),
+        ["beta-0000", "beta-0001", "beta-0002", "beta-0003"]
+    );
+    let (source, key, before, cursor) = gap_marker(&initial_archived[0]).unwrap();
     assert_eq!(
         cursor.as_deref(),
         Some(session_segments::ARCHIVED_VISIT_CURSOR)
     );
-    let beta_page =
-        session_segments::archived_history_page(&svc, &tab_id, source, &key, before).unwrap();
-    assert_eq!(
-        conversation_texts(&beta_page),
-        ["beta-0000", "beta-0001", "beta-0002", "beta-0003"]
-    );
-    let (source, key, before, _) = gap_marker(&beta_page[0]).unwrap();
     let bad_page =
         session_segments::archived_history_page(&svc, &tab_id, source, &key, before).unwrap();
     assert!(bad_page

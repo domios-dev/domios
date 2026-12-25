@@ -72,7 +72,7 @@ const WINDOW_BYTES: u64 = super::session_window::SNAPSHOT_WINDOW_BYTES;
 const INITIAL_WINDOW_BYTES: u64 = 128 * 1024;
 const INITIAL_EXPANDED_BYTES: u64 = 512 * 1024;
 const BACKFILL_WINDOW_BYTES: u64 = 256 * 1024;
-const INITIAL_MIN_ROWS: usize = 24;
+pub const INITIAL_MIN_ROWS: usize = 24;
 const TAIL_FINGERPRINT_BYTES: u64 = 256;
 /// The window's "from the end" offset, `SOURCE_END` in chat-core's `transcript.ts`.
 const SOURCE_END: u64 = (1 << 53) - 1;
