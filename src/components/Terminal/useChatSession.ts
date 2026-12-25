@@ -79,6 +79,7 @@ import { clearPersistedChatScrollState } from "./chatViewport";
 import { adoptChatStartTiming, beginChatStartTiming, chatStartTimingEdge } from "./chatStartTiming";
 import { isOpenInteractiveRow } from "./chatBodyVisibility";
 import { useChatWindowView } from "./useChatWindowView";
+import { useProviderSwitchHold, type SwitchHandoffState } from "./useProviderSwitchHold";
 import type { MountedEnrichRange } from "./chatViewportEnrichment";
 import { useChatActivationReconcile } from "./useChatActivationReconcile";
 import { remoteChatPeer, setRemoteChatFailure } from "../../lib/remoteChatStatus";
@@ -184,6 +185,7 @@ export function useChatSession({
   showLiveTools = false,
   activityKind,
   mountedRangeKeysRef,
+  switchHandoff,
 }: {
   tabId: string;
   cwd?: string | null;
@@ -211,6 +213,7 @@ export function useChatSession({
   /** The tab's agent activity; a turn ending re-reads held system sends once. */
   activityKind?: TabActivity["kind"];
   mountedRangeKeysRef?: MutableRefObject<MountedEnrichRange | null>;
+  switchHandoff?: SwitchHandoffState | null;
 }) {
   const activatedRef = useRef(false);
   if (active) activatedRef.current = true;
@@ -679,6 +682,8 @@ export function useChatSession({
     loadHistoryPage,
   });
   const { committedRows } = view;
+  const switchHold = useProviderSwitchHold({ tabId, agentSessionId, windowKey, sessionBindingNonce, switchHandoff,
+    resetToken: historyRevision, committedRows, allMessages: view.allMessages, enrichedMessages: view.enrichedMessages, snapshotReady, attachmentState });
 
   useEffect(() => {
     if (!attachmentActive) {
@@ -1157,9 +1162,11 @@ export function useChatSession({
     retry,
     setError,
     committedRows,
-    allMessages: view.allMessages,
+    allMessages: switchHold.allMessages,
     documentAttachmentNames: view.documentAttachmentNames,
-    enrichedMessages: view.enrichedMessages,
+    enrichedMessages: switchHold.enrichedMessages,
+    holdingSwitchWindow: switchHold.holdingSwitchWindow,
+    displaySessionKey: switchHold.displaySessionKey,
     hiddenMessageCount: view.hiddenMessageCount,
     hasHiddenOlder: view.hasHiddenOlder,
     evictedOlder: view.evictedOlder,

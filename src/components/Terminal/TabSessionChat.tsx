@@ -1,3 +1,4 @@
+import { switchHandoffForTab } from "./useProviderSwitchHold";
 import { tabProviderPlainName } from "../../lib/tabProvider";
 import { getLocale, t } from "../../i18n";
 import { createChatErrorNotice, type ChatErrorIssue } from "./chatErrorNotice";
@@ -287,7 +288,7 @@ function TabSessionChatBody({
     attachmentState,
     snapshotReady,
     transcriptUnavailable,
-    allMessages, documentAttachmentNames, enrichedMessages, hasHiddenOlder, evictedOlder,
+    allMessages, documentAttachmentNames, enrichedMessages, holdingSwitchWindow, displaySessionKey, hasHiddenOlder, evictedOlder,
     olderMessageLabel, olderProgressLabel,
     newerMessageCount,
     hasNewerMessages,
@@ -308,10 +309,8 @@ function TabSessionChatBody({
     hostRows:hostAccountRows,
     transcriptOrder: effectiveChatBackend ? "source" : "timestamp",
     showLiveTools: supportsChatTranscriptActivity(descriptor, tab?.backing, effectiveChatBackend), activityKind: agentActivity.kind,
-    tabId,
-    cwd,
-    agentSessionId,
-    sessionBindingNonce: tab?.session_binding_nonce,
+    tabId, cwd, agentSessionId, sessionBindingNonce: tab?.session_binding_nonce,
+    switchHandoff: !remoteChat.peerId ? switchHandoffForTab(tab) : undefined,
     onError,
     active: (sessionActive ?? isActive) || awaitsTranscriptEcho(deliverySends),
     pauseAttachment: remoteChat.blocked,
@@ -357,9 +356,8 @@ function TabSessionChatBody({
   const supportsMessageFork = supportsExplicitTurnFork || runtime.state?.sessionCapabilities?.fork === true;
   const turnInProgress = agentActivity.active || agentActivity.kind === "waiting-on-user";
   const heldAuthority = readTranscriptWindow(transcriptWindowKey(tabId, agentSessionId)).transcript.authority;
-  const hasHeldWindow = heldAuthority != null
-    && heldAuthority.sourceSessionId === agentSessionId
-    && heldAuthority.sessionBindingNonce === (tab?.session_binding_nonce ?? null);
+  const hasHeldWindow = holdingSwitchWindow || (heldAuthority != null && heldAuthority.sourceSessionId === agentSessionId
+    && heldAuthority.sessionBindingNonce === (tab?.session_binding_nonce ?? null));
   const runtimeDeadlinePending = runtimeResponseDeadlinePending(runtime.state);
   const runtimeUnavailable = runtimeStatusPresentation(runtime.state) !== null && !runtimeDeadlinePending;
   const urgentStreamKey = [runtime.questions.map((q) => q.itemId).join(","), tab?.pending_prompt?.question ?? "", runtime.state?.state === "unloaded" || runtime.state?.state === "degraded" ? runtime.state.state : "", tab?.provider_signals?.api_error ? "err" : ""].join("|");
@@ -443,7 +441,7 @@ function TabSessionChatBody({
   );
   const prependVersion = useMemo(() => topRowVersion(enrichedMessages[0]?.item), [enrichedMessages[0]?.item]);
   const mountedWindow = useMountedChatWindow({ rows: renderedEnrichedMessages, scrollRef: sharedScrollRef,
-    active: transcriptMounted, followTailRef: chatFollowTailRef, sessionKey: `${tabId}:${agentSessionId ?? ""}`, prependVersion,
+    active: transcriptMounted, followTailRef: chatFollowTailRef, sessionKey: displaySessionKey, prependVersion,
     userScrollingRef: chatUserScrollingRef, mountedRangeKeysRef });
   const mountedContentVersion = useMemo(() => ({ enrichedMessages, start: mountedWindow.range.start,
     end: mountedWindow.range.end, revision: mountedWindow.revision }),
@@ -473,7 +471,7 @@ function TabSessionChatBody({
       showLatest();
       mountedWindow.jumpToTail();
     },
-    sessionKey: `${tabId}:${agentSessionId ?? ""}`, active: isActive, loading,
+    sessionKey: displaySessionKey, active: isActive, loading,
     messageCount: enrichedMessages.length,
     contentVersion: mountedContentVersion,
     prependVersion,
