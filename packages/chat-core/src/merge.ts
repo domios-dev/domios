@@ -210,11 +210,10 @@ export function mergeOldestArchivedRows<T extends NormalizedChatMessage>(
   if (isBareArchivedVisitGap(prev) && incoming.length > 0 && !isBareArchivedVisitGap(incoming)) {
     return inServerOrder(uniqueRows(incoming, mode));
   }
-  const incomingIds = incoming.map((row) => row.id);
+  const incomingIds = new Set(incoming.map((row) => row.id));
   const base = prev.filter((row) => !(
-    row.id.startsWith("session-boundary:")
-    && row.id.endsWith(":")
-    && incomingIds.some((id) => id.startsWith(row.id) && id.length > row.id.length)
+    row.pendingBoundaryReplacementId != null
+    && incomingIds.has(row.pendingBoundaryReplacementId)
   ));
   return mergeById(base, incoming, mode);
 }

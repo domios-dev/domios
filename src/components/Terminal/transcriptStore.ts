@@ -521,11 +521,26 @@ export function carryPendingArchivedWindow(
     (segment) => segment.range == null && segment.placement === "oldest" && segment.rows.length > 0,
   );
   if (archived.length === 0 || archived.length !== pending.transcript.segments.length) return;
+  const lastSegment = archived[archived.length - 1];
+  const lastRow = lastSegment.rows[lastSegment.rows.length - 1];
+  const carried = lastRow.type === "system"
+    && (lastRow.systemSubtype === "provider_handoff" || lastRow.systemSubtype === "context_epoch_boundary")
+    ? [
+      ...archived.slice(0, -1),
+      {
+        ...lastSegment,
+        rows: [
+          ...lastSegment.rows.slice(0, -1),
+          { ...lastRow, pendingBoundaryReplacementId: `${lastRow.id}${sessionId}` },
+        ],
+      },
+    ]
+    : archived;
   windows.set(targetKey, {
     transcript: {
       ...createTranscriptState(),
       authority: { sourceSessionId: sessionId, sessionBindingNonce: nonce },
-      segments: archived,
+      segments: carried,
       ...(pending.transcript.expandedGaps ? { expandedGaps: [...pending.transcript.expandedGaps] } : {}),
     },
     anchorKey: pending.anchorKey,
