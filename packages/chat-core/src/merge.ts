@@ -210,7 +210,12 @@ export function mergeOldestArchivedRows<T extends NormalizedChatMessage>(
   if (isBareArchivedVisitGap(prev) && incoming.length > 0 && !isBareArchivedVisitGap(incoming)) {
     return inServerOrder(uniqueRows(incoming, mode));
   }
-  return mergeById(prev, incoming, mode);
+  const incomingIds = new Set(incoming.map((row) => row.id));
+  const base = prev.filter((row) => !(
+    row.pendingBoundaryReplacementId != null
+    && incomingIds.has(row.pendingBoundaryReplacementId)
+  ));
+  return mergeById(base, incoming, mode);
 }
 
 /** Source segments already carry order; cached segments can contain restarted local ordinals. */

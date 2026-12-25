@@ -13,7 +13,17 @@ export const LAB_CATEGORIES = [
   { id: "text", label: msg("Text"), icon: Type },
 ] as const;
 
-const APPLIED_TIME = new Intl.DateTimeFormat(getLocale(), { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+let appliedTimeLocale: string | null = null;
+let appliedTimeFormat: Intl.DateTimeFormat | null = null;
+
+function formatAppliedTime(at: Date): string {
+  const locale = getLocale();
+  if (!appliedTimeFormat || appliedTimeLocale !== locale) {
+    appliedTimeLocale = locale;
+    appliedTimeFormat = new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  }
+  return appliedTimeFormat.format(at);
+}
 
 export function AppearanceAppliedLabel({ receipt }: { receipt: AppearanceProposal }) {
   const appliedAt = receipt.applied_at == null ? undefined : new Date(receipt.applied_at * 1000);
@@ -25,7 +35,7 @@ export function AppearanceAppliedLabel({ receipt }: { receipt: AppearanceProposa
     <span>
       {appliedBase}
       {receipt.wallpaper_switched && ` · ${t("wallpaper switched to the theme's for readability")}`}
-      {appliedAt && <> · <time dateTime={appliedAt.toISOString()}>{APPLIED_TIME.format(appliedAt)}</time></>}
+      {appliedAt && <> · <time dateTime={appliedAt.toISOString()}>{formatAppliedTime(appliedAt)}</time></>}
     </span>
   </>;
 }

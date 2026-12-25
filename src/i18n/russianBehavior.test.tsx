@@ -24,6 +24,12 @@ import { deliveryError, deliveryState, type DeliverySend } from "../components/T
 import { chatLiveTailAriaLabel } from "../components/Terminal/chatLiveTailLabel";
 import { plainPluginErrorReason } from "../components/Extensions/pluginUpdatesModel";
 import { canStopJob, clearableJobs, mergeJobs } from "../components/Jobs/jobsModel";
+import { cronMeta } from "../components/Jobs/jobRowModel";
+import { CronRunHistory } from "../components/MeshPanel/CronDrawerSection/CronRunHistory";
+import { paneStateModel } from "../components/shared/paneStateModel";
+import { modelDefaultRows } from "../components/Settings/modelDefaultsModel";
+import { ProviderCard } from "../components/AgentPicker/ProviderCard";
+import { t } from "./index";
 import { cronBlockInfo } from "../lib/chatBlocks/jobBlockState";
 import { cloudHoursStatusKind } from "../lib/cloudMachines/usageModel";
 import { previewFailureMessage } from "../lib/configureLocalPreviews";
@@ -338,5 +344,69 @@ describe("Russian-active behavior invariants (no translated strings treated as E
     );
     expect(reviewMsg).toContain("Request change");
     expect(/[А-Яа-яЁё]/.test(reviewMsg)).toBe(false);
+
+    // Final polish: Jobs run status + locale-aware history timestamp, workspace recovery sentence, default effort, free tokens, Memory dreaming
+    const runMeta = cronMeta({
+      id: "c-run",
+      name: "Job",
+      schedule: "in 24h",
+      prompt: "run",
+      workspace_id: "ws-1",
+      enabled: true,
+      last_run: { run_id: "r1", started_at: 1, finished_at: null, status: "Running", tab_id: null },
+    } as unknown as CronJob);
+    expect(/[А-Яа-яЁё]/.test(runMeta)).toBe(true);
+    expect(runMeta).not.toMatch(/\bRunning\b/);
+
+    const cancelMeta = cronMeta({
+      id: "c-can",
+      name: "Job",
+      schedule: "in 24h",
+      prompt: "run",
+      workspace_id: "ws-1",
+      enabled: true,
+      last_run: { run_id: "r2", started_at: 1, finished_at: 2, status: "Cancelled", tab_id: null },
+    } as unknown as CronJob);
+    expect(cancelMeta).not.toMatch(/\bCancelled\b/);
+
+    act(() => {
+      root.render(
+        <CronRunHistory
+          runs={[{ run_id: "r3", status: "Success", started_at: Date.UTC(2026, 11, 25, 4, 41, 26), finished_at: Date.UTC(2026, 11, 25, 4, 41, 40), tab_id: null }]}
+          allowed
+          onOpen={() => {}}
+        />,
+      );
+    });
+    const timeText = container.querySelector("time")?.textContent ?? "";
+    expect(timeText).not.toMatch(/\bDec\b|\bAM\b|\bPM\b/);
+
+    const recovery = paneStateModel("workspace_cwd_missing", { scope: "workspace" });
+    expect(/[А-Яа-яЁё]/.test(recovery.sentence)).toBe(true);
+    expect(recovery.sentence).not.toContain("Choose a folder");
+
+    const ruDefaultEffort = effortDisplayLabel("default", { lowercase: true });
+    expect(/[А-Яа-яЁё]/.test(ruDefaultEffort ?? "")).toBe(true);
+
+    const memRows = modelDefaultRows({
+      agents: {},
+      memory: { dreaming_model: "claude-sonnet-4-6", dreaming_agent: "claude" },
+    } as never);
+    const dreamingSubject = memRows.find((r) => r.key === "memory.dreaming_model")?.subject;
+    expect(dreamingSubject).toBeDefined();
+    expect(/[А-Яа-яЁё]/.test(t(dreamingSubject!))).toBe(true);
+
+    act(() => {
+      root.render(
+        <ProviderCard
+          provider={{ id: "opencode", display_name: "OpenCode", badge: "free tokens", availability: "available" } as never}
+          selected={false}
+          onSelect={() => {}}
+        />,
+      );
+    });
+    const badgeEl = container.querySelector(".agent-provider-card-badge")?.textContent ?? "";
+    expect(/[А-Яа-яЁё]/.test(badgeEl)).toBe(true);
+    expect(badgeEl).not.toBe("free tokens");
   });
 });

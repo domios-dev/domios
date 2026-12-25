@@ -295,13 +295,14 @@ function sentenceList(items: readonly string[]): string {
 export function blockerView(blocker: StartBlocker, harnessName: (id: string) => string): { tone: "amber" | "red"; text: string } {
   const red = blocker.harnesses.length > 0 || blocker.tools.length > 0;
   const parts = [
-    blocker.inputs.length ? `fill in ${sentenceList(blocker.inputs.map(inputFieldLabel))}` : null,
-    blocker.secrets.length ? `choose a secret for ${sentenceList(blocker.secrets)}` : null,
-    blocker.workspaces.length ? `choose a workspace on ${sentenceList(blocker.workspaces)}` : null,
-    blocker.harnesses.length ? `install ${sentenceList(blocker.harnesses.map(harnessName))}` : null,
-    blocker.tools.length ? `connect ${sentenceList(blocker.tools)}` : null,
+    blocker.inputs.length ? t("fill in {items}", { items: sentenceList(blocker.inputs.map(inputFieldLabel)) }) : null,
+    blocker.secrets.length ? t("choose a secret for {items}", { items: sentenceList(blocker.secrets) }) : null,
+    blocker.workspaces.length ? t("choose a workspace on {items}", { items: sentenceList(blocker.workspaces) }) : null,
+    blocker.harnesses.length ? t("install {items}", { items: sentenceList(blocker.harnesses.map(harnessName)) }) : null,
+    blocker.tools.length ? t("connect {items}", { items: sentenceList(blocker.tools) }) : null,
   ].filter((part): part is string => part !== null);
-  const sentence = `${sentenceList(parts)}${red ? " to start" : ""}.`;
+  const joined = sentenceList(parts);
+  const sentence = red ? t("{actions} to start.", { actions: joined }) : `${joined}.`;
   return { tone: red ? "red" : "amber", text: `${sentence.charAt(0).toUpperCase()}${sentence.slice(1)}` };
 }
 

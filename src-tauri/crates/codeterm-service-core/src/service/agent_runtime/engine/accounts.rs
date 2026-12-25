@@ -394,9 +394,11 @@ pub fn reserve_switch_launch(
         None,
     )?;
     authority.reserved(expected);
-    nonce.ok_or_else(|| {
-        "provider_switch_superseded: target unexpectedly authenticated before launch".into()
-    })
+    let nonce = nonce.ok_or_else(|| {
+        "provider_switch_superseded: target unexpectedly authenticated before launch".to_owned()
+    })?;
+    svc.emit_state_changed(crate::service::MuxEmitCause::SessionBinding);
+    Ok(nonce)
 }
 
 pub fn launch_switch_target(
