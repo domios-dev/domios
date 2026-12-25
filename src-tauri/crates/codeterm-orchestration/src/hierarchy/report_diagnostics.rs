@@ -22,23 +22,27 @@ fn deliver_refused_report_diagnostic_with_fallback(
     message: &str,
     deliver: impl FnOnce(&str, MessageEnvelope, &str) -> Result<(), String>,
 ) -> Result<String, String> {
-    let valid_target = |candidate: Option<&str>| {
-        candidate
-            .map(str::trim)
-            .filter(|id| !id.is_empty() && *id != reporter_tab_id)
-            .map(str::to_string)
+    let (recipient, reporter_label) = {
+        let guard = mux.read();
+        let valid_target = |candidate: Option<&str>| {
+            candidate
+                .map(str::trim)
+                .filter(|id| {
+                    !id.is_empty() && *id != reporter_tab_id && guard.get_tab(id).is_some()
+                })
+                .map(str::to_string)
+        };
+        guard
+            .get_tab(reporter_tab_id)
+            .and_then(|tab| {
+                let recipient = valid_target(tab.parent_tab_id.as_deref())
+                    .or_else(|| valid_target(fallback_owner))
+                    .or_else(|| valid_target(tab.report_target_tab_id.as_deref()))
+                    .or_else(|| valid_target(tab.spawned_by_tab_id.as_deref()))?;
+                Some((recipient, tab.title.clone()))
+            })
+            .ok_or_else(|| "refused report diagnostic has no live parent tab".to_string())?
     };
-    let (recipient, reporter_label) = mux
-        .read()
-        .get_tab(reporter_tab_id)
-        .and_then(|tab| {
-            let recipient = valid_target(tab.parent_tab_id.as_deref())
-                .or_else(|| valid_target(fallback_owner))
-                .or_else(|| valid_target(tab.report_target_tab_id.as_deref()))
-                .or_else(|| valid_target(tab.spawned_by_tab_id.as_deref()))?;
-            Some((recipient, tab.title.clone()))
-        })
-        .ok_or_else(|| "refused report diagnostic has no live parent tab".to_string())?;
     let mut envelope = MessageEnvelope::report(reporter_label, reporter_tab_id);
     envelope.context = Some("report_refused".into());
     let body = format!("REFUSED REPORT DIAGNOSTIC\n{message}");

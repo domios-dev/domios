@@ -26,6 +26,7 @@ fn fixture() -> (tempfile::TempDir, String) {
     std::fs::create_dir_all(&project).unwrap();
     let cwd = project.to_str().unwrap().to_string();
     run_git(&cwd, ["init", "-q"]).unwrap();
+    run_git(&cwd, ["config", "core.autocrlf", "false"]).unwrap();
     run_git(&cwd, ["config", "user.email", "test@example.com"]).unwrap();
     run_git(&cwd, ["config", "user.name", "Test"]).unwrap();
     std::fs::write(project.join("README.md"), "fixture").unwrap();
@@ -287,6 +288,35 @@ fn repair_legacy_gitignore_recognizes_declared_provider_paths_only() {
     assert_eq!(
         std::fs::read_to_string(Path::new(&lane.cwd).join(".gitignore")).unwrap(),
         "node_modules/\n"
+    );
+    lane.cleanup().unwrap();
+}
+
+#[test]
+fn repair_legacy_gitignore_preserves_crlf_line_endings() {
+    let (_root, cwd) = fixture();
+    let crlf_content = "node_modules/\r\ndist/\r\n";
+    std::fs::write(Path::new(&cwd).join(".gitignore"), crlf_content).unwrap();
+    commit(&cwd);
+
+    let lane = provision_lane_for_test(&cwd, "legacy-crlf").unwrap();
+    let appended = format!(
+        "{crlf_content}\n# Worker lane language-server settings stay out of integration.\n/.gitignore\n/.vscode/settings.json\n"
+    );
+    std::fs::write(Path::new(&lane.cwd).join(".gitignore"), appended).unwrap();
+    run_git(
+        &lane.cwd,
+        ["update-index", "--skip-worktree", "--", ".gitignore"],
+    )
+    .unwrap();
+
+    assert!(matches!(
+        repair_legacy_gitignore(&lane.cwd, &[]).unwrap(),
+        LegacyGitignoreRepair::Repaired { .. }
+    ));
+    assert_eq!(
+        std::fs::read_to_string(Path::new(&lane.cwd).join(".gitignore")).unwrap(),
+        crlf_content
     );
     lane.cleanup().unwrap();
 }

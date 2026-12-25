@@ -142,14 +142,19 @@ fn should_hold_only_temporary_auth_while_turn_is_active() {
 
 #[test]
 fn sender_tab_from_envelope_parses_tab_frame_and_rejects_self() {
-    let frame = Messenger::from(MessageEnvelope::tab("Elgar", "sender-1"))
+    let frame = Messenger::from(MessageEnvelope::tab("Elgar", "a1b2c3d4"))
         .framed_delivery("opaque")
         .to_message();
     assert_eq!(
-        sender_tab_from_envelope(&frame, "worker-1").as_deref(),
-        Some("sender-1")
+        sender_tab_from_envelope(&frame, "deadbeef").as_deref(),
+        Some("a1b2c3d4")
     );
-    assert_eq!(sender_tab_from_envelope(&frame, "sender-1"), None);
+    assert_eq!(sender_tab_from_envelope(&frame, "a1b2c3d4"), None);
+    let hyphenated = "<domios from=\"tab\" label=\"Peer\" tab=\"remote-tab-1\">opaque</domios>";
+    assert_eq!(
+        sender_tab_from_envelope(hyphenated, "deadbeef").as_deref(),
+        Some("remote-tab-1")
+    );
 }
 
 #[test]
@@ -188,24 +193,33 @@ fn active_turn_temporary_auth_holds_envelopes_in_order_and_delivers_once_after_p
         vec![id1.as_str(), id2.as_str()]
     );
 
-    // End the active turn; the idle re-probe succeeds and writes the held input once.
+    // End the active turn; the idle re-probe succeeds and writes both held envelopes once in FIFO order.
     let epoch = session.context.lock().epoch;
     let peer_task = crate::async_runtime::spawn(async move {
         let mut peer = BufReader::new(peer);
         answer_probe(&mut peer, Some(OWNER)).await;
-        let submit = read_rpc(&mut peer).await;
-        assert_eq!(submit["method"], "fixture/submit");
-        let text = submit["params"]["input"]["text"]
-            .as_str()
-            .unwrap()
-            .to_string();
-        assert!(text.contains("first-opaque"), "{text}");
-        assert!(text.contains("second-opaque"), "{text}");
+        let first_text = answer_submit(&mut peer, "turn-after-probe-1").await;
         assert!(
-            text.find("first-opaque").unwrap() < text.find("second-opaque").unwrap(),
-            "FIFO order must be preserved: {text}"
+            first_text.starts_with("<domios from=\"tab\""),
+            "envelope must remain intact: {first_text}"
         );
-        write_rpc_reply(&mut peer, &submit, json!({"turnId": "turn-after-probe"})).await;
+        assert!(first_text.contains("first-opaque"), "{first_text}");
+        if first_text.contains("second-opaque") {
+            assert!(
+                first_text.find("first-opaque").unwrap()
+                    < first_text.find("second-opaque").unwrap(),
+                "FIFO order must be preserved: {first_text}"
+            );
+            vec![first_text]
+        } else {
+            let second_text = answer_submit(&mut peer, "turn-after-probe-2").await;
+            assert!(
+                second_text.starts_with("<domios from=\"tab\""),
+                "envelope must remain intact: {second_text}"
+            );
+            assert!(second_text.contains("second-opaque"), "{second_text}");
+            vec![first_text, second_text]
+        }
     });
 
     crate::async_runtime::block_on(subscriber::publish_events(
@@ -226,7 +240,10 @@ fn active_turn_temporary_auth_holds_envelopes_in_order_and_delivers_once_after_p
     ))
     .unwrap();
     fixture.service.drain_user_owner(&tab).unwrap();
-    crate::async_runtime::block_on(peer_task).unwrap();
+    let submitted = crate::async_runtime::block_on(peer_task).unwrap();
+    let combined = submitted.join("\n");
+    assert_eq!(combined.matches("first-opaque").count(), 1, "{combined}");
+    assert_eq!(combined.matches("second-opaque").count(), 1, "{combined}");
 
     assert!(fixture
         .service

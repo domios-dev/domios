@@ -91,12 +91,14 @@ fn refused_report_diagnostic_is_never_stored_as_attempt_report() {
 }
 
 #[test]
-fn refused_report_diagnostic_falls_back_to_plan_owner_when_parent_tab_is_absent() {
-    let (mut mux, owner_tab_id) = MultiplexerState::new();
-    let workspace_id = mux.find_workspace_for_tab(&owner_tab_id).unwrap();
+fn refused_report_diagnostic_falls_back_to_plan_owner_when_parent_tab_was_closed() {
+    let (mut mux, old_parent_tab_id) = MultiplexerState::new();
+    let workspace_id = mux.find_workspace_for_tab(&old_parent_tab_id).unwrap();
+    let owner_tab_id = mux.create_tab(&workspace_id).unwrap();
     let worker_tab_id = mux.create_tab(&workspace_id).unwrap();
-    mux.set_tab_role(&worker_tab_id, AgentRole::Worker, None)
+    mux.set_tab_role(&worker_tab_id, AgentRole::Worker, Some(&old_parent_tab_id))
         .unwrap();
+    mux.close_tab(&old_parent_tab_id).unwrap();
     let fixture = ServiceFixture::new(mux);
     let mut received = None;
 
