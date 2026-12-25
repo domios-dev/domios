@@ -1640,7 +1640,8 @@ dependencies = [
  "codeterm-paths",
  "codeterm-shutdown",
  "codeterm-util",
- "crash-context",
+ "crash-context 0.6.3",
+ "crash-context 0.8.1",
  "crash-handler",
  "hostname",
  "libc",
@@ -3083,19 +3084,30 @@ checksum = "031ed29858d90cfdf27fe49fae28028a1f20466db97962fa2f4ea34809aeebf3"
 dependencies = [
  "cfg-if",
  "libc",
- "mach2",
+ "mach2 0.4.3",
+]
+
+[[package]]
+name = "crash-context"
+version = "0.8.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1dcda9a2d5728c8230b540c9857ae9f8847d0d1b5951c50f6c766d63e0662eeb"
+dependencies = [
+ "cfg-if",
+ "libc",
+ "mach2 0.6.0",
 ]
 
 [[package]]
 name = "crash-handler"
-version = "0.6.3"
+version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2066907075af649bcb8bcb1b9b986329b243677e6918b2d920aa64b0aac5ace3"
+checksum = "b9897480a6a7009a9ca940c1813daf2755d8a3e6857e5ac4fd0ae526ff5682d1"
 dependencies = [
  "cfg-if",
- "crash-context",
+ "crash-context 0.8.1",
  "libc",
- "mach2",
+ "mach2 0.6.0",
  "parking_lot 0.12.5",
 ]
 
@@ -5988,6 +6000,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "mach2"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dae608c151f68243f2b000364e1f7b186d9c29845f7d2d85bd31b9ad77ad552b"
+
+[[package]]
 name = "macro_rules_attribute"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6115,13 +6133,13 @@ dependencies = [
  "bitflags 2.11.0",
  "byteorder",
  "cfg-if",
- "crash-context",
+ "crash-context 0.6.3",
  "error-graph",
  "failspot",
  "goblin",
  "libc",
  "log",
- "mach2",
+ "mach2 0.4.3",
  "memmap2",
  "memoffset",
  "minidump-common",
@@ -6187,7 +6205,7 @@ dependencies = [
  "bitflags 2.11.0",
  "combine",
  "libc",
- "mach2",
+ "mach2 0.4.3",
  "nix 0.30.1",
  "sysctl",
  "thiserror 2.0.21",
