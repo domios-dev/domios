@@ -31,5 +31,5 @@ export function usePaneHiddenState(key: string): PaneHiddenState | null {
 /** The hidden state every running app row shows. */
 export function usePaneHint(key: string): { state: PaneHiddenState | null; hint: string | undefined } {
   const state = usePaneHiddenState(key);
-  return { state, hint: state === "hidden" ? t("Pane hidden") : state ? t("Pane hidden: no room") : undefined };
+  return { state, hint: state === "hidden" ? t("Not on screen") : state ? t("Not on screen: no room") : undefined };
 }

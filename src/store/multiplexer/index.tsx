@@ -30,6 +30,7 @@ import { mountWebLifecycle } from "../../lib/lifecycle";
 import { uid } from "../../lib/uid";
 import { reorderFailureToast } from "./reorderFailure";
 import { commitTabRename } from "./tabRename";
+import { workspaceIdOfTab } from "../../lib/surfaceTab";
 import { freeLimitGate, precheckFreeLimit, raiseFreeLimit } from "../../components/billing/freeLimitGate";
 import { isFreeLimitRefusal, limitCounts, reusesWorkspace } from "../../components/billing/freeLimitModel";
 import { requestOrchestrationPair } from "./orchestrationPair";
@@ -996,6 +997,8 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
         return;
       }
     } else if (tabId.startsWith("mesh:") || remote?.remote_peer_id) return;
+    // A Team card can list a member that lives in another workspace: open the tab where it is.
+    else workspaceId = workspaceIdOfTab(stateRef.current.workspaces, tabId) ?? workspaceId;
     const selected = stateRef.current.activeTabIds[workspaceId];
     const event = agentTabSelection(stateRef.current.active_workspace_id !== workspaceId || selected !== tabId, remote?.agent_type);
     const recordSelection = () => { if (event) void recordProductEvent(event); };

@@ -41,14 +41,14 @@ export function EmptyMainPane({ candidates, tabs, onOpenTab, onPlaceTab }: Empty
     return tab ? [{ candidate, tab }] : [];
   });
   return (
-    <section className="empty-main-pane" aria-label="Empty pane" data-testid="empty-main-pane">
+    <section className="empty-main-pane" aria-label="No tab open" data-testid="empty-main-pane">
       <div className="empty-main-pane-card">
         <header className="empty-main-pane-head">
           <span className="empty-main-pane-mark" aria-hidden="true">
             <SquareDashed size={16} strokeWidth={1.75} />
           </span>
           <div>
-            <h2>This pane is free</h2>
+            <h2>No tab open here</h2>
             <p>Open a new tab here or bring back one you have.</p>
           </div>
         </header>

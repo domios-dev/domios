@@ -65,7 +65,7 @@ export function SplitDividers({ dividers }: { dividers: readonly SplitDividerSpe
           key={divider.id}
           role="separator"
           aria-orientation={divider.orientation}
-          aria-label={t("Resize split panes {index}", { index: index + 1 })}
+          aria-label={t("Resize split {index}", { index: index + 1 })}
           aria-valuenow={Math.round((divider.upperRatio / divider.pairTotal) * 100)}
           aria-valuemin={0}
           aria-valuemax={100}

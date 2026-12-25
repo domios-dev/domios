@@ -747,19 +747,11 @@ impl ServiceContext {
                     {
                         let in_source = mux.find_workspace_for_tab(tab_id).as_deref()
                             == Some(from_workspace_id);
-                        let other_members_in_source = mux
-                            .team_member_tab_ids(&team.id)
-                            .into_iter()
-                            .any(|member_id| {
-                                member_id != tab_id
-                                    && mux.find_workspace_for_tab(&member_id).as_deref()
-                                        == Some(from_workspace_id)
-                            });
-                        if in_source && !other_members_in_source {
+                        if in_source {
                             return Err(format!(
-                                "Tab {tab_id} is the last member of Team {} in workspace {from_workspace_id}; \
-                                 moving it alone would split the Team from its record, plan binding, and crons. \
-                                 Run `domios team move {} {to_workspace_id}` instead.",
+                                "Tab {tab_id} is a member of Team {} in workspace {from_workspace_id}; \
+                                 a Team stays together in one workspace. \
+                                 Run `domios team move {} {to_workspace_id}` to move the whole Team.",
                                 team.id, team.id
                             ));
                         }
