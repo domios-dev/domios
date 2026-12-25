@@ -841,7 +841,14 @@ async fn ignored_interrupt_bounds_cleanup_and_finish_inside_single_stop_deadline
         "closed session must remain registered until process exit is confirmed"
     );
 
-    // Once process exit is confirmed, the exit watcher removes that exact closed session so Restart works.
+    // Once process exit is confirmed, the exit watcher completes tab-scoped cleanup BEFORE freeing
+    // the SESSIONS slot so a restarted launch cannot be revoked by the old exit watcher.
+    let cleanup_done = Arc::new(tokio::sync::Notify::new());
+    let allow_slot_release = Arc::new(tokio::sync::Notify::new());
+    EXIT_CLEANUP_HOOK.lock().insert(
+        tab_id.clone(),
+        (cleanup_done.clone(), allow_slot_release.clone()),
+    );
     let exit_reason = RuntimeFailure::ProcessExited {
         code: Some(0),
         signal: None,
@@ -850,13 +857,28 @@ async fn ignored_interrupt_bounds_cleanup_and_finish_inside_single_stop_deadline
     };
     process.client.close(exit_reason.clone());
     ended_tx.send_replace(Some(exit_reason));
+    tokio::time::timeout(Duration::from_secs(5), cleanup_done.notified())
+        .await
+        .expect("exit watcher must run tab-scoped cleanup once process exit is confirmed");
+    assert!(
+        matches!(
+            session.state.lock().phase,
+            RuntimePhase::Unloaded { reason: None }
+        ),
+        "session teardown must complete before freeing SESSIONS"
+    );
+    assert!(
+        for_tab(&tab_id).is_some_and(|current| Arc::ptr_eq(&current, &session)),
+        "SESSIONS slot must remain held until tab-scoped cleanup finishes so Restart waits"
+    );
+    allow_slot_release.notify_one();
     tokio::time::timeout(Duration::from_secs(5), async {
         while for_tab(&tab_id).is_some() {
             retired_changes.changed().await.unwrap();
         }
     })
     .await
-    .expect("exit watcher must remove the closed session once process exit is confirmed");
+    .expect("exit watcher must remove the closed session once cleanup completes");
     assert!(for_tab(&tab_id).is_none());
 
     // A fresh session on the same tab now succeeds without hitting Superseded from the old closed gate.
