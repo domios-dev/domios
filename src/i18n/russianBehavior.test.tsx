@@ -77,7 +77,7 @@ describe("Russian-active behavior invariants (no translated strings treated as E
     const generic = describeError("opaque-unmatched-failure HTTP 503", { operation: "loading plugins" });
     expect(generic.genericFallback).toBe(true);
 
-    const specific = describeError("ENOENT: no such file", { operation: "opening this file" });
+    const specific = describeError("SpawnFailed: missing binary", { operation: "starting this tab" });
     expect(specific.genericFallback).toBeUndefined();
 
     const reason = plainPluginErrorReason(
@@ -118,9 +118,10 @@ describe("Russian-active behavior invariants (no translated strings treated as E
       );
     });
     const ruStatus = container.querySelector('[role="status"]')?.getAttribute("aria-label") ?? "";
-    const ruNotice = container.querySelector("span")?.textContent ?? "";
+    const ruNotice = container.textContent?.trim() ?? "";
     expect(ruStatus).not.toContain("{");
     expect(/[А-Яа-яЁё]/.test(ruStatus)).toBe(true);
+    expect(/[А-Яа-яЁё]/.test(ruNotice)).toBe(true);
 
     // Switching back to English re-renders the SAME stored record in English (not stuck in Russian)
     setLocaleRuntime("en", null);
