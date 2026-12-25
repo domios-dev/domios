@@ -49,7 +49,12 @@ export function remoteViewerConnectionState(
 }
 
 export function remoteViewerSendUnavailableReason(state: RemoteViewerConnectionState | null, machine: string): string | null {
-  if (state === "generic") return null;
-  if (state === "reconnecting") return t("{machine} is reconnecting", { machine });
-  return state ? REMOTE_CHAT_COPY[state].sendReason(machine) : null;
+  if (!state || state === "generic" || state === "reconnecting" || state === "unreachable" || state === "offline") return null;
+  return REMOTE_CHAT_COPY[state].sendReason(machine);
+}
+
+export function remoteViewerOfflineNotice(state: RemoteViewerConnectionState | null, machine: string): string | null {
+  return state === "offline"
+    ? t("{machine} is offline. Your message stays here until it is back.", { machine })
+    : null;
 }

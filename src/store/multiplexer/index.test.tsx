@@ -140,6 +140,8 @@ async function mountProvider(options: {
   storageUnavailableInitialMux?: boolean;
   pairedPeerCount?: number;
   roster?: () => MeshPeersResponse["paired"];
+  installations?: () => MeshPeersResponse["installations"];
+  pairedCacheAccount?: string | null;
   peerMux?: (peerId: string) => Promise<MultiplexerState>;
   peerTabs?: (peerId: string) => RemotePeerTabs;
   selectedLeaf?: boolean;
@@ -191,6 +193,7 @@ async function mountProvider(options: {
     if (cmd === "mesh_list_peers" && (options.roster || options.pairedPeerCount !== undefined)) {
       const response: MeshPeersResponse = {
         paired: options.roster?.() ?? Array.from({ length: options.pairedPeerCount ?? 0 }, () => onlinePeer),
+        installations: options.installations?.(),
         local_instance_name: "Local",
       };
       return response as T;
@@ -253,9 +256,14 @@ async function mountProvider(options: {
   const host = window.document.createElement("div");
   window.document.body.appendChild(host);
   const root = createRoot(host as unknown as Element);
-  await act(async () => {
-    root.render(React.createElement(MultiplexerProvider, null, React.createElement(StorageStatusProbe)));
-  });
+  let activeCacheAccount = options.pairedCacheAccount;
+  const renderWithAccount = (account: string | null | undefined) => {
+    activeCacheAccount = account;
+    return act(async () => {
+      root.render(React.createElement(MultiplexerProvider, { pairedCacheAccount: activeCacheAccount, children: React.createElement(StorageStatusProbe) }));
+    });
+  };
+  await renderWithAccount(activeCacheAccount);
 
   const settleMuxGetState = async () => {
     const pending = pendingMuxGetState.splice(0, pendingMuxGetState.length);
@@ -311,6 +319,7 @@ async function mountProvider(options: {
     emit(event: string, payload: unknown = null) {
       for (const handler of eventListeners.get(event) ?? []) handler({ payload });
     },
+    setCacheAccount: renderWithAccount,
     unmount: async () => {
       await act(async () => root.unmount());
       __setInvokeForTest(null);
@@ -696,6 +705,162 @@ test("mesh off/on transitions peers offline on 503 and reconnects inventory, cha
     assert(harness.inventory.browse?.workspaces[0]?.workspace.name === "AirProject", "switched machine workspaces populate");
     assert(readRemoteChatStatus(viewerId, peer.instance_id).failure === undefined, "offline->online clears stale chat failure");
     assert(harness.tabs[viewerId]?.remote_channels?.control === "available", "control channel recovers from reconnecting");
+  } finally {
+    await harness.act(async () => setWorkspaceBrowseTarget(null));
+    await harness.unmount();
+  }
+});
+
+test("stream loss and Mesh off/on keep last known workspaces and sessions without emptying the list", async () => {
+  const peer = { ...onlinePeer, instance_id: "steady-peer", instance_name: "Blackstar", relay_protocol_version: RELAY_PROTOCOL_VERSION };
+  let meshEnabled = true;
+  let workspaceName = "Alpha";
+  const { TransportError } = await import("../../lib/transportClient");
+  const { setWorkspaceBrowseTarget } = await import("../../lib/workspaceBrowseTarget");
+  const harness = await mountProvider({
+    roster: () => {
+      if (!meshEnabled) throw new TransportError(503, "/api/mesh/peers", "Mesh networking is disabled");
+      return [peer];
+    },
+    peerMux: async id => peerSnapshot(id, workspaceName),
+    peerTabs: id => ({ peer_id: id, peer_name: "Blackstar", tabs: [peerMain(id)] }),
+  });
+  const generalAvailability = () => harness.inventory.generals[0]?.availability;
+  const generalCount = () => harness.inventory.generals[0]?.sessions.length ?? 0;
+  const browseAvailability = () => harness.inventory.browse?.availability;
+  const browseNames = () => (harness.inventory.browse?.workspaces ?? []).map(w => w.workspace.name).join(",");
+  const peerNames = () => (harness.inventory.peerWorkspaces ?? []).map(w => w.workspace.name).join(",");
+  try {
+    await harness.act(async () => setWorkspaceBrowseTarget({ id: peer.instance_id, name: "Blackstar" }));
+    assert(browseNames() === "Alpha", "initial workspace visible");
+    assert(generalCount() === 1, "initial General visible");
+
+    // Stream drops with invalidate: last known workspaces and sessions stay visible while reconnecting.
+    const rail = harness.peerListeners.get(peer.instance_id)!;
+    await harness.act(async () => rail({ type: "invalidate" }));
+    assert(generalAvailability() === "reconnecting", "availability shows quiet reconnecting mark");
+    assert(generalCount() === 1, "General stays visible during stream loss");
+    assert(browseNames() === "Alpha", "browse workspaces stay visible during stream loss");
+    assert(peerNames() === "Alpha", "peerWorkspaces stay visible during stream loss");
+
+    // Stream reconciles: fresh data replaces the old seamlessly.
+    workspaceName = "AlphaRenamed";
+    await harness.act(async () => rail({ type: "reconcile" }));
+    assert(generalAvailability() === "online", "peer returns online");
+    assert(browseNames() === "AlphaRenamed", "fresh workspace data replaces retained");
+
+    // Mesh switched OFF then ON: offline keeps last known list; on brings it back without an empty screen.
+    meshEnabled = false;
+    await harness.act(async () => harness.emit("mesh-state-changed"));
+    assert(generalAvailability() === "offline", "mesh off shows offline");
+    assert(browseAvailability() === "offline", "browse shows offline");
+    assert(browseNames() === "AlphaRenamed", "offline browse keeps last known workspaces");
+    assert(peerNames() === "AlphaRenamed", "offline peerWorkspaces keep last known workspaces");
+
+    meshEnabled = true;
+    await harness.act(async () => harness.emit("mesh-state-changed"));
+    assert(generalAvailability() === "online", "mesh on brings peer back online");
+    assert(browseNames() === "AlphaRenamed", "workspaces remain present across mesh off/on");
+  } finally {
+    await harness.act(async () => setWorkspaceBrowseTarget(null));
+    await harness.unmount();
+  }
+});
+
+test("another peer's mesh-state-changed event never marks a healthy peer's channels reconnecting", async () => {
+  const healthy = { ...onlinePeer, instance_id: "healthy-a", instance_name: "Blackstar", relay_protocol_version: RELAY_PROTOCOL_VERSION };
+  let other = { ...onlinePeer, instance_id: "other-b", instance_name: "Air", relay_protocol_version: RELAY_PROTOCOL_VERSION };
+  let roster = [healthy, other];
+  const { publishRemoteTransportState } = await import("../../lib/remoteTabTransportState");
+  const harness = await mountProvider({
+    roster: () => roster,
+    peerMux: async id => peerSnapshot(id, id),
+    peerTabs: id => ({ peer_id: id, peer_name: id, tabs: [peerMain(id)] }),
+  });
+  const viewerA = "mesh:healthy-a/main";
+  const viewerB = "mesh:other-b/main";
+  const chatChannel = (id: string) => harness.tabs[id]?.remote_channels?.chat;
+  const controlChannel = (id: string) => harness.tabs[id]?.remote_channels?.control;
+  try {
+    await harness.act(async () => harness.actions.setActiveTab("ws-renewal", viewerA));
+    await harness.act(async () => harness.actions.setActiveTab("ws-renewal", viewerB));
+    await harness.act(async () => {
+      publishRemoteTransportState(viewerA, "chat", "available");
+      publishRemoteTransportState(viewerB, "chat", "available");
+    });
+    assert(chatChannel(viewerA) === "available", "healthy peer starts with available chat channel");
+    assert(chatChannel(viewerB) === "available", "other peer starts with available chat channel");
+
+    // Another peer goes offline and a third peer links: mesh-state-changed fires.
+    other = { ...other, online: false };
+    const third = { ...onlinePeer, instance_id: "third-c", instance_name: "Mini", relay_protocol_version: RELAY_PROTOCOL_VERSION };
+    roster = [healthy, other, third];
+    await harness.act(async () => harness.emit("mesh-state-changed"));
+
+    assert(chatChannel(viewerA) === "available", "healthy peer chat channel stays available");
+    assert(controlChannel(viewerA) === "available", "healthy peer control channel stays available");
+    assert(chatChannel(viewerB) === "reconnecting", "changed peer chat channel marks reconnecting");
+  } finally {
+    await harness.unmount();
+  }
+});
+
+test("account change, public key rotation, and signed-out peer never show old workspaces or sessions", async () => {
+  let peer = { ...onlinePeer, instance_id: "auth-peer", instance_name: "Blackstar", public_key: "key-1", relay_protocol_version: RELAY_PROTOCOL_VERSION };
+  let installations: MeshPeersResponse["installations"] = [
+    { installation_id: "inst-1", instance_id: "auth-peer", name: "Blackstar", active: true, signed_out: false, online: true } as never,
+  ];
+  let holdMux: Deferred<MultiplexerState> | null = null;
+  let projectName = "SecretProject";
+  const { setWorkspaceBrowseTarget } = await import("../../lib/workspaceBrowseTarget");
+  const harness = await mountProvider({
+    roster: () => [peer],
+    installations: () => installations,
+    pairedCacheAccount: "account-1",
+    peerMux: id => holdMux ? holdMux.promise : Promise.resolve(peerSnapshot(id, projectName)),
+    peerTabs: id => ({ peer_id: id, peer_name: "Blackstar", tabs: [peerMain(id)] }),
+  });
+  const generalAvailability = () => harness.inventory.generals[0]?.availability;
+  const generalCount = () => harness.inventory.generals[0]?.sessions.length ?? 0;
+  const browseWorkspaces = () => harness.inventory.browse?.workspaces ?? [];
+  const peerWorkspaces = () => harness.inventory.peerWorkspaces ?? [];
+  try {
+    await harness.act(async () => setWorkspaceBrowseTarget({ id: peer.instance_id, name: "Blackstar" }));
+    assert(browseWorkspaces()[0]?.workspace.name === "SecretProject", "initial project visible");
+    assert(generalCount() === 1, "initial General visible");
+
+    // Public key rotation: nothing from key-1 may be shown before key-2 responds.
+    holdMux = deferred<MultiplexerState>();
+    projectName = "KeyTwoProject";
+    peer = { ...peer, public_key: "key-2" };
+    await harness.act(async () => harness.emit("mesh-state-changed"));
+    assert(generalCount() === 0, "key rotation clears old sessions");
+    assert(browseWorkspaces().length === 0, "key rotation clears old browse workspaces");
+    assert(peerWorkspaces().length === 0, "key rotation clears old peerWorkspaces");
+
+    const nextRead = holdMux;
+    holdMux = null;
+    await harness.act(async () => nextRead.resolve(peerSnapshot(peer.instance_id, "KeyTwoProject")));
+    assert(browseWorkspaces()[0]?.workspace.name === "KeyTwoProject", "new key project loads");
+
+    // Signed-out peer: nothing old may be shown.
+    installations = [{ installation_id: "inst-1", instance_id: "auth-peer", name: "Blackstar", active: true, signed_out: true, online: false } as never];
+    await harness.act(async () => harness.emit("mesh-state-changed"));
+    assert(generalAvailability() === "signed-out", "peer marked signed-out");
+    assert(generalCount() === 0, "signed-out peer hides old sessions");
+    assert(browseWorkspaces().length === 0, "signed-out peer hides old browse workspaces");
+    assert(peerWorkspaces().length === 0, "signed-out peer hides old peerWorkspaces");
+
+    // Restore online, then switch account: nothing from account-1 may be shown under account-2.
+    installations = [{ installation_id: "inst-1", instance_id: "auth-peer", name: "Blackstar", active: true, signed_out: false, online: true } as never];
+    await harness.act(async () => harness.emit("mesh-state-changed"));
+    assert(browseWorkspaces()[0]?.workspace.name === "KeyTwoProject", "project restored under account-1");
+
+    holdMux = deferred<MultiplexerState>();
+    await harness.setCacheAccount("account-2");
+    assert(generalCount() === 0, "account change hides old sessions");
+    assert(browseWorkspaces().length === 0, "account change hides old browse workspaces");
+    assert(peerWorkspaces().length === 0, "account change hides old peerWorkspaces");
   } finally {
     await harness.act(async () => setWorkspaceBrowseTarget(null));
     await harness.unmount();

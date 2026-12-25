@@ -13,7 +13,9 @@ import { ChatComposer } from "./ChatComposer";
 import { ChatDeliveryState } from "./ChatDeliveryState";
 import { DroppedUploadNotice } from "./DroppedUploadNotice";
 import { capsuleSpans, capsuleToken } from "./composerCapsules";
-import { deliveryError, deliveryState } from "./chatDeliveryModel";
+import { PeerTabRelayError } from "../../lib/remoteChatState";
+import { resetRemoteChatStatus } from "../../lib/remoteChatStatus";
+import { canAutoResend, canRetryChatSend, deliveryError, deliveryState } from "./chatDeliveryModel";
 import { reconcileTrackedChatMessages } from "./chatSendStatus";
 import { MemoryChatSendRepository } from "./chatSendRepository.testSupport";
 import { addChatSend, ensureChatSendTabHydrated, forgetChatSendsInMemory, readChatSends, useChatSends,
@@ -262,5 +264,79 @@ it("transfers remote pasted attachment tags once and keeps viewer-local paths ou
   } finally {
     await act(async () => root.unmount());
     host.remove();
+  }
+});
+
+it("attempts send once while reconnecting, shows failed with Retry without auto-repeat, and keeps draft and picture untouched while offline", async () => {
+  resetRemoteChatStatus();
+  const tabId = "mesh:blackstar/reconnecting-send";
+  const sent: string[] = [];
+  const errors: string[] = [];
+  __setInvokeForTest(async <T,>(command: string, args?: Record<string, unknown>): Promise<T> => {
+    if (command === "chat_send_text") {
+      sent.push(String(args?.text ?? ""));
+      throw new PeerTabRelayError(502, "/api/mesh/relay-to", JSON.stringify({ code: "peer_unreachable", bytes_written: false }), "peer_unreachable", false);
+    }
+    if (["chat_send_status", "chat_send_dismissals", "delayed_send_list", "cron_list", "list_agent_providers"].includes(command)) return [] as T;
+    return { items: [], receiverTargets: {} } as T;
+  });
+  __setListenForTest(async () => () => {});
+  const state = {
+    workspaces: [],
+    tabs: { [tabId]: { id: tabId, pty_id: null, tab_type: "Terminal", title: "Remote", cwd: null, remote_channels: { control: "reconnecting", output: "reconnecting", chat: "reconnecting" } } },
+    teams: [], notifications: [], tabStatuses: {}, toasts: [], activeTabIds: {}, generation: 1, pendingCloses: [],
+    active_workspace_id: null, focused_tab_id: null,
+  } as ExtendedState;
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  const store = createMuxStateStore(() => state);
+  let bubbles = 0;
+  const renderComposer = (props: { remoteOfflineNotice?: string | null; attachments?: string[] }) => act(async () => root.render(
+    <DraftStorageFixture><MuxStateStoreContext.Provider value={store}><>
+      <ChatComposer tabId={tabId} tabProvider={null} pendingPrompt={null}
+        sendUnavailableReason={null} remoteOfflineNotice={props.remoteOfflineNotice ?? null}
+        attachments={props.attachments ?? []} addAttachments={() => {}} removeAttachment={() => {}} clearAttachments={() => {}}
+        handlePasteEvent={() => {}} onWillSendMessage={() => {}}
+        addOptimistic={(content) => {
+          const id = `remote-${++bubbles}`;
+          addChatSend(tabId, { id, correlationId: id, content, sentAtMs: bubbles });
+          return id;
+        }}
+        updateOptimistic={() => {}} observeChatSendStatus={() => {}} showComposerError={(msg) => { errors.push(msg); }} />
+    </></MuxStateStoreContext.Provider></DraftStorageFixture>,
+  ));
+  try {
+    // 1. Reconnecting: send is attempted once; pre-write failure lands in failed/retryable state and never auto-repeats.
+    await renderComposer({});
+    const editor = host.querySelector<HTMLTextAreaElement>('[data-testid="chat-composer"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(editor, "ping while reconnecting");
+      editor.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => { editor.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true })); });
+    expect(sent).toEqual(["ping while reconnecting"]);
+    expect(errors).toEqual([]);
+    const failed = readChatSends(tabId)[0];
+    expect(deliveryState(failed)).toBe("failed");
+    expect(canRetryChatSend(failed)).toBe(true);
+    expect(canAutoResend(failed)).toBe(false);
+
+    // 2. Offline: draft text and picture stay untouched in composer with one quiet notice, zero error card, zero sends.
+    const offlineNotice = "Blackstar is offline. Your message stays here until it is back.";
+    await renderComposer({ remoteOfflineNotice: offlineNotice, attachments: ["/tmp/photo.png"] });
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(editor, "keep my draft");
+      editor.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(host.textContent).toContain(offlineNotice);
+    await act(async () => { editor.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true })); });
+    expect(sent).toEqual(["ping while reconnecting"]);
+    expect(errors).toEqual([]);
+    expect(editor.value).toBe("keep my draft");
+    expect(readChatSends(tabId)).toHaveLength(1);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    resetRemoteChatStatus();
   }
 });
