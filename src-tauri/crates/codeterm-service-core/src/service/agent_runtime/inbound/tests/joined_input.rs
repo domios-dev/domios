@@ -451,7 +451,8 @@ fn interrupt_source() -> String {
 module.exports = {
   runtimePlan(ctx, op) {
     if (op.kind === 'interrupt') {
-      return {action:{kind:'request',call:{method:'fixture/interrupt',params:{threadId:op.threadId}}},state:null};
+      const target = op.activeTurnId ? {threadId:op.threadId,turnId:op.activeTurnId} : {threadId:op.threadId};
+      return {action:{kind:'request',call:{method:'fixture/interrupt',params:{threadId:op.threadId},target}},state:null};
     }
     const turn = op.activeTurnId || op.sendId;
     return {action:{kind:'request',call:{method:'fixture/submit',params:{threadId:op.threadId,sendId:op.sendId,text:op.input.text},target:{threadId:op.threadId,turnId:turn}}},state:null};
