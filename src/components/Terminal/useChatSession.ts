@@ -865,7 +865,7 @@ export function useChatSession({
   ]);
 
   useEffect(() => {
-    if (!needsTranscriptAttachment(
+    if (switchHold.deferAttach || !needsTranscriptAttachment(
       requestedAuthorityRef.current, agentSessionId, sessionBindingNonce, attachmentActive, listenerReady,
     )) return;
     const adopted = adoptedAuthorityRef.current;
@@ -874,7 +874,7 @@ export function useChatSession({
       attachmentRef.current.adopt(null);
     }
     requestAttach("authority_changed");
-  }, [attachmentActive, agentSessionId, listenerReady, requestAttach, sessionBindingNonce]);
+  }, [attachmentActive, agentSessionId, listenerReady, requestAttach, sessionBindingNonce, switchHold.deferAttach]);
 
   useEffect(() => {
     if (!attachmentActive || !listenerReady) return;

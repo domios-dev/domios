@@ -343,7 +343,7 @@ function TabSessionChatBody({
     chatDocumentsStore.set(tabId, documentInventory(allMessages, documentAttachmentNames));
     chatChangesStore.set(tabId, allMessages);
   }, allMessages, documentAttachmentNames);
-  const bootSetupView = useMemo(() => chatSetupView(tab, attachmentState === "attached"), [tab, attachmentState]);
+  const bootSetupView = useMemo(() => holdingSwitchWindow ? CHAT_BODY_NONE : chatSetupView(tab, attachmentState === "attached"), [holdingSwitchWindow, tab, attachmentState]);
   const hasTranscript = enrichedMessages.length > 0;
   const hasBoundSession = agentSessionId != null || chatBacking?.session_id != null;
   const localFirstTurnSends = useMemo(() => firstTurnLocalSends(deliverySends, tab?.pty_id, tab?.session_binding_nonce),
