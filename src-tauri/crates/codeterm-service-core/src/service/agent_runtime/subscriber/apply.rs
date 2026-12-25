@@ -756,6 +756,7 @@ fn apply(
                 detail,
                 turn_id.as_deref(),
             );
+            let mut completed_live_turn = false;
             match state {
                 RuntimeTurnState::Working => {
                     if super::super::turn_requests::opens_own_turn(
@@ -864,7 +865,8 @@ fn apply(
                         );
                         session.control_changes.send_replace(());
                     }
-                    session.state.lock().completed(at, completed_at);
+                    completed_live_turn = session.state.lock().completed(at, completed_at)
+                        || context.active_turn_id.is_some();
                 }
                 RuntimeTurnState::NeedsInput => {}
             }
@@ -898,6 +900,7 @@ fn apply(
                 RuntimeTurnState::Idle => None,
                 _ => turn_id.or(context.active_turn_id.clone()),
             };
+            let mut completed_live_turn = false;
             match state {
                 RuntimeTurnState::Working => {
                     crate::service::prompt_suggestions::on_runtime_turn_working(
@@ -911,6 +914,9 @@ fn apply(
                 }
                 RuntimeTurnState::Idle => {
                     svc.mark_agent_turn_complete(&context.tab_id);
+                    if completed_live_turn {
+                        svc.count_unit_round(&context.tab_id);
+                    }
                 }
                 RuntimeTurnState::NeedsInput => {
                     svc.clear_prompt_suggestion(&context.tab_id);

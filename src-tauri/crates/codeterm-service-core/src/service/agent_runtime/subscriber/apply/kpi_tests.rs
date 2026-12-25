@@ -336,9 +336,11 @@ fn runtime_turn_completion_and_kpi_ingest_keep_turn_clock_empty_preserve_unit_an
         (id, started)
     };
 
-    // Turn 2: engine::publish must preserve kpi_work_unit_* across turns instead of minting anew.
+    // Turn 2: engine::publish must preserve kpi_work_unit_* across turns instead of minting anew,
+    // and completing a live runtime turn must increment kpi_work_unit_rounds once (not on duplicate Idle).
     publish(turn(&thread, RuntimeTurnState::Working), 1_789_000_005_000);
     publish(turn(&thread, RuntimeTurnState::Idle), 1_789_000_006_200);
+    publish(turn(&thread, RuntimeTurnState::Idle), 1_789_000_006_300);
     {
         let mux = fixture.service.mux.read();
         let state = mux
@@ -356,11 +358,9 @@ fn runtime_turn_completion_and_kpi_ingest_keep_turn_clock_empty_preserve_unit_an
             state[crate::service::unit_hint::STARTED_AT_KEY].as_u64(),
             Some(unit_started)
         );
-        assert!(
-            state[crate::service::unit_hint::ROUNDS_KEY]
-                .as_u64()
-                .unwrap_or(0)
-                >= 1,
+        assert_eq!(
+            state[crate::service::unit_hint::ROUNDS_KEY].as_u64(),
+            Some(1),
             "completed turn must accumulate unit rounds once kpi_work_unit_* survives publish"
         );
     }

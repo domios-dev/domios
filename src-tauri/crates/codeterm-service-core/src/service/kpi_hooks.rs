@@ -520,7 +520,7 @@ impl ServiceContext {
         self.record_lane_turn_boundary(tab_id);
     }
 
-    fn count_unit_round(&self, tab_id: &str) {
+    pub(crate) fn count_unit_round(&self, tab_id: &str) {
         let mut mux = self.mux.write();
         let Some(map) = mux
             .get_tab_mut(tab_id)
