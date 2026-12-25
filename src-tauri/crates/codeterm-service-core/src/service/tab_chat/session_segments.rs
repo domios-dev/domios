@@ -210,6 +210,7 @@ pub fn incremental_handoff(
     result.retain(|row| {
         row.system_subtype.as_deref() != Some("archived_visit_truncated")
             && row.system_subtype.as_deref() != Some("archived_visit_cutoff")
+            && row.system_subtype.as_deref() != Some("archived_visit_cutoff_answer")
             && row.from_context.as_deref()
                 != Some(crate::service::provider_handoff::input::HANDOFF_CONTEXT)
             && !codeterm_wire::message_markers::parse_host_injected(&row.content).is_some_and(
@@ -561,18 +562,22 @@ fn archived_session_messages_scoped(
     let missing_cache = svc.ext_or_init(missing_cache::MissingArchiveCache::default);
     let missing_key = missing_cache::MissingKey::of(archive);
     if let Some(error) = missing_cache.lookup(&missing_key) {
-        return unavailable_archive_message(&archive.session_id, &error);
+        let mut rows = unavailable_archive_message(&archive.session_id, &error);
+        append_cut_off_rows(&mut rows, archive);
+        return rows;
     }
     let validated_archive = match validate_visit_records(svc, archive) {
         Ok(validated) => validated,
         Err(error) => {
-            return vec![ChatMsg {
+            let mut rows = vec![ChatMsg {
                 id: format!("archived-visit-unverified-{}", archive.session_id),
                 kind: "system".into(),
                 content: format!("Archived provider visit is unavailable: {error}"),
                 system_subtype: Some("archived_session_unavailable".into()),
                 ..Default::default()
             }];
+            append_cut_off_rows(&mut rows, archive);
+            return rows;
         }
     };
     let archive = &validated_archive;
@@ -699,18 +704,20 @@ fn archived_session_messages_scoped(
                     if is_truncated_retained_visit(archive) {
                         messages.insert(0, truncated_retained_visit_message(&archive.session_id));
                     }
-                    if archive.answer_cut_off {
-                        messages.push(cut_off_visit_message(&archive.session_id));
-                    }
+                    append_cut_off_rows(&mut messages, archive);
                     messages
                 }
-                Err(error) => vec![ChatMsg {
-                    id: format!("archived-visit-unavailable-{}", archive.session_id),
-                    kind: "system".into(),
-                    content: format!("Archived provider visit is unavailable: {error}"),
-                    system_subtype: Some("archived_session_unavailable".into()),
-                    ..Default::default()
-                }],
+                Err(error) => {
+                    let mut rows = vec![ChatMsg {
+                        id: format!("archived-visit-unavailable-{}", archive.session_id),
+                        kind: "system".into(),
+                        content: format!("Archived provider visit is unavailable: {error}"),
+                        system_subtype: Some("archived_session_unavailable".into()),
+                        ..Default::default()
+                    }];
+                    append_cut_off_rows(&mut rows, archive);
+                    rows
+                }
             }
         }
         Err(error) => {
@@ -723,7 +730,9 @@ fn archived_session_messages_scoped(
                     error
                 );
             }
-            unavailable_archive_message(&archive.session_id, &error)
+            let mut rows = unavailable_archive_message(&archive.session_id, &error);
+            append_cut_off_rows(&mut rows, archive);
+            rows
         }
     }
 }
@@ -738,7 +747,23 @@ fn truncated_retained_visit_message(session_id: &str) -> ChatMsg {
     }
 }
 
-pub(super) fn cut_off_visit_message(session_id: &str) -> ChatMsg {
+pub(super) fn append_cut_off_rows(messages: &mut Vec<ChatMsg>, archive: &ContextEpochArchive) {
+    let Some(answer) = archive.cut_off_answer.as_deref() else {
+        return;
+    };
+    if !answer.trim().is_empty() {
+        messages.push(ChatMsg {
+            id: format!("archived-visit-cutoff-answer-{}", archive.session_id),
+            kind: "assistant".into(),
+            content: answer.to_owned(),
+            system_subtype: Some("archived_visit_cutoff_answer".into()),
+            ..Default::default()
+        });
+    }
+    messages.push(cut_off_visit_message(&archive.session_id));
+}
+
+fn cut_off_visit_message(session_id: &str) -> ChatMsg {
     ChatMsg {
         id: format!("archived-visit-cutoff-{session_id}"),
         kind: "system".into(),

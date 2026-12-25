@@ -154,6 +154,53 @@ describe("useChatSession minimal local-tab provider switch hold", () => {
     expect(h.latest.enrichedMessages.filter((r) => r.msg.content === "MID_SWITCH_MSG")).toHaveLength(1);
   });
 
+  it("holds target rows on Return switch even when the earlier visit window still holds stale cached rows", async () => {
+    const tabId = "tab-return-switch";
+    const visit1Rows = [row("v1-u", "user", "visit1-q", 0, "source-s1")];
+    const visit2Rows = [
+      row("arch:v1-u", "user", "visit1-q", 0, "source-s1"),
+      row("v2-u", "user", "visit2-q", 1, "target-s1"),
+    ];
+    let sourceCalls = 0;
+    let returnResolve: ((res: ChatStartResult) => void) | null = null;
+    __setInvokeForTest(async <T,>(command: string, args?: Record<string, unknown>) => {
+      if (command === "chat_start") {
+        const sid = (args?.agentSessionId as string | null) ?? null;
+        if (sid === "source-s1" && sourceCalls++ === 0) return snapshotResult("source-s1", "nonce-1", visit1Rows) as T;
+        if (sid === "target-s1") return snapshotResult("target-s1", "nonce-2", visit2Rows) as T;
+        return await new Promise<ChatStartResult>((resolve) => { returnResolve = resolve; }) as T;
+      }
+      if (command === "chat_send_status" || command === "chat_send_dismissals") return [] as T;
+      return {} as T;
+    });
+
+    const h = createHarness();
+    await h.render({ tabId, sessionId: "source-s1", nonce: "nonce-1", switchHandoff: { active: false, sourceSessionId: null, archiveCount: 0 } });
+    await h.render({ tabId, sessionId: "target-s1", nonce: "nonce-2", switchHandoff: { active: false, sourceSessionId: null, archiveCount: 1 } });
+    expect(h.latest.enrichedMessages.map((r) => r.msg.id)).toEqual(["arch:v1-u", "v2-u"]);
+    h.observedCounts.length = 0;
+
+    // Return switch back to source-s1 with nonce-3: window tab:source-s1 still has stale nonce-1 rows.
+    const returnHandoff = switchHandoffForTab({
+      agent_booting: true,
+      context_epoch_archives: [
+        { provider: "p1", cwd: "/tmp", session_id: "source-s1", boundary: "provider_handoff" },
+        { provider: "p2", cwd: "/tmp", session_id: "target-s1", boundary: "provider_handoff" },
+      ],
+    });
+    await h.render({ tabId, sessionId: "source-s1", nonce: "nonce-3", switchHandoff: returnHandoff });
+    expect(h.latest.holdingSwitchWindow).toBe(true);
+    expect(h.latest.enrichedMessages.map((r) => r.msg.id)).toEqual(["arch:v1-u", "v2-u"]);
+
+    await act(async () => {
+      returnResolve?.(snapshotResult("source-s1", "nonce-3", [row("v3-u", "user", "visit3-q", 2, "source-s1")], { archived: visit2Rows }));
+      await Promise.resolve();
+    });
+    expect(Math.min(...h.observedCounts)).toBeGreaterThan(0);
+    expect(h.latest.holdingSwitchWindow).toBe(false);
+    expect(h.latest.enrichedMessages.some((r) => r.msg.id === "v3-u")).toBe(true);
+  });
+
   it("drops immediately on New session (unrelated nonce or context_reset archive)", async () => {
     const tabId = "tab-new-session";
     const sourceRows = [row("s1-u", "user", "old-row", 0, "source-s1")];

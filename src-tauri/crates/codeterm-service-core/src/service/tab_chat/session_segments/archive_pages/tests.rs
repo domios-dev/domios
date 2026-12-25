@@ -9,7 +9,7 @@ fn archive(session_id: &str, empty: bool) -> ContextEpochArchive {
         boundary: Default::default(),
         visit: None,
         empty,
-        answer_cut_off: false,
+        cut_off_answer: None,
     }
 }
 
