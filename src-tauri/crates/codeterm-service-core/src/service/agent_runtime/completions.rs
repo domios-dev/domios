@@ -43,9 +43,10 @@ impl Completions {
     /// Several observers report one turn end; only the first of them advances the sequence.
     /// Generic completion stays separate from verified natural completion (`record_with_detail(..., true)`).
     pub fn record(&mut self, thread: &str, turn: &str) {
-        self.record_with_detail(thread, turn, false);
+        let _ = self.record_with_detail(thread, turn, false);
     }
-    pub fn record_with_detail(&mut self, thread: &str, turn: &str, natural: bool) {
+    /// Returns `true` iff this call was the first to record `(thread, turn)`.
+    pub fn record_with_detail(&mut self, thread: &str, turn: &str, natural: bool) -> bool {
         if let Some((tracked, turns)) = &mut self.transcript_turns {
             if tracked == thread && turns.len() < 128 {
                 turns.insert(turn.into());
@@ -58,13 +59,14 @@ impl Completions {
             }
         }
         if self.contains(thread, turn) {
-            return;
+            return false;
         }
         self.sequence = self.sequence.saturating_add(1);
         self.turns.push_back((thread.into(), turn.into()));
         if self.turns.len() > 128 {
             self.turns.pop_front();
         }
+        true
     }
     pub fn permits_receipt(
         &self,
@@ -103,11 +105,11 @@ mod tests {
     #[test]
     fn a_repeated_report_of_one_turn_end_does_not_block_the_next_receipt() {
         let mut completions = Completions::default();
-        completions.record("thread", "old");
+        assert!(completions.record_with_detail("thread", "old", true));
         let before = completions.sequence();
-        completions.record("thread", "old");
+        assert!(!completions.record_with_detail("thread", "old", true));
         assert!(completions.permits_receipt("thread", "new", None, None, before));
-        completions.record("thread", "other");
+        assert!(completions.record_with_detail("thread", "other", false));
         assert!(!completions.permits_receipt("thread", "new", None, None, before));
     }
     #[test]

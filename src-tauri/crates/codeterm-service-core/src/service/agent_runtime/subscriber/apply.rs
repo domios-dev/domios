@@ -872,26 +872,29 @@ fn apply(
                             }
                         }
                     }
-                    let already_completed = turn_id
-                        .as_deref()
-                        .is_some_and(|turn| session.completions.lock().contains(&thread_id, turn));
-                    if let Some(turn) = turn_id.as_deref() {
-                        session.completions.lock().record_with_detail(
+                    let first_turn_completion = turn_id.as_deref().map(|turn| {
+                        let first = session.completions.lock().record_with_detail(
                             &thread_id,
                             turn,
                             detail.is_none(),
                         );
                         session.control_changes.send_replace(());
-                    }
+                        first
+                    });
                     let (ended_live_turn, ready_phase) = {
                         let mut runtime_state = session.state.lock();
                         let ready = matches!(runtime_state.phase, RuntimePhase::Ready);
                         let ended = runtime_state.completed(at, completed_at);
                         (ended, ready)
                     };
+                    let won_completion = match first_turn_completion {
+                        Some(first) => {
+                            first && (ended_live_turn || context.active_turn_id.is_some())
+                        }
+                        None => ended_live_turn,
+                    };
                     completed_live_turn = ready_phase
-                        && !already_completed
-                        && (ended_live_turn || context.active_turn_id.is_some())
+                        && won_completion
                         && !was_compacting
                         && !matches!(
                             detail,

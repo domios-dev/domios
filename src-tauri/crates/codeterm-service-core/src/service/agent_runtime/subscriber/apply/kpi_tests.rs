@@ -683,3 +683,128 @@ fn non_settling_turn_reply_idle_never_ends_running_turn_or_swallows_real_complet
         );
     }
 }
+
+#[test]
+fn racing_settling_reply_and_idle_notification_count_unit_round_at_most_once() {
+    let directory = tempfile::tempdir().unwrap();
+    let transcript = directory.path().join("rollout.jsonl");
+    std::fs::write(&transcript, "").unwrap();
+    let source = format!(
+        "module.exports = {{ usageAccounting() {{ return 'transcript'; }}, parseUsageRecord() {{ return null; }}, usageSources() {{ return [{{path:{}}}]; }} }};",
+        serde_json::to_string(&transcript).unwrap()
+    );
+    let (mut fixture, tab, _peer, _cleanup) = runtime_fixture_with(&source);
+    let ledger = Arc::new(KpiLedger::open(directory.path()).unwrap());
+    fixture.service.kpi = KpiRecorder::with_ledger(ledger);
+    {
+        let mut mux = fixture.service.mux.write();
+        let target = mux.get_tab_mut(&tab).unwrap();
+        target.role = None;
+        target.pty_id = None;
+        target.cwd = Some(directory.path().display().to_string());
+    }
+    let session = engine::for_tab(&tab).unwrap();
+    let context = session.context.lock().clone();
+    let thread = context.thread_id.clone().unwrap();
+    let _ = fixture.service.kpi_attribution(&tab).unwrap();
+
+    for index in 0..8 {
+        let turn_id = format!("turn-race-{index}");
+        crate::async_runtime::block_on(publish_events(
+            &fixture.service,
+            &session,
+            context.epoch,
+            vec![AgentRuntimeEvent::TurnState {
+                thread_id: thread.clone(),
+                turn_id: Some(turn_id.clone()),
+                parent_thread_id: None,
+                state: RuntimeTurnState::Working,
+                detail: None,
+                status_line: None,
+                started_at: None,
+                completed_at: None,
+            }],
+            1_789_000_030_000 + index * 1_000,
+        ))
+        .unwrap();
+        crate::service::agent_runtime::turn_requests::tests::insert_pending_for_test(
+            &session,
+            context.clone(),
+            &format!("send-race-{index}"),
+            &turn_id,
+        );
+        let settling = session
+            .turn_requests
+            .lock()
+            .get(&format!("send-race-{index}"))
+            .cloned()
+            .unwrap();
+        let idle = || RuntimeEvent::TurnUpdated {
+            thread_id: thread.clone(),
+            turn_id: Some(turn_id.clone()),
+            parent_thread_id: None,
+            state: RuntimeTurnState::Idle,
+            detail: None,
+            status_line: None,
+            started_at: None,
+            completed_at: None,
+        };
+        let barrier = Arc::new(std::sync::Barrier::new(2));
+        let empty = std::collections::HashSet::new();
+        let svc_a = fixture.service.clone();
+        let session_a = Arc::clone(&session);
+        let barrier_a = Arc::clone(&barrier);
+        let event_a = idle();
+        let empty_a = empty.clone();
+        let handle_a = std::thread::spawn(move || {
+            barrier_a.wait();
+            apply(
+                &svc_a,
+                &session_a,
+                context.epoch,
+                1_789_000_030_500 + index * 1_000,
+                event_a,
+                PublishOrigin::TurnReply {
+                    request: &settling,
+                    settles: true,
+                },
+                &empty_a,
+            );
+        });
+        let svc_b = fixture.service.clone();
+        let session_b = Arc::clone(&session);
+        let barrier_b = Arc::clone(&barrier);
+        let event_b = idle();
+        let handle_b = std::thread::spawn(move || {
+            barrier_b.wait();
+            apply(
+                &svc_b,
+                &session_b,
+                context.epoch,
+                1_789_000_030_500 + index * 1_000,
+                event_b,
+                PublishOrigin::RuntimeNotification,
+                &empty,
+            );
+        });
+        handle_a.join().unwrap();
+        handle_b.join().unwrap();
+        session
+            .turn_requests
+            .lock()
+            .remove(&format!("send-race-{index}"));
+    }
+
+    let mux = fixture.service.mux.read();
+    let state = mux
+        .get_tab(&tab)
+        .unwrap()
+        .agent_runtime_state
+        .as_ref()
+        .unwrap();
+    assert_eq!(
+        state[crate::service::unit_hint::ROUNDS_KEY].as_u64(),
+        Some(8),
+        "each raced turn must increment rounds exactly once"
+    );
+}
