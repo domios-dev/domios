@@ -752,7 +752,7 @@ async fn await_reply(
         .into_iter()
         .filter(|event| super::model::accepts_response_event(&pending.context, &current, event))
         .collect();
-    let settles = !completes_with_events(session);
+    let settles = !completes_with_events(session) && !pending.input_only;
     if settles && pending.settled.swap(true, Ordering::AcqRel) {
         return Ok(result);
     }
