@@ -267,7 +267,6 @@ describe("Property 2 & 3: shown UI translates in Russian while user data and sen
       oldLines: 1,
       newStart: 1,
       newLines: 2,
-      header: "",
       lines: [" const a = 1;", "+const b = 2;"],
     });
     expect(ref.startsWith("Recorded change in `src/app.ts:1-2`:")).toBe(true);

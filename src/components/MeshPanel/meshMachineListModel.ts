@@ -502,7 +502,7 @@ export function groupMeshMachineRows(rows: readonly MeshMachineRow[]): MeshMachi
     }
     groups.push({
       id,
-      label: MESH_MACHINE_GROUP_LABELS[id],
+      label: t(MESH_MACHINE_GROUP_LABELS[id]),
       rows: items,
     });
   }
