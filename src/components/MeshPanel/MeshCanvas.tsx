@@ -499,7 +499,7 @@ export const MeshCanvas = memo(function MeshCanvas({
         account={account}
         name={account.selfName ?? thisMachine.name}
         tailscale={tailscale}
-        phoneCard={webCard && (overview.kind === "alone" || overview.kind === "tailscale_off") ? webCard(geometry.qrSize) : undefined}
+        phoneCard={webCard && (overview.kind === "only_this_machine" || overview.kind === "tailscale_off") ? webCard(geometry.qrSize) : undefined}
       />
       <AccountNotes notes={account.canvas.notes} />
       {accountActions}

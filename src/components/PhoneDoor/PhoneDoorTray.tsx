@@ -84,7 +84,7 @@ export function PhoneDoorPopover({
     <AnchoredPopover
       open={open}
       anchor={anchor}
-      placement="bottom"
+      placement="bottom-center"
       gap={4}
       width={PHONE_DOOR_WIDTH}
       onClose={onClose}

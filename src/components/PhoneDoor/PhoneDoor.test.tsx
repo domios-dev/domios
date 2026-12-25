@@ -239,6 +239,8 @@ describe("PhoneDoor UI states and shared code lifecycle", () => {
                 transport: {
                   display_name: "Tailscale",
                   state: "not_installed",
+                  identity: null,
+                  network_name: null,
                   addresses: [],
                   peer_listener: true,
                   encrypted: true,

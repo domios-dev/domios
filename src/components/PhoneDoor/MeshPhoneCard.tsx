@@ -202,7 +202,7 @@ export function MeshPhoneCard({
       )}
       {menuError != null && (
         <div className="px-2 pb-2">
-          <InlineErrorNotice error={menuError} operation={t("setting up web access")} compact role="alert" />
+          <InlineErrorNotice error={menuError} operation={t("setting up web access")} role="alert" />
         </div>
       )}
 

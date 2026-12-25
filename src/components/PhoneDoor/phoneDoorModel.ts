@@ -175,9 +175,13 @@ export function tailscaleHelpPrompt(kind: PhoneDoorNeedKind, apiPort: number): s
     tailscale_connecting: "Tailscale does not have a verified address for this computer yet.",
   };
   return [
+    // i18n-ignore: prompt sent to General agent stays in English
     "Help me connect my phone to this Domios computer over Tailscale.",
+    // i18n-ignore: prompt sent to General agent stays in English
     `Current state: ${situation[kind]} Domios API port: ${apiPort}.`,
+    // i18n-ignore: prompt sent to General agent stays in English
     "Check Tailscale status, help me get it installed/started/signed in as needed, and optionally enable HTTPS with Tailscale Serve so the phone QR code becomes ready.",
+    // i18n-ignore: prompt sent to General agent stays in English
     "After fixing it, run `domios mesh refresh --json` so the QR code appears automatically.",
   ].join(" ");
 }

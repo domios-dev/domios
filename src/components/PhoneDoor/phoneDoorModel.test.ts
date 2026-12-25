@@ -58,6 +58,8 @@ describe("derivePhoneDoorState", () => {
             transport: {
               display_name: "Tailscale",
               state: transportState,
+              identity: null,
+              network_name: null,
               addresses: [],
               peer_listener: true,
               encrypted: true,
@@ -77,6 +79,8 @@ describe("derivePhoneDoorState", () => {
           transport: {
             display_name: "Tailscale",
             state: "connected",
+            identity: null,
+            network_name: null,
             addresses: [],
             peer_listener: true,
             encrypted: true,
@@ -96,6 +100,8 @@ describe("derivePhoneDoorState", () => {
           transport: {
             display_name: "Tailscale",
             state: "connected",
+            identity: null,
+            network_name: null,
             addresses: ["100.64.1.2"],
             peer_listener: true,
             encrypted: true,

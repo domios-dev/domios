@@ -277,7 +277,7 @@ export function PhoneDoorContent({
             {t("Turn on Mesh")}
           </button>
           {actionError != null && (
-            <InlineErrorNotice error={actionError} operation={t("turning on Mesh")} compact role="alert" />
+            <InlineErrorNotice error={actionError} operation={t("turning on Mesh")} role="alert" />
           )}
         </div>
       </div>
@@ -312,7 +312,7 @@ export function PhoneDoorContent({
             {t("Ask {name} to help", { name: generalName })}
           </button>
           {actionError != null && (
-            <InlineErrorNotice error={actionError} operation={t("asking General for help")} compact role="alert" />
+            <InlineErrorNotice error={actionError} operation={t("asking General for help")} role="alert" />
           )}
         </div>
       </div>
