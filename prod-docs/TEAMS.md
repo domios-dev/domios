@@ -94,7 +94,7 @@ domios team move <team-id> <workspace-id>
 
 - Moves every member tab of the Team (including sleeping Workers and utility tabs), updates the Team record and sidebar card, updates bound plan project paths and task lane workspace references, and retargets the Team's cron and Curator jobs (`workspace_id` and `cwd`) to the destination workspace.
 - Callable by the local owner, the General Agent, or the Team's own Orchestrator/Planner Manager; destination must be a non-protected project workspace (not General).
-- `domios workspace move-tab` refuses to move the last remaining member tab of a Team out of its workspace and directs the caller to `domios team move <team-id> <workspace-id>` so a Team is never left split.
+- `domios workspace move-tab` refuses to move any member tab out of its Team's workspace and directs the caller to `domios team move <team-id> <workspace-id>`, so a Team is never split. Bringing a stray member back to the Team's workspace is allowed.
 
 ## Peer Mains
 
@@ -186,4 +186,4 @@ A Team role (such as `orchestrator` or a specialist Worker) can bind a declarati
 
 Operations a build does not provide yet answer `template_unavailable` and change nothing.
 
-<!-- revision: 19 -->
+<!-- revision: 20 -->

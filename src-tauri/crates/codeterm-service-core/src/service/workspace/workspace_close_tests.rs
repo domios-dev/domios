@@ -93,7 +93,7 @@ fn move_tab_refuses_last_member_of_team_and_names_team_move() {
 }
 
 #[test]
-fn move_tab_refuses_when_final_remaining_team_member_leaves_source_workspace() {
+fn move_tab_refuses_a_team_member_while_the_rest_of_the_team_stays() {
     let (mut mux, anchor) = MultiplexerState::new();
     let from_ws = mux.find_workspace_for_tab(&anchor).unwrap();
     let _unrelated = mux.create_tab(&from_ws).unwrap();
@@ -107,10 +107,9 @@ fn move_tab_refuses_when_final_remaining_team_member_leaves_source_workspace() {
     let to_ws = mux.create_workspace("Target".into(), None).id;
     let fixture = ServiceFixture::new(mux);
 
-    fixture.service.move_tab(&worker, &from_ws, &to_ws).unwrap();
     let error = fixture
         .service
-        .move_tab(&anchor, &from_ws, &to_ws)
+        .move_tab(&worker, &from_ws, &to_ws)
         .unwrap_err();
 
     assert!(
@@ -122,7 +121,7 @@ fn move_tab_refuses_when_final_remaining_team_member_leaves_source_workspace() {
             .service
             .mux
             .read()
-            .find_workspace_for_tab(&anchor)
+            .find_workspace_for_tab(&worker)
             .as_deref(),
         Some(from_ws.as_str())
     );
@@ -147,10 +146,10 @@ fn move_tab_allows_returning_stray_member_to_team_home_or_between_non_home_works
     let _away_a_keep = mux.create_tab(&away_a).unwrap();
     let away_b = mux.create_workspace("AwayB".into(), None).id;
     let _away_b_keep = mux.create_tab(&away_b).unwrap();
+    // The service refuses to split a Team, so the stray is placed directly.
+    mux.move_tab(&stray, &home_ws, &away_a).unwrap();
     let fixture = ServiceFixture::new(mux);
 
-    // Move stray out of home while anchor remains in home.
-    fixture.service.move_tab(&stray, &home_ws, &away_a).unwrap();
     // Moving the stray between two non-home workspaces must be allowed.
     fixture.service.move_tab(&stray, &away_a, &away_b).unwrap();
     assert_eq!(

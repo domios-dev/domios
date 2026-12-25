@@ -740,7 +740,7 @@ describe("Chrome-style tear-off (maximized, full header, sidebar rows) and in-wi
       dispatchPointer(window, "pointerup", { clientX: 400, clientY: 420 });
     });
     expect(splitKeys(workspaceAppWindowStore.get().zones.split)).toEqual([app.app_id, MAIN_LEAF]);
-    expect(host.querySelector('[role="separator"][aria-label="Resize split panes 1"]')).not.toBeNull();
+    expect(host.querySelector('[role="separator"][aria-label="Resize split 1"]')).not.toBeNull();
   });
 
   it("shields iframes on docked header press and reliably unsnaps docked apps to floating even when grabbed near the right edge", async () => {

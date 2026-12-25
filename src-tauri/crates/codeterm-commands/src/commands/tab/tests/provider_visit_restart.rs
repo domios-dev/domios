@@ -216,7 +216,8 @@ fn make_visit(
             source_identity: Some(source_identity),
         }),
         empty: false,
-        answer_cut_off: false,
+        cut_off_user: None,
+        cut_off_answer: None,
     }
 }
 

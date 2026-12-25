@@ -128,8 +128,8 @@ pub fn archived_history_page(
                     Err(error)
                 }
             })?;
-        if before == 0 && archive.answer_cut_off {
-            rows.push(super::cut_off_visit_message(&archive.session_id));
+        if before == 0 {
+            super::append_cut_off_rows(&mut rows, archive);
         }
         for row in &mut rows {
             scope_archived(row, session_key, &archive.session_id);
@@ -170,6 +170,9 @@ pub fn archived_history_page(
         return Err("History archive changed while reading".into());
     }
     continue_archive_page(&mut rows, session_key, tab_id, &archives[..index]);
+    for (index, row) in rows.iter_mut().enumerate() {
+        row.seq = super::sequence(index);
+    }
     Ok(rows)
 }
 

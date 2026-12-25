@@ -1021,7 +1021,8 @@ fn archive_source(tab: &Tab, epoch: &ConciergeEpoch) -> ContextEpochArchive {
         boundary: ContextEpochBoundary::ContextReset,
         visit: None,
         empty: false,
-        answer_cut_off: false,
+        cut_off_user: None,
+        cut_off_answer: None,
     }
 }
 

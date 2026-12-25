@@ -73,7 +73,7 @@ export function splitBlockReason(
 }
 
 export function splitBlockLabel(reason: SplitDropBlock): string {
-  return reason === "max-panes" ? t("Pane limit reached") : reason === "too-deep" ? t("Can't split this pane further") : t("Not enough room");
+  return reason === "max-panes" ? t("Split limit reached") : reason === "too-deep" ? t("Can't split further") : t("Not enough room");
 }
 
 export interface SplitDropPreview extends SplitDrop {
