@@ -891,96 +891,100 @@ fn newest_user_not_stored_preserves_previous_answer_and_appends_live_turn() {
 #[test]
 fn same_user_request_twice_with_second_not_stored_and_missing_live_user_append_instead_of_replacing(
 ) {
+    let run_case = |label: &str,
+                    stored_items: serde_json::Value,
+                    shown_user: Option<&str>,
+                    shown_text: &str| {
+        let (mut mux, tab_id) = MultiplexerState::new();
+        let cwd = tempfile::tempdir().unwrap();
+        let src = format!("stored-{label}-src-{}", uuid::Uuid::new_v4());
+        let dst = format!("stored-{label}-dst-{}", uuid::Uuid::new_v4());
+        let sess = format!("src-session-{label}");
+        write_stored_messages(cwd.path(), &sess, stored_items);
+        mux.get_tab_mut(&tab_id).unwrap().cwd = Some(cwd.path().to_string_lossy().to_string());
+        let fixture = ServiceFixture::new(mux);
+        fixture
+            .service
+            .agent_registry
+            .register_provider(Box::new(StoredRuntimeProvider::new(&src)));
+        fixture
+            .service
+            .agent_registry
+            .register_provider(Box::new(StoredRuntimeProvider::new(&dst)));
+        bind_active_runtime_tab(&fixture.service, &tab_id, &src, &sess, "n-case");
+        let before = fixture
+            .service
+            .mux
+            .read()
+            .get_tab(&tab_id)
+            .cloned()
+            .unwrap();
+        let auth = SwitchSourceAuthority::admitted(&before);
+        fixture
+            .service
+            .finish_provider_switch_source_exit(&auth, false)
+            .unwrap();
+        let pad = fixture.service.ensure_agent_pad(&tab_id).unwrap();
+        let pre = pad.write_inbox_body(b"[]").unwrap();
+        let (handoff, updated_archive) = finalize_retired_source_handoff_with_outcome(
+            &fixture.service,
+            &before,
+            &auth,
+            &dst,
+            None,
+            pre,
+            &[],
+            SwitchHandoffMode::Fresh(framed_handoff("pre-stop")),
+            SwitchRetirementOutcome {
+                fallback_mirror: None,
+                interrupted_turn: true,
+                shown_user_row: shown_user.map(|content| ChatMsg {
+                    id: "u-live".into(),
+                    seq: 2,
+                    kind: "user".into(),
+                    content: content.into(),
+                    ..Default::default()
+                }),
+                shown_assistant_rows: vec![ChatMsg {
+                    id: "a-live".into(),
+                    seq: 3,
+                    kind: "assistant".into(),
+                    content: shown_text.into(),
+                    ..Default::default()
+                }],
+            },
+        )
+        .unwrap();
+        let archives = fixture
+            .service
+            .mux
+            .read()
+            .get_tab(&tab_id)
+            .unwrap()
+            .context_epoch_archives
+            .clone();
+        let inbox = fixture
+            .service
+            .provider_switch_history(&tab_id, &updated_archive.display().to_string())
+            .unwrap();
+        (archives, handoff_body(&handoff), inbox)
+    };
+
     // 1. User sends "continue" twice; only the first turn is stored on disk.
-    let (mut mux, tab_id) = MultiplexerState::new();
-    let cwd = tempfile::tempdir().unwrap();
-    let source_provider = format!("stored-repeat-src-{}", uuid::Uuid::new_v4());
-    let target_provider = format!("stored-repeat-dst-{}", uuid::Uuid::new_v4());
-    let source_session = "src-session-repeat-continue";
-    write_stored_messages(
-        cwd.path(),
-        source_session,
+    let (archives, text, stored_inbox) = run_case(
+        "repeat",
         serde_json::json!([
             { "id": "u-1", "type": "user", "content": "continue", "runtimeSourceItemId": "u-1" },
             { "id": "a-1", "type": "assistant", "content": "First continue answer.", "runtimeSourceItemId": "a-1" }
         ]),
+        Some("continue"),
+        "Second continue partial.",
     );
-    mux.get_tab_mut(&tab_id).unwrap().cwd = Some(cwd.path().to_string_lossy().to_string());
-    let fixture = ServiceFixture::new(mux);
-    fixture
-        .service
-        .agent_registry
-        .register_provider(Box::new(StoredRuntimeProvider::new(&source_provider)));
-    fixture
-        .service
-        .agent_registry
-        .register_provider(Box::new(StoredRuntimeProvider::new(&target_provider)));
-
-    bind_active_runtime_tab(
-        &fixture.service,
-        &tab_id,
-        &source_provider,
-        source_session,
-        "n-repeat",
-    );
-    let before = fixture
-        .service
-        .mux
-        .read()
-        .get_tab(&tab_id)
-        .cloned()
-        .unwrap();
-    let auth = SwitchSourceAuthority::admitted(&before);
-    fixture
-        .service
-        .finish_provider_switch_source_exit(&auth, false)
-        .unwrap();
-    let pad = fixture.service.ensure_agent_pad(&tab_id).unwrap();
-    let pre_stop_archive = pad.write_inbox_body(b"[]").unwrap();
-
-    let (handoff, updated_archive) = finalize_retired_source_handoff_with_outcome(
-        &fixture.service,
-        &before,
-        &auth,
-        &target_provider,
-        None,
-        pre_stop_archive,
-        &[],
-        SwitchHandoffMode::Fresh(framed_handoff("pre-stop")),
-        SwitchRetirementOutcome {
-            fallback_mirror: None,
-            interrupted_turn: true,
-            shown_user_row: Some(ChatMsg {
-                id: "u-2".into(),
-                seq: 2,
-                kind: "user".into(),
-                content: "continue".into(),
-                ..Default::default()
-            }),
-            shown_assistant_rows: vec![ChatMsg {
-                id: "a-2".into(),
-                seq: 3,
-                kind: "assistant".into(),
-                content: "Second continue partial.".into(),
-                ..Default::default()
-            }],
-        },
-    )
-    .unwrap();
-
-    let archives = fixture
-        .service
-        .mux
-        .read()
-        .get_tab(&tab_id)
-        .unwrap()
-        .context_epoch_archives
-        .clone();
+    assert_eq!(archives[0].cut_off_user.as_deref(), Some("continue"));
     assert_eq!(
         archives[0].cut_off_answer.as_deref(),
         Some("Second continue partial.")
     );
-    let text = handoff_body(&handoff);
     assert_eq!(
         text.matches("First continue answer.").count(),
         1,
@@ -991,10 +995,6 @@ fn same_user_request_twice_with_second_not_stored_and_missing_live_user_append_i
         1,
         "second turn's shown answer must be appended once: {text}"
     );
-    let stored_inbox = fixture
-        .service
-        .provider_switch_history(&tab_id, &updated_archive.display().to_string())
-        .unwrap();
     assert_eq!(
         stored_inbox
             .iter()
@@ -1011,75 +1011,61 @@ fn same_user_request_twice_with_second_not_stored_and_missing_live_user_append_i
     assert!(text.contains("[Interrupted before completion]"));
 
     // 2. Missing live user row must never replace stored assistant text even when stored is a prefix.
-    let (mut mux2, tab_id2) = MultiplexerState::new();
-    let cwd2 = tempfile::tempdir().unwrap();
-    let src2 = format!("stored-nouser-src-{}", uuid::Uuid::new_v4());
-    let dst2 = format!("stored-nouser-dst-{}", uuid::Uuid::new_v4());
-    let sess2 = "src-session-missing-live-user";
-    write_stored_messages(
-        cwd2.path(),
-        sess2,
+    let (_, text2, _) = run_case(
+        "nouser",
         serde_json::json!([
             { "id": "u-1", "type": "user", "content": "Prompt", "runtimeSourceItemId": "u-1" },
             { "id": "a-1", "type": "assistant", "content": "Prefix stored.", "runtimeSourceItemId": "a-1" }
         ]),
-    );
-    mux2.get_tab_mut(&tab_id2).unwrap().cwd = Some(cwd2.path().to_string_lossy().to_string());
-    let fixture2 = ServiceFixture::new(mux2);
-    fixture2
-        .service
-        .agent_registry
-        .register_provider(Box::new(StoredRuntimeProvider::new(&src2)));
-    fixture2
-        .service
-        .agent_registry
-        .register_provider(Box::new(StoredRuntimeProvider::new(&dst2)));
-    bind_active_runtime_tab(&fixture2.service, &tab_id2, &src2, sess2, "n-nouser");
-    let before2 = fixture2
-        .service
-        .mux
-        .read()
-        .get_tab(&tab_id2)
-        .cloned()
-        .unwrap();
-    let auth2 = SwitchSourceAuthority::admitted(&before2);
-    fixture2
-        .service
-        .finish_provider_switch_source_exit(&auth2, false)
-        .unwrap();
-    let pad2 = fixture2.service.ensure_agent_pad(&tab_id2).unwrap();
-    let pre2 = pad2.write_inbox_body(b"[]").unwrap();
-
-    let (handoff2, _) = finalize_retired_source_handoff_with_outcome(
-        &fixture2.service,
-        &before2,
-        &auth2,
-        &dst2,
         None,
-        pre2,
-        &[],
-        SwitchHandoffMode::Fresh(framed_handoff("pre-stop")),
-        SwitchRetirementOutcome {
-            fallback_mirror: None,
-            interrupted_turn: true,
-            shown_user_row: None,
-            shown_assistant_rows: vec![ChatMsg {
-                id: "a-live".into(),
-                seq: 2,
-                kind: "assistant".into(),
-                content: "Prefix stored. Live continuation.".into(),
-                ..Default::default()
-            }],
-        },
-    )
-    .unwrap();
-    let text2 = handoff_body(&handoff2);
+        "Prefix stored. Live continuation.",
+    );
     assert_eq!(
         text2.matches("Prefix stored.").count(),
         2,
         "without a live user row, stored assistant text must be left alone and live answer appended: {text2}"
     );
     assert_eq!(text2.matches("Live continuation.").count(), 1);
+
+    // 3. Same user Q with stored non-prefix tail ("second part") contained in shown
+    // ("first part second part") is the same turn: omit duplicate Q and replace stored tail in handoff.
+    let (archives3, text3, inbox3) = run_case(
+        "contained-tail",
+        serde_json::json!([
+            { "id": "u-1", "type": "user", "content": "Question Q", "runtimeSourceItemId": "u-1" },
+            { "id": "a-1", "type": "assistant", "content": "second part", "runtimeSourceItemId": "a-1" }
+        ]),
+        Some("Question Q"),
+        "first part second part",
+    );
+    assert_eq!(
+        archives3[0].cut_off_user, None,
+        "same-turn partial storage must not duplicate user prompt as cut_off_user"
+    );
+    assert_eq!(
+        archives3[0].cut_off_answer.as_deref(),
+        Some("first part second part"),
+        "non-prefix stored tail keeps full shown text as cut_off_answer"
+    );
+    assert_eq!(
+        inbox3
+            .iter()
+            .filter(|row| row.kind == "user" && row.content == "Question Q")
+            .count(),
+        1,
+        "same-turn partial storage must not duplicate user prompt in handoff"
+    );
+    assert_eq!(
+        text3.matches("first part second part").count(),
+        1,
+        "handoff must carry full shown answer once: {text3}"
+    );
+    assert_eq!(
+        text3.matches("second part").count(),
+        1,
+        "handoff must replace stored non-prefix tail instead of carrying it twice: {text3}"
+    );
+    assert!(text3.contains("[Interrupted before completion]"));
 }
 
 #[test]

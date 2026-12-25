@@ -241,9 +241,13 @@ fn decide_interrupted_turn_patch(
     let covered =
         shown.is_empty() || ((user_matches || user_row.is_none()) && stored.contains(&shown));
     if !covered {
-        // Only replace the last stored turn's assistant rows when the user matches and the stored
-        // assistant text is a whitespace-free prefix of what was shown (including empty).
-        if user_matches && shown.starts_with(&stored) {
+        // Replace the last stored turn's assistant rows when the user matches and the stored
+        // assistant text is a whitespace-free prefix (including empty) or non-empty substring
+        // of what was shown (same turn, partly stored).
+        let stored_is_prefix = shown.starts_with(&stored);
+        let same_turn_partial =
+            user_matches && (stored_is_prefix || (!stored.is_empty() && shown.contains(&stored)));
+        if same_turn_partial {
             let stored_turn_assistant_count = stored_tail
                 .iter()
                 .filter(|row| is_assistant_text_row(row))
@@ -252,7 +256,11 @@ fn decide_interrupted_turn_patch(
                 true,
                 Some(InterruptedTurnPatch::ReplaceStored {
                     stored_turn_assistant_count,
-                    stored_prefix_non_ws_chars: stored.chars().count(),
+                    stored_prefix_non_ws_chars: if stored_is_prefix {
+                        stored.chars().count()
+                    } else {
+                        0
+                    },
                     shown_assistant_rows,
                 }),
             );
