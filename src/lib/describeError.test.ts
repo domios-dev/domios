@@ -154,6 +154,31 @@ test("provider switch binding refusals preserve the reason without suggesting a 
   assert.deepEqual(missing.actions, []);
 });
 
+test("provider switch history verification and unavailability distinguish futile vs retryable codes", () => {
+  for (const code of ["provider_switch_history_unverified", "provider_switch_resume_unverified"]) {
+    const raw = `${code}: opaque detail`;
+    for (const input of [raw, new Error(raw), { code, message: raw }]) {
+      const named = describeError(input, { operation: "switching providers", providerName: "Claude" });
+      assert.equal(named.title, "This chat can't go back to Claude");
+      assert.equal(named.cause, "Part of its history can't be confirmed. The chat stays as it is. To use Claude, open a new tab.");
+      assert.deepEqual(named.actions, []);
+      assert.equal(named.raw, raw);
+
+      const unnamed = describeError(input, { operation: "switching providers" });
+      assert.equal(unnamed.title, "This chat can't go back");
+      assert.equal(unnamed.cause, "Part of its history can't be confirmed. The chat stays as it is. Open a new tab to use that provider.");
+      assert.deepEqual(unnamed.actions, []);
+    }
+  }
+  const unavailable = describeError(
+    "provider_switch_history_unavailable: source transcript mirror was not flushed",
+    { operation: "switching providers", providerName: "Claude" },
+  );
+  assert.equal(unavailable.title, "This chat can't go back to Claude");
+  assert.equal(unavailable.cause, "Part of its history can't be confirmed. The chat stays as it is. To use Claude, open a new tab.");
+  assert.deepEqual(unavailable.actions, ["retry"]);
+});
+
 test("authored causes keep optional backend raw details and chat-backend refusals classify clearly", () => {
   const plain = describeError(authoredCause("Friendly message only."));
   assert.equal(plain.title, "Friendly message only.");
