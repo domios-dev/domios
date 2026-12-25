@@ -26,7 +26,7 @@ fn setup_state() -> (ServiceFixture, AppState, String) {
         let mut mesh = state.mesh.lock();
         mesh.tailscale_ip = Some("100.64.0.10".into());
         let mut account = mesh.account_state().clone();
-        account.presence = AccountPresence::Unavailable;
+        account.presence = AccountPresence::NeverSignedIn;
         mesh.apply_account_state(account);
     }
     (fixture, state, owner_token)

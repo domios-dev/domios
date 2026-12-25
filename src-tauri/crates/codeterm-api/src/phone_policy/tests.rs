@@ -197,7 +197,7 @@ async fn router_enforces_default_deny_for_phone_tokens_across_privileged_routes(
     {
         let mut mesh = state.mesh.lock();
         let mut account = mesh.account_state().clone();
-        account.presence = AccountPresence::Unavailable;
+        account.presence = AccountPresence::NeverSignedIn;
         mesh.apply_account_state(account);
     }
     let created = state.svc.phone_pairing.create_code();

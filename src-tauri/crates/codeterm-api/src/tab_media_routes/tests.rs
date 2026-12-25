@@ -596,7 +596,8 @@ async fn phone_media_lease_is_invalidated_immediately_when_phone_is_revoked() {
     {
         let mut mesh = fixture.state.mesh.lock();
         let mut account = mesh.account_state().clone();
-        account.presence = codeterm_service_core::mesh::account_mesh::AccountPresence::Unavailable;
+        account.presence =
+            codeterm_service_core::mesh::account_mesh::AccountPresence::NeverSignedIn;
         mesh.apply_account_state(account);
     }
     let photo = fixture.root.join("chat/photo.png");

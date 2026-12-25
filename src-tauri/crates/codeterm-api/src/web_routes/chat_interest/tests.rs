@@ -114,6 +114,7 @@ async fn stream_starts_unfiltered_for_replay_then_narrows_with_contiguous_prev_s
         StreamScope::Local,
         None,
         Some(guard),
+        None,
         false,
         |_| true,
     );
