@@ -6,7 +6,7 @@ import type {
   NormalizedChatMessage as ChatMessage,
   TimelineItem,
 } from "@codeterm/chat-core";
-import { guideQuestionLabel, hasYoutubeMarkers, isTabMarkerPlaceholderLabel, materializeToolEvent, msg, parseEmbedActionMessage, parseEmbedActionSegments, parseProviderErrorRemediation, readableSystemReminder, sentAnswerText, shortTabRef, systemOriginLabel, t, tp, userMessageAttachments } from "@codeterm/chat-core";
+import { CONTEXT_EPOCH_BOUNDARY_TEXT, guideQuestionLabel, hasYoutubeMarkers, isTabMarkerPlaceholderLabel, materializeToolEvent, msg, parseEmbedActionMessage, parseEmbedActionSegments, parseProviderErrorRemediation, readableSystemReminder, sentAnswerText, shortTabRef, systemOriginLabel, t, tp, userMessageAttachments } from "@codeterm/chat-core";
 import {
   Send,            // generic chat (telegram / service)
   Settings,        // plugin_config (Configure card)
@@ -728,17 +728,20 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
       );
     }
     if (message.systemSubtype === "context_epoch_boundary") {
+      const boundaryLabel = !message.content || message.content === CONTEXT_EPOCH_BOUNDARY_TEXT
+        ? t(CONTEXT_EPOCH_BOUNDARY_TEXT)
+        : message.content;
       return (
         <div
           role="separator"
-          aria-label={message.content}
+          aria-label={boundaryLabel}
           data-testid="chat-context-epoch-divider"
           data-context-epoch={message.contextEpoch}
           className="mb-3 flex w-full min-w-0 items-center gap-3"
           style={{ color: "var(--ct-muted-fg)" }}
         >
           <span className="h-px flex-1" style={{ background: "var(--ct-border)" }} />
-          <span className="max-w-[70%] text-center text-[11px]">{message.content}</span>
+          <span className="max-w-[70%] text-center text-[11px]">{boundaryLabel}</span>
           <span className="h-px flex-1" style={{ background: "var(--ct-border)" }} />
         </div>
       );

@@ -101,7 +101,7 @@ export interface TeamChannelView {
 function unusedReason(skipped: readonly SkippedTeam[]): string {
   if (skipped.length === 0) return t("it lists no teams");
   if (skipped.every((entry) => entry.code === "requires_newer_domios")) {
-    const needs = new Set(skipped.map((entry) => entry.requiredDomios?.trim()).filter(Boolean));
+    const needs = new Set(skipped.map((entry) => entry.requiredDomios?.trim()).filter((v): v is string => Boolean(v)));
     return needs.size === 1 ? t("its teams need Domios {version}", { version: [...needs][0] }) : t("its teams need a newer Domios");
   }
   return t("none of its teams can be used here");

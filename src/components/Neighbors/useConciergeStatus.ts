@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import type { NeighborRuntimeClient } from "./neighborRuntimeClient";
 import { useNeighborStatus } from "./neighborStatusStore";
+import { t, tp } from "../../i18n";
 
 export interface ConciergeStatus {
   concierge_dormant?: boolean;
@@ -51,9 +52,15 @@ const PENDING_CAP = 100;
 
 /** "No concierge on this machine", with the waiting count only once it has been observed. */
 export function missingConciergeLine(status: ConciergeStatus): string {
-  if (status.pending_count === null || status.pending_count === 0) return "No concierge on this machine";
-  const count = status.pending_count_capped || status.pending_count >= PENDING_CAP ? `${status.pending_count}+` : String(status.pending_count);
-  return `No concierge on this machine — ${count} ${status.pending_count === 1 ? "message" : "messages"} waiting`;
+  if (status.pending_count === null || status.pending_count === 0) return t("No concierge on this machine");
+  if (status.pending_count_capped || status.pending_count >= PENDING_CAP) {
+    return t("No concierge on this machine — {count}+ messages waiting", { count: status.pending_count });
+  }
+  return tp(
+    "No concierge on this machine — {count} message waiting",
+    "No concierge on this machine — {count} messages waiting",
+    status.pending_count,
+  );
 }
 
 export function conciergeNeedsAttention(status: ConciergeStatus | null | undefined): boolean {
@@ -62,19 +69,19 @@ export function conciergeNeedsAttention(status: ConciergeStatus | null | undefin
 
 export function conciergeStatusLine(status: ConciergeStatus | null | undefined): string {
   switch (status?.state) {
-    case "ready": return "connected";
-    case "concierge_starting": return "concierge starting";
-    case "concierge_auth_needed": return "concierge needs sign-in";
-    case "concierge_access_needed": return "concierge needs access review";
-    case "concierge_provider_refused": return "concierge provider unavailable";
-    case "concierge_start_failed": return "concierge could not start";
-    case "concierge_invalid": return "concierge needs setup";
-    case "concierge_crashed": return "concierge stopped";
-    case "concierge_closed": return "concierge closed";
+    case "ready": return t("connected");
+    case "concierge_starting": return t("concierge starting");
+    case "concierge_auth_needed": return t("concierge needs sign-in");
+    case "concierge_access_needed": return t("concierge needs access review");
+    case "concierge_provider_refused": return t("concierge provider unavailable");
+    case "concierge_start_failed": return t("concierge could not start");
+    case "concierge_invalid": return t("concierge needs setup");
+    case "concierge_crashed": return t("concierge stopped");
+    case "concierge_closed": return t("concierge closed");
     case "concierge_missing": return missingConciergeLine(status);
-    case "receiving_elsewhere": return status.receiver_machine_label ? `received on ${status.receiver_machine_label}` : "received elsewhere";
-    case "not_receiving": return "not receiving";
-    case "paused": return "disabled";
-    default: return "checking concierge";
+    case "receiving_elsewhere": return status.receiver_machine_label ? t("received on {machine}", { machine: status.receiver_machine_label }) : t("received elsewhere");
+    case "not_receiving": return t("not receiving");
+    case "paused": return t("disabled");
+    default: return t("checking concierge");
   }
 }

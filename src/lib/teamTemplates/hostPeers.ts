@@ -4,6 +4,7 @@ import type { AccountMeshFailure } from "../../components/MeshPanel/accountMeshC
 import { cleanMachineName, type MeshIdentityProjection } from "../machineIdentity";
 import { machinePlacementChoicesFromPeers, type MachinePlacementChoice } from "../machinePlacement";
 import { RELAY_PROTOCOL_VERSION } from "../types";
+import { msg, t } from "../i18n";
 
 type MeshPeersResponse = import("../../../gen/MeshPeersResponse").MeshPeersResponse;
 type PairedPeer = import("../../../gen/PairedPeer").PairedPeer;
@@ -16,23 +17,23 @@ export interface HostPeerListing { peers: HostPeer[]; reason: string | null; mac
 /** A workspace on the peer the Team can start in. */
 export interface PeerWorkspace { id: string; name: string }
 
-export const NO_HOST_PEER = "No paired machine with Full access is online.";
+export const NO_HOST_PEER = msg("No paired machine with Full access is online.");
 
 /** Peers that can host a Team: paired, online, and with Full access. */
 export function hostPeersOf(paired: readonly Pick<PairedPeer, "instance_id" | "instance_name" | "online" | "access_level">[]): HostPeer[] {
   return paired
     .filter((peer) => peer.online && peer.access_level === "full")
-    .map((peer) => ({ id: peer.instance_id, name: cleanMachineName(peer.instance_name, peer.instance_id) ?? "Paired machine" }))
+    .map((peer) => ({ id: peer.instance_id, name: cleanMachineName(peer.instance_name, peer.instance_id) ?? t("Paired machine") }))
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
 /** An empty list says why: this machine's own account-mesh refusal comes first. */
 export function emptyHostReason(refusal: AccountMeshFailure | null | undefined): string {
-  return refusal ? `This machine can't reach your account mesh: ${failureMessage(refusal)}` : NO_HOST_PEER;
+  return refusal ? t("This machine can't reach your account mesh: {reason}", { reason: failureMessage(refusal) }) : t(NO_HOST_PEER);
 }
 
 export function hostListingFailure(error: unknown): string {
-  return `This machine can't list its paired machines: ${error instanceof Error ? error.message : String(error)}`;
+  return t("This machine can't list its paired machines: {error}", { error: error instanceof Error ? error.message : String(error) });
 }
 
 export async function listHostPeers(): Promise<HostPeerListing> {
