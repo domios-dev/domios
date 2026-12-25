@@ -42,10 +42,7 @@ fn framed_handoff(body: &str) -> crate::service::messenger::AgentInput {
 }
 
 fn handoff_body(input: &crate::service::messenger::AgentInput) -> String {
-    match input {
-        crate::service::messenger::AgentInput::Framed(frame) => frame.to_message(),
-        crate::service::messenger::AgentInput::Text(text) => text.clone(),
-    }
+    input.text().into_owned()
 }
 
 #[test]
@@ -405,10 +402,17 @@ fn refused_provider_switch_leaves_active_turn_running_without_interrupt() {
         "live-nonce-1",
     );
 
-    let err = fixture
-        .service
-        .switch_provider_in_place(&tab_id, "missing-target-provider", None, None, None, true)
-        .unwrap_err();
+    let err = match fixture.service.switch_provider_in_place(
+        &tab_id,
+        "missing-target-provider",
+        None,
+        None,
+        None,
+        true,
+    ) {
+        Err(err) => err,
+        Ok(_) => panic!("expected switch to missing provider to be refused"),
+    };
     assert!(
         err.starts_with("provider_switch_unavailable:")
             || err.starts_with("provider_switch_unknown_provider:")
