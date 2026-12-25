@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { analyzeSource } from "./transform.mjs";
+import { auditDisplayStrings } from "./audit-display.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "../..");
@@ -25,8 +26,9 @@ function walk(dir, out = []) {
       walk(full, out);
     } else if (entry.isFile()) {
       if (!/\.(ts|tsx)$/.test(entry.name)) continue;
-      if (/\.(test|spec|testdata)\.(ts|tsx)$/.test(entry.name)) continue;
-      if (full.replace(/\\/g, "/").includes("/src/i18n/")) continue;
+      if (/(?:\.(?:test|spec|testdata|fixtures?)|TestSetup|TestHelpers?)\.(ts|tsx)$/.test(entry.name)) continue;
+      const norm = full.replace(/\\/g, "/");
+      if (norm.includes("/src/i18n/") || norm.endsWith("/packages/chat-core/src/i18n.ts")) continue;
       out.push(full);
     }
   }
@@ -66,6 +68,7 @@ const ctxKey = (k, ctx) => (ctx ? `${k}@@${ctx}` : k);
 const allFiles = [
   ...walk(path.join(REPO_ROOT, "src")),
   ...walk(path.join(REPO_ROOT, "packages/chat-ui/src")),
+  ...walk(path.join(REPO_ROOT, "packages/chat-core/src")),
   ...walk(path.join(REPO_ROOT, "plugins/analytics/ui/src")),
 ];
 const targetFiles = args.scope
@@ -82,9 +85,12 @@ const ambiguousSeen = new Map();
 let totalWrapped = 0;
 let totalExplicit = 0;
 
+const fileEntries = [];
+
 for (const file of targetFiles) {
   const src = fs.readFileSync(file, "utf8");
   const rel = path.relative(REPO_ROOT, file).replace(/\\/g, "/");
+  fileEntries.push({ path: file, code: src });
   const res = analyzeSource(src, file);
 
   for (const w of res.wrapped) {
@@ -124,6 +130,8 @@ for (const file of targetFiles) {
   }
 }
 
+const displayAudit = auditDisplayStrings(fileEntries, REPO_ROOT);
+
 const deadStringKeys = args.scope
   ? []
   : Object.keys(strings).filter((k) => !usedStringKeys.has(k));
@@ -131,12 +139,26 @@ const deadPluralKeys = args.scope
   ? []
   : Object.keys(plurals).filter((k) => !usedPluralKeys.has(k));
 
+const totalStrictFailures =
+  missingWrapped.length +
+  missingExplicit.length +
+  displayAudit.untranslatedDisplayFields.length +
+  displayAudit.untranslatedViewModelReturns.length +
+  displayAudit.untranslatedMsgUsages.length +
+  displayAudit.reasonlessIgnores.length;
+
 const summary = {
   scope: args.scope ?? "all",
   filesScanned: targetFiles.length,
   localeKeys: { strings: Object.keys(strings).length, plurals: Object.keys(plurals).length },
   autoWrapped: { total: totalWrapped, missing: missingWrapped.length },
   explicitCalls: { total: totalExplicit, missing: missingExplicit.length },
+  untranslatedDisplayFields: displayAudit.untranslatedDisplayFields.length,
+  untranslatedViewModelReturns: displayAudit.untranslatedViewModelReturns.length,
+  untranslatedMsgUsages: displayAudit.untranslatedMsgUsages.length,
+  reasonlessIgnores: displayAudit.reasonlessIgnores.length,
+  exceptions: displayAudit.exceptions.length,
+  totalStrictFailures,
   mixedSentences: mixedSentences.length,
   uncheckedComponentAttrs: uncheckedAttrs.length,
   ambiguousWordsCount: ambiguousSeen.size,
@@ -148,6 +170,11 @@ if (args.json) {
     summary,
     missingWrapped,
     missingExplicit,
+    untranslatedDisplayFields: displayAudit.untranslatedDisplayFields,
+    untranslatedViewModelReturns: displayAudit.untranslatedViewModelReturns,
+    untranslatedMsgUsages: displayAudit.untranslatedMsgUsages,
+    reasonlessIgnores: displayAudit.reasonlessIgnores,
+    exceptions: displayAudit.exceptions,
     mixedSentences,
     uncheckedAttrs,
     ambiguousWords: Object.fromEntries([...ambiguousSeen.entries()].map(([k, v]) => [k, { count: v.length, sample: v.slice(0, 5) }])),
@@ -156,14 +183,20 @@ if (args.json) {
   }, null, 2));
 } else {
   console.log(`Domios i18n report (${summary.scope}): ${summary.filesScanned} files`);
-  console.log(`  Locale entries: ${summary.localeKeys.strings} strings, ${summary.localeKeys.plurals} plurals`);
-  console.log(`  Auto-wrapped JSX literals: ${totalWrapped} (${missingWrapped.length} missing in ru.json)`);
-  console.log(`  Explicit t()/tp() calls:   ${totalExplicit} (${missingExplicit.length} missing in ru.json)`);
-  console.log(`  Mixed JSX sentences:       ${mixedSentences.length} (skipped by transform; need explicit t()/tp())`);
-  console.log(`  Unchecked component props: ${uncheckedAttrs.length} (skipped by transform; audit or wrap explicitly)`);
-  console.log(`  Ambiguous short words:     ${ambiguousSeen.size} unique`);
+  console.log(`  Locale entries:                ${summary.localeKeys.strings} strings, ${summary.localeKeys.plurals} plurals`);
+  console.log(`  Auto-wrapped JSX literals:     ${totalWrapped} (${missingWrapped.length} missing in ru.json)`);
+  console.log(`  Explicit t()/tp()/msg() calls: ${totalExplicit} (${missingExplicit.length} missing in ru.json)`);
+  console.log(`  Untranslated display fields:   ${displayAudit.untranslatedDisplayFields.length}`);
+  console.log(`  Untranslated view-model text:  ${displayAudit.untranslatedViewModelReturns.length}`);
+  console.log(`  Un-t()-ed msg() usages:        ${displayAudit.untranslatedMsgUsages.length}`);
+  console.log(`  Reasonless i18n-ignore tags:   ${displayAudit.reasonlessIgnores.length}`);
+  console.log(`  Documented exceptions:         ${displayAudit.exceptions.length}`);
+  console.log(`  Total --strict failures:       ${totalStrictFailures}`);
+  console.log(`  Mixed JSX sentences:           ${mixedSentences.length} (skipped by transform; need explicit t()/tp())`);
+  console.log(`  Unchecked component props:     ${uncheckedAttrs.length} (skipped by transform; audit or wrap explicitly)`);
+  console.log(`  Ambiguous short words:         ${ambiguousSeen.size} unique`);
   if (!args.scope) {
-    console.log(`  Unreferenced locale keys:  ${deadStringKeys.length} strings, ${deadPluralKeys.length} plurals`);
+    console.log(`  Unreferenced locale keys:      ${deadStringKeys.length} strings, ${deadPluralKeys.length} plurals`);
   }
   if (missingWrapped.length > 0) {
     console.log("\nMissing auto-wrapped literals (first 30):");
@@ -172,9 +205,33 @@ if (args.json) {
     }
   }
   if (missingExplicit.length > 0) {
-    console.log("\nMissing explicit t()/tp() keys (first 30):");
+    console.log("\nMissing explicit t()/tp()/msg() keys (first 30):");
     for (const item of missingExplicit.slice(0, 30)) {
       console.log(`  ${item.file}:${item.line} [${item.kind}] ${JSON.stringify(item.key)}`);
+    }
+  }
+  if (displayAudit.untranslatedDisplayFields.length > 0) {
+    console.log("\nUntranslated display fields (first 30):");
+    for (const item of displayAudit.untranslatedDisplayFields.slice(0, 30)) {
+      console.log(`  ${item.file}:${item.line} [${item.field}] ${JSON.stringify(item.text)}`);
+    }
+  }
+  if (displayAudit.untranslatedViewModelReturns.length > 0) {
+    console.log("\nUntranslated view-model / helper strings (first 30):");
+    for (const item of displayAudit.untranslatedViewModelReturns.slice(0, 30)) {
+      console.log(`  ${item.file}:${item.line} [${item.fn}] ${JSON.stringify(item.text)}`);
+    }
+  }
+  if (displayAudit.untranslatedMsgUsages.length > 0) {
+    console.log("\nUn-t()-ed msg() usages (first 30):");
+    for (const item of displayAudit.untranslatedMsgUsages.slice(0, 30)) {
+      console.log(`  ${item.file}:${item.line} ${item.expr}`);
+    }
+  }
+  if (displayAudit.reasonlessIgnores.length > 0) {
+    console.log("\nReasonless i18n-ignore comments:");
+    for (const item of displayAudit.reasonlessIgnores) {
+      console.log(`  ${item.file}:${item.line} ${JSON.stringify(item.comment)}`);
     }
   }
   if (mixedSentences.length > 0) {
@@ -191,6 +248,6 @@ if (args.json) {
   }
 }
 
-if (args.strict && (missingWrapped.length > 0 || missingExplicit.length > 0)) {
+if (args.strict && totalStrictFailures > 0) {
   process.exitCode = 1;
 }

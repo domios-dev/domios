@@ -4,6 +4,7 @@ import { TaskStatus, type DecisionGate } from "../types";
 import { displayTaskTitle } from "../planView/activeWork";
 import type { MissionControlModel, TaskStation } from "./missionControl";
 import type { AgentProvider, AgentStationState, MissionAgent, MissionControlSnapshot } from "./types";
+import { t } from "@codeterm/chat-core";
 
 // ── Flow-river model — the FLOW canvas presentation of one plan ──────────────
 
@@ -211,7 +212,7 @@ function buildMilestone(plan: Plan, agentFor: AgentResolver): { station: Milesto
     };
   }
   return {
-    station: { active: false, key: null, label: "none active", remaining: 0, total: 0, chips: [] },
+    station: { active: false, key: null, label: t("none active"), remaining: 0, total: 0, chips: [] },
     activeIndex: -1,
   };
 }
@@ -242,7 +243,7 @@ function lastStride(plan: Plan): string | null {
 
 function tabLabel(tabId: string | null | undefined, tabs: Record<string, Tab>): string {
   const id = tabId?.trim();
-  if (!id) return "planner";
+  if (!id) return t("planner");
   return tabs[id]?.title?.trim() || id.slice(0, 8);
 }
 
@@ -277,7 +278,7 @@ function buildCarrier(plan: Plan, agentFor: AgentResolver): CarrierTransit | nul
   for (const task of plan.tasks) {
     if (task.status !== TaskStatus.InReview) continue;
     const agent = agentFor(task.id);
-    if (agent) return { agent, label: `${displayTaskTitle(task)} → gate` };
+    if (agent) return { agent, label: t("{task} → gate", { task: displayTaskTitle(task) }) };
   }
   return null;
 }

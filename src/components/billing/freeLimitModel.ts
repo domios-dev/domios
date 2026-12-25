@@ -1,5 +1,6 @@
 import { TAB_LIMIT_NOUN } from "./limitCopy";
 import type { MultiplexerState } from "../../lib/types";
+import { t, tp } from "../../i18n";
 
 /** Stable daemon refusal code for a free-tier limit. */
 export const FREE_LIMIT_REACHED = "free_limit_reached";
@@ -104,15 +105,15 @@ const UNLOCKED: LockedView = { locked: false };
 
 /** Reads the daemon's `locked` mark on a workspace, tab, or Team; the daemon is the only authority. */
 export function lockedView(limit: LocalLimitKey, item: { locked?: boolean } | null | undefined): LockedView {
-  return item?.locked === true ? { locked: true, limit, label: `${LOCKED_NOUN[limit]} locked by your plan` } : UNLOCKED;
+  return item?.locked === true ? { locked: true, limit, label: t("{value} locked by your plan", { value: LOCKED_NOUN[limit] }) } : UNLOCKED;
 }
 
 /** A tab inherits the workspace and Team lock marks. */
 export function tabLockedView(tab: { locked?: boolean } | null | undefined, workspace: { locked?: boolean } | null | undefined, team?: { locked?: boolean } | null): LockedView {
   const own = lockedView("agent.tabs", tab);
   if (own.locked) return own;
-  if (workspace?.locked === true) return { locked: true, limit: "workspaces", label: "Tab locked: its workspace is over your plan" };
-  if (team?.locked === true) return { locked: true, limit: "teams", label: "Tab locked: its Team is over your plan" };
+  if (workspace?.locked === true) return { locked: true, limit: "workspaces", label: t("Tab locked: its workspace is over your plan") };
+  if (team?.locked === true) return { locked: true, limit: "teams", label: t("Tab locked: its Team is over your plan") };
   return own;
 }
 
@@ -129,14 +130,17 @@ export function freeLimitBlocked(key: FreeLimitKey): Error {
 export function limitHeadline(key: FreeLimitKey, max?: number | null): string {
   const count = max ?? COMPILED_FREE_MAX[key];
   switch (key) {
-    case "workspaces": return `Your plan includes ${count} workspaces.`;
-    case "teams": return `Your plan includes ${count} Teams across all workspaces.`;
-    case "agent.tabs": return `Your plan allows ${count} ${TAB_LIMIT_NOUN}.`;
-    case "mesh.machines": return `Your plan includes ${count} machines in your mesh.`;
+    case "workspaces": return tp("Your plan includes {count} workspace.", "Your plan includes {count} workspaces.", count);
+    case "teams": return tp("Your plan includes {count} Team across all workspaces.", "Your plan includes {count} Teams across all workspaces.", count);
+    case "agent.tabs": return t("Your plan allows {count} {tAB_LIMIT_NOUN}.", { count, tAB_LIMIT_NOUN });
+    case "mesh.machines": return tp("Your plan includes {count} machine in your mesh.", "Your plan includes {count} machines in your mesh.", count);
   }
 }
 
 export function meshMachinesDetail({ activeCount }: MeshMachinesLimit): string {
-  return `This machine counts toward that limit, and your account already has ${activeCount} active machines. `
-    + "Revoking a machine from your account frees its slot; signing out or unpairing locally does not.";
+  return tp(
+    "This machine counts toward that limit, and your account already has {count} active machine. Revoking a machine from your account frees its slot; signing out or unpairing locally does not.",
+    "This machine counts toward that limit, and your account already has {count} active machines. Revoking a machine from your account frees its slot; signing out or unpairing locally does not.",
+    activeCount,
+  );
 }

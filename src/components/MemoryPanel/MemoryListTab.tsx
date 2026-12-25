@@ -12,7 +12,7 @@ import { authHeaders } from "./memoryApi";
 import { MemoryItemEditor } from "./MemoryItemEditor";
 import { Button } from "../shared/Button";
 import { UI_INPUT } from "../shared/design";
-import { t, tp } from "../../i18n";
+import { msg, t, tp } from "../../i18n";
 
 interface Props {
   api: ApiConfig;
@@ -29,6 +29,25 @@ interface Props {
 type SortKey = "recent" | "oldest" | "importance" | "title";
 
 const KINDS = ["skill", "fact", "note", "learning", "rule", "preference", "conversation", "peer", "script", "daily", "summary"];
+
+export const MEMORY_KIND_LABELS: Record<string, string> = {
+  skill: msg("Skill"),
+  fact: msg("Fact"),
+  note: msg("Note"),
+  learning: msg("Learning"),
+  rule: msg("Rule"),
+  preference: msg("Preference"),
+  conversation: msg("Conversation"),
+  peer: msg("Peer"),
+  script: msg("Script"),
+  daily: msg("Daily"),
+  summary: msg("Summary"),
+};
+
+export function memoryKindLabel(kind: string): string {
+  const known = MEMORY_KIND_LABELS[kind];
+  return known ? t(known) : kind;
+}
 
 function relTime(iso: string): string {
   return formatAge(new Date(iso).getTime(), Date.now());
@@ -170,7 +189,7 @@ function MemoryListTabImpl({ api, nodes, onViewInGraph, viewToggle, onSelectItem
                   className={`${filterClass} ${active ? "!border-[var(--ct-accent)]/38 bg-[var(--ct-accent)]/14 text-[var(--ct-fg)]" : "!border-[var(--ct-border-subtle)] text-[var(--ct-muted-fg)] hover:bg-[var(--ct-bg-hover)]"}`}
                 >
                   <span className="size-[7px] rounded-full" style={{ background: color }} />
-                  {k}
+                  {memoryKindLabel(k)}
                 </button>
               );
             })}
@@ -209,7 +228,7 @@ function MemoryListTabImpl({ api, nodes, onViewInGraph, viewToggle, onSelectItem
                   <div className="truncate text-[13.5px] font-semibold text-[var(--ct-fg)]">{n.title}</div>
                   <MemoryProvenance author={n.author} compact />
                   <div className="truncate text-xs text-[var(--ct-muted-fg)]">
-                    <span className="font-[550]" style={{ color: `light-dark(color-mix(in srgb, ${color} 55%, var(--ct-fg)), ${color})` }}>{n.kind}</span>
+                    <span className="font-[550]" style={{ color: `light-dark(color-mix(in srgb, ${color} 55%, var(--ct-fg)), ${color})` }}>{memoryKindLabel(n.kind)}</span>
                     {n.area && <> &middot; {n.area}</>}
                     {(n.recurrence_count ?? 0) > 0 && (
                       <>

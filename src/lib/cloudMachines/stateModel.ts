@@ -1,5 +1,6 @@
 import type { MachineTone } from "../../components/MeshPanel/accountCanvas";
 import type { CloudCostSummary, CloudLifecycleState, CloudRate, CloudReceipt, CloudUsagePayload } from "./types";
+import { t } from "../../i18n";
 
 export function formatCreditHours(hours: number): string {
   if (!Number.isFinite(hours) || hours <= 0) return "0 h";
@@ -31,7 +32,7 @@ export function formatHourlyRateCents(cents: number, currency = "USD"): string {
 }
 
 export function formatHourlyRateWords(amountMajor: number, currency = "USD"): string {
-  return `${formatCurrencyAmount(amountMajor, currency)} an hour`;
+  return t("{currencyAmount} an hour", { currencyAmount: formatCurrencyAmount(amountMajor, currency) });
 }
 
 export function formatCloudUptime(uptimeSecs: number): string {
@@ -47,7 +48,7 @@ export function formatCloudUptime(uptimeSecs: number): string {
 
 export function sizeTitle(size: string): string {
   const clean = size.trim();
-  if (!clean) return "Small";
+  if (!clean) return t("Small");
   return clean.charAt(0).toUpperCase() + clean.slice(1).toLowerCase();
 }
 
@@ -112,16 +113,16 @@ export function sizeMultiplierHint(
   isFree: boolean,
 ): string | null {
   if (isFree) {
-    return selected.rateLabel ? `${selected.rateLabel} · sleeps when idle` : "Sleeps when idle";
+    return selected.rateLabel ? t("{rateLabel} · sleeps when idle", { rateLabel: selected.rateLabel }) : t("Sleeps when idle");
   }
   const small = sizes.find((item) => item.id === "small") ?? sizes[0];
   const larger = sizes.find((item) => item.creditsPerHour > (small?.creditsPerHour ?? 1));
   if (larger && small && small.creditsPerHour > 0) {
     const ratio = larger.creditsPerHour / small.creditsPerHour;
-    if (ratio === 2) return `${larger.label} uses hours twice as fast`;
-    return `${larger.label} uses hours ${ratio}× as fast`;
+    if (ratio === 2) return t("{label} uses hours twice as fast", { label: larger.label });
+    return t("{label} uses hours {ratio}× as fast", { label: larger.label, ratio });
   }
-  return selected.rateLabel ? `${selected.rateLabel} while running` : null;
+  return selected.rateLabel ? t("{rateLabel} while running", { rateLabel: selected.rateLabel }) : null;
 }
 
 export type CloudEdgeKind = "solid" | "dashed" | "preparing";
@@ -269,7 +270,7 @@ export function cloudMachineCardView(
         listIcon: "moon",
         listOnline: false,
         blockedCard: commerceEnabled ? {
-          title: "Out of cloud hours",
+          title: t("Out of cloud hours"),
           body: `Your files and held message are waiting. ${ratePart}`,
           leftLabel: `${formatCreditHours(usage?.remaining ?? 0)} left`,
           ctaLabel: "Top up to wake",
@@ -365,7 +366,7 @@ export function cloudFailurePresentation(code: string | null | undefined): Cloud
     case "credits_exhausted":
     case "lease_required":
       return {
-        message: "Out of credits: top up to wake",
+        message: t("Out of credits: top up to wake"),
         action: "top_up",
         actionLabel: "Top up",
       };
@@ -373,20 +374,20 @@ export function cloudFailurePresentation(code: string | null | undefined): Cloud
     case "cloud.machines":
     case "plan_required":
       return {
-        message: "Your plan's cloud machine limit has been reached.",
+        message: t("Your plan's cloud machine limit has been reached."),
         action: "upgrade",
         actionLabel: "Upgrade plan",
       };
     case "rate_limited":
     case "rate-limited":
       return {
-        message: "Cloud provisioning is busy. Try again in a moment.",
+        message: t("Cloud provisioning is busy. Try again in a moment."),
         action: "retry",
         actionLabel: "Try again",
       };
     default:
       return {
-        message: "Couldn't prepare the machine",
+        message: t("Couldn't prepare the machine"),
         action: "retry",
         actionLabel: "Try again",
       };

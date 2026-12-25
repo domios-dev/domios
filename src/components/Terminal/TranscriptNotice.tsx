@@ -1,5 +1,6 @@
 import { REMOTE_CHAT_COPY, type RemoteChatFailure, type RemoteChatState } from "../../lib/remoteChatState";
 import { RecoveryNotice, type RecoveryAction } from "./recovery/RecoveryNotice";
+import { t } from "../../i18n";
 
 export function RemoteChatNotice({ state, machine, peerId, failure, canRetrySend, busy, onRetry, onOpenMesh }: {
   state: RemoteChatState;
@@ -18,8 +19,8 @@ export function RemoteChatNotice({ state, machine, peerId, failure, canRetrySend
     failure?.path && `Request: ${failure.path}${failure.status ? ` → ${failure.status}` : ""}`,
     failure && `Time: ${new Date(failure.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`,
   ].filter(Boolean).join("\n");
-  const action: RecoveryAction | undefined = canRetrySend || copy.action === "retry" ? { label: "Try again", run: onRetry, loading: busy }
-    : copy.action === "mesh" ? { label: "Open Mesh", run: onOpenMesh } : undefined;
+  const action: RecoveryAction | undefined = canRetrySend || copy.action === "retry" ? { label: t("Try again"), run: onRetry, loading: busy }
+    : copy.action === "mesh" ? { label: t("Open Mesh"), run: onOpenMesh } : undefined;
   return <RecoveryNotice cause="remote" severity="grey" testId="remote-chat-notice" title={copy.sentence(machine).replace(/\.$/, "")}
     details={details} primary={action} />;
 }

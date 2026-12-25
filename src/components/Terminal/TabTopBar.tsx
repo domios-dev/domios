@@ -198,7 +198,7 @@ export function TabTopBar({
                 return;
               }
             } }] : []),
-        ...(retry ? [{ label: "Retry", run: retry }] : []),
+        ...(retry ? [{ label: t("Retry"), run: retry }] : []),
       ] });
   }, [tabId, upsertToast, workspaceId]);
 

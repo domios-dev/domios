@@ -1,5 +1,5 @@
 import type { PlanView as Plan } from "../planProjection";
-import { t } from "../../../i18n";
+import { t, msg } from "../../../i18n";
 import { useTabActivity } from "../../../lib/useTabActivity";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { ExternalLink, MessageCircle, X } from "lucide-react";
@@ -26,8 +26,8 @@ function tabHasLiveAgent(tab: Tab | undefined): boolean {
 }
 
 const KIND_LABEL: Record<CompanionKind, string> = {
-  planner: "Planner",
-  orchestrator: "Orchestrator",
+  planner: msg("Planner"),
+  orchestrator: msg("Orchestrator"),
 };
 
 export function PlanCompanionBubble({

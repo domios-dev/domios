@@ -1,4 +1,5 @@
 import { isChatUiSupported } from "../../lib/chatUiMode";
+import { t } from "../../i18n";
 
 interface Props {
   uiMode: "terminal" | "chat";
@@ -23,7 +24,7 @@ export function UIModeToggle({ uiMode, onToggle, agentType }: Props) {
         color: "var(--ct-muted-fg, #8b949e)",
         opacity: 0.75,
       }}
-      title={uiMode === "terminal" ? "Show as chat" : "Show as terminal"}
+      title={uiMode === "terminal" ? t("Show as chat") : t("Show as terminal")}
     >
       {uiMode === "terminal" ? "💬" : "▶"}
     </button>

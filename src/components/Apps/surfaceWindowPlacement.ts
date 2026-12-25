@@ -1,3 +1,4 @@
+// i18n-ignore-file: programmatic placement API error payloads returned to app/agent callers
 import { DEFAULT_VIEWPORT, type ViewportSize } from "./surfaceWindowGeometry";
 import {
   ZONE_MAX_SURFACES,

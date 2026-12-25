@@ -14,6 +14,7 @@ import {
   type ExtractedToolImage,
   parseToolOutputImages,
 } from "./toolImageOutput";
+import { t } from "@codeterm/chat-core";
 
 const TAIL_PREVIEW_MAX_LINES = 12;
 const TAIL_PREVIEW_MAX_COLUMNS = 640;
@@ -236,8 +237,8 @@ function ToolImagePreview({ image, index }: { image: ExtractedToolImage; index: 
           onOverpaint={triggerOverpaint}
           menuItems={[
             {
-              label: "Overpaint",
-              ariaLabel: `Overpaint ${name}`,
+              label: t("Overpaint"),
+              ariaLabel: t("Overpaint {name}", { name }),
               icon: <OverpaintGlyph size={14} />,
               onSelect: triggerOverpaint,
             },

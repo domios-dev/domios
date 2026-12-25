@@ -5,6 +5,7 @@ import { daemonTransportForPeer } from "../../lib/daemonBootstrap";
 import { createTabsTransport } from "../../lib/transport/tabs";
 import type { GeneralAvailability } from "../../store/multiplexer/pairedWorkspaceProjection";
 import { remotePeerActionEligibility, workspaceNameFromPath } from "./remoteSidebarActionsModel";
+import { t } from "../../i18n";
 
 function peerRefusalReason(raw: string): string {
   return raw.replace(/^.*? → HTTP \d{3}: /, "").trim() || raw.trim();
@@ -20,7 +21,7 @@ export function remoteWorkspaceCreateErrorNotice(
     id: `workspace-create:${peerId}`,
     tabId: null,
     workspaceId: null,
-    title: result.kind === "unavailable" ? "Workspace create not sent" : "Workspace creation failed",
+    title: result.kind === "unavailable" ? t("Workspace create not sent") : t("Workspace creation failed"),
     detail: result.kind === "unavailable"
       ? authoredCause(`${machineName} is ${result.reason}.`)
       : JSON.stringify({

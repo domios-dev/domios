@@ -1,6 +1,6 @@
 import { ExpandableReader } from "../ExpandableReader";
 import { BoundedMessageContent } from "../BoundedMessageContent";
-import { toolCommandLabel, type ToolEvent } from "@codeterm/chat-core";
+import { toolCommandLabel, type ToolEvent, t } from "@codeterm/chat-core";
 import { ArrowUpRight, CircleStop, Copy, MessageSquarePlus, SquareTerminal } from "lucide-react";
 import { useCompactToolRow } from "../useCompactToolRow";
 import { CardChevron } from "../CompactCard";
@@ -59,18 +59,18 @@ function toolMenuItems(event: ToolEvent, label: string, host: ChatBlockHost): Ch
   const command = event.kind === "command" || event.kind === "codeterm" ? toolCommandLabel(event).trim() : "";
   const output = event.result?.trim() ?? "";
   const items: ChatCardMenuItem[] = [];
-  if (command) items.push({ label: "Copy command", icon: <SquareTerminal size={MENU_ICON} aria-hidden />, onSelect: () => copyPlainText(command) });
-  if (output) items.push({ label: "Copy output", kind: "copy", icon: <Copy size={MENU_ICON} aria-hidden />, onSelect: () => copyPlainText(output) });
+  if (command) items.push({ label: t("Copy command"), icon: <SquareTerminal size={MENU_ICON} aria-hidden />, onSelect: () => copyPlainText(command) });
+  if (output) items.push({ label: t("Copy output"), kind: "copy", icon: <Copy size={MENU_ICON} aria-hidden />, onSelect: () => copyPlainText(output) });
   if (host.askAbout) {
     const askAbout = host.askAbout;
     const summary = plainSummary(event);
-    const title = [label, summary].filter(Boolean).join(" ") || "Tool call";
+    const title = [label, summary].filter(Boolean).join(" ") || t("Tool call");
     const text = [
       `About this ${label || "tool"} call: ${summary}`,
       command && command !== summary ? `Command:\n${askExcerpt(command)}` : "",
       output ? `Output:\n${askExcerpt(output)}` : "",
     ].filter(Boolean).join("\n\n");
-    items.push({ label: "Ask about this", kind: "ask", icon: <MessageSquarePlus size={MENU_ICON} aria-hidden />, onSelect: () => askAbout({ title, text }) });
+    items.push({ label: t("Ask about this"), kind: "ask", icon: <MessageSquarePlus size={MENU_ICON} aria-hidden />, onSelect: () => askAbout({ title, text }) });
   }
   return items;
 }
@@ -150,7 +150,7 @@ export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onTo
     : open ? "Collapse card" : "Expand card";
   const baseMenu = menu ?? toolMenuItems(event, labelText, host);
   const menuItems: readonly ChatCardMenuItem[] = showTechnicalDetails ? [...baseMenu, {
-    label: "Details",
+    label: t("Details"),
     kind: "details",
     icon: <SquareTerminal size={14} aria-hidden />,
     checked: technicalOpen,
@@ -248,7 +248,7 @@ export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onTo
         {compact && (statusSlot ?? (status !== "success" && statusIcon))}
         <span className="ct-tool-status-slot">
         {!compact && (statusSlot ?? statusIcon)}
-        <ChatCardMenu label={`Actions for ${labelText || "tool call"}`} items={[...readerItems, ...menuItems]} joinRow />
+        <ChatCardMenu label={t("Actions for {name}", { name: labelText || t("tool call") })} items={[...readerItems, ...menuItems]} joinRow />
         </span>
         {canExpand && <CardChevron expanded={open} label={cardDisclosureLabel} onToggle={onToggle} />}
       </div>

@@ -1,4 +1,5 @@
-import { formatAttachmentMarker } from "@codeterm/chat-core";
+import { msg } from "../../i18n";
+import { formatAttachmentMarker, t } from "@codeterm/chat-core";
 import { isMac } from "../../lib/keybindings";
 import { isGeneralAgent, ORCHESTRATOR_KIND, roleKind } from "../../lib/roleKind";
 import type { AgentRole, Tab } from "../../lib/types";
@@ -10,7 +11,7 @@ import {
 } from "../shared/areaAsk/areaAskModel";
 
 export const APP_ASK_HINT =
-  "Select an area of the app and ask about it. The app's agent will look at it and fix it.";
+  msg("Select an area of the app and ask about it. The app's agent will look at it and fix it.");
 export const APP_ASK_INSPECT_TIMEOUT_MS = 600;
 export const APP_ASK_TITLE_MAX = 120;
 export const APP_ASK_STATE_MAX = 400;
@@ -37,11 +38,12 @@ export function isAppAskShortcut(
 }
 
 export function appAskShortcutLabel(mac: boolean = isMac): string {
+  // i18n-ignore: keyboard shortcut notation
   return mac ? "Cmd+Shift+A" : "Ctrl+Shift+A";
 }
 
 export function appAskButtonLabel(mac: boolean = isMac): string {
-  return `Ask about an area (${appAskShortcutLabel(mac)})`;
+  return t("Ask about an area ({appAskShortcutLabe})", { appAskShortcutLabe: appAskShortcutLabel(mac) });
 }
 
 export interface AppAskFrameSize {
@@ -429,7 +431,7 @@ function makeTarget(
   return {
     tabId,
     sendTabId: formatAppTargetSendTabId(tabId, peerId),
-    label: label.trim() || "Agent",
+    label: label.trim() || t("Agent"),
     reason,
   };
 }

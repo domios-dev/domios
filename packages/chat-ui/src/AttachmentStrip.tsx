@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from "react";
 import { Film, FileText, Image as ImageIcon } from "lucide-react";
-import { attachmentFileName, inlineAttachmentSrc, type AttachmentMarker, type ChatAttachment } from "@codeterm/chat-core";
+import { attachmentFileName, inlineAttachmentSrc, type AttachmentMarker, type ChatAttachment, t } from "@codeterm/chat-core";
 import { VideoFullscreen } from "./VideoFullscreen";
 import { isImageEditorAvailable, openChatImageEditor } from "./imageEditor";
 import { ImageFullscreen, REVEAL_UNAVAILABLE, revealLocalFile, type FullscreenImage } from "./ImageFullscreen";
@@ -28,7 +28,7 @@ function ImageTile({ attachment, onOpen }: { attachment: ChatAttachment; onOpen:
         type="button"
         data-testid="chat-image-attachment-button"
         aria-label={`Open image ${name}`}
-        title={src ? name : `${name} (not available)`}
+        title={src ? name : t("{name} (not available)", { name })}
         disabled={!src}
         onClick={() => { if (src) onOpen({ name, src, path: attachment.path }); }}
         className={`ct-liquid-interactive relative inline-flex h-36 w-36 shrink-0 items-center justify-center overflow-hidden rounded-xl border disabled:cursor-default focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ct-accent)]`}
@@ -62,8 +62,8 @@ function ImageTile({ attachment, onOpen }: { attachment: ChatAttachment; onOpen:
           onOverpaint={triggerOverpaint}
           menuItems={[
             {
-              label: "Overpaint",
-              ariaLabel: `Overpaint ${name}`,
+              label: t("Overpaint"),
+              ariaLabel: t("Overpaint {name}", { name }),
               icon: <OverpaintGlyph size={14} />,
               onSelect: triggerOverpaint,
             },

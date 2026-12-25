@@ -1,5 +1,6 @@
 import type { BlueprintDocument, BlueprintIrNode, BlueprintValue } from "../../../lib/blueprintApi";
 import type { AutomationNode } from "../types";
+import { t } from "../../../i18n";
 
 export interface BlueprintTriggerRuntime {
   nextAt: number | null;
@@ -21,7 +22,7 @@ function valueText(value: unknown): string | null {
   const fields = value as Readonly<Record<string, unknown>>;
   if ("lit" in fields) return valueText(fields.lit);
   if (typeof fields.input === "string") return `input: ${fields.input}`;
-  if (typeof fields.bind === "string") return `from ${fields.bind}`;
+  if (typeof fields.bind === "string") return t("from {bind}", { bind: fields.bind });
   return null;
 }
 
@@ -37,7 +38,7 @@ export function nodeTrigger(definition: BlueprintIrNode | BlueprintValue, emitte
   const kind = valueText(fields.kind);
   const type = valueText(fields.type) ?? valueText(fields.uses);
   const badge = cadence ? `every ${cadence}` : fields.every !== undefined ? "recurring" : type === "schedule" ? "scheduled" : kind ? `on ${kind}` : type === "input" ? "on input" : type === "webhook" ? "on webhook" : "on event";
-  return { badge, label: `Trigger: ${badge}`, cadence, timeout: valueText(fields.timeout), runtime };
+  return { badge, label: t("Trigger: {badge}", { badge }), cadence, timeout: valueText(fields.timeout), runtime };
 }
 
 export function singleCadence(document: BlueprintDocument | null | undefined): string | null {

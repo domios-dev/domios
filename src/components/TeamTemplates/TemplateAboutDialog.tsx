@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import { t } from "../../i18n";
+import { t, msg } from "../../i18n";
 import { X } from "lucide-react";
 import type { TeamDocument } from "../../../gen/TeamDocument";
 import type { ProviderDescriptor } from "../../lib/types";
@@ -20,11 +20,11 @@ import type { TeamTemplateChoice } from "./useTeamTemplateChoice";
 import "./teamTemplates.css";
 
 const SECTIONS = [
-  { value: "overview", label: "Overview" },
-  { value: "roles", label: "Roles" },
-  { value: "files", label: "Files and docs" },
-  { value: "permissions", label: "Permissions and secrets" },
-  { value: "yaml", label: "team.yaml" },
+  { value: "overview", label: msg("Overview") },
+  { value: "roles", label: msg("Roles") },
+  { value: "files", label: msg("Files and docs") },
+  { value: "permissions", label: msg("Permissions and secrets") },
+  { value: "yaml", label: msg("team.yaml") },
 ] as const;
 type AboutSection = typeof SECTIONS[number]["value"];
 

@@ -1,5 +1,6 @@
 import { invoke } from "./bridge";
 import type { Notice } from "./notices";
+import { t } from "../i18n";
 
 export interface ModelCatalogueRefreshOutcome {
   refreshed: boolean;
@@ -30,10 +31,10 @@ export function refreshFailureToast(
   return { kind: "toast", id: `model-catalogue-refresh:${providerId}`,
     tabId: null,
     workspaceId: null,
-    title: "Couldn't refresh models",
+    title: t("Couldn't refresh models"),
     detail: null,
     severity: "Warning",
-    ...(reason ? { actions: [{ label: "Copy", run: () => copy(reason) }] } : {}) };
+    ...(reason ? { actions: [{ label: t("Copy"), run: () => copy(reason) }] } : {}) };
 }
 
 const defaultApi: ModelCatalogueRefreshApi = {

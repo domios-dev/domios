@@ -1,3 +1,4 @@
+// i18n-ignore-file: dev-only local preview configuration
 import { nativeBridge } from "./nativeBridge";
 import { isDsCanvasFilePath, type LocalArtifactKind } from "@codeterm/chat-core";
 import { configureHtmlFileLoader, configureImageEditor, configureLocalArtifactLoader, configureLocalArtifactOpener, configureMarkdownLocalFileOpener, configureMediaLeaseLoader, configureMediaSizeProbe, type LocalPreviewFile, type ProbedMedia } from "@codeterm/chat-ui";

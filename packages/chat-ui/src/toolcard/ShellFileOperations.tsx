@@ -1,5 +1,5 @@
 import { ExpandableReader } from "../ExpandableReader";
-import { shellFileOperations, toolCommand, type ToolEvent } from "@codeterm/chat-core";
+import { shellFileOperations, toolCommand, type ToolEvent, t } from "@codeterm/chat-core";
 import { ChevronRight, FileDiff } from "lucide-react";
 import { useId, useState } from "react";
 import { BoundedMessageContent } from "../BoundedMessageContent";
@@ -25,7 +25,7 @@ function ReplacementPreview({ operation, identity }: { operation: Operation; ide
     }
     setOpen(next);
   };
-  return <ExpandableReader label={filename || "File preview"} openerPlacement="header">{(fullscreen, opener) => <div className="ct-reader-surface min-w-0">
+  return <ExpandableReader label={filename || t("File preview")} openerPlacement="header">{(fullscreen, opener) => <div className="ct-reader-surface min-w-0">
     <div className="ct-reader-row flex min-w-0 items-center gap-1.5">
     <FloatingTooltip content={operation.path} focusable={false} className="block min-w-0 flex-1">
       <button type="button" aria-expanded={open} aria-controls={regionId}

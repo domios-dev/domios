@@ -6,6 +6,7 @@ import { PaneState } from "./PaneState";
 import { paneStateModel } from "./paneStateModel";
 import { RemoteFolderPicker } from "./RemoteFolderPicker";
 import { useFolderRecovery } from "./useFolderRecovery";
+import { t } from "../../i18n";
 
 export function FolderPaneState({ workspace, error, cwd, onRelocate, onClose, actions = [] }: {
   workspace: Workspace;
@@ -20,11 +21,11 @@ export function FolderPaneState({ workspace, error, cwd, onRelocate, onClose, ac
   const context = { scope, cwd: cwd ?? workspace.cwd, operation: "starting this tab" } as const;
   const fault = error ?? { code: "workspace_cwd_missing", raw: `Workspace folder unavailable: ${workspace.cwd}` };
   const folderAction = paneStateModel(fault, context).actions.includes("choose-folder");
-  const primary = folderAction ? [{ label: "Choose folder", disabled: recovery.busy, onClick: () => { void recovery.chooseFolder(); } }] : actions;
+  const primary = folderAction ? [{ label: t("Choose folder"), disabled: recovery.busy, onClick: () => { void recovery.chooseFolder(); } }] : actions;
   return <>
-    <PaneState error={fault} context={context} actions={primary} secondaryActions={onClose ? [{ label: "Close tab", onClick: onClose }] : []} detailActions={folderAction ? actions : []} />
+    <PaneState error={fault} context={context} actions={primary} secondaryActions={onClose ? [{ label: t("Close tab"), onClick: onClose }] : []} detailActions={folderAction ? actions : []} />
     {recovery.error != null && <InlineErrorNotice error={recovery.error} operation="choosing a workspace folder" blocking />}
-    {recovery.remotePicker && <RemoteFolderPicker title={`Choose folder for ${workspace.name}`} onCancel={recovery.cancel} onSelect={path => { void recovery.relocate(path); }} />}
+    {recovery.remotePicker && <RemoteFolderPicker title={t("Choose folder for {name}", { name: workspace.name })} onCancel={recovery.cancel} onSelect={path => { void recovery.relocate(path); }} />}
   </>;
 }
 

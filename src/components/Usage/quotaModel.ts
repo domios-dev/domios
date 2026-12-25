@@ -3,10 +3,11 @@ import type { UsageLatestView } from "../../types/usage";
 import { modelGroupForId } from "../../lib/modelGroups";
 import type { ModelGroup } from "../../lib/types";
 import type { VisibleUsageMetric } from "./metrics";
+import { t } from "../../i18n";
 
 /** A pill with nothing to read shows a quiet dash; the reason stays in its accessible name and popover. */
 export function unavailablePill(reason: string): { text: string; label: string } {
-  return { text: "—", label: `usage limits unavailable: ${reason}` };
+  return { text: "—", label: t("usage limits unavailable: {reason}", { reason }) };
 }
 
 export interface QuotaLimit { label: string; usedPercent: number; resetsAt: number | null }
@@ -38,7 +39,13 @@ export function quotaReading(snapshot: UsageLatestView | null): QuotaReading | n
 export function quotaPill(reading: QuotaReading, failure: string | null): { text: string; label: string; percent: number } {
   const closest = reading.limits.reduce((top, limit) => limit.usedPercent > top.usedPercent ? limit : top);
   const text = `${Math.round(closest.usedPercent)}%`;
-  return { text, percent: closest.usedPercent, label: `usage limits ${text} used on ${closest.label}${failure ? `, last read failed: ${failure}` : ""}` };
+  return {
+    text,
+    percent: closest.usedPercent,
+    label: failure
+      ? t("usage limits {text} used on {label}, last read failed: {failure}", { text, label: closest.label, failure })
+      : t("usage limits {text} used on {label}", { text, label: closest.label }),
+  };
 }
 
 export function quotaGroups(reading: QuotaReading): QuotaGroup[] {
@@ -101,7 +108,7 @@ export function formatResetCountdown(resetsAt: number, now: number): string {
 
 export function quotaResetPill(reset: QuotaResetReading, now: number): { text: string; label: string } {
   const countdown = formatResetCountdown(reset.resetsAt, now);
-  return { text: `Quota · resets in ${countdown}`, label: `quota limit reached, resets in ${countdown}` };
+  return { text: `Quota · resets in ${countdown}`, label: t("quota limit reached, resets in {countdown}", { countdown }) };
 }
 
 export function nextQuotaResetTickMs(resetsAt: number, now: number): number | null {

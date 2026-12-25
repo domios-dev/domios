@@ -1,5 +1,5 @@
 import type { PlanView as Plan } from "../planProjection";
-import { t } from "../../../i18n";
+import { t, msg } from "../../../i18n";
 import { useCallback, useRef, useState } from "react";
 import { publishNotice } from "../../../lib/notices";
 import { PauseCircle, PlayCircle } from "lucide-react";
@@ -22,7 +22,7 @@ export function isPlanParked(plan: Pick<Plan, "mode"> | null | undefined): boole
   return plan?.mode === "paused";
 }
 
-export const PLAN_PAUSE_HINT = "Pausing stops this plan's heartbeats and dispatch until you or the agent resume it.";
+export const PLAN_PAUSE_HINT = msg("Pausing stops this plan's heartbeats and dispatch until you or the agent resume it.");
 
 export function PlanModeControls({ plan, api, reason, hint = false, noun }: PlanModeControlsProps) {
   const parked = isPlanParked(plan);

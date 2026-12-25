@@ -4,6 +4,7 @@ import type { Notification } from "../../lib/types";
 import { ChatAskCard } from "./ChatAskCard";
 import { NotificationPanel } from "./NotificationPanel";
 import { NotificationToastContainer } from "./NotificationToast";
+import { t } from "../../i18n";
 
 const ASKING_TAB = "tab-orchestrator";
 
@@ -12,12 +13,12 @@ export function record(overrides: Partial<Notification> = {}): Notification {
     id: "tone-axis-1",
     tab_id: ASKING_TAB,
     workspace_id: "ws-1",
-    title: "Delete the stale win32 baselines?",
+    title: t("Delete the stale win32 baselines?"),
     body: "Left in place, the next run passes against baselines nobody reviewed.",
     severity: "Info",
     timestamp: 1_700_000_000_000,
     read: false,
-    actions: [{ type: "answer", label: "Delete them" }],
+    actions: [{ type: "answer", label: t("Delete them") }],
     answer: { asked_from_tab: ASKING_TAB, answered: null, delivered: false },
     ...overrides,
   };

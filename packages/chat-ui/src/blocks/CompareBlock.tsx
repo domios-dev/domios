@@ -135,7 +135,7 @@ export function CompareBlock({
       {!bare && (
         <header className="ct-media-card__header">
           <Columns2 size={14} aria-hidden className="shrink-0 opacity-70" />
-          <span className="ct-media-card__title" title={`${before} vs ${after}`}>{title}</span>
+          <span className="ct-media-card__title" title={t("{before} vs {after}", { before, after })}>{title}</span>
           {meta && <span className="ct-media-card__meta">{meta}</span>}
           <MediaHeaderActions
             label={title}

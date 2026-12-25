@@ -1,6 +1,7 @@
 import { ExpandableReader } from "./ExpandableReader";
 import { useId, type CSSProperties, type ReactNode } from "react";
 import { CardChevron } from "./CompactCard";
+import { t } from "@codeterm/chat-core";
 
 interface Props {
   testId: string;
@@ -25,7 +26,7 @@ export function ChatNoticeCard({ testId, icon, title, subtitle, tone, expanded, 
   const detailsId = useId();
   const iconChip = <span className="ct-card__icon size-[24px]!">{icon}</span>;
   return (
-    <ExpandableReader label={typeof title === "string" ? title : "Notice"} enabled={!detailsLabel} openerPlacement="header">{(fullscreen, opener) => (
+    <ExpandableReader label={typeof title === "string" ? title : t("Notice")} enabled={!detailsLabel} openerPlacement="header">{(fullscreen, opener) => (
 
     <div className="mb-3 w-full max-w-4xl min-w-0 mx-auto" role={detailsLabel ? undefined : role} aria-live={detailsLabel ? "off" : undefined}>
       <div data-testid={testId} className={`ct-card${detailsLabel ? " ct-card--static" : quiet ? " ct-card--quiet" : ""}`} style={tone ? ({ "--ct-card-tone": tone } as CSSProperties) : undefined}>
@@ -42,7 +43,7 @@ export function ChatNoticeCard({ testId, icon, title, subtitle, tone, expanded, 
         </button>}
         {status}
         {opener}
-        {!detailsLabel && <CardChevron expanded={expanded} label={expanded ? "Collapse notice" : "Expand notice"} onToggle={onToggle} className="ct-reader-opener ct-notice-chevron" style={{}} />}
+        {!detailsLabel && <CardChevron expanded={expanded} label={expanded ? t("Collapse notice") : t("Expand notice")} onToggle={onToggle} className="ct-reader-opener ct-notice-chevron" style={{}} />}
         </div>
         {detailsLabel && children && <CardChevron expanded={expanded} label={detailsLabel} controls={detailsId} onToggle={onToggle}
           className="mx-3 mb-2 inline-flex items-center gap-1 rounded text-xs hover:brightness-125">{detailsLabel}</CardChevron>}

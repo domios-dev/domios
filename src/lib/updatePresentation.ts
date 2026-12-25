@@ -1,5 +1,6 @@
 import type { UpdatePhase, UpdateStatus } from "../hooks/useUpdate";
 import { UPDATE_NOT_INSTALLED_TITLE } from "./installFailure";
+import { t } from "../i18n";
 
 export function updateStatusForPhase(phase: UpdatePhase, installing: boolean): UpdateStatus | null {
   switch (phase) {
@@ -17,9 +18,9 @@ export function updatePresentation(status: UpdateStatus, installing: boolean, ve
   const retry = status === "error";
   const background = !blocking && (retry || (installing && (status === "checking" || status === "downloading")));
   const title = blocking
-    ? `Restarting to install ${version ?? "the update"}…`
-    : retry ? UPDATE_NOT_INSTALLED_TITLE
-    : status === "downloading" ? "Downloading and preparing update"
-    : "Preparing update";
+    ? (version ? t("Restarting to install {version}…", { version }) : t("Restarting to install the update…"))
+    : retry ? t(UPDATE_NOT_INSTALLED_TITLE)
+    : status === "downloading" ? t("Downloading and preparing update")
+    : t("Preparing update");
   return { blocking, background, retry, title };
 }

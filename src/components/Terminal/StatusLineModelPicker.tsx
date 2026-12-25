@@ -540,7 +540,7 @@ export function ModelPickerPopover({
           type="button"
           className="ct-model-picker__refresh"
           aria-label={refreshUnavailable ? "Model refresh unavailable" : "Refresh models"}
-          title={refreshUnavailable ? "Model refresh is unavailable for session or profile choices." : "Refresh models"}
+          title={refreshUnavailable ? t("Model refresh is unavailable for session or profile choices.") : t("Refresh models")}
           disabled={refreshing || refreshUnavailable}
           onClick={() => void refresh()}
         >
@@ -621,7 +621,7 @@ export function ModelPickerPopover({
                     aria-disabled={row.unavailable || busy || undefined}
                     data-current={isCurrent || undefined}
                     className="ct-menu-row ct-model-picker__option"
-                    title={row.unavailable ? "Not available on this account" : row.id}
+                    title={row.unavailable ? t("Not available on this account") : row.id}
                     onClick={() => { if (!row.unavailable && !busy) chooseModel(row.id); }}
                     onKeyDown={(event) => {
                       const enter = event.code === "Enter" || event.code === "NumpadEnter";

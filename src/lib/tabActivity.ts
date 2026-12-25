@@ -7,7 +7,7 @@ import { shellStateLabel } from "./shellCommandState";
 import { activeBootFailureReason, tabFailure, tabLaunched, tabSessionBound, type TabFailure } from "./tabFailure";
 import { liveRuntimePrompt } from "./promptAnswers";
 import { getAgentDescriptor } from "./agentDescriptorCache";
-import { msg, t } from "../i18n";
+import { msg, t, tp } from "../i18n";
 
 export function runtimeBackgroundProcesses(
   tab: TabActivityInput | null | undefined,
@@ -28,7 +28,7 @@ export function runtimeBackgroundProcesses(
 }
 
 export function backgroundCommandLabel(count: number): string {
-  return `${count} background ${count === 1 ? "command" : "commands"}`;
+  return tp("{count} background command", "{count} background commands", count);
 }
 
 export function idleBackgroundLabel(activity: TabActivity): string | null {
@@ -36,9 +36,9 @@ export function idleBackgroundLabel(activity: TabActivity): string | null {
   const { backgroundProcesses, backgroundSubagents, backgroundTasks } = activity;
   const other = backgroundTasks - backgroundProcesses - backgroundSubagents;
   return [
-    backgroundProcesses && `${backgroundCommandLabel(backgroundProcesses)} running`,
-    backgroundSubagents && `${backgroundSubagents} sub-${backgroundSubagents === 1 ? "agent" : "agents"} running`,
-    other && `${other} background ${other === 1 ? "task" : "tasks"} running`,
+    backgroundProcesses && t("{commands} running", { commands: backgroundCommandLabel(backgroundProcesses) }),
+    backgroundSubagents && tp("{count} sub-agent running", "{count} sub-agents running", backgroundSubagents),
+    other && tp("{count} background task running", "{count} background tasks running", other),
   ].filter(Boolean).join(" · ");
 }
 

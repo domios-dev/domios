@@ -6,6 +6,7 @@ import type { Tab, Workspace } from "../../lib/types";
 import { activeBootFailureReason } from "../../lib/tabFailure";
 import { restoreFailurePresentation } from "../../lib/restoreFailurePresentation";
 import { Loader } from "../shared/Loader";
+import { t } from "../../i18n";
 
 export type TabBootOverlayView =
   | { kind: "none" }
@@ -107,7 +108,7 @@ export function TabBootOverlay({
         </div>
       ) : (
         (view.kind === "starting" || !shellReady && overlayVisible) && (
-          <Loader variant="overlay" label={view.kind === "starting" ? view.label : "Terminal starting"} />
+          <Loader variant="overlay" label={view.kind === "starting" ? view.label : t("Terminal starting")} />
         )
       )}
     </div>
@@ -116,9 +117,9 @@ export function TabBootOverlay({
 
 function bootActions(view: Extract<TabBootOverlayView, { kind: "failed" }>, props: Pick<TabBootOverlayProps, "onRetry" | "onStartFreshAgent" | "onStartNewSession" | "onKeepShell" | "startingNewSession">): ErrorNoticeAction[] {
   const actions: ErrorNoticeAction[] = [];
-  if (view.canStartNewSession) actions.push({ label: props.startingNewSession ? "Starting…" : "Start new session", ariaLabel: "Start new session", onClick: props.onStartNewSession, disabled: props.startingNewSession });
-  if (view.canRetry) actions.push({ label: "Retry", ariaLabel: "Retry agent launch", onClick: props.onRetry });
-  if (view.canStartFreshAgent) actions.push({ label: "Start fresh agent", ariaLabel: "Start a fresh agent", onClick: props.onStartFreshAgent });
-  if (view.canKeepShell) actions.push({ label: "Keep shell", ariaLabel: "Keep using this shell", onClick: props.onKeepShell });
+  if (view.canStartNewSession) actions.push({ label: props.startingNewSession ? t("Starting…") : t("Start new session"), ariaLabel: t("Start new session"), onClick: props.onStartNewSession, disabled: props.startingNewSession });
+  if (view.canRetry) actions.push({ label: t("Retry"), ariaLabel: t("Retry agent launch"), onClick: props.onRetry });
+  if (view.canStartFreshAgent) actions.push({ label: t("Start fresh agent"), ariaLabel: t("Start a fresh agent"), onClick: props.onStartFreshAgent });
+  if (view.canKeepShell) actions.push({ label: t("Keep shell"), ariaLabel: t("Keep using this shell"), onClick: props.onKeepShell });
   return actions;
 }

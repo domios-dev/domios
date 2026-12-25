@@ -6,6 +6,7 @@ import { DropdownMenu, type DropdownMenuItem } from "../shared/DropdownMenu";
 import { RowMenuButton } from "../shared/RowMenuButton";
 import { pickUiFontScaleValue } from "../../lib/uiFontScale";
 import { openNeighbor } from "./neighborFocus";
+import { t } from "../../i18n";
 
 const ROW = "sidebar-tab sidebar-tab-dimmed group flex items-center hover:bg-[var(--ct-hover)]";
 
@@ -34,8 +35,8 @@ export function FriendRow({ friendshipId, name, photoURL, uiFontScale, touchMode
         </span>}
       </span>
     </button>
-    <DropdownMenu className={touchMode ? "sr-only" : "sidebar-tab-kebab"} contextMenuTargetRef={row} menuLabel={`${name} actions`}
+    <DropdownMenu className={touchMode ? "sr-only" : "sidebar-tab-kebab"} contextMenuTargetRef={row} menuLabel={t("{name} actions", { name })}
       items={items}
-      trigger={<RowMenuButton label={`Actions for ${name}`} title="Friend actions" touchMode={touchMode} />} />
+      trigger={<RowMenuButton label={t("Actions for {name}", { name })} title="Friend actions" touchMode={touchMode} />} />
   </div>;
 }

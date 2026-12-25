@@ -489,17 +489,17 @@ export const TerminalTab = memo(function TerminalTab({
     ...(contextMenuLink
       ? [
           {
-            label: "Open link",
+            label: t("Open link"),
             onClick: () => void openTerminalLink(contextMenuLink, { isRemoteTab: viewerLocalGeometry }),
           },
           {
-            label: "Copy link",
+            label: t("Copy link"),
             onClick: () => void writeViewerClipboardText(contextMenuLink),
           },
         ]
       : []),
-    { label: "Copy", shortcut: "Ctrl+Shift+C", onClick: copySelection, separator: Boolean(contextMenuLink) },
-    ...(!readOnly ? [{ label: "Paste", shortcut: "Ctrl+Shift+V", onClick: pasteFromClipboard }] : []),
+    { label: t("Copy"), shortcut: "Ctrl+Shift+C", onClick: copySelection, separator: Boolean(contextMenuLink) },
+    ...(!readOnly ? [{ label: t("Paste"), shortcut: "Ctrl+Shift+V", onClick: pasteFromClipboard }] : []),
   ];
 
   const topAccent = bellFlash

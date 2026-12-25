@@ -1,4 +1,5 @@
 import { anchoredPopoverPosition, pointAnchor } from "../floatingPosition";
+import { t, msg } from "../../../i18n";
 
 export interface AreaPoint {
   x: number;
@@ -27,10 +28,10 @@ export interface ElementCard {
   path: string;
 }
 
-export const SNIP_HINT = "Drag to select an area · Esc to cancel";
+export const SNIP_HINT = msg("Drag to select an area · Esc to cancel");
 export const SNIP_MIN_SIDE = 4;
-export const SNIP_DIALOG_LABEL = "Ask about this area";
-export const SNIP_IMAGE_LABEL = "screenshot";
+export const SNIP_DIALOG_LABEL = msg("Ask about this area");
+export const SNIP_IMAGE_LABEL = msg("screenshot");
 export const ASK_POPOVER_SIZE = { width: 340, height: 200 } as const;
 const ASK_POPOVER_GAP = 12;
 const ASK_POPOVER_MARGIN = 8;
@@ -57,16 +58,16 @@ export function frameRectFromDrag(start: AreaPoint, end: AreaPoint): AreaRect {
 }
 
 export function askDialogLabel(card: ElementCard): string {
-  return `Ask about ${card.name}`;
+  return t("Ask about {name}", { name: card.name });
 }
 
 export function askPlaceholder(owner: string): string {
-  return `Ask ${owner}…`;
+  return t("Ask {owner}…", { owner });
 }
 
 export function snipPlaceholder(owner: string): string {
   const trimmed = owner.trim();
-  return trimmed ? `Ask ${trimmed} about this area` : "Ask about this area";
+  return trimmed ? t("Ask {trimmed} about this area", { trimmed }) : t("Ask about this area");
 }
 
 export function snipSizeLabel(rect: Pick<AreaRect, "width" | "height">): string {

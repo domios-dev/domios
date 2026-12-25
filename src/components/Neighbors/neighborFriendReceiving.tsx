@@ -5,6 +5,7 @@ import type { NeighborRuntimeClient, ReceiverState } from "./neighborRuntimeClie
 import { notReceivingReason } from "./useReceiverState";
 import { receiverOpenItem } from "./neighborReceiverLocation";
 import { receiverLocation } from "./neighborReceiverLocationModel";
+import { t } from "../../i18n";
 
 export type FriendReceiveOperation = "set" | "reset";
 
@@ -26,8 +27,8 @@ export function friendReceiveItems(receiver: ReceiverState | null, open: (operat
   const openItem = !receiver.receiving_here ? receiverOpenItem(receiver, receiver.receiver_machine_label ?? "concierge machine") : null;
   return [
     ...(openItem ? [openItem] : []),
-    ...(!receiver.receiving_here ? [{ label: "Receive this friend here", onClick: () => open("set") }] : []),
-    ...(receiver.receiving_here ? [{ label: "Stop receiving this friend", onClick: () => open("reset") }] : []),
+    ...(!receiver.receiving_here ? [{ label: t("Receive this friend here"), onClick: () => open("set") }] : []),
+    ...(receiver.receiving_here ? [{ label: t("Stop receiving this friend"), onClick: () => open("reset") }] : []),
   ];
 }
 

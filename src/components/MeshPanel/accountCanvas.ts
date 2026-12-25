@@ -1,8 +1,9 @@
 import { failureMessage, type MachineRowView, type MachineStatus, type MyMachinesView } from "./accountMachines";
 import type { PeerStatus } from "./useMeshData";
 import type { MachineFailure } from "./useMyMachines";
+import { t, msg } from "../../i18n";
 
-export const EMPTY_ACCOUNT_COPY = "Sign in to Domios with this account on another machine. It connects automatically.";
+export const EMPTY_ACCOUNT_COPY = msg("Sign in to Domios with this account on another machine. It connects automatically.");
 
 /** The single account node the canvas shows when there are no machines to draw. */
 export type AccountCanvasCard =
@@ -70,22 +71,22 @@ export function accountCanvasMachineCounts(canvas: AccountCanvas, peers: readonl
 }
 
 const STATUS: Record<MachineStatus, { label: string; tone: MachineTone }> = {
-  signed_out: { label: "Signed out", tone: "muted" },
-  linked: { label: "Connected", tone: "ok" },
-  linking: { label: "Connecting", tone: "progress" },
-  auth_refused: { label: "Authentication refused", tone: "warning" },
-  membership_expired: { label: "Membership expired", tone: "warning" },
-  peer_needs_update: { label: "Update needed", tone: "warning" },
-  unreachable: { label: "Unreachable", tone: "warning" },
-  waiting: { label: "Waiting", tone: "muted" },
-  endpoint_missing: { label: "Unavailable", tone: "muted" },
-  endpoint_stale: { label: "Stale", tone: "warning" },
-  expired: { label: "Expired", tone: "warning" },
-  revoked: { label: "Removed", tone: "danger" },
-  over_limit: { label: "Locked", tone: "warning" },
-  unverified: { label: "Unverified", tone: "warning" },
-  blocked: { label: "Blocked", tone: "danger" },
-  other_account: { label: "Other account", tone: "danger" },
+  signed_out: { label: msg("Signed out"), tone: "muted" },
+  linked: { label: msg("Connected"), tone: "ok" },
+  linking: { label: msg("Connecting"), tone: "progress" },
+  auth_refused: { label: msg("Authentication refused"), tone: "warning" },
+  membership_expired: { label: msg("Membership expired"), tone: "warning" },
+  peer_needs_update: { label: msg("Update needed"), tone: "warning" },
+  unreachable: { label: msg("Unreachable"), tone: "warning" },
+  waiting: { label: msg("Waiting"), tone: "muted" },
+  endpoint_missing: { label: msg("Unavailable"), tone: "muted" },
+  endpoint_stale: { label: msg("Stale"), tone: "warning" },
+  expired: { label: msg("Expired"), tone: "warning" },
+  revoked: { label: msg("Removed"), tone: "danger" },
+  over_limit: { label: msg("Locked"), tone: "warning" },
+  unverified: { label: msg("Unverified"), tone: "warning" },
+  blocked: { label: msg("Blocked"), tone: "danger" },
+  other_account: { label: msg("Other account"), tone: "danger" },
 };
 
 export interface AccountCanvasInput {
@@ -105,7 +106,7 @@ export function accountCanvas({ view, peers, loadFailed, listFailed, failures }:
   const peerFooters = new Map<string, PeerAccountFooter>();
   for (const row of rows) {
     const callout = row.status === "signed_out" ? null : machineCallout(failures.get(row.key));
-    const { label, tone } = callout?.transient ? { label: "Busy", tone: "muted" as const } : STATUS[row.status];
+    const { label, tone } = callout?.transient ? { label: t("Busy"), tone: "muted" as const } : STATUS[row.status];
     const locked = row.status === "over_limit";
     if (row.pairInstanceId && peerIds.has(row.pairInstanceId)) {
       peerFooters.set(row.pairInstanceId, { key: row.key, row, status: label, tone, locked, plans: locked || !!row.controls.plans, callout });
@@ -142,7 +143,7 @@ function machineCallout(entry: MachineFailure | undefined): MachineCallout | nul
   if (!entry) return null;
   const transient = entry.failure.reason === "rate-limited";
   const retry = false;
-  return { title: transient ? "Mesh is busy" : `Could not ${entry.operation}`, message: failureMessage(entry.failure, undefined, entry.retryAt), retry, ...(transient ? { transient } : {}) };
+  return { title: transient ? t("Mesh is busy") : t("Could not {operation}", { operation: entry.operation }), message: failureMessage(entry.failure, undefined, entry.retryAt), retry, ...(transient ? { transient } : {}) };
 }
 
 /** Accepts epoch seconds, epoch milliseconds or an ISO timestamp. */

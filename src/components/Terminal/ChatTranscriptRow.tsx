@@ -1,5 +1,5 @@
 import { memo, useCallback, useMemo, type ReactNode } from "react";
-import { guideQuestionLabel } from "@codeterm/chat-core";
+import { guideQuestionLabel, t } from "@codeterm/chat-core";
 import type { InteractiveAnswerHandler, OutboundReportDescriptor } from "@codeterm/chat-ui";
 import { ChatDaySeparator, ChatHighlightRow, MessageBubble, MessageTimeFrame, OutboundReportCard, messageRowTime } from "@codeterm/chat-ui";
 import type { Notification } from "../../lib/types";
@@ -207,7 +207,7 @@ export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySep
           timestamp={messageRowTime(msg, item, origin)?.timestamp}
           deliveryState={deliveryView}
           sourceOrdinal={sourceOrdinal}
-          ariaLabel={guideQuestion ? `Question from the Guide. ${guideQuestion}` : ariaLabel}
+          ariaLabel={guideQuestion ? t("Question from the Guide. {guideQuestion}", { guideQuestion }) : ariaLabel}
           onDelete={onRemove}
           onForkFromHere={canForkRow ? fork : undefined}
           onRevertToHere={turnId && revertible ? revert : undefined}

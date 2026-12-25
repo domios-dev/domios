@@ -2,6 +2,7 @@ export type { ChatOrigin, SlashCommand } from "@codeterm/chat-core";
 import type { ChatOrigin, SlashCommand } from "@codeterm/chat-core";
 import { automationOrigin } from "@codeterm/chat-core";
 import { systemOriginLabel } from "@codeterm/chat-core";
+import { t } from "../i18n";
 
 export interface PrefixMatch {
   origin: ChatOrigin;
@@ -47,7 +48,7 @@ export function framePrefix(attrs: Record<string, string>, body: string, tip?: s
     return {
       origin: {
         kind: "tab",
-        title: attrs.label ?? (mesh ? `Mesh · ${mesh.slice(0, 10)}` : "tab"),
+        title: attrs.label ?? (mesh ? t("Mesh · {id}", { id: mesh.slice(0, 10) }) : t("tab")),
         tabIdShort: attrs.tab ?? "",
         ...(attrs.model ? { model: attrs.model } : {}),
         ...(mesh ? { mesh } : {}),

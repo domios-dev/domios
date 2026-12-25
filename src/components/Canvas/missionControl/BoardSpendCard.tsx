@@ -15,6 +15,7 @@ import {
   type TeamSpend,
 } from "./teamSpend";
 
+// i18n-ignore: exported test constant; UI renders t("last {days} days") below
 export const SPEND_PERIOD_CAPTION = `last ${TEAM_SPEND_DAYS} days`;
 
 const PLAN_SHARES_PREVIEW = 3;

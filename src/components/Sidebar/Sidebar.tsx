@@ -225,7 +225,7 @@ export const Sidebar = memo(function Sidebar({
       createNoticePublisher({ upsertToast })({ kind: "toast", id: `spawn:${workspaceId}`,
         tabId: null,
         workspaceId: workspaceId,
-        title: "Session start failed",
+        title: t("Session start failed"),
         detail: spawnErrorMessage(error),
         severity: "Error" });
     };
@@ -234,7 +234,7 @@ export const Sidebar = memo(function Sidebar({
       const provider = getPlugin(agentId);
       if (IS_WEB) {
         setFolderPicker({
-          title: `Project folder for ${provider?.meta.displayName ?? agentId}`,
+          title: t("Project folder for {provider}", { provider: provider?.meta.displayName ?? agentId }),
           initialPath: workspaceCwd,
           onSelect: (path) => {
             void spawnAgentTab(workspaceId, agentId, path).catch(reportFailure);
@@ -246,7 +246,7 @@ export const Sidebar = memo(function Sidebar({
           folder = await open({
             directory: true,
             multiple: false,
-            title: `Choose project folder for ${provider?.meta.displayName ?? agentId}`,
+            title: t("Choose project folder for {provider}", { provider: provider?.meta.displayName ?? agentId }),
           });
         } catch (err) {
           console.error(`[agent-spawn] folder picker failed:`, err);
@@ -277,7 +277,7 @@ export const Sidebar = memo(function Sidebar({
     } catch (error) {
       createNoticePublisher({ upsertToast })({ kind: "toast", tabId: null,
         workspaceId,
-        title: "Close inventory unavailable",
+        title: t("Close inventory unavailable"),
         detail: error instanceof Error ? error.message : String(error),
         severity: "Error" });
     }
@@ -305,7 +305,7 @@ export const Sidebar = memo(function Sidebar({
     let folder: string | null;
     if (IS_WEB) {
       setFolderPicker({
-        title: "Workspace folder",
+        title: t("Workspace folder"),
         onSelect: async (path) => {
           const basename = path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || "Workspace";
           await createWorkspace(basename, path);
@@ -314,7 +314,7 @@ export const Sidebar = memo(function Sidebar({
       return;
     } else {
       try {
-        folder = await open({ directory: true, multiple: false, title: "Choose workspace folder" });
+        folder = await open({ directory: true, multiple: false, title: t("Choose workspace folder") });
       } catch {
         return;
       }
@@ -481,13 +481,13 @@ export const Sidebar = memo(function Sidebar({
       } catch (error) {
         createNoticePublisher({ upsertToast })({ kind: "toast", tabId: tabId,
           workspaceId: wsId,
-          title: "Close inventory unavailable",
+          title: t("Close inventory unavailable"),
           detail: error instanceof Error ? error.message : String(error),
           severity: "Error" });
         return;
       }
       if (running.length > 0) {
-        setPendingTabClose({ workspaceId: wsId, tabId, title: title || state.tabs[tabId]?.title || "Tab", blueprints: running });
+        setPendingTabClose({ workspaceId: wsId, tabId, title: title || state.tabs[tabId]?.title || t("Tab"), blueprints: running });
         return;
       }
       performCloseTab(wsId, tabId);
@@ -504,7 +504,7 @@ export const Sidebar = memo(function Sidebar({
         id: `tab-close-unavailable:${tabId}`,
         tabId,
         workspaceId: wsId,
-        title: "Tab close unavailable",
+        title: t("Tab close unavailable"),
         detail: `${title || "This tab"} on ${machineNameForPeer(remote.peerId)} cannot be closed while the machine is ${eligibility.reason ?? "offline"}.`,
         severity: "Error",
       });
@@ -521,7 +521,7 @@ export const Sidebar = memo(function Sidebar({
       .filter((tab) => tab.team_id === teamId)
       .map((tab) => ({
         tabId: tab.id,
-        title: tab.title || "Tab",
+        title: tab.title || t("Tab"),
         role: tab.role ?? null,
         roleProfile: tab.role_profile ?? null,
         agentType: tab.agent_type ?? null,
@@ -621,7 +621,7 @@ export const Sidebar = memo(function Sidebar({
       return;
     }
     setFolderPicker({
-      title: `Workspace folder on ${machineName}`,
+      title: t("Workspace folder on {machineName}", { machineName }),
       peerId,
       machineName,
       onSelect: (path) => {
@@ -1162,7 +1162,7 @@ export const Sidebar = memo(function Sidebar({
                   id: `tab-close-unavailable:${pending.tabId}`,
                   tabId: pending.tabId,
                   workspaceId: pending.workspaceId,
-                  title: "Tab close not sent",
+                  title: t("Tab close not sent"),
                   detail: `${pending.title} on ${machineNameForPeer(remote.peerId)} is ${eligibility.reason ?? "offline"}.`,
                   severity: "Error",
                 });

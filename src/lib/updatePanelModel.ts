@@ -1,4 +1,5 @@
 import type { UpdateAvailabilityItem } from "./updateAvailability";
+import { t } from "../i18n";
 
 export const UPDATE_INTENT_KEY = "codeterm.update-all.intent";
 export const CORE_PLUGIN_CHANNEL = "codeterm-core";
@@ -24,10 +25,10 @@ export function updateSourceMessage(error: string): string {
 
 /** Names an availability error key: the app and interface feeds, discovery itself, or a plugin channel. */
 export function updateSourceLabel(key: string): string {
-  if (key === "app") return "App update channel";
-  if (key === "frontend") return "Interface update channel";
-  if (key === "discovery") return "Update discovery";
-  return `${key} plugin channel`;
+  if (key === "app") return t("App update channel");
+  if (key === "frontend") return t("Interface update channel");
+  if (key === "discovery") return t("Update discovery");
+  return t("{key} plugin channel", { key });
 }
 
 export function groupUpdates(items: readonly UpdateItem[]) {

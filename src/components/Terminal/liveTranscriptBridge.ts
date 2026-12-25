@@ -14,6 +14,7 @@ import type {
   Trigger,
 } from "../../lib/transport/liveTranscript";
 import type { ThreadItem } from "./liveTranscriptPassages";
+import { t } from "../../i18n";
 
 export const LIVE_TRANSCRIPT_SLUG = "live-transcript";
 export const LIVE_TRANSCRIPT_HANDLE = "live_transcript";
@@ -236,15 +237,15 @@ export interface TriggerReadinessInput {
 }
 
 export function triggerBlockedReason(input: TriggerReadinessInput): string | null {
-  if (!input.loaded) return "Still loading transcript.";
-  if (input.needsSetup) return "Finish Live Transcript setup before sending.";
-  if (!input.isConfigured) return "Connect a Concierge before sending.";
+  if (!input.loaded) return t("Still loading transcript.");
+  if (input.needsSetup) return t("Finish Live Transcript setup before sending.");
+  if (!input.isConfigured) return t("Connect a Concierge before sending.");
   if (!input.conciergeAttached || input.conciergeStatus !== "ready") {
-    return "Concierge is not ready yet.";
+    return t("Concierge is not ready yet.");
   }
-  if (input.reviewing) return "Concierge is already reviewing.";
-  if (input.busy) return "Wait for the current request to finish.";
-  if (!input.hasUnread && !input.active) return "Nothing new to send.";
+  if (input.reviewing) return t("Concierge is already reviewing.");
+  if (input.busy) return t("Wait for the current request to finish.");
+  if (!input.hasUnread && !input.active) return t("Nothing new to send.");
   return null;
 }
 
@@ -295,13 +296,13 @@ export function extractRawLiveTranscriptError(failure: unknown): string {
 export function classifyLiveTranscriptError(raw: string): ClassifiedLiveTranscriptError {
   const clean = stripApiPathPrefix(raw);
   if (!clean) {
-    return { summary: "Could not reach Domios to send speech.", detail: null };
+    return { summary: t("Could not reach Domios to send speech."), detail: null };
   }
   if (/^failed to fetch$/i.test(clean) || /networkerror|load failed/i.test(clean)) {
-    return { summary: "Could not reach Domios to send speech.", detail: null };
+    return { summary: t("Could not reach Domios to send speech."), detail: null };
   }
   if (/the operation timed out|timeoutError/i.test(clean)) {
-    return { summary: "Request timed out before Concierge responded.", detail: clean };
+    return { summary: t("Request timed out before Concierge responded."), detail: clean };
   }
   if (
     /local concierge request failed|managed runtime wake failed|local concierge endpoint is unavailable|managed runtime startup timed out|managed runtime returned no http endpoint|managed runtime returned a non-http endpoint|managed runtime wake was interrupted|plugin i\/o may have started|runtime_command_busy|runtime_start_busy/i.test(
@@ -309,13 +310,13 @@ export function classifyLiveTranscriptError(raw: string): ClassifiedLiveTranscri
     )
   ) {
     return {
-      summary: "Couldn't reach the local Concierge model.",
+      summary: t("Couldn't reach the local Concierge model."),
       detail: clean,
     };
   }
   if (/local concierge has no chat model/i.test(clean)) {
     return {
-      summary: "No local Concierge model is selected.",
+      summary: t("No local Concierge model is selected."),
       detail: clean,
     };
   }
@@ -325,13 +326,13 @@ export function classifyLiveTranscriptError(raw: string): ClassifiedLiveTranscri
     )
   ) {
     return {
-      summary: "Local Concierge returned an unreadable response.",
+      summary: t("Local Concierge returned an unreadable response."),
       detail: clean,
     };
   }
   if (/transcript dispatch is in progress|transcript delivery is awaiting confirmation/i.test(clean)) {
     return {
-      summary: "Concierge is still finishing the previous request.",
+      summary: t("Concierge is still finishing the previous request."),
       detail: clean,
     };
   }
@@ -341,19 +342,19 @@ export function classifyLiveTranscriptError(raw: string): ClassifiedLiveTranscri
     )
   ) {
     return {
-      summary: "That speech was already handled.",
+      summary: t("That speech was already handled."),
       detail: clean,
     };
   }
   if (/selected transcript range has no speech/i.test(clean)) {
     return {
-      summary: "Nothing new to send.",
+      summary: t("Nothing new to send."),
       detail: null,
     };
   }
   if (clean.length > 100 || /HTTP \d{3}|;\s|error sending request|connection refused|ECONNREFUSED/i.test(clean)) {
     return {
-      summary: "Couldn't deliver speech to Concierge.",
+      summary: t("Couldn't deliver speech to Concierge."),
       detail: clean,
     };
   }
@@ -524,7 +525,7 @@ export function mapSaveBridgePayload(
   const payload = asPayloadObject(rawPayload);
   const text = typeof payload.text === "string" ? payload.text : "";
   if (!text) return null;
-  const title = nonEmptyString(payload.title) ?? "Live Transcript selection";
+  const title = nonEmptyString(payload.title) ?? t("Live Transcript selection");
   return { title, text };
 }
 

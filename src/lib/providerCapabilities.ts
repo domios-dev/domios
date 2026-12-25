@@ -1,4 +1,5 @@
 import {CLAUDE_SLASH_COMMANDS, type SlashCommandSuggestion} from "./slashCommands";
+import { t } from "../i18n";
 export type InitializeCapabilities = import("../../gen/InitializeCapabilities").InitializeCapabilities;
 type WireProbeSnapshot = import("../../gen/ProbeSnapshot").ProbeSnapshot;
 export type ProbeSnapshot = Exclude<WireProbeSnapshot, { status: "unavailable" }> | (Omit<Extract<WireProbeSnapshot, { status: "unavailable" }>, "reason"> & { reason: string });
@@ -18,10 +19,10 @@ export function slashCommandsEqual(a: readonly SlashCommandSuggestion[], b: read
 }
 export function capabilityBadge(snapshot:ProbeSnapshot | null | undefined):string | null {
   if (!snapshot) return null;
-  if (snapshot.status==="pending") return "Harness capabilities pending";
-  if (snapshot.status==="unavailable") return `Provider capabilities unavailable (${snapshot.reason})`;
+  if (snapshot.status==="pending") return t("Harness capabilities pending");
+  if (snapshot.status==="unavailable") return t("Provider capabilities unavailable ({reason})", { reason: snapshot.reason });
   const data=snapshot.data;
   return [data.account?.subscription_type,data.account?.api_provider,
     data.current_permission_mode ? `Mode: ${data.current_permission_mode}` : null,
-    data.fast_mode_state ? `Fast mode: ${data.fast_mode_state}` : null].filter(Boolean).join(" · ") || "Harness capabilities available";
+    data.fast_mode_state ? `Fast mode: ${data.fast_mode_state}` : null].filter(Boolean).join(" · ") || t("Harness capabilities available");
 }

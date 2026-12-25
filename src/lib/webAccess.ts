@@ -158,6 +158,7 @@ export function startWebAccessSetupHelper(
   apiPort: number,
   api: DaemonApiConfig,
 ): Promise<AiHelperSpawned> {
+  // i18n-ignore: helper tab title and description sent to daemon/agent
   return spawnAiHelper({ title: "WebAccess", description: "Set up Web Access", task: withAiHelperContext(serveSetupTask(status, apiPort)) }, api);
 }
 

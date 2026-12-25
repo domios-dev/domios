@@ -10,6 +10,7 @@ import { DropdownMenu } from "../shared/DropdownMenu";
 import { RowMenuButton } from "../shared/RowMenuButton";
 import { cronRowMenu } from "./cronRowMenu";
 import { cronReportTitle } from "./teamRowLabels";
+import { t } from "../../i18n";
 
 export function SidebarResourceRow({ name, state, meta, icon, title, accessibleName, onOpen, actions }: {
   name: string; state: string; meta?: string; icon: ReactNode; title?: string; accessibleName?: string;
@@ -101,7 +102,7 @@ export function SidebarCronRow({
     }}
     actions={menuItems.length > 0 ? <DropdownMenu className="sidebar-team-cron-menu" menuLabel="Cron actions"
       items={menuItems}
-      trigger={<RowMenuButton label={`Cron actions for ${job.name}`} title="Cron actions" />} /> : undefined}
+      trigger={<RowMenuButton label={t("Cron actions for {name}", { name: job.name })} title="Cron actions" />} /> : undefined}
   />;
   if (!runningTab) return row;
   return <>
@@ -112,7 +113,7 @@ export function SidebarCronRow({
         className="sidebar-team-cron-main"
         onClick={runningTab.onOpen}
         aria-label={`Open running cron tab ${runningTab.title}`}
-        title={`Open running cron tab ${runningTab.title}`}
+        title={t("Open running cron tab {title}", { title: runningTab.title })}
       >
         <Bot size={11} aria-hidden="true" />
         <span className="sidebar-team-cron-name">{runningTab.title}</span>

@@ -270,19 +270,20 @@ export function projectMeshMachineRows({
         ? "online"
         : "offline";
     const statusLabel = peer.pending
-      ? "Waiting to pair"
+      ? t("Waiting to pair")
       : row?.connecting
-        ? "Connecting"
+        ? t("Connecting")
         : row && ["endpoint_missing", "endpoint_stale", "waiting"].includes(row.status)
-          ? "Offline"
-          : footer?.status ?? (peer.online ? "Connected" : "Offline");
+          ? t("Offline")
+          : footer?.status ?? (peer.online ? t("Connected") : t("Offline"));
+    const accessLabel = ACCESS_LABELS[peer.access_level];
     const detailLine = peer.pending
-      ? "Pairs when online"
+      ? t("Pairs when online")
       : row?.connecting
         ? row.detail
         : row?.status === "linked" || (!row && peer.online)
-          ? ACCESS_LABELS[peer.access_level] ?? null
-          : peer.reachabilityHint ?? row?.detail ?? (peer.online ? null : "Unreachable");
+          ? (accessLabel ? t(accessLabel) : null)
+          : peer.reachabilityHint ?? row?.detail ?? (peer.online ? null : t("Unreachable"));
     const seen = lastSeenMs(peer.last_seen) ?? lastSeenMs(row?.lastSeenAt);
     const online = !signedOut && !peer.pending && peer.online;
     const canRename = Boolean(row?.target && row.online && peer.online && account?.actions.onRename);

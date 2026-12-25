@@ -1,3 +1,4 @@
+// i18n-ignore-file: dev-only embedder preview fixture
 import type { EmbedderListing, EmbedderStatus } from "./embedderModel";
 
 export const statusFixture = (overrides: Partial<EmbedderStatus> = {}): EmbedderStatus => ({

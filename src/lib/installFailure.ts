@@ -1,4 +1,5 @@
-export const UPDATE_NOT_INSTALLED_TITLE = "The update did not install";
+import { t, msg } from "../i18n";
+export const UPDATE_NOT_INSTALLED_TITLE = msg("The update did not install");
 
 const HOLDER = /([^\\/:;,\r\n]+?) \(PID (\d+)\)/g;
 
@@ -26,7 +27,7 @@ export interface InstallNotice {
 export function installNotice(raw: string): InstallNotice {
   const sameBuild = wireBody(raw)?.kind === "install_same_build";
   return {
-    title: sameBuild ? "Same build" : UPDATE_NOT_INSTALLED_TITLE,
+    title: sameBuild ? t("Same build") : UPDATE_NOT_INSTALLED_TITLE,
     reason: installFailureReason(raw),
     retry: !sameBuild,
   };

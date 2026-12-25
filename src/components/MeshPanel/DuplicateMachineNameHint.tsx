@@ -3,9 +3,10 @@ import { UNKNOWN_MACHINE } from "../../lib/machineIdentity";
 import { useMeshMachineIdentity } from "../../lib/useMeshMachineIdentities";
 import { MachineIdentityPopover, type MachineRename } from "./MachineIdentityEditor";
 import { UnavailableMachineRename } from "./UnavailableMachineRename";
+import { tp } from "../../i18n";
 
 export function sameMachineNameDescription(others: number): string {
-  return `Same name as ${others} ${others === 1 ? "other" : "others"}`;
+  return tp("Same name as {count} other", "Same name as {count} others", others);
 }
 
 export function DuplicateMachineNameHint({ name, others, peerId, rename, className = "" }: {

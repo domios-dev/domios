@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 export const PROMPT_STABLE_MS = 1_500;
 export const STARTUP_TIMEOUT_MS = 90_000;
 
@@ -311,9 +312,9 @@ export function ptyPromptStatusBadge(state: PtyPromptMachineState): {
   switch (state.phase) {
     case "startup_waiting":
     case "mid_session_waiting":
-      return { kind: "waiting", label: "Waiting for you" };
+      return { kind: "waiting", label: t("Waiting for you") };
     case "startup_timeout":
-      return { kind: "failed", label: "Didn't start" };
+      return { kind: "failed", label: t("Didn't start") };
     default:
       return null;
   }
@@ -325,13 +326,13 @@ export function ptyTerminalStripText(
 ): string {
   switch (kind) {
     case "startup_asking":
-      return `${providerName} is asking something: answer here. Chat opens when it's ready.`;
+      return t("{providerName} is asking something: answer here. Chat opens when it's ready.", { providerName });
     case "mid_session_asking":
-      return `${providerName} is asking something: answer here.`;
+      return t("{providerName} is asking something: answer here.", { providerName });
     case "mid_session_ready":
-      return `${providerName} is ready.`;
+      return t("{providerName} is ready.", { providerName });
     case "timeout":
-      return `${providerName} didn't start: no response for 90 seconds.`;
+      return t("{providerName} didn't start: no response for 90 seconds.", { providerName });
   }
 }
 
@@ -339,12 +340,12 @@ export function ptyChatComposerDisabledPlaceholder(state: PtyPromptMachineState)
   switch (state.phase) {
     case "startup_waiting":
       return state.knownPrompt
-        ? `Answer ${state.providerName} above to start chatting`
-        : `Answer ${state.providerName} in the terminal to start chatting`;
+        ? t("Answer {providerName} above to start chatting", { providerName: state.providerName })
+        : t("Answer {providerName} in the terminal to start chatting", { providerName: state.providerName });
     case "mid_session_waiting":
-      return `Answer ${state.providerName} in the terminal to continue`;
+      return t("Answer {providerName} in the terminal to continue", { providerName: state.providerName });
     case "startup_timeout":
-      return `${state.providerName} isn't running`;
+      return t("{providerName} isn't running", { providerName: state.providerName });
     default:
       return null;
   }
@@ -358,7 +359,7 @@ export function formatReceiptTime(atMs: number): string {
 }
 
 export function ptyStartupReceiptText(receipt: PtyStartupReceipt): string {
-  return `${receipt.providerName} started after you answered in the terminal · ${formatReceiptTime(receipt.atMs)}`;
+  return t("{providerName} started after you answered in the terminal · {receiptTime}", { providerName: receipt.providerName, receiptTime: formatReceiptTime(receipt.atMs) });
 }
 
 export function formatRunningDuration(elapsedMs: number): string {

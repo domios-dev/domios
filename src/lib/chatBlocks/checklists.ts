@@ -1,3 +1,4 @@
+import { msg } from "../../i18n";
 import { serializeDsBlock } from "@codeterm/chat-core";
 import type { ChecklistInfo, ChecklistItemAction } from "@codeterm/chat-ui";
 import type { CatalogEntry } from "../../components/Extensions/pluginCatalog";
@@ -33,42 +34,42 @@ export interface ChecklistDefinition {
 
 export const GETTING_STARTED: ChecklistDefinition = {
   id: "getting-started",
-  title: "Getting started",
+  title: msg("Getting started"),
   items: [
     {
       id: "first-agent",
-      label: "Start your first agent",
-      hint: "Open a new agent tab with the harness and model you want.",
+      label: msg("Start your first agent"),
+      hint: msg("Open a new agent tab with the harness and model you want."),
       signal: "agentSpawned",
-      action: { kind: "link", label: "New agent", link: "new-agent" },
+      action: { kind: "link", label: msg("New agent"), link: "new-agent" },
     },
     {
       id: "phone",
-      label: "Connect your phone",
-      hint: "Answer agents from a Telegram bot while you are away.",
+      label: msg("Connect your phone"),
+      hint: msg("Answer agents from a Telegram bot while you are away."),
       signal: "phoneConnected",
-      action: { kind: "block", label: "Show how", source: serializeDsBlock({ kind: "guide", section: "phone" }) },
+      action: { kind: "block", label: msg("Show how"), source: serializeDsBlock({ kind: "guide", section: "phone" }) },
     },
     {
       id: "plugin",
-      label: "Install a plugin",
-      hint: "Plugins let agents use services such as your Telegram or Teams account.",
+      label: msg("Install a plugin"),
+      hint: msg("Plugins let agents use services such as your Telegram or Teams account."),
       signal: "pluginInstalled",
-      action: { kind: "link", label: "Browse plugins", link: "plugins" },
+      action: { kind: "link", label: msg("Browse plugins"), link: "plugins" },
     },
     {
       id: "blueprint",
-      label: "Create a Blueprint",
-      hint: "Ask an agent to automate a recurring job; it appears in Jobs.",
+      label: msg("Create a Blueprint"),
+      hint: msg("Ask an agent to automate a recurring job; it appears in Jobs."),
       signal: "blueprintCreated",
-      action: { kind: "link", label: "Open Jobs", link: "jobs" },
+      action: { kind: "link", label: msg("Open Jobs"), link: "jobs" },
     },
     {
       id: "memory",
-      label: "Save a memory",
-      hint: "Tell an agent “remember …” and every later session can recall it.",
+      label: msg("Save a memory"),
+      hint: msg("Tell an agent “remember …” and every later session can recall it."),
       signal: "memorySaved",
-      action: { kind: "link", label: "Open Memory", link: "memory" },
+      action: { kind: "link", label: msg("Open Memory"), link: "memory" },
     },
   ],
 };

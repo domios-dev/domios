@@ -1,6 +1,7 @@
 import type { RuntimeAskScope, RuntimeSettings, RuntimeServiceTierSelection, RuntimeServiceTier } from "@codeterm/plugin-sdk";
 import type { ProviderDescriptor } from "./types";
 import { reasoningEffortsForModel } from "./newSessionChoice";
+import { t, msg } from "../i18n";
 
 export type PickerCategory = "model" | "effort" | "mode" | "speed";
 export type PickerApplyTarget = { kind: "config"; id: string } | { kind: "session" | "host_approvals" | PickerCategory };
@@ -18,7 +19,7 @@ export interface PickerSection {
 
 const CATEGORIES = new Map<string, PickerCategory>([["model", "model"], ["thought_level", "effort"], ["mode", "mode"]]);
 const ORDER: readonly PickerCategory[] = ["model", "effort", "mode", "speed"];
-const ASK_LABELS: Readonly<Record<RuntimeAskScope, string>> = { outsideWorkspace: "Ask outside workspace" };
+const ASK_LABELS: Readonly<Record<RuntimeAskScope, string>> = { outsideWorkspace: msg("Ask outside workspace") };
 
 /**
  * The tab's host-approval choice, or `undefined` when the control does not apply: the runtime mode or the
@@ -139,39 +140,39 @@ export function pickerSections({ descriptor, controls, model, effort, runtimeMod
     else extras.push(section);
   }
   if (!known.has("model") && descriptor?.available_models.length) known.set("model", {
-    id: "model", label: "Model", category: "model", kind: "select", current: model ?? "",
+    id: "model", label: t("Model"), category: "model", kind: "select", current: model ?? "",
     options: descriptor.available_models.map(value => ({ value: value.id, label: value.display_name, disabled: value.availability === "unavailable" || value.available === false })),
     applyTarget: { kind: "model" },
   });
   const efforts = reasoningEffortsForModel(descriptor, model);
   if (!known.has("effort") && efforts.length) known.set("effort", {
-    id: "effort", label: "Reasoning", category: "effort", kind: "select", current: effort ?? "",
+    id: "effort", label: t("Reasoning"), category: "effort", kind: "select", current: effort ?? "",
     options: efforts.map(value => ({ value: value.id, label: value.display_name })), applyTarget: { kind: "effort" },
   });
   if (!known.has("mode")) {
     if (controls?.modes?.length) known.set("mode", {
-      id: "session-mode", label: "Mode", category: "mode", kind: "select", current: controls.mode ?? "",
+      id: "session-mode", label: t("Mode"), category: "mode", kind: "select", current: controls.mode ?? "",
       options: controls.modes.map(mode => ({ value: mode.id, label: mode.name })), applyTarget: { kind: "session" },
     });
     else if (descriptor?.agent_runtime?.runtimeModes?.length) known.set("mode", {
-      id: "runtime-mode", label: "Runtime mode", category: "mode", kind: "select", current: runtimeMode ?? "",
+      id: "runtime-mode", label: t("Runtime mode"), category: "mode", kind: "select", current: runtimeMode ?? "",
       options: descriptor.agent_runtime.runtimeModes.map(mode => ({ value: mode.id, label: mode.displayName })), applyTarget: { kind: "mode" },
     });
   }
   if (descriptor?.agent_runtime?.serviceTiers?.length) {
     const tiers = (model ? serviceTierAvailability?.[model] : undefined) ?? descriptor.agent_runtime.serviceTiers;
     known.set("speed", {
-      id: "speed", label: "Speed", category: "speed", kind: "select", current: JSON.stringify(serviceTier?.id ?? null),
-      options: [{ value: JSON.stringify(null), label: "Default" }, ...tiers.map(tier => ({ value: JSON.stringify(tier.id), label: tier.name, disabled: Boolean(tier.unavailableReason) }))],
+      id: "speed", label: t("Speed"), category: "speed", kind: "select", current: JSON.stringify(serviceTier?.id ?? null),
+      options: [{ value: JSON.stringify(null), label: t("Default") }, ...tiers.map(tier => ({ value: JSON.stringify(tier.id), label: tier.name, disabled: Boolean(tier.unavailableReason) }))],
       applyTarget: { kind: "speed" },
     });
   }
   const permissions: PickerSection[] = hostApprovals ? [{
-    id: "host-approvals", label: "Permissions", kind: "select", current: hostApprovals,
-    options: [{ value: "ask", label: hostAskScope ? ASK_LABELS[hostAskScope] : "Ask when the agent asks" }, { value: "allow_all", label: "Allow all" }],
+    id: "host-approvals", label: t("Permissions"), kind: "select", current: hostApprovals,
+    options: [{ value: "ask", label: hostAskScope ? ASK_LABELS[hostAskScope] : t("Ask when the agent asks") }, { value: "allow_all", label: t("Allow all") }],
     applyTarget: { kind: "host_approvals" },
   }] : hostFullAccess ? [{
-    id: "host-approvals", label: "Permissions", kind: "select", current: "Full access (host)", options: [],
+    id: "host-approvals", label: t("Permissions"), kind: "select", current: "Full access (host)", options: [],
     applyTarget: { kind: "host_approvals" },
   }] : [];
   return [...ORDER.flatMap(category => known.has(category) ? [known.get(category)!] : []), ...permissions, ...extras];

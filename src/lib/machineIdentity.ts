@@ -1,15 +1,17 @@
+import { msg } from "../i18n";
 import { blendColor, hslToRgb, parseHex, rgbToHsl } from "./colors";
 import { contrastRatio } from "./themeCss";
 
 export const MACHINE_KINDS = {
-  laptop: { label: "Laptop", word: "laptop" },
-  desktop: { label: "Desktop PC", word: "desktop PC" },
-  server: { label: "Server", word: "server" },
+  laptop: { label: msg("Laptop"), word: "laptop" },
+  desktop: { label: msg("Desktop PC"), word: "desktop PC" },
+  server: { label: msg("Server"), word: "server" },
+  // i18n-ignore: proper hardware brand name
   mac: { label: "Mac", word: "Mac" },
-  phone: { label: "Phone or tablet", word: "phone or tablet" },
-  vm: { label: "Virtual machine", word: "virtual machine" },
-  small: { label: "Small device", word: "small device" },
-  other: { label: "Other", word: "machine" },
+  phone: { label: msg("Phone or tablet"), word: "phone or tablet" },
+  vm: { label: msg("Virtual machine"), word: "virtual machine" },
+  small: { label: msg("Small device"), word: "small device" },
+  other: { label: msg("Other"), word: "machine" },
 } as const;
 
 export type MachineKind = keyof typeof MACHINE_KINDS;

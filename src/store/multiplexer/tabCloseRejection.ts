@@ -1,4 +1,5 @@
 import type { Notice } from "../../lib/notices";
+import { t } from "../../i18n";
 
 export type TabCloseRejectionReason = "protected" | "reservation_lost" | "membership_locked" | "unknown";
 
@@ -27,7 +28,7 @@ export function tabCloseRejectionNotice(error: unknown, workspaceId: string, tab
     kind: "toast",
     id: `tab-close-rejected:${tabId}`,
     severity: "Error",
-    title: "Tab was not closed",
+    title: t("Tab was not closed"),
     detail: JSON.stringify({ code: "tab_close_refused", message, ...(raw ? { raw } : {}) }),
     tabId,
     workspaceId,

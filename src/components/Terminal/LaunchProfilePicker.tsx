@@ -45,7 +45,7 @@ export function LaunchProfileSelect({provider, profiles, selected, onSelect, tes
     </span>};
   });
   return <DropdownSelect aria-label="Agent profile" data-testid={testId} options={options} value={selected} onChange={onSelect}
-    placeholder={ids.length ? "Choose a profile" : "No profiles"} disabled={!ids.length || working(profiles.find(entry => entry.id === selected)?.setup)}
+    placeholder={ids.length ? t("Choose a profile") : t("No profiles")} disabled={!ids.length || working(profiles.find(entry => entry.id === selected)?.setup)}
     leading={selected ? <AgentIcon providerId={provider.id} profileId={selected} className="shrink-0 text-[12px]" /> : undefined} />;
 }
 
@@ -61,7 +61,7 @@ export function LaunchProfileModelRow({profile, model, effort, onModel, onEffort
   // Nothing declared yet (or ever): no pills; the agent runs on its own default.
   if (!declared.model && !declared.effort) return null;
   const options = (option: typeof declared.model): DropdownSelectOption[] =>
-    [{value: "", label: "Default"}, ...(option?.options ?? []).map(entry => ({value: entry.value, label: entry.name}))];
+    [{value: "", label: t("Default")}, ...(option?.options ?? []).map(entry => ({value: entry.value, label: entry.name}))];
   return <div className="mt-2 flex items-center gap-2" data-testid="launch-profile-model-row">
     {declared.model && <div className="min-w-0 flex-1">
       <DropdownSelect aria-label="Agent model" data-testid="picker-profile-model" options={options(declared.model)} value={model} onChange={onModel} prefix="Model" />
@@ -133,7 +133,7 @@ export function LaunchProfilePicker({provider, profiles, selected, onSelect, onR
         const current = id === selected;
         const label = profileStateLabel(state, current ? job : state?.setup);
         return <button key={id} type="button" role="radio" aria-checked={current} disabled={busy && !current} onClick={() => choose(id)}
-          title={state ? `Installation: ${state.install}. Authentication: ${state.auth}.` : undefined}
+          title={state ? t("Installation: {install}. Authentication: {auth}.", { install: state.install, auth: state.auth }) : undefined}
           className={`flex min-h-9 w-full items-center gap-2.5 border-b border-[var(--ct-border)] px-3 py-1.5 text-left text-[13px] last:border-b-0 ${current ? "bg-[color-mix(in_srgb,var(--ct-accent)_10%,transparent)]" : "hover:bg-[var(--ct-hover)]"}`}>
           <AgentIcon providerId={provider.id} profileId={id} title={id} className="shrink-0 text-[14px]" />
           <span className="min-w-0 flex-1 truncate text-[var(--ct-fg)]">{id}</span>

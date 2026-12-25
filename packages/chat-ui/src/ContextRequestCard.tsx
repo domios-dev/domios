@@ -4,6 +4,7 @@ import { FileJson } from "lucide-react";
 import { ChevronIcon, PRE_WRAP_CLASS } from "./CodeBlock";
 import { TEXT_WRAP_CLASS } from "./MarkdownBody";
 import { pickUiFontScaleValue } from "./uiFontScale";
+import { t } from "@codeterm/chat-core";
 
 interface ContextRequestCardProps {
   content: string;
@@ -15,7 +16,7 @@ export function ContextRequestCard({ content, fontScale }: ContextRequestCardPro
   const bodyText = pickUiFontScaleValue(fontScale, ["text-xs", "text-sm", "text-base", "text-lg"]);
 
   return (
-    <ExpandableReader label={"Context sent"}>{(fullscreen) => (
+    <ExpandableReader label={t("Context sent")}>{(fullscreen) => (
     <div className="mb-3 w-full max-w-4xl min-w-0 mx-auto">
       <div
         data-testid="chat-context-request-card"

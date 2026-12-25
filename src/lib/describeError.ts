@@ -1,7 +1,7 @@
 import { parseAccountRefusal } from "./accountRefusal";
 import { formatTime } from "./formatters";
 import { parseProviderNotInstalled } from "./providerNotInstalled";
-import { t } from "../i18n";
+import { t, msg } from "../i18n";
 
 export type ErrorAction = "choose-folder" | "retry" | "sign-in" | "check-access" | "choose-smaller-file" | "check-executable" | "start-new-conversation" | "open-terminal";
 export interface ErrorDescription {
@@ -25,7 +25,7 @@ export function isAuthoredCause(input: unknown): boolean {
   return unpack(input).code === AUTHORED_CAUSE;
 }
 
-export const MISSING_CONVERSATION_TITLE = "The agent no longer has this conversation, so it can't continue.";
+export const MISSING_CONVERSATION_TITLE = msg("The agent no longer has this conversation, so it can't continue.");
 
 export function isMissingRuntimeConversation(input: unknown): boolean {
   const {raw, code} = unpack(input);
@@ -52,7 +52,7 @@ export function describeNeighborWakeRefusal(input: unknown): NeighborWakeRefusal
   const matches = (token: string) => code === token || new RegExp(`(?:^|:\\s)${token}:`).test(raw);
   if (matches("neighbor_restore_grant_required")) {
     return {
-      title: "Waiting for neighbor permissions",
+      title: t("Waiting for neighbor permissions"),
       cause: "This concierge waits for its neighbor's permission before it can start.",
       section: "permissions",
       primaryLabel: "Review access",
@@ -61,7 +61,7 @@ export function describeNeighborWakeRefusal(input: unknown): NeighborWakeRefusal
   }
   if (matches("receiver_status_unknown") || matches("receiver_revision_stale")) {
     return {
-      title: "Waiting for Neighbors status",
+      title: t("Waiting for Neighbors status"),
       cause: "This concierge will resume on its own as soon as Neighbors finishes loading.",
       section: null,
       primaryLabel: "Open Neighbors",
@@ -71,7 +71,7 @@ export function describeNeighborWakeRefusal(input: unknown): NeighborWakeRefusal
   }
   if (matches("receiving_elsewhere") || matches("receiver_elsewhere") || matches("not_receiver")) {
     return {
-      title: "Receiving on another machine",
+      title: t("Receiving on another machine"),
       cause: "This friend's concierge is assigned to another machine. Switch receiving to this machine in Neighbors to run it here.",
       section: "concierge",
       primaryLabel: "Open Neighbors",
@@ -80,7 +80,7 @@ export function describeNeighborWakeRefusal(input: unknown): NeighborWakeRefusal
   }
   if (matches("receiver_not_chosen")) {
     return {
-      title: "No machine is receiving this friend",
+      title: t("No machine is receiving this friend"),
       cause: "Choose this machine to receive this friend in Neighbors before starting the concierge.",
       section: "concierge",
       primaryLabel: "Open Neighbors",
@@ -89,7 +89,7 @@ export function describeNeighborWakeRefusal(input: unknown): NeighborWakeRefusal
   }
   if (matches("neighbors_disabled")) {
     return {
-      title: "Neighbors is turned off",
+      title: t("Neighbors is turned off"),
       cause: "Turn Neighbors back on in settings to resume this concierge.",
       section: null,
       primaryLabel: "Open Neighbors",
@@ -98,7 +98,7 @@ export function describeNeighborWakeRefusal(input: unknown): NeighborWakeRefusal
   }
   if (matches("friends_locked")) {
     return {
-      title: "Neighbors channel is unavailable",
+      title: t("Neighbors channel is unavailable"),
       cause: "Check your Neighbors plan to resume this concierge.",
       section: null,
       primaryLabel: "Open Neighbors",
@@ -107,7 +107,7 @@ export function describeNeighborWakeRefusal(input: unknown): NeighborWakeRefusal
   }
   if (matches("session_revoked")) {
     return {
-      title: "Signed out of Domios",
+      title: t("Signed out of Domios"),
       cause: "Sign in to your Domios account, then try again to resume this concierge.",
       section: null,
       primaryLabel: "Open Neighbors",
@@ -202,8 +202,8 @@ function parseJsonObject(text: string): Record<string, unknown> | null {
   try { return record(JSON.parse(text.slice(start))); } catch { return null; }
 }
 
-const TERMINAL_PROMPT_TITLE = "Waiting for an answer in the terminal";
-const TERMINAL_AUTH_TITLE = "Sign-in needed in the terminal";
+const TERMINAL_PROMPT_TITLE = msg("Waiting for an answer in the terminal");
+const TERMINAL_AUTH_TITLE = msg("Sign-in needed in the terminal");
 const ALIVE_AWAITING_INSPECTION_CAUSE = "The agent did not finish starting; its terminal may be asking a question. Open the terminal to answer it.";
 const GENERIC_TERMINAL_PROMPT_CAUSE = "The agent is waiting for an answer in its terminal. Open the terminal to answer it.";
 const TERMINAL_AUTH_CAUSE = "The agent is waiting for sign-in in its terminal. Open the terminal to continue.";
@@ -293,11 +293,11 @@ export function findMissingFolderFailure(inputs: readonly unknown[], fallbackPat
 export function describeRuntimeConnectionError(input: unknown): ErrorDescription {
   const {raw, code, reported: message} = unpack(input);
   const agent = raw.match(NODE_NOT_DOWNLOADED)?.[1];
-  if (agent) return { title: `${agent} needs Node.js, and it could not be downloaded. Check your internet connection, then try again.`, cause: "", actions: ["retry"], raw };
+  if (agent) return { title: t("{agent} needs Node.js, and it could not be downloaded. Check your internet connection, then try again.", { agent }), cause: "", actions: ["retry"], raw };
   const blocked = raw.match(NODE_BLOCKED)?.[1];
-  if (blocked) return { title: `${blocked} needs Node.js, and the copy Domios downloaded did not start. ${NODE_BLOCKED_NEXT}`, cause: "", actions: ["retry"], raw };
+  if (blocked) return { title: t("{blocked} needs Node.js, and the copy Domios downloaded did not start. {nODE_BLOCKED_NEXT}", { blocked, nODE_BLOCKED_NEXT }), cause: "", actions: ["retry"], raw };
   const unsupported = raw.match(NODE_UNSUPPORTED)?.[1];
-  if (unsupported) return { title: `${unsupported}. Install Node.js, then try again.`, cause: "", actions: ["retry"], raw };
+  if (unsupported) return { title: t("{unsupported}. Install Node.js, then try again.", { unsupported }), cause: "", actions: ["retry"], raw };
   const summaries: Record<string, string> = {
     provider_refused: "The agent refused this operation.",
     authentication_required: "Sign in to continue.",
@@ -307,7 +307,7 @@ export function describeRuntimeConnectionError(input: unknown): ErrorDescription
     session_store_unavailable: "The recorded session store for this conversation is unavailable.",
     deadline: "The agent did not respond in time.",
   };
-  const summary = Object.prototype.hasOwnProperty.call(summaries, code) ? summaries[code] : "The connection to the agent could not be completed.";
+  const summary = Object.prototype.hasOwnProperty.call(summaries, code) ? summaries[code] : t("The connection to the agent could not be completed.");
   const reported = code && message ? message.trim() : "";
   const title = reported && !/https?:\/\/|\/api\/|\bHTTP\s+\d{3}\b|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}/i.test(reported)
     && reported.length <= 512 && !reported.toLowerCase().replace(/[^a-z0-9]/g, "").includes(code.toLowerCase().replace(/[^a-z0-9]/g, "")) ? reported : summary;
@@ -426,20 +426,20 @@ export function describeError(input: unknown, context: ErrorContext = {}): Error
       tab_busy_sending_message: "A message is being sent.",
       tab_busy_awaiting_answer: "It is waiting for your answer.",
     } as Record<string, string>)[reason] ?? "The agent is working.";
-    return { title: "This tab can't sleep yet", cause: busyCause, actions: [], raw: "" };
+    return { title: t("This tab can't sleep yet"), cause: busyCause, actions: [], raw: "" };
   }
-  if (kind === "protected_tab") return { title: "Pinned tabs stay awake", cause: "", actions: [], raw: "" };
-  if (kind === "already_asleep") return { title: "This tab is already asleep", cause: "", actions: [], raw: "" };
-  if (kind === "not_agent_tab") return { title: "This tab can't sleep", cause: "Only agent tabs can sleep.", actions: [], raw: "" };
+  if (kind === "protected_tab") return { title: t("Pinned tabs stay awake"), cause: "", actions: [], raw: "" };
+  if (kind === "already_asleep") return { title: t("This tab is already asleep"), cause: "", actions: [], raw: "" };
+  if (kind === "not_agent_tab") return { title: t("This tab can't sleep"), cause: "Only agent tabs can sleep.", actions: [], raw: "" };
   if (kind === "lifecycle_conflict" && context.operation === "putting this tab to sleep") {
-    return { title: "This tab can't sleep yet", cause: "The tab is changing state.", actions: [], raw: "" };
+    return { title: t("This tab can't sleep yet"), cause: "The tab is changing state.", actions: [], raw: "" };
   }
   if (kind === "reorder_failed") return result("Could not save the new order", message || "Refresh the workspace and try again.", ["retry"]);
   if (kind === "tab_rename_failed") return result("Could not rename the tab", message || "The previous name was restored. Try again.", ["retry"]);
   if (kind === "tab_close_refused") return result(message || "The close was refused.", "The tab stays open.", []);
   if (kind === "team_close_refused") {
     return {
-      title: message || "The close was refused.",
+      title: message || t("The close was refused."),
       cause: cause || "The Team stays open.",
       actions: [],
       raw: detailRaw ?? details,
@@ -447,7 +447,7 @@ export function describeError(input: unknown, context: ErrorContext = {}): Error
   }
   if (kind === "workspace_close_refused") {
     return {
-      title: message || "The close was refused.",
+      title: message || t("The close was refused."),
       cause: cause || "The workspace stays open.",
       actions: [],
       raw: detailRaw ?? details,

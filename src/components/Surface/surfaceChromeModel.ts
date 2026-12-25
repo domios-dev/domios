@@ -14,6 +14,7 @@ import {
   type PopoverAnchor,
 } from "../shared/areaAsk/areaAskModel";
 import type { PageRect } from "./streamModel";
+import { t } from "../../i18n";
 
 export {
   ASK_POPOVER_SIZE,
@@ -121,13 +122,13 @@ export function surfaceLabel(owner: string, title: string): string {
 
 export function liveViewLabel(label: string, pageTitle?: string): string {
   const page = pageTitle?.trim();
-  return page ? `Live view of ${label}, ${page}` : `Live view of ${label}`;
+  return page ? t("Live view of {label}, {page}", { label, page }) : t("Live view of {label}", { label });
 }
 
 export function needsHumanNotice(state: SurfaceState): string | null {
   if (!isNeedsHuman(state.needsHuman)) return null;
   const owner = state.owner.trim() || "The agent";
-  return `${owner} needs you: ${NEEDS_HUMAN_TEXT[state.needsHuman]}`;
+  return t("{owner} needs you: {value}", { owner, value: NEEDS_HUMAN_TEXT[state.needsHuman] });
 }
 
 function enabledWhen(when: ToolbarWhen | undefined, interactive: boolean): boolean {
@@ -137,9 +138,9 @@ function enabledWhen(when: ToolbarWhen | undefined, interactive: boolean): boole
 export function profileOptions(state: SurfaceState): { options: SelectOption[]; value: string; locked: boolean } {
   const names = (state.profiles ?? []).filter((name) => name && name !== CLEAN_PROFILE);
   const options = [
-    { value: CLEAN_PROFILE, label: "Clean profile" },
+    { value: CLEAN_PROFILE, label: t("Clean profile") },
     ...names.map((name) => ({ value: name, label: name })),
-    { value: NEW_PROFILE_OPTION, label: "Add profile" },
+    { value: NEW_PROFILE_OPTION, label: t("Add profile") },
   ];
   const locked = state.profile === ATTACHED_PROFILE;
   const current = state.profile && !locked ? state.profile : CLEAN_PROFILE;
@@ -181,7 +182,7 @@ export function canOpenExternally(url: string | undefined): boolean {
 }
 
 function openExternalItem(context: ToolbarContext): ResolvedToolbarItem {
-  return { id: CHROME_ITEM.openExternal, kind: "button", label: "Open in browser", icon: "external-link", disabled: !canOpenExternally(context.state.url) };
+  return { id: CHROME_ITEM.openExternal, kind: "button", label: t("Open in browser"), icon: "external-link", disabled: !canOpenExternally(context.state.url) };
 }
 
 // Pick and snip are owner annotations, never page input, so neither waits for Take control.
@@ -199,10 +200,10 @@ export function resolveToolbar(spec: SurfaceChromeSpec, context: ToolbarContext)
   }
   if (external) navigation.push(external);
   const chrome: ResolvedToolbarItem[] = [];
-  if (spec.pointAndAsk) chrome.push({ id: CHROME_ITEM.pick, kind: "toggle", label: "Pick element", icon: "crosshair", pressed: context.picking, disabled: false });
-  if (spec.snip) chrome.push({ id: CHROME_ITEM.snip, kind: "toggle", label: "Snip and ask", icon: "camera", pressed: context.snipping ?? false, disabled: context.busy?.has(CHROME_ITEM.snip) ?? false });
+  if (spec.pointAndAsk) chrome.push({ id: CHROME_ITEM.pick, kind: "toggle", label: t("Pick element"), icon: "crosshair", pressed: context.picking, disabled: false });
+  if (spec.snip) chrome.push({ id: CHROME_ITEM.snip, kind: "toggle", label: t("Snip and ask"), icon: "camera", pressed: context.snipping ?? false, disabled: context.busy?.has(CHROME_ITEM.snip) ?? false });
   const takeControl: ResolvedToolbarItem[] = spec.takeControl
-    ? (context.interactive ? [{ id: CHROME_ITEM.takeControl, kind: "toggle", label: "You're in control · Give back", pressed: true, disabled: false }] : [])
+    ? (context.interactive ? [{ id: CHROME_ITEM.takeControl, kind: "toggle", label: t("You're in control · Give back"), pressed: true, disabled: false }] : [])
     : [];
   return [...navigation, ...chrome, ...selects, ...takeControl];
 }
@@ -225,16 +226,16 @@ export function selectChoice(item: Pick<ToolbarItemSpec, "source">, value: strin
 
 export function validateProfileName(name: string): string | null {
   const value = name.trim();
-  if (!value) return "Enter a profile name";
-  if (value.length > PROFILE_NAME_MAX) return `Use at most ${PROFILE_NAME_MAX} characters`;
-  if (!PROFILE_NAME.test(value)) return "Use letters, digits, - or _";
+  if (!value) return t("Enter a profile name");
+  if (value.length > PROFILE_NAME_MAX) return t("Use at most {pROFILE_NAME_MAX} characters", { pROFILE_NAME_MAX });
+  if (!PROFILE_NAME.test(value)) return t("Use letters, digits, - or _");
   const lower = value.toLowerCase();
-  if (lower === CLEAN_PROFILE || lower === ATTACHED_PROFILE) return `"${value}" is reserved`;
+  if (lower === CLEAN_PROFILE || lower === ATTACHED_PROFILE) return t("\"{value}\" is reserved", { value });
   return null;
 }
 
 export function profileSwitchedNotice(current: string | null | undefined): string {
-  return current && current !== CLEAN_PROFILE ? `Using profile ${current}` : "Using a clean profile";
+  return current && current !== CLEAN_PROFILE ? t("Using profile {current}", { current }) : t("Using a clean profile");
 }
 
 export function withOwner(state: SurfaceState, ownerName: string | null | undefined): SurfaceState {
@@ -249,13 +250,13 @@ export function addressSubmission(raw: string): string | null {
 
 export function canvasHint(interactive: boolean, picking: boolean, snipping = false): string {
   if (snipping) return SNIP_HINT;
-  if (picking) return "Click an element to ask about it. Escape cancels.";
-  if (interactive) return "You are in control. Shift+Escape gives control back.";
-  return "Click, type, or scroll to take control.";
+  if (picking) return t("Click an element to ask about it. Escape cancels.");
+  if (interactive) return t("You are in control. Shift+Escape gives control back.");
+  return t("Click, type, or scroll to take control.");
 }
 
 export function blockedNotice(owner: string): string {
-  return `Press Take control to interact alongside ${owner}.`;
+  return t("Press Take control to interact alongside {owner}.", { owner });
 }
 
 export function failureNotice(action: string, error: unknown): string {
@@ -267,7 +268,7 @@ export function failureNotice(action: string, error: unknown): string {
 export function navigationFailureNotice(target: string | undefined, error: unknown): string | null {
   const reason = error instanceof Error ? error.message : String(error);
   if (/net::ERR_/.test(reason)) return null;
-  return target ? `Could not open ${target}` : "Navigation failed";
+  return target ? t("Could not open {target}", { target }) : t("Navigation failed");
 }
 
 export type AskIntent = "question" | "change" | "bug";
@@ -379,5 +380,5 @@ export function snipContext(rect: PageRect, state: Pick<SurfaceState, "title" | 
 }
 
 export function sentNotice(owner: string): string {
-  return `Sent to ${owner}`;
+  return t("Sent to {owner}", { owner });
 }

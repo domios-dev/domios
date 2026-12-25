@@ -2,6 +2,7 @@ import { DEFAULT_APPEARANCE, PALETTE_CONTROLS, TERMINAL_COLOURS, type Appearance
 import { effectiveWallpaper, FILLS, PALETTES, wallpaperSummary } from "../../lib/chatWallpaper";
 import { presetThemeName } from "../../lib/machineIdentity";
 import type { ThemeConfig } from "../../lib/types";
+import { t } from "../../i18n";
 
 const colourControls = [...PALETTE_CONTROLS, ...TERMINAL_COLOURS.map(key => ({ key, label: key.replaceAll("_", " ") }))];
 const shapeLabels: Record<string, string> = {
@@ -22,7 +23,7 @@ export interface AppearanceLabChange {
 export type AppearanceLabCategory = "presets" | "palette" | "wallpaper" | "shape" | "text";
 
 function valueLabel(value: unknown): string {
-  if (value == null) return "Default";
+  if (value == null) return t("Default");
   if (typeof value === "number") return value.toFixed(2);
   return String(value);
 }
@@ -86,9 +87,9 @@ export function appearanceLabChanges(current: AppearanceLook, draft: AppearanceL
     };
     const percent = (value: unknown) => value == null ? "Default" : `${Math.round(Number(value) * 100)}%`;
     for (const { key, label, unit } of [
-      { key: "opacity", label: "Wallpaper intensity", unit: "%" },
-      { key: "scale", label: "Wallpaper scale", unit: " px" },
-      { key: "rotation", label: "Wallpaper rotation", unit: "°" },
+      { key: "opacity", label: t("Wallpaper intensity"), unit: "%" },
+      { key: "scale", label: t("Wallpaper scale"), unit: " px" },
+      { key: "rotation", label: t("Wallpaper rotation"), unit: "°" },
     ] as const) {
       add("wallpaper", label, before.background[key], after.background[key], look => updateWallpaper(look, {
         background: { ...look.wallpaper?.background ?? after.background, [key]: before.background[key] },
@@ -120,7 +121,7 @@ export function appearanceLabChanges(current: AppearanceLook, draft: AppearanceL
   if (changes.length === firstWallpaperChange) {
     changes.push({
       category: "wallpaper",
-      label: "Wallpaper",
+      label: t("Wallpaper"),
       before: current.wallpaper ? wallpaperSummary(current.theme, current.wallpaper) : "Theme wallpaper",
       after: draft.wallpaper ? wallpaperSummary(draft.theme, draft.wallpaper)
         : after.background.pattern === "none" && !after.background.gradient ? "None" : "Theme wallpaper",

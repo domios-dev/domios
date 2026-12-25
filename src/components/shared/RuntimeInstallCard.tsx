@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Button } from "./Button";
 import { BusyState } from "./BusyState";
+import { t } from "../../i18n";
 
 /** What a "missing → one-click install" card shows. */
 export type RuntimeInstallView =
@@ -68,7 +69,7 @@ export function RuntimeInstallCard({ icon, label, title, why, thing, installSupp
           {STEPS.map(([step, stepLabel]) => <li key={step} aria-current={view.phase === step ? "step" : undefined}
             className={view.phase === step ? "font-semibold text-[var(--ct-fg)]" : "text-[var(--ct-muted-fg)]"}>{stepLabel}</li>)}
         </ol>
-        <BusyState inline label={`Installing ${thing}…`} className="text-[12.5px] text-[var(--ct-muted-fg)]" />
+        <BusyState inline label={t("Installing {thing}…", { thing })} className="text-[12.5px] text-[var(--ct-muted-fg)]" />
         {(onCancel || (view.outputTabId && onShowOutput)) && <div className="flex items-center gap-3">
           {view.outputTabId && onShowOutput && <button type="button" className={QUIET} onClick={() => onShowOutput(view.outputTabId!)}>Show output</button>}
           {onCancel && <button type="button" data-testid={`${testId}-cancel`} className={QUIET} onClick={onCancel}>Cancel</button>}

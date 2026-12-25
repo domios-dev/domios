@@ -4,6 +4,7 @@ import type { BlueprintSnapshot } from "../../components/Automation/types";
 import { describeSchedule, formatFuture, timeAgo } from "../formatters";
 import type { CronJob, CronRunStatus } from "../types";
 import type { JobsSnapshot } from "./jobsBlockStore";
+import { t, msg } from "../../i18n";
 
 export type ResolvedJob =
   | { kind: "cron"; cron: CronJob }
@@ -32,10 +33,10 @@ export function resolveJob(snapshot: JobsSnapshot, ref: string): ResolvedJob | n
 
 const RUN_RESULT: Record<CronRunStatus, { label: string; tone: ChatBlockTone } | null> = {
   Running: null,
-  AwaitingOwnerPrompt: { label: "Waiting for the owner", tone: "warn" },
-  Success: { label: "Succeeded", tone: "ok" },
-  Failed: { label: "Failed", tone: "warn" },
-  Cancelled: { label: "Cancelled", tone: "muted" },
+  AwaitingOwnerPrompt: { label: msg("Waiting for the owner"), tone: "warn" },
+  Success: { label: msg("Succeeded"), tone: "ok" },
+  Failed: { label: msg("Failed"), tone: "warn" },
+  Cancelled: { label: msg("Cancelled"), tone: "muted" },
 };
 
 export function cronBlockInfo(cron: CronJob, now = Date.now()): JobBlockInfo {
@@ -64,8 +65,8 @@ export function blueprintBlockInfo(entry: Extract<ResolvedJob, { kind: "blueprin
   const { snapshot, job } = entry;
   const result = snapshot.result?.state;
   const at = snapshot.last_event_at_ms;
-  const lastResult = result === "delivered" ? { label: "Delivered", tone: "ok" as const }
-    : result === "failed" ? { label: snapshot.result?.reason ? `Failed: ${snapshot.result.reason}` : "Failed", tone: "warn" as const }
+  const lastResult = result === "delivered" ? { label: t("Delivered"), tone: "ok" as const }
+    : result === "failed" ? { label: snapshot.result?.reason ? t("Failed: {reason}", { reason: snapshot.result.reason }) : t("Failed"), tone: "warn" as const }
     : null;
   return {
     id: snapshot.id,

@@ -16,6 +16,7 @@ import {
   shortSha,
   type ReportTaskOutcome,
 } from "./reportOutcome";
+import { t } from "@codeterm/chat-core";
 
 /** One accepted report as its sender sees it. Every field is truth the daemon
  *  already decided for this `reportId`; nothing here is read off a screen. */
@@ -69,10 +70,10 @@ export function OutboundReportCard({ report, onFocusTab, onOpenPlan, resolvePlan
       status={failed ? "error" : "success"}
       expanded={expanded}
       onToggle={() => setExpanded((previous) => !previous)}
-      title={taskReport ? `Report to ${recipient}` : `Update to ${recipient}`}
-      summary={report.task ?? "status update"}
+      title={taskReport ? t("Report to {recipient}", { recipient }) : t("Update to {recipient}", { recipient })}
+      summary={report.task ?? t("status update")}
       presentationSummary={<ReportTaskSummary task={report.task} resolvePlanRef={resolvePlanRef} />}
-      visual={{ glyph: Send, color: "var(--ct-magenta)", label: taskReport ? "report" : "update" }}
+      visual={{ glyph: Send, color: "var(--ct-magenta)", label: taskReport ? t("report") : t("update") }}
       chips={chips}
       onFocusTab={onFocusTab}
       disclosureLabel={taskReport ? "report Details" : "update Details"}

@@ -1,5 +1,5 @@
 import { plainModelId } from "../../../lib/agentModelName";
-import { t, tp } from "../../../i18n";
+import { msg, t, tp } from "../../../i18n";
 import type { PlanSectionView as Section } from "../planProjection";
 import type { PlanView as Plan, PlanTaskView as Task } from "../planProjection";
 import { RichMarkdown } from "@codeterm/chat-ui/MarkdownBody";
@@ -313,7 +313,7 @@ function sectionTaskGlyph(linked: Task[]): "done" | "progress" | "uncovered" {
   return "progress";
 }
 
-const GLYPH_TITLE = { done: "All tasks done", progress: "Tasks in progress", uncovered: "No tasks yet" } as const;
+const GLYPH_TITLE = { done: msg("All tasks done"), progress: msg("Tasks in progress"), uncovered: msg("No tasks yet") } as const;
 
 interface RelationContext {
   variant: "plan" | "spec";

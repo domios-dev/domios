@@ -65,6 +65,7 @@ import { useWorkspaceAppWindowMode } from "./workspaceAppWindowStore";
 import "./appWindowMotion.css";
 import "./workspaceApps.css";
 import "./scopedAppsSidebar.css";
+import { t } from "../../i18n";
 
 const APPS_DISCLOSURE_STORAGE_KEY = "codeterm.sidebar.apps-disclosures.v1";
 const MAX_STORED_SCOPES = 64;
@@ -258,13 +259,13 @@ function ScopedAppRow({
         <div className="scoped-app-row-menu">
           <DropdownMenu
             items={menuItems}
-            menuLabel={`App actions for ${item.title}`}
+            menuLabel={t("App actions for {title}", { title: item.title })}
             placement="bottom-end"
             contextMenuTargetRef={rowRef}
             onOpenChange={setMenuOpen}
             trigger={
               <RowMenuButton
-                label={`App actions for ${item.title}`}
+                label={t("App actions for {title}", { title: item.title })}
                 title="App actions"
                 touchMode={touchMode}
               />
@@ -548,7 +549,7 @@ export function ScopedAppsSidebarSection({
           kind: "toast",
           severity: "Error",
           id: `workspace-app-launch:${slug}`,
-          title: `Couldn't launch ${item.title}.`,
+          title: t("Couldn't launch {title}.", { title: item.title }),
           detail: error instanceof Error ? error.message || error.name : String(error ?? "Unknown error"),
         });
       }

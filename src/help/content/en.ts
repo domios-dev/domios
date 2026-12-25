@@ -1,3 +1,4 @@
+// i18n-ignore-file: English locale source for long-form Help guide (getHelpContent)
 import type { HelpLocaleContent } from "../types";
 
 export const enHelpContent: HelpLocaleContent = {

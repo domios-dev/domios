@@ -1,12 +1,11 @@
-import {
-  commandArgvStart,
+import { msg } from "../../i18n";
+import { commandArgvStart,
   commandBasename,
   parseShellComposition,
   unwrapShellLauncher,
   type NormalizedChatMessage,
   type ShellDialect,
-  type ShellSegment,
-} from "@codeterm/chat-core";
+  type ShellSegment, t } from "@codeterm/chat-core";
 import { chatLiveOperationFullLabel } from "./chatTranscriptActivity";
 
 export interface ChatLiveTailPresentation {
@@ -20,7 +19,7 @@ const MAX_QUERY_CHARS = 32;
 const MAX_PARSE_CHARS = 16_384;
 const MAX_PARSE_ARGV = 256;
 const MAX_ACTIONS = 32;
-const FALLBACK_COMMAND_LABEL = "Running command";
+const FALLBACK_COMMAND_LABEL = msg("Running command");
 
 const POSIX_SHELLS = new Set(["bash", "sh", "zsh", "dash", "ksh"]);
 const POWERSHELL_SHELLS = new Set(["pwsh", "powershell"]);
@@ -354,10 +353,10 @@ function formatSearchTokens(exeLower: string, tokens: readonly string[]): string
 function formatSearchLabel(rawQuery: unknown, rawPath: unknown): string {
   const query = safeSearchQuery(rawQuery);
   const path = safeShortPath(rawPath);
-  if (query && path) return `Searching for ${query} in ${path}`;
-  if (query) return `Searching for ${query}`;
-  if (path) return `Searching in ${path}`;
-  return "Searching";
+  if (query && path) return t("Searching for {query} in {path}", { query, path });
+  if (query) return t("Searching for {query}", { query });
+  if (path) return t("Searching in {path}", { path });
+  return t("Searching");
 }
 
 function formatListTokens(exeLower: string, tokens: readonly string[]): string {
@@ -598,12 +597,20 @@ function formatStructuredActions(
   const actions = rawActions.slice(0, MAX_ACTIONS).map(asRecord);
   if (actions.every((action) => action.type === "read")) {
     const names = uniqueStrings(actions.map((action) => safeBasename(action.name) ?? safeBasename(action.path)));
-    const label = names.length ? `Reading ${names[0]}${names.length > 1 ? ` +${names.length - 1}` : ""}` : "Reading files";
+    const label = names.length > 1
+      ? t("Reading {name} +{more}", { name: names[0], more: names.length - 1 })
+      : names.length === 1
+        ? t("Reading {name}", { name: names[0] })
+        : t("Reading files");
     return { label: clip(label), structured: true };
   }
   if (actions.every((action) => action.type === "listFiles")) {
     const paths = uniqueStrings(actions.map((action) => safeShortPath(action.path)));
-    const label = paths.length ? `Listing ${paths[0]}${paths.length > 1 ? ` +${paths.length - 1}` : ""}` : "Listing files";
+    const label = paths.length > 1
+      ? t("Listing {path} +{more}", { path: paths[0], more: paths.length - 1 })
+      : paths.length === 1
+        ? t("Listing {path}", { path: paths[0] })
+        : t("Listing files");
     return { label: clip(label), structured: true };
   }
   if (actions.every((action) => action.type === "search" || action.type === "listFiles")) {
@@ -614,7 +621,7 @@ function formatStructuredActions(
       }
       return formatSearchLabel(action.query, action.path);
     }));
-    const label = labels.length ? `${labels[0]}${labels.length > 1 ? ` +${labels.length - 1}` : ""}` : "Searching";
+    const label = labels.length ? `${labels[0]}${labels.length > 1 ? ` +${labels.length - 1}` : ""}` : t("Searching");
     return { label: clip(label), structured: true };
   }
   const labels = uniqueStrings(actions.map((action) => {
@@ -648,7 +655,7 @@ function projectedNonCommandKindLabel(message: NormalizedChatMessage, rawCommand
     const cleanTitle = meaningfulHumanSummary(title, rawCommand);
     if (cleanTitle) return clip(cleanTitle);
     const file = safeBasename(message.toolSummary);
-    return file ? clip(`Reading ${file}`) : "Reading files";
+    return file ? clip(`Reading ${file}`) : t("Reading files");
   }
   if (message.toolKind === "search") {
     if (/^search\s+/i.test(title)) {
@@ -658,13 +665,13 @@ function projectedNonCommandKindLabel(message: NormalizedChatMessage, rawCommand
     const cleanTitle = meaningfulHumanSummary(title, rawCommand);
     if (cleanTitle) return clip(cleanTitle);
     const query = safeSearchQuery(message.toolSummary);
-    return query ? clip(`Searching for ${query}`) : "Searching";
+    return query ? clip(`Searching for ${query}`) : t("Searching");
   }
   return null;
 }
 
 export function chatLiveTailAriaLabel(label: string): string {
-  return GERUND_PREFIX.test(label) ? `Still ${label[0].toLowerCase()}${label.slice(1)}` : `Still running ${label}`;
+  return GERUND_PREFIX.test(label) ? t("Still {lowerCase}{slice}", { lowerCase: label[0].toLowerCase(), slice: label.slice(1) }) : t("Still running {label}", { label });
 }
 
 export function chatLiveTailPresentation(message: NormalizedChatMessage): ChatLiveTailPresentation {

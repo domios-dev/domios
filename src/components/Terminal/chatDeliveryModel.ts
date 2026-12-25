@@ -17,6 +17,7 @@ import {
   MAX_AUTO_RESEND_ATTEMPTS,
   resolveAutoResendTarget,
 } from "./chatAutoResendModel";
+import { t } from "../../i18n";
 
 export type DeliveryState = "sending" | "written" | "queued" | "uncertain" | "delivered" | "failed";
 export interface DeliveryDraft {
@@ -56,7 +57,7 @@ export type DeliverySend = ChatSend & { target?: ChatSendTarget; localAttempt?: 
 export function chatSendFailureReason(reason?: unknown): string {
   const message = typeof reason === "string" ? reason
     : reason && typeof reason === "object" && "message" in reason && typeof reason.message === "string" ? reason.message : "";
-  return message.trim().slice(0, 4096) || "Message was not sent; the failure reason is unavailable.";
+  return message.trim().slice(0, 4096) || t("Message was not sent; the failure reason is unavailable.");
 }
 
 export function deliveryError(send: DeliverySend): string | null | undefined {

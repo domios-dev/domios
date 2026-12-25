@@ -1,3 +1,4 @@
+// i18n-ignore-file: dev-only card metadata fixture
 import { TaskStatus } from "./types";
 import type { Plan } from "./types";
 import type { Tab } from "../../lib/types";

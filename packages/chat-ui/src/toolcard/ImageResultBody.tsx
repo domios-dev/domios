@@ -6,6 +6,7 @@ import { MediaLoading, MediaUnavailable, useMediaReveal } from "../media/MediaPl
 import { resultImageBox } from "../media/mediaSizeModel";
 import { rememberMediaSize, useShownSize, type useMediaSize } from "../media/mediaSizeStore";
 import { useLocalArtifactTabId } from "../LocalArtifactScope";
+import { t } from "@codeterm/chat-core";
 
 const FOOTER_ACTION = "ct-liquid-interactive inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11px] hover:bg-[var(--ct-surface)] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ct-accent)]";
 
@@ -93,7 +94,7 @@ export function ImageResultBody({ src, failed, sized, onBroken, path, localPath,
       <figcaption className="flex min-w-0 items-center gap-1 border-t py-1 pl-2.5 pr-1" style={{ borderColor: "var(--ct-border)", background: "var(--ct-surface)" }}>
         <span data-field="path" className="min-w-0 flex-1 truncate font-mono text-[11px]" style={{ color: "var(--ct-muted-fg)" }} title={path}>{path}</span>
         <CopyPathButton path={path} />
-        <button type="button" className={FOOTER_ACTION} style={{ color: "var(--ct-muted-fg)" }} aria-label={`Reveal ${name}`} title={canReveal ? "Reveal in file manager" : REVEAL_UNAVAILABLE} disabled={!canReveal} onClick={() => revealLocalFile(localPath)}>
+        <button type="button" className={FOOTER_ACTION} style={{ color: "var(--ct-muted-fg)" }} aria-label={`Reveal ${name}`} title={canReveal ? t("Reveal in file manager") : REVEAL_UNAVAILABLE} disabled={!canReveal} onClick={() => revealLocalFile(localPath)}>
           <FolderOpen size={12} aria-hidden />
           Reveal
         </button>

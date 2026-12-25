@@ -3,6 +3,7 @@ import { activityCommand, activityLabel } from "../../../packages/plugin-sdk/src
 import type { AgentRuntimeState } from "../../lib/agentRuntimeState";
 import type { TabActivity } from "../../lib/tabActivity";
 import type { ProviderDescriptor, TabBacking } from "../../lib/types";
+import { t } from "../../i18n";
 
 export interface ChatTranscriptActivityRow {
   msg: Pick<NormalizedChatMessage, "id" | "type" | "toolStatus">;
@@ -58,7 +59,7 @@ export function projectChatTranscriptActivity(
         const member = members[memberIndex];
         if (member.status !== "pending" || member.message.toolStatus !== "running") continue;
         const label = member.kind === "edit" || member.kind === "read" ? chatLiveOperationLabel(member.message)
-          : `Running ${chatLiveOperationFullLabel(member.message)}`;
+          : t("Running {chatLiveOperationF}", { chatLiveOperationF: chatLiveOperationFullLabel(member.message) });
         const buriedTool = buriedBelow(rows, index, member.message);
         return { supported, liveToolId: msg.id, label, ...(buriedTool ? { buriedTool } : {}) };
       }
@@ -136,7 +137,7 @@ export function composerRunningTool<Message extends Pick<NormalizedChatMessage, 
 
 export function chatLiveOperationLabel(message: NormalizedChatMessage): string {
   const label = activityLabel(message);
-  return label === "Working" ? message.toolSummary?.trim() || "Tool activity" : label;
+  return label === "Working" ? message.toolSummary?.trim() || t("Tool activity") : label;
 }
 
 export function chatLiveOperationFullLabel(message: NormalizedChatMessage): string {
@@ -148,5 +149,5 @@ export function chatLiveOperationFullLabel(message: NormalizedChatMessage): stri
   }
   const target = fields.file_path ?? fields.path ?? fields.url ?? fields.query;
   return message.toolDetail?.trim() || (typeof target === "string" ? target : "")
-    || message.toolSummary?.trim() || message.toolTitle || message.toolName || "Tool activity";
+    || message.toolSummary?.trim() || message.toolTitle || message.toolName || t("Tool activity");
 }

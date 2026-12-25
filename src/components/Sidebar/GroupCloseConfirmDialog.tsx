@@ -9,6 +9,7 @@ import {
 } from "../shared/closeConfirmModel";
 import type { OrchestrationGroupMember } from "./orchestrationGroupClose";
 import { countBySection, summarizeGroupClose } from "./orchestrationSections";
+import { t } from "../../i18n";
 
 function teamConsequence(memberCount: number, loading: boolean): string {
   if (loading || memberCount === 0) return "All tabs in this Team close and their agents stop.";
@@ -131,7 +132,7 @@ export function GroupCloseConfirmDialog({
 
   return (
     <CloseConfirmDialog
-      title={isTeam ? `Close ${orchestratorTitle}?` : `Close ${orchestratorTitle}'s group?`}
+      title={isTeam ? t("Close {orchestratorTitle}?", { orchestratorTitle }) : t("Close {orchestratorTitle}'s group?", { orchestratorTitle })}
       subtitleKind={isTeam ? "Team" : "Orchestration group"}
       machineName={machineName}
       machineKind={machineKind}
@@ -147,9 +148,9 @@ export function GroupCloseConfirmDialog({
       ariaLabel={
         isTeam
           ? machineName
-            ? `Close ${orchestratorTitle} on ${machineName}`
-            : "Close Team"
-          : "Close orchestration group"
+            ? t("Close {orchestratorTitle} on {machineName}", { orchestratorTitle, machineName })
+            : t("Close Team")
+          : t("Close orchestration group")
       }
       testId="group-close-confirm"
       confirmTestId="group-close-confirm-button"

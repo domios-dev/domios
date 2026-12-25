@@ -171,7 +171,7 @@ export function KeepAwakePopoverView({
           height={26}
           value={picked}
           onChange={onPick}
-          options={PRESETS.map((p) => ({ value: p.value, label: p.label === "∞" ? p.label : t(p.label), title: t(p.title), disabled: pending }))}
+          options={PRESETS.map((p) => ({ value: p.value, label: p.label === "∞" ? "∞" : t(p.label), title: t(p.title), disabled: pending }))}
         />
       </div>
 

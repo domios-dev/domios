@@ -3,6 +3,7 @@ import { daemonTransportForPeer } from "../../lib/daemonBootstrap";
 import { OutcomeUnknown } from "../../lib/streamMux";
 import { InvalidJsonResponseError, TransportError } from "../../lib/transportClient";
 import { serviceIdToCronId, type InventoryCapability, type InventoryOperation, type Service } from "./types";
+import { t, msg } from "../../i18n";
 
 export interface MeshResourceTarget {
   id: string;
@@ -22,14 +23,14 @@ export interface MeshResourceActionAdapter {
 }
 
 export const OPERATION_LABELS: Record<InventoryOperation, string> = {
-  get: "inspect",
-  history: "history",
-  update_schedule: "edit schedule",
-  delete: "remove",
-  enable: "resume",
-  disable: "pause",
-  trigger: "run now",
-  cancel: "cancel running",
+  get: msg("inspect"),
+  history: msg("history"),
+  update_schedule: msg("edit schedule"),
+  delete: msg("remove"),
+  enable: msg("resume"),
+  disable: msg("pause"),
+  trigger: msg("run now"),
+  cancel: msg("cancel running"),
 };
 
 export function resourceTarget(service: Service, localMachineName: string): MeshResourceTarget {
@@ -63,7 +64,7 @@ export function availableOperations(service: Service): InventoryOperation[] {
 export function capabilitySummary(service: Service): string {
   const available = availableOperations(service);
   return available.length === 0
-    ? "No operations available"
+    ? t("No operations available")
     : available.map((operation) => OPERATION_LABELS[operation]).join(", ");
 }
 

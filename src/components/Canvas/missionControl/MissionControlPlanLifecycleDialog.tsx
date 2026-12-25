@@ -1,5 +1,5 @@
 import { InlineErrorNotice } from "../../shared/ErrorNotice";
-import { t } from "../../../i18n";
+import { t, msg } from "../../../i18n";
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -27,14 +27,14 @@ type PreviewState =
 
 const COPY: Record<PlanLifecycleKind, { title: string; confirm: string; agents: string; schedules: string; effects: string }> = {
   pause: {
-    title: "Pause plan",
+    title: msg("Pause plan"),
     confirm: "Pause",
     agents: "Notified to pause",
     schedules: "Schedules disabled",
     effects: "Silenced",
   },
   resume: {
-    title: "Resume plan",
+    title: msg("Resume plan"),
     confirm: "Resume",
     agents: "Notified to continue",
     schedules: "Schedules restarted",
@@ -74,7 +74,7 @@ export function MissionControlPlanLifecycleDialog({
     setState({ status: "loading" });
     const loader = loaderRef.current;
     if (!loader) {
-      setState({ status: "error", message: "Preview unavailable" });
+      setState({ status: "error", message: t("Preview unavailable") });
       return;
     }
     loader(planId, kind)

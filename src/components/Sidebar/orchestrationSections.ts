@@ -11,6 +11,7 @@ import {
   roleKind,
   roleKindLabel,
 } from "../../lib/roleKind";
+import { t, msg } from "../../i18n";
 
 /** The two sibling sections inside an orchestration group. Managers are the
  *  Orchestrator's delegated leadership (Planner, Watcher);
@@ -20,8 +21,8 @@ import {
 export type OrchestrationSection = "manager" | "worker";
 
 export const SECTION_LABEL: Record<OrchestrationSection, string> = {
-  manager: "Managers",
-  worker: "Workers",
+  manager: msg("Managers"),
+  worker: msg("Workers"),
 };
 
 export function sectionForRole(
@@ -59,7 +60,7 @@ export function roleShieldLabel(
   if (!tab?.role) return null;
   const kind = roleKind(tab);
   if (kind === null) return null;
-  if (kind === GENERAL_AGENT_KIND) return "General Agent";
+  if (kind === GENERAL_AGENT_KIND) return t("General Agent");
   const registered = tab.role_label?.trim();
   if (registered) return roleDisplayLabel(kind, registered);
   if (!builtinRoleLabel(kind)) return roleDisplayLabel(kind);

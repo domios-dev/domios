@@ -8,6 +8,7 @@ import { startBackgroundClose, teamCloseOutcome, teamCloseSurvivors } from "./te
 import type { Notice } from "../../lib/notices";
 import { readTeamClosePlanMetadata } from "./teamClosePlanRead";
 import type { TeamCloseResource } from "./teamCloseResources";
+import { t } from "../../i18n";
 
 type TeamCloseTarget = Pick<TeamCloseResource, "id" | "name" | "members"> & { workspaceId: string };
 type TeamClosePreview = TeamCloseTarget & (
@@ -90,16 +91,16 @@ export function useTeamClose(close: ((teamId: string) => Promise<TeamCloseInvent
     const outcome = teamCloseOutcome(inventory, survivors);
     if (outcome.kind === "closed" && !verificationUnavailable && !closeFailed) return;
     const retry = outcome.kind === "partial" || verificationUnavailable;
-    const title = outcome.kind === "partial" ? "Still open"
-      : verificationUnavailable ? "Close status unavailable"
-      : closeFailed ? "Team cleanup reported an error"
-      : "Lanes preserved";
+    const title = outcome.kind === "partial" ? t("Still open")
+      : verificationUnavailable ? t("Close status unavailable")
+      : closeFailed ? t("Team cleanup reported an error")
+      : t("Lanes preserved");
     notify({
       kind: "toast", tabId: null, workspaceId,
       title,
       detail: [verificationUnavailable && outcome.kind !== "partial" ? "The close could not be verified. Retry to finish closing." : (outcome.kind === "partial" ? outcome.survivors : outcome.preserved).join("\n"), closeFailure instanceof Error ? closeFailure.message : closeFailure == null ? "" : String(closeFailure)].filter(Boolean).join("\n"),
       severity: retry || closeFailed ? "Error" : "Info",
-      ...(retry ? { actions: [{ label: "Retry", run: () => run(teamId, workspaceId, () => { }) }] } : {}),
+      ...(retry ? { actions: [{ label: t("Retry"), run: () => run(teamId, workspaceId, () => { }) }] } : {}),
     });
   }, [close, notify]);
   return { closingTeamIds, closeTeam: run };

@@ -8,6 +8,7 @@ import {
   summarizeTeamResources,
 } from "../shared/closeConfirmModel";
 import type { TeamCloseResource } from "./teamCloseResources";
+import { t } from "../../i18n";
 
 export interface WorkspaceCloseAgent {
   title: string;
@@ -167,7 +168,7 @@ export function WorkspaceCloseConfirmDialog({
 
   return (
     <CloseConfirmDialog
-      title={`Close ${workspaceName}?`}
+      title={t("Close {workspaceName}?", { workspaceName })}
       subtitleKind="Workspace"
       machineName={machineName}
       machineKind={machineKind}
@@ -176,7 +177,7 @@ export function WorkspaceCloseConfirmDialog({
       warningsAriaLabel="Workspace close warnings"
       groups={groups}
       confirmLabel="Close workspace"
-      ariaLabel={`Close ${workspaceName}${machineName ? ` on ${machineName}` : ""}`}
+      ariaLabel={machineName ? t("Close {name} on {machine}", { name: workspaceName, machine: machineName }) : t("Close {name}", { name: workspaceName })}
       onCancel={onCancel}
       onConfirm={onConfirm}
     />

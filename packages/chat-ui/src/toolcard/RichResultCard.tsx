@@ -43,7 +43,7 @@ export function RichResultCard({ event, expanded, onToggle }: { event: ToolEvent
   const rich = event.richResult?.kind === event.kind ? event.richResult : undefined;
   const source = localThumbnailSource(rich?.kind === "image" ? rich.path : undefined);
   const thumbnail = useLocalImage(source.kind === "local" ? source.path : undefined);
-  const summary = rowSummary(rich, event) || "Result";
+  const summary = rowSummary(rich, event) || t("Result");
   const linkedSummary = hasLinkifiableUrl(summary);
   const alt = `${rich?.origin === "viewed" ? "Viewed image" : "Generated image"}: ${rich?.path ? fileName(rich.path) : "local file"}`;
   const sized = useMediaSize(source.kind === "local" ? source.path : undefined, "preview");

@@ -2,6 +2,7 @@ import { AgentIcon } from "../AgentIcon";
 import type { ProviderDescriptor } from "../../lib/types";
 import { providerAvailability } from "../../lib/providerAvailability";
 import { providerCardState } from "../../lib/providerCardState";
+import { t } from "../../i18n";
 
 export const PROVIDER_CARD_LAYOUT = "flex size-[9.5rem] flex-none flex-col items-center justify-center gap-2 px-3 py-4";
 
@@ -17,7 +18,7 @@ export function ProviderCard({ provider, selected, onSelect, quiet = false, sign
   const availability = providerAvailability(provider);
   const status = providerCardState(provider);
   const label = quiet && selected && signedIn && availability === "available" && !provider.availability_checking
-    ? "Signed in" : status.label;
+    ? t("Signed in") : status.label;
   return (
     <button
       type="button"

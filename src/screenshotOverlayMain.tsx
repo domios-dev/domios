@@ -15,7 +15,7 @@ const stopRecording = (discard: boolean) => {
 };
 
 const root = document.getElementById("root")!;
-void initI18n().then(() => {
+void initI18n().catch(() => undefined).then(() => {
   ReactDOM.createRoot(root).render(
     params.get("role") === "record" ? (
       <RecordingStopPill onStop={() => stopRecording(false)} onDiscard={() => stopRecording(true)} />

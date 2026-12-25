@@ -19,9 +19,9 @@ function knownDownloadPercent(completed: number, total: number | null): number |
 
 function appPhaseDescription(phase: UpdatePhase): string | null {
   switch (phase) {
-    case "checking": return "Checking for app updates.";
-    case "downloading": return "Downloading app update.";
-    case "applying": return "Applying app update.";
+    case "checking": return t("Checking for app updates.");
+    case "downloading": return t("Downloading app update.");
+    case "applying": return t("Applying app update.");
     default: return null;
   }
 }
@@ -54,7 +54,7 @@ export function UpdateTray() {
     if (!release || toastedFrontend.current === release.releaseId) return;
     toastedFrontend.current = release.releaseId;
     createNoticePublisher({ upsertToast })({ kind: "toast", id: "frontend-update-completed",
-      title: `Interface ${release.version} updated`, detail: release.notes ? `What’s new: ${release.notes}` : "No restart required.",
+      title: t("Interface {version} updated", { version: release.version }), detail: release.notes ? `What’s new: ${release.notes}` : "No restart required.",
       severity: "Info", tabId: null, workspaceId: null });
   }, [update.frontendRelease, upsertToast]);
   useEffect(() => {
@@ -78,7 +78,7 @@ export function UpdateTray() {
                 return;
               }
             } }] : []),
-        { label: "Retry", run: () => update.retry() },
+        { label: t("Retry"), run: () => update.retry() },
       ] });
   }, [update.error, update.installFailure, update.retry, upsertToast]);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -104,7 +104,7 @@ export function UpdateTray() {
   return <>
     <button ref={trigger} type="button" data-testid="settings-update-action" aria-label="Update" aria-description={activityDescription}
       aria-haspopup="dialog" aria-expanded={open} aria-busy={active} data-activity-state={activityState}
-      disabled={app.blocking} onClick={() => setOpen(!open)} title={offers ? "Updates available" : "Update history"}
+      disabled={app.blocking} onClick={() => setOpen(!open)} title={offers ? t("Updates available") : t("Update history")}
       className={`inline-flex h-6 w-6 items-center justify-center rounded-full ${triggerTone} hover:brightness-110`}>
       {downloadPercent !== null ? <DownloadProgress value={downloadPercent} />
         : failed ? <CircleAlert size={15} aria-hidden="true" />

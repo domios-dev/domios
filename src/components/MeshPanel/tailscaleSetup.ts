@@ -85,5 +85,6 @@ export function tailscaleSetupRequest(machine: string | null): string {
 }
 
 export function startTailscaleSetup(machine: string | null, api: DaemonApiConfig): Promise<AiHelperSpawned> {
+  // i18n-ignore: helper tab title and description sent to daemon/agent
   return spawnAiHelper({ title: "Tailscale", description: "Set up Tailscale for Mesh", task: withAiHelperContext(tailscaleSetupRequest(machine)) }, api);
 }

@@ -19,6 +19,7 @@ import type { PresenceState } from "../usePresence";
 import { competitionForTask } from "./competitionForTask";
 import { loopForTask } from "./loopForTask";
 import { TaskExecutionBadges } from "./TaskExecutionBadges";
+import { t } from "../../../i18n";
 
 export interface PlanSidePanelProps {
   target: PlanSidePanelTarget;
@@ -128,7 +129,7 @@ export function PlanSidePanel({
           type="button"
           data-testid="plan-side-panel-full"
           aria-label={`Open ${subject} in full view`}
-          title={`Open ${subject} in full view`}
+          title={t("Open {subject} in full view", { subject })}
           className="plan-side-panel__action"
           onClick={showFull}
         >

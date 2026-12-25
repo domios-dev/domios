@@ -5,6 +5,7 @@ import { useMeshMachineIdentity } from "../../lib/useMeshMachineIdentities";
 import { UNKNOWN_MACHINE } from "../../lib/machineIdentity";
 import { sameMachineNameDescription } from "./DuplicateMachineNameHint";
 import { MachineIdentityPopover, type MachineRename } from "./MachineIdentityEditor";
+import { t } from "../../i18n";
 
 export function MachineSessionControls({ name, busy, online = false, onSignOut, onRemove, renderRow, identityPeer, rename, sameNameOthers }: {
   name: string;
@@ -61,11 +62,11 @@ export function MachineSessionControls({ name, busy, online = false, onSignOut, 
     <DropdownMenu placement="bottom-end" disabled={disabled}
     trigger={<button ref={anchor} type="button" disabled={disabled} aria-label={`More for ${name}`} className="flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded text-[18px] text-[var(--ct-muted-fg)] hover:bg-[var(--ct-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ct-accent)]">⋯</button>}
     items={[
-      ...(identityPeer !== undefined ? [{ label: "Change icon", onClick: () => setEditingIdentity("appearance") }] : []),
-      ...(sameNameOthers ? [{ label: "Rename…", description: sameMachineNameDescription(sameNameOthers),
+      ...(identityPeer !== undefined ? [{ label: t("Change icon"), onClick: () => setEditingIdentity("appearance") }] : []),
+      ...(sameNameOthers ? [{ label: t("Rename…"), description: sameMachineNameDescription(sameNameOthers),
         disabled: !rename, onClick: () => setEditingIdentity("name") }] : []),
-      ...(onSignOut ? [{ label: "Sign out this machine", onClick: () => setConfirm("sign_out") }] : []),
-      ...(onRemove ? [{ label: "Remove from mesh", danger: true, onClick: () => setConfirm("remove") }] : []),
+      ...(onSignOut ? [{ label: t("Sign out this machine"), onClick: () => setConfirm("sign_out") }] : []),
+      ...(onRemove ? [{ label: t("Remove from mesh"), danger: true, onClick: () => setConfirm("remove") }] : []),
     ]} />
     {editingIdentity && <MachineIdentityPopover name={name} peerId={identityPeer ?? undefined}
       rename={rename} focusName={editingIdentity === "name"} initial={identity ?? UNKNOWN_MACHINE} onClose={closeIdentity} anchor={anchor} />}

@@ -64,6 +64,7 @@ import {
 export type { TeamTabMember } from "./workspaceTeamModel";
 
 import type { TeamPlanCountMeta } from "./teamTaskStatus";
+import { t } from "../../i18n";
 
 const EMPTY_APPS: readonly ActiveAppInstance[] = [];
 
@@ -658,8 +659,8 @@ export function SidebarWorkspaceTabs({
               title={
                 newSessionTitle ?? (
                   newSessionDisabled
-                    ? "Finish Get started before creating another session"
-                    : "New session in this workspace"
+                    ? t("Finish Get started before creating another session")
+                    : t("New session in this workspace")
                 )
               }
             >

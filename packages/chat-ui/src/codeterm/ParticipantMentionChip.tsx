@@ -4,6 +4,7 @@ import { FloatingTooltip } from "../FloatingTooltip";
 import type { ChatMentionValue } from "../blocks/ChatBlockHost";
 import { truncateChipTitle } from "./ReferenceChip";
 import "./participantMention.css";
+import { t } from "@codeterm/chat-core";
 
 export interface ParticipantMentionProps {
   label: string;
@@ -20,12 +21,13 @@ export function ParticipantMentionChip({ label, fullRef, state = "resolved", dis
   if (state === "ambiguous") return <span className="ct-mention-missing" data-ref-kind="tab" data-ref-state={state}>{label}</span>;
   const loading = state === "loading";
   const closed = state === "closed";
-  const title = loading ? "Tab" : label;
+  const title = loading ? t("Tab") : label;
   const kind = participant?.tabKind ?? "shell";
   const activity = !loading && !closed && kind === "agent" ? participant?.activity : undefined;
   const status = activity === "waiting" ? "waiting for you" : activity === "error" ? "error" : activity === "working" ? "working" : undefined;
-  const description = loading ? "loading tab" : closed ? "closed tab" : kind === "agent"
-    ? `${participant?.providerName ? `${participant.providerName} ` : ""}agent tab` : kind === "browser" ? "Browser tab" : kind === "surface" ? "surface tab" : "shell tab";
+  const description = loading ? t("loading tab") : closed ? t("closed tab") : kind === "agent"
+    ? (participant?.providerName ? t("{provider} agent tab", { provider: participant.providerName }) : t("agent tab"))
+    : kind === "browser" ? t("Browser tab") : kind === "surface" ? t("surface tab") : t("shell tab");
   const role = participant?.role ? participant.role[0].toUpperCase() + participant.role.slice(1) : undefined;
   const tooltip = [title, closed ? "Closed" : loading ? "Loading" : role,
     !loading && !closed ? participant?.providerName : undefined,

@@ -2,9 +2,10 @@ import type {
   SecureInputKind,
   SecureInputRequestView,
 } from "./SecureInputRequestCard";
+import { t, msg } from "../../i18n";
 
 export const PLAIN_CHAT_CODE_HINT =
-  "Waiting for a verification code — enter it in the secure field below instead of chat.";
+  msg("Waiting for a verification code — enter it in the secure field below instead of chat.");
 
 export function requestBelongsToTab(
   request: SecureInputRequestView,
@@ -116,7 +117,7 @@ export function secureInputComposerPlaceholder(
   const noun = pending.kind === "token" && pending.consumer.type === "plugin_input"
     ? "value"
     : secureInputKindNoun(pending.kind);
-  return `Enter the ${noun} in the secure field above. Don't paste it here.`;
+  return t("Enter the {noun} in the secure field above. Don't paste it here.", { noun });
 }
 
 export function shouldShowPlainChatCodeHint(

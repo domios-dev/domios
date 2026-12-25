@@ -1,5 +1,5 @@
 import { X } from "lucide-react";
-import { t } from "../../i18n";
+import { msg, t } from "../../i18n";
 import { Segmented, type SegmentedOption } from "../shared/Segmented";
 import { planViewModeLabel, type ActivePlanViewMode, type PlanViewMode } from "./planViewMode";
 import { usePresence, type PresenceMotion } from "./usePresence";
@@ -24,9 +24,9 @@ const MODE_GROUPS: ReadonlyArray<{
   label: string;
   options: readonly SegmentedOption<ActivePlanViewMode>[];
 }> = [
-  { key: "board", label: "Board view", options: BOARD_OPTIONS },
-  { key: "resources", label: "Team apps and jobs", options: RESOURCE_OPTIONS },
-  { key: "plan", label: "Plan views", options: PLAN_OPTIONS },
+  { key: "board", label: msg("Board view"), options: BOARD_OPTIONS },
+  { key: "resources", label: msg("Team apps and jobs"), options: RESOURCE_OPTIONS },
+  { key: "plan", label: msg("Plan views"), options: PLAN_OPTIONS },
 ];
 
 const TEMPORARY_TAB_MOTION: PresenceMotion = {

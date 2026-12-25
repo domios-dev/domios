@@ -1,3 +1,4 @@
+import { msg } from "../../i18n";
 import type { NormalizedChatMessage } from "@codeterm/chat-core";
 import type { ChatAttachmentState, ChatUnavailableReason } from "./chatSessionAuthority";
 import { QUEUED_IN_TURN, deliveryState, waitsOnHost, type DeliverySend, type HostSendLedger } from "./chatDeliveryModel";
@@ -32,7 +33,7 @@ export interface ChatBodyInput {
 
 export const CHAT_BODY_NONE: ChatBodyView = { kind: "none" };
 const CHAT_BODY_LOCKED: ChatBodyView = { kind: "locked" };
-const CHAT_BODY_LOADING: ChatBodyView = { kind: "starting", label: "Loading conversation" };
+const CHAT_BODY_LOADING: ChatBodyView = { kind: "starting", label: msg("Loading conversation") };
 
 export function chatBodyView(input: ChatBodyInput): ChatBodyView {
   if (input.locked) return CHAT_BODY_LOCKED;

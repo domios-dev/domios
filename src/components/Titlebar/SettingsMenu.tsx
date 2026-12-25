@@ -6,6 +6,7 @@ import { DropdownMenu, type DropdownMenuEntry } from "../shared/DropdownMenu";
 import { UI_TRAY_BTN } from "../shared/design";
 import { SETTINGS_SECTIONS, type SectionId } from "../Settings/sections";
 import { usePwaInstallOffer } from "../../lib/pwaInstallOffer";
+import { t } from "../../i18n";
 
 interface SettingsMenuProps {
   onOpenSection?: (section?: SectionId) => void;
@@ -28,15 +29,15 @@ export function SettingsMenu({ onOpenSection, onOpenStore, onToggleAnalytics, af
   if (onOpenStore) {
     quickTools.push(
       {
-        label: "Apps",
-        description: "Apps for General, teams, and agents",
+        label: t("Apps"),
+        description: t("Apps for General, teams, and agents"),
         icon: <LayoutGrid size={14} />,
         onClick: () => onOpenStore("apps"),
         "data-testid": "settings-menu-apps",
       },
       {
-        label: "Plugins",
-        description: "Extensions, providers, and channels",
+        label: t("Plugins"),
+        description: t("Extensions, providers, and channels"),
         icon: <Puzzle size={14} />,
         onClick: () => onOpenStore("plugins"),
         "data-testid": "settings-menu-plugins",
@@ -45,8 +46,8 @@ export function SettingsMenu({ onOpenSection, onOpenStore, onToggleAnalytics, af
   }
   if (onToggleAnalytics) {
     quickTools.push({
-      label: "Analytics",
-      description: "Usage, activity, and telemetry",
+      label: t("Analytics"),
+      description: t("Usage, activity, and telemetry"),
       icon: <BarChart3 size={14} />,
       onClick: onToggleAnalytics,
       "data-testid": "settings-menu-analytics",
@@ -56,8 +57,8 @@ export function SettingsMenu({ onOpenSection, onOpenStore, onToggleAnalytics, af
     ...SETTINGS_SECTIONS.map((s) => {
       const Icon = s.icon;
       return {
-        label: s.label,
-        description: s.desc,
+        label: t(s.label),
+        description: t(s.desc),
         icon: <Icon size={14} />,
         onClick: () => onOpenSection(s.id),
         "data-testid": `settings-menu-${s.id}`,
@@ -68,14 +69,14 @@ export function SettingsMenu({ onOpenSection, onOpenStore, onToggleAnalytics, af
   if (installOffer) {
     if (settings.length) settings.push({ separator: true, key: "pwa-install" });
     settings.push(installOffer.kind === "prompt"
-      ? { label: "Install Domios", description: installOffer.description, onClick: () => void installOffer.install?.(), "data-testid": "settings-menu-install-domios" }
-      : { label: "Add to Home Screen", description: installOffer.description, unavailable: true, "data-testid": "settings-menu-install-domios" });
-    settings.push({ label: "Do not show again", onClick: installOffer.dismiss, "data-testid": "settings-menu-dismiss-install" });
+      ? { label: t("Install Domios"), description: installOffer.description, onClick: () => void installOffer.install?.(), "data-testid": "settings-menu-install-domios" }
+      : { label: t("Add to Home Screen"), description: installOffer.description, unavailable: true, "data-testid": "settings-menu-install-domios" });
+    settings.push({ label: t("Do not show again"), onClick: installOffer.dismiss, "data-testid": "settings-menu-dismiss-install" });
   }
   const mobile = overflowActions !== undefined;
-  const menuLabel = mobile ? "More actions" : "Settings";
+  const menuLabel = mobile ? t("More actions") : t("Settings");
   const items: DropdownMenuEntry[] = overflowActions && settings.length
-    ? [...overflowActions, { label: "Settings", icon: <GearIcon size={14} />, submenu: { label: "Settings", items: settings } }]
+    ? [...overflowActions, { label: t("Settings"), icon: <GearIcon size={14} />, submenu: { label: t("Settings"), items: settings } }]
     : overflowActions ?? settings;
 
   const gear = (className: string) => (

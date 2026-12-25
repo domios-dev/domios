@@ -1,4 +1,5 @@
 import { accountRefusalDetail } from "./accountRefusal";
+import { t } from "../i18n";
 
 function record(value: unknown): Record<string, unknown> | null {
   return typeof value === "object" && value !== null ? value as Record<string, unknown> : null;
@@ -24,7 +25,7 @@ export function spawnErrorMessage(error: unknown): string {
     ?? (typeof parsed === "string" ? parsed : undefined);
   if (typeof message === "string" && message.trim()
     && !message.includes("{") && !message.trim().startsWith("<")) return message;
-  return "The session could not start. Check the workspace folder and try again.";
+  return t("The session could not start. Check the workspace folder and try again.");
 }
 
 export function isWorkspaceCwdRefusal(error: unknown): boolean {

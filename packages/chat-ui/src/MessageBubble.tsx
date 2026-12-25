@@ -139,8 +139,8 @@ const ARCHIVED_SESSION_UNAVAILABLE_TEXT = "Earlier messages in this tab aren't a
 function tabOriginTitle(origin: Extract<ChatOrigin, { kind: "tab" }>, resolveTabName?: TabNameResolver): string {
   const tabRef = shortTabRef(origin.tabIdShort);
   const resolved = tabRef ? resolveTabName?.(tabRef) : undefined;
-  if (isTabMarkerPlaceholderLabel(origin.title)) return resolved ?? (tabRef || "tab");
-  return origin.title.trim() || resolved || tabRef || "tab";
+  if (isTabMarkerPlaceholderLabel(origin.title)) return resolved ?? (tabRef || t("tab"));
+  return origin.title.trim() || resolved || tabRef || t("tab");
 }
 
 function LiveInboundReportCard({ origin, resolveTabName, ...props }: Omit<React.ComponentProps<typeof InboundReportCard>, "sender"> & {
@@ -334,7 +334,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
     if (effectiveOrigin?.kind === "system" && effectiveOrigin.context === "provider-handoff") {
       const provider = message.routing?.label ?? message.fromLabel;
       const model = message.routing?.model ?? message.fromModel;
-      const title = provider ? `Continued on ${[provider, model].filter(Boolean).join(" · ")}` : "Continued on another provider";
+      const title = provider ? t("Continued on {target}", { target: [provider, model].filter(Boolean).join(" · ") }) : t("Continued on another provider");
       return (
         <div className="mb-3 w-full min-w-0 text-xs text-[var(--ct-muted-fg)]">
           <div role="separator" aria-label={title} className="flex min-w-0 items-center gap-3">
@@ -373,7 +373,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
       const reminder = readableSystemReminder(message.content);
       return (
         <SystemInboundRow
-          title={curatorStarted ? `Curator round ${curatorStarted[1]} started` : systemOriginLabel(effectiveOrigin.context)}
+          title={curatorStarted ? t("Curator round {round} started", { round: curatorStarted[1] }) : systemOriginLabel(effectiveOrigin.context)}
           subtitle={reminder?.title}
           expanded={expanded}
           onToggle={() => setExpandedPersistent(!expanded)}
@@ -521,10 +521,11 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
         effectiveOrigin.kind === "plugin"       ? Puzzle :
         Send;
       const label =
+        // i18n-ignore: proper messaging service brand name
         effectiveOrigin.kind === "telegram"     ? `Telegram · ${effectiveOrigin.userId.slice(0, 12)}` :
-        effectiveOrigin.kind === "pebble"       ? "Pebble" :
+        effectiveOrigin.kind === "pebble"       ? t("Pebble") :
         effectiveOrigin.kind === "plugin"       ? effectiveOrigin.name || effectiveOrigin.pluginId :
-        effectiveOrigin.kind === "plugin_config"? `Configure · ${effectiveOrigin.name}` :
+        effectiveOrigin.kind === "plugin_config"? t("Configure · {name}", { name: effectiveOrigin.name }) :
         `${effectiveOrigin.service} · ${effectiveOrigin.userId.slice(0, 12)}`;
       return (
         <button
@@ -539,7 +540,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
             border: "none",
             padding: 0,
           }}
-          title={onOriginClick ? "Click to focus source Tab" : undefined}
+          title={onOriginClick ? t("Click to focus source Tab") : undefined}
         >
           {effectiveOrigin.kind === "plugin" ? (originAvatar ?? <Puzzle size={12} aria-hidden="true" />) : <OriginIcon size={12} aria-hidden="true" />}
           <span>{label}</span>
@@ -590,7 +591,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
       <>
         {reply && (
           <ReplyQuote
-            label={reply.label ?? "Quote"}
+            label={reply.label ?? t("Quote")}
             excerpt={reply.excerpt ?? ""}
             onOpen={onJumpToMessage && quotedId ? () => onJumpToMessage(quotedId) : undefined}
           />
@@ -779,7 +780,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
     if (message.content && (message.tagName === COMMAND_OUTPUT_TAG || message.systemSubtype === "compact_boundary")) {
       return <CommandOutput text={message.content} fontScale={fontScale} sourceIdentity={sourceIdentity} />;
     }
-    const label = message.tagName || message.toolTitle || message.systemSubtype || "system";
+    const label = message.tagName || message.toolTitle || message.systemSubtype || t("system");
     const isCaveat = message.tagName === "local-command-caveat";
     const isSkillContext = message.systemSubtype === "skill_context";
     const isCompactSummary = message.systemSubtype === "compact_summary" || message.isCompactSummary === true;

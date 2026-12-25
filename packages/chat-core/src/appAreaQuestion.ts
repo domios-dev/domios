@@ -294,6 +294,7 @@ export function formatAppStateRows(state: unknown): AppAreaQuestionStateRow[] {
   return [
     {
       key: "state",
+      // i18n-ignore: structured app-area question prompt label sent to agent
       label: "State",
       value: formatAppStateValue(filtered),
     },
@@ -557,6 +558,7 @@ export function parseAppAreaQuestionFrame(wire: string): {
 
 export function formatRegionSummary(region: AppAreaQuestionRegion | null, raw: string | null): string | null {
   if (region) {
+    // i18n-ignore: structured coordinate summary sent in app-area question prompt to agent
     return `${region.width}×${region.height} at (${region.x}, ${region.y}) · ${formatPct(region.xPct)}, ${formatPct(region.yPct)}, ${formatPct(region.wPct)}×${formatPct(region.hPct)} of ${region.frameWidth}×${region.frameHeight}`;
   }
   return raw?.trim() || null;

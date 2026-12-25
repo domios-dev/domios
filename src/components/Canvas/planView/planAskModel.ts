@@ -5,6 +5,7 @@ import { ownerName, ownerTabId } from "../owner";
 import { resolveCompanionTab } from "./companionResolver";
 
 import type { PlanAskReference } from "./planAskMapping";
+import { t } from "../../../i18n";
 
 export interface PlanAskReadyOwner {
   status: "ready";
@@ -143,7 +144,7 @@ export function composePlanReviewMessage(
   body: string,
   reviewId: string,
 ): string {
-  const label = action === "comment" ? "Comment" : "Request change";
+  const label = action === "comment" ? t("Comment") : t("Request change");
   const payload = {
     review_id: reviewId,
     kind: "plan_review",

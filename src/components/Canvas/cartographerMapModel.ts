@@ -1,3 +1,4 @@
+import { msg } from "../../i18n";
 import { isProviderSelectable } from "../../lib/providerAvailability";
 import { resolveProviderModel } from "../../lib/newSessionChoice";
 import type { ProviderDescriptor, Tab, Team, Workspace } from "../../lib/types";
@@ -5,11 +6,11 @@ import type { ProviderDescriptor, Tab, Team, Workspace } from "../../lib/types";
 export type CartographerMapMode = "create" | "refresh";
 
 export const CARTOGRAPHER_FOCUS_SOURCES = [
-  { id: "recent-work", label: "Recent completed tasks and plan strides" },
-  { id: "recent-commits", label: "Recent commits" },
-  { id: "essences", label: "essences/ documents" },
-  { id: "source-tree", label: "Source tree" },
-  { id: "existing-docs", label: "Existing documentation and README" },
+  { id: "recent-work", label: msg("Recent completed tasks and plan strides") },
+  { id: "recent-commits", label: msg("Recent commits") },
+  { id: "essences", label: msg("essences/ documents") },
+  { id: "source-tree", label: msg("Source tree") },
+  { id: "existing-docs", label: msg("Existing documentation and README") },
 ] as const;
 
 export type CartographerFocusSource = typeof CARTOGRAPHER_FOCUS_SOURCES[number]["id"];

@@ -1,3 +1,4 @@
+import { t, msg } from "../../i18n";
 export type AccountIdentity = Omit<import("../../../gen/CloudAccountIdentity").CloudAccountIdentity, "photo_url"> & Partial<Pick<import("../../../gen/CloudAccountIdentity").CloudAccountIdentity, "photo_url">>;
 export type SignInStage = import("../../../gen/SignInStage").SignInStage;
 export type SignInError = import("../../../gen/AccountError").AccountError;
@@ -15,7 +16,7 @@ export type AccountModel =
   | { kind: "pending" }
   | { kind: "signed_in"; identity: AccountIdentity; sessionOnly?: boolean }
   | { kind: "error"; message: string; failure?: SignInFailure };
-export const SESSION_REVOKED_MESSAGE = "This machine was signed out from your account";
+export const SESSION_REVOKED_MESSAGE = msg("This machine was signed out from your account");
 
 export function accountModel(status: AccountStatus): AccountModel {
   if (status.identity) return { kind: "signed_in", identity: status.identity, ...(status.session_only ? { sessionOnly: true } : {}) };
@@ -29,12 +30,12 @@ export function accountInitials(name: string): string {
   return (parts.length > 1 ? parts[0][0] + parts[1][0] : name.slice(0, 2)).toUpperCase();
 }
 export function accountFailure(_error: unknown): AccountModel {
-  return { kind: "error", message: "Could not update your account. Try again." };
+  return { kind: "error", message: t("Could not update your account. Try again.") };
 }
 export function signInFailureMessage(failure: SignInFailure): string {
-  if (failure.error === "cancelled") return "Sign-in was canceled. Try signing in again.";
-  if (failure.error === "timeout") return "Sign-in timed out. Try signing in again.";
-  if (failure.error === "transport") return "Domios could not connect to complete sign-in. Check your connection and try again.";
+  if (failure.error === "cancelled") return t("Sign-in was canceled. Try signing in again.");
+  if (failure.error === "timeout") return t("Sign-in timed out. Try signing in again.");
+  if (failure.error === "transport") return t("Domios could not connect to complete sign-in. Check your connection and try again.");
   const messages: Record<SignInStage, string> = {
     preparation: "Sign-in is unavailable. Update Domios and try again.",
     browser: "Domios could not open the sign-in page. Try signing in again.",
@@ -43,7 +44,7 @@ export function signInFailureMessage(failure: SignInFailure): string {
     credential_save: "Domios could not keep your sign-in session. Try signing in again.",
     publication: "Domios could not finish signing you in. Try signing in again.",
   };
-  return messages[failure.stage] ?? "Domios could not finish signing you in. Try again.";
+  return messages[failure.stage] ?? t("Domios could not finish signing you in. Try again.");
 }
 
 

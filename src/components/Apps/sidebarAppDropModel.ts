@@ -20,6 +20,7 @@ import {
   isHomeAppScope,
 } from "../../lib/workspaceAppsSidebarModel";
 import { markAppCardArrival } from "./useAppCardDropAnimation";
+import { t } from "../../i18n";
 
 export type SidebarAppDragSource =
   | {
@@ -171,20 +172,20 @@ export function sidebarAppDropError(
   targetScope: AppScope,
   rollbackFailed = false,
 ): string {
-  const title = source.title.trim() || "App";
+  const title = source.title.trim() || t("App");
   const isLaunch = source.kind === "stopped" && targetScope.kind === "tab";
   if (rollbackFailed) {
     return isLaunch
-      ? `Couldn’t launch ${title}. It’s still installed here.`
-      : `Couldn’t move ${title}. It’s still installed here.`;
+      ? t("Couldn’t launch {title}. It’s still installed here.", { title })
+      : t("Couldn’t move {title}. It’s still installed here.", { title });
   }
-  return isLaunch ? `Couldn’t launch ${title} here.` : `Couldn’t move ${title} here.`;
+  return isLaunch ? t("Couldn’t launch {title} here.", { title }) : t("Couldn’t move {title} here.", { title });
 }
 
 function rawErrorDetail(err: unknown): string {
   if (err instanceof Error) return err.message || err.name;
   const text = String(err ?? "").trim();
-  return text || "Unknown error";
+  return text || t("Unknown error");
 }
 
 export interface SidebarAppDropDeps {

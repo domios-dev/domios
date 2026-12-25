@@ -10,11 +10,11 @@ import { useMuxSelector } from "../../store/multiplexer/hooks";
 import { tabFieldsEqual, selectTab } from "../../store/multiplexer/selectors";
 import { useAgentDescriptor } from "../../lib/useAgentDescriptor";
 import { usePtyStartupPromptState } from "../../lib/ptyStartupPromptStore";
-import { t } from "../../i18n";
+import { t, msg } from "../../i18n";
 
 const CHAT_OPTION: SegmentedOption<TabUiMode> = {
   value: "chat",
-  label: "Chat",
+  label: msg("Chat"),
   icon: <MessageSquare size={13} aria-hidden="true" />,
 };
 const TERMINAL_ICON = <Terminal size={13} aria-hidden="true" />;

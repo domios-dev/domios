@@ -92,7 +92,7 @@ export const ShellCommandItem = React.memo(function ShellCommandItem({ message, 
             type="button"
             onClick={copy}
             disabled={!command}
-            title={copied ? "Copied" : "Copy command"}
+            title={copied ? t("Copied") : t("Copy command")}
             data-testid="chat-shell-copy"
             className="rounded p-1 hover:bg-[var(--ct-bg-hover,rgba(255,255,255,0.06))] disabled:opacity-30"
           >

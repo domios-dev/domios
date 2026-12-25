@@ -1,6 +1,6 @@
 import React, { createContext, useContext } from "react";
 import { BookOpen } from "lucide-react";
-import { parseDsBlocks, serializeDsBlock } from "@codeterm/chat-core";
+import { parseDsBlocks, serializeDsBlock, t } from "@codeterm/chat-core";
 import { ChatBlockFrame } from "./blocks/ChatBlockFrame";
 
 interface GuideSection {
@@ -52,13 +52,13 @@ export function GuideDirective({ sectionId }: { sectionId: string }) {
       <ChatBlockFrame
         name="guide"
         source={serializeDsBlock({ kind: "guide", section: sectionId })}
-        title={destination?.title ?? "Guide"}
+        title={destination?.title ?? t("Guide")}
         icon={<BookOpen size={18} aria-hidden="true" />}
         summary={notice ?? destination?.subtitle}
         actions={[{
           id: "open",
-          label: "Open guide",
-          ariaLabel: destination ? `Open Guide: ${destination.title}` : "Open Guide",
+          label: t("Open guide"),
+          ariaLabel: destination ? t("Open Guide: {title}", { title: destination.title }) : t("Open Guide"),
           primary: true,
           disabled: !navigation || !destination,
           run: () => {

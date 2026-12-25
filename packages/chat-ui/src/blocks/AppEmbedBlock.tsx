@@ -653,7 +653,7 @@ export const AppEmbedBlock = React.memo(function AppEmbedBlock({
               id: requestId,
               ok: false,
               error: "reveal_unavailable",
-              message: "Open the full app to reveal files",
+              message: t("Open the full app to reveal files"),
             });
           }
         }

@@ -12,6 +12,7 @@ import type { RememberedAppPlacement } from "../../lib/workspaceAppsDeepLink";
 import type { SurfaceChromeSpec } from "../Surface/surfaceChromeModel";
 import { resolveOpenLinkAction, type OpenLinkFocusAction } from "./workspaceAppChromeModel";
 import type { WorkspaceAppWindowMode } from "./workspaceAppWindowModel";
+import { t } from "../../i18n";
 
 export type WorkspaceAppBodyKind = "surface" | "iframe";
 
@@ -45,7 +46,7 @@ export function resolveSurfaceStreamOwner(
 ): string {
   const trimmed = controllerLabel?.trim();
   if (trimmed) return trimmed;
-  return controllerTabId ? "" : "User";
+  return controllerTabId ? "" : t("User");
 }
 
 export function resolveSurfaceAppCopyUrl(

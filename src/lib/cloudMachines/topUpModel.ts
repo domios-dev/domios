@@ -1,6 +1,7 @@
 import { formatMoney, offerPrice, type PlanCatalog } from "../../components/billing/planCatalog";
 import { formatCreditHours, formatCurrencyAmount } from "./stateModel";
 import type { CloudCreditPackOption, CloudUsagePayload } from "./types";
+import { t, tp } from "../../i18n";
 
 export type TopUpMode = "topup" | "wake" | "free";
 
@@ -30,33 +31,33 @@ export interface TopUpCatalog {
 export function realWorkEstimate(hours: number): string {
   if (!Number.isFinite(hours) || hours <= 0) return "";
   const days = Math.max(1, Math.round(hours / 4));
-  if (days < 10) return `~${days} ${days === 1 ? "day" : "days"} at 4 h/day`;
+  if (days < 10) return tp("~{count} day at 4 h/day", "~{count} days at 4 h/day", days);
   if (days < 28) {
     const weeks = Math.max(2, Math.round(days / 7));
-    return `~${weeks} weeks at 4 h/day`;
+    return tp("~{count} week at 4 h/day", "~{count} weeks at 4 h/day", weeks);
   }
   const months = Math.max(1, Math.round(days / 30));
-  return `~${months} ${months === 1 ? "month" : "months"} at 4 h/day`;
+  return tp("~{count} month at 4 h/day", "~{count} months at 4 h/day", months);
 }
 
 export function rolloverChipLabel(expiryDays: number | null | undefined): string | null {
   if (typeof expiryDays !== "number" || !Number.isFinite(expiryDays) || expiryDays <= 0) return null;
-  if (expiryDays === 365 || expiryDays === 360) return "Roll over 12 months";
+  if (expiryDays === 365 || expiryDays === 360) return t("Roll over 12 months");
   if (expiryDays % 30 === 0 && expiryDays >= 30) {
     const months = expiryDays / 30;
-    return `Roll over ${months} ${months === 1 ? "month" : "months"}`;
+    return tp("Roll over {count} month", "Roll over {count} months", months);
   }
-  return `Roll over ${Math.round(expiryDays)} days`;
+  return tp("Roll over {count} day", "Roll over {count} days", Math.round(expiryDays));
 }
 
 export function rolloverDetailSentence(expiryDays: number | null | undefined): string | null {
   if (typeof expiryDays !== "number" || !Number.isFinite(expiryDays) || expiryDays <= 0) return null;
-  if (expiryDays === 365 || expiryDays === 360) return "Unused hours roll over for 12 months.";
+  if (expiryDays === 365 || expiryDays === 360) return t("Unused hours roll over for 12 months.");
   if (expiryDays % 30 === 0 && expiryDays >= 30) {
     const months = expiryDays / 30;
-    return `Unused hours roll over for ${months} ${months === 1 ? "month" : "months"}.`;
+    return tp("Unused hours roll over for {count} month.", "Unused hours roll over for {count} months.", months);
   }
-  return `Unused hours roll over for ${Math.round(expiryDays)} days.`;
+  return tp("Unused hours roll over for {count} day.", "Unused hours roll over for {count} days.", Math.round(expiryDays));
 }
 
 function packCardsFromBackend(packs: readonly CloudCreditPackOption[], currency: string): TopUpPackCard[] {
@@ -146,9 +147,9 @@ export function evaluateTopUpSelection(input: {
 
   const makeCta = (amountCents: number, hours: number | null): string => {
     const amount = formatCurrencyAmount(amountCents / 100, catalog.currency);
-    if (mode === "wake") return `Pay ${amount} and wake ${wakeName}`;
-    if (hours !== null) return `Add ${formatCreditHours(hours)} for ${amount}`;
-    return `Pay ${amount}`;
+    if (mode === "wake") return t("Pay {amount} and wake {wakeName}", { amount, wakeName });
+    if (hours !== null) return t("Add {hours} for {amount}", { hours: formatCreditHours(hours), amount });
+    return t("Pay {amount}", { amount });
   };
 
   if (selection !== "custom") {
@@ -303,8 +304,8 @@ export function proComparisonStrip(
   if (typeof meshMax === "number") limitParts.push(`${meshMax} mesh machines`);
   if (typeof proHours === "number" && proHours > 0) limitParts.push(`${formatCreditHours(proHours)} cloud time`);
   const title = typeof proHours === "number" && proHours > 0
-    ? `Or include ${formatCreditHours(proHours)} every month with ${pro.name}`
-    : `Or include monthly cloud hours with ${pro.name}`;
+    ? t("Or include {hours} every month with {name}", { hours: formatCreditHours(proHours), name: pro.name })
+    : t("Or include monthly cloud hours with {name}", { name: pro.name });
   const subtitle = [priceParts.join(" "), limitParts.join(" + ")].filter(Boolean).join(" — ");
   return { title, subtitle, actionLabel: `View ${pro.name}` };
 }
@@ -321,7 +322,7 @@ export function nextTierUpgradeLink(
   if (!offer) return null;
   const hours = allowanceHours[targetId];
   if (typeof hours === "number" && hours > 0) {
-    return `Or move to ${offer.name}, ${formatCreditHours(hours)} every month`;
+    return t("Or move to {name}, {hours} every month", { name: offer.name, hours: formatCreditHours(hours) });
   }
-  return `Or move to ${offer.name}`;
+  return t("Or move to {name}", { name: offer.name });
 }

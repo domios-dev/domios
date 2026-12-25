@@ -3,6 +3,7 @@ import { Globe, GitBranch, KeyRound, SquareTerminal, Wrench, MonitorSmartphone }
 import { roleDisplayLabel } from "../../lib/roleKind";
 import { DropdownSelect } from "../shared/DropdownMenu";
 import { visibleAsks, type ShownAsk } from "../../lib/teamTemplates/startModel";
+import { t } from "../../i18n";
 
 const ADD_SECRET = "\u0000add";
 
@@ -13,9 +14,9 @@ export interface SecretBinding { bindings: Record<string, string>; vault: readon
 function SecretSelect({ ask, binding }: { ask: { name: string; required: boolean }; binding: SecretBinding }) {
   // "Choose a secret" is the placeholder of a required ask, never an option; an optional ask can be skipped.
   const options = [
-    ...(ask.required ? [] : [{ value: "", label: "Skip" }]),
+    ...(ask.required ? [] : [{ value: "", label: t("Skip") }]),
     ...(binding.vault ?? []).map((name) => ({ value: name, label: name })),
-    { value: ADD_SECRET, label: "Add a secret…" },
+    { value: ADD_SECRET, label: t("Add a secret…") },
   ];
   return <div className="w-[170px] shrink-0">
     <DropdownSelect aria-label={`Secret for ${ask.name}`} options={options} value={binding.bindings[ask.name] ?? ""}
@@ -28,10 +29,10 @@ type TemplateAsk = import("../../../gen/TemplateAsk").TemplateAsk;
 
 function askRow(ask: ShownAsk): { icon: ReactNode; title: string; detail?: string } {
   switch (ask.kind) {
-    case "network": return { icon: <Globe size={13} />, title: "Network", detail: ask.hosts?.length ? ask.hosts.join(", ") : "any host" };
-    case "repo_write": return { icon: <GitBranch size={13} />, title: "Edits the project" };
-    case "shell": return { icon: <SquareTerminal size={13} />, title: "Runs shell commands" };
-    case "browser": return { icon: <MonitorSmartphone size={13} />, title: "Uses a browser" };
+    case "network": return { icon: <Globe size={13} />, title: t("Network"), detail: ask.hosts?.length ? ask.hosts.join(", ") : "any host" };
+    case "repo_write": return { icon: <GitBranch size={13} />, title: t("Edits the project") };
+    case "shell": return { icon: <SquareTerminal size={13} />, title: t("Runs shell commands") };
+    case "browser": return { icon: <MonitorSmartphone size={13} />, title: t("Uses a browser") };
     case "secret": return { icon: <KeyRound size={13} />, title: ask.name, detail: ask.required ? ask.purpose : `${ask.purpose} · optional` };
     case "tool": return { icon: <Wrench size={13} />, title: ask.tool, detail: `for the ${roleDisplayLabel(ask.role)}` };
   }

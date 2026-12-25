@@ -1,3 +1,4 @@
+// i18n-ignore-file: dev-only mention chip gallery
 import { useRef, useState, type CSSProperties } from "react";
 import { ReferenceChip } from "../../../packages/chat-ui/src/codeterm/ReferenceChip";
 import { MessageBubble } from "../../../packages/chat-ui/src/MessageBubble";

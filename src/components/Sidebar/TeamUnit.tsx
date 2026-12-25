@@ -216,7 +216,7 @@ function TeamMenu({
                   return;
                 }
               } }] : []),
-          { label: "Retry", run: () => addMember(role, providerId, model) },
+          { label: t("Retry"), run: () => addMember(role, providerId, model) },
         ] });
     } finally {
       addingMemberRef.current = false;
@@ -436,8 +436,8 @@ function TeamMenu({
       </AnchoredPopover>
       {canSaveTemplate && savingTemplate && teamName && <SaveTemplateDialog teamId={teamId} teamName={teamName} onClose={() => setSavingTemplate(false)}
         onSaved={(saved) => actions && createNoticePublisher(actions)({ kind: "toast", id: `team-template-saved-${teamId}`,
-          title: `Saved ${templateTitle(saved)} to My templates`, severity: "Info", tabId: null, workspaceId: null,
-          actions: [{ label: "Export…", run: () => setExportingTemplate(saved) }] })} />}
+          title: t("Saved {templateTitle} to My templates", { templateTitle: templateTitle(saved) }), severity: "Info", tabId: null, workspaceId: null,
+          actions: [{ label: t("Export…"), run: () => setExportingTemplate(saved) }] })} />}
       {exportingTemplate && <TemplateExportDialog summary={exportingTemplate} onClose={() => setExportingTemplate(null)} />}
     </div>
   );
@@ -684,7 +684,7 @@ export function TeamUnit({
           <WorkingIndicator
             active={workingWorkerCount > 0}
             role="status"
-            label={`${displayTitle} has working members`}
+            label={t("{displayTitle} has working members", { displayTitle })}
             testId="team-working-indicator"
             className="sidebar-team-working-indicator"
           />
@@ -907,7 +907,7 @@ export function TeamUnit({
               {terminalCount > 0 && (
                 <button type="button" data-testid="terminals-collapse-toggle" className="sidebar-general-tile"
                   aria-expanded={terminalsExpanded} data-working={workingTerminalCount > 0 || undefined}
-                  title={`Utilities: ${terminalCount}`} aria-label={`Utilities, ${terminalCount}`} onClick={toggleTerminalsExpanded}>
+                  title={t("Utilities: {terminalCount}", { terminalCount })} aria-label={`Utilities, ${terminalCount}`} onClick={toggleTerminalsExpanded}>
                   <SquareTerminal size={12} aria-hidden="true" /><span className="sidebar-general-tile__count">{terminalCount}</span>
                   {attention.utilities && <span className="tab-attention-mark" data-kind={attention.utilities.level} aria-hidden />}
                 </button>
@@ -915,7 +915,7 @@ export function TeamUnit({
               {(cronCount > 0 || jobsUnavailable) && (
                 <button type="button" data-testid="crons-collapse-toggle" className="sidebar-general-tile"
                   aria-expanded={cronsExpanded} data-working={workingCronCount > 0 || undefined}
-                  title={`Jobs: ${cronCount}`} aria-label={`Jobs, ${cronCount}`} onClick={toggleCronsExpanded}>
+                  title={t("Jobs: {cronCount}", { cronCount })} aria-label={`Jobs, ${cronCount}`} onClick={toggleCronsExpanded}>
                   <Clock3 size={12} aria-hidden="true" /><span className="sidebar-general-tile__count">{cronCount}</span>
                 </button>
               )}

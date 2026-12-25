@@ -145,7 +145,7 @@ function raceWithTimeout<T>(
 
 const defaultLocaleLoader: LocaleLoader = async (locale) => {
   if (locale === "ru") {
-    const mod = await import("./locales/ru.json", { with: { type: "json" } });
+    const mod = await import("./locales/ru.json");
     return mod.default as LocaleDictionary;
   }
   return null;

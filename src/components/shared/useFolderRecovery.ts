@@ -2,6 +2,7 @@ import { useState } from "react";
 import { nativeBridge, nativeFolderDialog } from "../../lib/nativeBridge";
 import type { Workspace } from "../../lib/types";
 import { useMultiplexer } from "../../store/multiplexer/hooks";
+import { t } from "../../i18n";
 
 export function useFolderRecovery(
   workspace: Pick<Workspace, "id" | "name"> & Partial<Pick<Workspace, "cwd">>,
@@ -35,7 +36,7 @@ export function useFolderRecovery(
     setError(null);
     try {
       const path = await nativeFolderDialog({
-        directory: true, multiple: false, title: `Choose folder for ${workspace.name}`,
+        directory: true, multiple: false, title: t("Choose folder for {name}", { name: workspace.name }),
       });
       if (path) await relocate(path);
     } catch (error) {

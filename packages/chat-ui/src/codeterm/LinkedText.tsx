@@ -1,5 +1,5 @@
 import React from "react";
-import { hasYoutubeMarkers, splitYoutubeMarkers } from "@codeterm/chat-core";
+import { hasYoutubeMarkers, splitYoutubeMarkers, msg } from "@codeterm/chat-core";
 import { DsText } from "../blocks/DsText";
 import { LinkifiedText } from "../MarkdownLink";
 import { YoutubeEmbedCard } from "../YoutubeEmbedCard";
@@ -34,9 +34,9 @@ interface Props {
 }
 
 const REF_LABEL: Record<PlanRefKind, string> = {
-  plan: "Plan",
-  task: "Task",
-  section: "Section",
+  plan: msg("Plan"),
+  task: msg("Task"),
+  section: msg("Section"),
 };
 
 function RefIcon({ kind, size = 12 }: { kind: PlanRefKind; size?: number }) {

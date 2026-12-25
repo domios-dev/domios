@@ -9,6 +9,7 @@ import { listen } from "../../../lib/bridge";
 import { KPI_RECORDED_EVENT } from "../../../lib/kpiChanges";
 import type { ApiConfig } from "../../../lib/types";
 import { fetchPlanBoardState, type PlanBoardState } from "./missionControlState";
+import { tp } from "../../../i18n";
 
 export interface PlanBoardStateResult {
   state: PlanBoardState | null;
@@ -117,14 +118,14 @@ export function usePlanBoardState(
   }, [key, query.loading]);
   const events = useMemo<EventPager | undefined>(() => {
     if (!snapshot) return undefined;
-    if(snapshot.event_window_loaded===false)return {pageCount:1,page:()=>null,caption:`${snapshot.mission_control.event_log.recorded_events} events`};
+    if(snapshot.event_window_loaded===false)return {pageCount:1,page:()=>null,caption:tp("{count} event", "{count} events", snapshot.mission_control.event_log.recorded_events)};
     const current = history?.key === key ? history : null;
     const pages = [snapshot.mission_control.event_log.entries.slice().reverse(), ...(current?.pages ?? [])];
     const cursor = current ? current.cursor : snapshot.next_event_cursor ?? null;
     return {
       pageCount: pages.length + (cursor === null ? 0 : 1),
       page: (index) => pages[index] ?? null,
-      caption: `${snapshot.mission_control.event_log.recorded_events} events`,
+      caption: tp("{count} event", "{count} events", snapshot.mission_control.event_log.recorded_events),
       error: current?.error,
       load: (index) => {
         if (!api || !planId || cursor === null || index !== pages.length || pending.current || query.loading) return;

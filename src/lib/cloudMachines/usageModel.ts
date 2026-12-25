@@ -1,5 +1,6 @@
 import { formatCreditHours } from "./stateModel";
 import type { CloudUsagePayload } from "./types";
+import { t } from "../../i18n";
 
 const RESET_MONTH_DAY = new Intl.DateTimeFormat("en-US", {
   month: "short",
@@ -34,18 +35,18 @@ export function formatResetDate(periodEndAt: number | null | undefined): string 
     return null;
   }
   const ms = periodEndAt < 1e12 ? periodEndAt * 1000 : periodEndAt;
-  return `Resets ${RESET_MONTH_DAY.format(new Date(ms))}`;
+  return t("Resets {value}", { value: RESET_MONTH_DAY.format(new Date(ms)) });
 }
 
 export function cloudHoursStatus(
   usage: CloudUsagePayload | null | undefined,
   outOfCredits = false,
 ): "Out of hours" | "Low on hours" | null {
-  if (outOfCredits) return "Out of hours";
+  if (outOfCredits) return t("Out of hours");
   if (!usage) return null;
   const { exhausted, lowBalance } = cloudUsageMeterView(usage);
-  if (exhausted) return "Out of hours";
-  return lowBalance ? "Low on hours" : null;
+  if (exhausted) return t("Out of hours");
+  return lowBalance ? t("Low on hours") : null;
 }
 
 export function cloudUsageMeterView(

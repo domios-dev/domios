@@ -1,4 +1,5 @@
 import { parseFreeLimits, type FreeLimits } from "../billing/freeLimitModel";
+import { t } from "../../i18n";
 
 /** The subscription portal could not be reached or answered 503; the action can succeed later unchanged. */
 export class SubscriptionServiceUnavailable extends Error {
@@ -43,8 +44,8 @@ export function accountPlanModel(value: AccountPlan): PlanModel {
 
 export function unverifiedPlanNotice(unverified: PlanVerification | undefined): { label: string; detail: string } | null {
   switch (unverified) {
-    case "sign_in_required": return { label: "Sign in again", detail: "Your plan is active, but this machine must sign in again before paid features unlock here." };
-    case "unconfirmed": return { label: "Not confirmed", detail: "Your plan is active, but Domios could not confirm it on this machine yet. Paid features stay off until it does." };
+    case "sign_in_required": return { label: t("Sign in again"), detail: "Your plan is active, but this machine must sign in again before paid features unlock here." };
+    case "unconfirmed": return { label: t("Not confirmed"), detail: "Your plan is active, but Domios could not confirm it on this machine yet. Paid features stay off until it does." };
     default: return null;
   }
 }

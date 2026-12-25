@@ -11,6 +11,7 @@ import {
 import type { AppBackendRuntimeInfo, AppRuntimeRequirement } from "../../lib/workspaceAppsTypes";
 import { RuntimeInstallCard, type RuntimeInstallView } from "../shared/RuntimeInstallCard";
 import { AppIcon } from "./appIcons";
+import { t } from "../../i18n";
 
 /** What the card shows: asking, installing (with its step), failed, or starting the app once the runtime is in. */
 export type AppRuntimeCardView = RuntimeInstallView;
@@ -34,8 +35,8 @@ export function AppRuntimeNeededCard({ appTitle, appIcon, requirement, view, onI
   return <RuntimeInstallCard
     testId="app-runtime-card"
     icon={<AppIcon icon={appIcon ?? null} size={20} />}
-    label={`${appTitle} needs ${runtime}`}
-    title={`${appTitle} needs ${runtime}`}
+    label={t("{appTitle} needs {runtime}", { appTitle, runtime })}
+    title={t("{appTitle} needs {runtime}", { appTitle, runtime })}
     why={requirement.found_version
       ? `${appTitle} needs ${runtime} ${floor} or newer to run its engine. This computer has ${requirement.found_version}.`
       : `${appTitle} runs its engine on ${runtime} ${floor} or newer, which is not on this computer yet.`}

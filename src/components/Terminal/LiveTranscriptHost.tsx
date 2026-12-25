@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { reduceToolEvents, type ChatMsg, type NormalizedChatMessage } from "@codeterm/chat-core";
+import { reduceToolEvents, type ChatMsg, type NormalizedChatMessage, t } from "@codeterm/chat-core";
 import { askGeneralAgent, focusTab, workspaceOfTab } from "../../lib/generalAgent";
 import { nativeBridge } from "../../lib/nativeBridge";
 import {
@@ -122,8 +122,8 @@ function scopedThoughtItems(rows: ChatMsg[], epoch: string): LiveTranscriptThoug
   return reduceToolEvents(normalized).map((item) => {
     const msg = item.kind === "message" ? item.message : item.event.message;
     const label = msg.type === "thinking"
-      ? "Thinking"
-      : msg.toolTitle || msg.toolSummary || msg.toolName || "Tool";
+      ? t("Thinking")
+      : msg.toolTitle || msg.toolSummary || msg.toolName || t("Tool");
     const summary = msg.toolSummary || msg.toolDescription;
     const content = msg.type === "thinking"
       ? msg.content

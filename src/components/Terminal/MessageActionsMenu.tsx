@@ -36,7 +36,7 @@ export function messageMenuItems(clip: ClipMessage, actions: MessageMenuActions,
   );
   if (actions.fork) items.push({ label: t("Fork from here"), kind: "fork", icon: icon(GitBranch), onSelect: actions.fork });
   if (actions.revert) items.push({ label: t("Revert to here"), kind: "revert", icon: icon(RotateCcw), onSelect: actions.revert });
-  if (actions.delete) items.push({ label: t("Delete"), kind: "delete", icon: icon(Trash2), hint: "Delete", onSelect: actions.delete });
+  if (actions.delete) items.push({ label: t("Delete"), kind: "delete", icon: icon(Trash2), hint: t("Delete"), onSelect: actions.delete });
   return items;
 }
 

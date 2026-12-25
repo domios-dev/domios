@@ -7,6 +7,7 @@ import { TemplateAsks } from "./TemplateAsks";
 import { TemplateIcon } from "./TemplateIcon";
 import { TemplateTrust } from "./TemplateTrust";
 import { WorkerChips } from "./WorkerChips";
+import { t } from "../../i18n";
 
 /** The marker the gallery row and the detail both give the team the form has now. */
 export const CurrentChip = () => <Chip variant="accent" data-testid="template-current">Current</Chip>;
@@ -50,7 +51,7 @@ export function TemplateDetail({ summary, preview, current }: { summary: Templat
         {managers.length > 0 && <div className="flex flex-col gap-1" role="group" aria-label="Managers">
           <span className="text-[11px] text-[var(--ct-muted-fg)]">Managers</span>
           <div className="flex flex-wrap gap-1.5">
-            {managers.map((role) => <Chip key={role.role} variant={role.start === "with_team" ? "accent" : "muted"} title={roleTiming(role.start) ?? "Starts with the team"}>
+            {managers.map((role) => <Chip key={role.role} variant={role.start === "with_team" ? "accent" : "muted"} title={roleTiming(role.start) ?? t("Starts with the team")}>
               {roleDisplayLabel(role.role, role.label)}
             </Chip>)}
           </div>

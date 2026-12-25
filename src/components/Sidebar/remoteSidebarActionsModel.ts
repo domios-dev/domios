@@ -1,4 +1,5 @@
 import type { GeneralAvailability } from "../../store/multiplexer/pairedWorkspaceProjection";
+import { t } from "../../i18n";
 
 export interface RemoteActionDecision {
   visible: boolean;
@@ -21,13 +22,13 @@ export interface RemoteWorkspaceMenuDecision {
 
 export function remotePeerStatusLabel(availability: GeneralAvailability | undefined): string {
   switch (availability) {
-    case "online":
+    case t("online"):
       return "online";
     case "signed-out":
       return "signed out";
     case "update-required":
       return "update required";
-    case "reconnecting":
+    case t("reconnecting"):
       return "reconnecting";
     case "unreachable":
       return "unreachable";

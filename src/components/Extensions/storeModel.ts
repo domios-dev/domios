@@ -51,6 +51,7 @@ export function isOfficialPlugin(entry: CatalogEntry): boolean {
 }
 
 export function pluginPublisherName(entry: CatalogEntry): string {
+  // i18n-ignore: Domios product brand name
   if (isOfficialPlugin(entry)) return "Domios";
   if (entry.dev) return t("Workspace");
   if (entry.channel) return entry.channel;

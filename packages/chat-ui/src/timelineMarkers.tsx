@@ -266,7 +266,7 @@ export function TimelineMarkerRow({ message }: { message: ChatMessage }): ReactN
   if (marker.kind === "context_compaction") {
     return <ContextCompactionMarkerRow message={message} />;
   }
-  const label = `changed outside: ${marker.path}`;
+  const label = t("changed outside: {path}", { path: marker.path });
   return (
     <div
       role="status"

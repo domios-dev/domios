@@ -1,3 +1,4 @@
+import { msg } from "../../i18n";
 import type { AgentRuntimeState } from "../../lib/agentRuntimeState";
 import type { Tab } from "../../lib/types";
 
@@ -8,7 +9,7 @@ export type AccountAccessIssue = { kind: AccountAccessKind; key: string; started
 export type AccountAccessResult = AccountAccessKind | "ready" | "stopped";
 const AUTH_AUTHORITY_BLOCKED = "auth_authority_blocked";
 const DEFAULT_AUTH_BLOCKED_MESSAGE =
-  "Your message wasn't sent because Domios couldn't use the account. It's still here; check the account, then send it again.";
+  msg("Your message wasn't sent because Domios couldn't use the account. It's still here; check the account, then send it again.");
 
 export function accountRecheckBinding(tabId: string, tab: Tab | null | undefined, state: AgentRuntimeState | null | undefined) {
   const binding = state?.loginBinding;

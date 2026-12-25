@@ -1,3 +1,4 @@
+import { msg } from "../i18n";
 import type { ChatRevealRequest } from "./chatMessageReveal";
 import { tabChatCapable } from "./chatUiMode";
 import type { Notification, Tab, Workspace } from "./types";
@@ -17,11 +18,11 @@ export type DeepLinkState =
   | { kind: "unavailable"; reason: DeepLinkUnavailableReason };
 
 export const DEEP_LINK_UNAVAILABLE_COPY: Record<DeepLinkUnavailableReason, string> = {
-  no_target: "unavailable: no chat message was recorded",
-  no_stable_id: "unavailable: that message has no stable id",
-  tab_gone: "unavailable: the target tab is closed",
-  no_chat: "unavailable: the target tab has no chat view",
-  message_gone: "unavailable: that message is not in the loaded chat",
+  no_target: msg("unavailable: no chat message was recorded"),
+  no_stable_id: msg("unavailable: that message has no stable id"),
+  tab_gone: msg("unavailable: the target tab is closed"),
+  no_chat: msg("unavailable: the target tab has no chat view"),
+  message_gone: msg("unavailable: that message is not in the loaded chat"),
 };
 
 export interface DeepLinkScope {

@@ -1,3 +1,4 @@
+// i18n-ignore-file: dev-only component gallery fixture data
 import type { LocalArtifactKind, LocalPreviewFile } from "@codeterm/chat-ui";
 
 export const SHOWCASE_PATHS = {

@@ -6,6 +6,7 @@ import {
 import type { ActiveAppInstance } from "../../lib/workspaceApps";
 import type { RememberedAppPlacement } from "../../lib/workspaceAppsDeepLink";
 import type { WorkspaceAppWindowMode } from "./workspaceAppWindowModel";
+import { t } from "../../i18n";
 
 export {
   ASK_PRESSED_MIN_CONTRAST,
@@ -35,7 +36,7 @@ export function resolveAskButtonChrome(mode: WorkspaceAppWindowMode): AskButtonC
   return {
     compact,
     showLabel: !compact,
-    label: "Ask",
+    label: t("Ask"),
   };
 }
 
@@ -86,29 +87,29 @@ export function buildWorkspaceAppMoreMenuModel(
 
   if (input.mode === "full") {
     if (input.showPopOut) {
-      windowGroup.push({ id: "float", label: "Float" });
+      windowGroup.push({ id: "float", label: t("Float") });
     }
   } else if (input.mode === "docked") {
-    windowGroup.push({ id: "move-to", label: "Move to" });
-    windowGroup.push({ id: "float", label: "Float" });
-    windowGroup.push({ id: "open-as-tab", label: "Open as tab" });
+    windowGroup.push({ id: "move-to", label: t("Move to") });
+    windowGroup.push({ id: "float", label: t("Float") });
+    windowGroup.push({ id: "open-as-tab", label: t("Open as tab") });
     if (input.showPopOut) {
-      windowGroup.push({ id: "pop-out", label: "Pop out" });
+      windowGroup.push({ id: "pop-out", label: t("Pop out") });
     }
-    windowGroup.push({ id: "close", label: "Close panel", title: "Close panel" });
+    windowGroup.push({ id: "close", label: t("Close panel"), title: t("Close panel") });
   } else if (input.mode === "floating") {
     if (input.showPopOut) {
-      windowGroup.push({ id: "pop-out", label: "Pop out" });
+      windowGroup.push({ id: "pop-out", label: t("Pop out") });
     }
-    windowGroup.push({ id: "close", label: "Close", title: "Close panel" });
+    windowGroup.push({ id: "close", label: t("Close"), title: t("Close panel") });
   } else if (input.mode === "detached") {
-    windowGroup.push({ id: "dock-right-in-domios", label: "Dock right in Domios" });
+    windowGroup.push({ id: "dock-right-in-domios", label: t("Dock right in Domios") });
   }
 
   if (input.isSurface) {
     const appGroup: MoreMenuAppAction[] = [
-      { id: "copy-link", label: "Copy link" },
-      { id: "stop", label: "Stop app", danger: true },
+      { id: "copy-link", label: t("Copy link") },
+      { id: "stop", label: t("Stop app"), danger: true },
     ];
     return { windowGroup, appGroup };
   }
@@ -116,25 +117,25 @@ export function buildWorkspaceAppMoreMenuModel(
   const appGroup: MoreMenuAppAction[] = [
     {
       id: "agent",
-      label: input.isBound ? "Change agent" : "Connect to an agent",
+      label: input.isBound ? t("Change agent") : t("Connect to an agent"),
       submenuLabel: "Connected agent",
       canDisconnect: input.isBound && input.canDisconnect,
     },
-    { id: "reload", label: "Reload app" },
-    { id: "copy-link", label: "Copy link" },
+    { id: "reload", label: t("Reload app") },
+    { id: "copy-link", label: t("Copy link") },
   ];
 
   if (!input.isSaved) {
-    appGroup.push({ id: "save", label: "Save to workspace" });
+    appGroup.push({ id: "save", label: t("Save to workspace") });
   }
 
   appGroup.push({
     id: "developer",
-    label: "Developer",
-    items: [{ id: "open-handles", label: "Open handles", count: Math.max(0, input.openHandlesCount) }],
+    label: t("Developer"),
+    items: [{ id: "open-handles", label: t("Open handles"), count: Math.max(0, input.openHandlesCount) }],
   });
 
-  appGroup.push({ id: "stop", label: "Stop app", danger: true });
+  appGroup.push({ id: "stop", label: t("Stop app"), danger: true });
 
   return { windowGroup, appGroup };
 }
@@ -161,7 +162,7 @@ export function resolveFrameHealthIndicator(input: {
       popoverTestId: "workspace-app-stale-popover",
       triggerLabel: "Not updated",
       dialogLabel: "Reload failed",
-      message: `Couldn\u2019t load the latest version of ${input.appTitle}.`,
+      message: t("Couldn’t load the latest version of {appTitle}.", { appTitle: input.appTitle }),
       detail: input.failedReload.detail,
     };
   }
@@ -182,8 +183,8 @@ export function resolveFrameHealthIndicator(input: {
       dialogLabel: "App backend issue",
       message:
         backend.status === "exited"
-          ? `The backend for ${input.appTitle} stopped.`
-          : `The backend for ${input.appTitle} failed to start.`,
+          ? t("The backend for {appTitle} stopped.", { appTitle: input.appTitle })
+          : t("The backend for {appTitle} failed to start.", { appTitle: input.appTitle }),
       detail,
     };
   }

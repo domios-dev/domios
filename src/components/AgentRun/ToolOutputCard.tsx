@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { t } from "../../i18n";
 
 export interface ToolOutputCardProps {
   kind: "call" | "result";
@@ -24,7 +25,7 @@ export function ToolOutputCard({
   // A long unbroken transport envelope also needs an affordance; relying on
   // newline count would silently clip it at narrow widths.
   const expandable = lineCount > 1 || payload.length > 140;
-  const label = kind === "call" ? `${toolName ?? "tool"} call` : isError ? "Error output" : "Tool output";
+  const label = kind === "call" ? t("{tool} call", { tool: toolName ?? t("tool") }) : isError ? t("Error output") : t("Tool output");
   const preview = payload.replace(/\r?\n/g, " ⏎ ");
 
   const copy = async () => {

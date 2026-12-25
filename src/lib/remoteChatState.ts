@@ -1,4 +1,5 @@
 import { cleanMachineName } from "./machineIdentity";
+import { t, msg } from "../i18n";
 
 export type RemoteChatPresence = "online" | "offline" | "not-paired" | "signed-out";
 export type RemoteChatState = Exclude<RemoteChatPresence, "online"> | "unreachable" | "refused" | "too-old" | "generic";
@@ -41,10 +42,10 @@ export function isRemoteMessageAttachmentRefusal(
 
 export function remoteMessageAttachmentError(failure: RemoteChatFailure): string {
   if (failure.code === "source_attachment_path") {
-    return "Attachment could not be transferred to the remote machine; the message was not sent.";
+    return t("Attachment could not be transferred to the remote machine; the message was not sent.");
   }
   const detail = failure.raw.replace(/^\/api\/[^\s]+\s+→\s+HTTP\s+\d{3}:\s*/, "").trim();
-  return detail || "Attachment could not be sent to the remote machine.";
+  return detail || t("Attachment could not be sent to the remote machine.");
 }
 
 export function remoteChatState(presence?: RemoteChatPresence, failure?: RemoteChatFailure): RemoteChatState | null {
@@ -60,13 +61,13 @@ export function remoteChatState(presence?: RemoteChatPresence, failure?: RemoteC
 }
 
 export const REMOTE_CHAT_COPY = {
-  "not-paired": { label: "not paired", sentence: (name: string) => `${name} isn't paired with this computer anymore.`, sendReason: (name: string) => `${name} isn't paired`, action: "mesh" },
-  offline: { label: "offline", sentence: (name: string) => `${name} is offline. Its chat appears here when it's back.`, sendReason: (name: string) => `${name} is offline`, action: null },
-  unreachable: { label: "unreachable", sentence: (name: string) => `${name} isn't reachable right now.`, sendReason: (name: string) => `${name} isn't reachable`, action: "retry" },
-  "signed-out": { label: "signed out", sentence: (name: string) => `${name} is signed out. Sign in on ${name} to continue.`, sendReason: (name: string) => `${name} is signed out`, action: null },
-  refused: { label: "refused", sentence: (name: string) => `${name} didn't allow this chat.`, sendReason: (name: string) => `${name} didn't allow this chat`, action: "mesh" },
-  "too-old": { label: "update required", sentence: (name: string) => `${name} needs an update to open this chat.`, sendReason: (name: string) => `${name} needs an update`, action: null },
-  generic: { label: "unavailable", sentence: () => "Couldn't open this chat.", sendReason: () => "Couldn't open this chat", action: "retry" },
+  "not-paired": { label: msg("not paired"), sentence: (name: string) => t("{name} isn't paired with this computer anymore.", { name }), sendReason: (name: string) => t("{name} isn't paired", { name }), action: "mesh" },
+  offline: { label: msg("offline"), sentence: (name: string) => t("{name} is offline. Its chat appears here when it's back.", { name }), sendReason: (name: string) => t("{name} is offline", { name }), action: null },
+  unreachable: { label: msg("unreachable"), sentence: (name: string) => t("{name} isn't reachable right now.", { name }), sendReason: (name: string) => t("{name} isn't reachable", { name }), action: "retry" },
+  "signed-out": { label: msg("signed out"), sentence: (name: string) => t("{name} is signed out. Sign in on {name2} to continue.", { name, name2: name }), sendReason: (name: string) => t("{name} is signed out", { name }), action: null },
+  refused: { label: msg("refused"), sentence: (name: string) => t("{name} didn't allow this chat.", { name }), sendReason: (name: string) => t("{name} didn't allow this chat", { name }), action: "mesh" },
+  "too-old": { label: msg("update required"), sentence: (name: string) => t("{name} needs an update to open this chat.", { name }), sendReason: (name: string) => t("{name} needs an update", { name }), action: null },
+  generic: { label: msg("unavailable"), sentence: () => t("Couldn't open this chat."), sendReason: () => t("Couldn't open this chat"), action: "retry" },
 } as const;
 
 export class PeerTabRelayError extends Error {
@@ -102,5 +103,5 @@ export function remoteChatFailure(error: unknown, at = Date.now()): RemoteChatFa
 }
 
 export function remoteMachineName(peerId: string, ...labels: Array<string | null | undefined>): string {
-  return labels.map(label => cleanMachineName(label, peerId)).find(Boolean) ?? "the other computer";
+  return labels.map(label => cleanMachineName(label, peerId)).find(Boolean) ?? t("the other computer");
 }

@@ -8,6 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronUp } from "lucide-react";
 import { getPresetManagerApi, type Preset, type PresetState } from "./presetManagerApi";
 import { AnchoredPopover } from "../shared/AnchoredPopover";
+import { t } from "../../i18n";
 
 export function ChatPresetBubble({
   pluginId,
@@ -94,7 +95,7 @@ export function ChatPresetBubble({
         onMouseDown={(e) => e.preventDefault()}
         onClick={() => setOpen((v) => !v)}
         disabled={busy}
-        title={sessionId ? "Apply a preset to this session" : "Choose the active preset"}
+        title={sessionId ? t("Apply a preset to this session") : t("Choose the active preset")}
         style={{
           background: "color-mix(in srgb, var(--ct-accent, #58a6ff) 12%, transparent)",
           borderColor: "color-mix(in srgb, var(--ct-accent, #58a6ff) 30%, transparent)",

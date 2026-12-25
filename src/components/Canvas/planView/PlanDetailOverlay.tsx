@@ -10,6 +10,7 @@ import { competitionForTask } from "./competitionForTask";
 import { loopForTask } from "./loopForTask";
 import { TaskExecutionBadges } from "./TaskExecutionBadges";
 import { PlanModeControls } from "./PlanModeControls";
+import { t } from "../../../i18n";
 
 export type PlanDetailKind = "task" | "plan" | "spec";
 
@@ -40,10 +41,10 @@ export interface PlanDetailOverlayProps {
 }
 
 function detailTitle(kind: PlanDetailKind, task?: Task, plan?: Plan, spec?: Plan): string {
-  if (kind === "task") return task?.name ?? "Task";
-  if (kind === "spec") return `${spec?.title ?? "Spec"} · spec`;
-  if (kind === "plan") return plan?.title ?? "Plan";
-  return "Detail";
+  if (kind === "task") return task?.name ?? t("Task");
+  if (kind === "spec") return t("{title} · spec", { title: spec?.title ?? t("Spec") });
+  if (kind === "plan") return plan?.title ?? t("Plan");
+  return t("Detail");
 }
 
 const FOCUSABLE = 'a[href],button:not([disabled]),input,textarea,select,[tabindex]:not([tabindex="-1"])';

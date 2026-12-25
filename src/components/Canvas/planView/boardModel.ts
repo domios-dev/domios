@@ -23,13 +23,14 @@ import { deriveWorkingOnRow } from "./workingOnRow";
 import type { CompetitionForTaskResult } from "./competitionForTask";
 import type { LoopForTaskResult } from "./loopForTask";
 import type { WorkingOnRowModel } from "./workingOnRow";
+import { msg, t } from "../../../i18n";
 
 export const BOARD_COLUMN_DEFS = [
-  { key: "pending", label: "Pending", statuses: [TaskStatus.Pending, TaskStatus.Paused] as TaskStatusType[] },
-  { key: "in_progress", label: "In progress", statuses: [TaskStatus.InProgress] as TaskStatusType[] },
-  { key: "in_review", label: "In review", statuses: [TaskStatus.InReview] as TaskStatusType[] },
-  { key: "blocked", label: "Blocked", statuses: [TaskStatus.Blocked] as TaskStatusType[] },
-  { key: "done", label: "Done", statuses: [TaskStatus.Done] as TaskStatusType[] },
+  { key: "pending", label: msg("Pending"), statuses: [TaskStatus.Pending, TaskStatus.Paused] as TaskStatusType[] },
+  { key: "in_progress", label: msg("In progress"), statuses: [TaskStatus.InProgress] as TaskStatusType[] },
+  { key: "in_review", label: msg("In review"), statuses: [TaskStatus.InReview] as TaskStatusType[] },
+  { key: "blocked", label: msg("Blocked"), statuses: [TaskStatus.Blocked] as TaskStatusType[] },
+  { key: "done", label: msg("Done"), statuses: [TaskStatus.Done] as TaskStatusType[] },
 ] as const;
 
 export type BoardColumnKey = (typeof BOARD_COLUMN_DEFS)[number]["key"];
@@ -165,9 +166,9 @@ export function resolveDisplayPlanningState(plan: Plan): PlanningState | null {
 }
 
 export const PLANNING_STATE_LABEL: Record<PlanningState, string> = {
-  drafting: "Drafting",
-  structure_ready: "Structure ready",
-  approved: "Approved",
+  drafting: msg("Drafting"),
+  structure_ready: msg("Structure ready"),
+  approved: msg("Approved"),
 };
 
 export type PlanDraftState = Exclude<PlanningState, "approved">;
@@ -276,7 +277,7 @@ function competitionBadge(
   } else {
     for (const attempt of summary.live_attempts) {
       const id = attempt.tab_id?.trim();
-      const label = attempt.tab_title?.trim() || (id ? tabs[id]?.title?.trim() : null) || (id ? (id.length > 8 ? id.slice(0, 8) : id) : "unknown");
+      const label = attempt.tab_title?.trim() || (id ? tabs[id]?.title?.trim() : null) || (id ? (id.length > 8 ? id.slice(0, 8) : id) : t("unknown"));
       const model = attempt.model?.trim();
       const lane = attempt.competition_lane != null ? ` lane ${attempt.competition_lane}` : "";
       lines.push(`live: ${label}${lane}${model ? ` · ${model}` : ""}`);

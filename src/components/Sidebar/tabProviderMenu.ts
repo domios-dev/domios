@@ -1,5 +1,6 @@
 import { tabActivity } from "../../lib/tabActivity";
 import type { ProviderDescriptor, Tab, TabStatus } from "../../lib/types";
+import { t } from "../../i18n";
 
 export interface TabProviderMenuView {
   providers: ProviderDescriptor[];
@@ -23,7 +24,7 @@ export function tabProviderMenuView(tab: Tab, descriptors: ProviderDescriptor[],
 
 /** One entry for model and harness: the same harness changes the model in place, another continues through a handoff. */
 export function tabProviderEntryLabel(_view: TabProviderMenuView): string {
-  return "Switch harness…";
+  return t("Switch harness…");
 }
 
 export interface ProviderSwitchOptions { model?: string; reasoningEffort?: string; launchProfile?: string; resumeSessionId?: string; expectLatest?: boolean; expectedSource?: { provider: string; session_id: string | null; nonce: string | null }; force?: boolean }

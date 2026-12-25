@@ -22,11 +22,13 @@ import {
   type KeySource,
   type ModelEndpoint,
 } from "./modelEndpointsModel";
-import { t } from "../../../i18n";
+import { t, msg } from "../../../i18n";
 
 const KIND_OPTIONS: { value: EndpointKind; label: string; title: string }[] = [
-  { value: "openai-compatible", label: "OpenAI", title: "OpenAI-compatible API" },
-  { value: "anthropic", label: "Anthropic", title: "Anthropic Messages API" },
+  // i18n-ignore: proper API provider brand name
+  { value: "openai-compatible", label: "OpenAI", title: msg("OpenAI-compatible API") },
+  // i18n-ignore: proper API provider brand name
+  { value: "anthropic", label: "Anthropic", title: msg("Anthropic Messages API") },
 ];
 
 const FIELD_LABEL = "text-[11px] font-medium uppercase tracking-wide text-[var(--ct-muted-fg)]";

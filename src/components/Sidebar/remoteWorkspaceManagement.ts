@@ -18,6 +18,7 @@ import type {
   RemoteWorkspaceCloseResult,
   RemoteWorkspaceCloseTarget,
 } from "./useRemoteWorkspaceClose";
+import { t } from "../../i18n";
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -92,7 +93,7 @@ export const remoteWorkspaceManagementPort: RemoteWorkspaceManagementPort = {
     if (typeof id !== "string" || !id.trim()) {
       throw new Error("The selected machine did not return the created terminal tab.");
     }
-    return { id, title: typeof result?.title === "string" && result.title.trim() ? result.title : "Terminal" };
+    return { id, title: typeof result?.title === "string" && result.title.trim() ? result.title : t("Terminal") };
   },
   listPeerTabs(peerId) {
     return invoke<RemotePeerTabs>("mesh_peer_tabs_list", { peerId });
@@ -162,7 +163,7 @@ export function useRemoteWorkspaceManagement({
       notify(remoteWorkspaceActionErrorNotice({
         id: `remote-workspace-rename:${peerId}:${workspaceId}`,
         workspaceId,
-        title: "Workspace rename not sent",
+        title: t("Workspace rename not sent"),
         machineName,
         cause: `Could not rename the workspace on ${machineName}.`,
         unavailableReason: eligibility.reason ?? "offline",
@@ -177,7 +178,7 @@ export function useRemoteWorkspaceManagement({
       notify(remoteWorkspaceActionErrorNotice({
         id: `remote-workspace-rename:${peerId}:${workspaceId}`,
         workspaceId,
-        title: "Workspace rename failed",
+        title: t("Workspace rename failed"),
         machineName,
         cause: `Could not rename the workspace on ${machineName}.`,
         detail: errorMessage(error),
@@ -198,7 +199,7 @@ export function useRemoteWorkspaceManagement({
       notify(remoteWorkspaceActionErrorNotice({
         id: `remote-terminal-create:${peerId}:${workspaceId}`,
         workspaceId,
-        title: "Terminal not started",
+        title: t("Terminal not started"),
         machineName,
         cause: `Could not open a terminal on ${machineName}.`,
         unavailableReason: eligibility.reason ?? "offline",
@@ -235,7 +236,7 @@ export function useRemoteWorkspaceManagement({
       notify(remoteWorkspaceActionErrorNotice({
         id: `remote-terminal-create:${peerId}:${workspaceId}`,
         workspaceId,
-        title: "Terminal could not start",
+        title: t("Terminal could not start"),
         machineName,
         cause: `Could not open a terminal on ${machineName}.`,
         detail: errorMessage(error),
@@ -274,7 +275,7 @@ export function remoteWorkspaceCloseInventoryNotice(
     id: `workspace-close-inventory:${target.peerId}:${target.workspaceId}`,
     tabId: null,
     workspaceId: target.workspaceId,
-    title: result.kind === "offline" ? "Machine offline" : "Close inventory unavailable",
+    title: result.kind === "offline" ? t("Machine offline") : t("Close inventory unavailable"),
     detail: JSON.stringify({ code: "workspace_close_refused", message, cause: `${target.workspaceName} on ${target.machineName} stays open.`, raw: detailText }),
     severity: "Error",
     persistent: true,
@@ -290,14 +291,14 @@ export function remoteWorkspaceCloseOutcomeNotice(
   const workspaceRefusal = (message: string, cause: string, raw: string) =>
     JSON.stringify({ code: "workspace_close_refused", message: peerRefusalReason(message), cause, raw });
   const notification = result.kind === "closed"
-    ? { title: "Workspace closed", detail: targetLabel, severity: "Info" as const }
+    ? { title: t("Workspace closed"), detail: targetLabel, severity: "Info" as const }
     : result.kind === "closed_with_warning"
-      ? { title: "Workspace closed with a cleanup warning", detail: workspaceRefusal(result.detail, `${targetLabel} closed with a cleanup warning.`, `${targetLabel}\n${result.detail}`), severity: "Error" as const, persistent: true, retainInNotifications: true }
+      ? { title: t("Workspace closed with a cleanup warning"), detail: workspaceRefusal(result.detail, `${targetLabel} closed with a cleanup warning.`, `${targetLabel}\n${result.detail}`), severity: "Error" as const, persistent: true, retainInNotifications: true }
       : result.kind === "still_present"
-        ? { title: "Workspace remains open", detail: workspaceRefusal(result.detail, `${targetLabel} stays open.`, `${targetLabel}\n${result.detail}`), severity: "Error" as const, persistent: true, retainInNotifications: true }
+        ? { title: t("Workspace remains open"), detail: workspaceRefusal(result.detail, `${targetLabel} stays open.`, `${targetLabel}\n${result.detail}`), severity: "Error" as const, persistent: true, retainInNotifications: true }
         : result.kind === "offline"
-          ? { title: "Workspace close not sent", detail: workspaceRefusal(`${targetLabel} is offline.`, `${targetLabel} stays open.`, `${targetLabel} is offline.`), severity: "Error" as const, persistent: true, retainInNotifications: true }
-          : { title: "Close status could not be checked", detail: workspaceRefusal(result.detail, `Refresh ${target.machineName} before starting another close.`, `${targetLabel}\n${result.detail}\nRefresh the machine before starting another close.`), severity: "Error" as const, persistent: true, retainInNotifications: true };
+          ? { title: t("Workspace close not sent"), detail: workspaceRefusal(`${targetLabel} is offline.`, `${targetLabel} stays open.`, `${targetLabel} is offline.`), severity: "Error" as const, persistent: true, retainInNotifications: true }
+          : { title: t("Close status could not be checked"), detail: workspaceRefusal(result.detail, `Refresh ${target.machineName} before starting another close.`, `${targetLabel}\n${result.detail}\nRefresh the machine before starting another close.`), severity: "Error" as const, persistent: true, retainInNotifications: true };
   return {
     kind: "toast",
     id: `workspace-close:${target.peerId}:${target.workspaceId}`,

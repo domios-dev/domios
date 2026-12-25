@@ -9,6 +9,7 @@ import { useRestartTab } from "../useRestartTab";
 import { useStartNewSession } from "../useStartNewSession";
 import { RecoveryNotice } from "./RecoveryNotice";
 import { restartRecovery } from "./restartRecovery";
+import { t } from "../../../i18n";
 
 const NOOP_SUBSCRIBE = () => () => {};
 
@@ -43,8 +44,8 @@ export function SessionResumeRecovery({ tabId, reason, readOnly, tab: providedTa
     const targetTab = tab ?? ({ id: tabId, title: "", tab_type: "Terminal", cwd: missingFolder.path, pty_id: null } as Tab);
     const startFresh = Boolean(tab?.backing?.kind === "chat_backend" && tab.agent_runtime_state && !tabSessionBound(tab));
     const tryAgain = {
-      label: "Try again",
-      ariaLabel: "Try again",
+      label: t("Try again"),
+      ariaLabel: t("Try again"),
       loading: restart.restarting || restart.retryInSeconds !== null,
       run: () => { void restart.restart(startFresh ? { fresh: true } : undefined); },
     };
@@ -55,7 +56,7 @@ export function SessionResumeRecovery({ tabId, reason, readOnly, tab: providedTa
   const neighborDetail = [reason, activeBootFailureReason(tab)].find(item => describeNeighborWakeRefusal(item) !== null);
   const neighborRefusal = neighborDetail ? describeNeighborWakeRefusal(neighborDetail) : null;
   const view = restartRecovery("Resume", {
-    title: neighborRefusal?.title ?? "This session didn't resume",
+    title: neighborRefusal?.title ?? t("This session didn't resume"),
     detail: neighborRefusal?.cause ?? "The tab was asleep and its runtime closed.",
     details: reason,
   }, restart, fresh);
@@ -67,7 +68,7 @@ export function SessionResumeRecovery({ tabId, reason, readOnly, tab: providedTa
       details={view.details}
       busy={view.busy}
       primary={{ label: neighborRefusal.primaryLabel, ariaLabel: neighborRefusal.primaryAriaLabel, run: () => openNeighborPage(friendship, neighborRefusal.section) }}
-      secondary={readOnly || !view.primary ? undefined : { ...view.primary, label: "Try again", ariaLabel: "Try again" }} />;
+      secondary={readOnly || !view.primary ? undefined : { ...view.primary, label: t("Try again"), ariaLabel: t("Try again") }} />;
   }
   return <RecoveryNotice cause="runtime" severity="red" rank={5} testId="session-resume-recovery" {...view}
     primary={readOnly ? undefined : view.primary} secondary={readOnly ? undefined : view.secondary} />;

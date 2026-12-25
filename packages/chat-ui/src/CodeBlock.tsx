@@ -28,6 +28,7 @@ import {
   type MermaidThemeMode,
 } from "./MermaidBlock";
 import { MermaidCanvas } from "./MermaidCanvas";
+import { t } from "@codeterm/chat-core";
 
 export const PRE_WRAP_CLASS = "whitespace-pre-wrap break-words [overflow-wrap:anywhere]";
 
@@ -375,7 +376,7 @@ export function CodeBlock({
             return;
           } catch (candidateError) {
             removeMermaidRenderArtifacts(mermaidNodeId);
-            const message = candidateError instanceof Error ? candidateError.message : "Mermaid parse error";
+            const message = candidateError instanceof Error ? candidateError.message : t("Mermaid parse error");
             lastError = message;
             setCachedMermaidRender(candidate, { svg: null, error: message }, mermaidTheme);
           }
@@ -431,7 +432,7 @@ export function CodeBlock({
   const shouldDisplayMermaid = mermaidMode && !shouldUsePlainRenderer && expanded && mermaidSvg !== null;
   const suppressMermaidErrorOutput = mermaidMode && !shouldUsePlainRenderer && mermaidError !== null && mermaidSvg === null;
   return (
-    <ExpandableReader label={mermaidMode ? "Fullscreen Mermaid diagram" : "Fullscreen code"} openerPlacement="header" onOpen={() => { setExpanded(true); setRichRequested(true); }}>{(fullscreen, opener) => (
+    <ExpandableReader label={mermaidMode ? t("Fullscreen Mermaid diagram") : t("Fullscreen code")} openerPlacement="header" onOpen={() => { setExpanded(true); setRichRequested(true); }}>{(fullscreen, opener) => (
     <div ref={rootRef} className="min-w-0 w-full max-w-full" data-testid="chat-code-block" data-code-language={language}>
       <div className="ct-reader-surface min-w-0 w-full max-w-full overflow-hidden rounded-md border border-[var(--ct-border)]" style={{ background: "var(--ct-bg)" }}>
         <div data-testid="chat-code-toolbar" className="ct-reader-row flex select-none items-center gap-1.5 px-3 pb-1 pt-2 text-[11px] leading-4" style={{ color: "var(--ct-muted-fg)" }}>
@@ -462,7 +463,7 @@ export function CodeBlock({
             type="button"
             onClick={copyText}
             aria-label="Copy code"
-            title={copied ? "Copied" : "Copy code"}
+            title={copied ? t("Copied") : t("Copy code")}
             className="ct-code-copy inline-flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors duration-150"
           >
             {copied ? <Check size={12} /> : <Copy size={12} />}

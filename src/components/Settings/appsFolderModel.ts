@@ -1,3 +1,4 @@
+import { t, tp } from "../../i18n";
 export const APPS_ROOT_MOVE_PROGRESS_EVENT = "workspace-app-root-move-progress";
 export const APPS_ROOT_CHANGED_EVENT = "workspace-app-root-changed";
 
@@ -115,32 +116,32 @@ export function formatBytes(bytes: number): string {
 export function formatAppsRootProgress(progress: AppsRootMoveProgress): string {
   switch (progress.phase) {
     case "validating":
-      return "Checking target folder…";
+      return t("Checking target folder…");
     case "stopping_backends":
-      return "Stopping running app backends…";
+      return t("Stopping running app backends…");
     case "copying":
       if (progress.total_files > 0) {
-        return `Copying files (${progress.files_copied}/${progress.total_files}, ${formatBytes(progress.bytes_copied)} / ${formatBytes(progress.total_bytes)})…`;
+        return t("Copying files ({files_copied}/{total_files}, {bytes} / {bytes2})…", { files_copied: progress.files_copied, total_files: progress.total_files, bytes: formatBytes(progress.bytes_copied), bytes2: formatBytes(progress.total_bytes) });
       }
-      return "Copying files…";
+      return t("Copying files…");
     case "verifying":
       return progress.total_files > 0
-        ? `Verifying ${progress.total_files} file${progress.total_files === 1 ? "" : "s"}…`
-        : "Verifying copy…";
+        ? tp("Verifying {count} file…", "Verifying {count} files…", progress.total_files)
+        : t("Verifying copy…");
     case "switching":
-      return "Switching apps folder…";
+      return t("Switching apps folder…");
     case "restarting_backends":
-      return "Restarting app backends…";
+      return t("Restarting app backends…");
     case "done":
-      return "Apps folder moved.";
+      return t("Apps folder moved.");
     default:
-      return progress.message || "Moving apps folder…";
+      return progress.message || t("Moving apps folder…");
   }
 }
 
 export function formatAppsRootMoveResult(result: MoveAppsRootResponse): string {
   if (!result.changed) {
-    return "Apps folder is already set to this location.";
+    return t("Apps folder is already set to this location.");
   }
   const filePart =
     result.files_copied === 0
@@ -170,7 +171,7 @@ export function parseAppsRootError(cause: unknown): AppsRootError {
     } catch {
       // Plain error message rather than JSON body.
     }
-    return { message: cause.message || "Could not update apps folder." };
+    return { message: cause.message || t("Could not update apps folder.") };
   }
   const obj = asRecord(cause);
   if (obj) {
@@ -178,5 +179,5 @@ export function parseAppsRootError(cause: unknown): AppsRootError {
     const message = readString(obj, "message");
     if (message) return { code, message };
   }
-  return { message: typeof cause === "string" && cause.trim() ? cause : "Could not update apps folder." };
+  return { message: typeof cause === "string" && cause.trim() ? cause : t("Could not update apps folder.") };
 }

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { getLocale, t, tp } from "../../i18n";
+import { getLocale, msg, t, tp } from "../../i18n";
 import { createPortal } from "react-dom";
 import { invoke } from "../../lib/bridge";
 import { RefreshCw, X, LineChart, Table as TableIcon } from "lucide-react";
@@ -197,9 +197,9 @@ function formatRangeDate(ms: number): string {
 }
 
 const RANGE_LABELS: Record<Range, string> = {
-  week: "week",
-  month: "month",
-  year: "year",
+  week: msg("week"),
+  month: msg("month"),
+  year: msg("year"),
 };
 
 function RangeTabs({ range, onChange }: { range: Range; onChange: (r: Range) => void }) {

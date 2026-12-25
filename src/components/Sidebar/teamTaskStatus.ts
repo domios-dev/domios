@@ -1,3 +1,4 @@
+import { msg } from "../../i18n";
 import type { PlanView as Plan } from "../Canvas/planProjection";
 import type { Tab } from "../../lib/types";
 import { TaskStatus } from "../Canvas/types";
@@ -11,11 +12,11 @@ export interface TeamTaskBucket {
 }
 
 export const EMPTY_BUCKETS: TeamTaskBucket[] = [
-  { key: "todo", label: "todo", count: 0, color: PLAN_STATUS_COLORS.todo },
-  { key: "review", label: "review", count: 0, color: PLAN_STATUS_COLORS.review },
-  { key: "blocked", label: "blocked", count: 0, color: PLAN_STATUS_COLORS.blocked },
-  { key: "paused", label: "paused", count: 0, color: PLAN_STATUS_COLORS.paused },
-  { key: "done", label: "done", count: 0, color: PLAN_STATUS_COLORS.done },
+  { key: "todo", label: msg("todo"), count: 0, color: PLAN_STATUS_COLORS.todo },
+  { key: "review", label: msg("review"), count: 0, color: PLAN_STATUS_COLORS.review },
+  { key: "blocked", label: msg("blocked"), count: 0, color: PLAN_STATUS_COLORS.blocked },
+  { key: "paused", label: msg("paused"), count: 0, color: PLAN_STATUS_COLORS.paused },
+  { key: "done", label: msg("done"), count: 0, color: PLAN_STATUS_COLORS.done },
 ];
 
 export function deriveTeamTaskBuckets(

@@ -5,6 +5,7 @@ import { invoke } from "../../lib/bridge";
 import { Button, type ButtonVariant } from "../shared/Button";
 import type { ActionStyle, SettingField } from "../../lib/types";
 import { RemoteLocalOnlyNotice } from "./shared";
+import { t } from "../../i18n";
 
 export type ActionSetting = Extract<SettingField, { kind: "action" }>;
 export type FieldSegment =
@@ -57,8 +58,8 @@ export function actionStateFromQuery(result: unknown, declared: ActionPresentati
     return { label: r.label, style: (r.style as ActionStyle | undefined) ?? declared.style };
   }
   const id = mapQueryResultToVariantId(result);
-  if (id === "update") return { label: "Update available", style: "primary" };
-  if (id === "installed") return { label: "Reinstall", style: "secondary" };
+  if (id === "update") return { label: t("Update available"), style: "primary" };
+  if (id === "installed") return { label: t("Reinstall"), style: "secondary" };
   return declared;
 }
 

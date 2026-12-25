@@ -1,6 +1,7 @@
 import { useId, type CSSProperties } from "react";
 import { Bot } from "lucide-react";
 import { useProviderLogo } from "./useProviderLogo";
+import { t } from "../i18n";
 
 interface Props {
   iconSvg?: string | null;
@@ -56,7 +57,7 @@ function ProviderGlyphContent({ iconSvg, fallbackIconSvg, iconColor, className, 
     return <ProviderGlyph iconSvg={fallbackIconSvg} iconColor={iconColor} className={className} style={style} title={title} ariaLabel={ariaLabel} working={working} />;
   }
 
-  const label = title ? `${title} default agent icon` : "Default agent icon";
+  const label = title ? t("{title} default agent icon", { title }) : t("Default agent icon");
   return (
     <span className={cls} style={{ ...computedStyle, position: "relative" }} role="img" aria-label={ariaLabel ?? label} title={title}>
       <Bot size="1em" aria-hidden="true" />

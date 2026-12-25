@@ -8,6 +8,7 @@ import { TemplateHeader } from "./TemplateHeader";
 import { TemplateManagers, type PairRoleControls } from "./TemplateManagers";
 import { TemplateStartAbout } from "./TemplateStartAbout";
 import type { TeamTemplateChoice } from "./useTeamTemplateChoice";
+import { t } from "../../i18n";
 
 type TemplatePreview = import("../../lib/transport/teamTemplates").TemplatePreview;
 type TemplateInputField = import("../../../gen/TemplateInputField").TemplateInputField;
@@ -25,7 +26,7 @@ function InputField({ field, value, onChange }: { field: TemplateInputField; val
         <span className="text-[11px] text-[var(--ct-muted-fg)]">{label}</span>
         <div className="w-40">
           <DropdownSelect aria-label={label} value={value} onChange={onChange}
-            options={[...(field.required ? [] : [{ value: "", label: "Skip" }]), ...field.choices.map((option) => ({ value: option, label: humanizeRoleKey(option) }))]} />
+            options={[...(field.required ? [] : [{ value: "", label: t("Skip") }]), ...field.choices.map((option) => ({ value: option, label: humanizeRoleKey(option) }))]} />
         </div>
       </div>
     );

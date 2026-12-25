@@ -239,7 +239,7 @@ function FileEditCard({ event, diff, initiallyExpanded, renderHunkActions, rawCo
         </span>
       </button>
       {opener}
-      {event.durationMs !== undefined && <span data-testid="file-diff-duration" aria-label={t("Duration {ms} milliseconds", { ms: event.durationMs })} title={`${event.durationMs}ms`} className="shrink-0 font-mono text-[10.5px]" style={{ color: "var(--ct-muted-fg)" }}>{toolDurationLabel(event.durationMs)}</span>}
+      {event.durationMs !== undefined && <span data-testid="file-diff-duration" aria-label={t("Duration {ms} milliseconds", { ms: event.durationMs })} title={t("{durationMs}ms", { durationMs: event.durationMs })} className="shrink-0 font-mono text-[10.5px]" style={{ color: "var(--ct-muted-fg)" }}>{toolDurationLabel(event.durationMs)}</span>}
       <span className="ct-tool-status-slot">
         <span data-testid="file-diff-status" role="status" aria-label={outcome.label} className="ct-tool-status-icon flex size-4 shrink-0 items-center justify-center" style={{ color: outcome.color }}><OutcomeGlyph aria-hidden size={14} /></span>
         <ChatCardMenu label={t("Actions for {name}", { name })} items={[...readerItems, ...menu]} joinRow />

@@ -69,7 +69,15 @@ import { openLockedPlans } from "../billing/freeLimitGate";
 import { useTabLock } from "../billing/useTabLock";
 import { lockedDimClass } from "../billing/freeLimitModel";
 import { requestTabPrewarm, TAB_PREWARM_HOVER_DWELL_MS } from "../../hooks/terminal/tabPrewarmIntent";
-import { t, tp } from "../../i18n";
+import { msg, t, tp } from "../../i18n";
+
+const TAB_STATUS_LABELS: Record<TabStatus, string> = {
+  Idle: msg("Idle"),
+  Working: msg("Working"),
+  Waiting: msg("Waiting"),
+  Dead: msg("Dead"),
+  Error: msg("Error"),
+};
 
 interface TabItemProps {
   tab: Tab;
@@ -716,9 +724,9 @@ function TabItemInner({
         role="status"
         aria-live="polite"
         aria-atomic="true"
-        aria-label={`${t("{title} tab status {status}", { title: accessibleTitle, status: ptyPromptBadge ? ptyPromptBadge.label : tabState.phase === "compacting" ? tabState.label : tabState.status })}${backgroundLabel && !ptyPromptBadge ? `, ${backgroundLabel}` : ""}`}
+        aria-label={`${t("{title} tab status {status}", { title: accessibleTitle, status: ptyPromptBadge ? ptyPromptBadge.label : tabState.phase === "compacting" ? tabState.label : t(TAB_STATUS_LABELS[tabState.status]) })}${backgroundLabel && !ptyPromptBadge ? `, ${backgroundLabel}` : ""}`}
       >
-        {`${t("{title} tab status {status}", { title: accessibleTitle, status: ptyPromptBadge ? ptyPromptBadge.label : tabState.phase === "compacting" ? tabState.label : tabState.status })}${backgroundLabel && !ptyPromptBadge ? `, ${backgroundLabel}` : ""}`}
+        {`${t("{title} tab status {status}", { title: accessibleTitle, status: ptyPromptBadge ? ptyPromptBadge.label : tabState.phase === "compacting" ? tabState.label : t(TAB_STATUS_LABELS[tabState.status]) })}${backgroundLabel && !ptyPromptBadge ? `, ${backgroundLabel}` : ""}`}
       </span>}
       <div className={`shrink-0 relative z-[1] flex items-center justify-end ${touchMode ? "" : `sidebar-tab-end ${tabText}`}`}>
         {checklistToggle && <ChecklistToggleButton toggle={checklistToggle} title={displayTitle} />}

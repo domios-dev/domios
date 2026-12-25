@@ -82,7 +82,7 @@ export function normalizeRuntimeFailureReason(
   const interrupted = matchResponseInterrupted(withoutRetry);
   if (interrupted) {
     return interrupted.trailing
-      ? `response interrupted: ${interrupted.trailing.toLowerCase()}`
+      ? t("response interrupted: {lowerCase}", { lowerCase: interrupted.trailing.toLowerCase() })
       : "__no_reason__:interrupted";
   }
   return withoutRetry.toLowerCase();

@@ -4,7 +4,7 @@ import { useCompactCard } from "../useCompactToolRow";
 import { ToolCallProgress } from "./ToolCallProgress";
 
 function durationLabel(durationMs: number): string {
-  if (durationMs < 1000) return `${durationMs}ms`;
+  if (durationMs < 1000) return t("{durationMs}ms", { durationMs });
   const seconds = durationMs / 1000;
   return `${Number.isInteger(seconds) ? seconds : seconds.toFixed(1)}s`;
 }
@@ -106,7 +106,7 @@ function outcomeFacts(event: ToolEvent, brief: boolean): ReactElement[] {
 
   if (event.durationMs !== undefined) {
     facts.push(
-      <span key="duration" data-testid="toolcard-duration" aria-label={t("Duration {ms} milliseconds", { ms: event.durationMs })} title={`${event.durationMs}ms`}>
+      <span key="duration" data-testid="toolcard-duration" aria-label={t("Duration {ms} milliseconds", { ms: event.durationMs })} title={t("{durationMs}ms", { durationMs: event.durationMs })}>
         {durationLabel(event.durationMs)}
       </span>,
     );

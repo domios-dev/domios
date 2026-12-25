@@ -2,17 +2,18 @@ import { useRef, useState } from "react";
 import { parseMissingFolderFailure } from "../../lib/describeError";
 import { AnchoredPopover } from "../shared/AnchoredPopover";
 import { ACTIVE_TURN_HOLD, QUEUED_IN_TURN, SENDING_AFTER_STOP, type DeliveryState } from "./chatDeliveryModel";
+import { t, msg } from "../../i18n";
 
 const LABEL: Record<Exclude<DeliveryState, "delivered">, string> = {
-  sending: "Sending",
-  written: "Awaiting confirmation",
-  queued: "Queued for the agent",
-  uncertain: "Delivery unconfirmed; may have reached the agent",
-  failed: "Not delivered",
+  sending: msg("Sending"),
+  written: msg("Awaiting confirmation"),
+  queued: msg("Queued for the agent"),
+  uncertain: msg("Delivery unconfirmed; may have reached the agent"),
+  failed: msg("Not delivered"),
 };
 const QUEUED_BEHIND_TURN = "Queued until the current turn ends";
 const QUEUED_BEHIND_TURN_STOP_SENDS = "Waiting for this turn to finish — Stop sends it now";
-const SENDING_AFTER_STOP_LABEL = "Sending next after stop";
+const SENDING_AFTER_STOP_LABEL = msg("Sending next after stop");
 const EXPIRED_NOT_DELIVERED = "Not delivered: wake deadline expired before the machine connected.";
 /** The turn ended without the agent's answer, so the message may or may not have arrived; the reason follows. */
 const TURN_UNANSWERED = "agent_turn_unanswered:";
@@ -28,13 +29,13 @@ const RESEND_MAY_REPEAT = "Edit and resend (may arrive twice)";
 const WITHDRAWN_UNREAD = "withdrawn_unread";
 function withdrawnNoticeText(agentName?: string): string {
   const name = agentName?.trim();
-  if (!name || /^the agent$/i.test(name)) return "Stopped before the agent read it";
-  return `Stopped before ${name} read it`;
+  if (!name || /^the agent$/i.test(name)) return t("Stopped before the agent read it");
+  return t("Stopped before {name} read it", { name });
 }
 /** Runtime failure codes that reach the bubble, said the way a person reads them. */
 const FAILURE_COPY: Record<string, string> = {
-  chat_backend_recipient_changed_before_write: "Not delivered: the agent restarted before this message reached it.",
-  launch_degraded_before_write: "Not delivered: the agent did not start. Your text is kept. Open the chat with the button in its notice, then press Retry here.",
+  chat_backend_recipient_changed_before_write: msg("Not delivered: the agent restarted before this message reached it."),
+  launch_degraded_before_write: msg("Not delivered: the agent did not start. Your text is kept. Open the chat with the button in its notice, then press Retry here."),
 };
 
 const RAW_TRANSPORT_PATTERN = /\/api\/|\bHTTP\s+\d{3}\b|^\s*\{/;
@@ -62,20 +63,20 @@ function isSafeVisibleReason(detail: string): boolean {
 function sanitizeFailureReason(trimmedError: string, agentName?: string): string | null {
   if (!trimmedError) return null;
   if (trimmedError === WITHDRAWN_UNREAD) return withdrawnNoticeText(agentName);
-  if (parseMissingFolderFailure(trimmedError)) return "Not sent — the folder of this chat is gone.";
+  if (parseMissingFolderFailure(trimmedError)) return t("Not sent — the folder of this chat is gone.");
   if (FAILURE_COPY[trimmedError]) return FAILURE_COPY[trimmedError];
-  if (!isSafeVisibleReason(trimmedError)) return "Not sent.";
+  if (!isSafeVisibleReason(trimmedError)) return t("Not sent.");
   return trimmedError;
 }
 
 function visibleNotSentText(reason: string): string {
-  if (parseMissingFolderFailure(reason)) return "Not sent — the folder of this chat is gone.";
+  if (parseMissingFolderFailure(reason)) return t("Not sent — the folder of this chat is gone.");
   if (FAILURE_COPY[reason]) return FAILURE_COPY[reason];
   if (reason === "expired_not_delivered" || reason === "wake_deadline_exceeded") return EXPIRED_NOT_DELIVERED;
   const detail = stripFailedRefusalMarker(reason);
-  if (!isSafeVisibleReason(detail)) return "Not sent";
+  if (!isSafeVisibleReason(detail)) return t("Not sent");
   if (/^(?:not sent|not delivered)\b/i.test(detail)) return detail;
-  return `Not sent — ${detail}`;
+  return t("Not sent — {detail}", { detail });
 }
 
 /** Says under the bubble why a message may be unread, with its one way to send it again; nothing goes out by itself.
@@ -97,7 +98,7 @@ export function UnreadMessageNotice({ state, error, onResend, onEdit, quietFailu
   const unproven = reason.startsWith(MAY_HAVE_READ);
   const text = withdrawn ? withdrawnNoticeText(agentName) : kept ? "Not read yet; the agent may still read it"
     : unproven ? reason.slice(MAY_HAVE_READ.length).trim() : reason.startsWith(REFUSED_WHILE_BUSY) ? "Not read; the agent was busy" : LABEL.uncertain;
-  const action = withdrawn ? { label: "Resend", run: onResend } : { label: kept || unproven ? RESEND_MAY_REPEAT : EDIT_AND_RESEND, run: onEdit };
+  const action = withdrawn ? { label: t("Resend"), run: onResend } : { label: kept || unproven ? RESEND_MAY_REPEAT : EDIT_AND_RESEND, run: onEdit };
   return <div className="flex flex-wrap items-center gap-x-2 text-xs text-[var(--ct-muted-fg)]">
     <span>{text}</span>
     {action.run && <button type="button" className="underline hover:text-[var(--ct-fg)]" onClick={action.run}>{action.label}</button>}
@@ -133,9 +134,9 @@ export function ChatDeliveryState({ state, error, pendingReason, systemSend = fa
   const reason = refusal || failure || (unanswered && `${LABEL.uncertain}. ${unanswered}`) || waitingLabel || LABEL[state];
   const label = resendHint ? `${reason} ${RESEND_WITH_CLI}` : reason;
   const actions = state === "failed" || state === "uncertain"
-    ? [{ label: "Retry", run: state === "failed" ? onRetry : undefined },
+    ? [{ label: t("Retry"), run: state === "failed" ? onRetry : undefined },
       { label: refusalMarker === KEPT_BY_AGENT || refusalMarker === MAY_HAVE_READ ? RESEND_MAY_REPEAT : EDIT_AND_RESEND, run: state === "uncertain" ? onEdit : undefined },
-      { label: "Remove", run: onRemove }].filter(action => action.run)
+      { label: t("Remove"), run: onRemove }].filter(action => action.run)
     : [];
   return <span role="status" aria-live="polite" aria-label={label}
     className={inline ? "ct-delivery ct-delivery--inline" : "ct-delivery"} data-state={state} title={label}>

@@ -10,6 +10,7 @@ import { askedQuestionLabel } from "./questionCalls";
 import { assignedCommand, toolCommand, unwrapShellLauncher } from "./shellComposition";
 import { normalizeToolRichResult } from "./toolRichResult";
 import type { AgentActivity, FileDiff, NormalizedChatMessage, ToolEdit, ToolEventKind, ToolLocation, ToolRichResult } from "./types";
+import { t } from "./i18n";
 
 export type StreamEntry =
   | { kind: "action"; event: ToolEvent }
@@ -329,7 +330,7 @@ export function agentActionStream(agent: AgentNode, parent: NormalizedChatMessag
 }
 
 function agentActivityEvent(message: NormalizedChatMessage, records: AgentActivity[]): ToolEvent {
-  return { id: `${message.id}:agents`, phase: "call", status: "success", kind: "task", summary: "Agents", message, agents: buildAgentTree(records) };
+  return { id: `${message.id}:agents`, phase: "call", status: "success", kind: "task", summary: t("Agents"), message, agents: buildAgentTree(records) };
 }
 
 function callKey(event: ToolEvent): string {

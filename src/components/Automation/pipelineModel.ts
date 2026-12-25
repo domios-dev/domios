@@ -1,6 +1,7 @@
 import { blueprintProjectionView } from "../../lib/blueprintProjectionView";
 import type { BlueprintProjection, BlueprintIrNode, BlueprintJournalNode } from "../../lib/blueprintApi";
 import { type BlueprintOwner, type BlueprintSnapshot } from "./types";
+import { t } from "../../i18n";
 
 export interface PipelineViewNode {
   key: string;
@@ -58,16 +59,20 @@ function currentStepIndex(blueprint: BlueprintSnapshot): number | null {
 
 function targetSummary(blueprint: BlueprintSnapshot): string {
   const target = blueprint.result?.target;
-  if (!target) return "Target unavailable";
+  if (!target) return t("Target unavailable");
   return target.id ? `${target.kind} · ${target.id}` : target.kind;
 }
 
 function sourceSummary(step: NonNullable<BlueprintSnapshot["steps"]>[number]): string {
   const source = step.source;
-  if (step.kind === "http" && source && "url" in source && source.url) return `${source.url} · expected ${source.expected_status ?? "2xx"}`;
+  if (step.kind === "http" && source && "url" in source && source.url) {
+    return t("{url} · expected {status}", { url: source.url, status: source.expected_status ?? "2xx" });
+  }
   if (step.kind !== "github" || !source || !("resource" in source)) return step.name;
   const scope = source.repo ?? source.org ?? "GitHub";
-  return source.resource === "runners" ? `${scope} · runners · ${source.label ?? "all labels"}` : `${scope} · ${source.resource} ${source.id}`;
+  return source.resource === "runners"
+    ? t("{scope} · runners · {label}", { scope, label: source.label ?? t("all labels") })
+    : `${scope} · ${source.resource} ${source.id}`;
 }
 
 export function pipelineModel(blueprint: BlueprintSnapshot): PipelineView {
@@ -78,10 +83,10 @@ export function pipelineModel(blueprint: BlueprintSnapshot): PipelineView {
     {
       key: "trigger",
       kind: "trigger",
-      title: "Trigger",
+      title: t("Trigger"),
       state: blueprint.state,
       current: false,
-      summary: trigger?.summary ?? "Trigger details unavailable",
+      summary: trigger?.summary ?? t("Trigger details unavailable"),
       lastEventAtMs: blueprint.last_event_at_ms ?? null,
       resultSummary: null,
       outcome: null,
@@ -105,7 +110,7 @@ export function pipelineModel(blueprint: BlueprintSnapshot): PipelineView {
     {
       key: "result",
       kind: "result",
-      title: "Result",
+      title: t("Result"),
       state: blueprint.result?.state ?? "waiting",
       current: false,
       summary: blueprint.result?.reason ?? "",

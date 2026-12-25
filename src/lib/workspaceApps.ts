@@ -1045,6 +1045,7 @@ export function revealWorkspaceAppPath(
     return Promise.resolve({
       ok: false,
       error: "reveal_unavailable",
+      // i18n-ignore: programmatic bridge API error payload returned to app iframe
       message: "Show in folder is unavailable in this environment",
     });
   }
@@ -1062,6 +1063,7 @@ export function dropWorkspaceAppFiles(
       ok: false,
       drop_id: options?.dropId,
       error: "copy_failed",
+      // i18n-ignore: programmatic bridge API error payload returned to app iframe
       message: "File drop import is unavailable in this environment",
     });
   }

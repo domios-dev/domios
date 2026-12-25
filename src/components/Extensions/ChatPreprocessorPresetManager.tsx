@@ -13,14 +13,14 @@ import {
   type PreprocessorPreset,
   type PreprocessorPresetState,
 } from "./chatPreprocessorPresetApi";
-import { t } from "../../i18n";
+import { t, msg } from "../../i18n";
 
 const SYSTEM_PRESETS: PreprocessorPreset[] = [
   {
     id: "mem-recall",
     name: "Memory recall",
     kind: "mem-recall",
-    description: "Search Domios memory and attach compact similar facts.",
+    description: msg("Search Domios memory and attach compact similar facts."),
     system: true,
     config: { k: 3, position: "prepend" },
   },

@@ -213,7 +213,7 @@ export function PlanViewShell(props: PlanViewSurfaceProps) {
       className="flex h-full w-full flex-col overflow-hidden"
       onKeyDown={onKeyDown}
     >
-      <header className="ct-jobs-header flex shrink-0 items-center justify-between gap-3 px-3 py-2">
+      <header className="ct-jobs-header flex shrink-0 items-start justify-between gap-2 px-3 py-2 sm:items-center sm:gap-3">
         <PlanViewModeSwitch
           value={selected}
           onChange={selectMode}

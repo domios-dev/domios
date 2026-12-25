@@ -1,4 +1,5 @@
 import type { ServeReconcileSnapshot } from "../../lib/webAccess";
+import { t } from "../../i18n";
 
 export type WebUiTone = "ready" | "warn" | "conflict" | "error" | "neutral";
 
@@ -41,7 +42,7 @@ export function deriveWebUiView(
   if (!snapshot) {
     return {
       state: loading ? "loading" : "unknown",
-      label: loading ? "Checking…" : "Unavailable",
+      label: loading ? t("Checking…") : t("Unavailable"),
       tone: "neutral",
       url: null,
       canSetup: false,
@@ -69,7 +70,7 @@ export function deriveWebUiView(
     case "ready":
       return {
         ...base,
-        label: "Ready",
+        label: t("Ready"),
         tone: "ready",
         canSetup: false,
         canRepair: false,
@@ -78,7 +79,7 @@ export function deriveWebUiView(
     case "operator_bootstrap_required":
       return {
         ...base,
-        label: "Setup required",
+        label: t("Setup required"),
         tone: "warn",
         canSetup: true,
         canRepair: false,
@@ -89,7 +90,7 @@ export function deriveWebUiView(
     case "setup_required":
       return {
         ...base,
-        label: "Setup required",
+        label: t("Setup required"),
         tone: "warn",
         canSetup: true,
         canRepair: false,
@@ -100,7 +101,7 @@ export function deriveWebUiView(
     case "conflict":
       return {
         ...base,
-        label: "Conflict",
+        label: t("Conflict"),
         tone: "conflict",
         canSetup: false,
         canRepair: true,
@@ -111,7 +112,7 @@ export function deriveWebUiView(
     case "unhealthy":
       return {
         ...base,
-        label: "Unhealthy",
+        label: t("Unhealthy"),
         tone: "error",
         canSetup: false,
         canRepair: true,
@@ -124,7 +125,7 @@ export function deriveWebUiView(
     default:
       return {
         ...base,
-        label: "Unavailable",
+        label: t("Unavailable"),
         tone: "neutral",
         canSetup: false,
         canRepair: true,

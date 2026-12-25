@@ -6,7 +6,7 @@ import { releaseBootCover } from "../lib/bootCover";
 import { nativeBridge } from "../lib/nativeBridge";
 import { clearStateSnapshot } from "../lib/stateCache";
 import { clearRelayTarget } from "../lib/webApi";
-import { t } from "../i18n";
+import { t, msg } from "../i18n";
 
 export const SAFE_START_KEY = "codeterm:crash-safe-start";
 
@@ -44,7 +44,7 @@ type Props = {
 };
 type State = { error: Error | null; safeStart: boolean; componentStack?: string };
 
-const FALLBACK_ERROR_MESSAGE = "The interface failed without an error message.";
+const FALLBACK_ERROR_MESSAGE = msg("The interface failed without an error message.");
 const FALLBACK_STACK = "No stack trace was available.";
 
 function crashDetails(error: Error): { message: string; stack: string } {

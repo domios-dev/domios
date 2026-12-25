@@ -1,5 +1,5 @@
 import { roleDisplayLabel, roleKind } from "../../lib/roleKind";
-import { t, tp } from "../../i18n";
+import { t, tp, msg } from "../../i18n";
 
 export type CloseConfirmTargetKind = "Workspace" | "Team" | "Orchestration group" | "Tab";
 export type CloseConfirmRowIcon = "agent" | "job" | "blueprint" | "lane";
@@ -30,7 +30,7 @@ export interface CloseMemberLike {
   agentType?: string | null;
 }
 
-export const LANES_CAPTION = "Clean lanes are removed. Lanes with unmerged work are kept.";
+export const LANES_CAPTION = msg("Clean lanes are removed. Lanes with unmerged work are kept.");
 export const MAX_VISIBLE_CLOSE_ROWS = 5;
 
 export function closeMemberKindLabel(member: Pick<CloseMemberLike, "role" | "roleProfile">): string {

@@ -44,8 +44,8 @@ export function isCronRunning(job: Pick<CronJob, "last_run">): boolean {
 }
 
 export function cronState(job: CronJob): string {
-  if (isCronRunning(job)) return "Running";
-  return job.enabled ? "Enabled" : "Paused";
+  if (isCronRunning(job)) return t("Running");
+  return job.enabled ? t("Enabled") : t("Paused");
 }
 
 export function matchesJobsFilter(filter: JobsFilter, workspaceId: string, teamId: string | null | undefined): boolean {
@@ -149,7 +149,7 @@ function boundTabIds(job: MergedJob): (string | null | undefined)[] {
 }
 
 export function tabJobState(job: MergedJob): TabJobState {
-  if (job.kind === "cron" && job.cron.last_run?.status === "AwaitingOwnerPrompt") return "waiting on you";
+  if (job.kind === "cron" && job.cron.last_run?.status === "AwaitingOwnerPrompt") return t("waiting on you");
   if (isJobRunning(job) || (job.kind !== "cron" && job.state.toLowerCase() === "active")) return "active";
   return (job.kind === "cron" && job.cron.enabled) || (job.kind === "blueprint" && job.state === "idle") ? "scheduled" : "stopped";
 }

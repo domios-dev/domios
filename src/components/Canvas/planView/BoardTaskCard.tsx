@@ -12,6 +12,7 @@ import {
   MissionControlControls,
   type MissionControlTaskAction,
 } from "../missionControl/MissionControlControls";
+import { t } from "../../../i18n";
 
 export interface BoardTaskActions {
   onDeleteTask?: MissionControlTaskAction;
@@ -102,7 +103,7 @@ export function BoardTaskCard({ card, onOpen, planId, onDeleteTask }: BoardTaskC
             <span
               className="plan-board-task-locator-group"
               data-testid="plan-board-task-locator-group"
-              title={`Group: ${card.locator.groupLabel}`}
+              title={t("Group: {groupLabel}", { groupLabel: card.locator.groupLabel })}
             >
               <span
                 className="plan-board-task-locator-dot"
@@ -123,7 +124,7 @@ export function BoardTaskCard({ card, onOpen, planId, onDeleteTask }: BoardTaskC
             <span
               className="plan-board-task-locator-section"
               data-testid="plan-board-task-locator-section"
-              title={`Stage: ${card.locator.section}`}
+              title={t("Stage: {section}", { section: card.locator.section })}
             >
               <Layers size={9} className="plan-board-task-locator-section-icon" aria-hidden />
               <span className="min-w-0 truncate">{card.locator.section}</span>

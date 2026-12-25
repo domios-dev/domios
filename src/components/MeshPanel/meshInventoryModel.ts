@@ -1,5 +1,6 @@
 import type { InventoryOperation, Service } from "./types";
 import { OPERATION_LABELS } from "./meshResourceActions";
+import { t } from "../../i18n";
 
 export type InventoryKind = "cron" | "daemon";
 export type InventoryState = "healthy" | "degraded" | "down" | "unknown" | "disabled" | "running" | "failed" | "idle";
@@ -126,7 +127,7 @@ function operationSummary(resource: Service): { operations: InventoryOperation[]
     .filter(([, capability]) => capability.allowed)
     .map(([operation]) => operation)
     .sort();
-  if (operations.length === 0) return { operations, label: "No operations available" };
+  if (operations.length === 0) return { operations, label: t("No operations available") };
   return { operations, label: operations.map((operation) => OPERATION_LABELS[operation]).join(", ") };
 }
 

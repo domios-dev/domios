@@ -90,6 +90,7 @@ import { useSurfaceAppSync } from "./useSurfaceAppSync";
 import { parseCompositeTabId } from "../../lib/remoteTabTransport";
 
 import { isSnapshotRefusal, isStorageUnavailableError, muxStateEventAction, tabBootStageEventAction } from "./stateEvents";
+import { t } from "../../i18n";
 export { STORAGE_UNAVAILABLE_MESSAGE, isStorageUnavailableError, isSnapshotRefusal, muxStateEventAction, tabBootStageEventAction } from "./stateEvents";
 
 export { useMultiplexer, usePairedWorkspaceInventory } from "./context";
@@ -428,7 +429,7 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
       publishNotice({ kind: "debug", id: uid(),
         tabId: null,
         workspaceId: payload.workspace_id,
-        title: "Lanes preserved",
+        title: t("Lanes preserved"),
         detail: payload.paths.join("\n"),
         severity: "Info" });
     }).then(unlisten => unlisteners.push(unlisten));
@@ -779,10 +780,10 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
           publishNotice({ kind: "toast", id: uid(),
             tabId: null,
             workspaceId: id,
-            title: "Workspace close failed",
+            title: t("Workspace close failed"),
             detail: survivors.length ? survivors.join("\n") : remaining.name,
             severity: "Error",
-            actions: [{ label: "Retry", run: () => closeWorkspace(id, true) }] });
+            actions: [{ label: t("Retry"), run: () => closeWorkspace(id, true) }] });
           void restoreFromBackend();
         });
     },
@@ -836,7 +837,7 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
     if (result.warnings.length > 0) publishNotice({ kind: "toast", id: uid(),
       tabId: null,
       workspaceId: workspaceId,
-      title: "Workspace folder updated",
+      title: t("Workspace folder updated"),
       detail: result.warnings.join("\n"),
       severity: "Warning" });
     return result;
@@ -922,7 +923,7 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
       publishNotice({ kind: "toast", id: uid(),
         tabId: null,
         workspaceId: workspaceId,
-        title: "Session start failed",
+        title: t("Session start failed"),
         detail: spawnErrorMessage(error),
         severity: "Error" });
     });

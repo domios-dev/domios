@@ -1,4 +1,4 @@
-import type { FileDiff, ToolEvent } from "@codeterm/chat-core";
+import { t, tp, type FileDiff, type ToolEvent } from "@codeterm/chat-core";
 import { ChevronRight, Copy, Maximize2 } from "lucide-react";
 import { CardChevron } from "../CompactCard";
 import { useId, useMemo } from "react";
@@ -11,6 +11,7 @@ import { StatusGlyph, statusName } from "./ToolActivityStream";
 import { toolKindVisual } from "./toolKindVisual";
 import { toolDurationLabel } from "./toolDuration";
 import { ToolCallProgress } from "./ToolCallProgress";
+import { t } from "@codeterm/chat-core";
 
 const QUIET = "var(--ct-muted-fg)";
 const RAIL = { color: QUIET, opacity: 0.6 };
@@ -87,13 +88,13 @@ export function EditRunCard({ event, expanded, onToggle }: { event: ToolEvent; e
   const deletions = files.reduce((sum, file) => sum + file.deletions, 0);
   const distinctFileCount = new Set(files.map((file) => file.movePath ?? file.path)).size;
   const hasNonEdit = files.some((file) => file.kind === "add" || file.kind === "delete" || file.kind === "rename");
-  const title = hasNonEdit ? "File changes" : `Edited ${distinctFileCount} ${distinctFileCount === 1 ? "file" : "files"}`;
+  const title = hasNonEdit ? t("File changes") : tp("Edited {count} file", "Edited {count} files", distinctFileCount);
   const visible = expanded || files.length <= COMMAND_TREE_CAP + 1 ? files.length : COMMAND_TREE_CAP;
   const hidden = files.length - visible;
   const visibleFiles = hidden > 0 && event.liveEditRun
     ? [...files.slice(0, visible - 1), files[files.length - 1]] : files.slice(0, visible);
   const openFile = host.openFileChange;
-  const copyPaths = { label: "Copy paths", icon: <Copy size={14} aria-hidden />,
+  const copyPaths = { label: t("Copy paths"), icon: <Copy size={14} aria-hidden />,
     onSelect: () => copyPlainText(files.map((file) => file.movePath ?? file.path).join("\n")) };
 
   return (
@@ -123,9 +124,9 @@ export function EditRunCard({ event, expanded, onToggle }: { event: ToolEvent; e
           <span role="status" aria-label={statusName(event.status)} className="ct-tool-status-icon flex items-center justify-center">
             <StatusGlyph status={event.status} />
           </span>
-          <ChatCardMenu label={`Actions for ${title}`} items={raw.item ? [copyPaths, raw.item] : [copyPaths]} joinRow />
+          <ChatCardMenu label={t("Actions for {title}", { title })} items={raw.item ? [copyPaths, raw.item] : [copyPaths]} joinRow />
         </span>
-        <CardChevron expanded={expanded} label={`${expanded ? "Collapse" : "Expand"} edited files`} onToggle={() => onToggle(!expanded)} />
+        <CardChevron expanded={expanded} label={expanded ? t("Collapse edited files") : t("Expand edited files")} onToggle={() => onToggle(!expanded)} />
       </div>
       <ol id={regionId} data-testid="chat-edit-run-files" aria-label={`${files.length} file changes`} className="m-0 min-w-0 list-none py-0.5 pb-1 pl-4 pr-2 font-mono text-[11.5px]">
         {visibleFiles.map((file, index) => {
@@ -146,7 +147,7 @@ export function EditRunCard({ event, expanded, onToggle }: { event: ToolEvent; e
                 <FileGlyph aria-hidden size={14} className="shrink-0" style={{ color: visual.color }} />
                 <span title={path || undefined} className="min-w-0 truncate"><span style={{ color: QUIET }}>{verb} </span>{path ? <FilePathLabel path={file.path} /> : "files"}{file.movePath && <> → <FilePathLabel path={file.movePath} /></>}</span>
                 {!running && file.detailsAvailable && <Counts additions={file.additions} deletions={file.deletions} kind={file.kind} />}
-                {running ? <ToolCallProgress message={file.message} /> : file.durationMs !== undefined && <span data-testid="edit-run-duration" aria-label={`Duration ${file.durationMs} milliseconds`} title={`${file.durationMs}ms`} className="shrink-0 font-mono text-[10.5px]" style={{ color: QUIET }}>{toolDurationLabel(file.durationMs)}</span>}
+                {running ? <ToolCallProgress message={file.message} /> : file.durationMs !== undefined && <span data-testid="edit-run-duration" aria-label={`Duration ${file.durationMs} milliseconds`} title={t("{durationMs}ms", { durationMs: file.durationMs })} className="shrink-0 font-mono text-[10.5px]" style={{ color: QUIET }}>{toolDurationLabel(file.durationMs)}</span>}
                 <span role="status" aria-label={statusName(file.status)} className="flex size-4 shrink-0 items-center justify-center" style={{ color: file.status === "success" ? "var(--ct-green)" : QUIET }}><StatusGlyph status={file.status} /></span>
                 <ChevronRight aria-hidden size={14} data-testid="edit-run-chevron" className={`shrink-0 transition-transform ${open ? "rotate-90" : ""}`} style={{ color: QUIET }} />
               </button>

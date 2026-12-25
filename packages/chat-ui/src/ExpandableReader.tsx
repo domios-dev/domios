@@ -4,6 +4,7 @@ import { FullscreenOverlay, useFullscreenViewer } from "./FullscreenOverlay";
 import type { ChatCardMenuItem } from "./blocks/ChatBlockHost";
 import { ChatCardMenu } from "./ChatCardMenu";
 import { useCompactCard } from "./useCompactToolRow";
+import { t } from "@codeterm/chat-core";
 
 const ReaderHostContext = createContext(false);
 
@@ -38,14 +39,14 @@ export function ExpandableReader({ label, enabled = true, onOpen, openerPlacemen
   // A card with its own menu always lists the reader, so a row menu that merges it (see `mergeMessageMenu`) can open it.
   // A menu item runs after the menu has closed and focused its trigger again, so that trigger is where focus returns.
   const readerItems: ChatCardMenuItem[] = (inMenu || ownsMenu) && enabled && !open && !outer ? [{
-    label: "Open full screen",
+    label: t("Open full screen"),
     kind: "open",
     icon: <Maximize2 size={14} aria-hidden />,
     testId: "chat-reader-open",
     onSelect: () => openReader(document.activeElement instanceof HTMLElement ? document.activeElement : null),
   }] : [];
   const control = inMenu
-    ? !ownsMenu && <ChatCardMenu label={`Actions for ${label}`} items={readerItems} />
+    ? !ownsMenu && <ChatCardMenu label={t("Actions for {label}", { label })} items={readerItems} />
     : enabled && <button ref={opener} type="button" hidden={open || Boolean(outer)} title="Open full screen" style={{ display: open || outer ? "none" : undefined }} aria-label={`Open full screen: ${label}`}
       className={openerPlacement === "header" ? "ct-reader-opener" : "ct-reader-opener ct-reader-opener--inline"}
       onClick={(event) => { event.stopPropagation(); openReader(event.currentTarget); }}>

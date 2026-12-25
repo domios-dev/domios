@@ -1,3 +1,4 @@
+// i18n-ignore-file: dev-only canvas performance fixture
 import type { PlanView } from "./planProjection";
 import { TaskPriority, TaskStatus, type Plan, type Section } from "./types";
 import type { Tab } from "../../lib/types";

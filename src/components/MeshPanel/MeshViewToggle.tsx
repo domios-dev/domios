@@ -1,3 +1,4 @@
+import { msg } from "../../i18n";
 import { useCallback, type KeyboardEvent } from "react";
 import { List, Network } from "lucide-react";
 import type { MeshInventoryViewMode } from "./meshViewModeModel";
@@ -10,8 +11,8 @@ export interface MeshViewToggleProps {
 }
 
 const OPTIONS: ReadonlyArray<{ value: MeshInventoryViewMode; label: string; Icon: typeof Network }> = [
-  { value: "canvas", label: "Canvas", Icon: Network },
-  { value: "list", label: "List", Icon: List },
+  { value: "canvas", label: msg("Canvas"), Icon: Network },
+  { value: "list", label: msg("List"), Icon: List },
 ];
 
 export function MeshViewToggle({

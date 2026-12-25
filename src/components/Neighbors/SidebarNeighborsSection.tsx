@@ -115,7 +115,7 @@ function LocalNeighborsSection({ uiFontScale, touchMode, onNavigateToTab, enable
   const editWithGeneral = (friend: CachedFriend) => {
     void askGeneralAgent({ workspaces, tabs }, permissionInterviewTask({ name: neighborName(friend), friendshipId: friend.friendship_id }))
       .catch((failure: unknown) => publishNotice({ kind: "toast", severity: "Error", id: `neighbor-general:${friend.friendship_id}`,
-        title: "General Agent unavailable", detail: failure instanceof Error ? failure.message : "Open General and try again." }));
+        title: t("General Agent unavailable"), detail: failure instanceof Error ? failure.message : "Open General and try again." }));
   };
 
   return <section aria-label="Neighbors" className="sidebar-neighbors-section">

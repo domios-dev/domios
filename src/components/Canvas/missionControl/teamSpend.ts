@@ -1,5 +1,5 @@
 import { daemonFetch } from "../../../lib/webApi";
-import { t } from "../../../i18n";
+import { t, msg } from "../../../i18n";
 import { useEffect, useRef, useState } from "react";
 import { resolveModelDisplayName, type ModelDisplayCatalogue } from "../../../lib/agentModelName";
 import { listen, type UnlistenFn } from "../../../lib/bridge";
@@ -104,7 +104,7 @@ export interface TeamSpendQuery {
 /** Days the Board reads of team spend. */
 export const TEAM_SPEND_DAYS = 7;
 
-export const TEAM_SCOPE_CAPTION = "team";
+export const TEAM_SCOPE_CAPTION = msg("team");
 
 /** Why the ledger has nothing to show; null while it records or simply has no rows yet. */
 export function teamSpendNote(spend: TeamSpend): string | null {
@@ -117,7 +117,7 @@ export function teamSpendNote(spend: TeamSpend): string | null {
   return null;
 }
 
-const NEW_INPUT_SERIES: SpendChartSeries = { key: "new-input", label: "new input", tone: 0 };
+const NEW_INPUT_SERIES: SpendChartSeries = { key: "new-input", label: msg("new input"), tone: 0 };
 
 
 export async function fetchTeamSpend(

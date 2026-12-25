@@ -4,6 +4,7 @@ import { FIT, GLYPH_ACCENT } from "./cardContent";
 import type { CanvasPalette } from "./palette";
 import { ellipsize, wrapLines } from "./textMetrics";
 import { worldThresholds } from "../worlds";
+import { t } from "../../../i18n";
 
 const FONT = "Inter, -apple-system, BlinkMacSystemFont, system-ui, sans-serif";
 const PAD = 12;
@@ -58,7 +59,7 @@ function drawChips(ctx: CanvasRenderingContext2D, tags: CardTag[], x: number, y:
 
 // A clear expand affordance; avoid status-like wording such as "Open".
 function drawViewPill(ctx: CanvasRenderingContext2D, w: number, accent: string, p: CanvasPalette): HitRegion {
-  const label = "View";
+  const label = t("View");
   ctx.font = `600 11px ${FONT}`;
   const bw = ctx.measureText(label).width + 18;
   const bh = 19;

@@ -4,6 +4,7 @@ import type { BackgroundProcessEntry } from "../../lib/backgroundProcesses";
 import { groupBackgroundProcesses, isObservedProcess, type BackgroundProcessMember } from "../../lib/backgroundProcessGroups";
 import type { ChildTranscriptAuthority } from "../../lib/childTranscript";
 import type { ProviderBackgroundRoster } from "../../lib/providerSignals";
+import { t } from "../../i18n";
 
 export interface ComposerBackgroundWorkItem {
   id: string;
@@ -173,7 +174,7 @@ function isRedirectionToken(token: string): boolean {
 
 export function backgroundCommandName(command: string): string {
   const trimmed = command.trim();
-  if (!trimmed) return "Command unavailable";
+  if (!trimmed) return t("Command unavailable");
   const unwrapped = unwrapShellWrapper(trimmed);
   const segment = firstPipelineSegment(unwrapped);
   const rawTokens = tokenizeShell(segment).filter((token) => !isRedirectionToken(token));

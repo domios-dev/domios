@@ -51,7 +51,11 @@ export function useRemoteTabPresentation(tab: Tab, activity: TabActivity, observ
   const state = tab.frozen
     ? duration ? `asleep for ${duration}` : "asleep"
     : activity.launching ? "starting" : activity.status.toLowerCase();
-  const label = `${role}, ${team}, on ${machineLabel(name, identity, [connection, unavailable === connection ? null : unavailable, state].filter(Boolean).join(", "))}`;
+  const label = t("{role}, {team}, on {machine}", {
+    role,
+    team,
+    machine: machineLabel(name, identity, [connection, unavailable === connection ? null : unavailable, state].filter(Boolean).join(", ")),
+  });
   return { peerId, name, identity, connection, state, unavailable, label };
 }
 

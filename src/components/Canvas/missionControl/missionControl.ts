@@ -1,3 +1,4 @@
+import { msg } from "@codeterm/chat-core";
 import type { PlanView as Plan, PlanTaskView as Task } from "../planProjection";
 import type { Tab } from "../../../lib/types";
 import { resolvePlanExclusiveTabTasks } from "../tabCurrentTask";
@@ -23,12 +24,12 @@ export interface MissionZoneDef {
 }
 
 export const MISSION_ZONE_DEFS: ReadonlyArray<MissionZoneDef> = [
-  { key: "dispatch", label: "Dispatch" },
-  { key: "work_floor", label: "Work Floor" },
-  { key: "gate", label: "Gate" },
-  { key: "qa_bay", label: "QA Bay" },
-  { key: "blocked", label: "Blocked" },
-  { key: "done_shelf", label: "Done" },
+  { key: "dispatch", label: msg("Dispatch") },
+  { key: "work_floor", label: msg("Work Floor") },
+  { key: "gate", label: msg("Gate") },
+  { key: "qa_bay", label: msg("QA Bay") },
+  { key: "blocked", label: msg("Blocked") },
+  { key: "done_shelf", label: msg("Done") },
 ];
 
 // ── Presence ───────────────────────────────────────────────────────────────

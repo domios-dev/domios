@@ -1,6 +1,7 @@
 import type { Tab } from "../../lib/types";
 import { createKeyedFlagStore } from "../../lib/keyedFlagStore";
 import { isSurfaceTab, surfaceOwnerId } from "../../lib/surfaceTab";
+import { tp } from "../../i18n";
 
 /** Owner rows whose surfaces are folded away, keyed by owner tab id. */
 export const attachmentCollapseStore = createKeyedFlagStore();
@@ -46,7 +47,7 @@ export function collapsedAttachmentBadge(attachmentCount: number, collapsed: boo
   if (!collapsed || attachmentCount <= 0) return null;
   return {
     count: attachmentCount > 1 ? attachmentCount : null,
-    label: attachmentCount === 1 ? "1 surface" : `${attachmentCount} surfaces`,
+    label: tp("{count} surface", "{count} surfaces", attachmentCount),
   };
 }
 

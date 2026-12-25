@@ -1,6 +1,6 @@
 import { curatorPresentation } from "./missionControlEventPresentation";
 import { formatDuration } from "../../../lib/timeLabels";
-import { getLocale, t, tp } from "@codeterm/chat-core";
+import { getLocale, msg, t, tp } from "@codeterm/chat-core";
 // Pure reading of the stored Mission Control projection. Nothing here opens a
 // session log, parses note prose, or invents a figure the contract does not carry.
 
@@ -62,34 +62,50 @@ export function formatHourBand(ts: number): string {
 }
 
 const KIND_LABELS: Record<string, string> = {
-  curator_round: "Curator",
-  tab_todo_linked: "Checklist",
-  tab_todo_shared: "Checklist shared",
-  tab_todo_approved: "Checklist approved",
-  tab_todo_amended: "Checklist amended",
-  curator: "Curator",
-  planning: "Planning",
-  task_created: "Task added",
-  decision: "Decision",
-  review: "Verdict",
-  worker_report: "Report",
-  gate: "Question",
-  status_update: "Status",
-  qa: "QA",
-  bounce: "Bounce",
-  accepted: "Accepted",
-  acceptance: "Accepted",
-  dispatch: "Dispatch",
-  incident: "Incident",
-  evidence: "Evidence",
-  testing: "Testing",
-  verification: "Verification",
-  integration: "Integration",
-  cleanup: "Cleanup",
-  skill: "Skill kept",
-  regression: "Regression gate",
-  retrospective: "Retrospective",
-  note: "Note",
+  curator_round: msg("Curator"),
+  tab_todo_linked: msg("Checklist"),
+  tab_todo_shared: msg("Checklist shared"),
+  tab_todo_approved: msg("Checklist approved"),
+  tab_todo_amended: msg("Checklist amended"),
+  curator: msg("Curator"),
+  planning: msg("Planning"),
+  task_created: msg("Task added"),
+  decision: msg("Decision"),
+  review: msg("Verdict"),
+  worker_report: msg("Report"),
+  gate: msg("Question"),
+  status_update: msg("Status"),
+  qa: msg("QA"),
+  bounce: msg("Bounce"),
+  accepted: msg("Accepted"),
+  acceptance: msg("Accepted"),
+  dispatch: msg("Dispatch"),
+  incident: msg("Incident"),
+  evidence: msg("Evidence"),
+  testing: msg("Testing"),
+  verification: msg("Verification"),
+  integration: msg("Integration"),
+  cleanup: msg("Cleanup"),
+  skill: msg("Skill kept"),
+  regression: msg("Regression gate"),
+  retrospective: msg("Retrospective"),
+  note: msg("Note"),
+  opened: msg("Opened"),
+  activated: msg("Activated"),
+  archived: msg("Archived"),
+  closed: msg("Closed"),
+  paused: msg("Paused"),
+  resumed: msg("Resumed"),
+};
+
+/** Standard daemon lifecycle event bodies translated by event.kind code. */
+const LIFECYCLE_EVENT_TEXT: Record<string, string> = {
+  opened: msg("Plan opened"),
+  activated: msg("Plan activated"),
+  archived: msg("Plan archived"),
+  closed: msg("Plan closed"),
+  paused: msg("Plan paused"),
+  resumed: msg("Plan resumed"),
 };
 
 /** Kinds the log renders at full strength; everything else stays quiet. */
@@ -157,8 +173,8 @@ export const EVENT_PART_SEPARATOR = " · ";
 export const EVENT_PREVIEW_MAX = 100;
 export const EVENT_LINKED_TASKS_PREVIEW = 3;
 
-export const EVENT_REVEAL_SHOW_LABEL = "Show full event text";
-export const EVENT_REVEAL_HIDE_LABEL = "Hide full event text";
+export const EVENT_REVEAL_SHOW_LABEL = msg("Show full event text");
+export const EVENT_REVEAL_HIDE_LABEL = msg("Hide full event text");
 
 export function clipTaskName(name: string | null): string | null {
   if (!name) return null;
@@ -177,7 +193,9 @@ export function eventPreview(body: string): string {
 
 function eventRow(event: PlanEvent, index: number, declared: readonly MilestoneKind[]): EventRow {
   const curator = event.kind === "curator_round" ? curatorPresentation(event.text) : null;
-  const body = curator?.body ?? event.text;
+  const lifecycleKey = LIFECYCLE_EVENT_TEXT[event.kind];
+  const localizedLifecycle = lifecycleKey && event.text === `Plan ${event.kind}` ? t(lifecycleKey) : null;
+  const body = curator?.body ?? localizedLifecycle ?? event.text;
   const preview = eventPreview(curator?.preview ?? body);
   return {
     key: `event-${event.ts}-${event.kind}-${index}`,
@@ -306,7 +324,7 @@ export interface NeedsYouItem {
   tabId: string | null;
 }
 
-export const GATE_NO_TAB_COPY = "unavailable: no tab asked or answers this gate";
+export const GATE_NO_TAB_COPY = msg("unavailable: no tab asked or answers this gate");
 
 export function needsYouItems(held: HeldForDecision): NeedsYouItem[] {
   const gates = held.open_gates.map<NeedsYouItem>((gate) => ({
@@ -347,8 +365,8 @@ export interface SpendWindow {
 }
 
 export const SPEND_WINDOW_LABELS: Record<SpendWindow["variant"], string> = {
-  weekly: "week",
-  session: "session",
+  weekly: msg("week"),
+  session: msg("session"),
 };
 
 export interface SpendProviderGroup {
@@ -399,9 +417,9 @@ export function modelSpendRows(spend: MissionControlSpend, catalogue: ModelDispl
 }
 
 /** The row label for a ledger model the provider never resolved. */
-export const UNASSIGNED_MODEL_LABEL = "Unassigned model";
+export const UNASSIGNED_MODEL_LABEL = msg("Unassigned model");
 
-export const SPEND_SCOPE_CAPTION = "this machine";
+export const SPEND_SCOPE_CAPTION = msg("this machine");
 
 function hasAllowanceWindow(pct: number | null, resetsAt: number | null): pct is number {
   return pct != null && Number.isFinite(pct) && resetsAt != null && Number.isFinite(resetsAt);
@@ -424,10 +442,10 @@ function providerWindows(provider: ProviderSpend): SpendWindow[] {
 
 /** Machine scope has no plan to miss: an empty ledger is simply no data. */
 const SPEND_NOT_RECORDING_COPY: Record<KpiNotRecordingReason, string> = {
-  disabled: "not recording",
-  no_rows_for_plan: "no data",
-  unreadable: "ledger unavailable",
-  not_read: "ledger not read",
+  disabled: msg("not recording"),
+  no_rows_for_plan: msg("no data"),
+  unreadable: msg("ledger unavailable"),
+  not_read: msg("ledger not read"),
 };
 
 export function spendNotRecordingCopy(
@@ -458,13 +476,13 @@ export function spendReading(spend: MissionControlSpend): SpendReading {
 }
 
 export const TASK_STATUS_FIELDS = [
-  { key: "pending", label: "pending" },
-  { key: "in_progress", label: "in progress" },
-  { key: "in_review", label: "in review" },
-  { key: "blocked", label: "blocked" },
-  { key: "paused", label: "paused" },
-  { key: "done", label: "done" },
-  { key: "cancelled", label: "cancelled" },
+  { key: "pending", label: msg("pending") },
+  { key: "in_progress", label: msg("in progress") },
+  { key: "in_review", label: msg("in review") },
+  { key: "blocked", label: msg("blocked") },
+  { key: "paused", label: msg("paused") },
+  { key: "done", label: msg("done") },
+  { key: "cancelled", label: msg("cancelled") },
 ] as const;
 
 export type TaskStatusKey = (typeof TASK_STATUS_FIELDS)[number]["key"];

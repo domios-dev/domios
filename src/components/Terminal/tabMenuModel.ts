@@ -23,7 +23,7 @@ import {
 import { TELEGRAM_THREAD_LABELS, telegramThreadHint, type TelegramThreadMenuState } from "./telegramThreadActions";
 import type { DockMoveDirection, SurfaceWindowMode } from "../Apps/surfaceWindowModel";
 import { mcpVisible } from "./mcpModel";
-import { t } from "../../i18n";
+import { t, msg } from "../../i18n";
 
 export type TabMenuSurface = "sidebar" | "header";
 
@@ -41,26 +41,26 @@ const SURFACES: Record<TabMenuSurface, SurfaceCapabilities> = {
 };
 
 export const TAB_MENU_LABELS = {
-  menu: "Tab actions",
-  rename: "Rename",
-  move: "Move",
-  floatTab: "Float tab",
-  dockRight: "Dock right",
-  returnToFull: "Return to full tab",
-  moveUpInDock: "Move up in dock",
-  moveDownInDock: "Move down in dock",
-  splitRight: "Split right",
-  splitDown: "Split down",
-  makeOrchestrator: "Make Orchestrator",
-  makePlanner: "Make Planner",
-  replaceOrchestrator: "Replace Orchestrator",
-  replaceOrchestratorHint: "Starts a new Team owner without resuming this session.",
-  providerHint: "Change the model in place, or continue on another harness through a handoff.",
-  plugins: "Plugins",
-  mcpServers: "MCP servers",
-  liveTranscript: "Live Transcript",
-  closeSession: "Close session",
-  closeTab: "Close Tab",
+  menu: msg("Tab actions"),
+  rename: msg("Rename"),
+  move: msg("Move"),
+  floatTab: msg("Float tab"),
+  dockRight: msg("Dock right"),
+  returnToFull: msg("Return to full tab"),
+  moveUpInDock: msg("Move up in dock"),
+  moveDownInDock: msg("Move down in dock"),
+  splitRight: msg("Split right"),
+  splitDown: msg("Split down"),
+  makeOrchestrator: msg("Make Orchestrator"),
+  makePlanner: msg("Make Planner"),
+  replaceOrchestrator: msg("Replace Orchestrator"),
+  replaceOrchestratorHint: msg("Starts a new Team owner without resuming this session."),
+  providerHint: msg("Change the model in place, or continue on another harness through a handoff."),
+  plugins: msg("Plugins"),
+  mcpServers: msg("MCP servers"),
+  liveTranscript: msg("Live Transcript"),
+  closeSession: msg("Close session"),
+  closeTab: msg("Close Tab"),
 } as const;
 
 /** Close on a remote tab names the machine it closes on; a local close keeps its plain label. */

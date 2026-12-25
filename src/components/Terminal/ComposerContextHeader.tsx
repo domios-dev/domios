@@ -334,7 +334,9 @@ function ContextHeaderBody({ pluginError, sessionIntent, tabId, workspaceId, del
           <ContextBubble
             key={message.id}
             tone={delayedTone(message)}
-            label={`Edit ${message.state === "stashed" ? "stashed" : "delayed"} message: ${message.text}`}
+            label={message.state === "stashed"
+              ? t("Edit stashed message: {text}", { text: message.text })
+              : t("Edit delayed message: {text}", { text: message.text })}
             onOpen={() => onEditDelayed(message)}
             dismissLabel={t("Cancel delayed message")}
             dismissTitle={t("Cancel")}
@@ -378,8 +380,8 @@ function ContextHeaderBody({ pluginError, sessionIntent, tabId, workspaceId, del
       data-testid="composer-context-pill"
       aria-controls={total > 0 ? linkedGroupId : undefined}
       aria-expanded={unfolded}
-      aria-label={unfolded ? "Hide plan and linked items" : "Show plan and linked items"}
-      title={workingTask ? `Task: ${workingTask.taskTitle} · Plan: ${workingTask.planTitle}` : undefined}
+      aria-label={unfolded ? t("Hide plan and linked items") : t("Show plan and linked items")}
+      title={workingTask ? t("Task: {taskTitle} · Plan: {planTitle}", { taskTitle: workingTask.taskTitle, planTitle: workingTask.planTitle }) : undefined}
       onMouseDown={keepComposerFocus}
       onClick={() => {
         setUnfolded(!unfolded);
@@ -469,9 +471,9 @@ function ContextHeaderBody({ pluginError, sessionIntent, tabId, workspaceId, del
         </div>
       ) : body)}
       {backgroundWork.stopWarning && <InlineErrorNotice
-        description={{ title: "Background stop unconfirmed", cause: backgroundWork.stopWarning, actions: [], raw: "" }}
+        description={{ title: t("Background stop unconfirmed"), cause: backgroundWork.stopWarning, actions: [], raw: "" }}
         role="alert"
-        actions={[{ label: "Dismiss", onClick: backgroundWork.dismissStopWarning }]}
+        actions={[{ label: t("Dismiss"), onClick: backgroundWork.dismissStopWarning }]}
       />}
       {error && !confirming && <InlineErrorNotice error={error} operation="updating the composer context" blocking />}
       {confirming && (() => {

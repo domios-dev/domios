@@ -1,3 +1,4 @@
+import { t } from "../../i18n";
 export const TERMINAL_STATUSES = new Set([
   "done",
   "error",
@@ -23,18 +24,18 @@ export function workerEmptyState(
   status: string,
   reason?: string | null,
 ): string {
-  if (liveTabId) return connected ? "Waiting for first event…" : "Connecting…";
+  if (liveTabId) return connected ? t("Waiting for first event…") : t("Connecting…");
   const s = normalizeStatus(status);
   if (TERMINAL_STATUSES.has(s)) {
-    if (s === "done") return "Completed — no output captured";
+    if (s === "done") return t("Completed — no output captured");
     const detail = reason?.trim() ? ` — ${reason.trim()}` : "";
-    if (s === "orphaned") return `Worker orphaned — no active session${detail}`;
-    if (s === "cancelled") return `Worker cancelled${detail}`;
+    if (s === "orphaned") return t("Worker orphaned — no active session{detail}", { detail });
+    if (s === "cancelled") return t("Worker cancelled{detail}", { detail });
     if (s === "hard_timeout" || s === "timeout" || s === "timed_out") {
-      return `Worker hard timeout${detail}`;
+      return t("Worker hard timeout{detail}", { detail });
     }
-    return `Worker failed${detail}`;
+    return t("Worker failed{detail}", { detail });
   }
-  if (s === "queued") return "Queued — waiting for worker slot…";
-  return "Waiting for spawn…";
+  if (s === "queued") return t("Queued — waiting for worker slot…");
+  return t("Waiting for spawn…");
 }

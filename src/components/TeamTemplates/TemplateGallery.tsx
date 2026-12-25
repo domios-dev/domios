@@ -1,5 +1,5 @@
 import { useId, useRef, useState, type RefObject } from "react";
-import { t } from "../../i18n";
+import { t, msg } from "../../i18n";
 import { Loader2 } from "lucide-react";
 import { BackPill } from "../shared/BackPill";
 import { BusySpinner } from "../shared/BusyState";
@@ -20,10 +20,10 @@ import { templateCatalogKey, type TemplateCatalogStatus } from "./useTemplateCat
 import type { BlockedTemplate, TeamTemplateChoice } from "./useTeamTemplateChoice";
 
 const FILTERS: { value: GalleryFilter; label: string }[] = [
-  { value: "all", label: "All" }, { value: "builtin", label: "Built-in" }, { value: "mine", label: "Mine" }, { value: "friends", label: "From friends" },
+  { value: "all", label: msg("All") }, { value: "builtin", label: msg("Built-in") }, { value: "mine", label: msg("Mine") }, { value: "friends", label: msg("From friends") },
 ];
 /** Shown only once a community channel brings a team, so the usual gallery keeps its four sources. */
-const CHANNELS_FILTER = { value: "channels" as const, label: "Channels" };
+const CHANNELS_FILTER = { value: "channels" as const, label: msg("Channels") };
 
 const EMPTY: Record<GalleryFilter, string> = {
   all: "No templates match.",

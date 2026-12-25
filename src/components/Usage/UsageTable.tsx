@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { t } from "../../i18n";
+import { t, msg } from "../../i18n";
 import { hasQuotaSample } from "./cycle";
 import { classify, type UsageSnapshot } from "../../types/usage";
 import { formatRelative } from "./format";
@@ -73,16 +73,16 @@ function TableRow({ row, now, showSession }: { row: UsageSnapshot; now: number; 
 /// real kind is already on the row. The pill used to render "timeout" for every
 /// failure, which reported a parse or fetch error as a probe that never answered.
 const FAILURE_LABELS: Record<string, string> = {
-  TIMEOUT: "timeout",
-  FETCH_ERROR: "fetch failed",
-  CAPABILITY_DENIED: "plugin confined",
-  PLUGIN_UNAVAILABLE: "plugin not loaded",
-  SOURCE_UNAVAILABLE: "no source",
-  INTERNAL: "internal",
-  PARSE_ERROR: "unreadable",
-  SKIP: "skipped",
-  NO_PARSER: "no parser",
-  DB_INSERT: "store failed",
+  TIMEOUT: msg("timeout"),
+  FETCH_ERROR: msg("fetch failed"),
+  CAPABILITY_DENIED: msg("plugin confined"),
+  PLUGIN_UNAVAILABLE: msg("plugin not loaded"),
+  SOURCE_UNAVAILABLE: msg("no source"),
+  INTERNAL: msg("internal"),
+  PARSE_ERROR: msg("unreadable"),
+  SKIP: msg("skipped"),
+  NO_PARSER: msg("no parser"),
+  DB_INSERT: msg("store failed"),
 };
 
 export const CAPABILITY_DENIED_KIND = "CAPABILITY_DENIED";

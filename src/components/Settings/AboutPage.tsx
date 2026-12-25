@@ -1,5 +1,5 @@
 import { ExternalLink, Info, MessagesSquare, Scale, Users } from "lucide-react";
-import { t } from "../../i18n";
+import { t, msg } from "../../i18n";
 import { CommunityLinks } from "../shared/CommunityLinks";
 import { LegalLink } from "../shared/LegalLinks";
 import { useOptionalUpdatePanel } from "../../hooks/useUpdatePanel";
@@ -14,11 +14,14 @@ import { UpdateSection } from "./UpdateSection";
 
 const AUTHORS = [
   { name: "Andrey Kovalev", links: [
+    // i18n-ignore: proper brand name
     { label: "GitHub", href: "https://github.com/rollacode" },
-    { label: "Website", href: "https://rollacode.org" },
+    { label: msg("Website"), href: "https://rollacode.org" },
+    // i18n-ignore: proper brand name
     { label: "LinkedIn", href: "https://www.linkedin.com/in/rollacode" },
   ] },
   { name: "Anna Ivanova", links: [
+    // i18n-ignore: proper brand name
     { label: "LinkedIn", href: "https://www.linkedin.com/in/ainyiva/" },
   ] },
 ];

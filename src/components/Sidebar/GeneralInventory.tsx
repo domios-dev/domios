@@ -177,8 +177,8 @@ export function GeneralInventorySections({ generalWorkspaceId, onShowAllJobs, wo
           : <SidebarResourceRow name={job.title} state={jobStateLabel(job.state)} icon={<Clock3 size={11} aria-hidden="true" />}
             accessibleName={`Open job ${job.title}`} onOpen={() => onOpenJob(job)}
             actions={<DropdownMenu className="sidebar-team-cron-menu" menuLabel="Job actions"
-              items={[{ label: "System job cannot be changed", disabled: true, title: "System job cannot be changed" }]}
-              trigger={<RowMenuButton label={`Job actions for ${job.title}`} title="Job actions" />} />} />}
+              items={[{ label: t("System job cannot be changed"), disabled: true, title: t("System job cannot be changed") }]}
+              trigger={<RowMenuButton label={t("Job actions for {title}", { title: job.title })} title="Job actions" />} />} />}
       </li>)}
   </>;
   const groups = <>

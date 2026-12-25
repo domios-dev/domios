@@ -7,6 +7,7 @@ import { useWorkspaceGraphs } from "../Jobs/useWorkspaceGraphs";
 import { blueprintScenarioJobs } from "../Automation/scenarios";
 import { hostAutomationAdapter } from "../Automation/hostAdapter";
 import { lastKnownJobs, rememberJobs } from "./workspaceJobsMemory";
+import { t } from "../../i18n";
 
 interface WorkspaceNavigationActionsProps {
   workspaceId: string;
@@ -25,10 +26,10 @@ function Actions({ workspaceId, workspaceName, onOpenMap, onOpenJobs, jobs = NO_
   const size = touchMode ? 16 : 13;
   const buttonSize = touchMode ? "h-10" : "h-7";
   return <div data-testid="workspace-navigation-actions" className="flex min-h-8 items-center gap-1 px-3 py-0.5">
-    {onOpenMap && <button type="button" aria-label="Map" title={`Open essence map for ${workspaceName}`} className={`${SIDEBAR_ACTION} ${buttonSize}`} onClick={() => onOpenMap(workspaceId)}>
+    {onOpenMap && <button type="button" aria-label="Map" title={t("Open essence map for {workspaceName}", { workspaceName })} className={`${SIDEBAR_ACTION} ${buttonSize}`} onClick={() => onOpenMap(workspaceId)}>
       <MapIcon size={size} strokeWidth={1.6} aria-hidden="true" /><span>Map</span>
     </button>}
-    {onOpenJobs && <button type="button" aria-label={jobsAccessibleName(jobs)} title={`Open jobs for ${workspaceName}`} className={`${SIDEBAR_ACTION} ${buttonSize}`} onClick={() => onOpenJobs(workspaceId)}>
+    {onOpenJobs && <button type="button" aria-label={jobsAccessibleName(jobs)} title={t("Open jobs for {workspaceName}", { workspaceName })} className={`${SIDEBAR_ACTION} ${buttonSize}`} onClick={() => onOpenJobs(workspaceId)}>
       <Workflow size={size} strokeWidth={1.6} aria-hidden="true" /><span>Jobs</span>
       {/* The slot is always there, so a count arriving or leaving never resizes the button. */}
       <span aria-hidden="true" className={`min-w-[2ch] tabular-nums ${jobs.running > 0 ? "text-[var(--ct-accent)]" : "text-[var(--ct-muted)]"}`}>{jobs.count > 0 ? jobs.count : null}</span>

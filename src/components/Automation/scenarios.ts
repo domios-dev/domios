@@ -1,5 +1,6 @@
 import { assertAutomationScope, automationState, isScenarioRoot } from "./model";
 import { ALL_JOBS_SCOPE, automationKey, type AutomationGraph, type AutomationNode, type AutomationScenario, type AutomationScope } from "./types";
+import { t } from "../../i18n";
 
 export type BlueprintJobType = "Blueprint";
 
@@ -27,5 +28,5 @@ export function blueprintScenarioJobs(graph: AutomationGraph, scope: AutomationS
 
 export function blueprintTitle(scenario: AutomationScenario, root: AutomationNode | null): string {
   if (scenario.name.trim() && scenario.name !== scenario.id) return scenario.name;
-  return root?.purpose?.trim() || root?.outcomes[0]?.bucket?.trim() || "Untitled blueprint";
+  return root?.purpose?.trim() || root?.outcomes[0]?.bucket?.trim() || t("Untitled blueprint");
 }

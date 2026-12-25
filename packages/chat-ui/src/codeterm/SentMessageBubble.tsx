@@ -31,11 +31,11 @@ function resultError(result?: string): string | undefined {
 }
 
 function activityStatusValue(status: Props["activityStatus"], result?: string): CardStatus | undefined {
-  if (status === "pending" || status === "running") return { ok: false, label: "pending", pending: true };
+  if (status === "pending" || status === "running") return { ok: false, label: t("pending"), pending: true };
   if (status === "submit_unconfirmed") return { ok: false, label: "submit_unconfirmed", pending: true };
-  if (status === "error") return { ok: false, label: "failed", detail: resultError(result) };
-  if (status === "unresolved") return { ok: false, label: "unresolved" };
-  if (status === "interrupted") return { ok: false, label: "interrupted" };
+  if (status === "error") return { ok: false, label: t("failed"), detail: resultError(result) };
+  if (status === "unresolved") return { ok: false, label: t("unresolved") };
+  if (status === "interrupted") return { ok: false, label: t("interrupted") };
   return undefined;
 }
 
@@ -94,7 +94,7 @@ export function SentMessageBubble({ inv, result, resolveTabName, resolvePeerName
     subtitle={msg.recipientTitleResolved && msg.recipientId ? t("Tab ID {id}", { id: msg.recipientId }) : undefined}
     summary=""
     status={cardStatus}
-    visual={{ glyph: msg.mesh ? RadioTower : Send, color: "var(--ct-accent)", label: "sent" }}
+    visual={{ glyph: msg.mesh ? RadioTower : Send, color: "var(--ct-accent)", label: t("sent") }}
     expanded={expanded}
     onToggle={() => setExpanded(value => !value)}
     onFocusTab={onFocusTab}

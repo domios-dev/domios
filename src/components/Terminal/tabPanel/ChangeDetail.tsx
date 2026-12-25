@@ -54,7 +54,7 @@ export function ChangeDetail({ tabId, file, currentFile, turns, path, cwd, displ
   const event = useMemo<ToolEvent>(() => ({ id: file.path, phase: "result", status: "success", kind: "edit", summary: file.path,
     fileDiffs: diffs, message: { id: file.path, type: "tool_result", content: "" } }), [file.path, diffs]);
   const recordedDiffs = useMemo(() => <FileDiffCards event={event} initiallyExpanded rawCommand={false} renderHunkActions={(_diff, hunk) => <ChatAction compact text="Add to chat"
-    label={`Add hunk ${hunkHeader(hunk)} to chat`} onClick={() => insertIntoComposer(tabId, { kind: "diff", label: diffCapsuleLabel(path, hunkCounts(hunk)), content: hunkReference(path, hunk) })} />} />, [event, tabId, path]);
+    label={t("Add hunk {hunkHeader} to chat", { hunkHeader: hunkHeader(hunk) })} onClick={() => insertIntoComposer(tabId, { kind: "diff", label: diffCapsuleLabel(path, hunkCounts(hunk)), content: hunkReference(path, hunk) })} />} />, [event, tabId, path]);
   const hasHunks = file.diffs.some((diff) => diff.hunks.length > 0);
   const missingTurn = reveal?.tabId === tabId && file.turnIds.includes(reveal.messageId) && (reveal.outcome === "missing" || reveal.outcome === "no_chat");
   const content = view === "file"

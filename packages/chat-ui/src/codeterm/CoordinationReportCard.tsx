@@ -7,6 +7,7 @@ import type { OpenPlan, ResolvedChatPlanRef } from "./LinkedText";
 import { LinkedText } from "./LinkedText";
 import type { CoordinationReportDescriptor } from "./coordinationReport";
 import { formatCommunicationEndpoint } from "./templates";
+import { t } from "@codeterm/chat-core";
 
 interface Props {
   descriptor: CoordinationReportDescriptor;
@@ -41,10 +42,10 @@ export function CoordinationReportCard({ descriptor, message, sender, expanded, 
       primaryContent={waitingNotice}
       expanded={expanded}
       onToggle={onToggle}
-      title={`Report from ${formatCommunicationEndpoint(worker)}`}
+      title={t("Report from {communicationEndpo}", { communicationEndpo: formatCommunicationEndpoint(worker) })}
       summary={`${descriptor.event} · ${task}`}
       presentationSummary={<><span>{descriptor.event} · </span><LinkedText text={task} onOpenPlan={onOpenPlan} resolvePlanRef={resolvePlanRef} /></>}
-      visual={{ glyph: RadioTower, color: failed ? "var(--ct-red)" : "var(--ct-accent)", label: "coordination" }}
+      visual={{ glyph: RadioTower, color: failed ? "var(--ct-red)" : "var(--ct-accent)", label: t("coordination") }}
       chips={[descriptor.state]}
       onFocusTab={onFocusTab}
       disclosureLabel="coordination Details"

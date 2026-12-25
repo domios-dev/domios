@@ -1,4 +1,5 @@
-export const SYSTEM_ORIGIN_LABEL = "System";
+import { msg } from "./i18n";
+export const SYSTEM_ORIGIN_LABEL = msg("System");
 
 export function systemOriginLabel(context?: string): string {
   const label = context?.trim();

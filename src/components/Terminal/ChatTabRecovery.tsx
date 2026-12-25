@@ -17,7 +17,7 @@ import { RuntimeLoginActions, useReturnToWindow } from "./RuntimeLoginActions";
 import { invoke } from "../../lib/bridge";
 import { useLatestCallback } from "../../hooks/useLatestCallback";
 import { recoverTemporaryAccess, type AccountAccessIssue, type AccountAccessKind, type AccountAccessResult } from "./prewriteAuthRefusal";
-import { t } from "../../i18n";
+import { t, tp } from "../../i18n";
 
 type AccountRecovery = { providerId: string; state: AgentRuntimeState; active: boolean };
 
@@ -65,7 +65,7 @@ export const ChatTabRecovery = memo(function ChatTabRecovery({ tabId, tab, activ
         body={composerRaw ? <ComposerErrorDetails raw={composerRaw} /> : undefined}
         onDismiss={() => onDismissError()} />}
     {heldElsewhere > 0 && <RecoveryNotice cause="held" severity="yellow" testId="chat-unowned-held"
-      title={`${heldElsewhere} ${heldElsewhere === 1 ? "message" : "messages"} from another window held for this agent`} />}
+      title={tp("{count} message from another window held for this agent", "{count} messages from another window held for this agent", heldElsewhere)} />}
   </>;
 });
 

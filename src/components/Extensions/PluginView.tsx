@@ -16,7 +16,11 @@ import { createViewHostGate, performViewHostAction, viewHostSupport, type ViewHo
 import { viewHostDeps } from "../../lib/pluginViewHostDeps";
 import { getPluginSnapshotState } from "../../lib/pluginSnapshotStore";
 import { BackPill } from "../shared/BackPill";
-import { t } from "../../i18n";
+import { msg, t } from "../../i18n";
+
+const BUILTIN_PLUGIN_DISPLAY_NAMES: Record<string, string> = {
+  analytics: msg("Analytics"),
+};
 
 type ApiCfg = DaemonApiConfig;
 
@@ -324,7 +328,10 @@ export function PluginView({
     );
   }
 
-  const pluginName = getPluginSnapshotState().snapshot.plugins.find((plugin) => plugin.id === pluginId)?.display_name || pluginId;
+  const builtinName = BUILTIN_PLUGIN_DISPLAY_NAMES[pluginId];
+  const pluginName = builtinName
+    ? t(builtinName)
+    : getPluginSnapshotState().snapshot.plugins.find((plugin) => plugin.id === pluginId)?.display_name || pluginId;
   return (
     <div style={{ position: "absolute", inset: 0, display: "flex", flexDirection: "column", background: "var(--ct-bg)" }}>
       {onClose && <header className="ct-jobs-header flex min-w-0 shrink-0 items-center gap-3 px-4 py-3">

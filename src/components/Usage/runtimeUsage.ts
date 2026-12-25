@@ -1,9 +1,10 @@
 import type {UsageSnapshot, UsageLatestView, RuntimeUsageProjection} from "../../types/usage";
 import type {RuntimeAccountCredits} from "@codeterm/plugin-sdk";
+import { t } from "../../i18n";
 
 export function runtimeAccountCreditsLabel(credits:RuntimeAccountCredits|null|undefined): string|null {
   if (!credits) return null;
-  if (credits.kind === "unlimited") return "Unlimited";
+  if (credits.kind === "unlimited") return t("Unlimited");
   return /^-?0*(\.0*)?$/.test(credits.balance) ? null : formatAccountCredits(credits.balance);
 }
 

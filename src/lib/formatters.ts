@@ -1,14 +1,14 @@
 import { formatAge, formatUntil } from "./timeLabels";
-import { getLocale, t } from "../i18n";
+import { getLocale, t, msg } from "../i18n";
 
 /** Common cron schedule presets for UI selectors. */
 export const SCHEDULE_PRESETS = [
-  { label: "Every minute", value: "* * * * *" },
-  { label: "Every 5 min", value: "*/5 * * * *" },
-  { label: "Every hour", value: "0 * * * *" },
-  { label: "Every 6h", value: "0 */6 * * *" },
-  { label: "Daily 9 AM", value: "0 9 * * *" },
-  { label: "Weekly Mon 9 AM", value: "0 9 * * 1" },
+  { label: msg("Every minute"), value: "* * * * *" },
+  { label: msg("Every 5 min"), value: "*/5 * * * *" },
+  { label: msg("Every hour"), value: "0 * * * *" },
+  { label: msg("Every 6h"), value: "0 */6 * * *" },
+  { label: msg("Daily 9 AM"), value: "0 9 * * *" },
+  { label: msg("Weekly Mon 9 AM"), value: "0 9 * * 1" },
 ] as const;
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];

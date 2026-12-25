@@ -11,6 +11,7 @@ import {
   type OuterDividerSpec,
   type OuterDividerTrack,
 } from "./surfaceWindowModel";
+import { t } from "../../i18n";
 
 const KEYBOARD_STEP_PX = 16;
 const KEYBOARD_SHIFT_STEP_PX = 64;
@@ -30,9 +31,9 @@ export interface DockDividersProps {
 }
 
 function trackLabel(track: OuterDividerTrack): string {
-  if (track === "top") return "Resize top dock";
-  if (track === "right") return "Resize right dock";
-  return "Resize bottom dock";
+  if (track === "top") return t("Resize top dock");
+  if (track === "right") return t("Resize right dock");
+  return t("Resize bottom dock");
 }
 
 export function DockDividers({

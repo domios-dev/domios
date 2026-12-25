@@ -1,6 +1,7 @@
 import { IS_WEB, WebApiError } from "../../lib/webApi";
 import type { ActiveAppInstance } from "../../lib/workspaceAppsTypes";
 import { buildAppIframeUrl, extractAppEntryAndQuery } from "./workspaceAppBridgeModel";
+import { t } from "../../i18n";
 
 const RENEW_MAX_MARGIN_MS = 60_000;
 const RENEW_MIN_DELAY_MS = 5_000;
@@ -135,6 +136,6 @@ export function isRemoteFrameNotFoundError(err: unknown): boolean {
 export function describeRemoteFrameError(err: unknown, appTitle: string): string {
   const raw = err instanceof Error ? err.message : typeof err === "string" ? err : "";
   const redacted = raw.replace(/\/app-frames\/[^/\s?#]+/gi, "/app-frames/<redacted>").trim();
-  if (!redacted) return `Could not load ${appTitle}.`;
+  if (!redacted) return t("Could not load {appTitle}.", { appTitle });
   return redacted.length > 220 ? `${redacted.slice(0, 217)}…` : redacted;
 }

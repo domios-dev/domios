@@ -5,6 +5,7 @@ import { nativeBridge } from "../../lib/nativeBridge";
 import { publishNotice } from "../../lib/notices";
 import type { MeshPeersResponse, MeshStatus } from "../../lib/types";
 import type { DropdownMenuItem } from "../shared/DropdownMenu";
+import { t } from "../../i18n";
 
 export function receiverOpenItem(receiver: unknown, label: string): DropdownMenuItem | null {
   const location = receiverLocation(receiver);
@@ -13,14 +14,14 @@ export function receiverOpenItem(receiver: unknown, label: string): DropdownMenu
     && "not_receiving_reason" in receiver && receiver.not_receiving_reason === "membership_expired";
   const available = location.instanceId !== null && location.online === true && !expired;
   return {
-    label: `Open on ${label}`,
+    label: t("Open on {label}", { label }),
     unavailable: !available,
-    description: expired ? `${label}'s membership expired` : available ? undefined : location.online === false ? "That computer is offline." : "Machine connection unavailable",
+    description: expired ? t("{label}'s membership expired", { label }) : available ? undefined : location.online === false ? t("That computer is offline.") : t("Machine connection unavailable"),
     onClick: () => {
       if (!location.installationId || !location.instanceId || !available) return;
       void openReceiver(location.installationId, location.instanceId).catch((failure: unknown) => publishNotice({
         kind: "toast", severity: "Error", id: `neighbor-location:${location.installationId}`,
-        title: "Could not open concierge machine", detail: failure instanceof Error ? failure.message : "Try again when the machine is online.",
+        title: t("Could not open concierge machine"), detail: failure instanceof Error ? failure.message : "Try again when the machine is online.",
       }));
     },
   };

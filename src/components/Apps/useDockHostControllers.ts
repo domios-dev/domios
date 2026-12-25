@@ -46,6 +46,7 @@ import {
   type WorkspaceAppWindowMode,
 } from "./surfaceWindowModel";
 import { workspaceAppWindowStore } from "./workspaceAppWindowStore";
+import { t } from "../../i18n";
 
 /** The owner-visible notice for a server-confirmed placement the layout could not apply. */
 export function placementRefusalNotice(
@@ -55,7 +56,7 @@ export function placementRefusalNotice(
   const who = event.actor === "owner" ? "" : " from an agent";
   return {
     id: `workspace-app-placement-refused-${event.app_id}`,
-    title: `Could not ${event.action} app`,
+    title: t("Could not {action} app", { action: event.action }),
     body: `${message}. The ${event.action} request${who} was not applied.`,
     severity: "Warning",
     tab_id: event.caller_tab_id ?? null,

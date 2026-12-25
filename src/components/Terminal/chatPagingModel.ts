@@ -1,4 +1,4 @@
-import { reduceToolEvents, type NormalizedChatMessage, type TimelineItem, type TranscriptHole } from "@codeterm/chat-core";
+import { reduceToolEvents, type NormalizedChatMessage, type TimelineItem, type TranscriptHole, t, tp } from "@codeterm/chat-core";
 import { createEnrichmentCache, enrichTimelineItems, type EnrichmentCache } from "./chatEnrichment";
 import { chatWindowRows } from "./chatWindowRowsModel";
 import { chatWindowRange, timelineItemKey } from "./chatWindow";
@@ -15,15 +15,15 @@ export function conversationEntries(messages: NormalizedChatMessage[], cache: En
 export function earlierMessageLabel(loaded: number, canBackfill: boolean): string {
   const count = Math.min(CHAT_PAGE_SIZE, loaded);
   return (canBackfill && count < CHAT_PAGE_SIZE) || count === 0
-    ? `Load previous messages (up to ${CHAT_PAGE_SIZE})`
-    : `Load previous ${count} ${count === 1 ? "message" : "messages"}`;
+    ? t("Load previous messages (up to {count})", { count: CHAT_PAGE_SIZE })
+    : tp("Load previous {count} message", "Load previous {count} messages", count);
 }
 
 /** How much history is still unread, so a step through a huge file shows that it moves. */
 export function historyProgressLabel(bytesLeft: number | null, waitingToReveal = false): string {
-  if (waitingToReveal) return "Earlier messages ready to show";
+  if (waitingToReveal) return t("Earlier messages ready to show");
   const megabytes = Math.round((bytesLeft ?? 0) / (1024 * 1024));
-  return megabytes > 0 ? `Loading earlier messages, ${megabytes} MB left` : "Loading earlier messages";
+  return megabytes > 0 ? t("Loading earlier messages, {megabytes} MB left", { megabytes }) : t("Loading earlier messages");
 }
 
 /** The rows on the reader's side of the pages that went back to disk. */
@@ -62,9 +62,9 @@ export function topRowVersion(item: TimelineItem | undefined): string | null {
 }
 
 export function newerMessageLabel(loaded: number, hasUnprojectedNewer: boolean): string {
-  if (hasUnprojectedNewer) return "Show newer messages";
-  if (loaded > 0) return `Show ${loaded} ${loaded === 1 ? "new message" : "new messages"}`;
-  return "Scroll to latest";
+  if (hasUnprojectedNewer) return t("Show newer messages");
+  if (loaded > 0) return tp("Show {count} new message", "Show {count} new messages", loaded);
+  return t("Scroll to latest");
 }
 
 /** Extends a detached window over rows that arrived below it; its start holds until the reading cap. */

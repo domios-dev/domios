@@ -93,10 +93,10 @@ function RuntimeAuthenticatedAuthorityCard({ tabId, providerId, state, isGeneral
   const choices = change || !authority ? []
     : authority.billingConfirmationRequired
       ? [(authority.signInBillingMode ?? "subscription") === "subscription"
-        ? { id: "subscription", label: "Use subscription" } : { id: "account", label: "Use my sign-in" },
-      { id: "console", label: "Use API key" }]
+        ? { id: "subscription", label: t("Use subscription") } : { id: "account", label: t("Use my sign-in") },
+      { id: "console", label: t("Use API key") }]
       : changedTo
-        ? [{ id: changedTo === "api" ? "console" : changedTo, label: `Use ${mode}` }]
+        ? [{ id: changedTo === "api" ? "console" : changedTo, label: t("Use {mode}", { mode }) }]
         : [];
   const decision = Boolean(change) || choices.length > 0;
   const conciergeSubscription = isConcierge && !decision && authority?.billingMode === "subscription";
@@ -122,13 +122,13 @@ function RuntimeAuthenticatedAuthorityCard({ tabId, providerId, state, isGeneral
       mode && !authority?.billingConfirmationRequired ? `Paid with: ${mode}` : null,
     ].filter(Boolean).join(" · ") : "";
     const fallbackSecondary: RecoveryAction | undefined = canOpenAccountSettings
-      ? { label: "Account settings", disabled: busy, run: openAccountSettings }
-      : canRecheck ? { label: busy ? "Checking…" : "Check again", disabled: busy, run: recheck } : undefined;
+      ? { label: t("Account settings"), disabled: busy, run: openAccountSettings }
+      : canRecheck ? { label: busy ? t("Checking…") : t("Check again"), disabled: busy, run: recheck } : undefined;
     let dockPrimary: RecoveryAction | undefined;
     let dockSecondary: RecoveryAction | undefined;
     if (change) {
       dockPrimary = !remote
-        ? { label: `Continue with ${change.to}`, loading: busy, run: () => { void operate({ action: "accept_account", account: change.id, ownerConfirmed: true }); } }
+        ? { label: t("Continue with {to}", { to: change.to }), loading: busy, run: () => { void operate({ action: "accept_account", account: change.id, ownerConfirmed: true }); } }
         : undefined;
       dockSecondary = fallbackSecondary;
     } else if (choices.length >= 2) {
@@ -138,18 +138,18 @@ function RuntimeAuthenticatedAuthorityCard({ tabId, providerId, state, isGeneral
       dockPrimary = { label: choices[0].label, loading: busy, run: () => { void operate({ action: "confirm_billing", account: choices[0].id, ownerConfirmed: true }); } };
       dockSecondary = fallbackSecondary;
     } else if (conciergeSubscription) {
-      dockPrimary = !remote ? { label: "Change agent", disabled: busy, run: openConciergeAgent } : undefined;
+      dockPrimary = !remote ? { label: t("Change agent"), disabled: busy, run: openConciergeAgent } : undefined;
       dockSecondary = fallbackSecondary;
     } else if (canOpenAccountSettings) {
-      dockPrimary = { label: "Account settings", disabled: busy, run: openAccountSettings };
+      dockPrimary = { label: t("Account settings"), disabled: busy, run: openAccountSettings };
       dockSecondary = !remote && isGeneralAgent
-        ? { label: "Agent settings", disabled: busy, run: () => openPanel("settings:agents") }
-        : canRecheck ? { label: busy ? "Checking…" : "Check again", disabled: busy, run: recheck } : undefined;
+        ? { label: t("Agent settings"), disabled: busy, run: () => openPanel("settings:agents") }
+        : canRecheck ? { label: busy ? t("Checking…") : t("Check again"), disabled: busy, run: recheck } : undefined;
     } else if (!remote && isGeneralAgent) {
-      dockPrimary = { label: "Agent settings", disabled: busy, run: () => openPanel("settings:agents") };
-      dockSecondary = canRecheck ? { label: busy ? "Checking…" : "Check again", disabled: busy, run: recheck } : undefined;
+      dockPrimary = { label: t("Agent settings"), disabled: busy, run: () => openPanel("settings:agents") };
+      dockSecondary = canRecheck ? { label: busy ? t("Checking…") : t("Check again"), disabled: busy, run: recheck } : undefined;
     } else if (canRecheck) {
-      dockPrimary = { label: busy ? "Checking…" : "Check again", loading: busy, run: recheck };
+      dockPrimary = { label: busy ? t("Checking…") : t("Check again"), loading: busy, run: recheck };
     }
     return (
       <RecoveryNotice
@@ -267,12 +267,13 @@ function RuntimeLoginContext({ tabId, state, iconSvg, onCheck, providerId, varia
     event.preventDefault();
     void nativeBridge.openUrl(url);
   };
-  const title = customTitle ?? (pending ? login.userCode ? "Enter this code to sign in" : "Finish signing in in your browser" : `Sign in to ${provider}`);
-  const hint = customHint ?? (pending ? login.instructions ?? (login.userCode ? "Open the sign-in page and enter the code. This tab continues on its own."
-    : "This tab continues on its own once you are signed in."
+  const title = customTitle ?? (pending ? login.userCode ? t("Enter this code to sign in") : t("Finish signing in in your browser") : t("Sign in to {provider}", { provider }));
+  const hint = customHint ?? (pending ? login.instructions ?? (login.userCode ? t("Open the sign-in page and enter the code. This tab continues on its own.")
+    : t("This tab continues on its own once you are signed in.")
     )
-    : state.requiredSecrets?.length ? `Add ${state.requiredSecrets.join(", ")} in Settings › Secrets, then check again.`
-    : "Choose how to sign in. The conversation starts once you are signed in.");
+    : state.requiredSecrets?.length ? t("Add {join} in Settings › Secrets, then check again.", { join: state.requiredSecrets.join(", ") })
+    : t("Choose how to sign in. The conversation starts once you are signed in."));
+  // i18n-ignore: helper tab title and description sent to daemon/agent
   const askGeneral = () => helper.launch(() => spawnAiHelper({ title: "SignIn", description: `Sign in to ${provider}`,
     task: withAiHelperContext(`Help me sign in to ${provider} for a Domios agent tab that is waiting for it. Check what it needs, guide me through it here, then confirm the tab can start. Reply in my language.`) }));
 
@@ -318,8 +319,8 @@ function RuntimeLoginContext({ tabId, state, iconSvg, onCheck, providerId, varia
     : !declared && methods.includes("browser") ? { method: "browser" as const }
     : !declared && methods.includes("device") ? { method: "device" as const } : null;
   const primaryAction: RecoveryAction | undefined = pending
-    ? login.url ? { label: "Open sign-in page", run: () => { void nativeBridge.openUrl(login.url!); } } : undefined
-    : start && !customActions && !keyEntry ? { label: "Sign in", loading: busy, run: () => { void operate(start); } } : undefined;
+    ? login.url ? { label: t("Open sign-in page"), run: () => { void nativeBridge.openUrl(login.url!); } } : undefined
+    : start && !customActions && !keyEntry ? { label: t("Sign in"), loading: busy, run: () => { void operate(start); } } : undefined;
 
   const card = <section role="group" aria-label={`Sign in to ${provider}`} data-variant={variant}
     className={center

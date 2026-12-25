@@ -80,6 +80,7 @@ function ReadyEntityCard({ entity, info, host, entityKey: key, source }: { entit
         </dl>
       )}
       actions={actions}
+      // i18n-ignore: askText is sent to an agent and must stay English
       askText={`About the ${ENTITY_LABEL[entity.kind].toLowerCase()} ${info.title} (\`${source}\`): `}
       muted={entityMuted(info.state)}
       pinnable={false}

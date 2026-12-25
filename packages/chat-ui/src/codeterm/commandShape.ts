@@ -1,5 +1,4 @@
-import {
-  commandArgvStart,
+import { commandArgvStart,
   commandBasename,
   parseShellComposition,
   shellSegmentLabel,
@@ -8,8 +7,7 @@ import {
   type ShellOperator,
   type ShellScript,
   type ShellSegment,
-  type ToolEvent,
-} from "@codeterm/chat-core";
+  type ToolEvent, t } from "@codeterm/chat-core";
 import { invocationFromArgv, type CodetermInvocation } from "./invocation";
 
 export type CommandRow = (
@@ -141,7 +139,7 @@ export function toolCommandShape(event: ToolEvent): CommandShape {
 }
 
 export function commandRowLabel(row: CommandRow): string {
-  if (row.role === "codeterm") return `domios ${row.invocation.path.join(" ")}`;
+  if (row.role === "codeterm") return t("domios {join}", { join: row.invocation.path.join(" ") });
   if (row.role === "command") return shellSegmentLabel(row.segment);
   const { argv } = row.segment;
   const start = commandArgvStart(argv);

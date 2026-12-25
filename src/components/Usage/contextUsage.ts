@@ -1,5 +1,6 @@
 import { classify, type RuntimeUsageProjection, type UsageSnapshot, type UsageState } from "../../types/usage";
 import { runtimeTokenBreakdown } from "./runtimeUsage";
+import { t } from "../../i18n";
 
 const compactTokens = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
 
@@ -201,7 +202,7 @@ export function contextUsage(
       const remainingPercent = Math.max(0, Math.min(100, (remaining * 100) / limit));
       const remainingText = `${formatCompactTokens(remaining)} left`;
       const chipText = `${Math.round(usedPercent)}%`;
-      const label = "Context";
+      const label = t("Context");
       const effectiveWindow = window!;
       const windowPercent = Math.min(100, (used * 100) / effectiveWindow);
       const hasCompactionMark = limitKind === "compaction" && effectiveWindow > limit;
@@ -209,8 +210,8 @@ export function contextUsage(
       const detailNote = hasCompactionMark
         ? `${formatCompactTokens(used)} of ${formatCompactTokens(effectiveWindow)} used · Summarizes at about ${formatCompactTokens(limit)}`
         : `${formatCompactTokens(used)} of ${formatCompactTokens(effectiveWindow)} used · ${remainingText}`;
-      const tooltip = `${label} · ${chipText} used (${formatCompactTokens(used)} / ${formatCompactTokens(limit)})`;
-      const ariaLabel = `context ${chipText} used (${formatCompactTokens(used)} of ${formatCompactTokens(limit)})`;
+      const tooltip = t("{label} · {chipText} used ({compactTokens} / {compactTokens2})", { label, chipText, compactTokens: formatCompactTokens(used), compactTokens2: formatCompactTokens(limit) });
+      const ariaLabel = t("context {chipText} used ({compactTokens} of {compactTokens2})", { chipText, compactTokens: formatCompactTokens(used), compactTokens2: formatCompactTokens(limit) });
       return {
         kind: "remaining",
         used,
@@ -250,10 +251,10 @@ export function contextUsage(
       state: "neutral",
       chipText: usedText,
       detailValue: `${usedText} used`,
-      label: "Context",
+      label: t("Context"),
       detailNote: "Limit unknown",
-      tooltip: `Context · ${usedText} used (limit unknown)`,
-      ariaLabel: `context ${usedText} used, limit unknown`,
+      tooltip: t("Context · {usedText} used (limit unknown)", { usedText }),
+      ariaLabel: t("context {usedText} used, limit unknown", { usedText }),
       session,
     };
   }
@@ -274,10 +275,10 @@ export function contextUsage(
       state: "neutral",
       chipText: "—",
       detailValue: "—",
-      label: "Context",
+      label: t("Context"),
       detailNote: "Limit unknown",
-      tooltip: "Context · limit unknown",
-      ariaLabel: "context limit unknown",
+      tooltip: t("Context · limit unknown"),
+      ariaLabel: t("context limit unknown"),
       session,
     };
   }

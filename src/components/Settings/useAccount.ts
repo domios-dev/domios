@@ -6,11 +6,12 @@ import { onResync } from "../../lib/resync";
 import { applyCloudAvailability } from "../../lib/cloudMachines/availability";
 import { applyAccountPurchaseSwitch } from "../billing/purchaseSwitch";
 import { accountFailure, accountModel, accountLoginPath, currentLoginDetails, isCurrentAccountRefresh, type AccountLoginDetails, type LoginHint, type AccountModel, type AccountStatus, type SignInFailure, type SignInStage } from "./accountModel";
+import { t } from "../../i18n";
 
 export function signInFailureToastMessage(failure: SignInFailure): string {
-  if (failure.error === "timeout") return "Sign-in timed out. Choose Retry to try again.";
+  if (failure.error === "timeout") return t("Sign-in timed out. Choose Retry to try again.");
   if (failure.error === "transport") {
-    return "Sign-in could not be completed: Domios could not connect to complete sign-in. Check your connection and try again.";
+    return t("Sign-in could not be completed: Domios could not connect to complete sign-in. Check your connection and try again.");
   }
   const stageMessage: Record<SignInFailure["stage"], string> = {
     preparation: "sign-in setup failed",
@@ -20,7 +21,7 @@ export function signInFailureToastMessage(failure: SignInFailure): string {
     credential_save: "saving sign-in credentials failed",
     publication: "publishing the signed-in session failed",
   };
-  return `Sign-in could not be completed: ${stageMessage[failure.stage]}. Choose Retry to try again.`;
+  return t("Sign-in could not be completed: {value}. Choose Retry to try again.", { value: stageMessage[failure.stage] });
 }
 
 type LoginEvent = { attempt_id: string; stage?: SignInStage; settled?: boolean; failure?: SignInFailure | null };

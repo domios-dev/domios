@@ -1,5 +1,6 @@
 import { kindDisplayName, roleDisplayLabel } from "../roleKind";
 import type { TemplateSummary } from "./startModel";
+import { t } from "../../i18n";
 
 type TemplateAsk = import("../../../gen/TemplateAsk").TemplateAsk;
 type TemplateUpdateDiff = import("../../../gen/TemplateUpdateDiff").TemplateUpdateDiff;
@@ -9,9 +10,9 @@ type TemplateRoleSummary = import("../../../gen/TemplateRoleSummary").TemplateRo
 
 /** "by you" for a template saved here, else "by" its first package author; null when the package names none. */
 export function authorLine(summary: Pick<TemplateSummary, "authors" | "provenance">): string | null {
-  if (summary.provenance === "saved") return "by you";
+  if (summary.provenance === "saved") return t("by you");
   const first = (summary.authors ?? []).map((author) => author.name.trim()).find(Boolean);
-  return first ? `by ${first}` : null;
+  return first ? t("by {first}", { first }) : null;
 }
 
 const BYLINE_NAMES = 3;
@@ -67,15 +68,15 @@ export function linkRows(summary: Pick<TemplateSummary, "links">): { label: stri
 export function usedByLine(item: Pick<TemplatePayloadItem, "used_by">, roles: readonly Pick<TemplateRoleSummary, "role" | "label">[] = []): string | null {
   const used = item.used_by ?? [];
   const name = (id: string) => roleDisplayLabel(id, roles.find((role) => role.role === id)?.label);
-  return used.length ? `used by ${used.map(name).join(", ")}` : null;
+  return used.length ? t("used by {map}", { map: used.map(name).join(", ") }) : null;
 }
 
 function askText(ask: TemplateAsk): string {
   switch (ask.kind) {
-    case "network": return ask.hosts?.length ? `network for ${ask.hosts.join(", ")}` : "network";
-    case "repo_write": return "edits to the project";
-    case "shell": return "shell commands";
-    case "browser": return "a browser";
+    case "network": return ask.hosts?.length ? t("network for {join}", { join: ask.hosts.join(", ") }) : "network";
+    case "repo_write": return t("edits to the project");
+    case "shell": return t("shell commands");
+    case "browser": return t("a browser");
     case "secret": return ask.name;
     case "tool": return ask.tool;
     case "script": return ask.item;
@@ -129,6 +130,7 @@ export const SAVE_VERSION_DEFAULT = "1.0.0";
 
 /** The dry run's description while "What it does" is still empty (the server refuses an empty one); never shown in the field. */
 export function distillDescription(teamName: string): string {
+  // i18n-ignore: dry-run fallback description sent to server, never shown in UI
   return `Starts a team like ${teamName.trim() || "this one"}.`;
 }
 
