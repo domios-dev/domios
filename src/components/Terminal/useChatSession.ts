@@ -43,6 +43,7 @@ import {
   type ChatUnavailableReason,
 } from "./chatSessionAuthority";
 import { useChatAttachment } from "./chatAttachment";
+import { useSwitchHeldTranscript } from "./providerSwitchHoldStore";
 import { createChatAttachFlight } from "./chatAttachFlight";
 import { isByteResumeCursor, RESUME_TAIL_ROW_LIMIT, resumeChatCursor, type ChatResumeResult } from "./chatResume";
 import { listenForTestChatReplies } from "./chatTestBridge";
@@ -218,7 +219,8 @@ export function useChatSession({
   const attachmentActive = retainWindow && !pauseAttachment;
   const windowKey = transcriptWindowKey(tabId, agentSessionId);
   carryPendingArchivedWindow(tabId, agentSessionId, sessionBindingNonce);
-  const { transcript, anchorKey, snapshotBinding } = useTranscriptWindow(windowKey, live, retainWindow);
+  const transcriptWindow = useTranscriptWindow(windowKey, live, retainWindow);
+  const { transcript, snapshotBinding } = transcriptWindow;
   const hasHeldWindow = (key: string, nonce: string | null | undefined) =>
     hasHeldSnapshotBinding(readTranscriptWindow(key).snapshotBinding, key, nonce);
   const [loading, setLoading] = useState(() => !hasHeldWindow(windowKey, sessionBindingNonce));
@@ -646,6 +648,9 @@ export function useChatSession({
   const historySettled = runtimeHistorySettled(historyRef.current, history);
   const historyLoading = history === "loading";
   const snapshotReady = snapshotBinding === `${windowKey}|${sessionBindingNonce ?? ""}`;
+  const { displayWindow, holdingSwitchWindow } = useSwitchHeldTranscript(
+    tabId, windowKey, transcriptWindow, attachmentActive, snapshotReady, attachmentState, loading,
+  );
   useLayoutEffect(() => {
     historyRef.current = history;
     if (!attachmentActive || !historySettled) return;
@@ -666,13 +671,13 @@ export function useChatSession({
     tabId,
     agentSessionId,
     windowKey,
-    transcript,
+    transcript: displayWindow.transcript,
     attachedAuthority: snapshotReady
       ? { sourceSessionId: agentSessionId, sessionBindingNonce: sessionBindingNonce ?? null } : null,
     attachmentGeneration: generation,
     historyRevision,
     historyReady: attachmentActive && snapshotReady && attachmentState === "attached" && !historyLoading && !historySettled,
-    anchorKey,
+    anchorKey: displayWindow.anchorKey,
     followTailRef,
     scrollRef,
     loadOlderPage,
@@ -1151,6 +1156,7 @@ export function useChatSession({
     error: error ?? view.compactionFailure ?? null,
     attachmentState,
     snapshotReady,
+    holdingSwitchWindow,
     /** Set = the wait is over and it failed; the view reports it rather than
      *  spinning. Cleared by a fresh attach or an observed delta, never by time. */
     transcriptUnavailable,
