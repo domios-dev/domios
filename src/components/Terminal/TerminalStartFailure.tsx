@@ -8,7 +8,7 @@ export function TerminalStartFailure({ onRetry }: { onRetry: () => void }) {
   return (
     <div className="absolute inset-0 z-20" data-testid="terminal-start-failure">
       <BrandState
-        model={brandStateModel({ error: { title: t("Terminal output did not arrive"), sentence: "The session is still running. Retry reconnects its output." } })}
+        model={brandStateModel({ error: { title: t("Terminal output did not arrive"), sentence: t("The session is still running. Retry reconnects its output.") } })}
         className="absolute inset-0 ct-loading-material"
       >
         <Button variant="primary" onClick={(event) => { event.stopPropagation(); onRetry(); }}>Retry</Button>

@@ -24,7 +24,7 @@ export function paneStateModel(error: unknown, context: PaneStateContext = {}): 
     pending: description.pending === true,
     title: missingFolder ? t("Folder unavailable") : description.title,
     sentence: missingFolder
-      ? context.scope === "workspace" ? "Choose a folder to reopen this workspace." : "Choose a folder to start this tab again."
+      ? context.scope === "workspace" ? t("Choose a folder to reopen this workspace.") : t("Choose a folder to start this tab again.")
       : description.cause,
     path: context.cwd ?? null,
     actions: description.actions,

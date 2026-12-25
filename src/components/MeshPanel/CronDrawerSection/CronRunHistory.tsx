@@ -5,13 +5,23 @@ import type { CronRunInfo } from "../../../lib/types";
 import { CronCard, formatRunDuration, missedOccurrence, runOutcomeLabel, runTone, Unavailable } from "./parts";
 import { getLocale, t } from "../../../i18n";
 
-const historyTime = new Intl.DateTimeFormat(getLocale(), {
-  month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit",
-});
+let historyTimeLocale: string | null = null;
+let historyTimeFormat: Intl.DateTimeFormat | null = null;
+
+function formatHistoryTime(at: number): string {
+  const locale = getLocale();
+  if (!historyTimeFormat || historyTimeLocale !== locale) {
+    historyTimeLocale = locale;
+    historyTimeFormat = new Intl.DateTimeFormat(locale, {
+      month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit",
+    });
+  }
+  return historyTimeFormat.format(at);
+}
 
 function RunTime({ label, at }: { label: string; at: number }) {
   const iso = new Date(at).toISOString();
-  return <time className="block" dateTime={iso} title={iso}>{label} {historyTime.format(at)}</time>;
+  return <time className="block" dateTime={iso} title={iso}>{label} {formatHistoryTime(at)}</time>;
 }
 
 export function CronRunHistory({ runs, allowed, reason, onOpen, runLabel }: { runs: readonly CronRunInfo[]; allowed: boolean; reason?: string; onOpen: (run: CronRunInfo) => void; runLabel?: string }) {
