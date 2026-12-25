@@ -44,17 +44,18 @@ export function RemoteNeighborSection({ peer, uiFontScale, touchMode, activeChat
       const elsewhere = displayedReceiver != null && !displayedReceiver.receiving_here;
       const lifecycle = parseConciergeStatus(value.observation?.concierge ?? value.concierge);
       const needsAttention = conciergeNeedsAttention(lifecycle);
-      const openThere = receiver && !receiver.receiving_here ? receiverOpenItem(receiver, receiver.receiver_machine_label ?? "concierge machine") : null;
+      const openThere = receiver && !receiver.receiving_here ? receiverOpenItem(receiver, receiver.receiver_machine_label ?? t("concierge machine")) : null;
       const localKnown = tab !== undefined && !elsewhere;
-      const line = neighborSidebarLine(displayedReceiver ?? null, localKnown, lifecycle, tab ? tabActivity(tab, statuses[tab.id]) : null,
-        paused, value.access === "paid") + (value.observation?.stale || (!receiver && localKnown) ? " · stale" : "");
+      const baseLine = neighborSidebarLine(displayedReceiver ?? null, localKnown, lifecycle, tab ? tabActivity(tab, statuses[tab.id]) : null,
+        paused, value.access === "paid");
+      const line = value.observation?.stale || (!receiver && localKnown) ? t("{line} · stale", { line: baseLine }) : baseLine;
       return <li key={id}><SurfaceOwnerBlock ownerId={`neighbor:${id}`} attachments={tab && !elsewhere ? [tab] : []} compact={false}
         renderOwner={() => <FriendRow friendshipId={id} name={value.friend_display_name} photoURL={value.friend_photo_url ?? null}
           uiFontScale={uiFontScale} touchMode={touchMode} active={activeChat === id} paused={paused} line={line}
           tone={!paused && receiver && !elsewhere && value.access === "paid" && lifecycle?.state === "ready" ? "ok" : "muted"}
           items={[...(openThere ? [openThere] : []), { label: t("{friend_display_nam}'s settings", { friend_display_nam: value.friend_display_name }), onClick: () => openNeighborPage(id) }]} />}
         renderAttachment={tab => <ConciergeRow tab={tab} friendName={value.friend_display_name} text={text} touchMode={touchMode} paused={paused}
-          active={tab.id === activeTabId} subline={paused ? "disabled" : needsAttention ? conciergeStatusLine(lifecycle) : undefined} working={!paused && !needsAttention && tabActivity(tab, statuses[tab.id]).active}
+          active={tab.id === activeTabId} subline={paused ? t("disabled") : needsAttention ? conciergeStatusLine(lifecycle) : undefined} working={!paused && !needsAttention && tabActivity(tab, statuses[tab.id]).active}
           onOpen={() => { focusTab(tab.id, workspaceOfTab({ workspaces, tabs }, tab.id)); onNavigateToTab?.(); }} />} />
       </li>;
     })}</ul>}

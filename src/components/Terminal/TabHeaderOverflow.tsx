@@ -183,7 +183,7 @@ export function TabHeaderOverflow({
 }) {
   const { chipsRef, inlineSlot, panelSlot, trigger, count, open, paneWidth, setExpanded } = useHeaderOverflow(isActive, isFocused);
   const panelId = useId();
-  const label = open ? t("Hide tab details") : tp("Show {count} hidden detail", "Show all {count} hidden details", count);
+  const label = open ? t("Hide tab details") : tp("Show all {count} hidden details", "Show all {count} hidden details", count);
 
   return <>
     <div ref={inlineSlot} className="ct-tab-top-bar__bubbles flex min-w-0 flex-1"><div ref={chipsRef}>{children}</div></div>

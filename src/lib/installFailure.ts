@@ -50,6 +50,6 @@ export function installFailureReason(raw: string): string {
       ? t("The installer stopped before Domios was replaced: {detail}", { detail })
       : t("The installer stopped before Domios was replaced.");
   }
-  if (message.includes("native update owner stopped during")) return "Domios closed before the update finished.";
-  return message.replace(/^Domios installer preflight failed: /, "") || "No reason was reported.";
+  if (message.includes("native update owner stopped during")) return t("Domios closed before the update finished.");
+  return message.replace(/^Domios installer preflight failed: /, "") || t("No reason was reported.");
 }

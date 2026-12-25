@@ -1,5 +1,7 @@
+import { msg, t } from "@codeterm/chat-core";
+
 export const NOTICE_SUMMARY_MAX_CHARS = 160;
-const OPAQUE_JSON_FALLBACK = "The model service reported an error.";
+const OPAQUE_JSON_FALLBACK = msg("The model service reported an error.");
 
 export interface BoundedNotice {
   summary: string;
@@ -55,7 +57,7 @@ function extractJsonNotice(raw: string): string | null {
     if (!parsed) continue;
     const message = readJsonMessage(parsed);
     if (message) return message;
-    if (at === 0) return OPAQUE_JSON_FALLBACK;
+    if (at === 0) return t(OPAQUE_JSON_FALLBACK);
   }
   return null;
 }

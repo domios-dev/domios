@@ -6,7 +6,7 @@ import type {
   NormalizedChatMessage as ChatMessage,
   TimelineItem,
 } from "@codeterm/chat-core";
-import { guideQuestionLabel, hasYoutubeMarkers, isTabMarkerPlaceholderLabel, materializeToolEvent, parseEmbedActionMessage, parseEmbedActionSegments, parseProviderErrorRemediation, readableSystemReminder, sentAnswerText, shortTabRef, systemOriginLabel, t, tp, userMessageAttachments } from "@codeterm/chat-core";
+import { CONTEXT_EPOCH_BOUNDARY_TEXT, guideQuestionLabel, hasYoutubeMarkers, isTabMarkerPlaceholderLabel, materializeToolEvent, msg, parseEmbedActionMessage, parseEmbedActionSegments, parseProviderErrorRemediation, readableSystemReminder, sentAnswerText, shortTabRef, systemOriginLabel, t, tp, userMessageAttachments } from "@codeterm/chat-core";
 import {
   Send,            // generic chat (telegram / service)
   Settings,        // plugin_config (Configure card)
@@ -134,7 +134,7 @@ interface MessageBubbleProps {
   onRunCommand?: (command: string) => void;
 }
 
-const ARCHIVED_SESSION_UNAVAILABLE_TEXT = "Earlier messages in this tab aren't available.";
+const ARCHIVED_SESSION_UNAVAILABLE_TEXT = msg("Earlier messages in this tab aren't available.");
 
 function tabOriginTitle(origin: Extract<ChatOrigin, { kind: "tab" }>, resolveTabName?: TabNameResolver): string {
   const tabRef = shortTabRef(origin.tabIdShort);
@@ -717,9 +717,9 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
     if (message.systemSubtype === "archived_session_unavailable") {
       // The owner reads one calm line; the daemon's code and error chain stay in Details for diagnosis.
       return (
-        <div role="status" aria-label={ARCHIVED_SESSION_UNAVAILABLE_TEXT} data-testid="chat-archived-unavailable"
+        <div role="status" aria-label={t(ARCHIVED_SESSION_UNAVAILABLE_TEXT)} data-testid="chat-archived-unavailable"
           className="mb-2 w-full min-w-0 text-xs" style={{ color: "var(--ct-muted-fg)" }}>
-          <p>{ARCHIVED_SESSION_UNAVAILABLE_TEXT}</p>
+          <p>{t(ARCHIVED_SESSION_UNAVAILABLE_TEXT)}</p>
           <details className="mt-1">
             <summary className="cursor-pointer">Details</summary>
             <pre className="mt-1 max-h-48 select-text overflow-auto whitespace-pre-wrap break-words font-mono [overflow-wrap:anywhere]">{message.content}</pre>
@@ -728,17 +728,20 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
       );
     }
     if (message.systemSubtype === "context_epoch_boundary") {
+      const boundaryLabel = !message.content || message.content === CONTEXT_EPOCH_BOUNDARY_TEXT
+        ? t("Context cleared. The messages above stay here, but the agent no longer sees them.")
+        : message.content;
       return (
         <div
           role="separator"
-          aria-label={message.content}
+          aria-label={boundaryLabel}
           data-testid="chat-context-epoch-divider"
           data-context-epoch={message.contextEpoch}
           className="mb-3 flex w-full min-w-0 items-center gap-3"
           style={{ color: "var(--ct-muted-fg)" }}
         >
           <span className="h-px flex-1" style={{ background: "var(--ct-border)" }} />
-          <span className="max-w-[70%] text-center text-[11px]">{message.content}</span>
+          <span className="max-w-[70%] text-center text-[11px]">{boundaryLabel}</span>
           <span className="h-px flex-1" style={{ background: "var(--ct-border)" }} />
         </div>
       );

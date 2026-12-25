@@ -1,4 +1,5 @@
 import type { NeighborPermissionDraft } from "./neighborRuntimeClient";
+import { t, tp } from "../../i18n";
 
 /** A place where the written scope promises something the switches below it do not grant. */
 export interface ScopeConflict { grant: "memory" | "files" | "tabs" | "writes" | "folder"; line: string }
@@ -61,19 +62,24 @@ export function scopeConflicts(permission: NeighborPermissionDraft): ScopeConfli
   if (!permission.allowed || !scope.trim()) return [];
   const found: ScopeConflict[] = [];
   if (permission.allow_memory === false && mentions(scope, MEMORY))
-    found.push({ grant: "memory", line: "The scope mentions your memory, but Read my memory is off." });
+    found.push({ grant: "memory", line: t("The scope mentions your memory, but Read my memory is off.") });
   if (permission.allow_files === false && mentions(scope, FILES))
-    found.push({ grant: "files", line: "The scope mentions files, but Read files is off." });
+    found.push({ grant: "files", line: t("The scope mentions files, but Read files is off.") });
   if (!permission.allow_tab_requests && mentions(scope, TABS))
-    found.push({ grant: "tabs", line: "The scope mentions tabs or commands, but Open tabs and agents is off." });
+    found.push({ grant: "tabs", line: t("The scope mentions tabs or commands, but Open tabs and agents is off.") });
   if ((permission.machine_access ?? "read_only") === "read_only"
     && clauses(scope).some(clause => (grants(clause, CHANGE_VERB) && WORK_OBJECT.test(clause)) || grants(clause, AUTHORED_CODE)))
-    found.push({ grant: "writes", line: "The scope asks for changes, but machine access is Read only." });
+    found.push({ grant: "writes", line: t("The scope asks for changes, but machine access is Read only.") });
   if (permission.machine_access === "folder" && permission.folder) {
     const folder = permission.folder;
     // Only a path known to be outside is named; one that cannot be compared is left alone rather than guessed.
     const outside = [...new Set(scope.match(PATH) ?? [])].filter(path => within(path, folder) === false);
-    if (outside.length) found.push({ grant: "folder", line: `The scope names ${outside.length === 1 ? outside[0] : `${outside.length} paths`} outside the allowed folder.` });
+    if (outside.length) {
+      const line = outside.length === 1
+        ? t("The scope names {path} outside the allowed folder.", { path: outside[0] })
+        : tp("The scope names {count} path outside the allowed folder.", "The scope names {count} paths outside the allowed folder.", outside.length);
+      found.push({ grant: "folder", line });
+    }
   }
   return found;
 }
