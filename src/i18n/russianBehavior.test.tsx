@@ -16,7 +16,11 @@ import {
 } from "../components/Terminal/chatSendStore";
 import { MemoryChatSendRepository } from "../components/Terminal/chatSendRepository.testSupport";
 import { sendTrackedChatMessage } from "../components/Terminal/chatSendStatus";
-import { deliveryError, deliveryState } from "../components/Terminal/chatDeliveryModel";
+import {
+  MISSING_FOLDER_REFUSAL_CODE,
+  ZERO_WRITE_REFUSAL_CODE,
+} from "../components/Terminal/chatZeroWriteRefusal";
+import { deliveryError, deliveryState, type DeliverySend } from "../components/Terminal/chatDeliveryModel";
 import { chatLiveTailAriaLabel } from "../components/Terminal/chatLiveTailLabel";
 import { plainPluginErrorReason } from "../components/Extensions/pluginUpdatesModel";
 import { canStopJob, clearableJobs, mergeJobs } from "../components/Jobs/jobsModel";
@@ -104,11 +108,15 @@ describe("Russian-active behavior invariants (no translated strings treated as E
     await expect(sendTrackedChatMessage(tabId, "tok-1", "hello")).rejects.toThrow();
     const [stored] = readChatSends(tabId);
     expect(deliveryState(stored)).toBe("failed");
-    // Stored requestError must NOT contain a frozen Russian sentence
+    // Stored requestError and deliveryError must both stay language-neutral (not frozen translated sentences)
     expect(stored.requestError).toBeDefined();
     expect(/[А-Яа-яЁё]/.test(stored.requestError!)).toBe(false);
+    expect(deliveryError(stored)).toBe(stored.requestError);
 
-    // Renders in Russian when locale is ru
+    const countNotSent = (text: string) =>
+      (text.match(/Not sent|Не отправлено/gi) ?? []).length;
+
+    // Renders in Russian when locale is ru, with exactly one "not sent" statement
     act(() => {
       root.render(
         <>
@@ -122,6 +130,8 @@ describe("Russian-active behavior invariants (no translated strings treated as E
     expect(ruStatus).not.toContain("{");
     expect(/[А-Яа-яЁё]/.test(ruStatus)).toBe(true);
     expect(/[А-Яа-яЁё]/.test(ruNotice)).toBe(true);
+    expect(countNotSent(ruStatus)).toBe(1);
+    expect(countNotSent(ruNotice)).toBe(1);
 
     // Switching back to English re-renders the SAME stored record in English (not stuck in Russian)
     setLocaleRuntime("en", null);
@@ -134,16 +144,38 @@ describe("Russian-active behavior invariants (no translated strings treated as E
       );
     });
     const enStatus = container.querySelector('[role="status"]')?.getAttribute("aria-label") ?? "";
+    const enNotice = container.textContent?.trim() ?? "";
     expect(enStatus).not.toBe(ruStatus);
     expect(/[А-Яа-яЁё]/.test(enStatus)).toBe(false);
-    expect(ruNotice.length).toBeGreaterThan(0);
+    expect(countNotSent(enStatus)).toBe(1);
+    expect(countNotSent(enNotice)).toBe(1);
 
-    // Legacy pre-formatted stored rows must still display cleanly
-    setLocaleRuntime("ru", ruDict);
-    act(() => {
-      root.render(<UnreadMessageNotice state="failed" error="Not sent — legacy detail" />);
-    });
-    expect(container.textContent).toContain("Not sent — legacy detail");
+    // missing_folder_refusal, zero_write_refusal, and rows stored by 1.25.0 show exactly one "not sent" in both languages
+    const cases: DeliverySend[] = [
+      { id: "m-1", content: "x", sentAtMs: 1, requestFailed: true, requestError: MISSING_FOLDER_REFUSAL_CODE },
+      { id: "z-1", content: "x", sentAtMs: 2, requestFailed: true, requestError: ZERO_WRITE_REFUSAL_CODE },
+      { id: "l-1", content: "x", sentAtMs: 3, requestFailed: true, requestError: "Not sent — the folder of this chat is gone." },
+      { id: "l-2", content: "x", sentAtMs: 4, requestFailed: true, requestError: "Not sent — legacy detail" },
+    ];
+    for (const [locale, dict] of [["ru", ruDict], ["en", null]] as const) {
+      setLocaleRuntime(locale, dict);
+      for (const item of cases) {
+        const err = deliveryError(item);
+        expect(err).toBe(item.requestError);
+        act(() => {
+          root.render(
+            <>
+              <ChatDeliveryState state={deliveryState(item)} error={err} onRetry={() => {}} />
+              <UnreadMessageNotice state={deliveryState(item)} error={err} />
+            </>,
+          );
+        });
+        const statusText = container.querySelector('[role="status"]')?.getAttribute("aria-label") ?? "";
+        const noticeText = container.textContent?.trim() ?? "";
+        expect(countNotSent(statusText)).toBe(1);
+        expect(countNotSent(noticeText)).toBe(1);
+      }
+    }
   });
 
   it("P2-4: SentMessageBubble preserves failed alert detail and interrupted status kind in Russian", () => {

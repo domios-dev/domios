@@ -52,6 +52,8 @@ const FAILURE_COPY: Record<string, string> = {
   launch_degraded_before_write: msg("Not delivered: the agent did not start. Your text is kept. Open the chat with the button in its notice, then press Retry here."),
   [MISSING_FOLDER_REFUSAL_CODE]: msg("Not sent — the folder of this chat is gone."),
   [ZERO_WRITE_REFUSAL_CODE]: msg("Not sent."),
+  "Not sent — the folder of this chat is gone.": msg("Not sent — the folder of this chat is gone."),
+  "Not sent.": msg("Not sent."),
   [UNAVAILABLE_SEND_FAILURE_REASON]: UNAVAILABLE_SEND_FAILURE_REASON,
   [NO_ADMISSION_FAILURE_REASON]: NO_ADMISSION_FAILURE_REASON,
   "No message was sent because the prepared message is empty.": msg("No message was sent because the prepared message is empty."),

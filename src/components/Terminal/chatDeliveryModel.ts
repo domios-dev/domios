@@ -18,12 +18,6 @@ import {
   resolveAutoResendTarget,
 } from "./chatAutoResendModel";
 import { msg } from "../../i18n";
-import {
-  formatProvenZeroWriteRefusal,
-  isProvenZeroWriteRefusal,
-  MISSING_FOLDER_REFUSAL_CODE,
-  ZERO_WRITE_REFUSAL_CODE,
-} from "./chatZeroWriteRefusal";
 
 export type DeliveryState = "sending" | "written" | "queued" | "uncertain" | "delivered" | "failed";
 export interface DeliveryDraft {
@@ -72,12 +66,7 @@ export function chatSendFailureReason(reason?: unknown): string {
 export function deliveryError(send: DeliverySend): string | null | undefined {
   const reason = send.status?.error || send.requestError
     || (isRemoteMessageAttachmentRefusal(send.remoteFailure) ? remoteMessageAttachmentError(send.remoteFailure!) : undefined);
-  if (deliveryState(send) !== "failed") return reason;
-  const resolved = chatSendFailureReason(reason);
-  if (resolved === MISSING_FOLDER_REFUSAL_CODE || resolved === ZERO_WRITE_REFUSAL_CODE || isProvenZeroWriteRefusal(resolved)) {
-    return formatProvenZeroWriteRefusal(resolved);
-  }
-  return resolved;
+  return deliveryState(send) === "failed" ? chatSendFailureReason(reason) : reason;
 }
 
 function sameMatchedRow(left: ChatSendStatus["matched_row"], right: ChatSendStatus["matched_row"]): boolean {
