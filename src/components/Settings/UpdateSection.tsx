@@ -1,4 +1,5 @@
 import { InlineErrorNotice } from "../shared/ErrorNotice";
+import { t } from "../../i18n";
 import { UpdatePanel } from "../UpdatePanel";
 import { useOptionalUpdatePanel } from "../../hooks/useUpdatePanel";
 import { useEffect } from "react";
@@ -15,16 +16,17 @@ export function UpdateSection({ config, onUpdate }: {
   onUpdate: <K extends keyof AppConfig>(section: K, patch: Partial<AppConfig[K]>) => void;
 }) {
   const remoteTarget = useSettingsRemoteTarget();
-  const providerToggle = <Toggle label="Update harness CLIs automatically"
+  const providerToggle = <Toggle label={t("Update harness CLIs automatically")}
+    toggleKey="update-harness-clis-automatically"
     checked={config.updater?.auto_update_provider_clis ?? true}
     onChange={(enabled) => onUpdate("updater", { auto_update_provider_clis: enabled })}
   />;
   if (remoteTarget) {
     return (
-      <SettingsCard icon={<Download size={16} />} title="Updates">
+      <SettingsCard icon={<Download size={16} />} title={t("Updates")}>
         <div className="flex flex-col gap-3">
           {providerToggle}
-          <RemoteLocalOnlyNotice machineName={remoteTarget.name} subject="Domios app updates" />
+          <RemoteLocalOnlyNotice machineName={remoteTarget.name} subject={t("Domios app updates")} />
         </div>
       </SettingsCard>
     );
@@ -67,16 +69,16 @@ function LocalUpdateSection({ providerToggle }: { providerToggle: React.ReactNod
         ? "green"
         : "muted";
   const statusText = error
-    ? "failed"
+    ? t("failed")
     : installing
-      ? "updating"
+      ? t("updating")
       : checking
-        ? "checking"
+        ? t("checking")
         : updateAvailable
-          ? "available"
+          ? t("available")
           : status === "up-to-date"
-            ? "up to date"
-            : "idle";
+            ? t("up to date")
+            : t("idle");
 
   const measuredProgress = status === "downloading" && downloadTotalBytes && downloadTotalBytes > 0
     ? Math.min(100, Math.max(0, downloadedBytes / downloadTotalBytes * 100)) : null;
@@ -84,7 +86,7 @@ function LocalUpdateSection({ providerToggle }: { providerToggle: React.ReactNod
   return (
     <SettingsCard
       icon={<Download size={16} />}
-      title="Updates"
+      title={t("Updates")}
       headerRight={<SettingsPill tone={statusTone}>{statusText}</SettingsPill>}
     >
       <div className="flex flex-col gap-3">
@@ -92,10 +94,10 @@ function LocalUpdateSection({ providerToggle }: { providerToggle: React.ReactNod
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="min-w-0">
             <div className="text-sm font-medium text-[var(--ct-fg)]">
-              {updateAvailable ? `Version ${latestVersion} is ready` : "Domios updates"}
+              {updateAvailable ? t("Version {version} is ready", { version: latestVersion ?? "" }) : t("Domios updates")}
             </div>
             <div className="mt-1 text-xs text-[var(--ct-muted-fg)]">
-              Current version: {currentVersion ?? __APP_VERSION__}
+              {t("Current version: {version}", { version: currentVersion ?? __APP_VERSION__ })}
             </div>
           </div>
 
@@ -108,7 +110,7 @@ function LocalUpdateSection({ providerToggle }: { providerToggle: React.ReactNod
                 className={`${UI_BUTTON.primary} ${UI_BUTTON.sm} gap-1.5 disabled:opacity-50`}
               >
                 <Download size={13} />
-                <span>{installing ? "Updating..." : "Update now"}</span>
+                <span>{installing ? t("Updating...") : t("Update now")}</span>
               </button>
             )}
             <button
@@ -118,7 +120,7 @@ function LocalUpdateSection({ providerToggle }: { providerToggle: React.ReactNod
               className={`${UI_BUTTON.ghost} ${UI_BUTTON.sm} gap-1.5 disabled:opacity-50`}
             >
               <BusySpinner icon={RefreshCw} size={13} spinning={checking} />
-              <span>{checking ? "Checking..." : "Check again"}</span>
+              <span>{checking ? t("Checking...") : t("Check again")}</span>
             </button>
           </div>
         </div>
@@ -147,7 +149,7 @@ function LocalUpdateSection({ providerToggle }: { providerToggle: React.ReactNod
         )}
 
         {error && (
-          <InlineErrorNotice description={{ title: "Update could not complete", cause: error, actions: ["retry"], raw: error }} blocking />
+          <InlineErrorNotice description={{ title: t("Update could not complete"), cause: error, actions: ["retry"], raw: error }} blocking />
         )}
 
         {notes}
@@ -183,15 +185,15 @@ function ReleaseNotes({ notes, url }: { notes: string; url: string | null | unde
 function installLabel(status: string): string {
   switch (status) {
     case "checking":
-      return "Preparing update";
+      return t("Preparing update");
     case "downloading":
-      return "Downloading update";
+      return t("Downloading update");
     case "applying":
-      return "Finishing update";
+      return t("Finishing update");
     case "restarting":
-      return "Restarting Domios";
+      return t("Restarting Domios");
     default:
-      return "Updating Domios";
+      return t("Updating Domios");
   }
 }
 

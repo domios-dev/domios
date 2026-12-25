@@ -10,6 +10,7 @@ import {
   pluginUpdateOutcomeRows,
   type PluginUpdateCheckState,
 } from "./pluginUpdatesModel";
+import { t } from "../../i18n";
 
 export function PluginUpdateStatusBar({
   state,
@@ -29,7 +30,7 @@ export function PluginUpdateStatusBar({
   if (state.phase === "checking") {
     return (
       <div className="store-update-bar" data-testid="extensions-update-status">
-        <BusyState inline label="Checking for plugin updates…" />
+        <BusyState inline label={t("Checking for plugin updates…")} />
       </div>
     );
   }
@@ -41,8 +42,8 @@ export function PluginUpdateStatusBar({
           description={describePluginRefreshError(state.error)}
           role="alert"
           actions={[
-            { label: "Try again", onClick: onCheckForUpdates },
-            { label: "Dismiss", onClick: onDismiss },
+            { label: t("Try again"), onClick: onCheckForUpdates },
+            { label: t("Dismiss"), onClick: onDismiss },
           ]}
         />
       </div>
@@ -68,8 +69,8 @@ export function PluginUpdateStatusBar({
           description={describePluginUpdateBatchFailure(state.total, state.succeeded, state.failures)}
           role="alert"
           actions={[
-            ...(updatableCount > 0 ? [{ label: "Retry failed", onClick: onUpdateAll }] : []),
-            { label: "Dismiss", onClick: onDismiss },
+            ...(updatableCount > 0 ? [{ label: t("Retry failed"), onClick: onUpdateAll }] : []),
+            { label: t("Dismiss"), onClick: onDismiss },
           ]}
         >
           <ul className="store-update-failures" aria-label="Failed plugin updates">

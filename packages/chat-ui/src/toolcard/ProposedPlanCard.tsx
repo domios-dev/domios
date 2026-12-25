@@ -1,4 +1,4 @@
-import type { ProposedPlan, ToolEvent } from "@codeterm/chat-core";
+import { t, type ProposedPlan, type ToolEvent } from "@codeterm/chat-core";
 import { RichMarkdown } from "../MarkdownBody";
 import { ToolCardFrame } from "./ToolCardFrame";
 
@@ -10,7 +10,7 @@ export function ProposedPlanCard({ event, plan, expanded, onToggle }: {
   onToggle: () => void;
 }) {
   const refusal = event.status === "error" ? event.result?.trim() : undefined;
-  return <ToolCardFrame event={event} title="Plan" summary={plan.headline} expanded={expanded} expandable onToggle={onToggle}>
+  return <ToolCardFrame event={event} title={t("Plan")} summary={plan.headline} expanded={expanded} expandable onToggle={onToggle}>
     <div data-testid="toolcard-proposed-plan" className="text-sm" style={{ color: "var(--ct-fg)" }}>
       <RichMarkdown text={plan.markdown} interactivePreviews={false} />
     </div>

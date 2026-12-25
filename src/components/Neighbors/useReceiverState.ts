@@ -1,6 +1,7 @@
 import { receiverState, type NeighborRuntimeClient, type ReceiverState } from "./neighborRuntimeClient";
 import { useNeighborStatus } from "./neighborStatusStore";
 import type { NeighborStatusSnapshot } from "./neighborStatusStore";
+import { t } from "../../i18n";
 
 export function friendReceiverState(status: NeighborStatusSnapshot | null, friendship: string, listed?: unknown): ReceiverState | null {
   const receiver = status?.friend_receivers?.[friendship];
@@ -21,13 +22,15 @@ export function useReceiverState(client: NeighborRuntimeClient, active: boolean,
 
 /** Why the chosen machine receives nothing now, naming it only as the reason. */
 export function notReceivingReason(state: ReceiverState): string | null {
-  return state.not_receiving_reason === "membership_expired" ? `${state.receiver_machine_label ?? "its machine"}'s membership expired` : null;
+  return state.not_receiving_reason === "membership_expired"
+    ? t("{machine}'s membership expired", { machine: state.receiver_machine_label ?? t("its machine") })
+    : null;
 }
 
 export function receivingLine(state: ReceiverState): string {
   const reason = notReceivingReason(state);
-  if (reason) return `Not receiving — ${reason}`;
-  if (state.receiving_here) return `Receiving on ${state.receiver_machine_label ?? "this machine"}`;
-  if (state.receiving_enabled) return `Receiving on ${state.receiver_machine_label ?? "another machine"}`;
-  return state.revision === 0 ? "Receiver not chosen yet" : "Not receiving";
+  if (reason) return t("Not receiving — {reason}", { reason });
+  if (state.receiving_here) return t("Receiving on {machine}", { machine: state.receiver_machine_label ?? t("this machine") });
+  if (state.receiving_enabled) return t("Receiving on {machine}", { machine: state.receiver_machine_label ?? t("another machine") });
+  return state.revision === 0 ? t("Receiver not chosen yet") : t("Not receiving");
 }

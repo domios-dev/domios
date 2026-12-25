@@ -25,6 +25,7 @@ import { MachineGlyph } from "../shared/MachineGlyph";
 import { machineLabel } from "../../lib/machineIdentity";
 import { useMeshMachineIdentity } from "../../lib/useMeshMachineIdentities";
 import { MachineJoinAction } from "./AddPeerPanel";
+import { t } from "../../i18n";
 
 const PILL_TONE: Record<MachineTone, "green" | "accent" | "muted" | "amber" | "red"> = {
   ok: "green",
@@ -40,8 +41,8 @@ const NODE_FRAME = "ct-card flex flex-col gap-2 px-3.5 py-3 text-left";
 
 export function MachineReauthentication({ signingIn, onSignIn, onCancel }: { signingIn: boolean; onSignIn: () => void; onCancel?: () => void }) {
   return <div role="group" aria-label="Add this machine to your mesh" className="flex flex-col gap-2 px-3.5 py-2.5" onClick={(event) => event.stopPropagation()}>
-    <p role="status" className="m-0 text-[12px] text-[var(--ct-muted-fg)]">{REAUTH_REQUIRED_COPY}</p>
-    <Button size="compact" variant="primary" onClick={onSignIn} loading={signingIn}>{signingIn ? "Signing in…" : "Rejoin mesh"}</Button>
+    <p role="status" className="m-0 text-[12px] text-[var(--ct-muted-fg)]">{t(REAUTH_REQUIRED_COPY)}</p>
+    <Button size="compact" variant="primary" onClick={onSignIn} loading={signingIn}>{signingIn ? t("Signing in…") : t("Rejoin mesh")}</Button>
     {onCancel && <Button size="compact" onClick={onCancel}>Cancel</Button>}
   </div>;
 }
@@ -70,8 +71,8 @@ function Callout({ callout, onRetry, onDismiss }: { callout: MachineCallout; onR
     role="alert"
     description={{ title: callout.title, cause: callout.message, raw: callout.message, actions: [] }}
     actions={[
-      ...(callout.retry && onRetry ? [{ label: "Try again", onClick: onRetry }] : []),
-      { label: "Dismiss", ariaLabel: `Dismiss: ${callout.title}`, onClick: onDismiss },
+      ...(callout.retry && onRetry ? [{ label: t("Try again"), onClick: onRetry }] : []),
+      { label: t("Dismiss"), ariaLabel: t("Dismiss: {title}", { title: callout.title }), onClick: onDismiss },
     ]}
   />;
 }
@@ -83,7 +84,7 @@ export function AccountMachineCard({ node, busy, now, actions, hint }: { node: A
   const seen = node.online || node.lastSeenAt === null ? null : formatAge(node.lastSeenAt * 1000, now);
   const identity = useMeshMachineIdentity(node.row.pairInstanceId, Boolean(node.row.pairInstanceId));
   return (
-    <section aria-label={machineLabel(node.name, identity, node.online ? "online" : node.status)} data-status={node.row.status}
+    <section aria-label={machineLabel(node.name, identity, node.online ? t("online") : node.status)} data-status={node.row.status}
       className={NODE_FRAME}
       style={{ width: MACHINE_CARD_WIDTH }}>
       {node.callout && <Callout callout={node.callout} onDismiss={() => actions.onDismiss(node.key)} />}
@@ -101,13 +102,13 @@ export function AccountMachineCard({ node, busy, now, actions, hint }: { node: A
         rename={node.row.online && node.row.target && node.row.pairInstanceId && actions.onRename ? { displayName: node.row.displayName, save: next => actions.onRename!(node.row, next) } : undefined} />
       {hint}
       <div className="flex items-center justify-between gap-2 pt-0.5">
-        {seen ? <div className={UI_TEXT.metaMuted}>{node.row.status === "expired" ? `Expired ${seen}` : `Last seen ${seen}`}</div> : <span />}
+        {seen ? <div className={UI_TEXT.metaMuted}>{node.row.status === "expired" ? t("Expired {age}", { age: seen }) : t("Last seen {age}", { age: seen })}</div> : <span />}
         <SessionControls row={node.row} busy={busy} actions={actions} />
       </div>
       {action && (
         <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
           {action?.kind === "plans" && (
-            <button type="button" onClick={() => actions.onPlans(node.key)} aria-label={`See plans for ${node.name}`} className={COMPACT_ACCENT}>
+            <button type="button" onClick={() => actions.onPlans(node.key)} aria-label={t("See plans for {name}", { name: node.name })} className={COMPACT_ACCENT}>
               See plans
             </button>
           )}
@@ -130,8 +131,9 @@ export function PeerAccountFooterView({ footer, name, lastSeen, busy, actions, h
 }) {
   const row = footer.row;
   const pending = peer?.pending;
-  const label = pending ? "Waiting to pair" : row.connecting ? row.detail : ["endpoint_missing", "endpoint_stale", "waiting"].includes(row.status) ? "Unreachable" : footer.status;
-  const secondary = pending ? "pairs when online" : row.status === "linked" ? ACCESS_LABELS[peer?.access_level ?? ""] : lastSeen ? `last seen ${lastSeen.replace(/(\d)([a-z]+)/g, "$1 $2")}` : null;
+  const label = pending ? t("Waiting to pair") : row.connecting ? row.detail : ["endpoint_missing", "endpoint_stale", "waiting"].includes(row.status) ? t("Unreachable") : footer.status;
+  const accessLabel = peer?.access_level ? (ACCESS_LABELS[peer.access_level] ? t(ACCESS_LABELS[peer.access_level]) : peer.access_level) : undefined;
+  const secondary = pending ? t("pairs when online") : row.status === "linked" ? accessLabel : lastSeen ? t("last seen {age}", { age: lastSeen.replace(/(\d)([a-z]+)/g, "$1 $2") }) : null;
   const helper = !pending && ["endpoint_missing", "endpoint_stale", "expired", "signed_out", "blocked"].includes(row.status) ? row.detail : null;
   const target = row.controls.revoke;
   const rename = actions.onRename && row.online && row.target && row.pairInstanceId
@@ -144,7 +146,7 @@ export function PeerAccountFooterView({ footer, name, lastSeen, busy, actions, h
       onRemove={target && actions.onRemove ? (alsoSignOut) => actions.onRemove!(row, target, alsoSignOut) : undefined}
       renderRow={(menu) => <MachineFooter label={label} secondary={secondary} tone={footer.tone} connecting={row.connecting}
         version={peer?.domios_version} build={peer?.domios_build} menu={menu}>
-        {footer.plans && <button type="button" onClick={() => actions.onPlans(footer.key)} aria-label={`${plansAction("See plans")} for ${name}`} className={COMPACT_ACCENT}>{plansAction("See plans")}</button>}
+        {footer.plans && <button type="button" onClick={() => actions.onPlans(footer.key)} aria-label={t("{action} for {name}", { action: plansAction(t("See plans")), name })} className={COMPACT_ACCENT}>{plansAction(t("See plans"))}</button>}
       </MachineFooter>} />
     <DuplicateMachineNameHint name={name} others={row.sameNameOthers} peerId={row.pairInstanceId ?? undefined} rename={rename} className="px-3.5 pb-2" />
     {helper && <p className="m-0 px-3.5 pb-2 text-[11px] text-[var(--ct-muted-fg)]">{helper}</p>}
@@ -166,20 +168,20 @@ export function AccountStateCard({ card, signingIn, onSignIn, onCancel, onRetry 
   const frame = `${NODE_FRAME} ct-card--static`;
   if (card.kind === "loading") {
     return <section aria-label="My machines" aria-busy="true" className={frame} style={{ width: MACHINE_CARD_WIDTH }}>
-      <BusyState inline label="Checking machine status" phase="work" className="text-[12px] text-[var(--ct-muted-fg)]" />
+      <BusyState inline label={t("Checking machine status")} phase="work" className="text-[12px] text-[var(--ct-muted-fg)]" />
     </section>;
   }
   if (card.kind === "unavailable") {
     return <section aria-label="My machines" className={frame} style={{ width: MACHINE_CARD_WIDTH }}>
       <p role="status" className="m-0 text-[12px] text-[var(--ct-muted-fg)]">Your machines could not be loaded.</p>
-      <div><button type="button" onClick={onRetry} className={COMPACT_GHOST}><RefreshCw size={12} aria-hidden="true" /> Try again</button></div>
+      <div><button type="button" onClick={onRetry} className={COMPACT_GHOST}><RefreshCw size={12} aria-hidden="true" /><span>Try again</span></button></div>
     </section>;
   }
   if (card.kind === "sign_in") {
     return <section aria-label="Sign in to use Mesh" className={frame} style={{ width: MACHINE_CARD_WIDTH }}>
       <div className="flex items-center gap-2">
         <UserRound size={15} className="shrink-0 text-[var(--ct-accent)]" aria-hidden="true" />
-        <span className="text-[14px] font-medium text-[var(--ct-fg)]">{card.blocked ? "Mesh is paused" : "Connect your machines"}</span>
+        <span className="text-[14px] font-medium text-[var(--ct-fg)]">{card.blocked ? t("Mesh is paused") : t("Connect your machines")}</span>
       </div>
       <p role="status" className="m-0 text-[12px] text-[var(--ct-muted-fg)]">{card.headline}</p>
       <MachineJoinAction signingIn={signingIn} onSignIn={onSignIn} onCancel={onCancel} />
@@ -188,10 +190,10 @@ export function AccountStateCard({ card, signingIn, onSignIn, onCancel, onRetry 
   return <section aria-label="My machines" className={frame} style={{ width: MACHINE_CARD_WIDTH }}>
     <div className="flex items-center gap-2">
       <Laptop size={15} className="shrink-0 text-[var(--ct-muted-fg)]" aria-hidden="true" />
-      <span className="text-[14px] font-medium text-[var(--ct-fg)]">{card.listFailed ? "Your machines could not be listed" : "No other machines yet"}</span>
+      <span className="text-[14px] font-medium text-[var(--ct-fg)]">{card.listFailed ? t("Your machines could not be listed") : t("No other machines yet")}</span>
     </div>
-    <p role="status" className="m-0 text-[12px] text-[var(--ct-muted-fg)]">{card.listFailed ? "The account service did not answer. Your connections are unchanged." : EMPTY_ACCOUNT_COPY}</p>
-    {card.listFailed && <div><button type="button" onClick={onRetry} className={COMPACT_GHOST}><RefreshCw size={12} aria-hidden="true" /> Try again</button></div>}
+    <p role="status" className="m-0 text-[12px] text-[var(--ct-muted-fg)]">{card.listFailed ? t("The account service did not answer. Your connections are unchanged.") : t(EMPTY_ACCOUNT_COPY)}</p>
+    {card.listFailed && <div><button type="button" onClick={onRetry} className={COMPACT_GHOST}><RefreshCw size={12} aria-hidden="true" /><span>Try again</span></button></div>}
   </section>;
 }
 

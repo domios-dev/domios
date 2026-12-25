@@ -1,4 +1,5 @@
 import { useId, useState } from "react";
+import { t, msg } from "../../i18n";
 import { X } from "lucide-react";
 import type { TeamDocument } from "../../../gen/TeamDocument";
 import type { ProviderDescriptor } from "../../lib/types";
@@ -19,11 +20,11 @@ import type { TeamTemplateChoice } from "./useTeamTemplateChoice";
 import "./teamTemplates.css";
 
 const SECTIONS = [
-  { value: "overview", label: "Overview" },
-  { value: "roles", label: "Roles" },
-  { value: "files", label: "Files and docs" },
-  { value: "permissions", label: "Permissions and secrets" },
-  { value: "yaml", label: "team.yaml" },
+  { value: "overview", label: msg("Overview") },
+  { value: "roles", label: msg("Roles") },
+  { value: "files", label: msg("Files and docs") },
+  { value: "permissions", label: msg("Permissions and secrets") },
+  { value: "yaml", label: msg("team.yaml") },
 ] as const;
 type AboutSection = typeof SECTIONS[number]["value"];
 
@@ -34,7 +35,7 @@ function PackageFiles({ preview, document }: { preview: TemplatePreview; documen
   const current = files.find((file) => file.path === path) ?? files[0];
   const markdown = /\.(md|markdown)$/i.test(current.path);
   return <div className="flex min-w-0 flex-col gap-4">
-    <DropdownSelect aria-label="Package file" value={current.path} onChange={setPath} focusOnPointerOpen options={files.map((file) => ({ value: file.path, label: file.path }))} />
+    <DropdownSelect aria-label={t("Package file")} value={current.path} onChange={setPath} focusOnPointerOpen options={files.map((file) => ({ value: file.path, label: file.path }))} />
     {current.description && <p className="text-[var(--ct-muted-fg)]">{current.description}</p>}
     {current.content != null
       ? markdown ? <TemplateMarkdown text={current.content} /> : <pre className="whitespace-pre-wrap break-words">{current.content}</pre>
@@ -54,21 +55,21 @@ export function TemplateAboutDialog({ choice, preview, providers, initialSection
   const { result, error } = useTemplateDocument(preview.form.template);
   return <FormDialog titleId={titleId} onCancel={onClose} onSubmit={(event) => event.preventDefault()} fullscreen stacked className="template-about">
     <header className="flex shrink-0 items-center justify-between gap-4 border-b border-[var(--ct-border)] pb-3">
-      <h2 id={titleId} className="text-base font-semibold">About {templateTitle(preview.form.template)}</h2>
+      <h2 id={titleId} className="text-base font-semibold">{t("About {title}", { title: templateTitle(preview.form.template) })}</h2>
       <button type="button" aria-label="Close team details" className="ct-small-pill p-2" onClick={onClose}><X size={18} /></button>
     </header>
     <div className="template-about-layout min-h-0 flex-1">
-      <div className="template-about-mobile"><DropdownSelect aria-label="Team details section" value={section} options={[...SECTIONS]} focusOnPointerOpen onChange={(value) => setSection(value as AboutSection)} /></div>
+      <div className="template-about-mobile"><DropdownSelect aria-label={t("Team details section")} value={section} options={SECTIONS.map((item) => ({ value: item.value, label: t(item.label) }))} focusOnPointerOpen onChange={(value) => setSection(value as AboutSection)} /></div>
       <nav aria-label="Team details sections" className="template-about-nav flex-col gap-1">
         {SECTIONS.map((item) => <button key={item.value} type="button" aria-current={section === item.value ? "page" : undefined}
           className={`rounded-lg px-3 py-2 text-left text-[13px] ${section === item.value ? "bg-[var(--ct-bg)] text-[var(--ct-fg)]" : "text-[var(--ct-muted-fg)] hover:bg-[var(--ct-bg)]"}`}
-          onClick={() => setSection(item.value)}>{item.label}</button>)}
+          onClick={() => setSection(item.value)}>{t(item.label)}</button>)}
       </nav>
-      <section key={section} aria-label={SECTIONS.find((item) => item.value === section)?.label} className="min-h-0 min-w-0 overflow-y-auto overscroll-contain px-1 pb-6 sm:px-6">
+      <section key={section} aria-label={t(SECTIONS.find((item) => item.value === section)?.label ?? "")} className="min-h-0 min-w-0 overflow-y-auto overscroll-contain px-1 pb-6 sm:px-6">
         <div className="mx-auto flex max-w-4xl flex-col gap-5 text-[13px]">
           {section === "overview" && <>
             <TemplateIdentity summary={preview.form.template} />
-            <TemplateRoleList title="Managers" roles={managerRoles(preview.form.roles)} preview={preview} providers={providers} />
+            <TemplateRoleList title={t("Managers")} roles={managerRoles(preview.form.roles)} preview={preview} providers={providers} />
             <WorkerChips preview={preview} />
             <ReadInstructionsButton preview={preview} onClick={() => setSection("roles")} />
             {!!preview.form.template.when?.length && <div><h3 className="mb-2 font-medium">When to use</h3><ul className="list-disc pl-5">{preview.form.template.when.map((when) => <li key={when}>{when}</li>)}</ul></div>}

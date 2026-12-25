@@ -5,6 +5,7 @@ import { UI_TRAY_BTN } from "../shared/design";
 import { NotificationPanel } from "./NotificationPanel";
 import { AnchoredPopover } from "../shared/AnchoredPopover";
 import { OPEN_NOTIFICATION_CENTER_EVENT } from "./openNotificationCenter";
+import { t } from "../../i18n";
 
 interface NotificationBellProps {
   notifications: Notification[];
@@ -85,7 +86,7 @@ export function NotificationBell({
         )}
       </button>
       <span id={unreadStatusId} role="status" className="sr-only">
-        {arrived ? "Unread notifications" : ""}
+        {arrived ? t("Unread notifications") : ""}
       </span>
       <AnchoredPopover open={open} anchor={buttonRef} placement="bottom-end" gap={6} onClose={close}>
           <NotificationPanel

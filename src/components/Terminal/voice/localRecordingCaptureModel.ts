@@ -1,3 +1,4 @@
+import { t } from "../../../i18n";
 export type LocalRecordingCapturePhase =
   | "disabled"
   | "armed"
@@ -224,14 +225,14 @@ export function matchesCaptureInvalidation(
 
 export function invalidationMessage(reason: LocalRecordingInvalidationReason): string {
   switch (reason) {
-    case "deviceRemoved": return "The selected LARK device was removed.";
-    case "accessLost": return "Microphone or device access was lost.";
-    case "deviceUnavailable": return "The selected LARK device became unavailable.";
-    case "deviceSelectionChanged": return "The selected LARK device changed.";
-    case "grantRevoked": return "Local recording permission was revoked.";
-    case "unregistered": return "The LARK recording plugin was unloaded.";
-    case "disabled": return "LARK recording was disabled.";
-    case "cancelled": return "Voice recording was cancelled.";
+    case "deviceRemoved": return t("The selected LARK device was removed.");
+    case "accessLost": return t("Microphone or device access was lost.");
+    case "deviceUnavailable": return t("The selected LARK device became unavailable.");
+    case "deviceSelectionChanged": return t("The selected LARK device changed.");
+    case "grantRevoked": return t("Local recording permission was revoked.");
+    case "unregistered": return t("The LARK recording plugin was unloaded.");
+    case "disabled": return t("LARK recording was disabled.");
+    case "cancelled": return t("Voice recording was cancelled.");
   }
 }
 

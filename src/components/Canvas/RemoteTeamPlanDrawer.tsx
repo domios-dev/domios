@@ -1,4 +1,5 @@
 import { useMemo, type RefObject } from "react";
+import { t } from "../../i18n";
 import { DsRenderContext } from "@codeterm/chat-ui";
 import { Maximize2 } from "lucide-react";
 import type { ApiConfig } from "../../lib/types";
@@ -62,12 +63,12 @@ export function RemoteTeamPlanDrawer({ api, target, state, panelRef, onClose, on
   </DsRenderContext.Provider>;
   const title = remote.plan?.active_plan?.title ?? remoteTeam.name;
   return <SidePanelFrame state={state} panelRef={panelRef} onClose={onClose}
-    label={`Task status for ${title}`}
+    label={t("Task status for {title}", { title })}
     title={<h2 className="plan-side-panel__title">{title}</h2>}
     actions={<button type="button" className="plan-side-panel__action" aria-label="Open Plan canvas"
       title="Open Plan canvas" onClick={() => viewCanvas()}><Maximize2 size={14} aria-hidden /></button>}
   >
-    {grantReason && remote.plan && <p role="status" className="px-4 py-2 text-xs">Read-only. {grantReason}</p>}
+    {grantReason && remote.plan && <p role="status" className="px-4 py-2 text-xs">{t("Read-only. {reason}", { reason: grantReason })}</p>}
     <PlanFetchErrorState loading={remote.loading || list.loading} error={remote.error ?? list.error}
       itemCount={list.plan?.tasks.length} onRetry={remote.error ? remote.retry : list.retry} />
     {remote.plan && !planId && <p className="p-4">This Team has no active Plan.</p>}
@@ -82,6 +83,6 @@ export function RemoteTeamPlanDrawer({ api, target, state, panelRef, onClose, on
     </ul>}
     {list.moreError && <p role="alert" className="px-4 py-2">{list.moreError}</p>}
     {list.plan?.task_window.next_cursor && <button type="button" className="m-4 rounded border px-3 py-1 text-xs"
-      disabled={list.loadingMore} onClick={() => void list.loadMore()}>{list.loadingMore ? "Loading…" : "Load more tasks"}</button>}
+      disabled={list.loadingMore} onClick={() => void list.loadMore()}>{list.loadingMore ? t("Loading…") : t("Load more tasks")}</button>}
   </SidePanelFrame>;
 }

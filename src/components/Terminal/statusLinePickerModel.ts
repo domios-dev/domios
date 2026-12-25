@@ -9,6 +9,7 @@ import { findCatalogueModel } from "../../lib/agentModelName";
 import { reasoningEffortsForModel, resolveEffort } from "../../lib/newSessionChoice";
 import { groupOptionsByLabel } from "../../lib/optionGroups";
 import type { ModelInfo, ProviderDescriptor, ReasoningEffortInfo, Tab } from "../../lib/types";
+import { t } from "../../i18n";
 
 export type SwitchTiming = "live" | "live_command" | "next_turn" | "restart_resume";
 
@@ -129,14 +130,14 @@ export function describeModelFallback(
   }
   const requestedLabel = declaredModelLabel(descriptor, requestedModel);
   const actualLabel = declaredModelLabel(descriptor, actualModel);
-  const providerLabel = descriptor?.display_name?.trim() || "Provider";
+  const providerLabel = descriptor?.display_name?.trim() || t("Provider");
   const rawReason = (mismatch?.reason ?? fallback?.reason ?? "").trim();
   const genericMismatch = !rawReason || rawReason === "runtime_session_model_mismatch";
-  const reason = genericMismatch ? `requested ${requestedLabel}` : rawReason;
-  const summary = `${providerLabel} switched to ${actualLabel}: ${reason}`;
+  const reason = genericMismatch ? t("requested {requestedLabel}", { requestedLabel }) : rawReason;
+  const summary = t("{providerLabel} switched to {actualLabel}: {reason}", { providerLabel, actualLabel, reason });
   const detail = genericMismatch
-    ? `${providerLabel} ran ${actualLabel} instead of requested ${requestedLabel}.`
-    : `${providerLabel} switched from ${requestedLabel} to ${actualLabel}: ${rawReason}`;
+    ? t("{providerLabel} ran {actualLabel} instead of requested {requestedLabel}.", { providerLabel, actualLabel, requestedLabel })
+    : t("{providerLabel} switched from {requestedLabel} to {actualLabel}: {rawReason}", { providerLabel, requestedLabel, actualLabel, rawReason });
   return { requestedModel, actualModel, requestedLabel, actualLabel, reason, summary, detail };
 }
 
@@ -148,13 +149,13 @@ export function statusLineModelName(
     sessionModel: tab.agent_session_model,
     providerResolvedModel: tab.agent_provider_resolved_model,
     requestedModel: tab.agent_requested_model,
-  }) ?? (fallback?.trim() || "Unknown model");
+  }) ?? (fallback?.trim() || t("Unknown model"));
 }
 
 export function switchTimingNote(timing: SwitchTiming): string {
-  if (timing === "live_command" || timing === "live") return "Applies now";
-  if (timing === "next_turn") return "Applies to the next turn";
-  return "Restarts the session";
+  if (timing === "live_command" || timing === "live") return t("Applies now");
+  if (timing === "next_turn") return t("Applies to the next turn");
+  return t("Restarts the session");
 }
 
 export function statusLineSwitchGate(

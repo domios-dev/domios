@@ -26,6 +26,7 @@ import {
   togglePinnedTrayId,
   usePinnedTrayIds,
 } from "./pluginTrayPinStore";
+import { t } from "../../i18n";
 
 const FLYOUT_MAX_COLUMNS = 3;
 const FLYOUT_TILE_WIDTH = 68;
@@ -140,7 +141,7 @@ function resolveTabTarget(
   return {
     tabId,
     workspaceId,
-    label: title || `Tab ${rawId}`,
+    label: title || t("Tab {rawId}", { rawId }),
   };
 }
 
@@ -187,7 +188,7 @@ function renderTrayText(
         type="button"
         data-testid="plugin-tray-tab-link"
         data-tab-id={target.tabId}
-        title={`Focus ${target.label}`}
+        title={t("Focus {label}", { label: target.label })}
         onClick={(event) => {
           event.stopPropagation();
           navigateToTab(target.tabId, target.workspaceId, muxActions, onNavigate);
@@ -442,9 +443,9 @@ export function PluginTray({ locked = false }: { locked?: boolean }) {
           ref={chevronRef}
           type="button"
           data-testid="plugin-tray-toggle"
-          aria-label={`Plugin tray (${hiddenCount})`}
+          aria-label={t("Plugin tray ({count})", { count: hiddenCount })}
           aria-expanded={isTrayOpen || isFromTrayDetailOpen}
-          title={hiddenTitles.length > 0 ? `Plugin tray · ${hiddenTitles.join(", ")}` : "Plugin tray"}
+          title={hiddenTitles.length > 0 ? t("Plugin tray · {join}", { join: hiddenTitles.join(", ") }) : t("Plugin tray")}
           onClick={() =>
             setPanel((current) =>
               current.kind === "tray" ||
@@ -495,7 +496,7 @@ export function PluginTray({ locked = false }: { locked?: boolean }) {
             data-testid={`plugin-tray-${entry.pluginId}`}
             aria-label={label}
             aria-expanded={isOpen}
-            title={`${label} (right-click to unpin)`}
+            title={t("{label} (right-click to unpin)", { label })}
             onClick={() =>
               setPanel((current) =>
                 current.kind === "plugin" && current.pluginId === entry.pluginId
@@ -584,8 +585,8 @@ export function PluginTray({ locked = false }: { locked?: boolean }) {
                     <button
                       type="button"
                       data-testid={`plugin-tray-tile-pin-${entry.pluginId}`}
-                      aria-label={`Pin ${title} to titlebar`}
-                      title={`Pin ${title} to titlebar`}
+                      aria-label={t("Pin {title} to titlebar", { title })}
+                      title={t("Pin {title} to titlebar", { title })}
                       onClick={(event) => {
                         event.stopPropagation();
                         togglePin(entry.pluginId);
@@ -666,9 +667,9 @@ export function PluginTray({ locked = false }: { locked?: boolean }) {
                   <button
                     type="button"
                     data-testid={`plugin-tray-pin-${openEntry.pluginId}`}
-                    aria-label={openIsPinned ? "Unpin from titlebar" : "Pin to titlebar"}
+                    aria-label={openIsPinned ? t("Unpin from titlebar") : t("Pin to titlebar")}
                     aria-pressed={openIsPinned}
-                    title={openIsPinned ? "Unpin from titlebar" : "Pin to titlebar"}
+                    title={openIsPinned ? t("Unpin from titlebar") : t("Pin to titlebar")}
                     onClick={() => togglePin(openEntry.pluginId)}
                     className={`inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md transition-colors hover:bg-[var(--ct-hover)] ${
                       openIsPinned
@@ -764,7 +765,7 @@ export function PluginTray({ locked = false }: { locked?: boolean }) {
                 <InlineErrorNotice
                   role="alert"
                   description={{
-                    title: `${entryTitle(openEntry)} action failed`,
+                    title: t("{entryTitle} action failed", { entryTitle: entryTitle(openEntry) }),
                     cause: openError,
                     raw: openError,
                     actions: [],

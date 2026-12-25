@@ -4,6 +4,7 @@ import type { MeshPeersResponse, MultiplexerState, Tab } from "../../lib/types";
 import { isPairedMainTab, pairedPeerIdentity, projectPairedGeneral } from "../../store/multiplexer/pairedWorkspaceProjection";
 import { displayTitleForTab } from "../../store/multiplexer/tree";
 import { toWorkspaceAppAgentTab, type AppAskTabCandidate } from "./workspaceAppAskModel";
+import { t } from "../../i18n";
 
 const PEER_ASK_LOOKUP_TIMEOUT_MS = 8_000;
 
@@ -64,8 +65,8 @@ export async function loadPeerAskInventory(peerId: string): Promise<PeerAskInven
 }
 
 export function appAskNoTargetNotice(peer: PeerAskInventory | null | undefined): string {
-  if (!peer) return "No agent owns this app, and General isn’t running.";
+  if (!peer) return t("No agent owns this app, and General isn’t running.");
   return peer.reachable
-    ? `No agent owns this app, and General isn’t running on ${peer.machineName}.`
-    : `Couldn’t reach ${peer.machineName} to find an agent for this app.`;
+    ? t("No agent owns this app, and General isn’t running on {machineName}.", { machineName: peer.machineName })
+    : t("Couldn’t reach {machineName} to find an agent for this app.", { machineName: peer.machineName });
 }

@@ -680,5 +680,11 @@
   "src/components/Terminal/conciergeRecoveryFooter.test.tsx",
   "src/components/Apps/remoteAppFrame.test.tsx",
   "src/lib/installFailure.test.ts",
-  "src/components/Terminal/useChatSession.multiEpochHistory.test.tsx"
+  "src/components/Terminal/useChatSession.multiEpochHistory.test.tsx",
+  "src/components/Terminal/useChatSession.pendingArchive.test.tsx",
+  "src/i18n/transform.test.ts",
+  "src/i18n/i18n.test.ts",
+  "src/i18n/sentVsShown.test.tsx",
+  "src/i18n/russianBehavior.test.tsx",
+  "src/i18n/reloadPreservation.test.ts"
 ]

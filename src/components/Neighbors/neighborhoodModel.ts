@@ -1,5 +1,6 @@
 import { neighborName } from "./neighborModel";
 import type { CachedNeighbors } from "./neighborListCache";
+import { msg } from "../../i18n";
 
 export type NeighborNodeStatus = "connected" | "paused" | "request" | "invited";
 
@@ -10,10 +11,10 @@ export type NeighborhoodNode =
   | { kind: "add"; id: "add"; x: number; y: number };
 
 export const STATUS_LABEL: Record<NeighborNodeStatus, string> = {
-  connected: "connected",
-  paused: "paused by plan",
-  request: "wants to connect",
-  invited: "invited",
+  connected: msg("connected"),
+  paused: msg("paused by plan"),
+  request: msg("wants to connect"),
+  invited: msg("invited"),
 };
 
 /** Places everyone on one ring around you, in percent of a square stage; the add node closes the ring. */

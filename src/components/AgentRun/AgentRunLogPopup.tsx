@@ -7,6 +7,7 @@ import { EventRow } from "./EventRenderer";
 import { ClaudeStreamParser, mergeAssistantMessages } from "./streamParser";
 import { useAgentRunStream } from "./useAgentRunStream";
 import { isTerminalWorkerStatus, workerEmptyState } from "./workerEmptyState";
+import { tp, t } from "../../i18n";
 
 interface Props {
   worker: GraphWorkerInfo;
@@ -157,7 +158,7 @@ export function AgentRunLogPopup({ worker, api, onClose }: Props) {
                 onClick={() => setShowRaw((v) => !v)}
                 className="bg-transparent border-0 text-[10px] text-[var(--ct-muted-fg)] cursor-pointer p-0 hover:text-[var(--ct-fg)]"
               >
-                {showRaw ? "▾" : "▸"} raw shell output ({rawLines.length} lines)
+                {showRaw ? "▾" : "▸"} {tp("raw shell output ({count} line)", "raw shell output ({count} lines)", rawLines.length)}
               </button>
               {showRaw && (
                 <pre className="mt-1 whitespace-pre-wrap break-words text-[10px] text-[var(--ct-muted-fg)] opacity-80">
@@ -193,7 +194,7 @@ function StatusBadge({ status }: { status: string }) {
             : "var(--ct-accent)";
   // any non-terminal worker is simply "running". Avoids a stuck "starting" label.
   const terminal = ["done", "success", "error", "failed", "orphaned", "cancelled", "hard_timeout", "timeout", "timed_out"];
-  const label = terminal.includes(lc) ? status : "running";
+  const label = terminal.includes(lc) ? status : t("running");
   return (
     <span
       className="text-[9px] px-1.5 py-[1px] rounded-full shrink-0"

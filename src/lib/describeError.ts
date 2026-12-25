@@ -1,6 +1,7 @@
 import { parseAccountRefusal } from "./accountRefusal";
 import { formatTime } from "./formatters";
 import { parseProviderNotInstalled } from "./providerNotInstalled";
+import { t, msg } from "../i18n";
 
 export type ErrorAction = "choose-folder" | "retry" | "sign-in" | "check-access" | "choose-smaller-file" | "check-executable" | "start-new-conversation" | "open-terminal";
 export interface ErrorDescription {
@@ -10,6 +11,7 @@ export interface ErrorDescription {
   raw: string;
   pending?: boolean;
   retryAfterSeconds?: number;
+  genericFallback?: true;
 }
 export interface ErrorContext { operation?: string; cwd?: string | null; providerName?: string }
 
@@ -24,7 +26,7 @@ export function isAuthoredCause(input: unknown): boolean {
   return unpack(input).code === AUTHORED_CAUSE;
 }
 
-export const MISSING_CONVERSATION_TITLE = "The agent no longer has this conversation, so it can't continue.";
+export const MISSING_CONVERSATION_TITLE = msg("The agent no longer has this conversation, so it can't continue.");
 
 export function isMissingRuntimeConversation(input: unknown): boolean {
   const {raw, code} = unpack(input);
@@ -51,7 +53,7 @@ export function describeNeighborWakeRefusal(input: unknown): NeighborWakeRefusal
   const matches = (token: string) => code === token || new RegExp(`(?:^|:\\s)${token}:`).test(raw);
   if (matches("neighbor_restore_grant_required")) {
     return {
-      title: "Waiting for neighbor permissions",
+      title: t("Waiting for neighbor permissions"),
       cause: "This concierge waits for its neighbor's permission before it can start.",
       section: "permissions",
       primaryLabel: "Review access",
@@ -60,7 +62,7 @@ export function describeNeighborWakeRefusal(input: unknown): NeighborWakeRefusal
   }
   if (matches("receiver_status_unknown") || matches("receiver_revision_stale")) {
     return {
-      title: "Waiting for Neighbors status",
+      title: t("Waiting for Neighbors status"),
       cause: "This concierge will resume on its own as soon as Neighbors finishes loading.",
       section: null,
       primaryLabel: "Open Neighbors",
@@ -70,7 +72,7 @@ export function describeNeighborWakeRefusal(input: unknown): NeighborWakeRefusal
   }
   if (matches("receiving_elsewhere") || matches("receiver_elsewhere") || matches("not_receiver")) {
     return {
-      title: "Receiving on another machine",
+      title: t("Receiving on another machine"),
       cause: "This friend's concierge is assigned to another machine. Switch receiving to this machine in Neighbors to run it here.",
       section: "concierge",
       primaryLabel: "Open Neighbors",
@@ -79,7 +81,7 @@ export function describeNeighborWakeRefusal(input: unknown): NeighborWakeRefusal
   }
   if (matches("receiver_not_chosen")) {
     return {
-      title: "No machine is receiving this friend",
+      title: t("No machine is receiving this friend"),
       cause: "Choose this machine to receive this friend in Neighbors before starting the concierge.",
       section: "concierge",
       primaryLabel: "Open Neighbors",
@@ -88,7 +90,7 @@ export function describeNeighborWakeRefusal(input: unknown): NeighborWakeRefusal
   }
   if (matches("neighbors_disabled")) {
     return {
-      title: "Neighbors is turned off",
+      title: t("Neighbors is turned off"),
       cause: "Turn Neighbors back on in settings to resume this concierge.",
       section: null,
       primaryLabel: "Open Neighbors",
@@ -97,7 +99,7 @@ export function describeNeighborWakeRefusal(input: unknown): NeighborWakeRefusal
   }
   if (matches("friends_locked")) {
     return {
-      title: "Neighbors channel is unavailable",
+      title: t("Neighbors channel is unavailable"),
       cause: "Check your Neighbors plan to resume this concierge.",
       section: null,
       primaryLabel: "Open Neighbors",
@@ -106,7 +108,7 @@ export function describeNeighborWakeRefusal(input: unknown): NeighborWakeRefusal
   }
   if (matches("session_revoked")) {
     return {
-      title: "Signed out of Domios",
+      title: t("Signed out of Domios"),
       cause: "Sign in to your Domios account, then try again to resume this concierge.",
       section: null,
       primaryLabel: "Open Neighbors",
@@ -120,7 +122,75 @@ export function describeNeighborWakeRefusal(input: unknown): NeighborWakeRefusal
 const NODE_NOT_DOWNLOADED = /(?:^|: )([^:]+) needs Node\.js, and Domios could not download its own copy\./;
 /** A downloaded copy that did not start, see `blocked_host_runtime_diagnostic`. */
 const NODE_BLOCKED = /(?:^|: )([^:]+) needs Node\.js, and the copy Domios downloaded did not start\./;
-const NODE_BLOCKED_NEXT = "A virus scanner may still be checking it. Wait a moment, then try again.";
+const KNOWN_OPERATIONS: Record<string, string> = {
+  "adding a Team member": msg("adding a Team member"),
+  "answering the agent": msg("answering the agent"),
+  "backing up saved sign-in": msg("backing up saved sign-in"),
+  "changing the agent model": msg("changing the agent model"),
+  "changing the recipient": msg("changing the recipient"),
+  "choosing a workspace account": msg("choosing a workspace account"),
+  "choosing a workspace folder": msg("choosing a workspace folder"),
+  "connecting Telegram": msg("connecting Telegram"),
+  "connecting to the agent runtime": msg("connecting to the agent runtime"),
+  "creating the project map": msg("creating the project map"),
+  "exporting this Blueprint": msg("exporting this Blueprint"),
+  "inspecting this media": msg("inspecting this media"),
+  "installing this provider": msg("installing this provider"),
+  "loading agent providers": msg("loading agent providers"),
+  "loading logs": msg("loading logs"),
+  "loading older messages": msg("loading older messages"),
+  "loading plan settings": msg("loading plan settings"),
+  "loading plugins": msg("loading plugins"),
+  "loading task details": msg("loading task details"),
+  "loading this plan": msg("loading this plan"),
+  "looking up this surface": msg("looking up this surface"),
+  "managing plugins": msg("managing plugins"),
+  "opening the plugin interface": msg("opening the plugin interface"),
+  "opening this file": msg("opening this file"),
+  "opening this surface": msg("opening this surface"),
+  "previewing this file": msg("previewing this file"),
+  "putting this tab to sleep": msg("putting this tab to sleep"),
+  "reading the agent conversation": msg("reading the agent conversation"),
+  "reading the agent log": msg("reading the agent log"),
+  "reading the remote task": msg("reading the remote task"),
+  "reading this change": msg("reading this change"),
+  "reading this document": msg("reading this document"),
+  "recording this voice note": msg("recording this voice note"),
+  "refreshing agent capabilities": msg("refreshing agent capabilities"),
+  "reloading the interface": msg("reloading the interface"),
+  "restoring this session": msg("restoring this session"),
+  "resuming this session": msg("resuming this session"),
+  "running the remote task": msg("running the remote task"),
+  "sending the sign-in code": msg("sending the sign-in code"),
+  "sending this message": msg("sending this message"),
+  "setting up the General agent": msg("setting up the General agent"),
+  "setting up voice recording": msg("setting up voice recording"),
+  "signing in": msg("signing in"),
+  "starting a new session": msg("starting a new session"),
+  "starting this plan": msg("starting this plan"),
+  "starting this shell": msg("starting this shell"),
+  "starting this tab": msg("starting this tab"),
+  "switching accounts": msg("switching accounts"),
+  "switching providers": msg("switching providers"),
+  "switching the memory embedder": msg("switching the memory embedder"),
+  "updating account sign-in": msg("updating account sign-in"),
+  "updating components": msg("updating components"),
+  "updating the composer context": msg("updating the composer context"),
+  "updating this job": msg("updating this job"),
+  "updating this plan": msg("updating this plan"),
+  "updating this setting": msg("updating this setting"),
+  "updating this tab": msg("updating this tab"),
+  "updating this Team": msg("updating this Team"),
+  "using web gate": msg("using web gate"),
+};
+
+function translateOperation(operation?: string): string {
+  if (!operation) return t("completing this operation");
+  const known = KNOWN_OPERATIONS[operation];
+  return known ? t(known) : operation;
+}
+
+const NODE_BLOCKED_NEXT = msg("A virus scanner may still be checking it. Wait a moment, then try again.");
 /** A system without a Node.js build for it,see `unsupported_host_runtime_diagnostic`. */
 const NODE_UNSUPPORTED = /(?:^|: )([^:]+ needs Node\.js \S+ or newer), and Domios has no copy that runs on this system\./;
 
@@ -201,8 +271,8 @@ function parseJsonObject(text: string): Record<string, unknown> | null {
   try { return record(JSON.parse(text.slice(start))); } catch { return null; }
 }
 
-const TERMINAL_PROMPT_TITLE = "Waiting for an answer in the terminal";
-const TERMINAL_AUTH_TITLE = "Sign-in needed in the terminal";
+const TERMINAL_PROMPT_TITLE = msg("Waiting for an answer in the terminal");
+const TERMINAL_AUTH_TITLE = msg("Sign-in needed in the terminal");
 const ALIVE_AWAITING_INSPECTION_CAUSE = "The agent did not finish starting; its terminal may be asking a question. Open the terminal to answer it.";
 const GENERIC_TERMINAL_PROMPT_CAUSE = "The agent is waiting for an answer in its terminal. Open the terminal to answer it.";
 const TERMINAL_AUTH_CAUSE = "The agent is waiting for sign-in in its terminal. Open the terminal to continue.";
@@ -220,7 +290,7 @@ function classifyStartupPromptWait(unpacked: UnpackedError): { title: string; ca
   const promptKind = unpacked.promptKind?.toLowerCase();
   if (promptKind === "rate_limit" || promptKind === "ratelimited") return null;
   const authPrompt = kind === "startup_awaiting_auth" || promptKind === "auth" || promptKind === "waiting_on_auth";
-  const title = authPrompt ? TERMINAL_AUTH_TITLE : TERMINAL_PROMPT_TITLE;
+  const title = authPrompt ? t(TERMINAL_AUTH_TITLE) : t(TERMINAL_PROMPT_TITLE);
   const defaultPromptCause = authPrompt ? TERMINAL_AUTH_CAUSE : GENERIC_TERMINAL_PROMPT_CAUSE;
   const aliveAwaitingInspection = unpacked.tabState?.toLowerCase() === "alive_awaiting_inspection";
   if (authPrompt || STRUCTURED_PROMPT_WAIT_KINDS.has(kind)) {
@@ -292,21 +362,22 @@ export function findMissingFolderFailure(inputs: readonly unknown[], fallbackPat
 export function describeRuntimeConnectionError(input: unknown): ErrorDescription {
   const {raw, code, reported: message} = unpack(input);
   const agent = raw.match(NODE_NOT_DOWNLOADED)?.[1];
-  if (agent) return { title: `${agent} needs Node.js, and it could not be downloaded. Check your internet connection, then try again.`, cause: "", actions: ["retry"], raw };
+  if (agent) return { title: t("{agent} needs Node.js, and it could not be downloaded. Check your internet connection, then try again.", { agent }), cause: "", actions: ["retry"], raw };
   const blocked = raw.match(NODE_BLOCKED)?.[1];
-  if (blocked) return { title: `${blocked} needs Node.js, and the copy Domios downloaded did not start. ${NODE_BLOCKED_NEXT}`, cause: "", actions: ["retry"], raw };
+  if (blocked) return { title: t("{blocked} needs Node.js, and the copy Domios downloaded did not start. {next}", { blocked, next: t(NODE_BLOCKED_NEXT) }), cause: "", actions: ["retry"], raw };
   const unsupported = raw.match(NODE_UNSUPPORTED)?.[1];
-  if (unsupported) return { title: `${unsupported}. Install Node.js, then try again.`, cause: "", actions: ["retry"], raw };
+  if (unsupported) return { title: t("{unsupported}. Install Node.js, then try again.", { unsupported }), cause: "", actions: ["retry"], raw };
   const summaries: Record<string, string> = {
-    provider_refused: "The agent refused this operation.",
-    authentication_required: "Sign in to continue.",
-    binding_mismatch: "The conversation no longer matches this tab.",
-    protocol_error: "The agent could not complete the connection.",
+    provider_refused: msg("The agent refused this operation."),
+    authentication_required: msg("Sign in to continue."),
+    binding_mismatch: msg("The conversation no longer matches this tab."),
+    protocol_error: msg("The agent could not complete the connection."),
+    // i18n-ignore: msg key translated by t(summaries[code]) below
     conversationMissing: MISSING_CONVERSATION_TITLE,
-    session_store_unavailable: "The recorded session store for this conversation is unavailable.",
-    deadline: "The agent did not respond in time.",
+    session_store_unavailable: msg("The recorded session store for this conversation is unavailable."),
+    deadline: msg("The agent did not respond in time."),
   };
-  const summary = Object.prototype.hasOwnProperty.call(summaries, code) ? summaries[code] : "The connection to the agent could not be completed.";
+  const summary = Object.prototype.hasOwnProperty.call(summaries, code) ? t(summaries[code]) : t("The connection to the agent could not be completed.");
   const reported = code && message ? message.trim() : "";
   const title = reported && !/https?:\/\/|\/api\/|\bHTTP\s+\d{3}\b|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}/i.test(reported)
     && reported.length <= 512 && !reported.toLowerCase().replace(/[^a-z0-9]/g, "").includes(code.toLowerCase().replace(/[^a-z0-9]/g, "")) ? reported : summary;
@@ -341,7 +412,7 @@ export function describeError(input: unknown, context: ErrorContext = {}): Error
   const withoutNode = raw.match(NODE_NOT_DOWNLOADED)?.[1];
   if (withoutNode) return result("Node.js could not be downloaded", `${withoutNode} needs it to run. Check your internet connection, then try again.`, ["retry"]);
   const blocked = raw.match(NODE_BLOCKED)?.[1];
-  if (blocked) return result("Node.js did not start", `${blocked} needs it to run. ${NODE_BLOCKED_NEXT}`, ["retry"]);
+  if (blocked) return result(t("Node.js did not start"), t("{blocked} needs it to run. {next}", { blocked, next: t(NODE_BLOCKED_NEXT) }), ["retry"]);
   const unsupported = raw.match(NODE_UNSUPPORTED)?.[1];
   if (unsupported) return result("Node.js is not installed", `${unsupported}. Install Node.js, then try again.`, ["retry"]);
   if (FIRST_RUN_ANSWERS_OUTDATED.test(raw)) {
@@ -425,20 +496,20 @@ export function describeError(input: unknown, context: ErrorContext = {}): Error
       tab_busy_sending_message: "A message is being sent.",
       tab_busy_awaiting_answer: "It is waiting for your answer.",
     } as Record<string, string>)[reason] ?? "The agent is working.";
-    return { title: "This tab can't sleep yet", cause: busyCause, actions: [], raw: "" };
+    return { title: t("This tab can't sleep yet"), cause: busyCause, actions: [], raw: "" };
   }
-  if (kind === "protected_tab") return { title: "Pinned tabs stay awake", cause: "", actions: [], raw: "" };
-  if (kind === "already_asleep") return { title: "This tab is already asleep", cause: "", actions: [], raw: "" };
-  if (kind === "not_agent_tab") return { title: "This tab can't sleep", cause: "Only agent tabs can sleep.", actions: [], raw: "" };
+  if (kind === "protected_tab") return { title: t("Pinned tabs stay awake"), cause: "", actions: [], raw: "" };
+  if (kind === "already_asleep") return { title: t("This tab is already asleep"), cause: "", actions: [], raw: "" };
+  if (kind === "not_agent_tab") return { title: t("This tab can't sleep"), cause: "Only agent tabs can sleep.", actions: [], raw: "" };
   if (kind === "lifecycle_conflict" && context.operation === "putting this tab to sleep") {
-    return { title: "This tab can't sleep yet", cause: "The tab is changing state.", actions: [], raw: "" };
+    return { title: t("This tab can't sleep yet"), cause: "The tab is changing state.", actions: [], raw: "" };
   }
   if (kind === "reorder_failed") return result("Could not save the new order", message || "Refresh the workspace and try again.", ["retry"]);
   if (kind === "tab_rename_failed") return result("Could not rename the tab", message || "The previous name was restored. Try again.", ["retry"]);
   if (kind === "tab_close_refused") return result(message || "The close was refused.", "The tab stays open.", []);
   if (kind === "team_close_refused") {
     return {
-      title: message || "The close was refused.",
+      title: message || t("The close was refused."),
       cause: cause || "The Team stays open.",
       actions: [],
       raw: detailRaw ?? details,
@@ -446,7 +517,7 @@ export function describeError(input: unknown, context: ErrorContext = {}): Error
   }
   if (kind === "workspace_close_refused") {
     return {
-      title: message || "The close was refused.",
+      title: message || t("The close was refused."),
       cause: cause || "The workspace stays open.",
       actions: [],
       raw: detailRaw ?? details,
@@ -464,17 +535,17 @@ export function describeError(input: unknown, context: ErrorContext = {}): Error
   if (startupPrompt) return result(startupPrompt.title, startupPrompt.cause, ["open-terminal", "retry"]);
   const known = Object.prototype.hasOwnProperty.call(knownNotices, kind) ? knownNotices[kind] : undefined;
   if (known) return result(known[0], known[1], ["retry"]);
-  if (kind === "panel_load_failed") return result("This panel could not load", "Its code did not arrive, and the browser keeps that failure until the interface reloads. The rest of Domios is still running.", []);
-  if (kind === "frontend_crash") return result("The interface could not render", "The daemon and terminals may still be running. Reload the interface, or leave this location to open safely on this machine.", []);
-  if (kind === "plugin_load_failed") return result("The plugin could not load", "This plugin is unavailable. Review the details, then update or reinstall it before trying again.", ["retry"]);
-  if (kind === "plugin_reload_failed") return result("The plugin could not reload", "The previous version is still running. Review the details and retry after fixing the plugin.", ["retry"]);
-  if (kind === "plugin_removed" || kind === "chat_backend_plugin_removed") return result("This chat's plugin was removed", "Open a new session with an installed harness to continue.", []);
-  if (kind === "mesh_partial_failure") return result("Some mesh resources could not be refreshed", "The last known resources remain visible. Refresh the connection before acting on stale results.", ["retry"]);
+  if (kind === "panel_load_failed") return result(t("This panel could not load"), t("Its code did not arrive, and the browser keeps that failure until the interface reloads. The rest of Domios is still running."), []);
+  if (kind === "frontend_crash") return result(t("The interface could not render"), t("The daemon and terminals may still be running. Reload the interface, or leave this location to open safely on this machine."), []);
+  if (kind === "plugin_load_failed") return result(t("The plugin could not load"), t("This plugin is unavailable. Review the details, then update or reinstall it before trying again."), ["retry"]);
+  if (kind === "plugin_reload_failed") return result(t("The plugin could not reload"), t("The previous version is still running. Review the details and retry after fixing the plugin."), ["retry"]);
+  if (kind === "plugin_removed" || kind === "chat_backend_plugin_removed") return result(t("This chat's plugin was removed"), t("Open a new session with an installed harness to continue."), []);
+  if (kind === "mesh_partial_failure") return result(t("Some mesh resources could not be refreshed"), t("The last known resources remain visible. Refresh the connection before acting on stale results."), ["retry"]);
   if (kind === "close_inventory_unavailable" || inferred && /close (?:inventory|status)/i.test(context.operation ?? "")) {
-    return result("The close status could not be checked", "Domios could not check which resources are still open. Retry before closing the workspace or Team.", ["retry"]);
+    return result(t("The close status could not be checked"), t("Domios could not check which resources are still open. Retry before closing the workspace or Team."), ["retry"]);
   }
   if (kind === "close_failed" || inferred && /close|closing|still open/i.test(context.operation ?? "")) {
-    return result("The workspace or Team could not close", "Some resources may still be open. Review the details and retry to finish closing.", ["retry"]);
+    return result(t("The workspace or Team could not close"), t("Some resources may still be open. Review the details and retry to finish closing."), ["retry"]);
   }
   if (kind === "workspace_cwd_missing" || unpacked.className?.toLowerCase() === "requires_workspace_repair"
     || inferred && spawn && /os error (?:267|3)\b|enotdir|cwd.*(?:not found|no such|does not exist)/i.test(raw)) {
@@ -526,7 +597,7 @@ export function describeError(input: unknown, context: ErrorContext = {}): Error
     );
   }
   // The start-new-conversation action already says what to do, so no cause repeats it.
-  if (isMissingRuntimeConversation(input)) return result(MISSING_CONVERSATION_TITLE, "", ["start-new-conversation"]);
+  if (isMissingRuntimeConversation(input)) return result(t(MISSING_CONVERSATION_TITLE), "", ["start-new-conversation"]);
   if (runtime) return result(runtime[1], runtime[2], ["retry"]);
   if (kind === "spawn_failed" || inferred && spawn) {
     return result("The tab could not start", "Domios could not start the shell or agent. Check its program and starting folder, then try again.", ["retry"]);
@@ -534,43 +605,46 @@ export function describeError(input: unknown, context: ErrorContext = {}): Error
   if (kind === "chat_backend_inbound_plain_text_required_before_admission" || /\bchat_backend_inbound_plain_text_required_before_admission\b/.test(raw)) {
     return result("This harness accepts plain text only", "Remove attachments before sending, or update the harness to support attachments.", []);
   }
-  return result(`Something went wrong while ${context.operation ?? "completing this operation"}`,
-    "The operation could not finish. Review the details before trying again.", ["retry"]);
+  return {
+    ...result(t("Something went wrong while {operation}", { operation: translateOperation(context.operation) }),
+      t("The operation could not finish. Review the details before trying again."), ["retry"]),
+    genericFallback: true,
+  };
 }
 
 function describeCommandRefusal(kind: string, providerName?: string, message?: string): string | null {
-  const agent = providerName?.split(" · ")[0].trim() || "This agent";
+  const agent = providerName?.split(" · ")[0].trim() || t("This agent");
   switch (kind) {
-    case "clear_extra_input": return "/clear takes no text after it";
-    case "clear_agent_working": return "The agent is working. Stop it or wait, then clear.";
-    case "clear_background_work": return "Background work is running. Stop it or wait, then clear.";
-    case "clear_waiting_for_answer": return "Answer the question first, then clear.";
-    case "clear_message_in_flight": return "A message is still being sent. Wait for it, then clear.";
-    case "clear_conversation_moved": return "This chat already shows another conversation. Look at it, then try again.";
-    case "clear_task_bound": return "This chat works on a task and needs its history. Open a new chat.";
-    case "clear_unsupported": return `${agent} can't clear its context here. Open a new chat instead.`;
-    case "compact_extra_input": return "/compact takes no text after it";
-    case "compact_agent_working": return "The agent is working. Stop it or wait, then compact.";
-    case "compact_waiting_for_answer": return "Answer the question first, then compact.";
-    case "compact_unsupported": return `${agent} can't compact its context here. Open a new chat instead.`;
-    case "compact_not_ready": return "The agent is still starting. Try /compact again in a moment.";
-    case "compact_already_running": return "Context compaction is already in progress.";
-    case "compact_conversation_moved": return "This chat already shows another conversation. Look at it, then try again.";
+    case "clear_extra_input": return t("/clear takes no text after it");
+    case "clear_agent_working": return t("The agent is working. Stop it or wait, then clear.");
+    case "clear_background_work": return t("Background work is running. Stop it or wait, then clear.");
+    case "clear_waiting_for_answer": return t("Answer the question first, then clear.");
+    case "clear_message_in_flight": return t("A message is still being sent. Wait for it, then clear.");
+    case "clear_conversation_moved": return t("This chat already shows another conversation. Look at it, then try again.");
+    case "clear_task_bound": return t("This chat works on a task and needs its history. Open a new chat.");
+    case "clear_unsupported": return t("{agent} can't clear its context here. Open a new chat instead.", { agent });
+    case "compact_extra_input": return t("/compact takes no text after it");
+    case "compact_agent_working": return t("The agent is working. Stop it or wait, then compact.");
+    case "compact_waiting_for_answer": return t("Answer the question first, then compact.");
+    case "compact_unsupported": return t("{agent} can't compact its context here. Open a new chat instead.", { agent });
+    case "compact_not_ready": return t("The agent is still starting. Try /compact again in a moment.");
+    case "compact_already_running": return t("Context compaction is already in progress.");
+    case "compact_conversation_moved": return t("This chat already shows another conversation. Look at it, then try again.");
     case "compact_refused": {
       const clean = message?.trim();
       return clean && !/https?:\/\/|\/api\/|\bHTTP\s+\d{3}\b/.test(clean)
         ? clean
-        : "Context compaction could not finish. Try again in a moment.";
+        : t("Context compaction could not finish. Try again in a moment.");
     }
-    case "compact_unconfirmed": return "Compaction wasn't confirmed. Wait a moment before trying again.";
+    case "compact_unconfirmed": return t("Compaction wasn't confirmed. Wait a moment before trying again.");
     case "stop_refused": {
       const clean = message?.trim();
       return clean && !/https?:\/\/|\/api\/|\bHTTP\s+\d{3}\b|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}/i.test(clean)
         ? clean
-        : "The agent couldn't stop this turn. Try again in a moment.";
+        : t("The agent couldn't stop this turn. Try again in a moment.");
     }
-    case "stop_superseded": return "The session restarted while stopping. Check the chat before trying again.";
-    case "stop_unconfirmed": return "The agent didn't confirm that it stopped. Wait a moment and try again.";
+    case "stop_superseded": return t("The session restarted while stopping. Check the chat before trying again.");
+    case "stop_unconfirmed": return t("The agent didn't confirm that it stopped. Wait a moment and try again.");
     default: return null;
   }
 }

@@ -1,4 +1,5 @@
 import { isDsAbsolutePath } from "./dsBlocks.schema";
+import { t, msg } from "./i18n";
 
 const DS_CANVAS_BODY_LIMIT = 200_000;
 export const DS_CANVAS_ITEM_LIMIT = 64;
@@ -145,7 +146,7 @@ function readLayout(value: unknown): DsCanvasLayout | undefined {
 }
 
 function readRegion(value: unknown, index: number, ids: Set<string>): DsCanvasRegion {
-  const label = `Region ${index + 1}`;
+  const label = t("Region {value}", { value: index + 1 });
   if (!isRecord(value)) fail(`${label} is not an object.`);
   const extra = unknownField(value, ["id", "name", "owner_tab_id", "owner_label", "x", "y", "w", "h", "color", "layout"]);
   if (extra !== undefined) fail(`${label} has an unknown field "${extra}".`);
@@ -181,7 +182,7 @@ function readRegion(value: unknown, index: number, ids: Set<string>): DsCanvasRe
 }
 
 function readItem(value: unknown, index: number, ids: Set<string>): DsCanvasItem {
-  const label = `Item ${index + 1}`;
+  const label = t("Item {value}", { value: index + 1 });
   if (!isRecord(value)) fail(`${label} is not an object.`);
   if (!isKind(value.kind)) fail(`${label} needs a kind: ${DS_CANVAS_ITEM_KINDS.join(", ")}.`);
   const kind = value.kind;
@@ -234,7 +235,7 @@ function readItem(value: unknown, index: number, ids: Set<string>): DsCanvasItem
 }
 
 function readView(value: unknown, index: number, names: Set<string>): DsCanvasView {
-  const label = `View ${index + 1}`;
+  const label = t("View {value}", { value: index + 1 });
   if (!isRecord(value)) fail(`${label} is not an object.`);
   const extra = unknownField(value, ["name", "x", "y", "w", "h"]);
   if (extra !== undefined) fail(`${label} has an unknown field "${extra}".`);
@@ -261,7 +262,7 @@ export const isDsCanvasFilePath = (path: string) => /[^\\/]\.canvas\.json$/i.tes
 /** The header that opens every v2 canvas file; legacy v1 files are refused with no fallback. */
 export const DS_CANVAS_FILE_FORMAT = "domios.canvas/2";
 /** Calm refusal text shown for old (`domios.canvas/1`), unknown-version, or malformed board files. */
-export const DS_CANVAS_OLD_FORMAT_MESSAGE = "This board uses an old format and cannot be shown.";
+export const DS_CANVAS_OLD_FORMAT_MESSAGE = msg("This board uses an old format and cannot be shown.");
 const FILE_FORMAT = /^domios\.canvas\/(\d+)(?:\.\d+)?$/;
 
 /** Reads a `.canvas.json` file: `"format": "domios.canvas/2"` first, then its board fields. */

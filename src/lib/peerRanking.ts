@@ -1,4 +1,5 @@
 import { formatAge } from "./timeLabels";
+import { t } from "../i18n";
 
 export interface LastActivePeer {
   instance_id: string;
@@ -20,5 +21,5 @@ export function formatLastActiveBadge(
   nowMs = Date.now(),
 ): string | null {
   if (lastActiveMs == null || lastActiveMs <= 0) return null;
-  return nowMs - lastActiveMs < 60_000 ? "active now" : `active ${formatAge(lastActiveMs, nowMs)}`;
+  return nowMs - lastActiveMs < 60_000 ? t("active now") : t("active {age}", { age: formatAge(lastActiveMs, nowMs) });
 }

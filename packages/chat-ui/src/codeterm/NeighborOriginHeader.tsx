@@ -1,12 +1,12 @@
 import { ExpandableReader } from "../ExpandableReader";
 import { useId, useState } from "react";
 import { Users } from "lucide-react";
-import type { ChatOrigin } from "@codeterm/chat-core";
+import { msg, t, type ChatOrigin } from "@codeterm/chat-core";
 import { ChevronIcon } from "../CodeBlock";
 
 type NeighborOrigin = Extract<ChatOrigin, { kind: "neighbor" }>;
 
-const KIND_LABEL: Record<NonNullable<NeighborOrigin["messageKind"]>, string> = { question: "Question", answer: "Answer", refusal: "Refusal" };
+const KIND_LABEL: Record<NonNullable<NeighborOrigin["messageKind"]>, string> = { question: msg("Question"), answer: msg("Answer"), refusal: msg("Refusal") };
 
 /** "From <friend> via Neighbors" with what kind of message it is and what it answers, above the friend's own words;
  *  the host's ids and reply instruction fold away behind the chevron. */
@@ -31,7 +31,7 @@ export function NeighborOriginHeader({ origin, onRevealMessage }: {
       ?.scrollIntoView({ block: "center", behavior: "smooth" });
   };
   return (
-    <ExpandableReader label={"Message origin"}>{(fullscreen) => (
+    <ExpandableReader label={t("Message origin")}>{(fullscreen) => (
     <div className="mb-1 min-w-0" data-testid="chat-neighbor-origin" data-neighbor-message={origin.message}>
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-[11.5px]">
         <button
@@ -43,7 +43,7 @@ export function NeighborOriginHeader({ origin, onRevealMessage }: {
           style={{ color: "color-mix(in srgb, var(--ct-accent) 72%, var(--ct-muted-fg))", background: "transparent", border: "none", padding: 0, cursor: "pointer" }}
         >
           <Users size={12} aria-hidden="true" />
-          <span>From {origin.friend ?? "a friend"} via Neighbors</span>
+          <span>{t("From {friend} via Neighbors", { friend: origin.friend ?? t("a friend") })}</span>
           <ChevronIcon expanded={open} className="opacity-60" />
         </button>
         {origin.messageKind && (
@@ -55,7 +55,7 @@ export function NeighborOriginHeader({ origin, onRevealMessage }: {
               color: origin.messageKind === "refusal" ? "color-mix(in srgb, var(--ct-red) 70%, var(--ct-muted-fg))" : "var(--ct-muted-fg)",
             }}
           >
-            {KIND_LABEL[origin.messageKind]}
+            {t(KIND_LABEL[origin.messageKind])}
           </span>
         )}
         {origin.inReplyTo && (

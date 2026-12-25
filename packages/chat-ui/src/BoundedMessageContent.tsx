@@ -1,4 +1,5 @@
 import { createContext, useContext, useId, useLayoutEffect, useRef, useState, type HTMLAttributes } from "react";
+import { t } from "@codeterm/chat-core";
 import { boundedMessageIsClipped, boundedMessageLayout } from "./boundedMessageModel";
 import {
   readChatRowMeasurementHint,
@@ -180,7 +181,7 @@ export function BoundedMessageContent({ collapsedHeight, as: Tag = "div", unboun
   return (
     <MessageBoundsContext.Provider value={ownsBounds || parentOwnsBounds}>
     <div className="min-w-0 max-w-full" hidden={hidden} style={ownsBounds ? undefined : { display: "contents" }}>
-      <ExpandableReader label="Message content" openerPlacement="header" enabled={!readerHost && ownsBounds && !hidden && (clipped || expanded)}>
+      <ExpandableReader label={t("Message content")} openerPlacement="header" enabled={!readerHost && ownsBounds && !hidden && (clipped || expanded)}>
         {(full, opener) => <>
         {content(full)}
       {ownsBounds && !fullscreen && (clipped || expanded) && (
@@ -190,7 +191,7 @@ export function BoundedMessageContent({ collapsedHeight, as: Tag = "div", unboun
             if (expanded && contentRef.current) contentRef.current.scrollTop = 0;
             setExpanded((value) => !value);
           }}>
-          {expanded ? "Show less" : "Show all"}
+          {expanded ? t("Show less") : t("Show all")}
         </button>
         {opener}
         </div>

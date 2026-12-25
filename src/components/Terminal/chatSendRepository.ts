@@ -20,6 +20,7 @@ import {
 } from "./chatSendDurableModel";
 import { publishNotice } from "../../lib/notices";
 import type { DeliverySend } from "./chatDeliveryModel";
+import { t } from "../../i18n";
 
 const DATABASE_NAME = "codeterm-chat-send-records";
 const DATABASE_VERSION = 2;
@@ -677,8 +678,8 @@ export function openChatSendDatabase(now: () => number = Date.now): Promise<Chat
         request.transaction?.abort();
         publishNotice({
           kind: "toast", id: "chat-send-storage-version", severity: "Error",
-          title: "Unsupported saved chat format",
-          detail: `Chat storage version ${event.oldVersion} is no longer supported. Existing data was left unchanged. Clear this site's chat storage to start fresh.`,
+          title: t("Unsupported saved chat format"),
+          detail: t("Chat storage version {version} is no longer supported. Existing data was left unchanged. Clear this site's chat storage to start fresh.", { version: event.oldVersion }),
         });
         finish(null);
         return;

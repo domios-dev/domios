@@ -23,6 +23,7 @@ import type { TabStatus, Workspace } from "../../lib/types";
 import type { GeneralAvailability } from "../../store/multiplexer/pairedWorkspaceProjection";
 import { pickUiFontScaleValue } from "../../lib/uiFontScale";
 import { remoteWorkspaceMenuActions } from "./remoteSidebarActionsModel";
+import { t } from "../../i18n";
 
 interface WorkspaceItemProps {
   workspace: Workspace;
@@ -128,53 +129,53 @@ function WorkspaceItemInner({
         const items: DropdownMenuItem[] = [];
         if (remote.newSession.visible) {
           items.push(remote.newSession.disabled ? {
-            label: "New session",
+            label: t("New session"),
             icon: <SquarePlus size={11} strokeWidth={1.6} />,
             unavailable: true,
             description: remote.newSession.reason ?? undefined,
             title: remote.newSession.reason ?? undefined,
             "data-testid": "workspace-new-session",
           } : {
-            label: "New session",
+            label: t("New session"),
             icon: <SquarePlus size={11} strokeWidth={1.6} />,
             disabled: newSessionDisabled,
-            title: newSessionDisabled ? "Finish Get started before creating another session" : undefined,
+            title: newSessionDisabled ? t("Finish Get started before creating another session") : undefined,
             onClick: newSessionDisabled ? undefined : onNewSession,
             "data-testid": "workspace-new-session",
           });
         }
         if (remote.newTerminal.visible) {
           items.push(remote.newTerminal.disabled ? {
-            label: "New Terminal",
+            label: t("New Terminal"),
             icon: <TerminalSquare size={11} strokeWidth={1.5} />,
             unavailable: true,
             description: remote.newTerminal.reason ?? undefined,
             title: remote.newTerminal.reason ?? undefined,
             "data-testid": "workspace-new-terminal",
           } : {
-            label: "New Terminal",
+            label: t("New Terminal"),
             icon: <TerminalSquare size={11} strokeWidth={1.5} />,
             "data-testid": "workspace-new-terminal",
             submenu: {
-              label: "New Terminal",
+              label: t("New Terminal"),
               items: [
-                { label: "Default shell", onClick: () => onNewTerminal() },
+                { label: t("Default shell"), onClick: () => onNewTerminal() },
                 ...profiles.map((profile) => ({ label: profile.name, onClick: () => onNewTerminal(profile.id) })),
-                { label: shellsError ? "Retry shell detection" : "Refresh shells", disabled: shellsLoading, onClick: () => void refreshShells() },
+                { label: shellsError ? t("Retry shell detection") : t("Refresh shells"), disabled: shellsLoading, onClick: () => void refreshShells() },
               ],
             },
           });
         }
         if (remote.renameWorkspace.visible) {
           items.push(remote.renameWorkspace.disabled ? {
-            label: "Rename",
+            label: t("Rename"),
             icon: <Pencil size={11} strokeWidth={1.6} />,
             unavailable: true,
             description: remote.renameWorkspace.reason ?? undefined,
             title: remote.renameWorkspace.reason ?? undefined,
             "data-testid": "workspace-rename",
           } : {
-            label: "Rename",
+            label: t("Rename"),
             icon: <Pencil size={11} strokeWidth={1.6} />,
             onClick: () => {
               setEditName(workspace.name);
@@ -185,7 +186,7 @@ function WorkspaceItemInner({
         }
         if (remote.closeWorkspace.visible) {
           items.push(remote.closeWorkspace.disabled ? {
-            label: "Close Workspace",
+            label: t("Close Workspace"),
             icon: <X size={11} strokeWidth={2} />,
             unavailable: true,
             description: remote.closeWorkspace.reason ?? undefined,
@@ -193,7 +194,7 @@ function WorkspaceItemInner({
             danger: true,
             "data-testid": "workspace-close",
           } : {
-            label: "Close Workspace",
+            label: t("Close Workspace"),
             icon: <X size={11} strokeWidth={2} />,
             onClick: onClose,
             danger: true,
@@ -205,7 +206,7 @@ function WorkspaceItemInner({
       if (workspace.protected) return [];
       if (canCloseObservedWorkspace) {
         return [{
-          label: "Close Workspace",
+          label: t("Close Workspace"),
           icon: <X size={11} strokeWidth={2} />,
           onClick: onClose,
           danger: true,
@@ -213,7 +214,7 @@ function WorkspaceItemInner({
       }
       if (readOnlyCloseDisabledReason) {
         return [{
-          label: "Close Workspace",
+          label: t("Close Workspace"),
           icon: <X size={11} strokeWidth={2} />,
           unavailable: true,
           description: readOnlyCloseDisabledReason,
@@ -224,9 +225,13 @@ function WorkspaceItemInner({
       return [];
     }
     const quickProviders = [
+      // i18n-ignore: proper agent harness product names
       { id: "codex", label: "Codex" },
+      // i18n-ignore: proper agent harness product names
       { id: "claude", label: "Claude Code" },
+      // i18n-ignore: proper agent harness product names
       { id: "opencode", label: "OpenCode" },
+      // i18n-ignore: proper agent harness product names
       { id: "cursor", label: "Cursor" },
     ].map(({ id, label }) => {
       const provider = providers.find((candidate) => candidate.id === id);
@@ -237,9 +242,9 @@ function WorkspaceItemInner({
         icon: <AgentIcon providerId={id} className="text-[12px]" />,
         disabled: !available,
         title: newSessionDisabled
-          ? "Finish Get started before creating another session"
+          ? t("Finish Get started before creating another session")
           : !provider || !visible
-            ? `${label} is unavailable`
+            ? t("{label} is unavailable", { label })
             : undefined,
         onClick: available ? () => onNewAgent(id) : undefined,
         "data-testid": `workspace-quick-spawn-${id}`,
@@ -247,34 +252,34 @@ function WorkspaceItemInner({
     });
     const items: DropdownMenuEntry[] = [
       {
-        label: "New session",
+        label: t("New session"),
         icon: <SquarePlus size={11} strokeWidth={1.6} />,
         disabled: newSessionDisabled,
-        title: newSessionDisabled ? "Finish Get started before creating another session" : undefined,
+        title: newSessionDisabled ? t("Finish Get started before creating another session") : undefined,
         onClick: newSessionDisabled ? undefined : onNewSession,
         "data-testid": "workspace-new-session",
       },
       {
-        label: "Quick spawn",
+        label: t("Quick spawn"),
         icon: <Sparkles size={11} strokeWidth={1.6} />,
         disabled: newSessionDisabled,
-        title: newSessionDisabled ? "Finish Get started before creating another session" : undefined,
+        title: newSessionDisabled ? t("Finish Get started before creating another session") : undefined,
         submenu: {
-          label: "Quick spawn",
-          description: "Spawns a default Worker",
+          label: t("Quick spawn"),
+          description: t("Spawns a default Worker"),
           items: quickProviders,
         },
         "data-testid": "workspace-quick-spawn",
       },
       {
-        label: "New terminal",
+        label: t("New terminal"),
         icon: <TerminalSquare size={11} strokeWidth={1.5} />,
         submenu: {
-          label: "New terminal",
+          label: t("New terminal"),
           items: [
-            { label: "Default shell", onClick: () => onNewTerminal() },
+            { label: t("Default shell"), onClick: () => onNewTerminal() },
             ...profiles.map((profile) => ({ label: profile.name, onClick: () => onNewTerminal(profile.id) })),
-            { label: shellsError ? "Retry shell detection" : "Refresh shells", disabled: shellsLoading, onClick: () => void refreshShells() },
+            { label: shellsError ? t("Retry shell detection") : t("Refresh shells"), disabled: shellsLoading, onClick: () => void refreshShells() },
           ],
         },
       },
@@ -284,7 +289,7 @@ function WorkspaceItemInner({
     }
     if (onOpenMap) {
       items.push({
-        label: "Map",
+        label: t("Map"),
         icon: <MapIcon size={11} strokeWidth={1.6} />,
         onClick: onOpenMap,
         "data-testid": "workspace-menu-map",
@@ -292,16 +297,16 @@ function WorkspaceItemInner({
     }
     if (onOpenAutomation) {
       items.push({
-        label: "Jobs",
+        label: t("Jobs"),
         icon: <Workflow size={11} strokeWidth={1.6} />,
         onClick: onOpenAutomation,
         "data-testid": "workspace-menu-jobs",
       });
     }
     items.push({
-      label: "Reset layout",
+      label: t("Reset layout"),
       icon: <RotateCcw size={11} strokeWidth={1.6} />,
-      title: "Return split, docked and floating apps to the default placement. Nothing is stopped.",
+      title: t("Return split, docked and floating apps to the default placement. Nothing is stopped."),
       onClick: () => workspaceAppWindowStore.resetLayout(workspace.id),
       "data-testid": "workspace-menu-reset-layout",
     });
@@ -318,10 +323,10 @@ function WorkspaceItemInner({
     if (workspace.cwd) {
       const reveal = webCapability("open_folder");
       items.push({
-        label: isMac ? "Show in Finder" : "Show in Explorer",
+        label: isMac ? t("Show in Finder") : t("Show in Explorer"),
         icon: <FolderOpen size={11} strokeWidth={1.5} />,
         unavailable: !reveal.supported,
-        description: reveal.supported ? undefined : "Available only in the desktop app",
+        description: reveal.supported ? undefined : t("Available only in the desktop app"),
         onClick: () => {
           invoke("open_folder", { path: workspace.cwd }).catch(() => {});
         },
@@ -330,7 +335,7 @@ function WorkspaceItemInner({
     if (canClose && !workspace.protected) {
       items.push({ separator: true, key: "workspace-danger-sep" });
       items.push({
-        label: "Close workspace",
+        label: t("Close workspace"),
         icon: <X size={11} strokeWidth={2} />,
         onClick: onClose,
         danger: true,
@@ -361,7 +366,7 @@ function WorkspaceItemInner({
               onToggleExpand();
             }}
             className="shrink-0"
-            title={isExpanded ? "Collapse" : "Expand"}
+            title={isExpanded ? t("Collapse") : t("Expand")}
           />
         )}
         {/* Tree rows activate; detail headers identify the selected workspace. */}
@@ -376,7 +381,7 @@ function WorkspaceItemInner({
             ))}
             <input
               autoFocus
-              aria-label={`Rename workspace ${workspace.name}`}
+              aria-label={t("Rename workspace {name}", { name: workspace.name })}
               value={editName}
               onChange={(e) => setEditName(e.target.value)}
               onBlur={commitRename}
@@ -403,7 +408,7 @@ function WorkspaceItemInner({
         ) : (
           <button
             type="button"
-            aria-label={`Open workspace ${workspace.name}`}
+            aria-label={t("Open workspace {name}", { name: workspace.name })}
             className={`flex items-center min-w-0 bg-transparent border-0 p-0 text-inherit font-inherit cursor-pointer ${touchMode ? "gap-2.5" : "gap-2"}`}
             onClick={activate}
           >
@@ -420,7 +425,7 @@ function WorkspaceItemInner({
           </button>
         )}
         <LockBadge view={lock} />
-        {workspace.cwd_missing && <span role="img" aria-label={`Folder missing for ${workspace.name}`} title={`Folder not found: ${workspace.cwd}`} className="shrink-0 text-[var(--ct-red)]"><AlertTriangle size={13} aria-hidden /></span>}
+        {workspace.cwd_missing && <span role="img" aria-label={t("Folder missing for {name}", { name: workspace.name })} title={t("Folder not found: {cwd}", { cwd: workspace.cwd ?? "" })} className="shrink-0 text-[var(--ct-red)]"><AlertTriangle size={13} aria-hidden /></span>}
         <span className={`${workspaceCountText} text-[var(--ct-muted)]`}>
           {workspace.tabs.length}
         </span>
@@ -454,7 +459,7 @@ function WorkspaceItemInner({
               ? "shrink-0 flex h-11 w-11 items-center justify-center"
               : "shrink-0 opacity-0 group-hover:opacity-60 hover:!opacity-100 transition-opacity"
           }
-          trigger={<RowMenuButton label={`Actions for ${workspace.name}`} title="Workspace actions" touchMode={touchMode} />}
+          trigger={<RowMenuButton label={t("Actions for {name}", { name: workspace.name })} title="Workspace actions" touchMode={touchMode} />}
         />}
       </div>}
     </div>

@@ -1,4 +1,5 @@
 import type { AppConfig } from "../../lib/types";
+import { t } from "../../i18n";
 import {
   buildWebAccessUrls,
   webLinkWithToken,
@@ -36,16 +37,16 @@ export function classifyWebUiRoute(config: AppConfig, network: NetworkInfo | nul
   const url = new URL(buildWebUiTarget(config, network, serve).link);
   const host = url.hostname.toLowerCase();
   if (host === "localhost" || host === "127.0.0.1" || host === "[::1]") {
-    return { kind: "loopback", reason: "Local access on this machine only. A phone cannot reach this loopback address." };
+    return { kind: "loopback", reason: t("Local access on this machine only. A phone cannot reach this loopback address.") };
   }
   if (url.protocol === "https:") {
-    return { kind: "tailscale_https", reason: "HTTPS through this machine's Tailscale Serve gateway. Connect your phone to the same tailnet." };
+    return { kind: "tailscale_https", reason: t("HTTPS through this machine's Tailscale Serve gateway. Connect your phone to the same tailnet.") };
   }
   const parts = host.split(".").map(Number);
   if (host.startsWith("[fd7a:115c:a1e0:") || (parts.length === 4 && parts[0] === 100 && parts[1] >= 64 && parts[1] < 128)) {
-    return { kind: "tailscale_ip", reason: "Direct HTTP over this machine's Tailscale address. Connect your phone to the same tailnet; HTTPS Serve is not selected." };
+    return { kind: "tailscale_ip", reason: t("Direct HTTP over this machine's Tailscale address. Connect your phone to the same tailnet; HTTPS Serve is not selected.") };
   }
-  return { kind: "lan", reason: "Direct HTTP over the local network. Your phone must be on the same LAN; HTTPS Serve is not selected." };
+  return { kind: "lan", reason: t("Direct HTTP over the local network. Your phone must be on the same LAN; HTTPS Serve is not selected.") };
 }
 
 export function buildWebUiTarget(
@@ -91,7 +92,14 @@ export function shouldShowWebSetupHelper(route: WebRouteKind, ready: boolean): b
 }
 
 export function webRouteLabel(route: WebRouteKind): string {
-  return { tailscale_https: "HTTPS · Tailscale", tailscale_ip: "HTTP · Tailscale", lan: "Local network", loopback: "This machine" }[route];
+  return {
+    // i18n-ignore: protocol and product name
+    tailscale_https: "HTTPS · Tailscale",
+    // i18n-ignore: protocol and product name
+    tailscale_ip: "HTTP · Tailscale",
+    lan: t("Local network"),
+    loopback: t("This machine"),
+  }[route];
 }
 
 export function webUiListenerReady(network: NetworkInfo | null, serve: ServeStatus | null = null): boolean {

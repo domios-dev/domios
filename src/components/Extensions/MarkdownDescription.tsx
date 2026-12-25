@@ -7,6 +7,7 @@ import Markdown from "react-markdown";
 import { MarkdownLink, markdownUrlTransform } from "@codeterm/chat-ui/MarkdownLink";
 import remarkGfm from "remark-gfm";
 import type { CSSProperties } from "react";
+import { t } from "../../i18n";
 
 const baseText: CSSProperties = { fontSize: 13, lineHeight: 1.6, color: "var(--ct-fg)" };
 
@@ -106,7 +107,7 @@ export function MarkdownDescription({ markdown }: { markdown: string }) {
           // Images are not fetched — see file header. Render the alt text as a caption.
           img: ({ alt }) => (
             <span style={{ fontSize: 11.5, color: "var(--ct-muted)", fontStyle: "italic" }}>
-              🖼 {alt || "image"} (not shown)
+              {t("🖼 {alt} (not shown)", { alt: alt || t("image") })}
             </span>
           ),
         }}

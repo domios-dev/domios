@@ -8,6 +8,7 @@ import {
   summarizeTeamResources,
 } from "../shared/closeConfirmModel";
 import type { TeamCloseResource } from "./teamCloseResources";
+import { t } from "../../i18n";
 
 export interface WorkspaceCloseAgent {
   title: string;
@@ -123,12 +124,12 @@ export function WorkspaceCloseConfirmDialog({
       });
     }
     if (lastLaneGroupIndex >= 0) {
-      groups[lastLaneGroupIndex] = { ...groups[lastLaneGroupIndex], caption: LANES_CAPTION };
+      groups[lastLaneGroupIndex] = { ...groups[lastLaneGroupIndex], caption: t(LANES_CAPTION) };
     }
     if (standaloneAgents.length > 0) {
       groups.push({
         id: "other-agents",
-        header: "Other agents",
+        header: t("Other agents"),
         summary: String(standaloneAgents.length),
         rows: standaloneAgents.map(standaloneAgentRow),
         testId: "close-group-other-agents",
@@ -138,7 +139,7 @@ export function WorkspaceCloseConfirmDialog({
     if (crons.length > 0) {
       groups.push({
         id: "jobs",
-        header: "Jobs",
+        header: t("Jobs"),
         summary: String(crons.length),
         rows: crons.map((cron, index) => ({
           id: `job-${index}-${cron}`,
@@ -152,7 +153,7 @@ export function WorkspaceCloseConfirmDialog({
     if (blueprints.length > 0) {
       groups.push({
         id: "blueprints",
-        header: "Blueprints",
+        header: t("Blueprints"),
         summary: String(blueprints.length),
         rows: blueprints.map((blueprint, index) => ({
           id: `blueprint-${index}-${blueprint}`,
@@ -167,7 +168,7 @@ export function WorkspaceCloseConfirmDialog({
 
   return (
     <CloseConfirmDialog
-      title={`Close ${workspaceName}?`}
+      title={t("Close {workspaceName}?", { workspaceName })}
       subtitleKind="Workspace"
       machineName={machineName}
       machineKind={machineKind}
@@ -176,7 +177,7 @@ export function WorkspaceCloseConfirmDialog({
       warningsAriaLabel="Workspace close warnings"
       groups={groups}
       confirmLabel="Close workspace"
-      ariaLabel={`Close ${workspaceName}${machineName ? ` on ${machineName}` : ""}`}
+      ariaLabel={machineName ? t("Close {name} on {machine}", { name: workspaceName, machine: machineName }) : t("Close {name}", { name: workspaceName })}
       onCancel={onCancel}
       onConfirm={onConfirm}
     />

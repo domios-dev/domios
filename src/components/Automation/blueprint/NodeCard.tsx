@@ -3,6 +3,7 @@ import { HEADER_HEIGHT, STATUS_HEIGHT, TRIGGER_HEIGHT, type LaidOutBlueprintNode
 import type { BlueprintPin, NodeEvidence } from "./graphModel";
 import { stateTone } from "../styles";
 import { UnavailableNotice } from "./UnavailableNotice";
+import { t } from "../../../i18n";
 
 function Pin({ pin }: { pin: BlueprintPin }) {
   if (pin.terminal) return <span className="bp-terminal" aria-hidden="true"><span /></span>;
@@ -50,7 +51,7 @@ export function BlueprintNodeCard({ laid, watch }: { laid: LaidOutBlueprintNode;
       <span className="bp-node__icon" aria-hidden="true"><Icon size={14} /></span>
       <span className="bp-node__titles">
         <span className="bp-node__title">{node.title}</span>
-        <span className="bp-node__subtitle">{node.callee ? `${node.kindLabel} · ${node.callee.name}` : node.kindLabel}{node.callPath.length ? ` · in ${node.callPath.join(" / ")}` : ""}</span>
+        <span className="bp-node__subtitle">{node.callee ? `${node.kindLabel} · ${node.callee.name}` : node.kindLabel}{node.callPath.length ? ` · ${t("in {path}", { path: node.callPath.join(" / ") })}` : ""}</span>
       </span>
     </span>
     {node.trigger && <span className="bp-node__trigger" role="note" aria-label={node.trigger.label} title={node.trigger.label} style={{ height: TRIGGER_HEIGHT }}><span aria-hidden="true">⟳</span><span>{node.trigger.badge}</span></span>}

@@ -4,6 +4,7 @@ import { cleanMachineName } from "../../lib/machineIdentity";
 import type { PairedGeneral } from "../../store/multiplexer/pairedWorkspaceProjection";
 import type { Tab } from "../../lib/types";
 import { roleDisplayLabel, roleKindLabel, hasTeamAuthority } from "../../lib/roleKind";
+import { t } from "../../i18n";
 
 export interface RemoteTeamIdentity {
   id: string;
@@ -13,7 +14,7 @@ export interface RemoteTeamIdentity {
 
 export function managedByLabel(tab: Tab): string | null {
   const controller = tab.ownership?.controller_title?.trim();
-  return controller ? `managed by ${controller}` : null;
+  return controller ? t("managed by {controller}", { controller }) : null;
 }
 
 export function namedManagerRole(tab: Tab): string | null {

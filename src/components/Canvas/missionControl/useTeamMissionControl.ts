@@ -4,6 +4,7 @@ import { PlanReadError } from "../plansApi";
 import type { TeamPlanSummary } from "./missionControlState";
 import { EVENT_LOG_PAGE, formatCount, type EventPager } from "./missionControlBoardModel";
 import { fetchTeamMissionControlState, type TeamMissionControlEvent } from "./missionControlState";
+import { t, tp } from "../../../i18n";
 
 export interface TeamMissionControlView {
   activePlan: TeamPlanSummary | null;
@@ -103,7 +104,9 @@ export function useTeamMissionControl(
         load: (index) => {
           if (index === read.pages.length) loadNext();
         },
-        caption: `${formatCount(loaded)}${read.nextCursor ? "+" : ""} ${loaded === 1 && !read.nextCursor ? "event" : "events"}`,
+        caption: read.nextCursor
+          ? t("{count}+ events", { count: formatCount(loaded) })
+          : tp("{count} event", "{count} events", loaded, { count: formatCount(loaded) }),
       },
     };
   }, [read, loadNext, teamId]);

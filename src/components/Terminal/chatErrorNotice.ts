@@ -2,6 +2,7 @@ import { describeError, isAuthoredCause } from "../../lib/describeError";
 import { createNoticePublisher, type NoticePorts } from "../../lib/notices";
 import { CHAT_ERROR_TOAST_LIFETIME_MS } from "../Notifications/toastLifetime";
 import type { AccountAccessIssue } from "./prewriteAuthRefusal";
+import { t } from "../../i18n";
 
 export interface ChatErrorIssue { title: string; detail: string; raw: string; access?: AccountAccessIssue }
 
@@ -32,8 +33,8 @@ export function createChatErrorNotice(tabId: string, ports: NoticePorts & {
       }
       const microphone = !isAuthoredCause(message) && !message.toLowerCase().includes("needs https") && /microphone|mic api|media device|getusermedia|notallowederror|denied permission|permission denied|not allowed by the user agent/i.test(message);
       ports.report(microphone
-        ? { title: "Microphone unavailable", detail: "Open microphone permissions in Settings if needed.", raw: message }
-        : { title: "That didn't go through", detail: description.cause || description.title, raw: description.raw });
+        ? { title: t("Microphone unavailable"), detail: t("Open microphone permissions in Settings if needed."), raw: message }
+        : { title: t("That didn't go through"), detail: description.cause || description.title, raw: description.raw });
     },
     dismiss(expected?: AccountAccessIssue) {
       if (expected && expected !== accessIssue) return;

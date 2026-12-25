@@ -41,6 +41,7 @@ import { APP_PREFIX, SortableRow, TAB_PREFIX } from "./sortable";
 import { WorkspaceAppAttachmentRow } from "../Apps/WorkspaceAppAttachmentRow";
 import { ScopedAppsSidebarSection } from "../Apps/WorkspaceAppsSidebarList";
 import { stopSidebarWorkspaceApp } from "../Apps/sidebarAppMenu";
+import { t } from "../../i18n";
 
 const EMPTY_SAVED_APPS: readonly SavedWorkspaceApp[] = [];
 
@@ -252,7 +253,7 @@ export function WorkspaceBrowseSection({
             availability: viewedMachine?.availability ?? "offline",
             members: members.map(({ tab }) => ({
               tabId: tab.id,
-              title: tab.title || "Tab",
+              title: tab.title || t("Tab"),
               role: tab.role ?? null,
               roleProfile: tab.role_profile ?? null,
               agentType: tab.agent_type ?? null,
@@ -265,7 +266,7 @@ export function WorkspaceBrowseSection({
         ? filterAppsByScope(activeApps, EMPTY_SAVED_APPS, { kind: "team", team_id: team.id })
         : null;
       const teamCrons = team && !foreign ? remoteCronProjection.byTeam.get(team.id) ?? [] : [];
-      const teamAppsLabel = `${name ?? team?.name?.trim() ?? "Team"} apps`;
+      const teamAppsLabel = t("{name} apps", { name: name ?? team?.name?.trim() ?? t("Team") });
       return <Fragment key={key}>
         <TeamUnit team={{
           ...team,
@@ -339,7 +340,7 @@ export function WorkspaceBrowseSection({
     {remoteCronProjection.workspaceCrons.length > 0 && (
       <div
         role="group"
-        aria-label={`${workspace.name} jobs`}
+        aria-label={t("{name} jobs", { name: workspace.name })}
         data-testid="remote-workspace-crons-section"
         className="sidebar-team-section"
       >
@@ -363,13 +364,13 @@ export function WorkspaceBrowseSection({
         <button
           type="button"
           data-testid="sidebar-new-session"
-          aria-label={`New session in ${workspace.name}`}
+          aria-label={t("New session in {name}", { name: workspace.name })}
           onClick={newSessionDisabledReason ? undefined : onNewSession}
           disabled={Boolean(newSessionDisabledReason)}
           aria-disabled={Boolean(newSessionDisabledReason)}
           title={newSessionDisabledReason
-            ? `New session unavailable: ${newSessionDisabledReason}`
-            : `New session in ${workspace.name}`}
+            ? t("New session unavailable: {newSessionDisabled}", { newSessionDisabled: newSessionDisabledReason })
+            : t("New session in {name}", { name: workspace.name })}
           className={`sidebar-new-session flex min-w-0 flex-1 items-center gap-2 px-3 ${touchMode ? "min-h-[44px] py-2" : "py-1"} rounded-md text-[var(--ct-muted)] hover:text-[var(--ct-muted-fg)] hover:bg-[var(--ct-hover)] disabled:opacity-40 disabled:hover:bg-transparent transition-colors`}
         >
           <Plus size={10} strokeWidth={1.5} className="shrink-0" />

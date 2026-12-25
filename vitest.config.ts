@@ -1,6 +1,7 @@
 import { readFileSync, realpathSync } from "node:fs";
 import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
+import { domiosI18nPlugin } from "./scripts/i18n/vite-plugin-i18n.mjs";
 
 // Single source of truth: the node unit runner skips exactly these files.
 const include = JSON.parse(
@@ -17,7 +18,7 @@ const root = process.platform === "win32" && /^[a-z]:[\\/]$/i.test(process.cwd()
   : undefined;
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [domiosI18nPlugin(), react()],
   test: {
     // Canonicalize drive roots before Pathe resolution and glob directory enumeration.
     root,

@@ -1,5 +1,6 @@
 import { formatCreditHours } from "./stateModel";
 import type { CloudUsagePayload } from "./types";
+import { t } from "../../i18n";
 
 const RESET_MONTH_DAY = new Intl.DateTimeFormat("en-US", {
   month: "short",
@@ -34,18 +35,29 @@ export function formatResetDate(periodEndAt: number | null | undefined): string 
     return null;
   }
   const ms = periodEndAt < 1e12 ? periodEndAt * 1000 : periodEndAt;
-  return `Resets ${RESET_MONTH_DAY.format(new Date(ms))}`;
+  return t("Resets {value}", { value: RESET_MONTH_DAY.format(new Date(ms)) });
+}
+
+export type CloudHoursStatusKind = "exhausted" | "low";
+
+export function cloudHoursStatusKind(
+  usage: CloudUsagePayload | null | undefined,
+  outOfCredits = false,
+): CloudHoursStatusKind | null {
+  if (outOfCredits) return "exhausted";
+  if (!usage) return null;
+  const { exhausted, lowBalance } = cloudUsageMeterView(usage);
+  if (exhausted) return "exhausted";
+  return lowBalance ? "low" : null;
 }
 
 export function cloudHoursStatus(
   usage: CloudUsagePayload | null | undefined,
   outOfCredits = false,
-): "Out of hours" | "Low on hours" | null {
-  if (outOfCredits) return "Out of hours";
-  if (!usage) return null;
-  const { exhausted, lowBalance } = cloudUsageMeterView(usage);
-  if (exhausted) return "Out of hours";
-  return lowBalance ? "Low on hours" : null;
+): string | null {
+  const kind = cloudHoursStatusKind(usage, outOfCredits);
+  if (kind === "exhausted") return t("Out of hours");
+  return kind === "low" ? t("Low on hours") : null;
 }
 
 export function cloudUsageMeterView(
@@ -73,8 +85,8 @@ export function cloudUsageMeterView(
 
   const contextLabel =
     purchasedRemaining === 0 && allowance > 0
-      ? `left of ${formatCreditHours(allowance)} this month`
-      : "left";
+      ? t("left of {allowance} this month", { allowance: formatCreditHours(allowance) })
+      : t("left");
 
   const usedRatio = totalPool > 0 ? used / totalPool : 0;
   const exhausted = remaining <= 0 && (Boolean(usage.warnings?.exhausted_at) || allowance > 0 || used > 0 || purchased > 0);

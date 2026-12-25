@@ -95,6 +95,7 @@ export function slugifyAppTitle(title: string): string {
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, 48);
+  // i18n-ignore: fallback URL slug identifier
   return normalized || "workspace-app";
 }
 

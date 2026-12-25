@@ -2,6 +2,7 @@ import { InlineErrorNotice } from "../shared/ErrorNotice";
 import { useState } from "react";
 import { servicesCreate, servicesSmartAddInspect } from "./meshApi";
 import type { HealthMode } from "./types";
+import { t } from "../../i18n";
 
 interface Props {
   onClose: () => void;
@@ -45,7 +46,7 @@ export function AddServiceWizard({ onClose, onCreated }: Props) {
     try {
       const portNum = port ? parseInt(port, 10) : undefined;
       if (healthMode === "tcp" && (portNum == null || isNaN(portNum))) {
-        throw new Error("Port must be a number");
+        throw new Error(t("Port must be a number"));
       }
       const result = await servicesCreate({
         name: name.trim(),
@@ -85,8 +86,8 @@ export function AddServiceWizard({ onClose, onCreated }: Props) {
       const detected = Object.keys(result.field_mapping);
       setInspectHint(
         detected.length > 0
-          ? `Detected: ${detected.map((k) => k.replace("ui_", "")).join(", ")}`
-          : "No standard fields detected",
+          ? t("Detected: {fields}", { fields: detected.map((k) => k.replace("ui_", "")).join(", ") })
+          : t("No standard fields detected"),
       );
     } catch (e) {
       setInspectError(e);
@@ -143,7 +144,7 @@ export function AddServiceWizard({ onClose, onCreated }: Props) {
           Add Service
         </h2>
 
-        <Field label="Name">
+        <Field label={t("Name")}>
           <input
             value={name}
             onChange={(e) => setName(e.target.value)}
@@ -153,7 +154,7 @@ export function AddServiceWizard({ onClose, onCreated }: Props) {
           />
         </Field>
 
-        <Field label="Health mode">
+        <Field label={t("Health mode")}>
           <select
             value={healthMode}
             onChange={(e) => setHealthMode(e.target.value as HealthMode)}
@@ -168,7 +169,7 @@ export function AddServiceWizard({ onClose, onCreated }: Props) {
 
         {healthMode === "http" && (
           <>
-            <Field label="URL">
+            <Field label={t("URL")}>
               <div className="flex gap-2">
                 <input
                   value={url}
@@ -185,17 +186,17 @@ export function AddServiceWizard({ onClose, onCreated }: Props) {
                   disabled={!url.trim() || inspecting}
                   className="ct-bar-pill disabled:opacity-40"
                 >
-                  {inspecting ? "…" : "Inspect"}
+                  {inspecting ? "…" : t("Inspect")}
                 </button>
               </div>
-              {inspectError != null && <InlineErrorNotice error={inspectError} operation="inspecting this service" blocking />}
+              {inspectError != null && <InlineErrorNotice error={inspectError} operation={t("inspecting this service")} blocking />}
               {inspectHint && (
                 <p className="text-[10px] text-[var(--ct-muted)] mt-1">
                   {inspectHint}
                 </p>
               )}
             </Field>
-            <Field label="Health path">
+            <Field label={t("Health path")}>
               <input
                 value={healthPath}
                 onChange={(e) => setHealthPath(e.target.value)}
@@ -208,7 +209,7 @@ export function AddServiceWizard({ onClose, onCreated }: Props) {
 
         {healthMode === "tcp" && (
           <>
-            <Field label="Host">
+            <Field label={t("Host")}>
               <input
                 value={host}
                 onChange={(e) => setHost(e.target.value)}
@@ -216,7 +217,7 @@ export function AddServiceWizard({ onClose, onCreated }: Props) {
                 className={INPUT_MONO}
               />
             </Field>
-            <Field label="Port">
+            <Field label={t("Port")}>
               <input
                 value={port}
                 onChange={(e) => setPort(e.target.value)}
@@ -229,7 +230,7 @@ export function AddServiceWizard({ onClose, onCreated }: Props) {
         )}
 
         {healthMode === "process" && (
-          <Field label="Process label (launchd / systemd unit)">
+          <Field label={t("Process label (launchd / systemd unit)")}>
             <input
               value={processLabel}
               onChange={(e) => setProcessLabel(e.target.value)}
@@ -240,7 +241,7 @@ export function AddServiceWizard({ onClose, onCreated }: Props) {
         )}
 
         {healthMode === "script" && (
-          <Field label="Script path">
+          <Field label={t("Script path")}>
             <input
               value={scriptPath}
               onChange={(e) => setScriptPath(e.target.value)}
@@ -256,11 +257,11 @@ export function AddServiceWizard({ onClose, onCreated }: Props) {
             checked={pushEnabled}
             onChange={(e) => setPushEnabled(e.target.checked)}
           />
-          Enable push API (issues a token for the service to push events)
+          <span>Enable push API (issues a token for the service to push events)</span>
         </label>
 
         {error && (
-          <InlineErrorNotice error={error} operation="adding this service" />
+          <InlineErrorNotice error={error} operation={t("adding this service")} />
         )}
 
         <div className="flex gap-2 mt-2 justify-end">
@@ -275,7 +276,7 @@ export function AddServiceWizard({ onClose, onCreated }: Props) {
             disabled={!canSubmit}
             className="px-4 py-2 bg-[var(--ct-accent)] text-[var(--ct-bg)] rounded text-xs font-medium cursor-pointer disabled:opacity-50 border-none"
           >
-            {submitting ? "Registering…" : "Register"}
+            {submitting ? t("Registering…") : t("Register")}
           </button>
         </div>
       </div>

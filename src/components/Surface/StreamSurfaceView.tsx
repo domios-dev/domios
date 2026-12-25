@@ -43,6 +43,7 @@ import { SurfaceToolbar } from "./SurfaceToolbar";
 import { Button } from "../shared/Button";
 import { useSurfaceStream } from "./useSurfaceStream";
 import { BrowserNeededCard, useBrowserInstall } from "./BrowserNeededCard";
+import { t } from "../../i18n";
 
 export interface StreamSurfaceViewProps {
   visible?: boolean;
@@ -157,7 +158,7 @@ export function StreamSurfaceView({ visible = true, transport, chrome, surfaceTi
   const otherViewer = state.viewportOwner && state.viewportOwner !== stream.viewer
     ? state.viewportOwner.split(" · ")[0] : null;
   const validateNewProfileName = (name: string) => validateProfileName(name) ?? (
-    state.profiles?.some(profile => profile.toLowerCase() === name.toLowerCase()) ? "A profile with this name already exists." : null
+    state.profiles?.some(profile => profile.toLowerCase() === name.toLowerCase()) ? t("A profile with this name already exists.") : null
   );
 
   const takeControl = () => {
@@ -179,7 +180,7 @@ export function StreamSurfaceView({ visible = true, transport, chrome, surfaceTi
       (input) => invokeInput(input),
       (error, input) => {
         if (!stream.isCurrentInput(input)) return;
-        const text = failureNotice("Browser input", error);
+        const text = failureNotice(t("Browser input"), error);
         setInputFailure(text);
         setInteractive(false);
       },
@@ -386,10 +387,10 @@ export function StreamSurfaceView({ visible = true, transport, chrome, surfaceTi
           setProfileAction({ kind, name });
         }}
       />
-      {!watching && otherViewer && <p role="status">{otherViewer} has control</p>}
+      {!watching && otherViewer && <p role="status">{t("{viewer} has control", { viewer: otherViewer })}</p>}
       {surfaceTabId && <SurfaceFlowLine surfaceTabId={surfaceTabId} />}
       {(stream.unavailable || inputFailure) && (
-        <p role="alert">{stream.unavailable?.text ?? `${inputFailure}. Interact again to retry; the failed action will not be replayed.`}</p>
+        <p role="alert">{stream.unavailable?.text ?? (inputFailure ? t("{failure}. Interact again to retry; the failed action will not be replayed.", { failure: inputFailure }) : "")}</p>
       )}
       {browserGate.view && browserGate.needs ? (
         <div className="ct-surface-runtime-gate" data-testid="browser-runtime-gate">
@@ -460,9 +461,11 @@ export function StreamSurfaceView({ visible = true, transport, chrome, surfaceTi
           </div>
           <section className="ct-surface-watch__activity" aria-label="Recent browser activity">
             <header>
-              <Activity size={13} aria-hidden="true" /> Activity
+              <Activity size={13} aria-hidden="true" />{" "}{t("Activity")}
               <span className="ct-surface-watch__owner" role={otherViewer ? "status" : undefined}>
-                {otherViewer ? `${otherViewer} has control` : `Controlled by ${state.actor || state.owner || "the agent"}`}
+                {otherViewer
+                  ? t("{viewer} has control", { viewer: otherViewer })
+                  : t("Controlled by {actor}", { actor: state.actor || state.owner || t("the agent") })}
               </span>
             </header>
             {stream.recentActivity.length > 0 ? <ol aria-label="Recent browser activity">
@@ -475,10 +478,10 @@ export function StreamSurfaceView({ visible = true, transport, chrome, surfaceTi
       </div>}
       {naming && (
         <TextPromptDialog
-          title="New profile"
-          label="Profile name"
-          description="A named profile keeps logins and cookies across restarts."
-          confirmLabel="Create"
+          title={t("New profile")}
+          label={t("Profile name")}
+          description={t("A named profile keeps logins and cookies across restarts.")}
+          confirmLabel={t("Create")}
           validate={validateNewProfileName}
           submitting={busy.has("profile")}
           submitError={profileError}
@@ -488,17 +491,17 @@ export function StreamSurfaceView({ visible = true, transport, chrome, surfaceTi
             void runBusy("profile", "profiles.create", { name }).then(() => {
               setNaming(null);
               return runDeclared(naming, name);
-            }).catch((error: unknown) => setProfileError(failureNotice("Create profile", error)));
+            }).catch((error: unknown) => setProfileError(failureNotice(t("Create profile"), error)));
           }}
         />
       )}
       {profileAction?.kind === "rename" && (
         <TextPromptDialog
-          title="Rename profile"
-          label="Profile name"
+          title={t("Rename profile")}
+          label={t("Profile name")}
           initialValue={profileAction.name}
-          confirmLabel="Save"
-          validate={(name) => name === profileAction.name ? "Enter a new name." : validateNewProfileName(name)}
+          confirmLabel={t("Save")}
+          validate={(name) => name === profileAction.name ? t("Enter a new name.") : validateNewProfileName(name)}
           submitting={busy.has("profile")}
           submitError={profileError}
           onCancel={() => setProfileAction(null)}
@@ -506,23 +509,23 @@ export function StreamSurfaceView({ visible = true, transport, chrome, surfaceTi
             setProfileError(null);
             void runBusy("profile", "profiles.rename", { name: profileAction.name, nextName: name })
               .then(() => setProfileAction(null))
-              .catch((error: unknown) => setProfileError(failureNotice("Rename profile", error)));
+              .catch((error: unknown) => setProfileError(failureNotice(t("Rename profile"), error)));
           }}
         />
       )}
       {profileAction?.kind === "delete" && <CloseConfirmDialog
-        title={`Delete ${profileAction.name}?`}
-        consequence="This permanently deletes the saved logins and cookies in this profile."
-        confirmLabel="Delete"
+        title={t("Delete {name}?", { name: profileAction.name })}
+        consequence={t("This permanently deletes the saved logins and cookies in this profile.")}
+        confirmLabel={t("Delete")}
         confirmDisabled={busy.has("profile")}
         error={profileError ?? undefined}
-        errorSummary="Could not delete the profile."
+        errorSummary={t("Could not delete the profile.")}
         onCancel={() => setProfileAction(null)}
         onConfirm={() => {
           setProfileError(null);
           void runBusy("profile", "profiles.delete", { name: profileAction.name })
             .then(() => setProfileAction(null))
-            .catch((error: unknown) => setProfileError(failureNotice("Delete profile", error)));
+            .catch((error: unknown) => setProfileError(failureNotice(t("Delete profile"), error)));
         }}
       />}
     </section>

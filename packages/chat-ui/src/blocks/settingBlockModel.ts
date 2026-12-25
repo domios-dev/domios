@@ -1,3 +1,5 @@
+import { msg } from "@codeterm/chat-core";
+
 export type SettingValue = boolean | number | string;
 
 export interface SettingOption {
@@ -66,6 +68,6 @@ export function canStep(value: number, direction: 1 | -1, control: Extract<Setti
 }
 
 export const SETTING_REFUSAL_TEXT: Record<SettingRefusal, string> = {
-  unknown: "This setting is not available here.",
-  sensitive: "This setting is not available here: secrets and tokens stay in Settings.",
+  unknown: msg("This setting is not available here."),
+  sensitive: msg("This setting is not available here: secrets and tokens stay in Settings."),
 };

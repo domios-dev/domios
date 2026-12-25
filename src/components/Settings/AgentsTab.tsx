@@ -1,4 +1,5 @@
 import { InlineErrorNotice } from "../shared/ErrorNotice";
+import { t } from "../../i18n";
 import { Loader } from "../shared/Loader";
 import { nativeBridge } from "../../lib/nativeBridge";
 import { useCallback, useEffect } from "react";
@@ -53,9 +54,9 @@ export function AgentsOverview({
 
   return (
     <div className="flex flex-col gap-3" data-testid="settings-agents-overview">
-      <SettingsCard icon={<Server size={16} />} title="Harnesses" description="Installed as plugins from Extensions.">
-        {error && providers.length === 0 && <InlineErrorNotice error={error} operation="loading harnesses" />}
-        {loading && providers.length === 0 && <Loader label="Loading harnesses" />}
+      <SettingsCard icon={<Server size={16} />} title={t("Harnesses")} description={t("Installed as plugins from Extensions.")}>
+        {error && providers.length === 0 && <InlineErrorNotice error={error} operation={t("loading harnesses")} />}
+        {loading && providers.length === 0 && <Loader label={t("Loading harnesses")} />}
         <div className="ct-rows !p-0">
           {providers.map((p) => (
             <button
@@ -116,10 +117,10 @@ export function AgentsOverview({
         {remoteTarget ? (
           <SettingsCard
             icon={<Sparkles size={16} />}
-            title="Spinal Cord"
-            description="Helps Domios pick useful memory and read what an agent tab is doing."
+            title={t("Spinal Cord")}
+            description={t("Helps Domios pick useful memory and read what an agent tab is doing.")}
           >
-            <RemoteLocalOnlyNotice machineName={remoteTarget.name} subject="Spinal Cord connections and tokens" />
+            <RemoteLocalOnlyNotice machineName={remoteTarget.name} subject={t("Spinal Cord connections and tokens")} />
           </SettingsCard>
         ) : (
           <SupporterAgentCard
@@ -136,11 +137,11 @@ export function AgentsOverview({
 
       <SettingsCard
         icon={<FolderTree size={16} />}
-        title="Skills"
+        title={t("Skills")}
         headerRight={<SettingsPill tone="green">auto-synced</SettingsPill>}
-        description={<>Drop skill folders into <code className="ct-detail__mono">~/.domios/skills/</code>; every harness sees them.</>}
+        description={t("Drop skill folders into ~/.domios/skills/; every harness sees them.")}
       >
-        {remoteTarget && <RemoteLocalOnlyNotice machineName={remoteTarget.name} subject="Opening the skills folder" />}
+        {remoteTarget && <RemoteLocalOnlyNotice machineName={remoteTarget.name} subject={t("Opening the skills folder")} />}
         <button
           type="button"
           disabled={Boolean(remoteTarget)}
@@ -187,10 +188,10 @@ export function AgentProviderScreen({
   );
 
   if (error && !provider) {
-    return <InlineErrorNotice error={error} operation="loading harnesses" />;
+    return <InlineErrorNotice error={error} operation={t("loading harnesses")} />;
   }
   if (loading && !provider) {
-    return <Loader label="Loading harness" />;
+    return <Loader label={t("Loading harness")} />;
   }
   if (!provider) {
     // Transient: the pop effect above will unmount us on the next tick.
@@ -217,8 +218,8 @@ export function AgentProviderScreen({
       {provider.accounts && (
         <SettingsCardAnchor id="provider-accounts" focused={focusCard==="provider-accounts"}>
           {remoteTarget ? (
-            <SettingsCard icon={<Users size={16} />} title="Accounts" description="Tabs start on the first account and move down the list when one reaches its limit.">
-              <RemoteLocalOnlyNotice machineName={remoteTarget.name} subject="Harness accounts" />
+            <SettingsCard icon={<Users size={16} />} title={t("Accounts")} description={t("Tabs start on the first account and move down the list when one reaches its limit.")}>
+              <RemoteLocalOnlyNotice machineName={remoteTarget.name} subject={t("Harness accounts")} />
             </SettingsCard>
           ) : (
             <ProviderAccountsSection key={provider.id} provider={provider} />
@@ -227,8 +228,8 @@ export function AgentProviderScreen({
       )}
       {provider.agent_runtime?.launchProfiles && (
         remoteTarget ? (
-          <SettingsCard icon={<Boxes size={16} />} title="Agents" description="The ACP agents Domios can start. Pick one to install or set it up.">
-            <RemoteLocalOnlyNotice machineName={remoteTarget.name} subject="ACP launch profiles and registry installs" />
+          <SettingsCard icon={<Boxes size={16} />} title={t("Agents")} description={t("The ACP agents Domios can start. Pick one to install or set it up.")}>
+            <RemoteLocalOnlyNotice machineName={remoteTarget.name} subject={t("ACP launch profiles and registry installs")} />
           </SettingsCard>
         ) : <AcpProfilesCard provider={provider} />
       )}
@@ -237,10 +238,10 @@ export function AgentProviderScreen({
         remoteTarget ? (
           <SettingsCard
             icon={<Waypoints size={16} />}
-            title="Custom model endpoints"
-            description={`Add any OpenAI-compatible or Anthropic endpoint; its models appear in ${provider.display_name}'s model picker.`}
+            title={t("Custom model endpoints")}
+            description={t("Add any OpenAI-compatible or Anthropic endpoint; its models appear in {provider}'s model picker.", { provider: provider.display_name })}
           >
-            <RemoteLocalOnlyNotice machineName={remoteTarget.name} subject="Custom model endpoints and saved keys" />
+            <RemoteLocalOnlyNotice machineName={remoteTarget.name} subject={t("Custom model endpoints and saved keys")} />
           </SettingsCard>
         ) : (
           <ModelEndpointsCard providerId={provider.id} harnessName={provider.display_name} daemonApi={fullConfig.api} />
@@ -248,11 +249,12 @@ export function AgentProviderScreen({
       )}
       <SettingsCard
         icon={<Eye size={16} />}
-        title="Visibility"
-        description={`When off, the "New ${provider.display_name} Session" entry is hidden from workspace context menus. Spawning via CLI / agent hierarchy still works.`}
+        title={t("Visibility")}
+        description={t('When off, the "New {provider} Session" entry is hidden from workspace context menus. Spawning via CLI / agent hierarchy still works.', { provider: provider.display_name })}
       >
         <Toggle
-          label="Show in workspace menu"
+          label={t("Show in workspace menu")}
+          toggleKey="show-in-workspace-menu"
           checked={visibleInMenu}
           onChange={(v) => onProviderConfigChange(provider.id, { visible_in_menu: v })}
         />
@@ -285,10 +287,10 @@ export function AgentProviderScreen({
         remoteTarget ? (
           <SettingsCard
             icon={<Boxes size={16} />}
-            title="Presets"
-            description="Pair a system prompt, model, and sampling parameters for chat sessions."
+            title={t("Presets")}
+            description={t("Pair a system prompt, model, and sampling parameters for chat sessions.")}
           >
-            <RemoteLocalOnlyNotice machineName={remoteTarget.name} subject="Chat presets" />
+            <RemoteLocalOnlyNotice machineName={remoteTarget.name} subject={t("Chat presets")} />
           </SettingsCard>
         ) : (
           <PresetManager pluginId={provider.id} models={provider.available_models ?? []} />
@@ -343,14 +345,15 @@ function NumberRow({
 function formatSuggestionProviderCopy(providerNames: string[]): string {
   const names = providerNames.map((n) => n.trim()).filter(Boolean);
   const label = names.length === 0
-    ? "your agent"
+    ? t("your agent")
     : names.length === 1
       ? names[0]
       : names.length === 2
-        ? `${names[0]} and ${names[1]}`
-        : `${names.slice(0, -1).join(", ")}, and ${names[names.length - 1]}`;
-  const verb = names.length > 1 ? "draft" : "drafts";
-  return `After some replies, ${label} ${verb} your next message in the empty input. Press Tab or tap Use to edit it. Nothing is sent until you send it.`;
+        ? t("{first} and {second}", { first: names[0], second: names[1] })
+        : t("{items}, and {last}", { items: names.slice(0, -1).join(", "), last: names[names.length - 1] });
+  return names.length > 1
+    ? t("After some replies, {providers} draft your next message in the empty input. Press Tab or tap Use to edit it. Nothing is sent until you send it.", { providers: label })
+    : t("After some replies, {provider} drafts your next message in the empty input. Press Tab or tap Use to edit it. Nothing is sent until you send it.", { provider: label });
 }
 
 function NativePromptSuggestionsCard({
@@ -370,13 +373,13 @@ function NativePromptSuggestionsCard({
     <div data-testid="settings-native-prompt-suggestions">
       <SettingsCard
         icon={<Sparkles size={16} />}
-        title="Suggest the next message"
+        title={t("Suggest the next message")}
         description={globalEnabled
           ? formatSuggestionProviderCopy(providerNames)
-          : "Suggestions are off for all agents."}
+          : t("Suggestions are off for all agents.")}
         headerRight={globalEnabled ? (
           <LiquidToggle
-            aria-label="Suggest the next message"
+            aria-label={t("Suggest the next message")}
             data-testid="settings-toggle"
             data-settings-toggle="suggest-the-next-message"
             checked={checked}
@@ -405,11 +408,11 @@ function IdleCompactionCard({ checked, onChange }: {
     <div data-testid="settings-idle-compaction">
       <SettingsCard
         icon={<Timer size={16} />}
-        title="Compact long idle chats"
-        description="When a chat with a large context sits idle for almost an hour, Domios compacts it just before its prompt cache expires. Your next message then uses less of your plan limit, but the agent continues from a summary."
+        title={t("Compact long idle chats")}
+        description={t("When a chat with a large context sits idle for almost an hour, Domios compacts it just before its prompt cache expires. Your next message then uses less of your plan limit, but the agent continues from a summary.")}
         headerRight={(
           <LiquidToggle
-            aria-label="Compact long idle chats"
+            aria-label={t("Compact long idle chats")}
             data-testid="settings-toggle"
             data-settings-toggle="compact-long-idle-chats"
             checked={checked}
@@ -429,11 +432,11 @@ function AgentChildPriorityCard({ checked, onChange }: {
     <div data-testid="settings-agent-child-priority">
       <SettingsCard
         icon={<Cpu size={16} />}
-        title="Give Domios priority over programs started by agents"
-        description="Runs agent processes and the builds or tools they start below normal scheduling priority so Domios and your own terminals stay responsive under load. Programs can still raise their own priority when needed."
+        title={t("Give Domios priority over programs started by agents")}
+        description={t("Runs agent processes and the builds or tools they start below normal scheduling priority so Domios and your own terminals stay responsive under load. Programs can still raise their own priority when needed.")}
         headerRight={(
           <LiquidToggle
-            aria-label="Give Domios priority over programs started by agents"
+            aria-label={t("Give Domios priority over programs started by agents")}
             data-testid="settings-toggle"
             data-settings-toggle="give-domios-priority-over-agent-programs"
             checked={checked}
@@ -456,18 +459,19 @@ function OrchestrationGroup({
   return (
     <SettingsCard
       icon={<Timer size={16} />}
-      title="Plan reminders"
-      description="Scheduler-owned reminders for agent tabs with active plan work. Reports, sends, polling reads, and idle transitions do not trigger or reset periodic delivery."
+      title={t("Plan reminders")}
+      description={t("Scheduler-owned reminders for agent tabs with active plan work. Reports, sends, polling reads, and idle transitions do not trigger or reset periodic delivery.")}
     >
       <Toggle
-        label="Periodic plan reminders"
+        label={t("Periodic plan reminders")}
+        toggleKey="periodic-plan-reminders"
         checked={orch.plan_reminders}
         onChange={(v) => onUpdate("orchestration", { plan_reminders: v })}
       />
       {orch.plan_reminders && (
         <>
           <NumberRow
-            label="Reminder interval (minutes)"
+            label={t("Reminder interval (minutes)")}
             value={Math.round(orch.nudge_interval_secs / 60)}
             min={1}
             onChange={(mins) => onUpdate("orchestration", { nudge_interval_secs: mins * 60 })}

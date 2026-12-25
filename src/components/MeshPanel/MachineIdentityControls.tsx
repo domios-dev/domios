@@ -2,6 +2,7 @@ import { useId, useState, type KeyboardEvent, type ReactNode } from "react";
 import { cleanMachineName, MACHINE_KINDS, type MachineIdentity, type MachineKind } from "../../lib/machineIdentity";
 import { CursorTooltip } from "../shared/CursorTooltip";
 import { MachineGlyph } from "../shared/MachineGlyph";
+import { t } from "../../i18n";
 
 const kinds = Object.keys(MACHINE_KINDS) as MachineKind[];
 
@@ -43,9 +44,9 @@ function RadioChoices<T extends string>({ label, values, value, onChange, childr
 
 export function MachineIdentityControls({ value, onChange }: { value: MachineIdentity; onChange: (identity: MachineIdentity) => void }) {
   return <div className="machine-options-stack">
-    <RadioChoices label="Kind" values={kinds} value={value.kind} onChange={kind => onChange({ kind })}>
+    <RadioChoices label={t("Kind")} values={kinds} value={value.kind} onChange={kind => onChange({ kind })}>
       {kind => ({
-        label: MACHINE_KINDS[kind].label,
+        label: t(MACHINE_KINDS[kind].label),
         body: <MachineGlyph kind={kind} size="mark-15" muted={kind !== value.kind} />,
       })}
     </RadioChoices>
@@ -59,17 +60,17 @@ export function MachineJoinPreview({ name, value, onChange, initiallyExpanded = 
   initiallyExpanded?: boolean;
 }) {
   const controlsId = useId();
-  const displayName = cleanMachineName(name) ?? "This machine";
+  const displayName = cleanMachineName(name) ?? t("This machine");
   const [expanded, setExpanded] = useState(initiallyExpanded);
   return <div className="flex w-full flex-col gap-2" aria-label="What is this machine?" role="group">
     <div className="flex items-center gap-2">
       <MachineGlyph {...value} size="tile" />
       <div className="min-w-0 flex-1">
         <div className="truncate" title={displayName}>{displayName}</div>
-        <div className="text-[length:var(--ct-font-size-meta)] text-[var(--ct-muted-fg)]">{MACHINE_KINDS[value.kind].label} · joins your mesh</div>
+        <div className="text-[length:var(--ct-font-size-meta)] text-[var(--ct-muted-fg)]">{t("{kind} · joins your mesh", { kind: t(MACHINE_KINDS[value.kind].label) })}</div>
       </div>
       <button type="button" className="ct-menu-row machine-identity-action shrink-0" aria-controls={controlsId}
-        aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>{expanded ? "Done" : "Change"}</button>
+        aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>{expanded ? t("Done") : t("Change")}</button>
     </div>
     <div id={controlsId} hidden={!expanded}>
       <MachineIdentityControls value={value} onChange={onChange} />
@@ -77,9 +78,10 @@ export function MachineJoinPreview({ name, value, onChange, initiallyExpanded = 
   </div>;
 }
 
-export function MachineIdentitySaveError({ error, retry, title = "Couldn't save the icon." }: { error: string; retry: () => void; title?: string }) {
+export function MachineIdentitySaveError({ error, retry, title }: { error: string; retry: () => void; title?: string }) {
+  const effectiveTitle = title ?? t("Couldn't save the icon.");
   return <div className="flex flex-wrap items-baseline gap-x-3 border-t border-[var(--ct-border)] pt-2 text-[length:var(--ct-font-size-meta)]">
-    <span role="status" className="w-full">{title}</span>
+    <span role="status" className="w-full">{effectiveTitle}</span>
     <button type="button" className="machine-identity-action font-semibold text-[var(--ct-accent)]" onClick={retry}>Try again</button>
     <details className="min-w-0 flex-auto">
       <summary>Details</summary>

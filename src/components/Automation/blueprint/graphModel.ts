@@ -4,6 +4,7 @@ import { blueprintNodeKey, type BlueprintExpansion } from "../blueprintExpansion
 import { blueprintJournalNodes } from "../blueprintPipelineOutcome";
 import { blueprintNodeKinds, irNodeKind, pluginDescriptor, pluginNodeKind, triggerIcon, type BlueprintNodeType, type NodeIcon } from "./kinds";
 import { nodeTrigger, type BlueprintNodeTrigger } from "./triggerModel";
+import { t } from "../../../i18n";
 
 export type PinKind = "exec" | "data";
 
@@ -124,16 +125,16 @@ export function portType(port: BlueprintPort | undefined): string {
 }
 
 export function blueprintTriggerSummary(trigger: BlueprintValue): string {
-  if (!trigger || typeof trigger !== "object" || Array.isArray(trigger)) return "Trigger details unavailable";
+  if (!trigger || typeof trigger !== "object" || Array.isArray(trigger)) return t("Trigger details unavailable");
   const fields = trigger as Readonly<Record<string, BlueprintValue>>;
   const kind = literal(fields.kind);
   if (fields.type === "schedule") {
     const every = literal(fields.every);
-    return typeof every === "string" ? `Every ${every}` : "On schedule";
+    return typeof every === "string" ? t("Every {every}", { every }) : t("On schedule");
   }
-  if (fields.type === "input") return typeof kind === "string" ? `Input: ${kind}` : "On input";
-  if (fields.type === "event") return typeof kind === "string" ? `Event: ${kind}` : "On event";
-  return "Trigger details unavailable";
+  if (fields.type === "input") return typeof kind === "string" ? t("Input: {kind}", { kind }) : t("On input");
+  if (fields.type === "event") return typeof kind === "string" ? t("Event: {kind}", { kind }) : t("On event");
+  return t("Trigger details unavailable");
 }
 
 function outcomes(node: BlueprintIrNode): readonly string[] {
@@ -202,7 +203,7 @@ function namedInputType(input: BlueprintPort | undefined, port: string): string 
 export function calleeName(call: NonNullable<BlueprintIrNode["call"]>, expanded?: BlueprintExpandedCall): string {
   if (expanded?.graph?.name) return expanded.graph.name;
   const ref = call.pin?.id ?? call.ref;
-  return ref.startsWith("mem:skill_blueprint_solution_") ? "Saved solution" : ref.replace(/^mem:/, "");
+  return ref.startsWith("mem:skill_blueprint_solution_") ? t("Saved solution") : ref.replace(/^mem:/, "");
 }
 
 function calleeOf(call: NonNullable<BlueprintIrNode["call"]>, expanded?: BlueprintExpandedCall): { name: string; openable: boolean } {
@@ -238,7 +239,7 @@ function journalEvents(pipeline: PipelineView): BlueprintRunEvent[] {
     const rootIndexMatches = row.step_index != null && rootSteps[row.step_index]?.id === row.step_name;
     if (!control && !(definition && (row.parent_step_index != null || row.definition_version != null || rootIndexMatches))) continue;
     const key = blueprintNodeKey(context.path, control ?? row.step_name);
-    if (row.step_name === "$run") events.push({ key, evidence: { state: row.state === "running" ? "running" : "done", outcome: null, summary: "Run started", at: row.started_at_ms ?? null, journal: row } });
+    if (row.step_name === "$run") events.push({ key, evidence: { state: row.state === "running" ? "running" : "done", outcome: null, summary: t("Run started"), at: row.started_at_ms ?? null, journal: row } });
     else events.push({ key, evidence: { state: row.state, outcome: row.outcome ?? null, summary: [...new Set([row.reason, row.result_summary].filter(Boolean))].join(" · ") || null, at: row.ended_at_ms ?? row.started_at_ms ?? null, journal: row } });
   }
   return events;
@@ -280,8 +281,8 @@ function snapshotGraph(pipeline: PipelineView): BlueprintGraphModel {
   const scope = scopeKey([]);
   const evidenceOf = (state: string, summary: string | null, at: number | null, outcome: string | null): NodeEvidence | null => state === "waiting" ? null : { state, outcome, summary, at };
   const nodes: BlueprintGraphNode[] = pipeline.nodes.map((entry, index) => {
-    const kind = entry.kind === "trigger" ? { type: "trigger" as const, icon: triggerIcon(undefined), label: "Trigger" }
-      : entry.kind === "result" ? { type: "result" as const, icon: blueprintNodeKinds.result.icon, label: "Result" }
+    const kind = entry.kind === "trigger" ? { type: "trigger" as const, icon: triggerIcon(undefined), label: t("Trigger") }
+      : entry.kind === "result" ? { type: "result" as const, icon: blueprintNodeKinds.result.icon, label: t("Result") }
         : irNodeKind({ id: entry.key, uses: entry.capability }, false);
     const outgoing = pipeline.edges.filter((edge) => edge.from === entry.key);
     return {
@@ -327,7 +328,7 @@ export function* buildBlueprintGraph(pipeline: PipelineView, expanded: Blueprint
     const add = (node: BlueprintGraphNode) => { nodes.push(node); local.set(node.id, node); order.push(node.key); };
     const control = (id: string, title: string, type: BlueprintNodeType, kind: BlueprintGraphNode["control"], icon: NodeIcon): BlueprintGraphNode => {
       const key = blueprintNodeKey(path, id);
-      return { key, id, type, icon, kindLabel: blueprintNodeKinds[type].label, title, body: null, inputs: [], outputs: [], callPath: path, scope, control: kind, routes: [], evidence: evidenceFor(key, kind) };
+      return { key, id, type, icon, kindLabel: t(blueprintNodeKinds[type].label), title, body: null, inputs: [], outputs: [], callPath: path, scope, control: kind, routes: [], evidence: evidenceFor(key, kind) };
     };
     const decisionIsDeterministic = (node: BlueprintIrNode) => node.model_classification === false || Boolean(node.matches);
 
@@ -346,7 +347,7 @@ export function* buildBlueprintGraph(pipeline: PipelineView, expanded: Blueprint
       const key = blueprintNodeKey(path, definition.id);
       const node: BlueprintGraphNode = {
         key, id: definition.id, type: kind.type, icon: kind.icon, kindLabel: kind.label,
-        title: definition.name ?? descriptor?.title ?? (descriptor ? "Unknown plugin step" : definition.id),
+        title: definition.name ?? descriptor?.title ?? (descriptor ? t("Unknown plugin step") : definition.id),
         body: descriptor ? pluginBody(definition, descriptor) : bodyOf(definition), inputs: [pin("in", "exec", "in", "")], outputs: [], callPath: path, scope, definition, routes: [], evidence: evidenceFor(key),
         trigger: nodeTrigger(definition, document.kind === "watch" && index === 0, !path.length && document.kind === "watch" && index === 0 ? pipeline.triggerRuntime ?? null : null),
         callee: definition.call ? calleeOf(definition.call, calls.find((entry) => entry.node === definition.id)) : undefined,

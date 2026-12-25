@@ -1,4 +1,4 @@
-import type { NormalizedChatMessage as ChatMessage, ToolEvent } from "@codeterm/chat-core";
+import { t, type NormalizedChatMessage as ChatMessage, type ToolEvent } from "@codeterm/chat-core";
 import type { ReactNode } from "react";
 import { Copy, MessageSquarePlus } from "lucide-react";
 import { useChatBlockHost, type ChatCardMenuItem } from "../blocks/ChatBlockHost";
@@ -50,10 +50,10 @@ export function InboundActivityCard({ message, testId, title, summary, subtitle,
   const event = { ...inboundActivityEvent(message, summary, status), detail: technicalCommand };
   const text = decodeCliMessageText(message.content).trim();
   const menu: ChatCardMenuItem[] = [];
-  if (text) menu.push({ label: "Copy text", icon: <Copy size={14} aria-hidden />, onSelect: () => copyPlainText(text) });
+  if (text) menu.push({ label: t("Copy text"), icon: <Copy size={14} aria-hidden />, onSelect: () => copyPlainText(text) });
   if (host.askAbout && text) {
     const askAbout = host.askAbout;
-    menu.push({ label: "Ask about this", icon: <MessageSquarePlus size={14} aria-hidden />, onSelect: () => askAbout({ title: `${title}: ${summary}`, text: `About this ${visual.label} (${title}, ${summary}):\n\n${askExcerpt(text)}` }) });
+    menu.push({ label: t("Ask about this"), icon: <MessageSquarePlus size={14} aria-hidden />, onSelect: () => askAbout({ title: `${title}: ${summary}`, text: `About this ${visual.label} (${title}, ${summary}):\n\n${askExcerpt(text)}` }) });
   }
 
   return (
@@ -79,7 +79,7 @@ export function InboundActivityCard({ message, testId, title, summary, subtitle,
       disclosureToggleLabel={disclosureToggleLabel}
       metric={chips.length ? <ToolCardChips chips={chips} wrap /> : undefined}
       menu={menu}
-      action={onFocusTab ? <ToolCardActionButton label="Show Tab" ariaLabel={focusTabName ? `Show tab ${focusTabName}` : undefined} compactIcon={Boolean(focusTabName)} onClick={onFocusTab} testId={focusTabTestId} /> : undefined}
+      action={onFocusTab ? <ToolCardActionButton label={t("Show Tab")} ariaLabel={focusTabName ? t("Show tab {name}", { name: focusTabName }) : undefined} compactIcon={Boolean(focusTabName)} onClick={onFocusTab} testId={focusTabTestId} /> : undefined}
     >
       {children}
     </ToolCardFrame>

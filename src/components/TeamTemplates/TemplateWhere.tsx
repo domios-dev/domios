@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { t } from "../../i18n";
 import type { ProviderDescriptor } from "../../lib/types";
 import { NO_HOST_PEER } from "../../lib/teamTemplates/hostPeers";
 import { Button } from "../shared/Button";
@@ -32,7 +33,7 @@ function PlacementRow({ label, select }: { label: string; select: ReactNode }) {
 function workspaceOptions(placement: PeerPlacement, needsProject: boolean) {
   return [
     ...(placement.workspaces ?? []).map((workspace) => ({ value: workspace.id, label: workspace.name })),
-    ...(needsProject ? [] : [{ value: NEW_PEER_WORKSPACE, label: "New workspace" }]),
+    ...(needsProject ? [] : [{ value: NEW_PEER_WORKSPACE, label: t("New workspace") }]),
   ];
 }
 
@@ -57,29 +58,29 @@ export function TemplateWhere({ choice, preview, open, onOpen, showLink = true }
       {open && (
         <div role="group" aria-label="Placement" className="flex flex-col gap-1.5">
           {peers !== null && !offersMachineChoice(machines, remotePeer?.id ?? LOCAL_MACHINE_ID)
-            ? <p role="status" className={muted} data-testid="template-where-reason">{placement.peersReason ?? NO_HOST_PEER}</p>
+            ? <p role="status" className={muted} data-testid="template-where-reason">{placement.peersReason ?? t(NO_HOST_PEER)}</p>
             : (
               <div className="flex flex-col gap-1.5" data-testid="template-where-grid">
                 <MachinePlacement choices={machines} testId="team-machine-placement" labelWidth="140px"
                   value={remotePeer?.id ?? LOCAL_MACHINE_ID} disabled={peers === null}
                   onChange={(machineId) => choice.setRemotePeer(machineId === LOCAL_MACHINE_ID ? null : machineId)} />
                 {remotePeer && <div className="grid grid-cols-[140px_minmax(0,176px)] items-center gap-x-3 gap-y-1.5">
-                  <PlacementRow label={`Workspace on ${remotePeer.name}`} select={
-                    <DropdownSelect aria-label={`Workspace on ${remotePeer.name}`} options={workspaceOptions(placement, preview.needs_project === true)}
-                      value={placement.workspace} placeholder={placement.workspaces === null ? "Loading…" : "Choose a workspace"}
+                  <PlacementRow label={t("Workspace on {peer}", { peer: remotePeer.name })} select={
+                    <DropdownSelect aria-label={t("Workspace on {peer}", { peer: remotePeer.name })} options={workspaceOptions(placement, preview.needs_project === true)}
+                      value={placement.workspace} placeholder={placement.workspaces === null ? t("Loading…") : t("Choose a workspace")}
                       disabled={placement.workspaces === null} onChange={placement.setWorkspace} />} />
-                  {placement.workspace === NEW_PEER_WORKSPACE && <PlacementRow label="Name" select={
-                    <input aria-label={`New workspace name on ${remotePeer.name}`} value={placement.newName} onChange={(event) => placement.setNewName(event.target.value)}
+                  {placement.workspace === NEW_PEER_WORKSPACE && <PlacementRow label={t("Name")} select={
+                    <input aria-label={t("New workspace name on {peer}", { peer: remotePeer.name })} value={placement.newName} onChange={(event) => placement.setNewName(event.target.value)}
                       className="w-full rounded border border-[var(--ct-border)] bg-transparent px-2 py-1 text-[12px]" placeholder="Workspace name" />} />}
                 </div>}
               </div>
             )}
           {remotePeer && placement.workspacesReason && <p role="status" className={muted}>{placement.workspacesReason}</p>}
           {remotePeer && preview.needs_project === true && <p className={muted}>
-            This team works in an existing project, so pick one of {remotePeer.name}'s workspaces.
+            {t("This team works in an existing project, so pick one of {peer}'s workspaces.", { peer: remotePeer.name })}
           </p>}
           {remotePeer && <p className={muted}>
-            Its Orchestrator and Planner run on {remotePeer.name} and appear here as remote tabs once they start.
+            {t("Its Orchestrator and Planner run on {peer} and appear here as remote tabs once they start.", { peer: remotePeer.name })}
           </p>}
         </div>
       )}
@@ -99,10 +100,10 @@ export function TemplateWhereIssues({ choice, preview, providers, onInstallProvi
   if (needs.length === 0) return null;
   return <div className="flex flex-col gap-1.5 text-[12px]">
       {needs.map((need) => need.kind === "missing_harness" ? (
-        <IssueLine key={need.harness} text={`${harnessName(need.harness)} isn't installed on this machine`}>
+        <IssueLine key={need.harness} text={t("{harness} isn't installed on this machine", { harness: harnessName(need.harness) })}>
           <Button type="button" variant="outline" className="text-xs" onClick={() => onInstallProvider(need.harness)}>Install</Button>
         </IssueLine>
-      ) : <IssueLine key={need.tool} text={`${need.tool} isn't available on this machine`} />)}
+      ) : <IssueLine key={need.tool} text={t("{tool} isn't available on this machine", { tool: need.tool })} />)}
     <Button type="button" variant="outline" className="self-start text-xs" onClick={onRunElsewhere}>Run on another machine</Button>
   </div>;
 }

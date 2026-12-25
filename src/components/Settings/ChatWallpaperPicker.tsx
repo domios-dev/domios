@@ -10,6 +10,7 @@ import type { AppConfig, ThemeConfig } from "../../lib/types";
 import { UI_BUTTON, UI_INPUT } from "../shared/design";
 import { SettingsCard } from "./shared";
 import { WallpaperControls } from "./WallpaperControls";
+import { t } from "../../i18n";
 
 const lightTheme: ThemeConfig = {
   ...DEFAULT_THEME, name: "github-light", background: "#f6f8fa", foreground: "#1f2328", blue: "#0969da",
@@ -81,7 +82,7 @@ function Picker({ theme, installed, peerId, ready, project, showOwnInitially, st
       await action();
     } catch (reason) {
       setEdit(undefined);
-      setError({ reason: reason instanceof Error ? reason.message : "The wallpaper could not be updated.", file });
+      setError({ reason: reason instanceof Error ? reason.message : t("The wallpaper could not be updated."), file });
     } finally {
       busyRef.current = false;
       setBusy(false);
@@ -112,7 +113,7 @@ function Picker({ theme, installed, peerId, ready, project, showOwnInitially, st
     try {
       await deleteWallpaperAsset(peerId, id);
     } catch {
-      setError({ reason: "The wallpaper changed. The previous file could not be removed." });
+      setError({ reason: t("The wallpaper changed. The previous file could not be removed.") });
     }
   }
 
@@ -129,7 +130,8 @@ function Picker({ theme, installed, peerId, ready, project, showOwnInitially, st
     await persist(null);
     setOwnOpen(false);
   });
-  return <SettingsCard icon={<Wallpaper size={16} />} title={stage ? "Wallpaper" : "Chat wallpaper"} description={stage ? undefined : "Applies to chats on this machine"}
+  const [dropBefore, dropAfter] = t("Drop an SVG or image, or {action}").split("{action}");
+  return <SettingsCard icon={<Wallpaper size={16} />} title={stage ? t("Wallpaper") : t("Chat wallpaper")} description={stage ? undefined : t("Applies to chats on this machine")}
     className="ct-wallpaper-picker" headerRight={!stage && source && <button type="button" disabled={busy || !ready}
       className="ct-settings-link" onClick={restoreTheme}>Use theme wallpaper</button>}>
     {stage && installed && <div className="ct-appearance-try__wallpaper-overlay">
@@ -151,7 +153,7 @@ function Picker({ theme, installed, peerId, ready, project, showOwnInitially, st
           <span className="ct-chat-wallpaper" aria-hidden="true"
             style={thumbnailStyle(theme, sample, themeIsLight, pattern.id === "dots" ? 20 : 180)} />
           {selected && mark}
-          <span className="ct-wallpaper-tile__label">{pattern.label}</span>
+          <span className="ct-wallpaper-tile__label">{t(pattern.label)}</span>
         </label>;
       })}
       <label className={hasOwnFile ? "ct-wallpaper-tile" : "ct-wallpaper-tile ct-wallpaper-tile--own"}
@@ -183,8 +185,16 @@ function Picker({ theme, installed, peerId, ready, project, showOwnInitially, st
               {asset && <span className="ct-chat-wallpaper" style={thumbnailStyle(theme, active, themeIsLight, 28, asset.url)} />}
             </span>
             <div className="min-w-0 flex-1">
-              <strong className="block truncate">{active.asset_label ?? "Uploaded wallpaper"}</strong>
-              <small>{asset ? formatBytes(asset.size) + " · " : ""}saved for this machine{active.background.pattern === "svg" && " · lines follow the colour below"}</small>
+              <strong className="block truncate">{active.asset_label ?? t("Uploaded wallpaper")}</strong>
+              <small>
+                {asset
+                  ? (active.background.pattern === "svg"
+                    ? t("{size} · saved for this machine · lines follow the colour below", { size: formatBytes(asset.size) })
+                    : t("{size} · saved for this machine", { size: formatBytes(asset.size) }))
+                  : (active.background.pattern === "svg"
+                    ? t("saved for this machine · lines follow the colour below")
+                    : t("saved for this machine"))}
+              </small>
             </div>
             <button type="button" className={UI_BUTTON.ghost} disabled={busy} onClick={() => pickerInput.current?.click()}>Replace</button>
             <button type="button" className={UI_BUTTON.ghost} disabled={busy} onClick={() => void run(async () => {
@@ -197,12 +207,12 @@ function Picker({ theme, installed, peerId, ready, project, showOwnInitially, st
             chooseOwn(event.dataTransfer.files[0]);
           }}>
             <Upload size={22} aria-hidden="true" />
-            <span>Drop an SVG or image, or <button type="button" disabled={busy} className="ct-wallpaper-link"
-              onClick={() => pickerInput.current?.click()}>choose a file</button></span>
+            <span>{dropBefore}<button type="button" disabled={busy} className="ct-wallpaper-link"
+              onClick={() => pickerInput.current?.click()}>choose a file</button>{dropAfter}</span>
             <small>SVG up to 64 KB, drawn with strokes · PNG, JPEG or WebP up to 2 MB</small>
           </div>}
           {error && <div className="ct-wallpaper-error" role="alert">
-            {error.file && <strong>{error.file} wasn’t used</strong>}
+            {error.file && <strong>{t("{file} wasn’t used", { file: error.file })}</strong>}
             <span>{error.reason}</span>
           </div>}
           {ask && <button type="button" className={UI_BUTTON.ghost} disabled={busy} onClick={ask}>Ask General for wallpaper</button>}
@@ -225,13 +235,13 @@ function Picker({ theme, installed, peerId, ready, project, showOwnInitially, st
                 onChange={event => setDescription(event.currentTarget.value)} />
               <button type="submit" disabled={busy || !description.trim()} className={UI_BUTTON.primary}>Ask General</button>
             </div>
-            <small>{request ? "General is drawing your wallpaper." : "General draws a seamless tile for this machine and applies it here. You can undo it from this page."}</small>
+            <small>{request ? t("General is drawing your wallpaper.") : t("General draws a seamless tile for this machine and applies it here. You can undo it from this page.")}</small>
           </form>)}
         </>}
         {(!showOwn || custom) && <WallpaperControls wallpaper={active} light={themeIsLight} disabled={!ready || busy}
           onDraft={draft} onChange={change} onReset={stage ? discard : () => change({ ...active, palette: undefined, fill: undefined, fill_strength: undefined,
             background: { pattern: active.background.pattern, icon: active.background.icon, svg: active.background.svg } })}
-          resetLabel={stage ? "Discard wallpaper changes" : undefined} />}
+          resetLabel={stage ? t("Discard wallpaper changes") : undefined} />}
         {showOwn && !custom && discard && <button type="button" className={UI_BUTTON.ghost} disabled={!ready} onClick={discard}>Discard wallpaper changes</button>}
         {error && !showOwn && <p className="ct-wallpaper-error" role="alert">{error.reason}</p>}
       </div>

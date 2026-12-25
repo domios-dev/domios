@@ -1,3 +1,4 @@
+import { t } from "../../i18n";
 export type ScheduleFreq = "daily" | "every-2" | "every-3" | "weekly" | "off";
 
 function pad2(n: number): string {
@@ -21,6 +22,12 @@ export function cronToSchedule(schedule: string): { freq: ScheduleFreq; time: st
 export function dreamScheduleLabel(schedule: string): string {
   const parsed = cronToSchedule(schedule);
   if (parsed.custom) return schedule;
-  const label = { daily: "Nightly", "every-2": "Every 2 nights", "every-3": "Every 3 nights", weekly: "Sundays", off: "Off" }[parsed.freq];
-  return `${label} at ${parsed.time}`;
+  const label = {
+    daily: t("Nightly"),
+    "every-2": t("Every 2 nights"),
+    "every-3": t("Every 3 nights"),
+    weekly: t("Sundays"),
+    off: t("Off"),
+  }[parsed.freq];
+  return t("{label} at {time}", { label, time: parsed.time });
 }

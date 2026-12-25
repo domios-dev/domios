@@ -3,6 +3,7 @@ import { flushSync } from "react-dom";
 import { ChevronDown } from "lucide-react";
 import { AnchoredPopover } from "../shared/AnchoredPopover";
 import { TAB_BAR_CONTROL_H } from "./tabBarConstants";
+import { t, tp } from "../../i18n";
 
 export const OVERFLOW_EXIT_HYSTERESIS_PX = 3;
 
@@ -182,7 +183,7 @@ export function TabHeaderOverflow({
 }) {
   const { chipsRef, inlineSlot, panelSlot, trigger, count, open, paneWidth, setExpanded } = useHeaderOverflow(isActive, isFocused);
   const panelId = useId();
-  const label = open ? "Hide tab details" : `Show all ${count} hidden details`;
+  const label = open ? t("Hide tab details") : tp("Show {count} hidden detail", "Show all {count} hidden details", count);
 
   return <>
     <div ref={inlineSlot} className="ct-tab-top-bar__bubbles flex min-w-0 flex-1"><div ref={chipsRef}>{children}</div></div>

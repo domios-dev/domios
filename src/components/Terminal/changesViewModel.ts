@@ -1,13 +1,14 @@
-import { fileDiffText, hunkHeader, timestampMs, type ChangesTurn, type FileDiffHunk, type RecordedFileChange } from "@codeterm/chat-core";
+import { msg } from "../../i18n";
+import { fileDiffText, hunkHeader, timestampMs, type ChangesTurn, type FileDiffHunk, type RecordedFileChange, t } from "@codeterm/chat-core";
 
 export type ChangesScope = "all" | { turnId: string };
 export type ChangeBarBlock = "add" | "del" | "none";
 
 export const CHANGE_STATUS: Record<RecordedFileChange["kind"], { glyph: string; label: string }> = {
-  add: { glyph: "A", label: "Added" },
-  modify: { glyph: "M", label: "Modified" },
-  delete: { glyph: "D", label: "Deleted" },
-  rename: { glyph: "R", label: "Renamed" },
+  add: { glyph: "A", label: msg("Added") },
+  modify: { glyph: "M", label: msg("Modified") },
+  delete: { glyph: "D", label: msg("Deleted") },
+  rename: { glyph: "R", label: msg("Renamed") },
 };
 
 export function changeKey(file: RecordedFileChange): string {
@@ -46,7 +47,7 @@ export function turnOptions(turns: readonly ChangesTurn[], formatTime: (ms: numb
   return turns.map((turn, index) => ({ turn, number: index + 1 })).filter(({ turn }) => turn.files.length > 0).reverse().map(({ turn, number }) => {
     const at = timestampMs(turn.at);
     const files = `${turn.files.length} ${turn.files.length === 1 ? "file" : "files"}`;
-    return { turnId: turn.turnId, number, label: `Turn ${number}`, detail: at == null ? files : `${formatTime(at)}, ${files}` };
+    return { turnId: turn.turnId, number, label: t("Turn {number}", { number }), detail: at == null ? files : `${formatTime(at)}, ${files}` };
   });
 }
 
@@ -69,6 +70,7 @@ export function fenced(body: string, language = ""): string {
 export function hunkReference(path: string, hunk: FileDiffHunk): string {
   const end = hunk.newStart + Math.max(0, hunk.newLines - 1);
   const lines = hunk.newLines > 1 ? `${hunk.newStart}-${end}` : `${hunk.newStart}`;
+  // i18n-ignore: diff hunk reference inserted into composer and sent to agent
   return `Recorded change in \`${path}:${lines}\`:\n${fenced([hunkHeader(hunk), ...hunk.lines].join("\n"), "diff")}`;
 }
 
@@ -85,7 +87,7 @@ export function hunkCounts(hunk: FileDiffHunk): { additions: number; deletions: 
 
 /** "diff · ChangesPanel.tsx +26 −4" */
 export function diffCapsuleLabel(path: string, counts: { additions: number; deletions: number }): string {
-  return `diff · ${baseName(path)} +${counts.additions} −${counts.deletions}`;
+  return t("diff · {baseName} +{additions} −{deletions}", { baseName: baseName(path), additions: counts.additions, deletions: counts.deletions });
 }
 
 /** What a diff capsule's file holds: the change summary, where the file lives now, and its recorded diff. */
@@ -101,6 +103,8 @@ export function changeReference(path: string, file: RecordedFileChange, maxHunks
   const headers = file.diffs.flatMap((diff) => diff.hunks).map(hunkHeader);
   const listed = headers.slice(0, maxHunks).join(", ");
   const more = headers.length > maxHunks ? ` and ${headers.length - maxHunks} more` : "";
+  // i18n-ignore: change reference string sent to agent
   const status = CHANGE_STATUS[file.kind].label.toLowerCase();
+  // i18n-ignore: change reference string sent to agent
   return `Recorded change in \`${path}\` (${status}, +${file.additions} -${file.deletions}${listed ? `; ${listed}${more}` : ""})`;
 }

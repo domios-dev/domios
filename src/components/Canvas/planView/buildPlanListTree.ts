@@ -8,6 +8,7 @@ import type { Milestone, TaskStatus } from "../types";
 import { canonicalTaskStatusLabel } from "./taskStatusLabel";
 import { competitionForTask } from "./competitionForTask";
 import { loopForTask } from "./loopForTask";
+import { t } from "../../../i18n";
 import { deriveWorkingOnRow } from "./workingOnRow";
 import type { CompetitionForTaskResult } from "./competitionForTask";
 import type { LoopForTaskResult } from "./loopForTask";
@@ -70,7 +71,7 @@ function sectionTitle(task: Task, sectionById: ReadonlyMap<string, string>): str
     const title = sectionById.get(sid.trim());
     if (title) return title;
   }
-  return "Unsectioned";
+  return t("Unsectioned");
 }
 
 function taskKind(task: Task, taskIds: ReadonlySet<string>): "task" | "subtask" {
@@ -120,15 +121,15 @@ export function buildPlanListRows(
   const tabs = opts.tabs ?? {};
   const rows: PlanListRow[] = [];
   const exclusiveTabTasks = resolvePlanExclusiveTabTasks(plan);
-  const taskIds = new Set(plan.tasks.map((t) => t.id));
+  const taskIds = new Set(plan.tasks.map((task) => task.id));
   const sectionById = new Map(flattenSections(plan.sections).map((s) => [s.id, s.title]));
   const taskRows = plan.tasks.map((task) => buildTaskRow(task, plan, tabs, exclusiveTabTasks, sectionById, taskIds));
   const groups: Array<{ id: string; title: string; statuses: TaskStatus[] }> = [
-    { id: "active", title: "In progress + review", statuses: ["in_progress", "in_review"] },
-    { id: "blocked", title: "Blocked", statuses: ["blocked"] },
-    { id: "pending", title: "Pending", statuses: ["pending", "paused"] },
-    { id: "done", title: "Done", statuses: ["done"] },
-    { id: "cancelled", title: "Cancelled", statuses: ["cancelled"] },
+    { id: "active", title: t("In progress + review"), statuses: ["in_progress", "in_review"] },
+    { id: "blocked", title: t("Blocked"), statuses: ["blocked"] },
+    { id: "pending", title: t("Pending"), statuses: ["pending", "paused"] },
+    { id: "done", title: t("Done"), statuses: ["done"] },
+    { id: "cancelled", title: t("Cancelled"), statuses: ["cancelled"] },
   ];
 
   for (const group of groups) {

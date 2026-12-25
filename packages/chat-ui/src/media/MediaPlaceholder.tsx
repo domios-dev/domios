@@ -1,5 +1,6 @@
 import { useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { ImageOff } from "lucide-react";
+import { t } from "@codeterm/chat-core";
 import { DeferredLoader } from "../DeferredLoader";
 import "./mediaPlaceholder.css";
 
@@ -61,7 +62,7 @@ export function MediaLoading({ label, onShown, leaving = false }: { label?: stri
     <DeferredLoader
       state="present"
       role={announced ? "status" : undefined}
-      aria-label={announced ? `Loading ${label}` : undefined}
+      aria-label={announced && label ? t("Loading {label}", { label }) : undefined}
       aria-hidden={announced ? undefined : true}
       className="ct-media-loading"
       onAnimationStart={(event) => { if (event.target === event.currentTarget) onShown?.(); }}
@@ -81,9 +82,9 @@ export function MediaUnavailable({ name, kind = "Image", reason, title, children
   style?: CSSProperties;
 }) {
   return (
-    <span role="status" aria-label={`${name} not available`} title={title ?? reason} className="ct-media-unavailable" style={style}>
+    <span role="status" aria-label={t("{name} not available", { name })} title={title ?? reason} className="ct-media-unavailable" style={style}>
       <ImageOff size={18} aria-hidden className="shrink-0 opacity-70" />
-      <span style={{ color: "var(--ct-fg)" }}>{kind} not available</span>
+      <span style={{ color: "var(--ct-fg)" }}>{kind === "Video" ? t("Video not available") : kind === "Comparison" ? t("Comparison not available") : t("Image not available")}</span>
       {reason && <span role="alert" className="ct-media-unavailable__reason">{reason}</span>}
       {children}
     </span>

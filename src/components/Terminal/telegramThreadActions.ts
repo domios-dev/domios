@@ -1,3 +1,4 @@
+import { msg } from "../../i18n";
 import { orchestrationTransport } from "../../lib/transport/orchestrationRuntime";
 
 export type TelegramTopicsState = "available" | "unavailable" | "unknown";
@@ -17,10 +18,10 @@ interface WireThreadState {
 }
 
 export const TELEGRAM_THREAD_LABELS = {
-  open: "Attach Telegram",
-  close: "Detach Telegram",
-  bridgeOff: "Start the Telegram bridge to open a thread.",
-  topicsDisabled: "Enable topics for the bot in BotFather to talk to agents in threads.",
+  open: msg("Attach Telegram"),
+  close: msg("Detach Telegram"),
+  bridgeOff: msg("Start the Telegram bridge to open a thread."),
+  topicsDisabled: msg("Enable topics for the bot in BotFather to talk to agents in threads."),
 } as const;
 
 export function telegramThreadMenuState(wire: WireThreadState | null | undefined): TelegramThreadMenuState {

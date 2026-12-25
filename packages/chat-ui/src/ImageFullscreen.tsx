@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { msg, t } from "@codeterm/chat-core";
 import { ChevronLeft, ChevronRight, Download, FolderOpen, Image as ImageIcon, Link2, X } from "lucide-react";
 import { ZoomCanvas } from "./ZoomCanvas";
 import { useImageCanvasGallery } from "./useImageCanvasGallery";
@@ -23,7 +24,7 @@ export function revealLocalFile(path: string) {
   void openLocalArtifact(path).catch(() => undefined);
 }
 
-export const REVEAL_UNAVAILABLE = "Revealing files is available only in the desktop app";
+export const REVEAL_UNAVAILABLE = msg("Revealing files is available only in the desktop app");
 
 function triggerDownload(href: string, name: string) {
   const link = document.createElement("a");
@@ -86,29 +87,29 @@ export function ImageFullscreen({ image, images, anchorRef, onClose, onImageErro
   const menuItems: ChatCardMenuItem[] = [];
   if (canOverpaint) {
     menuItems.push({
-      label: "Overpaint",
-      ariaLabel: `Overpaint ${selected.name}`,
+      label: t("Overpaint"),
+      ariaLabel: t("Overpaint {name}", { name: selected.name }),
       icon: <OverpaintGlyph size={14} />,
       onSelect: triggerOverpaint,
     });
   }
   if (path && !selected.error) {
     menuItems.push({
-      label: "Reveal in file manager",
-      ariaLabel: `Reveal ${selected.name}`,
+      label: t("Reveal in file manager"),
+      ariaLabel: t("Reveal {name}", { name: selected.name }),
       icon: <FolderOpen size={14} aria-hidden />,
       disabled: !canReveal,
-      title: canReveal ? "Reveal in file manager" : REVEAL_UNAVAILABLE,
+      title: canReveal ? t("Reveal in file manager") : t(REVEAL_UNAVAILABLE),
       onSelect: () => revealLocalFile(path),
     });
   }
   if (selected.src && !selected.error) {
     menuItems.push({
-      label: saveStatus === "saving" ? "Saving…" : "Save",
-      ariaLabel: `Save ${selected.name}`,
+      label: saveStatus === "saving" ? t("Saving…") : t("Save"),
+      ariaLabel: t("Save {name}", { name: selected.name }),
       icon: <Download size={14} aria-hidden />,
       disabled: saveStatus === "saving",
-      title: `Save ${selected.name}`,
+      title: t("Save {name}", { name: selected.name }),
       onSelect: () => {
         if (path) void save(path, selected.name);
         else triggerDownload(selected.src, selected.name);
@@ -117,14 +118,14 @@ export function ImageFullscreen({ image, images, anchorRef, onClose, onImageErro
   }
   if (path) {
     menuItems.push({
-      label: "Copy path",
+      label: t("Copy path"),
       icon: <Link2 size={14} aria-hidden />,
       onSelect: () => copyPlainText(path),
     });
   }
 
   return (
-    <FullscreenOverlay panelRef={panelRef} variant="lightbox" closeButton={false} label={`Image ${selected.name}`} onClose={onClose} returnFocusRef={anchorRef}>
+    <FullscreenOverlay panelRef={panelRef} variant="lightbox" closeButton={false} label={t("Image {name}", { name: selected.name })} onClose={onClose} returnFocusRef={anchorRef}>
       <div className="flex min-h-0 flex-1 flex-col">
         <ZoomCanvas
           bounds={layout.bounds}
@@ -142,7 +143,7 @@ export function ImageFullscreen({ image, images, anchorRef, onClose, onImageErro
                 <div className="ct-lightbox-cluster">
                   <div className="ct-glass-pill ct-glass-pill--title">
                     <ImageIcon size={14} aria-hidden className="shrink-0 opacity-75" />
-                    <span title={path} aria-label={`Image ${selected.name}`} className="min-w-0 truncate font-medium">
+                    <span title={path} aria-label={t("Image {name}", { name: selected.name })} className="min-w-0 truncate font-medium">
                       {selected.name}
                     </span>
                   </div>
@@ -170,7 +171,7 @@ export function ImageFullscreen({ image, images, anchorRef, onClose, onImageErro
                     <button
                       type="button"
                       className="ct-glass-pill ct-overpaint-fullscreen-btn"
-                      aria-label={`Overpaint ${selected.name}`}
+                      aria-label={t("Overpaint {name}", { name: selected.name })}
                       title="Overpaint (D)"
                       onClick={triggerOverpaint}
                     >
@@ -181,7 +182,7 @@ export function ImageFullscreen({ image, images, anchorRef, onClose, onImageErro
                   <div className="ct-glass-pill ct-glass-toolbar">{controls}</div>
                   {menuItems.length > 0 && (
                     <div className="ct-glass-menu-circle">
-                      <ChatCardMenu label={`Actions for ${selected.name}`} items={menuItems} fallback />
+                      <ChatCardMenu label={t("Actions for {name}", { name: selected.name })} items={menuItems} fallback />
                     </div>
                   )}
                   <button type="button" className="ct-glass-circle" onClick={onClose} aria-label="Close image" title="Close">
@@ -204,7 +205,7 @@ export function ImageFullscreen({ image, images, anchorRef, onClose, onImageErro
               key={index}
               type="button"
               data-zoom-target={index}
-              aria-label={`View ${item.name}`}
+              aria-label={t("View {name}", { name: item.name })}
               className="focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--ct-accent)]"
               style={{
                 position: "absolute",
@@ -219,9 +220,9 @@ export function ImageFullscreen({ image, images, anchorRef, onClose, onImageErro
               onClick={() => select(index)}
             >
               {item.pending ? (
-                <DeferredLoader state="present" role="status" aria-label={`Loading ${item.name}`}>Loading…</DeferredLoader>
+                <DeferredLoader state="present" role="status" aria-label={t("Loading {name}", { name: item.name })}>Loading…</DeferredLoader>
               ) : item.error ? (
-                <span role="status" aria-label={`${item.name} not available`} className="flex h-full w-full items-center justify-center rounded-xl border border-[var(--ct-border)] bg-[var(--ct-surface)] p-4 text-lg">
+                <span role="status" aria-label={t("{name} not available", { name: item.name })} className="flex h-full w-full items-center justify-center rounded-xl border border-[var(--ct-border)] bg-[var(--ct-surface)] p-4 text-lg">
                   Image not available
                 </span>
               ) : (

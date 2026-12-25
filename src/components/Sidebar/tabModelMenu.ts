@@ -5,6 +5,7 @@ import { tabActivity } from "../../lib/tabActivity";
 import { supportsLiveModelSwitch } from "../../lib/modelSwitch";
 import type { ModelInfo, ProviderDescriptor, Tab, TabStatus } from "../../lib/types";
 import { getTabModelApi } from "./tabModelApi";
+import { t } from "../../i18n";
 
 export interface TabModelMenuView {
   /** Provider-published catalog, in descriptor order. */
@@ -60,7 +61,7 @@ export function tabModelMenuView(
 /** Accessible name of the entry that opens the picker, derived from the
  *  descriptor so a renamed model renames the control. */
 export function tabModelEntryLabel(view: TabModelMenuView): string {
-  return view.currentModel ? `Model: ${view.currentModel.display_name}` : "Model";
+  return view.currentModel ? t("Model: {display_name}", { display_name: view.currentModel.display_name }) : t("Model");
 }
 
 export async function switchTabModel(view: TabModelMenuView, modelId: string): Promise<void> {

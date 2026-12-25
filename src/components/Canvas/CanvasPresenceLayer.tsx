@@ -5,6 +5,7 @@ import { livePresencePins } from "./presencePinUnit";
 import { usePresenceGlide } from "./presenceGlide";
 import { shouldRevealPresenceDetails } from "./presenceReveal";
 import { atLeast } from "./worlds";
+import { t } from "../../i18n";
 
 export interface CanvasPresenceLayerProps {
   overlays: readonly PresenceOverlay[];
@@ -16,7 +17,9 @@ const FLOAT_X = 32;
 const FLOAT_Y = -28;
 
 function rosterTitle(overlay: PresenceOverlay): string {
-  return `Working: ${overlay.agents.map((a) => a.label + (a.role ? ` (${a.role})` : "")).join(", ")}`;
+  return t("Working: {agents}", {
+    agents: overlay.agents.map((a) => a.label + (a.role ? ` (${a.role})` : "")).join(", "),
+  });
 }
 
 function PresencePin({

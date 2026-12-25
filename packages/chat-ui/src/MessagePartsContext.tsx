@@ -1,4 +1,5 @@
 import { createContext, useContext, type ComponentProps } from "react";
+import { t } from "@codeterm/chat-core";
 
 export interface MessagePartsSelection {
   selected?: (id: string) => boolean;
@@ -30,7 +31,7 @@ export function MessagePartView({ node: _node, ...props }: ComponentProps<"div">
   const part = typeof id === "string" && selection ? { selection, id } : null;
   const selected = part?.selection.selected?.(part.id);
   const attributes = part ? {
-    role: "group", "aria-label": "Message part", tabIndex: part.selection.cursor?.(part.id) ? 0 : -1,
+    role: "group", "aria-label": t("Message part"), tabIndex: part.selection.cursor?.(part.id) ? 0 : -1,
     "data-selected": selected || undefined, "data-preview": part.selection.preview === part.id || undefined,
   } : {};
   return <div {...props} {...attributes}>

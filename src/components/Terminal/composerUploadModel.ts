@@ -1,7 +1,8 @@
-import { VIDEO_SNIFF_BYTES, attachmentKindForUpload, attachmentKindForPath, validateAttachment } from "@codeterm/chat-core";
+import { MAX_VIDEO_BYTES, VIDEO_SNIFF_BYTES, attachmentKindForUpload, attachmentKindForPath, validateAttachment } from "@codeterm/chat-core";
 import { createAttachmentUploads, type AttachmentUpload } from "./attachmentUploadModel";
 import { addCapsule, capsuleSpans, type CapsuleRegistry, type ComposerCapsule } from "./composerCapsules";
 import { identifyOpaqueImage, imageUploadName } from "./composerTransferModel";
+import { t } from "../../i18n";
 
 export interface ComposerUpload extends AttachmentUpload { label: string }
 
@@ -14,7 +15,16 @@ export async function validatedStore(store: (blob: Blob, name: string) => Promis
   const kind = attachmentKindForUpload({ name, mime: blob.type });
   const head = kind === "video" ? new Uint8Array(await blob.slice(0, VIDEO_SNIFF_BYTES).arrayBuffer()) : undefined;
   const verdict = validateAttachment({ kind, size: blob.size, head });
-  if (!verdict.ok) throw new Error(verdict.error);
+  if (!verdict.ok) {
+    throw new Error(
+      blob.size > MAX_VIDEO_BYTES
+        ? t("Video is {size} MB; the limit is {limit} MB", {
+          size: Math.ceil(blob.size / (1024 * 1024)),
+          limit: MAX_VIDEO_BYTES / (1024 * 1024),
+        })
+        : t("Unsupported video format; use MP4, MOV or WebM"),
+    );
+  }
   const image = isOpaque(blob, name) ? await identifyOpaqueImage(new File([blob], name)) : null;
   return image ? store(image, image.name) : store(blob, imageUploadName(name, blob.type));
 }
@@ -27,7 +37,7 @@ function isOpaque(blob: Blob, name: string): boolean {
 export function interruptedUploads(registry: CapsuleRegistry, live: readonly ComposerUpload[]): ComposerUpload[] {
   return Object.values(registry).flatMap(({ label, uploadId, displayName }) => uploadId === undefined || uploadId >= 0 || live.some(item => item.id === uploadId)
     ? [] : [{ id: uploadId, label, name: displayName ?? label, blob: new Blob(), state: "failed" as const,
-      failure: { message: "Upload was interrupted. Remove it and attach the file again.", retryable: false } }]);
+      failure: { message: t("Upload was interrupted. Remove it and attach the file again."), retryable: false } }]);
 }
 
 export function createComposerUploads(deps: {

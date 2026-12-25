@@ -13,6 +13,7 @@ import type { CatalogEntry } from "./pluginCatalog";
 import { capabilityKeys } from "./pluginCatalog";
 import { pluginCapabilityLabel } from "./CapabilityChip";
 import type { ChannelRecord } from "./types";
+import { msg, t, tp } from "../../i18n";
 
 export type StoreSection = "apps" | "teams" | "plugins";
 export type AppsFilter = "all" | "running" | "general" | "teams" | "agents";
@@ -26,22 +27,22 @@ export const PROTECTED_CHANNELS = new Set([CORE_CHANNEL, PLUGINS_CHANNEL]);
 export function sectionTitle(section: StoreSection): string {
   switch (section) {
     case "apps":
-      return "Apps";
+      return t("Apps");
     case "teams":
-      return "Teams";
+      return t("Teams");
     case "plugins":
-      return "Plugins";
+      return t("Plugins");
   }
 }
 
 export function sectionSearchPlaceholder(section: StoreSection): string {
   switch (section) {
     case "apps":
-      return "Search apps…";
+      return t("Search apps…");
     case "teams":
-      return "Search teams…";
+      return t("Search teams…");
     case "plugins":
-      return "Search plugins…";
+      return t("Search plugins…");
   }
 }
 
@@ -50,10 +51,11 @@ export function isOfficialPlugin(entry: CatalogEntry): boolean {
 }
 
 export function pluginPublisherName(entry: CatalogEntry): string {
+  // i18n-ignore: Domios product brand name
   if (isOfficialPlugin(entry)) return "Domios";
-  if (entry.dev) return "Workspace";
+  if (entry.dev) return t("Workspace");
   if (entry.channel) return entry.channel;
-  return "Community";
+  return t("Community");
 }
 
 export function pluginVersionText(entry: CatalogEntry, updateAvailable = entry.updateAvailable): string {
@@ -68,43 +70,43 @@ export function pluginAddsSummary(entry: CatalogEntry): string | null {
   const keys = capabilityKeys(entry.capabilities);
   if (keys.length === 0) return null;
   const labels = keys.slice(0, 3).map((key) => pluginCapabilityLabel(key));
-  return `Adds: ${labels.join(", ")}`;
+  return t("Adds: {items}", { items: labels.join(", ") });
 }
 
 const PLUGIN_SUMMARY_FALLBACKS: Readonly<Record<string, string>> = {
-  claude: "Run Anthropic's Claude Code agent in any tab.",
-  codex: "Run OpenAI's Codex agent in any tab.",
-  cursor: "Run Cursor's coding agent in any tab.",
-  opencode: "Run OpenCode's open-source agent in any tab.",
-  acp: "Connect external agents over the Agent Client Protocol.",
-  aider: "Run Aider's terminal pair-programming agent.",
-  grok: "Run xAI's Grok agent in any tab.",
-  browser: "Agent-driven Chromium tab you can watch and steer live.",
-  analytics: "Token totals, trends, and tab counts across your workspace.",
-  "chat-preprocessor": "Send-time prompt presets that enrich messages before dispatch.",
-  transcriber: "Dictate into the composer and transcribe voice notes on this machine.",
-  bitwarden: "Use your Bitwarden vault as Domios's default secret store.",
-  git: "Live branch status, diffs, and worktree checks.",
-  lark: "Voice input and local dictation trigger for agent tabs.",
-  pebble: "Connect Pebble tasks and updates directly to your teams.",
-  telegram: "Route Domios notifications and replies through Telegram.",
-  "telegram-client": "Route Domios notifications and replies through Telegram.",
-  linear: "Sync team issues and PR links directly into plans.",
+  claude: msg("Run Anthropic's Claude Code agent in any tab."),
+  codex: msg("Run OpenAI's Codex agent in any tab."),
+  cursor: msg("Run Cursor's coding agent in any tab."),
+  opencode: msg("Run OpenCode's open-source agent in any tab."),
+  acp: msg("Connect external agents over the Agent Client Protocol."),
+  aider: msg("Run Aider's terminal pair-programming agent."),
+  grok: msg("Run xAI's Grok agent in any tab."),
+  browser: msg("Agent-driven Chromium tab you can watch and steer live."),
+  analytics: msg("Token totals, trends, and tab counts across your workspace."),
+  "chat-preprocessor": msg("Send-time prompt presets that enrich messages before dispatch."),
+  transcriber: msg("Dictate into the composer and transcribe voice notes on this machine."),
+  bitwarden: msg("Use your Bitwarden vault as Domios's default secret store."),
+  git: msg("Live branch status, diffs, and worktree checks."),
+  lark: msg("Voice input and local dictation trigger for agent tabs."),
+  pebble: msg("Connect Pebble tasks and updates directly to your teams."),
+  telegram: msg("Route Domios notifications and replies through Telegram."),
+  "telegram-client": msg("Route Domios notifications and replies through Telegram."),
+  linear: msg("Sync team issues and PR links directly into plans."),
 };
 
 const PLUGIN_SUMMARY_OVERRIDES: Readonly<Record<string, string>> = {
-  transcriber: "Dictate into the composer and transcribe voice notes on this machine.",
+  transcriber: msg("Dictate into the composer and transcribe voice notes on this machine."),
 };
 
 const TEMPLATE_SUMMARY_OVERRIDES: Readonly<Record<string, string>> = {
-  default: "Orchestrator and Planner, with built-in workers ready on demand.",
-  "default team": "Orchestrator and Planner, with built-in workers ready on demand.",
-  "design-studio": "Designs a screen, flow, or launch asset set on your own design system.",
-  "design studio": "Designs a screen, flow, or launch asset set on your own design system.",
-  "marketing-studio": "Launches and grows a developer product with positioning and a dated plan.",
-  "marketing studio": "Launches and grows a developer product with positioning and a dated plan.",
-  "video-studio": "Builds an HTML product video frame by frame from the real app.",
-  "video studio": "Builds an HTML product video frame by frame from the real app.",
+  default: msg("Orchestrator and Planner, with built-in workers ready on demand."),
+  "default team": msg("Orchestrator and Planner, with built-in workers ready on demand."),
+  "design-studio": msg("Designs a screen, flow, or launch asset set on your own design system."),
+  "design studio": msg("Designs a screen, flow, or launch asset set on your own design system."),
+  "marketing-studio": msg("Launches and grows a developer product with positioning and a dated plan."),
+  "marketing studio": msg("Launches and grows a developer product with positioning and a dated plan."),
+  "video-studio": msg("Builds an HTML product video frame by frame from the real app."),
+  "video studio": msg("Builds an HTML product video frame by frame from the real app."),
 };
 
 export const MONOCHROME_BRAND_PLUGIN_IDS = new Set([
@@ -306,15 +308,15 @@ export function summarizeStoreText(raw: string | null | undefined, maxLength = M
 
 function capabilitySummaryFallback(entry: CatalogEntry): string {
   const caps = entry.capabilities ?? {};
-  if (caps.agent_provider) return "Run this AI agent harness inside Domios tabs.";
-  if (caps.secret_backend) return "Connect an external secret vault to Domios.";
-  if (caps.transcriber) return "Transcribe voice notes and live dictation.";
-  if (caps.local_recording_trigger) return "Trigger local microphone recording for agent tabs.";
-  if (caps.chat_preprocessor) return "Transform and enrich outgoing chat messages.";
-  if (caps.chat_backend) return "Drive a dedicated chat tab inside Domios.";
-  if (caps.glance_view) return "Add a quick-glance status panel in Domios.";
-  if (caps.view) return "Add an interactive tool panel inside Domios.";
-  return "Extend Domios with additional capabilities.";
+  if (caps.agent_provider) return t("Run this AI agent harness inside Domios tabs.");
+  if (caps.secret_backend) return t("Connect an external secret vault to Domios.");
+  if (caps.transcriber) return t("Transcribe voice notes and live dictation.");
+  if (caps.local_recording_trigger) return t("Trigger local microphone recording for agent tabs.");
+  if (caps.chat_preprocessor) return t("Transform and enrich outgoing chat messages.");
+  if (caps.chat_backend) return t("Drive a dedicated chat tab inside Domios.");
+  if (caps.glance_view) return t("Add a quick-glance status panel in Domios.");
+  if (caps.view) return t("Add an interactive tool panel inside Domios.");
+  return t("Extend Domios with additional capabilities.");
 }
 
 const MAX_SUMMARY_LENGTH = 90;
@@ -322,9 +324,9 @@ const MAX_SUMMARY_LENGTH = 90;
 export function pluginDescription(entry: CatalogEntry): string {
   const idKey = entry.id.toLowerCase();
   if (PLUGIN_SUMMARY_OVERRIDES[idKey]) {
-    return PLUGIN_SUMMARY_OVERRIDES[idKey];
+    return t(PLUGIN_SUMMARY_OVERRIDES[idKey]);
   }
-  const known = PLUGIN_SUMMARY_FALLBACKS[idKey];
+  const known = PLUGIN_SUMMARY_FALLBACKS[idKey] ? t(PLUGIN_SUMMARY_FALLBACKS[idKey]) : undefined;
   const raw = entry.pitch?.trim() || entry.description?.trim() || "";
   if (!raw) {
     return known ?? capabilitySummaryFallback(entry);
@@ -346,10 +348,10 @@ export function pluginDescription(entry: CatalogEntry): string {
 
 export function templateSummaryText(template: Pick<TemplateSummary, "name" | "description">, displayTitle?: string): string {
   const byName = TEMPLATE_SUMMARY_OVERRIDES[template.name.trim().toLowerCase()];
-  if (byName) return byName;
+  if (byName) return t(byName);
   if (displayTitle) {
     const byTitle = TEMPLATE_SUMMARY_OVERRIDES[displayTitle.trim().toLowerCase()];
-    if (byTitle) return byTitle;
+    if (byTitle) return t(byTitle);
   }
   return summarizeStoreText(template.description, MAX_SUMMARY_LENGTH);
 }
@@ -357,12 +359,13 @@ export function templateSummaryText(template: Pick<TemplateSummary, "name" | "de
 export function pluginOverviewDescription(entry: CatalogEntry): string {
   const idKey = entry.id.toLowerCase();
   if (PLUGIN_SUMMARY_OVERRIDES[idKey]) {
-    return PLUGIN_SUMMARY_OVERRIDES[idKey];
+    return t(PLUGIN_SUMMARY_OVERRIDES[idKey]);
   }
   const raw = entry.description?.trim() || entry.pitch?.trim() || "";
   const sanitized = sanitizeStoreCopy(raw);
   if (sanitized) return sanitized;
-  return PLUGIN_SUMMARY_FALLBACKS[idKey] ?? capabilitySummaryFallback(entry);
+  const fallback = PLUGIN_SUMMARY_FALLBACKS[idKey];
+  return fallback ? t(fallback) : capabilitySummaryFallback(entry);
 }
 
 export function selectFeaturedPlugins(
@@ -419,11 +422,11 @@ export function isAgentHarnessPlugin(entry: CatalogEntry): boolean {
 type CapabilityCategoryKey = "browsing" | "voice" | "integrations" | "insights" | "chat";
 
 const CAPABILITY_GROUP_ORDER: ReadonlyArray<{ key: CapabilityCategoryKey; label: string }> = [
-  { key: "browsing", label: "Browsing and testing" },
-  { key: "voice", label: "Voice" },
-  { key: "integrations", label: "Integrations" },
-  { key: "insights", label: "Insights" },
-  { key: "chat", label: "Chat" },
+  { key: "browsing", label: msg("Browsing and testing") },
+  { key: "voice", label: msg("Voice") },
+  { key: "integrations", label: msg("Integrations") },
+  { key: "insights", label: msg("Insights") },
+  { key: "chat", label: msg("Chat") },
 ];
 
 export function pluginCapabilityCategory(entry: CatalogEntry): CapabilityCategoryKey {
@@ -454,7 +457,7 @@ export function groupPluginsByCapability(
   for (const def of CAPABILITY_GROUP_ORDER) {
     const list = buckets.get(def.key);
     if (list && list.length > 0) {
-      result.push({ key: def.key, label: def.label, entries: list });
+      result.push({ key: def.key, label: t(def.label), entries: list });
     }
   }
   return result;
@@ -702,7 +705,7 @@ function resolveAppOwner(
     return {
       ownerKind: "general",
       ownerId: "general",
-      ownerName: "General",
+      ownerName: t("General"),
       teamId: null,
       ownerTabId: null,
       agentType: null,
@@ -727,7 +730,7 @@ function resolveAppOwner(
   return {
     ownerKind: "general",
     ownerId: "general",
-    ownerName: "General",
+    ownerName: t("General"),
     teamId: null,
     ownerTabId: null,
     agentType: null,
@@ -828,7 +831,7 @@ export function buildStoreAppItems(
       id: savedApp.id || savedApp.slug || `${savedWorkspaceId}:${savedApp.title}`,
       key: savedApp.slug ? `saved:${savedApp.slug}` : `saved:${savedApp.id}`,
       title: latest?.title || savedApp.title,
-      description: sanitizeStoreCopy(latest?.description?.trim() || savedApp.description?.trim()) || "Saved workspace app.",
+      description: sanitizeStoreCopy(latest?.description?.trim() || savedApp.description?.trim()) || t("Saved workspace app."),
       icon: latest?.icon ?? savedApp.icon ?? null,
       workspaceId: savedWorkspaceId,
       slug: savedApp.slug,
@@ -873,7 +876,7 @@ export function buildStoreAppItems(
       id: latest.app_id,
       key,
       title: latest.title,
-      description: sanitizeStoreCopy(latest.description?.trim()) || "Running workspace app.",
+      description: sanitizeStoreCopy(latest.description?.trim()) || t("Running workspace app."),
       icon: latest.icon ?? null,
       workspaceId: latest.workspace_id,
       slug: latest.slug ?? null,
@@ -951,7 +954,7 @@ export function formatInstanceStartTime(createdAt: number): string {
   if (Number.isNaN(date.getTime())) return "";
   const hh = String(date.getHours()).padStart(2, "0");
   const mm = String(date.getMinutes()).padStart(2, "0");
-  return `started ${hh}:${mm}`;
+  return t("started {time}", { time: `${hh}:${mm}` });
 }
 
 export function disambiguateInstanceOwnerNames(
@@ -1005,7 +1008,7 @@ export function filterAndGroupStoreApps(
   return [...groups.values()]
     .map((group) => ({
       ...group,
-      countLabel: `${group.items.length} ${group.items.length === 1 ? "app" : "apps"}`,
+      countLabel: tp("{count} app", "{count} apps", group.items.length, { count: group.items.length }),
     }))
     .sort((a, b) => {
       if (kindOrder[a.kind] !== kindOrder[b.kind]) return kindOrder[a.kind] - kindOrder[b.kind];
@@ -1064,24 +1067,28 @@ export function buildLiveTeamModels(
       if (label && !roleParts.includes(label)) roleParts.push(label);
     }
     if (workers.length > 0) {
-      roleParts.push(`${workers.length} ${workers.length === 1 ? "worker" : "workers"}`);
+      roleParts.push(tp("{count} worker", "{count} workers", workers.length, { count: workers.length }));
     }
     if (roleParts.length === 0) {
-      roleParts.push(teamTabs.length > 0 ? `${teamTabs.length} ${teamTabs.length === 1 ? "member" : "members"}` : "No active members");
+      roleParts.push(
+        teamTabs.length > 0
+          ? tp("{count} member", "{count} members", teamTabs.length, { count: teamTabs.length })
+          : t("No active members"),
+      );
     }
 
     const apps = [...(appsByTeam.get(team.id) ?? [])];
     const appCount = apps.length;
     const metaParts = [roleParts.join(", ")];
-    if (appCount > 0) metaParts.push(`${appCount} ${appCount === 1 ? "app" : "apps"}`);
+    if (appCount > 0) metaParts.push(tp("{count} app", "{count} apps", appCount, { count: appCount }));
 
     const workspace = workspacesById.get(team.workspace_id);
-    const workspaceName = workspace?.name?.trim() || "Workspace";
+    const workspaceName = workspace?.name?.trim() || t("Workspace");
     const anchorTab = managers[0] ?? teamTabs[0] ?? null;
     const members: LiveTeamMember[] = teamTabs.map((tab) => ({
       tabId: tab.id,
       title: tab.title.trim() || tab.id,
-      role: formatTeamRoleLabel(tab.role_profile || tab.role) || "Agent",
+      role: formatTeamRoleLabel(tab.role_profile || tab.role) || t("Agent"),
       agentType: tab.agent_type ?? null,
     }));
 
@@ -1089,7 +1096,7 @@ export function buildLiveTeamModels(
 
     return {
       id: team.id,
-      name: team.name?.trim() || "Team",
+      name: team.name?.trim() || t("Team"),
       workspaceId: team.workspace_id,
       workspaceName,
       status: running ? "running" : "idle",
@@ -1107,13 +1114,14 @@ export function buildLiveTeamModels(
 export function templateCardMeta(template: TemplateSummary): string {
   const parts: string[] = [];
   if (template.workers > 0) {
-    parts.push(`${template.workers} ${template.workers === 1 ? "worker" : "workers"}`);
+    parts.push(tp("{count} worker", "{count} workers", template.workers, { count: template.workers }));
   }
   if ((template.skills ?? 0) > 0) {
-    parts.push(`${template.skills} ${template.skills === 1 ? "skill" : "skills"}`);
+    const count = template.skills ?? 0;
+    parts.push(tp("{count} skill", "{count} skills", count, { count }));
   }
   if (parts.length === 0) {
-    parts.push(template.provenance === "builtin" ? "Built-in template" : `v${template.version}`);
+    parts.push(template.provenance === "builtin" ? t("Built-in template") : `v${template.version}`);
   }
   return parts.join(" · ");
 }

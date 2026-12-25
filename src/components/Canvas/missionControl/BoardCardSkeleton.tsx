@@ -1,10 +1,11 @@
 import type { ReactNode } from "react";
 import { Skeleton, SkeletonBlock } from "../../shared/Skeleton";
 import { BoardPanel } from "./BoardPanel";
+import { t } from "../../../i18n";
 
 export function BoardCardSkeleton({ title, testId }: { title: string; testId: string }) {
   return <BoardPanel title={title} testId={testId}>
-    <div role="status" aria-label={`Loading ${title}`} aria-busy="true">
+    <div role="status" aria-label={t("Loading {title}", { title })} aria-busy="true">
       <Skeleton className="flex flex-col gap-3 p-4">
         <SkeletonBlock width="55%" height={28} />
         <SkeletonBlock width="90%" height={12} />

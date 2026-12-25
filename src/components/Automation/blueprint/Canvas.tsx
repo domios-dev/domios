@@ -10,6 +10,7 @@ import { ROW_HEIGHT, type BlueprintLayout, type LaidOutBlueprintNode } from "./l
 import { pinValue, portName, wireValue } from "./pinValues";
 import { ValuePopover, VALUE_POPOVER_CLASS, type ValueProbe } from "./ValuePopover";
 import { useAutomationViewport, type AutomationCamera } from "./viewport";
+import { t } from "../../../i18n";
 
 /** Pointer focus must not pan the camera, or the release lands on a different node than the press. */
 function keyboardFocus(element: HTMLElement): boolean {
@@ -75,7 +76,7 @@ export function BlueprintCanvas({ layout, label, selected, camera, onSelect, onO
       className="bp-canvas relative min-h-[14rem] min-w-0 flex-1 touch-none overflow-hidden focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--ct-accent)]"
       style={{ cursor: viewport.isDragging ? "grabbing" : viewport.isSpaceHeld ? "grab" : "default" }}
     >
-      <CanvasToolbar label="Blueprint graph controls" onFit={viewport.showOverview} onZoomOut={() => viewport.zoom(-CANVAS_ZOOM_STEP)} onZoomIn={() => viewport.zoom(CANVAS_ZOOM_STEP)} extras={toolbar} />
+      <CanvasToolbar label={t("Blueprint graph controls")} onFit={viewport.showOverview} onZoomOut={() => viewport.zoom(-CANVAS_ZOOM_STEP)} onZoomIn={() => viewport.zoom(CANVAS_ZOOM_STEP)} extras={toolbar} />
       {crumbs && <div className="bp-canvas-crumbs" onMouseDown={(event) => event.stopPropagation()}>{crumbs}</div>}
       <CanvasNotices>{notices}</CanvasNotices>
       <p id={hintId} className="sr-only">Arrow keys pan, plus and minus zoom, zero returns to a readable view. Tab moves between nodes.</p>
@@ -120,8 +121,17 @@ ${callout.detail}` : callout.reason}
             data-active={active === node.key || undefined}
             aria-current={active === node.key ? "step" : undefined}
             aria-pressed={selected === node.key}
-            aria-label={`Node ${nodeLabel(node)}`}
-            aria-description={[node.trigger?.label, node.plugin?.available === false ? "Plugin unavailable" : null, node.callee ? `Sub-graph ${node.callee.name}${node.callee.openable && onOpen ? ", double-click or Enter to open" : ""}` : null, node.evidence ? evidenceText(node.evidence) : null].filter(Boolean).join(". ") || undefined}
+            aria-label={t("Node {name}", { name: nodeLabel(node) })}
+            aria-description={[
+              node.trigger?.label,
+              node.plugin?.available === false ? t("Plugin unavailable") : null,
+              node.callee
+                ? node.callee.openable && onOpen
+                  ? t("Sub-graph {name}, double-click or Enter to open", { name: node.callee.name })
+                  : t("Sub-graph {name}", { name: node.callee.name })
+                : null,
+              node.evidence ? evidenceText(node.evidence) : null,
+            ].filter(Boolean).join(". ") || undefined}
             style={{ left: box.x, top: box.y, width: box.width, height: box.height }}
             onFocus={(event) => { if (keyboardFocus(event.currentTarget)) viewport.reveal(box); }}
             aria-keyshortcuts={onOpen && node.type === "call" ? "Enter" : undefined}

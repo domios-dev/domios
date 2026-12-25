@@ -6,6 +6,7 @@ import { useMultiplexer } from "../../store/multiplexer/hooks";
 import { useMuxStateStore } from "../../store/multiplexer/selectorStore";
 import { RecoveryNotice } from "./recovery/RecoveryNotice";
 import { managedTabPresentation } from "../../lib/managedTab";
+import { t } from "../../i18n";
 
 export const AccountTransitionActions = memo(function AccountTransitionActions({tab}:{tab:Tab}) {
   const descriptor=useAgentDescriptor(tab.agent_type);
@@ -21,25 +22,25 @@ function AccountTransition({tab,displayName}:{tab:Tab;displayName:string}) {
   const [error,setError]=useState<string|null>(null);
   const transition=accounts.transition;
   if(!transition || transition.status==="continued")return null;
-  if(transition.status==="waiting" || transition.status==="switching")return <RecoveryNotice cause="account" severity="grey" busy testId="account-transition" title={transition.cause==="reauth"?"Updating sign-in…":"Switching account…"}/>;
+  if(transition.status==="waiting" || transition.status==="switching")return <RecoveryNotice cause="account" severity="grey" busy testId="account-transition" title={transition.cause==="reauth"?t("Updating sign-in…"):t("Switching account…")}/>;
   const all=transition.status==="allExhausted";
   const verification=transition.cause==="verification";
   if (transition.status === "failed" && transition.continuation !== "unsupported") {
     const target = transition.nextIdentity ?? "this account";
     const reason = transition.reason ?? "";
     return <RecoveryNotice cause="account" severity="yellow" testId="account-transition"
-      title={verification ? `Couldn't try ${target}` : `Couldn't switch to ${target}`}
-      detail={transition.sourceAccountRestored ? `The conversation is back on ${transition.accountIdentity}.` : reason} details={reason} />;
+      title={verification ? t("Couldn't try {target}", { target }) : t("Couldn't switch to {target}", { target })}
+      detail={transition.sourceAccountRestored ? t("The conversation is back on {accountIdentity}.", { accountIdentity: transition.accountIdentity }) : reason} details={reason} />;
   }
   const limit=transition.cause==="limit";
   const supported=transition.continuation==="proven" && transition.turnId!=null;
   const next=transition.nextAccountId;
   const nextIdentity=transition.nextIdentity;
   const reset=transition.resetsAtMs==null?null:new Date(transition.resetsAtMs).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"});
-  const title=verification && transition.continuation==="unsupported"?`${displayName} can't move this conversation to another account`:all?`All ${displayName} accounts reached their limits`:limit?`${transition.accountIdentity} reached its limit`:"Couldn't switch accounts";
-  const hint=verification && transition.continuation==="unsupported"?transition.sourceAccountRestored?`The conversation is back on ${transition.accountIdentity}.`:"The original account could not be restored. Review Details before continuing.":all?`${reset?`The first one resets at ${reset}. `:""}Send again after that.`:limit && !supported
-    ?transition.continuation==="unsupported"?`${displayName} can't move this conversation to another account.`:"Moving this conversation to another account isn't confirmed yet."
-    :reset?`It resets at ${reset}.`:transition.reason ?? "Choose an available account.";
+  const title=verification && transition.continuation==="unsupported"?t("{displayName} can't move this conversation to another account", { displayName }):all?t("All {displayName} accounts reached their limits", { displayName }):limit?t("{accountIdentity} reached its limit", { accountIdentity: transition.accountIdentity }):t("Couldn't switch accounts");
+  const hint=verification && transition.continuation==="unsupported"?transition.sourceAccountRestored?t("The conversation is back on {accountIdentity}.", { accountIdentity: transition.accountIdentity }):t("The original account could not be restored. Review Details before continuing."):all?(reset?t("The first one resets at {reset}. Send again after that.", { reset }):t("Send again after that.")):limit && !supported
+    ?transition.continuation==="unsupported"?t("{displayName} can't move this conversation to another account.", { displayName }):t("Moving this conversation to another account isn't confirmed yet.")
+    :reset?t("It resets at {reset}.", { reset }):transition.reason ?? t("Choose an available account.");
   const locked=managedTabPresentation(tab.managed).locked;
   const act=async()=>{
     if(busy || locked || !next)return;
@@ -56,8 +57,8 @@ function AccountTransition({tab,displayName}:{tab:Tab;displayName:string}) {
   };
   const failure=error ?? accounts.error;
   const exhausted=all?accounts.snapshot?.accounts.map(account=>`${account.name ?? account.identity ?? displayName}${account.resetsAtMs?` — ${new Date(account.resetsAtMs).toLocaleTimeString()}`:""}`).join("\n"):"";
-  return <RecoveryNotice cause="account" severity="yellow" testId="account-transition" title={title} detail={failure?"Couldn't switch accounts. Try again.":hint}
+  return <RecoveryNotice cause="account" severity="yellow" testId="account-transition" title={title} detail={failure ? t("Couldn't switch accounts. Try again.") : hint}
     details={[failure && String(failure),transition.reason,exhausted].filter(Boolean).join("\n")}
-    primary={all || !next ? {label:limit?"Add account":"Open accounts",run:()=>{window.dispatchEvent(new CustomEvent("codeterm:open-panel",{detail:{panel:`settings:accounts:${tab.agent_type}`}}));}}
-      : {label:supported?`Continue on ${nextIdentity}`:`Start a new tab on ${nextIdentity}`,loading:busy,disabled:locked,run:()=>{void act();}}}/>;
+    primary={all || !next ? {label:limit?t("Add account"):t("Open accounts"),run:()=>{window.dispatchEvent(new CustomEvent("codeterm:open-panel",{detail:{panel:`settings:accounts:${tab.agent_type}`}}));}}
+      : {label:supported?t("Continue on {nextIdentity}", { nextIdentity: nextIdentity ?? "" }):t("Start a new tab on {nextIdentity}", { nextIdentity: nextIdentity ?? "" }),loading:busy,disabled:locked,run:()=>{void act();}}}/>;
 }

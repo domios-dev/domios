@@ -159,6 +159,8 @@ export interface NormalizedChatMessage extends Omit<Partial<ChatMsg>, "pluginIco
   subtype?: string;
   tagName?: string;
   systemSubtype?: string;
+  /** Exact bound boundary row id that supersedes a trailing boundary carried from an unbound (`sourceSessionId: null`) window. */
+  pendingBoundaryReplacementId?: string;
   timelineMarker?: ChatTimelineMarker;
   contextCompaction?: {
     state: "running" | "completed" | "failed";

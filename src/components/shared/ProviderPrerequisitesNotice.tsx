@@ -2,6 +2,7 @@ import { CodeBlock } from "@codeterm/chat-ui/CodeBlock";
 import { nativeBridge } from "../../lib/nativeBridge";
 import { prerequisiteGuidance } from "../../lib/providerCli";
 import { Button } from "./Button";
+import { t } from "../../i18n";
 
 export interface PrerequisiteItem {
   binary: string;
@@ -34,10 +35,10 @@ export function ProviderPrerequisitesNotice({
         return (
           <div key={item.binary} className="flex min-w-0 flex-col gap-1.5">
             <p role="status" className={textClass}>
-              Needs {item.binary} first. {item.hint}
+              {t("Needs {binary} first. {hint}", { binary: item.binary, hint: item.hint })}
             </p>
             {guidance.remediationCommand && (
-              <div aria-label={`Setup command for ${item.binary}`} role="region" className="w-full min-w-0">
+              <div aria-label={t("Setup command for {binary}", { binary: item.binary })} role="region" className="w-full min-w-0">
                 <CodeBlock
                   text={guidance.remediationCommand}
                   language={guidance.remediationLanguage}
@@ -51,12 +52,12 @@ export function ProviderPrerequisitesNotice({
                   size="compact"
                   variant="ghost"
                   data-testid={`prerequisite-install-link-${item.binary}`}
-                  aria-label={`Install ${item.binary} from ${guidance.installHostPath}`}
+                  aria-label={t("Install {binary} from {host}", { binary: item.binary, host: guidance.installHostPath ?? "" })}
                   onClick={() => {
                     void nativeBridge.openUrl(guidance.installUrl!);
                   }}
                 >
-                  Install {item.binary} ({guidance.installHostPath})
+                  {t("Install {binary} ({host})", { binary: item.binary, host: guidance.installHostPath ?? "" })}
                 </Button>
               </div>
             )}

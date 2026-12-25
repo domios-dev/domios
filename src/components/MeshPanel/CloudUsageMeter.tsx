@@ -12,6 +12,7 @@ import type { CloudPromoRedemption, CloudReceipt, CloudUsagePayload } from "../.
 import { projectCloudStorageMeter } from "../Usage/cloudStorageModel";
 import { Button } from "../shared/Button";
 import { InlineErrorNotice } from "../shared/ErrorNotice";
+import { t } from "../../i18n";
 import "./cloudMachines.css";
 
 interface CloudUsageMeterProps {
@@ -150,8 +151,8 @@ function CloudUsageMeterContent({
               <span className="ct-mesh-tag ct-mesh-tone--warning">{hoursStatus}</span>
               <div className="mt-0.5 text-[11px] text-[var(--ct-muted-fg)]">
                 {view.exhausted
-                  ? "Your files stay safe while asleep."
-                  : "Sleeps cleanly at 0 h and keeps work"}
+                  ? t("Your files stay safe while asleep.")
+                  : t("Sleeps cleanly at 0 h and keeps work")}
               </div>
             </div>
             <Button type="button" size="sm" variant="primary" onClick={onTopUp}>
@@ -234,7 +235,7 @@ function CloudUsageMeterContent({
               disabled={redeeming || !code.trim()}
               loading={redeeming}
             >
-              {redeeming ? "Redeeming…" : "Redeem"}
+              {redeeming ? t("Redeeming…") : t("Redeem")}
             </Button>
           </div>
           {redeemError && (

@@ -1,4 +1,5 @@
 import type { ProviderAvailability, ProviderDescriptor } from "./types";
+import { t } from "../i18n";
 
 const KNOWN: readonly ProviderAvailability[] = ["available", "unavailable", "unknown"];
 
@@ -51,10 +52,10 @@ export function providerAvailabilityLabel(
 ): string {
   switch (providerAvailability(provider)) {
     case "available":
-      return "installed";
+      return t("installed");
     case "unavailable":
-      return "not installed";
+      return t("not installed");
     default:
-      return "availability unknown";
+      return t("availability unknown");
   }
 }

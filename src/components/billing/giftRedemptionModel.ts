@@ -1,4 +1,5 @@
 import { localFetch } from "../../lib/webApi";
+import { t } from "../../i18n";
 
 export type GiftDuration = "1m" | "3m" | "1y" | "3y" | "lifetime";
 export interface GiftReceipt {
@@ -27,13 +28,13 @@ export function parseGiftReceipt(value: unknown): GiftReceipt {
 
 export function giftFailure(reason: string): string {
   switch (reason) {
-    case "invalid_key": return "This key is invalid, already used by another account, or revoked.";
-    case "already_lifetime": return "Your account already has lifetime access for this plan. The key was not used.";
-    case "rate_limited": return "Too many attempts. Try again later.";
-    case "account_changed": return "Your account changed. Sign in to the intended account before trying again.";
-    case "sign_in_required": return "Sign in before redeeming a gift key.";
-    case "refresh_unavailable": return "Your key was redeemed, but verified access could not be refreshed. Refresh your plan to check access.";
-    default: return "Redemption could not be confirmed. Refresh your plan, or enter the same key again on this account to check it.";
+    case "invalid_key": return t("This key is invalid, already used by another account, or revoked.");
+    case "already_lifetime": return t("Your account already has lifetime access for this plan. The key was not used.");
+    case "rate_limited": return t("Too many attempts. Try again later.");
+    case "account_changed": return t("Your account changed. Sign in to the intended account before trying again.");
+    case "sign_in_required": return t("Sign in before redeeming a gift key.");
+    case "refresh_unavailable": return t("Your key was redeemed, but verified access could not be refreshed. Refresh your plan to check access.");
+    default: return t("Redemption could not be confirmed. Refresh your plan, or enter the same key again on this account to check it.");
   }
 }
 

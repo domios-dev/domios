@@ -1,6 +1,6 @@
 import { ExpandableReader } from "../ExpandableReader";
 import { BoundedMessageContent } from "../BoundedMessageContent";
-import { toolCommandLabel, type ToolEvent } from "@codeterm/chat-core";
+import { toolCommandLabel, type ToolEvent, t } from "@codeterm/chat-core";
 import { ArrowUpRight, CircleStop, Copy, MessageSquarePlus, SquareTerminal } from "lucide-react";
 import { useCompactToolRow } from "../useCompactToolRow";
 import { CardChevron } from "../CompactCard";
@@ -59,18 +59,18 @@ function toolMenuItems(event: ToolEvent, label: string, host: ChatBlockHost): Ch
   const command = event.kind === "command" || event.kind === "codeterm" ? toolCommandLabel(event).trim() : "";
   const output = event.result?.trim() ?? "";
   const items: ChatCardMenuItem[] = [];
-  if (command) items.push({ label: "Copy command", icon: <SquareTerminal size={MENU_ICON} aria-hidden />, onSelect: () => copyPlainText(command) });
-  if (output) items.push({ label: "Copy output", kind: "copy", icon: <Copy size={MENU_ICON} aria-hidden />, onSelect: () => copyPlainText(output) });
+  if (command) items.push({ label: t("Copy command"), icon: <SquareTerminal size={MENU_ICON} aria-hidden />, onSelect: () => copyPlainText(command) });
+  if (output) items.push({ label: t("Copy output"), kind: "copy", icon: <Copy size={MENU_ICON} aria-hidden />, onSelect: () => copyPlainText(output) });
   if (host.askAbout) {
     const askAbout = host.askAbout;
     const summary = plainSummary(event);
-    const title = [label, summary].filter(Boolean).join(" ") || "Tool call";
+    const title = [label, summary].filter(Boolean).join(" ") || t("Tool call");
     const text = [
       `About this ${label || "tool"} call: ${summary}`,
       command && command !== summary ? `Command:\n${askExcerpt(command)}` : "",
       output ? `Output:\n${askExcerpt(output)}` : "",
     ].filter(Boolean).join("\n\n");
-    items.push({ label: "Ask about this", kind: "ask", icon: <MessageSquarePlus size={MENU_ICON} aria-hidden />, onSelect: () => askAbout({ title, text }) });
+    items.push({ label: t("Ask about this"), kind: "ask", icon: <MessageSquarePlus size={MENU_ICON} aria-hidden />, onSelect: () => askAbout({ title, text }) });
   }
   return items;
 }
@@ -119,19 +119,20 @@ export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onTo
   const defaultStatusLabel = stopKind
     ? stopKind
     : status === "unresolved"
-      ? "no result"
+      ? t("no result")
       : live
-        ? "running"
-        : status;
+        ? t("running")
+        : t(outcome.label);
   const statusIcon = <span data-testid={statusTestId} role="status" className="ct-tool-status-icon flex w-4 shrink-0 items-center justify-center" aria-label={statusLabel ?? defaultStatusLabel} style={{ color: statusColor }}>
     {status === "pending"
       ? <MotionSpinner size={12} />
       : <StatusGlyph aria-hidden="true" size={14} />}
   </span>;
   const quiet = !error && !open && variant !== "codeterm";
-  const label = title === undefined ? visual.label : title;
+  const visualLabel = t(visual.label);
+  const label = title === undefined ? visualLabel : title;
   const detailsId = `chat-details-${useId().replace(/[^a-zA-Z0-9_-]/g, "-")}`;
-  const labelText = typeof label === "string" && label ? label : visual.label;
+  const labelText = typeof label === "string" && label ? label : visualLabel;
   const rawSummary = summary === "" ? "" : (summary ?? event.description ?? event.summary ?? "");
   const locations = event.locations?.length ? event.locations : undefined;
   const locationText = locations
@@ -143,14 +144,14 @@ export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onTo
   );
   const resolvedSummary = summary === "" || duplicateSummary
     ? null
-    : rawSummary || (label ? null : "Tool activity");
+    : rawSummary || (label ? null : t("Tool activity"));
   const linkedSummary = typeof resolvedSummary === "string" && hasLinkifiableUrl(resolvedSummary);
   const cardDisclosureLabel = communication && disclosureToggleLabel
     ? open ? disclosureToggleLabel.expanded : disclosureToggleLabel.collapsed
-    : open ? "Collapse card" : "Expand card";
+    : open ? t("Collapse card") : t("Expand card");
   const baseMenu = menu ?? toolMenuItems(event, labelText, host);
   const menuItems: readonly ChatCardMenuItem[] = showTechnicalDetails ? [...baseMenu, {
-    label: "Details",
+    label: t("Details"),
     kind: "details",
     icon: <SquareTerminal size={14} aria-hidden />,
     checked: technicalOpen,
@@ -176,7 +177,11 @@ export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onTo
         <button
           type="button"
           tabIndex={communication ? -1 : undefined}
-          aria-label={disclosureToggleLabel ? expanded ? disclosureToggleLabel.expanded : disclosureToggleLabel.collapsed : disclosureLabel ? `${expanded ? "Hide" : "Show"} ${disclosureLabel}` : expanded ? "Collapse tool details" : "Expand tool details"}
+          aria-label={disclosureToggleLabel
+            ? expanded ? disclosureToggleLabel.expanded : disclosureToggleLabel.collapsed
+            : disclosureLabel
+              ? (expanded ? t("Hide {label}", { label: disclosureLabel }) : t("Show {label}", { label: disclosureLabel }))
+              : expanded ? t("Collapse tool details") : t("Expand tool details")}
           aria-expanded={canExpand ? open : undefined}
           aria-controls={canExpand ? detailsId : undefined}
           disabled={!canExpand}
@@ -248,7 +253,7 @@ export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onTo
         {compact && (statusSlot ?? (status !== "success" && statusIcon))}
         <span className="ct-tool-status-slot">
         {!compact && (statusSlot ?? statusIcon)}
-        <ChatCardMenu label={`Actions for ${labelText || "tool call"}`} items={[...readerItems, ...menuItems]} joinRow />
+        <ChatCardMenu label={t("Actions for {name}", { name: labelText || t("tool call") })} items={[...readerItems, ...menuItems]} joinRow />
         </span>
         {canExpand && <CardChevron expanded={open} label={cardDisclosureLabel} onToggle={onToggle} />}
       </div>
@@ -256,7 +261,7 @@ export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onTo
       <BoundedMessageContent collapsedHeight={communication ? "160px" : "600px"}
         id={detailsId}
         role="region"
-        aria-label={disclosureLabel ?? "Tool details"}
+        aria-label={disclosureLabel ?? t("Tool details")}
         hidden={!open && !fullscreen}
         className={communication || inlineRow ? "px-3 pb-3 pt-0.5" : "pb-2 pl-12 pr-3 pt-0.5"}
         style={{ boxSizing: "border-box" }}

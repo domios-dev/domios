@@ -61,6 +61,7 @@ import { lockedView } from "../billing/freeLimitModel";
 import { useLiveTranscriptHost } from "./useLiveTranscriptPanel";
 import { mcpConfigurable, mcpVisible } from "./mcpModel";
 import { SessionMcpDialog } from "./SessionMcpDialog";
+import { t } from "../../i18n";
 
 /** Single height rhythm for every control in the bar (switch + pills). */
 export { TAB_BAR_CONTROL_H };
@@ -100,7 +101,7 @@ function TabRenameField({ title, onDone }: { title: string; onDone: (title: stri
   return (
     <input
       autoFocus
-      aria-label={`Rename tab ${title}`}
+      aria-label={t("Rename tab {title}", { title })}
       data-testid="tab-header-rename"
       value={value}
       onChange={(event) => setValue(event.target.value)}
@@ -189,7 +190,7 @@ export function TabTopBar({
       tabId: tabId,
       workspaceId: workspaceId ?? null,
       actions: [
-        ...(description.raw ? [{ label: "Copy details", run: async () => {
+        ...(description.raw ? [{ label: t("Copy details"), run: async () => {
               try {
                 await navigator.clipboard.writeText(description.raw);
               }
@@ -197,7 +198,7 @@ export function TabTopBar({
                 return;
               }
             } }] : []),
-        ...(retry ? [{ label: "Retry", run: retry }] : []),
+        ...(retry ? [{ label: t("Retry"), run: retry }] : []),
       ] });
   }, [tabId, upsertToast, workspaceId]);
 

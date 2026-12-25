@@ -8,6 +8,7 @@ import type { Tab } from "../../lib/types";
 import { useMeshPeerName } from "../../lib/useMeshMachineIdentities";
 import { CloseConfirmDialog } from "../shared/CloseConfirmDialog";
 import { remoteMemberCloseDecision } from "./remoteMemberCloseModel";
+import { t } from "../../i18n";
 
 type Publish = ReturnType<typeof createNoticePublisher>;
 interface Offline { tab: Tab; peerId: string; listedName?: string }
@@ -24,7 +25,7 @@ export function useRemoteMemberClose(publish: Publish) {
       await invoke("team_release_member", { teamId: tab.team_id, member: tab.id });
       publish({ kind: "toast", tabId: null, title: done, detail: tab.title, severity: "Info" });
     } catch (error) {
-      publish({ kind: "toast", tabId: tab.id, title: "Member not removed",
+      publish({ kind: "toast", tabId: tab.id, title: t("Member not removed"),
         detail: error instanceof Error ? error.message : String(error), severity: "Error" });
     }
   }, [publish]);
@@ -62,12 +63,12 @@ function OfflineMemberDialog({ offline, onCancel, onConfirm }: { offline: Offlin
   const machine = remoteMachineName(offline.peerId, peerName, offline.listedName, offline.tab.remote_peer_name);
   const member = offline.tab.title.trim() || "This tab";
   return <CloseConfirmDialog
-    title={`Remove ${member} from this Team?`}
+    title={t("Remove {member} from this Team?", { member })}
     subtitleKind="Tab"
     machineName={machine}
     consequence={`${machine.charAt(0).toUpperCase()}${machine.slice(1)} is offline, so ${member} stays open there. It only leaves this Team.`}
     confirmLabel="Remove from Team"
-    ariaLabel={`Remove ${member} from Team`}
+    ariaLabel={t("Remove {member} from Team", { member })}
     onCancel={onCancel}
     onConfirm={onConfirm}
   />;

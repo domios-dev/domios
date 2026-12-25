@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { t } from "../../i18n";
 
 export interface ToolOutputCardProps {
   kind: "call" | "result";
@@ -24,7 +25,7 @@ export function ToolOutputCard({
   // A long unbroken transport envelope also needs an affordance; relying on
   // newline count would silently clip it at narrow widths.
   const expandable = lineCount > 1 || payload.length > 140;
-  const label = kind === "call" ? `${toolName ?? "tool"} call` : isError ? "Error output" : "Tool output";
+  const label = kind === "call" ? t("{tool} call", { tool: toolName ?? t("tool") }) : isError ? t("Error output") : t("Tool output");
   const preview = payload.replace(/\r?\n/g, " ⏎ ");
 
   const copy = async () => {
@@ -75,7 +76,7 @@ export function ToolOutputCard({
               whiteSpace: "pre-wrap",
             }}
           >
-            {preview || "(no output)"}
+            {preview || t("(no output)")}
           </div>
           {expandable && (
             <span className="flex shrink-0 items-center gap-0.5 text-[var(--ct-accent)]" aria-hidden="true">…</span>
@@ -84,7 +85,7 @@ export function ToolOutputCard({
             <button
               type="button"
               onClick={() => setOpen(true)}
-              aria-label={`Expand full ${label}`}
+              aria-label={t("Expand full {label}", { label })}
               aria-expanded="false"
               className="shrink-0 rounded bg-transparent px-1 py-0 text-[10px] text-[var(--ct-accent)] hover:text-[var(--ct-fg)] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ct-accent)]"
             >
@@ -102,12 +103,12 @@ export function ToolOutputCard({
               onClick={copy}
               className="rounded bg-transparent px-1 py-0 text-[10px] text-[var(--ct-accent)] hover:text-[var(--ct-fg)] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ct-accent)]"
             >
-              {copied ? "Copied" : "Copy full output"}
+              {copied ? t("Copied") : t("Copy full output")}
             </button>
             <button
               type="button"
               onClick={() => setOpen(false)}
-              aria-label={`Collapse ${label}`}
+              aria-label={t("Collapse {label}", { label })}
               aria-expanded="true"
               className="rounded bg-transparent px-1 py-0 text-[10px] text-[var(--ct-accent)] hover:text-[var(--ct-fg)] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ct-accent)]"
             >

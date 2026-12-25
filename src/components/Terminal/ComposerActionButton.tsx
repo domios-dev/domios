@@ -8,6 +8,7 @@ import { DictationStatus } from "./voice/DictationStatus";
 import { isCancelGesture, isDragUpGesture } from "./voice/voiceFsm";
 import { SendIcon } from "../Icons";
 import { COMPOSER_BUTTON_BASE } from "./composerButton";
+import { t } from "../../i18n";
 import "./liveTranscriptComposer.css";
 
 const accentFg = "var(--ct-on-accent, #fff)";
@@ -132,18 +133,18 @@ export function ComposerActionButton({
     effectiveSend
       ? mainTitle
       : dictationActive
-        ? (dictationFinishing ? "Finishing dictation" : "Stop dictation")
+        ? (dictationFinishing ? t("Finishing dictation") : t("Stop dictation"))
         : useDictation
           ? transcriptOnTap
-            ? "Live Transcript · tap to start, hold to dictate"
+            ? t("Live Transcript · tap to start, hold to dictate")
             : onOpenLiveTranscript
-              ? "Dictation · tap, hold, or slide up for Live Transcript"
-              : "Dictation · tap, hold, or slide up to lock"
+              ? t("Dictation · tap, hold, or slide up for Live Transcript")
+              : t("Dictation · tap, hold, or slide up to lock")
           : mainTitle
   );
-  const effectiveAriaLabel = !effectiveSend && dictationUnavailableReason ? "Dictation unavailable"
+  const effectiveAriaLabel = !effectiveSend && dictationUnavailableReason ? t("Dictation unavailable")
     : !effectiveSend && useDictation
-    ? (dictationActive ? (dictationFinishing ? "Finishing dictation" : "Stop dictation") : transcriptOnTap ? "Start Live Transcript" : "Start dictation")
+    ? (dictationActive ? (dictationFinishing ? t("Finishing dictation") : t("Stop dictation")) : transcriptOnTap ? t("Start Live Transcript") : t("Start dictation"))
     : undefined;
 
   type PointerLikeEvent = Pick<globalThis.PointerEvent, "pointerId" | "clientX" | "clientY" | "timeStamp">;

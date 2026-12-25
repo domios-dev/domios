@@ -13,6 +13,7 @@ import { pickUiFontScaleValue } from "../../lib/uiFontScale";
 import { neighborSidebarLine } from "./neighborSidebarLine";
 import { receiverOpenItem } from "./neighborReceiverLocation";
 import { conciergeNeedsAttention, conciergeStatusLine, parseConciergeStatus } from "./useConciergeStatus";
+import { t } from "../../i18n";
 
 export function RemoteNeighborSection({ peer, uiFontScale, touchMode, activeChat, activeTabId, onNavigateToTab }: {
   peer: string; uiFontScale?: number; touchMode: boolean; activeChat?: string | null; activeTabId?: string | null; onNavigateToTab?: () => void;
@@ -51,7 +52,7 @@ export function RemoteNeighborSection({ peer, uiFontScale, touchMode, activeChat
         renderOwner={() => <FriendRow friendshipId={id} name={value.friend_display_name} photoURL={value.friend_photo_url ?? null}
           uiFontScale={uiFontScale} touchMode={touchMode} active={activeChat === id} paused={paused} line={line}
           tone={!paused && receiver && !elsewhere && value.access === "paid" && lifecycle?.state === "ready" ? "ok" : "muted"}
-          items={[...(openThere ? [openThere] : []), { label: `${value.friend_display_name}'s settings`, onClick: () => openNeighborPage(id) }]} />}
+          items={[...(openThere ? [openThere] : []), { label: t("{friend_display_nam}'s settings", { friend_display_nam: value.friend_display_name }), onClick: () => openNeighborPage(id) }]} />}
         renderAttachment={tab => <ConciergeRow tab={tab} friendName={value.friend_display_name} text={text} touchMode={touchMode} paused={paused}
           active={tab.id === activeTabId} subline={paused ? "disabled" : needsAttention ? conciergeStatusLine(lifecycle) : undefined} working={!paused && !needsAttention && tabActivity(tab, statuses[tab.id]).active}
           onOpen={() => { focusTab(tab.id, workspaceOfTab({ workspaces, tabs }, tab.id)); onNavigateToTab?.(); }} />} />

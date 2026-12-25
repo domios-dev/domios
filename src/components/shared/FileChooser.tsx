@@ -1,12 +1,14 @@
 import { useRef, useState, type DragEvent } from "react";
 import { FileUp, X } from "lucide-react";
 import { formatBytes } from "../../lib/formatBytes";
+import { t } from "../../i18n";
 
 /** A file field in the app's own controls: a drop area that also opens the system chooser, then the chosen file's name and
  *  size with a way to clear it. The native input stays hidden, so its browser-locale caption never shows. */
-export function FileChooser({ id, accept, disabled, prompt = "Drop a file or choose one", onFile }: {
+export function FileChooser({ id, accept, disabled, prompt, onFile }: {
   id?: string; accept?: string; disabled?: boolean; prompt?: string; onFile: (file: File | undefined) => void;
 }) {
+  const resolvedPrompt = prompt ?? t("Drop a file or choose one");
   const input = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<{ name: string; size: number } | null>(null);
   const [over, setOver] = useState(false);
@@ -27,8 +29,8 @@ export function FileChooser({ id, accept, disabled, prompt = "Drop a file or cho
         <span className="ct-file-chooser__name" title={file.name}>{file.name}</span>
         <span className="ct-file-chooser__meta">{formatBytes(file.size)}</span>
       </span>
-      : <button type="button" className="ct-file-chooser__prompt" disabled={disabled} onClick={() => input.current?.click()}>{prompt}</button>}
-    {file && <button type="button" className="ct-file-chooser__remove" aria-label={`Remove ${file.name}`} disabled={disabled} onClick={clear}>
+      : <button type="button" className="ct-file-chooser__prompt" disabled={disabled} onClick={() => input.current?.click()}>{resolvedPrompt}</button>}
+    {file && <button type="button" className="ct-file-chooser__remove" aria-label={t("Remove {name}", { name: file.name })} disabled={disabled} onClick={clear}>
       <X size={13} aria-hidden="true" /></button>}
   </div>;
 }

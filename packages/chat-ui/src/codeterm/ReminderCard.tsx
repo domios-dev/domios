@@ -1,5 +1,6 @@
 import React from "react";
 import { AlarmClock, X } from "lucide-react";
+import { t } from "@codeterm/chat-core";
 import { renderUserContent } from "../MarkdownBody";
 import { absoluteTime, relativeTime } from "./relativeTime";
 
@@ -47,14 +48,18 @@ export function ReminderCard({
   const every = intervalLabel(everyMs);
   const next = clockLabel(nextAt);
   const repeatLine = every
-    ? `repeats every ${every}${next ? ` · next at ${next}` : ""} · skipped ${skippedTicks ?? "0"}`
+    ? (next
+      ? t("repeats every {every} · next at {next} · skipped {skipped}", { every, next, skipped: skippedTicks ?? "0" })
+      : t("repeats every {every} · skipped {skipped}", { every, skipped: skippedTicks ?? "0" }))
     : null;
-  const subline = [setRel ? `set ${setRel}` : null, fireRel ? `fired ${fireRel}` : null]
+  const subline = [setRel ? t("set {time}", { time: setRel }) : null, fireRel ? t("fired {time}", { time: fireRel }) : null]
     .filter(Boolean)
     .join(" · ");
+  const setAbs = setAt ? absoluteTime(setAt) : null;
+  const fireAbs = fireAt ? absoluteTime(fireAt) : null;
   const sublineTitle = [
-    setAt ? `set ${absoluteTime(setAt)}` : null,
-    fireAt ? `fired ${absoluteTime(fireAt)}` : null,
+    setAbs ? t("set {time}", { time: setAbs }) : null,
+    fireAbs ? t("fired {time}", { time: fireAbs }) : null,
   ]
     .filter(Boolean)
     .join("\n");
@@ -65,8 +70,8 @@ export function ReminderCard({
           <span className="ct-card__icon"><AlarmClock size={14} strokeWidth={2} aria-hidden="true" /></span>
           <span className="min-w-0 flex-1">
             <span className="ct-card__title">
-              Reminder
-              {whoSet && <span className="ct-card__meta">from {whoSet}</span>}
+              <span>Reminder</span>
+              {whoSet && <span className="ct-card__meta">{t("from {who}", { who: whoSet })}</span>}
               {model && <span className="ct-card__meta">· {model}</span>}
             </span>
             {subline && (

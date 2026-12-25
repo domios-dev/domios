@@ -93,6 +93,7 @@ import { workspaceSectionBodyVisible } from "./workspacesSectionModel";
 import { useSidebarScrollAnchor } from "./useSidebarScrollAnchor";
 import { useWorkspaceMachineGroups } from "./useWorkspaceMachineGroups";
 import { usePrimedWorkspaceGraphs } from "../Jobs/useWorkspaceGraphs";
+import { t } from "../../i18n";
 
 const SIDEBAR_REGION_ID = "codeterm-sidebar";
 const SIDEBAR_COLLAPSED_WIDTH = 0;
@@ -224,7 +225,7 @@ export const Sidebar = memo(function Sidebar({
       createNoticePublisher({ upsertToast })({ kind: "toast", id: `spawn:${workspaceId}`,
         tabId: null,
         workspaceId: workspaceId,
-        title: "Session start failed",
+        title: t("Session start failed"),
         detail: spawnErrorMessage(error),
         severity: "Error" });
     };
@@ -233,7 +234,7 @@ export const Sidebar = memo(function Sidebar({
       const provider = getPlugin(agentId);
       if (IS_WEB) {
         setFolderPicker({
-          title: `Project folder for ${provider?.meta.displayName ?? agentId}`,
+          title: t("Project folder for {provider}", { provider: provider?.meta.displayName ?? agentId }),
           initialPath: workspaceCwd,
           onSelect: (path) => {
             void spawnAgentTab(workspaceId, agentId, path).catch(reportFailure);
@@ -245,7 +246,7 @@ export const Sidebar = memo(function Sidebar({
           folder = await open({
             directory: true,
             multiple: false,
-            title: `Choose project folder for ${provider?.meta.displayName ?? agentId}`,
+            title: t("Choose project folder for {provider}", { provider: provider?.meta.displayName ?? agentId }),
           });
         } catch (err) {
           console.error(`[agent-spawn] folder picker failed:`, err);
@@ -276,7 +277,7 @@ export const Sidebar = memo(function Sidebar({
     } catch (error) {
       createNoticePublisher({ upsertToast })({ kind: "toast", tabId: null,
         workspaceId,
-        title: "Close inventory unavailable",
+        title: t("Close inventory unavailable"),
         detail: error instanceof Error ? error.message : String(error),
         severity: "Error" });
     }
@@ -304,7 +305,7 @@ export const Sidebar = memo(function Sidebar({
     let folder: string | null;
     if (IS_WEB) {
       setFolderPicker({
-        title: "Workspace folder",
+        title: t("Workspace folder"),
         onSelect: async (path) => {
           const basename = path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || "Workspace";
           await createWorkspace(basename, path);
@@ -313,7 +314,7 @@ export const Sidebar = memo(function Sidebar({
       return;
     } else {
       try {
-        folder = await open({ directory: true, multiple: false, title: "Choose workspace folder" });
+        folder = await open({ directory: true, multiple: false, title: t("Choose workspace folder") });
       } catch {
         return;
       }
@@ -480,13 +481,13 @@ export const Sidebar = memo(function Sidebar({
       } catch (error) {
         createNoticePublisher({ upsertToast })({ kind: "toast", tabId: tabId,
           workspaceId: wsId,
-          title: "Close inventory unavailable",
+          title: t("Close inventory unavailable"),
           detail: error instanceof Error ? error.message : String(error),
           severity: "Error" });
         return;
       }
       if (running.length > 0) {
-        setPendingTabClose({ workspaceId: wsId, tabId, title: title || state.tabs[tabId]?.title || "Tab", blueprints: running });
+        setPendingTabClose({ workspaceId: wsId, tabId, title: title || state.tabs[tabId]?.title || t("Tab"), blueprints: running });
         return;
       }
       performCloseTab(wsId, tabId);
@@ -503,8 +504,12 @@ export const Sidebar = memo(function Sidebar({
         id: `tab-close-unavailable:${tabId}`,
         tabId,
         workspaceId: wsId,
-        title: "Tab close unavailable",
-        detail: `${title || "This tab"} on ${machineNameForPeer(remote.peerId)} cannot be closed while the machine is ${eligibility.reason ?? "offline"}.`,
+        title: t("Tab close unavailable"),
+        detail: t("{title} on {machine} cannot be closed while the machine is {reason}.", {
+          title: title || t("This tab"),
+          machine: machineNameForPeer(remote.peerId),
+          reason: eligibility.reason ? t(eligibility.reason) : t("offline"),
+        }),
         severity: "Error",
       });
       return;
@@ -520,7 +525,7 @@ export const Sidebar = memo(function Sidebar({
       .filter((tab) => tab.team_id === teamId)
       .map((tab) => ({
         tabId: tab.id,
-        title: tab.title || "Tab",
+        title: tab.title || t("Tab"),
         role: tab.role ?? null,
         roleProfile: tab.role_profile ?? null,
         agentType: tab.agent_type ?? null,
@@ -620,7 +625,7 @@ export const Sidebar = memo(function Sidebar({
       return;
     }
     setFolderPicker({
-      title: `Workspace folder on ${machineName}`,
+      title: t("Workspace folder on {machineName}", { machineName }),
       peerId,
       machineName,
       onSelect: (path) => {
@@ -893,7 +898,7 @@ export const Sidebar = memo(function Sidebar({
                   onOpenServices={onOpenMesh}
                 />
               )}
-              {!isCompact && !restoring && <SidebarStructuralSection label="WORKSPACES" testId="workspaces-section-toggle"
+              {!isCompact && !restoring && <SidebarStructuralSection label={t("WORKSPACES")} testId="workspaces-section-toggle"
                 firstRunMuted={firstRunActive}
 >
                 {workspaceSectionBodyVisible(isCompact, true) && <>
@@ -955,7 +960,7 @@ export const Sidebar = memo(function Sidebar({
                         closingTeamKeys={remoteTeamClose.closingTeamKeys}
                         onOpenCanvas={onNavigateToTab}
                         onNewSession={() => workspaceDetailActions.newSession(selectedWorkspace.id, selectedWorkspace.cwd ?? null)}
-                        newSessionDisabledReason={firstRunActive ? "Finish Get started before creating another session" : remotePeerActionEligibility(availabilityForPeer(observedWorkspace.peerId)).reason}
+                        newSessionDisabledReason={firstRunActive ? t("Finish Get started before creating another session") : remotePeerActionEligibility(availabilityForPeer(observedWorkspace.peerId)).reason}
                         sidebarActionText={sidebarActionText}
                         onRenameViewer={(tab, title) => renameTab(tab.workspace_id || selectedWorkspace.id, tab.id, title)}
                         onCloseViewer={(tabId, title, ownerWorkspaceId) => closeObservedTab(selectedWorkspace.id, tabId, title, ownerWorkspaceId)}
@@ -989,7 +994,7 @@ export const Sidebar = memo(function Sidebar({
               <div className={`flex items-center ${isCompact ? "justify-center" : "gap-1 w-full"}`}>
                 <SidebarNavButton
                   testId="nav-memory"
-                  label="Memory"
+                  label={t("Memory")}
                   title="Memory Graph (Ctrl+Shift+M)"
                   icon={<MemoryGraphIcon size={navIconSize} />}
                   current={mainView === "memory"}
@@ -1002,7 +1007,7 @@ export const Sidebar = memo(function Sidebar({
               <div className={`flex items-center ${isCompact ? "justify-center" : "sidebar-footer-view gap-1 w-full"}`}>
                 <SidebarNavButton
                   testId="nav-neighbors"
-                  label="Neighborhood"
+                  label={t("Neighborhood")}
                   icon={<NeighborsIcon size={navIconSize} />}
                   current={mainView === "neighbors"}
                   onClick={onOpenNeighbors}
@@ -1022,7 +1027,7 @@ export const Sidebar = memo(function Sidebar({
               <div className={`flex items-center ${isCompact ? "justify-center" : "sidebar-footer-view gap-1 w-full"}`}>
                 <SidebarNavButton
                   testId="nav-mesh"
-                  label="Mesh"
+                  label={t("Mesh")}
                   icon={<MeshIcon size={navIconSize} />}
                   current={mainView === "mesh"}
                   onClick={onOpenMesh}
@@ -1161,8 +1166,12 @@ export const Sidebar = memo(function Sidebar({
                   id: `tab-close-unavailable:${pending.tabId}`,
                   tabId: pending.tabId,
                   workspaceId: pending.workspaceId,
-                  title: "Tab close not sent",
-                  detail: `${pending.title} on ${machineNameForPeer(remote.peerId)} is ${eligibility.reason ?? "offline"}.`,
+                  title: t("Tab close not sent"),
+                  detail: t("{title} on {machine} is {reason}.", {
+                    title: pending.title,
+                    machine: machineNameForPeer(remote.peerId),
+                    reason: eligibility.reason ? t(eligibility.reason) : t("offline"),
+                  }),
                   severity: "Error",
                 });
                 return;

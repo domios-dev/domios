@@ -1,3 +1,4 @@
+import { msg, t } from "../../i18n";
 import { InlineErrorNotice } from "../shared/ErrorNotice";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "../../lib/bridge";
@@ -18,7 +19,7 @@ export const RANGE_OPTIONS: { key: RangeKey; label: string; ms: number | null }[
   { key: "1h", label: "1h", ms: 3_600_000 },
   { key: "24h", label: "24h", ms: 86_400_000 },
   { key: "7d", label: "7d", ms: 7 * 86_400_000 },
-  { key: "all", label: "All", ms: null },
+  { key: "all", label: msg("All"), ms: null },
 ];
 export const LEVEL_COLOR: Record<LogLevel, string> = {
   info: "var(--ct-accent)",
@@ -212,7 +213,9 @@ export function LogsTab({ config }: { config: AppConfig }) {
       </div>
 
       <footer className="ct-logs__footer">
-        <span>{`${visible.length} of ${logs.length} logs · ${remotePeerId ? "refresh for latest" : "updates live"}`}</span>
+        <span>{remotePeerId
+          ? t("{visible} of {total} logs · refresh for latest", { visible: visible.length, total: logs.length })
+          : t("{visible} of {total} logs · updates live", { visible: visible.length, total: logs.length })}</span>
         <button type="button" className="ct-bar-pill" data-testid="settings-logs-clear-old" onClick={clearOld} title="Delete logs older than 7 days">
           <Trash2 size={12} aria-hidden="true" />
           Clear older than 7d

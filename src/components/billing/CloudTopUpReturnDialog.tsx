@@ -5,6 +5,7 @@ import { formatCreditHours } from "../../lib/cloudMachines/stateModel";
 import { BusyState } from "../shared/BusyState";
 import { Button } from "../shared/Button";
 import { FormDialog } from "../shared/FormDialog";
+import { t, tp } from "../../i18n";
 
 export interface CloudTopUpReturnDialogProps {
   addedHours: number;
@@ -37,6 +38,7 @@ function CloudTopUpReturnDialogContent({
   }, []);
 
   const hoursNumber = Number.isInteger(addedHours) ? String(addedHours) : addedHours.toFixed(1);
+  const [balanceBefore, balanceAfter] = t("Your balance is now {balance}.").split("{balance}");
 
   return (
     <FormDialog
@@ -58,11 +60,11 @@ function CloudTopUpReturnDialogContent({
       </span>
 
       <h2 id={titleId} className="m-0 text-base font-semibold tracking-[-0.015em] text-[var(--ct-fg)]">
-        {hoursNumber} cloud hours added
+        {Number.isInteger(addedHours) ? tp("{count} cloud hour added", "{count} cloud hours added", addedHours) : t("{hours} cloud hours added", { hours: hoursNumber })}
       </h2>
 
       <p id={descriptionId} className="m-0 text-xs leading-[1.5] text-[var(--ct-muted-fg)]">
-        Your balance is now <strong className="font-semibold text-[var(--ct-fg)]">{formatCreditHours(newBalance)}</strong>.
+        {balanceBefore}<strong className="font-semibold text-[var(--ct-fg)]">{formatCreditHours(newBalance)}</strong>{balanceAfter}
         {rolloverSentence ? ` ${rolloverSentence}` : ""}
       </p>
 
@@ -73,10 +75,10 @@ function CloudTopUpReturnDialogContent({
           className="mt-1 flex items-start gap-2.5 rounded-[10px] bg-[color-mix(in_srgb,var(--ct-accent)_9%,transparent)] px-3 py-2.5"
         >
           <span className="mt-1 shrink-0">
-            <BusyState inline hideLabel phase="work" dotSize="micro" label={`Waking ${wakeTarget.machineName}…`} />
+            <BusyState inline hideLabel phase="work" dotSize="micro" label={t("Waking {machine}…", { machine: wakeTarget.machineName })} />
           </span>
           <div className="min-w-0">
-            <div className="text-[12.5px] font-semibold text-[var(--ct-fg)]">Waking {wakeTarget.machineName}…</div>
+            <div className="text-[12.5px] font-semibold text-[var(--ct-fg)]">{t("Waking {machine}…", { machine: wakeTarget.machineName })}</div>
             <div className="mt-0.5 text-[11.5px] text-[var(--ct-muted-fg)]">
               Your held message will deliver as soon as it&apos;s ready.
             </div>
@@ -91,7 +93,7 @@ function CloudTopUpReturnDialogContent({
           className="mt-1 flex items-start gap-2.5 rounded-[10px] bg-[color-mix(in_srgb,var(--ct-accent)_9%,transparent)] px-3 py-2.5"
         >
           <span className="mt-1 shrink-0">
-            <BusyState inline hideLabel phase="work" dotSize="micro" label="Preparing your machine…" />
+            <BusyState inline hideLabel phase="work" dotSize="micro" label={t("Preparing your machine…")} />
           </span>
           <div className="min-w-0">
             <div className="text-[12.5px] font-semibold text-[var(--ct-fg)]">Preparing your machine…</div>
@@ -106,7 +108,7 @@ function CloudTopUpReturnDialogContent({
               Close
             </Button>
             <Button ref={primaryRef} type="submit" size="sm" variant="primary">
-              Open {wakeTarget.machineName}
+              {t("Open {machine}", { machine: wakeTarget.machineName })}
             </Button>
           </>
         ) : (

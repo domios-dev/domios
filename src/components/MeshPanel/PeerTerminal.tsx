@@ -6,6 +6,7 @@ import { MachineGlyph } from "../shared/MachineGlyph";
 import { machineLabel } from "../../lib/machineIdentity";
 import { useMeshMachineIdentity } from "../../lib/useMeshMachineIdentities";
 import { MachineSessionControls } from "./MachineSessionControls";
+import { t } from "../../i18n";
 
 interface Props {
   inventory?: PeerInventory;
@@ -46,13 +47,13 @@ function PeerTerminalComponent({
   return (
     <div
       role="group"
-      aria-label={machineLabel(name, identity, offline ? "offline" : "online")}
+      aria-label={machineLabel(name, identity, offline ? t("offline") : t("online"))}
       onClick={disabled ? undefined : onClick}
       className="ct-card relative cursor-pointer"
       style={{ width: 360 }}
     >
       <div className="ct-card__head">
-        <span role="button" tabIndex={disabled ? -1 : 0} aria-disabled={disabled} aria-label={`Open ${machineLabel(name, identity, offline ? "offline" : "online")}`}
+        <span role="button" tabIndex={disabled ? -1 : 0} aria-disabled={disabled} aria-label={t("Open {machine}", { machine: machineLabel(name, identity, offline ? t("offline") : t("online")) })}
           onKeyDown={(event) => { if (event.code === "Enter" || event.code === "Space") { event.preventDefault(); if (!disabled) onClick?.(); } }}
           className="flex items-center gap-2 rounded focus-visible:outline-2 focus-visible:outline-[var(--ct-accent)]">
           <MachineGlyph {...identity} size="tile" />
@@ -63,7 +64,7 @@ function PeerTerminalComponent({
           </span>
           <span className={`truncate whitespace-nowrap font-mono text-[11px] text-[var(--ct-muted-fg)] ${isThisMachine ? "" : "max-w-[45%]"}`}>
             {ip}
-            {isThisMachine ? (offline ? " · offline" : " · this") : ""}
+            {isThisMachine ? (offline ? ` · ${t("offline")}` : ` · ${t("this")}`) : ""}
           </span>
         </div>
         {isThisMachine && <span onClick={(event) => event.stopPropagation()}><MachineSessionControls name={name} busy={false} identityPeer={null} sameNameOthers={sameNameOthers} rename={onRename ? { displayName, save: onRename } : undefined} /></span>}

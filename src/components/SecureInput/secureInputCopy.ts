@@ -1,4 +1,5 @@
 import type { SecureInputKind, SecureInputRequestView } from "./SecureInputRequestCard";
+import { msg, t } from "../../i18n";
 
 export interface SecureInputMeta {
   text: string;
@@ -8,33 +9,33 @@ export interface SecureInputMeta {
 function kindTitle(kind: SecureInputKind): string {
   switch (kind) {
     case "code":
-      return "Verification code";
+      return t("Verification code");
     case "token":
-      return "Access token";
+      return t("Access token");
     case "password":
-      return "Password";
+      return t("Password");
     case "key":
-      return "API key";
+      return t("API key");
   }
 }
 
 function kindPlaceholder(kind: SecureInputKind): string {
   switch (kind) {
     case "code":
-      return "Enter the code";
+      return t("Enter the code");
     case "token":
-      return "Paste the token";
+      return t("Paste the token");
     case "password":
-      return "Enter the password";
+      return t("Enter the password");
     case "key":
-      return "Paste the key";
+      return t("Paste the key");
   }
 }
 
 // Plugins declare any opaque value as "token" (a phone number too), so their slot's own wording names it.
 function pluginSlotLabel(request: SecureInputRequestView): string | null {
   if (request.consumer.type !== "plugin_input" || request.kind !== "token") return null;
-  return request.pluginInput?.reason.trim() || "Enter the requested value";
+  return request.pluginInput?.reason.trim() || t("Enter the requested value");
 }
 
 function pluginName(request: SecureInputRequestView): string | null {
@@ -73,23 +74,27 @@ export function secureInputMeta(request: SecureInputRequestView): SecureInputMet
   switch (consumer.type) {
     case "vault_slot":
       warn = consumer.overwrite === true;
-      text = warn ? `Replaces ${consumer.name} in Secrets` : `Saved to Secrets as ${consumer.name}`;
+      text = warn
+        ? t("Replaces {name} in Secrets", { name: consumer.name })
+        : t("Saved to Secrets as {name}", { name: consumer.name });
       break;
     case "provider_key":
-      text = `For ${consumer.provider_id}`;
+      text = t("For {target}", { target: consumer.provider_id });
       break;
     case "provider_login":
-      text = consumer.provider_id ? `${consumer.provider_id} sign-in` : "Provider sign-in";
+      text = consumer.provider_id
+        ? t("{provider} sign-in", { provider: consumer.provider_id })
+        : t("Provider sign-in");
       break;
     case "plugin_input": {
       const vault = savedVaultName(request);
-      text = `For ${pluginName(request)}`;
-      if (request.pluginInput?.mode === "one_shot") text += " · not saved";
-      else if (vault) text += ` · saved to Secrets as ${vault}`;
+      text = t("For {target}", { target: pluginName(request) ?? "" });
+      if (request.pluginInput?.mode === "one_shot") text += ` · ${t("not saved")}`;
+      else if (vault) text += ` · ${t("saved to Secrets as {vault}", { vault })}`;
       break;
     }
   }
-  if (request.isRemote) text += ` · on ${request.targetMachineName}`;
+  if (request.isRemote) text += ` · ${t("on {machine}", { machine: request.targetMachineName })}`;
   return { text, warn };
 }
 
@@ -98,29 +103,37 @@ export function secureInputAssurance(
   allowAgentAccess?: boolean,
 ): string {
   if (request.consumer.type === "vault_slot" && request.defaultAgentAccess && !request.allowAgentAccessToggle) {
-    return "Saved directly to Secrets. Agents on this computer can use it.";
+    return t("Saved directly to Secrets. Agents on this computer can use it.");
   }
   if (request.consumer.type === "vault_slot" && request.allowAgentAccessToggle) {
-    const where = request.isRemote ? request.targetMachineName : "this computer";
-    return allowAgentAccess !== false
-      ? `Saved directly to Secrets without going through chat. Agents on ${where} can use it.`
-      : "Saved directly to Secrets. Protected — agents cannot use it.";
+    if (allowAgentAccess !== false) {
+      return request.isRemote
+        ? t("Saved directly to Secrets without going through chat. Agents on {machine} can use it.", {
+            machine: request.targetMachineName,
+          })
+        : t("Saved directly to Secrets without going through chat. Agents on this computer can use it.");
+    }
+    return t("Saved directly to Secrets. Protected — agents cannot use it.");
   }
   const plugin = pluginName(request);
-  if (!plugin) return "The agent never sees it.";
-  const where = request.isRemote ? `${plugin} on ${request.targetMachineName}` : plugin;
-  return `The agent never sees it. Goes straight to ${where}.`;
+  if (!plugin) return t("The agent never sees it.");
+  return request.isRemote
+    ? t("The agent never sees it. Goes straight to {plugin} on {machine}.", {
+        plugin,
+        machine: request.targetMachineName,
+      })
+    : t("The agent never sees it. Goes straight to {plugin}.", { plugin });
 }
 
-export function secureInputActionLabel(request: SecureInputRequestView): "Save" | "Send" {
-  return secureInputSaves(request) ? "Save" : "Send";
+export function secureInputActionLabel(request: SecureInputRequestView): string {
+  return secureInputSaves(request) ? t("Save") : t("Send");
 }
 
 export function secureInputProgressLabel(request: SecureInputRequestView): string {
   if (request.consumer.type === "vault_slot") {
-    return "Saving… This can take up to 15 seconds.";
+    return t("Saving… This can take up to 15 seconds.");
   }
-  return secureInputSaves(request) ? "Saving…" : "Sending…";
+  return secureInputSaves(request) ? t("Saving…") : t("Sending…");
 }
 
 function sendTarget(request: SecureInputRequestView): string {
@@ -140,35 +153,50 @@ function sendTarget(request: SecureInputRequestView): string {
 export function secureInputDeliveredLabel(request: SecureInputRequestView): string {
   if (request.consumer.type === "vault_slot") {
     const name = request.consumer.name;
-    const where = request.isRemote ? request.targetMachineName : "this computer";
     const dest = request.vaultDestination?.trim();
-    const inDest = dest ? ` in ${dest}` : "";
     if (request.agentUsable === true) {
-      return `Saved as ${name}${inDest}. Agents on ${where} can use it.`;
+      if (dest) {
+        return request.isRemote
+          ? t("Saved as {name} in {destination}. Agents on {machine} can use it.", {
+              name,
+              destination: dest,
+              machine: request.targetMachineName,
+            })
+          : t("Saved as {name} in {destination}. Agents on this computer can use it.", {
+              name,
+              destination: dest,
+            });
+      }
+      return request.isRemote
+        ? t("Saved as {name}. Agents on {machine} can use it.", { name, machine: request.targetMachineName })
+        : t("Saved as {name}. Agents on this computer can use it.", { name });
     }
     if (request.agentUsable === false) {
       const note = request.reasonDetail?.trim();
-      return note
-        ? `Saved as ${name}${inDest}. Protected — agents cannot use it. ${note}`
-        : `Saved as ${name}${inDest}. Protected — agents cannot use it.`;
+      const base = dest
+        ? t("Saved as {name} in {destination}. Protected — agents cannot use it.", { name, destination: dest })
+        : t("Saved as {name}. Protected — agents cannot use it.", { name });
+      return note ? `${base} ${note}` : base;
     }
-    return `Saved to Secrets as ${name}${inDest}.`;
+    return dest
+      ? t("Saved to Secrets as {name} in {destination}.", { name, destination: dest })
+      : t("Saved to Secrets as {name}.", { name });
   }
   if (secureInputSaves(request)) {
     const vault = savedVaultName(request);
-    return vault ? `Saved to Secrets as ${vault}.` : "Saved to Secrets.";
+    return vault ? t("Saved to Secrets as {name}.", { name: vault }) : t("Saved to Secrets.");
   }
-  return `Sent to ${sendTarget(request)}.`;
+  return t("Sent to {target}.", { target: sendTarget(request) });
 }
 
 export function secureInputRefusedLabel(request: SecureInputRequestView): string {
-  if (request.refusalCode === "owner_refused") return "You refused this request.";
-  if (request.refusalCode === "requester_cancelled") return "The agent cancelled this request.";
-  const outcome = secureInputSaves(request) ? "Not saved." : "Not sent.";
-  const reason = request.reasonDetail?.trim() || "No reason was given";
+  if (request.refusalCode === "owner_refused") return t("You refused this request.");
+  if (request.refusalCode === "requester_cancelled") return t("The agent cancelled this request.");
+  const outcome = secureInputSaves(request) ? t("Not saved.") : t("Not sent.");
+  const reason = request.reasonDetail?.trim() || t("No reason was given");
   return `${outcome} ${/[.!?…]$/.test(reason) ? reason : `${reason}.`}`;
 }
 
-export const SECURE_INPUT_EXPIRED = "This request expired. The agent can ask again.";
+export const SECURE_INPUT_EXPIRED = msg("This request expired. The agent can ask again.");
 export const SECURE_INPUT_UNCERTAIN =
-  "Not sure it arrived. Ask the agent for a new request; don't resend.";
+  msg("Not sure it arrived. Ask the agent for a new request; don't resend.");

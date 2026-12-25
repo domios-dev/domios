@@ -1,12 +1,13 @@
 import type { RestoreStageView } from "./restoreStageView";
 import { updatePresentation } from "./updatePresentation";
+import { t, msg } from "../i18n";
 
 export type UpdateStage = "downloading" | "applying" | "restarting";
 
 const STEPS = [
-  { id: "download", label: "Downloading" },
-  { id: "install", label: "Installing" },
-  { id: "restart", label: "Restarting" },
+  { id: "download", label: msg("Downloading") },
+  { id: "install", label: msg("Installing") },
+  { id: "restart", label: msg("Restarting") },
 ] as const;
 
 const CURRENT: Record<UpdateStage, number> = { downloading: 0, applying: 1, restarting: 2 };
@@ -21,11 +22,11 @@ export function formatUpdateBytes(value: number): string {
 export function updateStageView(stage: UpdateStage, version: string | null, downloadedBytes = 0, totalBytes: number | null = null): RestoreStageView {
   const current = CURRENT[stage];
   const hint = stage === "downloading" && totalBytes && totalBytes > 0
-    ? `${formatUpdateBytes(downloadedBytes)} of ${formatUpdateBytes(totalBytes)}`
-    : stage === "restarting" ? "Domios reopens by itself with your sessions." : null;
+    ? t("{updateBytes} of {updateBytes2}", { updateBytes: formatUpdateBytes(downloadedBytes), updateBytes2: formatUpdateBytes(totalBytes) })
+    : stage === "restarting" ? t("Domios reopens by itself with your sessions.") : null;
   return {
     phase: "restoring",
-    label: stage === "downloading" ? "Downloading and preparing update" : updatePresentation(stage, true, version).title,
+    label: stage === "downloading" ? t("Downloading and preparing update") : updatePresentation(stage, true, version).title,
     detail: null,
     hint,
     current,

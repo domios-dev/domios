@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { AnchoredPopover } from "../shared/AnchoredPopover";
 import { formatResetsAt } from "./format";
+import { t } from "../../i18n";
 
 function shortDesc(title: string): string {
   switch (title) {
     case "End of cycle":
-      return "by end of cycle";
+      return t("by end of cycle");
     case "Projection at reset":
-      return "by session reset";
+      return t("by session reset");
     default:
       return "";
   }

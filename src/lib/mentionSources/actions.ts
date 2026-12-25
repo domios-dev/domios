@@ -1,6 +1,7 @@
 import { appShortcutBinding, type AppShortcutAction, type AppShortcutBindings } from "../appShortcuts";
 import type { ComposerMention, MentionQuery } from "../composerMentions";
 import { formatBindingCaps, isMac } from "../keybindings";
+import { t } from "../../i18n";
 
 export const DICTATION_ACTION = "action:dictation";
 export const SCREENSHOT_ACTION = "action:screenshot";
@@ -38,7 +39,7 @@ function dictationShortcutDisplay(bindings: AppShortcutBindings | undefined, mac
   const binding = appShortcutBinding("dictation", bindings ?? {}, mac);
   const caps = formatBindingCaps(binding, mac);
   // Hold-Space push-to-talk still works in an empty composer even if the user clears the chord.
-  return caps.length > 0 ? { caps } : { prefix: "Hold", caps: ["Space"] };
+  return caps.length > 0 ? { caps } : { prefix: t("Hold"), caps: ["Space"] };
 }
 
 function globalShortcutCaps(
@@ -75,8 +76,8 @@ export function composerActions(query: string, options?: ComposerActionOptions):
   add({
     id: DICTATION_ACTION,
     icon: "mic",
-    label: "Dictation",
-    description: "Speak into this draft",
+    label: t("Dictation"),
+    description: t("Speak into this draft"),
     shortcutPrefix: shortcut.prefix,
     shortcutCaps: shortcut.caps,
   });
@@ -85,8 +86,8 @@ export function composerActions(query: string, options?: ComposerActionOptions):
     add({
       id: SCREENSHOT_ACTION,
       icon: "camera",
-      label: "Screenshot",
-      description: "Capture screen or window",
+      label: t("Screenshot"),
+      description: t("Capture screen or window"),
       shortcutCaps: globalShortcutCaps("screenshot", options?.bindings, mac, options?.screenshotHotkeyInactive),
     });
   }
@@ -95,8 +96,8 @@ export function composerActions(query: string, options?: ComposerActionOptions):
     add({
       id: SCREEN_RECORDING_ACTION,
       icon: "video",
-      label: "Screen recording",
-      description: "Record an area or window",
+      label: t("Screen recording"),
+      description: t("Record an area or window"),
       shortcutCaps: globalShortcutCaps("screen_recording", options.bindings, mac, options.screenRecordingHotkeyInactive),
     });
   }

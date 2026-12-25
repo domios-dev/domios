@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, type CSSProperties } from "react";
 import { Plus } from "lucide-react";
 import type { ChannelFormField, ChannelFormInput } from "./channelForm";
+import { t } from "../../i18n";
 
 /** Plugin and team channels share one look: a name with its Official/Custom badge, and one inline add form. */
 export function ChannelBadge({ official, testId }: { official: boolean; testId?: string }) {
@@ -20,7 +21,7 @@ export function ChannelBadge({ official, testId }: { official: boolean; testId?:
         background: official ? "var(--ct-bg-active)" : "transparent",
       }}
     >
-      {official ? "Official" : "Custom"}
+      {official ? t("Official") : t("Custom")}
     </span>
   );
 }
@@ -96,8 +97,8 @@ export function ChannelAddForm({
         form.reset();
       }}
     >
-      <input data-testid={`${testIdPrefix}-name-input`} name="name" aria-label={nameRequired ? "Channel name" : "Channel name (optional)"}
-        required={nameRequired} autoFocus={focusOnOpen} placeholder={nameRequired ? "channel name" : "name (optional)"} style={inputStyle} className={FOCUS_RING}
+      <input data-testid={`${testIdPrefix}-name-input`} name="name" aria-label={nameRequired ? t("Channel name") : t("Channel name (optional)")}
+        required={nameRequired} autoFocus={focusOnOpen} placeholder={nameRequired ? t("channel name") : t("name (optional)")} style={inputStyle} className={FOCUS_RING}
         {...invalid("name")} />
       <input data-testid={`${testIdPrefix}-url-input`} name="url" aria-label="Channel URL" required placeholder="channel URL" style={inputStyle} className={FOCUS_RING}
         {...invalid("url")} />

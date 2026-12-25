@@ -9,6 +9,7 @@ import {
   type VoiceState,
   type VoiceAction,
 } from "./voiceFsm";
+import { t } from "../../../i18n";
 
 export type ComposerVoiceMode = "hold" | "locked" | "preview" | null;
 
@@ -267,10 +268,10 @@ export function useComposerVoice({
   const mainIsSend = hasText;
   const cancelArmed = state.cancelArmed;
   const mainTitle = mainIsSend
-    ? "Send"
+    ? t("Send")
     : isLocked
-      ? "Stop and review voice note"
-      : "Hold to record voice note";
+      ? t("Stop and review voice note")
+      : t("Hold to record voice note");
   const bubblePose: BubblePose =
     state.phase === "hold" && voice.recording
       ? bubblePoseFromPointer(state.ptrX, state.ptrY, state.startX, state.startY)

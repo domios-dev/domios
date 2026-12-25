@@ -7,6 +7,7 @@ import { shellStateLabel } from "./shellCommandState";
 import { activeBootFailureReason, tabFailure, tabLaunched, tabSessionBound, type TabFailure } from "./tabFailure";
 import { liveRuntimePrompt } from "./promptAnswers";
 import { getAgentDescriptor } from "./agentDescriptorCache";
+import { msg, t, tp } from "../i18n";
 
 export function runtimeBackgroundProcesses(
   tab: TabActivityInput | null | undefined,
@@ -27,7 +28,7 @@ export function runtimeBackgroundProcesses(
 }
 
 export function backgroundCommandLabel(count: number): string {
-  return `${count} background ${count === 1 ? "command" : "commands"}`;
+  return tp("{count} background command", "{count} background commands", count);
 }
 
 export function idleBackgroundLabel(activity: TabActivity): string | null {
@@ -35,9 +36,9 @@ export function idleBackgroundLabel(activity: TabActivity): string | null {
   const { backgroundProcesses, backgroundSubagents, backgroundTasks } = activity;
   const other = backgroundTasks - backgroundProcesses - backgroundSubagents;
   return [
-    backgroundProcesses && `${backgroundCommandLabel(backgroundProcesses)} running`,
-    backgroundSubagents && `${backgroundSubagents} sub-${backgroundSubagents === 1 ? "agent" : "agents"} running`,
-    other && `${other} background ${other === 1 ? "task" : "tasks"} running`,
+    backgroundProcesses && t("{commands} running", { commands: backgroundCommandLabel(backgroundProcesses) }),
+    backgroundSubagents && tp("{count} sub-agent running", "{count} sub-agents running", backgroundSubagents),
+    other && tp("{count} background task running", "{count} background tasks running", other),
   ].filter(Boolean).join(" · ");
 }
 
@@ -97,12 +98,12 @@ export interface TabActivity {
 }
 
 const questionLabels: Record<NonNullable<TabAgentState["subtype"]>, string> = {
-  model_choice: "Choose a model", model_picker: "Choose a model", permission: "Permission needed",
-  auth: "Sign in to continue", rate_limit: "Rate limited", update: "Update available",
-  error: "Needs attention", unknown: "Waiting for input",
+  model_choice: msg("Choose a model"), model_picker: msg("Choose a model"), permission: msg("Permission needed"),
+  auth: msg("Sign in to continue"), rate_limit: msg("Rate limited"), update: msg("Update available"),
+  error: msg("Needs attention"), unknown: msg("Waiting for input"),
 };
 
-const idleOutcomeLabels: Record<string, string> = { interrupted: "Interrupted", failed: "Turn failed" };
+const idleOutcomeLabels: Record<string, string> = { interrupted: msg("Interrupted"), failed: msg("Turn failed") };
 
 const QUOTED_PROGRAM = /^\s*"((?:[^"\\]|\\.)*)"/;
 
@@ -126,9 +127,9 @@ function promptStatus(tab: TabActivityInput | null | undefined, subtype: TabAgen
   const permission = subtype === "permission"
     || (tab?.backing?.kind !== "chat_backend"
       && (tab?.pending_prompt_kind === "permission" || tab?.pending_prompt_kind === "automatic_permission"));
-  if (permission) return "Waiting for your permission";
+  if (permission) return t("Waiting for your permission");
   if (readableActivityLine(text) !== text) return null;
-  return !text.includes("\n") && text.length <= SHORT_QUESTION_CHARS ? text : "Waiting for your answer";
+  return !text.includes("\n") && text.length <= SHORT_QUESTION_CHARS ? text : t("Waiting for your answer");
 }
 
 const startingStages = new Set<Tab["boot_stage"]>([
@@ -171,7 +172,7 @@ function boundSessionRetiresShellStartup(tab: TabActivityInput | null | undefine
 
 export function tabActivity(tab: TabActivityInput | null | undefined, status?: TabStatus | null): TabActivity {
   if (tab?.frozen) return {
-    kind: "idle", label: "Sleeping", status: "Idle", state: "idle", ...noBackgroundWork,
+    kind: "idle", label: t("Sleeping"), status: "Idle", state: "idle", ...noBackgroundWork,
     active: false, canStop: false, quiet: false, launching: false, phase: "work", shellSucceeded: null,
   };
   const chatBacked = tab?.backing?.kind === "chat_backend";
@@ -231,12 +232,12 @@ export function tabActivity(tab: TabActivityInput | null | undefined, status?: T
   const genericWork = kind === "working" && !utility && !providerLine && phase !== "compacting";
   const lastTurnMs = kind === "idle" && matchingLive && typeof live?.elapsed_ms === "number" ? live.elapsed_ms : undefined;
   const label = question || providerReason || (utility && !launching && kind !== "failed" ? shellStateLabel(shell)
-    : phase === "compacting" ? "Compacting context…" : providerLine
-      || (failure ? failure.label : kind === "starting" ? "Starting…"
-        : kind === "working" ? "Working"
-          : kind === "idle" && matchingLive && live?.phase && idleOutcomeLabels[live.phase] ? idleOutcomeLabels[live.phase]
-          : kind === "waiting-on-user" ? questionLabels[subtype ?? "unknown"]
-          : quiet ? "Session quiet — rebind to continue" : ""));
+    : phase === "compacting" ? t("Compacting context…") : providerLine
+      || (failure ? failure.label : kind === "starting" ? t("Starting…")
+        : kind === "working" ? t("Working")
+          : kind === "idle" && matchingLive && live?.phase && idleOutcomeLabels[live.phase] ? t(idleOutcomeLabels[live.phase])
+          : kind === "waiting-on-user" ? t(questionLabels[subtype ?? "unknown"])
+          : quiet ? t("Session quiet — rebind to continue") : ""));
   return {
     kind, label, failure, genericWork, lastTurnMs, ...background, state, subtype, phase, quiet, launching,
     status: kind === "failed" ? status === "Dead" ? "Dead" : "Error"

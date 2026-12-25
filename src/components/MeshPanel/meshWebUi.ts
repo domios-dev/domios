@@ -1,4 +1,5 @@
 import type { ServeReconcileSnapshot } from "../../lib/webAccess";
+import { t } from "../../i18n";
 
 export type WebUiTone = "ready" | "warn" | "conflict" | "error" | "neutral";
 
@@ -41,7 +42,7 @@ export function deriveWebUiView(
   if (!snapshot) {
     return {
       state: loading ? "loading" : "unknown",
-      label: loading ? "Checking…" : "Unavailable",
+      label: loading ? t("Checking…") : t("Unavailable"),
       tone: "neutral",
       url: null,
       canSetup: false,
@@ -50,7 +51,7 @@ export function deriveWebUiView(
       canDisable: false,
       operatorBootstrap: false,
       bootstrapCommand: null,
-      detail: loading ? null : "Web access status is unavailable.",
+      detail: loading ? null : t("Web access status is unavailable."),
     };
   }
 
@@ -69,7 +70,7 @@ export function deriveWebUiView(
     case "ready":
       return {
         ...base,
-        label: "Ready",
+        label: t("Ready"),
         tone: "ready",
         canSetup: false,
         canRepair: false,
@@ -78,57 +79,57 @@ export function deriveWebUiView(
     case "operator_bootstrap_required":
       return {
         ...base,
-        label: "Setup required",
+        label: t("Setup required"),
         tone: "warn",
         canSetup: true,
         canRepair: false,
         detail: snapshot.bootstrap_command
-          ? `Operator bootstrap needed: ${snapshot.bootstrap_command}`
-          : "Operator bootstrap needed before Serve can bind the HTTPS port.",
+          ? t("Operator bootstrap needed: {command}", { command: snapshot.bootstrap_command })
+          : t("Operator bootstrap needed before Serve can bind the HTTPS port."),
       };
     case "setup_required":
       return {
         ...base,
-        label: "Setup required",
+        label: t("Setup required"),
         tone: "warn",
         canSetup: true,
         canRepair: false,
         detail: snapshot.binary.installed
-          ? "Tailscale Serve isn't configured for this daemon yet."
-          : "Install Tailscale to publish a clean HTTPS link.",
+          ? t("Tailscale Serve isn't configured for this daemon yet.")
+          : t("Install Tailscale to publish a clean HTTPS link."),
       };
     case "conflict":
       return {
         ...base,
-        label: "Conflict",
+        label: t("Conflict"),
         tone: "conflict",
         canSetup: false,
         canRepair: true,
         detail:
           snapshot.conflict ??
-          "Another Serve route already occupies the HTTPS port.",
+          t("Another Serve route already occupies the HTTPS port."),
       };
     case "unhealthy":
       return {
         ...base,
-        label: "Unhealthy",
+        label: t("Unhealthy"),
         tone: "error",
         canSetup: false,
         canRepair: true,
         detail:
           snapshot.health.error ??
           (snapshot.health.status
-            ? `Web UI health check returned ${snapshot.health.status}.`
-            : "The published URL is not responding."),
+            ? t("Web UI health check returned {status}.", { status: snapshot.health.status })
+            : t("The published URL is not responding.")),
       };
     default:
       return {
         ...base,
-        label: "Unavailable",
+        label: t("Unavailable"),
         tone: "neutral",
         canSetup: false,
         canRepair: true,
-        detail: "Unrecognized web access state.",
+        detail: t("Unrecognized web access state."),
       };
   }
 }

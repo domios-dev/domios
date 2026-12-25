@@ -13,6 +13,7 @@ import {
 } from "./SidebarWorkspaceDetail";
 import { isGeneralSectionTab, isSidebarTabVisible, tabsInWorkspace } from "./workspaceTabs";
 import { isWorkspaceTabActive } from "./sidebarSelection";
+import { t } from "../../i18n";
 import { useAppearingTabs } from "./useAppearingTabs";
 import { projectUtilityShells } from "../General/generalOverviewModel";
 import { isSurfaceTab, surfaceOwnerId } from "../../lib/surfaceTab";
@@ -140,7 +141,7 @@ export function SidebarGeneralSection({ workspace, providerId, data, actions, wo
   const closeObserved = actions.closeObservedTab ?? actions.closeTab;
 
   return (
-    <section data-testid="general-section" className="sidebar-general-section" role="region" aria-label={`${workspace.name} workspace contents`}>
+    <section data-testid="general-section" className="sidebar-general-section" role="region" aria-label={t("{name} workspace contents", { name: workspace.name })}>
       {/* One General agent, on the same backing as a workspace's team card, with what the machine runs folded under it. */}
       <div {...appDrop} data-testid="general-unit" className="sidebar-team-unit sidebar-general-unit">
       <GeneralListContext.Provider value><GeneralWorkspaceTabs

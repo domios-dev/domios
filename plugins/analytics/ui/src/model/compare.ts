@@ -1,4 +1,5 @@
 import type { CompareOutcome, CompareSnapshot as PluginCompareSnapshot } from "../../../src/plugin";
+import { msg, t } from "@codeterm/chat-core";
 import type { LocalRange } from "./range";
 
 export type FairnessMode = "same_task_id" | "same_task_class";
@@ -6,13 +7,13 @@ export type FairnessMode = "same_task_id" | "same_task_class";
 export type DashboardMode = "overview" | "compare";
 
 export const DASHBOARD_MODE_OPTIONS: Array<{ value: DashboardMode; label: string }> = [
-  { value: "overview", label: "Overview" },
-  { value: "compare", label: "Compare" },
+  { value: "overview", label: msg("Overview") },
+  { value: "compare", label: msg("Compare") },
 ];
 
 export const FAIRNESS_OPTIONS: Array<{ value: FairnessMode; label: string }> = [
-  { value: "same_task_id", label: "Same task id" },
-  { value: "same_task_class", label: "Same task class" },
+  { value: "same_task_id", label: msg("Same task id") },
+  { value: "same_task_class", label: msg("Same task class") },
 ];
 
 /** Host compare defaults: every role, no provider filter, fairness=same_task_id. */
@@ -163,9 +164,9 @@ export function formatCellLabel(cell: CompareCellKey): string {
 
 /** Host ranked flag only; never invent a rank for n<3. */
 export function formatRankLabel(summary: Pick<CellSummary, "ranked" | "rank" | "n">): string {
-  if (!summary.ranked || summary.n < 3) return "Unranked";
+  if (!summary.ranked || summary.n < 3) return t("Unranked");
   if (typeof summary.rank === "number") return `#${summary.rank}`;
-  return "Ranked";
+  return t("Ranked");
 }
 
 export function isCompareSnapshot(value: PluginCompareSnapshot | CompareSnapshot): value is CompareSnapshot {

@@ -10,6 +10,7 @@ import { FormRow } from "../shared/FormRow";
 import { UI_INPUT } from "../shared/design";
 import { RemoteLocalOnlyNotice, SettingsCard, SettingsPill } from "./shared";
 import { useSettingsRemoteTarget } from "./useSettingsTarget";
+import { t } from "../../i18n";
 
 export function parseAllowedUsers(text: string): string[] {
   return text.split(",").map((value) => value.trim()).filter(Boolean);
@@ -41,7 +42,7 @@ export function MessengersCard({
   }, [configuredUsers]);
 
   const allowedUsersInput = (
-    <FormRow label="Allowed user IDs" htmlFor={usersId} hint="Comma-separated numeric Telegram user IDs. Only listed IDs can message the bot.">
+    <FormRow label={t("Allowed user IDs")} htmlFor={usersId} hint={t("Comma-separated numeric Telegram user IDs. Only listed IDs can message the bot.")}>
       <input
         id={usersId}
         type="text"
@@ -61,10 +62,10 @@ export function MessengersCard({
     return (
       <SettingsCard
         icon={<MessageCircle size={16} />}
-        title="Messengers"
-        description="Talk to your General Agent from a chat app. Replies go back to the chat you wrote from."
+        title={t("Messengers")}
+        description={t("Talk to your General Agent from a chat app. Replies go back to the chat you wrote from.")}
       >
-        <RemoteLocalOnlyNotice machineName={remoteTarget.name} subject="Telegram bridge connection and bot token" />
+        <RemoteLocalOnlyNotice machineName={remoteTarget.name} subject={t("Telegram bridge connection and bot token")} />
         {allowedUsersInput}
       </SettingsCard>
     );
@@ -86,9 +87,9 @@ function LocalMessengersCard({
   return (
     <SettingsCard
       icon={<MessageCircle size={16} />}
-      title="Messengers"
-      headerRight={bridge ? <span role="status"><SettingsPill tone={PILL_TONE[bridge.phase]}>Telegram: {connectStatus(bridge.phase).label.toLowerCase()}</SettingsPill></span> : undefined}
-      description="Talk to your General Agent from a chat app. Replies go back to the chat you wrote from."
+      title={t("Messengers")}
+      headerRight={bridge ? <span role="status"><SettingsPill tone={PILL_TONE[bridge.phase]}>{t("Telegram: {status}", { status: t(connectStatus(bridge.phase).label.toLowerCase()) })}</SettingsPill></span> : undefined}
+      description={t("Talk to your General Agent from a chat app. Replies go back to the chat you wrote from.")}
     >
       {snapshot.kind === "loading" && <p className="m-0 text-xs text-[var(--ct-muted-fg)]">Checking the Telegram bridge…</p>}
       {snapshot.kind === "unavailable" && <p role="status" className="m-0 text-xs text-[var(--ct-muted-fg)]">Telegram status is unavailable.</p>}
@@ -151,11 +152,11 @@ function TelegramConnection({ bridge, store }: { bridge: BridgeConnectInfo; stor
           )}
           <div className="flex flex-wrap items-center gap-2">
             <Button type="submit" variant="primary" size="sm" className="text-xs" disabled={busy} data-testid="settings-telegram-connect">
-              {busy ? "Connecting…" : "Connect Telegram"}
+              {busy ? t("Connecting…") : t("Connect Telegram")}
             </Button>
             {bridge.tokenStored && (
               <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => setReplacing((open) => !open)}>
-                {replacing ? "Keep saved token" : "Use a different token"}
+                {replacing ? t("Keep saved token") : t("Use a different token")}
               </Button>
             )}
           </div>
@@ -163,8 +164,8 @@ function TelegramConnection({ bridge, store }: { bridge: BridgeConnectInfo; stor
       ) : (
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <div className="min-w-0 flex-1 text-[var(--ct-fg)]">
-            {bridge.phase === "connected" && (bridge.identity ? `Connected as ${bridge.identity}.` : "Connected.")}
-            {bridge.phase === "connecting" && "Starting. Waiting for Telegram to answer."}
+            {bridge.phase === "connected" && (bridge.identity ? t("Connected as {identity}.", { identity: bridge.identity }) : t("Connected."))}
+            {bridge.phase === "connecting" && t("Starting. Waiting for Telegram to answer.")}
           </div>
           {confirming ? (
             <>

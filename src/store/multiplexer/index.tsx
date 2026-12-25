@@ -90,6 +90,7 @@ import { useSurfaceAppSync } from "./useSurfaceAppSync";
 import { parseCompositeTabId } from "../../lib/remoteTabTransport";
 
 import { isSnapshotRefusal, isStorageUnavailableError, muxStateEventAction, tabBootStageEventAction } from "./stateEvents";
+import { t } from "../../i18n";
 export { STORAGE_UNAVAILABLE_MESSAGE, isStorageUnavailableError, isSnapshotRefusal, muxStateEventAction, tabBootStageEventAction } from "./stateEvents";
 
 export { useMultiplexer, usePairedWorkspaceInventory } from "./context";
@@ -147,6 +148,11 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
 
   useEffect(() => {
     if (!IS_WEB) return;
+    if (stateRef.current.generation === HYDRATED_GENERATION) {
+      writeGateRef.current.lock();
+      window.dispatchEvent(new Event("codeterm-cache-hydrated"));
+      return;
+    }
     let active = true;
     void loadCachedStateAsync().then((cached) => {
       if (!active) return;
@@ -155,9 +161,11 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
         return;
       }
       if (reconciledRef.current) return;
+      writeGateRef.current.lock();
       const displayState = { ...cached, generation: HYDRATED_GENERATION };
       dispatch({ type: "SET_STATE", state: displayState, pageOwnedSelection: true,
         initialSelection: initialPageSelection(displayState, loadClientPageSelection()) });
+      window.dispatchEvent(new Event("codeterm-cache-hydrated"));
     });
     return () => { active = false; };
   }, []);
@@ -421,7 +429,7 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
       publishNotice({ kind: "debug", id: uid(),
         tabId: null,
         workspaceId: payload.workspace_id,
-        title: "Lanes preserved",
+        title: t("Lanes preserved"),
         detail: payload.paths.join("\n"),
         severity: "Info" });
     }).then(unlisten => unlisteners.push(unlisten));
@@ -622,19 +630,6 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
   // The mux-state-changed listener above owns the first authoritative read and
   // every read after a refusal, so no timer or caller-side retry is needed.
   useEffect(() => {
-    const hydratedAtBoot = IS_WEB && stateRef.current.generation === HYDRATED_GENERATION;
-    if (hydratedAtBoot) {
-      writeGateRef.current.lock();
-      window.dispatchEvent(new Event("codeterm-cache-hydrated"));
-    } else if (IS_WEB) {
-      loadCachedStateAsync().then((cached) => {
-        if (!cached || reconciledRef.current) return;
-        writeGateRef.current.lock();
-        dispatch({ type: "SET_STATE", state: { ...cached, generation: HYDRATED_GENERATION } });
-        window.dispatchEvent(new Event("codeterm-cache-hydrated"));
-      });
-    }
-
     return mountNotificationHistory(
       () => invoke<Notification[]>("list_notifications", { unreadOnly: false }),
       (notifications) =>
@@ -785,10 +780,10 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
           publishNotice({ kind: "toast", id: uid(),
             tabId: null,
             workspaceId: id,
-            title: "Workspace close failed",
+            title: t("Workspace close failed"),
             detail: survivors.length ? survivors.join("\n") : remaining.name,
             severity: "Error",
-            actions: [{ label: "Retry", run: () => closeWorkspace(id, true) }] });
+            actions: [{ label: t("Retry"), run: () => closeWorkspace(id, true) }] });
           void restoreFromBackend();
         });
     },
@@ -842,7 +837,7 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
     if (result.warnings.length > 0) publishNotice({ kind: "toast", id: uid(),
       tabId: null,
       workspaceId: workspaceId,
-      title: "Workspace folder updated",
+      title: t("Workspace folder updated"),
       detail: result.warnings.join("\n"),
       severity: "Warning" });
     return result;
@@ -928,7 +923,7 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
       publishNotice({ kind: "toast", id: uid(),
         tabId: null,
         workspaceId: workspaceId,
-        title: "Session start failed",
+        title: t("Session start failed"),
         detail: spawnErrorMessage(error),
         severity: "Error" });
     });

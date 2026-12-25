@@ -12,6 +12,7 @@ import { cloudMachineCardView } from "../../lib/cloudMachines/stateModel";
 import type { Tab } from "../../lib/types";
 import type { GeneralAvailability } from "../../store/multiplexer/pairedWorkspaceProjection";
 import { CursorTooltip } from "../shared/CursorTooltip";
+import { t } from "../../i18n";
 import { MachineGlyph } from "../shared/MachineGlyph";
 import { MachineStatus } from "../shared/MachineRow";
 import { namedManagerRole, useRemoteTabTeamName } from "./remoteOwnership";
@@ -32,7 +33,7 @@ export function useRemoteTabPresentation(tab: Tab, activity: TabActivity, observ
   const cloudMachine = useCloudMachineForPeer(peerId);
   const identity = useMeshMachineIdentity(peerId, Boolean(peerId)) ?? (cloudMachine ? { kind: "vm" as const } : undefined);
   const teamName = useRemoteTabTeamName(tab, peerId);
-  const team = observed?.teamName ?? teamName ?? "No Team";
+  const team = observed?.teamName ?? teamName ?? t("No Team");
   if (!peerId) return null;
   const name = remoteMachineName(peerId, peerName, remote.peer?.name, observed?.name, tab.remote_peer_name);
   const availability = observed?.availability ?? remote.peer?.presence;
@@ -40,18 +41,26 @@ export function useRemoteTabPresentation(tab: Tab, activity: TabActivity, observ
   const cloudView = cloudMachine ? cloudMachineCardView(cloudMachine) : null;
   const online = cloudView ? cloudView.listOnline : presence === "online";
   const connection = online ? "online" : presence && presence !== "reconnecting" ? "offline" : "reconnecting";
-  const reason = remote.state && REMOTE_CHAT_COPY[remote.state].label;
+  const connectionLabel = connection === "online" ? t("online") : connection === "offline" ? t("offline") : t("reconnecting");
+  const reason = remote.state ? t(REMOTE_CHAT_COPY[remote.state].label) : undefined;
   const availabilityLabel = cloudView && !cloudView.listOnline
     ? cloudView.listStatus
-    : availability === "signed-out" ? "signed out"
-      : availability === "update-required" ? "update required" : availability;
+    : availability === "signed-out" ? t("signed out")
+      : availability === "update-required" ? t("update required")
+      : availability === "offline" ? t("offline")
+      : availability === "reconnecting" ? t("reconnecting")
+      : availability;
   const unavailable = reason || (availability === "online" ? null : availabilityLabel);
   const role = namedManagerRole(tab) ?? remoteTabKindLabel(tab);
   const duration = tab.frozen ? asleepDuration(tab, Date.now()) : null;
   const state = tab.frozen
-    ? duration ? `asleep for ${duration}` : "asleep"
-    : activity.launching ? "starting" : activity.status.toLowerCase();
-  const label = `${role}, ${team}, on ${machineLabel(name, identity, [connection, unavailable === connection ? null : unavailable, state].filter(Boolean).join(", "))}`;
+    ? duration ? t("asleep for {duration}", { duration }) : t("asleep")
+    : activity.launching ? t("starting") : activity.status.toLowerCase();
+  const label = t("{role}, {team}, on {machine}", {
+    role,
+    team,
+    machine: machineLabel(name, identity, [connectionLabel, unavailable === connectionLabel ? null : unavailable, state].filter(Boolean).join(", ")),
+  });
   return { peerId, name, identity, connection, state, unavailable, label };
 }
 

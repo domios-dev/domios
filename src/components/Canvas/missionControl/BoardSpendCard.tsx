@@ -1,4 +1,5 @@
 import { useId, useState } from "react";
+import { t } from "../../../i18n";
 import { AnimatedNumber } from "./AnimatedNumber";
 import { BoardPanel, BoardPanelSection, ShowAll } from "./BoardPanel";
 import { SpendChart } from "./BoardSpendChart";
@@ -14,6 +15,7 @@ import {
   type TeamSpend,
 } from "./teamSpend";
 
+// i18n-ignore: exported test constant; UI renders t("last {days} days") below
 export const SPEND_PERIOD_CAPTION = `last ${TEAM_SPEND_DAYS} days`;
 
 const PLAN_SHARES_PREVIEW = 3;
@@ -25,7 +27,7 @@ export function SpendCard({ teamSpend = null }: { teamSpend?: TeamSpend | null }
   return (
     <BoardPanel
       testId="mc-board-spend"
-      title="Spend"
+      title={t("Spend")}
       className="mc-board-spend-panel"
       meta={
         teamSpend ? (
@@ -39,7 +41,7 @@ export function SpendCard({ teamSpend = null }: { teamSpend?: TeamSpend | null }
             >
               by model
             </button>
-            <span data-testid="mc-board-spend-period">{SPEND_PERIOD_CAPTION}</span>
+            <span data-testid="mc-board-spend-period">{t("last {days} days", { days: TEAM_SPEND_DAYS })}</span>
           </span>
         ) : undefined
       }
@@ -100,7 +102,7 @@ function TokensReading({ spend, byModel }: { spend: TeamSpend; byModel: boolean 
           </dd>
         </div>
       </dl>
-      <SpendChart data={teamTokensChart(spend, byModel, catalogue)} label="new input" format={formatCompact} />
+      <SpendChart data={teamTokensChart(spend, byModel, catalogue)} label={t("new input")} format={formatCompact} />
       {shares.length > 1 && (
         <>
           <ul id={listId} data-testid="mc-board-spend-plan-shares" className="mc-board-plan-split" role="list">

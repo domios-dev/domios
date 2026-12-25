@@ -5,6 +5,7 @@ import { KebabGlyph } from "../shared/RowMenuButton";
 import { TAB_BAR_CONTROL_H } from "./tabBarConstants";
 import { TabMenu } from "./TabMenu";
 import type { TabMenuAction, TabMenuEntry } from "./tabMenuModel";
+import { t } from "../../i18n";
 
 interface TabActionsMenuProps {
   tab?: Tab;
@@ -40,7 +41,7 @@ export function TabActionsMenu({ tab, entries, busy, onAction, onOpen, triggerRe
           className="ct-row-kebab"
           style={{ height: TAB_BAR_CONTROL_H, width: 20 }}
         >
-          {busy ? <BusyState inline hideLabel label="Working" phase="work" dotSize="micro" /> : <KebabGlyph />}
+          {busy ? <BusyState inline hideLabel label={t("Working")} phase="work" dotSize="micro" /> : <KebabGlyph />}
         </button>
       }
     />

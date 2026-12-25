@@ -5,6 +5,7 @@ import { listen } from "../lib/bridge";
 import { webRequestContext, assertWebRequestContext } from "../lib/webApi";
 import type { AppConfig } from "../lib/types";
 import { DEFAULT_THEME, readCachedTheme } from "../lib/themeCss";
+import { localeFromConfig, readCachedLocale, syncLocaleFromConfig } from "../i18n";
 import { DEFAULT_TERMINAL_FONT } from "../lib/terminalFonts";
 import { defaultScreenRecordingShortcut, defaultScreenshotShortcut } from "../lib/appShortcuts";
 
@@ -154,6 +155,7 @@ export function defaultConfig(): AppConfig {
     ui: {
       memory_tab_enabled: true,
       mesh_tab_enabled: true,
+      language: readCachedLocale(),
     },
     orchestration: {
       reflect: { every_gates: 0 }, digests: { enabled: false, rules: [] }, map: { enabled: false },
@@ -254,6 +256,11 @@ export function useConfigLoader(enabled = true) {
       unlisten?.();
     };
   }, [generation, enabled]);
+
+  useEffect(() => {
+    if (!enabled || !snapshot.ready || snapshot.generation !== generation) return;
+    void syncLocaleFromConfig(localeFromConfig(snapshot.config));
+  }, [enabled, generation, snapshot.ready, snapshot.generation, snapshot.config.ui?.language]);
 
   const updateConfig = useCallback(async (newConfig: AppConfig) => {
     assertWebRequestContext(generation);

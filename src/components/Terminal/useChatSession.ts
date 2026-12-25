@@ -28,11 +28,13 @@ import {
   canAdoptTranscriptAuthority,
   chatStartBatchKind,
   hasHeldSnapshotBinding,
+  hasMaterializedArchivedRows,
   knownWindowForAuthority,
   attachmentActivity,
   attachmentStateForSnapshot,
   needsTranscriptAttachment,
   rememberedKnownWindow,
+  transcriptAuthorityMatches,
   type TranscriptAuthority,
   type ChatAttachmentState,
   type ChatBackfillResult,
@@ -50,6 +52,7 @@ import {
   type ChatSessionDiagnosticSink,
 } from "./chatSessionDiagnostics";
 import {
+  carryPendingArchivedWindow,
   commitTranscriptBatch,
   commitTranscriptReplay,
   forgetTranscriptWindowCursor,
@@ -58,6 +61,7 @@ import {
   retainedTranscriptMemo,
   rememberTranscriptWindow,
   markTranscriptSnapshotReady,
+  reconcileArchivedWindow,
   reconcileTranscriptWindow,
   resetTranscriptWindow,
   resolveTranscriptAppends,
@@ -213,6 +217,7 @@ export function useChatSession({
   const retainWindow = active || (retainAttachment && activatedRef.current);
   const attachmentActive = retainWindow && !pauseAttachment;
   const windowKey = transcriptWindowKey(tabId, agentSessionId);
+  carryPendingArchivedWindow(tabId, agentSessionId, sessionBindingNonce);
   const { transcript, anchorKey, snapshotBinding } = useTranscriptWindow(windowKey, live, retainWindow);
   const hasHeldWindow = (key: string, nonce: string | null | undefined) =>
     hasHeldSnapshotBinding(readTranscriptWindow(key).snapshotBinding, key, nonce);
@@ -923,6 +928,11 @@ export function useChatSession({
             tailSignature: tailSignatureOf(res.messages ?? []),
           });
           if (requestedSessionId == null && !allowUnboundAuthorityRef.current) {
+            if (tabAuthorityUnchanged && res.pending === true && chatStartBatchKind(res.kind) === "snapshot"
+              && transcriptAuthorityMatches(res, requestedSessionId, requestedSessionBindingNonce)
+              && hasMaterializedArchivedRows(res.archived_messages)) {
+              reconcileArchivedWindow(windowKeyRef.current, { sourceSessionId: res.source_session_id, sessionBindingNonce: res.session_binding_nonce }, res.archived_messages);
+            }
             owner.adopt(null);
             attachmentStateRef.current = "awaiting_session";
             setAttachmentState("awaiting_session");
@@ -975,6 +985,9 @@ export function useChatSession({
           // The store has no transcript yet; the first live event completes the
           // attach. Nothing here waits on elapsed time.
           if (res.source_missing === true) setTranscriptUnavailable("no_transcript_source");
+          if (chatStartBatchKind(res.kind) === "snapshot" && hasMaterializedArchivedRows(res.archived_messages)) {
+            reconcileArchivedWindow(windowKeyRef.current, { sourceSessionId: res.source_session_id, sessionBindingNonce: res.session_binding_nonce }, res.archived_messages);
+          }
           snapshotOnNextLiveEventRef.current = true;
           const pending = pendingLiveEventsRef.current.splice(0).filter((event) =>
             event.tab_id === tabId && canAdoptTranscriptAuthority(event, res.source_session_id, res.session_binding_nonce, allowUnboundAuthorityRef.current),
@@ -1007,16 +1020,7 @@ export function useChatSession({
           },
           );
           if (batchKind === "snapshot" && (res.archived_messages?.length ?? 0) > 0) {
-            reconcileTranscriptWindow(windowKeyRef.current, {
-              kind: "snapshot",
-              authority: {
-                sourceSessionId: res.source_session_id,
-                sessionBindingNonce: res.session_binding_nonce,
-              },
-              range: null,
-              placement: "oldest",
-              rows: res.archived_messages!,
-            });
+            reconcileArchivedWindow(windowKeyRef.current, { sourceSessionId: res.source_session_id, sessionBindingNonce: res.session_binding_nonce }, res.archived_messages);
           }
           rememberCursor(res, snapshotOutcome);
           recover ||= needsRecovery(snapshotOutcome);

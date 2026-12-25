@@ -1,13 +1,14 @@
 import { InlineErrorNotice } from "../../shared/ErrorNotice";
 import type { LocalRecordingCaptureState } from "./localRecordingCaptureModel";
+import { t } from "../../../i18n";
 
 function statusMessage(state: LocalRecordingCaptureState): string {
   switch (state.phase) {
-    case "starting": return "Starting hardware voice recording.";
-    case "recording": return "Hardware voice recording is active.";
-    case "stopping": return "Stopping hardware voice recording and releasing the microphone.";
-    case "transcribing": return "Transcribing the voice clip for its captured recipient.";
-    case "error": return "Hardware voice recording failed.";
+    case "starting": return t("Starting hardware voice recording.");
+    case "recording": return t("Hardware voice recording is active.");
+    case "stopping": return t("Stopping hardware voice recording and releasing the microphone.");
+    case "transcribing": return t("Transcribing the voice clip for its captured recipient.");
+    case "error": return t("Hardware voice recording failed.");
     case "disabled":
     case "armed": return "";
   }

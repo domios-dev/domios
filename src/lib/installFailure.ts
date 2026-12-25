@@ -1,4 +1,5 @@
-export const UPDATE_NOT_INSTALLED_TITLE = "The update did not install";
+import { t, msg } from "../i18n";
+export const UPDATE_NOT_INSTALLED_TITLE = msg("The update did not install");
 
 const HOLDER = /([^\\/:;,\r\n]+?) \(PID (\d+)\)/g;
 
@@ -26,7 +27,7 @@ export interface InstallNotice {
 export function installNotice(raw: string): InstallNotice {
   const sameBuild = wireBody(raw)?.kind === "install_same_build";
   return {
-    title: sameBuild ? "Same build" : UPDATE_NOT_INSTALLED_TITLE,
+    title: sameBuild ? t("Same build") : t(UPDATE_NOT_INSTALLED_TITLE),
     reason: installFailureReason(raw),
     retry: !sameBuild,
   };
@@ -38,15 +39,16 @@ export function installFailureReason(raw: string): string {
   if (/install-file holder/i.test(message)) {
     const holders = [...message.matchAll(HOLDER)].map(([, name, pid]) => `${name!.trim()} (PID ${pid})`);
     if (holders.length) {
-      const subject = holders.length === 1 ? "A program is" : "Programs are";
-      return `${subject} still using Domios files: ${holders.join(", ")}.`;
+      return holders.length === 1
+        ? t("A program is still using Domios files: {holders}.", { holders: holders.join(", ") })
+        : t("Programs are still using Domios files: {holders}.", { holders: holders.join(", ") });
     }
   }
   if (/Last installer stage:|No matching installer launch evidence/.test(message)) {
     const detail = /Last installer stage: [^.]+\.\s*(.*?)\s*Evidence:/s.exec(message)?.[1];
     return detail
-      ? `The installer stopped before Domios was replaced: ${detail}`
-      : "The installer stopped before Domios was replaced.";
+      ? t("The installer stopped before Domios was replaced: {detail}", { detail })
+      : t("The installer stopped before Domios was replaced.");
   }
   if (message.includes("native update owner stopped during")) return "Domios closed before the update finished.";
   return message.replace(/^Domios installer preflight failed: /, "") || "No reason was reported.";

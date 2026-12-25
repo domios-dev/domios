@@ -14,13 +14,14 @@ import { ChatAction, IconAction, PanelEmpty, PanelPage } from "./tabPanel/PanelP
 import { PanelFileTree } from "./tabPanel/PanelFileTree";
 import { buildPathTree } from "./tabPanel/pathTree";
 import { resolveDetail, useTabPanelNavigation } from "./tabPanel/tabPanelNavigation";
+import { t } from "../../i18n";
 
 export function DocumentsButton({ tabId }: { tabId: string }) {
   const count = useChatDocuments(tabId).length + usePinnedBlocks(tabId).length;
   const entry = usePlanSidePanelEntry();
   if (!count) return null;
   const open = entry?.target.documentsTabId === tabId && entry.target.tabView !== "changes";
-  return <button type="button" aria-label={`Documents (${count})`} aria-expanded={open} title={`Documents (${count})`}
+  return <button type="button" aria-label={t("Documents ({count})", { count })} aria-expanded={open} title={t("Documents ({count})", { count })}
     className="ct-bar-pill"
     onClick={() => open ? planSidePanelStore.close() : planSidePanelStore.open({ planId: "", documentsTabId: tabId })}>
     <FileText size={14} aria-hidden />{formatCompact(count)}
@@ -30,7 +31,9 @@ export function DocumentsButton({ tabId }: { tabId: string }) {
 const DOCUMENT_ICON = { image: Image, audio: Volume2, video: Film, model3d: Box, compare: Columns2, page: FileCode, document: FileText, canvas: CanvasGlyph } as const;
 
 function documentTitle(document: ChatDocument): string {
-  return `${document.path}${document.shownAt == null ? "" : `\nLast shown: ${new Date(document.shownAt).toLocaleString()}`}`;
+  return document.shownAt == null
+    ? document.path
+    : `${document.path}\n${t("Last shown: {time}", { time: new Date(document.shownAt).toLocaleString() })}`;
 }
 
 export function DocumentsView({ tabId, open, cwd, directDocument, onCloseDirect }: { tabId: string; open: boolean; cwd?: string | null; directDocument?: ChatDocument; onCloseDirect?: () => void }) {
@@ -110,13 +113,13 @@ export function DocumentsView({ tabId, open, cwd, directDocument, onCloseDirect 
               leaf={({ item }) => {
                 const Icon = item.category === "tables" ? Table2 : (DOCUMENT_ICON[item.document.kind] ?? FileText);
                 return {
-                  label: `Open ${item.displayName}`,
+                  label: t("Open {displayName}", { displayName: item.displayName }),
                   name: item.displayName,
                   title: documentTitle(item.document),
                   icon: <Icon size={13} aria-hidden className="shrink-0" />,
                   actions: <>
-                    <IconAction label={`Reveal ${item.displayName}`} title={localArtifactOpeningAvailable(tabId) ? "Reveal in file manager" : "Revealing files is available only in the desktop app"} disabled={!localArtifactOpeningAvailable(tabId)} icon={FolderOpen} onClick={() => void openLocalArtifact(item.document.path).then(() => setError(null), (failure: unknown) => setError(String(failure)))} />
-                    <ChatAction compact label={`Ask about ${item.displayName}`} text="Ask" onClick={() => insertIntoComposer(tabId, { kind: "document", path: item.document.path })} />
+                    <IconAction label={t("Reveal {displayName}", { displayName: item.displayName })} title={localArtifactOpeningAvailable(tabId) ? t("Reveal in file manager") : t("Revealing files is available only in the desktop app")} disabled={!localArtifactOpeningAvailable(tabId)} icon={FolderOpen} onClick={() => void openLocalArtifact(item.document.path).then(() => setError(null), (failure: unknown) => setError(String(failure)))} />
+                    <ChatAction compact label={t("Ask about {displayName}", { displayName: item.displayName })} text="Ask" onClick={() => insertIntoComposer(tabId, { kind: "document", path: item.document.path })} />
                   </>,
                 };
               }}

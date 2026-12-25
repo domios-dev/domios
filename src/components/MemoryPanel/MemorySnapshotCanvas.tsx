@@ -7,7 +7,7 @@ import Graph from "graphology";
 import { pathCurved } from "sigma/rendering";
 import type { ApiConfig } from "../../lib/types";
 import { MemoryNodeDetail } from "./MemoryNodeDetail";
-import { colorForKind, KIND_COLORS } from "./nodeKind";
+import { colorForKind, KIND_COLORS, memoryKindLabel } from "./nodeKind";
 import { clearPinnedPosition, fetchGraphEdges, fetchLabels, setPinnedPosition } from "./memoryApi";
 import {
   readMemoryGraphPalette,
@@ -30,6 +30,7 @@ import type { SnapshotEdge, SnapshotNode } from "./snapshotTypes";
 import { fitFramedNodes, hasDragged } from "./memoryGraphInteraction";
 import { SettledEdgeUpdates } from "./memoryEdgePolicy";
 import { applyRealEdges, applyEgoEdges, settleMemoryEdges, synchronizeMemoryEgo } from "./memoryGraphEdges";
+import { t } from "../../i18n";
 
 interface Props {
   api: ApiConfig;
@@ -511,7 +512,7 @@ export function MemorySnapshotCanvas({
           x: viewport.x,
           y: viewport.y,
           label: truncate(title, 60),
-          sub: [n.kind, (pinOverrides.get(activeId) ?? n.pinned) ? "Position fixed" : null].filter(Boolean).join(" · "),
+          sub: [memoryKindLabel(n.kind), (pinOverrides.get(activeId) ?? n.pinned) ? t("Position fixed") : null].filter(Boolean).join(" · "),
         };
         if (
           prev &&
@@ -592,7 +593,7 @@ export function MemorySnapshotCanvas({
     <div className="absolute inset-0 overflow-hidden bg-[var(--ct-bg)]">
       <div ref={containerRef} className="absolute inset-0" />
       <canvas ref={provenanceCanvasRef} aria-hidden="true" className="absolute inset-0 w-full h-full pointer-events-none" />
-      <CanvasToolbar label="Memory graph controls" view={toolbarView} onFit={doFit} onZoomOut={() => { void sigmaRef.current?.getCamera().zoomOut(); }} onZoomIn={() => { void sigmaRef.current?.getCamera().zoomIn(); }} onRefresh={onRefresh} refreshTestId="memory-graph-refresh" />
+      <CanvasToolbar label={t("Memory graph controls")} view={toolbarView} onFit={doFit} onZoomOut={() => { void sigmaRef.current?.getCamera().zoomOut(); }} onZoomIn={() => { void sigmaRef.current?.getCamera().zoomIn(); }} onRefresh={onRefresh} refreshTestId="memory-graph-refresh" />
 
       {chipStyle && (
         <div
@@ -635,7 +636,7 @@ export function MemorySnapshotCanvas({
               className="w-1.5 h-1.5 rounded-full inline-block shrink-0"
               style={{ background: color }}
             />
-            {kind}
+            {memoryKindLabel(kind)}
           </span>
         ))}
       </div>

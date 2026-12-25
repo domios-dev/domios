@@ -1,4 +1,4 @@
-import type { ToolEvent } from "@codeterm/chat-core";
+import { t, type ToolEvent } from "@codeterm/chat-core";
 
 interface TabRow {
   id: string;
@@ -53,7 +53,7 @@ export function parseTabListTree(result: string): TabWorkspace[] {
 export function TabListCard({ event }: { event: ToolEvent }) {
   const workspaces = parseTabListTree(event.result ?? "");
   if (event.status === "pending") return <div data-testid="tab-list-pending" className="text-xs" style={{ color: "var(--ct-muted-fg)" }}>Listing tabs…</div>;
-  if (workspaces.length === 0) return <div data-testid="tab-list-empty" className="text-xs" style={{ color: "var(--ct-muted-fg)" }}>{event.result?.trim() || "No tabs"}</div>;
+  if (workspaces.length === 0) return <div data-testid="tab-list-empty" className="text-xs" style={{ color: "var(--ct-muted-fg)" }}>{event.result?.trim() || t("No tabs")}</div>;
   return (
     <div data-testid="tab-list-compact" className="space-y-2">
       {workspaces.map((workspace) => (

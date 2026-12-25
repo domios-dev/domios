@@ -17,12 +17,13 @@ import { PERMISSION_WORKSPACES, type MachineAccess, type NeighborPermissionDraft
 import { scopeConflicts } from "./neighborScopeConflicts";
 import { LiquidToggle } from "../shared/LiquidToggle";
 import { formatNumericInput, parseNumericInput } from "../shared/numericInputModel";
+import { msg, t, tp } from "../../i18n";
 import "./neighborPermissions.css";
 
 const ACCESS_OPTIONS: { value: MachineAccess; label: string }[] = [
-  { value: "read_only", label: "Read only" },
-  { value: "folder", label: "This folder only" },
-  { value: "full", label: "Full access" },
+  { value: "read_only", label: msg("Read only") },
+  { value: "folder", label: msg("This folder only") },
+  { value: "full", label: msg("Full access") },
 ];
 
 const SCOPE_LIMIT = 8192;
@@ -63,9 +64,9 @@ function useStagedValue<T>(saved: T) {
 
 /** Allowing requests needs a written scope; the relay refuses an empty or oversized one. */
 export function permissionProblem(permission: NeighborPermissionDraft): string | null {
-  if (scopeBytes(permission.scope) > SCOPE_LIMIT) return "The scope is too long. Keep it to the essentials.";
-  if (permission.allowed && !permission.scope.trim()) return "Write what they may ask before allowing requests.";
-  if (permission.machine_access === "folder" && !permission.folder) return "Choose the folder their concierge may work in.";
+  if (scopeBytes(permission.scope) > SCOPE_LIMIT) return t("The scope is too long. Keep it to the essentials.");
+  if (permission.allowed && !permission.scope.trim()) return t("Write what they may ask before allowing requests.");
+  if (permission.machine_access === "folder" && !permission.folder) return t("Choose the folder their concierge may work in.");
   return null;
 }
 
@@ -146,7 +147,7 @@ export function NeighborPermissionsEditor({ neighbor, name, permission, pending,
       dailyChanged ? onSaveDailyLimit(dailyValue).then(() => { setSavedDaily(dailyValue); dailyInput.reset(); }) : Promise.resolve(),
       fileChanged ? onSaveFileDailyLimit!(fileBytes).then(() => { setSavedFileLimit(fileBytes); fileInput.reset(); }) : Promise.resolve(),
       limitChanged ? limitSave() : Promise.resolve()];
-    void Promise.all(saves).catch((failure: unknown) => setError(failure instanceof Error ? failure.message : "Permissions could not be saved."))
+    void Promise.all(saves).catch((failure: unknown) => setError(failure instanceof Error ? failure.message : t("Permissions could not be saved.")))
       .finally(() => setSaving(false));
   };
   const cancel = () => {
@@ -158,7 +159,7 @@ export function NeighborPermissionsEditor({ neighbor, name, permission, pending,
   };
   const edit =(patch: Partial<NeighborPermissionDraft>) => setDraft(current => current ? { ...current, ...patch } : current);
   return <div className="neighbor-permissions">
-    <Segmented<TrustPreset> aria-label="Trust" className="neighbor-trust" value={awaitingFolder ? "collaborator" : draft ? trustPresetOf(draft, dailyValue) : "custom"} height={28} options={TRUST_OPTIONS}
+    <Segmented<TrustPreset> aria-label={t("Trust")} className="neighbor-trust" value={awaitingFolder ? "collaborator" : draft ? trustPresetOf(draft, dailyValue) : "custom"} height={28} options={TRUST_OPTIONS.map(opt => ({ ...opt, label: t(opt.label) }))}
       onChange={preset => {
         if (!draft || saving || preset === "custom") return;
         const applied = applyTrustPreset(preset, draft);
@@ -166,51 +167,51 @@ export function NeighborPermissionsEditor({ neighbor, name, permission, pending,
         dailyInput.edit(String(applied.dailyLimit));
         setAwaitingFolder(applied.needsFolder);
       }} />
-    <SettingsSection title="Requests">
-    <SwitchTile label={`Allow requests from ${name}`} hint="Their agents may ask yours for help."
+    <SettingsSection title={t("Requests")}>
+    <SwitchTile label={t("Allow requests from {name}", { name })} hint={t("Their agents may ask yours for help.")}
       checked={draft?.allowed === true} onChange={allowed => { if (draft && !saving) edit({ allowed }); }} />
-    <FormRow className="neighbor-field" label="What they may ask" htmlFor={scopeField} hint="Plain words your concierge follows.">
+    <FormRow className="neighbor-field" label={t("What they may ask")} htmlFor={scopeField} hint={t("Plain words your concierge follows.")}>
       <div className="neighbor-scope">
         <textarea ref={scopeResize.target} id={scopeField} className={`${UI_INPUT.full} neighbor-textarea`} rows={4} disabled={!draft || saving}
           style={scopeResize.height === null ? undefined : { height: `${scopeResize.height}px` }}
-          placeholder={draft ? "Nothing allowed yet" : "Reading their permissions"} value={draft?.scope ?? ""} onChange={event => edit({ scope: event.currentTarget.value })} />
-        <CornerResizeGrip vertical aria-label="Resize what they may ask; use arrow keys" {...scopeResize.grip} />
+          placeholder={draft ? t("Nothing allowed yet") : t("Reading their permissions")} value={draft?.scope ?? ""} onChange={event => edit({ scope: event.currentTarget.value })} />
+        <CornerResizeGrip vertical aria-label={t("Resize what they may ask; use arrow keys")} {...scopeResize.grip} />
       </div>
     </FormRow>
-    <SwitchTile label={`Show interactive content from ${name}`} hint="Runs their html and diagrams. Only for people you trust."
+    <SwitchTile label={t("Show interactive content from {name}", { name })} hint={t("Runs their html and diagrams. Only for people you trust.")}
       checked={draft?.allow_interactive_content === true} onChange={allow_interactive_content => { if (draft && !saving) edit({ allow_interactive_content }); }} />
-    {PERMISSION_WORKSPACES && draft && <ChoiceMenu label="Workspaces" menuLabel="Workspaces" every="None" noun="workspaces" disabled={saving}
+    {PERMISSION_WORKSPACES && draft && <ChoiceMenu label={t("Workspaces")} menuLabel={t("Workspaces")} every={t("None")} countForms={["{count} workspace", "{count} workspaces"]} chooseHeader={t("Choose one or more workspaces")} disabled={saving}
       options={workspaceOptions} chosen={draft.workspaces ?? []} onChange={chosen => edit({ workspaces: chosen.length > 0 ? chosen : null })} />}
     </SettingsSection>
-    <SettingsSection title="Memory">
-    <ChoiceMenu label="Read" icon={<BookOpen size={14} aria-hidden="true" />} hint="Read information from these memory areas."
-      menuLabel="Memory areas" every="All areas" noun="areas" disabled={!draft || saving || draft.allow_memory === false}
+    <SettingsSection title={t("Memory")}>
+    <ChoiceMenu label={t("Read")} icon={<BookOpen size={14} aria-hidden="true" />} hint={t("Read information from these memory areas.")}
+      menuLabel={t("Memory areas")} every={t("All areas")} countForms={["{count} area", "{count} areas"]} chooseHeader={t("Choose one or more areas")} disabled={!draft || saving || draft.allow_memory === false}
       toggle={<LiquidToggle aria-label="Read my memory" checked={draft !== null && draft.allow_memory !== false}
         disabled={!draft || saving} onCheckedChange={allow_memory => edit({ allow_memory })} />}
       options={[...new Set([...(areas ?? []), ...(draft?.memory_areas ?? [])])].sort((a, b) => a.localeCompare(b)).map(area => ({ value: area, label: area }))}
       chosen={draft?.memory_areas ?? []} onChange={chosen => edit({ memory_areas: chosen.length > 0 ? chosen : null })} />
-    {draft && <ChoiceMenu label="Write" icon={<Pencil size={14} aria-hidden="true" />} hint={access === "full" ? "Save facts, notes and skills. Select areas to narrow Full access; no selection allows all current areas. Secrets are never shared." : "Save facts and notes only in these areas. Off until an area is selected."}
-      menuLabel="Memory write areas" every={access === "full" ? "All current areas" : "Off"} noun="areas" disabled={saving}
+    {draft && <ChoiceMenu label={t("Write")} icon={<Pencil size={14} aria-hidden="true" />} hint={access === "full" ? t("Save facts, notes and skills. Select areas to narrow Full access; no selection allows all current areas. Secrets are never shared.") : t("Save facts and notes only in these areas. Off until an area is selected.")}
+      menuLabel={t("Memory write areas")} every={access === "full" ? t("All current areas") : t("Off")} countForms={["{count} area", "{count} areas"]} chooseHeader={t("Choose one or more areas")} disabled={saving}
       options={(areas ?? []).map(area => ({ value: area, label: area }))} chosen={draft.memory_write_areas ?? []}
       onChange={memory_write_areas => edit({ memory_write_areas })} />}
     </SettingsSection>
-    <SettingsSection title="Access">
-    <SwitchTile label="Read files"
+    <SettingsSection title={t("Access")}>
+    <SwitchTile label={t("Read files")}
       checked={draft !== null && draft.allow_files !== false} onChange={allow_files => { if (draft && !saving) edit({ allow_files }); }} />
     <div className="neighbor-access">
       <p id={accessLabel} className="neighbor-permissions__label">Machine access</p>
-      <Segmented<MachineAccess> aria-label="Machine access" value={access} height={32} options={ACCESS_OPTIONS}
+      <Segmented<MachineAccess> aria-label={t("Machine access")} value={access} height={32} options={ACCESS_OPTIONS.map(opt => ({ ...opt, label: t(opt.label) }))}
         onChange={next => {
           if (!draft || saving) return;
           setAwaitingFolder(false);
           if (next !== "folder" || draft.folder) { edit({ machine_access: next }); return; }
           // This folder only means nothing until a folder is chosen; cancelling keeps the previous access.
-          void pickFolder(`Folder for ${name}'s concierge`, draft.effective_folder).then(folder => { if (folder) edit({ machine_access: "folder", folder }); });
+          void pickFolder(t("Folder for {name}'s concierge", { name }), draft.effective_folder).then(folder => { if (folder) edit({ machine_access: "folder", folder }); });
         }} />
       {awaitingFolder && <div role="status" className="neighbor-folder neighbor-folder--needed">
         <p className="neighbor-note">Project collaborator works in one folder.</p>
         <Button size="sm" variant="accent" disabled={saving} onClick={() => {
-          void pickFolder(`Folder for ${name}'s concierge`, draft?.effective_folder).then(folder => {
+          void pickFolder(t("Folder for {name}'s concierge", { name }), draft?.effective_folder).then(folder => {
             if (!folder) return;
             edit({ machine_access: "folder", folder });
             setAwaitingFolder(false);
@@ -221,18 +222,18 @@ export function NeighborPermissionsEditor({ neighbor, name, permission, pending,
       {access === "read_only" && !awaitingFolder && (baseline?.machine_access === "read_only" && baseline.folder_enforcement?.writes === "pad_only"
         ? <EnforcementNote enforcement={baseline.folder_enforcement} />
         : <p className="neighbor-note">Looks things up; changes nothing on this machine.</p>)}
-      {access === "full" && <p role="note" className="neighbor-note neighbor-access__warning"><TriangleAlert size={14} aria-hidden="true" />Full access includes saving facts, notes and skills in {draft?.memory_write_areas?.length ? "the selected memory areas" : "all current memory areas"}, attributed to this friend. Content is scanned; secrets are never allowed. Their requests can change anything your agents on this machine can reach.</p>}
+      {access === "full" && <p role="note" className="neighbor-note neighbor-access__warning"><TriangleAlert size={14} aria-hidden="true" /><span>{draft?.memory_write_areas?.length ? t("Full access includes saving facts, notes and skills in the selected memory areas, attributed to this friend. Content is scanned; secrets are never allowed. Their requests can change anything your agents on this machine can reach.") : t("Full access includes saving facts, notes and skills in all current memory areas, attributed to this friend. Content is scanned; secrets are never allowed. Their requests can change anything your agents on this machine can reach.")}</span></p>}
       {access === "folder" && <div className="neighbor-folder">
         <div className="min-w-0">
-          <p className="neighbor-folder__path" title={draft?.folder ?? undefined}>{draft?.folder ?? "No folder chosen"}</p>
+          <p className="neighbor-folder__path" title={draft?.folder ?? undefined}>{draft?.folder ?? t("No folder chosen")}</p>
           {draft?.folder_enforcement && <EnforcementNote enforcement={draft.folder_enforcement} />}
         </div>
         <Button size="sm" disabled={!draft || saving} onClick={() => {
-          void pickFolder(`Folder for ${name}'s concierge`, draft?.folder ?? draft?.effective_folder).then(folder => { if (folder) edit({ folder }); });
+          void pickFolder(t("Folder for {name}'s concierge", { name }), draft?.folder ?? draft?.effective_folder).then(folder => { if (folder) edit({ folder }); });
         }}>Choose folder</Button>
       </div>}
     </div>
-    <SwitchTile label="Open tabs and agents"
+    <SwitchTile label={t("Open tabs and agents")}
       checked={draft?.allow_tab_requests === true} onChange={allow_tab_requests => { if (draft && !saving) edit({ allow_tab_requests }); }} />
     </SettingsSection>
     {incoming && !samePermission(incoming, baseline ?? incoming) && <div role="status" className="neighbor-confirm">
@@ -242,10 +243,10 @@ export function NeighborPermissionsEditor({ neighbor, name, permission, pending,
         <Button size="sm" onClick={() => { setBaseline(incoming); setIncoming(null); }}>Keep my edits</Button>
       </div>
     </div>}
-    <SettingsSection title="Limits">
+    <SettingsSection title={t("Limits")}>
     <div className="neighbor-limit">
-      <FormRow className="neighbor-field" label="Messages per day" htmlFor={dailyField}
-        hint={dailyValid ? "Empty for no limit." : "Use a whole number from 1 to 10000, or leave it empty."}>
+      <FormRow className="neighbor-field" label={t("Messages per day")} htmlFor={dailyField}
+        hint={dailyValid ? t("Empty for no limit.") : t("Use a whole number from 1 to 10000, or leave it empty.")}>
         <div className="neighbor-limit__row">
           <input id={dailyField} type="text" inputMode="numeric" autoComplete="off" spellCheck={false} placeholder="No limit"
             className={`${UI_INPUT.compact} neighbor-limit__input`} value={daily} aria-invalid={!dailyValid} disabled={saving}
@@ -254,8 +255,8 @@ export function NeighborPermissionsEditor({ neighbor, name, permission, pending,
       </FormRow>
     </div>
     <div className="neighbor-limit">
-      <FormRow className="neighbor-field" label="Files per day from this friend" htmlFor={fileField}
-        hint={!fileValid ? `Use a number of MiB from 0 to ${FILE_LIMIT_MIB}, or leave it empty.` : savedFileLimit === 0 ? `Files from ${name} are blocked.` : `Empty for ${FILE_LIMIT_MIB} MiB; 0 blocks files.`}>
+      <FormRow className="neighbor-field" label={t("Files per day from this friend")} htmlFor={fileField}
+        hint={!fileValid ? t("Use a number of MiB from 0 to {limit}, or leave it empty.", { limit: FILE_LIMIT_MIB }) : savedFileLimit === 0 ? t("Files from {name} are blocked.", { name }) : t("Empty for {limit} MiB; 0 blocks files.", { limit: FILE_LIMIT_MIB })}>
         <div className="neighbor-limit__row">
           <input id={fileField} type="text" inputMode="decimal" autoComplete="off" spellCheck={false} placeholder={String(FILE_LIMIT_MIB)}
             className={`${UI_INPUT.compact} neighbor-limit__input`} value={fileLimit} aria-invalid={!fileValid} disabled={!onSaveFileDailyLimit || saving}
@@ -265,7 +266,7 @@ export function NeighborPermissionsEditor({ neighbor, name, permission, pending,
       </FormRow>
     </div>
     <div className="neighbor-limit">
-      <FormRow className="neighbor-field" label="Incoming requests per hour" htmlFor={limitField} hint={`They accept up to ${neighbor.outbound_per_hour} per hour from you.`}>
+      <FormRow className="neighbor-field" label={t("Incoming requests per hour")} htmlFor={limitField} hint={t("They accept up to {limit} per hour from you.", { limit: neighbor.outbound_per_hour })}>
         <div className="neighbor-limit__row">
           <input id={limitField} type="text" inputMode="numeric" autoComplete="off" spellCheck={false} className={`${UI_INPUT.compact} neighbor-limit__input`} value={limitText} disabled={saving}
             onChange={event => hourly.edit(event.currentTarget.value)} />
@@ -278,9 +279,9 @@ export function NeighborPermissionsEditor({ neighbor, name, permission, pending,
     {conflicts.length > 0 && <div role="status" className="neighbor-scope-conflicts">
       {conflicts.map(conflict => <p key={conflict.grant} className="neighbor-note">{conflict.line}</p>)}
     </div>}
-    {error && <InlineErrorNotice error={error} operation="saving Neighbor permissions" role="alert" />}
+    {error && <InlineErrorNotice error={error} operation={t("saving Neighbor permissions")} role="alert" />}
     <div className="neighbor-apply">
-      {changed && <p className="neighbor-note neighbor-apply__note">Applying restarts {name}'s concierge with a fresh session.</p>}
+      {changed && <p className="neighbor-note neighbor-apply__note">{t("Applying restarts {name}'s concierge with a fresh session.", { name })}</p>}
       <div className="neighbor-apply__actions">
         <Button size="sm" variant="accent" onClick={onEditWithGeneral}>Edit with General</Button>
         <span className="ml-auto" />
@@ -295,17 +296,17 @@ export function NeighborPermissionsEditor({ neighbor, name, permission, pending,
 type FolderEnforcement = NonNullable<NeighborPermissionDraft["folder_enforcement"]>;
 
 const WRITES_LINE: Record<FolderEnforcement["writes"], string> = {
-  pad_only: "Only its own notes folder is writable.",
-  provider_sandbox: "Its sandbox keeps changes inside the allowed folder.",
-  unrestricted: "It can change files anywhere it can reach.",
-  advisory: "This agent has no file sandbox here, so the folder is a guideline, not a limit.",
+  pad_only: msg("Only its own notes folder is writable."),
+  provider_sandbox: msg("Its sandbox keeps changes inside the allowed folder."),
+  unrestricted: msg("It can change files anywhere it can reach."),
+  advisory: msg("This agent has no file sandbox here, so the folder is a guideline, not a limit."),
 };
 
 /** How the runtime actually confines the concierge, in one short line; the runtime's full wording, paths included, stays under Details. */
 function EnforcementNote({ enforcement }: { enforcement: FolderEnforcement }) {
-  const reads = enforcement.reads === "not_confined" && enforcement.writes !== "advisory" && enforcement.writes !== "unrestricted" ? " Reads are not restricted." : "";
+  const reads = enforcement.reads === "not_confined" && enforcement.writes !== "advisory" && enforcement.writes !== "unrestricted" ? ` ${t("Reads are not restricted.")}` : "";
   return <div className="neighbor-enforcement">
-    <p className="neighbor-note">{WRITES_LINE[enforcement.writes]}{reads}</p>
+    <p className="neighbor-note">{`${t(WRITES_LINE[enforcement.writes])}${reads}`}</p>
     {enforcement.note && <details className="neighbor-enforcement__details">
       <summary>Details</summary>
       <p className="neighbor-note select-text [overflow-wrap:anywhere]">{enforcement.note}</p>
@@ -326,14 +327,14 @@ function areaChipLabel(label: string) {
   return label.length > 28 ? `${label.slice(0, 13)}…${label.slice(-12)}` : label;
 }
 
-function ChoiceMenu({ label, menuLabel, every, noun, options, chosen, disabled, onChange, icon, hint, toggle }: {
-  label: string; menuLabel: string; every: string; noun: string; options: { value: string; label: string }[];
+function ChoiceMenu({ label, menuLabel, every, countForms, chooseHeader, options, chosen, disabled, onChange, icon, hint, toggle }: {
+  label: string; menuLabel: string; every: string; countForms: readonly [string, string]; chooseHeader: string; options: { value: string; label: string }[];
   chosen: string[]; disabled: boolean; onChange: (chosen: string[]) => void;
   icon?: ReactNode; hint?: string; toggle?: ReactNode;
 }) {
   const names = chosen.map(value => options.find(option => option.value === value)?.label ?? value);
-  const summary = chosen.length === 0 ? every : chosen.length === 1 ? names[0] : `${chosen.length} ${noun}`;
-  return <div className="neighbor-areas" role="group" aria-label={`${label} ${noun}`}>
+  const summary = chosen.length === 0 ? every : chosen.length === 1 ? names[0] : tp(countForms[0], countForms[1], chosen.length);
+  return <div className="neighbor-areas" role="group" aria-label={menuLabel}>
     <div className="min-w-0">
       <span className="neighbor-permissions__label flex items-center gap-2">{icon}{label}</span>
       {hint && <p className="neighbor-note mt-1">{hint}</p>}
@@ -341,7 +342,7 @@ function ChoiceMenu({ label, menuLabel, every, noun, options, chosen, disabled, 
     <div className="neighbor-areas__controls">
     {toggle}
     <DropdownMenu menuLabel={menuLabel} placement="bottom-end" maxHeight={180} maxWidth={288} disabled={disabled || options.length === 0}
-      header={<p className="px-2 py-1 text-[12px] font-normal tracking-normal text-[var(--ct-muted-fg)]">Choose one or more {noun}</p>}
+      header={<p className="px-2 py-1 text-[12px] font-normal tracking-normal text-[var(--ct-muted-fg)]">{chooseHeader}</p>}
       items={options.map(option => ({ label: option.label, labelContent: <code className="neighbor-area-name">{areaChipLabel(option.label)}</code>, title: option.label,
         checked: chosen.includes(option.value), keepOpen: true,
         onClick: () => onChange(chosen.includes(option.value) ? chosen.filter(entry => entry !== option.value) : [...chosen, option.value]) }))}

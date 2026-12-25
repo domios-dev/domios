@@ -2,6 +2,7 @@ import type { BoardTaskCardModel, BoardTaskCardTask } from "./boardModel";
 import { formatSpan } from "../../../lib/timeLabels";
 import { TaskStatus, type TaskStatus as TaskStatusType } from "../types";
 import { middleTruncateSlug } from "./textTruncate";
+import { t } from "../../../i18n";
 
 export type TaskCardMetaRowKind = "handle" | "executor" | "historical" | "branch" | "age";
 
@@ -25,13 +26,13 @@ function activityTs(task: BoardTaskCardTask): number {
 }
 
 function branchRow(branch: string): TaskCardMetaRow {
-  return { kind: "branch", label: "Branch", value: middleTruncateSlug(branch), mono: true };
+  return { kind: "branch", label: t("Branch"), value: middleTruncateSlug(branch), mono: true };
 }
 
 function ageRow(task: BoardTaskCardTask, now: number): TaskCardMetaRow | null {
   const ts = activityTs(task);
   if (!ts) return null;
-  return { kind: "age", label: "Age", value: formatSpan(now - ts) };
+  return { kind: "age", label: t("Age"), value: formatSpan(now - ts) };
 }
 
 // Per-status secondary metadata — liveness chips live in workingOn only.
@@ -48,7 +49,7 @@ export function deriveTaskCardMetadata(
 
   if (TERMINAL.has(task.status)) {
     if (card.historicalExecutorSummary) {
-      rows.push({ kind: "historical", label: "Ran by", value: card.historicalExecutorSummary });
+      rows.push({ kind: "historical", label: t("Ran by"), value: card.historicalExecutorSummary });
     }
     if (branch) rows.push(branchRow(branch));
     const age = ageRow(task, now);
@@ -57,12 +58,12 @@ export function deriveTaskCardMetadata(
   }
 
   if (handle) {
-    rows.push({ kind: "handle", label: "Handle", value: handle, mono: true });
+    rows.push({ kind: "handle", label: t("Handle"), value: handle, mono: true });
   } else if (card.presenceLabel) {
     const parts = [card.presenceLabel, card.roleLabel].filter(Boolean) as string[];
-    rows.push({ kind: "executor", label: "Executor", value: parts.join(" · ") });
+    rows.push({ kind: "executor", label: t("Executor"), value: parts.join(" · ") });
   } else if (card.historicalExecutorSummary) {
-    rows.push({ kind: "historical", label: "Ran by", value: card.historicalExecutorSummary });
+    rows.push({ kind: "historical", label: t("Ran by"), value: card.historicalExecutorSummary });
   }
 
   if (branch) rows.push(branchRow(branch));

@@ -1,4 +1,5 @@
 import ReactDOM from "react-dom/client";
+import { initI18n } from "./i18n";
 import { RecordingStopPill } from "./components/Screenshot/RecordingStopPill";
 import { ScreenshotOverlayWindow } from "./components/Screenshot/ScreenshotOverlayWindow";
 import { nativeBridge } from "./lib/nativeBridge";
@@ -14,14 +15,16 @@ const stopRecording = (discard: boolean) => {
 };
 
 const root = document.getElementById("root")!;
-ReactDOM.createRoot(root).render(
-  params.get("role") === "record" ? (
-    <RecordingStopPill onStop={() => stopRecording(false)} onDiscard={() => stopRecording(true)} />
-  ) : (
-    <ScreenshotOverlayWindow
-      slot={Number.isFinite(slot) ? slot : 0}
-      initialSessionId={initialSessionId}
-      initialMonitorId={initialMonitorId}
-    />
-  ),
-);
+void initI18n().catch(() => undefined).then(() => {
+  ReactDOM.createRoot(root).render(
+    params.get("role") === "record" ? (
+      <RecordingStopPill onStop={() => stopRecording(false)} onDiscard={() => stopRecording(true)} />
+    ) : (
+      <ScreenshotOverlayWindow
+        slot={Number.isFinite(slot) ? slot : 0}
+        initialSessionId={initialSessionId}
+        initialMonitorId={initialMonitorId}
+      />
+    ),
+  );
+});

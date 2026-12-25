@@ -1,6 +1,7 @@
 import { sameScope } from "../../lib/workspaceAppsSidebarModel";
 import type { AppScope } from "../../lib/workspaceAppsTypes";
 import type { MuxContextSnapshot, StoreAppItem } from "./storeModel";
+import { t } from "../../i18n";
 
 export interface StoreInstallTarget {
   key: string;
@@ -65,7 +66,7 @@ export function generalStoreInstallTarget(
     key: "general",
     kind: "general",
     workspaceId: generalWs?.id ?? "general",
-    label: "General",
+    label: t("General"),
   };
 }
 

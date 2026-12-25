@@ -17,6 +17,7 @@ import { machineLabel } from "../../lib/machineIdentity";
 import { useMeshMachineIdentity } from "../../lib/useMeshMachineIdentities";
 import { MachineJoinPreview, MachineIdentitySaveError } from "./MachineIdentityControls";
 import { useMachineJoin } from "./MachineIdentityEditor";
+import { t } from "../../i18n";
 
 export interface MyMachinesProps extends MyMachinesOptions { onFailure: (operation: string, failure: AccountMeshFailure) => void }
 const ACTION_BTN = `${UI_BUTTON.ghost} ${UI_BUTTON.compact}`;
@@ -28,7 +29,7 @@ export function MachineManagement({ machines }: { machines: MachinesController }
   const { view } = machines;
   if (view.kind === "loading") return machines.loadFailed
     ? <p role="status">Your machines could not be loaded.</p>
-    : <BusyState inline label="Checking machine status" phase="work" />;
+    : <BusyState inline label={t("Checking machine status")} phase="work" />;
   if (view.kind === "sign_in") return <section aria-label="My machines">
     <p role="status">{view.headline}</p>
     <MachineJoinAction signingIn={machines.signingIn} onSignIn={machines.signIn} onCancel={machines.cancelSignIn} />
@@ -36,7 +37,7 @@ export function MachineManagement({ machines }: { machines: MachinesController }
   return <section aria-label="My machines" className="flex flex-col gap-3">
     <button type="button" disabled={machines.refreshing} className={ACTION_BTN} onClick={() => void machines.load()}>Refresh</button>
     {view.self && <SelfRow self={view.self} onRename={machines.renameSelf} onPlans={() => machines.openPlans(view.self!.installationId)} />}
-    {view.machineLimit && !view.self && <button type="button" onClick={() => machines.openPlans("self")} className={ACTION_BTN}>{plansAction("See plans")} for this machine</button>}
+    {view.machineLimit && !view.self && <button type="button" onClick={() => machines.openPlans("self")} className={ACTION_BTN}>{t("{action} for this machine", { action: plansAction(t("See plans")) })}</button>}
     <ul aria-label="Your account's machines" className="ct-card ct-card--quiet flex flex-col">
       {view.machines.length === 0 && <li>No other machines yet. Sign in with this account on another machine to connect automatically.</li>}
       {view.machines.map(row => {
@@ -46,18 +47,18 @@ export function MachineManagement({ machines }: { machines: MachinesController }
         return <PeerMachineListRow key={row.key} row={row}>
           <p role="status" className={UI_TEXT.meta}>{row.detail}</p>
           <DuplicateMachineNameHint name={row.name} others={row.sameNameOthers} peerId={row.pairInstanceId ?? undefined} rename={rename} />
-          {row.controls.plans && <button type="button" className={ACTION_BTN} onClick={() => machines.openPlans(row.key)}>{plansAction("See plans")}</button>}
+          {row.controls.plans && <button type="button" className={ACTION_BTN} onClick={() => machines.openPlans(row.key)}>{plansAction(t("See plans"))}</button>}
           {(row.canSignOut || row.controls.revoke || row.sameNameOthers) && <MachineSessionControls name={row.name} online={row.online === true} sameNameOthers={row.sameNameOthers} busy={machines.busy === row.key}
             onSignOut={row.canSignOut ? () => machines.revokeSession(row) : undefined}
             onRemove={row.controls.revoke ? alsoSignOut => machines.revoke(row, row.controls.revoke!, alsoSignOut) : undefined}
             identityPeer={row.online && row.target ? row.pairInstanceId ?? undefined : undefined}
             rename={rename} />}
-          {failure && <InlineErrorNotice role="alert" description={{ title: `Could not ${failure.operation}`, cause: failureMessage(failure.failure), raw: JSON.stringify(failure.failure), actions: [] }} />}
+          {failure && <InlineErrorNotice role="alert" description={{ title: t("Could not {operation}", { operation: failure.operation }), cause: failureMessage(failure.failure), raw: JSON.stringify(failure.failure), actions: [] }} />}
         </PeerMachineListRow>;
       })}
     </ul>
     {view.notes.map(note => <p key={note} role="status" className={UI_TEXT.metaMuted}>{note}</p>)}
-    {(view.removed || view.reauthRequired) && <button type="button" className={PRIMARY_BTN} onClick={() => void machines.signIn()}>{view.removed ? "Sign in and rejoin" : "Sign in again"}</button>}
+    {(view.removed || view.reauthRequired) && <button type="button" className={PRIMARY_BTN} onClick={() => void machines.signIn()}>{view.removed ? t("Sign in and rejoin") : t("Sign in again")}</button>}
   </section>;
 }
 
@@ -79,7 +80,7 @@ export function MachineJoinAction({ signingIn, onSignIn, onCancel, compact = fal
     {join.error && <MachineIdentitySaveError error={join.error} retry={() => void proceed()} />}
     <div className={compact ? "relative" : "flex items-center gap-2"}>
       <Button size="sm" variant="primary" autoFocus={compact && !signingIn} loading={joining || signingIn}
-        onClick={() => void proceed()}>{signingIn ? "Signing in…" : !compact && join.view ? "Join" : "Sign in"}</Button>
+        onClick={() => void proceed()}>{signingIn ? t("Signing in…") : !compact && join.view ? t("Join") : t("Sign in")}</Button>
       {onCancel && <Button size="sm" className={compact ? "absolute left-full top-0 ml-1" : undefined} onClick={onCancel}>Cancel</Button>}
     </div>
   </div>;
@@ -126,7 +127,7 @@ function SelfRow({ self, onRename, onPlans }: {
       if (await onRename(name)) close();
       else input.current?.focus();
     } catch (error) {
-      setFailure(error instanceof Error ? error.message : "Could not rename. Try again.");
+      setFailure(error instanceof Error ? error.message : t("Could not rename. Try again."));
       input.current?.focus();
     } finally {
       pending.current = false;
@@ -134,7 +135,7 @@ function SelfRow({ self, onRename, onPlans }: {
     }
   };
   return (
-    <div role="group" aria-label={machineLabel(self.name, identity, "this machine")} className="ct-card ct-card--quiet p-3 flex flex-col gap-2">
+    <div role="group" aria-label={machineLabel(self.name, identity, t("this machine"))} className="ct-card ct-card--quiet p-3 flex flex-col gap-2">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
           <MachineGlyph {...identity} size="tile" />
@@ -160,7 +161,7 @@ function SelfRow({ self, onRename, onPlans }: {
       <DuplicateMachineNameHint name={self.name} others={self.sameNameOthers} rename={self.readOnly ? undefined : { displayName: self.displayName, save: onRename }} />
       {self.planLimited && <div className="flex items-center justify-between gap-2">
         <span className={UI_TEXT.metaMuted}>This machine is outside your plan's machine limit.</span>
-        <button type="button" aria-label={`${plansAction("See plans")} for this machine`} onClick={onPlans} className={`${UI_BUTTON.accent} ${UI_BUTTON.compact}`}>{plansAction("See plans")}</button>
+        <button type="button" aria-label={t("{action} for this machine", { action: plansAction(t("See plans")) })} onClick={onPlans} className={`${UI_BUTTON.accent} ${UI_BUTTON.compact}`}>{plansAction(t("See plans"))}</button>
       </div>}
       {editing && !self.readOnly && (
         <form className="flex items-center gap-2" onSubmit={(event) => { event.preventDefault(); void save(); }}>
@@ -175,12 +176,12 @@ function SelfRow({ self, onRename, onPlans }: {
             autoFocus
           />
           <button type="submit" disabled={saving || !draft.trim()} aria-busy={saving} className={PRIMARY_BTN}>
-            {saving ? "Saving…" : "Save"}
+            {saving ? t("Saving…") : t("Save")}
           </button>
           <button type="button" onClick={close} disabled={saving} className={ACTION_BTN}>Cancel</button>
         </form>
       )}
-      {editing && failure && <InlineErrorNotice error={failure} operation="renaming the machine" />}
+      {editing && failure && <InlineErrorNotice error={failure} operation={t("renaming the machine")} />}
     </div>
   );
 }

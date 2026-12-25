@@ -1,6 +1,7 @@
 import type { CSSProperties } from "react";
 import { isTagFilterSelected, legendEntries, type TagFilterSelection } from "./tagModel";
 import type { TagFacet } from "./types";
+import { t } from "../../i18n";
 
 const shell: CSSProperties = {
   position: "absolute",
@@ -44,7 +45,7 @@ export function CanvasTagLegend({ facets, filter, onToggleTag }: CanvasTagLegend
                   data-testid="canvas-tag-legend-value"
                   data-tag={v.tag}
                   data-selected={selected ? "true" : "false"}
-                  title={selected ? `Clear filter: ${v.tag}` : `Filter: ${v.tag}`}
+                  title={selected ? t("Clear filter: {tag}", { tag: v.tag }) : t("Filter: {tag}", { tag: v.tag })}
                   onClick={() => onToggleTag(v.tag)}
                   style={{
                     display: "inline-flex",

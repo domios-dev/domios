@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { FolderOpen, Link2 } from "lucide-react";
-import { attachmentPathName } from "@codeterm/chat-core";
+import { attachmentPathName, t } from "@codeterm/chat-core";
 import { LocalArtifactScope, localArtifactOpeningAvailable, openLocalArtifact } from "@codeterm/chat-ui";
 import type { MediaInspectorTarget } from "../../../../packages/chat-ui/src/blocks/mediaInspector";
 import { VideoBlock } from "../../../../packages/chat-ui/src/blocks/VideoBlock";
@@ -17,7 +17,7 @@ function primaryPath(target: MediaInspectorTarget): string {
 function inspectorTitle(target: MediaInspectorTarget): string {
   if (target.label?.trim()) return target.label.trim();
   const path = primaryPath(target);
-  return path ? attachmentPathName(path) : "Inspector";
+  return path ? attachmentPathName(path) : t("Inspector");
 }
 
 export function MediaInspectorView({
@@ -39,7 +39,7 @@ export function MediaInspectorView({
     <>
       {effectiveTabId && (
         <ChatAction
-          label={`Ask about ${name}`}
+          label={t("Ask about {name}", { name })}
           text="Ask"
           onClick={() => insertIntoComposer(effectiveTabId, { kind: "document", path })}
         />
@@ -47,16 +47,16 @@ export function MediaInspectorView({
       <FileActionsMenu
         items={[
           {
-            label: `Reveal ${name}`,
+            label: t("Reveal {name}", { name }),
             icon: <FolderOpen size={14} />,
             title: localArtifactOpeningAvailable(effectiveTabId)
-              ? "Reveal in file manager"
-              : "Revealing files is available only in the desktop app",
+              ? t("Reveal in file manager")
+              : t("Revealing files is available only in the desktop app"),
             disabled: !localArtifactOpeningAvailable(effectiveTabId),
             onClick: () => void openLocalArtifact(path).then(() => setError(null), fail),
           },
           {
-            label: "Copy path",
+            label: t("Copy path"),
             icon: <Link2 size={14} />,
             onClick: () => void copyText(path).catch(() => {}),
           },

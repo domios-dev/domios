@@ -6,6 +6,7 @@ import {
 } from "./composerBackgroundWorkModel";
 import { jumpToMessage } from "./jumpToMessage";
 import type { BackgroundStopRequestStatus } from "../../lib/backgroundProcesses";
+import { t, tp } from "../../i18n";
 
 const MAX_VISIBLE_PROCESSES = 6;
 const FOLLOW_SLACK_PX = 8;
@@ -152,7 +153,7 @@ function ExpandedOutputPreview({
     return <p className="ct-bg-detail__note" role="alert">{error}</p>;
   }
   if (!text) {
-    return <p className="ct-bg-detail__note">{loading ? "Loading output…" : "No output captured yet"}</p>;
+    return <p className="ct-bg-detail__note">{loading ? t("Loading output…") : t("No output captured yet")}</p>;
   }
   return (
     <pre
@@ -217,9 +218,9 @@ function BackgroundWorkRow({
   const hiddenProcessCount = Math.max(0, processes.length - MAX_VISIBLE_PROCESSES);
   const showProcessList = processes.length > 1 || (processes.length === 1 && processes[0].role === "helper");
   const stopLabel = helperCount > 0
-    ? `Stop ${displayName(item)} and ${helperCount} ${helperCount === 1 ? "helper" : "helpers"}`
-    : `Stop ${displayName(item)}`;
-  const helperBadgeLabel = `${helperCount} helper ${helperCount === 1 ? "process" : "processes"}`;
+    ? tp("Stop {name} and {count} helper", "Stop {name} and {count} helpers", helperCount, { name: displayName(item) })
+    : t("Stop {name}", { name: displayName(item) });
+  const helperBadgeLabel = tp("{count} helper process", "{count} helper processes", helperCount);
   const { tone, text: stateText } = rowState(item, busy === "stop", stopFailure !== null);
   const Icon = isAgent ? Bot : SquareTerminal;
 
@@ -259,7 +260,7 @@ function BackgroundWorkRow({
           className="ct-bg-row__trigger"
           aria-expanded={expanded}
           aria-controls={detailId}
-          aria-label={`Details for ${titleText}`}
+          aria-label={t("Details for {title}", { title: titleText })}
           aria-description={ariaDesc}
           onClick={onToggleExpand}
         >
@@ -291,11 +292,11 @@ function BackgroundWorkRow({
       </div>
 
       {expanded && (
-        <div id={detailId} role="region" aria-label={`Details for ${titleText}`} className="ct-bg-detail">
+        <div id={detailId} role="region" aria-label={t("Details for {title}", { title: titleText })} className="ct-bg-detail">
           {isAgent ? (
             <>
               {item.recentSteps && item.recentSteps.length > 0 ? (
-                <ul className="ct-bg-detail__steps" aria-label={`Recent steps for ${titleText}`}>
+                <ul className="ct-bg-detail__steps" aria-label={t("Recent steps for {title}", { title: titleText })}>
                   {item.recentSteps.map((step, index) => (
                     <li key={`${index}:${step}`} className="ct-bg-detail__step">{step}</li>
                   ))}
@@ -316,7 +317,7 @@ function BackgroundWorkRow({
                 />
               )}
               {showProcessList && (
-                <ul className="ct-background-command__processes" aria-label={`Processes for ${titleText}`}>
+                <ul className="ct-background-command__processes" aria-label={t("Processes for {title}", { title: titleText })}>
                   {visibleProcesses.map((proc, index) => {
                     const meta = proc.role === "helper"
                       ? proc.osPid != null ? `helper · pid ${proc.osPid}` : "helper"
@@ -329,7 +330,7 @@ function BackgroundWorkRow({
                     );
                   })}
                   {hiddenProcessCount > 0 && (
-                    <li className="ct-background-command__proc ct-background-command__proc--more">+{hiddenProcessCount} more</li>
+                    <li className="ct-background-command__proc ct-background-command__proc--more">{t("+{count} more", { count: hiddenProcessCount })}</li>
                   )}
                 </ul>
               )}
@@ -342,11 +343,11 @@ function BackgroundWorkRow({
                 <code className="ct-bg-detail__cmd">{item.command}</code>
               )}
               {item.kind === "terminal" && totalProcessCount > 1 && (
-                <span className="ct-bg-detail__hint">Stop ends all {totalProcessCount}</span>
+                <span className="ct-bg-detail__hint">{t("Stop ends all {count}", { count: totalProcessCount })}</span>
               )}
               {item.kind === "shell" && !item.nativeStopTaskId && !item.nativeRunToken && (
                 <span className="ct-bg-detail__hint">
-                  Stop unavailable
+                  {t("Stop unavailable")}
                   {onAskStop && (
                     <>
                       {" · "}
@@ -356,16 +357,16 @@ function BackgroundWorkRow({
                         disabled={busy !== null || request !== undefined}
                         onClick={() => void runAction("ask", async () => setRequest(await onAskStop(item)))}
                       >
-                        Ask {agentName || "agent"} to stop it
+                        {t("Ask {agent} to stop it", { agent: agentName || t("agent") })}
                       </button>
                     </>
                   )}
-                  {request && <span role="status"> · {requestLabels[request]}</span>}
+                  {request && <span role="status"> · {t(requestLabels[request])}</span>}
                 </span>
               )}
               {(stopUncertain || stopFailure) && (
                 <span role="status" className="ct-bg-detail__hint">
-                  {stopUncertain ? UNCERTAIN_STOP_REASON : stopFailure?.reason}
+                  {stopUncertain ? t(UNCERTAIN_STOP_REASON) : stopFailure?.reason}
                 </span>
               )}
               {askError && (
@@ -377,7 +378,7 @@ function BackgroundWorkRow({
                 <button
                   type="button"
                   className="ct-bg-detail__action"
-                  aria-label={`Open transcript for ${titleText}, ${internalAgentLabel}`}
+                  aria-label={t("Open transcript for {title}, {agent}", { title: titleText, agent: internalAgentLabel })}
                   onClick={() => { if (item.transcriptThreadId) inspect(item.transcriptThreadId); }}
                 >
                   Open transcript

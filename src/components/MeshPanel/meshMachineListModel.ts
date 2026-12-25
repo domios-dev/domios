@@ -13,6 +13,7 @@ import {
 import type { MachineRowView, MachineStatus } from "./accountMachines";
 import type { MeshTarget } from "./accountMeshClient";
 import { ACCESS_LABELS } from "./MachineFooter";
+import { msg, t } from "../../i18n";
 import type { CanvasAccount } from "./MeshCanvas";
 import type { MeshCollapsedGroupOverrides } from "./meshViewModeModel";
 import { findMachineStorageEntry, machineStorageTier, storageTierLabel, type CloudStorageTier } from "../Usage/cloudStorageModel";
@@ -35,11 +36,11 @@ export const MESH_MACHINE_GROUP_ORDER: readonly MeshMachineGroupId[] = [
 ];
 
 export const MESH_MACHINE_GROUP_LABELS: Record<MeshMachineGroupId, string> = {
-  this_machine: "This machine",
-  online: "Online",
-  cloud: "Cloud",
-  needs_attention: "Needs attention",
-  offline: "Offline",
+  this_machine: msg("This machine"),
+  online: msg("Online"),
+  cloud: msg("Cloud"),
+  needs_attention: msg("Needs attention"),
+  offline: msg("Offline"),
 };
 
 export const OFFLINE_AUTO_COLLAPSE_THRESHOLD = 3;
@@ -211,12 +212,12 @@ export function projectMeshMachineRows({
 
   const networkLabel = privateNetworkLabel(tailscaleState);
   const selfStatusLabel = !meshEnabled
-    ? "Mesh off"
+    ? t("Mesh off")
     : account?.removed
-      ? "Removed"
+      ? t("Removed")
       : account?.reauthRequired
-        ? "Sign-in needed"
-        : "This machine";
+        ? t("Sign-in needed")
+        : t("This machine");
   const selfTone: MachineTone = !meshEnabled
     ? "muted"
     : account?.removed
@@ -270,19 +271,20 @@ export function projectMeshMachineRows({
         ? "online"
         : "offline";
     const statusLabel = peer.pending
-      ? "Waiting to pair"
+      ? t("Waiting to pair")
       : row?.connecting
-        ? "Connecting"
+        ? t("Connecting")
         : row && ["endpoint_missing", "endpoint_stale", "waiting"].includes(row.status)
-          ? "Offline"
-          : footer?.status ?? (peer.online ? "Connected" : "Offline");
+          ? t("Offline")
+          : footer?.status ?? (peer.online ? t("Connected") : t("Offline"));
+    const accessLabel = ACCESS_LABELS[peer.access_level];
     const detailLine = peer.pending
-      ? "Pairs when online"
+      ? t("Pairs when online")
       : row?.connecting
         ? row.detail
         : row?.status === "linked" || (!row && peer.online)
-          ? ACCESS_LABELS[peer.access_level] ?? null
-          : peer.reachabilityHint ?? row?.detail ?? (peer.online ? null : "Unreachable");
+          ? (accessLabel ? t(accessLabel) : null)
+          : peer.reachabilityHint ?? row?.detail ?? (peer.online ? null : t("Unreachable"));
     const seen = lastSeenMs(peer.last_seen) ?? lastSeenMs(row?.lastSeenAt);
     const online = !signedOut && !peer.pending && peer.online;
     const canRename = Boolean(row?.target && row.online && peer.online && account?.actions.onRename);
@@ -363,8 +365,8 @@ export function projectMeshMachineRows({
     const storageTier = machineStorageTier(machine.storage_tier, machineStorage?.tier);
     const archiveLabel = storageTier === "evicting"
       ? storageTierLabel(storageTier)
-      : storageTier === "cold" ? "Archived" : null;
-    const statusLabel = archiveLabel ?? (view.state === "waking" ? "Waking up" : view.footerLabel);
+      : storageTier === "cold" ? t("Archived") : null;
+    const statusLabel = archiveLabel ?? (view.state === "waking" ? t("Waking up") : view.footerLabel);
     const tone: MachineTone = view.state === "out_of_credits" ? "warning" : view.footerTone;
 
     rows.push({
@@ -416,7 +418,7 @@ export function projectMeshMachineRows({
     const group = classifyAccountStatus(node.row.status, node.online, false);
     const statusLabel =
       group === "offline" && node.row.status !== "revoked"
-        ? "Offline"
+        ? t("Offline")
         : node.status;
 
     rows.push({
@@ -500,7 +502,7 @@ export function groupMeshMachineRows(rows: readonly MeshMachineRow[]): MeshMachi
     }
     groups.push({
       id,
-      label: MESH_MACHINE_GROUP_LABELS[id],
+      label: t(MESH_MACHINE_GROUP_LABELS[id]),
       rows: items,
     });
   }
@@ -540,5 +542,5 @@ export function collapsedGroupSummary(rows: readonly MeshMachineRow[], maxNames:
   const shown = rows.slice(0, maxNames).map((row) => row.name);
   const remaining = rows.length - shown.length;
   if (remaining <= 0) return shown.join(", ");
-  return `${shown.join(", ")} and ${remaining} more`;
+  return t("{shown} and {remaining} more", { shown: shown.join(", "), remaining });
 }

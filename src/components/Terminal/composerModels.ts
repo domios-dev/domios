@@ -1,6 +1,7 @@
 import { DELIBERATE_ANSWER_SUFFIX } from "../../../packages/plugin-sdk/src/promptAnswers";
 import { modelSwitchModeSupported } from "../../lib/modelSwitch";
 import type { PendingPrompt } from "../../lib/types";
+import { t } from "../../i18n";
 
 /** The answer behind the button that shows this number; `all` when the rarer answers are unfolded too. An answer that must be deliberate has no number. */
 export function approvalHotkey(prompt: PendingPrompt, digit: number, all: boolean): string | undefined {
@@ -22,21 +23,21 @@ export type ApprovalTone = "primary" | "ghost" | "danger";
 
 export function approvalActions(prompt: PendingPrompt) {
   const known: Record<string, { label: string; rank: number; tone: ApprovalTone }> = {
-    allow_once: { label: "Allow once", rank: 0, tone: "primary" },
-    allow: { label: "Allow", rank: 0, tone: "primary" },
-    accept: { label: "Allow once", rank: 0, tone: "primary" },
-    once: { label: "Allow once", rank: 0, tone: "primary" },
-    allow_always: { label: "Always allow", rank: 1, tone: "ghost" },
-    acceptForSession: { label: "Always allow", rank: 1, tone: "ghost" },
-    always: { label: "Always allow", rank: 1, tone: "ghost" },
-    reject_once: { label: "Reject", rank: 2, tone: "danger" },
-    reject: { label: "Reject", rank: 2, tone: "danger" },
-    decline: { label: "Decline", rank: 2, tone: "danger" },
-    reject_always: { label: "Always reject", rank: 3, tone: "danger" },
-    turn: { label: "Allow for this turn", rank: 0, tone: "primary" },
-    session: { label: "Allow for this session", rank: 1, tone: "ghost" },
-    deny: { label: "Deny", rank: 2, tone: "danger" },
-    cancel: { label: "Cancel", rank: 3, tone: "ghost" },
+    allow_once: { label: t("Allow once"), rank: 0, tone: "primary" },
+    allow: { label: t("Allow"), rank: 0, tone: "primary" },
+    accept: { label: t("Allow once"), rank: 0, tone: "primary" },
+    once: { label: t("Allow once"), rank: 0, tone: "primary" },
+    allow_always: { label: t("Always allow"), rank: 1, tone: "ghost" },
+    acceptForSession: { label: t("Always allow"), rank: 1, tone: "ghost" },
+    always: { label: t("Always allow"), rank: 1, tone: "ghost" },
+    reject_once: { label: t("Reject"), rank: 2, tone: "danger" },
+    reject: { label: t("Reject"), rank: 2, tone: "danger" },
+    decline: { label: t("Decline"), rank: 2, tone: "danger" },
+    reject_always: { label: t("Always reject"), rank: 3, tone: "danger" },
+    turn: { label: t("Allow for this turn"), rank: 0, tone: "primary" },
+    session: { label: t("Allow for this session"), rank: 1, tone: "ghost" },
+    deny: { label: t("Deny"), rank: 2, tone: "danger" },
+    cancel: { label: t("Cancel"), rank: 3, tone: "ghost" },
   };
   return prompt.options.map((option, index) => {
     const match = known[option.value];
@@ -101,7 +102,7 @@ export function permissionHeaderTitle(prompt: PendingPrompt): string {
     .filter((line) => Boolean(line) && !/^Writes\s+.+\(\+\d+\/-\d+\s+lines\)$/.test(line) && !/^(Kind|Path|Diff):/i.test(line) && line !== "Allow this tool call?");
   const first = lines[0] ?? "";
   if (!first || /^request_permission$/i.test(first)) {
-    return prompt.file_diffs?.length ? "Apply file edit" : "Permission requested";
+    return prompt.file_diffs?.length ? t("Apply file edit") : t("Permission requested");
   }
   return first;
 }

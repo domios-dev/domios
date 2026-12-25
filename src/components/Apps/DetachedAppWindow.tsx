@@ -10,6 +10,7 @@ import { useAllApps, type ActiveAppInstance } from "../../lib/workspaceApps";
 import { displayTitleForTab } from "../../store/multiplexer/tree";
 import { Button } from "../shared/Button";
 import { Loader } from "../shared/Loader";
+import { t } from "../../i18n";
 import {
   useWindowFrameState,
   WindowControls,
@@ -358,7 +359,7 @@ export function DetachedAppWindow({
             </div>
           ) : (
             <div className="flex-1 relative">
-              <Loader variant="region" label="Loading workspace app" />
+              <Loader variant="region" label={t("Loading workspace app")} />
             </div>
           )}
         </>

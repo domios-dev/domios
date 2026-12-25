@@ -7,36 +7,37 @@ import type { WallpaperPalette } from "../../gen/WallpaperPalette";
 import { chatBackgroundToCSS, chatPatternTile, DOODLE_OPACITY, DOT_OPACITY } from "./chatBackgroundCss";
 import { isLightColor } from "./themeCss";
 import type { ThemeConfig } from "./types";
+import { msg, t } from "../i18n";
 
 export const WALLPAPER_PATTERNS = [
-  { id: "none", label: "None" },
-  { id: "dots", label: "Dots" },
-  { id: "domios", label: "Domios", art: new URL("../assets/chat-wallpapers/domios-domios.svg", import.meta.url).href, sample: "aurora" },
-  { id: "doodles", label: "Agents", art: new URL("../assets/chat-wallpapers/domios-agents.svg", import.meta.url).href, sample: "ocean" },
-  { id: "space", label: "Space", art: new URL("../assets/chat-wallpapers/domios-space.svg", import.meta.url).href, sample: "aurora" },
-  { id: "math", label: "Math & code", art: new URL("../assets/chat-wallpapers/domios-math.svg", import.meta.url).href, sample: "ember" },
-  { id: "botanical", label: "Botanical", art: new URL("../assets/chat-wallpapers/domios-botanical.svg", import.meta.url).href, sample: "aurora" },
-  { id: "retro", label: "Retro games", art: new URL("../assets/chat-wallpapers/domios-retro.svg", import.meta.url).href, sample: "ocean" },
-  { id: "geometry", label: "Geometry", art: new URL("../assets/chat-wallpapers/domios-geometry.svg", import.meta.url).href, sample: "sunset" },
-  { id: "sketch", label: "Sketchbook", art: new URL("../assets/chat-wallpapers/domios-sketch.svg", import.meta.url).href, sample: "orchid" },
-  { id: "circuits", label: "Circuits", art: new URL("../assets/chat-wallpapers/domios-circuits.svg", import.meta.url).href, sample: "ember" },
+  { id: "none", label: msg("None") },
+  { id: "dots", label: msg("Dots") },
+  { id: "domios", label: msg("Domios"), art: new URL("../assets/chat-wallpapers/domios-domios.svg", import.meta.url).href, sample: "aurora" },
+  { id: "doodles", label: msg("Agents"), art: new URL("../assets/chat-wallpapers/domios-agents.svg", import.meta.url).href, sample: "ocean" },
+  { id: "space", label: msg("Space"), art: new URL("../assets/chat-wallpapers/domios-space.svg", import.meta.url).href, sample: "aurora" },
+  { id: "math", label: msg("Math & code"), art: new URL("../assets/chat-wallpapers/domios-math.svg", import.meta.url).href, sample: "ember" },
+  { id: "botanical", label: msg("Botanical"), art: new URL("../assets/chat-wallpapers/domios-botanical.svg", import.meta.url).href, sample: "aurora" },
+  { id: "retro", label: msg("Retro games"), art: new URL("../assets/chat-wallpapers/domios-retro.svg", import.meta.url).href, sample: "ocean" },
+  { id: "geometry", label: msg("Geometry"), art: new URL("../assets/chat-wallpapers/domios-geometry.svg", import.meta.url).href, sample: "sunset" },
+  { id: "sketch", label: msg("Sketchbook"), art: new URL("../assets/chat-wallpapers/domios-sketch.svg", import.meta.url).href, sample: "orchid" },
+  { id: "circuits", label: msg("Circuits"), art: new URL("../assets/chat-wallpapers/domios-circuits.svg", import.meta.url).href, sample: "ember" },
 ] as const;
 
 export const PALETTES = {
-  aurora: { label: "Aurora", dark: ["#7ee8fa", "#80ff9a", "#b49bff"], light: ["#0a7ea4", "#2b8a3e", "#6d48c8"] },
-  sunset: { label: "Sunset", dark: ["#ffb199", "#ff6a88", "#ffd27a"], light: ["#c2410c", "#be185d", "#a16207"] },
-  ocean: { label: "Ocean", dark: ["#4facfe", "#00e0ff"], light: ["#1d4ed8", "#0e7490"] },
-  orchid: { label: "Orchid", dark: ["#c3a6ff", "#ff9ad5"], light: ["#6d28d9", "#be185d"] },
-  ember: { label: "Ember", dark: ["#ffc46b", "#ff5f6d"], light: ["#b45309", "#b91c1c"] },
-  mono: { label: "Mono", dark: ["#9aa4ae"], light: ["#5c6670"] },
+  aurora: { label: msg("Aurora"), dark: ["#7ee8fa", "#80ff9a", "#b49bff"], light: ["#0a7ea4", "#2b8a3e", "#6d48c8"] },
+  sunset: { label: msg("Sunset"), dark: ["#ffb199", "#ff6a88", "#ffd27a"], light: ["#c2410c", "#be185d", "#a16207"] },
+  ocean: { label: msg("Ocean"), dark: ["#4facfe", "#00e0ff"], light: ["#1d4ed8", "#0e7490"] },
+  orchid: { label: msg("Orchid"), dark: ["#c3a6ff", "#ff9ad5"], light: ["#6d28d9", "#be185d"] },
+  ember: { label: msg("Ember"), dark: ["#ffc46b", "#ff5f6d"], light: ["#b45309", "#b91c1c"] },
+  mono: { label: msg("Mono"), dark: ["#9aa4ae"], light: ["#5c6670"] },
 } satisfies Record<WallpaperPalette, { label: string; light: string[]; dark: string[] }>;
 
 export const FILLS = {
-  midnight: { label: "Midnight", dark: ["var(--ct-bg)", "#141b33"], light: ["var(--ct-bg)", "#e9eef8"] },
-  dusk: { label: "Dusk", dark: ["#1b1430", "var(--ct-bg)"], light: ["#f4effb", "var(--ct-bg)"] },
-  deep_sea: { label: "Deep sea", dark: ["#0a2230", "var(--ct-bg)"], light: ["#eaf5f8", "var(--ct-bg)"] },
-  plum: { label: "Plum", dark: ["#26132a", "var(--ct-bg)"], light: ["#fbeff4", "var(--ct-bg)"] },
-  forest: { label: "Forest", dark: ["#0f2218", "var(--ct-bg)"], light: ["#ecf6ef", "var(--ct-bg)"] },
+  midnight: { label: msg("Midnight"), dark: ["var(--ct-bg)", "#141b33"], light: ["var(--ct-bg)", "#e9eef8"] },
+  dusk: { label: msg("Dusk"), dark: ["#1b1430", "var(--ct-bg)"], light: ["#f4effb", "var(--ct-bg)"] },
+  deep_sea: { label: msg("Deep sea"), dark: ["#0a2230", "var(--ct-bg)"], light: ["#eaf5f8", "var(--ct-bg)"] },
+  plum: { label: msg("Plum"), dark: ["#26132a", "var(--ct-bg)"], light: ["#fbeff4", "var(--ct-bg)"] },
+  forest: { label: msg("Forest"), dark: ["#0f2218", "var(--ct-bg)"], light: ["#ecf6ef", "var(--ct-bg)"] },
 } satisfies Record<WallpaperFillPreset, { label: string; light: [string, string]; dark: [string, string] }>;
 
 const hexColor = /^#[0-9a-f]{6}$/i;
@@ -75,10 +76,13 @@ export function effectiveWallpaper(theme: Pick<ThemeConfig, "chat_background">, 
 
 export function wallpaperSummary(theme: ThemeConfig, setting?: ChatWallpaper): string {
   const { background, palette, fill, asset_label } = effectiveWallpaper(theme, setting);
-  if (background.pattern === "none" && !fill && !background.gradient) return "None · plain background";
-  if (background.pattern === "dots" && background.opacity === undefined && !palette && !fill) return "Dots";
-  const label = asset_label ?? WALLPAPER_PATTERNS.find(value => value.id === background.pattern)?.label ?? background.pattern;
-  const style = [palette && PALETTES[palette].label, fill && FILLS[fill.preset].label].filter(Boolean).join(" on ");
+  if (background.pattern === "none" && !fill && !background.gradient) return t("None · plain background");
+  if (background.pattern === "dots" && background.opacity === undefined && !palette && !fill) return t("Dots");
+  const patternEntry = WALLPAPER_PATTERNS.find(value => value.id === background.pattern);
+  const label = asset_label ?? (patternEntry ? t(patternEntry.label) : background.pattern);
+  const style = palette && fill
+    ? t("{palette} on {fill}", { palette: t(PALETTES[palette].label), fill: t(FILLS[fill.preset].label) })
+    : palette ? t(PALETTES[palette].label) : fill ? t(FILLS[fill.preset].label) : "";
   const intensity = background.opacity ?? wallpaperDefaultOpacity(background.pattern, isLightColor(theme.background), Boolean(palette));
   return [label, style, `${Number((intensity * 100).toFixed(1))}%`].filter(Boolean).join(" · ");
 }

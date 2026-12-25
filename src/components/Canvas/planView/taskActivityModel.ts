@@ -1,4 +1,5 @@
 import type { PlanView as Plan, PlanTaskView as Task } from "../planProjection";
+import { t } from "../../../i18n";
 import type { Tab } from "../../../lib/types";
 import { formatTime } from "../../../lib/formatters";
 import type { Milestone } from "../types";
@@ -14,7 +15,7 @@ export interface PlanActivityItem {
 }
 
 export function milestoneKindLabel(kind: string): string {
-  if (kind === "curator_round") return "Curator round";
+  if (kind === "curator_round") return t("Curator round");
   return kind.replace(/[_-]+/g, " ");
 }
 

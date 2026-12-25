@@ -1,4 +1,4 @@
-import type { DsCanvasRegion } from "@codeterm/chat-core";
+import { t, type DsCanvasRegion } from "@codeterm/chat-core";
 import { regionLabelNamesOwner } from "./canvasBlockModel";
 
 export interface CanvasRegionsLayerProps {
@@ -19,7 +19,7 @@ export function CanvasRegionsLayer({ regions }: CanvasRegionsLayerProps) {
             key={region.id}
             data-canvas-region={region.id}
             data-canvas-region-owner={owner}
-            aria-label={showOwnerChip ? `${region.name}, owned by ${owner}` : region.name}
+            aria-label={showOwnerChip ? t("{name}, owned by {owner}", { name: region.name, owner: owner ?? "" }) : region.name}
             className="rounded-lg px-2.5 pt-2"
             style={{
               position: "absolute",

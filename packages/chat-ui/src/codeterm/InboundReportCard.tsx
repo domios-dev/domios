@@ -19,6 +19,7 @@ import {
   shortSha,
   type ReportTaskOutcome,
 } from "./reportOutcome";
+import { t } from "@codeterm/chat-core";
 
 export interface InboundReportDescriptor {
   task?: string;
@@ -109,10 +110,10 @@ export function InboundReportCard({ message, sender, expanded, onToggle, onFocus
       primaryContent={waitingNotice}
       expanded={expanded}
       onToggle={onToggle}
-      title={`Report from ${formatCommunicationEndpoint(sender)}`}
+      title={t("Report from {communicationEndpo}", { communicationEndpo: formatCommunicationEndpoint(sender) })}
       summary={taskObject(descriptor.task)}
       presentationSummary={<ReportTaskSummary task={descriptor.task} resolvePlanRef={resolvePlanRef} />}
-      visual={{ glyph: MessageSquareText, color: "var(--ct-magenta)", label: "report" }}
+      visual={{ glyph: MessageSquareText, color: "var(--ct-magenta)", label: t("report") }}
       chips={chips}
       onFocusTab={onFocusTab}
       disclosureLabel="report Details"

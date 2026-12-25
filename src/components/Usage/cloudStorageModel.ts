@@ -1,3 +1,4 @@
+import { t, tp } from "../../i18n";
 /** Pure frontend projection model for cloud machine storage usage, retention tiers,
  * idle hot cost, cold archival inclusion, owner-confirmed volume upgrades, and local disk-full alerts.
  * Keeps usage views and the cloud meter in strict agreement with `CloudUsageReply.storage`. */
@@ -90,20 +91,20 @@ export function formatMoneyCents(cents: number, currency = "USD"): string {
 export function formatStorageBytes(bytes: number | null | undefined): string {
   if (typeof bytes !== "number" || !Number.isFinite(bytes) || bytes < 0) return "—";
   const gib = bytes / (1024 * 1024 * 1024);
-  if (gib >= 1) return `${gib.toFixed(2)} GB`;
+  if (gib >= 1) return t("{fixed} GB", { fixed: gib.toFixed(2) });
   const mib = bytes / (1024 * 1024);
-  if (mib >= 1) return `${mib.toFixed(1)} MB`;
+  if (mib >= 1) return t("{fixed} MB", { fixed: mib.toFixed(1) });
   const kib = bytes / 1024;
-  return `${kib.toFixed(0)} KB`;
+  return t("{fixed} KB", { fixed: kib.toFixed(0) });
 }
 
 export function storageTierLabel(tier: CloudStorageTier): string {
   switch (tier) {
-    case "hot": return "Hot";
-    case "evicting": return "Archiving…";
-    case "cold": return "Archived - wakes in ~2 min";
-    case "recoverable_deleted": return "Archived - wakes in ~2 min";
-    case "purged": return "Purged";
+    case "hot": return t("Hot");
+    case "evicting": return t("Archiving…");
+    case "cold": return t("Archived - wakes in ~2 min");
+    case "recoverable_deleted": return t("Archived - wakes in ~2 min");
+    case "purged": return t("Purged");
   }
 }
 
@@ -119,8 +120,8 @@ export function machineStorageTier(
 export function formatAutoArchiveLabel(hotDays: number | null | undefined): string {
   const safe = typeof hotDays === "number" && Number.isFinite(hotDays) && hotDays > 0 ? hotDays : 1;
   return safe === 1
-    ? "auto-archives after 1 day asleep"
-    : `auto-archives after ${safe} days asleep`;
+    ? t("auto-archives after 1 day asleep")
+    : t("auto-archives after {safe} days asleep", { safe });
 }
 
 export function validateOwnerVolumeUpgrade(
@@ -171,12 +172,12 @@ export function projectCloudStorageMeter(
       : null;
     const retentionDeadlineAt = m.tier === "hot" ? (m.hot_until_at ?? null) : (m.purge_at ?? null);
     const retentionDeadlineLabel = m.tier === "hot" && m.hot_until_at
-      ? "Moves to cold archive"
+      ? t("Moves to cold archive")
       : (m.tier === "cold" || m.tier === "recoverable_deleted") && m.purge_at
-        ? "Timed purge"
+        ? t("Timed purge")
         : null;
     const residualSnapshotNotice = m.snapshot_residual?.erasure_state === "bounded_provider_expiry"
-      ? `${m.snapshot_residual.snapshots_remaining} provider snapshot(s) expire automatically by provider retention window`
+      ? tp("{count} provider snapshot expires automatically by provider retention window", "{count} provider snapshots expire automatically by provider retention window", m.snapshot_residual.snapshots_remaining)
       : null;
 
     return {

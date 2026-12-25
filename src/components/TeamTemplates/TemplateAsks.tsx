@@ -3,6 +3,7 @@ import { Globe, GitBranch, KeyRound, SquareTerminal, Wrench, MonitorSmartphone }
 import { roleDisplayLabel } from "../../lib/roleKind";
 import { DropdownSelect } from "../shared/DropdownMenu";
 import { visibleAsks, type ShownAsk } from "../../lib/teamTemplates/startModel";
+import { t } from "../../i18n";
 
 const ADD_SECRET = "\u0000add";
 
@@ -13,12 +14,12 @@ export interface SecretBinding { bindings: Record<string, string>; vault: readon
 function SecretSelect({ ask, binding }: { ask: { name: string; required: boolean }; binding: SecretBinding }) {
   // "Choose a secret" is the placeholder of a required ask, never an option; an optional ask can be skipped.
   const options = [
-    ...(ask.required ? [] : [{ value: "", label: "Skip" }]),
+    ...(ask.required ? [] : [{ value: "", label: t("Skip") }]),
     ...(binding.vault ?? []).map((name) => ({ value: name, label: name })),
-    { value: ADD_SECRET, label: "Add a secret…" },
+    { value: ADD_SECRET, label: t("Add a secret…") },
   ];
   return <div className="w-[170px] shrink-0">
-    <DropdownSelect aria-label={`Secret for ${ask.name}`} options={options} value={binding.bindings[ask.name] ?? ""}
+    <DropdownSelect aria-label={t("Secret for {name}", { name: ask.name })} options={options} value={binding.bindings[ask.name] ?? ""}
       placeholder="Choose a secret"
       disabled={binding.vault === null} onChange={(value) => value === ADD_SECRET ? binding.onAddSecret() : binding.onBind(ask.name, value)} />
   </div>;
@@ -28,22 +29,23 @@ type TemplateAsk = import("../../../gen/TemplateAsk").TemplateAsk;
 
 function askRow(ask: ShownAsk): { icon: ReactNode; title: string; detail?: string } {
   switch (ask.kind) {
-    case "network": return { icon: <Globe size={13} />, title: "Network", detail: ask.hosts?.length ? ask.hosts.join(", ") : "any host" };
-    case "repo_write": return { icon: <GitBranch size={13} />, title: "Edits the project" };
-    case "shell": return { icon: <SquareTerminal size={13} />, title: "Runs shell commands" };
-    case "browser": return { icon: <MonitorSmartphone size={13} />, title: "Uses a browser" };
-    case "secret": return { icon: <KeyRound size={13} />, title: ask.name, detail: ask.required ? ask.purpose : `${ask.purpose} · optional` };
-    case "tool": return { icon: <Wrench size={13} />, title: ask.tool, detail: `for the ${roleDisplayLabel(ask.role)}` };
+    case "network": return { icon: <Globe size={13} />, title: t("Network"), detail: ask.hosts?.length ? ask.hosts.join(", ") : t("any host") };
+    case "repo_write": return { icon: <GitBranch size={13} />, title: t("Edits the project") };
+    case "shell": return { icon: <SquareTerminal size={13} />, title: t("Runs shell commands") };
+    case "browser": return { icon: <MonitorSmartphone size={13} />, title: t("Uses a browser") };
+    case "secret": return { icon: <KeyRound size={13} />, title: ask.name, detail: ask.required ? ask.purpose : t("{purpose} · optional", { purpose: ask.purpose }) };
+    case "tool": return { icon: <Wrench size={13} />, title: ask.tool, detail: t("for the {role}", { role: roleDisplayLabel(ask.role) }) };
   }
 }
 
 /** Only the real asks a package makes; absent asks are never shown. A secret's purpose wraps under its name, beside its select. */
-export function TemplateAsks({ asks, secrets, title = "Asks for" }: { asks: readonly TemplateAsk[]; secrets?: SecretBinding; title?: string }) {
+export function TemplateAsks({ asks, secrets, title }: { asks: readonly TemplateAsk[]; secrets?: SecretBinding; title?: string }) {
+  const resolvedTitle = title ?? t("Asks for");
   const shown = visibleAsks(asks);
   if (shown.length === 0) return null;
   return (
-    <section aria-label={title} className="flex flex-col gap-1">
-      <div className="text-[11px] text-[var(--ct-muted-fg)]">{title}</div>
+    <section aria-label={resolvedTitle} className="flex flex-col gap-1">
+      <div className="text-[11px] text-[var(--ct-muted-fg)]">{resolvedTitle}</div>
       <ul className="flex flex-col gap-1.5">
         {shown.map((ask, index) => {
           const row = askRow(ask);

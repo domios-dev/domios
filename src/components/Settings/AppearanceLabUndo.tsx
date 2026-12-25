@@ -3,6 +3,7 @@ import { Undo2 } from "lucide-react";
 import type { AppearanceProposal } from "../../lib/appearance";
 import { APPEARANCE_CHANGED, appearanceError, changeAppearance, readAppearance, type AppearanceTarget } from "../../lib/appearanceClient";
 import { AppearanceAppliedLabel, AppearanceUndoButton } from "./AppearanceLabPanelControls";
+import { t } from "../../i18n";
 import "./appearance.css";
 import "./appearanceTry.css";
 
@@ -49,7 +50,7 @@ export function AppearanceLabUndo({ peer, disabled, compact = false }: { peer?: 
       setBusy(false);
     }
   }
-  const label = `Undo · back to ${active.previous.theme.name}`;
+  const label = t("Undo · back to {theme}", { theme: active.previous.theme.name });
   if (compact) {
     return <button type="button" className="ct-settings-icon-btn" aria-label={label} title={error || label}
       disabled={busy || Boolean(disabled)} onClick={() => void undo()}>
@@ -61,7 +62,7 @@ export function AppearanceLabUndo({ peer, disabled, compact = false }: { peer?: 
       {active.theme_label && <div className="ct-appearance-changes__status" role="status" aria-live="polite" data-state="applied">
         <AppearanceAppliedLabel receipt={active} />
       </div>}
-      <AppearanceUndoButton label={`Undo · back to ${active.previous.theme.name}`} disabled={busy || Boolean(disabled)} onUndo={() => void undo()} />
+      <AppearanceUndoButton label={label} disabled={busy || Boolean(disabled)} onUndo={() => void undo()} />
     </div>
     {error && <p className="ct-appearance-error" role="alert">{error}</p>}
   </div>;

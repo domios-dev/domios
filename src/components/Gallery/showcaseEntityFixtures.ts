@@ -1,3 +1,4 @@
+// i18n-ignore-file: dev-only component gallery fixture data
 import { decodeEntityKey, type EntityCardHost, type EntityCardState, type EntityMember } from "@codeterm/chat-ui";
 import type { NormalizedChatMessage } from "@codeterm/chat-core";
 

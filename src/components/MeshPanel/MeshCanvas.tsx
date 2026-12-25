@@ -38,6 +38,7 @@ import { MeshMachineList } from "./MeshMachineList";
 import { MeshListSuggestionBanner } from "./MeshListSuggestionBanner";
 import { MeshViewToggle } from "./MeshViewToggle";
 import { useMeshViewMode } from "./useMeshViewMode";
+import { t } from "../../i18n";
 
 export interface RecentPush {
   source_id: string;
@@ -150,7 +151,7 @@ export const MeshCanvas = memo(function MeshCanvas({
   onRefresh,
   onWebClick,
   webSelected = false,
-  webStatus = "Unavailable",
+  webStatus,
   thisMachine,
   peers,
   services = [],
@@ -170,6 +171,7 @@ export const MeshCanvas = memo(function MeshCanvas({
   touch = false,
   selectedPeerId = null,
 }: Props) {
+  const effectiveWebStatus = webStatus ?? t("Unavailable");
   const [showInventory, setShowInventory] = useState(false);
   const narrow = offersInventoryList(width, touch);
   const iconOnlyToggle = width > 0 && width < 480;
@@ -228,7 +230,7 @@ export const MeshCanvas = memo(function MeshCanvas({
         webUrl: webUiBaseUrl
           ? webLinkWithTokenAndRelay(webUiBaseUrl, webUiToken, null)
           : null,
-        webUnavailableReason: webUiBaseUrl ? undefined : "Web UI is not enabled on this machine",
+        webUnavailableReason: webUiBaseUrl ? undefined : t("Web UI is not enabled on this machine"),
       },
     ];
     nonCloudPeers.forEach((p, i) => {
@@ -248,12 +250,12 @@ export const MeshCanvas = memo(function MeshCanvas({
             })
           : null,
         webUnavailableReason: signedOut
-          ? `${p.name} is signed out`
+          ? t("{name} is signed out", { name: p.name })
           : !p.online
-          ? `${p.name} is offline`
+          ? t("{name} is offline", { name: p.name })
           : p.relay_protocol_version !== RELAY_PROTOCOL_VERSION
-            ? `Update Domios on ${p.name} to use Web UI relay`
-            : "The browser gateway is unavailable",
+            ? t("Update Domios on {name} to use Web UI relay", { name: p.name })
+            : t("The browser gateway is unavailable"),
       });
     });
     for (const machine of cloudMachines) {
@@ -274,7 +276,7 @@ export const MeshCanvas = memo(function MeshCanvas({
     if (cloudUiEnabled && cloud?.pendingCreate) {
       items.push({
         id: "cloud:new-slot",
-        name: "Cloud machine",
+        name: t("Cloud machine"),
         ip: "",
         ...geometry.machines[items.length],
         cloud: { kind: "pending", pending: cloud.pendingCreate },
@@ -282,7 +284,7 @@ export const MeshCanvas = memo(function MeshCanvas({
     } else if (cloudUiEnabled && cloud?.slotOpen) {
       items.push({
         id: "cloud:new-slot",
-        name: "New machine",
+        name: t("New machine"),
         ip: "",
         ...geometry.machines[items.length],
         cloud: { kind: "slot" },
@@ -292,7 +294,7 @@ export const MeshCanvas = memo(function MeshCanvas({
       items.push({ id: `account:${node.key}`, name: node.name, ip: "", ...geometry.machines[items.length], account: { kind: "node", node } });
     }
     if (accountCard) {
-      items.push({ id: `account-card:${accountCard.kind}`, name: "My machines", ip: "", ...geometry.machines[items.length], account: { kind: "card", card: accountCard } });
+      items.push({ id: `account-card:${accountCard.kind}`, name: t("My machines"), ip: "", ...geometry.machines[items.length], account: { kind: "card", card: accountCard } });
     }
     return items;
   }, [thisMachine, nonCloudPeers, peers, cloudMachines, cloudUiEnabled, cloud?.pendingCreate, cloud?.slotOpen, account, accountNodes, accountCard, webUiBaseUrl, webUiToken, geometry.machines]);
@@ -345,15 +347,15 @@ export const MeshCanvas = memo(function MeshCanvas({
   };
 
   const tailscaleHint = (name: string, online: boolean, identity?: import("./networkTransport").NetworkIdentity) => tailscale && (differentNetwork(tailscale.identity, identity) || suggestsRemoteTailscale(online, tailscale.state))
-    ? <TailscaleMachineHint name={name} tailscale={tailscale} detail={differentNetwork(tailscale.identity, identity) ? `${name} is signed in to a different Tailscale account. Use the same account on both computers.` : undefined} />
+    ? <TailscaleMachineHint name={name} tailscale={tailscale} detail={differentNetwork(tailscale.identity, identity) ? t("{name} is signed in to a different Tailscale account. Use the same account on both computers.", { name }) : undefined} />
     : undefined;
 
   const peerFooter = (id: string) => {
     const footer = account?.canvas.peerFooters.get(id);
     if (!account || !footer) {
       const peer = peers.find((candidate) => candidate.instance_id === id);
-      return peer ? <MachineFooter label={peer.pending ? "Waiting to pair" : peer.online ? "Connected" : "Unreachable"}
-        secondary={peer.reachabilityHint ?? (peer.pending ? "pairs when online" : peer.online ? ACCESS_LABELS[peer.access_level] : undefined)}
+      return peer ? <MachineFooter label={peer.pending ? t("Waiting to pair") : peer.online ? t("Connected") : t("Unreachable")}
+        secondary={peer.reachabilityHint ?? (peer.pending ? t("pairs when online") : peer.online ? (ACCESS_LABELS[peer.access_level] ? t(ACCESS_LABELS[peer.access_level]) : undefined) : undefined)}
         tone={peer.online ? "ok" : "warning"} version={peer.domios_version} build={peer.domios_build} /> : undefined;
     }
     const peer = peers.find((candidate) => candidate.instance_id === id);
@@ -385,7 +387,7 @@ export const MeshCanvas = memo(function MeshCanvas({
             <CloudMachineCard
               machine={{
                 machine_id: "pending",
-                name: "Cloud machine",
+                name: t("Cloud machine"),
                 size: pending.size,
                 state: pending.status === "failed" ? "failed" : "creating",
               }}
@@ -436,8 +438,8 @@ export const MeshCanvas = memo(function MeshCanvas({
           footer={p.isThisMachine ? <>
             {account?.limitMachines && <MachineLimitPaywall machines={account.limitMachines} />}
             {account?.removed && <div role="group" aria-label="Rejoin your mesh" onClick={(event) => event.stopPropagation()} className="px-3.5 py-2.5">
-              <p role="status">{REMOVED_COPY}</p>
-              <Button size="compact" loading={account.signingIn} disabled={!!account.busy} onClick={account.onRejoin}>{account.signingIn ? "Signing in…" : "Sign in and rejoin"}</Button>
+              <p role="status">{t(REMOVED_COPY)}</p>
+              <Button size="compact" loading={account.signingIn} disabled={!!account.busy} onClick={account.onRejoin}>{account.signingIn ? t("Signing in…") : t("Sign in and rejoin")}</Button>
               {account.cancelSignIn && <Button size="compact" onClick={account.cancelSignIn}>Cancel</Button>}
             </div>}
             {account?.reauthRequired && !account.removed && <MachineReauthentication signingIn={account.signingIn} onSignIn={account.onSignIn} onCancel={account.cancelSignIn} />}
@@ -479,7 +481,7 @@ export const MeshCanvas = memo(function MeshCanvas({
 
   const addMachinePill = cloud && !showCloudSlot
     ? <button type="button" data-testid="mesh-add-machine" className="ct-bar-pill gap-1.5" onClick={cloudUiEnabled ? cloud.onOpenSlot : cloud.onPairComputer}>
-      <Plus size={13} aria-hidden="true" />{iconOnlyToggle ? "Add" : "Add machine"}
+      <Plus size={13} aria-hidden="true" /><span>{iconOnlyToggle ? t("Add") : t("Add machine")}</span>
     </button>
     : undefined;
 
@@ -488,7 +490,7 @@ export const MeshCanvas = memo(function MeshCanvas({
   if (account && overview && overviewAvailable && !showInventory) {
     return <section aria-label="Mesh inventory" className="mesh-overview ct-canvas-background relative flex h-full w-full overflow-auto">
       {(overview.kind === "unreachable" || overview.kind === "tailscale_off" || cloud) &&
-        <CanvasToolbar label="Mesh inventory controls" onRefresh={onRefresh}
+        <CanvasToolbar label={t("Mesh inventory controls")} onRefresh={onRefresh}
           view={<>{addMachinePill}{(overview.kind === "unreachable" || overview.kind === "tailscale_off") && <button type="button" className="ct-bar-pill" aria-label="Show inventory" onClick={() => setShowInventory(true)}>
             <Network size={13} aria-hidden="true" />
           </button>}</>} />}
@@ -512,7 +514,7 @@ export const MeshCanvas = memo(function MeshCanvas({
         toolbarView={inventoryToggle}
         webCard={webCard}
         webSelected={webSelected}
-        webStatus={webStatus}
+        webStatus={effectiveWebStatus}
         onWebClick={onWebClick}
         thisMachine={thisMachine}
         peers={peers}
@@ -552,7 +554,7 @@ export const MeshCanvas = memo(function MeshCanvas({
     >
       {account && <AccountNotes notes={account.canvas.notes} />}
       {accountActions}
-      <CanvasToolbar label="Mesh graph controls" view={inventoryToggle} onRefresh={onRefresh} onFit={() => { stage.takeControl(); reset(); }} onZoomOut={() => zoomBy(-zoomStep)} onZoomIn={() => zoomBy(zoomStep)} />
+      <CanvasToolbar label={t("Mesh graph controls")} view={inventoryToggle} onRefresh={onRefresh} onFit={() => { stage.takeControl(); reset(); }} onZoomOut={() => zoomBy(-zoomStep)} onZoomIn={() => zoomBy(zoomStep)} />
       <div
         ref={(element) => { layerRef.current = element; machineLayerRef.current = element; }}
         style={{
@@ -574,7 +576,7 @@ export const MeshCanvas = memo(function MeshCanvas({
             if (!machine) return null;
             const signedOut = account?.canvas.peerFooters.get(edge.machineId)?.row.status === "signed_out";
             const paint = meshEdgeModel(geometry.web, { ...machine, width: MACHINE_CARD_WIDTH }, edge.online && !signedOut);
-            const label = `${machine.name}: ${signedOut ? "Signed out" : edge.online ? "online" : "offline"} ${edge.label}`;
+            const label = t("{name}: {status} {edge}", { name: machine.name, status: signedOut ? t("Signed out") : edge.online ? t("online") : t("offline"), edge: edge.label });
             const launch = () => {
               if (machine.isThisMachine) onWebClick?.();
               else if (machine.webUrl) onOpenPeerWebUi?.(machine.webUrl);
@@ -619,7 +621,7 @@ export const MeshCanvas = memo(function MeshCanvas({
           <div style={{ zoom: WEB_CARD_SCALE, width: geometry.web.width / WEB_CARD_SCALE }}>
             {webCard ? webCard(geometry.qrSize / WEB_CARD_SCALE) : <button type="button" aria-label="Web" aria-pressed={webSelected} onClick={onWebClick}
               className="w-full rounded-xl border border-[var(--ct-accent)] bg-[var(--ct-bg)] p-4">
-              <Globe size={24} aria-hidden="true" /><strong>Web</strong><span>{webStatus}</span>
+              <Globe size={24} aria-hidden="true" /><strong>Web</strong><span>{effectiveWebStatus}</span>
             </button>}
           </div>
         </div>

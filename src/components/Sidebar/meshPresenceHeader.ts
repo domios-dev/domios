@@ -1,3 +1,4 @@
+import { t } from "../../i18n";
 export type MeshPresence = "online" | "offline";
 
 export interface MeshPresenceSummary {
@@ -15,13 +16,13 @@ export interface MeshPresenceMenuItem {
 export function getMeshPresenceSummary(state: MeshPresence): MeshPresenceSummary {
   if (state === "online") {
     return {
-      label: "Online",
-      title: "Mesh: online — visible to peers",
+      label: t("Online"),
+      title: t("Mesh: online — visible to peers"),
     };
   }
   return {
-    label: "Offline",
-    title: "Mesh: offline",
+    label: t("Offline"),
+    title: t("Mesh: offline"),
   };
 }
 
@@ -29,13 +30,13 @@ export function getMeshPresenceMenuItems(state: MeshPresence): MeshPresenceMenuI
   return [
     {
       value: "online",
-      label: "Online",
+      label: t("Online"),
       sub: "Visible to peers",
       active: state === "online",
     },
     {
       value: "offline",
-      label: "Offline",
+      label: t("Offline"),
       sub: "Invisible to peers",
       active: state === "offline",
     },

@@ -1,3 +1,4 @@
+// i18n-ignore-file: programmatic JSON-RPC bridge error payloads returned to app iframes
 import {
   workspaceAppsSelectionStore,
   type ActiveAppInstance,

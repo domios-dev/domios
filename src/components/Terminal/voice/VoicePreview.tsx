@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Pause, Play, Trash2 } from "lucide-react";
 import { SendIcon } from "../../Icons";
 import type { VoicePreviewData } from "./useVoiceRecorder";
+import { t } from "../../../i18n";
 
 function formatClock(sec: number): string {
   const s = Math.max(0, Math.round(sec));
@@ -77,8 +78,8 @@ export function VoicePreview({
 
       <button
         type="button"
-        title={playing ? "Pause" : "Play"}
-        aria-label={playing ? "Pause" : "Play"}
+        title={playing ? t("Pause") : t("Play")}
+        aria-label={playing ? t("Pause") : t("Play")}
         onClick={toggle}
         className="ct-voice-control flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-white shadow-[0_3px_12px_rgba(31,111,235,0.4)]"
         style={{ background: "linear-gradient(145deg, #4f8cff 0%, #1f6feb 100%)" }}

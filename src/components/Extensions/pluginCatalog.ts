@@ -8,6 +8,7 @@ import type {
   PluginSnapshot,
 } from "./types";
 import type { SettingField } from "../../lib/types";
+import { t } from "../../i18n";
 
 export type CatalogFilter = "all" | "installed" | "marketplace" | "updates" | "channels";
 
@@ -66,12 +67,12 @@ function caps(c?: PluginCapabilities | null): Partial<PluginCapabilities> {
 }
 
 function kindOf(entry: CatalogEntry): string {
-  if (entry.system) return "system";
+  if (entry.system) return t("system");
   const c = caps(entry.capabilities);
-  if (c.secret_backend) return "secret backend";
-  if (c.transcriber) return "transcriber";
-  if (c.agent_provider) return "agent";
-  return "plugin";
+  if (c.secret_backend) return t("secret backend");
+  if (c.transcriber) return t("transcriber");
+  if (c.agent_provider) return t("agent");
+  return t("plugin");
 }
 
 /** Normalized one-line kind label for a catalog entry. */
@@ -247,41 +248,41 @@ export function primaryAction(entry: CatalogEntry): PrimaryAction {
     if (!entry.compatible) {
       return {
         kind: "install",
-        label: "Install",
+        label: t("Install"),
         disabled: true,
-        reason: entry.blockedReason ?? "Incompatible with this Domios version",
+        reason: entry.blockedReason ?? t("Incompatible with this Domios version"),
       };
     }
-    return { kind: "install", label: "Install", disabled: false };
+    return { kind: "install", label: t("Install"), disabled: false };
   }
   if (entry.updateAvailable) {
     if (!entry.compatible) {
       return {
         kind: "update",
-        label: "Update",
+        label: t("Update"),
         disabled: true,
-        reason: entry.blockedReason ?? "Incompatible with this Domios version",
+        reason: entry.blockedReason ?? t("Incompatible with this Domios version"),
       };
     }
-    return { kind: "update", label: "Update", disabled: false };
+    return { kind: "update", label: t("Update"), disabled: false };
   }
   if (entry.dev) {
     return {
       kind: "none",
-      label: "Dev plugin",
+      label: t("Dev plugin"),
       disabled: true,
-      reason: "Loaded from your workspace source tree — not a marketplace install. Remove it by deleting its folder from plugins/.",
+      reason: t("Loaded from your workspace source tree — not a marketplace install. Remove it by deleting its folder from plugins/."),
     };
   }
   if (entry.system || !entry.removable) {
     return {
       kind: "none",
-      label: entry.system ? "System plugin" : "Built in",
+      label: entry.system ? t("System plugin") : t("Built in"),
       disabled: true,
-      reason: entry.system ? "Bundled harness — managed by Domios" : undefined,
+      reason: entry.system ? t("Bundled harness — managed by Domios") : undefined,
     };
   }
-  return { kind: "uninstall", label: "Uninstall", disabled: false };
+  return { kind: "uninstall", label: t("Uninstall"), disabled: false };
 }
 
 /** Whether a secondary Uninstall control should be offered (installed, removable,

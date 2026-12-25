@@ -43,6 +43,7 @@ import {
   type ServeStatus,
 } from "../../lib/webAccess";
 import { buildWebUiTarget, displayedWebUrl, type NetworkInfo } from "./webUiTarget";
+import { msg, t, tp } from "../../i18n";
 
 const WEB_ACTIONS = {
   open: (link: string) => { void nativeBridge.openUrl(link); },
@@ -53,8 +54,8 @@ const WEB_ACTIONS = {
 const openPeerWebUi = (url: string) => { void nativeBridge.openUrl(url); };
 
 const TABS: readonly SegmentedOption<MeshTab>[] = [
-  { value: "inventory", label: "Inventory", testId: "mesh-tab-inventory" },
-  { value: "activity", label: "Activity", testId: "mesh-tab-activity" },
+  { value: "inventory", label: msg("Inventory"), testId: "mesh-tab-inventory" },
+  { value: "activity", label: msg("Activity"), testId: "mesh-tab-activity" },
 ];
 
 type ServeResult = import("../../../gen/ServeResult").ServeResult;
@@ -171,19 +172,19 @@ export function MeshPanel({ config, onClose, tabRequest, onCloudTopUpOpened, vis
       if (action === "disable") {
         const res = await invoke<ServeResult>("disable_web_access", {});
         await loadServe();
-        if (!res.ok) throw new Error(`Could not disable (${res.code}).`);
-        return "Web UI disabled.";
+        if (!res.ok) throw new Error(t("Could not disable ({code}).", { code: res.code }));
+        return t("Web UI disabled.");
       }
       const snap = serve?.snapshot;
       if (action === "setup" && snap?.operator_bootstrap_required) {
         return snap.bootstrap_command
-          ? `Run in a terminal: ${snap.bootstrap_command}, then Repair.`
-          : "Grant Tailscale Serve operator access, then Repair.";
+          ? t("Run in a terminal: {command}, then Repair.", { command: snap.bootstrap_command })
+          : t("Grant Tailscale Serve operator access, then Repair.");
       }
       const res = await invoke<ServeResult>("enable_web_access", {});
       await loadServe();
-      if (!res.ok) throw new Error(`Could not ${action} (${res.code}).`);
-      return action === "repair" ? "Route reconciled." : res.warning ?? "Web UI enabled.";
+      if (!res.ok) throw new Error(t("Could not {action} ({code}).", { action, code: res.code }));
+      return action === "repair" ? t("Route reconciled.") : res.warning ?? t("Web UI enabled.");
     },
     [serve, loadServe],
   );
@@ -249,7 +250,7 @@ export function MeshPanel({ config, onClose, tabRequest, onCloudTopUpOpened, vis
         addedHours: delta || checkout.expectedHours || 0,
         newBalance: cloud.usage.remaining,
         rolloverSentence: checkout.rolloverSentence,
-        wakeTarget: { machineId: checkout.machineId, peerId, machineName: checkout.machineName ?? targetMachine?.name ?? "Machine" },
+        wakeTarget: { machineId: checkout.machineId, peerId, machineName: checkout.machineName ?? targetMachine?.name ?? t("Machine") },
       });
     } else if (checkout.mode === "free" && checkout.size) {
       setSlotOpen(false);
@@ -423,11 +424,11 @@ export function MeshPanel({ config, onClose, tabRequest, onCloudTopUpOpened, vis
               : header.kind === "unavailable"
               ? <span role="status">Mesh data is unavailable.</span>
               : header.kind === "loading"
-                ? <DeferredLoader state="present" aria-busy="true"><BusyState inline label="Loading peers" phase="work" /></DeferredLoader>
+                ? <DeferredLoader state="present" aria-busy="true"><BusyState inline label={t("Loading peers")} phase="work" /></DeferredLoader>
                 : inventoryShown && account.presence === "signed_in" && canvasAccount.canvas.card?.kind !== "loading"
-                  ? <>{machineCounts.total} machine{machineCounts.total === 1 ? "" : "s"} <span className="text-[var(--ct-muted)]">· {machineCounts.connected} connected</span></>
+                  ? <>{tp("{count} machine", "{count} machines", machineCounts.total)} <span className="text-[var(--ct-muted)]">· {t("{count} connected", { count: machineCounts.connected })}</span></>
                   : null}
-            {connecting > 0 && <span role="status" className="ml-2"><BusyState inline label={`${connecting} peer${connecting === 1 ? "" : "s"} connecting`} phase="work" /></span>}
+            {connecting > 0 && <span role="status" className="ml-2"><BusyState inline label={tp("{count} peer connecting", "{count} peers connecting", connecting)} phase="work" /></span>}
           </div>
           {activeTab !== "inventory" && <button
             onClick={refreshAll}
@@ -441,9 +442,9 @@ export function MeshPanel({ config, onClose, tabRequest, onCloudTopUpOpened, vis
         <div className="ct-section-toolbar__tabs max-sm:pb-2">
           <Segmented
             value={activeTab}
-            options={TABS}
+            options={TABS.map((tab) => ({ ...tab, label: t(tab.label) }))}
             onChange={setActiveTab}
-            aria-label="Mesh sections"
+            aria-label={t("Mesh sections")}
             height={touchUi ? 36 : 32}
             className="max-sm:w-full"
           />
@@ -472,7 +473,7 @@ export function MeshPanel({ config, onClose, tabRequest, onCloudTopUpOpened, vis
               className="flex items-center gap-2 rounded-md border border-[var(--ct-border)] px-3 py-1.5 text-[var(--ct-fg)] transition-colors hover:bg-[var(--ct-hover)] disabled:opacity-60"
             >
               <BusySpinner icon={RefreshCw} size={13} spinning={data.loading} />
-              Retry
+              <span>Retry</span>
             </button>
           </section>
         )}

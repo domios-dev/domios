@@ -1,4 +1,5 @@
 import { InlineErrorNotice } from "../../shared/ErrorNotice";
+import { t, msg } from "../../../i18n";
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -26,14 +27,14 @@ type PreviewState =
 
 const COPY: Record<PlanLifecycleKind, { title: string; confirm: string; agents: string; schedules: string; effects: string }> = {
   pause: {
-    title: "Pause plan",
+    title: msg("Pause plan"),
     confirm: "Pause",
     agents: "Notified to pause",
     schedules: "Schedules disabled",
     effects: "Silenced",
   },
   resume: {
-    title: "Resume plan",
+    title: msg("Resume plan"),
     confirm: "Resume",
     agents: "Notified to continue",
     schedules: "Schedules restarted",
@@ -59,6 +60,11 @@ export function MissionControlPlanLifecycleDialog({
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const copy = COPY[kind];
+  const copyTitle = t(copy.title);
+  const copyConfirm = t(copy.confirm);
+  const copyAgents = t(copy.agents);
+  const copySchedules = t(copy.schedules);
+  const copyEffects = t(copy.effects);
   const testId = `mission-control-plan-${kind}-dialog`;
   const titleId = `${testId}-title`;
   const summaryId = `${testId}-summary`;
@@ -68,7 +74,7 @@ export function MissionControlPlanLifecycleDialog({
     setState({ status: "loading" });
     const loader = loaderRef.current;
     if (!loader) {
-      setState({ status: "error", message: "Preview unavailable" });
+      setState({ status: "error", message: t("Preview unavailable") });
       return;
     }
     loader(planId, kind)
@@ -137,25 +143,25 @@ export function MissionControlPlanLifecycleDialog({
         onClick={(event) => event.stopPropagation()}
       >
         <h2 id={titleId} className="mc-lifecycle-title">
-          {copy.title}
+          {copyTitle}
         </h2>
         <p id={summaryId} className="mc-lifecycle-meta">
-          {state.status === "loading" && "Loading preview"}
-          {state.status === "error" && "Preview unavailable"}
+          {state.status === "loading" && t("Loading preview")}
+          {state.status === "error" && t("Preview unavailable")}
           {preview && (preview.plan_title || preview.plan_id)}
         </p>
         {state.status === "error" && (
-          <InlineErrorNotice error={state.message} operation="previewing this plan change" blocking />
+          <InlineErrorNotice error={state.message} operation={t("previewing this plan change")} blocking />
         )}
         {preview && !preview.applicable && (
           <p role="status" className="mc-lifecycle-meta" data-testid={`${testId}-not-applicable`}>
-            {preview.not_applicable_reason ?? "Nothing to change"}
+            {preview.not_applicable_reason ?? t("Nothing to change")}
           </p>
         )}
         {preview?.applicable && (
           <>
-            <section className="mc-lifecycle-section" aria-label={copy.agents}>
-              <h3>{copy.agents}</h3>
+            <section className="mc-lifecycle-section" aria-label={copyAgents}>
+              <h3>{copyAgents}</h3>
               {preview.agents.length === 0 ? (
                 <p className="mc-lifecycle-meta">No live agents</p>
               ) : (
@@ -168,15 +174,15 @@ export function MissionControlPlanLifecycleDialog({
                       data-available={agent.available ? "true" : "false"}
                     >
                       <span className="mc-lifecycle-name">{agent.name}</span>
-                      <span className="mc-lifecycle-tag">{PLAN_PAUSE_ROLE_LABEL[agent.role]}</span>
+                      <span className="mc-lifecycle-tag">{t(PLAN_PAUSE_ROLE_LABEL[agent.role])}</span>
                       {!agent.available && <span className="mc-lifecycle-unavailable">Unavailable</span>}
                     </li>
                   ))}
                 </ul>
               )}
             </section>
-            <section className="mc-lifecycle-section" aria-label={copy.schedules}>
-              <h3>{copy.schedules}</h3>
+            <section className="mc-lifecycle-section" aria-label={copySchedules}>
+              <h3>{copySchedules}</h3>
               {preview.schedules.length === 0 ? (
                 <p className="mc-lifecycle-meta">None</p>
               ) : (
@@ -193,25 +199,25 @@ export function MissionControlPlanLifecycleDialog({
                 </ul>
               )}
             </section>
-            <section className="mc-lifecycle-section" aria-label={copy.effects}>
-              <h3>{copy.effects}</h3>
+            <section className="mc-lifecycle-section" aria-label={copyEffects}>
+              <h3>{copyEffects}</h3>
               <ul className="mc-lifecycle-list" data-testid={`${testId}-effects`}>
                 {preview.effects.map((effect) => (
                   <li key={effect} data-testid="mission-control-plan-lifecycle-effect" data-effect={effect}>
-                    <span className="mc-lifecycle-name">{PLAN_PAUSE_EFFECT_LABEL[effect]}</span>
+                    <span className="mc-lifecycle-name">{t(PLAN_PAUSE_EFFECT_LABEL[effect])}</span>
                   </li>
                 ))}
               </ul>
               {preview.restore_mode && (
                 <p className="mc-lifecycle-meta" data-testid={`${testId}-restore-mode`}>
-                  Returns to {preview.restore_mode}
+                  {t("Returns to {mode}", { mode: preview.restore_mode })}
                 </p>
               )}
             </section>
           </>
         )}
         {submitError && (
-          <InlineErrorNotice error={submitError} operation="updating this plan" blocking />
+          <InlineErrorNotice error={submitError} operation={t("updating this plan")} blocking />
         )}
         <div className="mc-lifecycle-actions">
           <button
@@ -231,7 +237,7 @@ export function MissionControlPlanLifecycleDialog({
             disabled={!canConfirm}
             onClick={() => void confirm()}
           >
-            {copy.confirm}
+            {copyConfirm}
           </button>
         </div>
       </div>

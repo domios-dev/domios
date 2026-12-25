@@ -8,9 +8,10 @@ import { saveWallpaper } from "../../lib/chatWallpaperClient";
 import { isLightColor } from "../../lib/themeCss";
 import { MachineAppearanceContext, useWallpaperAsset } from "../../lib/useMachineAppearance";
 import { useSettingsRemoteTarget } from "./useSettingsTarget";
+import { msg, t } from "../../i18n";
 
 const choices = [
-  ["none", "None"], ["dots", "Dots"], ["domios", "Domios"], ["space", "Space"], ["botanical", "Botanical"],
+  ["none", msg("None")], ["dots", msg("Dots")], ["domios", msg("Domios")], ["space", msg("Space")], ["botanical", msg("Botanical")],
 ] as const;
 
 export function QuickWallpaper({ config, onOpenLab }: { config: AppConfig; onOpenLab?(): void }) {
@@ -51,6 +52,7 @@ export function QuickWallpaper({ config, onOpenLab }: { config: AppConfig; onOpe
       <span className="ct-quick-wallpaper__label" title={wallpaperSummary(theme, wallpaper)}>Wallpaper</span>
       <div role="radiogroup" aria-label="Quick wallpaper" className="ct-quick-wallpaper__choices">
         {choices.map(([pattern, label]) => {
+          const translatedLabel = t(label);
           const checked = active.background.pattern === pattern;
           const background = checked ? active.background : { pattern };
           const sample = {
@@ -58,17 +60,17 @@ export function QuickWallpaper({ config, onOpenLab }: { config: AppConfig; onOpe
             background: { ...background, scale: pattern === "dots" ? 20 : 110, opacity: 0.24 },
           };
           return <label key={pattern}>
-            <input type="radio" name={group} className="sr-only" aria-label={label} checked={checked} disabled={busy || !ready} onChange={() => void choose(pattern)} />
+            <input type="radio" name={group} className="sr-only" aria-label={translatedLabel} checked={checked} disabled={busy || !ready} onChange={() => void choose(pattern)} />
             <span className="ct-quick-wallpaper__thumb" aria-hidden="true">
               <span className="ct-chat-wallpaper" style={style(sample, checked ? asset?.url : undefined, wallpaperThumbnailIntensity(light))} />
             </span>
-            {label}
+            {translatedLabel}
           </label>;
         })}
         {onOpenLab && <button type="button" className="ct-quick-wallpaper__more" onClick={onOpenLab}
           title="More patterns, colours, your own file, shadows and roundness in the Lab">
           <span className="ct-quick-wallpaper__thumb" aria-hidden="true"><FlaskConical size={16} /></span>
-          More
+          <span>More</span>
         </button>}
       </div>
     </div>

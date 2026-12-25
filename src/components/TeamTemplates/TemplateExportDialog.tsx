@@ -1,4 +1,5 @@
 import { useEffect, useId, useState } from "react";
+import { t } from "../../i18n";
 import { FormDialog } from "../shared/FormDialog";
 import { Button } from "../shared/Button";
 import { LiquidToggle } from "../shared/LiquidToggle";
@@ -76,24 +77,24 @@ export function TemplateExportDialog({ summary, onClose, share: shareInitially =
     neighbors.friends().then((list) => {
       if (!live) return;
       setFriends(list);
-    }, () => { if (live) setError("Could not check Neighbors. Close and reopen this dialog to try again."); });
+    }, () => { if (live) setError(t("Could not check Neighbors. Close and reopen this dialog to try again.")); });
     return () => { live = false; };
   }, [share, friends, neighbors]);
   const recipient = friends?.friends.find((candidate) => candidate.friendship_id === friend);
   const channelNotice: ShareRefusal | null = billing.plan?.unverified === "sign_in_required" ? templateShareRefusal("installation_unverified")
     : billing.plan?.unverified === "unconfirmed" || billing.planLoad === "failed" ? templateShareRefusal("entitlements_unavailable")
-      : !billing.plan || billing.plan.verifying ? { message: "Checking sharing access…" }
+      : !billing.plan || billing.plan.verifying ? { message: t("Checking sharing access…") }
         : billing.plan.authority === "free" || friends?.access === "locked" ? templateShareRefusal("friends_locked") : null;
   const unavailable = channelNotice?.message
     ?? (recipient?.their_paused ? templateShareRefusal("recipient_paused").message
       : recipient && !recipient.receiving ? templateShareRefusal("recipient_not_receiving").message
-        : recipient?.their_file_daily_limit_bytes === 0 ? "This Neighbor does not accept files. Ask them to allow files before sharing." : null);
+        : recipient?.their_file_daily_limit_bytes === 0 ? t("This Neighbor does not accept files. Ask them to allow files before sharing.") : null);
   const recover = async (action: ShareRefusal["action"]) => {
     if (action === "sign_in") {
       setSigningIn(true);
       try {
         const failure = await account.signIn(ACCOUNT_ENTRY_OPTIONS[0].hint);
-        if (failure) { setError("Sign-in could not be completed. Try again."); return; }
+        if (failure) { setError(t("Sign-in could not be completed. Try again.")); return; }
         await billing.refresh();
       } finally { setSigningIn(false); }
     } else if (action === "refresh") await billing.refresh();
@@ -113,7 +114,7 @@ export function TemplateExportDialog({ summary, onClose, share: shareInitially =
         try {
           const receipt = await neighbors.send(to.friendship_id, `Shared the team ${templateTitle(summary)} ${summary.version}`, exported.path);
           if (receipt.submission === "unconfirmed") {
-            setError("Exported, but delivery could not be confirmed. Check the Neighbors conversation before sharing again.");
+            setError(t("Exported, but delivery could not be confirmed. Check the Neighbors conversation before sharing again."));
           } else if (receipt.status === "not_delivered") setShareFailure(templateShareRefusal(receipt.reason));
           else setSent(neighborName(to));
         } catch (failure) {
@@ -131,7 +132,9 @@ export function TemplateExportDialog({ summary, onClose, share: shareInitially =
   return (
     <FormDialog titleId={titleId} descriptionId={descriptionId} className="max-w-md" stacked onCancel={onClose}
       onSubmit={(event) => { event.preventDefault(); if (result) onClose(); else void submit(); }}>
-      <h2 id={titleId} className="text-base font-semibold">{share ? "Share" : "Export"} {templateTitle(summary)}</h2>
+      <h2 id={titleId} className="text-base font-semibold">
+        {share ? t("Share {title}", { title: templateTitle(summary) }) : t("Export {title}", { title: templateTitle(summary) })}
+      </h2>
       <p id={descriptionId} className="text-sm text-[var(--ct-muted)]">Machines, paths and secret values are removed from every export.</p>
       {result ? <>
         <ScrubReportCard report={result.scrub} />
@@ -157,26 +160,32 @@ export function TemplateExportDialog({ summary, onClose, share: shareInitially =
       {!result && shareable && (
         <div className="flex flex-col gap-1.5">
           {!shareInitially && <label className="flex items-center justify-between gap-3 text-[12px]">
-            Also share to Neighborhood
-            <LiquidToggle checked={share} aria-label="Also share to Neighborhood" onCheckedChange={setShare} />
+            <span>Also share to Neighborhood</span>
+            <LiquidToggle checked={share} aria-label={t("Also share to Neighborhood")} onCheckedChange={setShare} />
           </label>}
           {share && (friends === null ? error ? null : <p aria-busy="true" className="text-[11px] text-[var(--ct-muted-fg)]">Finding your Neighbors…</p>
             : channelNotice ? null
             : friends.friends.length === 0 ? <p className="text-[11px] text-[var(--ct-muted-fg)]">You have no Neighbors to share with yet.</p>
-              : <DropdownSelect aria-label="Share with" placeholder="Choose a recipient" value={friend} onChange={setFriend}
+              : <DropdownSelect aria-label={t("Share with")} placeholder={t("Choose a recipient")} value={friend} onChange={setFriend}
                 options={friends.friends.map((candidate) => ({ value: candidate.friendship_id, label: neighborName(candidate) }))} />)}
         </div>
       )}
       {!result && share && unavailable && <p role="status" className="text-[12px] text-[var(--ct-muted-fg)]">{unavailable}</p>}
-      {result?.path && <p role="status" aria-live="polite" className="text-[12px] text-[var(--ct-muted-fg)]">Saved to <span className="font-mono">{result.path}</span>{sent && `, and sent to ${sent}`}.</p>}
-      {sending && <p role="status" aria-live="polite" className="text-[12px] text-[var(--ct-muted-fg)]">Sending to {sending}…</p>}
-      {shareFailure && <p role="alert" className="text-[12px] text-[var(--ct-red)]">The template was exported. {shareFailure.message}</p>}
+      {result?.path && (
+        <p role="status" aria-live="polite" className="text-[12px] text-[var(--ct-muted-fg)]">
+          {sent
+            ? t("Saved to {path}, and sent to {recipient}.", { path: result.path, recipient: sent })
+            : t("Saved to {path}.", { path: result.path })}
+        </p>
+      )}
+      {sending && <p role="status" aria-live="polite" className="text-[12px] text-[var(--ct-muted-fg)]">{t("Sending to {recipient}…", { recipient: sending })}</p>}
+      {shareFailure && <p role="alert" className="text-[12px] text-[var(--ct-red)]">{t("The template was exported. {message}", { message: shareFailure.message })}</p>}
       {recovery && <Button type="button" variant="ghost" className="self-start text-xs" disabled={signingIn || billing.pending || account.model.kind === "pending"}
-        onClick={() => void recover(recovery)}>{recovery === "sign_in" ? "Sign in again" : "Retry"}</Button>}
+        onClick={() => void recover(recovery)}>{recovery === "sign_in" ? t("Sign in again") : t("Retry")}</Button>}
       {error && <p role="alert" className="text-[12px] text-[var(--ct-red)]">{error}</p>}
       <div className="flex justify-end gap-2">
         {!result && <Button type="button" variant="ghost" className="text-xs" onClick={onClose}>Cancel</Button>}
-        <Button type="submit" variant="primary" className="text-xs" loading={busy} disabled={!result && share && (!recipient || Boolean(unavailable))}>{sending ? "Sending…" : result ? "Done" : share ? "Share" : "Export"}</Button>
+        <Button type="submit" variant="primary" className="text-xs" loading={busy} disabled={!result && share && (!recipient || Boolean(unavailable))}>{sending ? t("Sending…") : result ? t("Done") : share ? t("Share") : t("Export")}</Button>
       </div>
     </FormDialog>
   );

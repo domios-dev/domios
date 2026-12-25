@@ -23,6 +23,7 @@ import type {
   Workspace,
 } from "../../lib/types";
 import { useMuxSelector } from "../../store/multiplexer";
+import { t } from "../../i18n";
 import type { ExtendedState } from "../../store/multiplexer/tree";
 import {
   tabSurfaceFocusStore,
@@ -493,7 +494,7 @@ const WorkspaceTabSurfaceItem = memo(function WorkspaceTabSurfaceItem({
           type="button"
           data-testid={`tab-window-resize-${tabId}`}
           className="workspace-app-float-resize"
-          aria-label={`Resize floating tab ${tab.title}`}
+          aria-label={t("Resize floating tab {title}", { title: tab.title })}
           title="Drag or use arrow keys to resize"
           onPointerDown={drag.handleResizePointerDown}
           onKeyDown={drag.handleResizeKeyDown}

@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, ArrowUpDown, Code2, Search, Table2, X } from "lucide-react";
+import { getLocale, t, tp } from "@codeterm/chat-core";
 import { useFullscreenViewer } from "../FullscreenOverlay";
 import { nextSortState, queryTableRows, type ParsedTable, type SortDirection } from "./tableParser";
 import "./tableDocument.css";
@@ -38,9 +39,18 @@ export function TableDocumentView({
   const visibleRows = result.rows.slice(0, visibleLimit);
   const remaining = Math.max(0, result.filteredRows - visibleRows.length);
   const colCount = table.headers.length;
+  const locale = getLocale();
+  const colsText = tp("{count} col", "{count} cols", colCount, { count: colCount });
   const countLabel = search.trim()
-    ? `${result.filteredRows.toLocaleString()} / ${result.totalRows.toLocaleString()} rows × ${colCount} cols`
-    : `${result.totalRows.toLocaleString()} ${result.totalRows === 1 ? "row" : "rows"} × ${colCount} ${colCount === 1 ? "col" : "cols"}`;
+    ? t("{filtered} / {total} rows × {cols}", {
+        filtered: result.filteredRows.toLocaleString(locale),
+        total: result.totalRows.toLocaleString(locale),
+        cols: colsText,
+      })
+    : t("{rows} × {cols}", {
+        rows: tp("{count} row", "{count} rows", result.totalRows, { count: result.totalRows.toLocaleString(locale) }),
+        cols: colsText,
+      });
 
   const toggleSort = (colIndex: number) => {
     setSort((current) => nextSortState(current.column, current.direction, colIndex));
@@ -88,11 +98,11 @@ export function TableDocumentView({
           <button
             type="button"
             className="ct-table-doc__toggle"
-            aria-label={showRaw ? "View table" : "View raw source"}
+            aria-label={showRaw ? t("View table") : t("View raw source")}
             onClick={() => setShowRaw((value) => !value)}
           >
             {showRaw ? <Table2 size={12} aria-hidden /> : <Code2 size={12} aria-hidden />}
-            <span>{showRaw ? "Table" : "Raw"}</span>
+            <span>{showRaw ? t("Table") : t("Raw")}</span>
           </button>
         </div>
       </div>
@@ -146,7 +156,7 @@ export function TableDocumentView({
                 {visibleRows.length === 0 ? (
                   <tr>
                     <td colSpan={colCount + 1} className="ct-table-doc__empty">
-                      {search.trim() ? `No rows match "${search.trim()}".` : "No data rows."}
+                      {search.trim() ? t("No rows match \"{query}\".", { query: search.trim() }) : t("No data rows.")}
                     </td>
                   </tr>
                 ) : (
@@ -170,14 +180,20 @@ export function TableDocumentView({
           {remaining > 0 && (
             <div className="ct-table-doc__footer">
               <span>
-                Showing {visibleRows.length.toLocaleString()} of {result.filteredRows.toLocaleString()} rows
+                {t("Showing {shown} of {total} rows", {
+                  shown: visibleRows.length.toLocaleString(getLocale()),
+                  total: result.filteredRows.toLocaleString(getLocale()),
+                })}
               </span>
               <button
                 type="button"
                 className="ct-table-doc__more"
                 onClick={() => setVisibleLimit((current) => current + pageSize)}
               >
-                Show {Math.min(pageSize, remaining).toLocaleString()} more ({remaining.toLocaleString()} remaining)
+                {t("Show {count} more ({remaining} remaining)", {
+                  count: Math.min(pageSize, remaining).toLocaleString(getLocale()),
+                  remaining: remaining.toLocaleString(getLocale()),
+                })}
               </button>
             </div>
           )}

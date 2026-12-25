@@ -19,6 +19,7 @@ export function resizeOwnerChangedEvent(tabId?: string | null): string {
  * of the same window, so ownership survives a reconnect.
  */
 export function getResizeClientId(): string {
+  // i18n-ignore: technical client id prefix
   const prefix = "client:";
   if (typeof window === "undefined") return "server";
   try {

@@ -15,6 +15,7 @@ import type { CatalogEntry } from "./pluginCatalog";
 import { PluginDetailHeader, type HeaderActionKind, type HeaderActionOptions } from "./PluginDetailHeader";
 import type { PluginActivity } from "../../lib/types";
 import type { PluginActivityDisplayMap } from "../../lib/usePluginActivity";
+import { t } from "../../i18n";
 
 const STATUS_REFRESH_DELAY_MS = 5000;
 
@@ -102,7 +103,7 @@ export function SecretBackendDetail({
       try {
         const oR = await localFetch(`/api/secrets/organizations`, { headers });
         if (cancelled) return;
-        if (!oR.ok) throw new Error(await readApiError(oR, "couldn't load organizations"));
+        if (!oR.ok) throw new Error(await readApiError(oR, t("couldn't load organizations")));
         setOrgs((await oR.json()).organizations ?? []);
         setScopeError(null);
       } catch (e) {
@@ -122,7 +123,7 @@ export function SecretBackendDetail({
         const q = defaultOrg ? `?organization=${encodeURIComponent(defaultOrg)}` : "";
         const cR = await localFetch(`/api/secrets/collections${q}`, { headers });
         if (cancelled) return;
-        if (!cR.ok) throw new Error(await readApiError(cR, "couldn't load collections"));
+        if (!cR.ok) throw new Error(await readApiError(cR, t("couldn't load collections")));
         setColls((await cR.json()).collections ?? []);
         setScopeError(null);
       } catch (e) {
@@ -147,7 +148,7 @@ export function SecretBackendDetail({
       await invoke("update_config", { config: next });
       setError(null);
     } catch (e) {
-      setError(`Couldn't save default org/collection: ${String(e)}`);
+      setError(t("Couldn't save default org/collection: {error}", { error: String(e) }));
     }
   }, []);
 
@@ -161,7 +162,7 @@ export function SecretBackendDetail({
           headers,
           body: JSON.stringify({ backend: on ? backendId : "local" }),
         });
-        if (!r.ok) throw new Error(await readApiError(r, "switch failed"));
+        if (!r.ok) throw new Error(await readApiError(r, t("switch failed")));
         await refresh();
       } catch (e) {
         setError(e instanceof Error ? e.message : String(e));
@@ -212,8 +213,9 @@ export function SecretBackendDetail({
         <div>
           <div className="text-[13px] font-medium text-[var(--ct-fg)]">Use as your default secret store</div>
           <div className="mt-0.5 text-xs leading-relaxed text-[var(--ct-muted-fg)]">
-            When on, this plugin handles all <code>domios mem secret</code> reads and writes. Off falls back to the
-            built-in local file store.
+            {t("When on, this plugin handles all {cmd} reads and writes. Off falls back to the built-in local file store.", {
+              cmd: "domios mem secret",
+            })}
           </div>
         </div>
       </label>
@@ -229,11 +231,11 @@ export function SecretBackendDetail({
           }
         >
           <div className="font-medium text-[var(--ct-yellow)]">
-            Local secret storage is active ({backendId} unavailable)
+            {t("Local secret storage is active ({backend} unavailable)", { backend: backendId })}
           </div>
           <div className="text-[var(--ct-muted-fg)] leading-relaxed">
             {status?.fallback_reason ||
-              `This plugin is configured as the default secret store, but local storage is active until a compatible version loads.`}
+              t("This plugin is configured as the default secret store, but local storage is active until a compatible version loads.")}
           </div>
         </div>
       )}
@@ -287,13 +289,13 @@ export function SecretBackendDetail({
                   New secrets are filed here by default.
                 </div>
               </div>
-              {scopeError && <div data-testid="extensions-secret-scope-error"><InlineErrorNotice error={scopeError} operation="updating the secret store" /></div>}
+              {scopeError && <div data-testid="extensions-secret-scope-error"><InlineErrorNotice error={scopeError} operation={t("updating the secret store")} /></div>}
             </div>
           )}
         </>
       )}
 
-      {error && <div data-testid="extensions-secret-error"><InlineErrorNotice error={error} operation="updating the secret store" /></div>}
+      {error && <div data-testid="extensions-secret-error"><InlineErrorNotice error={error} operation={t("updating the secret store")} /></div>}
     </div>
   );
 }

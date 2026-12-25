@@ -10,6 +10,7 @@ import {
 import type { Notification, Tab, Workspace } from "../../lib/types";
 import { RefText, refPlainText, type BoardRefs } from "../Canvas/missionControl/BoardRefText";
 import { openNotificationCenter } from "./openNotificationCenter";
+import { getLocale, t } from "../../i18n";
 
 export interface NeedsYouDeepLinks {
   notifications: Notification[];
@@ -49,7 +50,7 @@ export function NeedsYouNotificationRow({
   const { state } = item;
   const askingTab = item.sourceTabId ? tabs[item.sourceTabId] : undefined;
   const canOpenAsker = state.kind === "unavailable" && state.reason === "no_target" && Boolean(askingTab && item.workspaceId);
-  const unavailable = state.kind === "unavailable" && state.reason !== "no_target" ? DEEP_LINK_UNAVAILABLE_COPY[state.reason] : null;
+  const unavailable = state.kind === "unavailable" && state.reason !== "no_target" ? t(DEEP_LINK_UNAVAILABLE_COPY[state.reason]) : null;
   const title = refPlainText(item.title, refs);
   const activate = () => {
     if (canOpenAsker && askingTab && item.workspaceId) {
@@ -91,7 +92,11 @@ export function NeedsYouNotificationRow({
         <p className="mc-board-needs-title">
           <RefText text={item.title} refs={refs} />
         </p>
-        {canOpenAsker && <p className="mc-board-caption">{askingTab?.title}{item.timestamp ? ` · ${new Date(item.timestamp).toLocaleString()}` : ""} · Open question</p>}
+        {canOpenAsker && (
+          <p className="mc-board-caption">
+            {[askingTab?.title, item.timestamp ? new Date(item.timestamp).toLocaleString(getLocale()) : "", t("Open question")].filter(Boolean).join(" · ")}
+          </p>
+        )}
         {unavailable && (
           <p data-testid="needs-you-notification-unavailable" className="mc-board-caption">
             {unavailable}

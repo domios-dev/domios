@@ -1,6 +1,7 @@
 import { describeError, type ErrorDescription } from "../../lib/describeError";
 import { WebApiError } from "../../lib/webApi";
 import { primaryAction, type CatalogEntry } from "./pluginCatalog";
+import { t, tp } from "../../i18n";
 
 export interface PluginUpdateTarget {
   id: string;
@@ -53,19 +54,18 @@ export function updatablePlugins(catalog: readonly CatalogEntry[]): CatalogEntry
 }
 
 export function formatUpdatesAvailableText(count: number): string {
-  if (count <= 0) return "All plugins are up to date";
-  if (count === 1) return "1 update available";
-  return `${count} updates available`;
+  if (count <= 0) return t("All plugins are up to date");
+  return tp("1 update available", "{count} updates available", count, { count });
 }
 
 export function formatUpdateProgressText(displayName: string, completed: number, total: number): string {
-  return `Updating ${displayName} (${completed + 1} of ${total})…`;
+  return t("Updating {name} ({current} of {total})…", { name: displayName, current: completed + 1, total });
 }
 
 export function formatUpdatesCompletedText(succeeded: number, remainingCount: number): string {
-  const updated = succeeded === 1 ? "Updated 1 plugin." : `Updated ${succeeded} plugins.`;
-  if (remainingCount <= 0) return `${updated} All plugins are up to date.`;
-  return `${updated} ${formatUpdatesAvailableText(remainingCount)}.`;
+  const updated = tp("Updated 1 plugin.", "Updated {count} plugins.", succeeded, { count: succeeded });
+  if (remainingCount <= 0) return t("{updated} All plugins are up to date.", { updated });
+  return t("{updated} {remaining}.", { updated, remaining: formatUpdatesAvailableText(remainingCount) });
 }
 
 export function extractRawPluginError(error: unknown): string {
@@ -90,17 +90,17 @@ export function plainPluginErrorReason(error: unknown, operation: string, fallba
   if (rateLimit) return `${rateLimit}.`;
 
   if (NETWORK_ERROR_PATTERN.test(raw)) {
-    return "Could not reach the plugin channel. Check your connection and try again.";
+    return t("Could not reach the plugin channel. Check your connection and try again.");
   }
 
   const described = describeError(error, { operation });
-  if (!described.title.startsWith("Something went wrong while ")) {
+  if (!described.genericFallback) {
     return described.cause ? `${described.title}. ${described.cause}` : described.title;
   }
 
   const httpStatus = raw.match(/\bHTTP (?:status )?(\d{3})\b/i)?.[1];
   if (httpStatus) {
-    return `Request failed (HTTP ${httpStatus}).`;
+    return t("Request failed (HTTP {status}).", { status: httpStatus });
   }
 
   const cleaned = raw
@@ -117,11 +117,11 @@ export function plainPluginErrorReason(error: unknown, operation: string, fallba
 export function describePluginRefreshError(error: unknown): ErrorDescription {
   const raw = extractRawPluginError(error).trim();
   return {
-    title: "Could not check for plugin updates",
+    title: t("Could not check for plugin updates"),
     cause: plainPluginErrorReason(
       error,
-      "checking for plugin updates",
-      "The plugin channels could not be refreshed. Review the details before trying again.",
+      t("checking for plugin updates"),
+      t("The plugin channels could not be refreshed. Review the details before trying again."),
     ),
     actions: ["retry"],
     raw,
@@ -135,10 +135,16 @@ export function describePluginUpdateBatchFailure(
 ): ErrorDescription {
   const title =
     succeeded > 0
-      ? `Updated ${succeeded} of ${total} plugins; ${failures.length} failed`
+      ? t("Updated {succeeded} of {total} plugins; {failed} failed", {
+          succeeded,
+          total,
+          failed: failures.length,
+        })
       : failures.length === 1
-        ? `Could not update ${failures[0].displayName}`
-        : `Could not update ${failures.length} plugins`;
+        ? t("Could not update {name}", { name: failures[0].displayName })
+        : tp("Could not update {count} plugin", "Could not update {count} plugins", failures.length, {
+            count: failures.length,
+          });
   const raw = failures.map((item) => `${item.displayName}: ${item.raw || item.reason}`).join("\n");
   return {
     title,

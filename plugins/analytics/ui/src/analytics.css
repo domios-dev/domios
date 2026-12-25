@@ -62,8 +62,10 @@ body {
 
 .analytics-head-side {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--mc-space-2);
+  max-width: 100%;
 }
 
 .analytics-icon-btn {
@@ -194,6 +196,12 @@ body {
 .analytics-breakdown-toolbar .analytics-group-by {
   max-width: 100%;
   min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.analytics-breakdown-toolbar .analytics-group-by .ct-liquid-segmented__option {
+  padding: 0 0.85rem;
 }
 
 .analytics-breakdown .mc-board-models-row[data-depth="1"] .analytics-child-name {

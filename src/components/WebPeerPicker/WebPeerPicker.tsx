@@ -30,6 +30,7 @@ import { MachineThisBadge } from "../shared/MachineRow";
 import { MachineLoadWarning } from "./MachineLoadWarning";
 import { menuKeyAction } from "./menuKeyboard";
 import { peerStatus, resolvedPeerName, unpairedCloudMachines } from "./peerPickerModel";
+import { t, tp } from "../../i18n";
 import "./machineSwitcher.css";
 
 const neutralTone = "var(--ct-muted-fg)";
@@ -207,8 +208,8 @@ export function WebPeerPicker({ compact = false }: { compact?: boolean }) {
     selectedAvailability === "reconnecting"
     || Boolean(browse && target && browse.target.id === target.id && browse.synced === false)
   );
-  const label = all ? "All machines" : target
-    ? selectedPeer ? peerName(selectedPeer) : selectedCloud ? selectedCloud.name : cleanMachineName(target.name, target.id) ?? "Machine"
+  const label = all ? t("All machines") : target
+    ? selectedPeer ? peerName(selectedPeer) : selectedCloud ? selectedCloud.name : cleanMachineName(target.name, target.id) ?? t("Machine")
     : local.name;
   const identity = target
     ? selectedPeer?.kind === "cloud" || selectedCloud
@@ -233,7 +234,7 @@ export function WebPeerPicker({ compact = false }: { compact?: boolean }) {
   const onlineCount = 1
     + visiblePeers.filter(peer => peerStatus(peer, generals.find(g => g.peerId === peer.instance_id)?.availability).online).length
     + unpairedCloud.filter(machine => cloudMachineCardView(machine).listOnline).length;
-  const machineCount = `${totalRemote + 1} machines`;
+  const machineCount = tp("{count} machine", "{count} machines", totalRemote + 1);
 
   function select(selection: Parameters<typeof setSidebarMachineFilter>[0], option: HTMLButtonElement, animate = true) {
     const bounds = option.getBoundingClientRect();
@@ -250,7 +251,7 @@ export function WebPeerPicker({ compact = false }: { compact?: boolean }) {
         ref={triggerRef}
         type="button"
         data-testid="peer-picker-button"
-        aria-label={selectedReconnecting ? `Machine: ${label} (reconnecting)` : `Machine: ${label}`}
+        aria-label={selectedReconnecting ? t("Machine: {label} (reconnecting)", { label }) : t("Machine: {label}", { label })}
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
@@ -288,7 +289,7 @@ export function WebPeerPicker({ compact = false }: { compact?: boolean }) {
         >
           <div id={menuId} data-testid="peer-picker-menu" role="listbox" aria-label="Machines">
             {!singleMachine && <button type="button" role="option" tabIndex={-1} data-testid="peer-picker-all" aria-selected={all}
-              aria-label={`All machines, ${machineCount}, ${onlineCount} online`}
+              aria-label={t("All machines, {machines}, {online} online", { machines: machineCount, online: onlineCount })}
               onClick={event => select("all", event.currentTarget)} className="ct-machine-option ct-machine-option--all">
               <span className="ct-machine-constellation" aria-hidden="true"
                 style={{ gridTemplateColumns: `repeat(${Math.ceil(Math.sqrt(totalRemote + 1))}, minmax(0, 1fr))` }}>
@@ -301,11 +302,11 @@ export function WebPeerPicker({ compact = false }: { compact?: boolean }) {
               </span>
               <span className="ct-machine-option__copy">
                 <span>All machines</span>
-                <span className="ct-machine-option__status">{machineCount} · {onlineCount} online</span>
+                <span className="ct-machine-option__status">{t("{machines} · {online} online", { machines: machineCount, online: onlineCount })}</span>
               </span>
               {all && <Check size={16} className="ct-machine-option__check" aria-hidden="true" />}
             </button>}
-            <MachineOption {...local} local status="online" working={localWorking} online selected={localSelected}
+            <MachineOption {...local} local status={t("online")} ready working={localWorking} online selected={localSelected}
               viewer={viewer}
               onSelect={option => select("local", option)} />
             {visiblePeers.map(peer => {
@@ -317,15 +318,15 @@ export function WebPeerPicker({ compact = false }: { compact?: boolean }) {
                 : 0;
               const peerIdentity = statusInfo.cloud ? { kind: "vm" as const } : identities.machine_identities?.[peer.instance_id];
               return <MachineOption key={peer.instance_id} name={name} identity={peerIdentity}
-                peerId={peer.instance_id} status={statusInfo.text} statusIcon={statusInfo.icon} working={working} online={statusInfo.online} selected={target?.id === peer.instance_id}
+                peerId={peer.instance_id} status={statusInfo.text} statusIcon={statusInfo.icon} ready={statusInfo.ready} working={working} online={statusInfo.online} selected={target?.id === peer.instance_id}
                 viewer={viewer}
-                onSelect={option => select({ id: peer.instance_id, name }, option, statusInfo.text === "online")} />;
+                onSelect={option => select({ id: peer.instance_id, name }, option, statusInfo.ready)} />;
             })}
             {unpairedCloud.map(machine => {
               const peerId = machine.peer_instance_id ?? machine.installation_id ?? machine.machine_id;
               const view = cloudMachineCardView(machine, null, cloudCommerce);
               return <MachineOption key={machine.machine_id} name={machine.name} identity={{ kind: "vm" }}
-                peerId={peerId} status={view.listStatus} statusIcon={view.listIcon} working={0} online={view.listOnline} selected={target?.id === peerId}
+                peerId={peerId} status={view.listStatus} statusIcon={view.listIcon} ready={view.listOnline} working={0} online={view.listOnline} selected={target?.id === peerId}
                 viewer={viewer}
                 onSelect={option => select({ id: peerId, name: machine.name }, option, view.listOnline)} />;
             })}
@@ -338,11 +339,11 @@ export function WebPeerPicker({ compact = false }: { compact?: boolean }) {
             <div className="ct-machine-footer__actions">
               <button type="button" tabIndex={-1} className="ct-machine-footer__add" onClick={() => openMesh(true)}>
                 <span className="ct-machine-footer__plus" aria-hidden="true"><Plus size={14} /></span>
-                Add machine
+                {t("Add machine")}
               </button>
               <button type="button" tabIndex={-1} className="ct-machine-footer__mesh" onClick={() => openMesh()}>
                 {!singleMachine && <Network size={13} aria-hidden="true" />}
-                Open Mesh
+                {t("Open Mesh")}
                 <ArrowRight size={12} aria-hidden="true" />
               </button>
             </div>
@@ -363,12 +364,13 @@ function observedWorkingCount(general: ObservedTab[], desk: ObservedTab[]) {
   return seen.size;
 }
 
-export function MachineOption({ name, identity, peerId, status, statusIcon = "dot", working, local, online, selected, viewer, onSelect }: {
+export function MachineOption({ name, identity, peerId, status, statusIcon = "dot", ready = false, working, local, online, selected, viewer, onSelect }: {
   name: string;
   identity?: MachineIdentity;
   peerId?: string;
   status: string;
   statusIcon?: CloudListIcon;
+  ready?: boolean;
   working: number;
   local?: boolean;
   online: boolean;
@@ -376,15 +378,16 @@ export function MachineOption({ name, identity, peerId, status, statusIcon = "do
   viewer: MachineAppearance["theme"];
   onSelect: (option: HTMLButtonElement) => void;
 }) {
-  const busy = status === "online" && working > 0;
+  const isReady = ready || (online && status === "online");
+  const busy = isReady && working > 0;
   const appearance = useMachineChromeAppearance(peerId, online);
   const doodle = useMachineDoodle(appearance, peerId, online);
   const colors = appearance ? machineTileColors(
     desaturateMachineColor(appearance.theme.blue, online), deriveColor(viewer.background, 10), viewer.foreground, selected,
   ) : { tone: neutralTone, glyph: neutralTone };
-  const state = busy ? `${working} working` : status;
+  const state = busy ? t("{count} working", { count: working }) : status;
   return <button type="button" role="option" tabIndex={-1} aria-selected={selected}
-    aria-label={machineLabel(name, identity, local ? `this machine, ${state}` : state)}
+    aria-label={machineLabel(name, identity, local ? t("this machine, {state}", { state }) : state)}
     data-testid={local ? "peer-picker-self" : "peer-picker-item"} data-peer-id={peerId} data-peer-name={peerId ? name : undefined}
     data-peer-online={peerId ? String(online) : undefined} data-offline={!online || undefined}
     className="ct-machine-option" style={{ "--ct-switcher-tone": colors.tone } as CSSProperties}
@@ -400,7 +403,7 @@ export function MachineOption({ name, identity, peerId, status, statusIcon = "do
           ? <ActivityDots size="small" />
           : statusIcon === "moon"
             ? <Moon size={11} className="shrink-0" aria-hidden="true" />
-            : <span aria-hidden="true" className="ct-machine-option__dot" data-online={online && status === "online" || undefined} />}
+            : <span aria-hidden="true" className="ct-machine-option__dot" data-online={isReady || undefined} />}
         <span className="truncate">{state}</span>
       </span>
     </span>

@@ -1,4 +1,5 @@
 import { useId, useState, type ReactNode } from "react";
+import { t } from "../../i18n";
 import { CheckIcon, CopyIcon } from "../Icons";
 import { formatBindingCaps } from "../../lib/keybindings";
 import type { LucideIcon } from "lucide-react";
@@ -12,9 +13,9 @@ function testIdPart(value: string): string {
   return value.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 }
 
-export function Group({ title, children }: { title: string; children: React.ReactNode }) {
+export function Group({ title, groupKey, children }: { title: string; groupKey?: string; children: React.ReactNode }) {
   return (
-    <div data-testid="settings-group" data-settings-group={testIdPart(title)}>
+    <div data-testid="settings-group" data-settings-group={testIdPart(groupKey ?? title)}>
       <h3 className="text-[var(--ct-muted-fg)] text-sm font-medium mb-2">{title}</h3>
       <div className="space-y-2.5">{children}</div>
     </div>
@@ -23,9 +24,11 @@ export function Group({ title, children }: { title: string; children: React.Reac
 
 export function SettingsPage({
   title,
+  pageId,
   children,
 }: {
   title: string;
+  pageId?: string;
   children: ReactNode;
 }) {
   const titleId = useId();
@@ -35,7 +38,7 @@ export function SettingsPage({
       aria-labelledby={titleId}
       className="ct-settings-page"
       data-testid="settings-page"
-      data-settings-page={testIdPart(title)}
+      data-settings-page={testIdPart(pageId ?? title)}
     >
       <h1 id={titleId} className="sr-only">{title}</h1>
       {children}
@@ -115,7 +118,7 @@ export function RemoteLocalOnlyNotice({
       data-testid="settings-remote-local-only"
       className="m-0 rounded-md border border-[var(--ct-border)] bg-[var(--ct-surface)] px-3 py-2 text-xs text-[var(--ct-muted-fg)]"
     >
-      {subject} can only be changed directly on {machineName}.
+      {t("{subject} can only be changed directly on {machine}.", { subject, machine: machineName })}
     </p>
   );
 }
@@ -140,16 +143,18 @@ export function Label({ text, htmlFor, children }: { text: string; htmlFor?: str
   );
 }
 
-export function Toggle({ label, checked, onChange, disabled = false, description }: {
+export function Toggle({ label, toggleKey, checked, onChange, disabled = false, description }: {
   label: string;
+  toggleKey?: string;
   checked: boolean;
   onChange: (v: boolean) => void;
   disabled?: boolean;
   description?: string;
 }) {
   const descriptionId = useId();
+  const dataKey = testIdPart(toggleKey ?? label);
   return (
-    <label className="ct-settings-toggle" data-testid="settings-toggle-row" data-settings-toggle={testIdPart(label)}>
+    <label className="ct-settings-toggle" data-testid="settings-toggle-row" data-settings-toggle={dataKey}>
       <span className="min-w-0">
         <span>{label}</span>
         {description && <span id={descriptionId} className="mt-1 block text-xs text-[var(--ct-muted-fg)]">{description}</span>}
@@ -161,7 +166,7 @@ export function Toggle({ label, checked, onChange, disabled = false, description
         aria-disabled={disabled || undefined}
         disabled={disabled}
         data-testid="settings-toggle"
-        data-settings-toggle={testIdPart(label)}
+        data-settings-toggle={dataKey}
         checked={checked}
         onCheckedChange={onChange}
       />

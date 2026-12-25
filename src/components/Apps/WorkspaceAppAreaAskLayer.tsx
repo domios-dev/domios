@@ -5,9 +5,10 @@ import { SnipFrame, SnipOverlay } from "../shared/areaAsk/SnipOverlay";
 import type { WorkspaceAppAreaAskState } from "./useWorkspaceAppAreaAsk";
 import { appAskButtonLabel, appAskContextLine } from "./workspaceAppAskModel";
 import { appAskNoTargetNotice } from "./workspaceAppAskPeer";
+import { msg, t } from "../../i18n";
 
-export const APP_AREA_ASK_CHIP_HINT = "Drag to select an area";
-export const APP_AREA_ASK_CHIP_HINT_COMPACT = "Select an area";
+export const APP_AREA_ASK_CHIP_HINT = msg("Drag to select an area");
+export const APP_AREA_ASK_CHIP_HINT_COMPACT = msg("Select an area");
 
 export interface WorkspaceAppAskButtonProps {
   ask: WorkspaceAppAreaAskState;
@@ -53,9 +54,9 @@ export function WorkspaceAppAreaAskLayer({ app, ask, onError }: WorkspaceAppArea
   if (ask.phase === "selecting") {
     return (
       <SnipOverlay
-        hint={APP_AREA_ASK_CHIP_HINT}
-        compactHint={APP_AREA_ASK_CHIP_HINT_COMPACT}
-        cancelLabel="Cancel"
+        hint={t(APP_AREA_ASK_CHIP_HINT)}
+        compactHint={t(APP_AREA_ASK_CHIP_HINT_COMPACT)}
+        cancelLabel={t("Cancel")}
         onFinish={ask.handleSnipFinish}
         onCancel={() => ask.cancelAsk({ restoreFocus: true })}
       />
@@ -75,7 +76,7 @@ export function WorkspaceAppAreaAskLayer({ app, ask, onError }: WorkspaceAppArea
   const ownerNotice = unowned ? (
     <div className="ct-surface-ask__notice" role="status" data-testid="workspace-app-ask-unowned">
       {draft.useGeneral && generalFallback ? (
-        <span>No agent owns this app · Sending to {generalFallback.label}</span>
+        <span>{t("No agent owns this app · Sending to {target}", { target: generalFallback.label })}</span>
       ) : generalFallback ? (
         <>
           <span>No agent owns this app.</span>
@@ -85,7 +86,7 @@ export function WorkspaceAppAreaAskLayer({ app, ask, onError }: WorkspaceAppArea
             className="ct-surface-ask__notice-action"
             onClick={ask.handleUseGeneral}
           >
-            Ask {generalFallback.label}
+            {t("Ask {target}", { target: generalFallback.label })}
           </button>
         </>
       ) : (
@@ -110,10 +111,10 @@ export function WorkspaceAppAreaAskLayer({ app, ask, onError }: WorkspaceAppArea
     ) : undefined;
 
   const placeholder = activeTarget
-    ? `Ask ${activeTarget.label} about this area`
+    ? t("Ask {target} about this area", { target: activeTarget.label })
     : generalFallback
-      ? `Choose Ask ${generalFallback.label} above to send`
-      : "No agent available for this app";
+      ? t("Choose Ask {target} above to send", { target: generalFallback.label })
+      : t("No agent available for this app");
 
   return (
     <>
@@ -140,7 +141,7 @@ export function WorkspaceAppAreaAskLayer({ app, ask, onError }: WorkspaceAppArea
         canvasSelector=".workspace-app-ask-shield"
         onSend={ask.handleSend}
         onCancel={() => ask.cancelAsk({ restoreFocus: true })}
-        onError={(message) => onError(`Voice note failed: ${message}`)}
+        onError={(message) => onError(t("Voice note failed: {message}", { message }))}
       />
     </>
   );

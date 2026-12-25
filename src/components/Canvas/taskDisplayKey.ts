@@ -1,3 +1,4 @@
+import { t } from "../../i18n";
 const TASK_ID_PREFIX = "task_";
 
 export interface TaskIdentity {
@@ -28,5 +29,5 @@ export function taskReferenceLabel(task: TaskIdentity & { name: string }): strin
 }
 
 export function taskSegmentLabel(task: TaskIdentity): string {
-  return `Task ${taskDisplayKey(task)}`;
+  return t("Task {taskDisplayKey}", { taskDisplayKey: taskDisplayKey(task) });
 }

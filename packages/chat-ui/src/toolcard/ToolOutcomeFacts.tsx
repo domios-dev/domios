@@ -1,10 +1,10 @@
-import type { ToolEvent } from "@codeterm/chat-core";
+import { t, type ToolEvent } from "@codeterm/chat-core";
 import type { ReactElement } from "react";
 import { useCompactCard } from "../useCompactToolRow";
 import { ToolCallProgress } from "./ToolCallProgress";
 
 function durationLabel(durationMs: number): string {
-  if (durationMs < 1000) return `${durationMs}ms`;
+  if (durationMs < 1000) return t("{durationMs}ms", { durationMs });
   const seconds = durationMs / 1000;
   return `${Number.isInteger(seconds) ? seconds : seconds.toFixed(1)}s`;
 }
@@ -68,10 +68,11 @@ function outcomeFacts(event: ToolEvent, brief: boolean): ReactElement[] {
   const status = effectiveToolStatus(event);
   const stopKind = intentionalStopKind(event);
   const rawStatus: string | undefined = event.message.toolStatus;
-  const groupedFailureExit = status === "error" && event.exitCode !== undefined;
+  const exitCode = event.exitCode;
+  const groupedFailureExit = status === "error" && exitCode !== undefined;
 
   if (stopKind) {
-    facts.push(<span key="interrupted" data-testid="toolcard-stopped">{stopKind}</span>);
+    facts.push(<span key="interrupted" data-testid="toolcard-stopped">{t(stopKind)}</span>);
   } else if (rawStatus === "abandoned") {
     facts.push(<ToolCallProgress key="progress" message={event.message} />);
   } else if (rawStatus === "interrupted" || status === "interrupted" || event.interrupted === true) {
@@ -89,23 +90,23 @@ function outcomeFacts(event: ToolEvent, brief: boolean): ReactElement[] {
       <span
         key="exit"
         data-testid="toolcard-exit-code"
-        aria-label={`Failed, exit code ${event.exitCode}`}
-        title={`Failed, exit code ${event.exitCode}`}
+        aria-label={t("Failed, exit code {code}", { code: exitCode })}
+        title={t("Failed, exit code {code}", { code: exitCode })}
       >
-        {brief ? `exit ${event.exitCode}` : `failed · exit ${event.exitCode}`}
+        {brief ? t("exit {code}", { code: exitCode }) : t("failed · exit {code}", { code: exitCode })}
       </span>,
     );
-  } else if (event.exitCode !== undefined) {
+  } else if (exitCode !== undefined) {
     facts.push(
-      <span key="exit" data-testid="toolcard-exit-code" aria-label={`Exit code ${event.exitCode}`} title={`Exit code ${event.exitCode}`}>
-        exit {event.exitCode}
+      <span key="exit" data-testid="toolcard-exit-code" aria-label={t("Exit code {code}", { code: exitCode })} title={t("Exit code {code}", { code: exitCode })}>
+        {t("exit {code}", { code: exitCode })}
       </span>,
     );
   }
 
   if (event.durationMs !== undefined) {
     facts.push(
-      <span key="duration" data-testid="toolcard-duration" aria-label={`Duration ${event.durationMs} milliseconds`} title={`${event.durationMs}ms`}>
+      <span key="duration" data-testid="toolcard-duration" aria-label={t("Duration {ms} milliseconds", { ms: event.durationMs })} title={t("{durationMs}ms", { durationMs: event.durationMs })}>
         {durationLabel(event.durationMs)}
       </span>,
     );

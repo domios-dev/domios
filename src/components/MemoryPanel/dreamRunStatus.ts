@@ -1,5 +1,6 @@
 import type { DiaryFinalization, GraphWorkerInfo } from "../../lib/types";
 import { isTerminalWorkerStatus } from "../AgentRun/workerEmptyState";
+import { t, msg } from "../../i18n";
 
 export interface DiaryCompleteness {
   complete: boolean;
@@ -99,7 +100,7 @@ export interface DreamRunLabel {
   reason: string | null;
 }
 
-const RUNNING: DreamRunLabel = { label: "running", color: "#fbbf24", reason: null };
+const RUNNING: DreamRunLabel = { label: msg("running"), color: "#fbbf24", reason: null };
 
 // Ending execution is not finalizing an artifact. A run whose execution ended
 // without finalization evidence reads as unverified, never as done.
@@ -111,15 +112,15 @@ export function dreamRunLabel(worker: {
   const finalization = worker.finalization;
   switch (finalization?.state) {
     case "succeeded":
-      return { label: "done", color: "#34d399", reason: null };
+      return { label: t("done"), color: "#34d399", reason: null };
     case "partial":
-      return { label: "partial", color: "#fb923c", reason: finalization.reason };
+      return { label: t("partial"), color: "#fb923c", reason: finalization.reason };
     case "failed":
-      return { label: "failed", color: "#f87171", reason: finalization.reason };
+      return { label: t("failed"), color: "#f87171", reason: finalization.reason };
     default:
       // Execution ended with no finalization evidence: honest, but not a fault
       // to spell out on every historical row.
-      return { label: "unverified", color: "#9ca3af", reason: null };
+      return { label: t("unverified"), color: "#9ca3af", reason: null };
   }
 }
 

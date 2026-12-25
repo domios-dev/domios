@@ -1,6 +1,7 @@
 import {usageField, usageRecord} from "./usageDetailsModel";
 import type { UsageLatestView } from "../../types/usage";
 import { formatAccountCredits } from "./runtimeUsage";
+import { t } from "../../i18n";
 
 export interface BalanceAmount { currency: string; amount: string }
 export interface BalanceReading { available: boolean; amounts: BalanceAmount[] }
@@ -18,7 +19,7 @@ export function balanceReading(snapshot: UsageLatestView | null): BalanceReading
 }
 
 export function balanceLabel(reading: BalanceReading): string {
-  if (!reading.amounts.length) return "no balance";
+  if (!reading.amounts.length) return t("no balance");
   return reading.amounts.map((entry) => `${formatAccountCredits(entry.amount)} ${entry.currency}`).join(" · ");
 }
 

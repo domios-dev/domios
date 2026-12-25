@@ -9,6 +9,7 @@ import {
   type Direction,
   type SnakeState,
 } from "./snakeModel";
+import { msg, t, tp } from "../../i18n";
 
 const TICK_MS = 145;
 const keys: Partial<Record<string, Direction>> = {
@@ -16,10 +17,10 @@ const keys: Partial<Record<string, Direction>> = {
   ArrowDown: "down", KeyS: "down", ArrowLeft: "left", KeyA: "left",
 };
 const controls: Array<{ direction: Direction; symbol: string; label: string }> = [
-  { direction: "up", symbol: "↑", label: "Move up" },
-  { direction: "left", symbol: "←", label: "Move left" },
-  { direction: "down", symbol: "↓", label: "Move down" },
-  { direction: "right", symbol: "→", label: "Move right" },
+  { direction: "up", symbol: "↑", label: msg("Move up") },
+  { direction: "left", symbol: "←", label: msg("Move left") },
+  { direction: "down", symbol: "↓", label: msg("Move down") },
+  { direction: "right", symbol: "→", label: msg("Move right") },
 ];
 
 export function isSnakeRoute(search = typeof window === "undefined" ? "" : window.location.search): boolean {
@@ -151,7 +152,7 @@ function SnakeBoard({ game }: { game: SnakeState }) {
 
   return (
     <canvas
-      aria-label={`Snake board. Score ${game.score}.`}
+      aria-label={t("Snake board. Score {score}.", { score: game.score })}
       className="snake-scene-3d"
       role="img"
     ref={canvasRef}
@@ -210,7 +211,7 @@ export function SnakeGame() {
   }, [update]);
 
   const terminal = game.status === "gameover";
-  const action = game.status === "running" ? "Pause" : game.status === "paused" ? "Resume" : "Start";
+  const action = game.status === "running" ? t("Pause") : game.status === "paused" ? t("Resume") : t("Start");
   return (
     <main className="snake-app">
       <div className="snake-shell">
@@ -220,7 +221,7 @@ export function SnakeGame() {
             <h1>Neon Snake</h1>
             <p className="snake-intro">A responsive Snake board with a visible head, glowing trail, and touch controls.</p>
           </div>
-          <span className="snake-status">● {terminal ? "Run ended" : game.status === "paused" ? "Paused" : "Live run"}</span>
+          <span className="snake-status">{`● ${terminal ? t("Run ended") : game.status === "paused" ? t("Paused") : t("Live run")}`}</span>
         </header>
         <section className="snake-layout" aria-label="Snake game">
           <div className="snake-board-frame">
@@ -229,13 +230,13 @@ export function SnakeGame() {
               <div className="snake-overlay">
                 <span>Signal lost</span>
                 <h2>Try the next line</h2>
-                <p>Your score: {game.score}</p>
+                <p>{t("Your score: {score}", { score: game.score })}</p>
                 <button className="snake-primary" onClick={restart} type="button">Restart run</button>
               </div>
             ) : null}
           </div>
           <aside className="snake-sidebar">
-            <div className="snake-score"><span>Score</span><strong>{String(game.score).padStart(2, "0")}</strong><small>{game.snake.length} segments</small></div>
+            <div className="snake-score"><span>Score</span><strong>{String(game.score).padStart(2, "0")}</strong><small>{tp("{count} segment", "{count} segments", game.snake.length, { count: game.snake.length })}</small></div>
             <div className="snake-actions">
               <button className="snake-primary" onClick={pause} type="button">{action}</button>
               <button className="snake-secondary" onClick={restart} type="button">New run</button>
@@ -243,11 +244,11 @@ export function SnakeGame() {
             <div className="snake-controls-card">
               <div className="snake-card-title"><span>Controls</span><kbd>WASD</kbd></div>
               <div className="snake-controls" aria-label="Touch controls">
-                {controls.map((control) => <button aria-label={control.label} className={`snake-control snake-control-${control.direction}`} key={control.direction} onClick={() => turn(control.direction)} type="button">{control.symbol}</button>)}
+                {controls.map((control) => <button aria-label={t(control.label)} className={`snake-control snake-control-${control.direction}`} key={control.direction} onClick={() => turn(control.direction)} type="button">{control.symbol}</button>)}
               </div>
               <p>Arrow keys or tap the pad. Space pauses safely.</p>
             </div>
-            <p aria-live="polite" className="snake-live">{terminal ? `Game over at ${game.score} points.` : `Score ${game.score}.`}</p>
+            <p aria-live="polite" className="snake-live">{terminal ? t("Game over at {score} points.", { score: game.score }) : t("Score {score}.", { score: game.score })}</p>
           </aside>
         </section>
         <footer className="snake-footer">Local prototype · 20 × 20 field · reduced-motion friendly</footer>

@@ -1,4 +1,5 @@
 import type { PromptQuestionItem } from "../../lib/types";
+import { t } from "../../i18n";
 
 export interface QuestionDraft {
   selected: readonly string[];
@@ -109,9 +110,9 @@ export function optionDetail(option: { label: string; description?: string }): s
 }
 
 export function questionPlaceholder(questions: readonly PromptQuestionItem[]): string {
-  if (questions.every((question) => question.secret)) return "Type the secret answer in the hidden field above";
-  if (questions.every((question) => question.secret || question.allowCustom === false)) return "Choose above";
-  return questions.some((question) => question.options.length > 0) ? "Choose above or type your answer" : "Type your answer";
+  if (questions.every((question) => question.secret)) return t("Type the secret answer in the hidden field above");
+  if (questions.every((question) => question.secret || question.allowCustom === false)) return t("Choose above");
+  return questions.some((question) => question.options.length > 0) ? t("Choose above or type your answer") : t("Type your answer");
 }
 
 /** Plain words only: files, quotes and the agent's own commands keep their ordinary route. */

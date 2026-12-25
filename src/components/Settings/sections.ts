@@ -12,6 +12,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import type { HelpSettingsTarget } from "../../help/types";
+import { msg, t } from "../../i18n";
 
 export type SectionId =
   | "account"
@@ -47,20 +48,21 @@ export const SECTION_ICONS: Record<SectionId, LucideIcon> = {
 
 // The curated, user-facing nav list — order is the order shown in the menu and panel.
 export const SETTINGS_SECTIONS: SettingsSection[] = [
-  { id: "account", label: "Account", desc: "Sign in and manage your identity", icon: SECTION_ICONS.account },
-  { id: "general", label: "General", desc: "Theme, fonts and shortcuts", icon: SECTION_ICONS.general },
-  { id: "mesh", label: "Mesh", desc: "Manage your machines", icon: SECTION_ICONS.mesh },
-  { id: "notifications", label: "Notifications", desc: "Alerts, sound and routing", icon: SECTION_ICONS.notifications },
-  { id: "agents", label: "Agents", desc: "Defaults and access per agent", icon: SECTION_ICONS.agents },
-  { id: "secrets", label: "Secrets", desc: "Secret store, backend, and vault access", icon: SECTION_ICONS.secrets },
-  { id: "jobs", label: "Jobs", desc: "Crons and Blueprints on this machine", icon: SECTION_ICONS.jobs },
-  { id: "logs", label: "Logs", desc: "Live app diagnostics", icon: SECTION_ICONS.logs },
-  { id: "guide", label: "Guide", desc: "What Domios is and how to work with it", icon: SECTION_ICONS.guide },
-  { id: "about", label: "About", desc: "Version and updates", icon: SECTION_ICONS.about },
+  { id: "account", label: msg("Account"), desc: msg("Sign in and manage your identity"), icon: SECTION_ICONS.account },
+  { id: "general", label: msg("General"), desc: msg("Theme, fonts and shortcuts"), icon: SECTION_ICONS.general },
+  { id: "mesh", label: msg("Mesh"), desc: msg("Manage your machines"), icon: SECTION_ICONS.mesh },
+  { id: "notifications", label: msg("Notifications"), desc: msg("Alerts, sound and routing"), icon: SECTION_ICONS.notifications },
+  { id: "agents", label: msg("Agents"), desc: msg("Defaults and access per agent"), icon: SECTION_ICONS.agents },
+  { id: "secrets", label: msg("Secrets"), desc: msg("Secret store, backend, and vault access"), icon: SECTION_ICONS.secrets },
+  { id: "jobs", label: msg("Jobs"), desc: msg("Crons and Blueprints on this machine"), icon: SECTION_ICONS.jobs },
+  { id: "logs", label: msg("Logs"), desc: msg("Live app diagnostics"), icon: SECTION_ICONS.logs },
+  { id: "guide", label: msg("Guide"), desc: msg("What Domios is and how to work with it"), icon: SECTION_ICONS.guide },
+  { id: "about", label: msg("About"), desc: msg("Version and updates"), icon: SECTION_ICONS.about },
 ];
 
 export function sectionTitle(id: SectionId): string {
-  return SETTINGS_SECTIONS.find((s) => s.id === id)?.label ?? id;
+  const label = SETTINGS_SECTIONS.find((s) => s.id === id)?.label;
+  return label ? t(label) : id;
 }
 
 export type SettingsCardAnchorId = "supporter-agent" | "telegram-bridge" | "subscription-plans" | "team-channels" | "provider-accounts" | "chat-wallpaper";

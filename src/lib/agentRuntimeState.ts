@@ -1,5 +1,6 @@
 import { shareRecord } from "./sameJson";
 import { describeError, isPendingRuntimeDeadline } from "./describeError";
+import { t } from "../i18n";
 
 export type RuntimeStoreRootRole = "data" | "config";
 
@@ -77,10 +78,10 @@ const API_PROVIDER_NAMES: Record<string, string> = {
 
 /** How this account is paid for, in the words the person knows. */
 export function runtimeAccountMode(authority: RuntimeAuthAuthority | null | undefined): string | null {
-  if (authority?.apiProvider) return API_PROVIDER_NAMES[authority.apiProvider] ?? "Gateway";
-  if (authority?.billingMode === "subscription") return "Subscription";
-  if (authority?.billingMode === "api") return "API key";
-  if (authority?.billingMode === "sso") return "Organization sign-in";
+  if (authority?.apiProvider) return API_PROVIDER_NAMES[authority.apiProvider] ?? t("Gateway");
+  if (authority?.billingMode === "subscription") return t("Subscription");
+  if (authority?.billingMode === "api") return t("API key");
+  if (authority?.billingMode === "sso") return t("Organization sign-in");
   return null;
 }
 
@@ -118,18 +119,18 @@ export function runtimeAuthBlockedSummary(
   const change = runtimeAccountChange(state);
   if (change) {
     return {
-      title: `This tab used ${change.from}`,
-      detail: `You're now signed in with ${change.to}. Continue with it, or sign in with the first account again in your terminal.`,
-      composerReason: "Choose which account to continue with.",
+      title: t("This tab used {from}", { from: change.from }),
+      detail: t("You're now signed in with {to}. Continue with it, or sign in with the first account again in your terminal.", { to: change.to }),
+      composerReason: t("Choose which account to continue with."),
     };
   }
   const authority = state!.authAuthority!;
   if (authority.billingConfirmationRequired) {
-    const signIn = (authority.signInBillingMode ?? "subscription") === "subscription" ? "subscription" : "sign-in";
+    const signIn = (authority.signInBillingMode ?? "subscription") === "subscription" ? t("subscription") : t("sign-in");
     return {
-      title: `Use your ${signIn} or your API key?`,
-      detail: "Both are set up on this computer. An API key is paid for separately. Domios remembers your choice.",
-      composerReason: "Confirm how to pay before sending.",
+      title: t("Use your {signIn} or your API key?", { signIn }),
+      detail: t("Both are set up on this computer. An API key is paid for separately. Domios remembers your choice."),
+      composerReason: t("Confirm how to pay before sending."),
     };
   }
   const changedTo = runtimeBillingChanged(authority);
@@ -137,9 +138,11 @@ export function runtimeAuthBlockedSummary(
     const chosen = runtimeAccountMode({ ...authority, apiProvider: null, billingMode: authority.confirmedBillingMethod! });
     const now = runtimeAccountMode(authority);
     return {
-      title: `You chose ${chosen}, but this computer now uses ${now}`,
-      detail: `${changedTo === "subscription" ? "" : `${now} is paid for separately. `}Continue with ${now}, or set up ${chosen} again in your terminal.`,
-      composerReason: "Confirm the billing change before sending.",
+      title: t("You chose {chosen}, but this computer now uses {now}", { chosen: chosen ?? "", now: now ?? "" }),
+      detail: changedTo === "subscription"
+        ? t("Continue with {now}, or set up {chosen} again in your terminal.", { now: now ?? "", chosen: chosen ?? "" })
+        : t("{now} is paid for separately. Continue with {now}, or set up {chosen} again in your terminal.", { now: now ?? "", chosen: chosen ?? "" }),
+      composerReason: t("Confirm the billing change before sending."),
     };
   }
   if (options?.isConcierge && authority.billingMode === "subscription") {
@@ -147,16 +150,16 @@ export function runtimeAuthBlockedSummary(
     const provider = rawProvider && rawProvider.toLowerCase() !== "the agent" ? rawProvider : "";
     return {
       title: provider
-        ? `This concierge can't answer with your personal ${provider} subscription`
-        : "This concierge can't answer with your personal subscription",
-      detail: "Choose an API key or another agent for it.",
-      composerReason: "Sending is paused until this concierge uses another account or agent.",
+        ? t("This concierge can't answer with your personal {provider} subscription", { provider })
+        : t("This concierge can't answer with your personal subscription"),
+      detail: t("Choose an API key or another agent for it."),
+      composerReason: t("Sending is paused until this concierge uses another account or agent."),
     };
   }
   return {
-    title: "This account can't be used in this tab",
-    detail: "You're signed in, but this account isn't available here. Choose another one in Account settings.",
-    composerReason: "Account settings needed before sending.",
+    title: t("This account can't be used in this tab"),
+    detail: t("You're signed in, but this account isn't available here. Choose another one in Account settings."),
+    composerReason: t("Account settings needed before sending."),
   };
 }
 
@@ -255,8 +258,14 @@ export function formatStoreMismatchDetails(restore: Extract<RuntimeRestoreState,
     actual: restore.actual,
     reason: restore.reason,
   }];
-  const lines = roots.map(
-    (entry) => `${entry.variable} (${entry.role}): expected ${entry.expected}, actual ${entry.actual}${entry.reason ? ` — ${entry.reason}` : ""}`,
+  const lines = roots.map((entry) =>
+    entry.reason
+      ? t("{variable} ({role}): expected {expected}, actual {actual} — {reason}", {
+        variable: entry.variable, role: entry.role, expected: entry.expected, actual: entry.actual, reason: entry.reason,
+      })
+      : t("{variable} ({role}): expected {expected}, actual {actual}", {
+        variable: entry.variable, role: entry.role, expected: entry.expected, actual: entry.actual,
+      }),
   );
   if (restore.missingModel) lines.unshift(`Missing model: ${restore.missingModel}`);
   return lines.join("\n");
@@ -368,26 +377,27 @@ export function runtimeRetryFailed(current: AgentRuntimeState | null, reason: st
 
 export function runtimeStatusPresentation(state: AgentRuntimeState | null, startupOwned = false) {
   if (effectiveRestoreState(state) !== null || runtimeSessionUnavailable(state)) return null;
-  if (state?.state === "loginPending") return { severity: "action_needed" as const,
-    label: "Sign-in required", reason: "Sign in to continue.", details: null, canRetry: true };
+  if (state?.state === "loginPending") return { kind: "login_required" as const, severity: "action_needed" as const,
+    label: t("Sign-in required"), reason: t("Sign in to continue."), details: null, canRetry: true };
   if (runtimeResponseDeadlinePending(state)) {
     if (startupOwned) return null;
-    return { severity: "transient" as const, label: "The agent is taking longer than usual",
-      reason: "It is still working.",
+    return { kind: "deadline" as const, severity: "transient" as const, label: t("The agent is taking longer than usual"),
+      reason: t("It is still working."),
       details: state?.reason?.trim() || state?.historyError?.trim() || null, canRetry: false };
   }
   if (state?.state === "loaded" && state.history === "failed") {
     const details = state.historyError?.trim() || `History page ${(state.historyPages ?? 0)+1} could not be loaded`;
-    return { severity:"action_needed" as const, label:"Chat history incomplete",
+    return { kind: "history_incomplete" as const, severity:"action_needed" as const, label:t("Chat history incomplete"),
       reason:describeError(details,{operation:"loading older messages"}).title, details, canRetry:true };
   }
   if (!state || state.state === "loaded" || (state.state === "unloaded" && !state.reason?.trim())) return null;
   if (startupOwned && state.state === "loading") return null;
   const loading = state.state === "loading";
   return {
+    kind: loading ? "loading" as const : "unavailable" as const,
     severity: loading ? "transient" as const : "action_needed" as const,
-    label: loading ? "Recovering agent runtime" : "Agent runtime unavailable",
-    reason: loading ? "Loading the agent runtime."
+    label: loading ? t("Recovering agent runtime") : t("Agent runtime unavailable"),
+    reason: loading ? t("Loading the agent runtime.")
       : describeError(state.reason, { operation: "connecting to the agent runtime" }).title,
     details: state.reason?.trim() ? state.reason : null,
     canRetry: !loading,

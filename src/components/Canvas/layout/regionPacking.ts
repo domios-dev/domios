@@ -3,6 +3,7 @@ import { ownerName } from "../owner";
 import { translateBox, unionBox } from "./geometry";
 import type { Box, Point } from "./geometry";
 import type { IntraPlanLayout, LaidOutEdge, LaidOutNode, OwnerGroup, PlanFrame, SectionZone, WorkspaceLayout } from "./types";
+import { t } from "../../../i18n";
 
 function groupByOwner(layouts: IntraPlanLayout[]): Map<string, IntraPlanLayout[]> {
   const groups = new Map<string, IntraPlanLayout[]>();
@@ -31,7 +32,7 @@ function shiftZone(z: SectionZone, dx: number, dy: number): SectionZone {
 }
 
 function ownerTitle(owner: IntraPlanLayout["owner"]): string {
-  return ownerName(owner) ?? "Unowned · claimable";
+  return ownerName(owner) ?? t("Unowned · claimable");
 }
 
 // each cluster, group wrapper boxes computed per owner. Deterministic.

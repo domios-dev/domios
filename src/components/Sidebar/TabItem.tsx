@@ -5,13 +5,13 @@ import { idleBackgroundLabel, tabActivity } from "../../lib/tabActivity";
 import { isFirstRunGeneralTab } from "../AgentPicker/constants";
 import { ShellPurposeIcon } from "../shared/ShellStatus";
 import { isUtilityShell, shellPurposeLabel } from "../../lib/shellCommandState";
-import { createContext, memo, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Globe, SquareTerminal } from "lucide-react";
 import { surfaceBacking, tabRowLabel } from "../../lib/surfaceTab";
 import { SurfaceIcon } from "../Surface/surfaceIcon";
 import { usePluginTabMenu } from "../../lib/pluginTabMenu";
 import { useTabProvider } from "../../lib/useTabProvider";
-import { getAgentDescriptor, listAgentDescriptors } from "../../lib/agentDescriptorCache";
+import { listAgentDescriptors } from "../../lib/agentDescriptorCache";
 import { useAgentDescriptor } from "../../lib/useAgentDescriptor";
 import { useTabAccounts } from "../../hooks/useAccountSelectors";
 import { AccountAvatar } from "../shared/AccountAvatar";
@@ -41,7 +41,7 @@ import { remoteObservedTabAllowedMenuIds, remoteTabCloseAction } from "./remoteS
 import { RemoteMachineSummary, RemoteTabIcon, RemoteTabMachineGlyph, useRemoteTabPresentation, type ObservedTabMachine } from "./RemoteTabPresentation";
 import { matchesSidebarMachine, SidebarWholeTeam, SidebarWholeWorkspace, useSidebarMachineFilter } from "./sidebarMachineFilter";
 import { managedTabPresentation } from "../../lib/managedTab";
-import { roleShieldLabel } from "./orchestrationSections";
+import { roleShieldLabel, roleShieldTestIdKey } from "./orchestrationSections";
 import { ActiveTabPill } from "./ActiveTabPill";
 import { useSidebarSelectedRow } from "./sidebarSelectedRow";
 import type { TabTabActivity } from "../Canvas/tabTabActivity";
@@ -69,6 +69,15 @@ import { openLockedPlans } from "../billing/freeLimitGate";
 import { useTabLock } from "../billing/useTabLock";
 import { lockedDimClass } from "../billing/freeLimitModel";
 import { requestTabPrewarm, TAB_PREWARM_HOVER_DWELL_MS } from "../../hooks/terminal/tabPrewarmIntent";
+import { msg, t, tp } from "../../i18n";
+
+const TAB_STATUS_LABELS: Record<TabStatus, string> = {
+  Idle: msg("Idle"),
+  Working: msg("Working"),
+  Waiting: msg("Waiting"),
+  Dead: msg("Dead"),
+  Error: msg("Error"),
+};
 
 interface TabItemProps {
   tab: Tab;
@@ -127,8 +136,9 @@ export interface AttachmentToggle {
 }
 
 function AttachmentToggleButton({ toggle }: { toggle: AttachmentToggle }) {
-  const noun = toggle.count === 1 ? "1 surface" : `${toggle.count} surfaces`;
-  const label = toggle.collapsed ? `Show ${noun}` : `Hide ${noun}`;
+  const label = toggle.collapsed
+    ? tp("Show {count} surface", "Show {count} surfaces", toggle.count, { count: toggle.count })
+    : tp("Hide {count} surface", "Hide {count} surfaces", toggle.count, { count: toggle.count });
   return (
     <button
       type="button"
@@ -186,7 +196,7 @@ function GroupCollapseChevron({
       }}
       touchMode={touchMode}
       className="shrink-0"
-      title={collapsed ? "Expand orchestration" : "Collapse orchestration"}
+      title={collapsed ? t("Expand orchestration") : t("Collapse orchestration")}
       expanded={!collapsed}
     />
   );
@@ -209,14 +219,14 @@ function TabBackgroundActivity({ label }: { label: string }) {
 /** Set under the General section header, which already says what its General rows are. */
 export const GeneralListContext = createContext(false);
 
-function TabSubline({ role, generalAgent, local = false }: { role: string | null; generalAgent: boolean; local?: boolean }) {
+function TabSubline({ role, roleTestIdKey, generalAgent, local = false }: { role: string | null; roleTestIdKey?: string | null; generalAgent: boolean; local?: boolean }) {
   if (!role) return null;
   return (
     <span data-testid="tab-subline" className="flex min-w-0 items-center gap-1 truncate text-[10px] leading-3 text-[var(--ct-muted-fg)]">
       {generalAgent
         // This machine's General reads as its role, in the role-label blue; a remote General names its machine.
         ? <span className={`min-w-0 truncate ${local ? "text-[var(--ct-accent)]" : ""}`} data-testid="general-agent-subtitle">{role}</span>
-        : <span><RoleBadge label={role} /></span>}
+        : <span><RoleBadge label={role} testIdKey={roleTestIdKey} /></span>}
     </span>
   );
 }
@@ -276,9 +286,7 @@ function TabItemInner({
   checklistToggle = null,
   observedMachine = null,
   readOnly = false,
-  trailingSlot,
-  accounts,
-}: TabItemProps & { trailingSlot?: ReactNode; accounts?: ReturnType<typeof useTabAccounts> }) {
+}: TabItemProps) {
   const tab = useLiveRowTab(rowTab);
   const focusSource = useFocusedTabSource();
   const muxActions = useContext(MultiplexerActionsContext);
@@ -305,10 +313,16 @@ function TabItemInner({
   // Unified identity for agent (agent_type) AND chatBackend shell (backing.plugin_id)
   // tabs — drives the icon, tooltip, and (for shells) the model badge.
   const provider = useTabProvider(tab);
-  // useTabProvider already subscribes to the descriptor cache, so this read
-  // re-resolves with it — the menu needs the models the glyph does not.
-  const descriptor = getAgentDescriptor(tab.agent_type);
-  const providerName = provider?.displayName || "Agent";
+  const descriptor = useAgentDescriptor(tab.agent_type);
+  const showAccountControls = Boolean(descriptor?.accounts && !tab.remote_peer_id && !observedMachine);
+  const [accounts, setAccounts] = useState<TabAccountsView | undefined>(undefined);
+  const updateAccounts = useCallback((next: TabAccountsView | undefined) => {
+    setAccounts((prev) => (sameTabAccounts(prev, next) ? prev : next));
+  }, []);
+  const accountBadge = showAccountControls && accounts
+    ? tabAccountIndicator(accounts.snapshot, accounts.currentAccountId)
+    : null;
+  const providerName = provider?.displayName || t("Agent");
   const restoreFailure = restoreFailurePresentation(
     {
       bootStage: tab.boot_stage,
@@ -320,7 +334,7 @@ function TabItemInner({
   );
   // The first-run marker lives in the description field; it is an internal flag, not text to show.
   const description = isFirstRunGeneralTab(tab)
-    ? (observedMachine || tab.remote_peer_id ? null : "Choose your General Agent")
+    ? (observedMachine || tab.remote_peer_id ? null : t("Choose your General Agent"))
     : tab.description ?? null;
   const canonicalTitle = displayTitleForTab(tab);
   // Under its owner a surface needs no owner prefix ("Browser", not "Lumiere's Browser"); elsewhere it keeps it.
@@ -349,13 +363,13 @@ function TabItemInner({
   const labelledWorker = tab.role === "Worker" && Boolean(tab.role_label?.trim());
   const offlineMember = Boolean(tab.remote_team_member) && remote?.connection === "offline";
   const activityDescription = offlineMember
-    ? ["Offline", description?.trim()].filter(Boolean).join(" · ")
+    ? [t("Offline"), description?.trim()].filter(Boolean).join(" · ")
     : hasAgent && tabState.phase === "compacting"
     ? tabState.label
     : backgroundLabel
-      ? `Idle · ${backgroundLabel}`
+      ? t("Idle · {label}", { label: backgroundLabel })
       : labelledWorker ? null : description;
-  const rowText = tabRowText({ title: displayTitle, description: activityDescription && MACHINE_HANDLE.test(activityDescription.trim()) ? null : activityDescription, typeLabel: listedGeneral ? (remote ? machine ?? null : "General agent") : roleShield });
+  const rowText = tabRowText({ title: displayTitle, description: activityDescription && MACHINE_HANDLE.test(activityDescription.trim()) ? null : activityDescription, typeLabel: listedGeneral ? (remote ? machine ?? null : t("General agent")) : roleShield });
   const isSubTab =
     !anchorsTeam(tab) && (Boolean(tab.parent_tab_id) || (tab.depth ?? 0) > 0);
   const [editing, setEditing] = useState(false);
@@ -441,7 +455,7 @@ function TabItemInner({
   const menuEntries = remote && remoteClose?.disabled && remoteClose.reason
     ? unavailableTabMenu(standardMenu, remoteClose.reason, { allowClose: false })
     : readOnly
-      ? unavailableTabMenu(standardMenu, "Open this tab to use its actions.", {
+      ? unavailableTabMenu(standardMenu, t("Open this tab to use its actions."), {
           allowClose: true,
           allowIds: remote ? remoteObservedTabAllowedMenuIds(!remoteClose?.disabled) : undefined,
         })
@@ -469,7 +483,7 @@ function TabItemInner({
       split: (edge) => splitBesideMainIfRoom(tabSurface(tab.id), workspaceId, edge),
     }).catch((error) => {
       if ((action.type !== "compact" && action.type !== "sleep") || !muxActions) { console.warn("Tab action failed:", error); return; }
-      const operation = action.type === "sleep" ? "putting this tab to sleep" : "compacting this conversation";
+      const operation = action.type === "sleep" ? t("putting this tab to sleep") : t("compacting this conversation");
       const description = describeError(error, { operation });
       createNoticePublisher({ upsertToast: muxActions.upsertToast })({ kind: "toast", id: `tab-${action.type}-failure-${tab.id}`,
         title: description.title, detail: description.cause, severity: "Warning", tabId: tab.id, workspaceId });
@@ -479,7 +493,7 @@ function TabItemInner({
   const tabMenu = menuEntries.length > 0 || remote ? (
     <TabMenu
       tab={readOnly ? undefined : tab}
-      accounts={accounts}
+      accounts={accounts ?? null}
       entries={menuEntries}
       onAction={runMenuAction}
       onOpenChange={(open) => {
@@ -488,7 +502,7 @@ function TabItemInner({
       contextMenuTargetRef={tabRef}
       className={touchMode ? remote ? "shrink-0" : "sr-only" : "sidebar-tab-kebab"}
       provenance={remote && <RemoteMachineSummary machine={remote} />}
-      trigger={<RowMenuButton label="Tab actions" touchMode={touchMode} />}
+      trigger={<RowMenuButton label={t("Tab actions")} touchMode={touchMode} />}
     />
   ) : null;
 
@@ -556,7 +570,7 @@ function TabItemInner({
         <div className="flex flex-1 items-center min-w-0 relative z-[1]">
           <input
             autoFocus
-            aria-label={`Rename tab ${canonicalTitle}`}
+            aria-label={t("Rename tab {title}", { title: canonicalTitle })}
             value={editName}
             onChange={(e) => setEditName(e.target.value)}
             onClick={(e) => e.stopPropagation()}
@@ -592,8 +606,8 @@ function TabItemInner({
         data-first-run-allowed={isFirstRunGeneralTab(tab) || undefined}
         data-first-run-home={isFirstRunGeneralTab(tab) || undefined}
         aria-disabled={observedMachine?.cached || (isFirstRunGeneralTab(tab) ? false : undefined)}
-        aria-label={`${remoteLabel ?? (isGeneralAgent ? accessibleTitle : `Open tab ${accessibleTitle}`)}${managedBy ? `, ${managedBy}` : ""}${restoreFailure.showFailureBadge ? ", launch failed" : ""}`}
-        aria-description={isGeneralAgent ? "General Agent" : undefined}
+        aria-label={`${remoteLabel ?? (isGeneralAgent ? accessibleTitle : t("Open tab {title}", { title: accessibleTitle }))}${managedBy ? `, ${managedBy}` : ""}${restoreFailure.showFailureBadge ? `, ${t("launch failed")}` : ""}`}
+        aria-description={isGeneralAgent ? t("General Agent") : undefined}
         aria-current={isActive ? "page" : undefined}
         onClick={activate}
         onPointerEnter={schedulePrewarmHover}
@@ -613,7 +627,7 @@ function TabItemInner({
           {restoreFailure.showFailureBadge && (
             <span
               role="img"
-              aria-label={`${accessibleTitle} launch failed`}
+              aria-label={t("{title} launch failed", { title: accessibleTitle })}
               title="Launch failed"
               data-testid="tab-launch-failure-badge"
               className="tab-attention-mark"
@@ -641,7 +655,7 @@ function TabItemInner({
               : backgroundLabel && <TabBackgroundActivity label={backgroundLabel} />
           )}
           {showActivityMarkers && !ptyPromptBadge && shellRunning && (
-            <WorkingIndicator active rhythm={tabState.phase} label={`${displayTitle} working`} testId="tab-working-activity" />
+            <WorkingIndicator active rhythm={tabState.phase} label={t("{title} working", { title: displayTitle })} testId="tab-working-activity" />
           )}
         </span>
         <span className={`sidebar-tab-body__trailing ${touchMode ? "gap-2.5" : "gap-2"}`}>
@@ -649,7 +663,7 @@ function TabItemInner({
           {tab?.connected_services?.includes("telegram") && (
             <span
               role="img"
-              aria-label={`${accessibleTitle} is connected to Telegram`}
+              aria-label={t("{title} is connected to Telegram", { title: accessibleTitle })}
               className="shrink-0 text-[var(--ct-muted-fg)]/50"
             >
               <TelegramIcon />
@@ -660,7 +674,9 @@ function TabItemInner({
               {reportCount}
             </span>
           )}
-          {trailingSlot}
+          {accountBadge && descriptor && (
+            <AccountAvatar account={accountBadge} size={14} other label={t("Account: {account}", { account: accountIdentity(accountBadge, descriptor.display_name) })} />
+          )}
         </span>
         {(!attachment || remote) && (
           <span className="sidebar-tab-body__sub">
@@ -688,7 +704,7 @@ function TabItemInner({
             ) : !attachment && (rowText.typeLabel || rowText.description?.trim()) ? (
               // Role and description share one line ("Director · Video Studio Orchestrator"), so a row stays two lines tall.
               <span className="sidebar-tab-subline min-w-0">
-                <TabSubline role={rowText.typeLabel} generalAgent={isGeneralAgent} local={!remote} />
+                <TabSubline role={rowText.typeLabel} roleTestIdKey={roleShieldTestIdKey(tab)} generalAgent={isGeneralAgent} local={!remote} />
                 <TabDescriptionSubtitle description={rowText.description} />
               </span>
             ) : remote?.name ? (
@@ -708,9 +724,9 @@ function TabItemInner({
         role="status"
         aria-live="polite"
         aria-atomic="true"
-        aria-label={`${accessibleTitle} tab status ${ptyPromptBadge ? ptyPromptBadge.label : tabState.phase === "compacting" ? tabState.label : tabState.status}${backgroundLabel && !ptyPromptBadge ? `, ${backgroundLabel}` : ""}`}
+        aria-label={`${t("{title} tab status {status}", { title: accessibleTitle, status: ptyPromptBadge ? ptyPromptBadge.label : tabState.phase === "compacting" ? tabState.label : t(TAB_STATUS_LABELS[tabState.status]) })}${backgroundLabel && !ptyPromptBadge ? `, ${backgroundLabel}` : ""}`}
       >
-        {accessibleTitle} tab status {ptyPromptBadge ? ptyPromptBadge.label : tabState.phase === "compacting" ? tabState.label : tabState.status}{backgroundLabel && !ptyPromptBadge && `, ${backgroundLabel}`}
+        {`${t("{title} tab status {status}", { title: accessibleTitle, status: ptyPromptBadge ? ptyPromptBadge.label : tabState.phase === "compacting" ? tabState.label : t(TAB_STATUS_LABELS[tabState.status]) })}${backgroundLabel && !ptyPromptBadge ? `, ${backgroundLabel}` : ""}`}
       </span>}
       <div className={`shrink-0 relative z-[1] flex items-center justify-end ${touchMode ? "" : `sidebar-tab-end ${tabText}`}`}>
         {checklistToggle && <ChecklistToggleButton toggle={checklistToggle} title={displayTitle} />}
@@ -718,6 +734,7 @@ function TabItemInner({
         {touchMode && tabMenu}
       </div>
       {!touchMode && tabMenu}
+      {showAccountControls && <TabAccountsBridge tab={tab} onChange={updateAccounts} />}
       {providerSwitchDialog}
     </div>
   );
@@ -784,17 +801,29 @@ export function tabItemPropsEqual(prev: TabItemState, next: TabItemState): boole
   return sameRowTab(prev.tab, next.tab);
 }
 
-function AccountTabItem({ providerName, ...props }: TabItemProps & { providerName: string }) {
-  const accounts = useTabAccounts(props.tab);
-  const account = tabAccountIndicator(accounts.snapshot, accounts.currentAccountId);
-  return <TabItemInner {...props} accounts={accounts} trailingSlot={account && (
-    <AccountAvatar account={account} size={14} other label={`Account: ${accountIdentity(account, providerName)}`} />
-  )} />;
+type TabAccountsView = ReturnType<typeof useTabAccounts>;
+
+function sameTabAccounts(a: TabAccountsView | undefined, b: TabAccountsView | undefined): boolean {
+  return a === b || Boolean(
+    a && b &&
+    a.snapshot === b.snapshot &&
+    a.currentAccountId === b.currentAccountId &&
+    a.switching === b.switching &&
+    a.canVerify === b.canVerify &&
+    a.turnActive === b.turnActive &&
+    a.blockedReason === b.blockedReason &&
+    a.error === b.error &&
+    a.transition === b.transition &&
+    a.choose === b.choose,
+  );
 }
 
-export const TabItem = memo(function TabItem(props: TabItemProps) {
-  const descriptor = useAgentDescriptor(props.tab.agent_type);
-  return descriptor?.accounts && !props.tab.remote_peer_id && !props.observedMachine
-    ? <AccountTabItem {...props} providerName={descriptor.display_name} />
-    : <TabItemInner {...props} />;
-}, tabItemPropsEqual);
+// Subscribes to tab accounts inside the stable row tree so descriptor arrival never remounts the activation button.
+function TabAccountsBridge({ tab, onChange }: { tab: Tab; onChange: (next: TabAccountsView | undefined) => void }) {
+  const accounts = useTabAccounts(tab);
+  useLayoutEffect(() => { onChange(accounts); });
+  useLayoutEffect(() => () => onChange(undefined), [onChange]);
+  return null;
+}
+
+export const TabItem = memo(TabItemInner, tabItemPropsEqual);

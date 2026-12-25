@@ -2,6 +2,7 @@ import type { PlanTaskView as Task } from "../planProjection";
 import type { Section } from "../types";
 import type { PlanView as Plan } from "../planProjection";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { t, tp } from "../../../i18n";
 import type { Tab } from "../../../lib/types";
 import { Loader } from "../../shared/Loader";
 import { InlineErrorNotice } from "../../shared/ErrorNotice";
@@ -188,21 +189,21 @@ function SummaryBoardColumn({
         {visible.map((task) => <SummaryTaskCard key={task.id} task={task} planId={planId} tabs={tabs} onOpen={() => onOpenTask(task)} onDeleteTask={onDeleteTask} />)}
         {columnKey === "done" && count > DONE_COLUMN_COLLAPSED_LIMIT && !expanded && (
           <button type="button" data-testid="plan-board-done-toggle" className="plan-board-done-toggle" onClick={onToggleExpanded}>
-            Show loaded tasks ({items.length} of {count})
+            {t("Show loaded tasks ({loaded} of {total})", { loaded: items.length, total: count })}
           </button>
         )}
         {columnKey === "done" && expanded && count > DONE_COLUMN_COLLAPSED_LIMIT && (
           <button type="button" data-testid="plan-board-done-toggle" className="plan-board-done-toggle" onClick={onToggleExpanded}>
-            Show recent {DONE_COLUMN_COLLAPSED_LIMIT}
+            {t("Show recent {count}", { count: DONE_COLUMN_COLLAPSED_LIMIT })}
           </button>
         )}
-        {hiddenLoaded > 0 && <span className="sr-only">{hiddenLoaded} loaded tasks hidden</span>}
+        {hiddenLoaded > 0 && <span className="sr-only">{tp("{count} loaded task hidden", "{count} loaded tasks hidden", hiddenLoaded)}</span>}
         {canLoadMore && (
           <button type="button" data-testid={`plan-board-load-more-${columnKey}`} disabled={loading} onClick={onLoadMore} className="plan-board-done-toggle">
-            {loading ? "Loading tasks…" : `Load more (${items.length} of ${count})`}
+            {loading ? t("Loading tasks…") : t("Load more ({loaded} of {total})", { loaded: items.length, total: count })}
           </button>
         )}
-        {error && <div className="px-2 py-1"><InlineErrorNotice error={error} operation="loading more tasks" /><button type="button" onClick={onLoadMore}>Retry</button></div>}
+        {error && <div className="px-2 py-1"><InlineErrorNotice error={error} operation={t("loading more tasks")} /><button type="button" onClick={onLoadMore}>Retry</button></div>}
       </div>
     </div>
   );
@@ -266,7 +267,7 @@ function BoardColumn({
             className="plan-board-done-toggle"
             onClick={onToggleDone}
           >
-            Show all {bounds.total}
+            {t("Show all {count}", { count: bounds.total })}
           </button>
         )}
         {isDone && doneExpanded && bounds.total > DONE_COLUMN_COLLAPSED_LIMIT && (
@@ -276,7 +277,7 @@ function BoardColumn({
             className="plan-board-done-toggle"
             onClick={onToggleDone}
           >
-            Show recent {DONE_COLUMN_COLLAPSED_LIMIT}
+            {t("Show recent {count}", { count: DONE_COLUMN_COLLAPSED_LIMIT })}
           </button>
         )}
       </div>
@@ -325,7 +326,7 @@ function BoardPlanBoard({
             onClick={() => setCancelledOpen((v) => !v)}
             aria-expanded={cancelledOpen}
           >
-            {model.cancelledCount} cancelled task{model.cancelledCount === 1 ? "" : "s"} hidden from board
+            {tp("{count} cancelled task hidden from board", "{count} cancelled tasks hidden from board", model.cancelledCount)}
           </button>
           {cancelledOpen && <CancelledTasksPanel tasks={cancelledTasks} onOpenTask={onOpenTask} />}
         </>
@@ -410,7 +411,7 @@ export function PlanBoardView({
   const indexSwitcherOptions = useMemo<PlanSwitcherOption[]>(
     () => scopedIndex.map((entry) => ({
       id: entry.plan_id,
-      title: indexTitleOverrides.get(entry.plan_id) ?? (entry.title.trim() || "Untitled plan"),
+      title: indexTitleOverrides.get(entry.plan_id) ?? (entry.title.trim() || t("Untitled plan")),
       archived: (indexStatusOverrides.get(entry.plan_id) ?? entry.status) === "archived",
     })),
     [scopedIndex, indexStatusOverrides, indexTitleOverrides],
@@ -418,8 +419,8 @@ export function PlanBoardView({
   const onIndexAction = useCallback((action: PlanKebabAction) => {
     if (action.kind === "rename") {
       const currentEntry = scopedIndex.find((entry) => entry.plan_id === action.planId);
-      const current = indexTitleOverrides.get(action.planId) ?? currentEntry?.title.trim() ?? "Untitled plan";
-      const next = window.prompt("Plan name:", current);
+      const current = indexTitleOverrides.get(action.planId) ?? currentEntry?.title.trim() ?? t("Untitled plan");
+      const next = window.prompt(t("Plan name:"), current);
       if (!next || next.trim() === current) return;
       const title = next.trim();
       setIndexTitleOverrides((previous) => new Map(previous).set(action.planId, title));
@@ -533,11 +534,11 @@ export function PlanBoardView({
     return (
       <div data-testid="plan-board-view" className="plan-board-view">
         {(loading || (selectedIndexPlan && taskBoard.loading && !taskBoard.data)) && (
-          <Loader variant="fullscreen" label="Loading tasks" data-testid="plan-board-loading" />
+          <Loader variant="fullscreen" label={t("Loading tasks")} data-testid="plan-board-loading" />
         )}
         {error && !hasIndexPlans && !loading && (
           <div data-testid="plan-board-error" className="plan-fetch-state plan-fetch-error flex flex-col items-center gap-2 px-4 text-center text-sm">
-            <InlineErrorNotice error={error} operation="loading plans" />
+            <InlineErrorNotice error={error} operation={t("loading plans")} />
             <button type="button" data-testid="plan-board-retry" onClick={retryIndex}>Retry</button>
           </div>
         )}
@@ -546,7 +547,7 @@ export function PlanBoardView({
         )}
         {taskBoard.error && !taskBoard.data && selectedIndexPlan && !taskBoard.loading && (
           <div data-testid="plan-board-error" className="plan-fetch-state plan-fetch-error flex flex-col items-center gap-2 px-4 text-center text-sm">
-            <InlineErrorNotice error={taskBoard.error} operation="loading tasks" />
+            <InlineErrorNotice error={taskBoard.error} operation={t("loading tasks")} />
             <button type="button" data-testid="plan-board-retry" onClick={() => void taskBoard.refetch()}>Retry</button>
           </div>
         )}
@@ -572,7 +573,7 @@ export function PlanBoardView({
                     <SummaryBoardColumn
                       key={column.key}
                       columnKey={column.key}
-                      label={column.label}
+                      label={t(column.label)}
                       count={count}
                       items={page?.items ?? []}
                       expanded={doneExpanded}
@@ -601,17 +602,17 @@ export function PlanBoardView({
                     }}
                     aria-expanded={cancelledOpen}
                   >
-                    {counts?.cancelled} cancelled task{counts?.cancelled === 1 ? "" : "s"} hidden from board
+                    {tp("{count} cancelled task hidden from board", "{count} cancelled tasks hidden from board", counts?.cancelled ?? 0)}
                   </button>
                   {cancelledOpen && (
                     <div data-testid="plan-board-cancelled-panel" className="plan-board-cancelled-panel">
                       {(taskBoard.data.columns?.cancelled?.items ?? []).map((task) => (
                         <SummaryTaskCard key={task.id} task={task} planId={selectedIndexPlan.plan_id} tabs={tabs} onOpen={() => onOpenSummaryTask(task)} onDeleteTask={taskActions.onDeleteTask} />
                       ))}
-                      {taskBoard.loadingStatus("cancelled") && <Loader variant="compact" label="Loading cancelled tasks" />}
+                      {taskBoard.loadingStatus("cancelled") && <Loader variant="compact" label={t("Loading cancelled tasks")} />}
                       {taskBoard.errorForStatus("cancelled") && (
                         <div className="flex flex-col items-center gap-2 px-2 py-1">
-                          <InlineErrorNotice error={taskBoard.errorForStatus("cancelled")} operation="loading cancelled tasks" />
+                          <InlineErrorNotice error={taskBoard.errorForStatus("cancelled")} operation={t("loading cancelled tasks")} />
                           <button type="button" onClick={() => void taskBoard.loadNextPage("cancelled")}>Retry</button>
                         </div>
                       )}

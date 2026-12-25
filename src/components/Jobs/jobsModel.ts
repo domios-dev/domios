@@ -3,6 +3,7 @@ import type { CronJob } from "../../lib/types";
 import { ALL_JOBS_SCOPE, automationKey, type AutomationGraph, type AutomationIdentity } from "../Automation/types";
 import { blueprintTitle, type BlueprintScenarioJob } from "../Automation/scenarios";
 import { pipelineModel, type PipelineView } from "../Automation/pipelineModel";
+import { t } from "../../i18n";
 
 export interface BlueprintJob {
   pipeline: PipelineView;
@@ -42,9 +43,15 @@ export function isCronRunning(job: Pick<CronJob, "last_run">): boolean {
   return job.last_run?.status === "Running" || job.last_run?.status === "AwaitingOwnerPrompt";
 }
 
+export function cronStateCode(job: CronJob): "running" | "enabled" | "paused" {
+  if (isCronRunning(job)) return "running";
+  return job.enabled ? "enabled" : "paused";
+}
+
 export function cronState(job: CronJob): string {
-  if (isCronRunning(job)) return "Running";
-  return job.enabled ? "Enabled" : "Paused";
+  const code = cronStateCode(job);
+  if (code === "running") return t("Running");
+  return code === "enabled" ? t("Enabled") : t("Paused");
 }
 
 export function matchesJobsFilter(filter: JobsFilter, workspaceId: string, teamId: string | null | undefined): boolean {
@@ -58,8 +65,10 @@ export function mergeJobs(filter: JobsFilter, crons: readonly CronJob[], sentine
     ...crons.filter((job) => matchesJobsFilter(filter, job.workspace_id, job.team_id)).map((cron): MergedJob => ({
       kind: "cron",
       cron,
-      title: cron.role === "curator" ? `Curator rounds · ${(cron.team_id && teamNames.get(cron.team_id)) || cron.curator_team_name || cron.curator_plan_name || cron.task}` : cron.name,
-      active: cron.enabled || cronState(cron) === "Running",
+      title: cron.role === "curator"
+        ? t("Curator rounds · {name}", { name: (cron.team_id && teamNames.get(cron.team_id)) || cron.curator_team_name || cron.curator_plan_name || cron.task })
+        : cron.name,
+      active: cron.enabled || isCronRunning(cron),
       state: cronState(cron),
     })),
     ...blueprints.filter((job) => matchesJobsFilter(filter, job.identity.workspace_id, job.identity.team_id)).map((blueprint): MergedJob => ({
@@ -80,7 +89,7 @@ export function mergeJobs(filter: JobsFilter, crons: readonly CronJob[], sentine
 
 export function clearableJobs(jobs: readonly MergedJob[]): MergedJob[] {
   return jobs.filter((job) => job.kind === "cron"
-    ? !job.cron.protected && !job.cron.enabled && cronState(job.cron) !== "Running"
+    ? !job.cron.protected && !job.cron.enabled && !isCronRunning(job.cron)
     : ["stopped", "expired", "finished"].includes(job.state.toLowerCase()));
 }
 
@@ -102,24 +111,26 @@ export function jobsIndicator(jobs: { crons: readonly CronJob[]; sentinels: read
 }
 
 export function jobsAccessibleName({ count, running }: JobsIndicator): string {
-  if (count === 0) return "Jobs";
-  return running > 0 ? `Jobs, ${count}, ${running} running` : `Jobs, ${count}`;
+  if (count === 0) return t("Jobs");
+  return running > 0
+    ? t("Jobs, {count}, {running} running", { count, running })
+    : t("Jobs, {count}", { count });
 }
 
 export function canStopJob(job: MergedJob): boolean {
   if (job.kind === "blueprint") return job.state !== "stopped" && job.blueprint.stopAllowed;
   return job.kind === "cron"
-    ? cronState(job.cron) === "Running"
+    ? isCronRunning(job.cron)
     : ["active", "running", "finishing"].includes(job.state.toLowerCase()) && Boolean(job.sentinel.root?.stop.allowed);
 }
 
 export function jobStateLabel(state: string): string {
   const value = state.toLowerCase();
-  if (["running", "finishing"].includes(value)) return "running";
-  if (value === "active") return "active";
-  if (["stopped", "paused", "expired", "finished"].includes(value)) return "stopped";
-  if (value === "enabled") return "scheduled";
-  if (value === "awaitingownerprompt") return "waiting on you";
+  if (["running", "finishing"].includes(value)) return t("running");
+  if (value === "active") return t("active");
+  if (["stopped", "paused", "expired", "finished"].includes(value)) return t("stopped");
+  if (value === "enabled" || value === "scheduled") return t("scheduled");
+  if (value === "awaitingownerprompt" || value === "waiting on you") return t("waiting on you");
   return state;
 }
 
@@ -144,6 +155,7 @@ function boundTabIds(job: MergedJob): (string | null | undefined)[] {
 }
 
 export function tabJobState(job: MergedJob): TabJobState {
+  // i18n-ignore: TabJobState discriminant enum value
   if (job.kind === "cron" && job.cron.last_run?.status === "AwaitingOwnerPrompt") return "waiting on you";
   if (isJobRunning(job) || (job.kind !== "cron" && job.state.toLowerCase() === "active")) return "active";
   return (job.kind === "cron" && job.cron.enabled) || (job.kind === "blueprint" && job.state === "idle") ? "scheduled" : "stopped";
@@ -166,7 +178,7 @@ export function jobsForTab(jobs: readonly MergedJob[], tabId: string): TabJob[] 
 }
 
 export function tabJobAccessibleName(job: TabJob): string {
-  return `Job ${job.title}, ${jobStateLabel(job.state)}`;
+  return t("Job {title}, {state}", { title: job.title, state: jobStateLabel(job.state) });
 }
 
 export function jobWorkspace(job: MergedJob): string {

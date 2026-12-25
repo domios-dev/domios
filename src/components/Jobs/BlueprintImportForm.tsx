@@ -8,6 +8,7 @@ import { FormDialog } from "../shared/FormDialog";
 import { Segmented, type SegmentedOption } from "../shared/Segmented";
 import { UI_INPUT } from "../shared/design";
 import { BlueprintProjectList, type BlueprintProjectApi } from "./BlueprintProjectList";
+import { msg, t } from "../../i18n";
 
 export interface BlueprintCreator {
   id: string;
@@ -17,7 +18,7 @@ export interface BlueprintCreator {
 }
 
 type ImportSource = "file" | "repository";
-const IMPORT_SOURCES: SegmentedOption<ImportSource>[] = [{ value: "file", label: "From file" }, { value: "repository", label: "From repository" }];
+const IMPORT_SOURCES: SegmentedOption<ImportSource>[] = [{ value: "file", label: msg("From file") }, { value: "repository", label: msg("From repository") }];
 
 /** One plain section of the dialog: a quiet label, the control, and a line of help under it. */
 function Section({ label, labelFor, help, children }: { label: string; labelFor?: string; help?: ReactNode; children: ReactNode }) {
@@ -65,7 +66,7 @@ export function BlueprintImportForm({ creators, onCreated, onCancel, api = bluep
     if (!file) return;
     setBusy(true);
     try {
-      if (file.size > 256 * 1024) throw new Error("Blueprint recipe exceeds 256 KiB");
+      if (file.size > 256 * 1024) throw new Error(t("Blueprint recipe exceeds 256 KiB"));
       const raw = await file.text();
       const parsed = parseBlueprintRecipe(raw);
       setRecipe(parsed);
@@ -91,19 +92,19 @@ export function BlueprintImportForm({ creators, onCreated, onCancel, api = bluep
       <h2 id={title} className="font-semibold">Import Blueprint</h2>
       <p id={description} className="text-sm text-[var(--ct-muted-fg)]">It arrives stopped, so you can review it before it runs.</p>
     </header>
-    <Segmented<ImportSource> aria-label="Import from" className="self-start" value={from} options={IMPORT_SOURCES} onChange={setFrom} />
+    <Segmented<ImportSource> aria-label={t("Import from")} className="self-start" value={from} options={IMPORT_SOURCES.map((opt) => ({ ...opt, label: t(opt.label) }))} onChange={setFrom} />
     {from === "repository"
-      ? <Section label="Source" help="Blueprints found in this scope's repositories. Open one to read it.">
+      ? <Section label={t("Source")} help={t("Blueprints found in this scope's repositories. Open one to read it.")}>
         <BlueprintProjectList embedded workspaceIds={workspaceIds} workspaceName={workspaceName} api={repositoryApi} />
       </Section>
       : <>
-        <Section label="Source" labelFor={`${prefix}-file`} help="A YAML or JSON recipe, up to 256 KiB. Domios checks it when you import.">
-          <FileChooser id={`${prefix}-file`} prompt="Drop a Blueprint YAML or choose a file…" accept=".yaml,.yml,.json,application/yaml,application/json,text/yaml"
+        <Section label={t("Source")} labelFor={`${prefix}-file`} help={t("A YAML or JSON recipe, up to 256 KiB. Domios checks it when you import.")}>
+          <FileChooser id={`${prefix}-file`} prompt={t("Drop a Blueprint YAML or choose a file…")} accept=".yaml,.yml,.json,application/yaml,application/json,text/yaml"
             disabled={busy} onFile={(file) => void read(file)} />
         </Section>
-        <Section label="Destination" help={kinds.length ? "The Blueprint is created there, as a tab that already lives there." : "Open a tab in General, a workspace or a Team to import into it."}>
+        <Section label={t("Destination")} help={kinds.length ? t("The Blueprint is created there, as a tab that already lives there.") : t("Open a tab in General, a workspace or a Team to import into it.")}>
           <DestinationPicker kinds={kinds} workspaces={[...workspaces.filter((workspace) => workspace.protected), ...offered.workspaces]} teams={offered.teams}
-            placeholder={kinds.length ? "Choose a destination" : "No tab to import from"} disabled={busy || kinds.length === 0}
+            placeholder={kinds.length ? t("Choose a destination") : t("No tab to import from")} disabled={busy || kinds.length === 0}
             value={destination} onChange={(next) => setCaller(creatorIn(next)?.id ?? "")} />
         </Section>
         {inputs.map(([key, input]) => <Section key={key} label={key} labelFor={`${prefix}-${key}`} help={input.description}>
@@ -111,7 +112,7 @@ export function BlueprintImportForm({ creators, onCreated, onCancel, api = bluep
             onChange={(event) => { const value = event.currentTarget.value; setBindings((current) => ({ ...current, [key]: value })); }} />
         </Section>)}
       </>}
-    {error && <InlineErrorNotice error={error} operation="importing this Blueprint" role="alert" />}
+    {error && <InlineErrorNotice error={error} operation={t("importing this Blueprint")} role="alert" />}
     <footer className="flex justify-end gap-2 pt-1">
       <Button size="sm" disabled={busy} onClick={onCancel}>Cancel</Button>
       {from === "file" && <Button size="sm" variant="primary" type="submit" loading={busy} disabled={!valid}>Import</Button>}

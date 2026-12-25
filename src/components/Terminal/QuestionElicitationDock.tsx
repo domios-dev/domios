@@ -11,6 +11,7 @@ import {
   answersOnClick, answerWithText, isAnswered, nextQuestion, numberedOption, optionDetail, questionAnswerPayload, questionDraft, questionPlaceholder,
   removeCustom, setSecret, toggleAnswer, type OpenQuestion, type QuestionDrafts,
 } from "./questionAnswerModel";
+import { t } from "../../i18n";
 
 type QuestionsElicitation = Extract<PromptElicitation, { mode: "questions" }>;
 export type RespondPrompt = (value: string, options?: { typed?: boolean }) => Promise<unknown>;
@@ -187,7 +188,7 @@ export function QuestionElicitationDock({ elicitation, tabId, active, onRespond 
                 <button
                   key={`own:${text}`}
                   type="button"
-                  aria-label={`Remove your answer: ${text}`}
+                  aria-label={t("Remove your answer: {text}", { text })}
                   disabled={busy}
                   onClick={() => setDrafts((previous) => removeCustom(previous, question, text))}
                   className="inline-flex max-w-full items-center gap-1.5 rounded border px-2.5 py-1 text-left text-xs"

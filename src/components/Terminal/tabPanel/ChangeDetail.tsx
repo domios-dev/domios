@@ -14,6 +14,7 @@ import { ChangeFileView } from "./ChangeFileView";
 import { ChangeFullscreen } from "./ChangeFullscreen";
 import { useTabPanelNavigation } from "./tabPanelNavigation";
 import { BackBar, ChangeBar, ChatAction, CountPair, FileActionsMenu, IconAction, PanelPage, StatusGlyph, copyText } from "./PanelParts";
+import { t } from "../../../i18n";
 
 /** Adds one diff capsule holding the recorded change and the file's current location while it still exists. */
 export function askAboutChange(tabId: string, file: RecordedFileChange, path: string, cwd?: string | null, current = file) {
@@ -53,46 +54,46 @@ export function ChangeDetail({ tabId, file, currentFile, turns, path, cwd, displ
   const event = useMemo<ToolEvent>(() => ({ id: file.path, phase: "result", status: "success", kind: "edit", summary: file.path,
     fileDiffs: diffs, message: { id: file.path, type: "tool_result", content: "" } }), [file.path, diffs]);
   const recordedDiffs = useMemo(() => <FileDiffCards event={event} initiallyExpanded rawCommand={false} renderHunkActions={(_diff, hunk) => <ChatAction compact text="Add to chat"
-    label={`Add hunk ${hunkHeader(hunk)} to chat`} onClick={() => insertIntoComposer(tabId, { kind: "diff", label: diffCapsuleLabel(path, hunkCounts(hunk)), content: hunkReference(path, hunk) })} />} />, [event, tabId, path]);
+    label={t("Add hunk {hunkHeader} to chat", { hunkHeader: hunkHeader(hunk) })} onClick={() => insertIntoComposer(tabId, { kind: "diff", label: diffCapsuleLabel(path, hunkCounts(hunk)), content: hunkReference(path, hunk) })} />} />, [event, tabId, path]);
   const hasHunks = file.diffs.some((diff) => diff.hunks.length > 0);
   const missingTurn = reveal?.tabId === tabId && file.turnIds.includes(reveal.messageId) && (reveal.outcome === "missing" || reveal.outcome === "no_chat");
   const content = view === "file"
     ? <ChangeFileView tabId={tabId} target={target} deleted={deleted} fullscreenRequest={fullscreenRequest} onDiff={() => changeView("diff")} />
-    : <ChangeFullscreen path={path} open={fullscreen} onClose={closeFullscreen}><section aria-label={`Recorded edits for ${file.path}`}>
+    : <ChangeFullscreen path={path} open={fullscreen} onClose={closeFullscreen}><section aria-label={t("Recorded edits for {path}", { path: file.path })}>
       <div className="tab-panel__summary">
         <StatusGlyph kind={file.kind} />
-        <span>{CHANGE_STATUS[file.kind].label}</span>
+        <span>{t(CHANGE_STATUS[file.kind].label)}</span>
         <CountPair additions={file.additions} deletions={file.deletions} />
         <ChangeBar additions={file.additions} deletions={file.deletions} />
         <span className="tab-panel__turns" role="group" aria-label="Source turns">
           {file.turnIds.map((turnId) => {
             const number = turnNumber(turns, turnId);
-            return <button key={turnId} type="button" className="ct-small-pill tab-panel__turn" aria-label={file.turnIds.length > 1 ? `Jump to turn ${number ?? ""}`.trim() : "Jump to turn"}
-              title="Show this turn in chat" onClick={() => jump(turnId)}>{number ? `Turn ${number}` : "Turn"}</button>;
+            return <button key={turnId} type="button" className="ct-small-pill tab-panel__turn" aria-label={file.turnIds.length > 1 && number ? t("Jump to turn {number}", { number }) : t("Jump to turn")}
+              title="Show this turn in chat" onClick={() => jump(turnId)}>{number ? t("Turn {number}", { number }) : t("Turn")}</button>;
           })}
         </span>
       </div>
-      {!target && <p className="tab-panel__note"><Info size={13} aria-hidden />The tab's working directory is unknown, so this relative path cannot be opened.</p>}
-      {deleted && <p className="tab-panel__note"><Info size={13} aria-hidden />This file was deleted. Its recorded edits stay below.</p>}
-      {currentFile.movePath && <p className="tab-panel__note"><Info size={13} aria-hidden />Moved to {currentFile.movePath}; file actions open the new location.</p>}
-      {file.binary && <p className="tab-panel__note"><Info size={13} aria-hidden />Binary file: no text diff. Open the file to inspect it.</p>}
-      {file.truncated && <p className="tab-panel__note"><Info size={13} aria-hidden />The recorded diff is truncated. Open the file or jump to its turn for the rest.</p>}
-      {!file.binary && !hasHunks && <p className="tab-panel__note"><Info size={13} aria-hidden />No text hunks were recorded for this edit.</p>}
+      {!target && <p className="tab-panel__note"><Info size={13} aria-hidden />{t("The tab's working directory is unknown, so this relative path cannot be opened.")}</p>}
+      {deleted && <p className="tab-panel__note"><Info size={13} aria-hidden />{t("This file was deleted. Its recorded edits stay below.")}</p>}
+      {currentFile.movePath && <p className="tab-panel__note"><Info size={13} aria-hidden />{t("Moved to {path}; file actions open the new location.", { path: currentFile.movePath })}</p>}
+      {file.binary && <p className="tab-panel__note"><Info size={13} aria-hidden />{t("Binary file: no text diff. Open the file to inspect it.")}</p>}
+      {file.truncated && <p className="tab-panel__note"><Info size={13} aria-hidden />{t("The recorded diff is truncated. Open the file or jump to its turn for the rest.")}</p>}
+      {!file.binary && !hasHunks && <p className="tab-panel__note"><Info size={13} aria-hidden />{t("No text hunks were recorded for this edit.")}</p>}
       {error && <InlineErrorNotice error={error} operation="reading this change" blocking />}
-      {missingTurn && <p role="status" className="tab-panel__note"><Info size={13} aria-hidden />This turn is outside the loaded chat history. Load older messages in chat to find it.</p>}
+      {missingTurn && <p role="status" className="tab-panel__note"><Info size={13} aria-hidden />{t("This turn is outside the loaded chat history. Load older messages in chat to find it.")}</p>}
       {hasHunks && <div className="tab-panel__diffs">
         {recordedDiffs}
       </div>}
     </section></ChangeFullscreen>;
   return <PanelPage onBack={onBack} bar={<BackBar path={path} onBack={onBack} actions={<>
-    <Segmented aria-label="Change view" value={view} height={26} options={[{ value: "diff", label: "Diff" }, { value: "file", label: "File" }]}
+    <Segmented aria-label={t("Change view")} value={view} height={26} options={[{ value: "diff", label: t("Diff") }, { value: "file", label: t("File") }]}
       onChange={changeView} />
-    <IconAction label="Fullscreen" icon={Maximize2} disabled={view === "file" && (!target || deleted)} onClick={() => view === "file" ? setFullscreenRequest((value) => value + 1) : setFullscreen(true)} />
-    <ChatAction label={`Ask about the change to ${path}`} text="Ask" onClick={() => askAboutChange(tabId, file, path, cwd, currentFile)} />
+    <IconAction label={t("Fullscreen")} icon={Maximize2} disabled={view === "file" && (!target || deleted)} onClick={() => view === "file" ? setFullscreenRequest((value) => value + 1) : setFullscreen(true)} />
+    <ChatAction label={t("Ask about the change to {path}", { path })} text={t("Ask")} onClick={() => askAboutChange(tabId, file, path, cwd, currentFile)} />
     <FileActionsMenu items={[
-      { label: "Open file", icon: <ExternalLink size={14} />, disabled: IS_WEB || !target || deleted, title: IS_WEB ? "Opening files in the OS is available only in the desktop app" : undefined, onClick: () => perform("open_folder") },
-      { label: "Show in Explorer/Finder", icon: <FolderOpen size={14} />, disabled: IS_WEB || !target || deleted, title: IS_WEB ? "Opening files in the OS is available only in the desktop app" : undefined, onClick: () => perform("reveal_file") },
-      { label: "Copy diff", icon: <ClipboardCopy size={14} />, disabled: !hasHunks, onClick: () => void copyText(unifiedDiffText({ ...file, diffs })).catch(() => {}) },
+      { label: t("Open file"), icon: <ExternalLink size={14} />, disabled: IS_WEB || !target || deleted, title: IS_WEB ? t("Opening files in the OS is available only in the desktop app") : undefined, onClick: () => perform("open_folder") },
+      { label: t("Show in Explorer/Finder"), icon: <FolderOpen size={14} />, disabled: IS_WEB || !target || deleted, title: IS_WEB ? t("Opening files in the OS is available only in the desktop app") : undefined, onClick: () => perform("reveal_file") },
+      { label: t("Copy diff"), icon: <ClipboardCopy size={14} />, disabled: !hasHunks, onClick: () => void copyText(unifiedDiffText({ ...file, diffs })).catch(() => {}) },
     ]} />
   </>} />}>
     {error && view === "file" && <InlineErrorNotice error={error} operation="reading this change" blocking />}

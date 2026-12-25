@@ -9,6 +9,7 @@ import { useAttachedAutomationSnapshot } from "../Automation/useAutomationGraph"
 import { TeamUnit, type TeamUnitProps } from "../Sidebar/TeamUnit";
 import { blueprintJobs, isJobRunning, jobStateLabel, mergeJobs, type MergedJob } from "./jobsModel";
 import { requestOpenJob } from "./openJobEvent";
+import { t } from "../../i18n";
 
 interface SentinelSource {
   sentinelScope?: AutomationScope;
@@ -22,7 +23,7 @@ function jobRow(entry: MergedJob, scope: AutomationScope, onOpenSentinel: (scena
   if (entry.kind === "blueprint") {
     const blueprint = entry.blueprint.pipeline;
     return <div key={`blueprint:${blueprint.id}`} className="sidebar-team-cron-row">
-      <button type="button" className="sidebar-team-cron-main" data-testid="sidebar-blueprint-job" aria-label={`Blueprint ${blueprint.name}, ${jobStateLabel(blueprint.state)}`} title={blueprint.name} onClick={() => requestOpenJob({ workspaceId: scope.workspace_id, target: { teamId: scope.team_id, blueprintId: blueprint.id } })}>
+      <button type="button" className="sidebar-team-cron-main" data-testid="sidebar-blueprint-job" aria-label={t("Blueprint {name}, {state}", { name: blueprint.name, state: jobStateLabel(blueprint.state) })} title={blueprint.name} onClick={() => requestOpenJob({ workspaceId: scope.workspace_id, target: { teamId: scope.team_id, blueprintId: blueprint.id } })}>
         <Workflow size={11} aria-hidden="true" />
         <span className="sidebar-team-cron-name">{blueprint.name}</span>
         <span className="sidebar-team-cron-state">{jobStateLabel(blueprint.state)}</span>

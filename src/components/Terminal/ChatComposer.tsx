@@ -89,13 +89,14 @@ import { useTabUnloadPin } from "../../hooks/terminal/tabUnloadPins";
 import { isComposerDraftOverLimit } from "./composerMessageLimit";
 import { useComposerMessageLimit } from "./useComposerMessageLimit";
 import { recordComposerBeforeInput, recordComposerIgnoredKey, recordComposerPaint, recordComposerRender } from "./composerPerf";
+import { t } from "../../i18n";
 const VOICE_TRANSCRIBE_ERROR = "Voice transcription failed";
 
 const NO_SUGGESTIONS: SlashCommandSuggestion[] = [];
 
 export function composerHint(hasCommands: boolean, phone: boolean): string {
-  if (phone) return hasCommands ? "Ask anything, @ mention, / actions" : "Ask anything, @ mention";
-  return hasCommands ? "Ask anything, @ to mention, / for actions" : "Ask anything, @ to mention";
+  if (phone) return hasCommands ? t("Ask anything, @ mention, / actions") : t("Ask anything, @ mention");
+  return hasCommands ? t("Ask anything, @ to mention, / for actions") : t("Ask anything, @ to mention");
 }
 
 function ChatComposerImpl({
@@ -910,7 +911,7 @@ function ChatComposerImpl({
           data-testid="chat-composer"
           data-tab-id={tabId}
           data-dictating={dictation.phase === "listening" ? "true" : undefined}
-          aria-label="Message composer"
+          aria-label={t("Message composer")}
           aria-describedby={promptSuggestion.offered ? suggestionDescId : undefined}
           readOnly={liveLocked}
           aria-invalid={composerInvalid}
@@ -1077,7 +1078,7 @@ function ChatComposerImpl({
             ?? (promptSuggestion.offered
               ? ""
               : pendingPrompt
-                ? openQuestion.placeholder ?? "Answer the request above to continue."
+                ? openQuestion.placeholder ?? t("Answer the request above to continue.")
                 : idlePlaceholder ?? composerHint(commands.length > 0, composerDevice === "phone"))}
           enterKeyHint={composerDevice === "phone" ? "enter" : "send"}
           style={{

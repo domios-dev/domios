@@ -5,6 +5,7 @@ import {
   type ButtonHTMLAttributes,
   type CSSProperties,
 } from "react";
+import { t } from "../../i18n";
 
 export interface LiquidToggleProps
   extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "onChange"> {
@@ -128,8 +129,8 @@ export function LiquidFlip(props: LiquidToggleProps) {
         style={chipStyle}
         onAnimationEnd={finishTravel}
       />
-      <span className="ct-liquid-flip__word" data-active={!checked}>off</span>
-      <span className="ct-liquid-flip__word" data-active={checked}>on</span>
+      <span className="ct-liquid-flip__word" data-active={!checked}>{t("off", undefined, "toggle")}</span>
+      <span className="ct-liquid-flip__word" data-active={checked}>{t("on", undefined, "toggle")}</span>
     </button>
   );
 }

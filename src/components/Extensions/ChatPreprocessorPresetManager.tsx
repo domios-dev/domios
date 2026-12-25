@@ -13,13 +13,14 @@ import {
   type PreprocessorPreset,
   type PreprocessorPresetState,
 } from "./chatPreprocessorPresetApi";
+import { t, msg } from "../../i18n";
 
 const SYSTEM_PRESETS: PreprocessorPreset[] = [
   {
     id: "mem-recall",
     name: "Memory recall",
     kind: "mem-recall",
-    description: "Search Domios memory and attach compact similar facts.",
+    description: msg("Search Domios memory and attach compact similar facts."),
     system: true,
     config: { k: 3, position: "prepend" },
   },
@@ -262,7 +263,7 @@ export function ChatPreprocessorPresetManager({ pluginId }: { pluginId: string }
                       whiteSpace: "nowrap",
                     }}
                   >
-                    {p.name || "Untitled"}
+                    {p.name || t("Untitled")}
                   </span>
                   {isActive && (
                     <span
@@ -306,7 +307,7 @@ export function ChatPreprocessorPresetManager({ pluginId }: { pluginId: string }
                 </div>
               )}
 
-              <Field label="Name">
+              <Field label={t("Name")}>
                 <input
                   data-testid="ppre-name"
                   value={selected.name}
@@ -317,7 +318,7 @@ export function ChatPreprocessorPresetManager({ pluginId }: { pluginId: string }
                 />
               </Field>
 
-              <Field label="Kind">
+              <Field label={t("Kind")}>
                 <select
                   data-testid="ppre-kind"
                   value={selected.kind ?? "template"}
@@ -330,7 +331,7 @@ export function ChatPreprocessorPresetManager({ pluginId }: { pluginId: string }
                 </select>
               </Field>
 
-              <Field label="Description">
+              <Field label={t("Description")}>
                 <input
                   data-testid="ppre-description"
                   value={selected.description ?? ""}
@@ -345,7 +346,7 @@ export function ChatPreprocessorPresetManager({ pluginId }: { pluginId: string }
                 />
               </Field>
 
-              <Field label="Template">
+              <Field label={t("Template")}>
                 <textarea
                   data-testid="ppre-template"
                   value={selected.template ?? "{{text}}"}
@@ -367,7 +368,7 @@ export function ChatPreprocessorPresetManager({ pluginId }: { pluginId: string }
                 />
               </Field>
 
-              <Field label={configError ? "Config (invalid JSON)" : "Config (JSON)"}>
+              <Field label={configError ? t("Config (invalid JSON)") : t("Config (JSON)")}>
                 <textarea
                   data-testid="ppre-params"
                   value={configText}
@@ -397,7 +398,7 @@ export function ChatPreprocessorPresetManager({ pluginId }: { pluginId: string }
                   style={{ ...primaryBtn, cursor: "pointer" }}
                   title="Make this the active preset"
                 >
-                  {selected.id === state.activePreset ? "Active" : "Set active"}
+                  {selected.id === state.activePreset ? t("Active") : t("Set active")}
                 </button>
                 <button
                   type="button"

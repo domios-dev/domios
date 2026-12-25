@@ -13,6 +13,7 @@ import { invalidatePluginBubble, subscribePluginBubble, type BubbleData } from "
 
 import { ensurePluginSnapshot, usePluginSnapshotStore } from "../../lib/pluginSnapshotStore";
 import { supportsPluginBubble } from "../../lib/pluginBubbleModel";
+import { t } from "../../i18n";
 
 export type ReceiverTargetMarkSurface = "composer" | "header";
 
@@ -49,7 +50,7 @@ function ReceiverTargetMarkButton({ entry, tabId, surface, supportsBubble }: {
   const trigger = useRef<HTMLButtonElement>(null);
   const ctx = useMemo(() => ({ tabId }), [tabId]);
   const close = useCallback(() => { setOpen(false); setPinned(false); }, []);
-  const receiverName = entry.pluginId || "Unknown receiver";
+  const receiverName = entry.pluginId || t("Unknown receiver");
   useEffect(() => {
     setBubble(null);
     if (!supportsBubble) return;
@@ -68,7 +69,7 @@ function ReceiverTargetMarkButton({ entry, tabId, surface, supportsBubble }: {
         type="button"
         data-testid={`receiver-target-mark-button-${surface}-${entry.pluginId}`}
         data-receiver-plugin-id={entry.pluginId}
-        aria-label={metric ? `Show ${receiverName} receiver status (${metric})` : `Show ${receiverName} receiver status`}
+        aria-label={metric ? t("Show {receiver} receiver status ({metric})", { receiver: receiverName, metric }) : t("Show {receiver} receiver status", { receiver: receiverName })}
         title={bubble?.tooltip ?? undefined}
         aria-haspopup="dialog"
         aria-expanded={open}
@@ -80,7 +81,7 @@ function ReceiverTargetMarkButton({ entry, tabId, surface, supportsBubble }: {
         <PluginIcon plugin={{ id: entry.pluginId, icon_svg: entry.iconSvg, icon_color: entry.iconColor }} size={16} />
         {metric && <span className="text-[11px] font-medium leading-none tabular-nums" style={{ color: "var(--ct-fg)" }}>{metric}</span>}
         {(bubble?.tone === "warn" || bubble?.tone === "danger") && (
-          <span role="status" aria-label={bubble.tooltip ?? "Receiver needs attention"} className="absolute right-0 top-0 h-1.5 w-1.5 rounded-full" style={{ background: "var(--ct-err, #ef4444)", boxShadow: "0 0 0 2px var(--ct-bg-elev)" }} />
+          <span role="status" aria-label={bubble.tooltip ?? t("Receiver needs attention")} className="absolute right-0 top-0 h-1.5 w-1.5 rounded-full" style={{ background: "var(--ct-err, #ef4444)", boxShadow: "0 0 0 2px var(--ct-bg-elev)" }} />
         )}
       </button>
       {open && <GlancePopover
@@ -96,7 +97,7 @@ function ReceiverTargetMarkButton({ entry, tabId, surface, supportsBubble }: {
           <button type="button" disabled={detaching} onClick={() => {
             setDetaching(true);
             void runPluginTabMenuItem(entry, tabId).then(close).catch((failure) => setError(String(failure))).finally(() => setDetaching(false));
-          }} className="text-xs" style={{ color: "var(--ct-muted)" }}>Detach {receiverName} receiver from this tab</button>
+          }} className="text-xs" style={{ color: "var(--ct-muted)" }}>{t("Detach {receiver} receiver from this tab", { receiver: receiverName })}</button>
         </div>}
       />}
     </>

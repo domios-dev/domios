@@ -8,6 +8,7 @@ import {
   toggleRecipient,
 } from "../../lib/pushChannels";
 import { SettingsSection, SwitchTile } from "./shared";
+import { t } from "../../i18n";
 
 /**
  * One channel's own settings surface, which answers WHO and never a second
@@ -33,13 +34,13 @@ export function ChannelAudience({
   const selected = channelRecipients(config, channel.id);
 
   return (
-    <SettingsSection title={`Who ${channel.label} writes to`}>
+    <SettingsSection title={t("Who {label} writes to", { label: channel.label })}>
       <div
         className="flex flex-col gap-2"
         data-testid="settings-channel-audience"
         data-channel={channel.id}
         role="group"
-        aria-label={`${channel.label} recipients`}
+        aria-label={t("{label} recipients", { label: channel.label })}
       >
         {offered.map((id) => (
           <SwitchTile

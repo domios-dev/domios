@@ -1,6 +1,7 @@
 import type { CSSProperties } from "react";
 import { getAgentDescriptor } from "../../../lib/agentDescriptorCache";
 import type { MissionAgent } from "./types";
+import { t } from "@codeterm/chat-core";
 
 interface AgentAvatarProps {
   agent: MissionAgent;
@@ -22,7 +23,7 @@ export function AgentAvatar({ agent, showName, onClick }: AgentAvatarProps) {
         data-provider-color={providerColor ? "" : undefined}
         style={providerColor ? ({ "--mc-provider-color": providerColor } as CSSProperties) : undefined}
         data-mc-interactive={onClick ? "true" : undefined}
-        title={onClick ? `${agent.name} (${agent.provider}) — open tab` : `${agent.name} (${agent.provider})`}
+        title={onClick ? t("{name} ({provider}) — open tab", { name: agent.name, provider: agent.provider }) : `${agent.name} (${agent.provider})`}
         data-testid={`avatar-${agent.id}`}
         role={onClick ? "button" : undefined}
         tabIndex={onClick ? 0 : undefined}

@@ -1259,6 +1259,15 @@ button {
 .plan-view-modes::-webkit-scrollbar {
   display: none;
 }
+@media (max-width: 640px) {
+  .plan-view-modes {
+    flex-wrap: wrap;
+    height: auto;
+    row-gap: 6px;
+    overflow-x: visible;
+    overflow-y: visible;
+  }
+}
 .plan-view-modes__group-slot {
   display: inline-flex;
   flex-shrink: 0;
@@ -1658,7 +1667,9 @@ button {
 
 .ct-liquid-flip {
   position: relative;
-  display: inline-flex;
+  display: inline-grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: center;
   overflow: hidden;
   padding: 3px;
   border: 0;
@@ -1699,6 +1710,8 @@ button {
   z-index: 1;
   padding: 0.2rem 0.55rem;
   color: var(--ct-muted);
+  text-align: center;
+  white-space: nowrap;
   transition: color var(--ct-duration-liquid-hover) var(--ct-ease-liquid-settle);
 }
 .ct-liquid-flip__word[data-active="true"] { color: var(--ct-fg); }

@@ -1,9 +1,20 @@
+import { t } from "@codeterm/chat-core";
 import type { CodetermInvocation } from "./recognize";
 import { decodeCliMessageText } from "./messageText";
 import { describePluginAction, type PluginNameResolver } from "./pluginAction";
 
+export type CardStatusKind =
+  | "pending"
+  | "submit_unconfirmed"
+  | "sent"
+  | "delivered"
+  | "failed"
+  | "interrupted"
+  | "unresolved";
+
 export interface CardStatus {
   ok: boolean;
+  kind?: CardStatusKind;
   label: string;
   pending?: boolean;
   detail?: string;
@@ -64,9 +75,9 @@ function strFlag(inv: CodetermInvocation, key: string): string | undefined {
 }
 
 function firstMatch(re: RegExp, ...texts: Array<string | undefined>): string | undefined {
-  for (const t of texts) {
-    if (!t) continue;
-    const m = t.match(re);
+  for (const text of texts) {
+    if (!text) continue;
+    const m = text.match(re);
     if (m) return m[0];
   }
   return undefined;
@@ -375,11 +386,11 @@ function describeInvocation(inv: CodetermInvocation, result?: string, resolve?: 
   }
   if (path === "tab get-text") {
     const tab = targetTab(inv, resolve);
-    return { lead: "tab get-text", object: tab, chips: [resultCount(result, "lines", true)].filter((v): v is string => Boolean(v)), fields: [{ label: "source", value: tab }] };
+    return { lead: "tab get-text", object: tab, chips: [resultCount(result, "lines", true)].filter((v): v is string => Boolean(v)), fields: [{ label: t("source"), value: tab }] };
   }
   if (path === "tab new") {
     const command = flagText(inv, "cmd");
-    return { lead: "tab new", object: commandObject(command) ?? "new tab", chips: ["new tab"], fields: command ? [{ label: "command", value: command }] : undefined };
+    return { lead: "tab new", object: commandObject(command) ?? "new tab", chips: ["new tab"], fields: command ? [{ label: t("command"), value: command }] : undefined };
   }
   if (path === "tab list") {
     const json = inv.flags.json === true;
@@ -406,7 +417,7 @@ function describeInvocation(inv: CodetermInvocation, result?: string, resolve?: 
     return { lead: path, object: firstMeaningful(inv) ?? flagText(inv, "name") ?? "workspace", chips: [] };
   }
   if (path === "plan create") {
-    return { lead: "plan", object: flagText(inv, "title") ?? "New plan", chips: [], fields: [{ label: "title", value: flagText(inv, "title") ?? "New plan" }] };
+    return { lead: "plan", object: flagText(inv, "title") ?? "New plan", chips: [], fields: [{ label: t("title"), value: flagText(inv, "title") ?? "New plan" }] };
   }
   if (path === "plan goal set") {
     const plan = firstRef(PLAN_RE, inv, result) ?? "plan";
@@ -421,9 +432,9 @@ function describeInvocation(inv: CodetermInvocation, result?: string, resolve?: 
     const model = flagText(inv, "model");
     const chips = [model, task?.key, task?.status, action === "close" ? "done" : undefined].filter((value): value is string => Boolean(value));
     const fields = [
-      ...(task?.key ? [{ label: "key", value: task.key }] : []),
-      ...(task?.status ? [{ label: "status", value: task.status }] : []),
-      ...(model ? [{ label: "model", value: model }] : []),
+      ...(task?.key ? [{ label: t("key"), value: task.key }] : []),
+      ...(task?.status ? [{ label: t("status"), value: task.status }] : []),
+      ...(model ? [{ label: t("model"), value: model }] : []),
     ];
     const requestedName = action === "add" || action === "update" ? nonBlank(flagText(inv, "name")) : undefined;
     return {
@@ -451,7 +462,7 @@ function describeInvocation(inv: CodetermInvocation, result?: string, resolve?: 
     const isLink = inv.path[1] === "link";
     const from = flagText(inv, "spec-section");
     const to = flagText(inv, "plan-section");
-    return { lead: isLink ? "link" : isSection ? "spec §" : "spec", object: isLink && (from || to) ? `${from ?? "spec"} → ${to ?? "plan"}` : safeObject(flagText(inv, "title", "name"), isLink ? "spec to plan" : isSection ? "Section" : "Spec"), chips: spec && !SPEC_RE.test(spec) ? [spec] : [], detail: flagText(inv, "body", "body-file"), fields: isLink ? [{ label: "from", value: from ?? "spec" }, { label: "to", value: to ?? "plan" }] : undefined };
+    return { lead: isLink ? "link" : isSection ? "spec §" : "spec", object: isLink && (from || to) ? `${from ?? "spec"} → ${to ?? "plan"}` : safeObject(flagText(inv, "title", "name"), isLink ? "spec to plan" : isSection ? "Section" : "Spec"), chips: spec && !SPEC_RE.test(spec) ? [spec] : [], detail: flagText(inv, "body", "body-file"), fields: isLink ? [{ label: t("from"), value: from ?? "spec" }, { label: t("to"), value: to ?? "plan" }] : undefined };
   }
   if (inv.path[0] === "mem") {
     const memory = firstRef(MEMORY_RE, inv, result);
@@ -474,13 +485,13 @@ function describeInvocation(inv: CodetermInvocation, result?: string, resolve?: 
       };
     }
     const object = action === "spawn" ? [role, provider].filter(Boolean).join(" · ") : action === "list" ? resultCount(result, "live") ?? "roster" : firstRef(TASK_RE, inv, result) ?? flagText(inv, "status") ?? provider;
-    return { lead, object, chips: [flagText(inv, "model", "status")].filter((v): v is string => Boolean(v)), detail: flagText(inv, "task", "sha"), fields: action === "spawn" ? [{ label: "provider", value: provider ?? "default" }, { label: "model", value: flagText(inv, "model") ?? "default" }, { label: "role", value: role ?? "Worker" }] : undefined };
+    return { lead, object, chips: [flagText(inv, "model", "status")].filter((v): v is string => Boolean(v)), detail: flagText(inv, "task", "sha"), fields: action === "spawn" ? [{ label: t("provider"), value: provider ?? "default" }, { label: t("model"), value: flagText(inv, "model") ?? "default" }, { label: t("role"), value: role ?? "Worker" }] : undefined };
   }
   if (path === "mesh peers") {
     return { lead: "peers", object: resultCount(result, "online") ?? "mesh peers", chips: [] };
   }
   if (path === "cron create") {
-    return { lead: "cron", object: flagText(inv, "schedule") ?? "scheduled", chips: ["active"], fields: [{ label: "schedule", value: flagText(inv, "schedule") ?? "—" }, { label: "task", value: flagText(inv, "task") ?? firstMeaningful(inv) ?? "—" }] };
+    return { lead: "cron", object: flagText(inv, "schedule") ?? "scheduled", chips: ["active"], fields: [{ label: t("schedule"), value: flagText(inv, "schedule") ?? "—" }, { label: t("task"), value: flagText(inv, "task") ?? firstMeaningful(inv) ?? "—" }] };
   }
   if (path === "cron list") {
     return { lead: "crons", object: resultCount(result, "scheduled") ?? "scheduled jobs", chips: [] };
@@ -536,7 +547,7 @@ function tab(inv: CodetermInvocation, resolve?: TabNameResolver): string {
 }
 
 function sentTitle(inv: CodetermInvocation, resolve?: TabNameResolver): string {
-  return `Sent to ${parseSend(inv, undefined, resolve).recipient}`;
+  return t("Sent to {recipient}", { recipient: parseSend(inv, undefined, resolve).recipient });
 }
 
 function deliveredStatus(result?: string): CardStatus | undefined {
@@ -547,38 +558,38 @@ function deliveredStatus(result?: string): CardStatus | undefined {
     const delivery = parsed?.delivery ?? parsed?.status;
     if (parsed?.ok === false || parsed?.failed?.length || parsed?.error) {
       const error = parsed?.error;
-      return { ok: false, label: "failed", detail: typeof error === "string" ? error : typeof error?.message === "string" ? error.message : undefined };
+      return { ok: false, kind: "failed", label: t("failed"), detail: typeof error === "string" ? error : typeof error?.message === "string" ? error.message : undefined };
     }
-    if (delivery === "submit_unconfirmed") return { ok: false, label: "submit_unconfirmed", pending: true };
-    if (delivery === "interrupted") return { ok: false, label: "interrupted" };
-    if (delivery === "unresolved") return { ok: false, label: "unresolved" };
+    if (delivery === "submit_unconfirmed") return { ok: false, kind: "submit_unconfirmed", label: "submit_unconfirmed", pending: true };
+    if (delivery === "interrupted") return { ok: false, kind: "interrupted", label: t("interrupted") };
+    if (delivery === "unresolved") return { ok: false, kind: "unresolved", label: t("unresolved") };
     if (delivery === "error" || delivery === "failed") {
       const error = parsed?.error;
-      return { ok: false, label: "failed", detail: typeof error === "string" ? error : typeof error?.message === "string" ? error.message : undefined };
+      return { ok: false, kind: "failed", label: t("failed"), detail: typeof error === "string" ? error : typeof error?.message === "string" ? error.message : undefined };
     }
-    if (delivery === "pending" || parsed?.pending?.length) return { ok: false, label: "pending", pending: true };
-    if (delivery === "sent" || parsed?.sent?.length) return { ok: true, label: "sent" };
-    if (delivery === "delivered" || parsed?.delivered?.length) return { ok: true, label: "delivered" };
-    if (parsed?.ok === true) return { ok: false, label: "pending", pending: true };
+    if (delivery === "pending" || parsed?.pending?.length) return { ok: false, kind: "pending", label: t("pending"), pending: true };
+    if (delivery === "sent" || parsed?.sent?.length) return { ok: true, kind: "sent", label: t("sent") };
+    if (delivery === "delivered" || parsed?.delivered?.length) return { ok: true, kind: "delivered", label: t("delivered") };
+    if (parsed?.ok === true) return { ok: false, kind: "pending", label: t("pending"), pending: true };
   } catch {}
-  if (/\bsubmit[_ -]unconfirmed\b/i.test(result)) return { ok: false, label: "submit_unconfirmed", pending: true };
-  if (/\binterrupted\b/i.test(result)) return { ok: false, label: "interrupted" };
-  if (/\bunresolved\b/i.test(result)) return { ok: false, label: "unresolved" };
+  if (/\bsubmit[_ -]unconfirmed\b/i.test(result)) return { ok: false, kind: "submit_unconfirmed", label: "submit_unconfirmed", pending: true };
+  if (/\binterrupted\b/i.test(result)) return { ok: false, kind: "interrupted", label: t("interrupted") };
+  if (/\bunresolved\b/i.test(result)) return { ok: false, kind: "unresolved", label: t("unresolved") };
   const explicitError = result.match(/^\s*(?:error|failed?|exit code:\s*[1-9]\d*)\b[^\r\n]*/im)?.[0]?.trim();
   if (explicitError) {
     const detail = explicitError.replace(/^(?:error|failed?)\s*:\s*/i, "").trim();
-    return { ok: false, label: "failed", detail: (detail || explicitError).slice(0, 500) };
+    return { ok: false, kind: "failed", label: t("failed"), detail: (detail || explicitError).slice(0, 500) };
   }
   const statusLine = result.split(/\r?\n/).map((line) => line.trim()).find(Boolean);
   if (/^OK\s*\(pending\)$/i.test(statusLine ?? "")) {
-    return { ok: false, label: "pending", pending: true };
+    return { ok: false, kind: "pending", label: t("pending"), pending: true };
   }
-  if (/^(?:OK\s*\(delivered\)|delivered)$/i.test(statusLine ?? "")) return { ok: true, label: "delivered" };
-  if (/^OK\s*\(sent\)$/i.test(statusLine ?? "")) return { ok: true, label: "sent" };
+  if (/^(?:OK\s*\(delivered\)|delivered)$/i.test(statusLine ?? "")) return { ok: true, kind: "delivered", label: t("delivered") };
+  if (/^OK\s*\(sent\)$/i.test(statusLine ?? "")) return { ok: true, kind: "sent", label: t("sent") };
   if (/error|fail|not found/i.test(result)) {
     const detail = result.match(/^\s*(?:error|failed?)\s*:\s*([^\r\n]{1,500})/im)?.[1]
       ?? result.split(/\r?\n/).map((line) => line.trim()).find(Boolean)?.slice(0, 500);
-    return { ok: false, label: "failed", detail };
+    return { ok: false, kind: "failed", label: t("failed"), detail };
   }
   return undefined;
 }
@@ -607,8 +618,8 @@ export function parseSend(
   const meshRef = typeof inv.flags.mesh === "string" ? inv.flags.mesh : undefined;
   const title = meshRef === undefined && typeof p === "string" ? resolve?.(p) : undefined;
   let recipient: string;
-  if (typeof p !== "string") recipient = "current tab";
-  else recipient = title?.trim() || `tab ${p}`;
+  if (typeof p !== "string") recipient = t("current tab");
+  else recipient = title?.trim() || t("tab {id}", { id: p });
   const mesh = meshRef ? friendlyPeerName(meshRef, resolvePeer) : undefined;
   const resolved = resolvedSendText(result);
   const typed = decodeCliMessageText(inv.positionals[0] ?? "");
@@ -633,11 +644,11 @@ export function parseSend(
 
 function sendBodyDescriptor(inv: CodetermInvocation): string {
   const fromPad = inv.flags["from-pad"];
-  if (typeof fromPad === "string") return `AgentPad payload: ${fromPad}`;
+  if (typeof fromPad === "string") return t("AgentPad payload: {path}", { path: fromPad });
   const fromFile = inv.flags["from-file"] ?? inv.flags.file;
-  if (typeof fromFile === "string") return `Message sent from file: ${fromFile}`;
-  if (inv.flags.stdin === true) return "Message sent from standard input.";
-  return "Message content unavailable.";
+  if (typeof fromFile === "string") return t("Message sent from file: {path}", { path: fromFile });
+  if (inv.flags.stdin === true) return t("Message sent from standard input.");
+  return t("Message content unavailable.");
 }
 
 /** The body the CLI actually delivered, echoed by every staged delivery path. */
@@ -693,15 +704,15 @@ const planTaskTemplate: TemplateFn = (inv, result) => {
   const link = planLink(inv, result);
   const task = taskActivityMetadata(inv, result);
   if ((action === "add" || action === "update") && taskMutationFailed(result)) {
-    return { icon: "🗂", title: action === "update" ? "Task update failed" : "Task creation failed", link };
+    return { icon: "🗂", title: action === "update" ? t("Task update failed") : t("Task creation failed"), link };
   }
   if (action === "update") {
-    return { icon: "🔄", title: task?.name ? `Task updated: ${task.name}` : "Task updated", link };
+    return { icon: "🔄", title: task?.name ? t("Task updated: {name}", { name: task.name }) : t("Task updated"), link };
   }
   if (action === "add") {
-    return { icon: "🗂", title: task?.name ? `Task created: ${task.name}` : "Task created", link };
+    return { icon: "🗂", title: task?.name ? t("Task created: {name}", { name: task.name }) : t("Task created"), link };
   }
-  return { icon: "🗂", title: `Plan task ${action ?? ""}`.trim(), link };
+  return { icon: "🗂", title: action ? t("Plan task {action}", { action }) : t("Plan task"), link };
 };
 
 const planRecordTemplate: TemplateFn = (inv, result) => {
@@ -710,7 +721,7 @@ const planRecordTemplate: TemplateFn = (inv, result) => {
   const firstLine = note ? note.split("\n")[0] : undefined;
   return {
     icon: "📝",
-    title: status ? `Progress recorded → ${status}` : "Progress recorded",
+    title: status ? t("Progress recorded → {status}", { status }) : t("Progress recorded"),
     detail: firstLine,
     link: planLink(inv, result),
   };
@@ -718,7 +729,7 @@ const planRecordTemplate: TemplateFn = (inv, result) => {
 
 const planStateTemplate: TemplateFn = (inv, result) => ({
   icon: "🗺",
-  title: "Plan state",
+  title: t("Plan state"),
   link: planLink(inv, result),
 });
 
@@ -729,26 +740,26 @@ const TEMPLATES: Record<string, TemplateFn> = {
   "plan state": planStateTemplate,
   "agent spawn": (inv) => ({
     icon: "🤖",
-    title: `Spawned ${inv.positionals[0] ?? "claude"}`,
+    title: t("Spawned {agent}", { agent: inv.positionals[0] ?? "claude" }),
     detail: typeof inv.flags.task === "string" ? inv.flags.task : undefined,
   }),
-  "agent report": (inv) => ({ icon: "📨", title: "Reported to parent", detail: inv.positionals[0] }),
-  "agent providers": () => ({ icon: "🤖", title: "Listed agent providers" }),
+  "agent report": (inv) => ({ icon: "📨", title: t("Reported to parent"), detail: inv.positionals[0] }),
+  "agent providers": () => ({ icon: "🤖", title: t("Listed agent providers") }),
   "mem save": (inv) => ({
     icon: "🧠",
-    title: `Saved memory${typeof inv.flags.title === "string" ? `: ${inv.flags.title}` : ""}`,
+    title: typeof inv.flags.title === "string" ? t("Saved memory: {title}", { title: inv.flags.title }) : t("Saved memory"),
     detail: inv.positionals[0],
   }),
-  "mem search": (inv) => ({ icon: "🔍", title: "Searched mem", detail: inv.positionals[0] }),
-  "mem get": (inv) => ({ icon: "📖", title: `Recalled ${inv.positionals[0] ?? ""}` }),
-  "workspace create": (inv) => ({ icon: "🪟", title: `Created workspace ${inv.positionals[0] ?? ""}` }),
+  "mem search": (inv) => ({ icon: "🔍", title: t("Searched mem"), detail: inv.positionals[0] }),
+  "mem get": (inv) => ({ icon: "📖", title: inv.positionals[0] ? t("Recalled {name}", { name: inv.positionals[0] }) : t("Recalled") }),
+  "workspace create": (inv) => ({ icon: "🪟", title: inv.positionals[0] ? t("Created workspace {name}", { name: inv.positionals[0] }) : t("Created workspace") }),
   "tab focus": (inv, _result, resolve) => {
     const ref = inv.positionals[0] ?? (typeof inv.flags.tab === "string" ? inv.flags.tab : undefined);
     const name = ref ? resolve?.(ref) : undefined;
-    return { icon: "→", title: `Focused ${name ?? `tab ${ref ?? tab(inv, resolve)}`}` };
+    return { icon: "→", title: t("Focused {target}", { target: name ?? t("tab {ref}", { ref: ref ?? tab(inv, resolve) }) }) };
   },
-  "cron create": (inv) => ({ icon: "⏰", title: `Scheduled ${inv.positionals[0] ?? "job"}` }),
-  "keepawake start": () => ({ icon: "☕", title: "Keep-awake started" }),
+  "cron create": (inv) => ({ icon: "⏰", title: t("Scheduled {name}", { name: inv.positionals[0] ?? t("job") }) }),
+  "keepawake start": () => ({ icon: "☕", title: t("Keep-awake started") }),
 };
 
 /** Pick the longest matching template, else a branded fallback. */

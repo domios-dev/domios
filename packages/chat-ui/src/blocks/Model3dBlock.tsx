@@ -1,4 +1,5 @@
 import { Suspense, lazy, useRef, useState } from "react";
+import { t } from "@codeterm/chat-core";
 import { Box, Play } from "lucide-react";
 import { useLocalArtifactTabId } from "../LocalArtifactScope";
 import { useFullscreenViewer } from "../FullscreenOverlay";
@@ -85,7 +86,7 @@ export function Model3dBlock({
     <section
       ref={cardRef}
       data-testid="chat-ds-model3d"
-      aria-label={`3D model: ${title}`}
+      aria-label={t("3D model: {title}", { title })}
       className={`ct-media-card${bare ? " ct-media-card--bare" : ""}${inspector ? " ct-media-card--inspector" : ""}`}
     >
       {!bare && (
@@ -133,12 +134,12 @@ export function Model3dBlock({
         <div className="ct-media-3d__stage" data-testid="model3d-poster-card">
           {previewImage ? (
             <>
-              <img className="ct-media-3d__poster" src={previewImage} alt={`Preview of ${title}`} draggable={false} onLoad={posterLease.loaded} onError={posterLease.renew} />
+              <img className="ct-media-3d__poster" src={previewImage} alt={t("Preview of {title}", { title })} draggable={false} onLoad={posterLease.loaded} onError={posterLease.renew} />
               <div className="ct-media-3d__overlay">
                 <button
                   type="button"
                   className="ct-media-btn ct-media-btn--primary ct-media-3d__launch"
-                  aria-label={`Load 3D viewer for ${title}`}
+                  aria-label={t("Load 3D viewer for {title}", { title })}
                   onClick={handleMount}
                 >
                   <Play size={12} fill="currentColor" aria-hidden />
@@ -153,7 +154,7 @@ export function Model3dBlock({
               <button
                 type="button"
                 className="ct-media-btn ct-media-btn--primary ct-media-3d__launch"
-                aria-label={`Load 3D viewer for ${title}`}
+                aria-label={t("Load 3D viewer for {title}", { title })}
                 onClick={handleMount}
               >
                 <Play size={12} fill="currentColor" aria-hidden />

@@ -6,6 +6,7 @@ import { DropdownSelect, TOUCH_SELECT_HEIGHT, type DropdownSelectOption } from "
 import { pickerModelGroups } from "../Terminal/statusLinePickerModel";
 import { launchModel, reasoningEffortsForModel, resolveEffort, withHarnessDefault } from "../../lib/newSessionChoice";
 import { RoleModelButton } from "./RoleModelButton";
+import { t } from "../../i18n";
 
 /** A 70+ model catalog scrolls inside this bound instead of spilling down the
  *  viewport; the section headers keep it navigable. */
@@ -112,12 +113,12 @@ export function OrchestrationRoleRow({
       value: p.id,
       label: p.display_name,
       disabled,
-      suffix: disabled ? " (not installed)" : undefined,
+      suffix: disabled ? ` (${t("not installed")})` : undefined,
     };
   });
   const modelOptions: DropdownSelectOption[] =
     models.length === 0
-      ? [{ value: "", label: "No models published", disabled: true }]
+      ? [{ value: "", label: t("No models published"), disabled: true }]
       : models.map((m) => ({
         value: m.id,
         label: m.display_name,
@@ -138,7 +139,7 @@ export function OrchestrationRoleRow({
         <div className="flex-1 min-w-0">
           <DropdownSelect
             className={accountSlot ? TOUCH_SELECT_HEIGHT : undefined}
-            aria-label={`${label} provider`}
+            aria-label={t("{label} provider", { label })}
             aria-describedby={providerDescribedBy}
             disabled={disabled}
             data-testid={providerTestId}
@@ -165,7 +166,7 @@ export function OrchestrationRoleRow({
             options={modelOptions}
             value={modelId}
             onChange={onModelChange}
-            aria-label={`${label} model`}
+            aria-label={t("{label} model", { label })}
             disabled={models.length === 0 || locked}
             menuMaxHeight={MODEL_MENU_MAX_HEIGHT}
           />
@@ -181,8 +182,8 @@ export function OrchestrationRoleRow({
             options={effortOptions}
             value={effortId ?? ""}
             onChange={onEffortChange}
-            placeholder="Default"
-            aria-label={`${label} effort`}
+            placeholder={t("Default")}
+            aria-label={t("{label} effort", { label })}
             disabled={locked}
           />
         </div>
@@ -190,7 +191,7 @@ export function OrchestrationRoleRow({
       {details}
       {providerDisabled && (
         <div className="flex items-center gap-2 text-[10px] text-[var(--ct-muted-fg)]">
-          <span>{provider?.display_name ?? "This provider"}'s CLI isn't installed</span>
+          <span>{t("{provider}'s CLI isn't installed", { provider: provider?.display_name ?? t("This provider") })}</span>
           {onInstallProvider && provider?.install_command && (
             <button
               type="button"
@@ -273,7 +274,7 @@ export function OrchestrationPairForm({
 
   const orchestratorRow = (
     <OrchestrationRoleRow
-      label="Orchestrator"
+      label={t("Orchestrator")}
       accountSlot={roleControls?.orchestrator?.accountSlot}
       unavailableModels={roleControls?.orchestrator?.unavailableModels}
       modelSlot={roleControls?.orchestrator?.modelSlot}
@@ -306,7 +307,7 @@ export function OrchestrationPairForm({
   );
   const plannerRow = (
     <OrchestrationRoleRow
-      label="Planner"
+      label={t("Planner")}
       accountSlot={roleControls?.planner?.accountSlot}
       unavailableModels={roleControls?.planner?.unavailableModels}
       modelSlot={roleControls?.planner?.modelSlot}

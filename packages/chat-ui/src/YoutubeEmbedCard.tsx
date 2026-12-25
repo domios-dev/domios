@@ -2,6 +2,7 @@ import React, { useEffect, useId, useState } from "react";
 import { ExternalLink, Play, VideoOff, X } from "lucide-react";
 import {
   formatYoutubeTimestamp,
+  t,
   youtubeEmbedUrl,
   youtubeThumbnailUrl,
   youtubeWatchUrl,
@@ -40,7 +41,7 @@ export const YoutubeEmbedCard = React.memo(function YoutubeEmbedCard({ marker }:
   const thumbUrl = youtubeThumbnailUrl(marker.videoId);
   const watchUrl = youtubeWatchUrl(marker.videoId, startSeconds);
   const embedUrl = playing ? youtubeEmbedUrl(marker.videoId, startSeconds) : null;
-  const playLabel = title ? `Play YouTube video: ${title}` : "Play YouTube video";
+  const playLabel = title ? t("Play YouTube video: {title}", { title }) : t("Play YouTube video");
 
   return (
     <span
@@ -63,6 +64,7 @@ export const YoutubeEmbedCard = React.memo(function YoutubeEmbedCard({ marker }:
           <Play size={9} fill="currentColor" strokeWidth={0} className="translate-x-[0.5px]" />
         </span>
         <span className="min-w-0 flex-1 truncate font-medium" title={title ?? watchUrl}>
+          {/* i18n-ignore: product brand name */}
           {title ?? "YouTube"}
         </span>
         {timestamp && (
@@ -80,8 +82,8 @@ export const YoutubeEmbedCard = React.memo(function YoutubeEmbedCard({ marker }:
         <MarkdownLink
           href={watchUrl}
           data-testid="chat-youtube-external-link"
-          aria-label="Open on YouTube"
-          title="Open on YouTube"
+          aria-label={t("Open on YouTube")}
+          title={t("Open on YouTube")}
           className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] no-underline transition-colors hover:bg-[color-mix(in_srgb,var(--ct-fg)_10%,transparent)]"
           style={{ color: "var(--ct-muted-fg)" }}
           onClick={(event) => event.stopPropagation()}
@@ -114,7 +116,7 @@ export const YoutubeEmbedCard = React.memo(function YoutubeEmbedCard({ marker }:
             data-testid="chat-youtube-iframe"
             className="block h-full w-full border-0"
             src={embedUrl}
-            title={title ?? "YouTube video player"}
+            title={title ?? t("YouTube video player")}
             allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
             allowFullScreen
             referrerPolicy="strict-origin-when-cross-origin"
@@ -134,7 +136,7 @@ export const YoutubeEmbedCard = React.memo(function YoutubeEmbedCard({ marker }:
               <img
                 data-testid="chat-youtube-thumb"
                 src={thumbUrl}
-                alt={title ?? "YouTube video thumbnail"}
+                alt={title ?? t("YouTube video thumbnail")}
                 loading="lazy"
                 decoding="async"
                 referrerPolicy="no-referrer"

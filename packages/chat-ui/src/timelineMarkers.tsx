@@ -1,8 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type {
-  ChatSessionIntent,
-  ChatTimelineMarker,
-  NormalizedChatMessage as ChatMessage,
+import {
+  t,
+  type ChatSessionIntent,
+  type ChatTimelineMarker,
+  type NormalizedChatMessage as ChatMessage,
 } from "@codeterm/chat-core";
 import { MotionSpinner } from "./motion/MotionSpinner";
 
@@ -120,9 +121,9 @@ function HistoryGapRow({ message, options: { load, label } }: { message: ChatMes
       <span className="h-px flex-1" style={{ background: "var(--ct-border)" }} />
       <span className="text-center text-[11px]">
         {state === "failed"
-          ? "Earlier history could not be loaded."
+          ? t("Earlier history could not be loaded.")
           : state === "loading"
-            ? "Loading earlier history…"
+            ? t("Loading earlier history…")
             : message.content}
       </span>
       {load ? (
@@ -133,7 +134,7 @@ function HistoryGapRow({ message, options: { load, label } }: { message: ChatMes
           className="rounded px-2 py-0.5 text-[11px]"
           style={{ border: "1px solid var(--ct-border)", color: "var(--ct-fg)" }}
         >
-          {state === "failed" ? "Retry" : continuationLabel ?? "Load earlier messages"}
+          {state === "failed" ? t("Retry") : continuationLabel ?? t("Load earlier messages")}
         </button>
       ) : null}
       <span className="h-px flex-1" style={{ background: "var(--ct-border)" }} />
@@ -177,7 +178,7 @@ function ContextCompactionMarkerRow({ message }: { message: ChatMessage }): Reac
   const compaction = message.contextCompaction;
   const running = compaction?.state === "running";
   const failed = compaction?.state === "failed";
-  const label = running ? "Compacting context…" : failed ? "Context compaction failed" : "Context compacted";
+  const label = running ? t("Compacting context…") : failed ? t("Context compaction failed") : t("Context compacted");
   const duration = compaction?.endedAt == null ? null : Math.max(0, compaction.endedAt - compaction.startedAt);
   const summary = !running && !failed && message.isCompactSummary && message.content.trim()
     ? message.content.trim()
@@ -187,7 +188,7 @@ function ContextCompactionMarkerRow({ message }: { message: ChatMessage }): Reac
     <>
       {running && <MotionSpinner size={12} />}
       {label}
-      {duration != null && <span className="tabular-nums opacity-70">{(duration / 1000).toFixed(1)}s</span>}
+      {duration != null && <span className="tabular-nums opacity-70">{t("{seconds}s", { seconds: (duration / 1000).toFixed(1) })}</span>}
     </>
   );
 
@@ -265,7 +266,7 @@ export function TimelineMarkerRow({ message }: { message: ChatMessage }): ReactN
   if (marker.kind === "context_compaction") {
     return <ContextCompactionMarkerRow message={message} />;
   }
-  const label = `changed outside: ${marker.path}`;
+  const label = t("changed outside: {path}", { path: marker.path });
   return (
     <div
       role="status"

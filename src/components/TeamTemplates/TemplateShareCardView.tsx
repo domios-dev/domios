@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { t, tp } from "../../i18n";
 import { useMuxSelector } from "../../store/multiplexer/hooks";
 import { teamTemplatesTransport } from "../../lib/transport/orchestrationRuntime";
 import type { TeamTemplatesTransport, TemplateShareCard } from "../../lib/transport/teamTemplates";
@@ -38,7 +39,7 @@ export function TemplateShareCardView({ friendship, fileId, senderName, onDismis
     return () => controller.abort();
   }, [friendship, fileId, resolvePath, transport]);
 
-  if (error) return <p className="neighbor-note" role="status" data-testid="template-share-card-error">This team package can't be previewed: {error}</p>;
+  if (error) return <p className="neighbor-note" role="status" data-testid="template-share-card-error">{t("This team package can't be previewed: {error}", { error })}</p>;
   if (!loaded || loaded.card.state === "dismissed") return null;
   const { card, path } = loaded;
   const previewed = card.state === "previewed";
@@ -57,16 +58,16 @@ export function TemplateShareCardView({ friendship, fileId, senderName, onDismis
     }
   };
   return (
-    <article className="ct-card ct-card--static flex flex-col gap-1.5 p-3" aria-label={`${senderName} shared a team`} data-testid="template-share-card" data-state={card.state}>
+    <article className="ct-card ct-card--static flex flex-col gap-1.5 p-3" aria-label={t("{sender} shared a team", { sender: senderName })} data-testid="template-share-card" data-state={card.state}>
       <div className="flex items-start gap-3">
         <TemplateIcon icon={card.template.icon} />
         <div className="min-w-0 flex-1">
-          <div className="text-[13px] font-medium">{senderName} shared a team</div>
-          <div className="truncate text-[12px] text-[var(--ct-muted-fg)]">{templateTitle(card.template)} · {card.roles === 1 ? "1 role" : `${card.roles} roles`}</div>
+          <div className="text-[13px] font-medium">{t("{sender} shared a team", { sender: senderName })}</div>
+          <div className="truncate text-[12px] text-[var(--ct-muted-fg)]">{templateTitle(card.template)} · {tp("{count} role", "{count} roles", card.roles)}</div>
         </div>
         <span className="flex shrink-0 items-center gap-1.5 text-[12px] text-[var(--ct-muted-fg)]" data-testid="template-share-status">
           {!previewed && <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[var(--ct-yellow,#d97706)]" />}
-          {previewed ? "Previewed" : "Unverified"}
+          {previewed ? t("Previewed") : t("Unverified")}
         </span>
       </div>
       <div className="pl-11 text-[12px]">{card.template.description}</div>

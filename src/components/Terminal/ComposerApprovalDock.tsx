@@ -10,6 +10,7 @@ import { approvalActions, approvalHotkey, permissionDetail, permissionHeaderTitl
 import { OpenQuestionContext } from "./openQuestionContext";
 import { PromptDocumentView } from "./PromptDocumentView";
 import { QuestionElicitationDock, type RespondPrompt } from "./QuestionElicitationDock";
+import { t, tp } from "../../i18n";
 
 function shortFileName(path: string): string {
   const parts = path.replace(/\\/g, "/").split("/").filter(Boolean);
@@ -116,7 +117,7 @@ function FormElicitationDock({
   useLayoutEffect(() => {
     if (!secret) return;
     setOpenQuestion({
-      placeholder: "Fill in the form above",
+      placeholder: t("Fill in the form above"),
       keepsBack: () => { setError("This form asks for a password. Type it in the form above; nothing was sent."); return true; },
       answerText: async () => "refused",
       submit: () => {},
@@ -382,7 +383,7 @@ export function ComposerApprovalDock({ prompt, tabId, active, onRespond }: { pro
           </span>
           {diffs && (
             <span className="min-w-0 truncate font-mono text-[11px]" style={{ color: "var(--ct-muted-fg)" }}>
-              {diffs.length === 1 ? shortFileName(diffs[0].path) : `${diffs.length} files`}
+              {diffs.length === 1 ? shortFileName(diffs[0].path) : tp("{count} file", "{count} files", diffs.length)}
             </span>
           )}
         </div>

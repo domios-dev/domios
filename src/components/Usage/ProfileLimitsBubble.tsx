@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { t } from "../../i18n";
 import { useUsageSnapshot } from "../../hooks/useUsageSnapshot";
 import { useUsageMachine } from "../../hooks/usageMachine";
 import { parseCompositeTabId } from "../../lib/remoteTabTransport";
@@ -82,21 +83,28 @@ export function QuotaReadingPill({ reading, failure, capturedAt, onRefresh, mode
   const pill = quotaPill(active ? { ...reading, limits: active.limits } : reading, failure);
   const sessionLimit = groups.length === 0 ? reading.limits.find(limit => /^(?:session|daily|5h|24h)(?: usage| limit)?$/i.test(limit.label)) : undefined;
   const weeklyLimit = groups.length === 0 ? reading.limits.find(limit => /^weekly(?: usage| limit)?$/i.test(limit.label)) : undefined;
-  const metrics = active?.metrics.map(metric => ({ ...metric, label: metric.key === "session" ? "5-hour usage" : "Weekly usage" })) ?? [
+  const metrics = active?.metrics.map(metric => ({ ...metric, label: metric.key === "session" ? t("5-hour usage") : t("Weekly usage") })) ?? [
     ...(sessionLimit ? [{ key: "session" as const, pct: sessionLimit.usedPercent, label: sessionLimit.label }] : []),
     ...(weeklyLimit ? [{ key: "weekly" as const, pct: weeklyLimit.usedPercent, label: weeklyLimit.label }] : []),
   ];
   const state = groups.length && !active ? "neutral" : classify(pill.percent);
-  const failureNote = failure ? `, last read failed: ${failure}` : "";
+  const failureNote = failure ? t(", last read failed: {failure}", { failure }) : "";
   const quotaLabel = active
-    ? `${active.label} usage limits, ${active.metrics.map(metric => `${metric.key === "session" ? "5h" : "weekly"} ${Math.round(metric.pct)}% used`).join(", ")}${failureNote}`
-    : groups.length ? `Active model quota unavailable${failureNote}`
-      : metrics.length ? `usage limits, ${metrics.map(metric => `${metric.label} ${Math.round(metric.pct)}% used`).join(", ")}${failureNote}`
+    ? t("{group} usage limits, {metrics}{failureNote}", {
+        group: active.label,
+        metrics: active.metrics.map(metric => t("{window} {pct}% used", { window: metric.key === "session" ? t("5h") : t("weekly"), pct: Math.round(metric.pct) })).join(", "),
+        failureNote,
+      })
+    : groups.length ? t("Active model quota unavailable{failureNote}", { failureNote })
+      : metrics.length ? t("usage limits, {metrics}{failureNote}", {
+          metrics: metrics.map(metric => t("{window} {pct}% used", { window: metric.label, pct: Math.round(metric.pct) })).join(", "),
+          failureNote,
+        })
         : pill.label;
   const now = Date.now();
   const currentReset = reset && reset.resetsAt > now ? reset : null;
   useQuotaResetTick(currentReset?.resetsAt ?? null, now);
-  const resetNote = currentReset ? `Profile quota resets in ${formatResetCountdown(currentReset.resetsAt, now)}.` : null;
+  const resetNote = currentReset ? t("Profile quota resets in {countdown}.", { countdown: formatResetCountdown(currentReset.resetsAt, now) }) : null;
   return (
     <LimitsPill title={reading.title} context={context} label={[quotaLabel, resetNote].filter(Boolean).join(". ")} text={metrics.length ? (tooltip) => metrics.map((metric, index) => (
       <UsageMetricGlyph key={metric.key} metric={metric}
@@ -104,9 +112,9 @@ export function QuotaReadingPill({ reading, failure, capturedAt, onRefresh, mode
     )) : groups.length ? "—" : pill.text} tone={state === "neutral" ? (failure || currentReset ? "warn" : undefined) : state}>
       <QuotaReadingDetails key={active?.label} reading={reading} groups={groups} active={active} now={now} />
       {resetNote && <p className="ct-usage-detail">{resetNote} {currentReset?.reason}</p>}
-      {failure ? <p className="ct-usage-detail">Last read failed: {failure}</p> : null}
+      {failure ? <p className="ct-usage-detail">{t("Last read failed: {failure}", { failure })}</p> : null}
       <div className="ct-usage-foot">
-        <span>{capturedAt !== undefined ? `last updated ${formatAge(capturedAt, now)}` : "not read yet"}</span>
+        <span>{capturedAt !== undefined ? t("last updated {when}", { when: formatAge(capturedAt, now) }) : t("not read yet")}</span>
         {onRefresh ? <button type="button" className="link" onClick={onRefresh}>Refresh</button> : null}
       </div>
     </LimitsPill>
@@ -124,8 +132,8 @@ function QuotaReadingDetails({ reading, groups, active, now }: {
     {(groups.length > 1 || (groups.length > 0 && hasUngrouped)) && (
       <div className="ct-usage-quota-group">
         <span aria-hidden="true">Quota group</span>
-        <DropdownSelect aria-label="Quota group" value={selected?.label ?? ""} onChange={setSelection}
-          options={[{ value: "", label: "All limits" }, ...groups.map(({ label }) => ({ value: label, label }))]} />
+        <DropdownSelect aria-label={t("Quota group")} value={selected?.label ?? ""} onChange={setSelection}
+          options={[{ value: "", label: t("All limits") }, ...groups.map(({ label }) => ({ value: label, label }))]} />
       </div>
     )}
     {limits.map((limit, index) => (
@@ -141,12 +149,12 @@ export function QuotaResetPill({ title, reset, note, now, context }: {
   const pill = quotaResetPill(reset, now);
   return (
     <LimitsPill title={title} context={context} label={pill.label} text={pill.text} tone="warn">
-      <UsageGauge label="Quota limit" variant="session" pct={100} resetsAt={reset.resetsAt} state="danger" now={now} />
+      <UsageGauge label={t("Quota limit")} variant="session" pct={100} resetsAt={reset.resetsAt} state="danger" now={now} />
       {reset.reason ? <p className="ct-usage-detail">{reset.reason}</p> : null}
       {note ? <p className="ct-usage-detail ct-usage-detail--note">{note}</p> : null}
       {reset.observedAt !== null ? (
         <div className="ct-usage-foot">
-          <span>observed {formatAge(reset.observedAt, now)}</span>
+          <span>{t("observed {when}", { when: formatAge(reset.observedAt, now) })}</span>
         </div>
       ) : null}
     </LimitsPill>
@@ -172,13 +180,13 @@ export function UnavailableLimitsBubble({ reason, session, context }: { reason: 
   const sourceTabId = peerId ? parseCompositeTabId(session?.tabId)?.remoteTabId : session?.tabId;
   const runtime = ownRuntimeUsage(snapshot, sourceTabId, session?.threadId);
   const usage = contextUsage(session?.context ?? context, runtime);
-  const title = session ? `${session.label ?? session.provider} usage` : "Usage details";
+  const title = session ? t("{provider} usage", { provider: session.label ?? session.provider }) : t("Usage details");
   if (pushedQuota) {
     return <QuotaReadingPill reading={pushedQuota} failure={null} capturedAt={profileSnapshot?.captured_at} modelId={session?.modelId}
       modelGroups={session?.modelGroups} reset={quotaReset} context={usage} />;
   }
   if (quotaReset) {
-    return <QuotaResetPill title={`${session?.label ?? session?.provider ?? "Account"} quota`} reset={quotaReset} note={reason} now={now} context={usage} />;
+    return <QuotaResetPill title={t("{provider} quota", { provider: session?.label ?? session?.provider ?? t("Account") })} reset={quotaReset} note={reason} now={now} context={usage} />;
   }
   if (usage) {
     return <ContextUsageBubble title={title} usage={usage} reason={reason}
@@ -186,7 +194,7 @@ export function UnavailableLimitsBubble({ reason, session, context }: { reason: 
   }
   const pill = unavailablePill(reason);
   return (
-    <LimitsPill title="Usage limits" label={pill.label} text={pill.text} tone="quiet">
+    <LimitsPill title={t("Usage limits")} label={pill.label} text={pill.text} tone="quiet">
       <p className="ct-usage-detail">{reason}</p>
     </LimitsPill>
   );
@@ -208,16 +216,16 @@ export function QuotaBubble({ provider, accountId, trackingEnabled, session }: {
   const quotaReset = trackingEnabled ? activeQuotaReset(snapshot, now) : null;
   useQuotaResetTick(reading ? null : quotaReset?.resetsAt ?? null, now);
   if (!trackingEnabled) return null;
-  const failure = balanceFailure(snapshot, error, "Usage limits are unavailable");
+  const failure = balanceFailure(snapshot, error, t("Usage limits are unavailable"));
   const context = contextUsage(session?.context, null);
   if (reading) {
     return <QuotaReadingPill reading={reading} failure={failure} capturedAt={snapshot?.captured_at}
       modelId={session?.modelId} modelGroups={session?.modelGroups} reset={quotaReset} context={context} onRefresh={() => void (peerId ? refetch() : refresh())} />;
   }
   if (quotaReset) {
-    return <QuotaResetPill title={`${session?.label ?? provider} quota`} reset={quotaReset} note={failure ?? undefined} now={now} context={context} />;
+    return <QuotaResetPill title={t("{provider} quota", { provider: session?.label ?? provider })} reset={quotaReset} note={failure ?? undefined} now={now} context={context} />;
   }
-  return <UnavailableLimitsBubble reason={failure ?? (peerId ? "Usage is unavailable on this machine." : "Usage limits have not been read yet")} session={peerId ? undefined : session} context={session?.context} />;
+  return <UnavailableLimitsBubble reason={failure ?? (peerId ? t("Usage is unavailable on this machine.") : t("Usage limits have not been read yet"))} session={peerId ? undefined : session} context={session?.context} />;
 }
 
 /** A balance the provider plugin reads for this profile; reads are requested, never polled. */
@@ -233,16 +241,22 @@ export function BalanceBubble({ provider, accountId, trackingEnabled, context }:
   }, [trackingEnabled, peerId, needsRead, refresh]);
   if (!trackingEnabled) return null;
   const reading = balanceReading(snapshot);
-  const failure = balanceFailure(snapshot, error) ?? (peerId && !reading ? "Usage is unavailable on this machine." : null);
-  const text = reading ? balanceLabel(reading) : failure ? "balance ?" : "balance …";
-  const staleCause = reading && failure ? `, last read failed: ${failure}` : "";
-  const label = reading ? `balance ${text}${reading.available ? "" : ", insufficient"}${staleCause}` : failure ? `balance unavailable: ${failure}` : "balance not read yet";
+  const failure = balanceFailure(snapshot, error) ?? (peerId && !reading ? t("Usage is unavailable on this machine.") : null);
+  const text = reading ? balanceLabel(reading) : failure ? t("balance ?") : t("balance …");
+  const staleCause = reading && failure ? t(", last read failed: {failure}", { failure }) : "";
+  const label = reading
+    ? (reading.available ? t("balance {text}{staleCause}", { text, staleCause }) : t("balance {text}, insufficient{staleCause}", { text, staleCause }))
+    : failure ? t("balance unavailable: {failure}", { failure }) : t("balance not read yet");
   return (
-    <LimitsPill title="Account balance" context={contextUsage(context, null)} label={label} text={text} tone={failure || reading?.available === false ? "warn" : undefined}>
-      <p className="ct-usage-detail">{reading ? `${text}${reading.available ? "" : " — insufficient for new requests"}` : failure ?? "Reading the balance…"}</p>
-      {reading && failure ? <p className="ct-usage-detail">Last read failed: {failure}</p> : null}
+    <LimitsPill title={t("Account balance")} context={contextUsage(context, null)} label={label} text={text} tone={failure || reading?.available === false ? "warn" : undefined}>
+      <p className="ct-usage-detail">
+        {reading
+          ? (reading.available ? text : t("{text} — insufficient for new requests", { text }))
+          : failure ?? t("Reading the balance…")}
+      </p>
+      {reading && failure ? <p className="ct-usage-detail">{t("Last read failed: {failure}", { failure })}</p> : null}
       <div className="ct-usage-foot">
-        <span>{snapshot?.captured_at !== undefined ? `last updated ${formatAge(snapshot.captured_at, Date.now())}` : "not read yet"}</span>
+        <span>{snapshot?.captured_at !== undefined ? t("last updated {when}", { when: formatAge(snapshot.captured_at, Date.now()) }) : t("not read yet")}</span>
         <button type="button" className="link" onClick={() => void (peerId ? refetch() : refresh())}>Refresh</button>
       </div>
     </LimitsPill>

@@ -5,6 +5,7 @@ import { projectCompactionRows } from "./contextCompactionModel";
 import { useLatestCallback } from "../../hooks/useLatestCallback";
 import { type MutableRefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useHeldState } from "../../hooks/useHeldState";
+import { t } from "../../i18n";
 import {
   assignArchivedPendingSends,
   lastSessionResetIndex,
@@ -579,13 +580,13 @@ export function useChatWindowView({
   const backfillCursor = transcriptBackfillCursor(transcript);
   const canReadServer = backfillCursor != null && backfillCursor > 0;
   const canBackfillOlder = canReadServer || leadingGap != null;
-  const olderMessageLabel = backfillNotice === "limit" ? "Nothing to show in this part. Keep looking"
-    : backfillNotice === "interrupted" || backfillNotice === "stalled_cursor" ? "Earlier messages did not load. Try again, or go to the newest message and scroll up from there"
+  const olderMessageLabel = backfillNotice === "limit" ? t("Nothing to show in this part. Keep looking")
+    : backfillNotice === "interrupted" || backfillNotice === "stalled_cursor" ? t("Earlier messages did not load. Try again, or go to the newest message and scroll up from there")
     : earlierMessageLabel(hiddenMessageCount, canBackfillOlder || hasUnprojectedOlder);
   const olderProgressLabel = historyProgressLabel(
     transcriptOffsetKind(transcript) === "bytes" && backfillCursor !== SOURCE_END ? backfillCursor : null,
     !backfillLoading && pendingReveal != null);
-  const newerLabel = hole && newerInterrupted ? "The next messages did not load. Go to the newest"
+  const newerLabel = hole && newerInterrupted ? t("The next messages did not load. Go to the newest")
     : newerMessageLabel(newerMessageCount, unloadedNewerCount > 0);
 
   // Keeps the memory of a long read around the rows on screen; the side the reader left goes back to disk.

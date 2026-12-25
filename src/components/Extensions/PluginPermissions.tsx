@@ -5,6 +5,7 @@ import { setPluginPermission } from "../../lib/pluginConsent";
 import { InlineErrorNotice } from "../shared/ErrorNotice";
 import { LiquidToggle } from "../shared/LiquidToggle";
 import { GroupLabel } from "./shared";
+import { t } from "../../i18n";
 
 function permissionIcon(key: string) {
   const props = { size: 16, strokeWidth: 1.75, "aria-hidden": true as const, className: "store-sheet-row-icon" };
@@ -54,7 +55,7 @@ export function PluginPermissions({
         ))}
         {error && (
           <li className="store-sheet-access-error">
-            <InlineErrorNotice error={error} operation="changing plugin permissions" blocking />
+            <InlineErrorNotice error={error} operation={t("changing plugin permissions")} blocking />
           </li>
         )}
       </>
@@ -82,7 +83,7 @@ export function PluginPermissions({
       </div>
       {error && (
         <div className="mt-2">
-          <InlineErrorNotice error={error} operation="changing plugin permissions" blocking />
+          <InlineErrorNotice error={error} operation={t("changing plugin permissions")} blocking />
         </div>
       )}
     </section>

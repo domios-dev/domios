@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, type ReactNode, type SyntheticEvent } from "react";
 import { FIRST_RUN_DISABLED_REASON } from "../../lib/firstRunGate";
+import { t } from "../../i18n";
 
 const controls = "button, input, select, textarea, a, [tabindex], [role=button], [role=switch]";
 const allowed = "[data-first-run-allowed=true]";
@@ -19,7 +20,7 @@ function useFirstRunControls(locked: boolean) {
         if (control.matches("button, input, select, textarea")) control.setAttribute("disabled", "");
         control.setAttribute("aria-disabled", "true");
         control.setAttribute("tabindex", "-1");
-        control.setAttribute("title", FIRST_RUN_DISABLED_REASON);
+        control.setAttribute("title", t(FIRST_RUN_DISABLED_REASON));
       }
       const home = root.current!.querySelector<HTMLElement>("[data-first-run-home=true]");
       if (home && !focusedHome) {

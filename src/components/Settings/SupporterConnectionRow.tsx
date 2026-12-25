@@ -7,6 +7,7 @@ import { Button } from "../shared/Button";
 import { AboutLink, SettingsPill } from "./shared";
 import { SupporterTokenField } from "./SupporterTokenField";
 import type { SupporterControls, SupporterConnection } from "./useDecisionToken";
+import { t } from "../../i18n";
 
 type RemovalSelection = { adapter: string | null; model: string | null } | null;
 
@@ -55,10 +56,11 @@ export function SupporterConnectionRow({ row, controls, stale, unavailableReason
   const address = safeLink(row.metadata?.server_address);
   const server = address ? new URL(address).origin : undefined;
   const tokenUnavailable = row.token_mode === "required" && (!row.token.present || row.token.mode_ok === false);
-  const tokenReason = tokenUnavailable ? (row.token.present ? "Token needs repair" : "Token required") : undefined;
+  const tokenReason = tokenUnavailable ? (row.token.present ? t("Token needs repair") : t("Token required")) : undefined;
   const unavailable =
     stale || Boolean(failure) || Boolean(unavailableReason) || tokenUnavailable || Boolean(controls.saved[row.adapter] && !row.active);
-  const statusLabel = unavailable ? "Unavailable" : row.active ? "Active" : "Inactive";
+  const statusKind = unavailable ? "unavailable" : row.active ? "active" : "inactive";
+  const statusLabel = statusKind === "unavailable" ? t("Unavailable") : statusKind === "active" ? t("Active") : t("Inactive");
   const cancel = () => {
     if (controls.busy || removing) return;
     setConfirming(false);
@@ -88,23 +90,23 @@ export function SupporterConnectionRow({ row, controls, stale, unavailableReason
   };
   const menuItems: DropdownMenuItem[] = [
     ...(!row.active
-      ? [{ label: "Make active", disabled, onClick: () => run(() => void controls.activate(row.adapter)) }]
+      ? [{ label: t("Make active"), disabled, onClick: () => run(() => void controls.activate(row.adapter)) }]
       : []),
     ...(failure || (controls.saved[row.adapter] && !row.active)
-      ? [{ label: "Retry activation", disabled, onClick: () => run(() => void controls.activate(row.adapter)) }]
+      ? [{ label: t("Retry activation"), disabled, onClick: () => run(() => void controls.activate(row.adapter)) }]
       : []),
     ...(repairable && !repairing
-      ? [{ label: "Repair credentials", disabled, onClick: () => run(() => setRepairing(true)) }]
+      ? [{ label: t("Repair credentials"), disabled, onClick: () => run(() => setRepairing(true)) }]
       : []),
     ...(row.active && (row.token_mode === "required" || row.token_mode === "optional")
       ? [{
-          label: row.token.present ? "Replace token" : "Add token",
+          label: row.token.present ? t("Replace token") : t("Add token"),
           disabled,
           onClick: () => run(() => setEditingToken(true)),
         }]
       : []),
     {
-      label: "Delete",
+      label: t("Delete"),
       danger: true,
       disabled,
       onClick: () => run(() => setConfirming(true)),
@@ -112,29 +114,29 @@ export function SupporterConnectionRow({ row, controls, stale, unavailableReason
   ];
   const failureReason = failure?.message || (stale ? null : unavailableReason || tokenReason);
   const tokenSummary = row.token_mode === "none"
-    ? "No token needed"
+    ? t("No token needed")
     : !row.token_mode
-      ? "Token requirements unknown"
+      ? t("Token requirements unknown")
       : row.token.present
-        ? "Token saved"
-        : "No token stored";
+        ? t("Token saved")
+        : t("No token stored");
 
   return (
     <section
       tabIndex={-1}
       data-adapter={row.adapter}
-      aria-label={`${name} connection`}
+      aria-label={t("{name} connection", { name })}
       className="ct-row flex flex-col gap-1.5 px-2 py-2"
     >
       <div className="flex min-w-0 items-center gap-2">
         <span className="min-w-0 flex-1 truncate text-sm text-[var(--ct-fg)]">{name}</span>
-        <SettingsPill tone={statusLabel === "Active" ? "green" : statusLabel === "Unavailable" ? "amber" : "muted"}>
+        <SettingsPill tone={statusKind === "active" ? "green" : statusKind === "unavailable" ? "amber" : "muted"}>
           {statusLabel}
         </SettingsPill>
         <div ref={trigger} className="shrink-0">
           <DropdownMenu
             items={menuItems}
-            menuLabel={`${name} connection actions`}
+            menuLabel={t("{name} connection actions", { name })}
             onOpenChange={setMenuOpen}
             className="shrink-0"
             trigger={
@@ -142,7 +144,7 @@ export function SupporterConnectionRow({ row, controls, stale, unavailableReason
                 type="button"
                 variant="ghost"
                 size="sm"
-                aria-label={`Actions for ${name}`}
+                aria-label={t("Actions for {name}", { name })}
                 aria-haspopup="menu"
                 aria-expanded={menuOpen}
                 className="!h-7 !w-7 !min-h-7 !p-0"
@@ -154,28 +156,28 @@ export function SupporterConnectionRow({ row, controls, stale, unavailableReason
         </div>
       </div>
       {failureReason && (
-        <InlineErrorNotice error={stale && !failure ? { code: "supporter_status_unavailable", raw: "" } : failureReason} operation="connecting the Supporter" />
+        <InlineErrorNotice error={stale && !failure ? { code: "supporter_status_unavailable", raw: "" } : failureReason} operation={t("connecting the Supporter")} />
       )}
       {!row.active && (controls.saved[row.adapter] || row.token.present) && (
         <p role="status" className="text-xs text-[var(--ct-muted-fg)]">
-          {[controls.saved[row.adapter] ? "Saved, not active" : null, row.token.present ? "Token saved, hidden" : null]
+          {[controls.saved[row.adapter] ? t("Saved, not active") : null, row.token.present ? t("Token saved, hidden") : null]
             .filter(Boolean)
             .join(" · ")}
         </p>
       )}
       {row.active && (
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--ct-muted-fg)]">
-          <label className="sr-only" htmlFor={`supporter-model-${row.adapter}`}>Model for {name}</label>
+          <label className="sr-only" htmlFor={`supporter-model-${row.adapter}`}>{t("Model for {name}", { name })}</label>
           <select
             id={`supporter-model-${row.adapter}`}
-            aria-label={`Model for ${name}`}
+            aria-label={t("Model for {name}", { name })}
             value={row.model ?? ""}
             className="ct-field max-w-52 min-w-28"
             disabled={disabled || controls.catalogFailed || !options.length}
             onChange={(event) => void controls.selectModel(row.adapter, event.target.value)}
           >
             {!options.some((model) => model.id === row.model) && (
-              <option value={row.model ?? ""}>{row.model ?? "No models available"}</option>
+              <option value={row.model ?? ""}>{row.model ?? t("No models available")}</option>
             )}
             {options.map((model) => (
               <option key={model.id} value={model.id}>
@@ -201,8 +203,8 @@ export function SupporterConnectionRow({ row, controls, stale, unavailableReason
         </div>
       )}
       {repairable && repairing && (
-        <div aria-label={`${name} credential repair`} className="flex flex-wrap items-center gap-2 rounded border border-[var(--ct-border)] p-2">
-          <p className="text-xs text-[var(--ct-muted-fg)]">Repair credentials for {name}. Saving will not activate this connection or change its model.</p>
+        <div aria-label={t("{name} credential repair", { name })} className="flex flex-wrap items-center gap-2 rounded border border-[var(--ct-border)] p-2">
+          <p className="text-xs text-[var(--ct-muted-fg)]">{t("Repair credentials for {name}. Saving will not activate this connection or change its model.", { name })}</p>
           <SupporterTokenField
             adapter={row.adapter}
             mode="required"
@@ -218,7 +220,7 @@ export function SupporterConnectionRow({ row, controls, stale, unavailableReason
       {confirming && (
         <div
           role="alertdialog"
-          aria-label={`Remove ${name} connection`}
+          aria-label={t("Remove {name} connection", { name })}
           onKeyDown={(event) => {
             if (event.code === "Escape") {
               event.preventDefault();
@@ -230,8 +232,12 @@ export function SupporterConnectionRow({ row, controls, stale, unavailableReason
         >
           <p>
             {row.active
-              ? `${name} is the current Spinal Cord. Removing this connection${row.token.present ? " and its stored token" : ""} will stop the Spinal Cord; there is no automatic fallback.`
-              : `Remove ${name} connection${row.token.present ? " and its stored token" : ""}?`}
+              ? (row.token.present
+                ? t("{name} is the current Spinal Cord. Removing this connection and its stored token will stop the Spinal Cord; there is no automatic fallback.", { name })
+                : t("{name} is the current Spinal Cord. Removing this connection will stop the Spinal Cord; there is no automatic fallback.", { name }))
+              : (row.token.present
+                ? t("Remove {name} connection and its stored token?", { name })
+                : t("Remove {name} connection?", { name }))}
           </p>
           {removing && <p role="status">Removal request pending. Escape will not cancel the server request.</p>}
           <Button autoFocus variant="ghost" size="sm" disabled={controls.busy || removing} onClick={cancel}>
@@ -246,9 +252,9 @@ export function SupporterConnectionRow({ row, controls, stale, unavailableReason
         <details className="text-xs text-[var(--ct-muted-fg)]">
           <summary className="w-fit cursor-pointer">Connection info</summary>
           <div className="flex flex-wrap items-center gap-3 pt-1">
-            {server && <span>Server: {server}</span>}
-            {settings && <AboutLink href={settings} label="Open adapter settings" Icon={ExternalLink} />}
-            {help && <AboutLink href={help} label="Adapter help" Icon={ExternalLink} />}
+            {server && <span>{t("Server: {server}", { server })}</span>}
+            {settings && <AboutLink href={settings} label={t("Open adapter settings")} Icon={ExternalLink} />}
+            {help && <AboutLink href={help} label={t("Adapter help")} Icon={ExternalLink} />}
           </div>
         </details>
       )}

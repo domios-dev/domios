@@ -1,3 +1,4 @@
+import { msg } from "../../../i18n";
 import type { PlanView as Plan, PlanTaskView as Task } from "../../Canvas/planProjection";
 import {
   DS_TASK_GROUP_ALIASES,
@@ -5,7 +6,7 @@ import {
   type DsTaskGroupKey,
   type DsTasksBlock,
 } from "@codeterm/chat-ui/dsTasksBlock";
-import { parseDsBlocks } from "@codeterm/chat-core";
+import { parseDsBlocks, t, tp } from "@codeterm/chat-core";
 import type { Team, Workspace } from "../../../lib/types";
 import { planBelongsToWorkspace } from "../../Canvas/planTabMatch";
 import { attemptTabTitle } from "../../Canvas/taskExecutorHistory";
@@ -26,12 +27,12 @@ export const DS_TASK_GROUP_ORDER: readonly DsTaskGroupKey[] = [
 ];
 
 const GROUP_LABELS: Record<DsTaskGroupKey, string> = {
-  in_progress: "In progress",
-  in_review: "In review",
-  blocked: "Blocked",
-  todo: "To do",
-  done: "Done",
-  cancelled: "Cancelled",
+  in_progress: msg("In progress"),
+  in_review: msg("In review"),
+  blocked: msg("Blocked"),
+  todo: msg("To do"),
+  done: msg("Done"),
+  cancelled: msg("Cancelled"),
 };
 
 const COLLAPSED_GROUPS = new Set<DsTaskGroupKey>(["done", "cancelled"]);
@@ -164,13 +165,13 @@ export function expandDsTasksMention(text: string, plans: readonly Plan[], scope
       return {
         kind: "error",
         message: mention.args.planId
-          ? `${DS_TASKS_MENTION}: plan ${mention.args.planId} was not found.`
-          : `${DS_TASKS_MENTION}: this tab has no Team plan and the workspace has no active plan.`,
+          ? t("{mention}: plan {planId} was not found.", { mention: DS_TASKS_MENTION, planId: mention.args.planId })
+          : t("{mention}: this tab has no Team plan and the workspace has no active plan.", { mention: DS_TASKS_MENTION }),
       };
     }
     const selection = selectDsTasks(plan, mention.args);
     if (!selection.ok) {
-      return { kind: "error", message: `${DS_TASKS_MENTION}: ${selection.missing.join(", ")} not found in ${plan.title}.` };
+      return { kind: "error", message: t("{mention}: {join} not found in {title}.", { mention: DS_TASKS_MENTION, join: selection.missing.join(", "), title: plan.title }) };
     }
     output += text.slice(offset, mention.start) + formatDsTasksBlock(buildDsTasksBlock(plan, selection.tasks, mention.args));
     offset = mention.end;
@@ -258,7 +259,7 @@ export function groupDsTaskRows(rows: readonly DsTaskRow[]): DsTaskGroup[] {
     if (!bucket) return [];
     return [{
       key,
-      label: GROUP_LABELS[key],
+      label: t(GROUP_LABELS[key]),
       rows: [...bucket].sort(compareTaskKeys),
       collapsedByDefault: COLLAPSED_GROUPS.has(key),
     }];
@@ -266,9 +267,9 @@ export function groupDsTaskRows(rows: readonly DsTaskRow[]): DsTaskGroup[] {
 }
 
 export function dsTaskProgressLabel(row: Pick<DsTaskRow, "strides" | "criteria">): string {
-  const strides = `${row.strides} ${row.strides === 1 ? "stride" : "strides"}`;
+  const strides = tp("{count} stride", "{count} strides", row.strides);
   if (row.criteria === 0) return strides;
-  return `${strides}, ${row.criteria} ${row.criteria === 1 ? "criterion" : "criteria"}`;
+  return `${strides}, ${tp("{count} criterion", "{count} criteria", row.criteria)}`;
 }
 
 export interface DsTasksSpec {

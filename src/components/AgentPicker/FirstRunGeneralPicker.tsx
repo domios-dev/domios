@@ -15,6 +15,7 @@ import { usePickerNavigation, type TabRef } from "./pickerNavigation";
 import { useFirstRunStart } from "./useFirstRunStart";
 import { FirstRunSetupProgress } from "./FirstRunSetupProgress";
 import { useAnalyticsConsent } from "../Settings/useAnalyticsConsent";
+import { t } from "../../i18n";
 
 interface PendingOnboardingPrompt {
   providerId: string;
@@ -75,7 +76,7 @@ export function FirstRunGeneralPicker({ providers, providersLoading = false, pro
           ? failure.message
           : typeof failure === "string"
             ? failure
-            : authoredCause("The setup could not be prepared. Try again."),
+            : authoredCause(t("The setup could not be prepared. Try again.")),
       );
     } finally {
       setPreparingConsent(false);
@@ -95,11 +96,11 @@ export function FirstRunGeneralPicker({ providers, providersLoading = false, pro
     <div className="h-full w-full bg-[var(--ct-bg)]" data-testid="first-run-general-picker">
       <AgentProviderPicker
         presentation="welcome"
-        headline="Welcome to Domios"
-        subhead="Pick the agent that runs your General tab. You can change it later in Settings."
+        headline={t("Welcome to Domios")}
+        subhead={t("Pick the agent that runs your General tab. You can change it later in Settings.")}
         providers={eligibleProviders}
         providersLoading={providersLoading}
-        confirmLabel="Start General agent"
+        confirmLabel={t("Start General agent")}
         busy={busy || preparingConsent}
         installing={phase === "installing"}
         retry={Boolean(combinedError)}
@@ -139,10 +140,11 @@ export function FirstRunGeneralPicker({ providers, providersLoading = false, pro
 
 /** "Product analytics is on" under the confirm button, with a link to its setting. */
 export function AnalyticsNote() {
-  return <p className="inline-flex items-center gap-1.5 text-[11px] text-[color-mix(in_srgb,var(--ct-muted-fg)_70%,transparent)]"><ChartColumn size={12} aria-hidden="true" /><span>Product analytics is on. Turn off in <a className="underline" href="#settings/general" onClick={event => {
+  const openSettings = (event: React.MouseEvent<HTMLAnchorElement>) => {
     event.preventDefault();
     window.dispatchEvent(new CustomEvent("codeterm:open-panel", { detail: { panel: "settings:general" } }));
-  }}>Settings</a>.</span></p>;
+  };
+  return <p className="inline-flex items-center gap-1.5 text-[11px] text-[color-mix(in_srgb,var(--ct-muted-fg)_70%,transparent)]"><ChartColumn size={12} aria-hidden="true" /><span>{t("Product analytics is on.")} <a className="underline" href="#settings/general" onClick={openSettings}>{t("Turn off in Settings")}</a></span></p>;
 }
 
 /** A failed first start or install: the reason, any missing prerequisite and the manual command, framed as one
@@ -157,7 +159,7 @@ export function FirstRunErrorBlock({ error, failedProvider, installFailed, prere
     <InlineErrorNotice
       error={error}
       description={installFailed ? {
-        title: `${failedProvider?.display_name ?? "Provider"} could not be installed`,
+        title: t("{provider} could not be installed", { provider: failedProvider?.display_name ?? t("Provider") }),
         cause: isAuthoredCause(error) ? describeError(error).title : error,
         actions: ["retry"],
         raw: error,

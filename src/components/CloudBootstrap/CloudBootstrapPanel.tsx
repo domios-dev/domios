@@ -22,6 +22,7 @@ import type {
 import { Button } from "../shared/Button";
 import { RuntimeLoginActions } from "../Terminal/RuntimeLoginActions";
 import type { RuntimeLoginReply } from "../Terminal/useRuntimeLogin";
+import { t, tp } from "../../i18n";
 
 export interface CloudBootstrapPanelProps {
   machineId: string;
@@ -57,7 +58,7 @@ function CloudBootstrapPanelContent({
       setError(null);
       onRefresh?.();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not load bootstrap status");
+      setError(err instanceof Error ? err.message : t("Could not load bootstrap status"));
     }
   }, [machineId, onRefresh]);
 
@@ -91,7 +92,7 @@ function CloudBootstrapPanelContent({
           return next;
         });
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Could not prepare provider sign-in");
+        setError(err instanceof Error ? err.message : t("Could not prepare provider sign-in"));
       } finally {
         setPreparingKey(null);
       }
@@ -132,25 +133,26 @@ function CloudBootstrapPanelContent({
         >
           {ready
             ? warm?.status === "partial"
-              ? "First console ready (partial seed)"
+              ? t("First console ready (partial seed)")
               : warm?.status === "skipped_restored_state"
-                ? "Restored owner state preserved"
-                : "First console ready"
+                ? t("Restored owner state preserved")
+                : t("First console ready")
             : warm?.status === "rejected" || warm?.status === "failed"
-              ? "First console not ready (owner context unverified)"
-              : "Preparing first console"}
+              ? t("First console not ready (owner context unverified)")
+              : t("Preparing first console")}
         </div>
 
         {timings.warmBootstrapDeltaSecs != null && (
           <output aria-label="Warm bootstrap duration" className="text-[11px] text-[var(--ct-muted-fg)]">
-            Warm bootstrap: {timings.warmBootstrapDeltaSecs.toFixed(2)}s
-            {timings.withinBudget === false ? " (over 10s budget)" : ""}
+            {timings.withinBudget === false
+              ? t("Warm bootstrap: {seconds}s (over 10s budget)", { seconds: timings.warmBootstrapDeltaSecs.toFixed(2) })
+              : t("Warm bootstrap: {seconds}s", { seconds: timings.warmBootstrapDeltaSecs.toFixed(2) })}
           </output>
         )}
 
         {warm && warm.excluded.length > 0 && (
           <div role="status" aria-label="Sanitized exclusions" className="text-[11px] text-[var(--ct-muted-fg)]">
-            Excluded {warm.excluded.length} non-portable or secret-shaped item(s).
+            {tp("Excluded {count} non-portable or secret-shaped item.", "Excluded {count} non-portable or secret-shaped items.", warm.excluded.length)}
           </div>
         )}
       </div>
@@ -193,11 +195,11 @@ function CloudBootstrapPanelContent({
               <div
                 key={key}
                 role="group"
-                aria-label={`Sign in to ${provider.display_name}`}
+                aria-label={t("Sign in to {provider}", { provider: provider.display_name })}
                 className="flex flex-wrap items-center justify-between gap-2.5 rounded-[10px] border border-[var(--ct-border-subtle)] bg-[color-mix(in_srgb,var(--ct-fg)_2%,var(--ct-bg))] px-3 py-2.5"
               >
                 <span className="min-w-0 text-[12px] text-[var(--ct-fg)]">
-                  {provider.display_name}: Sign in required
+                  {t("{provider}: Sign in required", { provider: provider.display_name })}
                 </span>
                 <Button
                   type="button"
@@ -207,7 +209,7 @@ function CloudBootstrapPanelContent({
                   loading={preparingKey === key}
                   onClick={() => void handlePrepare(provider.provider_id, provider.profile_id)}
                 >
-                  {preparingKey === key ? "Preparing…" : `Sign in to ${provider.display_name}`}
+                  {preparingKey === key ? t("Preparing…") : t("Sign in to {provider}", { provider: provider.display_name })}
                 </Button>
               </div>
             );
@@ -218,7 +220,7 @@ function CloudBootstrapPanelContent({
       {partitioned.ready.length > 0 && (
         <ul aria-label="Ready providers" className="m-0 flex list-none flex-col gap-1 p-0 text-[11.5px] text-[var(--ct-muted-fg)]">
           {partitioned.ready.map((provider) => (
-            <li key={providerCardKey(provider)}>{provider.display_name}: Ready</li>
+            <li key={providerCardKey(provider)}>{t("{provider}: Ready", { provider: provider.display_name })}</li>
           ))}
         </ul>
       )}
@@ -227,7 +229,7 @@ function CloudBootstrapPanelContent({
         <ul aria-label="Unsupported providers" className="m-0 flex list-none flex-col gap-1 p-0 text-[11.5px] text-[var(--ct-muted-fg)]">
           {partitioned.unsupported.map((provider) => (
             <li key={providerCardKey(provider)}>
-              {provider.display_name}: Unsupported ({provider.unsupported_reason ?? "unsupported"})
+              {t("{provider}: Unsupported ({reason})", { provider: provider.display_name, reason: provider.unsupported_reason ?? t("unsupported") })}
             </li>
           ))}
         </ul>

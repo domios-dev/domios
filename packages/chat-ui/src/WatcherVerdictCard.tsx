@@ -1,5 +1,5 @@
 import * as React from "react";
-import { parseWatcherVerdictContent } from "@codeterm/chat-core";
+import { msg, parseWatcherVerdictContent, t } from "@codeterm/chat-core";
 import { Scale } from "lucide-react";
 
 type Tone = "ok" | "warn" | "danger";
@@ -16,9 +16,9 @@ function verdictTone(status: "ok" | "attention" | "stalled"): Tone {
 }
 
 const TONE_CHIP: Record<Tone, { label: string; color: string }> = {
-  ok: { label: "Ok", color: "var(--ct-green)" },
-  warn: { label: "Attention", color: "var(--ct-yellow)" },
-  danger: { label: "Stalled", color: "var(--ct-red)" },
+  ok: { label: msg("Ok"), color: "var(--ct-green)" },
+  warn: { label: msg("Attention"), color: "var(--ct-yellow)" },
+  danger: { label: msg("Stalled"), color: "var(--ct-red)" },
 };
 
 interface WatcherVerdictCardProps {
@@ -41,9 +41,9 @@ function WatcherVerdictCardImpl({ content }: WatcherVerdictCardProps) {
         <div className="ct-card__head">
           <span className="ct-card__icon"><Scale size={14} strokeWidth={2} aria-hidden="true" /></span>
           <span className="ct-card__title">
-            Watcher verdict
+            <span>Watcher verdict</span>
             <span data-testid="watcher-verdict-status-chip" className="ct-card__chip" style={{ color: chip.color }}>
-              {chip.label}
+              {t(chip.label)}
             </span>
           </span>
         </div>

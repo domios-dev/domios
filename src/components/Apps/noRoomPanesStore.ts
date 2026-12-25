@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { paneHiddenState, type PaneHiddenState } from "./placementMemoryModel";
 import { workspaceAppWindowStore } from "./workspaceAppWindowStore";
+import { t } from "../../i18n";
 
 let keys: ReadonlySet<string> = new Set();
 const listeners = new Set<() => void>();
@@ -30,5 +31,5 @@ export function usePaneHiddenState(key: string): PaneHiddenState | null {
 /** The hidden state every running app row shows. */
 export function usePaneHint(key: string): { state: PaneHiddenState | null; hint: string | undefined } {
   const state = usePaneHiddenState(key);
-  return { state, hint: state === "hidden" ? "Pane hidden" : state ? "Pane hidden: no room" : undefined };
+  return { state, hint: state === "hidden" ? t("Pane hidden") : state ? t("Pane hidden: no room") : undefined };
 }

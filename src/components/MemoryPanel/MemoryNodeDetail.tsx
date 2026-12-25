@@ -11,6 +11,7 @@ import { colorForKind } from "./nodeKind";
 import { deleteItem, fetchItemFull, patchItem, type ItemPatch } from "./memoryApi";
 import { Button } from "../shared/Button";
 import { Chip } from "../shared/Chip";
+import { t } from "../../i18n";
 
 interface Props {
   api: ApiConfig;
@@ -166,7 +167,7 @@ export function MemoryNodeDetail({
   }, [node]);
 
   const handleDelete = useCallback(async () => {
-    if (!window.confirm(`Delete "${node.title}"?`)) return;
+    if (!window.confirm(t("Delete \"{title}\"?", { title: node.title }))) return;
     try {
       await deleteItem(api, node.id);
       onDelete(node.id);
@@ -224,7 +225,7 @@ export function MemoryNodeDetail({
         onWheel={(e) => e.stopPropagation()}
       >
         {saveError && (
-          <div data-testid="memory-node-detail-error"><InlineErrorNotice error={saveError} operation="saving this memory" blocking /></div>
+          <div data-testid="memory-node-detail-error"><InlineErrorNotice error={saveError} operation={t("saving this memory")} blocking /></div>
         )}
 
         <div className={memorySheet.header}>
@@ -282,7 +283,7 @@ export function MemoryNodeDetail({
           </div>}
 
           <div>
-            {loadingBody && <BusyState label="Loading memory" inline className={memorySheet.label} />}
+            {loadingBody && <BusyState label={t("Loading memory")} inline className={memorySheet.label} />}
             {editing ? (
               <label className="block">
                 <span className={memorySheet.label}>Body</span>
@@ -336,7 +337,7 @@ export function MemoryNodeDetail({
                     onChange={(e) => setEdit((s) => ({ ...s, importance: Number(e.target.value) }))}
                     className="w-full"
                   />
-                  <span>{edit.importance} of 5</span>
+                  <span>{t("{value} of 5", { value: edit.importance })}</span>
                 </label>
               ) : <MemoryImportance value={node.importance ?? 0} />}
             </div>
@@ -380,7 +381,7 @@ export function MemoryNodeDetail({
           {!editing && neighbors.length > 0 && (
             <div>
               <div className={memorySheet.label}>
-                Related ({neighbors.length})
+                {t("Related ({count})", { count: neighbors.length })}
               </div>
               {(
                 <div className="flex flex-col gap-0.5 max-h-[260px] overflow-y-auto">
@@ -420,26 +421,26 @@ export function MemoryNodeDetail({
               <div className={`${mutedTextClass} mb-2 break-all font-mono`}>{node.id}</div>
               <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] opacity-75">
                 <span title="Has vector embedding for semantic search">
-                  embedding: {node.has_vector ? "✓" : "—"}
+                  {t("embedding: {value}", { value: node.has_vector ? "✓" : "—" })}
                 </span>
                 <span title="Has stored body content (vs entity-only)">
-                  body: {node.has_body ? "✓" : "—"}
+                  {t("body: {value}", { value: node.has_body ? "✓" : "—" })}
                 </span>
                 {typeof node.access_count === "number" && (
                   <span title="How many times this item has been read">
-                    reads: {node.access_count}
+                    {t("reads: {count}", { count: node.access_count })}
                   </span>
                 )}
                 {typeof node.recurrence_count === "number" && node.recurrence_count > 0 && (
                   <span title="How many similar saves have been deduped into this">
-                    merges: {node.recurrence_count}
+                    {t("merges: {count}", { count: node.recurrence_count })}
                   </span>
                 )}
               </div>
               {(node.created_at || node.updated_at) && (
                 <div className={mutedTextClass}>
-                  {node.created_at && <div>created: {node.created_at}</div>}
-                  {node.updated_at && <div>updated: {node.updated_at}</div>}
+                  {node.created_at && <div>{t("created: {date}", { date: node.created_at })}</div>}
+                  {node.updated_at && <div>{t("updated: {date}", { date: node.updated_at })}</div>}
                 </div>
               )}
             </details>

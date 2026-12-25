@@ -30,6 +30,7 @@ import { useNeighbors } from "./useNeighbors";
 import { useNeighborsSwitch } from "./neighborsSwitch";
 import { readNeighborCache, writeNeighborCache, type CachedNeighbors } from "./neighborListCache";
 import { ActivityDots } from "../shared/ActivityDots";
+import { getLocale, t, tp } from "../../i18n";
 
 const openPlans = () => window.dispatchEvent(new CustomEvent("codeterm:open-panel", { detail: { panel: "settings:plans" } }));
 
@@ -117,11 +118,11 @@ function NeighborhoodPage({ identity, account, client, runtimeClient, conciergeC
   const nodes = identity && enabled ? neighborhoodNodes(graph, graph !== null) : [];
   const friend = list?.friends.find(entry => entry.friendship_id === selected);
   const request = list?.incoming.find(entry => entry.request_id === selected);
-  const referral = neighbors.referral && list ? referralStatus(neighbors.referral, list.access, seconds => new Date(seconds * 1000).toLocaleString()) : null;
+  const referral = neighbors.referral && list ? referralStatus(neighbors.referral, list.access, seconds => new Date(seconds * 1000).toLocaleString(getLocale())) : null;
 
   const ask = (text: string) => {
     setAgentError(null);
-    void askGeneralAgent(readTabMap(), text).catch((failure: unknown) => setAgentError(failure instanceof Error ? failure.message : "The General Agent could not be reached."));
+    void askGeneralAgent(readTabMap(), text).catch((failure: unknown) => setAgentError(failure instanceof Error ? failure.message : t("The General Agent could not be reached.")));
   };
   const interview = (subject: NeighborSubject) => ask(permissionInterviewTask(subject));
 
@@ -138,8 +139,8 @@ function NeighborhoodPage({ identity, account, client, runtimeClient, conciergeC
   const people = (graph?.friends.length ?? 0);
   const requests = (graph?.incoming.length ?? 0);
   const invited = (graph?.outgoing.length ?? 0);
-  const summary = [`${people} ${people === 1 ? "neighbor" : "neighbors"}`,
-    ...(requests ? [`${requests} ${requests === 1 ? "request" : "requests"}`] : []), ...(invited ? [`${invited} invited`] : [])].join(", ");
+  const summary = [tp("{count} neighbor", "{count} neighbors", people),
+    ...(requests ? [tp("{count} request", "{count} requests", requests)] : []), ...(invited ? [tp("{count} invited", "{count} invited", invited)] : [])].join(", ");
   const panelOpen = enabled && Boolean(request);
 
   return <div className="neighbors-view absolute inset-0 flex flex-col bg-[var(--ct-bg)] pt-[var(--ct-safe-top,0px)]">
@@ -148,7 +149,7 @@ function NeighborhoodPage({ identity, account, client, runtimeClient, conciergeC
       <span className={`${UI_TEXT.meta} opacity-70`}>
         {identity && graph ? summary : null}
       </span>
-      {updating && <span role="status" className="neighbors-updating"><ActivityDots size="small" tone="muted" active />Updating</span>}
+      {updating && <span role="status" className="neighbors-updating"><ActivityDots size="small" tone="muted" active /><span>Updating</span></span>}
       {identity && <button type="button" className="neighbors-refresh ct-liquid-interactive ml-auto" aria-label="Refresh Neighbors" title="Refresh Neighbors"
         disabled={neighbors.pending || neighbors.refreshing} onClick={neighbors.refresh}>
         <BusySpinner icon={RefreshCw} size={13} spinning={neighbors.pending || neighbors.refreshing} />
@@ -157,8 +158,8 @@ function NeighborhoodPage({ identity, account, client, runtimeClient, conciergeC
     <div className="neighbors-body" data-panel={panelOpen || undefined}>
       <div className="neighbors-canvas ct-canvas-background">
         {((enabled && neighbors.error) || agentError) && <div className="neighbors-notices">
-          {enabled && neighbors.error && <InlineErrorNotice error={neighbors.error} operation="managing your Neighbors" role="alert" />}
-          {agentError && <InlineErrorNotice error={agentError} operation="asking your General Agent" role="alert" />}
+          {enabled && neighbors.error && <InlineErrorNotice error={neighbors.error} operation={t("managing your Neighbors")} role="alert" />}
+          {agentError && <InlineErrorNotice error={agentError} operation={t("asking your General Agent")} role="alert" />}
         </div>}
         <div className="neighbors-stage" role="group" aria-label="Your neighborhood" onKeyDown={moveFocus}>
           <svg className="neighbors-edges" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
@@ -180,7 +181,7 @@ function NeighborhoodPage({ identity, account, client, runtimeClient, conciergeC
                 <p className="neighbor-me__title">Sign in to meet your neighbors</p>
                 <p className="neighbor-me__hint">Connect with people you trust so your agents can ask theirs for help. You decide what they can share.</p>
                 <Button size="sm" variant="primary" disabled={account.model.kind === "pending"} loading={account.signingIn}
-                  onClick={() => { void account.signIn(); }}>{account.signingIn ? "Signing in…" : "Sign in"}</Button>
+                  onClick={() => { void account.signIn(); }}>{account.signingIn ? t("Signing in…") : t("Sign in")}</Button>
                 {account.cancelSignIn && <Button size="sm" onClick={() => void account.cancelSignIn?.()}>Cancel</Button>}
               </div>}
           </div>
@@ -197,14 +198,14 @@ function NeighborhoodPage({ identity, account, client, runtimeClient, conciergeC
               setOrigin(nodeCentre(node.id));
               setSelected(current => current === node.id ? null : node.id);
             }} />)}
-          {identity && list === null && !updating && !neighbors.error && <div className="neighbors-loading"><BusyState inline label="Loading Neighbors" phase="work" /></div>}
+          {identity && list === null && !updating && !neighbors.error && <div className="neighbors-loading"><BusyState inline label={t("Loading Neighbors")} phase="work" /></div>}
         </div>
         {identity && enabled && list && people + requests + invited === 0 && <p className="neighbors-caption">Add someone you trust. Your agents can then ask theirs for help, and you decide what they may share.</p>}
         {/* The one control that moves every friend: it says so, with how many and onto which machine. */}
 
         {referral && <div role="status" className="ct-card ct-card--static neighbors-referral">
           <p className="ct-card__meta">{referral}</p>
-          {neighbors.referral?.trial_end !== null && neighbors.referral?.trial_end !== undefined && <Button size="sm" variant="accent" onClick={openPlans}>{plansAction("Subscribe")}</Button>}
+          {neighbors.referral?.trial_end !== null && neighbors.referral?.trial_end !== undefined && <Button size="sm" variant="accent" onClick={openPlans}>{plansAction(t("Subscribe"))}</Button>}
         </div>}
       </div>
       {enabled && request && <NeighborRequestPanel request={{ ...request, name: neighborName(request) }} pending={neighbors.pending}
@@ -242,9 +243,9 @@ function NodeButton({ node, index, selected, paused, canInvite, onSelect }: {
   const style = { left: `${node.x}%`, top: `${node.y}%`, "--neighbor-from-x": `${(50 - node.x) * 2}%`, "--neighbor-from-y": `${(50 - node.y) * 2}%`,
     "--neighbor-delay": `${index * 45}ms` } as CSSProperties;
   if (node.kind === "add") {
-    const label = canInvite === false ? `${plansAction("Upgrade")} to add Neighbors` : "Add Neighbor";
+    const label = canInvite === false ? t("{action} to add Neighbors", { action: plansAction(t("Upgrade")) }) : t("Add Neighbor");
     return <button type="button" data-neighbor-node className="neighbor-node neighbor-node--add" style={style}
-      disabled={canInvite === undefined} title={canInvite === undefined ? "Invitation eligibility is unavailable. Refresh Neighbors to check again." : label}
+      disabled={canInvite === undefined} title={canInvite === undefined ? t("Invitation eligibility is unavailable. Refresh Neighbors to check again.") : label}
       onClick={onSelect}>
       <span className="neighbor-node__disc" aria-hidden="true"><Plus size={20} /></span>
       <span className="neighbor-node__name">{label}</span>
@@ -252,18 +253,19 @@ function NodeButton({ node, index, selected, paused, canInvite, onSelect }: {
   }
   if (node.kind === "invited") {
     const sent = node.createdAt * 1000;
-    return <div className="neighbor-node neighbor-node--invited" style={style} data-status="invited" title={`Waiting for ${node.email} to accept. Sent ${new Date(sent).toLocaleString()}`}>
+    return <div className="neighbor-node neighbor-node--invited" style={style} data-status="invited" title={t("Waiting for {email} to accept. Sent {date}", { email: node.email, date: new Date(sent).toLocaleString(getLocale()) })}>
       <span className="neighbor-node__disc" aria-hidden="true"><Mail size={18} /></span>
       <span className="neighbor-node__name">{node.email}</span>
-      <span className="neighbor-status"><span className="neighbor-dot" data-tone="muted" aria-hidden="true" />invited {formatAge(sent, Date.now())}</span>
+      <span className="neighbor-status"><span className="neighbor-dot" data-tone="muted" aria-hidden="true" />{t("invited {age}", { age: formatAge(sent, Date.now()) })}</span>
     </div>;
   }
+  const nodeStatusLabel = paused ? t("disabled") : t(STATUS_LABEL[node.status]);
   return <button type="button" data-neighbor-node data-node-id={node.id} className="neighbor-node" style={style} data-status={node.status}
-    title={node.email && node.email !== node.name ? node.name + " (" + node.email + ")" : node.name} aria-pressed={selected} aria-label={`${node.name}, ${paused ? "disabled" : STATUS_LABEL[node.status]}`} onClick={onSelect} data-paused={paused || undefined}>
+    title={node.email && node.email !== node.name ? node.name + " (" + node.email + ")" : node.name} aria-pressed={selected} aria-label={`${node.name}, ${nodeStatusLabel}`} onClick={onSelect} data-paused={paused || undefined}>
     <span className="neighbor-node__disc"><AccountAvatar url={node.photoURL} initial={accountInitials(node.name)} label="" size="node" />
       {paused && <span className="neighbor-pause-glyph" aria-hidden="true"><Pause size={12} /></span>}</span>
     <span className="neighbor-node__name">{node.name}</span>
-    <span className="neighbor-status"><span className="neighbor-dot" data-tone={paused ? "muted" : node.status === "connected" ? "ok" : node.status === "request" ? "progress" : "muted"} aria-hidden="true" />{paused ? "disabled" : STATUS_LABEL[node.status]}</span>
+    <span className="neighbor-status"><span className="neighbor-dot" data-tone={paused ? "muted" : node.status === "connected" ? "ok" : node.status === "request" ? "progress" : "muted"} aria-hidden="true" />{nodeStatusLabel}</span>
   </button>;
 }
 

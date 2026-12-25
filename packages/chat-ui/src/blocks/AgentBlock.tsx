@@ -1,4 +1,5 @@
 import { Bot } from "lucide-react";
+import { t } from "@codeterm/chat-core";
 import { ChatBlockFrame, type ChatBlockAction } from "./ChatBlockFrame";
 import { useChatBlockHost, type AgentBlockHost } from "./ChatBlockHost";
 import { useLiveBinding } from "./liveBinding";
@@ -17,12 +18,12 @@ const LOADING: AgentBlockState = { kind: "loading" };
 export function AgentBlock({ tabRef, source }: { tabRef: string; source: string }) {
   const host = useChatBlockHost().agents;
   const state = useLiveBinding(host?.binding, tabRef, LOADING);
-  if (!host) return <BlockNotice name="agent" source={source} label={`Agent ${tabRef}`} text="Agent cards are unavailable in this view." icon={Bot} />;
+  if (!host) return <BlockNotice name="agent" source={source} label={t("Agent {ref}", { ref: tabRef })} text={t("Agent cards are unavailable in this view.")} icon={Bot} />;
   switch (state.kind) {
     case "loading":
-      return <BlockNotice name="agent" source={source} label={`Agent ${tabRef}`} text="Looking for this agent…" icon={Bot} />;
+      return <BlockNotice name="agent" source={source} label={t("Agent {ref}", { ref: tabRef })} text={t("Looking for this agent…")} icon={Bot} />;
     case "missing":
-      return <BlockNotice name="agent" source={source} label={`Agent ${tabRef}`} text={`No open tab matches “${tabRef}”. It may have closed.`} icon={Bot} missing />;
+      return <BlockNotice name="agent" source={source} label={t("Agent {ref}", { ref: tabRef })} text={t("No open tab matches “{ref}”. It may have closed.", { ref: tabRef })} icon={Bot} missing />;
     case "ready":
       return <AgentCard agent={state.agent} host={host} tabRef={tabRef} source={source} />;
   }
@@ -31,16 +32,16 @@ export function AgentBlock({ tabRef, source }: { tabRef: string; source: string 
 function AgentCard({ agent, host, tabRef, source }: { agent: AgentBlockInfo; host: AgentBlockHost; tabRef: string; source: string }) {
   const activity = agentActivity(agent);
   const identity = agentIdentity(agent);
-  const actions: ChatBlockAction[] = [{ id: "open", label: "Open", primary: true, run: () => host.open(tabRef) }];
+  const actions: ChatBlockAction[] = [{ id: "open", label: t("Open", undefined, "action"), primary: true, run: () => host.open(tabRef) }];
   if (agent.canStop) {
     actions.push({
       id: "stop",
-      label: "Stop",
-      busyLabel: "Stopping…",
-      confirm: { message: `Stop ${agent.name}'s current turn? The tab stays open.`, confirmLabel: "Stop turn" },
+      label: t("Stop"),
+      busyLabel: t("Stopping…"),
+      confirm: { message: t("Stop {name}'s current turn? The tab stays open.", { name: agent.name }), confirmLabel: t("Stop turn") },
       run: async () => {
         await host.stop(tabRef);
-        return `Asked ${agent.name} to stop.`;
+        return t("Asked {name} to stop.", { name: agent.name });
       },
     });
   }
@@ -50,7 +51,7 @@ function AgentCard({ agent, host, tabRef, source }: { agent: AgentBlockInfo; hos
       source={source}
       title={agent.name}
       icon={<Bot size={14} aria-hidden="true" />}
-      status={{ label: AGENT_STATE_LABEL[agent.state], tone: AGENT_STATE_TONE[agent.state] }}
+      status={{ label: t(AGENT_STATE_LABEL[agent.state]), tone: AGENT_STATE_TONE[agent.state] }}
       summary={identity || undefined}
       body={activity ? (
         <p data-testid="agent-activity" className="m-0 truncate text-xs" style={{ color: "var(--ct-fg)" }} title={activity}>

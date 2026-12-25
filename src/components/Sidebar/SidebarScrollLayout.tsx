@@ -4,6 +4,7 @@ import { AgentIcon } from "../AgentIcon";
 import { usePrefersReducedMotion } from "../brand/usePrefersReducedMotion";
 import { SidebarSelectedRowContext, type SidebarSelectedRow } from "./sidebarSelectedRow";
 import { useSidebarSelectionCue } from "./useSidebarSelectionCue";
+import { t } from "../../i18n";
 
 interface SidebarRowRegistry {
   register(row: SidebarSelectedRow): () => void;
@@ -100,7 +101,9 @@ const SidebarSelectionCue = memo(function SidebarSelectionCue({ root, activeTabI
   return <div className="ct-sidebar-selection-cue" data-edge={cue.edge} data-visible={cue.visible || undefined}
     style={cue.edge === "above" && cue.headerHeight ? { marginTop: cue.headerHeight } : undefined}>
     {cue.visible ? <button type="button" className="ct-sidebar-selection-cue__pill ct-focus-ring"
-      aria-label={`Show selected tab, ${cue.row.title}, ${cue.edge}`}
+      aria-label={cue.edge === "above"
+        ? t("Show selected tab, {title}, above", { title: cue.row.title })
+        : t("Show selected tab, {title}, below", { title: cue.row.title })}
       onBlur={event => {
         if (event.relatedTarget) keyboardReveal.current = null;
       }}

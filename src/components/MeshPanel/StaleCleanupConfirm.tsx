@@ -3,6 +3,7 @@ import {
   staleCleanupConfirmationView,
   type StaleMachineCandidate,
 } from "./staleMachinesModel";
+import { t, tp } from "../../i18n";
 
 export interface StaleCleanupConfirmProps {
   machines: readonly StaleMachineCandidate[];
@@ -24,12 +25,11 @@ export function StaleCleanupConfirm({
   if (machines.length === 0) return null;
   const view = staleCleanupConfirmationView(machines, excludedCloudCount);
   const count = machines.length;
-  const noun = count === 1 ? "machine" : "machines";
 
   return (
     <div
       role="group"
-      aria-label={`Remove ${count} stale ${noun}`}
+      aria-label={tp("Remove {count} stale machine", "Remove {count} stale machines", count)}
       className="flex flex-col gap-2 rounded-md border border-[var(--ct-border)] bg-[var(--ct-surface)] px-3.5 py-2.5"
     >
       <p className={UI_TEXT.meta}>
@@ -49,7 +49,7 @@ export function StaleCleanupConfirm({
         ))}
         {view.overflow > 0 && (
           <li className="px-1 py-0.5 text-[var(--ct-muted-fg)]">
-            +{view.overflow} more
+            {t("+{count} more", { count: view.overflow })}
           </li>
         )}
       </ul>
@@ -71,7 +71,7 @@ export function StaleCleanupConfirm({
           className={`${UI_BUTTON.danger} ${UI_BUTTON.compact}`}
           onClick={() => void onConfirm()}
         >
-          {busy ? "Removing…" : `Remove ${count} ${noun}`}
+          {busy ? t("Removing…") : tp("Remove {count} machine", "Remove {count} machines", count)}
         </button>
         <button
           type="button"

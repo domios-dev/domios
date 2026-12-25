@@ -2,6 +2,7 @@ import { describeError } from "../../../lib/describeError";
 import type { useRestartTab } from "../useRestartTab";
 import type { useStartNewSession } from "../useStartNewSession";
 import type { RecoveryNoticeProps } from "./RecoveryNotice";
+import { t } from "../../../i18n";
 
 type Restart = Omit<ReturnType<typeof useRestartTab>, "restart"> & {
   restart: (options?: { fresh?: boolean }) => Promise<unknown>;
@@ -15,7 +16,7 @@ export function restartCooldownSeconds(error: string): number | null {
 }
 
 export function freshSessionAction(fresh: Fresh) {
-  return { label: "Start new session", ariaLabel: "Start new session", loading: fresh.startingNewSession, run: () => { void fresh.onStartNewSession(); } };
+  return { label: t("Start new session"), ariaLabel: t("Start new session"), loading: fresh.startingNewSession, run: () => { void fresh.onStartNewSession(); } };
 }
 
 function restartFailureSummary(verb: "Restart" | "Resume", failure: string, startingFresh: boolean): string {
@@ -31,13 +32,13 @@ export function restartRecovery(verb: "Restart" | "Resume", ready: { title: stri
   const cooling = restart.retryInSeconds ?? null;
   const running = restart.restarting || cooling !== null;
   return {
-    title: cooling !== null ? `Retry in ${cooling} s` : running ? verb === "Resume" ? "Resuming the session…" : "Restarting the agent…"
-      : fresh.actionError ? "A new session didn't start" : restart.error ? `${verb} didn't work` : ready.title,
-    detail: cooling !== null ? "The tab just restarted. Nothing was resent."
+    title: cooling !== null ? t("Retry in {seconds} s", { seconds: cooling }) : running ? verb === "Resume" ? t("Resuming the session…") : t("Restarting the agent…")
+      : fresh.actionError ? t("A new session didn't start") : restart.error ? (verb === "Resume" ? t("Resume didn't work") : t("Restart didn't work")) : ready.title,
+    detail: cooling !== null ? t("The tab just restarted. Nothing was resent.")
       : failure && !running ? restartFailureSummary(verb, failure, Boolean(fresh.actionError)) : ready.detail,
     details: [failure, ready.details].filter(Boolean).join("\n\n"),
     busy: running || fresh.startingNewSession,
-    primary: { label: failure ? "Try again" : verb, ariaLabel: verb === "Restart" ? "Restart the agent" : "Resume this session", loading: running, run: () => { void restart.restart(); } },
+    primary: { label: failure ? t("Try again") : t(verb), ariaLabel: verb === "Restart" ? t("Restart the agent") : t("Resume this session"), loading: running, run: () => { void restart.restart(); } },
     secondary: freshSessionAction(fresh),
   };
 }

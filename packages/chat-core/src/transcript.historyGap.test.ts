@@ -70,4 +70,89 @@ const gap = (id: string, before: number): NormalizedChatMessage => ({
   "a fully paged archive is never evicted by current-session growth");
 }
 
-console.log("9 passed, 0 failed");
+{
+  const archivedGap = (id: string, sessionId: string): NormalizedChatMessage => ({
+    id, type: "system", content: "gap",
+    timelineMarker: {
+      kind: "history_gap", source: "provider_session", session_id: sessionId, before_offset: 0, cursor: "archived_visit",
+    },
+  });
+  const materialized = reduceTranscript(createTranscriptState(), {
+    kind: "snapshot", authority: SESSION, range: null, placement: "oldest",
+    rows: [archivedGap("gap-older", "0:older"), row("prev-1"), row("boundary")],
+  }).state;
+  const afterGrowthReconnect = reduceTranscript(materialized, {
+    kind: "snapshot", authority: SESSION, range: null, placement: "oldest",
+    rows: [archivedGap("gap-prev-bare", "1:prev")],
+  }).state;
+  eq(transcriptRows(afterGrowthReconnect).map((message) => message.id),
+    ["gap-older", "prev-1", "boundary"],
+    "a later bare archived_visit gap never appends after already-loaded archived rows");
+
+  const bareFirst = reduceTranscript(createTranscriptState(), {
+    kind: "snapshot", authority: SESSION, range: null, placement: "oldest",
+    rows: [archivedGap("gap-prev-bare", "1:prev")],
+  }).state;
+  const upgraded = reduceTranscript(bareFirst, {
+    kind: "snapshot", authority: SESSION, range: null, placement: "oldest",
+    rows: [archivedGap("gap-older", "0:older"), row("prev-1"), row("boundary")],
+  }).state;
+  eq(transcriptRows(upgraded).map((message) => message.id),
+    ["gap-older", "prev-1", "boundary"],
+    "materialized archived rows cleanly replace a bare archived_visit placeholder");
+
+  const realEndingColon: NormalizedChatMessage = {
+    id: "session-boundary:1:prev:opaque:",
+    type: "system",
+    systemSubtype: "provider_handoff",
+    content: "Provider handoff.",
+  };
+  const longerBoundary: NormalizedChatMessage = {
+    id: "session-boundary:1:prev:opaque:next",
+    type: "system",
+    systemSubtype: "provider_handoff",
+    content: "Provider handoff.",
+  };
+  const keptColon = reduceTranscript(
+    reduceTranscript(createTranscriptState(), {
+      kind: "snapshot", authority: SESSION, range: null, placement: "oldest",
+      rows: [row("prev-1"), realEndingColon],
+    }).state,
+    {
+      kind: "snapshot", authority: SESSION, range: null, placement: "oldest",
+      rows: [row("prev-1"), longerBoundary],
+    },
+  ).state;
+  eq(transcriptRows(keptColon).map((message) => message.id),
+    ["prev-1", realEndingColon.id, longerBoundary.id],
+    "a real boundary whose id ends with ':' is never dropped");
+
+  const pendingBoundary: NormalizedChatMessage = {
+    id: "session-boundary:1:prev:",
+    type: "system",
+    systemSubtype: "provider_handoff",
+    content: "Provider handoff.",
+    pendingBoundaryReplacementId: "session-boundary:1:prev:sid-1",
+  };
+  const carriedPending = reduceTranscript(createTranscriptState(), {
+    kind: "snapshot", authority: SESSION, range: null, placement: "oldest",
+    rows: [row("prev-1"), pendingBoundary],
+  }).state;
+  const wrongTarget = reduceTranscript(carriedPending, {
+    kind: "snapshot", authority: SESSION, range: null, placement: "oldest",
+    rows: [row("prev-1"), { ...pendingBoundary, id: "session-boundary:1:prev:other", pendingBoundaryReplacementId: undefined }],
+  }).state;
+  eq(transcriptRows(wrongTarget).map((message) => message.id),
+    ["prev-1", pendingBoundary.id, "session-boundary:1:prev:other"],
+    "a carried pending boundary is not replaced by a different boundary id");
+
+  const exactTarget = reduceTranscript(carriedPending, {
+    kind: "snapshot", authority: SESSION, range: null, placement: "oldest",
+    rows: [row("prev-1"), { ...pendingBoundary, id: "session-boundary:1:prev:sid-1", pendingBoundaryReplacementId: undefined }],
+  }).state;
+  eq(transcriptRows(exactTarget).map((message) => message.id),
+    ["prev-1", "session-boundary:1:prev:sid-1"],
+    "a carried pending boundary is replaced only by its exact bound twin");
+}
+
+console.log("14 passed, 0 failed");

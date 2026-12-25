@@ -7,7 +7,9 @@ use crate::{
 mod archive_pages;
 mod missing_cache;
 mod visit_validation;
-pub use archive_pages::{archived_history_gap, archived_history_page, ARCHIVED_VISIT_CURSOR};
+pub use archive_pages::{
+    archived_history_gap, archived_history_page, initial_archived_page, ARCHIVED_VISIT_CURSOR,
+};
 pub(super) use visit_validation::validate_visit_records;
 
 pub(crate) struct TimelineSegment {
@@ -263,12 +265,11 @@ pub fn current_visit_rows(
     source: &crate::multiplexer::types::Tab,
     current: Vec<ChatMsg>,
 ) -> Result<CurrentVisitRows, String> {
-    let session = source
-        .agent_session_id
-        .as_deref()
+    let (provider, session) = super::snapshot_source::effective_tab_provider_session(source)
         .ok_or("provider_switch_history_unavailable: source session is missing")?;
+    let session = session.as_str();
     let previous = archives.iter().rev().find(|archive| {
-        archive.provider == source.agent_type.as_deref().unwrap_or_default()
+        archive.provider == provider
             && archive.session_id == session
             && archive.cwd == source.cwd.as_deref().unwrap_or_default()
             && archive.visit.as_ref().is_some_and(|visit| {

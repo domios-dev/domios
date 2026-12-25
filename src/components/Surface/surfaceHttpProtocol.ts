@@ -2,6 +2,7 @@ import type { SseMessage } from "./sseParser";
 import type { FrameMetadata, StreamViewport } from "./streamModel";
 import type { SurfaceState } from "./surfaceChromeModel";
 import { NOTICE_KIND, type StreamFrame, type SurfaceNotice, type SurfaceNoticeKind } from "./surfaceStreamTransport";
+import { t } from "../../i18n";
 
 export type SurfaceStreamEvent =
   | { type: "state"; state: SurfaceState }
@@ -139,13 +140,13 @@ export function replyErrorMessage(status: number, body: string): string {
   const fromBody = isRecord(value) ? errorText(value.error) : null;
   if (fromBody) return fromBody;
   const raw = body.trim();
-  return raw ? `HTTP ${status}: ${raw.slice(0, 200)}` : `HTTP ${status}`;
+  return raw ? t("HTTP {status}: {slice}", { status, slice: raw.slice(0, 200) }) : t("HTTP {status}", { status });
 }
 
 export function callReply<T>(status: number, body: string): CallReply<T> {
   if (status < 200 || status >= 300) return { ok: false, message: replyErrorMessage(status, body) };
   const value = parseJson(body);
-  if (!isRecord(value)) return { ok: false, message: "Malformed surface reply" };
+  if (!isRecord(value)) return { ok: false, message: t("Malformed surface reply") };
   const error = errorText(value.error);
   if (error) return { ok: false, message: error };
   return { ok: true, result: (value.result ?? null) as T };

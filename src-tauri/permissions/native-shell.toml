@@ -35,6 +35,7 @@ commands.allow = [
   "screen_record_stop",
   "screen_record_set_global_hotkey",
   "capture_window_region",
+  "get_system_locale",
   "get_windows_build_number",
   "materialize_dropped_files",
   "read_clipboard_files",

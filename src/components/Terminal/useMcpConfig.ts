@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "../../lib/bridge";
 import type { McpChange, McpConfigCheck, McpConfigConfirm, McpConfigList, McpConfigPlan, McpConfigResult, McpEntry } from "./mcpConfigModel";
+import { t } from "../../i18n";
 
 export interface McpReview {
   change: McpChange;
@@ -11,7 +12,7 @@ export interface McpReview {
 function said(error: unknown): string {
   const words = error instanceof Error ? error.message : String(error);
   const body = /HTTP \d{3}: (.+)$/s.exec(words)?.[1] ?? words;
-  return body.length < 300 ? body : "The request failed. Refresh and try again.";
+  return body.length < 300 ? body : t("The request failed. Refresh and try again.");
 }
 
 export function useMcpConfig(tabId: string, enabled: boolean) {

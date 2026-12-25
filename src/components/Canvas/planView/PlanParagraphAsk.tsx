@@ -1,4 +1,5 @@
 import type { PlanView as Plan, PlanSectionView as Section } from "../planProjection";
+import { t } from "../../../i18n";
 import { useMuxSelector } from "../../../store/multiplexer/hooks";
 import {
   useCallback,
@@ -80,7 +81,7 @@ function isEnter(event: ReactKeyboardEvent): boolean {
 }
 
 function askLabel(target: PlanAskTarget): string {
-  return target.mode === "selection" ? "Ask about selected text" : "Ask about this paragraph";
+  return target.mode === "selection" ? t("Ask about selected text") : t("Ask about this paragraph");
 }
 
 function isSelectionReference(reference: PlanAskReference | null): reference is PlanAskReference & { mode: "selection" } {
@@ -88,18 +89,26 @@ function isSelectionReference(reference: PlanAskReference | null): reference is 
 }
 
 function intentLabel(intent: "ask" | PlanReviewAction): string {
-  if (intent === "ask") return "Ask";
-  return intent === "comment" ? "Comment" : "Request change";
+  if (intent === "ask") return t("Ask");
+  return intent === "comment" ? t("Comment") : t("Request change");
 }
 
 function planReviewDeliveryText(action: PlanReviewAction, ownerName: string, state: ChatSendState): string {
-  const label = action === "request_change" ? "Change request" : "Comment";
+  if (action === "request_change") {
+    switch (state) {
+      case "delivered": return t("Change request sent to {owner}.", { owner: ownerName });
+      case "held": return t("Change request is queued for {owner}.", { owner: ownerName });
+      case "written": return t("Change request was written; delivery to {owner} is awaiting confirmation.", { owner: ownerName });
+      case "submit_unconfirmed": return t("Change request delivery is unconfirmed; it may have reached {owner}.", { owner: ownerName });
+      case "failed": return t("Change request was not sent to {owner}.", { owner: ownerName });
+    }
+  }
   switch (state) {
-    case "delivered": return `${label} sent to ${ownerName}.`;
-    case "held": return `${label} is queued for ${ownerName}.`;
-    case "written": return `${label} was written; delivery to ${ownerName} is awaiting confirmation.`;
-    case "submit_unconfirmed": return `${label} delivery is unconfirmed; it may have reached ${ownerName}.`;
-    case "failed": return `${label} was not sent to ${ownerName}.`;
+    case "delivered": return t("Comment sent to {owner}.", { owner: ownerName });
+    case "held": return t("Comment is queued for {owner}.", { owner: ownerName });
+    case "written": return t("Comment was written; delivery to {owner} is awaiting confirmation.", { owner: ownerName });
+    case "submit_unconfirmed": return t("Comment delivery is unconfirmed; it may have reached {owner}.", { owner: ownerName });
+    case "failed": return t("Comment was not sent to {owner}.", { owner: ownerName });
   }
 }
 
@@ -336,8 +345,8 @@ function PlanAskPopover({ id, anchor, triggerRef, owner, reviewOwner, tabs, stat
   const label = intent === "ask"
     ? askLabel(target)
     : intent === "comment"
-      ? "Comment on selected text"
-      : "Requested change";
+      ? t("Comment on selected text")
+      : t("Requested change");
   const ready = recipient.status === "ready" ? recipient : null;
   const reference = target.status === "mapped" ? target.reference : null;
   const reviewReference = isSelectionReference(reference) ? reference : null;
@@ -409,14 +418,16 @@ function PlanAskPopover({ id, anchor, triggerRef, owner, reviewOwner, tabs, stat
     ? trackedState
       ? planReviewDeliveryText(attempt.action, attempt.owner.name, trackedState)
       : phase === "sending"
-        ? `Sending ${intentLabel(attempt.action).toLowerCase()} to ${attempt.owner.name}.`
-        : `Delivery status is being confirmed; this may have reached ${attempt.owner.name}.`
+        ? (attempt.action === "request_change"
+            ? t("Sending change request to {owner}.", { owner: attempt.owner.name })
+            : t("Sending comment to {owner}.", { owner: attempt.owner.name }))
+        : t("Delivery status is being confirmed; this may have reached {owner}.", { owner: attempt.owner.name })
     : attempt?.kind === "ask" && trackedState === "failed"
-      ? "Question was not sent. Retry is available."
+      ? t("Question was not sent. Retry is available.")
       : attempt?.kind === "ask" && trackedState === "submit_unconfirmed"
-        ? "Question delivery is unconfirmed; it may have reached the agent."
+        ? t("Question delivery is unconfirmed; it may have reached the agent.")
         : null;
-  const dismissLabel = phase === "sending" || attempt ? "Dismiss" : "Cancel";
+  const dismissLabel = phase === "sending" || attempt ? t("Dismiss") : t("Cancel");
   const showMessageTypes = reference && target.mode === "selection" && !attempt;
   const showComposer = ready && reference && (!attempt || canRetry || phase === "sending");
   const showDismiss = attempt && !canRetry && !showComposer;
@@ -446,13 +457,17 @@ function PlanAskPopover({ id, anchor, triggerRef, owner, reviewOwner, tabs, stat
       }}
     >
       <header className="plan-ask-header">
-        <span className="plan-ask-title">{intent === "ask" ? "Ask" : "Review"} {recipient.status === "missing" ? "plan owner" : recipient.name}</span>
+        <span className="plan-ask-title">
+          {intent === "ask"
+            ? t("Ask {name}", { name: recipient.status === "missing" ? t("plan owner") : recipient.name })
+            : t("Review {name}", { name: recipient.status === "missing" ? t("plan owner") : recipient.name })}
+        </span>
         {ready && onOpenTab && (
           <button
             type="button"
             data-testid="plan-ask-expand"
             className="plan-ask-icon-button"
-            aria-label={`Open ${ready.name} chat`}
+            aria-label={t("Open {name} chat", { name: ready.name })}
             title="Open chat"
             onClick={() => onOpenTab(ready.tabId)}
           >
@@ -463,8 +478,8 @@ function PlanAskPopover({ id, anchor, triggerRef, owner, reviewOwner, tabs, stat
           type="button"
           data-testid="plan-ask-close"
           className="plan-ask-icon-button"
-          aria-label={phase === "sending" || attempt ? "Dismiss" : "Close"}
-          title={phase === "sending" || attempt ? "Dismiss" : "Close"}
+          aria-label={phase === "sending" || attempt ? t("Dismiss") : t("Close")}
+          title={phase === "sending" || attempt ? t("Dismiss") : t("Close")}
           onClick={onClose}
         >
           <X size={13} aria-hidden />
@@ -479,7 +494,7 @@ function PlanAskPopover({ id, anchor, triggerRef, owner, reviewOwner, tabs, stat
         )}
         {recipient.status === "offline" && (
           <p role="status" data-testid="plan-ask-owner-missing" data-owner-tab-id={recipient.tabId} className="plan-ask-note">
-            {recipient.name} isn't running. Nothing was sent.
+            {t("{name} isn't running. Nothing was sent.", { name: recipient.name })}
           </p>
         )}
         {!reference && (
@@ -489,7 +504,7 @@ function PlanAskPopover({ id, anchor, triggerRef, owner, reviewOwner, tabs, stat
         )}
         {intent === "ask" && ready?.busy && !attempt && (
           <p role="status" data-testid="plan-ask-busy" className="plan-ask-note">
-            {ready.name} is busy. The reply appears here.
+            {t("{name} is busy. The reply appears here.", { name: ready.name })}
           </p>
         )}
         {statusText && (
@@ -532,7 +547,7 @@ function PlanAskPopover({ id, anchor, triggerRef, owner, reviewOwner, tabs, stat
             data-testid="plan-ask-input"
             className="plan-ask-input"
             aria-label={label}
-            placeholder={`${label}…`}
+            placeholder={t("{label}…", { label })}
             rows={2}
             value={question}
             disabled={phase === "sending" || Boolean(attempt)}
@@ -554,7 +569,7 @@ function PlanAskPopover({ id, anchor, triggerRef, owner, reviewOwner, tabs, stat
               disabled={phase === "sending" || (!canRetry && !question.trim())}
               onClick={() => void send()}
             >
-              {phase === "sending" ? "Sending…" : canRetry ? "Retry" : intentLabel(intent)}
+              {phase === "sending" ? t("Sending…") : canRetry ? t("Retry") : intentLabel(intent)}
             </button>
           </div>
         </div>

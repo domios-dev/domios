@@ -11,6 +11,7 @@ import { resolveWorkerSelection, type WorkerSelection } from "./workerSelection"
 import { Button } from "../shared/Button";
 import { NumericInput } from "../shared/NumericInput";
 import { UI_INPUT } from "../shared/design";
+import { t } from "../../i18n";
 
 const inputClass = `${UI_INPUT.fullCompact} min-w-0 !h-8 !rounded-lg !text-xs`;
 const maintenanceAction = "!h-[30px] !min-h-0 shrink-0 gap-1.5 whitespace-nowrap !rounded-lg !border-[var(--ct-accent)]/35 !bg-[var(--ct-accent)]/14 !text-[12.5px] !font-semibold !text-[var(--ct-accent)]";
@@ -38,16 +39,16 @@ function scheduleToCron(freq: ScheduleFreq, time: string): string | null {
 
 function freqLabel(freq: ScheduleFreq): string {
   switch (freq) {
-    case "daily": return "Daily";
-    case "every-2": return "Every 2 days";
-    case "every-3": return "Every 3 days";
-    case "weekly": return "Weekly (Sunday)";
-    case "off": return "Off";
+    case "daily": return t("Daily");
+    case "every-2": return t("Every 2 days");
+    case "every-3": return t("Every 3 days");
+    case "weekly": return t("Weekly (Sunday)");
+    case "off": return t("Off");
   }
 }
 
 function relativeFromNow(target: number): string {
-  return target <= Date.now() ? "soon" : formatUntil(target, Date.now());
+  return target <= Date.now() ? t("soon") : formatUntil(target, Date.now());
 }
 
 interface MemorySettingsTabProps {
@@ -194,9 +195,9 @@ export function MemorySettingsTab({ config, onUpdate, onOpenAgentsSettings }: Me
     selection: WorkerSelection,
     testId: string,
   ) => (
-    <Label text="Harness" htmlFor={id}>
+    <Label text={t("Harness")} htmlFor={id}>
       <select id={id} value={value || ""} onChange={(e) => onChange(e.target.value)} className={inputClass} data-testid={testId}>
-        <option value="">Default: {selection.providerLabel} / {selection.defaultModelLabel}</option>
+        <option value="">{t("Default: {provider} / {model}", { provider: selection.providerLabel, model: selection.defaultModelLabel })}</option>
         {providers.map(p => (
           <option key={p.id} value={p.id}>{p.display_name}</option>
         ))}
@@ -215,12 +216,12 @@ export function MemorySettingsTab({ config, onUpdate, onOpenAgentsSettings }: Me
     const modelOptions = modelCatalogLoading ? [] : selection.modelOptions;
     const disabled = modelOptions.length === 0;
     const emptyLabel = modelCatalogLoading
-      ? "Loading model catalog…"
+      ? t("Loading model catalog…")
       : modelOptions.length === 0
-        ? "No models published"
-        : `Provider default: ${selection.defaultModelLabel}`;
+        ? t("No models published")
+        : t("Provider default: {model}", { model: selection.defaultModelLabel });
     return (
-      <Label text="Model" htmlFor={id}>
+      <Label text={t("Model")} htmlFor={id}>
         <select
           id={id}
           value={unavailable ? "" : value}
@@ -237,7 +238,10 @@ export function MemorySettingsTab({ config, onUpdate, onOpenAgentsSettings }: Me
         </select>
         {unavailable && !modelCatalogLoading && (
           <p className="text-[10px] text-amber-500" role="alert">
-            The configured model is unavailable for {selection.providerLabel}; choose a catalog model or use {selection.defaultModelLabel}.
+            {t("The configured model is unavailable for {provider}; choose a catalog model or use {model}.", {
+              provider: selection.providerLabel,
+              model: selection.defaultModelLabel,
+            })}
           </p>
         )}
       </Label>
@@ -252,7 +256,7 @@ export function MemorySettingsTab({ config, onUpdate, onOpenAgentsSettings }: Me
       data-testid="memory-settings-run-dream"
       className={maintenanceAction}
     >
-      <Play size={13} aria-hidden="true" /> Run now
+      <Play size={13} aria-hidden="true" /> {t("Run now")}
     </Button>
   );
 
@@ -265,20 +269,20 @@ export function MemorySettingsTab({ config, onUpdate, onOpenAgentsSettings }: Me
       data-testid="memory-settings-sync-now"
       className={maintenanceAction}
     >
-      <RefreshCw size={13} aria-hidden="true" /> {syncing ? "Syncing..." : "Sync now"}
+      <RefreshCw size={13} aria-hidden="true" /> {syncing ? t("Syncing...") : t("Sync now")}
     </Button>
   );
 
   return (
     <div className={settingsDescriptionLayout}>
-    <SettingsPage title="Memory">
+    <SettingsPage title={t("Memory")}>
       <SettingsCard
         icon={<Cog size={16} />}
-        title="Extraction"
-        description="On save, headless workers extract entities, relations, and decisions into the knowledge graph."
+        title={t("Extraction")}
+        description={t("On save, headless workers extract entities, relations, and decisions into the knowledge graph.")}
       >
         <Toggle
-          label="Auto-extract on save"
+          label={t("Auto-extract on save")}
           checked={mem.auto_extract}
           onChange={(v) => onUpdate("memory", { auto_extract: v })}
         />
@@ -297,7 +301,7 @@ export function MemorySettingsTab({ config, onUpdate, onOpenAgentsSettings }: Me
             extractionSelection,
             "memory-settings-extraction-model",
           )}
-          <Label text="Dedup threshold" htmlFor={dedupThresholdId}>
+          <Label text={t("Dedup threshold")} htmlFor={dedupThresholdId}>
             <NumericInput
               id={dedupThresholdId}
               min={0.05}
@@ -309,7 +313,7 @@ export function MemorySettingsTab({ config, onUpdate, onOpenAgentsSettings }: Me
               data-testid="memory-settings-dedup-threshold"
             />
           </Label>
-          <Label text="Worker timeout (s)" htmlFor={workerTimeoutId}>
+          <Label text={t("Worker timeout (s)")} htmlFor={workerTimeoutId}>
             <NumericInput
               id={workerTimeoutId}
               min={10}
@@ -329,12 +333,12 @@ export function MemorySettingsTab({ config, onUpdate, onOpenAgentsSettings }: Me
 
       <SettingsCard
         icon={<Moon size={16} />}
-        title={<>Dreaming <span className="font-normal text-[var(--ct-muted-fg)]">· nightly optimizer</span></>}
+        title={<>{t("Dreaming")} <span className="font-normal text-[var(--ct-muted-fg)]">{t("· nightly optimizer")}</span></>}
         headerRight={dreamRunButton}
-        description="LLM consolidates, dedups, promotes learnings, prunes stale relations. Runs nightly by default."
+        description={t("LLM consolidates, dedups, promotes learnings, prunes stale relations. Runs nightly by default.")}
       >
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
-          <Label text="Schedule" htmlFor={dreamScheduleId}>
+          <Label text={t("Schedule")} htmlFor={dreamScheduleId}>
             <select
               id={dreamScheduleId}
               data-testid="memory-settings-dream-schedule"
@@ -348,7 +352,7 @@ export function MemorySettingsTab({ config, onUpdate, onOpenAgentsSettings }: Me
               ))}
             </select>
           </Label>
-          <Label text="At" htmlFor={dreamTimeId}>
+          <Label text={t("At")} htmlFor={dreamTimeId}>
             <input
               id={dreamTimeId}
               type="time"
@@ -363,12 +367,12 @@ export function MemorySettingsTab({ config, onUpdate, onOpenAgentsSettings }: Me
         {dreamCron && (
           <p className="text-xs text-[var(--ct-muted-fg)]">
             {currentFreq === "off"
-              ? "Disabled — no automatic runs."
+              ? t("Disabled — no automatic runs.")
               : dreamCron.enabled && dreamCron.next_run
-                ? `Next run ${relativeFromNow(dreamCron.next_run)} · Runs ${freqLabel(currentFreq)} at ${currentTime}`
-                : `Runs ${freqLabel(currentFreq)} at ${currentTime}`}
+                ? t("Next run {until} · Runs {freq} at {time}", { until: relativeFromNow(dreamCron.next_run), freq: freqLabel(currentFreq), time: currentTime })
+                : t("Runs {freq} at {time}", { freq: freqLabel(currentFreq), time: currentTime })}
             {parsed?.custom && (
-              <span className="block opacity-70 mt-0.5">custom: {dreamCron.schedule}</span>
+              <span className="block opacity-70 mt-0.5">{t("custom: {schedule}", { schedule: dreamCron.schedule })}</span>
             )}
           </p>
         )}
@@ -392,24 +396,28 @@ export function MemorySettingsTab({ config, onUpdate, onOpenAgentsSettings }: Me
 
       <SettingsCard
         icon={<RefreshCw size={16} />}
-        title={<>File sync <span className="font-normal text-[var(--ct-muted-fg)]">· librarian</span></>}
+        title={<>{t("File sync")} <span className="font-normal text-[var(--ct-muted-fg)]">{t("· librarian")}</span></>}
         headerRight={syncRunButton}
         description={
-          <>
-            Re-vectorizes source-tracked files when they change on disk. No LLM.
-            {syncStatus && (
-              <> · Tracked: {syncStatus.tracked_files}{syncStatus.stale_files > 0 ? ` (${syncStatus.stale_files} stale)` : ""}</>
-            )}
-          </>
+          syncStatus
+            ? (syncStatus.stale_files > 0
+              ? t("Re-vectorizes source-tracked files when they change on disk. No LLM. · Tracked: {tracked} ({stale} stale)", {
+                tracked: syncStatus.tracked_files,
+                stale: syncStatus.stale_files,
+              })
+              : t("Re-vectorizes source-tracked files when they change on disk. No LLM. · Tracked: {tracked}", {
+                tracked: syncStatus.tracked_files,
+              }))
+            : t("Re-vectorizes source-tracked files when they change on disk. No LLM.")
         }
       >
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
           <Toggle
-            label="Periodic sync"
+            label={t("Periodic sync")}
             checked={mem.file_sync_enabled}
             onChange={(v) => onUpdate("memory", { file_sync_enabled: v })}
           />
-          <Label text="Interval (min)" htmlFor={fileSyncIntervalId}>
+          <Label text={t("Interval (min)")} htmlFor={fileSyncIntervalId}>
             <NumericInput
               id={fileSyncIntervalId}
               min={5}

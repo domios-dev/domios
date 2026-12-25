@@ -12,6 +12,7 @@ import {
   type SplitNode,
   type SplitRect,
 } from "./splitTreeModel";
+import { t } from "../../i18n";
 
 /** Fraction of each side of a pane that selects an edge; the middle is the centre drop. */
 export const SPLIT_EDGE_FRACTION = 0.25;
@@ -72,7 +73,7 @@ export function splitBlockReason(
 }
 
 export function splitBlockLabel(reason: SplitDropBlock): string {
-  return reason === "max-panes" ? "Pane limit reached" : reason === "too-deep" ? "Can't split this pane further" : "Not enough room";
+  return reason === "max-panes" ? t("Pane limit reached") : reason === "too-deep" ? t("Can't split this pane further") : t("Not enough room");
 }
 
 export interface SplitDropPreview extends SplitDrop {

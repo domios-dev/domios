@@ -343,3 +343,27 @@ export {
   type ParsedAppAreaQuestion,
 } from "./appAreaQuestion";
 export { foldCompactionRows } from "./compactionFold";
+export {
+  DEFAULT_LOCALE,
+  DEFAULT_LOCALE_PREFERENCE,
+  LOCALE_LABELS,
+  LOCALE_PREFERENCES,
+  contextKey,
+  formatDateTime,
+  formatNumber,
+  getLocale,
+  getLocaleDictionary,
+  msg,
+  normalizeLocale,
+  normalizeLocalePreference,
+  resolveLocale,
+  resolveSystemLocale,
+  setLocaleRuntime,
+  t,
+  tp,
+  type LocaleDictionary,
+  type LocalePreference,
+  type PluralForms,
+  type TranslationParams,
+  type UiLocale,
+} from "./i18n";

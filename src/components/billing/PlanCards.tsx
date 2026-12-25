@@ -29,6 +29,7 @@ import { usePlanCatalog } from "./planCatalogContext";
 import { usePlanViewed } from "./usePlanViewed";
 import { IDLE_INTENT, type PurchaseIntent } from "./purchaseIntent";
 import { planChangeCopy, type PlanChangeMode } from "./desktopBilling";
+import { t } from "../../i18n";
 
 export function BillingIntervalToggle({ interval, onChange, savings }: {
   interval: BillingInterval;
@@ -43,7 +44,7 @@ export function BillingIntervalToggle({ interval, onChange, savings }: {
         onCheckedChange={(yearly) => onChange(yearly ? "year" : "month")}
       />
       <span>Billed yearly</span>
-      {savings ? <Chip variant="success">Save up to {savings}%</Chip> : null}
+      {savings ? <Chip variant="success">{t("Save up to {percent}%", { percent: savings })}</Chip> : null}
     </label>
   );
 }
@@ -114,7 +115,7 @@ export function PlanCard({ offer, interval, current = false, canPurchase = true,
   useEffect(() => { if (offer.recommended) wave(); }, [offer.recommended]);
   return (
     <section
-      aria-label={`${offer.name} plan`}
+      aria-label={t("{name} plan", { name: offer.name })}
       onPointerEnter={offer.recommended ? wave : undefined}
       className={`flex flex-col gap-3 rounded-[var(--ct-radius-md)] border ${border} bg-[var(--ct-bg)] p-4${offer.recommended ? " relative isolate overflow-hidden" : ""}`}
     >
@@ -144,7 +145,7 @@ export function PlanCard({ offer, interval, current = false, canPurchase = true,
       {intent?.kind === "signing_in" ? (
         <div className="flex flex-col gap-2">
           <IntentStatus tone="accent" icon={<ActivityDots size="small" className="mt-1.5 shrink-0" />}
-            title="Finish signing in in your browser." detail={`Checkout for ${offer.name} opens next.`} />
+            title={t("Finish signing in in your browser.")} detail={t("Checkout for {name} opens next.", { name: offer.name })} />
           <div className="flex justify-end">
             <Button ref={focus.cancel} size="sm" variant="ghost" className="text-xs" onClick={onCancel}>Cancel</Button>
           </div>
@@ -155,19 +156,19 @@ export function PlanCard({ offer, interval, current = false, canPurchase = true,
         </div>
       ) : intent?.kind === "owned" ? (
         <IntentStatus tone="green" focusRef={focus.status} icon={<Check size={14} className="mt-px shrink-0" aria-hidden="true" />}
-          title={`You already have ${offer.name}.`}
-          detail={intent.staff ? "Included with your Domios team access." : intent.signedInAs && `Signed in as ${intent.signedInAs}.`} />
+          title={t("You already have {name}.", { name: offer.name })}
+          detail={intent.staff ? t("Included with your Domios team access.") : intent.signedInAs && t("Signed in as {email}.", { email: intent.signedInAs })} />
       ) : action.kind === "choose" && !current && onChoose ? (
         <Button ref={focus.choose} size="lg" variant="outline" disabled={!canPurchase} onClick={() => onChoose(action.planKey)}>
-          Choose {offer.name}
+          {t("Choose {name}", { name: offer.name })}
         </Button>
       ) : action.kind === "manage" && onManage ? (
         <div className="flex flex-col gap-2">
           {!current && onChangePlan && changeDirection ? <>
             <Button size="lg" variant="outline" disabled={!canPurchase || manageBusy || !changePrice?.priceId} onClick={() => { if (changePrice?.priceId) onChangePlan(changePrice.priceId, offer.id, changeDirection); }}>
-              {changeDirection === "upgrade" ? "Upgrade" : "Downgrade"} to {offer.name}
+              {changeDirection === "upgrade" ? t("Upgrade to {name}", { name: offer.name }) : t("Downgrade to {name}", { name: offer.name })}
             </Button>
-            <p>{[planChangeCopy(planChangeMode, changeDirection).card, "Keep the same billing interval."].filter(Boolean).join(" ")}</p>
+            <p>{[planChangeCopy(planChangeMode, changeDirection).card, t("Keep the same billing interval.")].filter(Boolean).join(" ")}</p>
           </> : <>
           <Button size="lg" variant="outline" disabled={manageBusy} loading={manageBusy} onClick={onManage}>Manage subscription</Button>
           <p className="m-0 text-xs text-[var(--ct-muted-fg)]">Manage billing and cancellation in your subscription portal.</p>

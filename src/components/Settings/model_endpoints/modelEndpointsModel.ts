@@ -1,3 +1,5 @@
+import { msg, t, tp } from "../../../i18n";
+
 export type EndpointKind = import("../../../../gen/EndpointKind").EndpointKind;
 
 export type ModelEndpoint = Pick<import("../../../../gen/ModelProviderDefinition").ModelProviderDefinition, "id" | "kind" | "baseUrl" | "models" | "name" | "secretName">;
@@ -91,11 +93,11 @@ function providerWire(draft: EndpointDraft): ProviderWire {
 
 export function draftProblem(draft: EndpointDraft, mode: EndpointFormMode): string | null {
   if (mode === "add" && !ID_PATTERN.test(draft.id.trim())) {
-    return "Name: start with a letter; use lowercase letters, digits and single dashes.";
+    return t("Name: start with a letter; use lowercase letters, digits and single dashes.");
   }
-  if (!isHttpUrl(draft.baseUrl)) return "Base URL: an http:// or https:// address without a query, e.g. http://localhost:1234/v1.";
-  if (draft.keySource === "new" && mode === "add" && !draft.keyValue) return "API key: paste the key, or pick a saved secret.";
-  if (draft.keySource === "saved" && !draft.savedSecret) return "API key: pick a saved secret.";
+  if (!isHttpUrl(draft.baseUrl)) return t("Base URL: an http:// or https:// address without a query, e.g. http://localhost:1234/v1.");
+  if (draft.keySource === "new" && mode === "add" && !draft.keyValue) return t("API key: paste the key, or pick a saved secret.");
+  if (draft.keySource === "saved" && !draft.savedSecret) return t("API key: pick a saved secret.");
   return null;
 }
 
@@ -116,7 +118,7 @@ export function updateRequest(draft: EndpointDraft): UpdateRequest {
 }
 
 export function discoverPlan(draft: EndpointDraft, original?: ModelEndpoint): DiscoverPlan {
-  if (!isHttpUrl(draft.baseUrl)) return { kind: "blocked", reason: "Enter the base URL first." };
+  if (!isHttpUrl(draft.baseUrl)) return { kind: "blocked", reason: t("Enter the base URL first.") };
   const base = { action: "discover" as const, kind: draft.kind, base_url: draft.baseUrl.trim() };
   if (draft.keySource === "new" && draft.keyValue) {
     return { kind: "request", request: { ...base, value: draft.keyValue } };
@@ -129,9 +131,9 @@ export function discoverPlan(draft: EndpointDraft, original?: ModelEndpoint): Di
     const unchanged = original.baseUrl === draft.baseUrl.trim() && original.kind === draft.kind;
     return unchanged
       ? { kind: "stored", id: original.id }
-      : { kind: "blocked", reason: "Enter the key again to discover models at the new address, or save first." };
+      : { kind: "blocked", reason: t("Enter the key again to discover models at the new address, or save first.") };
   }
-  return { kind: "blocked", reason: "Add the API key first." };
+  return { kind: "blocked", reason: t("Add the API key first.") };
 }
 
 export function applyDiscovered(draft: EndpointDraft, models: string[]): EndpointDraft {
@@ -152,21 +154,21 @@ export function selectableSecrets(names: readonly string[]): string[] {
 }
 
 const ERROR_LINES: Record<string, string> = {
-  connection: "Couldn't reach the endpoint. Check the base URL and that the server is running.",
-  timeout: "The endpoint didn't answer in time. Check the base URL and that the server is running.",
-  unauthorized: "The endpoint rejected the key. Check the API key.",
-  invalid_response: "The endpoint answered without a model list. The base URL usually ends at the API root, such as /v1.",
-  invalid_request: "Check the fields: a lowercase name, an http(s) base URL without a query, and a valid authentication choice.",
-  conflict: "An endpoint with this name already exists. Pick another name.",
-  not_found: "That endpoint or saved secret no longer exists. Refresh and try again.",
-  secret_locked: "Secrets are locked. Unlock them in Extensions, then try again.",
-  secret_unavailable: "The secret store is unavailable. Check the Secrets backend in Extensions.",
-  secret_ownership: "Domios does not manage this endpoint's key. Remove the endpoint and add it again.",
-  busy: "The harness config is being changed by another operation. Try again in a moment.",
-  config: "Couldn't read or write the harness config file. Check that it is valid JSON.",
-  cleanup_failed: "The change failed and could not be fully rolled back. Check the endpoint list.",
-  unsupported: "This harness does not accept custom model endpoints.",
-  ambiguous: "More than one harness accepts custom endpoints; open the endpoint list from the harness page.",
+  connection: msg("Couldn't reach the endpoint. Check the base URL and that the server is running."),
+  timeout: msg("The endpoint didn't answer in time. Check the base URL and that the server is running."),
+  unauthorized: msg("The endpoint rejected the key. Check the API key."),
+  invalid_response: msg("The endpoint answered without a model list. The base URL usually ends at the API root, such as /v1."),
+  invalid_request: msg("Check the fields: a lowercase name, an http(s) base URL without a query, and a valid authentication choice."),
+  conflict: msg("An endpoint with this name already exists. Pick another name."),
+  not_found: msg("That endpoint or saved secret no longer exists. Refresh and try again."),
+  secret_locked: msg("Secrets are locked. Unlock them in Extensions, then try again."),
+  secret_unavailable: msg("The secret store is unavailable. Check the Secrets backend in Extensions."),
+  secret_ownership: msg("Domios does not manage this endpoint's key. Remove the endpoint and add it again."),
+  busy: msg("The harness config is being changed by another operation. Try again in a moment."),
+  config: msg("Couldn't read or write the harness config file. Check that it is valid JSON."),
+  cleanup_failed: msg("The change failed and could not be fully rolled back. Check the endpoint list."),
+  unsupported: msg("This harness does not accept custom model endpoints."),
+  ambiguous: msg("More than one harness accepts custom endpoints; open the endpoint list from the harness page."),
 };
 
 export function errorKind(error: unknown): string | null {
@@ -182,9 +184,9 @@ export function errorKind(error: unknown): string | null {
 
 export function errorLine(error: unknown): string {
   const kind = errorKind(error);
-  return (kind && ERROR_LINES[kind]) ?? "Something went wrong talking to the endpoint. Try again.";
+  return kind && kind in ERROR_LINES ? t(ERROR_LINES[kind]) : t("Something went wrong talking to the endpoint. Try again.");
 }
 
 export function modelCountLabel(count: number): string {
-  return count === 1 ? "1 model" : `${count} models`;
+  return tp("{count} model", "{count} models", count);
 }

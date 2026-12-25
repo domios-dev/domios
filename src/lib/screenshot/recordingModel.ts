@@ -1,3 +1,4 @@
+import { t } from "../../i18n";
 export type NativeRecordingPhase = "recording" | "stopping" | "finished" | "cancelled" | "failed";
 
 /** What the native recorder reports about the one recording this machine can run. */
@@ -56,11 +57,11 @@ export function recordingTransition(state: RecordingState, event: RecordingEvent
     case "cancelled":
       return to("cancelled");
     case "failed":
-      return to("idle", { type: "notice", message: update.message ?? "Screen recording failed." });
+      return to("idle", { type: "notice", message: update.message ?? t("Screen recording failed.") });
     case "finished":
       // Attach from any state: a reloaded window still receives the clip it never saw start.
       return update.path
         ? to("attached", { type: "attach", tabId: update.tabId, path: update.path })
-        : to("idle", { type: "notice", message: "Screen recording produced no file." });
+        : to("idle", { type: "notice", message: t("Screen recording produced no file.") });
   }
 }

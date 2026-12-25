@@ -1,4 +1,5 @@
 import {hasExpiringCredits} from "./creditExpiry";
+import {t} from "../../i18n";
 import {uid} from "../../lib/uid";
 import {invoke} from "../../lib/bridge";
 import {DEV_BUILD} from "../../lib/devBuild";
@@ -154,15 +155,15 @@ export function UsageBubble({
       modelGroups={modelGroups} reset={profileReset} context={contextReading} />;
   }
   if (profileReset) {
-    return <QuotaResetPill title={`${providerLabel ?? provider} quota`} reset={profileReset} now={resetNow} context={contextReading} />;
+    return <QuotaResetPill title={t("{provider} quota", { provider: providerLabel ?? provider })} reset={profileReset} now={resetNow} context={contextReading} />;
   }
 
   const showContextOnly = !trackingEnabled || (!balance && !hasQuota(active)) || (!active?.parsed_ok && resetNow - (active?.captured_at ?? 0) > ONE_HOUR_MS);
   if (showContextOnly && contextReading) {
     return (
-      <ContextUsageBubble title={`${providerLabel ?? provider} usage`} usage={contextReading}
+      <ContextUsageBubble title={t("{provider} usage", { provider: providerLabel ?? provider })} usage={contextReading}
         capturedAt={runtime?.token_usage?.captured_at ?? runtime?.captured_at ?? null}
-        reason={peerId && trackingEnabled && (error || !active) ? "Usage is unavailable on this machine." : undefined}
+        reason={peerId && trackingEnabled && (error || !active) ? t("Usage is unavailable on this machine.") : undefined}
         onOpenHistory={showHistory && trackingEnabled && active ? () => setHistoryOpen(true) : undefined}>
         {showHistory && historyOpen && <UsageHistoryModal provider={provider} accountId={accountId} onClose={() => setHistoryOpen(false)} />}
       </ContextUsageBubble>
@@ -170,7 +171,7 @@ export function UsageBubble({
   }
 
   if (!trackingEnabled) return null;
-  const unavailable = peerId ? <UnavailableLimitsBubble reason="Usage is unavailable on this machine." /> : null;
+  const unavailable = peerId ? <UnavailableLimitsBubble reason={t("Usage is unavailable on this machine.")} /> : null;
   if (!active) return unavailable;
   const now = Date.now();
   const ageMs = now - active.captured_at;
@@ -178,7 +179,7 @@ export function UsageBubble({
 
   const isStale = ageMs > STALE_MS;
   const spendLabel = active.spend_remaining_cents != null
-    ? `${formatSpend(active.spend_remaining_cents)} left`
+    ? t("{amount} left", { amount: formatSpend(active.spend_remaining_cents) })
     : active.spend_cents != null ? formatSpend(active.spend_cents) : null;
   const isSpend = spendLabel != null && active.session_pct == null && active.weekly_pct == null;
   const sessionState = classify(active.session_pct);
@@ -190,8 +191,8 @@ export function UsageBubble({
   const usageNotReported = !balance && !isSpend && metrics.length === 0 && !billingLabel && !active.limits_reported;
   const states = [sessionState, weeklyState, contextState];
   const worst = states.includes("danger") ? "danger" : states.includes("warn") ? "warn" : "neutral";
-  const quotaLabel = balance ? `${balance.title}, ${balance.amount} left`
-    : billingLabel ?? (usageNotReported ? "usage not reported" : isSpend ? `usage ${spendLabel}` : usageMetricsAriaLabel(metrics));
+  const quotaLabel = balance ? t("{title}, {amount} left", { title: balance.title, amount: balance.amount })
+    : billingLabel ?? (usageNotReported ? t("usage not reported") : isSpend ? t("usage {spend}", { spend: spendLabel }) : usageMetricsAriaLabel(metrics));
 
   const resetSection = tabId && (accountReading || active.resets)
     ? <ResetCreditsSection resets={active.resets} model={resetModel} readOnlyReason={resetTarget.readOnlyReason} />
@@ -270,7 +271,7 @@ export function UsageBubble({
           snapshot={active}
           context={contextReading}
           balance={balance}
-          spendCaption={active === groupSnapshot && active.spend_resets_at == null ? "recorded spend" : undefined}
+          spendCaption={active === groupSnapshot && active.spend_resets_at == null ? t("recorded spend") : undefined}
           accountCreditsLabel={accountCreditsLabel}
           resetSection={resetSection}
           onRefresh={refreshUsage}
@@ -279,7 +280,7 @@ export function UsageBubble({
 
       {!isSpend && usageNotReported && (
         <div className="ct-usage-popover" role="dialog" aria-label="usage details">
-          <div className="head"><span className="title">{providerLabel ?? provider} usage</span></div>
+          <div className="head"><span className="title">{t("{provider} usage", { provider: providerLabel ?? provider })}</span></div>
           <div role="status" className="ct-usage-detail">Usage not reported</div>
         </div>
       )}

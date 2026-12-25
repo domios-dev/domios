@@ -1,6 +1,7 @@
 import { InlineErrorNotice } from "../shared/ErrorNotice";
 import { useState, type FormEvent } from "react";
 import { rebindTabSession } from "./sessionBindingApi";
+import { t } from "../../i18n";
 
 export function SessionBindingRecoveryForm({
   tabId,
@@ -39,7 +40,7 @@ export function SessionBindingRecoveryForm({
       data-testid="session-binding-recovery"
     >
       <label className="min-w-48 flex-1 text-xs text-[var(--ct-muted-fg)]">
-        Provider session ID
+        <span>Provider session ID</span>
         <input
           value={sessionId}
           onChange={(event) => setSessionId(event.currentTarget.value)}
@@ -48,12 +49,12 @@ export function SessionBindingRecoveryForm({
         />
       </label>
       <button type="submit" disabled={!sessionId.trim() || submitting} className="rounded-md px-2 py-1 text-sm">
-        {submitting ? "Rebinding…" : "Rebind"}
+        {submitting ? t("Rebinding…") : t("Rebind")}
       </button>
       <button type="button" onClick={onClose} className="rounded-md px-2 py-1 text-sm">
         Cancel
       </button>
-      {error && <InlineErrorNotice error={error} operation="repairing this session" blocking />}
+      {error && <InlineErrorNotice error={error} operation={t("repairing this session")} blocking />}
     </form>
   );
 }

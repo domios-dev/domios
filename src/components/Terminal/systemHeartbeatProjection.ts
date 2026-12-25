@@ -1,3 +1,4 @@
+import { msg, t } from "../../i18n";
 export type TickFact =
   | { kind: "not_due" }
   | { kind: "unchanged_content" }
@@ -65,24 +66,25 @@ export function formatTickAt(atMs: number): string {
 }
 
 export const TICK_REASON_LABELS: Record<string, string> = {
-  same_snapshot: "unchanged since last",
-  unchanged_content: "unchanged since last",
-  low_confidence: "supporter not confident",
-  no_adapter: "supporter off",
-  healthy_snapshot: "Team is healthy",
-  not_due: "not due yet",
-  actionable_cadence: "actionable work remains",
-  delivered: "delivered",
-  pending: "delivery pending",
-  delivery_failed: "delivery failed",
-  agent_unavailable: "agent unavailable",
+  same_snapshot: msg("unchanged since last"),
+  unchanged_content: msg("unchanged since last"),
+  low_confidence: msg("supporter not confident"),
+  no_adapter: msg("supporter off"),
+  healthy_snapshot: msg("Team is healthy"),
+  not_due: msg("not due yet"),
+  actionable_cadence: msg("actionable work remains"),
+  delivered: msg("delivered"),
+  pending: msg("delivery pending"),
+  delivery_failed: msg("delivery failed"),
+  agent_unavailable: msg("agent unavailable"),
 };
 
 export function presentTick(tick: { atMs: number; outcome: string; spinalReason: string }) {
+  const known = TICK_REASON_LABELS[tick.spinalReason];
   return {
     time: formatTickAt(tick.atMs),
     outcome: tick.outcome,
-    reason: TICK_REASON_LABELS[tick.spinalReason] ?? tick.spinalReason.replaceAll("_", " "),
+    reason: known ? t(known) : tick.spinalReason.replaceAll("_", " "),
   };
 }
 

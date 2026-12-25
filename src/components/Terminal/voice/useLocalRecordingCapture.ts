@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { markVoice } from "@codeterm/chat-core";
+import { markVoice, t } from "@codeterm/chat-core";
 import type { Tab } from "../../../lib/types";
 import { invoke, listen, type UnlistenFn } from "../../../lib/bridge";
 import { invalidatePluginBubble } from "../../../lib/pluginBubbleCache";
@@ -219,11 +219,12 @@ export function useLocalRecordingCapture({ tabs, runtime: runtimeOverrides }: Us
     });
   }, [releaseOwner, transition]);
 
-  const cancelCapture = useCallback((message = "Voice recording cancelled.", reason?: LocalRecordingCaptureInvalidation["reason"]) => {
+  const cancelCapture = useCallback((message?: string, reason?: LocalRecordingCaptureInvalidation["reason"]) => {
+    const resolvedMessage = message ?? t("Voice recording cancelled.");
     const current = stateRef.current;
     const capture = current.capture;
     if (!capture || current.phase === "disabled" || current.phase === "armed" || current.phase === "error") return;
-    const next = transition({ type: "CANCEL", operation: current.operation, message, reason });
+    const next = transition({ type: "CANCEL", operation: current.operation, message: resolvedMessage, reason });
     cancelHostLease(capture, current.operation);
     if (next.phase === "error") {
       requestRecorderStop(current.operation);
@@ -319,7 +320,7 @@ export function useLocalRecordingCapture({ tabs, runtime: runtimeOverrides }: Us
       const message = microphoneErrorMessage(error);
       if (handoffAttempted && sendId) {
         if (operationIs(operation, "transcribing")) {
-          transition({ type: "FAILED", operation, message: "Voice delivery may have been accepted; its tracked status is being reconciled." });
+          transition({ type: "FAILED", operation, message: t("Voice delivery may have been accepted; its tracked status is being reconciled.") });
         }
         await reconcilePossibleHandoff();
       } else {
@@ -354,7 +355,7 @@ export function useLocalRecordingCapture({ tabs, runtime: runtimeOverrides }: Us
         if (clip) void completeCapture(operation, capture, clip.blob, clip.mime);
         else {
           cancelHostLease(capture);
-          transition({ type: "FAILED", operation, message: "Voice recording produced no usable audio." });
+          transition({ type: "FAILED", operation, message: t("Voice recording produced no usable audio.") });
         }
         return;
       }
@@ -400,7 +401,7 @@ export function useLocalRecordingCapture({ tabs, runtime: runtimeOverrides }: Us
     const recorder = composerRecording(capture.tabId);
     const binding = tabBinding(tabsRef.current[capture.tabId]);
     if (!recorder || !binding || !claimCaptureOwnership("hardware")) {
-      transition({ type: "CANCEL", operation, message: "The recipient recorder is unavailable or another voice capture is active." });
+      transition({ type: "CANCEL", operation, message: t("The recipient recorder is unavailable or another voice capture is active.") });
       cancelHostLease(capture);
       transition({ type: "RECORDER_STOPPED", operation });
       transition({ type: "TRACKS_RELEASED", operation });
@@ -431,7 +432,7 @@ export function useLocalRecordingCapture({ tabs, runtime: runtimeOverrides }: Us
       startupRequestsRef.current.delete(operation);
       pendingMediaRef.current.delete(operation);
       if (!ready) {
-        transition({ type: "CANCEL", operation, message: "The existing voice recorder could not start." });
+        transition({ type: "CANCEL", operation, message: t("The existing voice recorder could not start.") });
         cancelHostLease(capture);
         requestRecorderStop(operation);
         return;

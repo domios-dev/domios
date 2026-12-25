@@ -23,6 +23,7 @@ import {
 import { TELEGRAM_THREAD_LABELS, telegramThreadHint, type TelegramThreadMenuState } from "./telegramThreadActions";
 import type { DockMoveDirection, SurfaceWindowMode } from "../Apps/surfaceWindowModel";
 import { mcpVisible } from "./mcpModel";
+import { t, msg } from "../../i18n";
 
 export type TabMenuSurface = "sidebar" | "header";
 
@@ -40,32 +41,34 @@ const SURFACES: Record<TabMenuSurface, SurfaceCapabilities> = {
 };
 
 export const TAB_MENU_LABELS = {
-  menu: "Tab actions",
-  rename: "Rename",
-  move: "Move",
-  floatTab: "Float tab",
-  dockRight: "Dock right",
-  returnToFull: "Return to full tab",
-  moveUpInDock: "Move up in dock",
-  moveDownInDock: "Move down in dock",
-  splitRight: "Split right",
-  splitDown: "Split down",
-  makeOrchestrator: "Make Orchestrator",
-  makePlanner: "Make Planner",
-  replaceOrchestrator: "Replace Orchestrator",
-  replaceOrchestratorHint: "Starts a new Team owner without resuming this session.",
-  providerHint: "Change the model in place, or continue on another harness through a handoff.",
-  plugins: "Plugins",
-  mcpServers: "MCP servers",
-  liveTranscript: "Live Transcript",
-  closeSession: "Close session",
-  closeTab: "Close Tab",
+  menu: msg("Tab actions"),
+  rename: msg("Rename"),
+  move: msg("Move"),
+  floatTab: msg("Float tab"),
+  dockRight: msg("Dock right"),
+  returnToFull: msg("Return to full tab"),
+  moveUpInDock: msg("Move up in dock"),
+  moveDownInDock: msg("Move down in dock"),
+  splitRight: msg("Split right"),
+  splitDown: msg("Split down"),
+  makeOrchestrator: msg("Make Orchestrator"),
+  makePlanner: msg("Make Planner"),
+  replaceOrchestrator: msg("Replace Orchestrator"),
+  replaceOrchestratorHint: msg("Starts a new Team owner without resuming this session."),
+  providerHint: msg("Change the model in place, or continue on another harness through a handoff."),
+  plugins: msg("Plugins"),
+  mcpServers: msg("MCP servers"),
+  liveTranscript: msg("Live Transcript"),
+  closeSession: msg("Close session"),
+  closeTab: msg("Close Tab"),
 } as const;
 
 /** Close on a remote tab names the machine it closes on; a local close keeps its plain label. */
 function closeLabel(tab: Tab): string {
-  const base = tab.agent_type != null ? TAB_MENU_LABELS.closeSession : TAB_MENU_LABELS.closeTab;
-  return tab.remote_peer_id ? `${base} on ${remoteMachineName(tab.remote_peer_id, tab.remote_peer_name)}` : base;
+  const base = tab.agent_type != null ? t(TAB_MENU_LABELS.closeSession) : t(TAB_MENU_LABELS.closeTab);
+  return tab.remote_peer_id
+    ? t("{action} on {machine}", { action: base, machine: remoteMachineName(tab.remote_peer_id, tab.remote_peer_name) })
+    : base;
 }
 
 export type TabMenuAction =
@@ -200,9 +203,9 @@ export function tabAccountSubmenu(view: Pick<ReturnType<typeof useTabAccounts>, 
   const currentAccount = snapshot.accounts.find(account => account.id === currentAccountId);
   const currentIdentity = currentAccount ? accountIdentity(currentAccount, providerName) : undefined;
   const icon = (account: ProviderAccountRow): AccountMenuIcon => ({ kind: "account", account, other: account.id !== accounts[0].id });
-  return { kind: "submenu", id: "account", label: "Account", icon: currentAccount ? icon(currentAccount) : null,
-    rowDescription: currentIdentity, title: currentIdentity ? `Account: ${currentIdentity}` : undefined,
-    description: ownerTrial ? "Choosing an account tries this conversation there. Its history stays the same." : undefined,
+  return { kind: "submenu", id: "account", label: t("Account"), icon: currentAccount ? icon(currentAccount) : null,
+    rowDescription: currentIdentity, title: currentIdentity ? t("Account: {identity}", { identity: currentIdentity }) : undefined,
+    description: ownerTrial ? t("Choosing an account tries this conversation there. Its history stays the same.") : undefined,
     showDescription: ownerTrial,
     entries: accounts.map((account): TabMenuItemEntry => {
     const current = account.id === currentAccountId;
@@ -211,16 +214,16 @@ export function tabAccountSubmenu(view: Pick<ReturnType<typeof useTabAccounts>, 
       icon: icon(account), selected: current };
     if (snapshot.continuation === "unverified") {
       const canTry = ownerTrial && turnActive === false && !current && account.status === "ready" && !switching;
-      const reason = switching ? "Switching account" : !ownerTrial ? blockedReason ?? "Account switching is unavailable."
-        : current || turnActive !== false ? "Wait for this turn to finish"
-          : account.status === "signedOut" ? "Sign in first"
-            : description ?? "This account isn't ready.";
-      return { ...row, disabled: switching, unavailable: !canTry, hint: current ? `Current · ${reason}` : canTry ? description : reason,
+      const reason = switching ? t("Switching account") : !ownerTrial ? blockedReason ?? t("Account switching is unavailable.")
+        : current || turnActive !== false ? t("Wait for this turn to finish")
+          : account.status === "signedOut" ? t("Sign in first")
+            : description ?? t("This account isn't ready.");
+      return { ...row, disabled: switching, unavailable: !canTry, hint: current ? t("Current · {reason}", { reason }) : canTry ? description : reason,
         action: canTry ? { type: "switchAccount", accountId: account.id } : null };
     }
     const blocked = !canContinue || Boolean(blockedReason) || account.status === "signedOut";
     return { ...row, disabled: switching || current, unavailable: !current && blocked,
-      hint: current ? "Current" : blocked ? blockedReason ?? (account.status === "signedOut" ? "Sign in to this account first." : "Account switching is unavailable.") : description,
+      hint: current ? t("Current") : blocked ? blockedReason ?? (account.status === "signedOut" ? t("Sign in to this account first.") : t("Account switching is unavailable.")) : description,
       action: current || switching || blocked ? null : { type: "switchAccount", accountId: account.id },
     };
   }) };
@@ -276,7 +279,7 @@ function providerItem({ tab, descriptors, status }: TabMenuInput): TabMenuItemEn
     testId: "tab-menu-provider",
     label: tabProviderEntryLabel(view),
     icon: "provider",
-    title: TAB_MENU_LABELS.providerHint,
+    title: t(TAB_MENU_LABELS.providerHint),
     action: { type: "switchProvider", providerId: target.id },
   };
 }
@@ -288,9 +291,9 @@ function recoverySubmenu({ tab, descriptors, orchestrators }: TabMenuInput): Tab
     kind: "submenu",
     id: "replace-orchestrator",
     testId: "tab-menu-replace-orchestrator",
-    label: TAB_MENU_LABELS.replaceOrchestrator,
+    label: t(TAB_MENU_LABELS.replaceOrchestrator),
     icon: "role",
-    description: TAB_MENU_LABELS.replaceOrchestratorHint,
+    description: t(TAB_MENU_LABELS.replaceOrchestratorHint),
     entries: view.providers.map((candidate): TabMenuItemEntry => ({
       kind: "item",
       id: `replace-orchestrator-${candidate.id}`,
@@ -325,7 +328,7 @@ function sessionItems(input: TabMenuInput, session: TabSessionActionView): TabMe
       kind: "item",
       id: "restart",
       testId: "tab-menu-restart-session",
-      label: restarting ? TAB_SESSION_LABELS.restarting : TAB_SESSION_LABELS.restart,
+      label: restarting ? t(TAB_SESSION_LABELS.restarting) : t(TAB_SESSION_LABELS.restart),
       icon: "restart",
       disabled: busy,
       action: { type: "restart" },
@@ -335,7 +338,7 @@ function sessionItems(input: TabMenuInput, session: TabSessionActionView): TabMe
       kind: "item",
       id: "reconnect",
       testId: "chat-reconnect",
-      label: reconnecting ? TAB_SESSION_LABELS.reconnecting : TAB_SESSION_LABELS.restart,
+      label: reconnecting ? t(TAB_SESSION_LABELS.reconnecting) : t(TAB_SESSION_LABELS.restart),
       icon: "restart",
       disabled: busy,
       ...(shortcut ? { shortcut } : {}),
@@ -347,9 +350,9 @@ function sessionItems(input: TabMenuInput, session: TabSessionActionView): TabMe
       kind: "item",
       id: "sleep",
       testId: "tab-menu-sleep",
-      label: TAB_SESSION_LABELS.sleep,
+      label: t(TAB_SESSION_LABELS.sleep),
       icon: "sleep",
-      title: "Put this idle agent to sleep to free memory; open it or send to it to wake",
+      title: t("Put this idle agent to sleep to free memory; open it or send to it to wake"),
       disabled: busy,
       action: { type: "sleep" },
     });
@@ -360,9 +363,9 @@ function sessionItems(input: TabMenuInput, session: TabSessionActionView): TabMe
       kind: "item",
       id: "compact",
       testId: "tab-menu-compact",
-      label: TAB_SESSION_LABELS.compact,
+      label: t(TAB_SESSION_LABELS.compact),
       icon: "compact",
-      title: target ? "Compact this conversation's context to free room" : "Context compaction is unavailable for this session",
+      title: target ? t("Compact this conversation's context to free room") : t("Context compaction is unavailable for this session"),
       disabled: busy || input.tab.agent_state?.phase === "compacting" || !target,
       action: target ? { type: "compact", target } : null,
     });
@@ -372,7 +375,7 @@ function sessionItems(input: TabMenuInput, session: TabSessionActionView): TabMe
       kind: "item",
       id: "stop",
       testId: "tab-menu-stop-agent",
-      label: TAB_SESSION_LABELS.stop,
+      label: t(TAB_SESSION_LABELS.stop),
       icon: "stop",
       disabled: busy,
       action: { type: "stop" },
@@ -390,8 +393,8 @@ function autoConfirmEntries(input: TabMenuInput): TabMenuLeafEntry[] {
       kind: "check",
       id: "auto-confirm",
       testId: "tab-permission-auto-confirm",
-      label: TAB_SESSION_LABELS.autoConfirm,
-      title: TAB_SESSION_LABELS.autoConfirmHint,
+      label: t(TAB_SESSION_LABELS.autoConfirm),
+      title: t(TAB_SESSION_LABELS.autoConfirmHint),
       icon: "autoConfirm",
       checked: enabled,
       switch: true,
@@ -407,10 +410,10 @@ function telegramEntries(state: TelegramThreadMenuState | null): TabMenuItemEntr
     kind: "item",
     id: "telegram-open",
     testId: "tab-menu-telegram-connect",
-    label: TELEGRAM_THREAD_LABELS.open,
+    label: t(TELEGRAM_THREAD_LABELS.open),
     icon: "telegram",
     unavailable: state !== null && !state.bridgeActive,
-    ...(hint ? { hint } : {}),
+    ...(hint ? { hint: t(hint) } : {}),
     action: { type: "openTelegram" },
   };
   if (!state?.bound) return [open];
@@ -418,7 +421,7 @@ function telegramEntries(state: TelegramThreadMenuState | null): TabMenuItemEntr
     kind: "item",
     id: "telegram-close",
     testId: "tab-menu-telegram-disconnect",
-    label: TELEGRAM_THREAD_LABELS.close,
+    label: t(TELEGRAM_THREAD_LABELS.close),
     icon: "telegramClose",
     action: { type: "closeTelegram" },
   }];
@@ -426,15 +429,15 @@ function telegramEntries(state: TelegramThreadMenuState | null): TabMenuItemEntr
 
 function pluginsSubmenu({ tab, pluginTabMenu, telegramThread }: TabMenuInput): TabMenuSubmenuEntry | null {
   if (tab.remote_peer_id) {
-    const reason = "Telegram controls are only available on the owning machine.";
+    const reason = t("Telegram controls are only available on the owning machine.");
     const unavailable = (id: string, testId: string, label: string, icon: TabMenuGlyph): TabMenuItemEntry => ({
       kind: "item", id, testId, label, icon, unavailable: true, hint: reason, action: null,
     });
-    const entries = [unavailable("telegram-open", "tab-menu-telegram-connect", TELEGRAM_THREAD_LABELS.open, "telegram")];
+    const entries = [unavailable("telegram-open", "tab-menu-telegram-connect", t(TELEGRAM_THREAD_LABELS.open), "telegram")];
     if (tab.connected_services?.includes("telegram")) {
-      entries.push(unavailable("telegram-close", "tab-menu-telegram-disconnect", TELEGRAM_THREAD_LABELS.close, "telegramClose"));
+      entries.push(unavailable("telegram-close", "tab-menu-telegram-disconnect", t(TELEGRAM_THREAD_LABELS.close), "telegramClose"));
     }
-    return { kind: "submenu", id: "plugins", testId: "tab-menu-plugins", label: TAB_MENU_LABELS.plugins, icon: "plugins", entries };
+    return { kind: "submenu", id: "plugins", testId: "tab-menu-plugins", label: t(TAB_MENU_LABELS.plugins), icon: "plugins", entries };
   }
   const entries: TabMenuLeafEntry[] = [
     ...pluginTabMenuEntries(pluginTabMenu, tab.id).map((entry): TabMenuCheckEntry => ({
@@ -453,7 +456,7 @@ function pluginsSubmenu({ tab, pluginTabMenu, telegramThread }: TabMenuInput): T
     kind: "submenu",
     id: "plugins",
     testId: "tab-menu-plugins",
-    label: TAB_MENU_LABELS.plugins,
+    label: t(TAB_MENU_LABELS.plugins),
     icon: "plugins",
     entries,
   };
@@ -481,7 +484,7 @@ function splitItems(block: string | null | undefined): TabMenuItemEntry[] {
     kind: "item",
     id: `split-${edge}`,
     testId: `tab-menu-split-${edge}`,
-    label: edge === "right" ? TAB_MENU_LABELS.splitRight : TAB_MENU_LABELS.splitDown,
+    label: edge === "right" ? t(TAB_MENU_LABELS.splitRight) : t(TAB_MENU_LABELS.splitDown),
     icon: edge === "right" ? "splitRight" : "splitDown",
     disabled: block !== null,
     hint: block ?? undefined,
@@ -495,7 +498,7 @@ function windowItems(window?: TabMenuWindowState): TabMenuEntry[] {
   if (!window) return [];
   const entries = [...placementItems(window), ...splitItems(window.splitBlock)];
   if (!entries.length) return [];
-  return [{ kind: "submenu", id: "move", testId: "tab-menu-move", label: TAB_MENU_LABELS.move, icon: "move", entries }];
+  return [{ kind: "submenu", id: "move", testId: "tab-menu-move", label: t(TAB_MENU_LABELS.move), icon: "move", entries }];
 }
 
 function placementItems(window: TabMenuWindowState): TabMenuItemEntry[] {
@@ -506,7 +509,7 @@ function placementItems(window: TabMenuWindowState): TabMenuItemEntry[] {
         kind: "item",
         id: "dock-right",
         testId: "tab-menu-dock-right",
-        label: TAB_MENU_LABELS.dockRight,
+        label: t(TAB_MENU_LABELS.dockRight),
         icon: "dockRight",
         action: { type: "dockRight" },
       },
@@ -514,7 +517,7 @@ function placementItems(window: TabMenuWindowState): TabMenuItemEntry[] {
         kind: "item",
         id: "return-to-full",
         testId: "tab-menu-return-full",
-        label: TAB_MENU_LABELS.returnToFull,
+        label: t(TAB_MENU_LABELS.returnToFull),
         icon: "returnToFull",
         action: { type: "returnToFull" },
       },
@@ -526,7 +529,7 @@ function placementItems(window: TabMenuWindowState): TabMenuItemEntry[] {
         kind: "item",
         id: "float-tab",
         testId: "tab-menu-float",
-        label: TAB_MENU_LABELS.floatTab,
+        label: t(TAB_MENU_LABELS.floatTab),
         icon: "floatTab",
         action: { type: "floatTab" },
       },
@@ -534,7 +537,7 @@ function placementItems(window: TabMenuWindowState): TabMenuItemEntry[] {
         kind: "item",
         id: "return-to-full",
         testId: "tab-menu-return-full",
-        label: TAB_MENU_LABELS.returnToFull,
+        label: t(TAB_MENU_LABELS.returnToFull),
         icon: "returnToFull",
         action: { type: "returnToFull" },
       },
@@ -547,7 +550,7 @@ function placementItems(window: TabMenuWindowState): TabMenuItemEntry[] {
           kind: "item",
           id: "move-dock-up",
           testId: "tab-menu-move-dock-up",
-          label: TAB_MENU_LABELS.moveUpInDock,
+          label: t(TAB_MENU_LABELS.moveUpInDock),
           icon: "moveUp",
           disabled: !canMoveUp,
           action: canMoveUp ? { type: "moveDocked", direction: "up" } : null,
@@ -556,7 +559,7 @@ function placementItems(window: TabMenuWindowState): TabMenuItemEntry[] {
           kind: "item",
           id: "move-dock-down",
           testId: "tab-menu-move-dock-down",
-          label: TAB_MENU_LABELS.moveDownInDock,
+          label: t(TAB_MENU_LABELS.moveDownInDock),
           icon: "moveDown",
           disabled: !canMoveDown,
           action: canMoveDown ? { type: "moveDocked", direction: "down" } : null,
@@ -570,7 +573,7 @@ function placementItems(window: TabMenuWindowState): TabMenuItemEntry[] {
       kind: "item",
       id: "float-tab",
       testId: "tab-menu-float",
-      label: TAB_MENU_LABELS.floatTab,
+      label: t(TAB_MENU_LABELS.floatTab),
       icon: "floatTab",
       action: { type: "floatTab" },
     },
@@ -578,7 +581,7 @@ function placementItems(window: TabMenuWindowState): TabMenuItemEntry[] {
       kind: "item",
       id: "dock-right",
       testId: "tab-menu-dock-right",
-      label: TAB_MENU_LABELS.dockRight,
+      label: t(TAB_MENU_LABELS.dockRight),
       icon: "dockRight",
       action: { type: "dockRight" },
     },
@@ -618,7 +621,7 @@ export function buildTabMenu(input: TabMenuInput): TabMenuEntry[] {
     const readOnlyEntries: TabMenuEntry[] = [...winEntries];
     if (input.canClose) {
       readOnlyEntries.push({
-        kind: "item", id: "close", label: TAB_MENU_LABELS.closeTab, icon: "close",
+        kind: "item", id: "close", label: t(TAB_MENU_LABELS.closeTab), icon: "close",
         danger: true, action: { type: "close" },
       });
     }
@@ -639,14 +642,14 @@ export function buildTabMenu(input: TabMenuInput): TabMenuEntry[] {
   entries.push(...narrowPanelItems(input.narrowPanels));
   entries.push(...winEntries);
   if (input.canRename && !tab.protected) {
-    entries.push({ kind: "item", id: "rename", testId: "tab-menu-rename", label: TAB_MENU_LABELS.rename, icon: "rename", action: { type: "rename" } });
+    entries.push({ kind: "item", id: "rename", testId: "tab-menu-rename", label: t(TAB_MENU_LABELS.rename), icon: "rename", action: { type: "rename" } });
   }
   if (canMakeOrchestrator(tab)) {
     entries.push({
       kind: "item",
       id: "make-orchestrator",
       testId: "tab-menu-make-orchestrator",
-      label: TAB_MENU_LABELS.makeOrchestrator,
+      label: t(TAB_MENU_LABELS.makeOrchestrator),
       icon: "role",
       action: { type: "makeOrchestrator" },
     });
@@ -656,7 +659,7 @@ export function buildTabMenu(input: TabMenuInput): TabMenuEntry[] {
       kind: "item",
       id: "make-planner",
       testId: "tab-menu-make-planner",
-      label: TAB_MENU_LABELS.makePlanner,
+      label: t(TAB_MENU_LABELS.makePlanner),
       icon: "role",
       action: { type: "makePlanner", planId: activity.planId },
     });
@@ -667,7 +670,7 @@ export function buildTabMenu(input: TabMenuInput): TabMenuEntry[] {
   }
   entries.push(...sessionItems(input, session), ...autoConfirmEntries(input));
   if (session.sessionId && (input.descriptor?.supports_session_fork === true || tab.agent_runtime_state?.sessionCapabilities?.fork === true) && !tab.remote_peer_id) {
-    entries.push({kind:"item",id:"fork",label:"Fork session",icon:"fork",action:{type:"fork"}});
+    entries.push({kind:"item",id:"fork",label:t("Fork session"),icon:"fork",action:{type:"fork"}});
   }
   const plugins = pluginsSubmenu(input);
   if (plugins) entries.push(plugins);
@@ -683,13 +686,13 @@ export function buildTabMenu(input: TabMenuInput): TabMenuEntry[] {
       kind: "item",
       id: "mcp-servers",
       testId: "tab-menu-mcp-servers",
-      label: TAB_MENU_LABELS.mcpServers,
+      label: t(TAB_MENU_LABELS.mcpServers),
       icon: "mcpServers",
       action: { type: "openMcpServers" },
     });
   }
   if (input.canOpenLiveTranscript && !tab.remote_peer_id && !tab.ownership && !tab.neighbor_authority && !tab.locked) {
-    entries.push({ kind: "item", id: "live-transcript", testId: "tab-menu-live-transcript", label: TAB_MENU_LABELS.liveTranscript, icon: "liveTranscript", action: { type: "openLiveTranscript" } });
+    entries.push({ kind: "item", id: "live-transcript", testId: "tab-menu-live-transcript", label: t(TAB_MENU_LABELS.liveTranscript), icon: "liveTranscript", action: { type: "openLiveTranscript" } });
   }
   if (input.canClose && !tab.protected) {
     entries.push({

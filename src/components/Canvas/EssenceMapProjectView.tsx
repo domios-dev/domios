@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { t, tp } from "../../i18n";
 import { AlertTriangle, FileText } from "lucide-react";
 import { UI_TEXT } from "../shared/design";
 import type { EssenceMapNode, EssenceMapNodeLayout, EssenceMapProject, EssenceMapWorldProject } from "./essenceMapModel";
@@ -28,15 +29,17 @@ function edgePath(source: EssenceMapNodeLayout, target: EssenceMapNodeLayout): s
 
 
 export function statusLabel(project: EssenceMapProject): string {
-  if (project.status === "valid") return `${project.nodes.length} nodes · ${project.edges.length} links`;
-  if (project.status === "empty") return "Empty essence map";
-  if (project.status === "malformed") return "Malformed essence map";
-  if (project.status === "oversized") return "Essence map is oversized";
-  if (project.status === "missing") return "No essences/map.jsonl found";
-  return "Essence map could not be read";
+  if (project.status === "valid") {
+    return `${tp("{count} node", "{count} nodes", project.nodes.length)} · ${tp("{count} link", "{count} links", project.edges.length)}`;
+  }
+  if (project.status === "empty") return t("Empty essence map");
+  if (project.status === "malformed") return t("Malformed essence map");
+  if (project.status === "oversized") return t("Essence map is oversized");
+  if (project.status === "missing") return t("No essences/map.jsonl found");
+  return t("Essence map could not be read");
 }
 
-export function projectName(path: string): string { return path.replaceAll("\\", "/").replace(/\/+$/, "").split("/").pop() || "Project"; }
+export function projectName(path: string): string { return path.replaceAll("\\", "/").replace(/\/+$/, "").split("/").pop() || t("Project"); }
 
 export function EssenceMapProjectView({ project, onActivate }: { project: EssenceMapWorldProject; onActivate: (project: EssenceMapProject, node: EssenceMapNode) => void }) {
   const { layout } = project;
@@ -83,7 +86,7 @@ export function EssenceMapProjectView({ project, onActivate }: { project: Essenc
         return <button key={item.node.id} type="button" data-testid="essence-map-node" data-node-id={item.node.id} data-node-type={type} data-node-vector={item.node.vector ?? undefined} aria-label={`${item.node.label} (${type})`} title={item.node.label} className="group absolute flex items-center justify-center transition-opacity focus-visible:z-10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--ct-accent)]" style={{ left: item.x, top: item.y, width: item.width, height: item.height, opacity: nodeOpacity(item.node.id), zIndex: related?.has(item.node.id) ? 5 : undefined }} onMouseEnter={() => setHovered(item.node.id)} onMouseLeave={() => setHovered(null)} onFocus={() => setHovered(item.node.id)} onBlur={() => setHovered(null)} onClick={() => { setPinned((current) => (current === item.node.id ? null : item.node.id)); onActivate(project, item.node); }}>
           <span aria-hidden="true" className="flex shrink-0 items-center justify-center transition-transform group-hover:scale-110" style={shape}>{hubNumber !== null && <span className="text-[13px] font-medium leading-none text-[var(--ct-bg)]">{hubNumber}</span>}</span>
           <span className={`pointer-events-none absolute ${below ? "left-1/2 top-full mt-1.5 -translate-x-1/2 text-center" : leftHalf ? "right-full top-1/2 mr-2 -translate-y-1/2 whitespace-nowrap text-right" : "left-full top-1/2 ml-2 -translate-y-1/2 whitespace-nowrap"} ${type === "vector" ? "w-[150px] text-[10px] font-semibold uppercase leading-[1.25] tracking-[.09em] text-[var(--ct-fg)]" : `leading-none text-[10px] text-[var(--ct-muted-fg)] group-hover:text-[var(--ct-fg)] ${below ? "w-[90px]" : ""}`}`} style={{ textShadow: "0 0 4px var(--ct-bg), 0 0 4px var(--ct-bg), 0 0 4px var(--ct-bg)" }}>{item.node.label}</span>
-          <span className="sr-only">Source {item.node.source.path}, anchor {item.node.source.anchor}</span>
+          <span className="sr-only">{t("Source {path}, anchor {anchor}", { path: item.node.source.path, anchor: item.node.source.anchor })}</span>
         </button>;
       })}
     </div> : <div className="flex min-h-24 items-center gap-3 px-4 py-5 text-xs text-[var(--ct-muted-fg)]" data-testid={`essence-map-project-${project.status}`}>{["malformed", "oversized", "unreadable"].includes(project.status) ? <AlertTriangle size={15} aria-hidden="true" className="shrink-0 text-[var(--ct-yellow)]" /> : <FileText size={15} aria-hidden="true" className="shrink-0" />}<span role="status">{statusLabel(project)}</span></div>}

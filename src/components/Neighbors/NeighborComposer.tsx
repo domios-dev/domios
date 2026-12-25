@@ -9,6 +9,7 @@ import { withTranscripts } from "../Surface/surfaceChromeModel";
 import { ComposerBubbleRow } from "../Terminal/ComposerBubbles";
 import { isVoiceNote } from "./neighborFilesClient";
 import { TranscriberSetupAction } from "../Terminal/voice/TranscriberSetupAction";
+import { t } from "../../i18n";
 
 const MAX_FILES = 4;
 
@@ -69,7 +70,7 @@ export function NeighborComposer({ name, placeholder, disabled, sending, onSend,
       onSendWithAttachments={paths => void applyVoice(paths, true)} onError={onError}
       sendDisabled={disabled || busy || !hasText} hasText={hasText}
       cardHeader={files.length > 0 && <ComposerBubbleRow attachments={files} onRemove={path => setFiles(current => current.filter(entry => entry !== path))} />}>
-      <ComposerTextInput aria-label={`Message to ${name}`} placeholder={placeholder} value={draft} readOnly={busy} disabled={disabled}
+      <ComposerTextInput aria-label={t("Message to {name}", { name })} placeholder={placeholder} value={draft} readOnly={busy} disabled={disabled}
         enterKeyHint="send" onChange={event => setDraft(event.target.value)}
         onKeyDown={event => {
           if (isImeKeyEvent(gate, event.nativeEvent.isComposing, event.nativeEvent.keyCode)) return;

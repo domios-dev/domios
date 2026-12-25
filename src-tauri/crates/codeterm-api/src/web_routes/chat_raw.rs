@@ -71,14 +71,18 @@ pub async fn chat_raw_start(
             .then(|| remote_page::Binding::read(&svc, &tab_id))
             .transpose()?;
         let queue_us = queued.elapsed().as_micros();
-        let result = commands::chat_start_core_with_follow(
-            &svc,
-            tab_id,
-            subscription_id,
-            known_window,
-            follow_tail || remote,
-            true,
-        );
+        let result = if remote {
+            commands::chat_start_core_remote(&svc, tab_id, subscription_id, known_window)
+        } else {
+            commands::chat_start_core_with_follow(
+                &svc,
+                tab_id,
+                subscription_id,
+                known_window,
+                follow_tail,
+                true,
+            )
+        };
         log::debug!(
             "[chat_start.route] queue_us={} total_us={} ok={}",
             queue_us,

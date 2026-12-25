@@ -1,3 +1,4 @@
+import { msg } from "@codeterm/chat-core";
 import type { TaskStatus } from "../types";
 
 export type AgentProvider = "claude" | "codex" | "opencode";
@@ -77,7 +78,7 @@ export const MISSION_CONTROL_VARIANTS: MissionControlVariant[] = [
 ];
 
 export const VARIANT_LABELS: Record<MissionControlVariant, string> = {
-  "assembly-line": "A · Assembly line",
-  hangar: "B · Hangar floor",
-  "control-room": "C · Control room",
+  "assembly-line": msg("A · Assembly line"),
+  hangar: msg("B · Hangar floor"),
+  "control-room": msg("C · Control room"),
 };

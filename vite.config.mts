@@ -1,3 +1,4 @@
+import { domiosI18nPlugin } from "./scripts/i18n/vite-plugin-i18n.mjs";
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
@@ -56,6 +57,7 @@ export default defineConfig(({ command }) => {
       // React's dev build diffs every changed prop object into the Performance track when console.timeStamp exists;
       // with hundreds of tab rows that froze typing for seconds, so the dev server hides it before React loads.
       { name: "dev-no-react-perf-track", apply: "serve", transformIndexHtml: () => [{ tag: "script", children: "console.timeStamp = undefined;", injectTo: "head-prepend" }] },
+      domiosI18nPlugin(),
       react(),
       tailwindcss(),
       buildMetadata(buildHash, devFrontend),

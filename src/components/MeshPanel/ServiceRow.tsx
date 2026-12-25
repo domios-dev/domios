@@ -1,5 +1,6 @@
 import { MachineProvenance } from "../shared/MachineProvenance";
 import type { Service } from "./types";
+import { t } from "../../i18n";
 
 const STATUS_COLOR: Record<string, string> = {
   healthy: "var(--ct-green)",
@@ -23,8 +24,8 @@ export function ServiceRow({ service, host, onClick }: Props) {
     : "-";
   const staleTitle =
     service.peer_online === false
-      ? "Last known state — peer is offline"
-      : "Last known state — peer unreachable";
+      ? t("Last known state — peer is offline")
+      : t("Last known state — peer unreachable");
   return (
     <div
       data-testid="service-row"

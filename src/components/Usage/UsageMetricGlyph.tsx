@@ -1,5 +1,6 @@
 import type { VisibleUsageMetric } from "./metrics";
 import { CursorTooltip } from "../shared/CursorTooltip";
+import { t } from "../../i18n";
 
 export type UsageGlyphMetric =
   | { key: VisibleUsageMetric["key"]; pct: number; label?: string }
@@ -11,7 +12,7 @@ export function UsageMetricGlyph({ metric, state, separated, tooltip = true }: {
   separated: boolean;
   tooltip?: boolean;
 }) {
-  const label = metric.label ?? (metric.key === "context" ? "Context" : metric.key === "session" ? "Session usage" : "Weekly usage");
+  const label = metric.label ?? (metric.key === "context" ? t("Context") : metric.key === "session" ? t("Session usage") : t("Weekly usage"));
   const pct = metric.pct;
   const display = metric.key === "context" ? metric.text : `${Math.round(metric.pct)}%`;
   const tooltipText = metric.key === "context"

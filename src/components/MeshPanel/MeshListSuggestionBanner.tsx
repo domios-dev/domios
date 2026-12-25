@@ -1,5 +1,6 @@
 import { useCallback, type KeyboardEvent } from "react";
 import { List } from "lucide-react";
+import { tp } from "../../i18n";
 
 export interface MeshListSuggestionBannerProps {
   count: number;
@@ -35,7 +36,7 @@ export function MeshListSuggestionBanner({
       <div className="ct-mesh-capsule__copy">
         <List size={14} className="shrink-0 text-[var(--ct-accent)]" aria-hidden="true" />
         <span className="min-w-0">
-          <strong className="font-semibold text-[var(--ct-fg)]">{count} machines now.</strong>{" "}
+          <strong className="font-semibold text-[var(--ct-fg)]">{tp("{count} machine now.", "{count} machines now.", count)}</strong>{" "}
           <span className="text-[var(--ct-muted-fg)]">Switch to a list?</span>
         </span>
       </div>

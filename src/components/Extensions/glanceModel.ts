@@ -1,5 +1,6 @@
 import type { InstalledPlugin } from "./types";
 import type { GlanceView } from "./ViewNodeRenderer";
+import { t } from "../../i18n";
 
 export function buildGlanceView(view: GlanceView | null, configHelp?: string): GlanceView {
   const resolved = view ?? { nodes: [] };
@@ -8,7 +9,7 @@ export function buildGlanceView(view: GlanceView | null, configHelp?: string): G
     ...resolved,
     nodes: [
       ...resolved.nodes,
-      { kind: "button", label: "Configure with AI", action: "configure-with-ai" },
+      { kind: "button", label: t("Configure with AI"), action: "configure-with-ai" },
     ],
   };
 }

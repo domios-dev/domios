@@ -6,6 +6,7 @@ import { CompactMessageContent } from "./CompactMessageContent";
 import { InboundActivityCard } from "./InboundActivityCard";
 import { decodeCliMessageText } from "./messageText";
 import { formatCommunicationEndpoint } from "./templates";
+import { t } from "@codeterm/chat-core";
 
 interface Props {
   message: ChatMessage;
@@ -28,12 +29,12 @@ export function InboundMessageCard({ message, sender, model, channel = "tab", ex
     <InboundActivityCard
       message={message}
       testId="chat-inbound-message"
-      title={`Received from ${formatCommunicationEndpoint(sender)}`}
+      title={t("Received from {communicationEndpo}", { communicationEndpo: formatCommunicationEndpoint(sender) })}
       summary=""
       subtitle={model}
       statusSlot={statusSlot}
       primaryContent={waitingNotice}
-      visual={{ glyph: isMesh ? Network : MessageSquareReply, color: isMesh ? "var(--ct-cyan)" : "var(--ct-green)", label: "inbound" }}
+      visual={{ glyph: isMesh ? Network : MessageSquareReply, color: isMesh ? "var(--ct-cyan)" : "var(--ct-green)", label: t("inbound") }}
       expanded={expanded}
       onToggle={onToggle}
       onFocusTab={onFocusTab}

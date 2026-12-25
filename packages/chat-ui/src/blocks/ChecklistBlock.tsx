@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { t } from "@codeterm/chat-core";
 import { Circle, CircleCheck, CircleDashed, ListChecks } from "lucide-react";
 import { ChatBlockFrame, TONE_COLOR } from "./ChatBlockFrame";
 import { useChatBlockHost, observeBlockInteraction, type ChecklistBlockHost } from "./ChatBlockHost";
@@ -20,8 +21,8 @@ type RenderBlock = (source: string) => React.ReactNode;
 export function ChecklistBlock({ checklistId, source, renderBlock }: { checklistId: string; source: string; renderBlock: RenderBlock }) {
   const host = useChatBlockHost().checklists;
   const state = useLiveBinding(host?.binding, checklistId, MISSING);
-  if (!host) return <BlockNotice name="checklist" source={source} label={`Checklist ${checklistId}`} text="Checklists are unavailable in this view." icon={ListChecks} />;
-  if (state.kind === "missing") return <BlockNotice name="checklist" source={source} label={`Checklist ${checklistId}`} text={`No checklist named “${checklistId}”.`} icon={ListChecks} missing />;
+  if (!host) return <BlockNotice name="checklist" source={source} label={t("Checklist {id}", { id: checklistId })} text={t("Checklists are unavailable in this view.")} icon={ListChecks} />;
+  if (state.kind === "missing") return <BlockNotice name="checklist" source={source} label={t("Checklist {id}", { id: checklistId })} text={t("No checklist named “{id}”.", { id: checklistId })} icon={ListChecks} missing />;
   return <ChecklistCard checklist={state.checklist} host={host} source={source} renderBlock={renderBlock} />;
 }
 
@@ -36,9 +37,9 @@ function ChecklistCard({ checklist, host, source, renderBlock }: { checklist: Ch
       icon={<ProgressRing progress={progress} />}
       accent={complete ? TONE_COLOR.ok : undefined}
       status={{ label: checklistStatusLabel(progress), tone: complete ? "ok" : "accent" }}
-      summary={complete ? "Every step is done." : progress.unknown > 0 ? "Checking your setup…" : "Steps tick themselves as you finish them."}
+      summary={complete ? t("Every step is done.") : progress.unknown > 0 ? t("Checking your setup…") : t("Steps tick themselves as you finish them.")}
       body={(
-        <ol className="m-0 grid list-none gap-0.5 p-0" aria-label={`${checklist.title} steps`}>
+        <ol className="m-0 grid list-none gap-0.5 p-0" aria-label={t("{title} steps", { title: checklist.title })}>
           {checklist.items.map((item) => (
             <ChecklistRow key={item.id} item={item} onOpen={() => host.open(checklist.id, item.id)} renderBlock={renderBlock} />
           ))}
@@ -53,7 +54,7 @@ function ChecklistRow({ item, onOpen, renderBlock }: { item: ChecklistItemInfo; 
   const blockHost = useChatBlockHost();
   const [showBlock, setShowBlock] = useState(false);
   const Glyph = item.done === true ? CircleCheck : item.done === null ? CircleDashed : Circle;
-  const stateText = item.done === true ? "Done" : item.done === null ? "Checking" : "To do";
+  const stateText = item.done === true ? t("Done") : item.done === null ? t("Checking") : t("To do");
   const action = item.action;
   return (
     <li data-checklist-item={item.id} data-done={item.done === null ? "unknown" : String(item.done)} className="min-w-0 rounded-lg px-1 py-1.5">

@@ -1,3 +1,4 @@
+// i18n-ignore-file: dev-only layout fixture
 import type { Milestone, OrchestratorRef, Plan, Section, Task } from "../types";
 import type { WorkspaceLayout } from "./types";
 import { boxesOverlap } from "./geometry";

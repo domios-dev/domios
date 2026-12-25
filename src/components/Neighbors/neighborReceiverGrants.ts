@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { NeighborPermission, NeighborRuntimeClient } from "./neighborRuntimeClient";
+import { t } from "../../i18n";
 
 export interface ReceiverGrantDecision { choice: "keep" | "adopt"; expected_digest: string; scope?: string }
 export interface ReceiverGrantPreview {
@@ -13,7 +14,31 @@ export interface ReceiverGrantPreview {
 }
 
 export function grantSummary(grant: NeighborPermission): string {
-  return `${grant.allowed ? "Enabled" : "Disabled"} · Machine: ${grant.machine_access} · Folder: ${grant.effective_folder || grant.folder || "friend's default folder"} · Writes: ${grant.folder_enforcement.writes} · Memory reads: ${grant.allow_memory ? (grant.memory_areas?.join(", ") ?? "all non-secret areas") || "none" : "off"} · Memory writes: ${grant.memory_write_areas.join(", ") || (grant.machine_access === "full" ? "all current areas" : "none")} (${grant.machine_access === "full" ? "facts, notes, skills" : "facts, notes"}; never secrets) · Workspaces: ${grant.workspaces?.join(", ") || "none"} · Tab requests: ${grant.allow_tab_requests ? "on" : "off"} · Files: ${grant.allow_files ? "on" : "off"} · Interactive content: ${grant.allow_interactive_content ? "on" : "off"}`;
+  const status = grant.allowed ? t("Enabled") : t("Disabled");
+  const folder = grant.effective_folder || grant.folder || t("friend's default folder");
+  const memRead = grant.allow_memory
+    ? (grant.memory_areas?.join(", ") ?? t("all non-secret areas")) || t("none")
+    : t("off");
+  const memWrite = grant.memory_write_areas.join(", ") || (grant.machine_access === "full" ? t("all current areas") : t("none"));
+  const memKinds = grant.machine_access === "full" ? t("facts, notes, skills") : t("facts, notes");
+  const workspaces = grant.workspaces?.join(", ") || t("none");
+  const onOff = (flag: boolean) => (flag ? t("on") : t("off"));
+  return t(
+    "{status} · Machine: {access} · Folder: {folder} · Writes: {writes} · Memory reads: {memRead} · Memory writes: {memWrite} ({memKinds}; never secrets) · Workspaces: {workspaces} · Tab requests: {tabs} · Files: {files} · Interactive content: {interactive}",
+    {
+      status,
+      access: grant.machine_access,
+      folder,
+      writes: grant.folder_enforcement.writes,
+      memRead,
+      memWrite,
+      memKinds,
+      workspaces,
+      tabs: onOff(grant.allow_tab_requests),
+      files: onOff(grant.allow_files),
+      interactive: onOff(grant.allow_interactive_content),
+    },
+  );
 }
 
 export function useReceiverGrants(client: Pick<NeighborRuntimeClient, "receiverGrants">, friendship: string, revision: number, enabled: boolean, attempt = 0) {

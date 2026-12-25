@@ -9,6 +9,7 @@ import { cleanMachineName } from "../machineIdentity";
 import { matchingPeers, peerMentionTabs, type MentionPeerInventory } from "../mentionSources/peerTabs";
 import { parseCompositeTabId } from "../remoteTabTransport";
 import { agentBlockInfo } from "./agentBlockState";
+import { t } from "../../i18n";
 
 /** Everything an entity card reads; plain snapshots so the decisions stay pure. */
 export interface EntitySnapshot {
@@ -77,7 +78,7 @@ function workspaceName(id: string | null | undefined, snapshot: EntitySnapshot):
 }
 
 function teamTitle(team: Team, plan: PlanFacts | null): string {
-  return plan?.title || team.name?.trim() || "Team";
+  return plan?.title || team.name?.trim() || t("Team");
 }
 
 function facts(...rows: Array<[string, string | null | undefined]>): EntityFact[] {
@@ -127,7 +128,7 @@ function planState(ref: EntityRef, snapshot: EntitySnapshot): EntityCardState {
     goal: plan.goal,
     state: plan.status === "archived" ? "archived" : "active",
     members: [],
-    progress: { label: "Tasks", done: plan.done, total: plan.total },
+    progress: { label: t("Tasks"), done: plan.done, total: plan.total },
     facts: facts(["Team", team ? team.name?.trim() || "Team" : null], ["Workspace", workspaceName(team?.workspace_id, snapshot)]),
     board: true,
   });
@@ -138,7 +139,7 @@ function workspaceState(ref: EntityRef, snapshot: EntitySnapshot): EntityCardSta
   if (!workspace) return missing;
   const teams = snapshot.teams.filter((team) => team.workspace_id === workspace.id).length;
   return ready({
-    title: workspace.name.trim() || "Workspace",
+    title: workspace.name.trim() || t("Workspace"),
     goal: null,
     state: "open",
     members: [],
@@ -275,7 +276,7 @@ export function peerEntityCardState(
   const found = resolveEntityPeer(inventory, ref.peer ?? "");
   if ("reason" in found) return { kind: "unavailable", reason: found.reason };
   const { peer, name } = found;
-  const label = ref.kind === "app" ? "app" : ref.kind === "team" ? "Team" : ref.kind;
+  const label = ref.kind === "app" ? t("app") : ref.kind === "team" ? t("Team") : ref.kind;
   if (peer.availability === "reconnecting") return loading;
   if (peer.availability !== "online" || peer.cached) {
     const away = peer.availability === "online" ? "not connected yet" : AWAY[peer.availability];

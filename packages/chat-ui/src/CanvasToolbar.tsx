@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { t } from "@codeterm/chat-core";
 import { Minus, Plus, RefreshCw } from "lucide-react";
 import { canvasToolTooltips, nextRovingIndex } from "./blocks/canvasToolsModel";
 
@@ -43,7 +44,7 @@ function visibleToolbarButtons(container: HTMLElement | null): HTMLButtonElement
 export function CanvasToolbar({
   appearance = "floating",
   placement = "top-left",
-  label = "Graph controls",
+  label = t("Graph controls"),
   floating = true,
   dataAgentId,
   tools,
@@ -53,8 +54,8 @@ export function CanvasToolbar({
   mac,
   onFit,
   onActualSize,
-  fitLabel = "Fit all",
-  actualSizeLabel = "Reset to 100%",
+  fitLabel = t("Fit all"),
+  actualSizeLabel = t("Reset to 100%"),
   fitPressed,
   actualSizePressed,
   onZoomOut,
@@ -107,7 +108,7 @@ export function CanvasToolbar({
 
   if (isBottom) {
     const pctText = zoomPercent !== undefined ? `${zoomPercent}%` : "100%";
-    const zoomAriaLabel = `Zoom ${pctText}, reset to 100%`;
+    const zoomAriaLabel = t("Zoom {pct}, reset to 100%", { pct: pctText });
     return (
       <div
         ref={toolbarRef}
@@ -193,7 +194,7 @@ export function CanvasToolbar({
     onKeyDown={(event) => event.stopPropagation()}
   >
     {view}
-    {onFit && <button type="button" data-testid="canvas-zoom-fit" aria-label={fitLabel} aria-pressed={fitPressed} className={button} onClick={onFit}>{inline ? "Fit" : "Fit all"}</button>}
+    {onFit && <button type="button" data-testid="canvas-zoom-fit" aria-label={fitLabel} aria-pressed={fitPressed} className={button} onClick={onFit}>{inline ? t("Fit") : t("Fit all")}</button>}
     {inline && onFit && <span aria-hidden className={CANVAS_SEPARATOR} />}
     {!inline && onActualSize && <button type="button" data-testid="canvas-zoom-actual" aria-label={actualSizeLabel} aria-pressed={actualSizePressed} className={button} onClick={onActualSize}>100%</button>}
     {onZoomOut && <button type="button" data-testid="canvas-zoom-out" aria-label="Zoom out" title="Zoom out" className={inline ? `${button} @max-[560px]:hidden` : button} onClick={onZoomOut}><Minus size={13} aria-hidden="true" /></button>}

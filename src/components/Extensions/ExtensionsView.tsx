@@ -49,27 +49,28 @@ import { StorePluginsTab } from "./StorePluginsTab";
 import { StoreTeamsTab } from "./StoreTeamsTab";
 import { PluginUpdateStatusBar } from "./PluginUpdateStatusBar";
 import { usePluginUpdates } from "./usePluginUpdates";
+import { msg, t, tp } from "../../i18n";
 import "./storeView.css";
 import "./storeSheet.css";
 
 const SECTION_OPTIONS: readonly SegmentedOption<StoreSection>[] = [
-  { value: "apps", label: "Apps" },
-  { value: "teams", label: "Teams" },
-  { value: "plugins", label: "Plugins" },
+  { value: "apps", label: msg("Apps") },
+  { value: "teams", label: msg("Teams") },
+  { value: "plugins", label: msg("Plugins") },
 ];
 
 const APPS_FILTERS: ReadonlyArray<{ key: AppsFilter; label: string }> = [
-  { key: "all", label: "All" },
-  { key: "running", label: "Running" },
-  { key: "general", label: "General" },
-  { key: "teams", label: "Teams" },
-  { key: "agents", label: "Agents" },
+  { key: "all", label: msg("All") },
+  { key: "running", label: msg("Running") },
+  { key: "general", label: msg("General") },
+  { key: "teams", label: msg("Teams") },
+  { key: "agents", label: msg("Agents") },
 ];
 
 const TEAMS_FILTERS: ReadonlyArray<{ key: TeamsFilter; label: string }> = [
-  { key: "all", label: "All" },
-  { key: "yours", label: "Your teams" },
-  { key: "templates", label: "Templates" },
+  { key: "all", label: msg("All") },
+  { key: "yours", label: msg("Your teams") },
+  { key: "templates", label: msg("Templates") },
 ];
 
 export const OPEN_STORE_SECTION_EVENT = "codeterm:open-store-section";
@@ -383,7 +384,7 @@ export function ExtensionsView({
       setPluginSettings({ pluginId, values: saved });
       setLocalError(null);
     } catch (e) {
-      const message = `Couldn't save ${pluginId} setting: ${String(e)}`;
+      const message = t("Couldn't save {plugin} setting: {error}", { plugin: pluginId, error: String(e) });
       setLocalError(message);
       throw new Error(message);
     }
@@ -402,7 +403,7 @@ export function ExtensionsView({
         if (current) setPluginSettings({ pluginId: settingsPluginId, values });
       },
       (e: unknown) => {
-        if (current) setLocalError(`Couldn't load ${settingsPluginId} settings: ${String(e)}`);
+        if (current) setLocalError(t("Couldn't load {plugin} settings: {error}", { plugin: settingsPluginId, error: String(e) }));
       },
     );
     return () => {
@@ -437,8 +438,8 @@ export function ExtensionsView({
 
   const onRemoveChannel = useCallback(
     (channel: string, installedCount: number) => {
-      const pluginText = installedCount === 1 ? "1 installed plugin" : `${installedCount} installed plugins`;
-      if (!window.confirm(`Delete channel "${channel}" and remove ${pluginText} from it?`)) return;
+      const pluginText = tp("{count} installed plugin", "{count} installed plugins", installedCount);
+      if (!window.confirm(t("Delete channel \"{channel}\" and remove {plugins} from it?", { channel, plugins: pluginText }))) return;
       void runAction(`remove-channel:${channel}`, { kind: "remove-channel", channel, force: true });
       if (selectedChannel === channel) setSelectedChannel(null);
     },
@@ -511,8 +512,8 @@ export function ExtensionsView({
           const hasCached = (appsData.response.available?.length ?? 0) > 0;
           setAppsChannelNotice(
             hasCached
-              ? "Offline — showing cached official apps."
-              : "Offline — official app catalog could not be refreshed.",
+              ? t("Offline — showing cached official apps.")
+              : t("Offline — official app catalog could not be refreshed."),
           );
         })
         .finally(() => {
@@ -527,11 +528,11 @@ export function ExtensionsView({
 
   const pluginFilters: ReadonlyArray<{ key: CatalogFilter; label: string }> = useMemo(
     () => [
-      { key: "all", label: "All" },
-      { key: "installed", label: "Installed" },
-      { key: "marketplace", label: "Marketplace" },
-      { key: "updates", label: updates > 0 ? `Updates ${updates}` : "Updates" },
-      { key: "channels", label: "Channels" },
+      { key: "all", label: t("All") },
+      { key: "installed", label: t("Installed") },
+      { key: "marketplace", label: t("Marketplace") },
+      { key: "updates", label: updates > 0 ? t("Updates {count}", { count: updates }) : t("Updates") },
+      { key: "channels", label: t("Channels") },
     ],
     [updates],
   );
@@ -569,10 +570,10 @@ export function ExtensionsView({
                   <div className="store-switcher-area">
                     <Segmented
                       value={section}
-                      options={SECTION_OPTIONS}
+                      options={SECTION_OPTIONS.map((opt) => ({ ...opt, label: t(opt.label) }))}
                       onChange={handleSectionChange}
                       height={32}
-                      aria-label="Store section"
+                      aria-label={t("Store section")}
                       data-testid="store-section-switcher"
                     />
                   </div>
@@ -606,10 +607,10 @@ export function ExtensionsView({
                         </span>
                         <span>
                           {storePeerId
-                            ? "Refresh plugins"
+                            ? t("Refresh plugins")
                             : pluginUpdates.checking
-                              ? "Checking…"
-                              : "Check for updates"}
+                              ? t("Checking…")
+                              : t("Check for updates")}
                         </span>
                       </button>
                     ) : (
@@ -617,8 +618,8 @@ export function ExtensionsView({
                         type="button"
                         className="store-icon-btn"
                         data-testid="extensions-refresh"
-                        title={`Refresh ${section}`}
-                        aria-label={`Refresh ${section}`}
+                        title={section === "apps" ? t("Refresh apps") : t("Refresh teams")}
+                        aria-label={section === "apps" ? t("Refresh apps") : t("Refresh teams")}
                         disabled={refreshBusy}
                         onClick={handleRefresh}
                       >
@@ -679,7 +680,7 @@ export function ExtensionsView({
                             setSelectedAppId(null);
                           }}
                         >
-                          {item.label}
+                          {t(item.label)}
                         </button>
                       ))}
                     </div>
@@ -701,7 +702,7 @@ export function ExtensionsView({
                             setSelectedTeamId(null);
                           }}
                         >
-                          {item.label}
+                          {t(item.label)}
                         </button>
                       ))}
                     </div>
@@ -730,7 +731,7 @@ export function ExtensionsView({
                       error={localError}
                       operation="managing plugins"
                       role="alert"
-                      actions={[{ label: "Dismiss", onClick: () => setLocalError(null) }]}
+                      actions={[{ label: t("Dismiss"), onClick: () => setLocalError(null) }]}
                     />
                   </div>
                 )}
@@ -760,7 +761,7 @@ export function ExtensionsView({
                         error={localError}
                         operation="managing plugins"
                         role="alert"
-                        actions={[{ label: "Dismiss", onClick: () => setLocalError(null) }]}
+                        actions={[{ label: t("Dismiss"), onClick: () => setLocalError(null) }]}
                       />
                     ) : (
                       <InlineErrorNotice
@@ -769,7 +770,7 @@ export function ExtensionsView({
                         role="alert"
                         actions={[
                           {
-                            label: "Retry",
+                            label: t("Retry"),
                             onClick: () => {
                               void ensurePluginSnapshot({ force: true }).catch(() => undefined);
                             },
@@ -820,7 +821,7 @@ export function ExtensionsView({
                       setConfig(next as unknown as AppConfigShape);
                       setLocalError(null);
                     } catch (e) {
-                      setLocalError(`Couldn't save settings: ${String(e)}`);
+                      setLocalError(t("Couldn't save settings: {error}", { error: String(e) }));
                     }
                   }}
                   onPluginGone={() => {

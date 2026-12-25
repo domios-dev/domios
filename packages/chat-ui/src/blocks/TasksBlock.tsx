@@ -1,5 +1,6 @@
 import { useFullscreenViewer } from "../FullscreenOverlay";
 import { useState } from "react";
+import { t, tp } from "@codeterm/chat-core";
 import { ListTodo } from "lucide-react";
 import { ChatBlockFrame } from "./ChatBlockFrame";
 import { useChatBlockHost, observeBlockInteraction, type TasksBlockHost } from "./ChatBlockHost";
@@ -20,13 +21,13 @@ const FOCUS_RING = "focus-visible:outline focus-visible:outline-2 focus-visible:
 export function TasksBlock({ spec, source }: { spec: TasksBlockSpec; source: string }) {
   const host = useChatBlockHost().tasks;
   const state = useLiveBinding(host?.binding, tasksBlockKey(spec), LOADING);
-  const label = `Tasks of ${spec.planTitle ?? spec.planId}`;
-  if (!host) return <BlockNotice name="tasks" source={source} label={label} text="Plan tasks are unavailable in this view." icon={ListTodo} />;
+  const label = t("Tasks of {plan}", { plan: spec.planTitle ?? spec.planId });
+  if (!host) return <BlockNotice name="tasks" source={source} label={label} text={t("Plan tasks are unavailable in this view.")} icon={ListTodo} />;
   switch (state.kind) {
     case "loading":
-      return <BlockNotice name="tasks" source={source} label={label} text="Reading the plan…" icon={ListTodo} />;
+      return <BlockNotice name="tasks" source={source} label={label} text={t("Reading the plan…")} icon={ListTodo} />;
     case "missing":
-      return <BlockNotice name="tasks" source={source} label={label} text={`Plan ${spec.planId} is not available.`} icon={ListTodo} missing />;
+      return <BlockNotice name="tasks" source={source} label={label} text={t("Plan {planId} is not available.", { planId: spec.planId })} icon={ListTodo} missing />;
     case "ready":
       return <TasksCard state={state} spec={spec} host={host} source={source} />;
   }
@@ -41,12 +42,12 @@ function TasksCard({ state, spec, host, source }: { state: Extract<TasksBlockSta
       source={source}
       title={state.title}
       icon={<ListTodo size={14} aria-hidden="true" />}
-      status={{ label: `${state.total} ${state.total === 1 ? "task" : "tasks"}`, tone: "accent" }}
+      status={{ label: tp("{count} task", "{count} tasks", state.total, { count: state.total }), tone: "accent" }}
       summary={tasksBlockSummary(state)}
       body={state.groups.length === 0
         ? <p className="m-0 text-xs" style={{ color: "var(--ct-muted-fg)" }}>No tasks match this block.</p>
         : <div className="-mx-1.5 grid gap-1">{state.groups.map((group) => <TaskGroup key={group.key} group={group} onOpen={openTask} />)}</div>}
-      fullPage={{ label: "Open plan", open: () => host.openPlan(spec.planId) }}
+      fullPage={{ label: t("Open plan"), open: () => host.openPlan(spec.planId) }}
       askText={`About these tasks (\`${source}\`): `}
     />
   );
@@ -73,7 +74,7 @@ function TaskGroup({ group, onOpen }: { group: TasksBlockGroup; onOpen: (taskId:
           style={{ color: "var(--ct-muted-fg)" }}
         >
           {heading}
-          <span className="ml-auto opacity-70">{open ? "Hide" : "Show"}</span>
+          <span className="ml-auto opacity-70">{open ? t("Hide") : t("Show")}</span>
         </button>
       ) : (
         <div className={headingClass} style={{ color: "var(--ct-muted-fg)" }}>{heading}</div>
@@ -95,7 +96,7 @@ function TaskRow({ row, onOpen }: { row: TasksBlockRow; onOpen: (taskId: string)
         type="button"
         data-task-row={row.id}
         onClick={() => onOpen(row.id)}
-        aria-label={`Open ${row.key} ${row.name} in the plan`}
+        aria-label={t("Open {key} {name} in the plan", { key: row.key, name: row.name })}
         className={`grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-baseline gap-x-3 gap-y-0.5 px-1.5 py-1.5 text-left ct-row ${FOCUS_RING}`}
         style={{ color: "var(--ct-fg)" }}
       >
@@ -106,7 +107,7 @@ function TaskRow({ row, onOpen }: { row: TasksBlockRow; onOpen: (taskId: string)
           {status}
         </span>
         <span className="col-start-2 col-end-4 flex min-w-0 flex-wrap gap-x-3 text-[11px]" style={{ color: "var(--ct-muted-fg)" }}>
-          <span className="min-w-0 truncate">{row.detached ? "Not in plan data" : row.executor ?? "Unassigned"}</span>
+          <span className="min-w-0 truncate">{row.detached ? t("Not in plan data") : row.executor ?? t("Unassigned")}</span>
           {row.model && <span className="min-w-0 truncate">{row.model}</span>}
           {row.progress && <span>{row.progress}</span>}
         </span>

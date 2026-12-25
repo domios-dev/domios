@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import { t } from "../../i18n";
 import { Brain, ChevronDown, FileText, Sparkles, Workflow } from "lucide-react";
 import { LiquidToggle } from "../shared/LiquidToggle";
 import { bringsSummary, groupKeptState, PAYLOAD_GROUPS, payloadItemText, skillScriptPath, visiblePayload } from "../../lib/teamTemplates/startModel";
@@ -31,13 +32,14 @@ function BulkToggle({ items, optOut, onToggle, scope, className = "" }: {
   className?: string;
 }) {
   const allKept = groupKeptState(items, optOut) === "all";
-  const label = allKept ? "Clear all" : "Select all";
-  return <button type="button" className={`${BULK_LINK} ${className}`} aria-label={`${label} ${scope}`}
+  const label = allKept ? t("Clear all") : t("Select all");
+  return <button type="button" className={`${BULK_LINK} ${className}`}
+    aria-label={allKept ? t("Clear all {scope}", { scope }) : t("Select all {scope}", { scope })}
     onClick={() => onToggle(items.map((item) => item.id), !allKept)}>{label}</button>;
 }
 
 /** What a package brings; every item starts on and the owner may opt out. Without `onToggle` it is read-only. */
-export function TemplateBrings({ payload, optOut, onToggle, collapsible = true, defaultOpen = !collapsible, title = "Brings", template, roles = [] }: {
+export function TemplateBrings({ payload, optOut, onToggle, collapsible = true, defaultOpen = !collapsible, title, template, roles = [] }: {
   payload: readonly TemplatePayloadItem[];
   /** The package's roles, so "used by" names them as the owner sees them ("Lead"). */
   roles?: readonly TemplateRoleSummary[];
@@ -49,6 +51,7 @@ export function TemplateBrings({ payload, optOut, onToggle, collapsible = true, 
   /** The resolved package whose scripts can be read; a live Team being saved has none yet. */
   template?: TemplateRef;
 }) {
+  const resolvedTitle = title ?? t("Brings");
   const [open, setOpen] = useState(defaultOpen);
   const [viewing, setViewing] = useState<string | null>(null);
   const items = visiblePayload(payload);
@@ -56,31 +59,32 @@ export function TemplateBrings({ payload, optOut, onToggle, collapsible = true, 
   const summary = bringsSummary(items, optOut);
   const multipleGroups = new Set(items.map((item) => item.kind)).size > 1;
   return (
-    <section className="flex flex-col gap-1.5" aria-label={title}>
+    <section className="flex flex-col gap-1.5" aria-label={resolvedTitle}>
       <div className="flex items-center gap-2">
         {collapsible ? (
           <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}
             className="flex min-w-0 items-center gap-1.5 text-left text-[12px] text-[var(--ct-fg)]">
             <ChevronDown size={12} aria-hidden="true" className={`shrink-0 ${open ? "" : "-rotate-90"}`} />
-            <span className="shrink-0 text-[var(--ct-muted-fg)]">{title}</span>
+            <span className="shrink-0 text-[var(--ct-muted-fg)]">{resolvedTitle}</span>
             <span className="min-w-0 break-words" title={summary} data-testid="brings-summary">{summary}</span>
           </button>
         ) : (
           <div className="flex min-w-0 flex-wrap items-baseline gap-1 text-[12px]">
-            <span className="shrink-0 text-[11px] font-medium text-[var(--ct-muted-fg)]">{title}</span>
+            <span className="shrink-0 text-[11px] font-medium text-[var(--ct-muted-fg)]">{resolvedTitle}</span>
             <span className="min-w-0 break-words" title={summary} data-testid="brings-summary">{summary}</span>
           </div>
         )}
-        {open && onToggle && <BulkToggle items={items} optOut={optOut} onToggle={onToggle} scope={title.toLowerCase()} />}
+        {open && onToggle && <BulkToggle items={items} optOut={optOut} onToggle={onToggle} scope={resolvedTitle.toLowerCase()} />}
       </div>
       {open && PAYLOAD_GROUPS.map((group) => {
         const grouped = items.filter((item) => item.kind === group.kind);
         if (grouped.length === 0) return null;
+        const groupTitle = t(group.title);
         return (
-          <div key={group.kind} role="group" aria-label={group.title} className={`group/payload flex flex-col ${collapsible ? "pl-4" : ""}`}>
+          <div key={group.kind} role="group" aria-label={groupTitle} className={`group/payload flex flex-col ${collapsible ? "pl-4" : ""}`}>
             <div className="flex items-center gap-1.5 py-1 text-[11px] font-medium text-[var(--ct-muted-fg)]">
-              {GROUP_ICON[group.kind]}<span>{group.title}</span>
-              {onToggle && multipleGroups && grouped.length > 1 && <BulkToggle items={grouped} optOut={optOut} onToggle={onToggle} scope={group.title.toLowerCase()} className={GROUP_LINK} />}
+              {GROUP_ICON[group.kind]}<span>{groupTitle}</span>
+              {onToggle && multipleGroups && grouped.length > 1 && <BulkToggle items={grouped} optOut={optOut} onToggle={onToggle} scope={groupTitle.toLowerCase()} className={GROUP_LINK} />}
             </div>
             {grouped.map((item) => {
               const kept = !optOut.has(item.id);
@@ -98,14 +102,14 @@ export function TemplateBrings({ payload, optOut, onToggle, collapsible = true, 
                       <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-[11px]" data-executable="true">
                         <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: AMBER }} />
                         <span className="min-w-0 break-words [overflow-wrap:anywhere]" title={item.script_path ?? undefined}>
-                          {script ? <>Runs <span className="font-mono">{script}</span></> : "Runs scripts"}
+                          {script ? <>{t("Runs")} <span className="font-mono">{script}</span></> : t("Runs scripts")}
                         </span>
                         {!isApp && item.script_path && template && <button type="button" className="shrink-0 text-[var(--ct-accent)] hover:underline"
-                          aria-label={`View ${item.script_path}`} onClick={() => setViewing(item.script_path ?? null)}>View</button>}
+                          aria-label={t("View {path}", { path: item.script_path })} onClick={() => setViewing(item.script_path ?? null)}>View</button>}
                       </div>
                     )}
                   </div>
-                  {onToggle && <LiquidToggle checked={kept} aria-label={`Bring ${text.name}`} onCheckedChange={(next) => onToggle([item.id], next)} />}
+                  {onToggle && <LiquidToggle checked={kept} aria-label={t("Bring {name}", { name: text.name })} onCheckedChange={(next) => onToggle([item.id], next)} />}
                 </div>
               );
             })}

@@ -1,5 +1,7 @@
 import { humanizeRoleKey, kindDisplayName, roleDisplayLabel } from "../roleKind";
+import { effortDisplayLabel } from "../tabMetaLabel";
 import type { TemplatePreview, TemplateRecall, TemplateStartRequest } from "../transport/teamTemplates";
+import { t, tp, msg } from "../../i18n";
 
 /** A manager role name: a built-in manager or one of the package's own. */
 type ManagerSlot = string;
@@ -41,8 +43,7 @@ export function templatePurpose(description: string): string {
 
 /** Effort ids read as words in sentence case: "medium" → "Medium". */
 export function effortLabel(effort: string): string {
-  const text = effort.trim();
-  return text ? `${text.charAt(0).toUpperCase()}${text.slice(1)}` : text;
+  return effortDisplayLabel(effort) ?? effort.trim();
 }
 
 export function managerLabel(slot: string, displayName: string): string {
@@ -141,7 +142,7 @@ export function managerDecision(pickers: readonly { role: string; decision: Mode
 export function effortNote(decision: ModelDecision): string | null {
   const effort = decision.effort;
   if (!effort || effort.requested === effort.applied) return null;
-  return effort.reason?.trim() || `Asked for ${effort.requested}; runs at ${effort.applied}`;
+  return effort.reason?.trim() || t("Asked for {requested}; runs at {applied}", { requested: effort.requested, applied: effort.applied });
 }
 
 function durationMinutes(value: string): number | null {
@@ -163,21 +164,21 @@ function scheduleText(values: readonly string[]): string {
   const sorted = (minutes as number[]).sort((a, b) => a - b);
   const longest = sorted[sorted.length - 1];
   if (sorted.every((value) => durationUnit(value) === "h")) return `${sorted.map(durationAmount).join(" to ")} h`;
-  if (durationUnit(longest) === "min") return `${sorted.join(" to ")} min`;
+  if (durationUnit(longest) === "min") return t("{join} min", { join: sorted.join(" to ") });
   return sorted.map((value) => `${durationAmount(value)} ${durationUnit(value)}`).join(" to ");
 }
 
 export function roleTiming(start: RoleStart): string | null {
   if (start === "with_team") return null;
-  if (start === "on_demand") return "Joins when the Orchestrator needs it";
-  return `Visits every ${scheduleText(start.schedule.split("..").filter(Boolean))}`;
+  if (start === "on_demand") return t("Joins when the Orchestrator needs it");
+  return t("Visits every {scheduleText}", { scheduleText: scheduleText(start.schedule.split("..").filter(Boolean)) });
 }
 
 export const PAYLOAD_GROUPS: readonly { kind: PayloadKind; title: string; one: string; many: string }[] = [
-  { kind: "file", title: "Documents", one: "document", many: "documents" },
-  { kind: "memory", title: "Memory facts", one: "memory fact", many: "memory facts" },
-  { kind: "skill", title: "Skills", one: "skill", many: "skills" },
-  { kind: "automation", title: "Automations", one: "automation", many: "automations" },
+  { kind: "file", title: msg("Documents"), one: "document", many: "documents" },
+  { kind: "memory", title: msg("Memory facts"), one: "memory fact", many: "memory facts" },
+  { kind: "skill", title: msg("Skills"), one: "skill", many: "skills" },
+  { kind: "automation", title: msg("Automations"), one: "automation", many: "automations" },
 ];
 
 type TemplateAsk = import("../../../gen/TemplateAsk").TemplateAsk;
@@ -193,7 +194,7 @@ export function bringsSummary(payload: readonly TemplatePayloadItem[], optOut: R
     const kept = payload.filter((item) => item.kind === group.kind && !optOut.has(item.id)).length;
     return kept === 0 ? [] : [`${kept} ${kept === 1 ? group.one : group.many}`];
   });
-  return parts.length ? parts.join(", ") : "Nothing";
+  return parts.length ? parts.join(", ") : t("Nothing");
 }
 
 const ICON_FILE = /(^|\/)icon\.(svg|png)$/i;
@@ -287,20 +288,21 @@ export function startBlocker(preview: TemplatePreview, inputs: Record<string, st
 }
 
 function sentenceList(items: readonly string[]): string {
-  return items.length > 1 ? `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}` : items[0] ?? "";
+  return items.length > 1 ? t("{slice} and {value}", { slice: items.slice(0, -1).join(", "), value: items[items.length - 1] }) : items[0] ?? "";
 }
 
 /** Missing inputs and secrets are the owner's to fill (amber); a missing harness or tool stops the start until it is installed (red). */
 export function blockerView(blocker: StartBlocker, harnessName: (id: string) => string): { tone: "amber" | "red"; text: string } {
   const red = blocker.harnesses.length > 0 || blocker.tools.length > 0;
   const parts = [
-    blocker.inputs.length ? `fill in ${sentenceList(blocker.inputs.map(inputFieldLabel))}` : null,
-    blocker.secrets.length ? `choose a secret for ${sentenceList(blocker.secrets)}` : null,
-    blocker.workspaces.length ? `choose a workspace on ${sentenceList(blocker.workspaces)}` : null,
-    blocker.harnesses.length ? `install ${sentenceList(blocker.harnesses.map(harnessName))}` : null,
-    blocker.tools.length ? `connect ${sentenceList(blocker.tools)}` : null,
+    blocker.inputs.length ? t("fill in {items}", { items: sentenceList(blocker.inputs.map(inputFieldLabel)) }) : null,
+    blocker.secrets.length ? t("choose a secret for {items}", { items: sentenceList(blocker.secrets) }) : null,
+    blocker.workspaces.length ? t("choose a workspace on {items}", { items: sentenceList(blocker.workspaces) }) : null,
+    blocker.harnesses.length ? t("install {items}", { items: sentenceList(blocker.harnesses.map(harnessName)) }) : null,
+    blocker.tools.length ? t("connect {items}", { items: sentenceList(blocker.tools) }) : null,
   ].filter((part): part is string => part !== null);
-  const sentence = `${sentenceList(parts)}${red ? " to start" : ""}.`;
+  const joined = sentenceList(parts);
+  const sentence = red ? t("{actions} to start.", { actions: joined }) : `${joined}.`;
   return { tone: red ? "red" : "amber", text: `${sentence.charAt(0).toUpperCase()}${sentence.slice(1)}` };
 }
 
@@ -339,13 +341,13 @@ function embeddedJson(text: string): unknown {
 
 function refusalView(refusal: TemplateStartRefusal): StartErrorView {
   switch (refusal.code) {
-    case "missing_inputs": return { message: "Fill in the missing inputs", reasons: refusal.inputs, choices: [] };
-    case "consent_required": return { message: "Review this template and use it before starting", reasons: refusal.reasons, choices: [] };
-    case "not_found": return { message: `${humanizePackageName(refusal.template.name)} isn't available`, reasons: [], choices: [] };
-    case "invalid_package": return { message: "This template isn't a valid package", reasons: refusal.diagnostics.map((diagnostic) => diagnostic.message), choices: [] };
+    case "missing_inputs": return { message: t("Fill in the missing inputs"), reasons: refusal.inputs, choices: [] };
+    case "consent_required": return { message: t("Review this template and use it before starting"), reasons: refusal.reasons, choices: [] };
+    case "not_found": return { message: t("{humanizePackageNam} isn't available", { humanizePackageNam: humanizePackageName(refusal.template.name) }), reasons: [], choices: [] };
+    case "invalid_package": return { message: t("This template isn't a valid package"), reasons: refusal.diagnostics.map((diagnostic) => diagnostic.message), choices: [] };
     case "schedule_unsupported_role":
-      return { message: "This template can't start", reasons: [`${roleDisplayLabel(refusal.role, refusal.role)} runs on a schedule, which Domios doesn't run for this role`], choices: [] };
-    case "host_owned_role": return { message: `${refusal.role} is a Domios role and can't be part of a template`, reasons: [], choices: [] };
+      return { message: t("This template can't start"), reasons: [`${roleDisplayLabel(refusal.role, refusal.role)} runs on a schedule, which Domios doesn't run for this role`], choices: [] };
+    case "host_owned_role": return { message: t("{role} is a Domios role and can't be part of a template", { role: refusal.role }), reasons: [], choices: [] };
   }
 }
 
@@ -354,9 +356,9 @@ export function startResultView(result: TemplateStartResult): StartErrorView | n
   switch (result.status) {
     case "started": return null;
     case "manager_failed":
-      return { message: `The ${kindDisplayName(result.failure.role)} couldn't start`, reasons: [result.failure.reason], choices: result.failure.choices ?? [] };
+      return { message: t("The {kindDisplayName} couldn't start", { kindDisplayName: kindDisplayName(result.failure.role) }), reasons: [result.failure.reason], choices: result.failure.choices ?? [] };
     case "needs_choice":
-      return { message: "Choose a model first", reasons: result.choices.map((choice) => managerLabel(choice.role, choice.label)), choices: [] };
+      return { message: t("Choose a model first"), reasons: result.choices.map((choice) => managerLabel(choice.role, choice.label)), choices: [] };
     case "refused": return refusalView(result.refusal);
   }
 }
@@ -413,10 +415,10 @@ export type TemplateOrigin = Pick<TemplateSummary, "provenance" | "received_from
 /** The server resolves `received_from` from the friendship and `channel` from the catalog, so a client cannot claim either. */
 /** Official domios-teams packages are builtin; a community channel's read as that channel, named by `channelLabel` when known. */
 export function templateSource(origin: TemplateOrigin, channelLabel?: string | null): TemplateSource {
-  if (origin.provenance === "builtin") return { filter: "builtin", label: "Built-in", from: "Built-in", unverified: false, owned: false, exportable: true, deletable: false };
-  if (origin.provenance === "saved") return { filter: "mine", label: "Mine", from: "Mine", unverified: false, owned: true, exportable: true, deletable: true };
+  if (origin.provenance === "builtin") return { filter: "builtin", label: t("Built-in"), from: "Built-in", unverified: false, owned: false, exportable: true, deletable: false };
+  if (origin.provenance === "saved") return { filter: "mine", label: t("Mine"), from: "Mine", unverified: false, owned: true, exportable: true, deletable: true };
   const unverified = !origin.verified;
-  const mark = (from: string) => unverified ? `${from} · unverified` : from;
+  const mark = (from: string) => unverified ? t("{from} · unverified", { from }) : from;
   if (origin.provenance === "channel") {
     const from = `From ${channelLabel?.trim() || origin.channel?.trim() || "a channel"}`;
     return { filter: "channels", label: mark(from), from, unverified, owned: false, exportable: true, deletable: false };
@@ -429,9 +431,13 @@ export function templateSource(origin: TemplateOrigin, channelLabel?: string | n
 
 /** Who stands behind a package the owner is asked to consent to, as the opening of the review's note. */
 export function consentOrigin(origin: TemplateOrigin, channelLabel?: string | null): string {
-  if (origin.provenance === "channel") return `This team comes from the ${channelLabel?.trim() || origin.channel?.trim() || "community"} channel`;
+  if (origin.provenance === "channel") {
+    return t("This team comes from the {channel} channel", {
+      channel: channelLabel?.trim() || origin.channel?.trim() || t("community"),
+    });
+  }
   const sender = origin.received_from?.trim();
-  return sender ? `${sender} shared this team` : "This team came from a file";
+  return sender ? t("{sender} shared this team", { sender }) : t("This team came from a file");
 }
 
 /** A quiet About fact when the official channel carries a newer built-in than this app bundles; null otherwise. */
@@ -439,7 +445,9 @@ export function templateUpdateFact(summary: Pick<TemplateSummary, "provenance" |
   const bundled = summary.bundled_version?.trim();
   if (summary.provenance !== "builtin" || !bundled || bundled === summary.version) return null;
   const channel = summary.channel?.trim();
-  return `Updated to ${summary.version} from ${bundled}${channel ? ` · ${channel}` : ""}`;
+  return channel
+    ? t("Updated to {version} from {bundled} · {channel}", { version: summary.version, bundled, channel })
+    : t("Updated to {version} from {bundled}", { version: summary.version, bundled });
 }
 
 const key = (summary: TemplateSummary) => `${summary.name}@${summary.version}`;
@@ -467,22 +475,20 @@ export function exportFormats(summary: Pick<TemplateSummary, "name" | "icon">): 
   const slug = summary.name.split("/").pop() ?? summary.name;
   const binary = summary.icon != null && summary.icon.media_type !== "image/svg+xml";
   return [
-    { format: "yaml", name: "One file", filename: `${slug}.team.yaml`, hint: "Text only. Easy to paste in a chat or keep in git.",
+    { format: "yaml", name: "One file", filename: `${slug}.team.yaml`, hint: t("Text only. Easy to paste in a chat or keep in git."),
       disabledReason: binary ? "Its icon is an image file, which can't go in a text file." : undefined },
-    { format: "team", name: "Package", filename: `${slug}.team`, hint: "One zip with every file and asset." },
-    { format: "folder", name: "Folder", filename: `${slug}/`, hint: "Plain files, for editing in a repo." },
+    { format: "team", name: "Package", filename: `${slug}.team`, hint: t("One zip with every file and asset.") },
+    { format: "folder", name: "Folder", filename: `${slug}/`, hint: t("Plain files, for editing in a repo.") },
   ];
 }
 
 export const DEFAULT_EXPORT_FORMAT: PackageFormat = "team";
 
-function plural(count: number, one: string, many: string): string {
-  return `${count} ${count === 1 ? one : many}`;
-}
-
 function secretNamesDetail(count: number, names: readonly string[]): string {
-  if (names.length === 0) return `${plural(count, "value", "values")} dropped, ${count === 1 ? "its name" : "their names"} kept`;
-  return names.length === 1 ? `${names[0]} kept as a name, its value dropped` : `${names.join(", ")} kept as names, their values dropped`;
+  if (names.length === 0) {
+    return tp("{count} value dropped, its name kept", "{count} values dropped, their names kept", count);
+  }
+  return names.length === 1 ? t("{value} kept as a name, its value dropped", { value: names[0] }) : t("{join} kept as names, their values dropped", { join: names.join(", ") });
 }
 
 export interface ScrubRow { label: string; detail: string; count: number | null }
@@ -490,11 +496,11 @@ export interface ScrubRow { label: string; detail: string; count: number | null 
 /** Only what was actually removed; chats and history are never saved, so that row carries no count. */
 export function scrubRows(report: ScrubReport): ScrubRow[] {
   const rows: ScrubRow[] = [
-    { label: "Machines", detail: `${plural(report.machines_removed, "machine name", "machine names")} dropped`, count: report.machines_removed },
-    { label: "Paths", detail: `${plural(report.paths_generalized, "absolute path", "absolute paths")} made relative to {project}`, count: report.paths_generalized },
-    { label: "Secret values", detail: secretNamesDetail(report.secret_values_removed, report.secret_names ?? []), count: report.secret_values_removed },
-    { label: "Keys found in instructions", detail: `${plural(report.secret_asks_added, "key", "keys")} turned into a secret ask`, count: report.secret_asks_added },
+    { label: t("Machines"), detail: tp("{count} machine name dropped", "{count} machine names dropped", report.machines_removed), count: report.machines_removed },
+    { label: t("Paths"), detail: tp("{count} absolute path made relative to {project}", "{count} absolute paths made relative to {project}", report.paths_generalized, { project: "{project}" }), count: report.paths_generalized },
+    { label: t("Secret values"), detail: secretNamesDetail(report.secret_values_removed, report.secret_names ?? []), count: report.secret_values_removed },
+    { label: t("Keys found in instructions"), detail: tp("{count} key turned into a secret ask", "{count} keys turned into a secret ask", report.secret_asks_added), count: report.secret_asks_added },
   ];
   const removed = rows.filter((row) => (row.count ?? 0) > 0);
-  return report.history_removed > 0 ? [...removed, { label: "Chats and history", detail: "never saved", count: null }] : removed;
+  return report.history_removed > 0 ? [...removed, { label: t("Chats and history"), detail: t("never saved"), count: null }] : removed;
 }

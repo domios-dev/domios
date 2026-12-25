@@ -5,6 +5,7 @@ import { AgentIcon } from "../AgentIcon";
 import { Segmented } from "../shared/Segmented";
 import { reasoningEffortsForModel } from "../../lib/newSessionChoice";
 import "./harnessPicker.css";
+import { t } from "../../i18n";
 
 /**
  * Harness, model and effort in one panel: harnesses are rows, the chosen one opens its models right under it and
@@ -65,7 +66,7 @@ function HarnessDetail({ provider, modelId, effortId, currentModelId, disabled, 
   const models = provider.available_models;
   const efforts = reasoningEffortsForModel(provider, modelId);
   return <div className="harness-picker__detail">
-    {models.length === 0 ? modelSlot : <div role="radiogroup" aria-label={`${provider.display_name} model`} className="harness-picker__models">
+    {models.length === 0 ? modelSlot : <div role="radiogroup" aria-label={t("{provider} model", { provider: provider.display_name })} className="harness-picker__models">
       {models.map((model) => {
         const unavailable = model.available === false || model.availability === "unavailable";
         const selected = model.id === modelId;
@@ -79,7 +80,7 @@ function HarnessDetail({ provider, modelId, effortId, currentModelId, disabled, 
     </div>}
     {efforts.length > 0 && onEffortChange && <div className="harness-picker__effort">
       <span className="harness-picker__label">Effort</span>
-      <Segmented aria-label="Effort" value={effortId ?? null} onChange={onEffortChange}
+      <Segmented aria-label={t("Effort")} value={effortId ?? null} onChange={onEffortChange}
         options={efforts.map((effort) => ({ value: effort.id, label: `${effort.display_name.charAt(0).toUpperCase()}${effort.display_name.slice(1)}`, disabled }))} />
     </div>}
   </div>;

@@ -1,4 +1,5 @@
 import { tabProviderPlainName } from "../../lib/tabProvider";
+import { getLocale, t } from "../../i18n";
 import { createChatErrorNotice, type ChatErrorIssue } from "./chatErrorNotice";
 import { accountRecheckBinding } from "./prewriteAuthRefusal";
 import { DEV_BUILD } from "../../lib/devBuild";
@@ -659,8 +660,8 @@ function TabSessionChatBody({
   const localToday = chatLocalDay(Date.now(), CHAT_TIME_ZONE);
   const rowsPartial = !showRemoteState && chatRowsPartial(setupView, { snapshotReady, hasHeldWindow, firstTurnReady });
   const daySeparators = useStableEqualMap(useMemo(() => chatDaySeparators(renderedEnrichedMessages.map(({ msg, item, origin }) => messageRowTime(msg, item, origin)?.timestamp ?? null), {
-    now: Date.now(), timeZone: CHAT_TIME_ZONE,
-    labels: { today: "Today", yesterday: "Yesterday" },
+    now: Date.now(), timeZone: CHAT_TIME_ZONE, locale: getLocale(),
+    labels: { today: t("Today"), yesterday: t("Yesterday") },
   }, (index) => isUndatedTranscriptRow(renderedEnrichedMessages[index].msg, renderedEnrichedMessages[index].item), rowsPartial),
   [renderedEnrichedMessages, localToday, rowsPartial]));
   const streamingId = streamingMessageId(renderedEnrichedMessages, agentActivity.active);
@@ -951,7 +952,7 @@ function TabSessionChatBody({
   const composerProviderName = provider?.displayName ?? tabProvider;
   const showComposerActivity = !showRemoteState && setupView.kind === "none" && !chatLoading;
   const channelLoadingLabel = chatChannelLoadingRow(chatLoading, setupView, snapshotReady, hasHeldWindow) === "model"
-    ? `${composerProviderName} loading chat` : undefined;
+    ? t("{provider} loading chat", { provider: composerProviderName ?? "" }) : undefined;
   const renderComposerIdentity = useLatestCallback((label: string) => (tab ? <TabStatusLineModelPicker tab={tab} label={label} /> : null), [tabId]);
   const statusOnStop = canInterrupt && !showChatComposer ? handleStopAgent : undefined;
   const statusOnCancel = effectiveChatBackend || !currentPtyId ? undefined : handleStopAgent;
@@ -1027,7 +1028,7 @@ function TabSessionChatBody({
       data-snapshot-ready={snapshotReady}
       data-chat-ready={!showRemoteState && !tabLock.locked && (snapshotReady || firstTurnReady) && !chatChannelLoading && setupView.kind === "none"}
       role="region"
-      aria-label={`Tab chat: ${tab?.title ?? tabId}`}
+      aria-label={t("Tab chat: {title}", { title: tab?.title ?? tabId })}
       aria-busy={!showRemoteState && setupView.kind !== "failed" && setupView.kind !== "launch_failed" && setupView.kind !== "exited"
         && ((!snapshotReady && !firstTurnReady) || chatChannelLoading)}
       style={{

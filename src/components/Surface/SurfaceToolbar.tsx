@@ -3,6 +3,7 @@ import { Check, ChevronDown, Pencil, Plus, Trash2, UserRound } from "lucide-reac
 import { DropdownMenu, SELECT_TRIGGER, type DropdownMenuEntry } from "../shared/DropdownMenu";
 import { CLEAN_PROFILE, NEW_PROFILE_OPTION, type ResolvedToolbarItem } from "./surfaceChromeModel";
 import { surfaceIcon } from "./surfaceIcons";
+import { t } from "../../i18n";
 
 export interface SurfaceToolbarProps {
   label: string;
@@ -76,11 +77,11 @@ function ProfilePicker({ item, onSelect, onProfileAction }: {
         submenuTrigger: "kebab" as const,
         submenu: {
           label,
-          description: active ? "Switch profiles to edit or delete this one." : undefined,
+          description: active ? t("Switch profiles to edit or delete this one.") : undefined,
           showDescription: active,
           items: [
-            { label: "Rename", icon: <Pencil size={14} aria-hidden="true" />, disabled: active, onClick: () => onProfileAction("rename", value) },
-            { label: "Delete", icon: <Trash2 size={14} aria-hidden="true" />, disabled: active, danger: true, onClick: () => onProfileAction("delete", value) },
+            { label: t("Rename"), icon: <Pencil size={14} aria-hidden="true" />, disabled: active, onClick: () => onProfileAction("rename", value) },
+            { label: t("Delete"), icon: <Trash2 size={14} aria-hidden="true" />, disabled: active, danger: true, onClick: () => onProfileAction("delete", value) },
           ],
         },
       } : {}),
@@ -88,7 +89,7 @@ function ProfilePicker({ item, onSelect, onProfileAction }: {
   });
   if (item.options.some(({ value }) => value === NEW_PROFILE_OPTION)) {
     entries.push({ separator: true, key: "profile-actions" }, {
-      label: "Add profile",
+      label: t("Add profile"),
       icon: <Plus size={14} aria-hidden="true" />,
       onClick: () => onSelect(NEW_PROFILE_OPTION),
     });
@@ -113,7 +114,7 @@ export function SurfaceToolbar({ label, items, visible = true, onButton, onToggl
   return (
     <div
       role="toolbar"
-      aria-label={`${label} controls`}
+      aria-label={t("{label} controls", { label })}
       data-toast-obstacle={visible ? "" : undefined}
       className="ct-surface-toolbar ct-jobs-header"
     >

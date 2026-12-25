@@ -1,3 +1,4 @@
+import { t } from "../../i18n";
 /** What a channel add form submits; an empty name lets the channel's own index name it where the name is optional. */
 export interface ChannelFormInput {
   name: string;
@@ -21,10 +22,10 @@ export type ChannelFormField = "name" | "url";
 export function channelFormIssue(input: ChannelFormInput, { nameRequired }: { nameRequired: boolean }): { field: ChannelFormField; message: string } | null {
   const name = input.name.trim();
   const url = input.url.trim();
-  if (nameRequired && (!name || !url)) return { field: name ? "url" : "name", message: "Channel name and URL are required." };
-  if (!url) return { field: "url", message: "Channel URL is required." };
-  if (name && !/^[A-Za-z0-9._-]+$/.test(name)) return { field: "name", message: "Channel name can use letters, numbers, dots, underscores, and hyphens." };
-  if (!looksLikeChannelUrl(url)) return { field: "url", message: "Channel URL must be a URL, local path, or git SSH address." };
+  if (nameRequired && (!name || !url)) return { field: name ? "url" : "name", message: t("Channel name and URL are required.") };
+  if (!url) return { field: "url", message: t("Channel URL is required.") };
+  if (name && !/^[A-Za-z0-9._-]+$/.test(name)) return { field: "name", message: t("Channel name can use letters, numbers, dots, underscores, and hyphens.") };
+  if (!looksLikeChannelUrl(url)) return { field: "url", message: t("Channel URL must be a URL, local path, or git SSH address.") };
   return null;
 }
 

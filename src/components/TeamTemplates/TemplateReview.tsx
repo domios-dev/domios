@@ -1,4 +1,5 @@
 import { useId, useState } from "react";
+import { t } from "../../i18n";
 import "./teamTemplates.css";
 import type { ProviderDescriptor } from "../../lib/types";
 import { BackPill } from "../shared/BackPill";
@@ -25,7 +26,13 @@ function UpdateDiff({ diff }: { diff: TemplateUpdateDiff }) {
   const lines = updateDiffLines(diff);
   return (
     <div className="ct-card ct-card--static flex flex-col gap-1 p-3 text-[12px]" role="status" data-testid="template-update-diff">
-      <div className="font-medium">Updates {humanizePackageName(diff.name)} from {diff.from_version} to {diff.to_version}</div>
+      <div className="font-medium">
+        {t("Updates {name} from {from} to {to}", {
+          name: humanizePackageName(diff.name),
+          from: diff.from_version,
+          to: diff.to_version,
+        })}
+      </div>
       {lines.length ? <ul className="flex flex-col gap-0.5 text-[var(--ct-muted-fg)]">{lines.map((line) => <li key={line}>{line}</li>)}</ul>
         : <div className="text-[var(--ct-muted-fg)]">Same roles, items and asks.</div>}
       <div className="text-[11px] text-[var(--ct-muted-fg)]">Teams already started keep the version they started with.</div>
@@ -44,14 +51,21 @@ function HarnessNote({ preview, providers, onInstallProvider }: { preview: Templ
   const installed = required.filter((need) => need.installed).map((need) => name(need.harness));
   return (
     <span data-testid="template-requires" className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-      {absent.length === 0 && installed.length > 0
-        && <span>Needs {installed.join(" and ")} · {installed.length === 1 ? "installed" : installed.length === 2 ? "both installed" : "all installed"}</span>}
+      {absent.length === 0 && installed.length > 0 && (
+        <span>
+          {installed.length === 1
+            ? t("Needs {harnesses} · installed", { harnesses: installed[0] })
+            : installed.length === 2
+              ? t("Needs {harnesses} · both installed", { harnesses: t("{first} and {second}", { first: installed[0], second: installed[1] }) })
+              : t("Needs {harnesses} · all installed", { harnesses: t("{items}, and {last}", { items: installed.slice(0, -1).join(", "), last: installed[installed.length - 1] }) })}
+        </span>
+      )}
       {absent.map((harness) => <span key={harness} className="inline-flex items-center gap-1.5">
         <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[var(--ct-red)]" />
-        <span className="text-[var(--ct-fg)]">Needs {name(harness)} · not installed</span>
+        <span className="text-[var(--ct-fg)]">{t("Needs {harness} · not installed", { harness: name(harness) })}</span>
         <Button type="button" variant="outline" className="text-xs" onClick={() => onInstallProvider(harness)}>Install</Button>
       </span>)}
-      {tools.map((tool) => <span key={tool} className="text-[var(--ct-fg)]">Needs {tool} · not available on this machine</span>)}
+      {tools.map((tool) => <span key={tool} className="text-[var(--ct-fg)]">{t("Needs {tool} · not available on this machine", { tool })}</span>)}
     </span>
   );
 }
@@ -80,10 +94,10 @@ export function TemplateReview({ choice, preview, mode, providers, onExport, onI
   const newGrantsOnly = consent && !unverified && preview.consent?.reasons.includes("new_grants");
   return (
     <section aria-labelledby={titleId} aria-describedby={descriptionId} className="flex flex-col gap-3" data-testid={`template-review-${mode}`}>
-      <div><BackPill label={back === "form" ? "the Team form" : "templates"} onBack={choice.backFromReview} /></div>
+      <div><BackPill label={back === "form" ? t("the Team form") : t("templates")} onBack={choice.backFromReview} /></div>
       <TemplateIdentity summary={summary} titleId={titleId} descriptionId={descriptionId} />
       {unverified && <p className="text-[11.5px] text-[var(--ct-muted-fg)]">
-        {consentOrigin(summary, channelLabel)}. Check what it brings and turn off anything you don't want.
+        {t("{origin}. Check what it brings and turn off anything you don't want.", { origin: consentOrigin(summary, channelLabel) })}
       </p>}
       {newGrantsOnly && <p className="text-[11.5px] text-[var(--ct-muted-fg)]">
         This team runs local app commands on your machine. Check what it brings and turn off anything you don't want.
@@ -91,8 +105,8 @@ export function TemplateReview({ choice, preview, mode, providers, onExport, onI
       {update && <UpdateDiff diff={update} />}
       <div className="flex flex-col gap-4" data-testid="template-review-body">
         <div className="flex flex-col gap-3">
-          <TemplateRoleList title="Managers" roles={managers} preview={preview} providers={providers} />
-          <TemplateRoleList title="Workers on demand" roles={workers} preview={preview} providers={providers} />
+          <TemplateRoleList title={t("Managers")} roles={managers} preview={preview} providers={providers} />
+          <TemplateRoleList title={t("Workers on demand")} roles={workers} preview={preview} providers={providers} />
           <ReadInstructionsButton preview={preview} onClick={() => setReading(true)} />
         </div>
         <div className="flex flex-col gap-3">

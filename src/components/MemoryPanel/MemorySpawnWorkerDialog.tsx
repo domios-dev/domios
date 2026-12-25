@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import type { SpawnWorkerReq } from "../../lib/types";
 import { useAgentDescriptors } from "../../lib/useAgentDescriptor";
 import { defaultSpawnProviderId } from "../../lib/agentDescriptorCache";
+import { t } from "../../i18n";
 
 interface Props {
   onSpawn: (req: SpawnWorkerReq) => Promise<void>;
@@ -40,7 +41,7 @@ function MemorySpawnWorkerDialogImpl({ onSpawn, onClose }: Props) {
 
   const handleSpawn = async () => {
     if (!intent.trim() || !task.trim()) {
-      setError("Intent and task are required");
+      setError(t("Intent and task are required"));
       return;
     }
     setSubmitting(true);
@@ -87,7 +88,7 @@ function MemorySpawnWorkerDialogImpl({ onSpawn, onClose }: Props) {
             className={fieldClass}
             value={intent}
             onChange={(e) => setIntent(e.target.value)}
-            placeholder="dedup area=db"
+            placeholder={t("dedup area=db")}
             autoFocus
           />
         </div>
@@ -122,7 +123,7 @@ function MemorySpawnWorkerDialogImpl({ onSpawn, onClose }: Props) {
           <input className={fieldClass} value="user:memory-panel" readOnly disabled data-testid="memory-worker-parent-input" />
         </div>
         {error && (
-          <div data-testid="memory-worker-dialog-error"><InlineErrorNotice error={error} operation="starting this memory worker" blocking /></div>
+          <div data-testid="memory-worker-dialog-error"><InlineErrorNotice error={error} operation={t("starting this memory worker")} blocking /></div>
         )}
         <div className="flex justify-end gap-2">
           <button className={btnClass} onClick={onClose} disabled={submitting} data-testid="memory-worker-cancel">
@@ -134,7 +135,7 @@ function MemorySpawnWorkerDialogImpl({ onSpawn, onClose }: Props) {
             disabled={submitting}
             data-testid="memory-worker-spawn-submit"
           >
-            {submitting ? "Spawning…" : "Spawn"}
+            {submitting ? t("Spawning…") : t("Spawn")}
           </button>
         </div>
       </div>

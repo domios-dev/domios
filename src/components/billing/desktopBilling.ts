@@ -1,5 +1,6 @@
 import { parsePlanLimits, type PlanCatalog, type PlanOffer, type PlanPrice, type BillingInterval } from "./planCatalog";
 import { localFetch } from "../../lib/webApi";
+import { t } from "../../i18n";
 
 export interface SubscriptionReadback {
   current_tier: string;
@@ -103,13 +104,13 @@ export function planChangeCopy(mode: PlanChangeMode | null, direction: "upgrade"
 export function scheduledPlanCopy(value: SubscriptionReadback, formatDate: (seconds: number) => string): string | null {
   const pending = value.pending_change;
   if (!pending) return null;
-  if (pending.status === "confirmation_pending") return "Your plan change is awaiting confirmation. Please do not submit it again.";
+  if (pending.status === "confirmation_pending") return t("Your plan change is awaiting confirmation. Please do not submit it again.");
   const date = formatDate(pending.effective_at);
   if (value.plan_change_mode === "at_renewal") {
     const from = tierName(value.paid_subscription?.tier ?? value.current_tier);
-    return `Your plan changes from ${from} to ${tierName(pending.to_tier)} at your next paid renewal (${date}). There was no charge for scheduling this change.`;
+    return t("Your plan changes from {from} to {tierName} at your next paid renewal ({date}). There was no charge for scheduling this change.", { from, tierName: tierName(pending.to_tier), date });
   }
-  return `${tierName(value.current_tier)} until ${date}, ${tierName(pending.to_tier)} from ${date}`;
+  return t("{tierName} until {date}, {tierName2} from {date2}", { tierName: tierName(value.current_tier), date, tierName2: tierName(pending.to_tier), date2: date });
 }
 
 export async function billingOperation(operation: "catalog" | "subscription" | "refresh_catalog" | "refresh_subscription" | "change", priceId?: string, signal?: AbortSignal): Promise<unknown> {

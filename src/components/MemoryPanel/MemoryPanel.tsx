@@ -23,6 +23,7 @@ import { DeferredLoader } from "@codeterm/chat-ui/DeferredLoader";
 import { Segmented, type SegmentedOption } from "../shared/Segmented";
 import "./memoryPanelChrome.css";
 import { memoryStatsSummary } from "./memoryStatsSummary";
+import { msg, t } from "../../i18n";
 
 export type MemoryTab = "dreams" | "inspect" | "activity" | "settings";
 
@@ -41,17 +42,17 @@ export interface MemoryInitialState {
 }
 
 const TABS: readonly SegmentedOption<MemoryTab>[] = [
-  { value: "dreams", label: "Dreams", testId: "memory-tab-dreams" },
-  { value: "inspect", label: "Inspect", testId: "memory-tab-inspect" },
-  { value: "activity", label: "Activity", testId: "memory-tab-activity" },
-  { value: "settings", label: "Settings", testId: "memory-tab-settings" },
+  { value: "dreams", label: msg("Dreams"), testId: "memory-tab-dreams" },
+  { value: "inspect", label: msg("Inspect"), testId: "memory-tab-inspect" },
+  { value: "activity", label: msg("Activity"), testId: "memory-tab-activity" },
+  { value: "settings", label: msg("Settings"), testId: "memory-tab-settings" },
 ];
-const INSPECT_VIEWS = [{ value: "list", label: "List", Icon: List }, { value: "graph", label: "Graph", Icon: Network }] as const;
+const INSPECT_VIEWS = [{ value: "list", label: msg("List"), Icon: List }, { value: "graph", label: msg("Graph"), Icon: Network }] as const;
 
 function InspectViewToggle({ view, onChange }: { view: "list" | "graph"; onChange: (view: "list" | "graph") => void }) {
-  return <Segmented value={view} onChange={onChange} height={32} aria-label="Inspect view"
+  return <Segmented value={view} onChange={onChange} height={32} aria-label={t("Inspect view")}
     options={INSPECT_VIEWS.map(({ value, label, Icon }) => ({
-      value, label, icon: <Icon size={14} aria-hidden="true" />,
+      value, label: t(label), icon: <Icon size={14} aria-hidden="true" />,
       testId: value !== view ? "memory-inspect-view-toggle" : undefined,
       data: value !== view ? { "data-memory-inspect-view": view } : undefined,
     }))} />;
@@ -193,7 +194,7 @@ function MemoryPanelContent({ api, onClose, initialState, config, onConfigUpdate
 
   const snapshotError =
     snapshot.error ??
-    (snapshot.status === "unavailable" ? "Memory snapshot is unavailable." : null);
+    (snapshot.status === "unavailable" ? t("Memory snapshot is unavailable.") : null);
   const showSnapshotEmpty =
     snapshot.status === "ready" && snapshot.index != null && snapshot.index.byId.size === 0;
   const graphViewToggle = <InspectViewToggle view="graph" onChange={setInspectView} />;
@@ -211,13 +212,13 @@ function MemoryPanelContent({ api, onClose, initialState, config, onConfigUpdate
           <span className="memory-panel-stats" data-testid="memory-stats-summary">
             {memStats
               ? memoryStatsSummary(memStats.total_entities + memStats.total_items, memStats.total_relations, memStats.total_vectors)
-              : statsFailed ? "Stats unavailable"
-              : <DeferredLoader state="present" aria-busy="true"><BusyState inline label="Loading memory stats" phase="work" /></DeferredLoader>}
+              : statsFailed ? t("Stats unavailable")
+              : <DeferredLoader state="present" aria-busy="true"><BusyState inline label={t("Loading memory stats")} phase="work" /></DeferredLoader>}
           </span>
 
           <div className="memory-panel-tabs" inert={detailOpen || undefined}>
-            <Segmented value={activeTab} options={TABS} onChange={setActiveTab}
-              height={touchUi ? 36 : 32} className="max-sm:w-full" aria-label="Memory sections" />
+            <Segmented value={activeTab} options={TABS.map((item) => ({ ...item, label: item.value === "dreams" ? t(item.label, undefined, "tab") : t(item.label) }))} onChange={setActiveTab}
+              height={touchUi ? 36 : 32} className="max-sm:w-full" aria-label={t("Memory sections")} />
           </div>
         </div>
       {/* Tab content */}
@@ -238,10 +239,10 @@ function MemoryPanelContent({ api, onClose, initialState, config, onConfigUpdate
         )}
         {activeTab === "inspect" && inspectView === "graph" &&
           snapshot.status === "loading" && !snapshot.index && (
-          <Loader variant="overlay" data-testid="memory-graph-loading" label="Loading memory graph" />
+          <Loader variant="overlay" data-testid="memory-graph-loading" label={t("Loading memory graph")} />
         )}
         {activeTab === "inspect" && inspectView === "graph" && snapshotError && (
-          <div data-testid="memory-graph-error"><InlineErrorNotice error={snapshotError} operation="loading memory" blocking /></div>
+          <div data-testid="memory-graph-error"><InlineErrorNotice error={snapshotError} operation={t("loading memory")} blocking /></div>
         )}
         {activeTab === "inspect" && inspectView === "graph" && showSnapshotEmpty && (
           <div className="absolute inset-0 flex items-center justify-center">
@@ -274,7 +275,7 @@ function MemoryPanelContent({ api, onClose, initialState, config, onConfigUpdate
             />
           </div>
         )}
-        {activeTab === "inspect" && inspectView === "graph" && (!snapshot.index || showSnapshotEmpty) && memoryListControlsVisible(detailOpen) && <CanvasToolbar label="Memory graph controls" onRefresh={() => void snapshot.refresh()} refreshTestId="memory-graph-refresh" view={graphViewToggle} />}
+        {activeTab === "inspect" && inspectView === "graph" && (!snapshot.index || showSnapshotEmpty) && memoryListControlsVisible(detailOpen) && <CanvasToolbar label={t("Memory graph controls")} onRefresh={() => void snapshot.refresh()} refreshTestId="memory-graph-refresh" view={graphViewToggle} />}
         {activeTab === "activity" && (
           <MemoryActivityTab
             api={api}

@@ -1,4 +1,5 @@
 import {dollarCredits} from "./usageDetailsModel";
+import {tp} from "../../i18n";
 import type {ResetCredits} from "@codeterm/plugin-sdk";
 import type {UsageDetails} from "../../types/usage";
 import {availableResetCredits} from "./resetCreditsModel";
@@ -11,8 +12,9 @@ export function creditExpiryHint(expiresAt: number | null | undefined, now: numb
   const remaining = expiresAt - now;
   if (remaining <= 0 || remaining > 3 * DAY_MS) return null;
   const count = Math.ceil(remaining / (remaining < DAY_MS ? HOUR_MS : DAY_MS));
-  const unit = remaining < DAY_MS ? "hour" : "day";
-  return `expires in ${count} ${unit}${count === 1 ? "" : "s"}`;
+  return remaining < DAY_MS
+    ? tp("expires in {count} hour", "expires in {count} hours", count)
+    : tp("expires in {count} day", "expires in {count} days", count);
 }
 
 export function hasExpiringCredits(resets: ResetCredits | null | undefined, details: UsageDetails | null | undefined, now: number): boolean {

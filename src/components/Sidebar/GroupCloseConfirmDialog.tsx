@@ -9,6 +9,7 @@ import {
 } from "../shared/closeConfirmModel";
 import type { OrchestrationGroupMember } from "./orchestrationGroupClose";
 import { countBySection, summarizeGroupClose } from "./orchestrationSections";
+import { t } from "../../i18n";
 
 function teamConsequence(memberCount: number, loading: boolean): string {
   if (loading || memberCount === 0) return "All tabs in this Team close and their agents stop.";
@@ -95,7 +96,7 @@ export function GroupCloseConfirmDialog({
     if (crons.length > 0) {
       groups.push({
         id: "jobs",
-        header: "Jobs",
+        header: t("Jobs"),
         summary: String(crons.length),
         rows: crons.map((cron, index) => ({ id: `job-${index}-${cron}`, name: cron, icon: "job" })),
         testId: "close-group-jobs",
@@ -105,7 +106,7 @@ export function GroupCloseConfirmDialog({
     if (blueprints.length > 0) {
       groups.push({
         id: "blueprints",
-        header: "Blueprints",
+        header: t("Blueprints"),
         summary: String(blueprints.length),
         rows: blueprints.map((blueprint, index) => ({
           id: `blueprint-${index}-${blueprint}`,
@@ -119,37 +120,37 @@ export function GroupCloseConfirmDialog({
     if (lanes.length > 0) {
       groups.push({
         id: "lanes",
-        header: "Lanes",
+        header: t("Lanes"),
         summary: String(lanes.length),
         rows: lanes.map((lane, index) => ({ id: `lane-${index}-${lane}`, name: lane, icon: "lane" })),
         testId: "close-group-lanes",
         count: lanes.length,
-        caption: LANES_CAPTION,
+        caption: t(LANES_CAPTION),
       });
     }
   }
 
   return (
     <CloseConfirmDialog
-      title={isTeam ? `Close ${orchestratorTitle}?` : `Close ${orchestratorTitle}'s group?`}
+      title={isTeam ? t("Close {orchestratorTitle}?", { orchestratorTitle }) : t("Close {orchestratorTitle}'s group?", { orchestratorTitle })}
       subtitleKind={isTeam ? "Team" : "Orchestration group"}
       machineName={machineName}
       machineKind={machineKind}
       consequence={isTeam ? teamConsequence(members.length, loading) : groupConsequence(members.length, bySection)}
       consequenceTestId="group-close-summary"
       groups={groups}
-      loadingLabel={isTeam && loading ? "Checking jobs and lanes…" : undefined}
+      loadingLabel={isTeam && loading ? t("Checking jobs and lanes…") : undefined}
       error={isTeam ? error : undefined}
-      errorSummary="Couldn't check this Team's jobs and lanes."
+      errorSummary={t("Couldn't check this Team's jobs and lanes.")}
       onRetry={onRetry}
-      confirmLabel={isTeam ? "Close Team" : "Close group"}
+      confirmLabel={isTeam ? t("Close Team") : t("Close group")}
       confirmDisabled={loading || error !== undefined}
       ariaLabel={
         isTeam
           ? machineName
-            ? `Close ${orchestratorTitle} on ${machineName}`
-            : "Close Team"
-          : "Close orchestration group"
+            ? t("Close {orchestratorTitle} on {machineName}", { orchestratorTitle, machineName })
+            : t("Close Team")
+          : t("Close orchestration group")
       }
       testId="group-close-confirm"
       confirmTestId="group-close-confirm-button"

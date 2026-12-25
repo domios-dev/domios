@@ -1,5 +1,6 @@
 import { invoke } from "../../../lib/bridge";
 import { IS_WEB, webUpload } from "../../../lib/webApi";
+import { t } from "../../../i18n";
 
 // — non-zero but a few KB with no real audio. Discard anything under this floor so empty voice notes never send.
 export const MIN_VOICE_BYTES = 5 * 1024;
@@ -36,6 +37,7 @@ function makeTestTrack(): MediaStreamTrack {
   return {
     id: "codeterm-test-audio-track",
     kind: "audio",
+    // i18n-ignore: synthetic test harness audio track label
     label: "CodeTerm Test Microphone",
     enabled: true,
     muted: false,
@@ -205,10 +207,10 @@ export function audioExt(mime: string): string {
 export function microphoneErrorMessage(error: unknown): string {
   if (error instanceof DOMException) {
     if (error.name === "NotAllowedError" || error.name === "SecurityError") {
-      return "Microphone permission is blocked for Domios.";
+      return t("Microphone permission is blocked for Domios.");
     }
     if (error.name === "NotFoundError") {
-      return "No microphone was found for Domios.";
+      return t("No microphone was found for Domios.");
     }
   }
   return error instanceof Error ? error.message : String(error);

@@ -1,3 +1,4 @@
+// i18n-ignore-file: programmatic bridge client error payloads returned to app iframes
 import { daemonTransportForPeer } from "./daemonBootstrap";
 import { daemonFetch, localFetch, localJson, WebApiError, webFetch, webJson } from "./webApi";
 import {

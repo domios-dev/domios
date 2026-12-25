@@ -1,4 +1,4 @@
-import { parseShellComposition, toolCommand, type ToolEvent } from "@codeterm/chat-core";
+import { parseShellComposition, toolCommand, type ToolEvent, t } from "@codeterm/chat-core";
 
 function searchInput(event: ToolEvent): Record<string, unknown> {
   if (event.message.toolInput) return event.message.toolInput;
@@ -45,5 +45,5 @@ export function searchModel(event: ToolEvent): { title: string; subject: string;
   const files = fileCount > 0 ? fileCount : undefined;
   const fact = event.status === "pending" ? "" : fileResults ? (files ? quantity(files, "file") : "No files") : quantity(matches, "match");
   const counts = fileResults || !fact ? fact : [fact, files && quantity(files, "file")].filter(Boolean).join(" · ");
-  return { title: filesOnly ? "Find files" : "Search", subject, matches, files, counts, fact };
+  return { title: filesOnly ? t("Find files") : t("Search"), subject, matches, files, counts, fact };
 }
