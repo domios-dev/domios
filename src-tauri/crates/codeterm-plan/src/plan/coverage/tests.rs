@@ -65,6 +65,7 @@ fn task(sections: &[&str], status: TaskStatus) -> Task {
         execution_attempts: vec![],
         interruption: Default::default(),
         pause_reason: None,
+        waiting_for_orchestrator_since: None,
         personality: None,
         personality_provenance: None,
         attachments: vec![],

@@ -145,12 +145,36 @@ fn same_binding(current: &RuntimeContext, expected: &RuntimeContext) -> bool {
         && current.cwd == expected.cwd
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FallbackMirrorFlush {
+    pub truncated: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SwitchFallbackMirror {
+    Flushed(FallbackMirrorFlush),
+    PostStopFailed(String),
+}
+
 pub(crate) fn enabled(capability: &AgentRuntimeCapability) -> bool {
     !capability.stored_history
         && !capability
             .request_methods
             .get("readHistory")
             .is_some_and(|methods| !methods.is_empty())
+}
+
+pub(crate) fn uses_fallback_mirror(capability: &AgentRuntimeCapability) -> bool {
+    !capability.stored_history && !enabled(capability)
+}
+
+pub(super) fn is_fallback_mirror_session(session: &Session) -> bool {
+    session
+        .adapter
+        .lock()
+        .as_ref()
+        .and_then(|adapter| adapter.agent_runtime())
+        .is_some_and(|capability| uses_fallback_mirror(&capability))
 }
 
 fn selected(session: &Session) -> bool {
@@ -275,6 +299,63 @@ pub(crate) fn fallback_rows(provider: &str, thread: &str) -> std::io::Result<Opt
 
 fn session_unloaded(worker: &Session) -> bool {
     matches!(worker.state.lock().phase, RuntimePhase::Unloaded { .. })
+}
+
+fn persist_fallback_checked(worker: &Session) -> Result<Option<FallbackMirrorFlush>, String> {
+    let context = worker.context.lock().clone();
+    let Some(thread) = context.thread_id.as_deref() else {
+        return Ok(None);
+    };
+    let has_older = worker.older_history.available(worker);
+    let shared = ChatBackendHistory::runtime_fallback_shared(&worker.provider, thread);
+    let weak = Arc::downgrade(&shared);
+    let outcome = {
+        let mut history = shared.lock();
+        let (tail, cache_truncated) = {
+            let cache = worker.cache.lock();
+            let count = cache.rows().len();
+            (
+                cache.tail(REREADABLE_CACHE_ROWS),
+                cache.has_evicted() || count > REREADABLE_CACHE_ROWS,
+            )
+        };
+        let (rows, bytes_truncated) = bounded_rows_checked(tail);
+        if !same_binding(&worker.context.lock(), &context) {
+            Err(
+                "provider_switch_superseded: source transcript binding changed during flush"
+                    .to_owned(),
+            )
+        } else if rows.is_empty() {
+            Ok(None)
+        } else {
+            match history.snapshot(rows) {
+                Ok(()) => Ok(Some(FallbackMirrorFlush {
+                    truncated: has_older || cache_truncated || bytes_truncated,
+                })),
+                Err(error) => Err(format!(
+                    "provider_switch_history_unavailable: source transcript mirror flush failed: {error}"
+                )),
+            }
+        }
+    };
+    drop(shared);
+    if session_unloaded(worker) {
+        ChatBackendHistory::release_runtime_if_same(&worker.provider, thread, &weak);
+    }
+    outcome
+}
+
+pub(super) async fn flush_switch_fallback_mirror(
+    session: &Arc<Session>,
+) -> Result<Option<FallbackMirrorFlush>, String> {
+    let worker = session.clone();
+    tokio::task::spawn_blocking(move || persist_fallback_checked(&worker))
+        .await
+        .map_err(|error| {
+            format!(
+                "provider_switch_history_unavailable: source transcript mirror flush task failed: {error}"
+            )
+        })?
 }
 
 fn persist_fallback_now(worker: &Session) {
@@ -736,19 +817,25 @@ async fn preserve_stored_handoff(session: &Arc<Session>) {
     }
 }
 
-fn bounded_rows(rows: Vec<ChatMsg>) -> Vec<ChatMsg> {
+fn bounded_rows_checked(rows: Vec<ChatMsg>) -> (Vec<ChatMsg>, bool) {
     let mut retained = Vec::new();
     let mut bytes = 0;
+    let mut truncated = false;
     for row in rows.into_iter().rev() {
         let (row, size) = bounded_row(row);
         if bytes + size > chatbackend_history::TAIL_BYTES as usize {
+            truncated = true;
             break;
         }
         bytes += size;
         retained.push(row);
     }
     retained.reverse();
-    retained
+    (retained, truncated)
+}
+
+fn bounded_rows(rows: Vec<ChatMsg>) -> Vec<ChatMsg> {
+    bounded_rows_checked(rows).0
 }
 
 fn bounded_row(mut row: ChatMsg) -> (ChatMsg, usize) {

@@ -188,3 +188,63 @@ async fn clean_completion_without_report_tells_the_parent() {
         texts[0]
     );
 }
+
+#[tokio::test]
+async fn blocked_todo_silences_idle_notice_until_the_wait_is_closed() {
+    let (scene, _deliveries) = task_worker();
+    scene.fixture.install_seeded_storage_desk();
+    let svc = &scene.fixture.service;
+    let worker = scene.session.context.lock().tab_id.clone();
+    let parent = svc
+        .mux
+        .read()
+        .get_tab(&worker)
+        .unwrap()
+        .parent_tab_id
+        .clone()
+        .unwrap();
+    svc.mux.write().set_orchestrator_role(&parent).unwrap();
+
+    let seeded = svc
+        .tab_todo_seed_from_acceptance(&worker, &parent, &["Wait on GPU queue".into()])
+        .await
+        .unwrap();
+    let item = &seeded.items[0];
+    let blocked = svc
+        .tab_todo_set_state(
+            &worker,
+            Some(&worker),
+            seeded.generation,
+            item.id.clone(),
+            item.revision,
+            codeterm_types::agent::TabTodoState::Blocked,
+            Some("waiting on GPU benchmark queue".into()),
+        )
+        .await
+        .unwrap();
+
+    publish(&scene, vec![state("turn-wait", RuntimeTurnState::Working)]).await;
+    assert!(
+        !turn_end_notifies(&scene, "turn-wait"),
+        "blocked todo item must silence idle-without-report"
+    );
+
+    let blocked_item = &blocked.items[0];
+    svc.tab_todo_set_state(
+        &worker,
+        Some(&worker),
+        blocked.generation,
+        blocked_item.id.clone(),
+        blocked_item.revision,
+        codeterm_types::agent::TabTodoState::Done,
+        None,
+    )
+    .await
+    .unwrap();
+
+    publish(&scene, vec![state("turn-after", RuntimeTurnState::Working)]).await;
+    assert!(
+        turn_end_notifies(&scene, "turn-after"),
+        "closing the blocked todo must restore idle-without-report on the next turn"
+    );
+}

@@ -31,17 +31,25 @@ pub(super) fn inspect(
         recorded_checkout: true,
     }
     .repo()?;
+    // Only an integrated lane can continue on canonical; an unmerged lane falls back to the lane HEAD check.
+    if !git_is_ancestor(canonical, &lane_tip, "HEAD")? {
+        return Ok(None);
+    }
     if sha.len() != 40 || !sha.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err(git_refusal(
             "canonical continuation requires your literal full commit SHA".into(),
         ));
     }
-    for args in [
-        vec!["merge-base", "--is-ancestor", &lane_tip, "HEAD"],
-        vec!["merge-base", "--is-ancestor", &lane_tip, sha],
-        vec!["merge-base", "--is-ancestor", sha, "HEAD"],
-    ] {
-        git_lines(canonical, &args).map_err(git_refusal)?;
+    if !git_is_ancestor(canonical, &lane_tip, sha)? {
+        return Err(git_refusal(format!(
+            "provided --sha {sha} does not descend from integrated lane tip {lane_tip}; push the commit to your lane or report the lane tip {lane_tip}."
+        )));
+    }
+    if !git_is_ancestor(canonical, sha, "HEAD")? {
+        let canonical_head = git_one(canonical, &["rev-parse", "HEAD"]).map_err(git_refusal)?;
+        return Err(git_refusal(format!(
+            "provided --sha {sha} is not an ancestor of canonical HEAD {canonical_head}; push the commit to your lane or report a commit on canonical HEAD {canonical_head}."
+        )));
     }
     let parents =
         git_one(canonical, &["rev-list", "--parents", "-n", "1", sha]).map_err(git_refusal)?;
@@ -117,6 +125,36 @@ pub(super) fn inspect(
         sha: Some(sha.into()),
         changed_files: Some(changed),
     }))
+}
+
+/// `merge-base --is-ancestor` exits 0 for yes, 1 for no (with empty stderr), and other codes on git failure.
+fn git_is_ancestor(cwd: &Path, ancestor: &str, descendant: &str) -> Result<bool, ReportRefusal> {
+    let args = ["merge-base", "--is-ancestor", ancestor, descendant];
+    let output = git_command(cwd)
+        .args(args)
+        .output()
+        .map_err(|error| git_refusal(format!("git {} failed to start: {error}", args.join(" "))))?;
+    match output.status.code() {
+        Some(0) => Ok(true),
+        Some(1) => Ok(false),
+        _ => {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let detail = stderr.trim();
+            if detail.is_empty() {
+                Err(git_refusal(format!(
+                    "git {} failed (status {})",
+                    args.join(" "),
+                    output.status
+                )))
+            } else {
+                Err(git_refusal(format!(
+                    "git {} failed (status {}): {detail}",
+                    args.join(" "),
+                    output.status
+                )))
+            }
+        }
+    }
 }
 
 fn git_records(cwd: &Path, args: &[&str]) -> Result<Vec<String>, ReportRefusal> {

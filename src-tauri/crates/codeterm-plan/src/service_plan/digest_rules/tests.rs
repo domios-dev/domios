@@ -62,6 +62,7 @@ pub(super) fn minimal_task(
         execution_attempts: vec![],
         interruption: Default::default(),
         pause_reason: None,
+        waiting_for_orchestrator_since: None,
         attachments: vec![],
     }
 }

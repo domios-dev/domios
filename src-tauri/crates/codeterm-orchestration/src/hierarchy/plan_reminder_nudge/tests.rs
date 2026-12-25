@@ -80,6 +80,7 @@ pub(super) fn task(id: &str, status: TaskStatus, tab_id: Option<&str>) -> Task {
         milestones: vec![],
         execution_attempts: vec![],
         pause_reason: None,
+        waiting_for_orchestrator_since: None,
         interruption: Default::default(),
         personality: None,
         personality_provenance: None,

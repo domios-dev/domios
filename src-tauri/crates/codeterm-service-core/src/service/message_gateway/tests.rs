@@ -514,3 +514,82 @@ fn refused_system_notice_is_not_cached_for_its_idempotency_key() {
     assert!(replayed.dedup_hit, "the delivery itself is cached");
     assert_eq!(fake.enveloped.borrow().len(), 1);
 }
+
+#[test]
+fn gateway_deliver_clears_waiting_for_orchestrator_only_for_parent_or_owner() {
+    use crate::multiplexer::state::MultiplexerState;
+    use crate::multiplexer::types::{AgentRole, TaskBinding};
+    use crate::service::test_fixture::ServiceFixture;
+    use serde_json::json;
+
+    let (mut mux, orch_id) = MultiplexerState::new();
+    let ws = mux.list_workspaces()[0].id.clone();
+    let worker_id = mux.create_tab(&ws).unwrap();
+    let peer_id = mux.create_tab(&ws).unwrap();
+    mux.set_orchestrator_role(&orch_id).unwrap();
+    mux.set_tab_role_kind(&worker_id, AgentRole::Worker, None, Some(&orch_id))
+        .unwrap();
+    mux.set_tab_role_kind(&peer_id, AgentRole::Worker, None, Some(&orch_id))
+        .unwrap();
+    let fixture = ServiceFixture::new(mux);
+    let _worker_deliveries =
+        fixture.bind_recorded_agent_recipient(&worker_id, "worker-session", "worker-nonce");
+
+    let mut plan = crate::plan::Plan::new(
+        "waiting plan".into(),
+        fixture.temp.path().display().to_string(),
+        crate::plan::OrchestratorRef::from_tab(&orch_id),
+    );
+    let mut task: crate::plan::Task = serde_json::from_value(
+        json!({"id":"task-w","name":"waiting task","type":"code","status":"in_progress"}),
+    )
+    .unwrap();
+    task.assigned_tab_id = Some(worker_id.clone());
+    task.status_changed_at = 10;
+    task.waiting_for_orchestrator_since = Some(20);
+    plan.tasks.push(task);
+    fixture.service.plan_store.save(&mut plan, 1).unwrap();
+    fixture
+        .service
+        .mux
+        .write()
+        .get_tab_mut(&worker_id)
+        .unwrap()
+        .task_binding = Some(TaskBinding {
+        plan_id: Some(plan.id.clone()),
+        task_id: Some("task-w".into()),
+        ..Default::default()
+    });
+
+    // Unrelated peer send must not clear the waiting mark.
+    fixture
+        .service
+        .gateway_deliver_explicit_send(
+            &worker_id,
+            MessageEnvelope::tab("Peer", peer_id),
+            "hello",
+            DeliveryClass::AgentTraffic,
+            None,
+        )
+        .unwrap();
+    assert_eq!(
+        fixture.service.plan_store.get(&plan.id).unwrap().tasks[0].waiting_for_orchestrator_since,
+        Some(20)
+    );
+
+    // Orchestrator reply through the shared gateway clears it.
+    fixture
+        .service
+        .gateway_deliver_explicit_send(
+            &worker_id,
+            MessageEnvelope::tab("Orchestrator", orch_id),
+            "go ahead",
+            DeliveryClass::AgentTraffic,
+            None,
+        )
+        .unwrap();
+    assert_eq!(
+        fixture.service.plan_store.get(&plan.id).unwrap().tasks[0].waiting_for_orchestrator_since,
+        None
+    );
+}

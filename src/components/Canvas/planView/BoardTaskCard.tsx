@@ -141,6 +141,14 @@ export function BoardTaskCard({ card, onOpen, planId, onDeleteTask }: BoardTaskC
       >
         {card.statusChipText}
       </span>
+      {card.waitingForOrchestratorLabel && (
+        <span
+          data-testid="waiting-for-orchestrator-chip"
+          className="plan-board-task-waiting-orchestrator"
+        >
+          {card.waitingForOrchestratorLabel}
+        </span>
+      )}
       {card.workingOn ? (
         <WorkingOnRow model={card.workingOn} variant="board" />
       ) : (

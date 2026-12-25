@@ -1,6 +1,7 @@
 mod limited_peer;
 mod queue_order;
 mod stop_continuation;
+mod temp_auth_hold;
 pub(crate) use queue_order::TURN_RESUME_TOKEN;
 use queue_order::{next_queued, resumes_interrupted_turn, update_envelope_priority};
 pub(in crate::service::agent_runtime) use stop_continuation::{
@@ -773,6 +774,9 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
             return Ok(UserDrain::Idle);
         }
         let text = store.prepared(&record)?;
+        if temp_auth_hold::hold_while_turn_active(svc, tab, &session, &context, &record)? {
+            return Ok(UserDrain::Idle);
+        }
         if super::turn_requests::holds_submit(&session, &text) {
             #[cfg(debug_assertions)]
             let ensure_diag = Some((_ensure_mode, ensure_us));
@@ -972,10 +976,17 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
             && !svc
                 .chat_send_ledger
                 .user_payload_may_have_been_written(&record.send_id);
+        let active_turn_for_hold =
+            context.active_turn_id.is_some() || session.context.lock().active_turn_id.is_some();
+        let hold_temporary_auth = result.as_ref().err().is_some_and(|error| {
+            temp_auth_hold::should_hold(zero_write, active_turn_for_hold, error)
+        });
         let rejection = result
             .as_ref()
             .err()
-            .filter(|error| zero_write && transport::rejected_before_write(error))
+            .filter(|error| {
+                zero_write && !hold_temporary_auth && transport::rejected_before_write(error)
+            })
             .map(|error| error.ledger_message());
         store.finish_handoff(&record, zero_write)?;
         let outcome = result
@@ -985,6 +996,9 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
         if zero_write {
             svc.chat_send_ledger
                 .zero_write_user_handoff(&record.send_id);
+            if hold_temporary_auth {
+                temp_auth_hold::mark_queued_held(svc, tab, &session, &context, &record)?;
+            }
             if let Some(digest) = digest.take() {
                 if rejection.is_some() {
                     digest.keep_sends_separate(&session);
@@ -1028,6 +1042,7 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
             if digest_used {
                 continue;
             }
+            let was_temp_auth_held = temp_auth_hold::is_held(svc, &record.send_id);
             if !store.discard_queued_from_ended_launch(&record)? {
                 trace_stage(
                     &record.send_id,
@@ -1044,6 +1059,8 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
                 .chat_send_ledger
                 .expire_owned_before_write(&record.send_id, &reason)
             {
+                let _ = store.persist_runtime_status(&status);
+                let _ = super::envelope_delivery::record_write(svc, &status);
                 trace_stage(
                     &record.send_id,
                     "send.failed",
@@ -1056,10 +1073,18 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
                     serde_json::to_value(status).unwrap_or_default(),
                 );
             }
+            temp_auth_hold::notify_sender_if_failed_after_hold(
+                svc,
+                tab,
+                &record,
+                &text,
+                was_temp_auth_held,
+                &reason,
+            );
             super::capture::retire(&record.send_id);
             continue;
         }
-        if zero_write && record.capture_required {
+        if zero_write && !hold_temporary_auth && record.capture_required {
             if store.discard_queued_from_ended_launch(&record)? {
                 if let Some(status) = svc.chat_send_ledger.expire_owned_before_write(
                     &record.send_id,

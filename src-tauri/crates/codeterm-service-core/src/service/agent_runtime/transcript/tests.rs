@@ -682,3 +682,41 @@ fn apply_restored_rows_settles_running_tools_in_cache_maps_and_archive() {
     assert_eq!(item.tool_interrupted, Some(true));
     assert_eq!(item.tool_completed_at_ms, Some(99_000));
 }
+
+#[test]
+fn fallback_mirror_bounds_report_truncation_and_selection_matches_read_history_only() {
+    let capability: AgentRuntimeCapability = serde_json::from_value(serde_json::json!({
+        "runtime":"stdio-jsonrpc","command":{"binary":"fixture","args":[]},"requestMethods":{},"notificationMethods":[]
+    }))
+    .unwrap();
+    assert!(!uses_fallback_mirror(&capability));
+    let mut remote = capability.clone();
+    remote
+        .request_methods
+        .insert("readHistory".into(), vec!["session.messages".into()]);
+    assert!(uses_fallback_mirror(&remote));
+    let mut stored = remote;
+    stored.stored_history = true;
+    assert!(!uses_fallback_mirror(&stored));
+
+    let small = vec![row("a", 0, "user", "hi"), row("b", 1, "assistant", "hello")];
+    let (kept, truncated) = bounded_rows_checked(small);
+    assert!(!truncated);
+    assert_eq!(kept.len(), 2);
+
+    let big = (0..10)
+        .map(|index| {
+            row(
+                &format!("big-{index}"),
+                index,
+                "assistant",
+                &"x".repeat(600_000),
+            )
+        })
+        .collect();
+    let (kept_big, truncated_big) = bounded_rows_checked(big);
+    assert!(truncated_big);
+    assert!(!kept_big.is_empty());
+    assert!(kept_big.len() < 10);
+    assert_eq!(kept_big.last().unwrap().id, "big-9");
+}

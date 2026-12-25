@@ -63,6 +63,7 @@ fn detects_terminal_task_cleanup_debt_from_lane_metadata() {
         execution_attempts: vec![],
         interruption: Default::default(),
         pause_reason: None,
+        waiting_for_orchestrator_since: None,
         personality: None,
         personality_provenance: None,
         attachments: vec![],

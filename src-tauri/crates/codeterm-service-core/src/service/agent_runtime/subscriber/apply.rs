@@ -131,6 +131,19 @@ async fn publish_with_origin(
                     .or_else(|| project_reply_item(&maps, reply_claim?, &event.event, &runtime))
             })
             .flatten();
+        if matches!(origin, PublishOrigin::TurnReply { settles: false, .. })
+            && matches!(
+                &runtime,
+                RuntimeEvent::TurnUpdated {
+                    thread_id,
+                    state: RuntimeTurnState::Idle,
+                    ..
+                } if context.thread_id.as_ref() == Some(thread_id)
+            )
+        {
+            // A non-settling submit reply cannot end the running turn or consume its completion.
+            continue;
+        }
         if !super::turn_lifecycle::prepare(svc, session, at, &mut runtime) {
             continue;
         }
@@ -741,6 +754,8 @@ fn apply(
             ) {
                 return;
             }
+            // Read compaction before observe_turn_update clears it on Idle.
+            let was_compacting = session.compaction.lock().is_compacting(epoch);
             let approval = detail == Some(RuntimeTurnDetail::AwaitingApproval);
             let chat_backend = (approval || matches!(state, RuntimeTurnState::Idle))
                 && svc
@@ -756,6 +771,7 @@ fn apply(
                 detail,
                 turn_id.as_deref(),
             );
+            let mut completed_live_turn = false;
             match state {
                 RuntimeTurnState::Working => {
                     if super::super::turn_requests::opens_own_turn(
@@ -856,15 +872,44 @@ fn apply(
                             }
                         }
                     }
-                    if let Some(turn) = turn_id.as_deref() {
-                        session.completions.lock().record_with_detail(
+                    let first_turn_completion = turn_id.as_deref().map(|turn| {
+                        let first = session.completions.lock().claim_applied_completion(
                             &thread_id,
                             turn,
                             detail.is_none(),
                         );
                         session.control_changes.send_replace(());
-                    }
-                    session.state.lock().completed(at, completed_at);
+                        first
+                    });
+                    let (ended_live_turn, ready_phase) = {
+                        let mut runtime_state = session.state.lock();
+                        let ready = matches!(runtime_state.phase, RuntimePhase::Ready);
+                        // A duplicate named completion must not steal the active clock from the winner.
+                        let ended = if first_turn_completion == Some(false) {
+                            false
+                        } else {
+                            runtime_state.completed(at, completed_at)
+                        };
+                        (ended, ready)
+                    };
+                    let won_completion = match first_turn_completion {
+                        Some(first) => {
+                            first && (ended_live_turn || context.active_turn_id.is_some())
+                        }
+                        None => ended_live_turn,
+                    };
+                    completed_live_turn = ready_phase
+                        && won_completion
+                        && !was_compacting
+                        && !matches!(
+                            detail,
+                            Some(RuntimeTurnDetail::Interrupted | RuntimeTurnDetail::Failed)
+                        )
+                        && !matches!(
+                            origin,
+                            PublishOrigin::HostRows
+                                | PublishOrigin::TurnReply { settles: false, .. }
+                        );
                 }
                 RuntimeTurnState::NeedsInput => {}
             }
@@ -911,6 +956,9 @@ fn apply(
                 }
                 RuntimeTurnState::Idle => {
                     svc.mark_agent_turn_complete(&context.tab_id);
+                    if completed_live_turn {
+                        svc.count_unit_round(&context.tab_id);
+                    }
                 }
                 RuntimeTurnState::NeedsInput => {
                     svc.clear_prompt_suggestion(&context.tab_id);

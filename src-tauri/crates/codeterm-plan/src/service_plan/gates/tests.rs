@@ -183,6 +183,7 @@ fn gate_doctor_flags_paused_task_without_reason() {
         kind: "implement".into(),
         status: TaskStatus::Paused,
         pause_reason: None,
+        waiting_for_orchestrator_since: None,
         personality: None,
         personality_provenance: None,
         model: None,
