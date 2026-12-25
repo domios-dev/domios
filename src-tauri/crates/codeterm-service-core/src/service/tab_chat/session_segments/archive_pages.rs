@@ -128,6 +128,9 @@ pub fn archived_history_page(
                     Err(error)
                 }
             })?;
+        if before == 0 && archive.answer_cut_off {
+            rows.push(super::cut_off_visit_message(&archive.session_id));
+        }
         for row in &mut rows {
             scope_archived(row, session_key, &archive.session_id);
         }

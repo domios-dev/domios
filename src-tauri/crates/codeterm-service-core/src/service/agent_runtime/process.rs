@@ -313,6 +313,12 @@ impl Process {
     pub async fn finish(&self) -> Result<(), RuntimeFailure> {
         self.finish_with_intent(true).await
     }
+    pub(super) async fn finish_by(
+        &self,
+        deadline: tokio::time::Instant,
+    ) -> Result<(), RuntimeFailure> {
+        self.finish_with_intent_by(true, deadline).await
+    }
     pub(super) async fn finish_after_failure(&self) -> Result<(), RuntimeFailure> {
         self.finish_with_intent(false).await
     }
@@ -352,9 +358,18 @@ impl Process {
     }
 
     async fn finish_with_intent(&self, requested: bool) -> Result<(), RuntimeFailure> {
+        self.finish_with_intent_by(requested, tokio::time::Instant::now() + STOP_TIMEOUT)
+            .await
+    }
+
+    async fn finish_with_intent_by(
+        &self,
+        requested: bool,
+        deadline: tokio::time::Instant,
+    ) -> Result<(), RuntimeFailure> {
         self.signal_stop(requested);
         let mut ended = self.ended.clone();
-        tokio::time::timeout(STOP_TIMEOUT, async {
+        tokio::time::timeout_at(deadline, async {
             while ended.borrow_and_update().is_none() {
                 ended.changed().await.map_err(|_| RuntimeFailure::PipeEof)?;
             }

@@ -190,6 +190,13 @@ test("provider switch history verification and unavailability distinguish futile
     );
     assert.deepEqual(stopped.actions, []);
   }
+  const closing = describeError(
+    "provider_switch_source_stopping: the previous agent is still closing (Runtime request timed out)",
+    { operation: "switching providers", providerName: "Claude" },
+  );
+  assert.equal(closing.title, "The previous agent is still closing");
+  assert.equal(closing.cause, "Wait a moment and try again once it finishes closing.");
+  assert.deepEqual(closing.actions, ["retry"]);
 });
 
 test("authored causes keep optional backend raw details and chat-backend refusals classify clearly", () => {

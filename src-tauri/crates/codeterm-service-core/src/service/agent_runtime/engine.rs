@@ -35,7 +35,7 @@ pub(super) mod recovery;
 mod retirement;
 pub(crate) use retirement::stop_removed_provider;
 use retirement::stop_session;
-pub use retirement::stop_switch_source_blocking;
+pub use retirement::{stop_switch_source_blocking, SwitchRetirementOutcome};
 mod session;
 pub use session::{OutstandingRequest, Session};
 

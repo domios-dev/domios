@@ -488,6 +488,13 @@ export function describeError(input: unknown, context: ErrorContext = {}): Error
     if (kind === "provider_switch_unavailable" || /\bprovider_switch_unavailable\b|Provider not installed:/i.test(raw)) {
       return result(context.providerName ? `${context.providerName} isn't installed on this machine` : "The target provider is unavailable", "Install it, then switch again.", ["check-executable", "retry"]);
     }
+    if (kind === "provider_switch_source_stopping" || /\bprovider_switch_source_stopping\b/.test(raw)) {
+      return result(
+        "The previous agent is still closing",
+        "Wait a moment and try again once it finishes closing.",
+        ["retry"],
+      );
+    }
     if (kind === "provider_switch_handoff_failed" || /\bprovider_switch_handoff_failed\b/.test(raw)) {
       if (/\bsubmit_unconfirmed\b/.test(raw)) {
         return result(

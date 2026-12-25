@@ -306,6 +306,7 @@ async fn stop_switch_waits_for_subscriber_drain_and_includes_queued_delta_in_han
         context: session.context.lock().clone(),
         process: Some(process.clone()),
         require_fallback_mirror: true,
+        force: false,
         cli: Mutex::new(None),
     };
     let svc = fixture.service.clone();
@@ -416,6 +417,7 @@ async fn stop_switch_waits_for_subscriber_drain_and_includes_queued_delta_in_han
             source_identity: Some("structured:prior-s1".into()),
         }),
         empty: false,
+        answer_cut_off: false,
     };
     let mirror_visit = crate::multiplexer::types::ContextEpochArchive {
         provider: provider.clone(),
@@ -442,6 +444,7 @@ async fn stop_switch_waits_for_subscriber_drain_and_includes_queued_delta_in_han
             ),
         }),
         empty: false,
+        answer_cut_off: false,
     };
     let handoff = crate::service::tab_chat::session_segments::incremental_handoff(
         &fixture.service,
@@ -539,6 +542,7 @@ async fn stop_switch_marks_visit_truncated_when_subscriber_drain_exceeds_deadlin
         context: session.context.lock().clone(),
         process: Some(process.clone()),
         require_fallback_mirror: true,
+        force: false,
         cli: Mutex::new(None),
     };
     let svc = fixture.service.clone();
@@ -644,6 +648,7 @@ async fn stop_switch_keeps_process_live_on_pre_stop_empty_and_reports_post_stop_
         context: empty_session.context.lock().clone(),
         process: empty_session.process.lock().clone(),
         require_fallback_mirror: true,
+        force: false,
         cli: Mutex::new(None),
     };
     let pre_err = stop_session_scoped(
@@ -686,6 +691,7 @@ async fn stop_switch_keeps_process_live_on_pre_stop_empty_and_reports_post_stop_
         context: session2.context.lock().clone(),
         process: session2.process.lock().clone(),
         require_fallback_mirror: true,
+        force: false,
         cli: Mutex::new(None),
     };
     let svc = fixture.service.clone();
@@ -888,6 +894,7 @@ rl.once('line', () => {
         context: session.context.lock().clone(),
         process: Some(process.clone()),
         require_fallback_mirror: true,
+        force: false,
         cli: Mutex::new(None),
     };
     let svc = fixture.service.clone();
@@ -938,6 +945,7 @@ rl.once('line', () => {
             source_identity: Some("structured:prior-s1".into()),
         }),
         empty: false,
+        answer_cut_off: false,
     };
     let mirror_visit = crate::multiplexer::types::ContextEpochArchive {
         provider: provider.clone(),
@@ -964,6 +972,7 @@ rl.once('line', () => {
             ),
         }),
         empty: false,
+        answer_cut_off: false,
     };
     let handoff = crate::service::tab_chat::session_segments::incremental_handoff(
         &fixture.service,
@@ -1044,6 +1053,7 @@ async fn stop_switch_marks_active_turn_incomplete_without_stdio_eof_but_keeps_id
             context: session.context.lock().clone(),
             process: Some(process.clone()),
             require_fallback_mirror: true,
+            force: false,
             cli: Mutex::new(None),
         };
         let svc = fixture.service.clone();

@@ -70,6 +70,9 @@ pub struct ContextEpochArchive {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(skip)]
     pub empty: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(skip)]
+    pub answer_cut_off: bool,
 }
 
 /// Host-recorded authority and native message bounds for one provider visit.
@@ -168,6 +171,7 @@ impl super::Tab {
             boundary,
             visit: None,
             empty,
+            answer_cut_off: false,
         });
     }
 
@@ -190,6 +194,7 @@ impl super::Tab {
             boundary: ContextEpochBoundary::ProviderHandoff,
             visit: Some(visit),
             empty: false,
+            answer_cut_off: false,
         });
     }
 }

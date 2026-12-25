@@ -10,12 +10,19 @@ pub mod general;
 pub mod input;
 pub mod model;
 pub mod operations;
-use input::{finalize_retired_source_handoff, prepare_handoff, SwitchHandoffMode};
-use model::{HandoffRoute, TargetRoute};
+#[cfg(test)]
+use input::finalize_retired_source_handoff;
+use input::{finalize_retired_source_handoff_with_outcome, prepare_handoff, SwitchHandoffMode};
+use model::{
+    is_asleep_restored_runtime, switch_attempt_error, switch_preflight_error, switch_restart_error,
+    HandoffRoute, TargetRoute,
+};
 pub use operations::{
     AcceptedProviderSwitch, ProviderSwitchOperations, ProviderSwitchRequest, ProviderSwitchStatus,
 };
 
+#[cfg(test)]
+mod forced_interrupt_tests;
 #[cfg(test)]
 mod retained_visit_tests;
 #[cfg(test)]
@@ -77,6 +84,13 @@ pub trait ProviderSwitchExt {
         tab_id: &str,
         source: &Tab,
         fallback_flush: Option<agent_runtime::SwitchFallbackMirror>,
+    ) -> Result<(), String>;
+    fn archive_provider_switch_source_for_retirement(
+        &self,
+        tab_id: &str,
+        source: &Tab,
+        fallback_flush: Option<agent_runtime::SwitchFallbackMirror>,
+        has_shown_rows: bool,
     ) -> Result<(), String>;
     fn provider_switch_idle(&self, tab_id: &str, route: TargetRoute) -> bool;
     fn provider_switch_launch(
@@ -495,12 +509,38 @@ impl ProviderSwitchExt for ServiceContext {
             interrupt_on_failure: carry_required,
             preserve: false,
         };
-        let fallback_flush = match route.source {
+        let retirement_outcome = match route.source {
             TargetRoute::Runtime => {
-                let flush =
-                    agent_runtime::engine::stop_switch_source_blocking(self, &source_authority)?;
+                let outcome = match agent_runtime::engine::stop_switch_source_blocking(
+                    self,
+                    &source_authority,
+                    force,
+                ) {
+                    Ok(outcome) => outcome,
+                    Err(reason) => {
+                        if reason.starts_with("provider_switch_superseded:") {
+                            binding_cleanup.preserve = true;
+                            return Err(reason);
+                        }
+                        if reason.starts_with("provider_switch_source_stopping:") {
+                            return Err(reason);
+                        }
+                        // Only claim [source_stopped] when exit was confirmed and the session left SESSIONS.
+                        let source_stopped = agent_runtime::engine::for_tab(&tab.id).is_none();
+                        if source_stopped
+                            && model::rollback_failed_source_retirement(
+                                self,
+                                &source_authority,
+                                &reason,
+                            )
+                        {
+                            return Err(format!("{reason} [source_stopped]"));
+                        }
+                        return Err(reason);
+                    }
+                };
                 self.finish_provider_switch_source_exit(&source_authority, false)?;
-                flush
+                outcome
             }
             TargetRoute::Pty => {
                 let _pty_claim = self.pty_ownership.acquire(&tab.id)?;
@@ -522,20 +562,21 @@ impl ProviderSwitchExt for ServiceContext {
                     std::time::Duration::from_secs(super::DEFAULT_GRACE_SECS),
                 );
                 self.tear_down_switch_pty(&snap, &source_authority)?;
-                None
+                agent_runtime::engine::SwitchRetirementOutcome::default()
             }
         };
-        let handoff = match finalize_retired_source_handoff(
+        let (handoff, archive) = match finalize_retired_source_handoff_with_outcome(
             self,
             &tab,
             &source_authority,
             target,
             model.as_deref(),
-            &archive,
+            archive,
+            &messages,
             handoff_mode,
-            fallback_flush,
+            retirement_outcome,
         ) {
-            Ok(handoff) => handoff,
+            Ok(result) => result,
             Err(reason) => {
                 if reason.starts_with("provider_switch_superseded:") {
                     binding_cleanup.preserve = true;
@@ -703,7 +744,7 @@ impl ProviderSwitchExt for ServiceContext {
     }
 
     fn archive_provider_switch_source(&self, tab_id: &str, source: &Tab) -> Result<(), String> {
-        self.archive_provider_switch_source_with_flush(tab_id, source, None)
+        self.archive_provider_switch_source_for_retirement(tab_id, source, None, false)
     }
 
     fn archive_provider_switch_source_with_flush(
@@ -711,6 +752,16 @@ impl ProviderSwitchExt for ServiceContext {
         tab_id: &str,
         source: &Tab,
         fallback_flush: Option<agent_runtime::SwitchFallbackMirror>,
+    ) -> Result<(), String> {
+        self.archive_provider_switch_source_for_retirement(tab_id, source, fallback_flush, false)
+    }
+
+    fn archive_provider_switch_source_for_retirement(
+        &self,
+        tab_id: &str,
+        source: &Tab,
+        fallback_flush: Option<agent_runtime::SwitchFallbackMirror>,
+        has_shown_rows: bool,
     ) -> Result<(), String> {
         let (provider, session_id, transport) = match &source.backing {
             TabBacking::Pty => (
@@ -733,7 +784,7 @@ impl ProviderSwitchExt for ServiceContext {
         let (Some(provider), Some(session_id)) = (provider, session_id) else {
             return Ok(());
         };
-        if model::never_had_a_turn(source, &provider, &session_id) {
+        if !has_shown_rows && model::never_had_a_turn(source, &provider, &session_id) {
             return Ok(());
         }
         let resumable_history = model::has_resumable_visit_history(self, &provider, transport);
@@ -1143,46 +1194,4 @@ impl ProviderSwitchExt for ServiceContext {
         }
         Ok(())
     }
-}
-
-fn switch_attempt_error(code: &str, error: super::RestartAttemptError) -> String {
-    match error {
-        super::RestartAttemptError::Request(error) => switch_restart_error(code, error),
-        super::RestartAttemptError::Failed { reason, .. } => format!("{code}: {reason}"),
-    }
-}
-
-fn switch_restart_error(code: &str, error: super::AgentRestartError) -> String {
-    use super::AgentRestartError;
-    match error {
-        AgentRestartError::BackgroundWork { items } => {
-            format!("provider_switch_background_work: {}", items.join(", "))
-        }
-        AgentRestartError::RuntimeProviderHandoffUnsupported => {
-            "runtime_provider_handoff_unsupported: this harness cannot transfer its session".into()
-        }
-        AgentRestartError::RateLimited { retry_after_secs } => {
-            format!("provider_switch_rate_limited: {retry_after_secs}")
-        }
-        AgentRestartError::NotFound(message)
-        | AgentRestartError::BadRequest(message)
-        | AgentRestartError::Internal(message) => format!("{code}: {message}"),
-    }
-}
-
-fn switch_preflight_error(error: crate::service::spawn_cli::ProviderPreflightError) -> String {
-    match error {
-        crate::service::spawn_cli::ProviderPreflightError::BinaryUnavailable { display_name, binary, .. } =>
-            format!("provider_switch_unavailable: {display_name} requires {binary}, which is not installed; install it before switching"),
-        other => format!("provider_switch_unavailable: {other}"),
-    }
-}
-
-fn is_asleep_restored_runtime(tab: &Tab) -> bool {
-    tab.frozen
-        && tab.restored_from_snapshot
-        && tab.pty_id.is_none()
-        && matches!(tab.backing, TabBacking::ChatBackend { .. })
-        && tab.pending_prompt.is_none()
-        && agent_runtime::engine::for_tab(&tab.id).is_none()
 }

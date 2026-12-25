@@ -1,0 +1,765 @@
+use super::input::ProviderSwitchInputExt;
+use super::roundtrip_tests::StoredRuntimeProvider;
+use super::*;
+use crate::agent::chat_types::{ChatHistorySource, ChatMsg, ChatTimelineMarker};
+use crate::multiplexer::state::MultiplexerState;
+use crate::service::agent_runtime::engine::SwitchRetirementOutcome;
+use crate::service::messenger::switch_handoff::SwitchSourceAuthority;
+use crate::service::tab_chat::session_segments;
+use crate::service::test_fixture::ServiceFixture;
+
+fn write_stored_messages(cwd: &std::path::Path, session_id: &str, messages: serde_json::Value) {
+    let path = cwd.join(format!("{session_id}.runtime"));
+    let line = serde_json::json!({
+        "session": session_id,
+        "messages": messages,
+    });
+    std::fs::write(path, format!("{line}\n")).unwrap();
+}
+
+fn bind_active_runtime_tab(
+    svc: &ServiceContext,
+    tab_id: &str,
+    provider: &str,
+    session_id: &str,
+    nonce: &str,
+) {
+    let mut mux = svc.mux.write();
+    let tab = mux.get_tab_mut(tab_id).unwrap();
+    tab.agent_type = Some(provider.into());
+    tab.agent_session_id = Some(session_id.into());
+    tab.session_binding_nonce = Some(nonce.into());
+    tab.reported_session_binding_nonce = Some(nonce.into());
+    tab.backing = TabBacking::ChatBackend {
+        plugin_id: provider.into(),
+        session_id: session_id.into(),
+    };
+}
+
+fn framed_handoff(body: &str) -> crate::service::messenger::AgentInput {
+    let message = format!("<domios from=\"system\" context=\"provider-handoff\">{body}</domios>");
+    prepare_handoff(&message).unwrap()
+}
+
+fn handoff_body(input: &crate::service::messenger::AgentInput) -> String {
+    input.text().into_owned()
+}
+
+#[test]
+fn forced_switch_keeps_flushed_partial_row_once_and_marks_handoff_interrupted() {
+    let (mut mux, tab_id) = MultiplexerState::new();
+    let cwd = tempfile::tempdir().unwrap();
+    let cwd_str = cwd.path().to_string_lossy().to_string();
+    let source_provider = format!("stored-src-{}", uuid::Uuid::new_v4());
+    let target_provider = format!("stored-dst-{}", uuid::Uuid::new_v4());
+    let source_session = "src-session-flushed";
+    let partial_text = "Partial answer flushed to provider file after interrupt.";
+    write_stored_messages(
+        cwd.path(),
+        source_session,
+        serde_json::json!([
+            {
+                "id": "u-1",
+                "type": "user",
+                "content": "Explain the architecture",
+                "runtimeSourceItemId": "u-1"
+            },
+            {
+                "id": "a-1",
+                "type": "assistant",
+                "content": partial_text,
+                "runtimeSourceItemId": "a-1"
+            }
+        ]),
+    );
+    mux.get_tab_mut(&tab_id).unwrap().cwd = Some(cwd_str);
+    let fixture = ServiceFixture::new(mux);
+    fixture
+        .service
+        .agent_registry
+        .register_provider(Box::new(StoredRuntimeProvider::new(&source_provider)));
+    fixture
+        .service
+        .agent_registry
+        .register_provider(Box::new(StoredRuntimeProvider::new(&target_provider)));
+
+    bind_active_runtime_tab(
+        &fixture.service,
+        &tab_id,
+        &source_provider,
+        source_session,
+        "n-1",
+    );
+    let before = fixture
+        .service
+        .mux
+        .read()
+        .get_tab(&tab_id)
+        .cloned()
+        .unwrap();
+    let auth = SwitchSourceAuthority::admitted(&before);
+    fixture
+        .service
+        .finish_provider_switch_source_exit(&auth, false)
+        .unwrap();
+    let pad = fixture.service.ensure_agent_pad(&tab_id).unwrap();
+    let pre_stop_archive = pad.write_inbox_body(b"[]").unwrap();
+
+    let (handoff, updated_archive) = finalize_retired_source_handoff_with_outcome(
+        &fixture.service,
+        &before,
+        &auth,
+        &target_provider,
+        None,
+        pre_stop_archive,
+        &[],
+        SwitchHandoffMode::Fresh(framed_handoff("pre-stop-stale")),
+        SwitchRetirementOutcome {
+            fallback_mirror: None,
+            interrupted_turn: true,
+            shown_user_row: Some(ChatMsg {
+                id: "u-1".into(),
+                seq: 0,
+                kind: "user".into(),
+                content: "Explain the architecture".into(),
+                ..Default::default()
+            }),
+            shown_assistant_rows: vec![ChatMsg {
+                id: "a-1".into(),
+                seq: 1,
+                kind: "assistant".into(),
+                content: "Partial answer flushed to provider file".into(),
+                ..Default::default()
+            }],
+        },
+    )
+    .expect("forced switch with flushed partial row must succeed");
+
+    let archives = fixture
+        .service
+        .mux
+        .read()
+        .get_tab(&tab_id)
+        .unwrap()
+        .context_epoch_archives
+        .clone();
+    assert_eq!(archives.len(), 1);
+    assert!(
+        !archives[0].answer_cut_off,
+        "flushed partial row must not trigger a cut-off notice"
+    );
+
+    let archived_rows = session_segments::archived_session_messages(&fixture.service, &archives[0]);
+    assert_eq!(
+        archived_rows
+            .iter()
+            .filter(|row| row.content == partial_text)
+            .count(),
+        1
+    );
+    assert!(!archived_rows
+        .iter()
+        .any(|row| row.system_subtype.as_deref() == Some("archived_visit_cutoff")));
+
+    let text = handoff_body(&handoff);
+    assert_eq!(
+        text.matches(partial_text).count(),
+        1,
+        "partial answer must appear exactly once in handoff: {text}"
+    );
+    assert!(
+        text.contains("[Interrupted before completion]"),
+        "handoff must mark partial answer as interrupted: {text}"
+    );
+    assert!(
+        text.contains("interrupted mid-turn before the switch"),
+        "handoff instructions must note the mid-turn interrupt: {text}"
+    );
+
+    let stored_inbox = fixture
+        .service
+        .provider_switch_history(&tab_id, &updated_archive.display().to_string())
+        .unwrap();
+    assert_eq!(
+        stored_inbox
+            .iter()
+            .filter(|row| row.content == partial_text)
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn forced_switch_missing_shown_row_emits_cutoff_notice_and_preserves_partial_in_handoff() {
+    let (mut mux, tab_id) = MultiplexerState::new();
+    let cwd = tempfile::tempdir().unwrap();
+    let cwd_str = cwd.path().to_string_lossy().to_string();
+    let provider_a = format!("stored-a-cut-{}", uuid::Uuid::new_v4());
+    let provider_b = format!("stored-b-cut-{}", uuid::Uuid::new_v4());
+    let session_a = "session-a-base";
+    let session_b = "session-b-cutoff";
+    let shown_partial = "Five hundred characters streamed live before provider ignored interrupt.";
+    write_stored_messages(
+        cwd.path(),
+        session_a,
+        serde_json::json!([
+            { "id": "a-u1", "type": "user", "content": "start on a", "runtimeSourceItemId": "a-u1" },
+            { "id": "a-a1", "type": "assistant", "content": "reply from a", "runtimeSourceItemId": "a-a1" }
+        ]),
+    );
+    // Provider B only persisted the user turn, omitting the shown assistant partial row.
+    write_stored_messages(
+        cwd.path(),
+        session_b,
+        serde_json::json!([
+            { "id": "b-u1", "type": "user", "content": "continue on b", "runtimeSourceItemId": "b-u1" }
+        ]),
+    );
+
+    mux.get_tab_mut(&tab_id).unwrap().cwd = Some(cwd_str);
+    let fixture = ServiceFixture::new(mux);
+    fixture
+        .service
+        .agent_registry
+        .register_provider(Box::new(StoredRuntimeProvider::new(&provider_a)));
+    fixture
+        .service
+        .agent_registry
+        .register_provider(Box::new(StoredRuntimeProvider::new(&provider_b)));
+
+    // Phase 1: archive provider A cleanly.
+    bind_active_runtime_tab(&fixture.service, &tab_id, &provider_a, session_a, "n-a1");
+    let snap_a = fixture
+        .service
+        .mux
+        .read()
+        .get_tab(&tab_id)
+        .cloned()
+        .unwrap();
+    let auth_a = SwitchSourceAuthority::admitted(&snap_a);
+    fixture
+        .service
+        .finish_provider_switch_source_exit(&auth_a, false)
+        .unwrap();
+    finalize_retired_source_handoff(
+        &fixture.service,
+        &snap_a,
+        &auth_a,
+        &provider_b,
+        None,
+        std::path::Path::new("archive-a"),
+        SwitchHandoffMode::Fresh(framed_handoff("a-to-b")),
+        None,
+    )
+    .unwrap();
+    let target_a = fixture
+        .service
+        .mux
+        .read()
+        .get_tab(&tab_id)
+        .unwrap()
+        .context_epoch_archives[0]
+        .clone();
+
+    // Phase 2: forced switch back from B to A while B omitted the shown assistant row.
+    bind_active_runtime_tab(&fixture.service, &tab_id, &provider_b, session_b, "n-b1");
+    let snap_b = fixture
+        .service
+        .mux
+        .read()
+        .get_tab(&tab_id)
+        .cloned()
+        .unwrap();
+    let auth_b = SwitchSourceAuthority::admitted(&snap_b);
+    fixture
+        .service
+        .finish_provider_switch_source_exit(&auth_b, false)
+        .unwrap();
+    let (return_handoff, _) = finalize_retired_source_handoff_with_outcome(
+        &fixture.service,
+        &snap_b,
+        &auth_b,
+        &provider_a,
+        None,
+        std::path::PathBuf::from("archive-b"),
+        &[],
+        SwitchHandoffMode::Return(&target_a),
+        SwitchRetirementOutcome {
+            fallback_mirror: None,
+            interrupted_turn: true,
+            shown_user_row: Some(ChatMsg {
+                id: "b-u1".into(),
+                seq: 0,
+                kind: "user".into(),
+                content: "continue on b".into(),
+                ..Default::default()
+            }),
+            shown_assistant_rows: vec![ChatMsg {
+                id: "b-a1".into(),
+                seq: 1,
+                kind: "assistant".into(),
+                content: shown_partial.into(),
+                ..Default::default()
+            }],
+        },
+    )
+    .expect("forced return switch must succeed when shown row is missing from provider file");
+
+    let archives = fixture
+        .service
+        .mux
+        .read()
+        .get_tab(&tab_id)
+        .unwrap()
+        .context_epoch_archives
+        .clone();
+    assert_eq!(archives.len(), 2);
+    assert!(
+        archives[1].answer_cut_off,
+        "missing shown assistant row must mark archive answer_cut_off"
+    );
+
+    // 1. Direct archived_session_messages emits the plain cut-off row.
+    let direct = session_segments::archived_session_messages(&fixture.service, &archives[1]);
+    assert_eq!(
+        direct.last().and_then(|row| row.system_subtype.as_deref()),
+        Some("archived_visit_cutoff")
+    );
+    assert_eq!(
+        direct.last().map(|row| row.content.as_str()),
+        Some("The answer was cut off by the provider switch.")
+    );
+
+    // 2. Paged archived history (initial_archived_page / archived_history_page) shows the cut-off row.
+    let initial = session_segments::initial_archived_page(&fixture.service, &tab_id, &archives);
+    assert!(
+        initial
+            .iter()
+            .any(|row| row.system_subtype.as_deref() == Some("archived_visit_cutoff")),
+        "initial archived page must include the cut-off notice"
+    );
+    let gap = session_segments::archived_history_gap(&tab_id, &archives).unwrap();
+    let Some(ChatTimelineMarker::HistoryGap {
+        source,
+        session_id,
+        before_offset,
+        ..
+    }) = gap.timeline_marker
+    else {
+        panic!("expected history gap");
+    };
+    assert_eq!(source, ChatHistorySource::ChatBackend);
+    let page = session_segments::archived_history_page(
+        &fixture.service,
+        &tab_id,
+        source,
+        &session_id,
+        before_offset,
+    )
+    .unwrap();
+    assert!(page
+        .iter()
+        .any(|row| row.system_subtype.as_deref() == Some("archived_visit_cutoff")));
+
+    // 3. incremental_handoff excludes the UI cut-off notice row.
+    let inc =
+        session_segments::incremental_handoff(&fixture.service, &tab_id, &archives, &target_a)
+            .unwrap();
+    assert!(!inc
+        .messages
+        .iter()
+        .any(|row| row.system_subtype.as_deref() == Some("archived_visit_cutoff")));
+
+    // 4. Return handoff still includes the shown partial row ONCE and marks it interrupted.
+    let text = handoff_body(&return_handoff);
+    assert_eq!(
+        text.matches(shown_partial).count(),
+        1,
+        "return handoff must carry the shown partial row once: {text}"
+    );
+    assert!(
+        text.contains("[Interrupted before completion]"),
+        "return handoff must mark the partial answer interrupted: {text}"
+    );
+}
+
+#[test]
+fn refused_provider_switch_leaves_active_turn_running_without_interrupt() {
+    let (mut mux, tab_id) = MultiplexerState::new();
+    let source_provider = format!("stored-refuse-{}", uuid::Uuid::new_v4());
+    let cwd = tempfile::tempdir().unwrap();
+    mux.get_tab_mut(&tab_id).unwrap().cwd = Some(cwd.path().to_string_lossy().to_string());
+    let fixture = ServiceFixture::new(mux);
+    fixture
+        .service
+        .agent_registry
+        .register_provider(Box::new(StoredRuntimeProvider::new(&source_provider)));
+    bind_active_runtime_tab(
+        &fixture.service,
+        &tab_id,
+        &source_provider,
+        "live-session-1",
+        "live-nonce-1",
+    );
+
+    let err = match fixture.service.switch_provider_in_place(
+        &tab_id,
+        "missing-target-provider",
+        None,
+        None,
+        None,
+        true,
+    ) {
+        Err(err) => err,
+        Ok(_) => panic!("expected switch to missing provider to be refused"),
+    };
+    assert!(
+        err.starts_with("provider_switch_unavailable:")
+            || err.starts_with("provider_switch_unknown_provider:")
+            || err.contains("missing-target-provider"),
+        "unexpected refusal error: {err}"
+    );
+    let tab = fixture
+        .service
+        .mux
+        .read()
+        .get_tab(&tab_id)
+        .cloned()
+        .unwrap();
+    assert_eq!(tab.agent_type.as_deref(), Some(source_provider.as_str()));
+    assert_eq!(tab.agent_session_id.as_deref(), Some("live-session-1"));
+    assert_eq!(tab.session_binding_nonce.as_deref(), Some("live-nonce-1"));
+    assert!(tab.context_epoch_archives.is_empty());
+}
+
+#[test]
+fn stored_prefix_only_with_same_id_marks_cutoff_and_replaces_handoff_turn_with_shown_text_once() {
+    let (mut mux, tab_id) = MultiplexerState::new();
+    let cwd = tempfile::tempdir().unwrap();
+    let source_provider = format!("stored-prefix-src-{}", uuid::Uuid::new_v4());
+    let target_provider = format!("stored-prefix-dst-{}", uuid::Uuid::new_v4());
+    let source_session = "src-session-prefix";
+    // Same id "a-1" as shown, but stored file only kept the shorter prefix.
+    write_stored_messages(
+        cwd.path(),
+        source_session,
+        serde_json::json!([
+            { "id": "u-1", "type": "user", "content": "Give two sentences", "runtimeSourceItemId": "u-1" },
+            { "id": "a-1", "type": "assistant", "content": "First sentence.", "runtimeSourceItemId": "a-1" }
+        ]),
+    );
+    mux.get_tab_mut(&tab_id).unwrap().cwd = Some(cwd.path().to_string_lossy().to_string());
+    let fixture = ServiceFixture::new(mux);
+    fixture
+        .service
+        .agent_registry
+        .register_provider(Box::new(StoredRuntimeProvider::new(&source_provider)));
+    fixture
+        .service
+        .agent_registry
+        .register_provider(Box::new(StoredRuntimeProvider::new(&target_provider)));
+
+    bind_active_runtime_tab(
+        &fixture.service,
+        &tab_id,
+        &source_provider,
+        source_session,
+        "n-prefix",
+    );
+    let before = fixture
+        .service
+        .mux
+        .read()
+        .get_tab(&tab_id)
+        .cloned()
+        .unwrap();
+    let auth = SwitchSourceAuthority::admitted(&before);
+    fixture
+        .service
+        .finish_provider_switch_source_exit(&auth, false)
+        .unwrap();
+    let pad = fixture.service.ensure_agent_pad(&tab_id).unwrap();
+    let pre_stop_archive = pad.write_inbox_body(b"[]").unwrap();
+
+    let shown_full = "First sentence. Second sentence lost on disk.";
+    let (handoff, _) = finalize_retired_source_handoff_with_outcome(
+        &fixture.service,
+        &before,
+        &auth,
+        &target_provider,
+        None,
+        pre_stop_archive,
+        &[],
+        SwitchHandoffMode::Fresh(framed_handoff("pre-stop")),
+        SwitchRetirementOutcome {
+            fallback_mirror: None,
+            interrupted_turn: true,
+            shown_user_row: Some(ChatMsg {
+                id: "u-1".into(),
+                seq: 0,
+                kind: "user".into(),
+                content: "Give two sentences".into(),
+                ..Default::default()
+            }),
+            shown_assistant_rows: vec![ChatMsg {
+                id: "a-1".into(),
+                seq: 1,
+                kind: "assistant".into(),
+                content: shown_full.into(),
+                ..Default::default()
+            }],
+        },
+    )
+    .unwrap();
+
+    let archives = fixture
+        .service
+        .mux
+        .read()
+        .get_tab(&tab_id)
+        .unwrap()
+        .context_epoch_archives
+        .clone();
+    assert!(
+        archives[0].answer_cut_off,
+        "shorter stored prefix with same id must set answer_cut_off"
+    );
+    let text = handoff_body(&handoff);
+    assert_eq!(
+        text.matches(shown_full).count(),
+        1,
+        "handoff must contain the full shown answer once: {text}"
+    );
+    assert_eq!(
+        text.matches("First sentence.").count(),
+        1,
+        "stored prefix must be replaced, not duplicated alongside shown text: {text}"
+    );
+    assert!(text.contains("[Interrupted before completion]"));
+}
+
+#[test]
+fn one_shown_row_stored_as_two_rows_and_whitespace_difference_stay_complete_without_cutoff() {
+    for (label, shown_content, stored_items, expected_fragments) in [
+        (
+            "split-rows",
+            "first\nsecond",
+            serde_json::json!([
+                { "id": "u-1", "type": "user", "content": "Split test", "runtimeSourceItemId": "u-1" },
+                { "id": "a-1", "type": "assistant", "content": "first", "runtimeSourceItemId": "a-1" },
+                { "id": "a-2", "type": "assistant", "content": "second", "runtimeSourceItemId": "a-2" }
+            ]),
+            vec!["first", "second"],
+        ),
+        (
+            "whitespace-diff",
+            "alpha   beta\n\tgamma",
+            serde_json::json!([
+                { "id": "u-1", "type": "user", "content": "Whitespace test", "runtimeSourceItemId": "u-1" },
+                { "id": "a-1", "type": "assistant", "content": "alpha beta gamma", "runtimeSourceItemId": "a-1" }
+            ]),
+            vec!["alpha beta gamma"],
+        ),
+    ] {
+        let (mut mux, tab_id) = MultiplexerState::new();
+        let cwd = tempfile::tempdir().unwrap();
+        let source_provider = format!("stored-{label}-src-{}", uuid::Uuid::new_v4());
+        let target_provider = format!("stored-{label}-dst-{}", uuid::Uuid::new_v4());
+        let source_session = format!("session-{label}");
+        write_stored_messages(cwd.path(), &source_session, stored_items);
+        mux.get_tab_mut(&tab_id).unwrap().cwd = Some(cwd.path().to_string_lossy().to_string());
+        let fixture = ServiceFixture::new(mux);
+        fixture
+            .service
+            .agent_registry
+            .register_provider(Box::new(StoredRuntimeProvider::new(&source_provider)));
+        fixture
+            .service
+            .agent_registry
+            .register_provider(Box::new(StoredRuntimeProvider::new(&target_provider)));
+
+        bind_active_runtime_tab(
+            &fixture.service,
+            &tab_id,
+            &source_provider,
+            &source_session,
+            "n-norm",
+        );
+        let before = fixture
+            .service
+            .mux
+            .read()
+            .get_tab(&tab_id)
+            .cloned()
+            .unwrap();
+        let auth = SwitchSourceAuthority::admitted(&before);
+        fixture
+            .service
+            .finish_provider_switch_source_exit(&auth, false)
+            .unwrap();
+        let pad = fixture.service.ensure_agent_pad(&tab_id).unwrap();
+        let pre_stop_archive = pad.write_inbox_body(b"[]").unwrap();
+
+        let (handoff, _) = finalize_retired_source_handoff_with_outcome(
+            &fixture.service,
+            &before,
+            &auth,
+            &target_provider,
+            None,
+            pre_stop_archive,
+            &[],
+            SwitchHandoffMode::Fresh(framed_handoff("pre-stop")),
+            SwitchRetirementOutcome {
+                fallback_mirror: None,
+                interrupted_turn: true,
+                shown_user_row: None,
+                shown_assistant_rows: vec![ChatMsg {
+                    id: "live-combined".into(),
+                    seq: 1,
+                    kind: "assistant".into(),
+                    content: shown_content.into(),
+                    ..Default::default()
+                }],
+            },
+        )
+        .unwrap();
+
+        let archives = fixture
+            .service
+            .mux
+            .read()
+            .get_tab(&tab_id)
+            .unwrap()
+            .context_epoch_archives
+            .clone();
+        assert!(
+            !archives[0].answer_cut_off,
+            "{label}: stored text covers shown text; must not set answer_cut_off"
+        );
+        let text = handoff_body(&handoff);
+        for fragment in expected_fragments {
+            assert_eq!(
+                text.matches(fragment).count(),
+                1,
+                "{label}: fragment {fragment:?} must appear once in handoff: {text}"
+            );
+        }
+    }
+}
+
+#[test]
+fn newest_user_not_stored_preserves_previous_answer_and_appends_live_turn() {
+    let (mut mux, tab_id) = MultiplexerState::new();
+    let cwd = tempfile::tempdir().unwrap();
+    let source_provider = format!("stored-unwritten-user-src-{}", uuid::Uuid::new_v4());
+    let target_provider = format!("stored-unwritten-user-dst-{}", uuid::Uuid::new_v4());
+    let source_session = "src-session-unwritten-user";
+    // Provider file still only contains turn 1; turn 2's user & partial assistant were never flushed.
+    write_stored_messages(
+        cwd.path(),
+        source_session,
+        serde_json::json!([
+            { "id": "u-1", "type": "user", "content": "Turn one question", "runtimeSourceItemId": "u-1" },
+            { "id": "a-1", "type": "assistant", "content": "Turn one complete answer.", "runtimeSourceItemId": "a-1" }
+        ]),
+    );
+    mux.get_tab_mut(&tab_id).unwrap().cwd = Some(cwd.path().to_string_lossy().to_string());
+    let fixture = ServiceFixture::new(mux);
+    fixture
+        .service
+        .agent_registry
+        .register_provider(Box::new(StoredRuntimeProvider::new(&source_provider)));
+    fixture
+        .service
+        .agent_registry
+        .register_provider(Box::new(StoredRuntimeProvider::new(&target_provider)));
+
+    bind_active_runtime_tab(
+        &fixture.service,
+        &tab_id,
+        &source_provider,
+        source_session,
+        "n-unwritten",
+    );
+    let before = fixture
+        .service
+        .mux
+        .read()
+        .get_tab(&tab_id)
+        .cloned()
+        .unwrap();
+    let auth = SwitchSourceAuthority::admitted(&before);
+    fixture
+        .service
+        .finish_provider_switch_source_exit(&auth, false)
+        .unwrap();
+    let pad = fixture.service.ensure_agent_pad(&tab_id).unwrap();
+    let pre_stop_archive = pad.write_inbox_body(b"[]").unwrap();
+
+    let (handoff, _) = finalize_retired_source_handoff_with_outcome(
+        &fixture.service,
+        &before,
+        &auth,
+        &target_provider,
+        None,
+        pre_stop_archive,
+        &[],
+        SwitchHandoffMode::Fresh(framed_handoff("pre-stop")),
+        SwitchRetirementOutcome {
+            fallback_mirror: None,
+            interrupted_turn: true,
+            shown_user_row: Some(ChatMsg {
+                id: "u-2".into(),
+                seq: 2,
+                kind: "user".into(),
+                content: "Turn two newest question".into(),
+                ..Default::default()
+            }),
+            shown_assistant_rows: vec![ChatMsg {
+                id: "a-2".into(),
+                seq: 3,
+                kind: "assistant".into(),
+                content: "Turn two partial answer.".into(),
+                ..Default::default()
+            }],
+        },
+    )
+    .unwrap();
+
+    let archives = fixture
+        .service
+        .mux
+        .read()
+        .get_tab(&tab_id)
+        .unwrap()
+        .context_epoch_archives
+        .clone();
+    assert!(
+        archives[0].answer_cut_off,
+        "unstored newest turn with shown answer must set answer_cut_off"
+    );
+    let text = handoff_body(&handoff);
+    assert_eq!(
+        text.matches("Turn one complete answer.").count(),
+        1,
+        "previous turn's stored answer must remain untouched: {text}"
+    );
+    assert_eq!(
+        text.matches("Turn two newest question").count(),
+        1,
+        "live turn's newest user message must be appended once: {text}"
+    );
+    assert_eq!(
+        text.matches("Turn two partial answer.").count(),
+        1,
+        "live turn's shown partial answer must be appended once: {text}"
+    );
+    assert!(
+        text.find("Turn one complete answer.").unwrap()
+            < text.find("Turn two newest question").unwrap()
+            && text.find("Turn two newest question").unwrap()
+                < text.find("Turn two partial answer.").unwrap(),
+        "live turn must be appended after previous turn in order: {text}"
+    );
+    assert!(text.contains("[Interrupted before completion]"));
+}

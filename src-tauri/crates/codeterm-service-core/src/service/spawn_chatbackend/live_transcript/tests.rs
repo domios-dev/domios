@@ -172,6 +172,7 @@ fn attach(store: &TranscriptStore, epoch: &ConciergeEpoch, cwd: &str) -> Transcr
                 boundary: ContextEpochBoundary::ContextReset,
                 visit: None,
                 empty: false,
+                answer_cut_off: false,
             },
         )
         .unwrap();

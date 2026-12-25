@@ -209,6 +209,7 @@ pub fn incremental_handoff(
     }
     result.retain(|row| {
         row.system_subtype.as_deref() != Some("archived_visit_truncated")
+            && row.system_subtype.as_deref() != Some("archived_visit_cutoff")
             && row.from_context.as_deref()
                 != Some(crate::service::provider_handoff::input::HANDOFF_CONTEXT)
             && !codeterm_wire::message_markers::parse_host_injected(&row.content).is_some_and(
@@ -524,7 +525,10 @@ fn archived_segments(
         .collect()
 }
 
-fn archived_session_messages(svc: &ServiceContext, archive: &ContextEpochArchive) -> Vec<ChatMsg> {
+pub fn archived_session_messages(
+    svc: &ServiceContext,
+    archive: &ContextEpochArchive,
+) -> Vec<ChatMsg> {
     if let Some(visit) = &archive.visit {
         return match crate::service::provider_accounts::recorded_invocation(
             svc,
@@ -695,6 +699,9 @@ fn archived_session_messages_scoped(
                     if is_truncated_retained_visit(archive) {
                         messages.insert(0, truncated_retained_visit_message(&archive.session_id));
                     }
+                    if archive.answer_cut_off {
+                        messages.push(cut_off_visit_message(&archive.session_id));
+                    }
                     messages
                 }
                 Err(error) => vec![ChatMsg {
@@ -727,6 +734,16 @@ fn truncated_retained_visit_message(session_id: &str) -> ChatMsg {
         kind: "system".into(),
         content: "Earlier messages from this session were not kept in the local archive.".into(),
         system_subtype: Some("archived_visit_truncated".into()),
+        ..Default::default()
+    }
+}
+
+pub(super) fn cut_off_visit_message(session_id: &str) -> ChatMsg {
+    ChatMsg {
+        id: format!("archived-visit-cutoff-{session_id}"),
+        kind: "system".into(),
+        content: "The answer was cut off by the provider switch.".into(),
+        system_subtype: Some("archived_visit_cutoff".into()),
         ..Default::default()
     }
 }

@@ -43,18 +43,30 @@ pub(super) fn initial_state(
     state
 }
 
+const SWITCH_INTERRUPT_CAP: Duration = Duration::from_secs(5);
+
+#[derive(Debug, Default, PartialEq)]
+pub struct SwitchRetirementOutcome {
+    pub fallback_mirror: Option<transcript::SwitchFallbackMirror>,
+    pub interrupted_turn: bool,
+    pub shown_user_row: Option<codeterm_types::agent::chat_types::ChatMsg>,
+    pub shown_assistant_rows: Vec<codeterm_types::agent::chat_types::ChatMsg>,
+}
+
 struct SwitchRetirement {
     source: crate::service::messenger::switch_handoff::SwitchSourceAuthority,
     context: RuntimeContext,
     process: Option<Arc<Process>>,
     require_fallback_mirror: bool,
+    force: bool,
     cli: Mutex<Option<cli_exception::OwnedLease>>,
 }
 
 pub fn stop_switch_source_blocking(
     svc: &ServiceContext,
     source: &crate::service::messenger::switch_handoff::SwitchSourceAuthority,
-) -> Result<Option<transcript::SwitchFallbackMirror>, String> {
+    force: bool,
+) -> Result<SwitchRetirementOutcome, String> {
     let expected = source.snapshot();
     let session =
         for_tab(&expected.id).ok_or("provider_switch_superseded: source runtime unavailable")?;
@@ -92,6 +104,7 @@ pub fn stop_switch_source_blocking(
         context,
         process,
         require_fallback_mirror,
+        force,
         cli: Mutex::new(None),
     };
     let finish = || {
@@ -100,7 +113,15 @@ pub fn stop_switch_source_blocking(
                 crate::service::messenger::switch_handoff::launch_authority(svc, &expected.id);
             crate::async_runtime::block_on(crate::service::messenger::switch_handoff::scope_launch(
                 authority,
-                stop_session_scoped(svc, &expected.id, session, Some(&retirement)),
+                stop_session_scoped_with_deadlines(
+                    svc,
+                    &expected.id,
+                    session,
+                    Some(&retirement),
+                    None,
+                    None,
+                    None,
+                ),
             ))
         })
     };
@@ -151,20 +172,24 @@ pub(super) async fn stop_session(
     tab: &str,
     session: Arc<Session>,
 ) -> Result<(), String> {
-    stop_session_scoped(svc, tab, session, None)
+    stop_session_scoped_with_deadlines(svc, tab, session, None, None, None, None)
         .await
         .map(|_| ())
 }
 
+#[cfg(test)]
 async fn stop_session_scoped(
     svc: &ServiceContext,
     tab: &str,
     session: Arc<Session>,
     retirement: Option<&SwitchRetirement>,
 ) -> Result<Option<transcript::SwitchFallbackMirror>, String> {
-    stop_session_scoped_with_deadline(svc, tab, session, retirement, None).await
+    stop_session_scoped_with_deadlines(svc, tab, session, retirement, None, None, None)
+        .await
+        .map(|outcome| outcome.fallback_mirror)
 }
 
+#[cfg(test)]
 async fn stop_session_scoped_with_deadline(
     svc: &ServiceContext,
     tab: &str,
@@ -172,6 +197,276 @@ async fn stop_session_scoped_with_deadline(
     retirement: Option<&SwitchRetirement>,
     drain_deadline: Option<tokio::time::Instant>,
 ) -> Result<Option<transcript::SwitchFallbackMirror>, String> {
+    stop_session_scoped_with_deadlines(svc, tab, session, retirement, None, drain_deadline, None)
+        .await
+        .map(|outcome| outcome.fallback_mirror)
+}
+
+async fn interrupt_active_turn_for_switch(
+    svc: &ServiceContext,
+    session: &Arc<Session>,
+    process: &Arc<Process>,
+    interrupt_deadline: tokio::time::Instant,
+) {
+    let supports_interrupt = session
+        .adapter
+        .lock()
+        .as_ref()
+        .and_then(|adapter| adapter.agent_runtime())
+        .is_some_and(|cap| {
+            cap.request_methods
+                .get("interrupt")
+                .is_some_and(|methods| !methods.is_empty())
+        });
+    if !supports_interrupt {
+        return;
+    }
+    let (tab_id, thread_id, epoch, nonce, active_turn_id, tracked_turns) = {
+        let context = session.context.lock();
+        let Some(thread_id) = context.thread_id.clone() else {
+            return;
+        };
+        let mut tracked: Vec<(String, String)> = context
+            .active_turns
+            .iter()
+            .map(|turn| (turn.thread_id.clone(), turn.turn_id.clone()))
+            .collect();
+        if let Some(root_turn) = context.active_turn_id.as_ref() {
+            if !tracked
+                .iter()
+                .any(|(thread, turn)| thread == &thread_id && turn == root_turn)
+            {
+                tracked.push((thread_id.clone(), root_turn.clone()));
+            }
+        }
+        (
+            context.tab_id.clone(),
+            thread_id,
+            context.epoch,
+            context.binding_nonce.clone(),
+            context.active_turn_id.clone(),
+            tracked,
+        )
+    };
+    let mut changes = session.control_changes.subscribe();
+    let mut ended = process.ended.clone();
+    let _ = tokio::time::timeout_at(
+        interrupt_deadline,
+        client_bridge::cancel_all(svc, session, process, false),
+    )
+    .await;
+    let sent = tokio::time::timeout_at(
+        interrupt_deadline,
+        run(
+            svc,
+            &session.provider,
+            session,
+            process,
+            RuntimeOperation::Interrupt {
+                thread_id,
+                active_turn_id,
+            },
+        ),
+    )
+    .await;
+    match sent {
+        Ok(Ok(RuntimeResult::Done)) => {}
+        Ok(Ok(_)) => {
+            log::debug!(
+                "[agent-runtime] switch interrupt was not accepted tab={} provider={}",
+                tab_id,
+                session.provider
+            );
+            return;
+        }
+        Ok(Err(error)) => {
+            log::debug!(
+                "[agent-runtime] switch interrupt failed tab={} provider={}: {error}",
+                tab_id,
+                session.provider
+            );
+            return;
+        }
+        Err(_) => {
+            log::debug!(
+                "[agent-runtime] switch interrupt RPC timed out tab={} provider={}",
+                tab_id,
+                session.provider
+            );
+            return;
+        }
+    }
+    let settled = |session: &Session| -> bool {
+        let (same_binding, active_in_context) = {
+            let context = session.context.lock();
+            (
+                context.epoch == epoch && context.binding_nonce == nonce,
+                context.active_turn_id.is_some() || !context.active_turns.is_empty(),
+            )
+        };
+        if !same_binding {
+            return true;
+        }
+        let (unloaded_or_degraded, active_started) = {
+            let state = session.state.lock();
+            (
+                matches!(
+                    state.phase,
+                    RuntimePhase::Unloaded { .. } | RuntimePhase::Degraded { .. }
+                ),
+                state.active_turn_started_at_ms.is_some(),
+            )
+        };
+        if unloaded_or_degraded {
+            return true;
+        }
+        if active_in_context {
+            return false;
+        }
+        if tracked_turns.is_empty() {
+            return !active_started && !turn_requests::waiting(session, epoch);
+        }
+        let completions = session.completions.lock();
+        tracked_turns
+            .iter()
+            .all(|(t_thread, t_turn)| completions.contains(t_thread, t_turn))
+    };
+    loop {
+        changes.borrow_and_update();
+        if settled(session) || ended.borrow_and_update().is_some() {
+            break;
+        }
+        tokio::select! {
+            changed = changes.changed() => {
+                if changed.is_err() {
+                    break;
+                }
+            }
+            changed = ended.changed() => {
+                if changed.is_err() {
+                    break;
+                }
+            }
+            _ = tokio::time::sleep_until(interrupt_deadline) => {
+                log::debug!(
+                    "[agent-runtime] switch interrupt settlement timed out tab={} provider={}",
+                    tab_id,
+                    session.provider
+                );
+                break;
+            }
+        }
+    }
+}
+
+fn shown_turn_rows(
+    session: &Session,
+) -> (
+    Option<codeterm_types::agent::chat_types::ChatMsg>,
+    Vec<codeterm_types::agent::chat_types::ChatMsg>,
+) {
+    let cache = session.cache.lock();
+    let rows: Vec<_> = cache.rows().cloned().collect();
+    let user_index = rows.iter().rposition(|row| row.kind == "user");
+    let user_row = user_index.map(|index| rows[index].clone());
+    let start = user_index.map_or(0, |index| index + 1);
+    let assistant_rows = rows[start..]
+        .iter()
+        .filter(|row| {
+            row.kind == "assistant"
+                && row.tool_kind.is_none()
+                && row.tool_result.is_none()
+                && row.tool_summary.is_none()
+                && !row.content.trim().is_empty()
+        })
+        .cloned()
+        .collect();
+    (user_row, assistant_rows)
+}
+
+fn retire_closed_session_on_exit(
+    svc: ServiceContext,
+    tab: String,
+    session: Arc<Session>,
+    process: Arc<Process>,
+) {
+    crate::async_runtime::spawn(async move {
+        let mut ended = process.ended.clone();
+        while ended.borrow_and_update().is_none() {
+            if ended.changed().await.is_err() {
+                break;
+            }
+        }
+        let _ = process.recheck_owned_cleanup().await;
+        let removed = {
+            let mut sessions = SESSIONS.lock();
+            if sessions
+                .get(&tab)
+                .is_some_and(|current| Arc::ptr_eq(current, &session))
+            {
+                sessions.remove(&tab);
+                true
+            } else {
+                false
+            }
+        };
+        if !removed {
+            return;
+        }
+        authority::revoke(&tab);
+        environment::revoke(&tab);
+        capture::revoke(&tab);
+        let cli_tab = tab.clone();
+        let _ =
+            codeterm_plugin::js_runtime::spawn_blocking(move || cli_exception::revoke(&cli_tab))
+                .await;
+        login::forget(&session);
+        let retired_epoch = {
+            let mut state = session.state.lock();
+            state.failure_code = None;
+            state.phase = RuntimePhase::Unloaded { reason: None };
+            state.epoch
+        };
+        let (nonce, thread_id, context_epoch) = {
+            let context = session.context.lock();
+            (
+                context.binding_nonce.clone(),
+                context.thread_id.clone(),
+                context.epoch,
+            )
+        };
+        remember_retired_epoch(&svc, &tab, &nonce, retired_epoch.max(context_epoch));
+        svc.chat_send_ledger
+            .mark_rpc_launch_ended(&tab, Some(&nonce));
+        crate::service::background_work::invalidate_runtime_session(
+            &svc,
+            &tab,
+            thread_id.as_deref(),
+            &nonce,
+        );
+        session.control_changes.send_replace(());
+        session.process.close();
+        if let Some(thread_id) = thread_id.as_deref() {
+            crate::service::tab_chat::chatbackend_history::ChatBackendHistory::release_runtime(
+                &session.provider,
+                thread_id,
+            );
+        }
+        publish(&svc, &tab, &session);
+        svc.emit_state_changed(MuxEmitCause::RuntimeSignal);
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn stop_session_scoped_with_deadlines(
+    svc: &ServiceContext,
+    tab: &str,
+    session: Arc<Session>,
+    retirement: Option<&SwitchRetirement>,
+    stop_deadline_override: Option<tokio::time::Instant>,
+    drain_deadline: Option<tokio::time::Instant>,
+    interrupt_deadline: Option<tokio::time::Instant>,
+) -> Result<SwitchRetirementOutcome, String> {
     if !SESSIONS
         .lock()
         .get(tab)
@@ -179,10 +474,19 @@ async fn stop_session_scoped_with_deadline(
     {
         return Err(RuntimeFailure::Superseded.to_string());
     }
-    let turn_active_at_stop = {
+    let (active_in_context, epoch_at_stop) = {
         let context = session.context.lock();
-        context.active_turn_id.is_some() || !context.active_turns.is_empty()
-    } || session.state.lock().active_turn_started_at_ms.is_some();
+        (
+            context.active_turn_id.is_some() || !context.active_turns.is_empty(),
+            context.epoch,
+        )
+    };
+    let turn_active_at_stop = active_in_context
+        || !session.prompts.lock().is_empty()
+        || turn_requests::waiting(&session, epoch_at_stop)
+        || session.state.lock().active_turn_started_at_ms.is_some();
+    let interrupted_turn =
+        retirement.is_some_and(|retirement| retirement.force) && turn_active_at_stop;
     if retirement.is_none() {
         session.recovery.cancel();
         cancel_stop_retry(svc, tab);
@@ -235,6 +539,20 @@ async fn stop_session_scoped_with_deadline(
     if retirement.is_none() {
         session.gate.close();
     }
+    let stop_deadline = stop_deadline_override
+        .unwrap_or_else(|| tokio::time::Instant::now() + super::super::process::STOP_TIMEOUT);
+    let drain_deadline = drain_deadline.unwrap_or(stop_deadline);
+    let process = retirement
+        .map(|retirement| retirement.process.clone())
+        .unwrap_or_else(|| session.process.lock().clone());
+    if interrupted_turn {
+        if let Some(live_process) = process.as_ref() {
+            let deadline = interrupt_deadline.unwrap_or_else(|| {
+                stop_deadline.min(tokio::time::Instant::now() + SWITCH_INTERRUPT_CAP)
+            });
+            interrupt_active_turn_for_switch(svc, &session, live_process, deadline).await;
+        }
+    }
     if retirement.is_some() {
         turn_requests::end_for_lifecycle(
             svc,
@@ -243,9 +561,6 @@ async fn stop_session_scoped_with_deadline(
         )
         .await;
     }
-    let process = retirement
-        .map(|retirement| retirement.process.clone())
-        .unwrap_or_else(|| session.process.lock().clone());
     if retirement.is_none() && permit.is_some() {
         let should_close = session
             .state
@@ -274,26 +589,61 @@ async fn stop_session_scoped_with_deadline(
             .await;
         }
     }
-    let stop_deadline = drain_deadline
-        .unwrap_or_else(|| tokio::time::Instant::now() + super::super::process::STOP_TIMEOUT);
+    let turn_active_at_shutdown = {
+        let context = session.context.lock();
+        context.active_turn_id.is_some() || !context.active_turns.is_empty()
+    } || session.state.lock().active_turn_started_at_ms.is_some();
     if let Some(process) = process.as_ref() {
-        if let Err(reason) = client_bridge::cancel_all(svc, &session, process, true).await {
-            process.finish().await.map_err(|error| error.to_string())?;
+        let bridge_cancel = tokio::time::timeout_at(
+            stop_deadline,
+            client_bridge::cancel_all(svc, &session, process, true),
+        )
+        .await
+        .map_err(|_| RuntimeFailure::Deadline)
+        .and_then(|result| result);
+        if let Err(reason) = bridge_cancel {
+            let _ = process.finish_by(stop_deadline).await;
+            let epoch = session.context.lock().epoch;
+            session.state.lock().degrade(epoch, &reason);
+            publish(svc, tab, &session);
+            retire_closed_session_on_exit(
+                svc.clone(),
+                tab.to_owned(),
+                session.clone(),
+                process.clone(),
+            );
+            if retirement.is_some() && !process.terminated() {
+                return Err(format!(
+                    "provider_switch_source_stopping: the previous agent is still closing ({reason})"
+                ));
+            }
             return Err(reason.to_string());
         }
-        if let Err(reason) = background::cleanup(
+        if let Err(reason) = background::cleanup_with_deadline(
             svc,
             &session,
             process,
             background::Mode::Shutdown,
             Vec::new(),
             permit.is_some(),
+            Some(stop_deadline),
         )
         .await
         {
             let epoch = session.context.lock().epoch;
             session.state.lock().degrade(epoch, &reason);
             publish(svc, tab, &session);
+            retire_closed_session_on_exit(
+                svc.clone(),
+                tab.to_owned(),
+                session.clone(),
+                process.clone(),
+            );
+            if retirement.is_some() && !process.terminated() {
+                return Err(format!(
+                    "provider_switch_source_stopping: the previous agent is still closing ({reason})"
+                ));
+            }
             return Err(reason.to_string());
         }
         process
@@ -302,10 +652,15 @@ async fn stop_session_scoped_with_deadline(
             .map_err(|reason| reason.to_string())?;
     }
     let subscriber_complete = match process.as_ref() {
-        Some(process) if check_fallback_mirror => {
-            process.wait_subscriber_drained(stop_deadline).await
+        Some(process) if check_fallback_mirror || interrupted_turn => {
+            process.wait_subscriber_drained(drain_deadline).await
         }
         _ => true,
+    };
+    let (shown_user_row, shown_assistant_rows) = if interrupted_turn {
+        shown_turn_rows(&session)
+    } else {
+        (None, Vec::new())
     };
     let reader_complete = process
         .as_ref()
@@ -316,7 +671,7 @@ async fn stop_session_scoped_with_deadline(
             match transcript::flush_switch_fallback_mirror(&session).await {
                 Ok(Some(mut flushed)) => {
                     flushed.truncated |=
-                        !subscriber_complete || (turn_active_at_stop && !reader_complete);
+                        !subscriber_complete || (turn_active_at_shutdown && !reader_complete);
                     transcript::SwitchFallbackMirror::Flushed(flushed)
                 }
                 Ok(None) => transcript::SwitchFallbackMirror::PostStopFailed(
@@ -410,8 +765,15 @@ async fn stop_session_scoped_with_deadline(
             thread_id,
         );
     }
-    cli_cleanup.map(|()| fallback_flush)
+    cli_cleanup.map(|()| SwitchRetirementOutcome {
+        fallback_mirror: fallback_flush,
+        interrupted_turn,
+        shown_user_row,
+        shown_assistant_rows,
+    })
 }
 
+#[cfg(test)]
+mod interrupt_tests;
 #[cfg(test)]
 mod tests;
