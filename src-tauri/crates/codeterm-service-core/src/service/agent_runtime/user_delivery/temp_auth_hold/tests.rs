@@ -363,3 +363,156 @@ fn cancelled_temporary_auth_held_send_is_removed_and_never_written() {
         .unwrap()
         .is_empty());
 }
+
+#[test]
+fn drain_hold_returns_idle_so_concurrent_idle_generation_bump_is_not_swallowed() {
+    use crate::service::agent_runtime::user_delivery;
+    use crate::service::pending_delivery_payloads::user_sends::UserDrain;
+    use std::sync::atomic::Ordering;
+
+    let (fixture, tab, peer, _cleanup) =
+        engine::sync_fixture::sdk_subscription_general_fixture(&provider_source());
+    let session = crate::async_runtime::block_on(prepare_rotated_working_session(&fixture, &tab));
+
+    let msg = Messenger::from(MessageEnvelope::tab("Orchestrator", "orch-1"))
+        .framed_delivery("wake-race-message");
+    let Delivery::Pending { delivery_id } =
+        transport::send_envelope(&fixture.service, &tab, &msg, "tok-wake-race", None).unwrap()
+    else {
+        panic!("expected held pending envelope during active turn");
+    };
+    assert!(is_held(&fixture.service, &delivery_id));
+
+    // Simulate an Idle wake bumping dispatch_generation while drain evaluates the active-turn hold.
+    let owner = fixture
+        .service
+        .pending_delivery_payloads
+        .user_sends
+        .tab(&tab);
+    let before = owner.dispatch_generation.fetch_add(1, Ordering::AcqRel);
+    let drain = user_delivery::drain(&fixture.service, &tab).unwrap();
+    assert!(
+        matches!(drain, UserDrain::Idle),
+        "drain during temporary-auth hold must return UserDrain::Idle so a concurrent Idle wake (gen > {before}) is never swallowed"
+    );
+
+    // Once Idle completes and the re-probe succeeds, the held message delivers once.
+    let epoch = session.context.lock().epoch;
+    let peer_task = crate::async_runtime::spawn(async move {
+        let mut peer = BufReader::new(peer);
+        answer_probe(&mut peer, Some("sub-new")).await;
+        answer_submit(&mut peer, "turn-after-wake").await
+    });
+    crate::async_runtime::block_on(subscriber::publish_events(
+        &fixture.service,
+        &session,
+        epoch,
+        vec![AgentRuntimeEvent::TurnState {
+            thread_id: "own-thread".into(),
+            turn_id: Some("turn-running".into()),
+            state: RuntimeTurnState::Idle,
+            detail: None,
+            status_line: None,
+            started_at: None,
+            completed_at: None,
+            parent_thread_id: None,
+        }],
+        1_700_000_003_000,
+    ))
+    .unwrap();
+    fixture.service.drain_user_owner(&tab).unwrap();
+    let submitted = crate::async_runtime::block_on(peer_task).unwrap();
+    assert!(submitted.contains("wake-race-message"), "{submitted}");
+}
+
+#[test]
+fn capture_required_send_meeting_access_temporary_stays_queued_with_capture_ticket() {
+    use crate::service::agent_runtime::{capture, user_delivery};
+    use crate::service::local_recording::chat::CapturedChat;
+    use std::sync::atomic::AtomicBool;
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    let (fixture, tab, peer, _cleanup) =
+        engine::sync_fixture::sdk_subscription_general_fixture(&provider_source());
+    let session = crate::async_runtime::block_on(prepare_rotated_working_session(&fixture, &tab));
+
+    let identity = fixture
+        .service
+        .captured_chat_identity(&tab)
+        .expect("captured chat identity");
+    let captured = CapturedChat {
+        identity,
+        active: Arc::new(AtomicBool::new(true)),
+        expires_at: Instant::now() + Duration::from_secs(60),
+    };
+    let status = capture::admit(
+        &fixture.service,
+        captured,
+        "recorded-voice-note",
+        Some("tok-capture".into()),
+    )
+    .unwrap();
+
+    // First drain hits access_temporary during active turn: must hold, not drop as capture failure.
+    let _ = user_delivery::drain(&fixture.service, &tab).unwrap();
+    let held_status = fixture.service.chat_send_ledger.status(&status.id).unwrap();
+    assert_eq!(held_status.state, ChatSendState::Pending);
+    assert!(
+        held_status
+            .error
+            .as_deref()
+            .is_none_or(|e| !e.contains("recording_recipient_changed_before_write")),
+        "{:?}",
+        held_status.error
+    );
+    assert!(
+        capture::valid(&fixture.service, &tab, &status.id),
+        "capture ticket must remain live while held for temporary auth"
+    );
+    assert_eq!(
+        fixture
+            .service
+            .pending_delivery_payloads
+            .user_sends
+            .queued(&tab)
+            .unwrap()
+            .len(),
+        1
+    );
+
+    // Turn ends -> re-probe succeeds -> captured send delivers once.
+    let epoch = session.context.lock().epoch;
+    let peer_task = crate::async_runtime::spawn(async move {
+        let mut peer = BufReader::new(peer);
+        answer_probe(&mut peer, Some("sub-new")).await;
+        answer_submit(&mut peer, "turn-after-capture").await
+    });
+    crate::async_runtime::block_on(subscriber::publish_events(
+        &fixture.service,
+        &session,
+        epoch,
+        vec![AgentRuntimeEvent::TurnState {
+            thread_id: "own-thread".into(),
+            turn_id: Some("turn-running".into()),
+            state: RuntimeTurnState::Idle,
+            detail: None,
+            status_line: None,
+            started_at: None,
+            completed_at: None,
+            parent_thread_id: None,
+        }],
+        1_700_000_004_000,
+    ))
+    .unwrap();
+    fixture.service.drain_user_owner(&tab).unwrap();
+    let submitted = crate::async_runtime::block_on(peer_task).unwrap();
+    assert!(submitted.contains("recorded-voice-note"), "{submitted}");
+    assert!(fixture
+        .service
+        .pending_delivery_payloads
+        .user_sends
+        .queued(&tab)
+        .unwrap()
+        .is_empty());
+}

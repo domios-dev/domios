@@ -775,9 +775,7 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
         }
         let text = store.prepared(&record)?;
         if temp_auth_hold::hold_while_turn_active(svc, tab, &session, &context, &record)? {
-            return Ok(UserDrain::ZeroWriteRefusal {
-                dispatch_generation: owner.dispatch_generation.load(Ordering::Acquire),
-            });
+            return Ok(UserDrain::Idle);
         }
         if super::turn_requests::holds_submit(&session, &text) {
             #[cfg(debug_assertions)]
@@ -1086,7 +1084,7 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
             super::capture::retire(&record.send_id);
             continue;
         }
-        if zero_write && record.capture_required {
+        if zero_write && !hold_temporary_auth && record.capture_required {
             if store.discard_queued_from_ended_launch(&record)? {
                 if let Some(status) = svc.chat_send_ledger.expire_owned_before_write(
                     &record.send_id,
