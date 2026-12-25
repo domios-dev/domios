@@ -73,13 +73,16 @@ pub fn stop_switch_source_blocking(
         }
     }
     let unused_thread = context.thread_id.as_deref().is_none_or(|thread_id| {
-        expected.agent_runtime_config.as_ref().is_some_and(|config| {
-            config["unusedThreadId"].as_str() == Some(thread_id)
-                && config.get("usedThreadId").is_none()
-        }) && !expected
-            .context_epoch_archives
-            .iter()
-            .any(|archive| archive.provider == session.provider && archive.session_id == thread_id)
+        expected
+            .agent_runtime_config
+            .as_ref()
+            .is_some_and(|config| {
+                config["unusedThreadId"].as_str() == Some(thread_id)
+                    && config.get("usedThreadId").is_none()
+            })
+            && !expected.context_epoch_archives.iter().any(|archive| {
+                archive.provider == session.provider && archive.session_id == thread_id
+            })
     });
     let require_fallback_mirror = !unused_thread
         && expected.launch_session_authenticated()

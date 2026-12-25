@@ -188,7 +188,9 @@ fn read_legacy_backend_page(
         chatbackend_history::runtime_path(provider, session),
         chatbackend_history::archive_path(provider, session),
     ];
-    let fallback_path = [chatbackend_history::runtime_fallback_path(provider, session)];
+    let fallback_path = [chatbackend_history::runtime_fallback_path(
+        provider, session,
+    )];
     let backend_path = [chatbackend_history::session_path(provider, session)];
     for paths in [&runtime_paths[..], &fallback_path[..], &backend_path[..]] {
         let page = retained::page_before(

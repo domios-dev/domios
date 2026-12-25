@@ -705,7 +705,14 @@ fn fallback_mirror_bounds_report_truncation_and_selection_matches_read_history_o
     assert_eq!(kept.len(), 2);
 
     let big = (0..10)
-        .map(|index| row(&format!("big-{index}"), index, "assistant", &"x".repeat(600_000)))
+        .map(|index| {
+            row(
+                &format!("big-{index}"),
+                index,
+                "assistant",
+                &"x".repeat(600_000),
+            )
+        })
         .collect();
     let (kept_big, truncated_big) = bounded_rows_checked(big);
     assert!(truncated_big);
