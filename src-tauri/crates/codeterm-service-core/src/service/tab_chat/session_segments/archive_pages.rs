@@ -170,6 +170,9 @@ pub fn archived_history_page(
         return Err("History archive changed while reading".into());
     }
     continue_archive_page(&mut rows, session_key, tab_id, &archives[..index]);
+    for (index, row) in rows.iter_mut().enumerate() {
+        row.seq = super::sequence(index);
+    }
     Ok(rows)
 }
 

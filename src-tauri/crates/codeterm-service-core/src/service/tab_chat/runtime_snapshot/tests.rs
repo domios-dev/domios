@@ -796,6 +796,7 @@ fn archived_session_that_never_settled_a_turn_reads_from_its_session_log() {
         boundary: ContextEpochBoundary::ContextReset,
         visit: None,
         empty: false,
+        cut_off_user: None,
         cut_off_answer: None,
     };
     ChatBackendHistory::open_at(archive_path(&provider, "broken-session"))

@@ -490,6 +490,7 @@ fn foreign_tab_id_legacy_unvisited_and_missing_mirror_are_refused() {
             source_identity: Some("structured:stored-a-s1".into()),
         }),
         empty: false,
+        cut_off_user: None,
         cut_off_answer: None,
     };
 
@@ -527,6 +528,7 @@ fn foreign_tab_id_legacy_unvisited_and_missing_mirror_are_refused() {
                 source_identity: Some(format!("retained:{mirror_session}")),
             }),
             empty: false,
+            cut_off_user: None,
             cut_off_answer: None,
         },
     ];
@@ -553,6 +555,7 @@ fn foreign_tab_id_legacy_unvisited_and_missing_mirror_are_refused() {
             boundary: ContextEpochBoundary::ProviderHandoff,
             visit: None,
             empty: false,
+            cut_off_user: None,
             cut_off_answer: None,
         },
     ];
