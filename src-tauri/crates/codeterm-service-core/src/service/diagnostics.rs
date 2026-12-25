@@ -43,18 +43,20 @@ impl ServiceContext {
             })
             .unwrap_or_else(|| json!({"busy": true}));
         let pid = sysinfo::Pid::from_u32(std::process::id());
-        let mut system = sysinfo::System::new();
-        system.refresh_processes_specifics(
-            sysinfo::ProcessesToUpdate::Some(&[pid]),
-            true,
-            sysinfo::ProcessRefreshKind::nothing()
-                .without_tasks()
-                .with_memory(),
-        );
+        let system = sysinfo::System::new().ok().map(|mut system| {
+            system.refresh_processes_specifics(
+                sysinfo::ProcessesToUpdate::Some(&[pid]),
+                true,
+                sysinfo::ProcessRefreshKind::nothing()
+                    .without_tasks()
+                    .with_memory(),
+            );
+            system
+        });
         json!({
             "pid": std::process::id(),
-            "process_resident_bytes": system.process(pid).map(sysinfo::Process::memory),
-            "process_virtual_bytes": system.process(pid).map(sysinfo::Process::virtual_memory),
+            "process_resident_bytes": system.as_ref().and_then(|s| s.process(pid)).map(sysinfo::Process::memory),
+            "process_virtual_bytes": system.as_ref().and_then(|s| s.process(pid)).map(sysinfo::Process::virtual_memory),
             "measurement": "approximate serialized field storage; excludes allocator overhead, spare capacity and skipped fields; cache charges and PTY allocations use their own accounting",
             "limitations": "not an allocator census; model weight file sizes and screen upper bounds are not RSS; shared allocations may overlap; busy subsystems are skipped",
             "subsystems": {

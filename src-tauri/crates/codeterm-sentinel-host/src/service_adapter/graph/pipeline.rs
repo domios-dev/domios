@@ -56,7 +56,7 @@ pub(super) fn project_pipeline_contract(
                 digest.update(reason.as_bytes());
             }
         }
-        snapshot.revision = format!("{:x}", digest.finalize());
+        snapshot.revision = crate::hex_bytes(&digest.finalize());
     }
     snapshot.blueprints.clear();
     for job in jobs.iter().filter(|job| graph::is_snapshot_root(job)) {
