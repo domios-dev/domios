@@ -17,13 +17,9 @@ pub fn clean_terminal_output_sized(raw: &str, rows: u16, cols: u16) -> String {
     render(raw, grid_rows, cols)
 }
 
-fn nz(value: u16) -> std::num::NonZeroU16 {
-    std::num::NonZeroU16::new(value).unwrap_or(std::num::NonZeroU16::MIN)
-}
-
 fn render(raw: &str, rows: u16, cols: u16) -> String {
     // The finite capture must retain every scrolled row; vt100 allocates history lazily.
-    let mut parser = vt100::Parser::new(nz(rows), nz(cols), usize::MAX);
+    let mut parser = vt100::Parser::new(rows, cols, usize::MAX);
     parser.process(raw.as_bytes());
     let screen = parser.screen_mut();
     screen.set_scrollback(usize::MAX);

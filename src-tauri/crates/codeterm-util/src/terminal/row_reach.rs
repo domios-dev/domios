@@ -1,4 +1,4 @@
-//! Upper bound on the cursor rows a byte stream reaches under vt100 0.18, read
+//! Upper bound on the cursor rows a byte stream reaches under vt100 0.16, read
 //! with the same vte state machine vt100 drives. On a grid two rows taller than
 //! that bound nothing scrolls or clamps, so every taller grid renders the same.
 
@@ -57,12 +57,12 @@ impl vte::Perform for RowReach {
 
     fn esc_dispatch(&mut self, intermediates: &[u8], _ignore: bool, byte: u8) {
         match (intermediates, byte) {
-            // DECALN fills every row; vt100 0.18 ignores it, a later version may not.
+            // DECALN fills every row; vt100 0.16 ignores it, a later version may not.
             ([b'#'], b'8') => self.height_dependent = true,
             (_, _) if !intermediates.is_empty() => {}
             // DECRC restores a row already reached and any column.
             (_, b'8') => self.column_climb += self.cols,
-            // IND and NEL move down one row (unhandled by vt100 0.18; bounded anyway).
+            // IND and NEL move down one row (unhandled by vt100 0.16; bounded anyway).
             (_, b'D' | b'E') => self.row_climb += 1,
             // RI scrolls the whole grid down at the top row.
             (_, b'M') => self.height_dependent = true,
@@ -80,12 +80,10 @@ impl vte::Perform for RowReach {
         match intermediates.first() {
             None => match action {
                 'B' | 'E' => self.row_climb += u64::from(first_param(params, 1)),
-                'C' | 'G' | '`' => {
-                    self.column_climb += u64::from(first_param(params, 1)).min(self.cols)
-                }
+                'C' | 'G' => self.column_climb += u64::from(first_param(params, 1)).min(self.cols),
                 // REP prints the previous character again, up to two columns each.
                 'b' => self.column_climb += 2 * u64::from(first_param(params, 1)),
-                // HVP is CUP under another final byte (handled by vt100 0.17+).
+                // HVP is CUP under another final byte; vt100 0.16 ignores it.
                 'H' | 'f' => {
                     let mut groups = params.iter();
                     let row = canonical(groups.next(), 1);

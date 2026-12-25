@@ -90,7 +90,6 @@ struct RowFeature {
 impl AttributedScreen {
     pub fn from_vt100(screen: &vt100::Screen) -> Self {
         let (rows, cols) = screen.size();
-        let (rows, cols) = (rows.get(), cols.get());
         let mut cells = Vec::with_capacity(rows as usize);
         let mut bg_counts = BTreeMap::<AttributedColor, usize>::new();
         let mut fg_counts = BTreeMap::<AttributedColor, usize>::new();

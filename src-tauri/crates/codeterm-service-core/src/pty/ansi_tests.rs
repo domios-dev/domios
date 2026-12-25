@@ -22,11 +22,7 @@ fn conpty_repaint_preserves_echo_and_receipts_in_order() {
 #[test]
 fn conpty_repaint_at_incorrect_height_overlays_echo() {
     let (raw, expected) = conpty_repaint_fixture();
-    let mut legacy = vt100::Parser::new(
-        std::num::NonZeroU16::new(500).unwrap(),
-        std::num::NonZeroU16::new(120).unwrap(),
-        10_000,
-    );
+    let mut legacy = vt100::Parser::new(500, 120, 10_000);
     legacy.process(raw.as_bytes());
     let output = legacy.screen().contents();
     assert_ne!(output, expected);

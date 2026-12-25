@@ -132,14 +132,10 @@ pub struct SignalExtractor {
 const DEFAULT_TAIL_ROWS: usize = 60;
 const SCROLLBACK_ROWS: usize = 500;
 
-fn nz(value: u16) -> std::num::NonZeroU16 {
-    std::num::NonZeroU16::new(value).unwrap_or(std::num::NonZeroU16::MIN)
-}
-
 impl SignalExtractor {
     pub fn new(rows: u16, cols: u16, volatile: VolatileHint) -> Self {
         Self {
-            parser: vt100::Parser::new(nz(rows), nz(cols), SCROLLBACK_ROWS),
+            parser: vt100::Parser::new(rows, cols, SCROLLBACK_ROWS),
             tail_rows: DEFAULT_TAIL_ROWS,
             volatile,
             prev: None,
@@ -153,7 +149,7 @@ impl SignalExtractor {
     /// the expected repaint is not mistaken for a content delta, while the
     /// semantic clock is preserved (a resize is not progress).
     pub fn resize(&mut self, rows: u16, cols: u16) {
-        self.parser.screen_mut().set_size(nz(rows), nz(cols));
+        self.parser.screen_mut().set_size(rows, cols);
         self.prev = None;
     }
 
@@ -169,7 +165,6 @@ impl SignalExtractor {
 
         let screen = self.parser.screen();
         let (rows, cols) = screen.size();
-        let (rows, cols) = (rows.get(), cols.get());
         let volatile_top = rows.saturating_sub(self.volatile.bottom_rows);
 
         let mut lines: Vec<String> = Vec::with_capacity(rows as usize);

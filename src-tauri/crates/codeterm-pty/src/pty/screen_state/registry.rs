@@ -98,11 +98,7 @@ impl ScreenState {
                 let Some(state) = entry.state.try_lock() else {
                     return serde_json::json!({"pty_id": id, "busy": true});
                 };
-                let geometry = state
-                    .parser
-                    .as_ref()
-                    .map(|parser| parser.screen().size())
-                    .map(|(rows, cols)| (rows.get(), cols.get()));
+                let geometry = state.parser.as_ref().map(|parser| parser.screen().size());
                 let upper_bound = geometry.map_or(0, |(rows, cols)| {
                     (usize::from(rows) * 2 + 500)
                         * usize::from(cols)

@@ -179,10 +179,6 @@ pub struct PtyScreen {
     content_hash: content_hash::ContentHash,
 }
 
-fn nz(value: u16) -> std::num::NonZeroU16 {
-    std::num::NonZeroU16::new(value).unwrap_or(std::num::NonZeroU16::MIN)
-}
-
 impl PtyScreen {
     fn mark_shell_ready_observed(&mut self) {
         self.shell_ready_generation = Some(self.pty_generation);
@@ -200,7 +196,7 @@ impl PtyScreen {
         }
         let parser = self
             .parser
-            .get_or_insert_with(|| vt100::Parser::new(nz(50), nz(120), 500));
+            .get_or_insert_with(|| vt100::Parser::new(50, 120, 500));
         parser.process(data);
         self.content_hash.invalidate();
         let screen = parser.screen().contents();
@@ -240,7 +236,6 @@ impl PtyScreen {
     }
 
     pub fn resize(&mut self, cols: u16, rows: u16) {
-        let (rows, cols) = (nz(rows), nz(cols));
         let parser = self
             .parser
             .get_or_insert_with(|| vt100::Parser::new(rows, cols, 500));
@@ -289,7 +284,7 @@ impl PtyScreen {
         let (rows, cols) = parser.screen().size();
         let defaults = vt100::Parser::new(rows, cols, 500);
         let reset = defaults.screen().input_mode_diff(parser.screen());
-        parser.process(reset.as_bytes());
+        parser.process(&reset);
         self.content_hash.invalidate();
         true
     }
@@ -312,12 +307,7 @@ impl PtyScreen {
             let screen = p.screen();
             let (rows, _cols) = screen.size();
             let (row, _col) = screen.cursor_position();
-            (
-                screen.alternate_screen(),
-                !screen.hide_cursor(),
-                row,
-                rows.get(),
-            )
+            (screen.alternate_screen(), !screen.hide_cursor(), row, rows)
         })
     }
 
@@ -325,7 +315,6 @@ impl PtyScreen {
         self.parser.as_ref().map(|parser| {
             let screen = parser.screen();
             let (rows, cols) = screen.size();
-            let (rows, cols) = (rows.get(), cols.get());
             let (cursor_row, _cursor_col) = screen.cursor_position();
             let inverse_cells = nonblank_inverse_cells(screen);
             let sole_nonblank_inverse_row = (inverse_cells.len() == 1).then(|| inverse_cells[0].0);
@@ -348,8 +337,8 @@ impl PtyScreen {
     pub fn get_screen_formatted(&self) -> Option<Vec<u8>> {
         self.parser.as_ref().map(|p| {
             let screen = p.screen();
-            let mut buf = screen.contents_formatted().into_bytes();
-            buf.extend_from_slice(screen.cursor_state_formatted().as_bytes());
+            let mut buf = screen.contents_formatted();
+            buf.extend_from_slice(&screen.cursor_state_formatted());
             buf
         })
     }
@@ -545,13 +534,15 @@ impl PtyScreen {
 /// Full-width text of every visible row in one pass. A single-row
 /// `contents_between` renders every row above it, so per-row calls are quadratic.
 fn visible_row_texts(screen: &vt100::Screen) -> Vec<String> {
-    let (_rows, cols) = screen.size();
-    screen.rows(0, cols.get()).collect()
+    let (rows, cols) = screen.size();
+    if cols == 0 {
+        return vec![String::new(); usize::from(rows)];
+    }
+    screen.rows(0, cols).collect()
 }
 
 fn nonblank_inverse_cells(screen: &vt100::Screen) -> Vec<(u16, u16)> {
     let (rows, cols) = screen.size();
-    let (rows, cols) = (rows.get(), cols.get());
     let mut inverse_cells = Vec::new();
     for row in 0..rows {
         for col in 0..cols {
@@ -576,7 +567,6 @@ fn hidden_inverse_caret_row(screen: &vt100::Screen, inverse_cells: &[(u16, u16)]
 
 fn last_nonblank_row(screen: &vt100::Screen) -> Option<u16> {
     let (rows, cols) = screen.size();
-    let (rows, cols) = (rows.get(), cols.get());
     (0..rows).rev().find(|row| {
         (0..cols).any(|col| {
             screen

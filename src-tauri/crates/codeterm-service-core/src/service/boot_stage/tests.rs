@@ -27,11 +27,7 @@ fn sleep_marker_survives_launch_and_failure_until_agent_ready() {
 /// An options block surfaced exactly as the live path surfaces it: the
 /// structural detector on the tab's own attributed grid. No vendor wording.
 fn blocking_prompt_from_screen() -> codeterm_types::pty::PendingPrompt {
-    let mut parser = vt100::Parser::new(
-        std::num::NonZeroU16::new(24).unwrap(),
-        std::num::NonZeroU16::new(80).unwrap(),
-        0,
-    );
+    let mut parser = vt100::Parser::new(24, 80, 0);
     for line in [
         "Select an option",
         "",
