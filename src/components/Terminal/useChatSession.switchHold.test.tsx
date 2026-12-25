@@ -100,18 +100,19 @@ describe("useChatSession minimal local-tab provider switch hold", () => {
       row("s1-u", "user", "old-question", 0, "source-s1"),
       row("s1-a", "assistant", "old-answer", 1, "source-s1"),
     ];
-    const targetRows = [row("t1-u", "user", "MID_SWITCH_MSG", 0, "target-s1")];
     const archivedRows = [
       row("arch:s1-u", "user", "old-question", 0, "source-s1"),
       row("arch:s1-a", "assistant", "old-answer", 1, "source-s1"),
     ];
 
+    let midSendId = "";
     let pendingResolve: ((res: ChatStartResult) => void) | null = null;
     __setInvokeForTest(async <T,>(command: string, args?: Record<string, unknown>) => {
       if (command === "chat_start") {
         const sid = (args?.agentSessionId as string | null) ?? null;
         if (sid === "source-s1") return snapshotResult("source-s1", "nonce-1", sourceRows) as T;
         if (sid === null) return await new Promise<ChatStartResult>((resolve) => { pendingResolve = resolve; }) as T;
+        const targetRows = [{ ...row("t1-u", "user", "MID_SWITCH_MSG", 0, "target-s1"), correlationId: midSendId }];
         return snapshotResult("target-s1", "nonce-2", targetRows, { archived: archivedRows }) as T;
       }
       if (command === "chat_send_status" || command === "chat_send_dismissals") return [] as T;
@@ -136,7 +137,7 @@ describe("useChatSession minimal local-tab provider switch hold", () => {
     expect(h.latest.enrichedMessages.map((r) => r.msg.id)).toEqual(["s1-u", "s1-a"]);
 
     // Mid-switch optimistic send is appended once.
-    await act(async () => { h.latest.addOptimistic("MID_SWITCH_MSG"); });
+    await act(async () => { midSendId = h.latest.addOptimistic("MID_SWITCH_MSG"); });
     expect(h.latest.enrichedMessages.map((r) => r.msg.content)).toEqual(["old-question", "old-answer", "MID_SWITCH_MSG"]);
 
     // First committed archived rows end the hold and show real rows without empty renders.
