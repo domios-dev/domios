@@ -169,7 +169,8 @@ fn unmerged_lane_mismatched_sha_reports_plain_head_mismatch_not_empty_merge_base
         assert!(err.reason.contains(given), "{}", err.reason);
         assert!(err.reason.contains(&lane_tip), "{}", err.reason);
         assert!(
-            err.reason.contains("Push the commit to your lane or report the lane tip"),
+            err.reason
+                .contains("Push the commit to your lane or report the lane tip"),
             "{}",
             err.reason
         );
@@ -182,7 +183,9 @@ fn short_sha_resolving_to_lane_tip_is_accepted_and_normalized() {
     let lane_tip = fixture.commit(&fixture.lane, "owned.txt", "lane work");
     let short = &lane_tip[..7];
 
-    let (_, reported, _) = fixture.report(short).expect("short lane tip SHA should pass");
+    let (_, reported, _) = fixture
+        .report(short)
+        .expect("short lane tip SHA should pass");
     assert_eq!(reported.as_deref(), Some(lane_tip.as_str()));
 }
 
@@ -221,5 +224,9 @@ fn integrated_lane_unknown_sha_reports_git_failure_with_status_and_detail() {
     let missing = "a".repeat(40);
     let err = fixture.report(&missing).unwrap_err();
     assert!(err.reason.contains("status"), "{}", err.reason);
-    assert!(!err.reason.trim_end().ends_with("failed:"), "{}", err.reason);
+    assert!(
+        !err.reason.trim_end().ends_with("failed:"),
+        "{}",
+        err.reason
+    );
 }

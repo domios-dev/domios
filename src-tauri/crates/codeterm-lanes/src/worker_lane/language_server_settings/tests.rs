@@ -194,7 +194,10 @@ fn repair_legacy_gitignore_restores_exact_domios_block_and_allows_merge() {
     )
     .unwrap();
     let ls = git_value(&lane.cwd, ["ls-files", "-v", "--", ".gitignore"]).unwrap();
-    assert!(!ls.starts_with("S "), "skip-worktree should be cleared: {ls}");
+    assert!(
+        !ls.starts_with("S "),
+        "skip-worktree should be cleared: {ls}"
+    );
     assert_eq!(
         std::fs::read_to_string(Path::new(&lane.cwd).join(".gitignore")).unwrap(),
         "node_modules/\n"
@@ -246,7 +249,10 @@ fn repair_legacy_gitignore_leaves_user_modified_gitignore_alone() {
         custom
     );
     let ls = git_value(&lane.cwd, ["ls-files", "-v", "--", ".gitignore"]).unwrap();
-    assert!(ls.starts_with("S "), "user-modified skip-worktree stays untouched");
+    assert!(
+        ls.starts_with("S "),
+        "user-modified skip-worktree stays untouched"
+    );
     lane.cleanup().unwrap();
 }
 
@@ -255,7 +261,11 @@ fn invalid_untracked_settings_refuse_configure() {
     let (_root, cwd) = fixture();
     commit(&cwd);
     let lane = provision_lane_for_test(&cwd, "invalid").unwrap();
-    std::fs::write(Path::new(&lane.cwd).join(".vscode/settings.json"), "invalid").unwrap();
+    std::fs::write(
+        Path::new(&lane.cwd).join(".vscode/settings.json"),
+        "invalid",
+    )
+    .unwrap();
     assert!(configure(&lane.cwd, &[]).is_err());
     lane.cleanup().unwrap();
 }

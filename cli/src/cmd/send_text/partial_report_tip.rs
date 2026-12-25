@@ -166,7 +166,15 @@ mod tests {
             json!({ "id": "worker1", "parent_tab_id": "orch1", "role": "worker" }),
             json!({ "id": "peer1", "role": "worker" }),
         ];
-        assert!(target_is_worker_orchestrator(&tabs, Some("worker1"), "orch1"));
-        assert!(!target_is_worker_orchestrator(&tabs, Some("worker1"), "peer1"));
+        assert!(target_is_worker_orchestrator(
+            &tabs,
+            Some("worker1"),
+            "orch1"
+        ));
+        assert!(!target_is_worker_orchestrator(
+            &tabs,
+            Some("worker1"),
+            "peer1"
+        ));
     }
 }

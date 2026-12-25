@@ -184,7 +184,11 @@ impl ServiceContext {
                 &wait,
                 now,
             );
-            self.log_system_notice("worker long wait".into(), Some(body.clone()), Some("warning"));
+            self.log_system_notice(
+                "worker long wait".into(),
+                Some(body.clone()),
+                Some("warning"),
+            );
             let result = self.gateway.submit(
                 self,
                 OutboundMessage {

@@ -49,8 +49,20 @@ fn extracts_oldest_blocked_item_only_from_active_checklist() {
         status: TabTodoChecklistStatus::Active,
         items: vec![
             item("open", 0, TabTodoState::Open, None, None),
-            item("later", 1, TabTodoState::Blocked, Some("second wait"), Some(500)),
-            item("earlier", 2, TabTodoState::Blocked, Some("gpu queue"), Some(200)),
+            item(
+                "later",
+                1,
+                TabTodoState::Blocked,
+                Some("second wait"),
+                Some(500),
+            ),
+            item(
+                "earlier",
+                2,
+                TabTodoState::Blocked,
+                Some("gpu queue"),
+                Some(200),
+            ),
         ],
     };
     let wait = declared_wait_from_checklist(&checklist).expect("declared wait");

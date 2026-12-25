@@ -14,11 +14,7 @@ use codeterm_plugin::agent_runtime::RuntimeContext;
 
 pub(super) const TEMP_AUTH_PENDING_REASON: &str = "access_temporary";
 
-pub(super) fn should_hold(
-    zero_write: bool,
-    active_turn: bool,
-    error: &DeliveryError,
-) -> bool {
+pub(super) fn should_hold(zero_write: bool, active_turn: bool, error: &DeliveryError) -> bool {
     zero_write && active_turn && transport::temporary_auth_refused_before_write(error)
 }
 
@@ -73,7 +69,8 @@ pub(super) fn hold_while_turn_active(
     context: &RuntimeContext,
     head: &UserSendRecord,
 ) -> Result<bool, String> {
-    if context.active_turn_id.is_none() || !head.input_provenance.work_origin().may_use_subscription()
+    if context.active_turn_id.is_none()
+        || !head.input_provenance.work_origin().may_use_subscription()
     {
         return Ok(false);
     }

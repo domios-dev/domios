@@ -309,8 +309,8 @@ fn sign_in_required_during_active_turn_refuses_immediately_and_is_not_held() {
 
     let msg = Messenger::from(MessageEnvelope::tab("Orchestrator", "orch-1"))
         .framed_delivery("opaque-signed-out");
-    let err = transport::send_envelope(&fixture.service, &tab, &msg, "tok-sign-in", None)
-        .unwrap_err();
+    let err =
+        transport::send_envelope(&fixture.service, &tab, &msg, "tok-sign-in", None).unwrap_err();
     assert!(err.contains("access_sign_in"), "{err}");
     assert!(fixture
         .service

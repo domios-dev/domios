@@ -980,12 +980,9 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
                 .user_payload_may_have_been_written(&record.send_id);
         let active_turn_for_hold =
             context.active_turn_id.is_some() || session.context.lock().active_turn_id.is_some();
-        let hold_temporary_auth = result
-            .as_ref()
-            .err()
-            .is_some_and(|error| {
-                temp_auth_hold::should_hold(zero_write, active_turn_for_hold, error)
-            });
+        let hold_temporary_auth = result.as_ref().err().is_some_and(|error| {
+            temp_auth_hold::should_hold(zero_write, active_turn_for_hold, error)
+        });
         let rejection = result
             .as_ref()
             .err()

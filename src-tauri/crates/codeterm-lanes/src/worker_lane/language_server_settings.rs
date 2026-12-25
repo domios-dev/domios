@@ -99,7 +99,10 @@ pub fn repair_legacy_gitignore(cwd: &str) -> Result<LegacyGitignoreRepair, Strin
     if !migrated.is_empty() {
         ensure_common_excludes(cwd, &migrated)?;
     }
-    super::run_git(cwd, ["update-index", "--no-skip-worktree", "--", ".gitignore"])?;
+    super::run_git(
+        cwd,
+        ["update-index", "--no-skip-worktree", "--", ".gitignore"],
+    )?;
     super::run_git(cwd, ["checkout", "--", ".gitignore"])?;
     log::info!(
         "[worker-lane] repaired legacy skip-worktree .gitignore in {cwd} (migrated {} exclude(s))",
@@ -176,8 +179,9 @@ fn ensure_common_excludes(cwd: &str, relatives: &[String]) -> Result<(), String>
     if let Err(error) = std::fs::rename(&tmp_path, &exclude_path) {
         // Fallback when another lane replaced exclude concurrently on Windows.
         let _ = std::fs::remove_file(&tmp_path);
-        std::fs::write(&exclude_path, updated.as_bytes())
-            .map_err(|write_err| format!("{}: {error}; fallback: {write_err}", exclude_path.display()))?;
+        std::fs::write(&exclude_path, updated.as_bytes()).map_err(|write_err| {
+            format!("{}: {error}; fallback: {write_err}", exclude_path.display())
+        })?;
     }
     Ok(())
 }

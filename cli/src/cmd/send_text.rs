@@ -745,8 +745,9 @@ pub fn handle_send_text(
     let my_tab = crate::nonempty_env("CODETERM_TAB_ID");
     let mut target_is_orchestrator = false;
     if !resolved_text.trim().is_empty() || !pad_attachments.0.is_empty() {
-        let (kind, is_orch) = partial_report_tip::probe_tab_target(client, &tab_id, my_tab.as_deref())
-            .unwrap_or_else(|error| crate::cmd::print::exit_with_cli_error(json, &error));
+        let (kind, is_orch) =
+            partial_report_tip::probe_tab_target(client, &tab_id, my_tab.as_deref())
+                .unwrap_or_else(|error| crate::cmd::print::exit_with_cli_error(json, &error));
         target_is_orchestrator = is_orch;
         if let SendEligibility::Refuse(msg) =
             decide_send_eligibility(kind, &resolved_text, require_agent, to_shell)

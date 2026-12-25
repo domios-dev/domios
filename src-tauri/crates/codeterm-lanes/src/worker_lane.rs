@@ -641,9 +641,7 @@ pub fn verify_worker_lane(
     }
     if worktree != repository {
         if let Err(error) = language_server_settings::repair_legacy_gitignore(worktree_path) {
-            log::warn!(
-                "[worker-lane] legacy .gitignore check failed for {worktree_path}: {error}"
-            );
+            log::warn!("[worker-lane] legacy .gitignore check failed for {worktree_path}: {error}");
         }
     }
     let repository_cwd = repository
