@@ -7393,7 +7393,7 @@
     "{machine} has kept its CPU at {percent}% for several minutes. Agents and builds run slowly.": "На {machine} процессор загружен на {percent}% уже несколько минут. Агенты и сборки работают медленно.",
     "{machine} has {available} of {total} memory available. Agents and builds may stall.": "На {machine} свободно {available} из {total} памяти. Агенты и сборки могут зависнуть.",
     "{machine} has {free} of {total} free on the disk with Domios data. Work fails once it is full.": "На {machine} свободно {free} из {total} на диске с данными Domios. Когда место закончится, работа прервётся.",
-    "{machine} is reconnecting": "{machine} переподключается",
+    "{machine} is offline. Your message stays here until it is back.": "{machine} не в сети. Сообщение останется здесь, пока компьютер не вернётся.",
     "{machine}'s membership expired": "Срок доступа {machine} истёк",
     "{measure} by day": "{measure} по дням",
     "{measure} by week": "{measure} по неделям",

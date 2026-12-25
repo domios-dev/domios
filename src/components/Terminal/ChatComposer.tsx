@@ -122,7 +122,7 @@ function ChatComposerImpl({
   sessionIntent,
   contextSlot = null,
   isActive = true,
-  sendUnavailableReason,
+  sendUnavailableReason, remoteOfflineNotice,
   queueItems,
   queueEditable = false,
 }: {
@@ -132,7 +132,7 @@ function ChatComposerImpl({
    *  When false, refocusComposer is a no-op — prevents background tabs
    *  from stealing focus after an async send completes. */
   isActive?: boolean;
-  sendUnavailableReason?: string | null;
+  sendUnavailableReason?: string | null; remoteOfflineNotice?: string | null;
   pendingPrompt: PendingPrompt | null;
   attachments: string[];
   addAttachments: (paths: string[]) => void;
@@ -588,7 +588,7 @@ function ChatComposerImpl({
   }
 
   async function send(extraAttachments: string[] = [], canonical?: string) {
-    if (!sendPolicy.allowed) return;
+    if (!sendPolicy.allowed || remoteOfflineNotice) return;
     const draft = buildDraft(extraAttachments, canonical);
     if (sendUnavailableReason) { if (draft) flagComposerError(sendUnavailableReason); return; }
     if (!draft) { openQuestion.submit(); return; }
@@ -801,7 +801,7 @@ function ChatComposerImpl({
     if (isActiveRef.current) void send([], dictationDraft.current());
   }, []);
   function sendFromComposer() {
-    if (!sendPolicy.allowed) return;
+    if (!sendPolicy.allowed || remoteOfflineNotice) return;
     if (sendUnavailableReason) {
       if (hasDraftContent) flagComposerError(sendUnavailableReason);
       return;
@@ -873,7 +873,8 @@ function ChatComposerImpl({
         {reply.reply && <ReplyQuote label={reply.reply.label} excerpt={reply.reply.excerpt} onRemove={() => { reply.clear(); refocusComposer(); }} />}
         {attachments.length > 0 && <ComposerBubbleRow attachments={attachments} onRemove={removeAttachment} />}
       </>}
-      cardFooter={(draftSaveHint || paste.notice) ? <>
+      cardFooter={(draftSaveHint || paste.notice || remoteOfflineNotice) ? <>
+        {remoteOfflineNotice && <span role="status" className="text-[11px] text-[var(--ct-muted-fg)]">{remoteOfflineNotice}</span>}
         {paste.notice && <span role="status" className="text-[11px] text-[var(--ct-muted-fg)]">{paste.notice}</span>}
         {draftSaveHint && <span role="note" data-testid="draft-save-hint" className="text-[11px] text-[var(--ct-muted-fg)]">
           Draft kept in memory — local save unavailable
@@ -1194,5 +1195,5 @@ export const ChatComposer = memo(ChatComposerImpl, (a, b) =>
   && a.queueItems === b.queueItems
   && a.queueEditable === b.queueEditable
   && a.isActive === b.isActive
-  && a.sendUnavailableReason === b.sendUnavailableReason
+  && a.sendUnavailableReason === b.sendUnavailableReason && a.remoteOfflineNotice === b.remoteOfflineNotice
 );

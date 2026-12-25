@@ -24,6 +24,7 @@ import { transientChatRows, TransientTabChatContext, useTransientChatSend } from
 import { useSessionIntent } from "./useComposerPresentation";
 import { ChatTranscriptNotices, isClosedChatReadOnly } from "./ChatTranscriptNotices";
 import { useRemoteChatNotice } from "./useRemoteChatNotice";
+import { remoteViewerOfflineNotice } from "./remoteViewerStatus";
 import { RuntimeLoginActions, runtimeSignInRequired } from "./RuntimeLoginActions";
 import { RecoveryContext, RecoveryDock, RecoveryScope } from "./recovery/RecoveryScope";
 import { ChatTabRecovery } from "./ChatTabRecovery";
@@ -998,7 +999,7 @@ function TabSessionChatBody({
                 handlePasteEvent={pasteIntoComposer} inlineAttachmentSink={inlineSinkRef} pluginError={composerPluginError} sessionIntent={sessionIntent}
                 contextSlot={contextSlot} queueItems={sendFeedback.items} queueEditable={queueEditable} onWillSendMessage={willSendMessage}
                 addOptimistic={addOptimistic} updateOptimistic={updateOptimistic} observeChatSendStatus={observeChatSendStatus}
-                showComposerError={showComposerError} onSendAccepted={composerErrorNotice.sent} accountRecheckKey={accountRecheckKey} sendUnavailableReason={composerUnavailableReason} />
+                showComposerError={showComposerError} onSendAccepted={composerErrorNotice.sent} accountRecheckKey={accountRecheckKey} sendUnavailableReason={composerUnavailableReason} remoteOfflineNotice={remoteViewerOfflineNotice(remoteChat.connectionState, remoteChat.machine)} />
             </ComposerToolbarProvider>}
           </>
         )}
@@ -1008,7 +1009,7 @@ function TabSessionChatBody({
     handleStopAgent, inputStatus, pendingThreadRevertTurn, runThreadHistory, conciergeHint, toolbarLabel, toolbarOnStop, questionOpen, queuedSendCount,
     ptyComposerPlaceholder, signInState, isActive, pendingPrompt, awaitingFirstRunChoice, dockPrompt, readOnly, answerDocked, attachments, addAttachments,
     removeAttachment, clearAttachments, pasteIntoComposer, inlineSinkRef, composerPluginError, sessionIntent, contextSlot, willSendMessage,
-    addOptimistic, updateOptimistic, observeChatSendStatus, showComposerError, composerErrorNotice, accountRecheckKey, composerUnavailableReason]);
+    addOptimistic, updateOptimistic, observeChatSendStatus, showComposerError, composerErrorNotice, accountRecheckKey, composerUnavailableReason, remoteChat.connectionState, remoteChat.machine]);
   return (
     <ChatHighlightBudgetProvider>
     <ChildTranscriptScope tabId={tabId} authority={childTranscriptAuthority}>
