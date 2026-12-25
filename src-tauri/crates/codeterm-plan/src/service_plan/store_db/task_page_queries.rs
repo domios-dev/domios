@@ -42,6 +42,7 @@ struct TaskBoardRow {
     historical_executor: Option<PlanTaskHistoricalExecutor>,
     competition_badge: Option<PlanTaskCompetitionBadge>,
     loop_badge: Option<PlanTaskLoopBadge>,
+    waiting_for_orchestrator_since: Option<u64>,
 }
 
 impl TaskBoardRow {
@@ -70,6 +71,7 @@ impl TaskBoardRow {
             historical_executor: self.historical_executor,
             competition_badge: self.competition_badge,
             loop_badge: self.loop_badge,
+            waiting_for_orchestrator_since: self.waiting_for_orchestrator_since,
             lane: PlanTaskBoardLane {
                 tab_id: self.lane_tab_id,
                 branch: self.lane_branch,
@@ -704,7 +706,13 @@ fn load_column(
                       FROM plan_task_milestones AS milestone
                       WHERE milestone.plan_id = plan_tasks.plan_id
                         AND milestone.task_id = plan_tasks.task_id), 0)
-        )
+        ),
+        CASE WHEN status = 'in_progress'
+                  AND CAST(json_extract(row_json, '$.waiting_for_orchestrator_since') AS INTEGER) > 0
+                  AND CAST(json_extract(row_json, '$.waiting_for_orchestrator_since') AS INTEGER)
+                      >= coalesce(CAST(json_extract(row_json, '$.status_changed_at') AS INTEGER), 0)
+             THEN CAST(json_extract(row_json, '$.waiting_for_orchestrator_since') AS INTEGER)
+             ELSE NULL END
         FROM plan_tasks WHERE plan_id = ?1 AND ";
     let created_at_expr = "coalesce(CAST(json_extract(row_json, '$.created_at') AS INTEGER), 0)";
     let cursor = if after.is_some() {
@@ -775,6 +783,10 @@ fn load_column(
             .unwrap_or_default();
         let qa_queue_position = column::<i64>(row, 31).map_err(db_error)?.max(0) as u64;
         let activity_at = column::<i64>(row, 32).map_err(db_error)?.max(0) as u64;
+        let waiting_for_orchestrator_since = column::<Option<i64>>(row, 33)
+            .map_err(db_error)?
+            .filter(|value| *value > 0)
+            .map(|value| value as u64);
         let competition_badge = competition_badge(
             competition_enabled,
             competition_attempts,
@@ -820,6 +832,7 @@ fn load_column(
             historical_executor,
             competition_badge,
             loop_badge,
+            waiting_for_orchestrator_since,
         })
     };
     let mut rows = match after {

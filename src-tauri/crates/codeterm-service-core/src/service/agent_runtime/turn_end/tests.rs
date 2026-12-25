@@ -5,6 +5,7 @@ fn idle() -> TurnEndFacts {
         provider_alive: true,
         ended_normally: true,
         background_work: false,
+        declared_wait: false,
         messaged_parent: false,
         question_pending: false,
         stop: None,
@@ -21,6 +22,10 @@ fn alive_worker_with_a_reason_to_be_quiet_is_silent() {
     for facts in [
         TurnEndFacts {
             background_work: true,
+            ..idle()
+        },
+        TurnEndFacts {
+            declared_wait: true,
             ..idle()
         },
         TurnEndFacts {

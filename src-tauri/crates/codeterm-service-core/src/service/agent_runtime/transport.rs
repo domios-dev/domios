@@ -35,6 +35,16 @@ pub(super) fn auth_refused_before_write(error: &DeliveryError) -> bool {
         if detail.starts_with(super::login::AUTH_REFUSED_BEFORE_WRITE))
 }
 
+pub(crate) fn temporary_auth_refused_before_write(error: &DeliveryError) -> bool {
+    matches!(
+        error,
+        DeliveryError::TabBusyRefused { detail, .. }
+            if detail
+                .strip_prefix(super::login::AUTH_REFUSED_BEFORE_WRITE)
+                .is_some_and(|rest| rest.starts_with("access_temporary:"))
+    )
+}
+
 pub(super) fn before_write(tab: &str, error: RuntimeFailure) -> DeliveryError {
     DeliveryError::TabBusyRefused {
         tab: tab.into(),

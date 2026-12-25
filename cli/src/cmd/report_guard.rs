@@ -449,15 +449,19 @@ fn enrich_ready_report_in_scope_with_candidate(
         return Ok((branch, sha, changed_files, None));
     };
     let metadata = inspection.metadata;
-    if let (Some(given), Some(head)) = (sha.as_deref(), metadata.sha.as_deref()) {
+    let mut normalized_sha = sha;
+    if let (Some(given), Some(head)) = (normalized_sha.as_deref(), metadata.sha.as_deref()) {
         let resolved_given = resolve_commit(cwd, given);
         if report_sha_mismatches_head(resolved_given.as_deref(), head, scope.recorded_checkout) {
             return Err(ReportRefusal {
                 reason: format!(
-                    "readiness report refused: provided --sha {given} does not match HEAD {head}."
+                    "readiness report refused: provided --sha {given} does not match HEAD {head}. Push the commit to your lane or report the lane tip {head}."
                 ),
                 dirty_files: Vec::new(),
             });
+        }
+        if resolved_given.as_deref() == Some(head) {
+            normalized_sha = Some(head.to_string());
         }
     }
     if let (Some(ref given), Some(ref head)) = (branch.as_deref(), metadata.branch.as_deref()) {
@@ -471,7 +475,9 @@ fn enrich_ready_report_in_scope_with_candidate(
         }
     }
     if !acknowledge_dirty {
-        let owned_sha = sha.as_deref().and_then(|given| resolve_commit(cwd, given));
+        let owned_sha = normalized_sha
+            .as_deref()
+            .and_then(|given| resolve_commit(cwd, given));
         if let Some(dirty) = load_lane_dirty(cwd, inspection.base.as_deref(), owned_sha.as_deref())?
         {
             return Err(readiness_dirty_error(dirty, scope.canonical_writer));
@@ -479,7 +485,7 @@ fn enrich_ready_report_in_scope_with_candidate(
     }
     Ok((
         branch.or(metadata.branch),
-        sha.or(metadata.sha),
+        normalized_sha.or(metadata.sha),
         changed_files.or(metadata.changed_files),
         inspection.base,
     ))

@@ -276,6 +276,12 @@ async fn prepare_send_authority(
         return Ok(None);
     };
     if context.active_turn_id.is_some() {
+        if let Some(changed) = account_changed(session) {
+            return Err(changed);
+        }
+        if signed_out || session.login.lock().lost_subscription_scope.is_some() {
+            return Err(subscription_login_required());
+        }
         return Err(temporary(session, &scope));
     }
     verify_probe_target(svc, session, process, context, finishing_login)?;
