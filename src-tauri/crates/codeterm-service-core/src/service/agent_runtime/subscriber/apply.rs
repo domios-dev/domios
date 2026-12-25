@@ -131,6 +131,19 @@ async fn publish_with_origin(
                     .or_else(|| project_reply_item(&maps, reply_claim?, &event.event, &runtime))
             })
             .flatten();
+        if matches!(origin, PublishOrigin::TurnReply { settles: false, .. })
+            && matches!(
+                &runtime,
+                RuntimeEvent::TurnUpdated {
+                    thread_id,
+                    state: RuntimeTurnState::Idle,
+                    ..
+                } if context.thread_id.as_ref() == Some(thread_id)
+            )
+        {
+            // A non-settling submit reply cannot end the running turn or consume its completion.
+            continue;
+        }
         if !super::turn_lifecycle::prepare(svc, session, at, &mut runtime) {
             continue;
         }

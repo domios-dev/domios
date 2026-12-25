@@ -368,7 +368,8 @@ fn runtime_turn_completion_and_kpi_ingest_keep_turn_clock_empty_preserve_unit_an
         1_789_000_006_300,
     );
 
-    // Non-settling steered reply must not count as a completed round.
+    // Non-settling steered reply must leave the running turn active and uncounted;
+    // when the turn later settles for real, it counts once.
     crate::service::agent_runtime::turn_requests::tests::insert_pending_for_test(
         &session,
         context.clone(),
@@ -396,6 +397,24 @@ fn runtime_turn_completion_and_kpi_ingest_keep_turn_clock_empty_preserve_unit_an
     ))
     .unwrap();
     session.turn_requests.lock().remove("send-steer");
+    {
+        let mux = fixture.service.mux.read();
+        let state = mux
+            .get_tab(&tab)
+            .unwrap()
+            .agent_runtime_state
+            .as_ref()
+            .unwrap();
+        assert_eq!(
+            state[crate::service::unit_hint::ROUNDS_KEY].as_u64(),
+            Some(1),
+            "non-settling steered Idle must not increment rounds"
+        );
+    }
+    publish(
+        turn_event("turn-steer", RuntimeTurnState::Idle, None),
+        1_789_000_006_800,
+    );
 
     // Stopped (interrupted) turn and compaction turns must not increment rounds.
     publish(
@@ -471,8 +490,8 @@ fn runtime_turn_completion_and_kpi_ingest_keep_turn_clock_empty_preserve_unit_an
         );
         assert_eq!(
             state[crate::service::unit_hint::ROUNDS_KEY].as_u64(),
-            Some(1),
-            "only the single live completed turn 2 must increment rounds"
+            Some(2),
+            "only live completed turns (turn-2 and settled turn-steer) must increment rounds"
         );
     }
 
@@ -495,8 +514,8 @@ fn runtime_turn_completion_and_kpi_ingest_keep_turn_clock_empty_preserve_unit_an
             .expect("published runtime state after turn 3");
         assert_eq!(
             state[crate::service::unit_hint::ROUNDS_KEY].as_u64(),
-            Some(2),
-            "subsequent live completed turn must increment rounds to 2"
+            Some(3),
+            "subsequent live completed turn must increment rounds to 3"
         );
     }
 
@@ -530,7 +549,7 @@ fn runtime_turn_completion_and_kpi_ingest_keep_turn_clock_empty_preserve_unit_an
         assert_eq!(state["kpi_work_unit_id"].as_str(), Some(unit_id.as_str()));
         assert_eq!(
             state[crate::service::unit_hint::ROUNDS_KEY].as_u64(),
-            Some(2)
+            Some(3)
         );
     }
     {
@@ -544,4 +563,123 @@ fn runtime_turn_completion_and_kpi_ingest_keep_turn_clock_empty_preserve_unit_an
         .sleep_tab(&tab)
         .expect("idle runtime tab must still allow sleep after restart");
     assert!(slept_after_restart.frozen);
+}
+
+#[test]
+fn non_settling_turn_reply_idle_never_ends_running_turn_or_swallows_real_completion() {
+    let directory = tempfile::tempdir().unwrap();
+    let transcript = directory.path().join("rollout.jsonl");
+    std::fs::write(&transcript, "").unwrap();
+    let source = format!(
+        "module.exports = {{ usageAccounting() {{ return 'transcript'; }}, parseUsageRecord() {{ return null; }}, usageSources() {{ return [{{path:{}}}]; }} }};",
+        serde_json::to_string(&transcript).unwrap()
+    );
+    let (mut fixture, tab, _peer, _cleanup) = runtime_fixture_with(&source);
+    let ledger = Arc::new(KpiLedger::open(directory.path()).unwrap());
+    fixture.service.kpi = KpiRecorder::with_ledger(ledger);
+    {
+        let mut mux = fixture.service.mux.write();
+        let target = mux.get_tab_mut(&tab).unwrap();
+        target.role = None;
+        target.pty_id = None;
+        target.cwd = Some(directory.path().display().to_string());
+    }
+    let session = engine::for_tab(&tab).unwrap();
+    let context = session.context.lock().clone();
+    let thread = context.thread_id.clone().unwrap();
+    let turn_event = |turn_id: &str, state| AgentRuntimeEvent::TurnState {
+        thread_id: thread.clone(),
+        turn_id: Some(turn_id.into()),
+        parent_thread_id: None,
+        state,
+        detail: None,
+        status_line: None,
+        started_at: None,
+        completed_at: None,
+    };
+
+    let _ = fixture.service.kpi_attribution(&tab).unwrap();
+
+    crate::async_runtime::block_on(publish_events(
+        &fixture.service,
+        &session,
+        context.epoch,
+        vec![turn_event("turn-live", RuntimeTurnState::Working)],
+        1_789_000_020_000,
+    ))
+    .unwrap();
+    crate::service::agent_runtime::turn_requests::tests::insert_pending_for_test(
+        &session,
+        context.clone(),
+        "send-steer",
+        "turn-live",
+    );
+    let steered = session
+        .turn_requests
+        .lock()
+        .get("send-steer")
+        .cloned()
+        .unwrap();
+
+    // Non-settling reply carrying Idle must leave the live turn running and uncompleted.
+    crate::async_runtime::block_on(publish_turn_reply(
+        &fixture.service,
+        &session,
+        context.epoch,
+        &steered,
+        false,
+        vec![turn_event("turn-live", RuntimeTurnState::Idle)],
+        1_789_000_020_500,
+    ))
+    .unwrap();
+    session.turn_requests.lock().remove("send-steer");
+
+    assert!(session.state.lock().active_turn_started_at_ms.is_some());
+    assert_eq!(
+        session.context.lock().active_turn_id.as_deref(),
+        Some("turn-live")
+    );
+    assert!(!session.completions.lock().contains(&thread, "turn-live"));
+    {
+        let mux = fixture.service.mux.read();
+        let target = mux.get_tab(&tab).unwrap();
+        assert_eq!(
+            target.agent_state.as_ref().map(|state| state.state),
+            Some(codeterm_types::pty::TimelineState::Working)
+        );
+        let state = target.agent_runtime_state.as_ref().unwrap();
+        assert!(state["active_turn_started_at_ms"].is_u64());
+        assert_eq!(
+            state[crate::service::unit_hint::ROUNDS_KEY].as_u64(),
+            Some(0)
+        );
+    }
+
+    // When the real Idle arrives later, the turn completes normally and counts once.
+    crate::async_runtime::block_on(publish_events(
+        &fixture.service,
+        &session,
+        context.epoch,
+        vec![turn_event("turn-live", RuntimeTurnState::Idle)],
+        1_789_000_021_000,
+    ))
+    .unwrap();
+
+    assert!(session.state.lock().active_turn_started_at_ms.is_none());
+    assert!(session.context.lock().active_turn_id.is_none());
+    assert!(session.completions.lock().contains(&thread, "turn-live"));
+    {
+        let mux = fixture.service.mux.read();
+        let target = mux.get_tab(&tab).unwrap();
+        assert_eq!(
+            target.agent_state.as_ref().map(|state| state.state),
+            Some(codeterm_types::pty::TimelineState::Idle)
+        );
+        let state = target.agent_runtime_state.as_ref().unwrap();
+        assert!(state["active_turn_started_at_ms"].is_null());
+        assert_eq!(
+            state[crate::service::unit_hint::ROUNDS_KEY].as_u64(),
+            Some(1)
+        );
+    }
 }
