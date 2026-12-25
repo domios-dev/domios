@@ -180,17 +180,17 @@ export function NeighborPermissionsEditor({ neighbor, name, permission, pending,
     </FormRow>
     <SwitchTile label={t("Show interactive content from {name}", { name })} hint={t("Runs their html and diagrams. Only for people you trust.")}
       checked={draft?.allow_interactive_content === true} onChange={allow_interactive_content => { if (draft && !saving) edit({ allow_interactive_content }); }} />
-    {PERMISSION_WORKSPACES && draft && <ChoiceMenu label={t("Workspaces")} menuLabel={t("Workspaces")} every={t("None")} countForms={["{count} workspace", "{count} workspaces"]} chooseHeader={t("Choose one or more workspaces")} disabled={saving}
+    {PERMISSION_WORKSPACES && draft && <ChoiceMenu label={t("Workspaces")} groupLabel={t("Workspaces")} menuLabel={t("Workspaces")} every={t("None")} countForms={["{count} workspace", "{count} workspaces"]} chooseHeader={t("Choose one or more workspaces")} disabled={saving}
       options={workspaceOptions} chosen={draft.workspaces ?? []} onChange={chosen => edit({ workspaces: chosen.length > 0 ? chosen : null })} />}
     </SettingsSection>
     <SettingsSection title={t("Memory")}>
-    <ChoiceMenu label={t("Read")} icon={<BookOpen size={14} aria-hidden="true" />} hint={t("Read information from these memory areas.")}
+    <ChoiceMenu label={t("Read")} groupLabel={t("Read areas")} icon={<BookOpen size={14} aria-hidden="true" />} hint={t("Read information from these memory areas.")}
       menuLabel={t("Memory areas")} every={t("All areas")} countForms={["{count} area", "{count} areas"]} chooseHeader={t("Choose one or more areas")} disabled={!draft || saving || draft.allow_memory === false}
       toggle={<LiquidToggle aria-label="Read my memory" checked={draft !== null && draft.allow_memory !== false}
         disabled={!draft || saving} onCheckedChange={allow_memory => edit({ allow_memory })} />}
       options={[...new Set([...(areas ?? []), ...(draft?.memory_areas ?? [])])].sort((a, b) => a.localeCompare(b)).map(area => ({ value: area, label: area }))}
       chosen={draft?.memory_areas ?? []} onChange={chosen => edit({ memory_areas: chosen.length > 0 ? chosen : null })} />
-    {draft && <ChoiceMenu label={t("Write")} icon={<Pencil size={14} aria-hidden="true" />} hint={access === "full" ? t("Save facts, notes and skills. Select areas to narrow Full access; no selection allows all current areas. Secrets are never shared.") : t("Save facts and notes only in these areas. Off until an area is selected.")}
+    {draft && <ChoiceMenu label={t("Write")} groupLabel={t("Write areas")} icon={<Pencil size={14} aria-hidden="true" />} hint={access === "full" ? t("Save facts, notes and skills. Select areas to narrow Full access; no selection allows all current areas. Secrets are never shared.") : t("Save facts and notes only in these areas. Off until an area is selected.")}
       menuLabel={t("Memory write areas")} every={access === "full" ? t("All current areas") : t("Off")} countForms={["{count} area", "{count} areas"]} chooseHeader={t("Choose one or more areas")} disabled={saving}
       options={(areas ?? []).map(area => ({ value: area, label: area }))} chosen={draft.memory_write_areas ?? []}
       onChange={memory_write_areas => edit({ memory_write_areas })} />}
@@ -327,14 +327,14 @@ function areaChipLabel(label: string) {
   return label.length > 28 ? `${label.slice(0, 13)}…${label.slice(-12)}` : label;
 }
 
-function ChoiceMenu({ label, menuLabel, every, countForms, chooseHeader, options, chosen, disabled, onChange, icon, hint, toggle }: {
-  label: string; menuLabel: string; every: string; countForms: readonly [string, string]; chooseHeader: string; options: { value: string; label: string }[];
+function ChoiceMenu({ label, groupLabel, menuLabel, every, countForms, chooseHeader, options, chosen, disabled, onChange, icon, hint, toggle }: {
+  label: string; groupLabel: string; menuLabel: string; every: string; countForms: readonly [string, string]; chooseHeader: string; options: { value: string; label: string }[];
   chosen: string[]; disabled: boolean; onChange: (chosen: string[]) => void;
   icon?: ReactNode; hint?: string; toggle?: ReactNode;
 }) {
   const names = chosen.map(value => options.find(option => option.value === value)?.label ?? value);
   const summary = chosen.length === 0 ? every : chosen.length === 1 ? names[0] : tp(countForms[0], countForms[1], chosen.length);
-  return <div className="neighbor-areas" role="group" aria-label={menuLabel}>
+  return <div className="neighbor-areas" role="group" aria-label={groupLabel}>
     <div className="min-w-0">
       <span className="neighbor-permissions__label flex items-center gap-2">{icon}{label}</span>
       {hint && <p className="neighbor-note mt-1">{hint}</p>}

@@ -1049,9 +1049,7 @@ fn reserve_switch_launch_publishes_target_binding_nonce_and_archives_before_targ
     assert!(published["agent_session_id"].is_null());
     assert_eq!(published["agent_booting"], serde_json::json!(true));
     assert_eq!(
-        published["context_epoch_archives"]
-            .as_array()
-            .map(Vec::len),
+        published["context_epoch_archives"].as_array().map(Vec::len),
         Some(1)
     );
 }

@@ -924,3 +924,169 @@ async fn replay_records_restored_row_ordinal_only_when_history_has_rows() {
     assert_eq!(replay.rows, 0);
     assert_eq!(echo_session.context.lock().restored_row_ordinal, Some(1));
 }
+
+#[test]
+fn restored_idle_history_clears_lingering_turn_start_without_clearing_live_turns() {
+    let (fixture, tab, _peer, _cleanup) =
+        crate::service::agent_runtime::engine::test_support::runtime_fixture_with(
+            "module.exports = {};",
+        );
+    let session = crate::service::agent_runtime::engine::for_tab(&tab).unwrap();
+    let thread = session.context.lock().thread_id.clone().unwrap();
+    let epoch = session.context.lock().epoch;
+    {
+        let mut mux = fixture.service.mux.write();
+        mux.get_tab_mut(&tab).unwrap().agent_state = None;
+    }
+    session.state.lock().restore_timing(Some(
+        &json!({"epoch": epoch, "active_turn_started_at_ms": 1_700_000_000_000u64}),
+    ));
+    let process = session.process.lock().clone().unwrap();
+    let mut port = RpcPort {
+        svc: fixture.service.clone(),
+        session: session.clone(),
+        process,
+        tab: tab.clone(),
+        thread: thread.clone(),
+        reader: false,
+    };
+    port.restored_state(RuntimeTurnState::Idle);
+    assert!(session.state.lock().active_turn_started_at_ms.is_none());
+    assert_eq!(
+        fixture
+            .service
+            .mux
+            .read()
+            .get_tab(&tab)
+            .unwrap()
+            .agent_state
+            .as_ref()
+            .map(|live| live.state),
+        Some(codeterm_types::pty::TimelineState::Idle)
+    );
+}
+
+#[test]
+fn restored_idle_history_preserves_submitted_request_fresh_turn_and_unsettled_resume() {
+    let (fixture, tab, _peer, _cleanup) =
+        crate::service::agent_runtime::engine::test_support::runtime_fixture_with(
+            "module.exports = {};",
+        );
+    let session = crate::service::agent_runtime::engine::for_tab(&tab).unwrap();
+    let context = session.context.lock().clone();
+    let thread = context.thread_id.clone().unwrap();
+    let process = session.process.lock().clone().unwrap();
+
+    // 1. In-flight turn request submitted before active_turn_id arrives keeps the mark.
+    {
+        let mut mux = fixture.service.mux.write();
+        mux.get_tab_mut(&tab).unwrap().agent_state = None;
+    }
+    session.state.lock().restore_timing(Some(&json!({
+        "epoch": context.epoch,
+        "active_turn_started_at_ms": 1_700_000_001_000u64
+    })));
+    crate::service::agent_runtime::turn_requests::tests::insert_pending_for_test(
+        &session,
+        context.clone(),
+        "send-in-flight",
+        "turn-pending",
+    );
+    let mut port = RpcPort {
+        svc: fixture.service.clone(),
+        session: session.clone(),
+        process: process.clone(),
+        tab: tab.clone(),
+        thread: thread.clone(),
+        reader: false,
+    };
+    port.restored_state(RuntimeTurnState::Idle);
+    assert_eq!(
+        session.state.lock().active_turn_started_at_ms,
+        Some(1_700_000_001_000u64),
+        "in-flight turn_requests entry must block clearing"
+    );
+    session.turn_requests.lock().clear();
+
+    // 2. Unsettled turn_resume in flight on the tab keeps the mark.
+    {
+        let mut mux = fixture.service.mux.write();
+        let target = mux.get_tab_mut(&tab).unwrap();
+        target.agent_state = None;
+        crate::multiplexer::types::observe_turn(
+            &mut target.turn_resume,
+            Some(&thread),
+            "prior-start",
+        );
+    }
+    port.restored_state(RuntimeTurnState::Idle);
+    assert_eq!(
+        session.state.lock().active_turn_started_at_ms,
+        Some(1_700_000_001_000u64),
+        "unsettled turn_resume must block clearing"
+    );
+    fixture
+        .service
+        .mux
+        .write()
+        .get_tab_mut(&tab)
+        .unwrap()
+        .turn_resume = None;
+
+    // 3. Interleaved turn submission & fresh working() start serialized under context -> turn_requests -> state.
+    let restored_ts = 1_700_000_002_000u64;
+    let fresh_ts = 1_700_000_009_000u64;
+    session.state.lock().restore_timing(Some(&json!({
+        "epoch": context.epoch,
+        "active_turn_started_at_ms": restored_ts
+    })));
+    let held = std::sync::Arc::new(std::sync::Barrier::new(2));
+    let session_for_clear = session.clone();
+    let thread_for_clear = thread.clone();
+    let nonce_for_clear = context.binding_nonce.clone();
+    let epoch = context.epoch;
+    let held_for_clear = held.clone();
+    let clearer = std::thread::spawn(move || {
+        held_for_clear.wait();
+        clear_restored_turn_start_if_idle(
+            &session_for_clear,
+            &thread_for_clear,
+            &nonce_for_clear,
+            epoch,
+        )
+    });
+    {
+        // Hold session.context before letting clearer attempt the check, then record a
+        // fresh live turn start (still with active_turn_id == None) and release.
+        let _ctx = session.context.lock();
+        held.wait();
+        session.state.lock().working(false, fresh_ts, None);
+    }
+    let cleared = clearer.join().unwrap();
+    assert!(
+        !cleared,
+        "fresh turn start must never be cleared as restored"
+    );
+    assert_eq!(
+        session.state.lock().active_turn_started_at_ms,
+        Some(fresh_ts)
+    );
+
+    // 4. Even if active_turn_started_at_ms was replaced with the exact same timestamp by working(),
+    // restored_active_turn_started_at_ms was cleared so restored_state cannot drop it.
+    session.state.lock().restore_timing(Some(&json!({
+        "epoch": context.epoch,
+        "active_turn_started_at_ms": restored_ts
+    })));
+    session.state.lock().working(false, restored_ts, None);
+    assert!(!clear_restored_turn_start_if_idle(
+        &session,
+        &thread,
+        &context.binding_nonce,
+        context.epoch,
+    ));
+    assert_eq!(
+        session.state.lock().active_turn_started_at_ms,
+        Some(restored_ts)
+    );
+}

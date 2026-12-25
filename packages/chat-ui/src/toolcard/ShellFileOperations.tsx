@@ -21,6 +21,17 @@ function ReplacementPreview({ operation, identity }: { operation: Operation; ide
       ? t("Append preview")
       : t("Write preview");
   const filename = operation.path?.split(/[\\/]/).pop() || operation.path;
+  const toggleAriaLabel = replacement
+    ? open
+      ? t("Hide replacement preview for {filename}", { filename: filename ?? "" })
+      : t("Show replacement preview for {filename}", { filename: filename ?? "" })
+    : operation.action === "append"
+      ? open
+        ? t("Hide append preview for {filename}", { filename: filename ?? "" })
+        : t("Show append preview for {filename}", { filename: filename ?? "" })
+      : open
+        ? t("Hide write preview for {filename}", { filename: filename ?? "" })
+        : t("Show write preview for {filename}", { filename: filename ?? "" });
   const toggle = () => {
     const next = !open;
     if (identity.length <= 2_048) {
@@ -33,9 +44,7 @@ function ReplacementPreview({ operation, identity }: { operation: Operation; ide
     <div className="ct-reader-row flex min-w-0 items-center gap-1.5">
     <FloatingTooltip content={operation.path} focusable={false} className="block min-w-0 flex-1">
       <button type="button" aria-expanded={open} aria-controls={regionId}
-        aria-label={open
-          ? t("Hide {kind} for {filename}", { kind: previewLabel, filename: filename ?? "" })
-          : t("Show {kind} for {filename}", { kind: previewLabel, filename: filename ?? "" })}
+        aria-label={toggleAriaLabel}
         className="flex w-full min-w-0 items-center gap-1.5 text-left"
         onClick={toggle}>
         <FileDiff size={14} aria-hidden className="shrink-0" />

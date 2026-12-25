@@ -315,7 +315,7 @@ it.each([
   expect(remove.disabled).toBe(false);
   expect(remove.getAttribute("aria-disabled")).toBe("true");
   expect(document.getElementById(remove.getAttribute("aria-describedby")!)?.textContent)
-    .toBe(tabs === 1 ? "1 tab still uses it. Close them first." : "2 tabs still use it. Close them first.");
+    .toBe(tabs === 1 ? "1 tab still uses it. Close it first." : "2 tabs still use it. Close them first.");
   remove.focus();
   expect(document.activeElement).toBe(remove);
   await act(async () => {

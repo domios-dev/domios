@@ -52,13 +52,15 @@ export const DISPLAY_FIELD_NAMES = new Set([
 ]);
 
 const DISPLAY_FN_NAME_RE =
-  /(?:Label|Title|Caption|Summary|Hint|Description|Desc|Message|Copy|Notice|Tooltip|Placeholder|Subtitle|Heading|Badge|BlockedReason|Descriptor|Outcome|AriaLabel)s?$/;
+  /(?:Label|Title|Caption|Summary|Hint|Description|Desc|Message|Copy|Notice|Tooltip|Placeholder|Subtitle|Heading|Badge|BlockedReason|Descriptor|Outcome|AriaLabel|StatusLine|OutcomeLine|DetailLine|ScheduleLine|RefusalText|AnswerError|MissingText)s?$/;
+
+const DISPLAY_PROSE_FN_NAME_RE = /(?:Line|Reason)s?$/;
 
 const DISPLAY_LOCAL_VAR_RE =
   /^[a-z][a-zA-Z0-9]*(?:Label|Title|Caption|Summary|Hint|Detail|Copy|Notice|Tooltip|Placeholder|Subtitle|Heading)$/;
 
 const DISPLAY_CONST_NAME_RE =
-  /(?:^|_)(?:LABEL|LABELS|TITLE|TITLES|COPY|MESSAGE|MESSAGES|DESCRIPTION|DESCRIPTIONS|HINT|HINTS|CAPTION|CAPTIONS|PLACEHOLDER|SUMMARY|TOOLTIP)$/;
+  /(?:^|_)(?:LABEL|LABELS|TITLE|TITLES|COPY|MESSAGE|MESSAGES|DESCRIPTION|DESCRIPTIONS|HINT|HINTS|CAPTION|CAPTIONS|PLACEHOLDER|SUMMARY|TOOLTIP|TEXT|TEXTS|FALLBACK|REFUSALS)$/;
 
 const VIEW_MODEL_FILE_RE = /(?:Model|Presentation|Labels|Copy|ViewState|State)\.(?:ts|tsx)$/;
 
@@ -798,7 +800,7 @@ export function auditDisplayStrings(files, repoRoot) {
         // Check arrow function concise body directly for display-returning helpers
         if (node.type === "ArrowFunctionExpression" && node.body?.type !== "BlockStatement") {
           const isDisplayFn = DISPLAY_FN_NAME_RE.test(name);
-          if (isDisplayFn || isViewModelFile) {
+          if (isDisplayFn || DISPLAY_PROSE_FN_NAME_RE.test(name) || isViewModelFile) {
             const leaves = collectUntranslatedLeaves(node.body, !isDisplayFn);
             for (const leaf of leaves) {
               if (!flaggedOffsets.has(leaf.start)) {
@@ -955,7 +957,7 @@ export function auditDisplayStrings(files, repoRoot) {
         }
         const fnName = enclosing?.name ?? "";
         const isDisplayFn = DISPLAY_FN_NAME_RE.test(fnName);
-        if (isDisplayFn || isViewModelFile) {
+        if (isDisplayFn || DISPLAY_PROSE_FN_NAME_RE.test(fnName) || isViewModelFile) {
           const leaves = collectUntranslatedLeaves(node.argument, !isDisplayFn);
           for (const leaf of leaves) {
             if (!flaggedOffsets.has(leaf.start)) {

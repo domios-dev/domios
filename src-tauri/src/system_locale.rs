@@ -114,7 +114,10 @@ fn platform_system_locale() -> Option<String> {
 
 #[cfg(any(target_os = "windows", test))]
 pub(crate) fn first_win32_multi_sz(buffer: &[u16]) -> Option<String> {
-    let end = buffer.iter().position(|&unit| unit == 0).unwrap_or(buffer.len());
+    let end = buffer
+        .iter()
+        .position(|&unit| unit == 0)
+        .unwrap_or(buffer.len());
     if end == 0 {
         return None;
     }
@@ -130,7 +133,11 @@ pub(crate) fn normalize_posix_locale(raw: &str) -> Option<String> {
         return None;
     }
     let without_encoding = trimmed.split('.').next().unwrap_or(trimmed);
-    let base = without_encoding.split('@').next().unwrap_or(without_encoding).trim();
+    let base = without_encoding
+        .split('@')
+        .next()
+        .unwrap_or(without_encoding)
+        .trim();
     if base.is_empty() || base.eq_ignore_ascii_case("C") || base.eq_ignore_ascii_case("POSIX") {
         return None;
     }
@@ -154,7 +161,14 @@ where
         .or_else(|| non_empty("LANG"));
 
     if let Some(ref raw) = base_raw {
-        let stripped = raw.split('.').next().unwrap_or(raw).split('@').next().unwrap_or(raw).trim();
+        let stripped = raw
+            .split('.')
+            .next()
+            .unwrap_or(raw)
+            .split('@')
+            .next()
+            .unwrap_or(raw)
+            .trim();
         if stripped.eq_ignore_ascii_case("C") || stripped.eq_ignore_ascii_case("POSIX") {
             return None;
         }

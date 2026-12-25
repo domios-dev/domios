@@ -5,6 +5,7 @@ import type { RegionAction } from "./drawCard";
 import type { CanvasPalette } from "./palette";
 import type { LodMarker, StatusCounts } from "./sceneLod";
 import { agentInitials } from "../presence/identity";
+import { t, tp } from "../../../i18n";
 
 const FONT = "Inter, -apple-system, BlinkMacSystemFont, system-ui, sans-serif";
 
@@ -27,14 +28,14 @@ function roundRectPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: n
 
 function countLine(counts: StatusCounts): string {
   const parts: string[] = [];
-  if (counts.in_progress) parts.push(`${counts.in_progress} active`);
-  if (counts.in_review) parts.push(`${counts.in_review} review`);
-  if (counts.blocked) parts.push(`${counts.blocked} blocked`);
-  if (counts.paused) parts.push(`${counts.paused} paused`);
-  if (counts.pending) parts.push(`${counts.pending} pending`);
+  if (counts.in_progress) parts.push(t("{count} active", { count: counts.in_progress }));
+  if (counts.in_review) parts.push(t("{count} review", { count: counts.in_review }));
+  if (counts.blocked) parts.push(t("{count} blocked", { count: counts.blocked }));
+  if (counts.paused) parts.push(t("{count} paused", { count: counts.paused }));
+  if (counts.pending) parts.push(t("{count} pending", { count: counts.pending }));
   const done = counts.done + counts.cancelled;
-  if (done) parts.push(`${done} done`);
-  return parts.slice(0, 3).join(" · ") || "0 tasks";
+  if (done) parts.push(t("{count} done", { count: done }));
+  return parts.slice(0, 3).join(" · ") || tp("{count} task", "{count} tasks", 0);
 }
 
 function drawPresenceDots(ctx: CanvasRenderingContext2D, agents: PresenceAgent[], x: number, y: number, max: number): void {
@@ -86,7 +87,7 @@ export function drawLodMarker(
     ctx.fillStyle = TASK_STATUS_COLORS.done;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText(`${n} done`, sx + sw / 2, sy + sh / 2 + 0.5);
+    ctx.fillText(t("{count} done", { count: n }), sx + sw / 2, sy + sh / 2 + 0.5);
     ctx.textAlign = "left";
     ctx.restore();
     return {

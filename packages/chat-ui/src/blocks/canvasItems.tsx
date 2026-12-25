@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { t, type DsCanvasItem } from "@codeterm/chat-core";
+import { msg, t, type DsCanvasItem } from "@codeterm/chat-core";
 import { buildHtmlPreviewDocument, HTML_PREVIEW_MESSAGE_SOURCE, sanitizeLocalHtml, SandboxedHtmlFrame, type HtmlPreviewDocumentAttrs, type ThemeVars } from "../HtmlPreviewBlock";
 import { CameraRestContext, sharpFrameZoom } from "../canvasRest";
 import { loadLocalArtifact } from "../localArtifactLoader";
@@ -25,15 +25,15 @@ type FileState = { status: "loading" } | { status: "ready"; content: FileContent
 const isMarkdownPath = (path: string) => /\.(md|markdown)$/i.test(path);
 const isMediaCanvasItem = (kind: DsCanvasItem["kind"]) => kind === "audio" || kind === "video" || kind === "model3d" || kind === "compare";
 const FAILURE_TEXT: Record<DsCanvasItem["kind"], string> = {
-  image: "This image is not available.",
-  page: "This page is not available.",
-  document: "This document is not available.",
-  html: "This HTML is not available.",
-  note: "This note is not available.",
-  audio: "This audio is not available.",
-  video: "This video is not available.",
-  model3d: "This 3D model is not available.",
-  compare: "This comparison is not available.",
+  image: msg("This image is not available."),
+  page: msg("This page is not available."),
+  document: msg("This document is not available."),
+  html: msg("This HTML is not available."),
+  note: msg("This note is not available."),
+  audio: msg("This audio is not available."),
+  video: msg("This video is not available."),
+  model3d: msg("This 3D model is not available."),
+  compare: msg("This comparison is not available."),
 };
 
 async function readItemFile(kind: DsCanvasItem["kind"], src: string, tabId: string | undefined, canvas: string | undefined, signal: AbortSignal): Promise<FileContent> {
@@ -190,19 +190,19 @@ function ItemContent({ item, live, active, interactive, theme }: { item: DsCanva
   if (item.kind === "video") return <MediaCanvasSurface active={active} className="h-full w-full overflow-hidden"><VideoBlock src={item.src} poster={item.poster} label={item.label} meta={item.meta} bare /></MediaCanvasSurface>;
   if (item.kind === "model3d") return <MediaCanvasSurface active={active} className="h-full w-full overflow-hidden"><Model3dBlock src={item.src} poster={item.poster} clip={item.clip} label={item.label} meta={item.meta} bare /></MediaCanvasSurface>;
   if (item.kind === "compare") return <MediaCanvasSurface active={active} className="h-full w-full overflow-hidden"><CompareBlock before={item.before} after={item.after} label={item.label} meta={item.meta} bare /></MediaCanvasSurface>;
-  if (file?.status === "error") return <CanvasItemFailure text={FAILURE_TEXT[item.kind]} reason={file.reason} retry={interactive ? file.retry : undefined} label={label} />;
+  if (file?.status === "error") return <CanvasItemFailure text={t(FAILURE_TEXT[item.kind])} reason={file.reason} retry={interactive ? file.retry : undefined} label={label} />;
   if (file?.status === "loading") return <div role="status" aria-label={t("Loading {label}", { label })} className="h-full w-full" />;
   const doc = inlineDoc ?? pageDoc;
   if (doc !== null) return live ? <CanvasFrame doc={doc} label={label} active={active} /> : <FramePlaceholder label={label} />;
   const content = file?.status === "ready" ? file.content : null;
   if (content?.kind === "image") return <ImageContent src={content.src} label={label} />;
   if (content?.kind === "text") return <TextBox scrolls={active} fill={false}>{content.markdown ? <Markdown text={content.text} /> : <pre className="m-0 whitespace-pre-wrap break-words">{content.text}</pre>}</TextBox>;
-  return <CanvasItemFailure text={FAILURE_TEXT[item.kind]} />;
+  return <CanvasItemFailure text={t(FAILURE_TEXT[item.kind])} />;
 }
 
 function ImageContent({ src, label }: { src: string; label: string }) {
   const [failed, setFailed] = useState(false);
-  if (failed) return <CanvasItemFailure text={FAILURE_TEXT.image} reason="The image data could not be decoded." />;
+  if (failed) return <CanvasItemFailure text={t(FAILURE_TEXT.image)} reason={t("The image data could not be decoded.")} />;
   return <img src={src} alt={label} draggable={false} onError={() => setFailed(true)} className="block h-full w-full object-contain" />;
 }
 

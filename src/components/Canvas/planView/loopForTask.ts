@@ -1,5 +1,6 @@
 import type { PlanView as Plan, PlanTaskView as Task } from "../planProjection";
 import type { LoopSpec, PlanTaskLoopBadge } from "../types";
+import { t } from "../../../i18n";
 
 /** Mirrors src-tauri/src/plan/loop_engine.rs STAGNATION_THRESHOLD. */
 export const LOOP_STAGNATION_THRESHOLD = 2;
@@ -44,12 +45,18 @@ export function isLoopStagnating(loop: LoopSpec): boolean {
 }
 
 function loopStopWhen(loop: LoopSpec): string {
-  return clean(loop.stop_when) ?? "(none recorded)";
+  return clean(loop.stop_when) ?? t("(none recorded)");
 }
 
 function loopTooltipLine(loop: LoopSpec): string {
-  const stagnating = isLoopStagnating(loop) ? " · stagnating" : "";
-  return `${loop.id}: iteration ${loop.count}/${loop.budget} · ${loop.status} · stop_when: ${loopStopWhen(loop)}${stagnating}`;
+  const base = t("{id}: iteration {count}/{budget} · {status} · stop_when: {stopWhen}", {
+    id: loop.id,
+    count: loop.count,
+    budget: loop.budget,
+    status: loop.status,
+    stopWhen: loopStopWhen(loop),
+  });
+  return isLoopStagnating(loop) ? t("{base} · stagnating", { base }) : base;
 }
 
 export function loopForTask(plan: Plan, taskId: string): LoopForTaskResult | null {

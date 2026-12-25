@@ -1,5 +1,6 @@
 import { TransportError } from "./transportClient";
 import type { NotificationPromptIdentity, PendingPrompt, PromptOption, Tab } from "./types";
+import { msg, t } from "../i18n";
 
 export function manualPendingPrompt(tab: Pick<Tab, "pending_prompt" | "pending_prompt_kind" | "auto_approve" | "permission_auto_confirm" | "remote_peer_id"> | null | undefined): PendingPrompt | null {
   return !tab?.remote_peer_id && tab?.pending_prompt_kind === "automatic_permission" && (tab.auto_approve || tab.permission_auto_confirm)
@@ -50,14 +51,15 @@ export function isPromptClosed(error: unknown): boolean {
 }
 
 const PROMPT_REFUSALS: Readonly<Record<string, string>> = {
-  stale_prompt: "This question is already closed, so your answer was not used. Send a message if you want to add something.",
-  prompt_not_on_screen: "The agent no longer shows this question. Open its terminal to see what it needs.",
-  no_pty: "This agent is not running, so it cannot take the answer. Start it again, then send a message.",
-  invalid_option: "The agent does not accept this answer. Choose one of the options.",
+  stale_prompt: msg("This question is already closed, so your answer was not used. Send a message if you want to add something."),
+  prompt_not_on_screen: msg("The agent no longer shows this question. Open its terminal to see what it needs."),
+  no_pty: msg("This agent is not running, so it cannot take the answer. Start it again, then send a message."),
+  invalid_option: msg("The agent does not accept this answer. Choose one of the options."),
 };
 
 export function promptRefusalText(reason: string): string | null {
-  return PROMPT_REFUSALS[reason] ?? null;
+  const refusal = PROMPT_REFUSALS[reason];
+  return refusal ? t(refusal) : null;
 }
 
 export function promptAnswerError(error: unknown): string {
@@ -66,7 +68,7 @@ export function promptAnswerError(error: unknown): string {
   if (!(error instanceof TransportError)) return error instanceof Error ? error.message : String(error);
   // The host says in plain words who may answer; anything else is a code the person cannot use.
   const words = error.status === 403 || error.status === 409 ? error.body.trim() : "";
-  return words && !/^[[{<]/.test(words) ? words : "Your answer did not reach the agent. Try again.";
+  return words && !/^[[{<]/.test(words) ? words : t("Your answer did not reach the agent. Try again.");
 }
 
 /** A typed answer is always fenced to the prompt the owner saw. */

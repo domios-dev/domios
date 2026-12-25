@@ -59,6 +59,13 @@ export function curatorFallbackReasonLabel(code: string): string {
   const normalized = normalizeCuratorCode(code);
   const labels: Record<string, string> = {
     provider_unavailable: t("provider unavailable"),
+    mirror_unavailable: t("mirror unavailable"),
+    profile_unavailable: t("profile unavailable"),
+    orchestrator_absent: t("orchestrator absent"),
+    orchestrator_unbound: t("orchestrator unbound"),
+    launch_failed: t("launch failed"),
+    consecutive_failures: t("consecutive failures"),
+    schedule_create_failed: t("schedule create failed"),
     auth_required: t("sign in required"),
     rate_limited: t("rate limited"),
     budget_exhausted: t("budget exhausted"),
@@ -71,9 +78,9 @@ export function curatorFallbackReasonLabel(code: string): string {
 /** Translates a Curator failure strictly by its code, preserving any trailing opaque daemon cause. */
 export function curatorFallbackText(reason: string, statusReason?: string | null): string {
   const normalized = normalizeCuratorCode(reason);
-  if (Object.prototype.hasOwnProperty.call(CURATOR_FAILURE_DESCRIPTIONS, normalized)) {
+  if (statusReason && Object.prototype.hasOwnProperty.call(CURATOR_FAILURE_DESCRIPTIONS, normalized)) {
     const entry = CURATOR_FAILURE_DESCRIPTIONS[normalized];
-    if (entry.hasCause && statusReason && statusReason.startsWith(`${entry.english}: `)) {
+    if (entry.hasCause && statusReason.startsWith(`${entry.english}: `)) {
       const detail = statusReason.slice(entry.english.length + 2).trim();
       if (detail) return t("{reason}: {detail}", { reason: entry.label(), detail });
     }
