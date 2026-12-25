@@ -49,6 +49,7 @@ const SWITCH_INTERRUPT_CAP: Duration = Duration::from_secs(5);
 pub struct SwitchRetirementOutcome {
     pub fallback_mirror: Option<transcript::SwitchFallbackMirror>,
     pub interrupted_turn: bool,
+    pub shown_user_row: Option<codeterm_types::agent::chat_types::ChatMsg>,
     pub shown_assistant_rows: Vec<codeterm_types::agent::chat_types::ChatMsg>,
 }
 
@@ -357,14 +358,18 @@ async fn interrupt_active_turn_for_switch(
     }
 }
 
-fn shown_turn_assistant_rows(session: &Session) -> Vec<codeterm_types::agent::chat_types::ChatMsg> {
+fn shown_turn_rows(
+    session: &Session,
+) -> (
+    Option<codeterm_types::agent::chat_types::ChatMsg>,
+    Vec<codeterm_types::agent::chat_types::ChatMsg>,
+) {
     let cache = session.cache.lock();
     let rows: Vec<_> = cache.rows().cloned().collect();
-    let start = rows
-        .iter()
-        .rposition(|row| row.kind == "user")
-        .map_or(0, |index| index + 1);
-    rows[start..]
+    let user_index = rows.iter().rposition(|row| row.kind == "user");
+    let user_row = user_index.map(|index| rows[index].clone());
+    let start = user_index.map_or(0, |index| index + 1);
+    let assistant_rows = rows[start..]
         .iter()
         .filter(|row| {
             row.kind == "assistant"
@@ -374,7 +379,81 @@ fn shown_turn_assistant_rows(session: &Session) -> Vec<codeterm_types::agent::ch
                 && !row.content.trim().is_empty()
         })
         .cloned()
-        .collect()
+        .collect();
+    (user_row, assistant_rows)
+}
+
+fn retire_closed_session_on_exit(
+    svc: ServiceContext,
+    tab: String,
+    session: Arc<Session>,
+    process: Arc<Process>,
+) {
+    crate::async_runtime::spawn(async move {
+        let mut ended = process.ended.clone();
+        while ended.borrow_and_update().is_none() {
+            if ended.changed().await.is_err() {
+                break;
+            }
+        }
+        let _ = process.recheck_owned_cleanup().await;
+        let removed = {
+            let mut sessions = SESSIONS.lock();
+            if sessions
+                .get(&tab)
+                .is_some_and(|current| Arc::ptr_eq(current, &session))
+            {
+                sessions.remove(&tab);
+                true
+            } else {
+                false
+            }
+        };
+        if !removed {
+            return;
+        }
+        authority::revoke(&tab);
+        environment::revoke(&tab);
+        capture::revoke(&tab);
+        let cli_tab = tab.clone();
+        let _ =
+            codeterm_plugin::js_runtime::spawn_blocking(move || cli_exception::revoke(&cli_tab))
+                .await;
+        login::forget(&session);
+        let retired_epoch = {
+            let mut state = session.state.lock();
+            state.failure_code = None;
+            state.phase = RuntimePhase::Unloaded { reason: None };
+            state.epoch
+        };
+        let (nonce, thread_id, context_epoch) = {
+            let context = session.context.lock();
+            (
+                context.binding_nonce.clone(),
+                context.thread_id.clone(),
+                context.epoch,
+            )
+        };
+        remember_retired_epoch(&svc, &tab, &nonce, retired_epoch.max(context_epoch));
+        svc.chat_send_ledger
+            .mark_rpc_launch_ended(&tab, Some(&nonce));
+        crate::service::background_work::invalidate_runtime_session(
+            &svc,
+            &tab,
+            thread_id.as_deref(),
+            &nonce,
+        );
+        session.control_changes.send_replace(());
+        session.process.close();
+        if let Some(thread_id) = thread_id.as_deref() {
+            crate::service::tab_chat::chatbackend_history::ChatBackendHistory::release_runtime(
+                &session.provider,
+                thread_id,
+            );
+        }
+        publish(&svc, &tab, &session);
+        svc.emit_state_changed(MuxEmitCause::RuntimeSignal);
+    });
 }
 
 async fn stop_session_scoped_with_deadlines(
@@ -523,6 +602,17 @@ async fn stop_session_scoped_with_deadlines(
             let epoch = session.context.lock().epoch;
             session.state.lock().degrade(epoch, &reason);
             publish(svc, tab, &session);
+            retire_closed_session_on_exit(
+                svc.clone(),
+                tab.to_owned(),
+                session.clone(),
+                process.clone(),
+            );
+            if retirement.is_some() && !process.terminated() {
+                return Err(format!(
+                    "provider_switch_source_stopping: the previous agent is still closing ({reason})"
+                ));
+            }
             return Err(reason.to_string());
         }
         if let Err(reason) = background::cleanup_with_deadline(
@@ -539,6 +629,17 @@ async fn stop_session_scoped_with_deadlines(
             let epoch = session.context.lock().epoch;
             session.state.lock().degrade(epoch, &reason);
             publish(svc, tab, &session);
+            retire_closed_session_on_exit(
+                svc.clone(),
+                tab.to_owned(),
+                session.clone(),
+                process.clone(),
+            );
+            if retirement.is_some() && !process.terminated() {
+                return Err(format!(
+                    "provider_switch_source_stopping: the previous agent is still closing ({reason})"
+                ));
+            }
             return Err(reason.to_string());
         }
         process
@@ -552,10 +653,10 @@ async fn stop_session_scoped_with_deadlines(
         }
         _ => true,
     };
-    let shown_assistant_rows = if interrupted_turn {
-        shown_turn_assistant_rows(&session)
+    let (shown_user_row, shown_assistant_rows) = if interrupted_turn {
+        shown_turn_rows(&session)
     } else {
-        Vec::new()
+        (None, Vec::new())
     };
     let reader_complete = process
         .as_ref()
@@ -663,6 +764,7 @@ async fn stop_session_scoped_with_deadlines(
     cli_cleanup.map(|()| SwitchRetirementOutcome {
         fallback_mirror: fallback_flush,
         interrupted_turn,
+        shown_user_row,
         shown_assistant_rows,
     })
 }

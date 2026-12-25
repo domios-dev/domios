@@ -301,6 +301,7 @@ async fn read_owned(
         process,
         captured: Vec::new(),
         failure_cleanup: false,
+        deadline: None,
     };
     list_owned(&mut io, context).await
 }
@@ -643,6 +644,7 @@ async fn stop_for_tab_inner(
         process: &process,
         captured: Vec::new(),
         failure_cleanup: false,
+        deadline: None,
     };
     let before = list_owned(&mut io, &context).await?;
     validate_current_session(svc, tab, &authority, &session)?;

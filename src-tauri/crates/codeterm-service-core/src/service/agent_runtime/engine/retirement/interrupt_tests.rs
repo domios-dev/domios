@@ -756,7 +756,7 @@ async fn ignored_interrupt_bounds_cleanup_and_finish_inside_single_stop_deadline
     let provider = format!("interrupt-bound-{}", uuid::Uuid::new_v4());
     let thread = format!("thread-bound-{}", uuid::Uuid::new_v4());
     let calls = Arc::new(AtomicUsize::new(0));
-    let (fixture, tab_id, session, process, peer, stop_rx, _ended_tx) = setup_active_session(
+    let (fixture, tab_id, session, process, peer, stop_rx, ended_tx) = setup_active_session(
         &provider,
         &thread,
         "nonce-bound-1",
@@ -800,10 +800,11 @@ async fn ignored_interrupt_bounds_cleanup_and_finish_inside_single_stop_deadline
     let peer_reader = tokio::spawn(async move {
         let mut lines = BufReader::new(peer_read).lines();
         let _ = lines.next_line().await;
-        // Ignore both interrupt and shutdown so process.ended never resolves.
+        // Ignore both interrupt and shutdown until the test confirms process exit.
         std::future::pending::<()>().await;
     });
 
+    let mut retired_changes = session.control_changes.subscribe();
     // Share one tight absolute deadline across interrupt, background cleanup, and process finish.
     let shared_deadline = tokio::time::Instant::now() + Duration::from_millis(80);
     let err = stop_session_scoped_with_deadlines(
@@ -817,7 +818,11 @@ async fn ignored_interrupt_bounds_cleanup_and_finish_inside_single_stop_deadline
     .await
     .unwrap_err();
 
-    assert_eq!(err, RuntimeFailure::Deadline.to_string());
+    assert!(
+        err.starts_with("provider_switch_source_stopping:")
+            && err.contains("previous agent is still closing"),
+        "unconfirmed deadline expiry must report still closing: {err}"
+    );
     assert!(
         stop_rx.borrow().is_some(),
         "process shutdown must still be signaled once interrupt hits the shared deadline"
@@ -827,9 +832,111 @@ async fn ignored_interrupt_bounds_cleanup_and_finish_inside_single_stop_deadline
         "expiring the shared stop deadline must degrade the session via existing failure handling"
     );
     assert!(
-        session.gate.is_closed(),
-        "source gate must remain closed so provider_switch reports [source_stopped]"
+        for_tab(&tab_id).is_some_and(|current| Arc::ptr_eq(&current, &session)),
+        "closed session must remain registered until process exit is confirmed"
     );
+
+    // Once process exit is confirmed, the exit watcher removes that exact closed session so Restart works.
+    let exit_reason = RuntimeFailure::ProcessExited {
+        code: Some(0),
+        signal: None,
+        stderr: String::new(),
+        requested: true,
+    };
+    process.client.close(exit_reason.clone());
+    ended_tx.send_replace(Some(exit_reason));
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while for_tab(&tab_id).is_some() {
+            retired_changes.changed().await.unwrap();
+        }
+    })
+    .await
+    .expect("exit watcher must remove the closed session once process exit is confirmed");
+    assert!(for_tab(&tab_id).is_none());
+
+    // A fresh session on the same tab now succeeds without hitting Superseded from the old closed gate.
+    let (restarted_host, _restarted_peer) = tokio::io::duplex(4096);
+    let (r_reader, r_writer) = tokio::io::split(restarted_host);
+    let (restarted_proc, mut restarted_stop_rx, restarted_ended_tx) = Process::for_controlled_stop(
+        crate::service::agent_runtime::rpc::Client::attach(r_reader, r_writer),
+    );
+    let restarted_proc = Arc::new(restarted_proc);
+    let mut restarted_state = RuntimeState::unloaded(Some(thread.clone()));
+    let restarted_epoch = restarted_state.begin();
+    assert!(restarted_state.load(restarted_epoch, &thread));
+    let restarted_adapter = session.adapter.lock().clone();
+    let restarted_session = Arc::new(Session {
+        account: TimedMutex::new("session.account", "default".into()),
+        invocation: Mutex::new(None),
+        recovery: Default::default(),
+        update_generation: std::sync::atomic::AtomicU64::new(0),
+        update_recovery_available: std::sync::atomic::AtomicBool::new(false),
+        provider: provider.clone(),
+        adapter: Mutex::new(restarted_adapter),
+        context: TimedMutex::new(
+            "session.context",
+            RuntimeContext {
+                restricted_cli: None,
+                host_owned: Default::default(),
+                epoch: restarted_epoch,
+                tab_id: tab_id.clone(),
+                binding_nonce: "nonce-bound-1".into(),
+                thread_id: Some(thread.clone()),
+                cwd: snapshot.cwd.clone().unwrap_or_default(),
+                host_version: codeterm_build_info::version().into(),
+                ..Default::default()
+            },
+        ),
+        controls_confirmation: Mutex::new(None),
+        control_changes: tokio::sync::watch::channel(()).0,
+        reverted_thread: Mutex::new(None),
+        completions: Mutex::new(Default::default()),
+        state: TimedMutex::new("session.state", restarted_state),
+        cache: Mutex::new(ItemCache::default()),
+        auth: Mutex::new(RuntimeAuthState::SignedIn),
+        login: TimedMutex::new("session.login", Default::default()),
+        credential_stamp: Mutex::new(None),
+        thread_loaded: std::sync::atomic::AtomicBool::new(true),
+        stream_progress: tokio::sync::watch::channel(0).0,
+        turn_requests: Mutex::new(HashMap::new()),
+        hook_state: Mutex::new(Value::Null),
+        maps: Mutex::new(crate::service::agent_runtime::events::RuntimeMaps::default()),
+        bookkeeping: Default::default(),
+        transcript_io: Default::default(),
+        prompts: Mutex::new(HashMap::new()),
+        prompts_cancelled: std::sync::atomic::AtomicBool::new(false),
+        process: ProcessSlot::new(Some(restarted_proc.clone())),
+        gate: tokio::sync::Semaphore::new(1),
+        initialization: Default::default(),
+        compaction: Mutex::new(Default::default()),
+        abort_note: Mutex::new(None),
+        history_retry: Mutex::new(None),
+        older_history: Default::default(),
+        pending_store_binding: Mutex::new(None),
+        capacity_retry: Mutex::new(Default::default()),
+    });
+    SESSIONS
+        .lock()
+        .insert(tab_id.clone(), restarted_session.clone());
+    assert!(
+        restarted_session.gate.try_acquire().is_ok(),
+        "restarted session must be live with an open gate"
+    );
+    let svc_cleanup = fixture.service.clone();
+    let tab_cleanup = tab_id.clone();
+    let stop_restarted =
+        tokio::spawn(
+            async move { stop_session(&svc_cleanup, &tab_cleanup, restarted_session).await },
+        );
+    restarted_stop_rx.changed().await.unwrap();
+    let ok_exit = RuntimeFailure::ProcessExited {
+        code: Some(0),
+        signal: None,
+        stderr: String::new(),
+        requested: true,
+    };
+    restarted_proc.client.close(ok_exit.clone());
+    restarted_ended_tx.send_replace(Some(ok_exit));
+    stop_restarted.await.unwrap().unwrap();
     peer_reader.abort();
-    SESSIONS.lock().remove(&tab_id);
 }

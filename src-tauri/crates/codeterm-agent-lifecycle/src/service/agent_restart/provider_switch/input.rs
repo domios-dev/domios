@@ -198,12 +198,34 @@ fn tail_after_last_user(
     &rows[start..]
 }
 
+fn strip_whitespace(text: &str) -> String {
+    text.chars().filter(|ch| !ch.is_whitespace()).collect()
+}
+
 fn normalized_assistant_text(rows: &[crate::agent::chat_types::ChatMsg]) -> String {
     rows.iter()
         .filter(|row| is_assistant_text_row(row))
         .flat_map(|row| row.content.chars())
         .filter(|ch| !ch.is_whitespace())
         .collect()
+}
+
+fn last_stored_user_matches(
+    persisted_visit_rows: &[crate::agent::chat_types::ChatMsg],
+    live_user_row: Option<&crate::agent::chat_types::ChatMsg>,
+) -> bool {
+    let Some(live_user) = live_user_row else {
+        return true;
+    };
+    let live_text = strip_whitespace(&live_user.content);
+    if live_text.is_empty() {
+        return true;
+    }
+    persisted_visit_rows
+        .iter()
+        .rev()
+        .find(|row| row.kind == "user")
+        .is_some_and(|stored| strip_whitespace(&stored.content) == live_text)
 }
 
 fn stored_turn_covers_shown(
@@ -218,29 +240,63 @@ fn stored_turn_covers_shown(
     stored.contains(&shown)
 }
 
-fn replace_interrupted_turn_assistant_rows(
+enum InterruptedTurnPatch {
+    ReplaceStored {
+        stored_turn_assistant_count: usize,
+        shown_assistant_rows: Vec<crate::agent::chat_types::ChatMsg>,
+    },
+    AppendLiveTurn {
+        user_row: Option<crate::agent::chat_types::ChatMsg>,
+        shown_assistant_rows: Vec<crate::agent::chat_types::ChatMsg>,
+    },
+}
+
+fn apply_interrupted_turn_patch(
     messages: &mut Vec<crate::agent::chat_types::ChatMsg>,
-    stored_turn_assistant_count: usize,
-    shown_assistant_rows: &[crate::agent::chat_types::ChatMsg],
+    patch: &InterruptedTurnPatch,
 ) {
-    let mut remaining = stored_turn_assistant_count;
-    let mut index = messages.len();
-    while remaining > 0 && index > 0 {
-        index -= 1;
-        if messages[index].kind == "user" {
-            break;
+    match patch {
+        InterruptedTurnPatch::ReplaceStored {
+            stored_turn_assistant_count,
+            shown_assistant_rows,
+        } => {
+            let mut remaining = *stored_turn_assistant_count;
+            let mut index = messages.len();
+            while remaining > 0 && index > 0 {
+                index -= 1;
+                if messages[index].kind == "user" {
+                    break;
+                }
+                if is_assistant_text_row(&messages[index]) {
+                    messages.remove(index);
+                    remaining -= 1;
+                }
+            }
+            messages.extend(
+                shown_assistant_rows
+                    .iter()
+                    .filter(|row| is_assistant_text_row(row))
+                    .cloned(),
+            );
         }
-        if is_assistant_text_row(&messages[index]) {
-            messages.remove(index);
-            remaining -= 1;
+        InterruptedTurnPatch::AppendLiveTurn {
+            user_row,
+            shown_assistant_rows,
+        } => {
+            if let Some(user) = user_row
+                .as_ref()
+                .filter(|row| !row.content.trim().is_empty())
+            {
+                messages.push(user.clone());
+            }
+            messages.extend(
+                shown_assistant_rows
+                    .iter()
+                    .filter(|row| is_assistant_text_row(row))
+                    .cloned(),
+            );
         }
     }
-    messages.extend(
-        shown_assistant_rows
-            .iter()
-            .filter(|row| is_assistant_text_row(row))
-            .cloned(),
-    );
 }
 
 fn is_handoff_or_notice_row(row: &crate::agent::chat_types::ChatMsg) -> bool {
@@ -307,8 +363,10 @@ fn prepare_retired_source_handoff(
         .context_epoch_archives
         .clone();
     let pushed_archive = archives.len() > tab.context_epoch_archives.len();
-    let mut replace_with_shown: Option<(usize, Vec<crate::agent::chat_types::ChatMsg>)> = None;
+    let mut interrupted_patch: Option<InterruptedTurnPatch> = None;
     if retirement_outcome.interrupted_turn {
+        let has_shown_assistant =
+            !normalized_assistant_text(&retirement_outcome.shown_assistant_rows).is_empty();
         if pushed_archive {
             let latest = archives
                 .last()
@@ -324,11 +382,14 @@ fn prepare_retired_source_handoff(
                         .into(),
                 );
             }
-            if !stored_turn_covers_shown(&latest_rows, &retirement_outcome.shown_assistant_rows) {
-                let stored_turn_count = tail_after_last_user(&latest_rows)
-                    .iter()
-                    .filter(|row| is_assistant_text_row(row))
-                    .count();
+            let same_user =
+                last_stored_user_matches(&latest_rows, retirement_outcome.shown_user_row.as_ref());
+            let needs_cutoff = if same_user {
+                !stored_turn_covers_shown(&latest_rows, &retirement_outcome.shown_assistant_rows)
+            } else {
+                has_shown_assistant
+            };
+            if needs_cutoff {
                 let mut mux = svc.mux.write();
                 let current = mux
                     .get_tab_mut(&tab.id)
@@ -343,15 +404,39 @@ fn prepare_retired_source_handoff(
                 if let Some(entry) = current.context_epoch_archives.last_mut() {
                     entry.answer_cut_off = true;
                 }
-                replace_with_shown =
-                    Some((stored_turn_count, retirement_outcome.shown_assistant_rows));
             }
-        } else if !normalized_assistant_text(&retirement_outcome.shown_assistant_rows).is_empty() {
+            if !same_user {
+                interrupted_patch = Some(InterruptedTurnPatch::AppendLiveTurn {
+                    user_row: retirement_outcome.shown_user_row,
+                    shown_assistant_rows: retirement_outcome.shown_assistant_rows,
+                });
+            } else if needs_cutoff {
+                let stored_turn_count = tail_after_last_user(&latest_rows)
+                    .iter()
+                    .filter(|row| is_assistant_text_row(row))
+                    .count();
+                interrupted_patch = Some(InterruptedTurnPatch::ReplaceStored {
+                    stored_turn_assistant_count: stored_turn_count,
+                    shown_assistant_rows: retirement_outcome.shown_assistant_rows,
+                });
+            }
+        } else if !last_stored_user_matches(
+            pre_stop_messages,
+            retirement_outcome.shown_user_row.as_ref(),
+        ) {
+            interrupted_patch = Some(InterruptedTurnPatch::AppendLiveTurn {
+                user_row: retirement_outcome.shown_user_row,
+                shown_assistant_rows: retirement_outcome.shown_assistant_rows,
+            });
+        } else if has_shown_assistant {
             let stored_turn_count = tail_after_last_user(pre_stop_messages)
                 .iter()
                 .filter(|row| is_assistant_text_row(row))
                 .count();
-            replace_with_shown = Some((stored_turn_count, retirement_outcome.shown_assistant_rows));
+            interrupted_patch = Some(InterruptedTurnPatch::ReplaceStored {
+                stored_turn_assistant_count: stored_turn_count,
+                shown_assistant_rows: retirement_outcome.shown_assistant_rows,
+            });
         }
     }
     match mode {
@@ -369,12 +454,8 @@ fn prepare_retired_source_handoff(
                 &archives,
                 return_target,
             )?;
-            if let Some((stored_count, shown_rows)) = replace_with_shown.as_ref() {
-                replace_interrupted_turn_assistant_rows(
-                    &mut incremental.messages,
-                    *stored_count,
-                    shown_rows,
-                );
+            if let Some(patch) = interrupted_patch.as_ref() {
+                apply_interrupted_turn_patch(&mut incremental.messages, patch);
             }
             let handoff = prepare_handoff(&build_provider_switch_input(
                 svc,
@@ -408,12 +489,8 @@ fn prepare_retired_source_handoff(
                 pre_stop_messages.to_vec()
             };
             fresh_messages.retain(|row| !is_handoff_or_notice_row(row));
-            if let Some((stored_count, shown_rows)) = replace_with_shown.as_ref() {
-                replace_interrupted_turn_assistant_rows(
-                    &mut fresh_messages,
-                    *stored_count,
-                    shown_rows,
-                );
+            if let Some(patch) = interrupted_patch.as_ref() {
+                apply_interrupted_turn_patch(&mut fresh_messages, patch);
             }
             let serialized = crate::service::launch_diagnostics::redact_secrets(
                 &serde_json::to_string(&fresh_messages).map_err(|error| error.to_string())?,

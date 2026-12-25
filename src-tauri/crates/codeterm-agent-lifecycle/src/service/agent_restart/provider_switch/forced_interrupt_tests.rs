@@ -120,6 +120,13 @@ fn forced_switch_keeps_flushed_partial_row_once_and_marks_handoff_interrupted() 
         SwitchRetirementOutcome {
             fallback_mirror: None,
             interrupted_turn: true,
+            shown_user_row: Some(ChatMsg {
+                id: "u-1".into(),
+                seq: 0,
+                kind: "user".into(),
+                content: "Explain the architecture".into(),
+                ..Default::default()
+            }),
             shown_assistant_rows: vec![ChatMsg {
                 id: "a-1".into(),
                 seq: 1,
@@ -283,6 +290,13 @@ fn forced_switch_missing_shown_row_emits_cutoff_notice_and_preserves_partial_in_
         SwitchRetirementOutcome {
             fallback_mirror: None,
             interrupted_turn: true,
+            shown_user_row: Some(ChatMsg {
+                id: "b-u1".into(),
+                seq: 0,
+                kind: "user".into(),
+                content: "continue on b".into(),
+                ..Default::default()
+            }),
             shown_assistant_rows: vec![ChatMsg {
                 id: "b-a1".into(),
                 seq: 1,
@@ -476,6 +490,13 @@ fn stored_prefix_only_with_same_id_marks_cutoff_and_replaces_handoff_turn_with_s
         SwitchRetirementOutcome {
             fallback_mirror: None,
             interrupted_turn: true,
+            shown_user_row: Some(ChatMsg {
+                id: "u-1".into(),
+                seq: 0,
+                kind: "user".into(),
+                content: "Give two sentences".into(),
+                ..Default::default()
+            }),
             shown_assistant_rows: vec![ChatMsg {
                 id: "a-1".into(),
                 seq: 1,
@@ -587,6 +608,7 @@ fn one_shown_row_stored_as_two_rows_and_whitespace_difference_stay_complete_with
             SwitchRetirementOutcome {
                 fallback_mirror: None,
                 interrupted_turn: true,
+                shown_user_row: None,
                 shown_assistant_rows: vec![ChatMsg {
                     id: "live-combined".into(),
                     seq: 1,
@@ -619,4 +641,121 @@ fn one_shown_row_stored_as_two_rows_and_whitespace_difference_stay_complete_with
             );
         }
     }
+}
+
+#[test]
+fn newest_user_not_stored_preserves_previous_answer_and_appends_live_turn() {
+    let (mut mux, tab_id) = MultiplexerState::new();
+    let cwd = tempfile::tempdir().unwrap();
+    let source_provider = format!("stored-unwritten-user-src-{}", uuid::Uuid::new_v4());
+    let target_provider = format!("stored-unwritten-user-dst-{}", uuid::Uuid::new_v4());
+    let source_session = "src-session-unwritten-user";
+    // Provider file still only contains turn 1; turn 2's user & partial assistant were never flushed.
+    write_stored_messages(
+        cwd.path(),
+        source_session,
+        serde_json::json!([
+            { "id": "u-1", "type": "user", "content": "Turn one question", "runtimeSourceItemId": "u-1" },
+            { "id": "a-1", "type": "assistant", "content": "Turn one complete answer.", "runtimeSourceItemId": "a-1" }
+        ]),
+    );
+    mux.get_tab_mut(&tab_id).unwrap().cwd = Some(cwd.path().to_string_lossy().to_string());
+    let fixture = ServiceFixture::new(mux);
+    fixture
+        .service
+        .agent_registry
+        .register_provider(Box::new(StoredRuntimeProvider::new(&source_provider)));
+    fixture
+        .service
+        .agent_registry
+        .register_provider(Box::new(StoredRuntimeProvider::new(&target_provider)));
+
+    bind_active_runtime_tab(
+        &fixture.service,
+        &tab_id,
+        &source_provider,
+        source_session,
+        "n-unwritten",
+    );
+    let before = fixture
+        .service
+        .mux
+        .read()
+        .get_tab(&tab_id)
+        .cloned()
+        .unwrap();
+    let auth = SwitchSourceAuthority::admitted(&before);
+    fixture
+        .service
+        .finish_provider_switch_source_exit(&auth, false)
+        .unwrap();
+    let pad = fixture.service.ensure_agent_pad(&tab_id).unwrap();
+    let pre_stop_archive = pad.write_inbox_body(b"[]").unwrap();
+
+    let (handoff, _) = finalize_retired_source_handoff_with_outcome(
+        &fixture.service,
+        &before,
+        &auth,
+        &target_provider,
+        None,
+        pre_stop_archive,
+        &[],
+        SwitchHandoffMode::Fresh(framed_handoff("pre-stop")),
+        SwitchRetirementOutcome {
+            fallback_mirror: None,
+            interrupted_turn: true,
+            shown_user_row: Some(ChatMsg {
+                id: "u-2".into(),
+                seq: 2,
+                kind: "user".into(),
+                content: "Turn two newest question".into(),
+                ..Default::default()
+            }),
+            shown_assistant_rows: vec![ChatMsg {
+                id: "a-2".into(),
+                seq: 3,
+                kind: "assistant".into(),
+                content: "Turn two partial answer.".into(),
+                ..Default::default()
+            }],
+        },
+    )
+    .unwrap();
+
+    let archives = fixture
+        .service
+        .mux
+        .read()
+        .get_tab(&tab_id)
+        .unwrap()
+        .context_epoch_archives
+        .clone();
+    assert!(
+        archives[0].answer_cut_off,
+        "unstored newest turn with shown answer must set answer_cut_off"
+    );
+    let text = handoff_body(&handoff);
+    assert_eq!(
+        text.matches("Turn one complete answer.").count(),
+        1,
+        "previous turn's stored answer must remain untouched: {text}"
+    );
+    assert_eq!(
+        text.matches("Turn two newest question").count(),
+        1,
+        "live turn's newest user message must be appended once: {text}"
+    );
+    assert_eq!(
+        text.matches("Turn two partial answer.").count(),
+        1,
+        "live turn's shown partial answer must be appended once: {text}"
+    );
+    assert!(
+        text.find("Turn one complete answer.").unwrap()
+            < text.find("Turn two newest question").unwrap()
+            && text.find("Turn two newest question").unwrap()
+                < text.find("Turn two partial answer.").unwrap(),
+        "live turn must be appended after previous turn in order: {text}"
+    );
+    assert!(text.contains("[Interrupted before completion]"));
 }

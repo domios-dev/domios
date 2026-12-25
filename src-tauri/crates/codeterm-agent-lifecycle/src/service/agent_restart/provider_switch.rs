@@ -522,8 +522,11 @@ impl ProviderSwitchExt for ServiceContext {
                             binding_cleanup.preserve = true;
                             return Err(reason);
                         }
-                        let source_stopped = agent_runtime::engine::for_tab(&tab.id)
-                            .is_none_or(|session| session.gate.is_closed());
+                        if reason.starts_with("provider_switch_source_stopping:") {
+                            return Err(reason);
+                        }
+                        // Only claim [source_stopped] when exit was confirmed and the session left SESSIONS.
+                        let source_stopped = agent_runtime::engine::for_tab(&tab.id).is_none();
                         if source_stopped
                             && model::rollback_failed_source_retirement(
                                 self,
