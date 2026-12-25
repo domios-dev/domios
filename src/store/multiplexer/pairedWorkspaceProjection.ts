@@ -26,6 +26,9 @@ export interface PairedGeneral {
   peerId: string;
   name: string;
   instanceName?: string;
+  account?: string | null;
+  publicKey?: string;
+  pairedAt?: string;
   installation?: Pick<NonNullable<MeshPeersResponse["installations"]>[number], "installation_id" | "name">;
   availability: GeneralAvailability;
   sessions: ObservedPeerTab[];

@@ -54,6 +54,6 @@ export function remoteViewerWaitState(state: RemoteViewerConnectionState | null)
 }
 
 export function remoteViewerSendUnavailableReason(state: RemoteViewerConnectionState | null, machine: string): string | null {
-  if (!state || state === "generic" || remoteViewerWaitState(state) !== null) return null;
+  if (!state || state === "generic" || state === "reconnecting" || state === "offline" || state === "unreachable") return null;
   return REMOTE_CHAT_COPY[state].sendReason(machine);
 }

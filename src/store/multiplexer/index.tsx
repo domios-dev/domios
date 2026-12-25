@@ -254,7 +254,13 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
       return !tab.remote_team_member && tab.remote_peer_id && presence && presence !== "online" && !remote[tab.id];
     });
     const attached = attachedRemoteTabsRef.current;
-    const starting = { ...Object.fromEntries(retained.map(tab => [tab.id, tab])), ...attached };
+    const attachedLive = Object.fromEntries(
+      Object.entries(attached).map(([id, tab]) => {
+        const liveChannels = stateRef.current.tabs[id]?.remote_channels;
+        return [id, liveChannels ? { ...tab, remote_channels: liveChannels } : tab];
+      }),
+    );
+    const starting = { ...Object.fromEntries(retained.map(tab => [tab.id, tab])), ...attachedLive };
     const projection = await refreshAttachedRemoteAgentStates(
       reconcileAttachedRemoteTabs(remote, starting),
       remote,
@@ -379,6 +385,8 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
     remoteProjectionGeneration.current++;
     for (const tab of Object.values(stateRef.current.tabs)) {
       if (!tab.remote_peer_id || (peerId && tab.remote_peer_id !== peerId)) continue;
+      const attached = attachedRemoteTabsRef.current[tab.id];
+      if (attached) attachedRemoteTabsRef.current = { ...attachedRemoteTabsRef.current, [tab.id]: { ...attached, remote_channels: { control: "reconnecting", output: "reconnecting", chat: "reconnecting" } } };
       for (const channel of ["control", "output", "chat"] as const) {
         dispatch({ type: "UPDATE_REMOTE_CHANNEL", tabId: tab.id, channel, availability: "reconnecting" });
       }
@@ -419,6 +427,10 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
   });
 
   useEffect(() => onRemoteTransportState(({ ordinaryTabId, channel, availability }) => {
+    const attached = attachedRemoteTabsRef.current[ordinaryTabId];
+    if (attached && attached.remote_channels?.[channel] !== availability) {
+      attachedRemoteTabsRef.current = { ...attachedRemoteTabsRef.current, [ordinaryTabId]: { ...attached, remote_channels: { ...attached.remote_channels, [channel]: availability } } };
+    }
     dispatch({ type: "UPDATE_REMOTE_CHANNEL", tabId: ordinaryTabId, channel, availability });
   }), []);
 

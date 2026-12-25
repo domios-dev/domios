@@ -1,4 +1,5 @@
 import { switchHandoffForTab } from "./useProviderSwitchHold";
+import { buildRemoteWaitAuthority, isForeignRemoteWait } from "./remoteSendWaitModel";
 import { tabProviderPlainName } from "../../lib/tabProvider";
 import { getLocale, t } from "../../i18n";
 import { createChatErrorNotice, type ChatErrorIssue } from "./chatErrorNotice";
@@ -202,7 +203,7 @@ function TabSessionChatBody({
 
   const touchMode = useTouchOptimizedUi();
   const transientChat = useContext(TransientTabChatContext);
-  const { sends: deliverySends, hydration: sendHydration, hostStatuses, queue, unownedHeld } = useChatSendSnapshot(tabId);
+  const { sends: rawDeliverySends, hydration: sendHydration, hostStatuses, queue, unownedHeld } = useChatSendSnapshot(tabId);
   const { expand: expandDeliveryTasks, plansSink: deliveryPlansSink } = useDsTasksExpander(tabId);
   const tabBlockHost = useTabChatBlockHost(tabId);
   const lastStopAtRef = useRef(0);
@@ -216,13 +217,15 @@ function TabSessionChatBody({
   const openPlanTarget = usePlanTargetNavigation();
   const tabSelector = useLatestCallback((s: Parameters<typeof selectTab>[0]) => selectTab(s, tabId), [tabId]);
   const tab = useMuxSelector(tabSelector, tabFieldsEqual, { tabId });
-  const sendFeedback = useMemo(() => composerSendFeedback(
-    sendsOfCurrentAttempt(deliverySends, tab?.pty_id, tab?.session_binding_nonce), [...hostStatuses.values()], queue,
-  ), [deliverySends, hostStatuses, queue, tab?.pty_id, tab?.session_binding_nonce]);
+  const agentSessionId = chatSessionId(tab);
+  const closedChatReadOnly = isClosedChatReadOnly(tab);
+  const currentRemoteAuthority = useMemo(() => buildRemoteWaitAuthority(remoteConnection?.peerIdentity, tabId, closedChatReadOnly ? null : tab, agentSessionId), [remoteConnection?.peerIdentity, tabId, closedChatReadOnly, tab?.agent_type, tab?.session_binding_nonce, agentSessionId]);
+  const foreignRemoteWaitIds = useMemo(() => new Set(rawDeliverySends.filter(s => isForeignRemoteWait(s, currentRemoteAuthority)).map(s => s.id)), [rawDeliverySends, currentRemoteAuthority]);
+  const deliverySends = useMemo(() => foreignRemoteWaitIds.size ? rawDeliverySends.filter(s => !foreignRemoteWaitIds.has(s.id)) : rawDeliverySends, [rawDeliverySends, foreignRemoteWaitIds]);
+  const sendFeedback = useMemo(() => composerSendFeedback(sendsOfCurrentAttempt(deliverySends, tab?.pty_id, tab?.session_binding_nonce), [...hostStatuses.values()], queue), [deliverySends, hostStatuses, queue, tab?.pty_id, tab?.session_binding_nonce]);
   const remoteChat = useRemoteChatNotice(tabId, tab, deliverySends, remoteConnection);
   const ptyComposerPlaceholder = usePtyChatComposerPlaceholder(tabId);
   const tabLock = useTabLock(tab);
-  const closedChatReadOnly = isClosedChatReadOnly(tab);
   const readOnly = closedChatReadOnly || isInputBlockedTab(tab, tabLock);
   const recoveryBlocksSend = useLatestCallback(() => closedChatReadOnly, []);
   const conciergeHint = isConciergeTab(tab) && tab?.neighbor_authority;
@@ -245,7 +248,6 @@ function TabSessionChatBody({
   const shellSessionModel = useShellSessionModel(tab);
   const tabModel = tab?.agent_session_model ?? shellSessionModel;
   const workingModelBadge = formatModelBadge(declaredModelLabel(withRetiredModel(getAgentDescriptor(tabProvider), tab?.agent_runtime_state?.controls), tab ? statusLineModelName(tab, shellSessionModel) : tabModel ?? "Unknown model"));
-  const agentSessionId = chatSessionId(tab);
   const runtime = useAgentRuntimeState(tabId, tab?.session_binding_nonce ?? null, tab?.agent_runtime_state, tab?.agent_runtime_questions, liveRuntimePrompt(tab)?.request_id, Boolean(tab?.frozen));
   const currentPtyId = tab?.pty_id ?? null;
   const agentActivity = useTabActivity(tabId);
@@ -388,7 +390,7 @@ function TabSessionChatBody({
   const autoResendEnabled = !readOnly && !closedChatReadOnly && !runtimeFailed && !signInState
     && !authBlockedState && !accessRecovery && !showRemoteState && !remoteChat.blocked && sendHydration === "ready";
   const retryChatDelivery = useChatSendRetry({
-    tabId, sends: deliverySends, hydration: sendHydration, autoResendEnabled, remoteFlushReady: remoteChat.canFlushWaiting && !readOnly && !closedChatReadOnly && sendHydration === "ready", currentRecipient, lastStopAt,
+    tabId, sends: deliverySends, hydration: sendHydration, autoResendEnabled, remoteFlushReady: remoteChat.canFlushWaiting && !readOnly && !closedChatReadOnly && sendHydration === "ready", remotePeerOnline: remoteChat.canFlushWaiting, remoteAuthority: currentRemoteAuthority, currentRecipient, lastStopAt,
     recoveryBlocksSend, captureEchoBoundary, expandDeliveryTasks, observeChatSendStatus,
   });
   const remoteChatReconnecting = remoteChat.connectionState === "reconnecting";
@@ -422,10 +424,10 @@ function TabSessionChatBody({
   // A Stop the owner pressed shows once, as their note; the runtime's "Response was interrupted" echo of it hides.
   const ownerStopEchoes = useMemo(() => ownerStopEchoIds(enrichedMessages.map(({ msg }) => msg)), [enrichedMessages]);
   const renderedEnrichedMessages = useMemo(
-    () => transientChatRows(enrichedMessages.filter(({ msg }) => !ownerStopEchoes.has(msg.id)
+    () => transientChatRows(enrichedMessages.filter(({ msg }) => !ownerStopEchoes.has(msg.id) && !foreignRemoteWaitIds.has(msg.id)
       && (setupView.kind !== "none" || !isSessionIntentOnlyMessage(msg))
       && chatRowVisible(msg, { setupView, snapshotReady, hasHeldWindow, attachmentState, showRemoteState, preSnapshotSends })), transientChat),
-    [enrichedMessages, ownerStopEchoes, setupView, snapshotReady, hasHeldWindow, attachmentState, showRemoteState, preSnapshotSends, transientChat],
+    [enrichedMessages, ownerStopEchoes, foreignRemoteWaitIds, setupView, snapshotReady, hasHeldWindow, attachmentState, showRemoteState, preSnapshotSends, transientChat],
   );
   const setupInLog = setupFlowsInLog(setupView, restoreLoadRefused, renderedEnrichedMessages.length > 0);
   const transcriptActivityAvailable = !showRemoteState && setupView.kind === "none" && !chatLoading && !runtimeFailed;
@@ -891,13 +893,13 @@ function TabSessionChatBody({
     forkFrom,
     revertTo,
     forkMode: usesAssistantCursorFork ? "assistant-cursor" : "turn",
-    expectedSessionId: agentSessionId, agentName: plainProviderName, remoteMachine: remoteChat.peerId ? remoteChat.machine : undefined, remoteConnectionState: remoteChat.peerId ? remoteChat.connectionState : undefined,
+    expectedSessionId: agentSessionId, agentName: plainProviderName, remoteMachine: remoteChat.peerId ? remoteChat.machine : undefined, remoteConnectionState: remoteChat.peerId ? remoteChat.connectionState : undefined, canSendHere: !readOnly && !closedChatReadOnly && Boolean(tab),
     onContinueTurn: readOnly || authBlocked ? undefined : continueTurn, onSendText: readOnly || authBlocked ? undefined : resendRecovery,
     onRunCommand: readOnly || remoteChat.peerId || !workspaceId ? undefined : runCommand,
   }), [tabId, promptAnswers, uiFontScale, answeredInteractiveIds, messageSelection.rowHandlers, handleContentLayout, resolveTabName,
     resolvePeerName, onOpenPlan, resolvePlanRef, handleAnswerInteractive, handleRerunShellCommand, handleStopReminder, openJobs,
     onOpenTerminalFallback, handleJumpToShellCommand, resolveFocusTab, jumpToQuoted, revealNeighborMessage, answerNotification, deleteSend, retryChatDelivery,
-    forkFrom, revertTo, usesAssistantCursorFork, agentSessionId, plainProviderName, continueTurn, resendRecovery, readOnly, authBlocked, remoteChat.peerId, remoteChat.machine, remoteChat.connectionState, workspaceId, runCommand]);
+    forkFrom, revertTo, usesAssistantCursorFork, agentSessionId, plainProviderName, continueTurn, resendRecovery, readOnly, closedChatReadOnly, tab, authBlocked, remoteChat.peerId, remoteChat.machine, remoteChat.connectionState, workspaceId, runCommand]);
 
   const handleScrollToLatestClick = useLatestCallback(() => {
     showLatest();
@@ -998,7 +1000,7 @@ function TabSessionChatBody({
                 handlePasteEvent={pasteIntoComposer} inlineAttachmentSink={inlineSinkRef} pluginError={composerPluginError} sessionIntent={sessionIntent}
                 contextSlot={contextSlot} queueItems={sendFeedback.items} queueEditable={queueEditable} onWillSendMessage={willSendMessage}
                 addOptimistic={addOptimistic} updateOptimistic={updateOptimistic} observeChatSendStatus={observeChatSendStatus}
-                showComposerError={showComposerError} onSendAccepted={composerErrorNotice.sent} accountRecheckKey={accountRecheckKey} sendUnavailableReason={composerUnavailableReason} remoteWaitState={remoteChat.waitState} />
+                showComposerError={showComposerError} onSendAccepted={composerErrorNotice.sent} accountRecheckKey={accountRecheckKey} sendUnavailableReason={composerUnavailableReason} remoteWaitState={remoteChat.waitState} remoteAuthority={currentRemoteAuthority} />
             </ComposerToolbarProvider>}
           </>
         )}
@@ -1008,7 +1010,7 @@ function TabSessionChatBody({
     handleStopAgent, inputStatus, pendingThreadRevertTurn, runThreadHistory, conciergeHint, toolbarLabel, toolbarOnStop, questionOpen, queuedSendCount,
     ptyComposerPlaceholder, signInState, isActive, pendingPrompt, awaitingFirstRunChoice, dockPrompt, readOnly, answerDocked, attachments, addAttachments,
     removeAttachment, clearAttachments, pasteIntoComposer, inlineSinkRef, composerPluginError, sessionIntent, contextSlot, willSendMessage,
-    addOptimistic, updateOptimistic, observeChatSendStatus, showComposerError, composerErrorNotice, accountRecheckKey, composerUnavailableReason, remoteChat.waitState]);
+    addOptimistic, updateOptimistic, observeChatSendStatus, showComposerError, composerErrorNotice, accountRecheckKey, composerUnavailableReason, remoteChat.waitState, currentRemoteAuthority]);
   return (
     <ChatHighlightBudgetProvider>
     <ChildTranscriptScope tabId={tabId} authority={childTranscriptAuthority}>
@@ -1029,11 +1031,7 @@ function TabSessionChatBody({
       aria-label={t("Tab chat: {title}", { title: tab?.title ?? tabId })}
       aria-busy={!showRemoteState && setupView.kind !== "failed" && setupView.kind !== "launch_failed" && setupView.kind !== "exited"
         && ((!snapshotReady && !firstTurnReady) || chatChannelLoading)}
-      style={{
-        ...chatLayoutTokens().variables,
-        background: "var(--ct-bg, #0d1117)",
-        color: "var(--ct-fg, #c9d1d9)",
-      }}
+      style={{ ...chatLayoutTokens().variables, background: "var(--ct-bg, #0d1117)", color: "var(--ct-fg, #c9d1d9)" }}
       {...(readOnly ? {} : webDropHandlers)}
     >
       {webDragOver && <ChatAttachmentDropOverlay />}

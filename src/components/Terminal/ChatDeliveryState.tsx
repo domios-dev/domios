@@ -16,6 +16,7 @@ import {
   ZERO_WRITE_REFUSAL_CODE,
 } from "./chatZeroWriteRefusal";
 import { DEFAULT_AUTH_BLOCKED_MESSAGE } from "./prewriteAuthRefusal";
+import { REMOTE_CHAT_CHANGED_ERROR } from "./remoteSendWaitModel";
 import { t, msg } from "../../i18n";
 
 const LABEL: Record<Exclude<DeliveryState, "delivered">, string> = {
@@ -58,6 +59,7 @@ const FAILURE_COPY: Record<string, string> = {
   [NO_ADMISSION_FAILURE_REASON]: NO_ADMISSION_FAILURE_REASON,
   "No message was sent because the prepared message is empty.": msg("No message was sent because the prepared message is empty."),
   [DEFAULT_AUTH_BLOCKED_MESSAGE]: DEFAULT_AUTH_BLOCKED_MESSAGE,
+  [REMOTE_CHAT_CHANGED_ERROR]: REMOTE_CHAT_CHANGED_ERROR,
 };
 
 const RAW_TRANSPORT_PATTERN = /\/api\/|\bHTTP\s+\d{3}\b|^\s*\{/;
@@ -116,8 +118,8 @@ function visibleNotSentText(reason: string): string {
 
 /** Says under the bubble why a message may be unread, with its one way to send it again; nothing goes out by itself.
  *  Only a message proven unread is resent in one click: any other may arrive twice, so it returns to the composer. */
-export function UnreadMessageNotice({ state, error, onResend, onEdit, quietFailure = false, agentName }: {
-  state?: DeliveryState; error?: string | null; onResend?: () => void; onEdit?: () => void; quietFailure?: boolean; agentName?: string;
+export function UnreadMessageNotice({ state, error, onResend, onEdit, onCopy, onSendHere, quietFailure = false, agentName }: {
+  state?: DeliveryState; error?: string | null; onResend?: () => void; onEdit?: () => void; onCopy?: () => void; onSendHere?: () => void; quietFailure?: boolean; agentName?: string;
 }) {
   const reason = error?.trim() ?? "";
   const withdrawn = state === "failed" && reason === WITHDRAWN_UNREAD;
@@ -125,8 +127,11 @@ export function UnreadMessageNotice({ state, error, onResend, onEdit, quietFailu
   // Without a reason the message may simply be waiting for the agent's next step.
   if (!withdrawn && !provenNotSent && (state !== "uncertain" || !reason)) return null;
   if (provenNotSent) {
+    const chatChanged = reason === REMOTE_CHAT_CHANGED_ERROR;
     return <div className="flex flex-wrap items-center gap-x-2 text-xs text-[var(--ct-muted-fg)]">
       <span>{visibleNotSentText(reason)}</span>
+      {chatChanged && onCopy && <button type="button" className="underline hover:text-[var(--ct-fg)]" onClick={onCopy}>{t("Copy")}</button>}
+      {chatChanged && onSendHere && <button type="button" className="underline hover:text-[var(--ct-fg)]" onClick={onSendHere}>{t("Send here")}</button>}
     </div>;
   }
   const kept = reason.startsWith(KEPT_BY_AGENT);

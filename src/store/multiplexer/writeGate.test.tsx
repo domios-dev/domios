@@ -446,7 +446,7 @@ test("paired workspace cache shows workspaces before first read and strips priva
     peerTransport.json = async <T,>(): Promise<T> => [] as T;
     await act(async () => setWorkspaceBrowseTarget({ id: peerId, name: "Blackstar" }));
     await act(async () => root.render(React.createElement(MultiplexerProvider, { pairedCacheAccount: account, children: React.createElement(Probe) })));
-    assert(inventory.peerWorkspaces[0]?.workspace.name === "Domios", "cached workspace shows in peerWorkspaces before the first read");
+    assert(inventory.peerWorkspaces?.[0]?.workspace.name === "Domios", "cached workspace shows in peerWorkspaces before the first read");
     assert(inventory.browse?.workspaces[0]?.workspace.name === "Domios", "cached workspace shows in browse before the first read");
     assert(inventory.browse?.workspaces[0]?.tabs[0]?.tab.title === "Pulse", "cached workspace tabs show before the first read");
 
@@ -461,7 +461,7 @@ test("paired workspace cache shows workspaces before first read and strips priva
       tab_statuses: { main: "Idle" },
     }));
     assert(inventory.browse?.workspaces.map(w => w.workspace.name).join(",") === "LiveProject", "live read replaces cached workspaces");
-    assert(inventory.peerWorkspaces.map(w => w.workspace.name).join(",") === "LiveProject", "closed cached workspace disappears on live read");
+    assert((inventory.peerWorkspaces ?? []).map(w => w.workspace.name).join(",") === "LiveProject", "closed cached workspace disappears on live read");
   } finally {
     await act(async () => setWorkspaceBrowseTarget(null));
     await act(async () => root.unmount());

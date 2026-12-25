@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import type { ChatSend, NormalizedChatMessage, SendEcho } from "@codeterm/chat-core";
-import { applyDeliveryStatus, canAutoResend, canRetryChatSend, canDeleteChatSend, canDismissSettledChatSend, chatSendFailureReason, deliveryState, isRemotePeerWaitFailure, reconcileDeliveryStatusesModel, reconcileAdmissionEvidence, unownedHeldSends, type AdmissionEvidence, type DeliveryDraft, type DeliverySend } from "./chatDeliveryModel";
+import { applyDeliveryStatus, canAutoResend, canRetryChatSend, canDeleteChatSend, canDismissSettledChatSend, chatSendFailureReason, deliveryState, isRemotePeerWaitFailure, isWaitingForRemotePeer, reconcileDeliveryStatusesModel, reconcileAdmissionEvidence, unownedHeldSends, type AdmissionEvidence, type DeliveryDraft, type DeliverySend } from "./chatDeliveryModel";
+import { REMOTE_CHAT_CHANGED_ERROR, type RemoteWaitAuthority } from "./remoteSendWaitModel";
 import type { ChatSendStatus } from "./chatSendStatus";
 import { authoredCause } from "../../lib/describeError";
 import { formatPrewriteAuthRefusal, isProvenPrewriteAuthRefusal } from "./prewriteAuthRefusal";
@@ -60,6 +61,7 @@ const queuesByTab = new Map<string, ComposerSendQueue>();
 const dismissalMarkersByTab = new Map<string, Map<string, ChatSendDismissalMarker>>();
 const dismissalLookupByTab = new Map<string, ChatSendDismissalLookup>();
 const dismissalRevisionByTab = new Map<string, number>();
+const pendingPersistByTab = new Map<string, Promise<void>>();
 const prewriteAuthRefusalListeners = new Map<string, Set<(status: ChatSendStatus) => void>>();
 const deleting = new Set<string>();
 const deletionKey = (tabId: string, id: string) => JSON.stringify([tabId, id]);
@@ -150,6 +152,7 @@ function evictTab(tabId: string): void {
   dismissalMarkersByTab.delete(tabId);
   dismissalLookupByTab.delete(tabId);
   dismissalRevisionByTab.delete(tabId);
+  pendingPersistByTab.delete(tabId);
   hydrationGenerations.delete(tabId);
 }
 
@@ -232,6 +235,28 @@ function sameList(left: readonly DeliverySend[], right: readonly DeliverySend[])
   return left.length === right.length && left.every((send, index) => send === right[index]);
 }
 
+function trackPersist(tabId: string, write: Promise<unknown>): void {
+  const prev = pendingPersistByTab.get(tabId) ?? Promise.resolve();
+  const next = Promise.all([prev, write.catch(() => {})]).then(() => {});
+  pendingPersistByTab.set(tabId, next);
+  void next.finally(() => { if (pendingPersistByTab.get(tabId) === next) pendingPersistByTab.delete(tabId); });
+}
+
+export async function flushChatSendPersistence(tabId: string): Promise<void> {
+  while (pendingPersistByTab.has(tabId)) {
+    const task = pendingPersistByTab.get(tabId);
+    if (!task) break;
+    await task;
+  }
+}
+
+export async function syncChatSendTabFromRepository(tabId: string): Promise<void> {
+  await flushChatSendPersistence(tabId);
+  const { records, state } = await activeRepository.hydrateTab(tabId);
+  if (state !== "ready") return;
+  for (const record of records) applyPersistedRecord(tabId, record.sendId, record);
+}
+
 function persistDiff(
   tabId: string, previous: readonly DeliverySend[], next: readonly DeliverySend[], logicalNext = next,
 ): void {
@@ -241,19 +266,19 @@ function persistDiff(
   for (const [sendId, current] of after) {
     const prior = before.get(sendId);
     if (prior === current || (prior && sameDurableSend(prior, current))) continue;
-    void activeRepository.persist(tabId, prior, current);
+    trackPersist(tabId, activeRepository.persist(tabId, prior, current));
   }
   for (const [sendId, prior] of before) {
     if (!after.has(sendId)) {
       const dismissed = logical.get(sendId);
-      if (dismissed?.dismissed) void activeRepository.persistDismissal(tabId, dismissed);
-      else if (prior.dismissed) void activeRepository.persistDismissal(tabId, prior);
-      else void activeRepository.remove(tabId, sendId, prior);
+      if (dismissed?.dismissed) trackPersist(tabId, activeRepository.persistDismissal(tabId, dismissed));
+      else if (prior.dismissed) trackPersist(tabId, activeRepository.persistDismissal(tabId, prior));
+      else trackPersist(tabId, activeRepository.remove(tabId, sendId, prior));
     }
   }
   for (const [sendId, send] of logical) {
     if (!before.has(sendId) && !after.has(sendId) && send.dismissed) {
-      void activeRepository.persistDismissal(tabId, send);
+      trackPersist(tabId, activeRepository.persistDismissal(tabId, send));
     }
   }
 }
@@ -580,11 +605,46 @@ export function failChatSendRequest(
   const next = current.map((send) => (send.id === id || send.correlationId === id) && deliveryState(send) !== "delivered"
     ? {
         ...send,
+        remotePreparing: undefined,
         requestFailed: true,
         requestUncertain: false,
         admissionSettled: true,
         autoResendable: options?.autoResendable,
         requestError: chatSendFailureReason(reason ?? send.requestError),
+      }
+    : send);
+  if (next.some((send, index) => send !== current[index])) publish(tabId, next);
+}
+
+export function setChatSendRemoteMeta(
+  tabId: string,
+  id: string,
+  meta: { remoteAuthority?: RemoteWaitAuthority; remotePreparing?: boolean },
+): void {
+  const current = readChatSends(tabId);
+  const next = current.map((send) => {
+    if (send.id !== id && send.correlationId !== id) return send;
+    const remoteAuthority = "remoteAuthority" in meta ? meta.remoteAuthority : send.remoteAuthority;
+    const remotePreparing = "remotePreparing" in meta ? (meta.remotePreparing || undefined) : send.remotePreparing;
+    if (remoteAuthority === send.remoteAuthority && remotePreparing === send.remotePreparing) return send;
+    return { ...send, remoteAuthority, remotePreparing };
+  });
+  if (next.some((send, index) => send !== current[index])) publish(tabId, next);
+}
+
+export function settleRemoteWaitChatChanged(tabId: string, id: string): void {
+  const current = readChatSends(tabId);
+  const next = current.map((send) => (send.id === id || send.correlationId === id)
+    && deliveryState(send) !== "delivered" && isWaitingForRemotePeer(send)
+    ? {
+        ...send,
+        remoteFailure: undefined,
+        remotePreparing: undefined,
+        requestFailed: true,
+        requestUncertain: false,
+        admissionSettled: true,
+        autoResendable: false,
+        requestError: REMOTE_CHAT_CHANGED_ERROR,
       }
     : send);
   if (next.some((send, index) => send !== current[index])) publish(tabId, next);
@@ -597,12 +657,25 @@ export function reconcileChatSendAdmission(tabId: string, correlationId: string,
   if (next.some((send, index) => send !== current[index])) publish(tabId, next);
 }
 
-export function recordRemoteChatSendFailure(tabId: string, correlationId: string, failure: NonNullable<DeliverySend["remoteFailure"]>): void {
+export function recordRemoteChatSendFailure(
+  tabId: string,
+  correlationId: string,
+  failure: NonNullable<DeliverySend["remoteFailure"]>,
+  authority?: RemoteWaitAuthority | null,
+): void {
   const current = readChatSends(tabId);
   const waiting = isRemotePeerWaitFailure(failure);
   const next = current.map(send => send.correlationId === correlationId && !send.status && deliveryState(send) !== "delivered"
-    ? { ...send, remoteFailure: failure, requestFailed: failure.neverWritten === true && !waiting, requestUncertain: failure.neverWritten !== true,
-        requestError: undefined, admissionSettled: failure.neverWritten === true }
+    ? {
+        ...send,
+        remoteFailure: failure,
+        remotePreparing: undefined,
+        ...(authority ? { remoteAuthority: authority } : {}),
+        requestFailed: failure.neverWritten === true && !waiting,
+        requestUncertain: failure.neverWritten !== true,
+        requestError: undefined,
+        admissionSettled: failure.neverWritten === true,
+      }
     : send);
   if (next.some((send, index) => send !== current[index])) publish(tabId, next);
 }
@@ -664,6 +737,7 @@ export function beginChatSendRetry(
     automatic?: boolean;
     preserveToken?: boolean;
     target?: DeliverySend["target"];
+    remoteAuthority?: RemoteWaitAuthority;
     currentRecipient?: NonNullable<DeliverySend["target"]>["expectedRecipient"] | null;
     lastStopAt?: number;
   },
@@ -696,6 +770,8 @@ export function beginChatSendRetry(
     autoResendable: undefined,
     ...(autoResendCount ? { autoResendCount } : {}),
     ...(options && "target" in options ? { target: options.target } : {}),
+    ...(options && "remoteAuthority" in options ? { remoteAuthority: options.remoteAuthority } : {}),
+    remotePreparing: undefined,
     echo: undefined,
     echoBoundary: options && "echoBoundary" in options ? options.echoBoundary : undefined,
     wasHeld: undefined,
@@ -771,6 +847,7 @@ export function forgetChatSendsInMemory(): void {
   dismissalMarkersByTab.clear();
   dismissalLookupByTab.clear();
   dismissalRevisionByTab.clear();
+  pendingPersistByTab.clear();
   for (const set of listeners.values()) for (const listener of set) listener();
 }
 

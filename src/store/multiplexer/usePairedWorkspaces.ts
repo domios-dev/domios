@@ -30,6 +30,7 @@ interface GeneralSnapshot {
 
 interface PeerRead {
   account: CacheAccount;
+  publicKey: string;
   controller: AbortController;
   again: boolean;
 }
@@ -160,7 +161,7 @@ export function usePairedWorkspaces(roster: PairedRoster | null, rosterSettled: 
       return;
     }
     const account = accountRef.current;
-    const read: PeerRead = { account, controller: new AbortController(), again: false };
+    const read: PeerRead = { account, publicKey: peer.public_key, controller: new AbortController(), again: false };
     const { signal } = read.controller;
     let timedOut = false;
     const timeout = setTimeout(() => {
@@ -257,7 +258,8 @@ export function usePairedWorkspaces(roster: PairedRoster | null, rosterSettled: 
     const paired = new Set(peers.paired.map(peer => peer.instance_id));
     for (const [peerId, read] of reads.current) {
       const peer = peers.paired.find(item => item.instance_id === peerId);
-      if (read.account === cacheAccount && peer && pairedAvailability(peer, peers.installations) === "reconnecting") continue;
+      if (read.account === cacheAccount && peer && read.publicKey === peer.public_key
+        && pairedAvailability(peer, peers.installations) === "reconnecting") continue;
       reads.current.delete(peerId);
       read.controller.abort();
     }
@@ -337,6 +339,9 @@ export function usePairedWorkspaces(roster: PairedRoster | null, rosterSettled: 
     const retainedCache = allowRetained && saved?.publicKey === peer.public_key ? saved : undefined;
     return {
       ...pairedPeerIdentity(peer, peers?.installations, accountNames.peers.get(peer.instance_id)),
+      account: cacheAccount === false ? undefined : cacheAccount,
+      publicKey: peer.public_key,
+      pairedAt: peer.paired_at ?? "",
       teamNames: known?.teamNames,
       lastActiveTab: known?.lastActiveTab,
       availability: observed === "reconnecting" ? known?.availability ?? observed : observed,

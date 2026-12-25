@@ -17,6 +17,7 @@ import { isTranscriptionFailure, TranscriberSetupAction } from "./voice/Transcri
 import { isRemoteMessageAttachmentRefusal } from "../../lib/remoteChatState";
 import { STOPPED_BY_PERSON, canRetryChatSend, canDeleteChatSend, canEditChatSend, deliveryError, isWaitingForRemotePeer, resendsWithCli, type DeliverySend, type DeliveryState } from "./chatDeliveryModel";
 import type { RemoteViewerConnectionState } from "./remoteViewerStatus";
+import { REMOTE_CHAT_CHANGED_ERROR } from "./remoteSendWaitModel";
 import { editChatDelivery } from "./chatDeliveryComposer";
 import { messageForkCursor, messageTurnId, type ForkCursorMode } from "./messageForkModel";
 import type { EnrichedChatEntry } from "./chatEnrichment";
@@ -66,6 +67,7 @@ export interface ChatTranscriptRowContext {
   agentName?: string;
   remoteMachine?: string;
   remoteConnectionState?: RemoteViewerConnectionState | null;
+  canSendHere?: boolean;
   onContinueTurn?: () => void;
   onSendText?: (text: string) => void;
   onRunCommand?: (command: string) => void;
@@ -174,7 +176,13 @@ export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySep
   const retry = useCallback(() => { if (sendId) retrySend(sendId); }, [retrySend, sendId]);
   const remove = useCallback(() => { if (sendId) deleteSend(sendId); }, [deleteSend, sendId]);
   const edit = useCallback(() => { if (deliverySend) editChatDelivery(tabId, deliverySend); }, [deliverySend, tabId]);
-  const onRetry = !remoteFailure && deliverySend && canRetryChatSend(deliverySend) ? retry : undefined;
+  const copyText = useCallback(() => {
+    const text = deliverySend?.draft?.text || deliverySend?.content;
+    if (text) void navigator.clipboard?.writeText(text).catch(() => {});
+  }, [deliverySend]);
+  const chatChanged = error === REMOTE_CHAT_CHANGED_ERROR;
+  const onRetry = !remoteFailure && deliverySend && canRetryChatSend(deliverySend)
+    && (!chatChanged || context.canSendHere !== false) ? retry : undefined;
   const onRemove = !transcriptionFailed && deliverySend && canDeleteChatSend(deliverySend) ? remove : undefined;
   const onEdit = !remoteFailure && deliverySend && canEditChatSend(deliverySend) ? edit : undefined;
   const resendWithCli = Boolean(deliverySend && resendsWithCli(deliverySend));
@@ -242,7 +250,7 @@ export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySep
               {pendingDelivery && <ChatDeliveryState state={deliveryView} error={error} pendingReason={deliverySend.status?.pending_reason} waitingLabel={remoteWaitingText} systemSend={Boolean(deliverySend.status?.system_send)} queuedBehindTurn={deliveryBehindTurn} onRetry={onRetry} onRemove={onRemove} onEdit={onEdit} resendWithCli={resendWithCli} quietFailure={Boolean(remoteFailure)} agentName={context.agentName} />}
               <div className="mt-1.5 min-w-0 break-words empty:hidden">
               {waitingNotice}
-              <UnreadMessageNotice state={deliveryView} error={error} onResend={onRetry} onEdit={onEdit} quietFailure={Boolean(remoteFailure || transcriptionFailed)} agentName={context.agentName} />
+              <UnreadMessageNotice state={deliveryView} error={error} onResend={onRetry} onEdit={onEdit} onCopy={chatChanged ? copyText : undefined} onSendHere={chatChanged ? onRetry : undefined} quietFailure={Boolean(remoteFailure || transcriptionFailed)} agentName={context.agentName} />
               {transcriptionFailed && <TranscriberSetupAction reason={error!} />}
               <DroppedUploadNotice tabId={context.tabId} id={deliverySend.id} names={deliverySend.droppedUploads} />
               </div>

@@ -12,7 +12,7 @@ import { remoteChatPeer, setRemoteChatFailure } from "../../lib/remoteChatStatus
 import { beginChatSendDeletion, chatSendTabHydrationState, endChatSendDeletion, ensureChatSendTabHydrated,
   failChatSendRequest, observeChatSendDismissal, observeDeliveryStatus,
   reconcileChatSendAdmission, reconcileDeliveryStatuses, readChatSends, recordChatSendAdmissionFailure, recordRemoteChatSendFailure,
-  persistLocalChatSendDismissal, type ChatSendDismissal } from "./chatSendStore";
+  setChatSendRemoteMeta, persistLocalChatSendDismissal, type ChatSendDismissal } from "./chatSendStore";
 import { authoredCause } from "../../lib/describeError";
 import { formatPrewriteAuthRefusal, isProvenPrewriteAuthRefusal } from "./prewriteAuthRefusal";
 import {
@@ -27,7 +27,8 @@ export {
   isTransientZeroWriteRefusal,
   rawProvenZeroWriteRefusal,
 };
-import { isWaitingForRemotePeer, needsAdmissionEvidence, type AdmissionEvidence, type RemotePeerWaitState } from "./chatDeliveryModel";
+import { needsAdmissionEvidence, type AdmissionEvidence, type RemotePeerWaitState } from "./chatDeliveryModel";
+import { hasEarlierRemoteQueueBarrier, REMOTE_CHAT_CHANGED_ERROR, type RemoteWaitAuthority } from "./remoteSendWaitModel";
 import { EVENT_STREAM_READY } from "../../lib/eventStreamReady";
 import { onResync } from "../../lib/resync";
 import { observeComposerQueue, observeComposerQueueEdit, readHostChatSendStatuses } from "./chatSendStore";
@@ -35,7 +36,7 @@ import { EMPTY_QUEUE, type ComposerSendQueue, type QueuedSendAction, type Queued
 
 const activeAdmissions = new Set<string>();
 const preparingAdmissions = new Set<string>();
-const activeRemoteFlushes = new Set<string>();
+const activeRemoteFlushes = new Map<string, number>();
 const ADMISSION_DEADLINE_MS = 60_000;
 const admissionKey = (tabId: string, token: string) => JSON.stringify([tabId, token]);
 const ownsAdmission = (tabId: string, token: string) => {
@@ -43,26 +44,70 @@ const ownsAdmission = (tabId: string, token: string) => {
   return activeAdmissions.has(key) || preparingAdmissions.has(key);
 };
 
+export function isChatSendAdmissionOwned(tabId: string, token?: string): boolean {
+  return Boolean(token && ownsAdmission(tabId, token));
+}
+
 export function setRemoteSendFlushActive(tabId: string, active: boolean): void {
-  if (active) activeRemoteFlushes.add(tabId);
-  else activeRemoteFlushes.delete(tabId);
+  const count = activeRemoteFlushes.get(tabId) ?? 0;
+  if (active) activeRemoteFlushes.set(tabId, count + 1);
+  else if (count <= 1) activeRemoteFlushes.delete(tabId);
+  else activeRemoteFlushes.set(tabId, count - 1);
 }
 
 export function isRemoteSendFlushActive(tabId: string): boolean {
-  return activeRemoteFlushes.has(tabId);
+  return (activeRemoteFlushes.get(tabId) ?? 0) > 0;
 }
 
-export function hasPendingRemoteSend(tabId: string): boolean {
+export function hasPendingRemoteSend(
+  tabId: string,
+  beforeSendId?: string,
+  currentAuthority?: RemoteWaitAuthority | null,
+): boolean {
   return parseCompositeTabId(tabId) !== null
-    && (activeRemoteFlushes.has(tabId) || readChatSends(tabId).some(isWaitingForRemotePeer));
+    && ((beforeSendId === undefined && activeRemoteFlushes.has(tabId))
+      || hasEarlierRemoteQueueBarrier(
+        readChatSends(tabId),
+        beforeSendId,
+        send => isChatSendAdmissionOwned(tabId, send.correlationId),
+        currentAuthority,
+      ));
 }
 
-export function parkRemoteWaitingSend(tabId: string, correlationId: string, state: RemotePeerWaitState): void {
-  recordRemoteChatSendFailure(tabId, correlationId, { state, raw: state, at: Date.now(), neverWritten: true });
+export function reserveRemoteSendSlot(
+  tabId: string,
+  sendId: string,
+  authority: RemoteWaitAuthority | null | undefined,
+  preparing: boolean,
+): void {
+  if (parseCompositeTabId(tabId) === null) return;
+  setChatSendRemoteMeta(tabId, sendId, {
+    ...(authority ? { remoteAuthority: authority } : {}),
+    ...(preparing ? { remotePreparing: true } : {}),
+  });
 }
 
-export function waitStateForRemoteSend(tabId: string, remoteWaitState?: RemotePeerWaitState | null): RemotePeerWaitState | null {
-  return remoteWaitState ?? (hasPendingRemoteSend(tabId) ? "reconnecting" : null);
+export function clearRemoteSendPreparing(tabId: string, sendId: string): void {
+  if (parseCompositeTabId(tabId) === null) return;
+  setChatSendRemoteMeta(tabId, sendId, { remotePreparing: false });
+}
+
+export function parkRemoteWaitingSend(
+  tabId: string,
+  correlationId: string,
+  state: RemotePeerWaitState,
+  authority?: RemoteWaitAuthority | null,
+): void {
+  recordRemoteChatSendFailure(tabId, correlationId, { state, raw: state, at: Date.now(), neverWritten: true }, authority);
+}
+
+export function waitStateForRemoteSend(
+  tabId: string,
+  remoteWaitState?: RemotePeerWaitState | null,
+  beforeSendId?: string,
+  currentAuthority?: RemoteWaitAuthority | null,
+): RemotePeerWaitState | null {
+  return remoteWaitState ?? (hasPendingRemoteSend(tabId, beforeSendId, currentAuthority) ? "reconnecting" : null);
 }
 
 /** Owns a bubble from its creation until its send request starts: preparation has written nothing, so no
@@ -328,7 +373,7 @@ export async function deleteTrackedChatMessage(tabId: string, id: string): Promi
   const send = beginChatSendDeletion(tabId, id);
   if (!send) return;
   try {
-    if (!send.correlationId || send.status?.system_send || send.remoteFailure?.neverWritten || isRemoteMessageAttachmentRefusal(send.remoteFailure)) {
+    if (!send.correlationId || send.status?.system_send || send.remoteFailure?.neverWritten || send.requestError === REMOTE_CHAT_CHANGED_ERROR || isRemoteMessageAttachmentRefusal(send.remoteFailure)) {
       await persistLocalChatSendDismissal(tabId, send);
       return;
     }

@@ -45,6 +45,7 @@ interface DurableSend {
   dismissed?: boolean;
   status?: DurableStatus;
   remoteFailure?: DeliverySend["remoteFailure"];
+  remoteAuthority?: DeliverySend["remoteAuthority"];
   requestFailed?: boolean;
   requestError?: string;
   requestUncertain?: boolean;
@@ -134,6 +135,7 @@ export function encodeChatSend(tabId: string, send: DeliverySend, revision = 0, 
     ...(send.dismissed !== undefined ? { dismissed: send.dismissed } : {}),
     ...(status !== undefined ? { status } : {}),
     ...(send.remoteFailure ? { remoteFailure: send.remoteFailure } : {}),
+    ...(send.remoteAuthority ? { remoteAuthority: send.remoteAuthority } : {}),
     ...(send.requestFailed !== undefined ? { requestFailed: send.requestFailed } : {}),
     ...(send.requestError !== undefined ? { requestError: send.requestError } : {}),
     ...(send.requestUncertain !== undefined ? { requestUncertain: send.requestUncertain } : {}),
@@ -381,6 +383,7 @@ export function decodeChatSend(record: ChatSendDurableRecord): DeliverySend | nu
       ...(value.dismissed !== undefined ? { dismissed: value.dismissed } : {}),
       ...(status !== undefined ? { status } : {}),
       ...(value.remoteFailure ? { remoteFailure: value.remoteFailure } : {}),
+      ...(value.remoteAuthority ? { remoteAuthority: value.remoteAuthority } : {}),
       ...(value.requestFailed !== undefined ? { requestFailed: value.requestFailed } : {}),
       ...(value.requestError !== undefined ? { requestError: value.requestError } : {}),
       ...(value.requestUncertain !== undefined ? { requestUncertain: value.requestUncertain } : {}),
@@ -435,6 +438,7 @@ export function mergeChatSendRecord(
       startedAfterStop: next.startedAfterStop,
       matchedRow: next.matchedRow,
       remoteFailure: next.remoteFailure,
+      remoteAuthority: next.remoteAuthority,
       requestFailed: next.requestFailed,
       requestError: next.requestError,
       requestUncertain: next.requestUncertain,
@@ -448,12 +452,12 @@ export function mergeChatSendRecord(
     };
   }
   const patch = <K extends keyof DeliverySend>(key: K) => {
-    if (retry && ["correlationId", "status", "echoBoundary", "wasHeld", "startedTurn", "startedAfterStop", "matchedRow", "remoteFailure", "requestFailed", "requestError", "requestUncertain", "requestHadResponse", "admissionSettled", "queueEdit", "retiredSendIds", "retriedAtMs", "settledAtMs", "autoResendable"].includes(key)) return;
+    if (retry && ["correlationId", "status", "echoBoundary", "wasHeld", "startedTurn", "startedAfterStop", "matchedRow", "remoteFailure", "remoteAuthority", "requestFailed", "requestError", "requestUncertain", "requestHadResponse", "admissionSettled", "queueEdit", "retiredSendIds", "retriedAtMs", "settledAtMs", "autoResendable"].includes(key)) return;
     if (previous && sameValue(previous[key], next[key])) return;
     if (previous && !sameValue(current[key], previous[key])) return;
     (merged as DeliverySend)[key] = next[key] as DeliverySend[K];
   };
-  for (const key of ["content", "sentAtMs", "target", "echoBoundary", "localAttempt", "droppedUploads", "remoteFailure", "requestFailed", "requestError", "requestUncertain", "requestHadResponse", "admissionSettled", "wasHeld", "startedTurn", "startedAfterStop", "queueEdit", "retiredSendIds", "retriedAtMs", "autoResendable", "draft"] as const) patch(key);
+  for (const key of ["content", "sentAtMs", "target", "echoBoundary", "localAttempt", "droppedUploads", "remoteFailure", "remoteAuthority", "requestFailed", "requestError", "requestUncertain", "requestHadResponse", "admissionSettled", "wasHeld", "startedTurn", "startedAfterStop", "queueEdit", "retiredSendIds", "retriedAtMs", "autoResendable", "draft"] as const) patch(key);
   if (!retry) patch("correlationId");
   if (!retry) patch("matchedRow");
   if (current.echo == null && next.echo != null && deliveryState(current) !== "failed"

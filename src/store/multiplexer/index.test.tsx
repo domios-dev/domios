@@ -725,37 +725,42 @@ test("stream loss and Mesh off/on keep last known workspaces and sessions withou
     peerMux: async id => peerSnapshot(id, workspaceName),
     peerTabs: id => ({ peer_id: id, peer_name: "Blackstar", tabs: [peerMain(id)] }),
   });
+  const generalAvailability = () => harness.inventory.generals[0]?.availability;
+  const generalCount = () => harness.inventory.generals[0]?.sessions.length ?? 0;
+  const browseAvailability = () => harness.inventory.browse?.availability;
+  const browseNames = () => (harness.inventory.browse?.workspaces ?? []).map(w => w.workspace.name).join(",");
+  const peerNames = () => (harness.inventory.peerWorkspaces ?? []).map(w => w.workspace.name).join(",");
   try {
     await harness.act(async () => setWorkspaceBrowseTarget({ id: peer.instance_id, name: "Blackstar" }));
-    assert(harness.inventory.browse?.workspaces.map(w => w.workspace.name).join(",") === "Alpha", "initial workspace visible");
-    assert(harness.inventory.generals[0]?.sessions.length === 1, "initial General visible");
+    assert(browseNames() === "Alpha", "initial workspace visible");
+    assert(generalCount() === 1, "initial General visible");
 
     // Stream drops with invalidate: last known workspaces and sessions stay visible while reconnecting.
     const rail = harness.peerListeners.get(peer.instance_id)!;
     await harness.act(async () => rail({ type: "invalidate" }));
-    assert(harness.inventory.generals[0]?.availability === "reconnecting", "availability shows quiet reconnecting mark");
-    assert(harness.inventory.generals[0]?.sessions.length === 1, "General stays visible during stream loss");
-    assert(harness.inventory.browse?.workspaces.map(w => w.workspace.name).join(",") === "Alpha", "browse workspaces stay visible during stream loss");
-    assert(harness.inventory.peerWorkspaces.map(w => w.workspace.name).join(",") === "Alpha", "peerWorkspaces stay visible during stream loss");
+    assert(generalAvailability() === "reconnecting", "availability shows quiet reconnecting mark");
+    assert(generalCount() === 1, "General stays visible during stream loss");
+    assert(browseNames() === "Alpha", "browse workspaces stay visible during stream loss");
+    assert(peerNames() === "Alpha", "peerWorkspaces stay visible during stream loss");
 
     // Stream reconciles: fresh data replaces the old seamlessly.
     workspaceName = "AlphaRenamed";
     await harness.act(async () => rail({ type: "reconcile" }));
-    assert(harness.inventory.generals[0]?.availability === "online", "peer returns online");
-    assert(harness.inventory.browse?.workspaces.map(w => w.workspace.name).join(",") === "AlphaRenamed", "fresh workspace data replaces retained");
+    assert(generalAvailability() === "online", "peer returns online");
+    assert(browseNames() === "AlphaRenamed", "fresh workspace data replaces retained");
 
     // Mesh switched OFF then ON: offline keeps last known list; on brings it back without an empty screen.
     meshEnabled = false;
     await harness.act(async () => harness.emit("mesh-state-changed"));
-    assert(harness.inventory.generals[0]?.availability === "offline", "mesh off shows offline");
-    assert(harness.inventory.browse?.availability === "offline", "browse shows offline");
-    assert(harness.inventory.browse?.workspaces.map(w => w.workspace.name).join(",") === "AlphaRenamed", "offline browse keeps last known workspaces");
-    assert(harness.inventory.peerWorkspaces.map(w => w.workspace.name).join(",") === "AlphaRenamed", "offline peerWorkspaces keep last known workspaces");
+    assert(generalAvailability() === "offline", "mesh off shows offline");
+    assert(browseAvailability() === "offline", "browse shows offline");
+    assert(browseNames() === "AlphaRenamed", "offline browse keeps last known workspaces");
+    assert(peerNames() === "AlphaRenamed", "offline peerWorkspaces keep last known workspaces");
 
     meshEnabled = true;
     await harness.act(async () => harness.emit("mesh-state-changed"));
-    assert(harness.inventory.generals[0]?.availability === "online", "mesh on brings peer back online");
-    assert(harness.inventory.browse?.workspaces.map(w => w.workspace.name).join(",") === "AlphaRenamed", "workspaces remain present across mesh off/on");
+    assert(generalAvailability() === "online", "mesh on brings peer back online");
+    assert(browseNames() === "AlphaRenamed", "workspaces remain present across mesh off/on");
   } finally {
     await harness.act(async () => setWorkspaceBrowseTarget(null));
     await harness.unmount();
@@ -774,6 +779,8 @@ test("another peer's mesh-state-changed event never marks a healthy peer's chann
   });
   const viewerA = "mesh:healthy-a/main";
   const viewerB = "mesh:other-b/main";
+  const chatChannel = (id: string) => harness.tabs[id]?.remote_channels?.chat;
+  const controlChannel = (id: string) => harness.tabs[id]?.remote_channels?.control;
   try {
     await harness.act(async () => harness.actions.setActiveTab("ws-renewal", viewerA));
     await harness.act(async () => harness.actions.setActiveTab("ws-renewal", viewerB));
@@ -781,8 +788,8 @@ test("another peer's mesh-state-changed event never marks a healthy peer's chann
       publishRemoteTransportState(viewerA, "chat", "available");
       publishRemoteTransportState(viewerB, "chat", "available");
     });
-    assert(harness.tabs[viewerA]?.remote_channels?.chat === "available", "healthy peer starts with available chat channel");
-    assert(harness.tabs[viewerB]?.remote_channels?.chat === "available", "other peer starts with available chat channel");
+    assert(chatChannel(viewerA) === "available", "healthy peer starts with available chat channel");
+    assert(chatChannel(viewerB) === "available", "other peer starts with available chat channel");
 
     // Another peer goes offline and a third peer links: mesh-state-changed fires.
     other = { ...other, online: false };
@@ -790,9 +797,9 @@ test("another peer's mesh-state-changed event never marks a healthy peer's chann
     roster = [healthy, other, third];
     await harness.act(async () => harness.emit("mesh-state-changed"));
 
-    assert(harness.tabs[viewerA]?.remote_channels?.chat === "available", "healthy peer chat channel stays available");
-    assert(harness.tabs[viewerA]?.remote_channels?.control === "available", "healthy peer control channel stays available");
-    assert(harness.tabs[viewerB]?.remote_channels?.chat === "reconnecting", "changed peer chat channel marks reconnecting");
+    assert(chatChannel(viewerA) === "available", "healthy peer chat channel stays available");
+    assert(controlChannel(viewerA) === "available", "healthy peer control channel stays available");
+    assert(chatChannel(viewerB) === "reconnecting", "changed peer chat channel marks reconnecting");
   } finally {
     await harness.unmount();
   }
@@ -804,50 +811,56 @@ test("account change, public key rotation, and signed-out peer never show old wo
     { installation_id: "inst-1", instance_id: "auth-peer", name: "Blackstar", active: true, signed_out: false, online: true } as never,
   ];
   let holdMux: Deferred<MultiplexerState> | null = null;
+  let projectName = "SecretProject";
   const { setWorkspaceBrowseTarget } = await import("../../lib/workspaceBrowseTarget");
   const harness = await mountProvider({
     roster: () => [peer],
     installations: () => installations,
     pairedCacheAccount: "account-1",
-    peerMux: id => holdMux ? holdMux.promise : Promise.resolve(peerSnapshot(id, "SecretProject")),
+    peerMux: id => holdMux ? holdMux.promise : Promise.resolve(peerSnapshot(id, projectName)),
     peerTabs: id => ({ peer_id: id, peer_name: "Blackstar", tabs: [peerMain(id)] }),
   });
+  const generalAvailability = () => harness.inventory.generals[0]?.availability;
+  const generalCount = () => harness.inventory.generals[0]?.sessions.length ?? 0;
+  const browseWorkspaces = () => harness.inventory.browse?.workspaces ?? [];
+  const peerWorkspaces = () => harness.inventory.peerWorkspaces ?? [];
   try {
     await harness.act(async () => setWorkspaceBrowseTarget({ id: peer.instance_id, name: "Blackstar" }));
-    assert(harness.inventory.browse?.workspaces[0]?.workspace.name === "SecretProject", "initial project visible");
-    assert(harness.inventory.generals[0]?.sessions.length === 1, "initial General visible");
+    assert(browseWorkspaces()[0]?.workspace.name === "SecretProject", "initial project visible");
+    assert(generalCount() === 1, "initial General visible");
 
     // Public key rotation: nothing from key-1 may be shown before key-2 responds.
     holdMux = deferred<MultiplexerState>();
+    projectName = "KeyTwoProject";
     peer = { ...peer, public_key: "key-2" };
     await harness.act(async () => harness.emit("mesh-state-changed"));
-    assert(harness.inventory.generals[0]?.sessions.length === 0, "key rotation clears old sessions");
-    assert(harness.inventory.browse?.workspaces.length === 0, "key rotation clears old browse workspaces");
-    assert(harness.inventory.peerWorkspaces.length === 0, "key rotation clears old peerWorkspaces");
+    assert(generalCount() === 0, "key rotation clears old sessions");
+    assert(browseWorkspaces().length === 0, "key rotation clears old browse workspaces");
+    assert(peerWorkspaces().length === 0, "key rotation clears old peerWorkspaces");
 
     const nextRead = holdMux;
     holdMux = null;
     await harness.act(async () => nextRead.resolve(peerSnapshot(peer.instance_id, "KeyTwoProject")));
-    assert(harness.inventory.browse?.workspaces[0]?.workspace.name === "KeyTwoProject", "new key project loads");
+    assert(browseWorkspaces()[0]?.workspace.name === "KeyTwoProject", "new key project loads");
 
     // Signed-out peer: nothing old may be shown.
     installations = [{ installation_id: "inst-1", instance_id: "auth-peer", name: "Blackstar", active: true, signed_out: true, online: false } as never];
     await harness.act(async () => harness.emit("mesh-state-changed"));
-    assert(harness.inventory.generals[0]?.availability === "signed-out", "peer marked signed-out");
-    assert(harness.inventory.generals[0]?.sessions.length === 0, "signed-out peer hides old sessions");
-    assert(harness.inventory.browse?.workspaces.length === 0, "signed-out peer hides old browse workspaces");
-    assert(harness.inventory.peerWorkspaces.length === 0, "signed-out peer hides old peerWorkspaces");
+    assert(generalAvailability() === "signed-out", "peer marked signed-out");
+    assert(generalCount() === 0, "signed-out peer hides old sessions");
+    assert(browseWorkspaces().length === 0, "signed-out peer hides old browse workspaces");
+    assert(peerWorkspaces().length === 0, "signed-out peer hides old peerWorkspaces");
 
     // Restore online, then switch account: nothing from account-1 may be shown under account-2.
     installations = [{ installation_id: "inst-1", instance_id: "auth-peer", name: "Blackstar", active: true, signed_out: false, online: true } as never];
     await harness.act(async () => harness.emit("mesh-state-changed"));
-    assert(harness.inventory.browse?.workspaces[0]?.workspace.name === "SecretProject", "project restored under account-1");
+    assert(browseWorkspaces()[0]?.workspace.name === "KeyTwoProject", "project restored under account-1");
 
     holdMux = deferred<MultiplexerState>();
     await harness.setCacheAccount("account-2");
-    assert(harness.inventory.generals[0]?.sessions.length === 0, "account change hides old sessions");
-    assert(harness.inventory.browse?.workspaces.length === 0, "account change hides old browse workspaces");
-    assert(harness.inventory.peerWorkspaces.length === 0, "account change hides old peerWorkspaces");
+    assert(generalCount() === 0, "account change hides old sessions");
+    assert(browseWorkspaces().length === 0, "account change hides old browse workspaces");
+    assert(peerWorkspaces().length === 0, "account change hides old peerWorkspaces");
   } finally {
     await harness.act(async () => setWorkspaceBrowseTarget(null));
     await harness.unmount();

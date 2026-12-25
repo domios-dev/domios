@@ -7,6 +7,7 @@ import { afterEach, test } from "vitest";
 import type { NormalizedChatMessage } from "@codeterm/chat-core";
 import { MessageBubble } from "@codeterm/chat-ui";
 import { ChatDeliveryState, UnreadMessageNotice } from "./ChatDeliveryState";
+import { REMOTE_CHAT_CHANGED_ERROR } from "./remoteSendWaitModel";
 import { ComposerStopButton } from "./ComposerStopButton";
 import type { DeliveryState } from "./chatDeliveryModel";
 
@@ -349,5 +350,34 @@ test("expired cloud-wake send renders terminal not-delivered state with Retry an
     host.querySelector<HTMLElement>('[role="status"]')?.getAttribute("aria-label"),
     "Not delivered: wake deadline expired before the machine connected.",
   );
+  await act(async () => root.unmount());
+});
+
+test("waiting remote message settled after chat change shows Copy and Send here", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  let copied = 0;
+  let sentHere = 0;
+  await act(async () => root.render(
+    <UnreadMessageNotice
+      state="failed"
+      error={REMOTE_CHAT_CHANGED_ERROR}
+      onCopy={() => { copied += 1; }}
+      onSendHere={() => { sentHere += 1; }}
+    />,
+  ));
+  assert.equal(host.querySelector("span")?.textContent, REMOTE_CHAT_CHANGED_ERROR);
+  const buttons = [...host.querySelectorAll<HTMLButtonElement>("button")];
+  assert.deepEqual(buttons.map(button => button.textContent), ["Copy", "Send here"]);
+  await act(async () => buttons[0].click());
+  await act(async () => buttons[1].click());
+  assert.equal(copied, 1);
+  assert.equal(sentHere, 1);
+
+  await act(async () => root.render(
+    <UnreadMessageNotice state="failed" error={REMOTE_CHAT_CHANGED_ERROR} onCopy={() => { copied += 1; }} />,
+  ));
+  assert.deepEqual([...host.querySelectorAll("button")].map(button => button.textContent), ["Copy"]);
   await act(async () => root.unmount());
 });

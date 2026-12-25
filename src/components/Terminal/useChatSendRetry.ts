@@ -7,15 +7,26 @@ import { useLatestCallback } from "../../hooks/useLatestCallback";
 import { autoResendDelayMs, resolveAutoResendTarget } from "./chatAutoResendModel";
 import { canAutoResend, isWaitingForRemotePeer, type ChatSendTarget, type DeliverySend } from "./chatDeliveryModel";
 import { prepareChatDelivery } from "./chatDeliveryPreparation";
-import { holdChatSendAdmission, isRemoteSendFlushActive, sendTrackedChatMessage, setRemoteSendFlushActive, type ChatSendStatus } from "./chatSendStatus";
+import { holdChatSendAdmission, isChatSendAdmissionOwned, sendTrackedChatMessage, setRemoteSendFlushActive, type ChatSendStatus } from "./chatSendStatus";
 import {
   beginChatSendRetry,
   failChatSendRequest,
+  flushChatSendPersistence,
   readChatSends,
   setChatSendDraft,
+  settleRemoteWaitChatChanged,
+  syncChatSendTabFromRepository,
   updateChatSendContent,
   type ChatSendHydrationState,
 } from "./chatSendStore";
+import {
+  nextRemoteFlushAction,
+  REMOTE_CHAT_CHANGED_ERROR,
+  remoteFlushLockName,
+  resolveWebLocks,
+  type RemoteWaitAuthority,
+  type WebLockManager,
+} from "./remoteSendWaitModel";
 
 export type AutoResendScheduler = (action: () => void, delayMs: number) => () => void;
 
@@ -30,6 +41,9 @@ interface UseChatSendRetryOptions {
   hydration: ChatSendHydrationState;
   autoResendEnabled: boolean;
   remoteFlushReady?: boolean;
+  remotePeerOnline?: boolean;
+  remoteAuthority?: RemoteWaitAuthority | null;
+  webLocks?: WebLockManager | null;
   currentRecipient?: ExpectedChatRecipient;
   lastStopAt?: number;
   recoveryBlocksSend: () => boolean;
@@ -47,6 +61,9 @@ export function useChatSendRetry({
   hydration,
   autoResendEnabled,
   remoteFlushReady = false,
+  remotePeerOnline,
+  remoteAuthority = null,
+  webLocks,
   currentRecipient,
   lastStopAt,
   recoveryBlocksSend,
@@ -68,14 +85,35 @@ export function useChatSendRetry({
   latestEnabledRef.current = autoResendEnabled;
   const latestRemoteFlushReadyRef = useRef(remoteFlushReady);
   latestRemoteFlushReadyRef.current = remoteFlushReady;
+  const effectiveRemotePeerOnline = remotePeerOnline ?? remoteFlushReady;
+  const latestRemotePeerOnlineRef = useRef(effectiveRemotePeerOnline);
+  latestRemotePeerOnlineRef.current = effectiveRemotePeerOnline;
+  const latestAuthorityRef = useRef(remoteAuthority);
+  latestAuthorityRef.current = remoteAuthority;
+  const flushActiveRef = useRef(false);
+  const flushDirtyRef = useRef(false);
   const latestLastStopAtRef = useRef(lastStopAt);
   latestLastStopAtRef.current = lastStopAt;
 
   const runRetry = useLatestCallback(async (
     id: string,
-    options?: { automatic?: boolean; remoteFlush?: boolean; target?: ChatSendTarget; currentRecipient?: ExpectedChatRecipient; lastStopAt?: number; retriedAtMs?: number },
+    options?: { automatic?: boolean; remoteFlush?: boolean; target?: ChatSendTarget; remoteAuthority?: RemoteWaitAuthority; currentRecipient?: ExpectedChatRecipient; lastStopAt?: number; retriedAtMs?: number },
   ): Promise<"sent" | "failed" | "skipped"> => {
     if (recoveryBlocksSend() || inFlightRef.current.has(id)) return "skipped";
+    const prior = !options?.automatic && !options?.remoteFlush
+      ? readChatSends(tabId).find((item) => item.id === id)
+      : undefined;
+    const retargetChanged = prior?.requestError === REMOTE_CHAT_CHANGED_ERROR;
+    const retryTarget = options && "target" in options
+      ? options.target
+      : retargetChanged
+        ? (latestRecipientRef.current ? { expectedRecipient: latestRecipientRef.current } : undefined)
+        : undefined;
+    const retryAuthority = options && "remoteAuthority" in options
+      ? options.remoteAuthority
+      : retargetChanged
+        ? (latestAuthorityRef.current ?? undefined)
+        : undefined;
     const send = beginChatSendRetry(tabId, id, {
       echoBoundary: captureEchoBoundary(),
       automatic: options?.automatic,
@@ -83,12 +121,14 @@ export function useChatSendRetry({
       ...(options?.retriedAtMs !== undefined ? { retriedAtMs: options.retriedAtMs } : {}),
       ...(options && "currentRecipient" in options ? { currentRecipient: options.currentRecipient } : {}),
       ...(options && "lastStopAt" in options ? { lastStopAt: options.lastStopAt } : {}),
-      ...(options && "target" in options ? { target: options.target } : {}),
+      ...(retargetChanged || (options && "target" in options) ? { target: retryTarget } : {}),
+      ...(retargetChanged || (options && "remoteAuthority" in options) ? { remoteAuthority: retryAuthority } : {}),
     });
     if (!send) return "skipped";
     inFlightRef.current.add(id);
     const token = send.correlationId ?? send.id;
     const releaseAdmission = holdChatSendAdmission(tabId, token);
+    if (options?.remoteFlush) await flushChatSendPersistence(tabId);
     const voiceRetry = Boolean(send.draft?.recordedVoiceAttachments.length);
     if (voiceRetry && send.draft) setChatSendDraft(tabId, id, { ...send.draft, voiceTranscribing: true });
     let content = send.content;
@@ -101,6 +141,7 @@ export function useChatSendRetry({
       inFlightRef.current.delete(id);
       if (voiceRetry && send.draft) setChatSendDraft(tabId, id, { ...send.draft, voiceTranscribing: false });
       failChatSendRequest(tabId, id, error);
+      if (options?.remoteFlush) await flushChatSendPersistence(tabId);
       bumpSettled();
       return "failed";
     }
@@ -125,38 +166,69 @@ export function useChatSendRetry({
     } finally {
       releaseAdmission();
       inFlightRef.current.delete(id);
+      if (options?.remoteFlush) await flushChatSendPersistence(tabId);
       bumpSettled();
     }
   }, [tabId]);
 
   const flushWaitingRemoteSends = useLatestCallback(async () => {
-    if (isRemoteSendFlushActive(tabId)) return;
+    if (flushActiveRef.current) {
+      flushDirtyRef.current = true;
+      return;
+    }
+    flushActiveRef.current = true;
     setRemoteSendFlushActive(tabId, true);
-    try {
+    const locks = resolveWebLocks(webLocks);
+    const run = async () => {
       const peerId = parseCompositeTabId(tabId)?.peerId;
-      while (mountedRef.current && activeTabIdRef.current === tabId && latestRemoteFlushReadyRef.current && !recoveryBlocksSend()) {
-        if (peerId && readRemoteChatStatus(tabId, peerId).state) break;
-        const next = readChatSends(tabId).find((send) => isWaitingForRemotePeer(send) && !inFlightRef.current.has(send.id));
-        if (!next) break;
-        const resolved = resolveAutoResendTarget(next, latestRecipientRef.current);
-        if (!resolved.allowed) break;
-        const outcome = await runRetry(next.id, {
-          remoteFlush: true,
-          target: resolved.target,
-          retriedAtMs: now(),
-        });
-        if (outcome !== "sent") break;
-      }
+      do {
+        flushDirtyRef.current = false;
+        if (locks) await syncChatSendTabFromRepository(tabId);
+        while (mountedRef.current && activeTabIdRef.current === tabId) {
+          const action = nextRemoteFlushAction(readChatSends(tabId), {
+            currentAuthority: latestAuthorityRef.current,
+            hasWebLock: Boolean(locks),
+            isClaimed: (send) => inFlightRef.current.has(send.id) || isChatSendAdmissionOwned(tabId, send.correlationId),
+          });
+          if (action.kind === "idle" || action.kind === "barrier") break;
+          if (action.kind === "settle_changed") {
+            if (!latestRemotePeerOnlineRef.current) break;
+            settleRemoteWaitChatChanged(tabId, action.send.id);
+            await flushChatSendPersistence(tabId);
+            continue;
+          }
+          if (!latestRemoteFlushReadyRef.current || recoveryBlocksSend()) break;
+          if (peerId && readRemoteChatStatus(tabId, peerId).state) break;
+          const auth = latestAuthorityRef.current;
+          if (!auth?.providerId || !auth.bindingNonce) break;
+          const outcome = await runRetry(action.send.id, {
+            remoteFlush: true,
+            target: {
+              expectedRecipient: {
+                provider_id: auth.providerId,
+                session_id: auth.sessionId,
+                binding_nonce: auth.bindingNonce,
+              },
+            },
+            retriedAtMs: now(),
+          });
+          if (outcome !== "sent") break;
+        }
+      } while (flushDirtyRef.current && mountedRef.current && activeTabIdRef.current === tabId);
+    };
+    try {
+      await (locks ? locks.request(remoteFlushLockName(tabId), run) : run());
     } finally {
+      flushActiveRef.current = false;
       setRemoteSendFlushActive(tabId, false);
     }
-  }, [tabId]);
+  }, [tabId, webLocks]);
 
   useEffect(() => {
-    if (!remoteFlushReady || hydration !== "ready") return;
+    if (hydration !== "ready" || (!remoteFlushReady && !effectiveRemotePeerOnline)) return;
     if (!sends.some(isWaitingForRemotePeer)) return;
     void flushWaitingRemoteSends();
-  }, [tabId, sends, hydration, remoteFlushReady, currentRecipient, flushWaitingRemoteSends, settledSeq]);
+  }, [tabId, sends, hydration, remoteFlushReady, effectiveRemotePeerOnline, remoteAuthority, currentRecipient, flushWaitingRemoteSends, settledSeq]);
 
   useEffect(() => {
     const timers = pendingTimersRef.current;

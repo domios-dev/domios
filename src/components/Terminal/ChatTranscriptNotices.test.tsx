@@ -25,6 +25,8 @@ function renderNotice(boot_failure_reason: string, boot_stage = tab.boot_stage) 
       state: null,
       connectionState: null,
       sendUnavailableReason: null,
+      waitState: null,
+      canFlushWaiting: false,
       failure: undefined,
       machine: "",
       canRetrySend: false,

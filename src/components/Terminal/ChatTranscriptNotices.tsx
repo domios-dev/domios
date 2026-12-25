@@ -25,7 +25,7 @@ export const ChatTranscriptNotices = memo(function ChatTranscriptNotices({ tab, 
   launchedFailure, starting, showRuntime }: {
   tab: Tab | null | undefined;
   workspaceId: string | null;
-  remote: Pick<ReturnType<typeof useRemoteChatNotice>, "peerId" | "state" | "machine" | "failure" | "canRetrySend" | "pendingSend" | "checking" | "checkDelivery">;
+  remote: ReturnType<typeof useRemoteChatNotice>;
   retrySend: (id: string) => Promise<void>;
   retryAttachment: () => void;
   attaching: boolean;
