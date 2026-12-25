@@ -5,6 +5,7 @@ use codeterm_service_core::service::message_gateway::{
 use codeterm_service_core::service::messenger::MessageEnvelope;
 use codeterm_service_core::service::ServiceContext;
 
+#[cfg(test)]
 pub(crate) fn deliver_refused_report_diagnostic(
     mux: &MuxState,
     reporter_tab_id: &str,

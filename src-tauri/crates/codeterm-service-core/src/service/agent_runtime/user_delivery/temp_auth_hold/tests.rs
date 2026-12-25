@@ -378,7 +378,7 @@ fn cancelled_temporary_auth_held_send_is_removed_and_never_written() {
 #[test]
 fn drain_hold_returns_idle_so_concurrent_idle_generation_bump_is_not_swallowed() {
     use crate::service::agent_runtime::user_delivery;
-    use crate::service::pending_delivery_payloads::user_sends::UserDrain;
+    use crate::service::parked_user_delivery::UserDrain;
     use std::sync::atomic::Ordering;
 
     let (fixture, tab, peer, _cleanup) =
