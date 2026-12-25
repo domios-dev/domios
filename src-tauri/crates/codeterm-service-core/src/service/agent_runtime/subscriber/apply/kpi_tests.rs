@@ -795,6 +795,82 @@ fn racing_settling_reply_and_idle_notification_count_unit_round_at_most_once() {
             .remove(&format!("send-race-{index}"));
     }
 
+    // Resumed live turn state: clock is set, context.active_turn_id is None.
+    // The duplicate loser must not steal the clock before the winner consumes it.
+    for index in 0..8 {
+        let turn_id = format!("turn-resumed-race-{index}");
+        let start_at = 1_789_000_050_000 + index * 1_000;
+        session.state.lock().working(false, start_at, None);
+        session.context.lock().active_turn_id = None;
+        crate::service::agent_runtime::turn_requests::tests::insert_pending_for_test(
+            &session,
+            context.clone(),
+            &format!("send-resumed-race-{index}"),
+            &turn_id,
+        );
+        let settling = session
+            .turn_requests
+            .lock()
+            .get(&format!("send-resumed-race-{index}"))
+            .cloned()
+            .unwrap();
+        let idle = || RuntimeEvent::TurnUpdated {
+            thread_id: thread.clone(),
+            turn_id: Some(turn_id.clone()),
+            parent_thread_id: None,
+            state: RuntimeTurnState::Idle,
+            detail: None,
+            status_line: None,
+            started_at: None,
+            completed_at: None,
+        };
+        let barrier = Arc::new(std::sync::Barrier::new(2));
+        let empty = std::collections::HashSet::new();
+        let svc_a = fixture.service.clone();
+        let session_a = Arc::clone(&session);
+        let barrier_a = Arc::clone(&barrier);
+        let event_a = idle();
+        let empty_a = empty.clone();
+        let handle_a = std::thread::spawn(move || {
+            barrier_a.wait();
+            apply(
+                &svc_a,
+                &session_a,
+                context.epoch,
+                start_at + 500,
+                event_a,
+                PublishOrigin::TurnReply {
+                    request: &settling,
+                    settles: true,
+                },
+                &empty_a,
+            );
+        });
+        let svc_b = fixture.service.clone();
+        let session_b = Arc::clone(&session);
+        let barrier_b = Arc::clone(&barrier);
+        let event_b = idle();
+        let handle_b = std::thread::spawn(move || {
+            barrier_b.wait();
+            apply(
+                &svc_b,
+                &session_b,
+                context.epoch,
+                start_at + 500,
+                event_b,
+                PublishOrigin::RuntimeNotification,
+                &empty,
+            );
+        });
+        handle_a.join().unwrap();
+        handle_b.join().unwrap();
+        session
+            .turn_requests
+            .lock()
+            .remove(&format!("send-resumed-race-{index}"));
+        assert!(session.state.lock().active_turn_started_at_ms.is_none());
+    }
+
     let mux = fixture.service.mux.read();
     let state = mux
         .get_tab(&tab)
@@ -804,7 +880,7 @@ fn racing_settling_reply_and_idle_notification_count_unit_round_at_most_once() {
         .unwrap();
     assert_eq!(
         state[crate::service::unit_hint::ROUNDS_KEY].as_u64(),
-        Some(8),
-        "each raced turn must increment rounds exactly once"
+        Some(16),
+        "each raced normal and resumed turn must increment rounds exactly once"
     );
 }

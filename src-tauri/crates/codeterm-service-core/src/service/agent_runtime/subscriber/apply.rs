@@ -884,7 +884,12 @@ fn apply(
                     let (ended_live_turn, ready_phase) = {
                         let mut runtime_state = session.state.lock();
                         let ready = matches!(runtime_state.phase, RuntimePhase::Ready);
-                        let ended = runtime_state.completed(at, completed_at);
+                        // A duplicate named completion must not steal the active clock from the winner.
+                        let ended = if first_turn_completion == Some(false) {
+                            false
+                        } else {
+                            runtime_state.completed(at, completed_at)
+                        };
                         (ended, ready)
                     };
                     let won_completion = match first_turn_completion {
