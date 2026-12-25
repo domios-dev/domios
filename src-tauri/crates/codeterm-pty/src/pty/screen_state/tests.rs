@@ -661,7 +661,7 @@ fn resized_screen_keeps_latest_output_at_current_height() {
             state.get_screen_text("fixture").unwrap(),
             expected.join("\n")
         );
-        let mut rendered = vt100::Parser::new(rows, cols, 0);
+        let mut rendered = vt100::Parser::new(nz(rows), nz(cols), 0);
         rendered.process(&state.get_screen_formatted("fixture").unwrap());
         assert_eq!(rendered.screen().contents(), expected.join("\n"));
         state.process("fixture", b"\r\n");

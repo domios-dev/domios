@@ -218,7 +218,11 @@ fn structured_prompt(question: &str) -> PendingPrompt {
 
 /// The live scrape surface, built the way the live path builds it.
 fn scraped_picker_input() -> NativePromptInput {
-    let mut parser = vt100::Parser::new(24, 80, 0);
+    let mut parser = vt100::Parser::new(
+        std::num::NonZeroU16::new(24).unwrap(),
+        std::num::NonZeroU16::new(80).unwrap(),
+        0,
+    );
     for line in [
         "Select an option",
         "",

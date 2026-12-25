@@ -213,7 +213,11 @@ mod tests {
         let mut expected = replay.to_vec();
         expected.extend_from_slice(frame);
         assert_eq!(buffer.copy_full(&pty_id), Some(expected.clone()));
-        let mut parser = vt100::Parser::new(6, 80, 256);
+        let mut parser = vt100::Parser::new(
+            std::num::NonZeroU16::new(6).unwrap(),
+            std::num::NonZeroU16::new(80).unwrap(),
+            256,
+        );
         parser.process(&buffer.copy_full(&pty_id).unwrap());
         assert_eq!(
             parser.screen().rows(0, 80).collect::<Vec<_>>(),

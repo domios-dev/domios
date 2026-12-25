@@ -74,6 +74,7 @@ fn pinned_waiter_stays_attached_when_armed_after_removal() {
 
 fn reference_hash(screen: &vt100::Screen, excluded: u16) -> [u8; 32] {
     let (rows, cols) = screen.size();
+    let (rows, cols) = (rows.get(), cols.get());
     let mut hash = Sha256::new();
     for row in 0..rows.saturating_sub(excluded) {
         let text = screen.contents_between(row, 0, row, cols);
@@ -103,7 +104,7 @@ fn hash_equality_keeps_trimmed_row_concatenation_semantics() {
 #[test]
 fn incremental_hash_matches_original_bytes_across_terminal_operations() {
     let screens = ScreenState::new();
-    let mut reference = vt100::Parser::new(8, 16, 500);
+    let mut reference = vt100::Parser::new(nz(8), nz(16), 500);
     screens.resize("tab", 16, 8);
     let chunks: &[&[u8]] = &[
         b"  alpha  \r\n\r\n beta \t",
@@ -132,7 +133,7 @@ fn incremental_hash_matches_original_bytes_across_terminal_operations() {
     }
     for (cols, rows) in [(10, 4), (24, 12), (16, 8)] {
         screens.resize("tab", cols, rows);
-        reference.screen_mut().set_size(rows, cols);
+        reference.screen_mut().set_size(nz(rows), nz(cols));
         for excluded in [0, 1, 3, u16::MAX] {
             assert_eq!(
                 screens.get_content_hash("tab", excluded),

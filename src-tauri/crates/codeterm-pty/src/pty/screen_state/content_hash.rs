@@ -16,6 +16,7 @@ impl ContentHash {
 
     pub(super) fn get(&mut self, screen: &vt100::Screen, exclude_bottom_rows: u16) -> [u8; 32] {
         let (rows, _cols) = screen.size();
+        let rows = rows.get();
         let end_row = rows.saturating_sub(exclude_bottom_rows) as usize;
         if end_row == 0 {
             return Sha256::new().finalize().into();
