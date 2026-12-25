@@ -79,6 +79,7 @@ import { clearPersistedChatScrollState } from "./chatViewport";
 import { adoptChatStartTiming, beginChatStartTiming, chatStartTimingEdge } from "./chatStartTiming";
 import { isOpenInteractiveRow } from "./chatBodyVisibility";
 import { useChatWindowView } from "./useChatWindowView";
+import { useProviderSwitchHold } from "./useProviderSwitchHold";
 import type { MountedEnrichRange } from "./chatViewportEnrichment";
 import { useChatActivationReconcile } from "./useChatActivationReconcile";
 import { remoteChatPeer, setRemoteChatFailure } from "../../lib/remoteChatStatus";
@@ -679,6 +680,9 @@ export function useChatSession({
     loadHistoryPage,
   });
   const { committedRows } = view;
+  const switchHold = useProviderSwitchHold({ tabId, windowKey, sessionBindingNonce, active: attachmentActive,
+    resetToken: historyRevision, hasTranscriptAuthority: transcript.authority != null, committedRows,
+    allMessages: view.allMessages, enrichedMessages: view.enrichedMessages, snapshotReady, attachmentState });
 
   useEffect(() => {
     if (!attachmentActive) {
@@ -1157,9 +1161,11 @@ export function useChatSession({
     retry,
     setError,
     committedRows,
-    allMessages: view.allMessages,
+    allMessages: switchHold.allMessages,
     documentAttachmentNames: view.documentAttachmentNames,
-    enrichedMessages: view.enrichedMessages,
+    enrichedMessages: switchHold.enrichedMessages,
+    holdingSwitchWindow: switchHold.holdingSwitchWindow,
+    displaySessionKey: switchHold.displaySessionKey,
     hiddenMessageCount: view.hiddenMessageCount,
     hasHiddenOlder: view.hasHiddenOlder,
     evictedOlder: view.evictedOlder,

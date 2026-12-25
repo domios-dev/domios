@@ -1,9 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { invoke, listen, type UnlistenFn } from "../../lib/bridge";
-import { EVENT_STREAM_LOST, EVENT_STREAM_READY } from "../../lib/eventStreamReady";
-import { onResync } from "../../lib/resync";
+import { invoke } from "../../lib/bridge";
 import { classifyTabTarget } from "../../lib/remoteTabTransport";
-import { onRemoteTabEventSignal } from "../../lib/remoteTabEvents";
+import { fetchProviderSwitchStatus, subscribeProviderSwitchStatus } from "../../lib/providerSwitchObserver";
 import { useAgentDescriptors } from "../../lib/useAgentDescriptor";
 import { useTabActivity } from "../../lib/useTabActivity";
 import { isProviderSelectable } from "../../lib/providerAvailability";
@@ -15,10 +13,6 @@ import { getTabModelApi } from "./tabModelApi";
 import { supportsProviderHandoff, switchTabProvider, type ProviderSwitchResult, type ProviderSwitchStatus } from "./tabProviderMenu";
 import { preferProviderSwitchStatus, type ProviderSwitchStatusPhase } from "./providerSwitchStatusModel";
 import { useLaunchProfileSelection } from "../Terminal/useLaunchProfileSelection";
-
-function providerSwitchStatusEvent(tabId: string): string {
-  return classifyTabTarget(tabId).kind === "remote" ? `provider-switch-status:${tabId}` : "provider-switch-status";
-}
 
 type DialogPhase = "choosing" | "waiting" | "switching" | "complete";
 type StatusRegistration = () => Promise<void>;
@@ -59,7 +53,6 @@ export function useProviderSwitch(tab: Tab, initialProviderId: string) {
   const reconciliationRequests = useRef(new Map<string, Promise<void>>());
   const reconciliationAgain = useRef(new Set<string>());
   const ready = activity.status === "Idle" && !activity.launching;
-  const statusEvent = providerSwitchStatusEvent(tab.id);
   const hasPrior = !sameHarness && (tab.context_epoch_archives ?? []).some((archive) => archive.provider === providerId);
   const sessionsLoading = hasPrior && profileSupported && (!profileSelection.ready || sessionSnapshot?.tab !== tab.id || sessionSnapshot?.provider !== providerId || sessionSnapshot?.profile !== profileSelection.profile);
   const sessions = sessionsLoading || !hasPrior ? [] : sessionSnapshot?.sessions ?? [];
@@ -140,16 +133,12 @@ export function useProviderSwitch(tab: Tab, initialProviderId: string) {
     }
     const request = (async () => {
       try {
-        const status = await invoke<ProviderSwitchStatus | null>("provider_switch_status", {
-          tabId: tab.id,
-          operationId,
-          wait: false,
-        });
+        const status = await fetchProviderSwitchStatus(tab.id, operationId);
         if (!isCurrent()) return;
-        if (!status || status.operation_id !== operationId) {
+        if (!status) {
           throw new Error("The provider switch status did not match the accepted operation.");
         }
-        applyStatus({ ...status, tab_id: tab.id });
+        applyStatus(status);
       } catch (failure) {
         if (isCurrent()) setStatusUncertainty(failure instanceof Error ? failure.message : String(failure));
       } finally {
@@ -181,50 +170,23 @@ export function useProviderSwitch(tab: Tab, initialProviderId: string) {
   };
 
   useLayoutEffect(() => {
-    let unlisten: UnlistenFn | null = null;
-    let registering: Promise<void> | null = null;
     const isCurrent = () => statusRegistration.current === ensureStatusListener;
-    const ensureStatusListener = (): Promise<void> => {
-      if (!isCurrent()) return Promise.reject(new Error("The provider status listener is no longer active."));
-      if (unlisten) return Promise.resolve();
-      if (registering) return registering;
-      const attempt = listen<ProviderSwitchStatus>(statusEvent, ({ payload }) => {
-        if (isCurrent()) statusHandler.current(payload);
-      }).then((stop) => {
-        if (isCurrent()) unlisten = stop;
-        else stop();
-      });
-      registering = attempt.catch((failure) => {
-        registering = null;
-        throw failure;
-      });
-      return registering;
-    };
-    const refresh = () => {
-      const operationId = activeOperationId.current;
-      if (operationId) void reconcileAcceptedStatus(operationId, ensureStatusListener);
-    };
+    const sub = subscribeProviderSwitchStatus(
+      tab.id,
+      (payload) => { if (isCurrent()) statusHandler.current(payload); },
+      () => {
+        const operationId = activeOperationId.current;
+        if (operationId) void reconcileAcceptedStatus(operationId, ensureStatusListener);
+      },
+    );
+    const ensureStatusListener = (): Promise<void> =>
+      isCurrent() ? sub.ensureReady() : Promise.reject(new Error("The provider status listener is no longer active."));
     statusRegistration.current = ensureStatusListener;
-    let stopSignals: () => void;
-    if (remoteStatusTarget) {
-      stopSignals = onRemoteTabEventSignal(statusEvent, refresh);
-    } else {
-      window.addEventListener(EVENT_STREAM_READY, refresh);
-      window.addEventListener(EVENT_STREAM_LOST, refresh);
-      const stopResync = onResync(refresh);
-      stopSignals = () => {
-        window.removeEventListener(EVENT_STREAM_READY, refresh);
-        window.removeEventListener(EVENT_STREAM_LOST, refresh);
-        stopResync();
-      };
-    }
-    void ensureStatusListener().catch(() => undefined);
     return () => {
       if (isCurrent()) stopObserving();
-      unlisten?.();
-      stopSignals();
+      sub.stop();
     };
-  }, [statusEvent, remoteStatusTarget, tab.id]);
+  }, [tab.id]);
 
   function setProviderId(id: string) {
     updateProviderId(id);
