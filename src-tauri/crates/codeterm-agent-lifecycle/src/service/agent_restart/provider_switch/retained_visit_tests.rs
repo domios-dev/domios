@@ -543,7 +543,7 @@ fn daemon_restart_between_visits_preserves_return_handoff_and_archived_paging() 
     // Boot 1: Claude -> OpenCode, then persist session snapshot before daemon restart.
     let (tab_id, snapshot_after_boot1) = {
         let (mut mux, tab_id) = MultiplexerState::new();
-        mux.get_tab_mut(&tab_id).unwrap().cwd = Some(cwd_str.clone());
+        mux.get_tab_mut(&tab_id).unwrap().cwd = Some(cwd_str);
         let fixture = ServiceFixture::new(mux);
         fixture
             .service
