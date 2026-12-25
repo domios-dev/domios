@@ -1,18 +1,20 @@
 import { useEffect } from "react";
 import { invoke, listen, type UnlistenFn } from "../../lib/bridge";
 import { peerEventRail } from "../../lib/peerEventRail";
+import { onRemoteTabEventSignal } from "../../lib/remoteTabEvents";
 import { parseCompositeTabId } from "../../lib/remoteTabTransport";
+import { onRemoteTransportState } from "../../lib/remoteTabTransportState";
 import {
   isRemoteMessageAttachmentRefusal,
   remoteChatFailure,
   remoteChatState,
   remoteMessageAttachmentError,
 } from "../../lib/remoteChatState";
-import { remoteChatPeer, setRemoteChatFailure } from "../../lib/remoteChatStatus";
+import { onRemotePeerOnline, remoteChatPeer, setRemoteChatFailure } from "../../lib/remoteChatStatus";
 import { beginChatSendDeletion, chatSendTabHydrationState, endChatSendDeletion, ensureChatSendTabHydrated,
   failChatSendRequest, observeChatSendDismissal, observeDeliveryStatus,
   reconcileChatSendAdmission, reconcileDeliveryStatuses, readChatSends, recordChatSendAdmissionFailure, recordRemoteChatSendFailure,
-  persistLocalChatSendDismissal, type ChatSendDismissal } from "./chatSendStore";
+  persistLocalChatSendDismissal, tabsWithUnsettledChatSendsForPeer, type ChatSendDismissal } from "./chatSendStore";
 import { authoredCause } from "../../lib/describeError";
 import { formatPrewriteAuthRefusal, isProvenPrewriteAuthRefusal } from "./prewriteAuthRefusal";
 import {
@@ -82,6 +84,13 @@ export function useChatSendStatusSubscription(
           || (event.type === "chat-send-status"
             && (event.data.tab_id === remote.remoteTabId || event.data.tab_id === tabId))) refresh();
       });
+      const stopTransport = onRemoteTransportState(change => {
+        if (change.ordinaryTabId === tabId && change.channel === "chat" && change.availability === "available") refresh();
+      });
+      const stopSignals = onRemoteTabEventSignal(`tab-chat-msg-${tabId}`, signal => {
+        if (signal === "resync" || signal === "ready") refresh();
+      });
+      const stopPeerOnline = onRemotePeerOnline(remote.peerId, refresh);
       // Home-owned cloud-wake transitions (for example expired_not_delivered) emit directly for the composite tab.
       void listen<ChatSendStatus>("chat-send-status", ({ payload }) => {
         if (!cancelled && payload.tab_id === tabId) void observeStatus(payload);
@@ -95,6 +104,9 @@ export function useChatSendStatusSubscription(
         cancelled = true;
         releaseLocal?.();
         stopRail();
+        stopTransport();
+        stopSignals();
+        stopPeerOnline();
         stopResync();
       };
     }
@@ -155,6 +167,12 @@ export function reconcileTrackedChatMessages(tabId: string): Promise<ChatSendSta
   return task;
 }
 
+export function reconcilePeerChatSends(peerId: string): void {
+  for (const tabId of tabsWithUnsettledChatSendsForPeer(peerId)) {
+    void reconcileTrackedChatMessages(tabId).catch(() => {});
+  }
+}
+
 async function reconcileReadyChatMessages(tabId: string): Promise<ChatSendStatus[]> {
   const requested = readChatSends(tabId);
   const requestedHost = readHostChatSendStatuses(tabId);
@@ -166,6 +184,7 @@ async function reconcileReadyChatMessages(tabId: string): Promise<ChatSendStatus
     dismissalsRead,
     queueRead,
   ]);
+  if (parseCompositeTabId(tabId)) setRemoteChatFailure(tabId);
   const statuses = Array.isArray(rawStatuses)
     ? rawStatuses.flatMap((status) => {
         const normalized = normalizeChatSendStatusTab(tabId, status);
@@ -257,7 +276,9 @@ export async function sendTrackedChatMessage(
     } else if (peer) {
       const state = remoteChatState(undefined, parsedFailure)!;
       recordRemoteChatSendFailure(tabId, messageId, { ...parsedFailure, raw: parsedFailure.raw.slice(0, 4096), state });
-      setRemoteChatFailure(tabId, parsedFailure);
+      if (state === "not-paired" || state === "signed-out" || state === "refused" || state === "too-old") {
+        setRemoteChatFailure(tabId, parsedFailure);
+      }
       if (!parsedFailure.neverWritten) void reconcileTrackedChatMessages(tabId).catch(() => {});
       throw error;
     } else {

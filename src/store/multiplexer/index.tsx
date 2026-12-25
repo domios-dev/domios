@@ -56,6 +56,7 @@ import { buildInitialState, HYDRATED_GENERATION } from "./initialState";
 import { applyPendingTabGuard, type TabGuards } from "./pendingTabGuard";
 import { mountMuxPerfTestHook } from "./muxPerfTestHook";
 import { isCodeTermFrontendTestMode } from "../../components/Terminal/useChatSession";
+import { reconcilePeerChatSends } from "../../components/Terminal/chatSendStatus";
 import { MultiplexerActionsContext, MuxStateStoreContext, PairedWorkspaceInventoryContext, type MultiplexerActionsContextType, type SpawnedTab } from "./context";
 import { createMuxStateStore } from "./selectorStore";
 import { createRefreshCoalescer } from "./refreshCoalescer";
@@ -417,7 +418,7 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
   usePeerStatusRail(pairedRoster, useCallback((peerId: string, event: PeerEvent) => {
     if (event.type === "chat-send-status" || event.type === "plan-changed" || event.type === "plans-loaded" || event.type === "cron-run-finished") return;
     if (event.type === "invalidate") { invalidatePeerInventory(peerId); markRemoteChannelsReconnecting(peerId); return; }
-    if (event.type === "reconcile") { clearPeerRemoteChatFailures(peerId); resumeRemoteOutputStreams(); resumeRemoteTabEvents(peerId); }
+    if (event.type === "reconcile") { clearPeerRemoteChatFailures(peerId); resumeRemoteOutputStreams(); resumeRemoteTabEvents(peerId); reconcilePeerChatSends(peerId); }
     refreshPeerInventory(peerId);
     if (Object.values(stateRef.current.tabs).some(tab => tab.remote_peer_id === peerId)) void requestRemoteRefresh();
   }, [invalidatePeerInventory, markRemoteChannelsReconnecting, refreshPeerInventory, requestRemoteRefresh]));

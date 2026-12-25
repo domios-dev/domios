@@ -116,8 +116,8 @@ function visibleNotSentText(reason: string): string {
 
 /** Says under the bubble why a message may be unread, with its one way to send it again; nothing goes out by itself.
  *  Only a message proven unread is resent in one click: any other may arrive twice, so it returns to the composer. */
-export function UnreadMessageNotice({ state, error, onResend, onEdit, quietFailure = false, agentName }: {
-  state?: DeliveryState; error?: string | null; onResend?: () => void; onEdit?: () => void; quietFailure?: boolean; agentName?: string;
+export function UnreadMessageNotice({ state, error, onResend, onRetry, onEdit, quietFailure = false, agentName }: {
+  state?: DeliveryState; error?: string | null; onResend?: () => void; onRetry?: () => void; onEdit?: () => void; quietFailure?: boolean; agentName?: string;
 }) {
   const reason = error?.trim() ?? "";
   const withdrawn = state === "failed" && reason === WITHDRAWN_UNREAD;
@@ -127,6 +127,7 @@ export function UnreadMessageNotice({ state, error, onResend, onEdit, quietFailu
   if (provenNotSent) {
     return <div className="flex flex-wrap items-center gap-x-2 text-xs text-[var(--ct-muted-fg)]">
       <span>{visibleNotSentText(reason)}</span>
+      {onRetry && <button type="button" className="underline hover:text-[var(--ct-fg)]" onClick={onRetry}>{t("Retry")}</button>}
     </div>;
   }
   const kept = reason.startsWith(KEPT_BY_AGENT);

@@ -7,6 +7,7 @@ import { afterEach, test } from "vitest";
 import type { NormalizedChatMessage } from "@codeterm/chat-core";
 import { MessageBubble } from "@codeterm/chat-ui";
 import { ChatDeliveryState, UnreadMessageNotice } from "./ChatDeliveryState";
+import { ZERO_WRITE_REFUSAL_CODE } from "./chatZeroWriteRefusal";
 import { ComposerStopButton } from "./ComposerStopButton";
 import type { DeliveryState } from "./chatDeliveryModel";
 
@@ -349,5 +350,41 @@ test("expired cloud-wake send renders terminal not-delivered state with Retry an
     host.querySelector<HTMLElement>('[role="status"]')?.getAttribute("aria-label"),
     "Not delivered: wake deadline expired before the machine connected.",
   );
+  await act(async () => root.unmount());
+});
+
+test("remote failed and uncertain bubbles show visible Not sent + Retry and Delivery unconfirmed copy at once", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  let retried = 0;
+  let edited = 0;
+
+  await act(async () => root.render(
+    <>
+      <ChatDeliveryState state="uncertain" error="remote_send_unconfirmed" onEdit={() => { edited += 1; }} onRemove={() => {}} />
+      <UnreadMessageNotice state="uncertain" error="remote_send_unconfirmed" onEdit={() => { edited += 1; }} />
+    </>,
+  ));
+  assert.equal(host.querySelector('[role="status"]')?.getAttribute("aria-label"), "Delivery unconfirmed; may have reached the agent");
+  assert.ok(host.textContent?.includes("Delivery unconfirmed; may have reached the agent"));
+  assert.ok(!host.textContent?.includes("remote_send_unconfirmed"));
+  const editButton = [...host.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "Edit and resend");
+  assert.ok(editButton);
+  await act(async () => editButton!.click());
+  assert.equal(edited, 1);
+
+  await act(async () => root.render(
+    <>
+      <ChatDeliveryState state="failed" error={ZERO_WRITE_REFUSAL_CODE} onRetry={() => { retried += 1; }} onRemove={() => {}} />
+      <UnreadMessageNotice state="failed" error={ZERO_WRITE_REFUSAL_CODE} onRetry={() => { retried += 1; }} />
+    </>,
+  ));
+  assert.equal(host.querySelector('[role="status"]')?.getAttribute("aria-label"), "Not sent.");
+  assert.ok(host.textContent?.includes("Not sent."));
+  const retryButton = [...host.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "Retry");
+  assert.ok(retryButton);
+  await act(async () => retryButton!.click());
+  assert.equal(retried, 1);
   await act(async () => root.unmount());
 });

@@ -18,6 +18,7 @@ const UNREACHABLE_CODES = new Set([
   "peer_unreachable",
   "peer_unroutable",
   "peer_local_api_unreachable",
+  "mesh_transport_nothing_sent",
 ]);
 
 export function isPeerRouteFailure(failure?: RemoteChatFailure): boolean {
@@ -97,9 +98,9 @@ export function remoteChatFailure(error: unknown, at = Date.now()): RemoteChatFa
     && (code === "peer_unroutable" || code === "peer_unreachable" || /mesh networking is disabled/i.test(body));
   return { status, path, code, raw, fromPeer: relay,
     neverWritten: relay
-      ? error.bytesWritten === false || (error.bytesWritten == null && (code === "peer_relay_not_authorized" || code === "peer_relay_protocol_mismatch"))
+      ? error.bytesWritten === false || (error.bytesWritten == null && (code === "peer_relay_not_authorized" || code === "peer_relay_protocol_mismatch" || code === "mesh_transport_nothing_sent"))
       : transport?.dispatched === false || originRefusal || localUnavailable
-        || (path === "/api/mesh/relay-to" && (fields?.error?.bytes_written ?? fields?.bytes_written) === false), at };
+        || (path === "/api/mesh/relay-to" && ((fields?.error?.bytes_written ?? fields?.bytes_written) === false || code === "mesh_transport_nothing_sent")), at };
 }
 
 export function remoteMachineName(peerId: string, ...labels: Array<string | null | undefined>): string {
