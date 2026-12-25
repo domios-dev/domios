@@ -162,6 +162,16 @@ async fn stop_session_scoped(
     session: Arc<Session>,
     retirement: Option<&SwitchRetirement>,
 ) -> Result<Option<transcript::SwitchFallbackMirror>, String> {
+    stop_session_scoped_with_deadline(svc, tab, session, retirement, None).await
+}
+
+async fn stop_session_scoped_with_deadline(
+    svc: &ServiceContext,
+    tab: &str,
+    session: Arc<Session>,
+    retirement: Option<&SwitchRetirement>,
+    drain_deadline: Option<tokio::time::Instant>,
+) -> Result<Option<transcript::SwitchFallbackMirror>, String> {
     if !SESSIONS
         .lock()
         .get(tab)
@@ -260,15 +270,17 @@ async fn stop_session_scoped(
             .await;
         }
     }
-    if let Some(process) = process {
-        if let Err(reason) = client_bridge::cancel_all(svc, &session, &process, true).await {
+    let stop_deadline = drain_deadline
+        .unwrap_or_else(|| tokio::time::Instant::now() + super::super::process::STOP_TIMEOUT);
+    if let Some(process) = process.as_ref() {
+        if let Err(reason) = client_bridge::cancel_all(svc, &session, process, true).await {
             process.finish().await.map_err(|error| error.to_string())?;
             return Err(reason.to_string());
         }
         if let Err(reason) = background::cleanup(
             svc,
             &session,
-            &process,
+            process,
             background::Mode::Shutdown,
             Vec::new(),
             permit.is_some(),
@@ -285,11 +297,20 @@ async fn stop_session_scoped(
             .await
             .map_err(|reason| reason.to_string())?;
     }
-    // Take the final checked snapshot after the live process stops so rows streamed during stop are kept.
+    let subscriber_complete = match process.as_ref() {
+        Some(process) if check_fallback_mirror => {
+            process.wait_subscriber_drained(stop_deadline).await
+        }
+        _ => true,
+    };
+    // Take the final checked snapshot after the subscriber drains so rows streamed during stop are kept.
     let fallback_flush = if check_fallback_mirror {
         Some(
             match transcript::flush_switch_fallback_mirror(&session).await {
-                Ok(Some(flushed)) => transcript::SwitchFallbackMirror::Flushed(flushed),
+                Ok(Some(mut flushed)) => {
+                    flushed.truncated |= !subscriber_complete;
+                    transcript::SwitchFallbackMirror::Flushed(flushed)
+                }
                 Ok(None) => transcript::SwitchFallbackMirror::PostStopFailed(
                     "provider_switch_history_unavailable: source transcript mirror has no rows after stop"
                         .into(),
@@ -405,14 +426,39 @@ mod tests {
         assert_eq!(after_close.epoch, 0);
     }
 
-    struct MirrorTestProvider(String);
+    struct MirrorTestProvider {
+        id: String,
+        reduce_gate: Option<(String, Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>,
+    }
 
+    impl MirrorTestProvider {
+        fn new(id: impl Into<String>) -> Self {
+            Self {
+                id: id.into(),
+                reduce_gate: None,
+            }
+        }
+
+        fn with_reduce_gate(
+            id: impl Into<String>,
+            item_id: impl Into<String>,
+            entered: Arc<tokio::sync::Notify>,
+            release: Arc<tokio::sync::Notify>,
+        ) -> Self {
+            Self {
+                id: id.into(),
+                reduce_gate: Some((item_id.into(), entered, release)),
+            }
+        }
+    }
+
+    #[async_trait::async_trait]
     impl crate::agent::provider::AgentProvider for MirrorTestProvider {
         fn id(&self) -> &str {
-            &self.0
+            &self.id
         }
         fn display_name(&self) -> &str {
-            &self.0
+            &self.id
         }
         fn build_launch_command(&self, _: &crate::agent::provider::AgentLaunchParams) -> String {
             String::new()
@@ -449,11 +495,63 @@ mod tests {
                         "initialize": ["initialize"],
                         "readHistory": ["session.messages"]
                     },
-                    "notificationMethods": []
+                    "notificationMethods": ["item/updated"]
                 }))
                 .unwrap(),
             )
         }
+        async fn runtime_reduce(
+            &self,
+            _: &RuntimeContext,
+            _: &Value,
+            frames: &[RuntimeFrame],
+        ) -> Result<RuntimeReduction, codeterm_plugin::agent_runtime::RuntimeFailure> {
+            let mut events = Vec::new();
+            for frame in frames {
+                let RuntimeFrame::Notification { method, params } = frame else {
+                    continue;
+                };
+                if method != "item/updated" {
+                    continue;
+                }
+                let item: codeterm_types::agent::chat_types::ChatMsg =
+                    serde_json::from_value(params["item"].clone()).unwrap();
+                if let Some((gate_id, entered, release)) = &self.reduce_gate {
+                    if item.id == *gate_id {
+                        entered.notify_one();
+                        release.notified().await;
+                    }
+                }
+                events.push(AgentRuntimeEvent::ChatItem {
+                    thread_id: params["threadId"].as_str().unwrap().to_owned(),
+                    item,
+                });
+            }
+            Ok(RuntimeReduction {
+                state: Value::Null,
+                events,
+            })
+        }
+    }
+
+    async fn push_chat_item_notification(
+        peer: &mut tokio::io::DuplexStream,
+        thread_id: &str,
+        item: &codeterm_types::agent::chat_types::ChatMsg,
+    ) {
+        use tokio::io::AsyncWriteExt;
+        let line = serde_json::json!({
+            "jsonrpc": "2.0",
+            "method": "item/updated",
+            "params": {
+                "threadId": thread_id,
+                "item": item,
+            }
+        })
+        .to_string();
+        peer.write_all(line.as_bytes()).await.unwrap();
+        peer.write_all(b"\n").await.unwrap();
+        peer.flush().await.unwrap();
     }
 
     struct RemoveMirrorOnDrop(std::path::PathBuf);
@@ -465,10 +563,12 @@ mod tests {
 
     fn controlled_mirror_session(
         provider: &str,
+        adapter: Arc<dyn crate::agent::provider::AgentProvider>,
         tab: &crate::multiplexer::types::Tab,
         initial_rows: Vec<codeterm_types::agent::chat_types::ChatMsg>,
     ) -> (
         Arc<Session>,
+        Arc<Process>,
         tokio::io::DuplexStream,
         tokio::sync::watch::Receiver<Option<bool>>,
         tokio::sync::watch::Sender<Option<RuntimeFailure>>,
@@ -478,6 +578,7 @@ mod tests {
         let (process, stop_rx, ended_tx) = Process::for_controlled_stop(
             crate::service::agent_runtime::rpc::Client::attach(reader, writer),
         );
+        let process = Arc::new(process);
         let mut state = RuntimeState::unloaded(tab.agent_session_id.clone());
         let epoch = state.begin();
         assert!(state.load(epoch, tab.agent_session_id.as_deref().unwrap()));
@@ -492,7 +593,7 @@ mod tests {
             update_generation: std::sync::atomic::AtomicU64::new(0),
             update_recovery_available: std::sync::atomic::AtomicBool::new(false),
             provider: provider.to_owned(),
-            adapter: Mutex::new(Some(Arc::new(MirrorTestProvider(provider.to_owned())))),
+            adapter: Mutex::new(Some(adapter)),
             context: TimedMutex::new(
                 "session.context",
                 RuntimeContext {
@@ -525,7 +626,7 @@ mod tests {
             transcript_io: Default::default(),
             prompts: Mutex::new(HashMap::new()),
             prompts_cancelled: std::sync::atomic::AtomicBool::new(false),
-            process: ProcessSlot::new(Some(Arc::new(process))),
+            process: ProcessSlot::new(Some(process.clone())),
             gate: tokio::sync::Semaphore::new(1),
             initialization: Default::default(),
             compaction: Mutex::new(Default::default()),
@@ -535,11 +636,11 @@ mod tests {
             pending_store_binding: Mutex::new(None),
             capacity_retry: Mutex::new(Default::default()),
         });
-        (session, peer, stop_rx, ended_tx)
+        (session, process, peer, stop_rx, ended_tx)
     }
 
     #[tokio::test]
-    async fn stop_switch_flushes_rows_arriving_between_pre_stop_check_and_process_exit() {
+    async fn stop_switch_waits_for_subscriber_drain_and_includes_queued_delta_in_handoff() {
         let (mut mux, tab_id) = MultiplexerState::new();
         let provider = format!("mirror-retire-{}", uuid::Uuid::new_v4());
         let thread = format!("thread-retire-{}", uuid::Uuid::new_v4());
@@ -561,6 +662,10 @@ mod tests {
             };
         }
         let fixture = ServiceFixture::new(mux);
+        fixture
+            .service
+            .agent_registry
+            .register_provider(Box::new(MirrorTestProvider::new(provider.clone())));
         let snapshot = fixture
             .service
             .mux
@@ -568,23 +673,49 @@ mod tests {
             .get_tab(&tab_id)
             .cloned()
             .unwrap();
-        let initial = codeterm_types::agent::chat_types::ChatMsg {
-            id: "r1".into(),
-            seq: 0,
-            kind: "user".into(),
-            content: "before-stop-line".into(),
-            ..Default::default()
-        };
-        let (session, _peer, mut stop_rx, ended_tx) =
-            controlled_mirror_session(&provider, &snapshot, vec![initial]);
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let release = Arc::new(tokio::sync::Notify::new());
+        let adapter: Arc<dyn crate::agent::provider::AgentProvider> =
+            Arc::new(MirrorTestProvider::with_reduce_gate(
+                provider.clone(),
+                "r2",
+                entered.clone(),
+                release.clone(),
+            ));
+        let (session, process, mut peer, mut stop_rx, ended_tx) =
+            controlled_mirror_session(&provider, adapter, &snapshot, Vec::new());
         SESSIONS.lock().insert(tab_id.clone(), session.clone());
+        let sub = crate::service::agent_runtime::subscriber::start(
+            fixture.service.clone(),
+            provider.clone(),
+            session.clone(),
+            process.clone(),
+        );
+        let mut tap = process.client.subscribe();
+
+        // Deliver the initial row through the real subscriber queue before starting the switch.
+        let mut progress = session.stream_progress.subscribe();
+        push_chat_item_notification(
+            &mut peer,
+            &thread,
+            &codeterm_types::agent::chat_types::ChatMsg {
+                id: "r1".into(),
+                seq: 0,
+                kind: "user".into(),
+                content: "before-stop-line".into(),
+                ..Default::default()
+            },
+        )
+        .await;
+        let _ = tap.recv().await.unwrap();
+        progress.wait_for(|&seq| seq >= 1).await.unwrap();
 
         let retirement = SwitchRetirement {
             source: crate::service::messenger::switch_handoff::SwitchSourceAuthority::admitted(
                 &snapshot,
             ),
             context: session.context.lock().clone(),
-            process: session.process.lock().clone(),
+            process: Some(process.clone()),
             require_fallback_mirror: true,
             cli: Mutex::new(None),
         };
@@ -603,25 +734,56 @@ mod tests {
         assert_eq!(mid_rows.len(), 1);
         assert_eq!(mid_rows[0].content, "before-stop-line");
 
-        // Streamed tail arrives after the pre-stop check and before the process exits.
-        session
-            .cache
-            .lock()
-            .reconcile(codeterm_types::agent::chat_types::ChatMsg {
+        // Queue r2 (held mid-reduction) and r3 (still queued in broadcast) before process exit.
+        push_chat_item_notification(
+            &mut peer,
+            &thread,
+            &codeterm_types::agent::chat_types::ChatMsg {
                 id: "r2".into(),
                 seq: 1,
                 kind: "assistant".into(),
                 content: "streamed-during-stop-line".into(),
                 ..Default::default()
-            });
-        ended_tx.send_replace(Some(RuntimeFailure::ProcessExited {
+            },
+        )
+        .await;
+        let _ = tap.recv().await.unwrap();
+        entered.notified().await;
+        push_chat_item_notification(
+            &mut peer,
+            &thread,
+            &codeterm_types::agent::chat_types::ChatMsg {
+                id: "r3".into(),
+                seq: 2,
+                kind: "assistant".into(),
+                content: "queued-behind-stop-line".into(),
+                ..Default::default()
+            },
+        )
+        .await;
+        let _ = tap.recv().await.unwrap();
+
+        let exit_reason = RuntimeFailure::ProcessExited {
             code: Some(0),
             signal: None,
             stderr: String::new(),
             requested: true,
-        }));
+        };
+        process.client.close(exit_reason.clone());
+        ended_tx.send_replace(Some(exit_reason));
 
+        // Process ended, but retirement must wait for the subscriber to drain r2 and r3.
+        for _ in 0..8 {
+            tokio::task::yield_now().await;
+        }
+        assert!(
+            !stop_task.is_finished(),
+            "final snapshot must wait for subscriber::start to finish draining"
+        );
+
+        release.notify_one();
         let outcome = stop_task.await.unwrap().unwrap();
+        sub.await.unwrap();
         assert_eq!(
             outcome,
             Some(transcript::SwitchFallbackMirror::Flushed(
@@ -630,15 +792,18 @@ mod tests {
         );
         let final_rows = transcript::fallback_rows(&provider, &thread)
             .unwrap()
-            .expect("post-stop snapshot must contain both initial and streamed rows");
+            .expect("post-stop snapshot must contain initial and drained subscriber rows");
         let texts: Vec<&str> = final_rows.iter().map(|row| row.content.as_str()).collect();
-        assert_eq!(texts, vec!["before-stop-line", "streamed-during-stop-line"]);
+        assert_eq!(
+            texts,
+            vec![
+                "before-stop-line",
+                "streamed-during-stop-line",
+                "queued-behind-stop-line",
+            ]
+        );
 
-        // Both pre-stop and streamed-during-stop rows enter the incremental return handoff.
-        fixture
-            .service
-            .agent_registry
-            .register_provider(Box::new(MirrorTestProvider(provider.clone())));
+        // Pre-stop, in-flight, and broadcast-queued rows all enter the incremental return handoff.
         let target_visit = crate::multiplexer::types::ContextEpochArchive {
             provider: "prior-provider".into(),
             cwd: "/tmp/mirror-retire".into(),
@@ -705,8 +870,147 @@ mod tests {
             .collect();
         assert_eq!(
             handoff_texts,
-            vec!["before-stop-line", "streamed-during-stop-line"]
+            vec![
+                "before-stop-line",
+                "streamed-during-stop-line",
+                "queued-behind-stop-line",
+            ]
         );
+        assert!(!handoff.omitted_earlier_history);
+    }
+
+    #[tokio::test]
+    async fn stop_switch_marks_visit_truncated_when_subscriber_drain_exceeds_deadline() {
+        let (mut mux, tab_id) = MultiplexerState::new();
+        let provider = format!("mirror-deadline-{}", uuid::Uuid::new_v4());
+        let thread = format!("thread-deadline-{}", uuid::Uuid::new_v4());
+        let _cleanup = RemoveMirrorOnDrop(
+            crate::service::tab_chat::chatbackend_history::runtime_fallback_path(
+                &provider, &thread,
+            ),
+        );
+        {
+            let tab = mux.get_tab_mut(&tab_id).unwrap();
+            tab.cwd = Some("/tmp/mirror-deadline".into());
+            tab.agent_type = Some(provider.clone());
+            tab.agent_session_id = Some(thread.clone());
+            tab.session_binding_nonce = Some("nonce-1".into());
+            tab.reported_session_binding_nonce = Some("nonce-1".into());
+            tab.backing = crate::multiplexer::types::TabBacking::ChatBackend {
+                plugin_id: provider.clone(),
+                session_id: thread.clone(),
+            };
+        }
+        let fixture = ServiceFixture::new(mux);
+        fixture
+            .service
+            .agent_registry
+            .register_provider(Box::new(MirrorTestProvider::new(provider.clone())));
+        let snapshot = fixture
+            .service
+            .mux
+            .read()
+            .get_tab(&tab_id)
+            .cloned()
+            .unwrap();
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let release = Arc::new(tokio::sync::Notify::new());
+        let adapter: Arc<dyn crate::agent::provider::AgentProvider> =
+            Arc::new(MirrorTestProvider::with_reduce_gate(
+                provider.clone(),
+                "r2",
+                entered.clone(),
+                release.clone(),
+            ));
+        let (session, process, mut peer, mut stop_rx, ended_tx) =
+            controlled_mirror_session(&provider, adapter, &snapshot, Vec::new());
+        SESSIONS.lock().insert(tab_id.clone(), session.clone());
+        let sub = crate::service::agent_runtime::subscriber::start(
+            fixture.service.clone(),
+            provider.clone(),
+            session.clone(),
+            process.clone(),
+        );
+
+        let mut progress = session.stream_progress.subscribe();
+        push_chat_item_notification(
+            &mut peer,
+            &thread,
+            &codeterm_types::agent::chat_types::ChatMsg {
+                id: "r1".into(),
+                seq: 0,
+                kind: "user".into(),
+                content: "kept-before-deadline".into(),
+                ..Default::default()
+            },
+        )
+        .await;
+        progress.wait_for(|&seq| seq >= 1).await.unwrap();
+
+        let retirement = SwitchRetirement {
+            source: crate::service::messenger::switch_handoff::SwitchSourceAuthority::admitted(
+                &snapshot,
+            ),
+            context: session.context.lock().clone(),
+            process: Some(process.clone()),
+            require_fallback_mirror: true,
+            cli: Mutex::new(None),
+        };
+        let svc = fixture.service.clone();
+        let tab_for_task = tab_id.clone();
+        let session_for_task = session.clone();
+        let expired_deadline = tokio::time::Instant::now();
+        let stop_task = tokio::spawn(async move {
+            stop_session_scoped_with_deadline(
+                &svc,
+                &tab_for_task,
+                session_for_task,
+                Some(&retirement),
+                Some(expired_deadline),
+            )
+            .await
+        });
+
+        stop_rx.changed().await.unwrap();
+        push_chat_item_notification(
+            &mut peer,
+            &thread,
+            &codeterm_types::agent::chat_types::ChatMsg {
+                id: "r2".into(),
+                seq: 1,
+                kind: "assistant".into(),
+                content: "stuck-after-deadline".into(),
+                ..Default::default()
+            },
+        )
+        .await;
+        entered.notified().await;
+
+        let exit_reason = RuntimeFailure::ProcessExited {
+            code: Some(0),
+            signal: None,
+            stderr: String::new(),
+            requested: true,
+        };
+        process.client.close(exit_reason.clone());
+        ended_tx.send_replace(Some(exit_reason));
+
+        // Drain deadline already elapsed: take snapshot anyway and mark truncated, never fail.
+        let outcome = stop_task.await.unwrap().unwrap();
+        assert_eq!(
+            outcome,
+            Some(transcript::SwitchFallbackMirror::Flushed(
+                transcript::FallbackMirrorFlush { truncated: true }
+            ))
+        );
+        let final_rows = transcript::fallback_rows(&provider, &thread)
+            .unwrap()
+            .expect("deadline fallback must still write the flushed mirror");
+        let texts: Vec<&str> = final_rows.iter().map(|row| row.content.as_str()).collect();
+        assert_eq!(texts, vec!["kept-before-deadline"]);
+
+        release.notify_one();
+        sub.await.unwrap();
     }
 
     #[tokio::test]
@@ -741,8 +1045,12 @@ mod tests {
             .unwrap();
 
         // 1. Pre-stop empty cache refuses BEFORE closing gate or signalling stop.
-        let (empty_session, _peer1, stop_rx1, _ended1) =
-            controlled_mirror_session(&provider, &snapshot, Vec::new());
+        let (empty_session, _proc1, _peer1, stop_rx1, _ended1) = controlled_mirror_session(
+            &provider,
+            Arc::new(MirrorTestProvider::new(provider.clone())),
+            &snapshot,
+            Vec::new(),
+        );
         SESSIONS
             .lock()
             .insert(tab_id.clone(), empty_session.clone());
@@ -781,8 +1089,12 @@ mod tests {
             content: "initial-line".into(),
             ..Default::default()
         };
-        let (session2, _peer2, mut stop_rx2, ended_tx2) =
-            controlled_mirror_session(&provider, &snapshot, vec![initial]);
+        let (session2, _proc2, _peer2, mut stop_rx2, ended_tx2) = controlled_mirror_session(
+            &provider,
+            Arc::new(MirrorTestProvider::new(provider.clone())),
+            &snapshot,
+            vec![initial],
+        );
         SESSIONS.lock().insert(tab_id.clone(), session2.clone());
         let retirement2 = SwitchRetirement {
             source: crate::service::messenger::switch_handoff::SwitchSourceAuthority::admitted(
