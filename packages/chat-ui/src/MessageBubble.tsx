@@ -6,7 +6,7 @@ import type {
   NormalizedChatMessage as ChatMessage,
   TimelineItem,
 } from "@codeterm/chat-core";
-import { guideQuestionLabel, hasYoutubeMarkers, isTabMarkerPlaceholderLabel, materializeToolEvent, parseEmbedActionMessage, parseEmbedActionSegments, parseProviderErrorRemediation, readableSystemReminder, sentAnswerText, shortTabRef, systemOriginLabel, t, tp, userMessageAttachments } from "@codeterm/chat-core";
+import { guideQuestionLabel, hasYoutubeMarkers, isTabMarkerPlaceholderLabel, materializeToolEvent, msg, parseEmbedActionMessage, parseEmbedActionSegments, parseProviderErrorRemediation, readableSystemReminder, sentAnswerText, shortTabRef, systemOriginLabel, t, tp, userMessageAttachments } from "@codeterm/chat-core";
 import {
   Send,            // generic chat (telegram / service)
   Settings,        // plugin_config (Configure card)
@@ -134,7 +134,7 @@ interface MessageBubbleProps {
   onRunCommand?: (command: string) => void;
 }
 
-const ARCHIVED_SESSION_UNAVAILABLE_TEXT = "Earlier messages in this tab aren't available.";
+const ARCHIVED_SESSION_UNAVAILABLE_TEXT = msg("Earlier messages in this tab aren't available.");
 
 function tabOriginTitle(origin: Extract<ChatOrigin, { kind: "tab" }>, resolveTabName?: TabNameResolver): string {
   const tabRef = shortTabRef(origin.tabIdShort);
@@ -717,9 +717,9 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
     if (message.systemSubtype === "archived_session_unavailable") {
       // The owner reads one calm line; the daemon's code and error chain stay in Details for diagnosis.
       return (
-        <div role="status" aria-label={ARCHIVED_SESSION_UNAVAILABLE_TEXT} data-testid="chat-archived-unavailable"
+        <div role="status" aria-label={t(ARCHIVED_SESSION_UNAVAILABLE_TEXT)} data-testid="chat-archived-unavailable"
           className="mb-2 w-full min-w-0 text-xs" style={{ color: "var(--ct-muted-fg)" }}>
-          <p>{ARCHIVED_SESSION_UNAVAILABLE_TEXT}</p>
+          <p>{t(ARCHIVED_SESSION_UNAVAILABLE_TEXT)}</p>
           <details className="mt-1">
             <summary className="cursor-pointer">Details</summary>
             <pre className="mt-1 max-h-48 select-text overflow-auto whitespace-pre-wrap break-words font-mono [overflow-wrap:anywhere]">{message.content}</pre>

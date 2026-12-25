@@ -99,12 +99,12 @@ describe("peerPickerModel", () => {
 
   it("reflects online when attached and degrades honestly when detached or reconnecting", () => {
     const attached = makeCloudPeer({ online: true });
-    expect(peerStatus(attached, "online")).toEqual({ text: "online", icon: "dot", online: true, cloud: true });
-    expect(peerStatus(attached, "reconnecting")).toEqual({ text: "reconnecting", icon: "dots", online: false, cloud: true });
-    expect(peerStatus(attached, "unreachable")).toEqual({ text: "unreachable", icon: "dot", online: false, cloud: true });
+    expect(peerStatus(attached, "online")).toEqual({ text: "online", icon: "dot", online: true, cloud: true, ready: true });
+    expect(peerStatus(attached, "reconnecting")).toEqual({ text: "reconnecting", icon: "dots", online: false, cloud: true, ready: false });
+    expect(peerStatus(attached, "unreachable")).toEqual({ text: "unreachable", icon: "dot", online: false, cloud: true, ready: false });
 
     const detached = makeCloudPeer({ online: false });
-    expect(peerStatus(detached, "offline")).toEqual({ text: "offline", icon: "dot", online: false, cloud: true });
-    expect(peerStatus(detached, undefined)).toEqual({ text: "offline", icon: "dot", online: false, cloud: true });
+    expect(peerStatus(detached, "offline")).toEqual({ text: "offline", icon: "dot", online: false, cloud: true, ready: false });
+    expect(peerStatus(detached, undefined)).toEqual({ text: "offline", icon: "dot", online: false, cloud: true, ready: false });
   });
 });

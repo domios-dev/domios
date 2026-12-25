@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import type { TeamChannelRow } from "../transport/teamTemplates";
+import { msg, t } from "../../i18n";
 
 export const OFFICIAL_TEAM_CHANNEL = "domios-teams";
 
@@ -60,16 +61,16 @@ type SkippedTeam = import("../../../gen/SkippedTeam").SkippedTeam;
 type SkipReason = import("../../../gen/SkipReason").SkipReason;
 
 const SKIP_TEXT: Record<SkipReason, string> = {
-  missing_package: "Package folder is missing",
-  invalid_package: "Not a valid team package",
-  requires_newer_domios: "Needs a newer Domios",
-  reserved_name: "Uses a name reserved for built-in teams",
-  index_mismatch: "Name or version differs from the channel's list",
-  invalid_path: "Package sits outside the channel",
-  invalid_index_entry: "Listed with an invalid version",
-  duplicate_name: "Listed twice in the channel",
-  host_policy: "Asks for something this Domios does not allow",
-  other: "Could not be loaded",
+  missing_package: msg("Package folder is missing"),
+  invalid_package: msg("Not a valid team package"),
+  requires_newer_domios: msg("Needs a newer Domios"),
+  reserved_name: msg("Uses a name reserved for built-in teams"),
+  index_mismatch: msg("Name or version differs from the channel's list"),
+  invalid_path: msg("Package sits outside the channel"),
+  invalid_index_entry: msg("Listed with an invalid version"),
+  duplicate_name: msg("Listed twice in the channel"),
+  host_policy: msg("Asks for something this Domios does not allow"),
+  other: msg("Could not be loaded"),
 };
 
 export interface SkippedView {
@@ -81,7 +82,7 @@ export interface SkippedView {
 
 export function skippedView(entry: SkippedTeam): SkippedView {
   const needs = entry.code === "requires_newer_domios" ? entry.requiredDomios?.trim() : null;
-  return { name: entry.name, text: needs ? `Needs Domios ${needs}` : SKIP_TEXT[entry.code] ?? SKIP_TEXT.other, detail: entry.reason };
+  return { name: entry.name, text: needs ? t("Needs Domios {version}", { version: needs }) : t(SKIP_TEXT[entry.code] ?? SKIP_TEXT.other), detail: entry.reason };
 }
 
 export interface TeamChannelView {
@@ -98,12 +99,12 @@ export interface TeamChannelView {
 
 /** Why a refreshed channel offers nothing on this Domios, from its typed skip codes. */
 function unusedReason(skipped: readonly SkippedTeam[]): string {
-  if (skipped.length === 0) return "it lists no teams";
+  if (skipped.length === 0) return t("it lists no teams");
   if (skipped.every((entry) => entry.code === "requires_newer_domios")) {
     const needs = new Set(skipped.map((entry) => entry.requiredDomios?.trim()).filter(Boolean));
-    return needs.size === 1 ? `its teams need Domios ${[...needs][0]}` : "its teams need a newer Domios";
+    return needs.size === 1 ? t("its teams need Domios {version}", { version: [...needs][0] }) : t("its teams need a newer Domios");
   }
-  return "none of its teams can be used here";
+  return t("none of its teams can be used here");
 }
 
 export function teamChannelView(row: TeamChannelRow): TeamChannelView {
@@ -127,26 +128,26 @@ export function teamChannelView(row: TeamChannelRow): TeamChannelView {
 
 /** The row's one status line: how it updates, then what it gives this Domios now. */
 export function channelStatusLine(view: TeamChannelView): string {
-  const updates = view.autoUpdates ? "Updates on its own" : "Updates only when you refresh";
+  const updates = view.autoUpdates ? t("Updates on its own") : t("Updates only when you refresh");
   switch (view.refresh.kind) {
     case "unused":
       return view.official
-        ? `${updates} · ${view.refresh.reason}, so the teams bundled with Domios are in use`
+        ? t("{updates} · {reason}, so the teams bundled with Domios are in use", { updates, reason: view.refresh.reason })
         : `${updates} · ${view.refresh.reason}`;
     // Offline the official channel keeps the teams bundled with Domios, which is a calm fact rather than an error.
-    case "bundled": return `${updates} · using the teams bundled with Domios`;
-    case "ok": return view.autoUpdates ? `${updates} · up to date` : updates;
+    case "bundled": return t("{updates} · using the teams bundled with Domios", { updates });
+    case "ok": return view.autoUpdates ? t("{updates} · up to date", { updates }) : updates;
     default: return updates;
   }
 }
 
-const REFUSAL_FALLBACK = "Couldn't finish that. Try again.";
+const REFUSAL_FALLBACK = msg("Couldn't finish that. Try again.");
 
 /**
  * Plain words for a refused channel action. The host sends `{ code, error }` with a plain message; anything
  * without a typed code (a transport failure, a raw host error) gets the fallback, never the raw dump.
  */
-export function channelRefusalText(error: unknown, fallback = REFUSAL_FALLBACK): string {
+export function channelRefusalText(error: unknown, fallback = t(REFUSAL_FALLBACK)): string {
   const body = typeof (error as { body?: unknown } | null)?.body === "string" ? (error as { body: string }).body
     : error instanceof Error ? error.message : String(error);
   const start = body.indexOf("{");

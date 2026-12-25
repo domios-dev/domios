@@ -104,11 +104,11 @@ export const PROFILE_NAME_MAX = 40;
 const PROFILE_NAME = /^[A-Za-z0-9_-]+$/;
 
 const NEEDS_HUMAN_TEXT: Record<NeedsHumanKind, string> = {
-  captcha: "bot check",
-  consent: "cookie dialog",
-  login: "sign-in",
-  dialog: "page dialog",
-  file_chooser: "file picker",
+  captcha: msg("bot check"),
+  consent: msg("cookie dialog"),
+  login: msg("sign-in"),
+  dialog: msg("page dialog"),
+  file_chooser: msg("file picker"),
 };
 
 export function isNeedsHuman(value: unknown): value is NeedsHumanKind {
@@ -127,8 +127,8 @@ export function liveViewLabel(label: string, pageTitle?: string): string {
 
 export function needsHumanNotice(state: SurfaceState): string | null {
   if (!isNeedsHuman(state.needsHuman)) return null;
-  const owner = state.owner.trim() || "The agent";
-  return t("{owner} needs you: {value}", { owner, value: NEEDS_HUMAN_TEXT[state.needsHuman] });
+  const owner = state.owner.trim() || t("The agent");
+  return t("{owner} needs you: {value}", { owner, value: t(NEEDS_HUMAN_TEXT[state.needsHuman]) });
 }
 
 function enabledWhen(when: ToolbarWhen | undefined, interactive: boolean): boolean {
