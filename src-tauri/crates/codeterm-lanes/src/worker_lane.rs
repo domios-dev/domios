@@ -640,7 +640,7 @@ pub fn verify_worker_lane(
         return Err("worker lane is the owning repository's primary checkout".into());
     }
     if worktree != repository {
-        if let Err(error) = language_server_settings::repair_legacy_gitignore(worktree_path) {
+        if let Err(error) = language_server_settings::repair_legacy_gitignore(worktree_path, &[]) {
             log::warn!("[worker-lane] legacy .gitignore check failed for {worktree_path}: {error}");
         }
     }

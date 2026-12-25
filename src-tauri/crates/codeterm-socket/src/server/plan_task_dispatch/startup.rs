@@ -49,14 +49,20 @@ pub(crate) fn run_startup(
         },
         |deadline| wait_for_tab_session(&this.svc, &this.tab_id, deadline),
         || match this.provenance.as_ref() {
-            Some(provenance) => verify_worker_lane(
-                &provenance.canonical_cwd,
-                &provenance.worktree_path,
-                Some(&provenance.branch),
-                Some(&provenance.base),
-                this.lane_protection,
-            )
-            .map(Some),
+            Some(provenance) => {
+                if provenance.worktree_path != provenance.canonical_cwd {
+                    this.svc
+                        .repair_legacy_lane_gitignore(&provenance.worktree_path);
+                }
+                verify_worker_lane(
+                    &provenance.canonical_cwd,
+                    &provenance.worktree_path,
+                    Some(&provenance.branch),
+                    Some(&provenance.base),
+                    this.lane_protection,
+                )
+                .map(Some)
+            }
             None => Ok(None),
         },
         |lane, session_id| {

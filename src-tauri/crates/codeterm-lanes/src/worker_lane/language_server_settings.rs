@@ -65,7 +65,10 @@ pub(super) fn configure(cwd: &str, provider_settings: &[WorkerLaneSetting]) -> R
 /// Repairs a legacy lane whose tracked `.gitignore` was appended by older Domios versions and
 /// hidden with `--skip-worktree`. Touches `.gitignore` ONLY when the working-tree diff is
 /// strictly our legacy marker block; leaves any other edit untouched and reports why.
-pub fn repair_legacy_gitignore(cwd: &str) -> Result<LegacyGitignoreRepair, String> {
+pub fn repair_legacy_gitignore(
+    cwd: &str,
+    provider_settings: &[WorkerLaneSetting],
+) -> Result<LegacyGitignoreRepair, String> {
     let ls = super::git_value(cwd, ["ls-files", "-v", "--", ".gitignore"])?;
     if !ls.starts_with("S ") {
         return Ok(LegacyGitignoreRepair::Clean);
@@ -83,7 +86,9 @@ pub fn repair_legacy_gitignore(cwd: &str) -> Result<LegacyGitignoreRepair, Strin
     let index_content = String::from_utf8_lossy(&show.stdout);
     let ignore_path = Path::new(cwd).join(".gitignore");
     let worktree_content = read_optional(&ignore_path)?;
-    let Some(legacy_paths) = extract_exact_legacy_block(&index_content, &worktree_content) else {
+    let Some(legacy_paths) =
+        extract_exact_legacy_block(&index_content, &worktree_content, provider_settings)
+    else {
         let reason =
             "tracked .gitignore has changes outside Domios legacy lane-settings lines".to_string();
         log::warn!("[worker-lane] leaving skip-worktree .gitignore untouched in {cwd}: {reason}");
@@ -113,7 +118,11 @@ pub fn repair_legacy_gitignore(cwd: &str) -> Result<LegacyGitignoreRepair, Strin
     })
 }
 
-fn extract_exact_legacy_block(index_content: &str, worktree_content: &str) -> Option<Vec<String>> {
+fn extract_exact_legacy_block(
+    index_content: &str,
+    worktree_content: &str,
+    provider_settings: &[WorkerLaneSetting],
+) -> Option<Vec<String>> {
     let index_norm = normalize_newlines(index_content);
     let worktree_norm = normalize_newlines(worktree_content);
     let suffix = worktree_norm.strip_prefix(&index_norm)?;
@@ -132,7 +141,7 @@ fn extract_exact_legacy_block(index_content: &str, worktree_content: &str) -> Op
             continue;
         }
         let relative = line.strip_prefix('/')?;
-        if !is_legacy_settings_path(relative) {
+        if !is_known_generated_settings_path(relative, provider_settings) {
             return None;
         }
         paths.push(relative.to_string());
@@ -140,14 +149,14 @@ fn extract_exact_legacy_block(index_content: &str, worktree_content: &str) -> Op
     Some(paths)
 }
 
-fn is_legacy_settings_path(relative: &str) -> bool {
-    if refuse_escaping_path(relative).is_err() {
-        return false;
-    }
-    if relative.contains(['*', '?', '[', ']', '!', '#', ' ', '\t']) {
-        return false;
-    }
-    relative.ends_with(".json") || relative.ends_with(".toml")
+fn is_known_generated_settings_path(
+    relative: &str,
+    provider_settings: &[WorkerLaneSetting],
+) -> bool {
+    SETTINGS_FILES.contains(&relative)
+        || provider_settings
+            .iter()
+            .any(|setting| setting.path == relative)
 }
 
 fn normalize_newlines(input: &str) -> String {
@@ -165,8 +174,23 @@ fn ensure_common_excludes(cwd: &str, relatives: &[String]) -> Result<(), String>
     refuse_symlink_absolute(&info_dir)?;
     std::fs::create_dir_all(&info_dir)
         .map_err(|error| format!("{}: {error}", info_dir.display()))?;
+    let lock_path = info_dir.join(".exclude.domios.lock");
+    refuse_symlink_absolute(&lock_path)?;
+    let lock_file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&lock_path)
+        .map_err(|error| format!("{}: {error}", lock_path.display()))?;
+    lock_file
+        .lock()
+        .map_err(|error| format!("lock {}: {error}", lock_path.display()))?;
+
     let exclude_path = info_dir.join("exclude");
     refuse_symlink_absolute(&exclude_path)?;
+    // Read, merge, and replace strictly under the exclusive lock so concurrent lane setups
+    // never overwrite each other's exclude entries.
     let existing = read_optional(&exclude_path)?;
     let updated = merge_marked_excludes(&existing, relatives);
     if updated == existing {
@@ -177,12 +201,12 @@ fn ensure_common_excludes(cwd: &str, relatives: &[String]) -> Result<(), String>
     std::fs::write(&tmp_path, updated.as_bytes())
         .map_err(|error| format!("{}: {error}", tmp_path.display()))?;
     if let Err(error) = std::fs::rename(&tmp_path, &exclude_path) {
-        // Fallback when another lane replaced exclude concurrently on Windows.
         let _ = std::fs::remove_file(&tmp_path);
         std::fs::write(&exclude_path, updated.as_bytes()).map_err(|write_err| {
             format!("{}: {error}; fallback: {write_err}", exclude_path.display())
         })?;
     }
+    drop(lock_file);
     Ok(())
 }
 

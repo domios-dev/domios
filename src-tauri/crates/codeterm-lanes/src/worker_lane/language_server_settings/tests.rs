@@ -231,7 +231,8 @@ fn repair_legacy_gitignore_leaves_user_modified_gitignore_alone() {
     commit(&cwd);
 
     let lane = provision_lane_for_test(&cwd, "legacy-user-edit").unwrap();
-    let custom = "node_modules/\n\n# Worker lane language-server settings stay out of integration.\n/.gitignore\n/.vscode/settings.json\n/my-custom.log\n";
+    // Even a .json file (/private.json) must not be mistaken for a Domios lane setting.
+    let custom = "node_modules/\n\n# Worker lane language-server settings stay out of integration.\n/.gitignore\n/.vscode/settings.json\n/private.json\n";
     std::fs::write(Path::new(&lane.cwd).join(".gitignore"), custom).unwrap();
     run_git(
         &lane.cwd,
@@ -239,10 +240,10 @@ fn repair_legacy_gitignore_leaves_user_modified_gitignore_alone() {
     )
     .unwrap();
 
-    let outcome = repair_legacy_gitignore(&lane.cwd).unwrap();
+    let outcome = repair_legacy_gitignore(&lane.cwd, &provider_settings()).unwrap();
     assert!(
         matches!(outcome, LegacyGitignoreRepair::SkippedModified { .. }),
-        "expected SkippedModified, got {outcome:?}"
+        "expected SkippedModified for unknown /private.json line, got {outcome:?}"
     );
     assert_eq!(
         std::fs::read_to_string(Path::new(&lane.cwd).join(".gitignore")).unwrap(),
@@ -253,6 +254,79 @@ fn repair_legacy_gitignore_leaves_user_modified_gitignore_alone() {
         ls.starts_with("S "),
         "user-modified skip-worktree stays untouched"
     );
+    lane.cleanup().unwrap();
+}
+
+#[test]
+fn repair_legacy_gitignore_recognizes_declared_provider_paths_only() {
+    let (_root, cwd) = fixture();
+    std::fs::write(Path::new(&cwd).join(".gitignore"), "node_modules/\n").unwrap();
+    commit(&cwd);
+
+    let lane = provision_lane_with_settings_for_test(&cwd, "legacy-provider", &provider_settings())
+        .unwrap();
+    let legacy = "node_modules/\n\n# Worker lane language-server settings stay out of integration.\n/.gitignore\n/.vscode/settings.json\n/rust-analyzer.toml\n/.fixture-agent/settings.json\n/.fixture-agent/settings.local.json\n";
+    std::fs::write(Path::new(&lane.cwd).join(".gitignore"), legacy).unwrap();
+    run_git(
+        &lane.cwd,
+        ["update-index", "--skip-worktree", "--", ".gitignore"],
+    )
+    .unwrap();
+
+    // Without declared provider settings, the unknown provider paths are not guessed away.
+    assert!(matches!(
+        repair_legacy_gitignore(&lane.cwd, &[]).unwrap(),
+        LegacyGitignoreRepair::SkippedModified { .. }
+    ));
+
+    // With declared provider settings, the exact block is repaired cleanly.
+    assert!(matches!(
+        repair_legacy_gitignore(&lane.cwd, &provider_settings()).unwrap(),
+        LegacyGitignoreRepair::Repaired { .. }
+    ));
+    assert_eq!(
+        std::fs::read_to_string(Path::new(&lane.cwd).join(".gitignore")).unwrap(),
+        "node_modules/\n"
+    );
+    lane.cleanup().unwrap();
+}
+
+#[test]
+fn concurrent_common_exclude_updates_preserve_every_lane_entry() {
+    let (_root, cwd) = fixture();
+    commit(&cwd);
+    let lane = provision_lane_for_test(&cwd, "concurrent-exclude").unwrap();
+
+    let paths = [
+        ".lane-a/settings.json",
+        ".lane-b/settings.json",
+        ".lane-c/settings.json",
+        ".lane-d/settings.json",
+    ];
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(paths.len()));
+    let handles: Vec<_> = paths
+        .iter()
+        .map(|relative| {
+            let cwd = lane.cwd.clone();
+            let relative = (*relative).to_string();
+            let barrier = std::sync::Arc::clone(&barrier);
+            std::thread::spawn(move || {
+                barrier.wait();
+                ensure_common_excludes(&cwd, &[relative]).unwrap();
+            })
+        })
+        .collect();
+    for handle in handles {
+        handle.join().unwrap();
+    }
+
+    let exclude = std::fs::read_to_string(Path::new(&cwd).join(".git/info/exclude")).unwrap();
+    for relative in paths {
+        assert!(
+            exclude.contains(&format!("/{relative}")),
+            "missing /{relative} after concurrent updates:\n{exclude}"
+        );
+    }
     lane.cleanup().unwrap();
 }
 
