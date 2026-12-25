@@ -17,7 +17,6 @@ import {
   MAX_AUTO_RESEND_ATTEMPTS,
   resolveAutoResendTarget,
 } from "./chatAutoResendModel";
-import { ZERO_WRITE_REFUSAL_CODE } from "./chatZeroWriteRefusal";
 import { msg } from "../../i18n";
 
 export type DeliveryState = "sending" | "written" | "queued" | "uncertain" | "delivered" | "failed";
@@ -292,17 +291,6 @@ export function needsAdmissionEvidence(send: DeliverySend, ownedHere: boolean): 
 export function reconcileAdmissionEvidence(send: DeliverySend, evidence: AdmissionEvidence): DeliverySend {
   if (send.status || deliveryState(send) === "delivered" || deliveryState(send) === "failed") return send;
   if (evidence === "not_applicable") return { ...send, admissionSettled: true, requestUncertain: true };
-  if (evidence === "absent" && send.remoteFailure != null) {
-    return {
-      ...send,
-      requestFailed: true,
-      requestUncertain: false,
-      admissionSettled: true,
-      autoResendable: undefined,
-      requestError: send.requestError || ZERO_WRITE_REFUSAL_CODE,
-      remoteFailure: { ...send.remoteFailure, neverWritten: true },
-    };
-  }
   const failed = evidence === "absent" && send.requestHadResponse === false;
   const uncertain = !failed;
   if (send.requestFailed === failed && send.requestUncertain === uncertain && (!failed || send.autoResendable === true)) return send;

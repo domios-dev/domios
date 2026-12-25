@@ -283,9 +283,10 @@ test("remote retry sends proven offline messages on the bubble and reconciles un
     agent_session_id: "session", session_binding_nonce: "nonce" });
   let writes = 0;
   let admissionEvidence: "unknown" | "absent" = "unknown";
+  let uncertainStatuses: Array<Record<string, unknown>> = [];
   const { host, root, commands } = await renderTabSessionChat(id, muxStateFor({ [id]: tab }),
     undefined, (command, args) => {
-      if (command === "chat_send_status") return [];
+      if (command === "chat_send_status") return uncertainStatuses;
       if (command === "chat_send_admissions") {
         return ((args?.clientTokens as string[]) ?? []).map(correlationId => ({ correlationId, evidence: admissionEvidence }));
       }
@@ -323,7 +324,11 @@ test("remote retry sends proven offline messages on the bubble and reconciles un
     admissionEvidence = "absent";
     await act(async () => { await reconcileTrackedChatMessages(id); });
     assert(Number(writes) === 2, "reconciling ledger absence never auto-resends");
-    assert(host.textContent?.includes("Not sent.") && bubbleButton("Retry"), "absent admission settles the bubble to Not sent. + Retry");
+    assert(host.textContent?.includes("Delivery unconfirmed; may have reached the agent") && bubbleButton("Edit and resend") && !bubbleButton("Retry"),
+      "absent admission keeps uncertain copy and Edit and resend without offering Retry");
+    uncertainStatuses = [{ tab_id: "send", send_id: "two", correlationId: "uncertain", state: "delivered", sequence: 2, ledger_id: "fixture", retained_from: 1, error: null }];
+    await act(async () => { await reconcileTrackedChatMessages(id); });
+    assert(!host.textContent?.includes("Delivery unconfirmed; may have reached the agent"), "ledger admission settles uncertain bubble to delivered");
   } finally {
     await act(async () => root.unmount());
     host.remove();

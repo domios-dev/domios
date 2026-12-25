@@ -3,7 +3,7 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { beforeEach, test, vi } from "vitest";
 
-import { applyDeliveryStatus, canAutoResend, canDeleteChatSend, canRetryChatSend, deliveryError, deliveryPresentation, deliveryState, type DeliverySend } from "./chatDeliveryModel";
+import { applyDeliveryStatus, canAutoResend, canDeleteChatSend, canEditChatSend, canRetryChatSend, deliveryError, deliveryPresentation, deliveryState, type DeliverySend } from "./chatDeliveryModel";
 import { encodeChatSend } from "./chatSendDurableModel";
 import { __setInvokeForTest } from "../../lib/bridge";
 import { PeerTabRelayError } from "../../lib/remoteChatState";
@@ -723,7 +723,7 @@ test("a retried bubble stays sending through a reconcile while its retry is prep
   } finally { release(); }
 });
 
-test("uncertain remote send reconciles on peer return: absent becomes Not sent + Retry with zero auto-sends, admitted becomes delivered", async () => {
+test("uncertain remote send reconciles on peer return: absent stays uncertain (Edit and resend, never Retry), admitted becomes delivered", async () => {
   resetRemoteChatStatus();
   updateRemoteChatPeers({ paired: [{ instance_id: "peer-c", instance_name: "PeerC", online: true } as never], local_instance_name: "Local" });
   const tabAbsent = "mesh:peer-c/tab-absent";
@@ -756,9 +756,11 @@ test("uncertain remote send reconciles on peer return: absent becomes Not sent +
     if (command === "chat_send_queue") return { items: [], claimed: [], edits: [] } as T;
     throw new Error(command);
   });
-  const refreshes: Promise<ChatSendStatus[]>[] = [];
+  const refreshes: Promise<unknown>[] = [];
   function Watcher({ tabId }: { tabId: string }) {
-    useChatSendStatusSubscription(tabId, observeDeliveryStatus, () => { refreshes.push(reconcileTrackedChatMessages(tabId)); });
+    useChatSendStatusSubscription(tabId, observeDeliveryStatus, () => {
+      refreshes.push(reconcileTrackedChatMessages(tabId).catch(() => {}));
+    });
     return null;
   }
   const root = createRoot(document.createElement("div"));
@@ -791,11 +793,11 @@ test("uncertain remote send reconciles on peer return: absent becomes Not sent +
     await reconcileTrackedChatMessages(tabAdmitted);
 
     const absentSend = readChatSends(tabAbsent)[0]!;
-    assert.equal(deliveryState(absentSend), "failed");
-    assert.equal(absentSend.requestError, ZERO_WRITE_REFUSAL_CODE);
-    assert.equal(canRetryChatSend(absentSend), true, "ledger absence enables manual Retry");
+    assert.equal(deliveryState(absentSend), "uncertain", "ledger absence on a remote peer never flips uncertain to Retry while the original request may still be in flight");
+    assert.equal(canRetryChatSend(absentSend), false, "no Retry button on uncertain remote send");
+    assert.equal(canEditChatSend(absentSend), true, "Edit and resend remains available");
     assert.equal(canAutoResend(absentSend), false, "remote send never auto-resends");
-    assert.equal(admissionCalls, 1);
+    assert.ok(admissionCalls >= 1);
     assert.equal(readRemoteChatStatus(tabAbsent, "peer-c").state, null, "live ledger read clears stale tab failure");
 
     const admittedSend = readChatSends(tabAdmitted)[0]!;

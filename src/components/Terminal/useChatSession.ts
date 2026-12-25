@@ -298,6 +298,7 @@ export function useChatSession({
 
   const attachment = useChatAttachment(tabId, observeSubscription);
   const interruptedStartRecoveryRef = useRef(false);
+  const pendingReconcileAttachRef = useRef(false);
   const liveEventFailedRecoveryRef = useRef(false);
   const abortedListenerRecoveryRef = useRef(false);
   const listenerStartingRef = useRef(false);
@@ -404,6 +405,7 @@ export function useChatSession({
 
   const markAttached = useCallback(() => {
     interruptedStartRecoveryRef.current = false;
+    pendingReconcileAttachRef.current = false;
     liveEventFailedRecoveryRef.current = false;
     markTranscriptSnapshotReady(windowKeyRef.current, sessionBindingNonceRef.current);
     adoptChatStartTiming(tabId);
@@ -688,6 +690,7 @@ export function useChatSession({
 
   useEffect(() => {
     if (!attachmentActive) {
+      pendingReconcileAttachRef.current = false;
       pendingLiveEventsRef.current = [];
       pendingLiveOverflowRef.current = null;
       adoptedBindingsRef.current.clear();
@@ -713,9 +716,9 @@ export function useChatSession({
       }
     }) : undefined;
     const stopPeerRail = remote ? peerEventRail.observe(remote.peerId, event => {
-      if (event.type === "reconcile" && (attachmentStateRef.current === "failed" || attachmentStateRef.current === "attaching")) {
-        requestRecoveryAttach(false, "stream_reconnected");
-      }
+      if (event.type !== "reconcile") return;
+      if (attachmentStateRef.current === "failed") requestRecoveryAttach(false, "stream_reconnected");
+      else if (attachmentStateRef.current === "attaching") pendingReconcileAttachRef.current = true;
     }) : undefined;
     const listenerStartedAt = performance.now();
     listenerStartingRef.current = true;
@@ -832,6 +835,7 @@ export function useChatSession({
     return () => {
       cancelled = true;
       listenerStartingRef.current = false;
+      pendingReconcileAttachRef.current = false;
       stopRemoteSignals?.();
       stopRemoteTransport?.();
       stopPeerRail?.();
@@ -1043,26 +1047,18 @@ export function useChatSession({
         if (recover) requestRecoveryAttach(true, "pending_recover_gap");
       } catch (e) {
         if (cancelled || !owner.isCurrent(generationAtRequest)) return;
-        if (isInterruptedChatRead(e)) {
-          if (!interruptedStartRecoveryRef.current) {
-            interruptedStartRecoveryRef.current = true;
-            attachmentStateRef.current = "idle";
-            requestedAuthorityRef.current = null;
-            setAttachmentState("idle");
-            setError(null);
-            setLoading(false);
-            requestAttach("read_interrupted");
-            return;
-          }
-          interruptedStartRecoveryRef.current = false;
-          failedStartRef.current = requestedSubscriptionId;
-          const msg = e instanceof Error ? e.message : String(e);
-          attachmentStateRef.current = "failed";
-          setAttachmentState("failed");
-          setError(msg);
-          setLoading(false);
-          if (parseCompositeTabId(tabId)) setRemoteChatFailure(tabId, remoteChatFailure(e));
-          else onErrorRef.current?.(msg);
+        if (isInterruptedChatRead(e) && !interruptedStartRecoveryRef.current) {
+          interruptedStartRecoveryRef.current = true;
+          pendingReconcileAttachRef.current = false;
+          requestedAuthorityRef.current = null;
+          requestAttach("read_interrupted");
+          return;
+        }
+        interruptedStartRecoveryRef.current = false;
+        if (pendingReconcileAttachRef.current) {
+          pendingReconcileAttachRef.current = false;
+          requestedAuthorityRef.current = null;
+          requestAttach("stream_reconnected");
           return;
         }
         failedStartRef.current = requestedSubscriptionId;
@@ -1078,6 +1074,7 @@ export function useChatSession({
     return () => {
       cancelled = true;
       listenerStartingRef.current = false;
+      pendingReconcileAttachRef.current = false;
       controller.abort();
     };
   }, [
