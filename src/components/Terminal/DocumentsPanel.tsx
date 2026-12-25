@@ -21,7 +21,7 @@ export function DocumentsButton({ tabId }: { tabId: string }) {
   const entry = usePlanSidePanelEntry();
   if (!count) return null;
   const open = entry?.target.documentsTabId === tabId && entry.target.tabView !== "changes";
-  return <button type="button" aria-label={`Documents (${count})`} aria-expanded={open} title={t("Documents ({count})", { count })}
+  return <button type="button" aria-label={t("Documents ({count})", { count })} aria-expanded={open} title={t("Documents ({count})", { count })}
     className="ct-bar-pill"
     onClick={() => open ? planSidePanelStore.close() : planSidePanelStore.open({ planId: "", documentsTabId: tabId })}>
     <FileText size={14} aria-hidden />{formatCompact(count)}
@@ -31,7 +31,9 @@ export function DocumentsButton({ tabId }: { tabId: string }) {
 const DOCUMENT_ICON = { image: Image, audio: Volume2, video: Film, model3d: Box, compare: Columns2, page: FileCode, document: FileText, canvas: CanvasGlyph } as const;
 
 function documentTitle(document: ChatDocument): string {
-  return `${document.path}${document.shownAt == null ? "" : `\nLast shown: ${new Date(document.shownAt).toLocaleString()}`}`;
+  return document.shownAt == null
+    ? document.path
+    : `${document.path}\n${t("Last shown: {time}", { time: new Date(document.shownAt).toLocaleString() })}`;
 }
 
 export function DocumentsView({ tabId, open, cwd, directDocument, onCloseDirect }: { tabId: string; open: boolean; cwd?: string | null; directDocument?: ChatDocument; onCloseDirect?: () => void }) {

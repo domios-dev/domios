@@ -46,7 +46,7 @@ export function BoardTaskCard({ card, onOpen, planId, onDeleteTask }: BoardTaskC
   const isPaused = task.status === TaskStatus.Paused;
   const pauseReason = task.pause_reason?.trim() || null;
   const pausedTitle = isPaused
-    ? `Paused${pauseReason ? `: ${pauseReason}` : ""}`
+    ? (pauseReason ? t("Paused: {reason}", { reason: pauseReason }) : t("Paused"))
     : undefined;
   const interactive = Boolean(onOpen);
   const metadata = deriveTaskCardMetadata(card);
@@ -67,7 +67,7 @@ export function BoardTaskCard({ card, onOpen, planId, onDeleteTask }: BoardTaskC
       data-task-status={task.status}
       className={`plan-board-task-card plan-task-selectable${interactive ? " plan-board-task-card-interactive" : ""}${isPaused ? " plan-board-task-card-paused" : ""}`}
       role={interactive ? "button" : undefined}
-      aria-label={interactive ? `Open task ${taskReferenceLabel(task)}` : undefined}
+      aria-label={interactive ? t("Open task {task}", { task: taskReferenceLabel(task) }) : undefined}
       tabIndex={interactive ? 0 : undefined}
       title={pausedTitle}
       onPointerDown={interactive ? onPointerDown : undefined}

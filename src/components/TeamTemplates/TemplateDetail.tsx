@@ -24,7 +24,7 @@ export function TemplateDetail({ summary, preview, current }: { summary: Templat
   const managers = preview?.form.roles.filter((role) => role.kind === "manager") ?? [];
   const meta = [summary.version ? `v${summary.version}` : null, authorLine(summary)].filter(Boolean).join(" · ");
   return (
-    <section aria-label={`About ${title}`} data-testid="template-detail" className="flex min-w-0 flex-col gap-4 text-[12px]">
+    <section aria-label={t("About {title}", { title })} data-testid="template-detail" className="flex min-w-0 flex-col gap-4 text-[12px]">
       <header className="flex items-center gap-3">
         <TemplateIcon icon={summary.icon} size={44} />
         <div className="min-w-0 flex-1">

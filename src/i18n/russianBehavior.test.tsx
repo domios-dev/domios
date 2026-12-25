@@ -28,6 +28,13 @@ import { cronBlockInfo } from "../lib/chatBlocks/jobBlockState";
 import { cloudHoursStatusKind } from "../lib/cloudMachines/usageModel";
 import { previewFailureMessage } from "../lib/configureLocalPreviews";
 import { describeError } from "../lib/describeError";
+import { describeSchedule } from "../lib/formatters";
+import { roleKindLabel } from "../lib/roleKind";
+import { effortDisplayLabel } from "../lib/tabMetaLabel";
+import { memoryKindLabel, MEMORY_KIND_LABELS } from "../components/MemoryPanel/nodeKind";
+import { RoleBadge } from "../components/Sidebar/RoleBadge";
+import { composePlanReviewMessage } from "../components/Canvas/planView/planAskModel";
+import { ThoughtLine } from "../../packages/chat-ui/src/toolcard/ThoughtLine";
 import { __setInvokeForTest } from "../lib/bridge";
 import type { CronJob } from "../lib/types";
 import { DEFAULT_LOCALE, setLocaleRuntime, type LocaleDictionary } from "./index";
@@ -152,10 +159,10 @@ describe("Russian-active behavior invariants (no translated strings treated as E
 
     // missing_folder_refusal, zero_write_refusal, and rows stored by 1.25.0 show exactly one "not sent" in both languages
     const cases: DeliverySend[] = [
-      { id: "m-1", content: "x", sentAtMs: 1, requestFailed: true, requestError: MISSING_FOLDER_REFUSAL_CODE },
-      { id: "z-1", content: "x", sentAtMs: 2, requestFailed: true, requestError: ZERO_WRITE_REFUSAL_CODE },
-      { id: "l-1", content: "x", sentAtMs: 3, requestFailed: true, requestError: "Not sent — the folder of this chat is gone." },
-      { id: "l-2", content: "x", sentAtMs: 4, requestFailed: true, requestError: "Not sent — legacy detail" },
+      { id: "m-1", correlationId: "c-m1", content: "x", sentAtMs: 1, requestFailed: true, requestError: MISSING_FOLDER_REFUSAL_CODE },
+      { id: "z-1", correlationId: "c-z1", content: "x", sentAtMs: 2, requestFailed: true, requestError: ZERO_WRITE_REFUSAL_CODE },
+      { id: "l-1", correlationId: "c-l1", content: "x", sentAtMs: 3, requestFailed: true, requestError: "Not sent — the folder of this chat is gone." },
+      { id: "l-2", correlationId: "c-l2", content: "x", sentAtMs: 4, requestFailed: true, requestError: "Not sent — legacy detail" },
     ];
     for (const [locale, dict] of [["ru", ruDict], ["en", null]] as const) {
       setLocaleRuntime(locale, dict);
@@ -248,5 +255,74 @@ describe("Russian-active behavior invariants (no translated strings treated as E
     // Preview offline message translates in Russian
     const offlineMsg = previewFailureMessage(new Error("peer_unreachable"), "mesh:rog/tab-1", true);
     expect(/[А-Яа-яЁё]/.test(offlineMsg)).toBe(true);
+  });
+
+  it("P2 screens: relative schedules, memory kinds, roles, effort labels, ThoughtLine, SentMessageBubble, and Property 3 plan review", () => {
+    // Jobs relative duration ("in 24h", "in 1h30m") translates in RU and stays EN in EN
+    const ru24h = describeSchedule("in 24h");
+    expect(/[А-Яа-яЁё]/.test(ru24h)).toBe(true);
+    expect(ru24h).not.toMatch(/\bin\s+24h\b/i);
+    const ru1h30 = describeSchedule("in 1h30m");
+    expect(/[А-Яа-яЁё]/.test(ru1h30)).toBe(true);
+
+    // Memory graph categories: all 11 known kinds translate in Russian
+    for (const kind of Object.keys(MEMORY_KIND_LABELS)) {
+      const label = memoryKindLabel(kind);
+      expect(/[А-Яа-яЁё]/.test(label), `expected Russian for memory kind "${kind}", got "${label}"`).toBe(true);
+    }
+
+    // Roles: translated display, stable English testIdKey, custom team role preserved
+    const orchLabel = roleKindLabel({ role: "Manager", role_profile: "orchestrator" });
+    expect(orchLabel).not.toBeNull();
+    expect(/[А-Яа-яЁё]/.test(orchLabel!)).toBe(true);
+    act(() => {
+      root.render(<RoleBadge label={orchLabel!} testIdKey="Orchestrator" />);
+    });
+    const badge = container.querySelector('[data-testid="role-badge-orchestrator"]');
+    expect(badge).not.toBeNull();
+    expect(/[А-Яа-яЁё]/.test(badge!.textContent ?? "")).toBe(true);
+
+    // Effort suffix translates lowercase & title-case in RU; preserves fallback in EN
+    const ruLow = effortDisplayLabel("low", { lowercase: true });
+    expect(/[А-Яа-яЁё]/.test(ruLow ?? "")).toBe(true);
+    const ruHigh = effortDisplayLabel("high");
+    expect(/[А-Яа-яЁё]/.test(ruHigh ?? "")).toBe(true);
+
+    // ThoughtLine defaults to Russian label while keeping persistence independent of locale
+    act(() => {
+      root.render(<ThoughtLine text="Checking file structure" />);
+    });
+    const thoughtLabel = container.querySelector(".ct-thought-label")?.textContent ?? "";
+    expect(/[А-Яа-яЁё]/.test(thoughtLabel)).toBe(true);
+
+    // SentMessageBubble translates "tab {id}" and "AgentPad payload: {path}" in Russian
+    const sendInv = recognize('domios send --tab tab-42 --from-pad /tmp/msg.md')!;
+    expect(sendInv).not.toBeNull();
+    act(() => {
+      root.render(<SentMessageBubble inv={sendInv} result={JSON.stringify({ ok: false, error: { message: "closed" } })} activityStatus="error" />);
+    });
+    const cardText = container.textContent ?? "";
+    expect(/[А-Яа-яЁё]/.test(cardText)).toBe(true);
+    expect(cardText).not.toContain("AgentPad payload:");
+
+    // Property 3: agent-bound plan review message stays strictly English in Russian mode
+    const reviewMsg = composePlanReviewMessage(
+      {
+        mode: "selection",
+        planId: "pl-1",
+        document: "plan",
+        specId: null,
+        sectionId: "sec-1",
+        sectionTitle: "Architecture",
+        quote: "example quote",
+        source: { start: 0, end: 13 },
+        rendered: { start: 0, end: 13 },
+      },
+      "request_change",
+      "Needs detail",
+      "rev-1",
+    );
+    expect(reviewMsg).toContain("Request change");
+    expect(/[А-Яа-яЁё]/.test(reviewMsg)).toBe(false);
   });
 });

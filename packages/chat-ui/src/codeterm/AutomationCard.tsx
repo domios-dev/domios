@@ -15,11 +15,11 @@ const UTILITY: Record<string, { icon: LucideIcon; label: string }> = {
 };
 
 export function automationLook(origin: AutomationOrigin): { icon: LucideIcon; kind: string; tone: string } {
-  if (origin.source === "cron") return { icon: CalendarClock, kind: "Cron", tone: "var(--ct-tone-cron)" };
-  if (origin.source === "blueprint") return { icon: Workflow, kind: "Blueprint", tone: "var(--ct-tone-blueprint)" };
+  if (origin.source === "cron") return { icon: CalendarClock, kind: t("Cron"), tone: "var(--ct-tone-cron)" };
+  if (origin.source === "blueprint") return { icon: Workflow, kind: t("Blueprint"), tone: "var(--ct-tone-blueprint)" };
   const purpose = origin.purpose ?? "shell";
   const look = UTILITY[purpose];
-  return { icon: look?.icon ?? SquareTerminal, kind: look?.label ?? "Shell", tone: `var(--ct-tone-${look ? purpose : "shell"})` };
+  return { icon: look?.icon ?? SquareTerminal, kind: look ? t(look.label) : t("Shell"), tone: `var(--ct-tone-${look ? purpose : "shell"})` };
 }
 
 function detailLabel(origin: AutomationOrigin): string | null {
@@ -51,7 +51,7 @@ export function AutomationCard({ origin, onOpen, openLabel, children }: {
           </span>
           {onOpen && (
             <button type="button" className="ct-bar-pill" style={{ "--ct-tab-pill-h": "24px" } as React.CSSProperties} onClick={onOpen}>
-              {openLabel ?? "Open"}
+              {openLabel ?? t("Open")}
             </button>
           )}
         </div>

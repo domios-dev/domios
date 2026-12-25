@@ -219,11 +219,12 @@ export function useLocalRecordingCapture({ tabs, runtime: runtimeOverrides }: Us
     });
   }, [releaseOwner, transition]);
 
-  const cancelCapture = useCallback((message = "Voice recording cancelled.", reason?: LocalRecordingCaptureInvalidation["reason"]) => {
+  const cancelCapture = useCallback((message?: string, reason?: LocalRecordingCaptureInvalidation["reason"]) => {
+    const resolvedMessage = message ?? t("Voice recording cancelled.");
     const current = stateRef.current;
     const capture = current.capture;
     if (!capture || current.phase === "disabled" || current.phase === "armed" || current.phase === "error") return;
-    const next = transition({ type: "CANCEL", operation: current.operation, message, reason });
+    const next = transition({ type: "CANCEL", operation: current.operation, message: resolvedMessage, reason });
     cancelHostLease(capture, current.operation);
     if (next.phase === "error") {
       requestRecorderStop(current.operation);

@@ -381,7 +381,7 @@ function WorkspaceItemInner({
             ))}
             <input
               autoFocus
-              aria-label={`Rename workspace ${workspace.name}`}
+              aria-label={t("Rename workspace {name}", { name: workspace.name })}
               value={editName}
               onChange={(e) => setEditName(e.target.value)}
               onBlur={commitRename}
@@ -408,7 +408,7 @@ function WorkspaceItemInner({
         ) : (
           <button
             type="button"
-            aria-label={`Open workspace ${workspace.name}`}
+            aria-label={t("Open workspace {name}", { name: workspace.name })}
             className={`flex items-center min-w-0 bg-transparent border-0 p-0 text-inherit font-inherit cursor-pointer ${touchMode ? "gap-2.5" : "gap-2"}`}
             onClick={activate}
           >

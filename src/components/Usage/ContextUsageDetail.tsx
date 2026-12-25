@@ -59,7 +59,7 @@ function SessionUsageSection({ session }: { session: SessionUsageSummary }) {
       {session.costMicros != null && (
         <div className="ct-usage-account-credits">
           <span className="k" title={isApiEquivalent ? t("Estimated API value on a subscription plan") : undefined}>
-            {isApiEquivalent ? "Est. API cost" : "Session cost"}
+            {isApiEquivalent ? t("Est. API cost") : t("Session cost")}
           </span>
           <span className="v">{formatCostMicros(session.costMicros)}</span>
         </div>
@@ -101,7 +101,7 @@ export function ContextUsageDetail({ title, usage, capturedAt, now, reason, clos
       <div className="ct-usage-foot">
         <span className="live">
           <span className="pulse ct-live-pulse" />
-          <span>{capturedAt ? `last updated ${formatRelative(now, capturedAt)}` : "reported by the agent"}</span>
+          <span>{capturedAt ? t("last updated {time}", { time: formatRelative(now, capturedAt) }) : t("reported by the agent")}</span>
         </span>
         {onOpenHistory ? <button type="button" className="link" onClick={onOpenHistory}><span>Full view</span><ArrowRight size={11} /></button>
           : <button ref={closeButton} type="button" className="link" onClick={onClose}>Close</button>}

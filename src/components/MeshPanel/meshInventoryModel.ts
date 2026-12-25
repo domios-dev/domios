@@ -43,7 +43,7 @@ export interface InventoryRow {
   machineId: string;
   machineName: string;
   kind: InventoryKind;
-  kindLabel: "Schedule" | "Service";
+  kindLabel: string;
   state: InventoryState;
   stateLabel: string;
   freshness: InventoryFreshness;
@@ -131,7 +131,7 @@ function operationSummary(resource: Service): { operations: InventoryOperation[]
   return { operations, label: operations.map((operation) => t(OPERATION_LABELS[operation])).join(", ") };
 }
 
-export function buildInventoryRows(resources: Service[], thisMachineName = "This machine"): InventoryRow[] {
+export function buildInventoryRows(resources: Service[], thisMachineName = t("This machine")): InventoryRow[] {
   return resources.map((resource) => {
     const machineId = resource.machine_id ?? resource.source_peer_id ?? "local";
     const machineName = resource.machine_name ?? resource.source_peer ?? thisMachineName;
@@ -139,7 +139,7 @@ export function buildInventoryRows(resources: Service[], thisMachineName = "This
     const freshness = inventoryFreshness(resource);
     const operations = operationSummary(resource);
     const kind = resource.kind;
-    const kindLabel = kind === "cron" ? "Schedule" : "Service";
+    const kindLabel = kind === "cron" ? t("Schedule") : t("Service");
     const lastRunResult = kind === "cron" ? resource.last_run_status ?? null : null;
     const schedule = resource.schedule ?? null;
     const nextRun = resource.next_run ?? null;

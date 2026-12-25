@@ -112,6 +112,7 @@ export function contrastIssues(failures: ContrastCheck[]): ContrastIssue[] {
   for (const failure of failures) groups.set(failure.name, [...groups.get(failure.name) ?? [], failure]);
   return [...groups.entries()].map(([name, checks]) => {
     const worst = checks.reduce((low, check) => check.ratio < low.ratio ? check : low);
+    // i18n-ignore: internal contrast pair prefix
     const prefix = `${name} on `;
     return {
       label: checks.length === 1 ? worst.pair : name,

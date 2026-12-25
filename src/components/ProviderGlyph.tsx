@@ -45,7 +45,7 @@ function ProviderGlyphContent({ iconSvg, fallbackIconSvg, iconColor, className, 
         className={cls}
         style={computedStyle}
         role="img"
-        aria-label={ariaLabel ?? title ?? "Agent logo"}
+        aria-label={ariaLabel ?? title ?? t("Agent logo")}
         title={title}
         onErrorCapture={onError}
         dangerouslySetInnerHTML={{ __html: html }}

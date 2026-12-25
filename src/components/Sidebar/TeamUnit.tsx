@@ -546,7 +546,8 @@ export function TeamUnit({
   const [cronsExpanded, setCronsExpanded] = useState(initialDisclosure.cronsExpanded);
   const [menuDismissed, setMenuDismissed] = useState(false);
   const [editing, setEditing] = useState(false);
-  const [name, setName] = useState(team.name?.trim() || "Team");
+  const defaultTeamTitle = t("Team");
+  const [name, setName] = useState(team.name?.trim() || defaultTeamTitle);
   const [renameError, setRenameError] = useState<string | null>(null);
   const [renaming, setRenaming] = useState(false);
   const teamTabCount = managerCount + workerCount + agentCount + terminalCount;
@@ -554,8 +555,8 @@ export function TeamUnit({
     : mergeGroupAttention([attention.managers, attention.workers, attention.agents, attention.utilities]);
   const hiddenSleepingAttention = sleepingWorkersExpanded ? null : attention.sleepingWorkers ?? null;
   const displayTitle = team.remote_peer_id
-    ? remoteTeamName(team.id, team.name, plan?.title, workspaceName) ?? "Remote workspace"
-    : plan?.title.trim() || team.name?.trim() || "Team";
+    ? remoteTeamName(team.id, team.name, plan?.title, workspaceName) ?? t("Remote workspace")
+    : plan?.title.trim() || team.name?.trim() || defaultTeamTitle;
   const machine = useTeamMachine(team.remote_peer_id, team.remote_peer_name);
   const machineId = useId();
   const planStatus = useMemo(
@@ -565,7 +566,7 @@ export function TeamUnit({
   const buckets = planStatus.state === "unavailable" ? EMPTY_BUCKETS : planStatus.buckets;
   const planMotion = useTeamPlanMotion(buckets, planStatus.state === "verified");
 
-  useEffect(() => setName(team.name?.trim() || "Team"), [team.name]);
+  useEffect(() => setName(team.name?.trim() || defaultTeamTitle), [team.name, defaultTeamTitle]);
 
   const headerRef = useRef<HTMLDivElement>(null);
   const appDrop = useAppScopeDrop(
@@ -637,8 +638,8 @@ export function TeamUnit({
 
   const commitRename = async () => {
     const trimmed = name.trim();
-    if (!trimmed || trimmed === displayTitle || !onRenameTeam) {
-      setName(team.name?.trim() || "Team");
+    if (!trimmed || trimmed === displayTitle || (!team.name?.trim() && trimmed === defaultTeamTitle) || !onRenameTeam) {
+      setName(team.name?.trim() || defaultTeamTitle);
       setEditing(false);
       return;
     }
@@ -648,7 +649,7 @@ export function TeamUnit({
       await onRenameTeam(team.id, trimmed);
       setEditing(false);
     } catch (error) {
-      setRenameError(refusalText(error, "Could not rename team."));
+      setRenameError(refusalText(error, t("Could not rename team.")));
     } finally {
       setRenaming(false);
     }
@@ -670,7 +671,7 @@ export function TeamUnit({
               event.currentTarget.blur();
             }
             if (event.key === "Escape") {
-              setName(team.name?.trim() || "Team");
+              setName(team.name?.trim() || defaultTeamTitle);
               setEditing(false);
             }
           }}
@@ -680,7 +681,7 @@ export function TeamUnit({
           <span data-testid="team-name" className={`sidebar-team-name ${lockedDimClass(lock)}`.trim()}>{displayTitle}</span>
           {machine.identity && <TeamMachinePill id={machineId} {...machine} />}
           <LockBadge view={lock} />
-          {closing && <span role="status" aria-label={`Closing ${displayTitle}`} aria-busy="true">Closing…</span>}
+          {closing && <span role="status" aria-label={t("Closing {displayTitle}", { displayTitle })} aria-busy="true">Closing…</span>}
           <WorkingIndicator
             active={workingWorkerCount > 0}
             role="status"
@@ -700,10 +701,12 @@ export function TeamUnit({
           className="sidebar-team-readout sidebar-team-readout-unavailable"
         >
           {planStatus.totalTasks !== null && planStatus.totalTasks > 0
-            ? `${planStatus.totalTasks} ${planStatus.totalTasks === 1 ? "task" : "tasks"} · ${planStatus.loading ? "loading counts…" : "counts unavailable"}`
+            ? (planStatus.loading
+              ? tp("{count} task · loading counts…", "{count} tasks · loading counts…", planStatus.totalTasks)
+              : tp("{count} task · counts unavailable", "{count} tasks · counts unavailable", planStatus.totalTasks))
             : planStatus.loading
-              ? "Loading plan…"
-              : "Plan counts unavailable"}
+              ? t("Loading plan…")
+              : t("Plan counts unavailable")}
         </span>
       ) : (
         <TeamStatusTally
@@ -726,19 +729,21 @@ export function TeamUnit({
   const sleepingSection = (
                     <div
                       role="group"
-                      aria-label={`${displayTitle} sleeping workers`}
+                      aria-label={t("{displayTitle} sleeping workers", { displayTitle })}
                       data-testid="sleeping-workers-section"
                       className="sidebar-team-sleeping-workers"
                     >
                       <SidebarDisclosure
                         data-testid="sleeping-workers-collapse-toggle"
                         expanded={sleepingWorkersExpanded}
-                        aria-label={`Sleeping (${sleepingWorkerCount})${hiddenSleepingAttention ? `, ${hiddenSleepingAttention.count} needs attention` : ""}`}
+                        aria-label={hiddenSleepingAttention
+                          ? t("Sleeping ({count}), {attention} needs attention", { count: sleepingWorkerCount, attention: hiddenSleepingAttention.count })
+                          : t("Sleeping ({count})", { count: sleepingWorkerCount })}
                         className="sidebar-team-workers-toggle sidebar-team-sleeping-toggle"
                         onClick={toggleSleepingWorkersExpanded}
                       >
                         <Moon size={11} strokeWidth={1.7} aria-hidden="true" className="shrink-0 opacity-75" />
-                        <span>{`Sleeping (${sleepingWorkerCount})`}</span>
+                        <span>{t("Sleeping ({count})", { count: sleepingWorkerCount })}</span>
                         {hiddenSleepingAttention && (
                           <span
                             data-testid="sleeping-workers-attention-mark"
@@ -770,7 +775,7 @@ export function TeamUnit({
           data-testid="team-card-activation"
           data-team-card-hit-target="team-card-activation"
           className="sidebar-team-card-activation"
-          aria-label={`Open ${displayTitle}`}
+          aria-label={t("Open {displayTitle}", { displayTitle })}
           aria-describedby={machine.identity ? machineId : undefined}
           onClick={() => onOpenEffort({ teamId: team.id, managerTabId: null, planId: plan.id })}
         />
@@ -797,7 +802,7 @@ export function TeamUnit({
               type="button"
               className="sidebar-team-status-trigger"
               disabled={!openEffort}
-              aria-label={`Open task status for ${displayTitle}`}
+              aria-label={t("Open task status for {displayTitle}", { displayTitle })}
               onClick={() => onOpenEffort({ teamId: team.id, managerTabId: null, planId: plan?.id })}
             >
               <SegmentedDonut
@@ -860,7 +865,7 @@ export function TeamUnit({
           {managerCount > 0 && (
             <div
               role="group"
-              aria-label={`${displayTitle} managers`}
+              aria-label={t("{displayTitle} managers", { displayTitle })}
               data-testid="managers-section"
               className="sidebar-team-section"
             >
@@ -870,14 +875,14 @@ export function TeamUnit({
           )}
           {/* Only sleeping workers: no WORKERS header around them, just the quiet Sleeping row. */}
           {workerCount > 0 && workerCount <= sleepingWorkerCount && (
-            <div role="group" aria-label={`${displayTitle} workers`} data-testid="workers-section" className="sidebar-team-section sidebar-team-section--sleeping-only">
+            <div role="group" aria-label={t("{displayTitle} workers", { displayTitle })} data-testid="workers-section" className="sidebar-team-section sidebar-team-section--sleeping-only">
               {sleepingSection}
             </div>
           )}
           {workerCount > sleepingWorkerCount && (
             <div
               role="group"
-              aria-label={`${displayTitle} workers`}
+              aria-label={t("{displayTitle} workers", { displayTitle })}
               data-testid="workers-section"
               className="sidebar-team-section"
             >
@@ -889,13 +894,13 @@ export function TeamUnit({
                 </div>
               ) : closing ? (
                 <div data-testid="workers-collapse-summary" className="sidebar-team-workers-summary">
-                  {closing && <span role="status" aria-label={`Closing ${displayTitle}`} aria-busy="true">Closing…</span>}
+                  {closing && <span role="status" aria-label={t("Closing {displayTitle}", { displayTitle })} aria-busy="true">Closing…</span>}
                 </div>
               ) : null}
             </div>
           )}
           {agentCount > 0 && (
-            <div role="group" aria-label={`${displayTitle} agents`} className="sidebar-team-section">
+            <div role="group" aria-label={t("{displayTitle} agents", { displayTitle })} className="sidebar-team-section">
               <SidebarSectionHeader kind="agents" count={agentCount} working={workingAgentCount} expanded={agentsExpanded} attention={attention.agents} onClick={() => { const next = !agentsExpanded; setAgentsExpanded(next); persistTeamDisclosureState(team.id, { agentsExpanded: next }); }} />
               {agentsExpanded && <div className="sidebar-team-member-list">{agents}</div>}
             </div>
@@ -903,11 +908,11 @@ export function TeamUnit({
           {/* A team's utilities and jobs fold into the same row of small icon tiles as the General agent's; each
               opens its rows in place. */}
           {(terminalCount > 0 || cronCount > 0 || jobsUnavailable) && (
-            <div className="sidebar-general-tiles sidebar-team-tiles" role="group" aria-label={`${displayTitle} utilities and jobs`}>
+            <div className="sidebar-general-tiles sidebar-team-tiles" role="group" aria-label={t("{displayTitle} utilities and jobs", { displayTitle })}>
               {terminalCount > 0 && (
                 <button type="button" data-testid="terminals-collapse-toggle" className="sidebar-general-tile"
                   aria-expanded={terminalsExpanded} data-working={workingTerminalCount > 0 || undefined}
-                  title={t("Utilities: {terminalCount}", { terminalCount })} aria-label={`Utilities, ${terminalCount}`} onClick={toggleTerminalsExpanded}>
+                  title={t("Utilities: {terminalCount}", { terminalCount })} aria-label={t("Utilities, {count}", { count: terminalCount })} onClick={toggleTerminalsExpanded}>
                   <SquareTerminal size={12} aria-hidden="true" /><span className="sidebar-general-tile__count">{terminalCount}</span>
                   {attention.utilities && <span className="tab-attention-mark" data-kind={attention.utilities.level} aria-hidden />}
                 </button>
@@ -915,14 +920,14 @@ export function TeamUnit({
               {(cronCount > 0 || jobsUnavailable) && (
                 <button type="button" data-testid="crons-collapse-toggle" className="sidebar-general-tile"
                   aria-expanded={cronsExpanded} data-working={workingCronCount > 0 || undefined}
-                  title={t("Jobs: {cronCount}", { cronCount })} aria-label={`Jobs, ${cronCount}`} onClick={toggleCronsExpanded}>
+                  title={t("Jobs: {cronCount}", { cronCount })} aria-label={t("Jobs, {count}", { count: cronCount })} onClick={toggleCronsExpanded}>
                   <Clock3 size={12} aria-hidden="true" /><span className="sidebar-general-tile__count">{cronCount}</span>
                 </button>
               )}
             </div>
           )}
           {terminalCount > 0 && (
-            <div role="group" aria-label={`${displayTitle} utility shells`} data-testid="terminals-section" className="sidebar-team-section" hidden={!terminalsExpanded}>
+            <div role="group" aria-label={t("{displayTitle} utility shells", { displayTitle })} data-testid="terminals-section" className="sidebar-team-section" hidden={!terminalsExpanded}>
               {terminalsExpanded && <div className="sidebar-team-member-list">{terminals}</div>}
             </div>
           )}

@@ -1,4 +1,4 @@
-import { formatAge, formatUntil } from "./timeLabels";
+import { formatAge, formatRelativeDurationSpec, formatUntil } from "./timeLabels";
 import { getLocale, t, tp, msg } from "../i18n";
 
 /** Common cron schedule presets for UI selectors. */
@@ -32,8 +32,14 @@ function stepValue(value: string, max: number): number | null {
 
 /** Describe a cron schedule string in human-readable form. */
 export function describeSchedule(cron: string): string {
-  if (EPOCH_MS.test(cron.trim())) return t("at {time}", { time: formatTime(Number(cron.trim())) });
-  const parts = cron.trim().split(/\s+/);
+  const trimmed = cron.trim();
+  if (EPOCH_MS.test(trimmed)) return t("at {time}", { time: formatTime(Number(trimmed)) });
+  const relative = /^in\s+(.+)$/i.exec(trimmed);
+  if (relative) {
+    const span = formatRelativeDurationSpec(relative[1]);
+    if (span) return t("in {span}", { span });
+  }
+  const parts = trimmed.split(/\s+/);
   if (parts.length !== 5) return cron;
   const [min, hour, dom, mon, dow] = parts;
 

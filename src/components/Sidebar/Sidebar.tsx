@@ -505,7 +505,11 @@ export const Sidebar = memo(function Sidebar({
         tabId,
         workspaceId: wsId,
         title: t("Tab close unavailable"),
-        detail: `${title || "This tab"} on ${machineNameForPeer(remote.peerId)} cannot be closed while the machine is ${eligibility.reason ?? "offline"}.`,
+        detail: t("{title} on {machine} cannot be closed while the machine is {reason}.", {
+          title: title || t("This tab"),
+          machine: machineNameForPeer(remote.peerId),
+          reason: eligibility.reason ? t(eligibility.reason) : t("offline"),
+        }),
         severity: "Error",
       });
       return;
@@ -1163,7 +1167,11 @@ export const Sidebar = memo(function Sidebar({
                   tabId: pending.tabId,
                   workspaceId: pending.workspaceId,
                   title: t("Tab close not sent"),
-                  detail: `${pending.title} on ${machineNameForPeer(remote.peerId)} is ${eligibility.reason ?? "offline"}.`,
+                  detail: t("{title} on {machine} is {reason}.", {
+                    title: pending.title,
+                    machine: machineNameForPeer(remote.peerId),
+                    reason: eligibility.reason ? t(eligibility.reason) : t("offline"),
+                  }),
                   severity: "Error",
                 });
                 return;

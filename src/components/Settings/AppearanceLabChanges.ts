@@ -104,27 +104,27 @@ export function appearanceLabChanges(current: AppearanceLook, draft: AppearanceL
       background: { ...look.wallpaper?.background ?? after.background, color: before.background.color, colors: before.background.colors },
     }), value => {
       const { color, colors, palette } = value;
-      return palette ? PALETTES[palette].label : colors?.join(", ") ?? color ?? "Theme ink";
+      return palette ? t(PALETTES[palette].label) : colors?.join(", ") ?? color ?? t("Theme ink");
     });
     const fill = (wallpaper: typeof before) => ({ fill: wallpaper.fill, gradient: wallpaper.background.gradient });
-    add("wallpaper", "Wallpaper background", fill(before), fill(after), look => updateWallpaper(look, {
+    add("wallpaper", t("Wallpaper background"), fill(before), fill(after), look => updateWallpaper(look, {
       fill: before.fill,
       background: { ...look.wallpaper?.background ?? after.background, gradient: before.background.gradient },
     }), value => {
       const { fill: preset, gradient } = value;
-      if (preset) return `${FILLS[preset.preset].label} (${preset.mode})`;
-      return gradient ? `${gradient.kind} · ${gradient.stops.join(", ")}${gradient.angle === undefined ? "" : ` · ${gradient.angle}°`}` : "None";
+      if (preset) return `${t(FILLS[preset.preset].label)} (${preset.mode})`;
+      return gradient ? `${gradient.kind} · ${gradient.stops.join(", ")}${gradient.angle === undefined ? "" : ` · ${gradient.angle}°`}` : t("None");
     });
-    add("wallpaper", "Wallpaper background strength", before.fill_strength, after.fill_strength,
+    add("wallpaper", t("Wallpaper background strength"), before.fill_strength, after.fill_strength,
       look => updateWallpaper(look, { fill_strength: before.fill_strength }), percent);
   }
   if (changes.length === firstWallpaperChange) {
     changes.push({
       category: "wallpaper",
       label: t("Wallpaper"),
-      before: current.wallpaper ? wallpaperSummary(current.theme, current.wallpaper) : "Theme wallpaper",
+      before: current.wallpaper ? wallpaperSummary(current.theme, current.wallpaper) : t("Theme wallpaper"),
       after: draft.wallpaper ? wallpaperSummary(draft.theme, draft.wallpaper)
-        : after.background.pattern === "none" && !after.background.gradient ? "None" : "Theme wallpaper",
+        : after.background.pattern === "none" && !after.background.gradient ? t("None") : t("Theme wallpaper"),
       revert: revertWallpaper,
     });
   }

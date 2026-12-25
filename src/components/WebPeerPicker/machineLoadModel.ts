@@ -18,19 +18,30 @@ export function machineLoadWarning(load: MachineLoad | null | undefined, machine
       if (load.memory_available_bytes === null || load.memory_total_bytes === null) return null;
       return {
         label: t("Low memory: {gigabytes} free", { gigabytes: gigabytes(load.memory_available_bytes) }),
-        detail: `${machine} has ${gigabytes(load.memory_available_bytes)} of ${gigabytes(load.memory_total_bytes)} memory available. Agents and builds may stall.`,
+        detail: t("{machine} has {available} of {total} memory available. Agents and builds may stall.", {
+          machine,
+          available: gigabytes(load.memory_available_bytes),
+          total: gigabytes(load.memory_total_bytes),
+        }),
       };
     case "low_disk":
       if (load.disk_free_bytes === null || load.disk_total_bytes === null) return null;
       return {
         label: t("Low disk: {gigabytes} free", { gigabytes: gigabytes(load.disk_free_bytes) }),
-        detail: `${machine} has ${gigabytes(load.disk_free_bytes)} of ${gigabytes(load.disk_total_bytes)} free on the disk with Domios data. Work fails once it is full.`,
+        detail: t("{machine} has {free} of {total} free on the disk with Domios data. Work fails once it is full.", {
+          machine,
+          free: gigabytes(load.disk_free_bytes),
+          total: gigabytes(load.disk_total_bytes),
+        }),
       };
     case "overloaded":
       if (load.cpu_percent === null) return null;
       return {
         label: t("Overloaded: CPU {round}%", { round: Math.round(load.cpu_percent) }),
-        detail: `${machine} has kept its CPU at ${Math.round(load.cpu_percent)}% for several minutes. Agents and builds run slowly.`,
+        detail: t("{machine} has kept its CPU at {percent}% for several minutes. Agents and builds run slowly.", {
+          machine,
+          percent: Math.round(load.cpu_percent),
+        }),
       };
     default:
       return null;

@@ -236,4 +236,65 @@ describe("display-string and msg() consumer audit", () => {
     expect(res.reasonlessIgnores).toHaveLength(1);
     expect(res.untranslatedDisplayFields.map((x) => x.text)).toEqual(["Missing reason"]);
   });
+
+  it("closes all 6 audit classes: template exprs, map/destructured/scalar msg, expanded fields/vars, default props, JSX child exprs, Descriptor/Outcome/AriaLabel", () => {
+    const root = path.resolve(REPO_ROOT, "__virtual_audit_classes__");
+    const files = [
+      {
+        path: path.join(root, "src/model/classesModel.ts"),
+        code: `
+          import { msg } from "../i18n";
+          export const TITLE_MSG = msg("Stored title");
+          export const STATUS_MAP: Record<string, { label: string }> = {
+            ok: { label: msg("Connected") },
+          };
+          export function statusOutcome(ok: boolean): string {
+            return ok ? "Ready now" : "Failed now";
+          }
+          export function itemDescriptor(flag: boolean) {
+            const statusLabel = flag ? "Expired" : "Signed out";
+            return {
+              detailLine: [flag ? "This machine" : null].filter(Boolean).join(", "),
+              heading: \`\${flag ? "Open item" : "Close item"}\`,
+              statusLabel,
+            };
+          }
+        `,
+      },
+      {
+        path: path.join(root, "src/view/ClassesView.tsx"),
+        code: `
+          import { STATUS_MAP, TITLE_MSG } from "../model/classesModel";
+          export function ClassesView({ label = "Thinking", openLabel, state }: { label?: string; openLabel?: string; state: string }) {
+            const { label: mapped } = STATUS_MAP[state];
+            return (
+              <div aria-label={\`\${label} controls\`}>
+                <span>{TITLE_MSG}</span>
+                <span>{mapped}</span>
+                <button>{openLabel ?? "Open"}</button>
+                <style>{\`@keyframes spin { from { opacity: 0; } to { opacity: 1; } }\`}</style>
+              </div>
+            );
+          }
+        `,
+      },
+    ];
+
+    const res = auditDisplayStrings(files, root);
+    const fieldTexts = res.untranslatedDisplayFields.map((x) => `${x.field}:${x.text}`);
+    expect(fieldTexts).toEqual(expect.arrayContaining([
+      "var:statusLabel:Expired",
+      "var:statusLabel:Signed out",
+      "detailLine:This machine",
+      "heading:Open item",
+      "heading:Close item",
+      "default:label:Thinking",
+      "jsx:aria-label:{…} controls",
+      "jsx:child:Open",
+    ]));
+    // <style> CSS child must NOT be flagged
+    expect(fieldTexts.some((entry) => entry.includes("@keyframes"))).toBe(false);
+    expect(res.untranslatedViewModelReturns.map((x) => x.text)).toEqual(["Ready now", "Failed now"]);
+    expect(res.untranslatedMsgUsages.map((x) => x.expr)).toEqual(expect.arrayContaining(["TITLE_MSG", "mapped"]));
+  });
 });

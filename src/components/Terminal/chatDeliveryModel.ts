@@ -60,6 +60,7 @@ export const NO_ADMISSION_FAILURE_REASON = msg("No admission was recorded for th
 export function chatSendFailureReason(reason?: unknown): string {
   const message = typeof reason === "string" ? reason
     : reason && typeof reason === "object" && "message" in reason && typeof reason.message === "string" ? reason.message : "";
+  // i18n-ignore: neutral stored failure key translated at render in ChatDeliveryState
   return message.trim().slice(0, 4096) || UNAVAILABLE_SEND_FAILURE_REASON;
 }
 
@@ -295,6 +296,7 @@ export function reconcileAdmissionEvidence(send: DeliverySend, evidence: Admissi
   if (send.requestFailed === failed && send.requestUncertain === uncertain && (!failed || send.autoResendable === true)) return send;
   return { ...send, requestFailed: failed, requestUncertain: uncertain,
     ...(failed ? { autoResendable: true } : {}),
+    // i18n-ignore: neutral stored failure key translated at render in ChatDeliveryState
     ...(failed && !send.requestError ? { requestError: NO_ADMISSION_FAILURE_REASON } : {}) };
 }
 

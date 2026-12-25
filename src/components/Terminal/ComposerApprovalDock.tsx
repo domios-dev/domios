@@ -10,7 +10,7 @@ import { approvalActions, approvalHotkey, permissionDetail, permissionHeaderTitl
 import { OpenQuestionContext } from "./openQuestionContext";
 import { PromptDocumentView } from "./PromptDocumentView";
 import { QuestionElicitationDock, type RespondPrompt } from "./QuestionElicitationDock";
-import { t } from "../../i18n";
+import { t, tp } from "../../i18n";
 
 function shortFileName(path: string): string {
   const parts = path.replace(/\\/g, "/").split("/").filter(Boolean);
@@ -383,7 +383,7 @@ export function ComposerApprovalDock({ prompt, tabId, active, onRespond }: { pro
           </span>
           {diffs && (
             <span className="min-w-0 truncate font-mono text-[11px]" style={{ color: "var(--ct-muted-fg)" }}>
-              {diffs.length === 1 ? shortFileName(diffs[0].path) : `${diffs.length} files`}
+              {diffs.length === 1 ? shortFileName(diffs[0].path) : tp("{count} file", "{count} files", diffs.length)}
             </span>
           )}
         </div>

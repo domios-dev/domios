@@ -106,7 +106,10 @@ export function accountCanvas({ view, peers, loadFailed, listFailed, failures }:
   const peerFooters = new Map<string, PeerAccountFooter>();
   for (const row of rows) {
     const callout = row.status === "signed_out" ? null : machineCallout(failures.get(row.key));
-    const { label, tone } = callout?.transient ? { label: t("Busy"), tone: "muted" as const } : STATUS[row.status];
+    const statusEntry = STATUS[row.status];
+    const { label, tone } = callout?.transient
+      ? { label: t("Busy"), tone: "muted" as const }
+      : { label: t(statusEntry.label), tone: statusEntry.tone };
     const locked = row.status === "over_limit";
     if (row.pairInstanceId && peerIds.has(row.pairInstanceId)) {
       peerFooters.set(row.pairInstanceId, { key: row.key, row, status: label, tone, locked, plans: locked || !!row.controls.plans, callout });

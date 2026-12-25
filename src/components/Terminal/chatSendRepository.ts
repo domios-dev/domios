@@ -679,7 +679,7 @@ export function openChatSendDatabase(now: () => number = Date.now): Promise<Chat
         publishNotice({
           kind: "toast", id: "chat-send-storage-version", severity: "Error",
           title: t("Unsupported saved chat format"),
-          detail: `Chat storage version ${event.oldVersion} is no longer supported. Existing data was left unchanged. Clear this site's chat storage to start fresh.`,
+          detail: t("Chat storage version {version} is no longer supported. Existing data was left unchanged. Clear this site's chat storage to start fresh.", { version: event.oldVersion }),
         });
         finish(null);
         return;

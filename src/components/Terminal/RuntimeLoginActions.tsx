@@ -236,12 +236,12 @@ function RuntimeLoginContext({ tabId, state, iconSvg, onCheck, providerId, varia
     : pending ? "pending"
     : login?.status === "failed" || activeCodeStatus === "failed" || error ? "failed"
     : null;
-  const statusLabel = cardStatus === "completed" ? "Completed"
-    : cardStatus === "uncertain" ? "Uncertain"
-    : cardStatus === "accepted" ? "Accepted"
-    : cardStatus === "submitted" ? "Submitted"
-    : cardStatus === "pending" ? "Pending"
-    : cardStatus === "failed" ? "Failed"
+  const statusLabel = cardStatus === "completed" ? t("Completed")
+    : cardStatus === "uncertain" ? t("Uncertain")
+    : cardStatus === "accepted" ? t("Accepted")
+    : cardStatus === "submitted" ? t("Submitted")
+    : cardStatus === "pending" ? t("Pending")
+    : cardStatus === "failed" ? t("Failed")
     : null;
   const provider = state.loginProviderName ?? state.agentName ?? "the agent";
   const methods = state.loginMethods ?? [];
@@ -284,7 +284,7 @@ function RuntimeLoginContext({ tabId, state, iconSvg, onCheck, providerId, varia
         className={primary} onClick={openLink(login.url)}>Open sign-in page</a>}
       {!login.url && <BusyState inline label={t("Waiting for sign-in")} className="px-1 text-[13px] text-[var(--ct-muted-fg)]" />}
       {login.url && <button className={method} type="button" disabled={busy || sentLogin === login.loginId}
-        onClick={() => { void operate({ action: "notify" }).then(sent => { if (sent) setSentLogin(login.loginId); }); }}>{sentLogin === login.loginId ? "Notification requested" : "Send to my phone"}</button>}
+        onClick={() => { void operate({ action: "notify" }).then(sent => { if (sent) setSentLogin(login.loginId); }); }}>{sentLogin === login.loginId ? t("Notification requested") : t("Send to my phone")}</button>}
       <button className={quiet} type="button" disabled={!login.loginId} onClick={() => { if(onCancel)onCancel();else void operate({ action: "cancel" }); }}>Cancel</button>
     </> : !credentialRecovery && <>
       {login?.loginId && login.error && <button className={quiet} type="button" disabled={busy} onClick={() => { void operate({action:"cancel"}); }}>Cancel expired sign-in</button>}
@@ -322,7 +322,7 @@ function RuntimeLoginContext({ tabId, state, iconSvg, onCheck, providerId, varia
     ? login.url ? { label: t("Open sign-in page"), run: () => { void nativeBridge.openUrl(login.url!); } } : undefined
     : start && !customActions && !keyEntry ? { label: t("Sign in"), loading: busy, run: () => { void operate(start); } } : undefined;
 
-  const card = <section role="group" aria-label={`Sign in to ${provider}`} data-variant={variant}
+  const card = <section role="group" aria-label={t("Sign in to {provider}", { provider })} data-variant={variant}
     className={center
       ? "pointer-events-auto mx-auto flex w-full max-w-[26rem] flex-col items-center gap-3 rounded-2xl border border-[var(--ct-border)] bg-[color-mix(in_srgb,var(--ct-surface)_70%,transparent)] px-6 py-7 text-center"
       : dock ? "flex w-full flex-col gap-2.5"
@@ -334,7 +334,7 @@ function RuntimeLoginContext({ tabId, state, iconSvg, onCheck, providerId, varia
       <div className="min-w-0">
         <h3 className={`m-0 font-semibold text-[var(--ct-fg)] ${center ? "text-[15px]" : "text-[13px]"}`}>{title}</h3>
         <p className={`m-0 text-[var(--ct-muted-fg)] ${center ? "mt-1 text-[13px]" : "text-[12px]"}`}
-          {...(!pending && state.requiredSecrets?.length ? { role: "status", "aria-label": "Required credentials" } : {})}>{hint}</p>
+          {...(!pending && state.requiredSecrets?.length ? { role: "status", "aria-label": t("Required credentials") } : {})}>{hint}</p>
       </div>
     </div>}
 
@@ -342,7 +342,7 @@ function RuntimeLoginContext({ tabId, state, iconSvg, onCheck, providerId, varia
       <output aria-label="Device code" className="select-all rounded-lg border border-[var(--ct-border)] bg-[var(--ct-bg)] px-3 py-1.5 font-mono text-xl font-semibold tracking-[0.18em] text-[var(--ct-fg)]">{login.userCode}</output>
       <button type="button" className={quiet} aria-label="Copy device code"
         onClick={() => { void navigator.clipboard.writeText(login.userCode!); setCopied(true); }}>
-        {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}{copied ? "Copied" : "Copy"}
+        {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}{copied ? t("Copied") : t("Copy")}
       </button>
     </div>}
 
@@ -374,7 +374,7 @@ function RuntimeLoginContext({ tabId, state, iconSvg, onCheck, providerId, varia
 
     {/* A plain "Pending" repeats the title and its waiting dot, so it stays for assistive technology only. */}
     {statusLabel && <output aria-label="Sign-in status" data-login-status={cardStatus} className={cardStatus === "pending" ? "sr-only" : "text-[12px] text-[var(--ct-muted-fg)]"}>
-      {statusLabel}{uncertainReason ? `: ${uncertainReason}` : activeCodeStatus === "accepted" ? " — finishing verification…" : activeCodeStatus === "submitted" ? " — delivering code…" : ""}
+      {statusLabel}{uncertainReason ? `: ${uncertainReason}` : activeCodeStatus === "accepted" ? ` — ${t("finishing verification…")}` : activeCodeStatus === "submitted" ? ` — ${t("delivering code…")}` : ""}
     </output>}
 
     {failure && <div className="w-full text-left"><InlineErrorNotice error={failure} operation="signing in" blocking /></div>}
@@ -383,7 +383,7 @@ function RuntimeLoginContext({ tabId, state, iconSvg, onCheck, providerId, varia
 
     {!pending && !credentialRecovery && <div className={`flex flex-wrap items-center gap-1 ${center ? "justify-center" : ""}`}>
       {onCheck && <button className={quiet} type="button" disabled={busy} onClick={state.loginChoices?.length ? () => { void operate({ action: "check" }); } : onCheck}>I already signed in</button>}
-      <button className={quiet} type="button" disabled={helper.launching} onClick={askGeneral}>{helper.launching ? "Opening…" : "Ask the General agent"}</button>
+      <button className={quiet} type="button" disabled={helper.launching} onClick={askGeneral}>{helper.launching ? t("Opening…") : t("Ask the General agent")}</button>
     </div>}
   </section>;
   if (!dock) return card;

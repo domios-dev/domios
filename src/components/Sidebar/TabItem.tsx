@@ -28,7 +28,7 @@ import { RowMenuButton } from "../shared/RowMenuButton";
 import { ChoiceIcon, TelegramIcon, TerminalIcon } from "../Icons";
 import { ProviderGlyph } from "../ProviderGlyph";
 import type { Tab, TabStatus } from "../../lib/types";
-import { anchorsTeam, isGeneralAgent as isGeneralAgentTab } from "../../lib/roleKind";
+import { anchorsTeam, isGeneralAgent as isGeneralAgentTab, roleKind } from "../../lib/roleKind";
 import { pickUiFontScaleValue } from "../../lib/uiFontScale";
 import { useLiveTranscriptHost } from "../Terminal/useLiveTranscriptPanel";
 import { directTranscriptAvailable } from "../../lib/transport/liveTranscript";
@@ -219,14 +219,14 @@ function TabBackgroundActivity({ label }: { label: string }) {
 /** Set under the General section header, which already says what its General rows are. */
 export const GeneralListContext = createContext(false);
 
-function TabSubline({ role, generalAgent, local = false }: { role: string | null; generalAgent: boolean; local?: boolean }) {
+function TabSubline({ role, roleTestIdKey, generalAgent, local = false }: { role: string | null; roleTestIdKey?: string | null; generalAgent: boolean; local?: boolean }) {
   if (!role) return null;
   return (
     <span data-testid="tab-subline" className="flex min-w-0 items-center gap-1 truncate text-[10px] leading-3 text-[var(--ct-muted-fg)]">
       {generalAgent
         // This machine's General reads as its role, in the role-label blue; a remote General names its machine.
         ? <span className={`min-w-0 truncate ${local ? "text-[var(--ct-accent)]" : ""}`} data-testid="general-agent-subtitle">{role}</span>
-        : <span><RoleBadge label={role} /></span>}
+        : <span><RoleBadge label={role} testIdKey={roleTestIdKey} /></span>}
     </span>
   );
 }
@@ -704,7 +704,7 @@ function TabItemInner({
             ) : !attachment && (rowText.typeLabel || rowText.description?.trim()) ? (
               // Role and description share one line ("Director · Video Studio Orchestrator"), so a row stays two lines tall.
               <span className="sidebar-tab-subline min-w-0">
-                <TabSubline role={rowText.typeLabel} generalAgent={isGeneralAgent} local={!remote} />
+                <TabSubline role={rowText.typeLabel} roleTestIdKey={tab.role_label?.trim() ? undefined : roleKind(tab)} generalAgent={isGeneralAgent} local={!remote} />
                 <TabDescriptionSubtitle description={rowText.description} />
               </span>
             ) : remote?.name ? (

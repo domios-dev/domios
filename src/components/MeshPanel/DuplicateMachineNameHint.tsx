@@ -3,7 +3,7 @@ import { UNKNOWN_MACHINE } from "../../lib/machineIdentity";
 import { useMeshMachineIdentity } from "../../lib/useMeshMachineIdentities";
 import { MachineIdentityPopover, type MachineRename } from "./MachineIdentityEditor";
 import { UnavailableMachineRename } from "./UnavailableMachineRename";
-import { tp } from "../../i18n";
+import { t, tp } from "../../i18n";
 
 export function sameMachineNameDescription(others: number): string {
   return tp("Same name as {count} other", "Same name as {count} others", others);
@@ -20,7 +20,7 @@ export function DuplicateMachineNameHint({ name, others, peerId, rename, classNa
   const anchor = useRef<HTMLButtonElement>(null);
   const identity = useMeshMachineIdentity(peerId, open);
   if (!others) return null;
-  const renameLabel = `Rename ${name} in Machine icon`;
+  const renameLabel = t("Rename {name} in Machine icon", { name });
   return <p className={`m-0 text-[length:var(--ct-font-size-meta)] text-[var(--ct-muted-fg)] ${className}`} onClick={(event) => event.stopPropagation()}>
     {sameMachineNameDescription(others)}
     {" · "}

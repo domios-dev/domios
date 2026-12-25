@@ -13,6 +13,7 @@ import {
 } from "./chatHistorySentinelModel";
 import { chatNativeScrollTop, isProgrammaticScrollWrite } from "./chatViewport";
 import { chatScrollKeyDirection } from "./chatScrollGesture";
+import { t } from "../../i18n";
 
 /** Wheel events further apart than this belong to different gestures; momentum sends them every frame. */
 const WHEEL_GESTURE_GAP_MS = 150;
@@ -305,7 +306,7 @@ export const ChatHistoryTopSentinel = memo(function ChatHistoryTopSentinel({
   if (railsVisible && !hasMore && (beginning || olderLost)) {
     return (
       <p className="py-2 text-center text-[11px] text-[var(--ct-muted-fg)]" data-testid="chat-history-beginning">
-        {olderLost ? "Older messages are no longer available" : "Beginning of the conversation"}
+        {olderLost ? t("Older messages are no longer available") : t("Beginning of the conversation")}
       </p>
     );
   }

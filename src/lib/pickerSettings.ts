@@ -1,6 +1,7 @@
 import type { RuntimeAskScope, RuntimeSettings, RuntimeServiceTierSelection, RuntimeServiceTier } from "@codeterm/plugin-sdk";
 import type { ProviderDescriptor } from "./types";
 import { reasoningEffortsForModel } from "./newSessionChoice";
+import { effortDisplayLabel } from "./tabMetaLabel";
 import { t, msg } from "../i18n";
 
 export type PickerCategory = "model" | "effort" | "mode" | "speed";
@@ -147,7 +148,7 @@ export function pickerSections({ descriptor, controls, model, effort, runtimeMod
   const efforts = reasoningEffortsForModel(descriptor, model);
   if (!known.has("effort") && efforts.length) known.set("effort", {
     id: "effort", label: t("Reasoning"), category: "effort", kind: "select", current: effort ?? "",
-    options: efforts.map(value => ({ value: value.id, label: value.display_name })), applyTarget: { kind: "effort" },
+    options: efforts.map(value => ({ value: value.id, label: effortDisplayLabel(value.id, { fallback: value.display_name }) ?? value.display_name })), applyTarget: { kind: "effort" },
   });
   if (!known.has("mode")) {
     if (controls?.modes?.length) known.set("mode", {
@@ -172,7 +173,7 @@ export function pickerSections({ descriptor, controls, model, effort, runtimeMod
     options: [{ value: "ask", label: hostAskScope ? t(ASK_LABELS[hostAskScope]) : t("Ask when the agent asks") }, { value: "allow_all", label: t("Allow all") }],
     applyTarget: { kind: "host_approvals" },
   }] : hostFullAccess ? [{
-    id: "host-approvals", label: t("Permissions"), kind: "select", current: "Full access (host)", options: [],
+    id: "host-approvals", label: t("Permissions"), kind: "select", current: t("Full access (host)"), options: [],
     applyTarget: { kind: "host_approvals" },
   }] : [];
   return [...ORDER.flatMap(category => known.has(category) ? [known.get(category)!] : []), ...permissions, ...extras];

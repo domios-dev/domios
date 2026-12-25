@@ -195,13 +195,16 @@ describe("authenticated plugin document", () => {
         plurals: {},
       });
       const ruHtml = await materializePluginDocument("<html><head></head><body></body></html>", policy, path, origin, vi.fn());
-      const ruMonitor = new DOMParser().parseFromString(ruHtml, "text/html").querySelector("[data-plugin-ui-monitor]")?.textContent ?? "";
+      const ruParsed = new DOMParser().parseFromString(ruHtml, "text/html");
+      const ruMonitor = ruParsed.querySelector("[data-plugin-ui-monitor]")?.textContent ?? "";
+      const ruLocale = ruParsed.querySelector("[data-plugin-ui-locale]")?.textContent ?? "";
       expect(ruMonitor).toContain('window.__ctLocale="ru";');
-      expect(ruMonitor).toContain("window.__ctLocaleDict=");
-      expect(ruMonitor).toContain('"Range":"Период"');
-      expect(ruMonitor).not.toContain("</script>");
-      expect(ruMonitor).toContain("<\\/script>");
-      expect(ruMonitor).toContain("\\x3c!--");
+      expect(ruMonitor).not.toContain("window.__ctLocaleDict=");
+      expect(ruLocale).toContain("window.__ctLocaleDict=");
+      expect(ruLocale).toContain('"Range":"Период"');
+      expect(ruLocale).not.toContain("</script>");
+      expect(ruLocale).toContain("<\\/script>");
+      expect(ruLocale).toContain("\\x3c!--");
     } finally {
       setLocaleRuntime(DEFAULT_LOCALE, null);
     }
@@ -409,4 +412,33 @@ it("does not publish a stale registration response after a newer native retireme
   document.channel.bind(window,()=>({shown:true,frameFocused:true,activated:false,generation:1}));document.channel.subscribe(vi.fn(),vi.fn(),vi.fn());document.channel.accept(window,port.port);await challenge.promise;port.prove();await registering.promise;
   document.channel.observeLoad();registration.resolve(Response.json({viewLease:"f".repeat(64)}));await retiredAgain.promise;
   await expect(document.invoke("read",{})).rejects.toThrow("unavailable");await expect(document.media("output")).rejects.toThrow("unavailable");expect(fetch.mock.calls.filter(([url])=>String(url).endsWith("/view-call"))).toHaveLength(0);document.dispose();
+});
+
+it("emits the plugin UI monitor script before the Russian locale script without adding an extra script in EN", async () => {
+  const sampleHtml = '<!doctype html><html><head><script nonce="fixture">console.log("app")</script></head><body><div id="root"></div></body></html>';
+  const noAsset = async () => { throw new Error("unexpected asset"); };
+  try {
+    setLocaleRuntime(DEFAULT_LOCALE, null);
+    const enHtml = await materializePluginDocument(sampleHtml, policy, path, origin, noAsset);
+    const enDoc = new DOMParser().parseFromString(enHtml, "text/html");
+    const enMonitor = enDoc.querySelector("script[data-plugin-ui-monitor]");
+    expect(enMonitor).not.toBeNull();
+    expect(enDoc.querySelector("script[data-plugin-ui-locale]")).toBeNull();
+    expect(enMonitor!.textContent).toContain('window.__ctLocale="en";');
+
+    setLocaleRuntime("ru", { strings: { Analytics: "Аналитика" }, plurals: {} });
+    const ruHtml = await materializePluginDocument(sampleHtml, policy, path, origin, noAsset);
+    const ruDoc = new DOMParser().parseFromString(ruHtml, "text/html");
+    const ruMonitor = ruDoc.querySelector("script[data-plugin-ui-monitor]");
+    const ruLocale = ruDoc.querySelector("script[data-plugin-ui-locale]");
+    expect(ruMonitor).not.toBeNull();
+    expect(ruLocale).not.toBeNull();
+    expect(ruLocale!.textContent).toContain("__ctLocaleDict");
+    expect(ruMonitor!.textContent!.replace('window.__ctLocale="ru";', 'window.__ctLocale="en";')).toBe(enMonitor!.textContent);
+    // Monitor must precede the locale dictionary payload so error listener timing matches EN.
+    const scripts: Element[] = Array.from(ruDoc.querySelectorAll("script"));
+    expect(scripts.indexOf(ruMonitor!)).toBeLessThan(scripts.indexOf(ruLocale!));
+  } finally {
+    setLocaleRuntime(DEFAULT_LOCALE, null);
+  }
 });

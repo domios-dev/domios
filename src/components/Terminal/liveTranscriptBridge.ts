@@ -388,7 +388,7 @@ export function trainingLogToThoughtItems(
         ? ` · ${sample.latencyMs >= 1000 ? `${(sample.latencyMs / 1000).toFixed(1)}s` : `${sample.latencyMs}ms`}`
         : "";
     const label = `${action} · ${model}${latency}`;
-    const rangeLabel = `Rows ${sample.range.fromSeq}–${sample.range.toSeq}`;
+    const rangeLabel = t("Rows {from}–{to}", { from: sample.range.fromSeq, to: sample.range.toSeq });
     const targetTitle = sample.decision.targetTabId
       ? (tabTitles[sample.decision.targetTabId] ?? sample.decision.targetTabId)
       : null;

@@ -14,10 +14,10 @@ export function RemoteChatNotice({ state, machine, peerId, failure, canRetrySend
 }) {
   const copy = REMOTE_CHAT_COPY[state];
   const details = [
-    `Machine: ${machine} (${peerId.slice(0, 8)})`,
-    `Cause: ${failure?.code ?? failure?.raw ?? copy.label}`,
-    failure?.path && `Request: ${failure.path}${failure.status ? ` → ${failure.status}` : ""}`,
-    failure && `Time: ${new Date(failure.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`,
+    t("Machine: {machine} ({peerId})", { machine, peerId: peerId.slice(0, 8) }),
+    t("Cause: {cause}", { cause: failure?.code ?? failure?.raw ?? t(copy.label) }),
+    failure?.path && t("Request: {path}", { path: `${failure.path}${failure.status ? ` → ${failure.status}` : ""}` }),
+    failure && t("Time: {time}", { time: new Date(failure.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) }),
   ].filter(Boolean).join("\n");
   const action: RecoveryAction | undefined = canRetrySend || copy.action === "retry" ? { label: t("Try again"), run: onRetry, loading: busy }
     : copy.action === "mesh" ? { label: t("Open Mesh"), run: onOpenMesh } : undefined;

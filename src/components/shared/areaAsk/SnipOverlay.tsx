@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { t } from "../../../i18n";
 import {
   clampPointToRect,
   frameRectFromDrag,
@@ -40,7 +41,7 @@ const COMPACT_HINT_WIDTH_PX = 480;
 export function SnipOverlay({
   drawRect,
   pageRect,
-  hint = SNIP_HINT,
+  hint = t(SNIP_HINT),
   compactHint,
   cancelLabel,
   minSide = SNIP_MIN_SIDE,

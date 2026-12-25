@@ -438,7 +438,7 @@ export const MeshCanvas = memo(function MeshCanvas({
           footer={p.isThisMachine ? <>
             {account?.limitMachines && <MachineLimitPaywall machines={account.limitMachines} />}
             {account?.removed && <div role="group" aria-label="Rejoin your mesh" onClick={(event) => event.stopPropagation()} className="px-3.5 py-2.5">
-              <p role="status">{REMOVED_COPY}</p>
+              <p role="status">{t(REMOVED_COPY)}</p>
               <Button size="compact" loading={account.signingIn} disabled={!!account.busy} onClick={account.onRejoin}>{account.signingIn ? t("Signing in…") : t("Sign in and rejoin")}</Button>
               {account.cancelSignIn && <Button size="compact" onClick={account.cancelSignIn}>Cancel</Button>}
             </div>}

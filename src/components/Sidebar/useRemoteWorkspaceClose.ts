@@ -7,6 +7,7 @@ import { WebApiError, webRequestContext } from "../../lib/webApi";
 import type { TeamCloseResource } from "./teamCloseResources";
 import type { GeneralAvailability } from "../../store/multiplexer/pairedWorkspaceProjection";
 import { workspaceCloseNeedsConfirm } from "../shared/closeConfirmModel";
+import { t } from "../../i18n";
 
 export interface RemoteWorkspaceCloseTarget {
   peerId: string;
@@ -177,10 +178,10 @@ export function useRemoteWorkspaceClose(
     try {
       exists = await port.workspaceExists(target.peerId, target.workspaceId);
     } catch (error) {
-      return { kind: "unknown", target, detail: [closeError, `Workspace close status could not be checked: ${errorMessage(error)}`].filter(Boolean).join("\n") };
+      return { kind: "unknown", target, detail: [closeError, t("Workspace close status could not be checked: {error}", { error: errorMessage(error) })].filter(Boolean).join("\n") };
     }
     if (exists) {
-      return { kind: "still_present", target, detail: closeError ?? "The peer still reports this workspace after the close request." };
+      return { kind: "still_present", target, detail: closeError ?? t("The peer still reports this workspace after the close request.") };
     }
     onClosed(target.peerId, target.workspaceId);
     return closeError ? { kind: "closed_with_warning", target, detail: closeError } : { kind: "closed", target };

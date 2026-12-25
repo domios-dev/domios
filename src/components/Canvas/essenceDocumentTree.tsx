@@ -3,6 +3,7 @@ import { useState } from "react";
 import { FileTreeRow } from "../shared/FileTreeRow";
 import { visibleEssenceProjects, type EssenceMapNode, type EssenceMapProject } from "./essenceMapModel";
 import { projectName } from "./EssenceMapProjectView";
+import { t } from "../../i18n";
 
 export interface EssenceDocumentEntry { path: string; node: EssenceMapNode; }
 interface TreeFolder { name: string; folders: Map<string, TreeFolder>; documents: EssenceDocumentEntry[]; }
@@ -46,7 +47,7 @@ function FolderRow({ value, path, onSelect }: { value: TreeFolder; path: string;
   const [open, setOpen] = useState(true);
   const folders = [...value.folders.values()].sort((a, b) => a.name.localeCompare(b.name));
   const documents = [...value.documents].sort((a, b) => a.path.localeCompare(b.path));
-  return <li>{value.name && <FileTreeRow aria-expanded={open} aria-label={`${open ? "Collapse" : "Expand"} ${value.name}`} onClick={() => setOpen((current) => !current)}>{open ? <ChevronDown size={13} aria-hidden="true" /> : <ChevronRight size={13} aria-hidden="true" />}<Folder size={13} aria-hidden="true" /><span className="truncate">{value.name}</span></FileTreeRow>}{open && <ul className="ml-3 border-l border-[var(--ct-border)] pl-2">{folders.map((child) => <FolderRow key={child.name} value={child} path={`${path}/${child.name}`} onSelect={onSelect} />)}{documents.map((entry) => <li key={entry.path}><FileTreeRow data-testid="essence-document" data-document-path={`${path}/${entry.path}`} aria-label={`Open ${path}/${entry.path}`} onClick={() => onSelect({ ...entry, path: `${path}/${entry.path}` })}><FileText size={13} aria-hidden="true" /><span className="truncate">{entry.path}</span></FileTreeRow></li>)}</ul>}</li>;
+  return <li>{value.name && <FileTreeRow aria-expanded={open} aria-label={open ? t("Collapse {name}", { name: value.name }) : t("Expand {name}", { name: value.name })} onClick={() => setOpen((current) => !current)}>{open ? <ChevronDown size={13} aria-hidden="true" /> : <ChevronRight size={13} aria-hidden="true" />}<Folder size={13} aria-hidden="true" /><span className="truncate">{value.name}</span></FileTreeRow>}{open && <ul className="ml-3 border-l border-[var(--ct-border)] pl-2">{folders.map((child) => <FolderRow key={child.name} value={child} path={`${path}/${child.name}`} onSelect={onSelect} />)}{documents.map((entry) => <li key={entry.path}><FileTreeRow data-testid="essence-document" data-document-path={`${path}/${entry.path}`} aria-label={t("Open {path}", { path: `${path}/${entry.path}` })} onClick={() => onSelect({ ...entry, path: `${path}/${entry.path}` })}><FileText size={13} aria-hidden="true" /><span className="truncate">{entry.path}</span></FileTreeRow></li>)}</ul>}</li>;
 }
 
 export function EssenceDocumentTree({ projects, onSelect }: { projects: EssenceMapProject[]; onSelect: (project: EssenceMapProject, entry: EssenceDocumentEntry) => void }) {

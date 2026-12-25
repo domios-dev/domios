@@ -64,7 +64,7 @@ function Counts({ additions, deletions, kind }: { additions: number; deletions: 
 function FileDetail({ file }: { file: RunFile }) {
   if (!file.detailsAvailable) return <div className="px-1 font-mono text-[11px]" style={{ color: QUIET }}>Edit details unavailable</div>;
   return file.hunks.length === 0
-    ? <div className="px-1 font-mono text-[11px]" style={{ color: QUIET }}>{file.kind === "delete" ? "File deleted" : "Empty file"}</div>
+    ? <div className="px-1 font-mono text-[11px]" style={{ color: QUIET }}>{file.kind === "delete" ? t("File deleted") : t("Empty file")}</div>
     : <div data-testid="edit-run-diff" className="overflow-x-auto rounded border py-0.5" style={{ borderColor: "var(--ct-border)", background: "color-mix(in srgb, var(--ct-surface) 60%, transparent)" }}>
       {file.hunks.map((hunk, index) => <div key={index}>
         <div className="px-3 py-0.5 font-mono text-[10.5px]" style={{ color: QUIET }}>{changedLines(hunk)}</div>
@@ -110,7 +110,7 @@ export function EditRunCard({ event, expanded, onToggle }: { event: ToolEvent; e
           data-testid="chat-edit-run-toggle"
           aria-expanded={expanded}
           aria-controls={regionId}
-          aria-label={`${expanded ? "Hide" : "Show"} all files in ${title}`}
+          aria-label={expanded ? t("Hide all files in {title}", { title }) : t("Show all files in {title}", { title })}
           onClick={() => onToggle(!expanded)}
           className="flex min-w-0 flex-1 items-center gap-2 text-left"
         >
@@ -127,32 +127,34 @@ export function EditRunCard({ event, expanded, onToggle }: { event: ToolEvent; e
         </span>
         <CardChevron expanded={expanded} label={expanded ? t("Collapse edited files") : t("Expand edited files")} onToggle={() => onToggle(!expanded)} />
       </div>
-      <ol id={regionId} data-testid="chat-edit-run-files" aria-label={`${files.length} file changes`} className="m-0 min-w-0 list-none py-0.5 pb-1 pl-4 pr-2 font-mono text-[11.5px]">
+      <ol id={regionId} data-testid="chat-edit-run-files" aria-label={tp("{count} file change", "{count} file changes", files.length)} className="m-0 min-w-0 list-none py-0.5 pb-1 pl-4 pr-2 font-mono text-[11.5px]">
         {visibleFiles.map((file, index) => {
           const path = file.movePath ?? file.path;
           const open = openId === file.id;
           const running = file.status === "pending" && file.message.toolStatus === "running";
-          const verb = running ? "Editing" : file.kind === "add" ? "Created" : file.kind === "delete" ? "Deleted" : "Edited";
+          const verb = running ? t("Editing") : file.kind === "add" ? t("Created") : file.kind === "delete" ? t("Deleted") : t("Edited");
           const FileGlyph = visual.glyph;
           return <li key={file.id} data-testid="chat-edit-run-file" className="group/file min-w-0">
             <div className="flex min-w-0 items-center">
               <button
                 type="button"
                 aria-expanded={open}
-                aria-label={`${open ? "Hide" : "Show"} diff for ${path || "this edit"}, change ${index + 1}`}
+                aria-label={open
+                  ? t("Hide diff for {path}, change {index}", { path: path || t("this edit"), index: index + 1 })
+                  : t("Show diff for {path}, change {index}", { path: path || t("this edit"), index: index + 1 })}
                 onClick={() => setOpenId(open ? null : file.id)}
                 className={`${LINE_CLASS} gap-2`}
               >
                 <FileGlyph aria-hidden size={14} className="shrink-0" style={{ color: visual.color }} />
-                <span title={path || undefined} className="min-w-0 truncate"><span style={{ color: QUIET }}>{verb} </span>{path ? <FilePathLabel path={file.path} /> : "files"}{file.movePath && <> → <FilePathLabel path={file.movePath} /></>}</span>
+                <span title={path || undefined} className="min-w-0 truncate"><span style={{ color: QUIET }}>{verb} </span>{path ? <FilePathLabel path={file.path} /> : t("files")}{file.movePath && <> → <FilePathLabel path={file.movePath} /></>}</span>
                 {!running && file.detailsAvailable && <Counts additions={file.additions} deletions={file.deletions} kind={file.kind} />}
-                {running ? <ToolCallProgress message={file.message} /> : file.durationMs !== undefined && <span data-testid="edit-run-duration" aria-label={`Duration ${file.durationMs} milliseconds`} title={t("{durationMs}ms", { durationMs: file.durationMs })} className="shrink-0 font-mono text-[10.5px]" style={{ color: QUIET }}>{toolDurationLabel(file.durationMs)}</span>}
+                {running ? <ToolCallProgress message={file.message} /> : file.durationMs !== undefined && <span data-testid="edit-run-duration" aria-label={t("Duration {ms} milliseconds", { ms: file.durationMs })} title={t("{durationMs}ms", { durationMs: file.durationMs })} className="shrink-0 font-mono text-[10.5px]" style={{ color: QUIET }}>{toolDurationLabel(file.durationMs)}</span>}
                 <span role="status" aria-label={statusName(file.status)} className="flex size-4 shrink-0 items-center justify-center" style={{ color: file.status === "success" ? "var(--ct-green)" : QUIET }}><StatusGlyph status={file.status} /></span>
                 <ChevronRight aria-hidden size={14} data-testid="edit-run-chevron" className={`shrink-0 transition-transform ${open ? "rotate-90" : ""}`} style={{ color: QUIET }} />
               </button>
               {openFile && path && <button
                 type="button"
-                aria-label={`View changes in ${path}`}
+                aria-label={t("View changes in {path}", { path })}
                 title="View changes"
                 onClick={() => openFile(path, "diff")}
                 className="ml-1 flex size-5 shrink-0 items-center justify-center rounded opacity-0 transition-opacity hover:bg-[var(--ct-surface)] focus-visible:opacity-100 group-hover/file:opacity-100 [@media(hover:none)]:opacity-100"
@@ -165,7 +167,7 @@ export function EditRunCard({ event, expanded, onToggle }: { event: ToolEvent; e
         {hidden > 0 && <li className="min-w-0">
           <button type="button" data-testid="chat-edit-run-more" onClick={() => onToggle(true)} className={LINE_CLASS} style={{ color: QUIET }}>
             <span aria-hidden="true" style={RAIL}>└</span>
-            <span>{`Show all ${hidden} remaining ${hidden === 1 ? "file" : "files"}`}</span>
+            <span>{tp("Show all {count} remaining file", "Show all {count} remaining files", hidden)}</span>
           </button>
         </li>}
       </ol>

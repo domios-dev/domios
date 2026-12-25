@@ -7,7 +7,7 @@ import { commandArgvStart,
   type ShellOperator,
   type ShellScript,
   type ShellSegment,
-  type ToolEvent, t } from "@codeterm/chat-core";
+  type ToolEvent, t, tp } from "@codeterm/chat-core";
 import { invocationFromArgv, type CodetermInvocation } from "./invocation";
 
 export type CommandRow = (
@@ -144,7 +144,7 @@ export function commandRowLabel(row: CommandRow): string {
   const { argv } = row.segment;
   const start = commandArgvStart(argv);
   const name = argv[start] == null ? row.segment.text : commandBasename(argv[start]);
-  return `${name} (${row.script.lineCount} ${row.script.lineCount === 1 ? "line" : "lines"})`;
+  return `${name} (${tp("{count} line", "{count} lines", row.script.lineCount)})`;
 }
 
 /** A short header for a grouped call: its first meaningful segment plus how many more follow, never the raw chain. */

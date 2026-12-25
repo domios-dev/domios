@@ -39,7 +39,7 @@ function dictationShortcutDisplay(bindings: AppShortcutBindings | undefined, mac
   const binding = appShortcutBinding("dictation", bindings ?? {}, mac);
   const caps = formatBindingCaps(binding, mac);
   // Hold-Space push-to-talk still works in an empty composer even if the user clears the chord.
-  return caps.length > 0 ? { caps } : { prefix: "Hold", caps: ["Space"] };
+  return caps.length > 0 ? { caps } : { prefix: t("Hold"), caps: ["Space"] };
 }
 
 function globalShortcutCaps(

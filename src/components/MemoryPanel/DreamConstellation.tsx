@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { dreamRunData, type DreamWorker } from "./dreamModel";
+import { t } from "../../i18n";
 
 function hash(text: string) {
   let n = 2166136261;
@@ -46,7 +47,7 @@ export function DreamConstellation({ worker, seed, thumbnail = false, before = f
   const points = new Map(nodes.map((node) => [node.id, node]));
   const edges = dreamRunData(worker).edges.filter((edge) => points.has(edge.from) && points.has(edge.to));
   return <svg ref={ref} className={`dream-constellation ${thumbnail ? "dream-thumbnail" : ""}`} viewBox={`0 0 ${width} ${height}`}
-    role="img" aria-label={before ? "Touched memories before this run" : "Memories and links changed by this run"}>
+    role="img" aria-label={before ? t("Touched memories before this run") : t("Memories and links changed by this run")}>
     {!before && edges.map((edge, index) => <line key={index} x1={points.get(edge.from)!.x} y1={points.get(edge.from)!.y}
       x2={points.get(edge.to)!.x} y2={points.get(edge.to)!.y} stroke="var(--dream-moon)" strokeOpacity=".7" strokeWidth="1.3" vectorEffect="non-scaling-stroke"><title>{edge.relation}</title></line>)}
     {nodes.map(({ id, x, y }) => {

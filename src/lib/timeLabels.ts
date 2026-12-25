@@ -52,6 +52,19 @@ export function formatAge(ts: number, now: number): string {
   return age < MINUTE ? t("just now") : t("{span} ago", { span: formatSpan(age) });
 }
 
+/** Formats a relative duration spec such as "24h" or "1h30m" using locale unit labels. */
+export function formatRelativeDurationSpec(spec: string): string | null {
+  const trimmed = spec.trim();
+  if (!trimmed || !/^(?:\d+[smhd]\s*)+$/i.test(trimmed)) return null;
+  const parts: string[] = [];
+  for (const match of trimmed.matchAll(/(\d+)([smhd])/gi)) {
+    const count = Number(match[1]);
+    const unit = match[2].toLowerCase() as "s" | "m" | "h" | "d";
+    parts.push(formatUnit(count, unit));
+  }
+  return parts.length > 0 ? parts.join(" ") : null;
+}
+
 /** How long until: "in <1m", "in 12m", "in 2d"; a moment already passed reads as an age. */
 export function formatUntil(ts: number, now: number, approximate = false): string {
   if (!Number.isFinite(ts) || !Number.isFinite(now)) return "";

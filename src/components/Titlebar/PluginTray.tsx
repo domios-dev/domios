@@ -443,7 +443,7 @@ export function PluginTray({ locked = false }: { locked?: boolean }) {
           ref={chevronRef}
           type="button"
           data-testid="plugin-tray-toggle"
-          aria-label={`Plugin tray (${hiddenCount})`}
+          aria-label={t("Plugin tray ({count})", { count: hiddenCount })}
           aria-expanded={isTrayOpen || isFromTrayDetailOpen}
           title={hiddenTitles.length > 0 ? t("Plugin tray · {join}", { join: hiddenTitles.join(", ") }) : t("Plugin tray")}
           onClick={() =>
@@ -585,7 +585,7 @@ export function PluginTray({ locked = false }: { locked?: boolean }) {
                     <button
                       type="button"
                       data-testid={`plugin-tray-tile-pin-${entry.pluginId}`}
-                      aria-label={`Pin ${title} to titlebar`}
+                      aria-label={t("Pin {title} to titlebar", { title })}
                       title={t("Pin {title} to titlebar", { title })}
                       onClick={(event) => {
                         event.stopPropagation();
@@ -667,7 +667,7 @@ export function PluginTray({ locked = false }: { locked?: boolean }) {
                   <button
                     type="button"
                     data-testid={`plugin-tray-pin-${openEntry.pluginId}`}
-                    aria-label={openIsPinned ? "Unpin from titlebar" : "Pin to titlebar"}
+                    aria-label={openIsPinned ? t("Unpin from titlebar") : t("Pin to titlebar")}
                     aria-pressed={openIsPinned}
                     title={openIsPinned ? t("Unpin from titlebar") : t("Pin to titlebar")}
                     onClick={() => togglePin(openEntry.pluginId)}

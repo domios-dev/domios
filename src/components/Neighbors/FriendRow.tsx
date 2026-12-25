@@ -20,7 +20,7 @@ export function FriendRow({ friendshipId, name, photoURL, uiFontScale, touchMode
   const rowPadding = touchMode ? "min-h-11 pl-5 pr-2 py-2" : "pl-4 pr-4 py-1.5";
   return <div ref={row} className={`${ROW} ${rowPadding}`} data-active={active || undefined} data-paused={paused || undefined}>
     <button type="button" className={`sidebar-tab-activation flex flex-1 items-center min-w-0 border-0 bg-transparent p-0 text-left text-inherit cursor-pointer ${touchMode ? "gap-2.5" : "gap-2"}`}
-      aria-label={`Open ${name}`} aria-current={active ? "page" : undefined}
+      aria-label={t("Open {name}", { name })} aria-current={active ? "page" : undefined}
       onClick={() => openNeighbor(friendshipId)}>
       <span className={`sidebar-tab-body flex-1 min-w-0 ${touchMode ? "gap-x-2.5" : "gap-x-2"}`}>
         <span data-testid="tab-tab-icon" className="sidebar-tab-body__icon sidebar-neighbor-avatar" data-paused={paused || undefined}>

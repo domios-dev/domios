@@ -54,7 +54,7 @@ export function UpdateTray() {
     if (!release || toastedFrontend.current === release.releaseId) return;
     toastedFrontend.current = release.releaseId;
     createNoticePublisher({ upsertToast })({ kind: "toast", id: "frontend-update-completed",
-      title: t("Interface {version} updated", { version: release.version }), detail: release.notes ? `What’s new: ${release.notes}` : "No restart required.",
+      title: t("Interface {version} updated", { version: release.version }), detail: release.notes ? t("What’s new: {notes}", { notes: release.notes }) : t("No restart required."),
       severity: "Info", tabId: null, workspaceId: null });
   }, [update.frontendRelease, upsertToast]);
   useEffect(() => {

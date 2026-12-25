@@ -33,7 +33,7 @@ export function createChatErrorNotice(tabId: string, ports: NoticePorts & {
       }
       const microphone = !isAuthoredCause(message) && !message.toLowerCase().includes("needs https") && /microphone|mic api|media device|getusermedia|notallowederror|denied permission|permission denied|not allowed by the user agent/i.test(message);
       ports.report(microphone
-        ? { title: t("Microphone unavailable"), detail: "Open microphone permissions in Settings if needed.", raw: message }
+        ? { title: t("Microphone unavailable"), detail: t("Open microphone permissions in Settings if needed."), raw: message }
         : { title: t("That didn't go through"), detail: description.cause || description.title, raw: description.raw });
     },
     dismiss(expected?: AccountAccessIssue) {

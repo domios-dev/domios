@@ -21,7 +21,7 @@ export function ChannelBadge({ official, testId }: { official: boolean; testId?:
         background: official ? "var(--ct-bg-active)" : "transparent",
       }}
     >
-      {official ? "Official" : "Custom"}
+      {official ? t("Official") : t("Custom")}
     </span>
   );
 }
@@ -97,7 +97,7 @@ export function ChannelAddForm({
         form.reset();
       }}
     >
-      <input data-testid={`${testIdPrefix}-name-input`} name="name" aria-label={nameRequired ? "Channel name" : "Channel name (optional)"}
+      <input data-testid={`${testIdPrefix}-name-input`} name="name" aria-label={nameRequired ? t("Channel name") : t("Channel name (optional)")}
         required={nameRequired} autoFocus={focusOnOpen} placeholder={nameRequired ? t("channel name") : t("name (optional)")} style={inputStyle} className={FOCUS_RING}
         {...invalid("name")} />
       <input data-testid={`${testIdPrefix}-url-input`} name="url" aria-label="Channel URL" required placeholder="channel URL" style={inputStyle} className={FOCUS_RING}

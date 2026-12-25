@@ -33,10 +33,28 @@ export const DISPLAY_FIELD_NAMES = new Set([
   "summary",
   "menuLabel",
   "ariaLabel",
+  "aria-label",
+  "detail",
+  "detailLine",
+  "statusLabel",
+  "prefix",
+  "secondary",
+  "emptyLabel",
+  "backLabel",
+  "confirmLabel",
+  "heading",
+  "subtitle",
+  "badge",
+  "headline",
+  "phrase",
+  "fallbackHint",
 ]);
 
 const DISPLAY_FN_NAME_RE =
-  /(?:Label|Title|Caption|Summary|Hint|Description|Desc|Message|Copy|Notice|Tooltip|Placeholder|Subtitle|Heading|Badge|BlockedReason)s?$/;
+  /(?:Label|Title|Caption|Summary|Hint|Description|Desc|Message|Copy|Notice|Tooltip|Placeholder|Subtitle|Heading|Badge|BlockedReason|Descriptor|Outcome|AriaLabel)s?$/;
+
+const DISPLAY_LOCAL_VAR_RE =
+  /^[a-z][a-zA-Z0-9]*(?:Label|Title|Caption|Summary|Hint|Detail|Copy|Notice|Tooltip|Placeholder|Subtitle|Heading)$/;
 
 const DISPLAY_CONST_NAME_RE =
   /(?:^|_)(?:LABEL|LABELS|TITLE|TITLES|COPY|MESSAGE|MESSAGES|DESCRIPTION|DESCRIPTIONS|HINT|HINTS|CAPTION|CAPTIONS|PLACEHOLDER|SUMMARY|TOOLTIP)$/;
@@ -163,6 +181,8 @@ function isNonUiTechnicalString(text) {
   if (/^\.[a-z0-9]+$/i.test(trimmed)) return true;
   // Tailwind utility class strings (e.g. "text-[11.5px] font-semibold text-[var(--ct-muted-fg)]")
   if (/(?:text-\[|bg-\[|border-\[|var\(--ct-)/.test(trimmed) && !/[.?!…]$/.test(trimmed)) return true;
+  // Inline CSS rules/keyframes
+  if (/@keyframes\b|\{\s*[a-z-]+\s*:\s*[^}]+\}/i.test(trimmed)) return true;
   return false;
 }
 
@@ -221,6 +241,39 @@ function collectUntranslatedLeaves(expr, proseOnly = false, out = []) {
       const preview = templatePreview(node);
       if (!proseOnly || isHumanProseOrUiPhrase(preview.replace(/\{…\}/g, "X"))) {
         out.push({ start: node.start, text: preview, isTemplate: true });
+      }
+    } else {
+      for (const subExpr of node.expressions || []) {
+        collectUntranslatedLeaves(subExpr, proseOnly, out);
+      }
+    }
+    return out;
+  }
+  if (node.type === "CallExpression" && node.callee?.type === "MemberExpression" && !node.callee.computed && node.callee.property?.type === "Identifier" && node.callee.property.name === "join") {
+    let target = unwrapExpr(node.callee.object);
+    if (
+      target?.type === "CallExpression" &&
+      target.callee?.type === "MemberExpression" &&
+      !target.callee.computed &&
+      target.callee.property?.type === "Identifier" &&
+      target.callee.property.name === "filter"
+    ) {
+      target = unwrapExpr(target.callee.object);
+    }
+    if (target?.type === "ArrayExpression") {
+      for (const el of target.elements || []) {
+        if (el) collectUntranslatedLeaves(el, proseOnly, out);
+      }
+    }
+    return out;
+  }
+  if (node.type === "MemberExpression" && node.computed) {
+    const obj = unwrapExpr(node.object);
+    if (obj?.type === "ObjectExpression") {
+      for (const prop of obj.properties || []) {
+        if (prop.type === "Property") {
+          collectUntranslatedLeaves(prop.value, proseOnly, out);
+        }
       }
     }
     return out;
@@ -337,6 +390,8 @@ function classifyMsgInitializer(initNode, msgFnNames, msgScalarNames) {
   if (expr.type === "ObjectExpression") {
     let msgPropCount = 0;
     const msgFields = new Set();
+    const nestedFields = new Set();
+    let nestedObjectCount = 0;
     let totalProps = 0;
     for (const prop of expr.properties || []) {
       if (prop.type !== "Property") continue;
@@ -346,6 +401,9 @@ function classifyMsgInitializer(initNode, msgFnNames, msgScalarNames) {
         msgPropCount++;
         const keyName = staticPropertyName(prop.key, prop.computed);
         if (keyName) msgFields.add(keyName);
+      } else if (sub?.kind === "objectWithFields" || sub?.kind === "map") {
+        nestedObjectCount++;
+        for (const f of sub.fields || []) nestedFields.add(f);
       }
     }
     if (msgPropCount > 0) {
@@ -353,6 +411,9 @@ function classifyMsgInitializer(initNode, msgFnNames, msgScalarNames) {
         return { kind: "map", fields: msgFields };
       }
       return { kind: "objectWithFields", fields: msgFields };
+    }
+    if (nestedObjectCount > 0 && nestedFields.size > 0) {
+      return { kind: "mapOfObjects", fields: nestedFields };
     }
   }
   if (expr.type === "ArrayExpression") {
@@ -638,9 +699,39 @@ export function auditDisplayStrings(files, repoRoot) {
       continue;
     }
 
-    // Track callback/loop parameter aliases to msg() array-of-objects symbols (e.g. `SETTINGS_SECTIONS.map((s) => ...)`)
-    // Scoped by AST callback node so an unrelated `option` parameter in another function never collides.
+    // Track callback/loop parameter aliases to msg() array-of-objects / mapOfObjects symbols
+    // Scoped by AST owner node so unrelated parameters in another function never collide.
     const scopedMsgItemParams = []; // Array<{ ownerNode, paramName, fields }>
+    const scopedMsgScalarVars = []; // Array<{ ownerNode, varName }>
+
+    const findEnclosingScope = (parents) => {
+      for (let i = parents.length - 1; i >= 0; i--) {
+        const p = parents[i];
+        if (
+          p.type === "BlockStatement" ||
+          p.type === "FunctionDeclaration" ||
+          p.type === "FunctionExpression" ||
+          p.type === "ArrowFunctionExpression" ||
+          p.type === "Program"
+        ) {
+          return p;
+        }
+      }
+      return parsed.program;
+    };
+
+    const recordDestructuredMsgFields = (pattern, fields, ownerNode) => {
+      if (pattern?.type !== "ObjectPattern") return;
+      for (const prop of pattern.properties || []) {
+        if (prop.type !== "Property") continue;
+        const keyName = staticPropertyName(prop.key, prop.computed);
+        if (!keyName || !fields.has(keyName)) continue;
+        const localId = prop.value?.type === "AssignmentPattern" ? prop.value.left : prop.value;
+        if (localId?.type === "Identifier") {
+          scopedMsgScalarVars.push({ ownerNode, varName: localId.name });
+        }
+      }
+    };
 
     // Collect local variable names that are passed to `t(varName)` in this file so `const x = MAP[k]; return x ? t(x) : fallback` is recognized.
     const varsPassedToT = new Set();
@@ -693,8 +784,13 @@ export function auditDisplayStrings(files, repoRoot) {
           ["map", "forEach", "filter", "find", "flatMap", "some", "every"].includes(parent.callee.property.name)
         ) {
           const sym = localMsgSymbols.get(parent.callee.object.name);
-          if (sym?.kind === "arrayOfObjects" && node.params?.[0]?.type === "Identifier") {
-            scopedMsgItemParams.push({ ownerNode: node, paramName: node.params[0].name, fields: sym.fields });
+          if (sym?.kind === "arrayOfObjects") {
+            const firstParam = node.params?.[0];
+            if (firstParam?.type === "Identifier") {
+              scopedMsgItemParams.push({ ownerNode: node, paramName: firstParam.name, fields: sym.fields });
+            } else if (firstParam?.type === "ObjectPattern") {
+              recordDestructuredMsgFields(firstParam, sym.fields, node);
+            }
           }
         }
         fnStack.push({ node, name });
@@ -722,8 +818,12 @@ export function auditDisplayStrings(files, repoRoot) {
       ) {
         const sym = localMsgSymbols.get(node.right.name);
         const declId = node.left.declarations?.[0]?.id;
-        if (sym?.kind === "arrayOfObjects" && declId?.type === "Identifier") {
-          scopedMsgItemParams.push({ ownerNode: node, paramName: declId.name, fields: sym.fields });
+        if (sym?.kind === "arrayOfObjects") {
+          if (declId?.type === "Identifier") {
+            scopedMsgItemParams.push({ ownerNode: node, paramName: declId.name, fields: sym.fields });
+          } else if (declId?.type === "ObjectPattern") {
+            recordDestructuredMsgFields(declId, sym.fields, node);
+          }
         }
       }
 
@@ -758,10 +858,57 @@ export function auditDisplayStrings(files, repoRoot) {
         }
       }
 
-      // 5. Local display variables (`const menuLabel = mobile ? "More actions" : "Settings"`, `const FOO_LABELS = { ... }`)
+      // 4b. Untranslated prose/UI strings in JSX child `{...}` expressions (e.g. `{loading ? "Loading plan…" : "Unavailable"}`)
+      if (node.type === "JSXExpressionContainer") {
+        const parent = parents[parents.length - 1];
+        const parentTag = parent?.type === "JSXElement" && parent.openingElement?.name?.type === "JSXIdentifier"
+          ? parent.openingElement.name.name
+          : null;
+        const skipTag = parentTag === "style" || parentTag === "script" || parentTag === "code" || parentTag === "pre";
+        if (!skipTag && (parent?.type === "JSXElement" || parent?.type === "JSXFragment")) {
+          const leaves = collectUntranslatedLeaves(node.expression, true);
+          for (const leaf of leaves) {
+            if (!flaggedOffsets.has(leaf.start)) {
+              flaggedOffsets.add(leaf.start);
+              checkDisplayLeaf("field", "jsx:child", leaf);
+            }
+          }
+        }
+      }
+
+      // 4c. Default parameter values on display props (e.g. `function Foo({ label = "Thinking" })`)
+      if (node.type === "AssignmentPattern" && node.left?.type === "Identifier" && DISPLAY_FIELD_NAMES.has(node.left.name)) {
+        const leaves = collectUntranslatedLeaves(node.right, false);
+        for (const leaf of leaves) {
+          if (!flaggedOffsets.has(leaf.start)) {
+            flaggedOffsets.add(leaf.start);
+            checkDisplayLeaf("field", `default:${node.left.name}`, leaf);
+          }
+        }
+      }
+
+      // 5. Local display variables (`const menuLabel = ...`, `const statusLabel = ...`, `const FOO_LABELS = { ... }`)
+      // Also track `const { label } = STATUS[row.status]` / `const status = STATUS[row.status]` for mapOfObjects msg() symbols.
+      if (node.type === "VariableDeclarator" && node.init) {
+        const initExpr = unwrapExpr(node.init);
+        if (
+          initExpr?.type === "MemberExpression" &&
+          initExpr.object?.type === "Identifier" &&
+          localMsgSymbols.get(initExpr.object.name)?.kind === "mapOfObjects"
+        ) {
+          const sym = localMsgSymbols.get(initExpr.object.name);
+          const ownerNode = findEnclosingScope(parents);
+          if (node.id?.type === "ObjectPattern") {
+            recordDestructuredMsgFields(node.id, sym.fields, ownerNode);
+          } else if (node.id?.type === "Identifier") {
+            scopedMsgItemParams.push({ ownerNode, paramName: node.id.name, fields: sym.fields });
+          }
+        }
+      }
+
       if (node.type === "VariableDeclarator" && node.id?.type === "Identifier" && node.init) {
         const varName = node.id.name;
-        if (DISPLAY_FIELD_NAMES.has(varName)) {
+        if (DISPLAY_FIELD_NAMES.has(varName) || DISPLAY_LOCAL_VAR_RE.test(varName)) {
           const leaves = collectUntranslatedLeaves(node.init, false);
           for (const leaf of leaves) {
             if (!flaggedOffsets.has(leaf.start)) {
@@ -835,59 +982,71 @@ export function auditDisplayStrings(files, repoRoot) {
         return false;
       };
 
-      // 7a. Member access on a msg() map (`KIND_LABELS[k]`) or msg() array item (`s.label`, `s.desc`)
-      if (node.type === "MemberExpression" && node.object?.type === "Identifier") {
-        const objName = node.object.name;
-        const propName = !node.computed && node.property?.type === "Identifier" ? node.property.name : null;
-        const sym = localMsgSymbols.get(objName);
-        const activeScoped = scopedMsgItemParams.find(
-          (entry) => entry.paramName === objName && parents.includes(entry.ownerNode),
-        );
-        const itemFields = activeScoped?.fields;
-        const isMsgMapRead = sym?.kind === "map" && propName !== "length" && propName !== "map" && propName !== "filter";
-        const isMsgObjFieldRead = Boolean(sym?.kind === "objectWithFields" && propName && sym.fields.has(propName));
-        const isMsgItemFieldRead = Boolean(itemFields && propName && itemFields.has(propName));
+      // Helper: check if node is used only in a condition/negation/JSX key
+      const isConditionOrKeyOnly = () => {
+        let child = node;
+        for (let i = parents.length - 1; i >= 0; i--) {
+          const p = parents[i];
+          if ((p.type === "IfStatement" || p.type === "ConditionalExpression") && p.test === child) {
+            return true;
+          }
+          if (p.type === "UnaryExpression" && p.operator === "!") {
+            return true;
+          }
+          if (p.type === "LogicalExpression" && p.operator === "&&" && p.left === child) {
+            return true;
+          }
+          if (p.type === "LogicalExpression" || p.type === "BinaryExpression" || p.type === "UnaryExpression") {
+            child = p;
+            continue;
+          }
+          break;
+        }
+        const jsxAttrParent = parents.length >= 2 && parents[parents.length - 1]?.type === "JSXExpressionContainer" && parents[parents.length - 2]?.type === "JSXAttribute"
+          ? parents[parents.length - 2]
+          : null;
+        if (jsxAttrParent?.name?.type === "JSXIdentifier" && jsxAttrParent.name.name === "key") {
+          return true;
+        }
+        return false;
+      };
 
-        if ((isMsgMapRead || isMsgObjFieldRead || isMsgItemFieldRead) && !isWrappedInTCall(parents) && !isBoundToTranslatedVar()) {
-          // Ignore safe condition-only checks like `if (MAP[k])`, `a && MAP[k] ? t(MAP[k]) : ""`, `!MAP[k]`
-          let isConditionOnly = false;
-          let child = node;
-          for (let i = parents.length - 1; i >= 0; i--) {
-            const p = parents[i];
-            if ((p.type === "IfStatement" || p.type === "ConditionalExpression") && p.test === child) {
-              isConditionOnly = true;
-              break;
-            }
-            if (p.type === "UnaryExpression" && p.operator === "!") {
-              isConditionOnly = true;
-              break;
-            }
-            if (p.type === "LogicalExpression" && p.operator === "&&" && p.left === child) {
-              isConditionOnly = true;
-              break;
-            }
-            if (p.type === "LogicalExpression" || p.type === "BinaryExpression" || p.type === "UnaryExpression") {
-              child = p;
-              continue;
-            }
-            break;
+      // 7a. Member access on a msg() map (`KIND_LABELS[k]`), mapOfObjects (`STATUS[k].label`), or msg() array item (`s.label`, `s.desc`)
+      if (node.type === "MemberExpression") {
+        const propName = !node.computed && node.property?.type === "Identifier" ? node.property.name : null;
+        let exprText = null;
+        if (node.object?.type === "Identifier") {
+          const objName = node.object.name;
+          const sym = localMsgSymbols.get(objName);
+          const activeScoped = scopedMsgItemParams.find(
+            (entry) => entry.paramName === objName && parents.includes(entry.ownerNode),
+          );
+          const itemFields = activeScoped?.fields;
+          const isMsgMapRead = sym?.kind === "map" && propName !== "length" && propName !== "map" && propName !== "filter";
+          const isMsgObjFieldRead = Boolean(sym?.kind === "objectWithFields" && propName && sym.fields.has(propName));
+          const isMsgItemFieldRead = Boolean(itemFields && propName && itemFields.has(propName));
+          if (isMsgMapRead || isMsgObjFieldRead || isMsgItemFieldRead) {
+            exprText = propName ? `${objName}.${propName}` : `${objName}[…]`;
           }
-          // Ignore React JSX `key={item.label}` identity props
-          const jsxAttrParent = parents.length >= 2 && parents[parents.length - 1]?.type === "JSXExpressionContainer" && parents[parents.length - 2]?.type === "JSXAttribute"
-            ? parents[parents.length - 2]
-            : null;
-          if (jsxAttrParent?.name?.type === "JSXIdentifier" && jsxAttrParent.name.name === "key") {
-            isConditionOnly = true;
+        } else if (
+          node.object?.type === "MemberExpression" &&
+          node.object.object?.type === "Identifier" &&
+          propName
+        ) {
+          const baseName = node.object.object.name;
+          const sym = localMsgSymbols.get(baseName);
+          if (sym?.kind === "mapOfObjects" && sym.fields.has(propName)) {
+            exprText = `${baseName}[…].${propName}`;
           }
-          if (!isConditionOnly) {
-            const line = lineNumberFromOffsets(offsets, node.start);
-            const ig = findIgnoreForLine(ignores, line);
-            const exprText = propName ? `${objName}.${propName}` : `${objName}[…]`;
-            if (ig) {
-              recordException(rel, ig, `msg:${exprText}`);
-            } else {
-              untranslatedMsgUsages.push({ file: rel, line, expr: exprText });
-            }
+        }
+
+        if (exprText && !isWrappedInTCall(parents) && !isBoundToTranslatedVar() && !isConditionOrKeyOnly()) {
+          const line = lineNumberFromOffsets(offsets, node.start);
+          const ig = findIgnoreForLine(ignores, line);
+          if (ig) {
+            recordException(rel, ig, `msg:${exprText}`);
+          } else {
+            untranslatedMsgUsages.push({ file: rel, line, expr: exprText });
           }
         }
       }
@@ -902,6 +1061,39 @@ export function auditDisplayStrings(files, repoRoot) {
             recordException(rel, ig, `msg:${fnName}()`);
           } else {
             untranslatedMsgUsages.push({ file: rel, line, expr: `${fnName}()` });
+          }
+        }
+      }
+
+      // 7c. Bare Identifier read of a scalar `msg()` constant (`SIGNED_OUT_COPY`) or destructured msg() field (`({ label }) => ...`)
+      if (node.type === "Identifier") {
+        const name = node.name;
+        const isScalarMsg = localMsgSymbols.get(name)?.kind === "scalar";
+        const isScopedScalarMsg = scopedMsgScalarVars.some(
+          (entry) => entry.varName === name && parents.includes(entry.ownerNode),
+        );
+        if (isScalarMsg || isScopedScalarMsg) {
+          const parent = parents[parents.length - 1];
+          const grandParent = parents[parents.length - 2];
+          const isBindingOrKey =
+            (parent?.type === "VariableDeclarator" && parent.id === node) ||
+            (parent?.type === "Property" && grandParent?.type === "ObjectPattern") ||
+            (parent?.type === "Property" && parent.key === node && !parent.shorthand) ||
+            (parent?.type === "AssignmentPattern" && parent.left === node) ||
+            (parent?.type === "MemberExpression" && !parent.computed && parent.property === node) ||
+            parent?.type === "ExportSpecifier" ||
+            parent?.type === "ImportSpecifier" ||
+            (parent?.type === "FunctionDeclaration" && parent.id === node) ||
+            (parent?.type === "FunctionExpression" && parent.id === node) ||
+            (parent?.type === "ArrowFunctionExpression" && parent.params?.includes(node));
+          if (!isBindingOrKey && !isWrappedInTCall(parents) && !isBoundToTranslatedVar() && !isConditionOrKeyOnly()) {
+            const line = lineNumberFromOffsets(offsets, node.start);
+            const ig = findIgnoreForLine(ignores, line);
+            if (ig) {
+              recordException(rel, ig, `msg:${name}`);
+            } else {
+              untranslatedMsgUsages.push({ file: rel, line, expr: name });
+            }
           }
         }
       }

@@ -798,7 +798,7 @@ export function LongArtifact({
             <div
               data-testid="long-artifact-content"
               role={showAll ? "region" : undefined}
-              aria-label={showAll ? `${label} full content` : undefined}
+              aria-label={showAll ? t("{label} full content", { label }) : undefined}
               tabIndex={showAll ? 0 : undefined}
               className="px-3 py-2 text-xs"
               style={{
@@ -824,7 +824,7 @@ export function LongArtifact({
                   style={{ color: "var(--ct-accent)", background: "var(--ct-hover)" }}
                   onClick={() => setShowAll((current) => !current)}
                 >
-                  {showAll ? "Show preview" : "Show all"}
+                  {showAll ? t("Show preview") : t("Show all")}
                 </button>
               </div>
             )}
@@ -916,7 +916,7 @@ export function VoiceCard({ v, renderText }: { v: ParsedVoice; renderText?: (tex
         <pre className={`${PRE_WRAP_CLASS} font-[inherit] m-0 select-text`}>{renderText ? renderText(v.transcript) : v.transcript}</pre>
       ) : (
         <span className="text-[11px] italic" style={{ color: "var(--ct-muted-fg)" }}>
-          {v.note ?? "voice note"}
+          {v.note ?? t("voice note")}
         </span>
       )}
     </div>

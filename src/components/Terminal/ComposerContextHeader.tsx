@@ -117,12 +117,23 @@ function RemovedPluginBubble({ error }: { error: string }) {
   </ContextPopoverBubble>;
 }
 
+function normalizedJobState(state: string): "running" | "active" | "stopped" | "scheduled" | "waiting" | "other" {
+  const value = state.toLowerCase();
+  if (value === "running" || value === "finishing") return "running";
+  if (value === "active") return "active";
+  if (value === "stopped" || value === "paused" || value === "expired" || value === "finished") return "stopped";
+  if (value === "enabled" || value === "scheduled") return "scheduled";
+  if (value === "awaitingownerprompt" || value === "waiting on you") return "waiting";
+  return "other";
+}
+
 /** A chip says what the job is; where it comes from (" · Audio Studio") stays in its tooltip, and the state is
  *  carried by the dot, with words only when it asks for something (waiting on you, stopped, failed). */
 function StateBody({ title, state }: { title: string; state: string }) {
   const label = jobStateLabel(state);
   const name = title.split(" · ")[0] || title;
-  const quiet = label === "scheduled" || label === "active" || label === "running";
+  const kind = normalizedJobState(state);
+  const quiet = kind === "scheduled" || kind === "active" || kind === "running";
   return (
     <>
       <span className="ct-ctx-bubble__dot" aria-hidden="true" />
@@ -133,16 +144,16 @@ function StateBody({ title, state }: { title: string; state: string }) {
 }
 
 function stateTone(state: string): string {
-  const label = jobStateLabel(state);
-  if (label === "active" || label === "running") return "active";
-  if (label === "waiting on you") return "waiting";
-  if (label === "stopped") return "stopped";
+  const kind = normalizedJobState(state);
+  if (kind === "active" || kind === "running") return "active";
+  if (kind === "waiting") return "waiting";
+  if (kind === "stopped") return "stopped";
   return "scheduled";
 }
 
 function delayedWhen(message: DelayedMessage): string {
-  if (message.state === "stashed") return "stashed";
-  return message.state === "failed" ? "failed" : formatScheduledTime(message.scheduledAtMs);
+  if (message.state === "stashed") return t("stashed");
+  return message.state === "failed" ? t("failed") : formatScheduledTime(message.scheduledAtMs);
 }
 
 function delayedTone(message: DelayedMessage): string {
@@ -178,25 +189,25 @@ function ContextHeaderBody({ pluginError, sessionIntent, tabId, workspaceId, del
   const liveItems = backgroundItems.filter(item => !item.unmatched);
   const commandCount = backgroundBubble?.commandCount ?? 0;
   const subagentCount = backgroundBubble?.subagentCount ?? 0;
-  const subagentLabel = `Sub-agent of ${descriptor?.display_name ?? "parent harness"}`;
+  const subagentLabel = t("Sub-agent of {harness}", { harness: descriptor?.display_name ?? t("parent harness") });
   const singleLive = liveItems.length === 1 ? liveItems[0] : null;
   const backgroundAriaLabel = (() => {
     if (!backgroundBubble) return t(KIND_LABEL.background);
     if (singleLive) {
       if (singleLive.kind === "agent") {
         return singleLive.name === SUBAGENT_NAME
-          ? SUBAGENT_NAME
-          : `Sub-agent · ${singleLive.name}`;
+          ? t(SUBAGENT_NAME)
+          : t("Sub-agent · {name}", { name: singleLive.name });
       }
       return singleLive.name === BACKGROUND_PROCESS_NAME
-        ? BACKGROUND_PROCESS_NAME
-        : `Background command · ${singleLive.name}`;
+        ? t(BACKGROUND_PROCESS_NAME)
+        : t("Background command · {name}", { name: singleLive.name });
     }
     if (commandCount > 0 && subagentCount > 0) {
-      return `${commandCount} background ${commandCount === 1 ? "command" : "commands"}, ${subagentCount} ${subagentCount === 1 ? "sub-agent" : "sub-agents"}`;
+      return `${backgroundCommandLabel(commandCount)}, ${tp("{count} sub-agent", "{count} sub-agents", subagentCount)}`;
     }
     if (commandCount > 0) return backgroundCommandLabel(commandCount);
-    if (subagentCount > 0) return `${subagentCount} ${subagentCount === 1 ? "sub-agent" : "sub-agents"}`;
+    if (subagentCount > 0) return tp("{count} sub-agent", "{count} sub-agents", subagentCount);
     return kindCount("background", liveItems.length);
   })();
   const { chips, byKey, authorityByKey, remoteTarget, blueprints, context, refresh } = useTabJobs(tabId, workspaceId, adapter, jobActionAdapter);
@@ -290,11 +301,11 @@ function ContextHeaderBody({ pluginError, sessionIntent, tabId, workspaceId, del
         key={key}
         tone={stateTone(chip.state)}
         onOpen={() => openTabJob(job, workspaceId ? { workspaceId, tabId } : undefined, remoteTarget)}
-        dismissLabel={canDismiss ? (stoppable ? `Stop ${chip.title}` : `Delete ${chip.title}`) : undefined}
-        dismissTitle={canDismiss ? (stoppable ? "Stop" : "Delete") : undefined}
+        dismissLabel={canDismiss ? (stoppable ? t("Stop {title}", { title: chip.title }) : t("Delete {title}", { title: chip.title })) : undefined}
+        dismissTitle={canDismiss ? (stoppable ? t("Stop") : t("Delete")) : undefined}
         onDismiss={canDismiss ? () => {
           setError(null);
-          if (stoppable) void stopMergedJob(job, context).catch(() => setError(`Could not stop ${chip.title}.`));
+          if (stoppable) void stopMergedJob(job, context).catch(() => setError(t("Could not stop {title}.", { title: chip.title })));
           else setConfirming(job);
         } : undefined}
       >
@@ -362,11 +373,11 @@ function ContextHeaderBody({ pluginError, sessionIntent, tabId, workspaceId, del
 
   const fallbackTitle = () => {
     const owned = blueprints[0];
-    if (owned) return <ContextTitle kind="blueprints" prefix="Blueprint:" primary={owned.pipeline.name} secondary={jobStateLabel(owned.blueprint.state)} />;
+    if (owned) return <ContextTitle kind="blueprints" prefix={t("Blueprint:")} primary={owned.pipeline.name} secondary={jobStateLabel(owned.blueprint.state)} />;
     const job = blueprintChips[0] ?? cronChips[0];
-    if (job) return <ContextTitle kind={job.kind === "cron" ? "crons" : "blueprints"} prefix={job.kind === "cron" ? "Cron:" : "Blueprint:"} primary={job.title} secondary={jobStateLabel(job.state)} />;
+    if (job) return <ContextTitle kind={job.kind === "cron" ? "crons" : "blueprints"} prefix={job.kind === "cron" ? t("Cron:") : t("Blueprint:")} primary={job.title} secondary={jobStateLabel(job.state)} />;
     const next = delayed.filter((message) => message.state !== "stashed").sort((a, b) => a.scheduledAtMs - b.scheduledAtMs)[0];
-    return next ? <ContextTitle kind="delayed" prefix="Next:" primary={delayedWhen(next)} secondary={next.text} /> : null;
+    return next ? <ContextTitle kind="delayed" prefix={t("Next:")} primary={delayedWhen(next)} secondary={next.text} /> : null;
   };
 
   const total = kinds.reduce((sum, kind) => sum + counts[kind], 0) + Number(hasPluginError);
@@ -523,12 +534,12 @@ function ContextTitle({ kind, prefix, primary, secondary, extra, onOpen }: {
 function PlanTitle({ plan: { activity, onOpen } }: { plan: ResolvedPlan }) {
   if (!activity) return null;
   if (activity.kind === "working") {
-    return <ContextTitle kind="task" prefix="Task:" primary={activity.taskTitle} secondary={`Plan: ${activity.planTitle}`} onOpen={onOpen} />;
+    return <ContextTitle kind="task" prefix={t("Task:")} primary={activity.taskTitle} secondary={t("Plan: {planTitle}", { planTitle: activity.planTitle })} onOpen={onOpen} />;
   }
   return (
     <ContextTitle
       kind="plan"
-      prefix={activity.kind === "planning" ? "Planning:" : "Plan:"}
+      prefix={activity.kind === "planning" ? t("Planning:") : t("Plan:")}
       primary={activity.planTitle}
       extra={activity.kind === "orchestrating" ? activity.extraPlans : undefined}
       onOpen={onOpen}

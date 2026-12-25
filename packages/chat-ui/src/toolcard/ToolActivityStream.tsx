@@ -24,7 +24,7 @@ function memberKey(member: ToolEvent): string {
 export type RenderStreamAction = (member: ToolEvent, expanded: boolean, onToggle: (next: boolean) => void) => ReactNode;
 
 export function statusName(status: ToolEvent["status"]): string {
-  return toolOutcomeVisual[status].label;
+  return t(toolOutcomeVisual[status].label);
 }
 
 export function StatusGlyph({ status, event }: { status: ToolEvent["status"]; event?: ToolEvent }) {

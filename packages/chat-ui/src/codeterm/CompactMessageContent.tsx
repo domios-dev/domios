@@ -3,7 +3,7 @@ import React from "react";
 import { useFullscreenViewer } from "../FullscreenOverlay";
 import { useParentMessageBounds } from "../BoundedMessageContent";
 import { usePersistedRowUiState } from "../chatRowUiState";
-import { hasTaskStrides, splitTaskStrides, userMessageAttachments, t } from "@codeterm/chat-core";
+import { hasTaskStrides, splitTaskStrides, userMessageAttachments, t, tp } from "@codeterm/chat-core";
 import type { MessageSegment } from "@codeterm/chat-core";
 import { LinkedText, type OpenPlan, type ResolvedChatPlanRef } from "./LinkedText";
 import { hasPlanRefs } from "./planRefs";
@@ -110,7 +110,7 @@ export function CompactMessageContent({ text, markdown = false, segments, fontSc
           className="mt-1 text-[11px] underline"
           style={{ color: "var(--ct-accent)" }}
         >
-          {expanded ? "Show less" : `Show ${proseLines - collapseAfter} more lines`}
+          {expanded ? t("Show less") : tp("Show {count} more line", "Show {count} more lines", proseLines - collapseAfter)}
         </button>
       )}
     </div>

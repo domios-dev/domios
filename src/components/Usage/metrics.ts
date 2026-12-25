@@ -32,7 +32,9 @@ export function visibleUsageMetrics(
 }
 
 export function usageMetricsAriaLabel(metrics: VisibleUsageMetric[]): string {
-  return `usage ${metrics.map((metric) => `${metric.key} ${Math.round(metric.pct)}%`).join(" ")}`.trim();
+  if (metrics.length === 0) return t("usage");
+  const parts = metrics.map((metric) => `${metric.label.toLowerCase()} ${Math.round(metric.pct)}%`).join(" ");
+  return t("usage {parts}", { parts });
 }
 
 export function unreportedBillingLabel(snapshot: Pick<UsageSnapshot, "billing_mode" | "limits_reported" | "session_pct" | "weekly_pct" | "spend_cents">): string | null {

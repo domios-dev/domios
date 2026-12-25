@@ -121,9 +121,9 @@ function HistoryGapRow({ message, options: { load, label } }: { message: ChatMes
       <span className="h-px flex-1" style={{ background: "var(--ct-border)" }} />
       <span className="text-center text-[11px]">
         {state === "failed"
-          ? "Earlier history could not be loaded."
+          ? t("Earlier history could not be loaded.")
           : state === "loading"
-            ? "Loading earlier history…"
+            ? t("Loading earlier history…")
             : message.content}
       </span>
       {load ? (
@@ -134,7 +134,7 @@ function HistoryGapRow({ message, options: { load, label } }: { message: ChatMes
           className="rounded px-2 py-0.5 text-[11px]"
           style={{ border: "1px solid var(--ct-border)", color: "var(--ct-fg)" }}
         >
-          {state === "failed" ? "Retry" : continuationLabel ?? "Load earlier messages"}
+          {state === "failed" ? t("Retry") : continuationLabel ?? t("Load earlier messages")}
         </button>
       ) : null}
       <span className="h-px flex-1" style={{ background: "var(--ct-border)" }} />

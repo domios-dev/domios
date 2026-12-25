@@ -456,7 +456,7 @@ export function CodeBlock({
               style={{ color: "var(--ct-muted-fg)" }}
             >
               <ChevronIcon expanded={expanded} />
-              <span>{expanded ? "Hide" : "Show all"}</span>
+              <span>{expanded ? t("Hide") : t("Show all")}</span>
             </button>
           )}
           <button
@@ -467,7 +467,7 @@ export function CodeBlock({
             className="ct-code-copy inline-flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors duration-150"
           >
             {copied ? <Check size={12} /> : <Copy size={12} />}
-            <span>{copied ? "Copied" : "Copy"}</span>
+            <span>{copied ? t("Copied") : t("Copy")}</span>
           </button>
 
         </div>

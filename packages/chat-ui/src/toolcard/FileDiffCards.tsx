@@ -229,7 +229,7 @@ function FileEditCard({ event, diff, initiallyExpanded, renderHunkActions, rawCo
         className="flex min-w-0 flex-1 items-center gap-2 text-left font-mono focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ct-accent)]"
       >
         <Glyph aria-hidden size={16} className="shrink-0" style={{ color: visual.color }} />
-        <span data-testid="file-diff-label" className="sr-only">{visual.label}</span>
+        <span data-testid="file-diff-label" className="sr-only">{t(visual.label)}</span>
         <span data-testid="file-diff-header" className="flex min-w-0 flex-1 items-baseline gap-2">
           <FloatingTooltip content={name} focusable={false} className="min-w-0 truncate" tooltipStyle={{ maxWidth: "min(28rem, calc(100vw - 24px))" }}>
             <span className="truncate" style={{ color: "var(--ct-fg)" }}>{diff.kind !== "add" && <span style={{ color: "var(--ct-muted-fg)" }}>{t("Edited")} </span>}{diff.kind === "add" && <span style={{ color: "var(--ct-muted-fg)" }}>{t("Created")} </span>}<FilePathLabel path={diff.path} />{diff.movePath && <> → <FilePathLabel path={diff.movePath} /></>}</span>
@@ -241,7 +241,7 @@ function FileEditCard({ event, diff, initiallyExpanded, renderHunkActions, rawCo
       {opener}
       {event.durationMs !== undefined && <span data-testid="file-diff-duration" aria-label={t("Duration {ms} milliseconds", { ms: event.durationMs })} title={t("{durationMs}ms", { durationMs: event.durationMs })} className="shrink-0 font-mono text-[10.5px]" style={{ color: "var(--ct-muted-fg)" }}>{toolDurationLabel(event.durationMs)}</span>}
       <span className="ct-tool-status-slot">
-        <span data-testid="file-diff-status" role="status" aria-label={outcome.label} className="ct-tool-status-icon flex size-4 shrink-0 items-center justify-center" style={{ color: outcome.color }}><OutcomeGlyph aria-hidden size={14} /></span>
+        <span data-testid="file-diff-status" role="status" aria-label={t(outcome.label)} className="ct-tool-status-icon flex size-4 shrink-0 items-center justify-center" style={{ color: outcome.color }}><OutcomeGlyph aria-hidden size={14} /></span>
         <ChatCardMenu label={t("Actions for {name}", { name })} items={[...readerItems, ...menu]} joinRow />
       </span>
       <CardChevron expanded={expanded} label={expanded ? t("Collapse diff for {name}", { name }) : t("Expand diff for {name}", { name })} onToggle={() => setExpanded(!expanded)} />

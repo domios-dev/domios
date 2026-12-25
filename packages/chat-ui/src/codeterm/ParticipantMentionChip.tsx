@@ -24,12 +24,12 @@ export function ParticipantMentionChip({ label, fullRef, state = "resolved", dis
   const title = loading ? t("Tab") : label;
   const kind = participant?.tabKind ?? "shell";
   const activity = !loading && !closed && kind === "agent" ? participant?.activity : undefined;
-  const status = activity === "waiting" ? "waiting for you" : activity === "error" ? "error" : activity === "working" ? "working" : undefined;
+  const status = activity === "waiting" ? t("waiting for you") : activity === "error" ? t("error") : activity === "working" ? t("working") : undefined;
   const description = loading ? t("loading tab") : closed ? t("closed tab") : kind === "agent"
     ? (participant?.providerName ? t("{provider} agent tab", { provider: participant.providerName }) : t("agent tab"))
     : kind === "browser" ? t("Browser tab") : kind === "surface" ? t("surface tab") : t("shell tab");
   const role = participant?.role ? participant.role[0].toUpperCase() + participant.role.slice(1) : undefined;
-  const tooltip = [title, closed ? "Closed" : loading ? "Loading" : role,
+  const tooltip = [title, closed ? t("Closed") : loading ? t("Loading") : role,
     !loading && !closed ? participant?.providerName : undefined,
     !loading && !closed ? participant?.peerName : undefined,
     !loading && !closed ? participant?.workspaceName : undefined, status].filter(Boolean).join(" · ");

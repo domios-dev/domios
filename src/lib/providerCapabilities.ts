@@ -23,6 +23,6 @@ export function capabilityBadge(snapshot:ProbeSnapshot | null | undefined):strin
   if (snapshot.status==="unavailable") return t("Provider capabilities unavailable ({reason})", { reason: snapshot.reason });
   const data=snapshot.data;
   return [data.account?.subscription_type,data.account?.api_provider,
-    data.current_permission_mode ? `Mode: ${data.current_permission_mode}` : null,
-    data.fast_mode_state ? `Fast mode: ${data.fast_mode_state}` : null].filter(Boolean).join(" · ") || t("Harness capabilities available");
+    data.current_permission_mode ? t("Mode: {mode}", { mode: data.current_permission_mode }) : null,
+    data.fast_mode_state ? t("Fast mode: {state}", { state: data.fast_mode_state }) : null].filter(Boolean).join(" · ") || t("Harness capabilities available");
 }

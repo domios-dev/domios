@@ -11,6 +11,7 @@ import { MachineGlyph } from "../shared/MachineGlyph";
 import { MachineFooter } from "./MachineFooter";
 import { MachineName } from "./MachineName";
 import { MACHINE_CARD_WIDTH } from "./webGraphLayout";
+import { t } from "../../i18n";
 import "./cloudMachines.css";
 
 export interface CloudMachineCardProps {
@@ -73,7 +74,7 @@ function CloudMachineCardComponent({
   return (
     <div
       role="group"
-      aria-label={`${machine.name}, cloud machine, ${view.listStatus}`}
+      aria-label={t("{name}, cloud machine, {status}", { name: machine.name, status: view.listStatus })}
       data-testid="cloud-machine-card"
       data-cloud-state={view.state}
       onClick={clickable ? onClick : undefined}
@@ -84,7 +85,7 @@ function CloudMachineCardComponent({
         <span
           role={clickable ? "button" : undefined}
           tabIndex={clickable ? 0 : undefined}
-          aria-label={clickable ? `Open ${machine.name}, cloud machine, ${view.listStatus}` : undefined}
+          aria-label={clickable ? t("Open {name}, cloud machine, {status}", { name: machine.name, status: view.listStatus }) : undefined}
           onKeyDown={
             clickable
               ? (event) => {

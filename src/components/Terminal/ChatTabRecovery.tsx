@@ -199,5 +199,5 @@ function StripFailureRecovery({ tabId, label }: { tabId: string; label: string }
   const restart = useRestartTab(tabId);
   const fresh = useStartNewSession(tabId);
   return <RecoveryNotice cause="runtime" severity="red" testId="agent-restart-recovery"
-    {...restartRecovery("Restart", { title: label, detail: "Your conversation is saved." }, restart, fresh)} />;
+    {...restartRecovery("Restart", { title: label, detail: t("Your conversation is saved.") }, restart, fresh)} />;
 }

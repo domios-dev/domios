@@ -57,7 +57,7 @@ export function SessionResumeRecovery({ tabId, reason, readOnly, tab: providedTa
   const neighborRefusal = neighborDetail ? describeNeighborWakeRefusal(neighborDetail) : null;
   const view = restartRecovery("Resume", {
     title: neighborRefusal?.title ?? t("This session didn't resume"),
-    detail: neighborRefusal?.cause ?? "The tab was asleep and its runtime closed.",
+    detail: neighborRefusal?.cause ?? t("The tab was asleep and its runtime closed."),
     details: reason,
   }, restart, fresh);
   if (neighborRefusal && tab?.neighbor_authority) {

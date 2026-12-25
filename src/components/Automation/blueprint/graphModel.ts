@@ -328,7 +328,7 @@ export function* buildBlueprintGraph(pipeline: PipelineView, expanded: Blueprint
     const add = (node: BlueprintGraphNode) => { nodes.push(node); local.set(node.id, node); order.push(node.key); };
     const control = (id: string, title: string, type: BlueprintNodeType, kind: BlueprintGraphNode["control"], icon: NodeIcon): BlueprintGraphNode => {
       const key = blueprintNodeKey(path, id);
-      return { key, id, type, icon, kindLabel: blueprintNodeKinds[type].label, title, body: null, inputs: [], outputs: [], callPath: path, scope, control: kind, routes: [], evidence: evidenceFor(key, kind) };
+      return { key, id, type, icon, kindLabel: t(blueprintNodeKinds[type].label), title, body: null, inputs: [], outputs: [], callPath: path, scope, control: kind, routes: [], evidence: evidenceFor(key, kind) };
     };
     const decisionIsDeterministic = (node: BlueprintIrNode) => node.model_classification === false || Boolean(node.matches);
 

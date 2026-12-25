@@ -84,8 +84,9 @@ export function ChangeBar({ additions, deletions }: { additions: number; deletio
 
 export function StatusGlyph({ kind }: { kind: RecordedFileChange["kind"] }) {
   const status = CHANGE_STATUS[kind];
-  return <span className="tab-panel__status" data-status={kind} title={status.label}>
-    <span aria-hidden>{status.glyph}</span><span className="sr-only">{status.label}</span>
+  const label = t(status.label);
+  return <span className="tab-panel__status" data-status={kind} title={label}>
+    <span aria-hidden>{status.glyph}</span><span className="sr-only">{label}</span>
   </span>;
 }
 

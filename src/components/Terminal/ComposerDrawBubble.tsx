@@ -6,6 +6,7 @@ import { capsuleSpans, type CapsuleRegistry, type CapsuleSpan, type ComposerCaps
 import { consumeRecentlyMarkedPath } from "./imageEditorStore";
 import { PenStrokeGlyph } from "./ImageMarkupGlyphs";
 import "./composerDrawBubble.css";
+import { t } from "../../i18n";
 
 export const DRAW_BUBBLE_LIFETIME_MS = 6000;
 
@@ -164,7 +165,7 @@ export function ComposerDrawBubble({
         className="ct-draw-bubble"
         data-testid="composer-draw-bubble"
         role="region"
-        aria-label={`Draw offer for ${offer.capsule.label}`}
+        aria-label={t("Draw offer for {label}", { label: offer.capsule.label })}
         onFocus={onPause}
         onBlur={(event) => {
           if (!event.currentTarget.contains(event.relatedTarget as Node | null)) onResume();
@@ -176,7 +177,7 @@ export function ComposerDrawBubble({
         <button
           type="button"
           className="ct-draw-bubble__action"
-          aria-label={`Draw on ${offer.capsule.label}`}
+          aria-label={t("Draw on {label}", { label: offer.capsule.label })}
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => {
             const capsule = offer.capsule;

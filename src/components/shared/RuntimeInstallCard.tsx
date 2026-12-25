@@ -59,7 +59,7 @@ export function RuntimeInstallCard({ icon, label, title, why, thing, installSupp
     </> : <>
       <div className="flex flex-col gap-1.5">
         <h3 className={`m-0 text-[15px] font-semibold ${view.kind === "failed" ? "text-[var(--ct-red)]" : "text-[var(--ct-fg)]"}`}>
-          {view.kind === "failed" ? `Could not install ${thing}` : title}
+          {view.kind === "failed" ? t("Could not install {thing}", { thing }) : title}
         </h3>
         <p className="m-0 text-[13px] leading-relaxed text-[var(--ct-muted-fg)] [text-wrap:pretty]">{view.kind === "failed" ? view.reason : why}</p>
       </div>

@@ -1,6 +1,6 @@
 import { createNoticePublisher } from "../../lib/notices";
 import type { RuntimeAskScope, RuntimeServiceTierSelection as ServiceTierSelection } from "../../../packages/plugin-sdk/src/agentRuntime";
-import { confirmedTabServiceTier, serviceTierLabel, tabServiceTierAvailability, tabMetaParts } from "../../lib/tabMetaLabel";
+import { confirmedTabServiceTier, effortDisplayLabel, serviceTierLabel, tabServiceTierAvailability, tabMetaParts } from "../../lib/tabMetaLabel";
 import { tierAfterModelChange } from "./serviceTierPickerModel";
 import { InlineErrorNotice } from "../shared/ErrorNotice";
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
@@ -23,7 +23,7 @@ import { runtimeAgentLabel } from "../../lib/tabProvider";
 import { findCatalogueModel } from "../../lib/agentModelName";
 import { selectRuntimeControl, setHostApprovals } from "../../lib/runtimeDeclaredControls";
 import { declaredAskScope, hostApprovalsChoice, hostFullAccessOverride, pickerSections, pickerDescriptor, type HostApprovalsValue } from "../../lib/pickerSettings";
-import { t } from "../../i18n";
+import { t, tp } from "../../i18n";
 import { PickerSettingSection } from "./PickerSettingSection";
 import {
   currentModelId,
@@ -229,14 +229,19 @@ export function StatusLineModelPicker({
   const afterTurn = Boolean(pendingSelection);
   const confirmedModelName = modelName;
   const tierLabel = serviceTierLabel(descriptor, currentServiceTier);
-  const selectionStatus = pendingSelection?.confirmation_pending ? "confirming" : afterTurn ? (restartBased ? "pending" : "after turn") : undefined;
-  const selectionTitle = pendingSelection?.confirmation_pending ? "Switch sent. Confirms when this turn ends." : null;
+  const selectionStatus = pendingSelection?.confirmation_pending ? t("confirming") : afterTurn ? (restartBased ? t("pending") : t("after turn")) : undefined;
+  const selectionTitle = pendingSelection?.confirmation_pending ? t("Switch sent. Confirms when this turn ends.") : null;
   // The logo names the agent; the agent's reported name and version live only in the tooltip, never in the label.
   const providerName = descriptor?.display_name ?? label.split(" · ")[0];
   const identity = account ? accountIdentity(account, providerName) : null;
-  const accountTitle = identity ? `Account: ${identity}` : null;
+  const accountTitle = identity ? t("Account: {identity}", { identity }) : null;
   const avatar = account && <AccountAvatar account={account} other size={16} />;
-  const labelParts = tabMetaParts(confirmedModelName || providerName, tierLabel, selection.effort, selectionStatus);
+  const labelParts = tabMetaParts(
+    confirmedModelName || providerName,
+    tierLabel,
+    effortDisplayLabel(selection.effort, { lowercase: true }),
+    selectionStatus,
+  );
   const displayedLabel = labelParts.join(" · ");
   // The name and its qualifiers stay separate spans so the composer can show "Name effort" with a quieter effort.
   const labelText = labelParts.length < 2 ? displayedLabel : <>
@@ -273,8 +278,10 @@ export function StatusLineModelPicker({
         className="ct-status-identity"
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label={triggerLabel ?? `Change model, currently ${displayedLabel}${identity ? `, account ${identity}` : ""}`}
-        title={["Change model", selectionTitle, visibleFallback?.detail, accountTitle].filter(Boolean).join("\n")}
+        aria-label={triggerLabel ?? (identity
+          ? t("Change model, currently {label}, account {identity}", { label: displayedLabel, identity })
+          : t("Change model, currently {label}", { label: displayedLabel }))}
+        title={[t("Change model"), selectionTitle, visibleFallback?.detail, accountTitle].filter(Boolean).join("\n")}
         data-testid="status-model-trigger"
         onClick={() => setOpen((value) => !value)}
       >
@@ -539,7 +546,7 @@ export function ModelPickerPopover({
         <button
           type="button"
           className="ct-model-picker__refresh"
-          aria-label={refreshUnavailable ? "Model refresh unavailable" : "Refresh models"}
+          aria-label={refreshUnavailable ? t("Model refresh unavailable") : t("Refresh models")}
           title={refreshUnavailable ? t("Model refresh is unavailable for session or profile choices.") : t("Refresh models")}
           disabled={refreshing || refreshUnavailable}
           onClick={() => void refresh()}
@@ -583,12 +590,12 @@ export function ModelPickerPopover({
         </div>
       )}
       <div className="ct-model-picker__list" onKeyDown={onListKeyDown}>
-        {groups.length === 0 && <p className="ct-model-picker__empty">{query.trim() ? `No model matches “${query.trim()}”.` : "Model catalogue is unavailable."}</p>}
+        {groups.length === 0 && <p className="ct-model-picker__empty">{query.trim() ? t("No model matches “{query}”.", { query: query.trim() }) : t("Model catalogue is unavailable.")}</p>}
         {groups.map((group, index) => {
           const collapsible = Boolean(group.label) && !searchOpen;
           const expanded = !collapsible || (expansion.get(group.label) ?? (groups.length === 1 || group === (currentGroup ?? groups[0])));
           const groupId = `${titleId}-group-${index}`;
-          const count = `${group.rows.length} ${group.rows.length === 1 ? "model" : "models"}`;
+          const count = tp("{count} model", "{count} models", group.rows.length);
           return (
             <div key={group.label}>
               {collapsible ? (
@@ -596,7 +603,9 @@ export function ModelPickerPopover({
                   data-model-group=""
                   expanded={expanded}
                   aria-controls={groupId}
-                  aria-label={`${group.label}, ${count}, ${expanded ? "expanded" : "collapsed"}`}
+                  aria-label={expanded
+                    ? t("{label}, {count}, expanded", { label: group.label, count })
+                    : t("{label}, {count}, collapsed", { label: group.label, count })}
                   onClick={() => setGroupExpanded(group.label, !expanded)}
                   onKeyDown={(event) => {
                     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
@@ -608,7 +617,7 @@ export function ModelPickerPopover({
                   {group.label}
                 </DropdownGroupLabel>
               ) : group.label && <div className="ct-menu-caption">{group.label}</div>}
-              <div id={groupId} role="listbox" aria-label={group.label || "Models"} hidden={!expanded}>
+              <div id={groupId} role="listbox" aria-label={group.label || t("Models")} hidden={!expanded}>
                 {expanded && group.rows.map((row) => {
                   const isCurrent = showCurrentModel && matchesModel({ id: row.id, display_name: row.label }, currentModel);
                   return (
@@ -616,7 +625,7 @@ export function ModelPickerPopover({
                     key={row.id}
                     role="option"
                     tabIndex={-1}
-                    aria-label={[row.label, row.badge, isCurrent ? "current" : null].filter(Boolean).join(", ")}
+                    aria-label={[row.label, row.badge, isCurrent ? t("current") : null].filter(Boolean).join(", ")}
                     aria-selected={row.current}
                     aria-disabled={row.unavailable || busy || undefined}
                     data-current={isCurrent || undefined}
@@ -656,7 +665,7 @@ export function ModelPickerPopover({
             writePickerShowAll(descriptor.id, next);
           }}
         >
-          {showAll ? "Show primary models" : "Show all models"}
+          {showAll ? t("Show primary models") : t("Show all models")}
         </button>
       )}
       {!immediate && <div role="separator" className="ct-menu-separator" />}

@@ -22,6 +22,7 @@ export function MachineVersion({ version, build, localVersion = appVersion(), sh
   const mismatch = version !== localVersion;
   return <span className="ml-auto flex shrink-0 items-center gap-1.5 whitespace-nowrap text-[11px] text-[var(--ct-muted-fg)]" title={build ? t("Build {build}", { build }) : undefined}>
     {mismatch && <span role="img" aria-label={t("This machine runs {version}", { version: localVersion })} title={t("This machine runs {version}", { version: localVersion })} className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--ct-yellow)]" />}
+    {/* i18n-ignore: product name and version */}
     <span>{showBuild && build ? t("Domios {version} · build {build}", { version, build }) : `Domios ${version}`}</span>
   </span>;
 }

@@ -44,7 +44,7 @@ export function GuideDirective({ sectionId }: { sectionId: string }) {
   const destination = section ?? navigation?.sections[0];
   const notice = section ? null : (
     <span data-testid="chat-guide-notice">
-      {navigation ? "Guide section unavailable. Open the first section." : "Guide navigation is unavailable in this view."}
+      {navigation ? t("Guide section unavailable. Open the first section.") : t("Guide navigation is unavailable in this view.")}
     </span>
   );
   return (

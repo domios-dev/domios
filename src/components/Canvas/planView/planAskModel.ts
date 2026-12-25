@@ -5,7 +5,6 @@ import { ownerName, ownerTabId } from "../owner";
 import { resolveCompanionTab } from "./companionResolver";
 
 import type { PlanAskReference } from "./planAskMapping";
-import { t } from "../../../i18n";
 
 export interface PlanAskReadyOwner {
   status: "ready";
@@ -130,9 +129,11 @@ export function composePlanAskMessage(reference: PlanAskReference, question: str
   };
   const document = reference.document === "spec" ? "Spec" : "Plan";
   return [
+    // i18n-ignore: agent prompt message
     `Question about ${document} text in plan ${reference.planId}, section ${reference.sectionId}:`,
     question,
     "",
+    // i18n-ignore: agent prompt message
     "Reference:",
     JSON.stringify(payload),
   ].join("\n");
@@ -144,7 +145,8 @@ export function composePlanReviewMessage(
   body: string,
   reviewId: string,
 ): string {
-  const label = action === "comment" ? t("Comment") : t("Request change");
+  // i18n-ignore: agent prompt message stays English
+  const label = action === "comment" ? "Comment" : "Request change";
   const payload = {
     review_id: reviewId,
     kind: "plan_review",
@@ -168,10 +170,13 @@ export function composePlanReviewMessage(
   };
   const document = reference.document === "spec" ? "Spec" : "Plan";
   return [
+    // i18n-ignore: agent prompt message
     `One-item plan review: ${label}`,
+    // i18n-ignore: agent prompt message
     `${document} section ${reference.sectionTitle} (${reference.sectionId}) in plan ${reference.planId}:`,
     body.trim(),
     "",
+    // i18n-ignore: agent prompt message
     "Review reference:",
     JSON.stringify(payload),
   ].join("\n");

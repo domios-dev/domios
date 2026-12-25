@@ -41,7 +41,7 @@ const NODE_FRAME = "ct-card flex flex-col gap-2 px-3.5 py-3 text-left";
 
 export function MachineReauthentication({ signingIn, onSignIn, onCancel }: { signingIn: boolean; onSignIn: () => void; onCancel?: () => void }) {
   return <div role="group" aria-label="Add this machine to your mesh" className="flex flex-col gap-2 px-3.5 py-2.5" onClick={(event) => event.stopPropagation()}>
-    <p role="status" className="m-0 text-[12px] text-[var(--ct-muted-fg)]">{REAUTH_REQUIRED_COPY}</p>
+    <p role="status" className="m-0 text-[12px] text-[var(--ct-muted-fg)]">{t(REAUTH_REQUIRED_COPY)}</p>
     <Button size="compact" variant="primary" onClick={onSignIn} loading={signingIn}>{signingIn ? t("Signing in…") : t("Rejoin mesh")}</Button>
     {onCancel && <Button size="compact" onClick={onCancel}>Cancel</Button>}
   </div>;
@@ -84,7 +84,7 @@ export function AccountMachineCard({ node, busy, now, actions, hint }: { node: A
   const seen = node.online || node.lastSeenAt === null ? null : formatAge(node.lastSeenAt * 1000, now);
   const identity = useMeshMachineIdentity(node.row.pairInstanceId, Boolean(node.row.pairInstanceId));
   return (
-    <section aria-label={machineLabel(node.name, identity, node.online ? "online" : node.status)} data-status={node.row.status}
+    <section aria-label={machineLabel(node.name, identity, node.online ? t("online") : node.status)} data-status={node.row.status}
       className={NODE_FRAME}
       style={{ width: MACHINE_CARD_WIDTH }}>
       {node.callout && <Callout callout={node.callout} onDismiss={() => actions.onDismiss(node.key)} />}
@@ -192,7 +192,7 @@ export function AccountStateCard({ card, signingIn, onSignIn, onCancel, onRetry 
       <Laptop size={15} className="shrink-0 text-[var(--ct-muted-fg)]" aria-hidden="true" />
       <span className="text-[14px] font-medium text-[var(--ct-fg)]">{card.listFailed ? t("Your machines could not be listed") : t("No other machines yet")}</span>
     </div>
-    <p role="status" className="m-0 text-[12px] text-[var(--ct-muted-fg)]">{card.listFailed ? t("The account service did not answer. Your connections are unchanged.") : EMPTY_ACCOUNT_COPY}</p>
+    <p role="status" className="m-0 text-[12px] text-[var(--ct-muted-fg)]">{card.listFailed ? t("The account service did not answer. Your connections are unchanged.") : t(EMPTY_ACCOUNT_COPY)}</p>
     {card.listFailed && <div><button type="button" onClick={onRetry} className={COMPACT_GHOST}><RefreshCw size={12} aria-hidden="true" /><span>Try again</span></button></div>}
   </section>;
 }

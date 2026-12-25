@@ -59,10 +59,10 @@ export function ChangeDetail({ tabId, file, currentFile, turns, path, cwd, displ
   const missingTurn = reveal?.tabId === tabId && file.turnIds.includes(reveal.messageId) && (reveal.outcome === "missing" || reveal.outcome === "no_chat");
   const content = view === "file"
     ? <ChangeFileView tabId={tabId} target={target} deleted={deleted} fullscreenRequest={fullscreenRequest} onDiff={() => changeView("diff")} />
-    : <ChangeFullscreen path={path} open={fullscreen} onClose={closeFullscreen}><section aria-label={`Recorded edits for ${file.path}`}>
+    : <ChangeFullscreen path={path} open={fullscreen} onClose={closeFullscreen}><section aria-label={t("Recorded edits for {path}", { path: file.path })}>
       <div className="tab-panel__summary">
         <StatusGlyph kind={file.kind} />
-        <span>{CHANGE_STATUS[file.kind].label}</span>
+        <span>{t(CHANGE_STATUS[file.kind].label)}</span>
         <CountPair additions={file.additions} deletions={file.deletions} />
         <ChangeBar additions={file.additions} deletions={file.deletions} />
         <span className="tab-panel__turns" role="group" aria-label="Source turns">

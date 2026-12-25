@@ -21,7 +21,7 @@ export function receiverOpenItem(receiver: unknown, label: string): DropdownMenu
       if (!location.installationId || !location.instanceId || !available) return;
       void openReceiver(location.installationId, location.instanceId).catch((failure: unknown) => publishNotice({
         kind: "toast", severity: "Error", id: `neighbor-location:${location.installationId}`,
-        title: t("Could not open concierge machine"), detail: failure instanceof Error ? failure.message : "Try again when the machine is online.",
+        title: t("Could not open concierge machine"), detail: failure instanceof Error ? failure.message : t("Try again when the machine is online."),
       }));
     },
   };

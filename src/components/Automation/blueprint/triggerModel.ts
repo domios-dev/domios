@@ -37,7 +37,19 @@ export function nodeTrigger(definition: BlueprintIrNode | BlueprintValue, emitte
   if (!emitter && fields.every === undefined) return undefined;
   const kind = valueText(fields.kind);
   const type = valueText(fields.type) ?? valueText(fields.uses);
-  const badge = cadence ? `every ${cadence}` : fields.every !== undefined ? "recurring" : type === "schedule" ? "scheduled" : kind ? `on ${kind}` : type === "input" ? "on input" : type === "webhook" ? "on webhook" : "on event";
+  const badge = cadence
+    ? t("every {cadence}", { cadence })
+    : fields.every !== undefined
+      ? t("recurring")
+      : type === "schedule"
+        ? t("scheduled")
+        : kind
+          ? t("on {kind}", { kind })
+          : type === "input"
+            ? t("on input")
+            : type === "webhook"
+              ? t("on webhook")
+              : t("on event");
   return { badge, label: t("Trigger: {badge}", { badge }), cadence, timeout: valueText(fields.timeout), runtime };
 }
 

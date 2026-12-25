@@ -1,4 +1,4 @@
-import { toolCommandLabel, type ToolEvent } from "@codeterm/chat-core";
+import { t, toolCommandLabel, type ToolEvent } from "@codeterm/chat-core";
 import type { ReactNode } from "react";
 import { ToolOutputContent } from "../ToolOutputContent";
 import { LinkifiedText } from "../MarkdownLink";
@@ -40,7 +40,7 @@ export function CommandCard({ event, expanded, onToggle, children, primaryConten
   const tail = status !== "pending" ? resultTail(event.result) : undefined;
   const preview = shellFileOperationPreview(event);
   const expandable = status === "pending" || Boolean(event.result) || Boolean(event.fileDiffs?.length) || toolCommandShape(event).kind !== "single";
-  return <ToolCardFrame event={event} expandable={expandable} minHeight={36} primaryContent={preview ? <>{primaryContent}{preview}</> : primaryContent} expanded={expanded} onToggle={onToggle} title={event.title || toolKindVisual[event.kind].label} summary={event.description || toolCommandLabel(event)} disclosureLabel="full command" tail={tail && <span data-testid="toolcard-result-tail" className="max-w-[34%] truncate font-mono text-[10px]" style={{ color: "var(--ct-muted-fg)" }}>→ <LinkifiedText text={tail} /></span>}>
+  return <ToolCardFrame event={event} expandable={expandable} minHeight={36} primaryContent={preview ? <>{primaryContent}{preview}</> : primaryContent} expanded={expanded} onToggle={onToggle} title={event.title || t(toolKindVisual[event.kind].label)} summary={event.description || toolCommandLabel(event)} disclosureLabel={t("full command")} tail={tail && <span data-testid="toolcard-result-tail" className="max-w-[34%] truncate font-mono text-[10px]" style={{ color: "var(--ct-muted-fg)" }}>→ <LinkifiedText text={tail} /></span>}>
     {children ?? <CommandOutputBody event={event} />}
   </ToolCardFrame>;
 }

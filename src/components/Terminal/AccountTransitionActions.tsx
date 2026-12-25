@@ -30,7 +30,7 @@ function AccountTransition({tab,displayName}:{tab:Tab;displayName:string}) {
     const reason = transition.reason ?? "";
     return <RecoveryNotice cause="account" severity="yellow" testId="account-transition"
       title={verification ? t("Couldn't try {target}", { target }) : t("Couldn't switch to {target}", { target })}
-      detail={transition.sourceAccountRestored ? `The conversation is back on ${transition.accountIdentity}.` : reason} details={reason} />;
+      detail={transition.sourceAccountRestored ? t("The conversation is back on {accountIdentity}.", { accountIdentity: transition.accountIdentity }) : reason} details={reason} />;
   }
   const limit=transition.cause==="limit";
   const supported=transition.continuation==="proven" && transition.turnId!=null;
@@ -57,7 +57,7 @@ function AccountTransition({tab,displayName}:{tab:Tab;displayName:string}) {
   };
   const failure=error ?? accounts.error;
   const exhausted=all?accounts.snapshot?.accounts.map(account=>`${account.name ?? account.identity ?? displayName}${account.resetsAtMs?` — ${new Date(account.resetsAtMs).toLocaleTimeString()}`:""}`).join("\n"):"";
-  return <RecoveryNotice cause="account" severity="yellow" testId="account-transition" title={title} detail={failure?"Couldn't switch accounts. Try again.":hint}
+  return <RecoveryNotice cause="account" severity="yellow" testId="account-transition" title={title} detail={failure ? t("Couldn't switch accounts. Try again.") : hint}
     details={[failure && String(failure),transition.reason,exhausted].filter(Boolean).join("\n")}
     primary={all || !next ? {label:limit?t("Add account"):t("Open accounts"),run:()=>{window.dispatchEvent(new CustomEvent("codeterm:open-panel",{detail:{panel:`settings:accounts:${tab.agent_type}`}}));}}
       : {label:supported?t("Continue on {nextIdentity}", { nextIdentity: nextIdentity ?? "" }):t("Start a new tab on {nextIdentity}", { nextIdentity: nextIdentity ?? "" }),loading:busy,disabled:locked,run:()=>{void act();}}}/>;

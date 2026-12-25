@@ -28,7 +28,7 @@ export function TabFailureNotice({ tab, failure, detail, workspaceId }: {
   const neighborRefusal = describeNeighborWakeRefusal(detail);
   const view = restartRecovery("Restart", {
     title: (neighborRefusal ? neighborRefusal.title : description?.cause.split(". ")[0] ?? described.title).replace(/\.$/, ""),
-    detail: neighborRefusal ? neighborRefusal.cause : "Your conversation is saved.",
+    detail: neighborRefusal ? neighborRefusal.cause : t("Your conversation is saved."),
     details: detail,
   }, restart, fresh);
   const actions: { primary?: RecoveryAction; secondary?: RecoveryAction } = readOnly || !failure.recovery ? {}
@@ -75,7 +75,7 @@ export function FolderRecoveryNotice({ tab, workspace, detail, missingPath, rest
   const secondary = !readOnly && restart ? { ...restart, label: t("Try again") } : undefined;
   return <>
     <RecoveryNotice cause="runtime" severity="red" rank={rank} testId="folder-recovery-notice" title={title}
-      detail={recovery.error != null ? "That folder couldn't be used. Choose another." : null}
+      detail={recovery.error != null ? t("That folder couldn't be used. Choose another.") : null}
       details={[detail, recovery.error != null ? String(recovery.error) : ""].filter(Boolean).join("\n\n")}
       busy={recovery.busy || Boolean(secondary?.loading)}
       primary={readOnly ? undefined : { label: t("Choose folder"), disabled: recovery.busy, run: () => { void recovery.chooseFolder(); } }}

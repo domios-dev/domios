@@ -1,6 +1,7 @@
 import { memo, useRef, type MutableRefObject } from "react";
 import { jumpTapAccepted } from "./chatJumpIntent";
 import { ChevronDown } from "lucide-react";
+import { t } from "../../i18n";
 
 interface Props {
   compact?: boolean;
@@ -16,11 +17,12 @@ export const ScrollToLatestButton = memo(function ScrollToLatestButton({
   compact = false,
   className = "",
   testId,
-  title = "Scroll to latest",
+  title,
   onClick,
   gestureOwned = false,
   userScrollingRef,
 }: Props) {
+  title = title ?? t("Scroll to latest");
   const beganIdle = useRef<boolean | null>(null);
   return (
     <button

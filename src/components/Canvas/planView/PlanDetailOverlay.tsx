@@ -177,7 +177,7 @@ export function PlanDetailOverlay({
       data-testid={tid("overlay")}
       role="dialog"
       aria-modal={isTask ? "false" : "true"}
-      aria-label={`${title} — detail`}
+      aria-label={t("{title} — detail", { title })}
       onKeyDown={onKeyDown}
       data-detail-mode={isTask ? "slide-over" : "document"}
       onMouseDown={(e) => { if (!isTask && e.target === e.currentTarget) onClose(); }}

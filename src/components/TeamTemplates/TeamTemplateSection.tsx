@@ -11,6 +11,7 @@ import { TemplateExportDialog } from "./TemplateExportDialog";
 import type { TeamTemplateChoice } from "./useTeamTemplateChoice";
 import { useTemplateViewFocus } from "./useTemplateViewFocus";
 import { LaterManagerRows, type PairRoleControls } from "./TemplateManagers";
+import { t } from "../../i18n";
 
 /** The Team panel of the session dialog: today's pair form under the default, or a chosen template's simple form. */
 export function TeamTemplateSection({ choice, defaultForm, ...form }: {
@@ -43,7 +44,7 @@ export function TeamTemplateSection({ choice, defaultForm, ...form }: {
         </div>;
   const blocked = choice.blocked;
   return <>
-    {blocked && view.kind !== "gallery" && <div role="alert" aria-label={`Can't start ${blocked.title}`} data-testid="template-blocked-start"
+    {blocked && view.kind !== "gallery" && <div role="alert" aria-label={t("Can't start {title}", { title: blocked.title })} data-testid="template-blocked-start"
       className="mb-3 rounded-lg border border-[var(--ct-red)] px-3 py-2 text-[12px]">
       <div className="font-medium">{blocked.title}</div>
       <div className="text-[var(--ct-red)]">{blocked.refusal.message}</div>

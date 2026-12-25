@@ -98,7 +98,7 @@ export function useTeamClose(close: ((teamId: string) => Promise<TeamCloseInvent
     notify({
       kind: "toast", tabId: null, workspaceId,
       title,
-      detail: [verificationUnavailable && outcome.kind !== "partial" ? "The close could not be verified. Retry to finish closing." : (outcome.kind === "partial" ? outcome.survivors : outcome.preserved).join("\n"), closeFailure instanceof Error ? closeFailure.message : closeFailure == null ? "" : String(closeFailure)].filter(Boolean).join("\n"),
+      detail: [verificationUnavailable && outcome.kind !== "partial" ? t("The close could not be verified. Retry to finish closing.") : (outcome.kind === "partial" ? outcome.survivors : outcome.preserved).join("\n"), closeFailure instanceof Error ? closeFailure.message : closeFailure == null ? "" : String(closeFailure)].filter(Boolean).join("\n"),
       severity: retry || closeFailed ? "Error" : "Info",
       ...(retry ? { actions: [{ label: t("Retry"), run: () => run(teamId, workspaceId, () => { }) }] } : {}),
     });

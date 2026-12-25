@@ -1,17 +1,17 @@
-import { msg } from "../i18n";
+import { msg, t } from "../i18n";
 import { blendColor, hslToRgb, parseHex, rgbToHsl } from "./colors";
 import { contrastRatio } from "./themeCss";
 
 export const MACHINE_KINDS = {
-  laptop: { label: msg("Laptop"), word: "laptop" },
-  desktop: { label: msg("Desktop PC"), word: "desktop PC" },
-  server: { label: msg("Server"), word: "server" },
+  laptop: { label: msg("Laptop"), word: msg("laptop") },
+  desktop: { label: msg("Desktop PC"), word: msg("desktop PC") },
+  server: { label: msg("Server"), word: msg("server") },
   // i18n-ignore: proper hardware brand name
   mac: { label: "Mac", word: "Mac" },
-  phone: { label: msg("Phone or tablet"), word: "phone or tablet" },
-  vm: { label: msg("Virtual machine"), word: "virtual machine" },
-  small: { label: msg("Small device"), word: "small device" },
-  other: { label: msg("Other"), word: "machine" },
+  phone: { label: msg("Phone or tablet"), word: msg("phone or tablet") },
+  vm: { label: msg("Virtual machine"), word: msg("virtual machine") },
+  small: { label: msg("Small device"), word: msg("small device") },
+  other: { label: msg("Other"), word: msg("machine") },
 } as const;
 
 export type MachineKind = keyof typeof MACHINE_KINDS;
@@ -38,7 +38,7 @@ export function cleanMachineName(name?: string | null, peerId?: string | null): 
 }
 
 export function machineLabel(name: string, identity?: MachineIdentity | null, status?: string): string {
-  return [cleanMachineName(name) ?? "Machine", MACHINE_KINDS[machineKind(identity?.kind)].word, status].filter(Boolean).join(", ");
+  return [cleanMachineName(name) ?? t("Machine"), t(MACHINE_KINDS[machineKind(identity?.kind)].word), status].filter(Boolean).join(", ");
 }
 
 const presetThemeNames = new Map([

@@ -14,7 +14,8 @@ type TemplatePreview = import("../../lib/transport/teamTemplates").TemplatePrevi
 type TemplateInputField = import("../../../gen/TemplateInputField").TemplateInputField;
 
 function inputLabel(field: TemplateInputField): string {
-  return `${inputFieldLabel(field.key)}${field.required ? "" : " · optional"}`;
+  const base = inputFieldLabel(field.key);
+  return field.required ? base : t("{label} · optional", { label: base });
 }
 
 function InputField({ field, value, onChange }: { field: TemplateInputField; value: string; onChange: (value: string) => void }) {

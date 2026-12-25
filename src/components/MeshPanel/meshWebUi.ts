@@ -51,7 +51,7 @@ export function deriveWebUiView(
       canDisable: false,
       operatorBootstrap: false,
       bootstrapCommand: null,
-      detail: loading ? null : "Web access status is unavailable.",
+      detail: loading ? null : t("Web access status is unavailable."),
     };
   }
 
@@ -84,8 +84,8 @@ export function deriveWebUiView(
         canSetup: true,
         canRepair: false,
         detail: snapshot.bootstrap_command
-          ? `Operator bootstrap needed: ${snapshot.bootstrap_command}`
-          : "Operator bootstrap needed before Serve can bind the HTTPS port.",
+          ? t("Operator bootstrap needed: {command}", { command: snapshot.bootstrap_command })
+          : t("Operator bootstrap needed before Serve can bind the HTTPS port."),
       };
     case "setup_required":
       return {
@@ -95,8 +95,8 @@ export function deriveWebUiView(
         canSetup: true,
         canRepair: false,
         detail: snapshot.binary.installed
-          ? "Tailscale Serve isn't configured for this daemon yet."
-          : "Install Tailscale to publish a clean HTTPS link.",
+          ? t("Tailscale Serve isn't configured for this daemon yet.")
+          : t("Install Tailscale to publish a clean HTTPS link."),
       };
     case "conflict":
       return {
@@ -107,7 +107,7 @@ export function deriveWebUiView(
         canRepair: true,
         detail:
           snapshot.conflict ??
-          "Another Serve route already occupies the HTTPS port.",
+          t("Another Serve route already occupies the HTTPS port."),
       };
     case "unhealthy":
       return {
@@ -119,8 +119,8 @@ export function deriveWebUiView(
         detail:
           snapshot.health.error ??
           (snapshot.health.status
-            ? `Web UI health check returned ${snapshot.health.status}.`
-            : "The published URL is not responding."),
+            ? t("Web UI health check returned {status}.", { status: snapshot.health.status })
+            : t("The published URL is not responding.")),
       };
     default:
       return {
@@ -129,7 +129,7 @@ export function deriveWebUiView(
         tone: "neutral",
         canSetup: false,
         canRepair: true,
-        detail: "Unrecognized web access state.",
+        detail: t("Unrecognized web access state."),
       };
   }
 }

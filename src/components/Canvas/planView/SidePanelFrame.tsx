@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, type HTMLAttributes, type ReactNode, type R
 import { X } from "lucide-react";
 import { BackPill } from "../../shared/BackPill";
 import type { PresenceState } from "../usePresence";
+import { t } from "../../../i18n";
 
 export function SidePanelFrame({
   panelRef,
@@ -54,7 +55,7 @@ export function SidePanelFrame({
   }}>
     <header className="plan-side-panel__header">{title}{actions}
       {onBack ? <BackPill label={backLabel} testId="plan-side-panel-back" onBack={onBack} /> : null}
-      <button type="button" data-testid={closeTestId ?? "plan-side-panel-close"} aria-label={closeLabel ?? `Close ${label}`} title="Close (Esc)" className="plan-side-panel__action" onClick={onClose}><X size={15} aria-hidden /></button>
+      <button type="button" data-testid={closeTestId ?? "plan-side-panel-close"} aria-label={closeLabel ?? t("Close {label}", { label })} title="Close (Esc)" className="plan-side-panel__action" onClick={onClose}><X size={15} aria-hidden /></button>
     </header>
     {toolbar}
     <div key={contentKey} data-testid="plan-side-panel-body" data-replaced={replaced ? "" : undefined} className={bodyClass} onScroll={onBodyScroll}>{children}</div>

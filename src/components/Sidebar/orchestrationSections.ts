@@ -11,7 +11,7 @@ import {
   roleKind,
   roleKindLabel,
 } from "../../lib/roleKind";
-import { t, msg } from "../../i18n";
+import { t, tp, msg } from "../../i18n";
 
 /** The two sibling sections inside an orchestration group. Managers are the
  *  Orchestrator's delegated leadership (Planner, Watcher);
@@ -50,7 +50,7 @@ export function roleBadgeLabel(
 ): string | null {
   if (!tab) return null;
   const kind = roleKind(tab);
-  return tab.role === "Manager" && kind ? kind.toUpperCase() : null;
+  return tab.role === "Manager" && kind ? (builtinRoleLabel(kind) ?? kind).toUpperCase() : null;
 }
 
 /** Role shield on tab line 2: a Team-registered label, then leadership kinds and named Worker kinds. */
@@ -63,8 +63,9 @@ export function roleShieldLabel(
   if (kind === GENERAL_AGENT_KIND) return t("General Agent");
   const registered = tab.role_label?.trim();
   if (registered) return roleDisplayLabel(kind, registered);
-  if (!builtinRoleLabel(kind)) return roleDisplayLabel(kind);
-  if (tab.role === "Manager") return kind.toUpperCase();
+  const builtin = builtinRoleLabel(kind);
+  if (!builtin) return roleDisplayLabel(kind);
+  if (tab.role === "Manager") return builtin.toUpperCase();
   return kind === QA_KIND || kind === RELEASE_MANAGER_KIND || kind === REVIEWER_KIND
     ? roleKindLabel(tab)?.toUpperCase() ?? null
     : null;
@@ -121,16 +122,12 @@ export function countBySection(
   return { managers, workers };
 }
 
-function plural(n: number, singular: string): string {
-  return `${n} ${singular}${n === 1 ? "" : "s"}`;
-}
-
 /** Human summary for the group-close dialog: "1 manager, 3 workers". Omits a
  *  zero section so a worker-only group reads "3 workers", not "0 managers, …". */
 export function summarizeGroupClose(counts: GroupSectionCounts): string {
   const parts: string[] = [];
-  if (counts.managers > 0) parts.push(plural(counts.managers, "manager"));
-  if (counts.workers > 0) parts.push(plural(counts.workers, "worker"));
+  if (counts.managers > 0) parts.push(tp("{count} manager", "{count} managers", counts.managers));
+  if (counts.workers > 0) parts.push(tp("{count} worker", "{count} workers", counts.workers));
   return parts.join(", ");
 }
 
@@ -150,7 +147,7 @@ export function shouldShowSectionHeader(
  *  orchestrator row rather than a sentence. Never renders a zero section. */
 export function summarizeGroupCounts(counts: GroupSectionCounts): string {
   const parts: string[] = [];
-  if (counts.managers > 0) parts.push(plural(counts.managers, "manager"));
-  if (counts.workers > 0) parts.push(plural(counts.workers, "worker"));
+  if (counts.managers > 0) parts.push(tp("{count} manager", "{count} managers", counts.managers));
+  if (counts.workers > 0) parts.push(tp("{count} worker", "{count} workers", counts.workers));
   return parts.join(" · ");
 }

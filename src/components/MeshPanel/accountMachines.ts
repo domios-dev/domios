@@ -54,11 +54,11 @@ export interface MyMachinesInput {
 export function myMachinesView({ account, snapshot, listFailure = null, now }: MyMachinesInput): MyMachinesView {
   if (account === "pending") return { kind: "loading" };
   const notes: string[] = [];
-  if (snapshot?.cleanup === "pending") notes.push("Address cleanup is pending: endpoint withdrawal is unconfirmed.");
-  if (snapshot?.registry?.cursor) notes.push("Showing part of your account's machines. Refresh to load more.");
+  if (snapshot?.cleanup === "pending") notes.push(t("Address cleanup is pending: endpoint withdrawal is unconfirmed."));
+  if (snapshot?.registry?.cursor) notes.push(t("Showing part of your account's machines. Refresh to load more."));
   if (account === "signed_out") {
     const blocked = snapshot?.traffic === "blocked_signed_out";
-    return { kind: "sign_in", headline: blocked ? SIGNED_OUT_COPY : SIGN_IN_COPY, blocked, saved: [], notes };
+    return { kind: "sign_in", headline: blocked ? t(SIGNED_OUT_COPY) : t(SIGN_IN_COPY), blocked, saved: [], notes };
   }
   if (!snapshot) return { kind: "loading" };
   const locked = snapshot.traffic === "plan_limit_locked";
@@ -81,16 +81,16 @@ export function myMachinesView({ account, snapshot, listFailure = null, now }: M
     return machineLimit ? { ...result, controls: { ...result.controls, plans: true } } : result;
   });
   if (refusal && !snapshot.publication_failure) notes.push(enrollmentRetryMessage(snapshot, now) ?? failureMessage(refusal, DEV_BUILD, snapshot.retry_at ?? undefined, true));
-  if (snapshot.publication_failure) notes.push(`Mesh address: ${failureMessage(snapshot.publication_failure, DEV_BUILD, snapshot.retry_at ?? undefined, true)}`);
+  if (snapshot.publication_failure) notes.push(t("Mesh address: {message}", { message: failureMessage(snapshot.publication_failure, DEV_BUILD, snapshot.retry_at ?? undefined, true) }));
   const failure = listFailure ?? snapshot.registry_failure;
-  if (failure) notes.push(`${snapshot.registry ? "Showing the last account list. " : ""}${failureMessage(failure)}`);
+  if (failure) notes.push(snapshot.registry ? t("Showing the last account list. {message}", { message: failureMessage(failure) }) : failureMessage(failure));
   const own = snapshot.self;
   const ownRow = unique.get(selfId);
   return {
     kind: "account", machineLimit, selfSameNameOthers, registrySelfName: labels.get(selfId),
     removed: ownRow?.active === false,
     reauthRequired: snapshot.enrollment === "refused" && ["reauth_required", "generation_mismatch", "key_conflict", "revoked"].includes(refusal?.reason ?? ""),
-    self: own ? { readOnly: !usable, planLimited: locked, name: labels.get(selfId) ?? cleanMachineName(ownRow?.display_name ?? own.display_name) ?? "This machine", installationId: own.installation_id,
+    self: own ? { readOnly: !usable, planLimited: locked, name: labels.get(selfId) ?? cleanMachineName(ownRow?.display_name ?? own.display_name) ?? t("This machine"), installationId: own.installation_id,
       metadataRevision: ownRow?.metadata_revision ?? own.metadata_revision, displayName: ownRow?.display_name ?? own.display_name, sameNameOthers: selfSameNameOthers } : null,
     machines, saved: [], notes,
   };
@@ -107,25 +107,25 @@ function machineLastSeenAt(row: AccountMachineRow, now: number): number | null {
 }
 
 function machineRow(row: AccountMachineRow, pair: LocalPairFact | null, now: number, usable: boolean, phase?: ConnectionPhase, label?: string): MachineRowView {
-  const name = label ?? cleanMachineName(row.display_name) ?? "Unnamed machine";
+  const name = label ?? cleanMachineName(row.display_name) ?? t("Unnamed machine");
   const target: MeshTarget = { installation_id: row.installation_id, key_id: row.key_id, key_generation: row.key_generation, slot_revision: row.slot_revision };
   const base = { key: row.installation_id, name, displayName: row.display_name, transport: row.endpoint?.transport, online: pair?.online ?? null,
     target: usable ? target : null, pairInstanceId: pair?.instance_id ?? null, lastSeenAt: machineLastSeenAt(row, now), admittedAt: row.admitted_at,
     canSignOut: usable && row.presence !== "signed_out", controls: { revoke: usable && row.active ? target : null } };
-  if (!row.active || row.eligibility === "revoked") return { ...base, status: "revoked", detail: "Removed from your mesh", online: false };
-  if (row.presence === "signed_out") return { ...base, status: "signed_out", detail: `Sign in on ${name}`, online: false };
-  if (row.eligibility === "mesh-allowance") return { ...base, status: "over_limit", detail: "Outside your plan's machine limit" };
-  if (row.eligibility === "verification-unavailable") return { ...base, status: "unverified", detail: "Account verification is unavailable" };
-  if (!usable) return { ...base, status: "blocked", detail: "Mesh is blocked on this machine" };
-  if (row.membership_expires_at !== null && row.membership_expires_at <= now) return { ...base, status: "expired", detail: `Membership expired — open Domios on ${name} to renew`, online: false };
+  if (!row.active || row.eligibility === "revoked") return { ...base, status: "revoked", detail: t("Removed from your mesh"), online: false };
+  if (row.presence === "signed_out") return { ...base, status: "signed_out", detail: t("Sign in on {name}", { name }), online: false };
+  if (row.eligibility === "mesh-allowance") return { ...base, status: "over_limit", detail: t("Outside your plan's machine limit") };
+  if (row.eligibility === "verification-unavailable") return { ...base, status: "unverified", detail: t("Account verification is unavailable") };
+  if (!usable) return { ...base, status: "blocked", detail: t("Mesh is blocked on this machine") };
+  if (row.membership_expires_at !== null && row.membership_expires_at <= now) return { ...base, status: "expired", detail: t("Membership expired — open Domios on {name} to renew", { name }), online: false };
   if (phase === "auth_refused" || phase === "membership_expired" || phase === "peer_needs_update") return { ...base, status: phase, detail: connectionPresentation(phase).label, online: false };
-  if (pair?.online) return { ...base, status: "linked", detail: "Connected" };
+  if (pair?.online) return { ...base, status: "linked", detail: t("Connected") };
   const progress = connectionPresentation(phase);
   if (progress.connecting) return { ...base, status: "linking", detail: progress.label, online: false, connecting: true };
   if (phase === "failed" || phase === "retrying") return { ...base, status: "unreachable", detail: progress.label, online: false };
-  if (!row.endpoint) return { ...base, status: "endpoint_missing", detail: `Open Domios on ${name} to publish its endpoint`, online: false };
-  if (row.endpoint.expires_at <= now) return { ...base, status: "endpoint_stale", detail: "Stale endpoint — this installation may be offline", online: false };
-  return { ...base, status: pair ? "unreachable" : "waiting", detail: pair ? "Unreachable" : "Waiting for a connection attempt", online: false };
+  if (!row.endpoint) return { ...base, status: "endpoint_missing", detail: t("Open Domios on {name} to publish its endpoint", { name }), online: false };
+  if (row.endpoint.expires_at <= now) return { ...base, status: "endpoint_stale", detail: t("Stale endpoint — this installation may be offline"), online: false };
+  return { ...base, status: pair ? "unreachable" : "waiting", detail: pair ? t("Unreachable") : t("Waiting for a connection attempt"), online: false };
 }
 
 export function accountPresence(kind: "pending" | "signed_out" | "signed_in" | "error"): AccountPresence {
@@ -167,11 +167,11 @@ export function failureMessage(failure: AccountMeshFailure, devBuild = DEV_BUILD
     case "peer-needs-update": return t("Update Domios on that machine to connect.");
     case "peer-unreachable": return t("That machine could not be reached. Both machines must be online.");
     case "handshake-failed": return t("The machines could not complete an authorized handshake.");
-    case "signed-out": return SIGNED_OUT_COPY;
+    case "signed-out": return t(SIGNED_OUT_COPY);
     case "revoked": return t("This machine was removed from your mesh. Rejoin mesh.");
     case "cancelled": return t("The account changed before the request finished. Try again.");
-    case "plan_limit_locked": return PLAN_LOCKED_COPY;
-    case "reauth_required": return REAUTH_REQUIRED_COPY;
+    case "plan_limit_locked": return t(PLAN_LOCKED_COPY);
+    case "reauth_required": return t(REAUTH_REQUIRED_COPY);
     case "verification-unavailable": return t("Machine membership could not be verified right now. Try again later.");
     case "unauthenticated":
     case "app-check": return t("The account session could not be verified. Retrying automatically.");

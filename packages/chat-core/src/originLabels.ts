@@ -1,10 +1,12 @@
-import { msg } from "./i18n";
+import { msg, t } from "./i18n";
 export const SYSTEM_ORIGIN_LABEL = msg("System");
 
 export function systemOriginLabel(context?: string): string {
   const label = context?.trim();
-  if (!label || label.toLowerCase() === SYSTEM_ORIGIN_LABEL.toLowerCase()) {
-    return SYSTEM_ORIGIN_LABEL;
+  const translated = t(SYSTEM_ORIGIN_LABEL);
+  // i18n-ignore: compare against neutral origin key
+  if (!label || label.toLowerCase() === SYSTEM_ORIGIN_LABEL.toLowerCase() || label.toLowerCase() === translated.toLowerCase()) {
+    return translated;
   }
-  return `${SYSTEM_ORIGIN_LABEL} · ${label}`;
+  return `${translated} · ${label}`;
 }

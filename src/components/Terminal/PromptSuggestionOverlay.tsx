@@ -48,6 +48,7 @@ export function PromptSuggestionOverlay({
           onClick={onAccept}
         >
           <span className="ct-prompt-suggestion__chip">
+            {/* i18n-ignore: keyboard key name */}
             {coarsePointer ? t("Use") : "Tab"}
           </span>
         </button>

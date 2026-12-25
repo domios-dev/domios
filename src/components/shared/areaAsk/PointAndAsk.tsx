@@ -1,5 +1,6 @@
 import { Heading, Image, Link, MousePointerClick, TextCursorInput, Type, type LucideIcon } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { t } from "../../../i18n";
 import { useTouchOptimizedUi } from "../../../hooks/useTouchOptimizedUi";
 import { classifyComposerDevice, composerEnterIntent } from "../../Terminal/composerKeyboard";
 import { beginComposition, createCompositionGate, endComposition, isImeKeyEvent } from "../../Terminal/composerComposition";
@@ -62,7 +63,7 @@ function SubjectHeader({ subject, describedId }: { subject: AskSubject; describe
   if (subject.kind === "area") {
     return (
       <>
-        {subject.image && <AttachmentChip path={SNIP_IMAGE_LABEL} label={SNIP_IMAGE_LABEL} thumbnail={subject.image.thumbnail} onRemove={subject.onRemoveImage} />}
+        {subject.image && <AttachmentChip path={t(SNIP_IMAGE_LABEL)} label={t(SNIP_IMAGE_LABEL)} thumbnail={subject.image.thumbnail} onRemove={subject.onRemoveImage} />}
         <span id={describedId} className="ct-surface-ask__context" title={subject.context}>{subject.context}</span>
       </>
     );
@@ -182,7 +183,7 @@ export function PointAndAsk({
     <div
       ref={dialogRef}
       role="dialog"
-      aria-label={subject.kind === "element" ? askDialogLabel(subject.card) : SNIP_DIALOG_LABEL}
+      aria-label={subject.kind === "element" ? askDialogLabel(subject.card) : t(SNIP_DIALOG_LABEL)}
       aria-describedby={description ? pathId : undefined}
       aria-busy={busy || undefined}
       data-sending={busy ? "true" : undefined}

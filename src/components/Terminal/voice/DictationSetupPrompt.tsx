@@ -91,7 +91,7 @@ const UNCONFIRMED_RECEIPT_MESSAGE =
 
 function classifySendResult(result: unknown): HandoffOutcome {
   if (!result || typeof result !== "object" || Array.isArray(result)) {
-    return { status: "uncertain", message: UNCONFIRMED_RECEIPT_MESSAGE };
+    return { status: "uncertain", message: t(UNCONFIRMED_RECEIPT_MESSAGE) };
   }
   const receipt = result as Partial<ChatSendResult> & { state?: unknown; error?: unknown };
   const detail = typeof receipt.error === "string" ? receipt.error.trim() : "";
@@ -99,7 +99,7 @@ function classifySendResult(result: unknown): HandoffOutcome {
     return { status: "accepted" };
   }
   if (receipt.state === "failed") {
-    throw new Error(detail || "Could not deliver the setup request to General.");
+    throw new Error(detail || t("Could not deliver the setup request to General."));
   }
   if (receipt.state === "submit_unconfirmed") {
     return {
@@ -109,7 +109,7 @@ function classifySendResult(result: unknown): HandoffOutcome {
         : t("Setup delivery to General is unconfirmed; it may have reached General. Check General before retrying."),
     };
   }
-  return { status: "uncertain", message: UNCONFIRMED_RECEIPT_MESSAGE };
+  return { status: "uncertain", message: t(UNCONFIRMED_RECEIPT_MESSAGE) };
 }
 
 function requestGeneralSetup(authority: GeneralAuthority): InFlightHandoff {

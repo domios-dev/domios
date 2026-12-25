@@ -85,8 +85,8 @@ export function cloudUsageMeterView(
 
   const contextLabel =
     purchasedRemaining === 0 && allowance > 0
-      ? `left of ${formatCreditHours(allowance)} this month`
-      : "left";
+      ? t("left of {allowance} this month", { allowance: formatCreditHours(allowance) })
+      : t("left");
 
   const usedRatio = totalPool > 0 ? used / totalPool : 0;
   const exhausted = remaining <= 0 && (Boolean(usage.warnings?.exhausted_at) || allowance > 0 || used > 0 || purchased > 0);

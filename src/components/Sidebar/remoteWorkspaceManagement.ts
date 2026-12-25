@@ -287,7 +287,7 @@ export function remoteWorkspaceCloseOutcomeNotice(
   result: Exclude<RemoteWorkspaceCloseResult, { kind: "none" }>,
 ): Notice {
   const target = result.target;
-  const targetLabel = `${target.workspaceName} on ${target.machineName}`;
+  const targetLabel = t("{workspace} on {machine}", { workspace: target.workspaceName, machine: target.machineName });
   const workspaceRefusal = (message: string, cause: string, raw: string) =>
     JSON.stringify({ code: "workspace_close_refused", message: peerRefusalReason(message), cause, raw });
   const notification = result.kind === "closed"

@@ -130,14 +130,14 @@ export function describeModelFallback(
   }
   const requestedLabel = declaredModelLabel(descriptor, requestedModel);
   const actualLabel = declaredModelLabel(descriptor, actualModel);
-  const providerLabel = descriptor?.display_name?.trim() || "Provider";
+  const providerLabel = descriptor?.display_name?.trim() || t("Provider");
   const rawReason = (mismatch?.reason ?? fallback?.reason ?? "").trim();
   const genericMismatch = !rawReason || rawReason === "runtime_session_model_mismatch";
-  const reason = genericMismatch ? `requested ${requestedLabel}` : rawReason;
+  const reason = genericMismatch ? t("requested {requestedLabel}", { requestedLabel }) : rawReason;
   const summary = t("{providerLabel} switched to {actualLabel}: {reason}", { providerLabel, actualLabel, reason });
   const detail = genericMismatch
-    ? `${providerLabel} ran ${actualLabel} instead of requested ${requestedLabel}.`
-    : `${providerLabel} switched from ${requestedLabel} to ${actualLabel}: ${rawReason}`;
+    ? t("{providerLabel} ran {actualLabel} instead of requested {requestedLabel}.", { providerLabel, actualLabel, requestedLabel })
+    : t("{providerLabel} switched from {requestedLabel} to {actualLabel}: {rawReason}", { providerLabel, requestedLabel, actualLabel, rawReason });
   return { requestedModel, actualModel, requestedLabel, actualLabel, reason, summary, detail };
 }
 

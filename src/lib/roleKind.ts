@@ -82,7 +82,9 @@ export function isGeneralAgent(tab: RoleCarrier | null | undefined): boolean {
 export function roleKindLabel(tab: RoleCarrier | null | undefined): string | null {
   const kind = roleKind(tab);
   if (kind === null) return null;
-  return tab?.role_label?.trim() || builtinRoleLabel(kind) || structuralLabel(tab?.role ?? null);
+  const declared = tab?.role_label?.trim();
+  if (declared) return roleDisplayLabel(kind, declared);
+  return builtinRoleLabel(kind) || structuralLabel(tab?.role ?? null);
 }
 
 /** The host name of a built-in kind, such as a manager slot; any other key reads in sentence case. */
@@ -119,5 +121,7 @@ export function roleDisplayLabel(key: string | null | undefined, label?: string 
 }
 
 function structuralLabel(role: AgentRole | null): string | null {
+  if (role === "Manager") return t("Manager");
+  if (role === "Worker") return t("Worker");
   return role;
 }

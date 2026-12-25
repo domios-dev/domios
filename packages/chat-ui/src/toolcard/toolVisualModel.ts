@@ -110,5 +110,5 @@ export function toolVisualForOutcome(visual: ToolKindVisual, status: ToolEvent["
 export function toolStepVisual(event: ToolEvent): ToolKindVisual {
   const kind = toolEventVisual(event);
   const outcome = toolOutcomeVisual[event.status];
-  return { ...(event.status === "success" ? kind : outcome), label: `${kind.label}, ${outcome.label}` };
+  return { ...(event.status === "success" ? kind : outcome), label: `${t(kind.label)}, ${t(outcome.label)}` };
 }

@@ -49,7 +49,7 @@ const FALLBACK_STACK = "No stack trace was available.";
 
 function crashDetails(error: Error): { message: string; stack: string } {
   const rawMessage = error.message.trim();
-  const message = rawMessage || FALLBACK_ERROR_MESSAGE;
+  const message = rawMessage || t(FALLBACK_ERROR_MESSAGE);
   const stack = error.stack?.trimEnd() ?? "";
   if (!stack.trim()) return { message, stack: FALLBACK_STACK };
 

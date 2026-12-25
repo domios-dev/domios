@@ -1,4 +1,4 @@
-import { t } from "../../i18n";
+import { t, tp } from "../../i18n";
 /** Pure frontend projection model for cloud machine storage usage, retention tiers,
  * idle hot cost, cold archival inclusion, owner-confirmed volume upgrades, and local disk-full alerts.
  * Keeps usage views and the cloud meter in strict agreement with `CloudUsageReply.storage`. */
@@ -172,12 +172,12 @@ export function projectCloudStorageMeter(
       : null;
     const retentionDeadlineAt = m.tier === "hot" ? (m.hot_until_at ?? null) : (m.purge_at ?? null);
     const retentionDeadlineLabel = m.tier === "hot" && m.hot_until_at
-      ? "Moves to cold archive"
+      ? t("Moves to cold archive")
       : (m.tier === "cold" || m.tier === "recoverable_deleted") && m.purge_at
-        ? "Timed purge"
+        ? t("Timed purge")
         : null;
     const residualSnapshotNotice = m.snapshot_residual?.erasure_state === "bounded_provider_expiry"
-      ? `${m.snapshot_residual.snapshots_remaining} provider snapshot(s) expire automatically by provider retention window`
+      ? tp("{count} provider snapshot expires automatically by provider retention window", "{count} provider snapshots expire automatically by provider retention window", m.snapshot_residual.snapshots_remaining)
       : null;
 
     return {

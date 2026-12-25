@@ -124,12 +124,12 @@ export function WorkspaceCloseConfirmDialog({
       });
     }
     if (lastLaneGroupIndex >= 0) {
-      groups[lastLaneGroupIndex] = { ...groups[lastLaneGroupIndex], caption: LANES_CAPTION };
+      groups[lastLaneGroupIndex] = { ...groups[lastLaneGroupIndex], caption: t(LANES_CAPTION) };
     }
     if (standaloneAgents.length > 0) {
       groups.push({
         id: "other-agents",
-        header: "Other agents",
+        header: t("Other agents"),
         summary: String(standaloneAgents.length),
         rows: standaloneAgents.map(standaloneAgentRow),
         testId: "close-group-other-agents",

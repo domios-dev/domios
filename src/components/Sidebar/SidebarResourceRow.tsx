@@ -112,12 +112,12 @@ export function SidebarCronRow({
         type="button"
         className="sidebar-team-cron-main"
         onClick={runningTab.onOpen}
-        aria-label={`Open running cron tab ${runningTab.title}`}
+        aria-label={t("Open running cron tab {title}", { title: runningTab.title })}
         title={t("Open running cron tab {title}", { title: runningTab.title })}
       >
         <Bot size={11} aria-hidden="true" />
         <span className="sidebar-team-cron-name">{runningTab.title}</span>
-        <span className="sidebar-team-cron-state">{runningTab.status === "Waiting" ? "waiting" : "live"}</span>
+        <span className="sidebar-team-cron-state">{runningTab.status === "Waiting" ? t("waiting") : t("live")}</span>
       </button>
     </div>
   </>;

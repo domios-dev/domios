@@ -101,7 +101,7 @@ function TabRenameField({ title, onDone }: { title: string; onDone: (title: stri
   return (
     <input
       autoFocus
-      aria-label={`Rename tab ${title}`}
+      aria-label={t("Rename tab {title}", { title })}
       data-testid="tab-header-rename"
       value={value}
       onChange={(event) => setValue(event.target.value)}

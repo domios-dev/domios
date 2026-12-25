@@ -108,7 +108,7 @@ function AreaScreenshotThumbnail({
       <button
         type="button"
         data-testid="app-area-question-screenshot"
-        aria-label={`Open area screenshot for ${appTitle}`}
+        aria-label={t("Open area screenshot for {appTitle}", { appTitle })}
         title={src ? t("Click to view full size") : t("{name} (not available)", { name })}
         disabled={!src}
         onClick={() => {

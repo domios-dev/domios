@@ -112,7 +112,7 @@ export function OutboundReportRow({ entry, context }: { entry: OutboundReportEnt
       data-testid="chat-outbound-report-row"
       data-report-id={entry.descriptor.reportId}
       role="article"
-      aria-label={`Report to ${entry.descriptor.recipient}`}
+      aria-label={t("Report to {recipient}", { recipient: entry.descriptor.recipient })}
     >
       <MessageTimeFrame timestamp={entry.at == null ? undefined : String(entry.at)} side="left">
         <OutboundReportCard
@@ -187,7 +187,7 @@ export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySep
   if (msg.systemSubtype === "model_unavailable") {
     const refusal = msg.toolInput as { model?: unknown } | undefined;
     const model = typeof refusal?.model === "string" ? refusal.model : undefined;
-    return <ChatWindowRow message={msg}><ChatDaySeparator label={daySeparator} /><p className="my-1 text-center text-xs text-[var(--ct-muted-fg)]">{model ? `${model} was unavailable for this account.` : "The model was unavailable for this account."}</p></ChatWindowRow>;
+    return <ChatWindowRow message={msg}><ChatDaySeparator label={daySeparator} /><p className="my-1 text-center text-xs text-[var(--ct-muted-fg)]">{model ? t("{model} was unavailable for this account.", { model }) : t("The model was unavailable for this account.")}</p></ChatWindowRow>;
   }
   if (queueFolded) return <ChatWindowRow message={msg}><div hidden data-testid="chat-queue-folded" /></ChatWindowRow>;
   const queued = deliveryView === "queued" && !queuePending;

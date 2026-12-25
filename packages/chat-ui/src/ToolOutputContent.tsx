@@ -14,7 +14,7 @@ import {
   type ExtractedToolImage,
   parseToolOutputImages,
 } from "./toolImageOutput";
-import { t } from "@codeterm/chat-core";
+import { t, tp } from "@codeterm/chat-core";
 
 const TAIL_PREVIEW_MAX_LINES = 12;
 const TAIL_PREVIEW_MAX_COLUMNS = 640;
@@ -154,10 +154,10 @@ function TailFocusedOutput({ text, maxHeight }: { text: string; maxHeight: strin
   }
 
   const toggleLabel = showEarlier
-    ? "Show last lines"
+    ? t("Show last lines")
     : !preview.cutMidLine && preview.earlierLines > 0
-      ? `Show earlier output (${preview.earlierLines} ${preview.earlierLines === 1 ? "line" : "lines"})`
-      : "Show earlier output";
+      ? tp("Show earlier output ({count} line)", "Show earlier output ({count} lines)", preview.earlierLines)
+      : t("Show earlier output");
 
   return (
     <div className="flex min-w-0 flex-col gap-1">
@@ -218,7 +218,7 @@ function ToolImagePreview({ image, index }: { image: ExtractedToolImage; index: 
     >
       <button
         type="button"
-        aria-label={`Open tool output image ${index + 1} fullscreen`}
+        aria-label={t("Open tool output image {index} fullscreen", { index: index + 1 })}
         onClick={() => setFullscreen(true)}
         className="block w-full cursor-zoom-in focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--ct-accent)]"
       >

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent as R
 import { surfaceDragOverlayStore } from "./surfaceHostContext";
 import type { SplitDividerSpec } from "./splitTreeModel";
 import { workspaceAppWindowStore } from "./workspaceAppWindowStore";
+import { t } from "../../i18n";
 
 const KEYBOARD_STEP_PX = 16;
 const KEYBOARD_SHIFT_STEP_PX = 64;
@@ -64,7 +65,7 @@ export function SplitDividers({ dividers }: { dividers: readonly SplitDividerSpe
           key={divider.id}
           role="separator"
           aria-orientation={divider.orientation}
-          aria-label={`Resize split panes ${index + 1}`}
+          aria-label={t("Resize split panes {index}", { index: index + 1 })}
           aria-valuenow={Math.round((divider.upperRatio / divider.pairTotal) * 100)}
           aria-valuemin={0}
           aria-valuemax={100}

@@ -1,4 +1,5 @@
 import { humanizeRoleKey, kindDisplayName, roleDisplayLabel } from "../roleKind";
+import { effortDisplayLabel } from "../tabMetaLabel";
 import type { TemplatePreview, TemplateRecall, TemplateStartRequest } from "../transport/teamTemplates";
 import { t, tp, msg } from "../../i18n";
 
@@ -42,8 +43,7 @@ export function templatePurpose(description: string): string {
 
 /** Effort ids read as words in sentence case: "medium" → "Medium". */
 export function effortLabel(effort: string): string {
-  const text = effort.trim();
-  return text ? `${text.charAt(0).toUpperCase()}${text.slice(1)}` : text;
+  return effortDisplayLabel(effort) ?? effort.trim();
 }
 
 export function managerLabel(slot: string, displayName: string): string {
@@ -483,10 +483,6 @@ export function exportFormats(summary: Pick<TemplateSummary, "name" | "icon">): 
 
 export const DEFAULT_EXPORT_FORMAT: PackageFormat = "team";
 
-function plural(count: number, one: string, many: string): string {
-  return `${count} ${count === 1 ? one : many}`;
-}
-
 function secretNamesDetail(count: number, names: readonly string[]): string {
   if (names.length === 0) {
     return tp("{count} value dropped, its name kept", "{count} values dropped, their names kept", count);
@@ -499,11 +495,11 @@ export interface ScrubRow { label: string; detail: string; count: number | null 
 /** Only what was actually removed; chats and history are never saved, so that row carries no count. */
 export function scrubRows(report: ScrubReport): ScrubRow[] {
   const rows: ScrubRow[] = [
-    { label: t("Machines"), detail: `${plural(report.machines_removed, "machine name", "machine names")} dropped`, count: report.machines_removed },
-    { label: t("Paths"), detail: `${plural(report.paths_generalized, "absolute path", "absolute paths")} made relative to {project}`, count: report.paths_generalized },
+    { label: t("Machines"), detail: tp("{count} machine name dropped", "{count} machine names dropped", report.machines_removed), count: report.machines_removed },
+    { label: t("Paths"), detail: tp("{count} absolute path made relative to {project}", "{count} absolute paths made relative to {project}", report.paths_generalized, { project: "{project}" }), count: report.paths_generalized },
     { label: t("Secret values"), detail: secretNamesDetail(report.secret_values_removed, report.secret_names ?? []), count: report.secret_values_removed },
-    { label: t("Keys found in instructions"), detail: `${plural(report.secret_asks_added, "key", "keys")} turned into a secret ask`, count: report.secret_asks_added },
+    { label: t("Keys found in instructions"), detail: tp("{count} key turned into a secret ask", "{count} keys turned into a secret ask", report.secret_asks_added), count: report.secret_asks_added },
   ];
   const removed = rows.filter((row) => (row.count ?? 0) > 0);
-  return report.history_removed > 0 ? [...removed, { label: t("Chats and history"), detail: "never saved", count: null }] : removed;
+  return report.history_removed > 0 ? [...removed, { label: t("Chats and history"), detail: t("never saved"), count: null }] : removed;
 }

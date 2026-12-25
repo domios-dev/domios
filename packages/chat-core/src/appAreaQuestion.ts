@@ -1,6 +1,7 @@
 import { formatAttachmentMarker, parseAttachmentMarkers } from "./attachmentMarker";
 import { buildDomiosMessage, parseDomiosMessage } from "./domios";
 import type { MessageSegment } from "./envelope";
+import { t, tp } from "./i18n";
 import type { ChatAttachment, ChatOrigin } from "./types";
 
 export const APP_AREA_QUESTION_CONTEXT = "area-question";
@@ -582,18 +583,18 @@ export function buildAppAreaQuestionCardModel(
     summaryParts.push(`${parsed.region.width}×${parsed.region.height}`);
   }
   if (totalElements > 0) {
-    summaryParts.push(`${totalElements} ${totalElements === 1 ? "element" : "elements"}`);
+    summaryParts.push(tp("{count} element", "{count} elements", totalElements));
   }
   if (stateRows.length > 0) {
-    summaryParts.push(`${stateRows.length} ${stateRows.length === 1 ? "field" : "fields"}`);
+    summaryParts.push(tp("{count} field", "{count} fields", stateRows.length));
   }
 
   return {
     appId: origin.appId,
     appSlug: origin.slug ?? null,
-    appTitle: origin.title.trim() || origin.slug || origin.appId || "App",
+    appTitle: origin.title.trim() || origin.slug || origin.appId || t("App"),
     appIcon: origin.icon ?? null,
-    badge: "Area question",
+    badge: t("Area question"),
     question: parsed.question,
     image:
       parsed.imagePath || parsed.imageAttachment

@@ -618,8 +618,8 @@ export function parseSend(
   const meshRef = typeof inv.flags.mesh === "string" ? inv.flags.mesh : undefined;
   const title = meshRef === undefined && typeof p === "string" ? resolve?.(p) : undefined;
   let recipient: string;
-  if (typeof p !== "string") recipient = "current tab";
-  else recipient = title?.trim() || `tab ${p}`;
+  if (typeof p !== "string") recipient = t("current tab");
+  else recipient = title?.trim() || t("tab {id}", { id: p });
   const mesh = meshRef ? friendlyPeerName(meshRef, resolvePeer) : undefined;
   const resolved = resolvedSendText(result);
   const typed = decodeCliMessageText(inv.positionals[0] ?? "");
@@ -644,11 +644,11 @@ export function parseSend(
 
 function sendBodyDescriptor(inv: CodetermInvocation): string {
   const fromPad = inv.flags["from-pad"];
-  if (typeof fromPad === "string") return `AgentPad payload: ${fromPad}`;
+  if (typeof fromPad === "string") return t("AgentPad payload: {path}", { path: fromPad });
   const fromFile = inv.flags["from-file"] ?? inv.flags.file;
-  if (typeof fromFile === "string") return `Message sent from file: ${fromFile}`;
-  if (inv.flags.stdin === true) return "Message sent from standard input.";
-  return "Message content unavailable.";
+  if (typeof fromFile === "string") return t("Message sent from file: {path}", { path: fromFile });
+  if (inv.flags.stdin === true) return t("Message sent from standard input.");
+  return t("Message content unavailable.");
 }
 
 /** The body the CLI actually delivered, echoed by every staged delivery path. */

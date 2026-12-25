@@ -6,7 +6,7 @@ import {
   type DsTaskGroupKey,
   type DsTasksBlock,
 } from "@codeterm/chat-ui/dsTasksBlock";
-import { parseDsBlocks, t } from "@codeterm/chat-core";
+import { parseDsBlocks, t, tp } from "@codeterm/chat-core";
 import type { Team, Workspace } from "../../../lib/types";
 import { planBelongsToWorkspace } from "../../Canvas/planTabMatch";
 import { attemptTabTitle } from "../../Canvas/taskExecutorHistory";
@@ -267,9 +267,9 @@ export function groupDsTaskRows(rows: readonly DsTaskRow[]): DsTaskGroup[] {
 }
 
 export function dsTaskProgressLabel(row: Pick<DsTaskRow, "strides" | "criteria">): string {
-  const strides = `${row.strides} ${row.strides === 1 ? "stride" : "strides"}`;
+  const strides = tp("{count} stride", "{count} strides", row.strides);
   if (row.criteria === 0) return strides;
-  return `${strides}, ${row.criteria} ${row.criteria === 1 ? "criterion" : "criteria"}`;
+  return `${strides}, ${tp("{count} criterion", "{count} criteria", row.criteria)}`;
 }
 
 export interface DsTasksSpec {

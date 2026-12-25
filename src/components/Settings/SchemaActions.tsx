@@ -145,7 +145,7 @@ function ActionField({ action, trailing, disabled = false }: { action: ActionSet
         className={trailing ? "gap-1.5 sm:ml-auto" : "gap-1.5"}
       >
         {justDone && <Check size={12} aria-hidden />}
-        {justDone ? "Done" : effective.label}
+        {justDone ? t("Done") : effective.label}
       </Button>
       {error && <InlineErrorNotice error={error} operation="updating this setting" blocking />}
     </>

@@ -61,7 +61,7 @@ export function CoordinationReportCard({ descriptor, message, sender, expanded, 
             style={{ borderColor: "var(--ct-border)", color: "var(--ct-muted-fg)" }}
           >
             <Clipboard aria-hidden="true" size={12} />
-            {copied ? "Copied" : "Copy"}
+            {copied ? t("Copied") : t("Copy")}
           </button>
         </div>
         <BoundedMessageContent collapsedHeight={"16rem"} as="pre" className="ct-compact-scroll m-0 whitespace-pre-wrap break-words font-mono text-xs" style={{ color: "var(--ct-fg)" }}>

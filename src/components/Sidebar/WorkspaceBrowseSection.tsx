@@ -266,7 +266,7 @@ export function WorkspaceBrowseSection({
         ? filterAppsByScope(activeApps, EMPTY_SAVED_APPS, { kind: "team", team_id: team.id })
         : null;
       const teamCrons = team && !foreign ? remoteCronProjection.byTeam.get(team.id) ?? [] : [];
-      const teamAppsLabel = `${name ?? team?.name?.trim() ?? "Team"} apps`;
+      const teamAppsLabel = t("{name} apps", { name: name ?? team?.name?.trim() ?? t("Team") });
       return <Fragment key={key}>
         <TeamUnit team={{
           ...team,
@@ -340,7 +340,7 @@ export function WorkspaceBrowseSection({
     {remoteCronProjection.workspaceCrons.length > 0 && (
       <div
         role="group"
-        aria-label={`${workspace.name} jobs`}
+        aria-label={t("{name} jobs", { name: workspace.name })}
         data-testid="remote-workspace-crons-section"
         className="sidebar-team-section"
       >
@@ -364,7 +364,7 @@ export function WorkspaceBrowseSection({
         <button
           type="button"
           data-testid="sidebar-new-session"
-          aria-label={`New session in ${workspace.name}`}
+          aria-label={t("New session in {name}", { name: workspace.name })}
           onClick={newSessionDisabledReason ? undefined : onNewSession}
           disabled={Boolean(newSessionDisabledReason)}
           aria-disabled={Boolean(newSessionDisabledReason)}

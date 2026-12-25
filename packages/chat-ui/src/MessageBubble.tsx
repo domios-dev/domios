@@ -6,7 +6,7 @@ import type {
   NormalizedChatMessage as ChatMessage,
   TimelineItem,
 } from "@codeterm/chat-core";
-import { guideQuestionLabel, hasYoutubeMarkers, isTabMarkerPlaceholderLabel, materializeToolEvent, parseEmbedActionMessage, parseEmbedActionSegments, parseProviderErrorRemediation, readableSystemReminder, sentAnswerText, shortTabRef, systemOriginLabel, t, userMessageAttachments } from "@codeterm/chat-core";
+import { guideQuestionLabel, hasYoutubeMarkers, isTabMarkerPlaceholderLabel, materializeToolEvent, parseEmbedActionMessage, parseEmbedActionSegments, parseProviderErrorRemediation, readableSystemReminder, sentAnswerText, shortTabRef, systemOriginLabel, t, tp, userMessageAttachments } from "@codeterm/chat-core";
 import {
   Send,            // generic chat (telegram / service)
   Settings,        // plugin_config (Configure card)
@@ -661,7 +661,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
       return (
         <div role="alert" aria-label="Provider API error" data-repeat-count={message.repeatCount && message.repeatCount > 1 ? message.repeatCount : undefined} className="mb-2 flex w-full items-start gap-2 rounded-md border p-3 text-sm" style={{ color: "var(--ct-red)", borderColor: "var(--ct-red)" }}>
           <div className="min-w-0 flex-1"><BoundedNoticeText text={message.content} /></div>
-          {message.repeatCount && message.repeatCount > 1 && <span className="ct-turn-stop__count" data-testid="chat-turn-stop-count" aria-label={`Occurred ${message.repeatCount} times`}>×{message.repeatCount}</span>}
+          {message.repeatCount && message.repeatCount > 1 && <span className="ct-turn-stop__count" data-testid="chat-turn-stop-count" aria-label={tp("Occurred {count} time", "Occurred {count} times", message.repeatCount)}>×{message.repeatCount}</span>}
         </div>
       );
     }
@@ -704,7 +704,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
           />
           <span className="min-w-0 flex-1 break-words">{message.content}{nextStep && ` ${nextStep}`}</span>
           {message.repeatCount && message.repeatCount > 1 && (
-            <span className="ct-turn-stop__count" data-testid="chat-turn-stop-count" aria-label={`Occurred ${message.repeatCount} times`}>×{message.repeatCount}</span>
+            <span className="ct-turn-stop__count" data-testid="chat-turn-stop-count" aria-label={tp("Occurred {count} time", "Occurred {count} times", message.repeatCount)}>×{message.repeatCount}</span>
           )}
           {onContinueTurn && (
             <button type="button" className="ct-btn ct-btn-ghost ct-btn-compact" onClick={onContinueTurn}>
@@ -937,7 +937,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
             <button
               type="button"
               aria-expanded={expanded}
-              aria-label={expanded ? "Collapse tool result" : "Expand tool result"}
+              aria-label={expanded ? t("Collapse tool result") : t("Expand tool result")}
               onClick={() => setExpandedPersistent(!expanded)}
               className="opacity-40 flex-shrink-0 mt-0.5 text-[10px]"
             >
@@ -1025,7 +1025,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
           }}
         />
         {message.repeatCount && message.repeatCount > 1 && (
-          <span className="ct-turn-stop__count" data-testid="chat-turn-stop-count" aria-label={`Occurred ${message.repeatCount} times`}>×{message.repeatCount}</span>
+          <span className="ct-turn-stop__count" data-testid="chat-turn-stop-count" aria-label={tp("Occurred {count} time", "Occurred {count} times", message.repeatCount)}>×{message.repeatCount}</span>
         )}
       </div>
     );
@@ -1076,7 +1076,11 @@ export function TurnStopNotice({ reason, structuredReason, content, repeatCount,
       {sentQueued > 0
         ? <StepForward size={11} strokeWidth={2} aria-hidden="true" />
         : <Square size={8} fill="currentColor" strokeWidth={0} aria-hidden="true" />}
-      <span>{sentQueued > 0 ? `Stopped by you, sent ${sentQueued === 1 ? "the queued message" : `${sentQueued} queued messages`}` : "Stopped by you"}</span>
+      <span>{sentQueued > 0
+        ? (sentQueued === 1
+          ? t("Stopped by you, sent the queued message")
+          : tp("Stopped by you, sent {count} queued message", "Stopped by you, sent {count} queued messages", sentQueued))
+        : t("Stopped by you")}</span>
     </div>;
   }
   const copy = describeTurnStop(content, reason, structuredReason);
@@ -1088,7 +1092,7 @@ export function TurnStopNotice({ reason, structuredReason, content, repeatCount,
       <div className="ct-turn-stop__body">
         <div className="ct-turn-stop__header">
           <div className="ct-turn-stop__title">{copy.title}</div>
-          {count && <span className="ct-turn-stop__count" data-testid="chat-turn-stop-count" aria-label={`Occurred ${count} times`}>×{count}</span>}
+          {count && <span className="ct-turn-stop__count" data-testid="chat-turn-stop-count" aria-label={tp("Occurred {count} time", "Occurred {count} times", count)}>×{count}</span>}
         </div>
         {copy.hint && <div className="ct-turn-stop__hint">{copy.hint}</div>}
         {copy.detail && <details className="ct-turn-stop__details"><summary>Details</summary><code>{copy.detail}</code></details>}

@@ -8,6 +8,7 @@ export const STORAGE_UNAVAILABLE_MESSAGE =
 
 export function isStorageUnavailableError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
+  // i18n-ignore: wire daemon error match
   return message.includes(STORAGE_UNAVAILABLE_MESSAGE);
 }
 

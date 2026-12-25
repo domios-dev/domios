@@ -89,7 +89,7 @@ export function resolveTopUpCatalog(usage: CloudUsagePayload | null | undefined)
   }
 
   const unitRateLabel = unitRateCents !== null
-    ? `${formatCurrencyAmount(unitRateCents / 100, currency)} / Small hour`
+    ? t("{rate} / Small hour", { rate: formatCurrencyAmount(unitRateCents / 100, currency) })
     : null;
 
   const customMinCents =

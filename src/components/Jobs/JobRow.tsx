@@ -5,6 +5,7 @@ import { useTouchOptimizedUi } from "../../hooks/useTouchOptimizedUi";
 import { AUTOMATION_ROW, AUTOMATION_TONE, stateTone } from "../Automation/styles";
 import { DropdownMenu } from "../shared/DropdownMenu";
 import { RowMenuButton } from "../shared/RowMenuButton";
+import { t } from "../../i18n";
 
 // The stretched ::after makes the whole card open the job while the menu sits above it.
 const JOB_OPEN = "flex min-w-0 flex-1 items-center gap-3 text-left outline-none after:absolute after:inset-0 after:rounded-[14px] focus-visible:after:outline-2 focus-visible:after:outline-offset-2 focus-visible:after:outline-[var(--ct-accent)]";
@@ -33,7 +34,7 @@ export function JobRow({ jobKey: key, icon, name, meta, idHint, type, tone, stat
   onTriggerRef: (element: HTMLButtonElement | null) => void;
   error: string | null;
 }) {
-  const actionsLabel = `Actions for ${name}`;
+  const actionsLabel = t("Actions for {name}", { name });
   const touchMode = useTouchOptimizedUi();
   const [menuOpen, setMenuOpen] = useState(false);
   const reveal = touchMode || menuOpen ? "" : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100";

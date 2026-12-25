@@ -85,6 +85,7 @@ export function curatorFallbackText(reason: string, statusReason?: string | null
 /** Translates a Curator suspension strictly by its code, preserving a pending question label when present. */
 export function curatorSuspensionText(reason: string, statusReason?: string | null): string {
   if (reason === "waiting_on_human") {
+    // i18n-ignore: wire daemon status_reason prefix
     const prefix = "Waiting for your answer: ";
     if (statusReason && statusReason.startsWith(prefix)) {
       const question = statusReason.slice(prefix.length).trim();

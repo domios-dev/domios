@@ -290,7 +290,7 @@ function classifyStartupPromptWait(unpacked: UnpackedError): { title: string; ca
   const promptKind = unpacked.promptKind?.toLowerCase();
   if (promptKind === "rate_limit" || promptKind === "ratelimited") return null;
   const authPrompt = kind === "startup_awaiting_auth" || promptKind === "auth" || promptKind === "waiting_on_auth";
-  const title = authPrompt ? TERMINAL_AUTH_TITLE : TERMINAL_PROMPT_TITLE;
+  const title = authPrompt ? t(TERMINAL_AUTH_TITLE) : t(TERMINAL_PROMPT_TITLE);
   const defaultPromptCause = authPrompt ? TERMINAL_AUTH_CAUSE : GENERIC_TERMINAL_PROMPT_CAUSE;
   const aliveAwaitingInspection = unpacked.tabState?.toLowerCase() === "alive_awaiting_inspection";
   if (authPrompt || STRUCTURED_PROMPT_WAIT_KINDS.has(kind)) {
@@ -368,15 +368,16 @@ export function describeRuntimeConnectionError(input: unknown): ErrorDescription
   const unsupported = raw.match(NODE_UNSUPPORTED)?.[1];
   if (unsupported) return { title: t("{unsupported}. Install Node.js, then try again.", { unsupported }), cause: "", actions: ["retry"], raw };
   const summaries: Record<string, string> = {
-    provider_refused: "The agent refused this operation.",
-    authentication_required: "Sign in to continue.",
-    binding_mismatch: "The conversation no longer matches this tab.",
-    protocol_error: "The agent could not complete the connection.",
+    provider_refused: msg("The agent refused this operation."),
+    authentication_required: msg("Sign in to continue."),
+    binding_mismatch: msg("The conversation no longer matches this tab."),
+    protocol_error: msg("The agent could not complete the connection."),
+    // i18n-ignore: msg key translated by t(summaries[code]) below
     conversationMissing: MISSING_CONVERSATION_TITLE,
-    session_store_unavailable: "The recorded session store for this conversation is unavailable.",
-    deadline: "The agent did not respond in time.",
+    session_store_unavailable: msg("The recorded session store for this conversation is unavailable."),
+    deadline: msg("The agent did not respond in time."),
   };
-  const summary = Object.prototype.hasOwnProperty.call(summaries, code) ? summaries[code] : t("The connection to the agent could not be completed.");
+  const summary = Object.prototype.hasOwnProperty.call(summaries, code) ? t(summaries[code]) : t("The connection to the agent could not be completed.");
   const reported = code && message ? message.trim() : "";
   const title = reported && !/https?:\/\/|\/api\/|\bHTTP\s+\d{3}\b|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}/i.test(reported)
     && reported.length <= 512 && !reported.toLowerCase().replace(/[^a-z0-9]/g, "").includes(code.toLowerCase().replace(/[^a-z0-9]/g, "")) ? reported : summary;
@@ -596,7 +597,7 @@ export function describeError(input: unknown, context: ErrorContext = {}): Error
     );
   }
   // The start-new-conversation action already says what to do, so no cause repeats it.
-  if (isMissingRuntimeConversation(input)) return result(MISSING_CONVERSATION_TITLE, "", ["start-new-conversation"]);
+  if (isMissingRuntimeConversation(input)) return result(t(MISSING_CONVERSATION_TITLE), "", ["start-new-conversation"]);
   if (runtime) return result(runtime[1], runtime[2], ["retry"]);
   if (kind === "spawn_failed" || inferred && spawn) {
     return result("The tab could not start", "Domios could not start the shell or agent. Check its program and starting folder, then try again.", ["retry"]);

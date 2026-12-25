@@ -323,9 +323,9 @@ export function MeshMachineListRow({
   const phoneFact = seenAge ?? (row.isCloud ? row.cloudSizeSpecs : row.version ? `Domios ${row.version}` : row.detailLine);
 
   const desktopDetail = row.removed
-    ? REMOVED_COPY
+    ? t(REMOVED_COPY)
     : row.needsReauth
-      ? REAUTH_REQUIRED_COPY
+      ? t(REAUTH_REQUIRED_COPY)
       : row.detailLine;
 
   return (
@@ -394,6 +394,7 @@ export function MeshMachineListRow({
                         className="ct-mesh-dot ct-mesh-tone--warning"
                       />
                     )}
+                    {/* i18n-ignore: product name and version */}
                     {`Domios ${row.version}`}
                   </span>
                 </>

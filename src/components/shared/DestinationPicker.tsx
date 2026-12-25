@@ -4,7 +4,7 @@ import { AnchoredPopover } from "./AnchoredPopover";
 import { UI_INPUT } from "./design";
 import { SELECT_TRIGGER } from "./DropdownMenu";
 import { Segmented, type SegmentedOption } from "./Segmented";
-import { t, msg } from "../../i18n";
+import { t, tp, msg } from "../../i18n";
 
 /** Where something lives: the machine's General home, one workspace, or one Team. */
 export type Destination = { kind: "general" } | { kind: "workspace"; id: string } | { kind: "team"; id: string };
@@ -35,13 +35,15 @@ export function sameDestination(a: Destination | null, b: Destination | null): b
 
 /** One place to send something: General, a workspace or a Team, chosen by kind and then by name, with search. Kinds the
  *  caller cannot accept yet stay visible but disabled. */
-export function DestinationPicker({ value, onChange, workspaces, teams, kinds = ["general", "workspace", "team"], disabled, placeholder = "Choose a destination", "aria-label": ariaLabel = "Destination" }: {
+export function DestinationPicker({ value, onChange, workspaces, teams, kinds = ["general", "workspace", "team"], disabled, placeholder, "aria-label": ariaLabel }: {
   value: Destination | null; onChange: (next: Destination) => void;
   workspaces: readonly DestinationWorkspace[]; teams: readonly DestinationTeam[];
   /** The kinds this destination accepts; the others show disabled. */
   kinds?: readonly DestinationKind[];
   disabled?: boolean; placeholder?: string; "aria-label"?: string;
 }) {
+  const resolvedPlaceholder = placeholder ?? t("Choose a destination");
+  const resolvedAriaLabel = ariaLabel ?? t("Destination");
   const trigger = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const listId = useId();
@@ -55,9 +57,9 @@ export function DestinationPicker({ value, onChange, workspaces, teams, kinds = 
     : teams.find((team) => team.id === value.id)?.name || value.id;
   const needle = query.trim().toLowerCase();
   const teamCount = (id: string) => teams.filter((team) => team.workspace_id === id).length;
-  const rows: Array<{ destination: Destination; name: string; hint?: string }> = kind === "general" ? [{ destination: { kind: "general" }, name: "General", hint: t("This machine's home") }]
+  const rows: Array<{ destination: Destination; name: string; hint?: string }> = kind === "general" ? [{ destination: { kind: "general" }, name: t("General"), hint: t("This machine's home") }]
     : kind === "workspace" ? places.map((workspace) => ({ destination: { kind: "workspace" as const, id: workspace.id }, name: workspace.name,
-      ...(teamCount(workspace.id) > 0 ? { hint: `${teamCount(workspace.id)} ${teamCount(workspace.id) === 1 ? "Team" : "Teams"}` } : {}) }))
+      ...(teamCount(workspace.id) > 0 ? { hint: tp("{count} Team", "{count} Teams", teamCount(workspace.id)) } : {}) }))
     : teams.map((team) => ({ destination: { kind: "team" as const, id: team.id }, name: team.name || team.id, hint: workspaceName(team.workspace_id) }));
   const shown = needle ? rows.filter((row) => `${row.name} ${row.hint ?? ""}`.toLowerCase().includes(needle)) : rows;
   const enabled = kinds.includes(kind);
@@ -83,14 +85,14 @@ export function DestinationPicker({ value, onChange, workspaces, teams, kinds = 
 
   return <>
     <button ref={trigger} type="button" className={SELECT_TRIGGER} disabled={disabled} aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? listId : undefined}
-      aria-label={`${ariaLabel}: ${label ?? placeholder}`} onClick={() => { setKind(value?.kind ?? kinds[0] ?? "general"); setQuery(""); setOpen(!open); }}>
-      <span className={`min-w-0 flex-1 truncate text-left ${label ? "" : "text-[var(--ct-muted-fg)]"}`}>{label ?? placeholder}</span>
+      aria-label={`${resolvedAriaLabel}: ${label ?? resolvedPlaceholder}`} onClick={() => { setKind(value?.kind ?? kinds[0] ?? "general"); setQuery(""); setOpen(!open); }}>
+      <span className={`min-w-0 flex-1 truncate text-left ${label ? "" : "text-[var(--ct-muted-fg)]"}`}>{label ?? resolvedPlaceholder}</span>
       <ChevronDown size={12} aria-hidden="true" className="shrink-0 text-[var(--ct-muted-fg)]" />
     </button>
     {/* Anchored under the trigger and never narrower than it. */}
     <AnchoredPopover open={open} anchor={trigger} width={Math.max(MIN_POPOVER_WIDTH, trigger.current?.getBoundingClientRect().width ?? 0)} onClose={() => setOpen(false)}>
-      <div role="dialog" aria-label={ariaLabel} className="ct-menu flex flex-col gap-1.5 p-1.5">
-        <Segmented<DestinationKind> aria-label={`${ariaLabel} kind`} className="self-start" value={kind} options={options} onChange={(next) => { setKind(next); setQuery(""); }} />
+      <div role="dialog" aria-label={resolvedAriaLabel} className="ct-menu flex flex-col gap-1.5 p-1.5">
+        <Segmented<DestinationKind> aria-label={t("{label} kind", { label: resolvedAriaLabel })} className="self-start" value={kind} options={options} onChange={(next) => { setKind(next); setQuery(""); }} />
         {kind !== "general" && <input type="search" className={UI_INPUT.fullCompact} aria-label={t("Search {kind}", { kind: t(KIND_LABEL[kind]).toLowerCase() })} placeholder={t("Search {kind}", { kind: t(KIND_LABEL[kind]).toLowerCase() })}
           value={query} disabled={!enabled} onChange={(event) => setQuery(event.target.value)}
           onKeyDown={(event) => { if (event.key !== "ArrowDown") return; event.preventDefault(); list.current?.querySelector<HTMLElement>(OPTION)?.focus(); }} />}

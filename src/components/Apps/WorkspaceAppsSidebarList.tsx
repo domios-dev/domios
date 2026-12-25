@@ -709,7 +709,7 @@ export function ScopedAppsSidebarSection({
       )}
       {group.count === 0 && showEmptyDropTarget && (
         <div data-testid="scoped-apps-drop-zone" className="workspace-apps-owner-drop-hint">
-          {scope.kind === "team" ? "Drop to assign to team" : "Drop to move to General"}
+          {scope.kind === "team" ? t("Drop to assign to team") : t("Drop to move to General")}
         </div>
       )}
     </section>

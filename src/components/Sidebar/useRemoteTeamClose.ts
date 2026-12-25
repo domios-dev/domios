@@ -261,7 +261,7 @@ export function useRemoteTeamClose(
     }
     const outcome = teamCloseOutcome(inventory, survivors);
     if (outcome.kind === "closed" && !verificationUnavailable && !closeFailed) return;
-    const targetLabel = `${target.teamName} on ${target.machineName}`;
+    const targetLabel = t("{team} on {machine}", { team: target.teamName, machine: target.machineName });
     const title = outcome.kind === "partial"
       ? t("Team remains open")
       : verificationUnavailable
@@ -273,7 +273,7 @@ export function useRemoteTeamClose(
     const rawDetail = [
       targetLabel,
       verificationUnavailable && outcome.kind !== "partial"
-        ? "The close could not be verified on the remote machine."
+        ? t("The close could not be verified on the remote machine.")
         : (outcome.kind === "partial" ? outcome.survivors : outcome.preserved).join("\n"),
       failureText,
     ].filter(Boolean).join("\n");
@@ -283,10 +283,10 @@ export function useRemoteTeamClose(
         failureText
           ? peerRefusalReason(failureText)
           : verificationUnavailable
-            ? "The close could not be verified on the remote machine."
-            : `${targetLabel} stays open.`,
+            ? t("The close could not be verified on the remote machine.")
+            : t("{target} stays open.", { target: targetLabel }),
         outcome.kind === "partial"
-          ? `${targetLabel} stays open.`
+          ? t("{target} stays open.", { target: targetLabel })
           : verificationUnavailable
             ? `Refresh ${target.machineName} before retrying.`
             : `${targetLabel} reported an error during close.`,

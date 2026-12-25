@@ -64,6 +64,7 @@ export const YoutubeEmbedCard = React.memo(function YoutubeEmbedCard({ marker }:
           <Play size={9} fill="currentColor" strokeWidth={0} className="translate-x-[0.5px]" />
         </span>
         <span className="min-w-0 flex-1 truncate font-medium" title={title ?? watchUrl}>
+          {/* i18n-ignore: product brand name */}
           {title ?? "YouTube"}
         </span>
         {timestamp && (

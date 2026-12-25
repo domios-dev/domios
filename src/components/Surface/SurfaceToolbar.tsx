@@ -114,7 +114,7 @@ export function SurfaceToolbar({ label, items, visible = true, onButton, onToggl
   return (
     <div
       role="toolbar"
-      aria-label={`${label} controls`}
+      aria-label={t("{label} controls", { label })}
       data-toast-obstacle={visible ? "" : undefined}
       className="ct-surface-toolbar ct-jobs-header"
     >

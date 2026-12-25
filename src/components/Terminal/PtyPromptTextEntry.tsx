@@ -5,6 +5,7 @@ import { writeViewerClipboardText } from "../../lib/clipboardWrite";
 import { promptTextResponseArgs } from "../../lib/promptAnswers";
 import type { PendingPrompt, Tab } from "../../lib/types";
 import { InlineErrorNotice } from "../shared/ErrorNotice";
+import { t } from "../../i18n";
 
 const BUTTON = "inline-flex h-[30px] items-center gap-1.5 rounded-[8px] px-3 text-[12.5px] font-medium transition disabled:opacity-60 cursor-pointer";
 
@@ -64,7 +65,7 @@ export function PtyPromptTextEntry({ tab, prompt, readOnly = false }: { tab: Tab
             </button>
             <button type="button" onClick={() => void writeViewerClipboardText(link).then(setCopied)}
               className={`${BUTTON} border border-[var(--ct-border)] bg-[var(--ct-bg)] text-[var(--ct-fg)] hover:bg-[var(--ct-hover)]`}>
-              {copied ? "Copied" : "Copy link"}
+              {copied ? t("Copied") : t("Copy link")}
             </button>
           </div>
         </>

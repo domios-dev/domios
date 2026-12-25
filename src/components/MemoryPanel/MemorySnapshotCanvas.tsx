@@ -7,7 +7,7 @@ import Graph from "graphology";
 import { pathCurved } from "sigma/rendering";
 import type { ApiConfig } from "../../lib/types";
 import { MemoryNodeDetail } from "./MemoryNodeDetail";
-import { colorForKind, KIND_COLORS } from "./nodeKind";
+import { colorForKind, KIND_COLORS, memoryKindLabel } from "./nodeKind";
 import { clearPinnedPosition, fetchGraphEdges, fetchLabels, setPinnedPosition } from "./memoryApi";
 import {
   readMemoryGraphPalette,
@@ -512,7 +512,7 @@ export function MemorySnapshotCanvas({
           x: viewport.x,
           y: viewport.y,
           label: truncate(title, 60),
-          sub: [n.kind, (pinOverrides.get(activeId) ?? n.pinned) ? t("Position fixed") : null].filter(Boolean).join(" · "),
+          sub: [memoryKindLabel(n.kind), (pinOverrides.get(activeId) ?? n.pinned) ? t("Position fixed") : null].filter(Boolean).join(" · "),
         };
         if (
           prev &&
@@ -636,7 +636,7 @@ export function MemorySnapshotCanvas({
               className="w-1.5 h-1.5 rounded-full inline-block shrink-0"
               style={{ background: color }}
             />
-            {kind}
+            {memoryKindLabel(kind)}
           </span>
         ))}
       </div>

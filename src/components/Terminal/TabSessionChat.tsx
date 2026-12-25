@@ -952,7 +952,7 @@ function TabSessionChatBody({
   const composerProviderName = provider?.displayName ?? tabProvider;
   const showComposerActivity = !showRemoteState && setupView.kind === "none" && !chatLoading;
   const channelLoadingLabel = chatChannelLoadingRow(chatLoading, setupView, snapshotReady, hasHeldWindow) === "model"
-    ? `${composerProviderName} loading chat` : undefined;
+    ? t("{provider} loading chat", { provider: composerProviderName ?? "" }) : undefined;
   const renderComposerIdentity = useLatestCallback((label: string) => (tab ? <TabStatusLineModelPicker tab={tab} label={label} /> : null), [tabId]);
   const statusOnStop = canInterrupt && !showChatComposer ? handleStopAgent : undefined;
   const statusOnCancel = effectiveChatBackend || !currentPtyId ? undefined : handleStopAgent;
@@ -1028,7 +1028,7 @@ function TabSessionChatBody({
       data-snapshot-ready={snapshotReady}
       data-chat-ready={!showRemoteState && !tabLock.locked && (snapshotReady || firstTurnReady) && !chatChannelLoading && setupView.kind === "none"}
       role="region"
-      aria-label={`Tab chat: ${tab?.title ?? tabId}`}
+      aria-label={t("Tab chat: {title}", { title: tab?.title ?? tabId })}
       aria-busy={!showRemoteState && setupView.kind !== "failed" && setupView.kind !== "launch_failed" && setupView.kind !== "exited"
         && ((!snapshotReady && !firstTurnReady) || chatChannelLoading)}
       style={{

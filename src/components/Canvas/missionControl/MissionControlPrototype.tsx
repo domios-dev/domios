@@ -64,7 +64,7 @@ function MissionControlGallery() {
               data-active={lod === level}
               onClick={() => setLod(level)}
             >
-              {level === "detail" ? "100% LOD" : "Zoomed-out LOD"}
+              {level === "detail" ? t("100% LOD") : t("Zoomed-out LOD")}
             </button>
           ))}
         </div>

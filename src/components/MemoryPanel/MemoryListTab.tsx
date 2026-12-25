@@ -7,12 +7,13 @@ import { Network, Search } from "lucide-react";
 import { formatAge } from "../../lib/timeLabels";
 import type { ApiConfig } from "../../lib/types";
 import type { MemNode } from "./types";
-import { colorForKind } from "./nodeKind";
+import { colorForKind, MEMORY_KIND_LABELS, memoryKindLabel } from "./nodeKind";
+export { MEMORY_KIND_LABELS, memoryKindLabel };
 import { authHeaders } from "./memoryApi";
 import { MemoryItemEditor } from "./MemoryItemEditor";
 import { Button } from "../shared/Button";
 import { UI_INPUT } from "../shared/design";
-import { msg, t, tp } from "../../i18n";
+import { t, tp } from "../../i18n";
 
 interface Props {
   api: ApiConfig;
@@ -29,25 +30,6 @@ interface Props {
 type SortKey = "recent" | "oldest" | "importance" | "title";
 
 const KINDS = ["skill", "fact", "note", "learning", "rule", "preference", "conversation", "peer", "script", "daily", "summary"];
-
-export const MEMORY_KIND_LABELS: Record<string, string> = {
-  skill: msg("Skill"),
-  fact: msg("Fact"),
-  note: msg("Note"),
-  learning: msg("Learning"),
-  rule: msg("Rule"),
-  preference: msg("Preference"),
-  conversation: msg("Conversation"),
-  peer: msg("Peer"),
-  script: msg("Script"),
-  daily: msg("Daily"),
-  summary: msg("Summary"),
-};
-
-export function memoryKindLabel(kind: string): string {
-  const known = MEMORY_KIND_LABELS[kind];
-  return known ? t(known) : kind;
-}
 
 function relTime(iso: string): string {
   return formatAge(new Date(iso).getTime(), Date.now());

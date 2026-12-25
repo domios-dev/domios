@@ -27,7 +27,7 @@ function ImageTile({ attachment, onOpen }: { attachment: ChatAttachment; onOpen:
       <button
         type="button"
         data-testid="chat-image-attachment-button"
-        aria-label={`Open image ${name}`}
+        aria-label={t("Open image {name}", { name })}
         title={src ? name : t("{name} (not available)", { name })}
         disabled={!src}
         onClick={() => { if (src) onOpen({ name, src, path: attachment.path }); }}
@@ -83,8 +83,8 @@ function FileChip({ file, onPlay }: { file: AttachmentMarker; onPlay: (file: Att
     <button
       type="button"
       data-testid={isVideo ? "chat-video-attachment" : "chat-file-attachment"}
-      aria-label={isVideo ? `Play video ${name}` : `Reveal file ${name}`}
-      title={isVideo || canReveal ? file.path : `${file.path} (${REVEAL_UNAVAILABLE})`}
+      aria-label={isVideo ? t("Play video {name}", { name }) : t("Reveal file {name}", { name })}
+      title={isVideo || canReveal ? file.path : `${file.path} (${t(REVEAL_UNAVAILABLE)})`}
       disabled={!isVideo && !canReveal}
       onClick={() => (isVideo ? onPlay(file) : revealLocalFile(file.path))}
       className="ct-liquid-interactive ct-bubble-chip disabled:cursor-default border font-mono text-xs focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ct-accent)]"

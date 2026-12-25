@@ -120,17 +120,17 @@ export function runtimeAuthBlockedSummary(
   if (change) {
     return {
       title: t("This tab used {from}", { from: change.from }),
-      detail: `You're now signed in with ${change.to}. Continue with it, or sign in with the first account again in your terminal.`,
-      composerReason: "Choose which account to continue with.",
+      detail: t("You're now signed in with {to}. Continue with it, or sign in with the first account again in your terminal.", { to: change.to }),
+      composerReason: t("Choose which account to continue with."),
     };
   }
   const authority = state!.authAuthority!;
   if (authority.billingConfirmationRequired) {
-    const signIn = (authority.signInBillingMode ?? "subscription") === "subscription" ? "subscription" : "sign-in";
+    const signIn = (authority.signInBillingMode ?? "subscription") === "subscription" ? t("subscription") : t("sign-in");
     return {
       title: t("Use your {signIn} or your API key?", { signIn }),
-      detail: "Both are set up on this computer. An API key is paid for separately. Domios remembers your choice.",
-      composerReason: "Confirm how to pay before sending.",
+      detail: t("Both are set up on this computer. An API key is paid for separately. Domios remembers your choice."),
+      composerReason: t("Confirm how to pay before sending."),
     };
   }
   const changedTo = runtimeBillingChanged(authority);
@@ -139,8 +139,10 @@ export function runtimeAuthBlockedSummary(
     const now = runtimeAccountMode(authority);
     return {
       title: t("You chose {chosen}, but this computer now uses {now}", { chosen: chosen ?? "", now: now ?? "" }),
-      detail: `${changedTo === "subscription" ? "" : `${now} is paid for separately. `}Continue with ${now}, or set up ${chosen} again in your terminal.`,
-      composerReason: "Confirm the billing change before sending.",
+      detail: changedTo === "subscription"
+        ? t("Continue with {now}, or set up {chosen} again in your terminal.", { now: now ?? "", chosen: chosen ?? "" })
+        : t("{now} is paid for separately. Continue with {now}, or set up {chosen} again in your terminal.", { now: now ?? "", chosen: chosen ?? "" }),
+      composerReason: t("Confirm the billing change before sending."),
     };
   }
   if (options?.isConcierge && authority.billingMode === "subscription") {
@@ -150,14 +152,14 @@ export function runtimeAuthBlockedSummary(
       title: provider
         ? t("This concierge can't answer with your personal {provider} subscription", { provider })
         : t("This concierge can't answer with your personal subscription"),
-      detail: "Choose an API key or another agent for it.",
-      composerReason: "Sending is paused until this concierge uses another account or agent.",
+      detail: t("Choose an API key or another agent for it."),
+      composerReason: t("Sending is paused until this concierge uses another account or agent."),
     };
   }
   return {
     title: t("This account can't be used in this tab"),
-    detail: "You're signed in, but this account isn't available here. Choose another one in Account settings.",
-    composerReason: "Account settings needed before sending.",
+    detail: t("You're signed in, but this account isn't available here. Choose another one in Account settings."),
+    composerReason: t("Account settings needed before sending."),
   };
 }
 

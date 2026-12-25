@@ -80,7 +80,7 @@ export function ChatPresetBubble({
         }}
         title="Preset (read-only)"
       >
-        <span>{label ?? "Preset"}</span>
+        <span>{label ?? t("Preset")}</span>
       </span>
     );
   }
@@ -103,7 +103,7 @@ export function ChatPresetBubble({
           opacity: busy ? 0.6 : 1,
         }}
       >
-        <span>{label ?? "Preset"}</span>
+        <span>{label ?? t("Preset")}</span>
         <ChevronUp size={11} className="opacity-70" />
       </button>
       <AnchoredPopover open={open} anchor={triggerRef} placement="top-start" onClose={() => setOpen(false)}>
@@ -139,7 +139,7 @@ export function ChatPresetBubble({
               >
                 <span className="text-center font-mono">{selected ? ">" : ""}</span>
                 <span className="min-w-0">
-                  <span className="block truncate font-medium">{preset.name || "Untitled"}</span>
+                  <span className="block truncate font-medium">{preset.name || t("Untitled")}</span>
                   {preset.model && (
                     <span className="block truncate opacity-60 font-mono">{preset.model}</span>
                   )}

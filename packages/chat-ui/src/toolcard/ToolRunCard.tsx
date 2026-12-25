@@ -1,4 +1,4 @@
-import { toolCallSummaryLine, type ToolEvent } from "@codeterm/chat-core";
+import { t, toolCallSummaryLine, type ToolEvent } from "@codeterm/chat-core";
 import { ChevronRight, CircleMinus } from "lucide-react";
 import { useId, useState } from "react";
 import { CardChevron } from "../CompactCard";
@@ -38,7 +38,7 @@ function writeOpenMembers(key: string, next: Set<string>): void {
 }
 
 function memberLabel(member: ToolEvent, ordinal: number): string {
-  return toolCallSummaryLine(member) ?? `${member.message.toolName?.trim() || "Call"} #${ordinal}`;
+  return toolCallSummaryLine(member) ?? `${member.message.toolName?.trim() || t("Call")} #${ordinal}`;
 }
 
 export function ToolRunCard({ event, expanded, onToggle, renderAction }: {
@@ -65,7 +65,7 @@ export function ToolRunCard({ event, expanded, onToggle, renderAction }: {
 
   const count = toolRun.members.length;
   const visual = toolEventVisual(toolRun.members[0]);
-  const displayName = toolRun.kind === "command" ? visual.label : toolRun.toolName;
+  const displayName = toolRun.kind === "command" ? t(visual.label) : toolRun.toolName;
   const heading = `${displayName} × ${count}`;
   const Glyph = visual.glyph;
   const quietIcon = toolRun.kind === "read" || toolRun.kind === "search" || toolRun.kind === "generic" || toolRun.kind === "fetch";
@@ -95,7 +95,7 @@ export function ToolRunCard({ event, expanded, onToggle, renderAction }: {
               type="button"
               data-testid="chat-tool-run-member-toggle"
               aria-expanded={false}
-              aria-label={`Show ${summary}`}
+              aria-label={t("Show {summary}", { summary })}
               onClick={() => setMemberOpen(key, true)}
               className="flex w-full min-w-0 items-center gap-2 rounded px-2 py-1 text-left font-mono text-[11.5px] transition-colors hover:bg-[var(--ct-surface)] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ct-accent)]"
               style={{
@@ -135,7 +135,7 @@ export function ToolRunCard({ event, expanded, onToggle, renderAction }: {
             data-testid="chat-tool-run-toggle"
             aria-expanded={expanded}
             aria-controls={regionId}
-            aria-label={`${expanded ? "Collapse" : "Expand"} ${heading}`}
+            aria-label={expanded ? t("Collapse {heading}", { heading }) : t("Expand {heading}", { heading })}
             onClick={() => onToggle(!expanded)}
             className="flex min-w-0 flex-1 items-center gap-2 text-left"
           >
@@ -158,7 +158,7 @@ export function ToolRunCard({ event, expanded, onToggle, renderAction }: {
                   className="shrink-0 font-mono text-[11px]"
                   style={{ color: "var(--ct-muted-fg)" }}
                 >
-                  {`· ${toolRun.failedCount} failed`}
+                  {`· ${t("{count} failed", { count: toolRun.failedCount })}`}
                 </span>
               )}
             </span>
@@ -166,7 +166,7 @@ export function ToolRunCard({ event, expanded, onToggle, renderAction }: {
           <span
             data-testid="chat-tool-run-status"
             role="status"
-            aria-label={mixed ? `Done, ${toolRun.failedCount} failed` : statusName(event.status)}
+            aria-label={mixed ? t("Done, {count} failed", { count: toolRun.failedCount }) : statusName(event.status)}
             className="ct-tool-status-icon flex w-4 shrink-0 items-center justify-center"
           >
             {/* Some calls done, some failed: a neutral mark, neither a success tick nor an error cross. */}
@@ -174,7 +174,7 @@ export function ToolRunCard({ event, expanded, onToggle, renderAction }: {
           </span>
           <CardChevron
             expanded={expanded}
-            label={`${expanded ? "Collapse" : "Expand"} ${heading}`}
+            label={expanded ? t("Collapse {heading}", { heading }) : t("Expand {heading}", { heading })}
             controls={regionId}
             onToggle={() => onToggle(!expanded)}
           />
@@ -183,7 +183,7 @@ export function ToolRunCard({ event, expanded, onToggle, renderAction }: {
         <div
           id={regionId}
           role="region"
-          aria-label={`${displayName} calls`}
+          aria-label={t("{name} calls", { name: displayName })}
           hidden={!expanded}
           className="pb-1.5 pl-6 pr-2 pt-0.5"
         >

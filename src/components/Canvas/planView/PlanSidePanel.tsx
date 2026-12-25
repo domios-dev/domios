@@ -100,14 +100,16 @@ export function PlanSidePanel({
   const backToPlan = key && target.nestedFromPlan ? () => onOpenPlanTarget(route) : undefined;
 
   const title = key ? task?.name : plan?.title;
-  const subject = key ? `Task ${key}` : "plan";
-  const dialogLabel = key ? `Task ${key}${task ? ` ${task.name}` : ""}` : `Plan ${plan?.title ?? ""}`.trim();
+  const subject = key ? t("Task {key}", { key }) : t("plan");
+  const dialogLabel = key
+    ? (task ? t("Task {key} {name}", { key, name: task.name }) : t("Task {key}", { key }))
+    : (plan?.title ? t("Plan {title}", { title: plan.title }) : t("Plan"));
   const missing = key
-    ? (taskLoading ? `Loading task ${key}…` : `Task ${key} is not available.`)
-    : (loading ? "Loading plan…" : "This plan is not available.");
+    ? (taskLoading ? t("Loading task {key}…", { key }) : t("Task {key} is not available.", { key }))
+    : (loading ? t("Loading plan…") : t("This plan is not available."));
 
   return (
-    <SidePanelFrame panelRef={panelRef} state={state} label={dialogLabel} onBack={backToPlan} backLabel="plan" onClose={onClose} contentKey={contentKey} replaced={content.replaced}
+    <SidePanelFrame panelRef={panelRef} state={state} label={dialogLabel} onBack={backToPlan} backLabel={t("plan")} onClose={onClose} contentKey={contentKey} replaced={content.replaced}
       data-testid="plan-side-panel" data-kind={key ? "task" : "plan"} data-plan-id={target.planId} data-task-id={task?.id ?? taskRef}
       title={<>
         {key && (
@@ -128,7 +130,7 @@ export function PlanSidePanel({
         <button
           type="button"
           data-testid="plan-side-panel-full"
-          aria-label={`Open ${subject} in full view`}
+          aria-label={t("Open {subject} in full view", { subject })}
           title={t("Open {subject} in full view", { subject })}
           className="plan-side-panel__action"
           onClick={showFull}

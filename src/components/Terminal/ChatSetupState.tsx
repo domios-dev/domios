@@ -118,7 +118,7 @@ export const ChatSetupState = memo(function ChatSetupState({
         testId="chat-launch-failed"
         busy={recovery.restarting || fresh.startingNewSession}
         title={recovery.restarting ? t("Retrying session restore…") : title}
-        detail={fresh.actionError ? "A new session didn't start. Try again." : recovery.error ? "Retry didn't work" : null}
+        detail={fresh.actionError ? t("A new session didn't start. Try again.") : recovery.error ? t("Retry didn't work") : null}
         details={[fresh.actionError, recovery.error, formatStoreMismatchDetails(restore)].filter(Boolean).join("\n\n")}
         primary={readOnly ? undefined : { label: t("Retry"), ariaLabel: t("Retry session restore"), loading: recovery.restarting, run: () => { void recovery.restart(); } }}
         secondary={readOnly ? undefined : freshSessionAction(fresh)}
@@ -135,7 +135,7 @@ export const ChatSetupState = memo(function ChatSetupState({
         testId="chat-launch-failed"
         busy={recovery.restarting || fresh.startingNewSession}
         title={recovery.restarting ? t("Retrying session restore…") : t("Session recovery failed")}
-        detail={fresh.actionError ? "A new session didn't start. Try again." : recovery.error ? "Retry didn't work" : null}
+        detail={fresh.actionError ? t("A new session didn't start. Try again.") : recovery.error ? t("Retry didn't work") : null}
         details={[fresh.actionError, recovery.error, `Recovery stopped after ${restore.attempts} of ${restore.limit} attempts.`, restore.reason].filter(Boolean).join("\n\n")}
         primary={readOnly ? undefined : { label: t("Retry"), ariaLabel: t("Retry session restore"), loading: recovery.restarting, run: () => { void recovery.restart(); } }}
         secondary={readOnly ? undefined : freshSessionAction(fresh)}
@@ -144,7 +144,7 @@ export const ChatSetupState = memo(function ChatSetupState({
   }
   if (view.kind === "exited") {
     const unavailable = isReadOnlyTab(tab) || legacyChat;
-    const exited = restartRecovery("Restart", { title: t("The agent exited"), detail: unavailable ? "Same-session recovery is unavailable for this chat backend." : "Restart to continue this session." }, recovery, fresh);
+    const exited = restartRecovery("Restart", { title: t("The agent exited"), detail: unavailable ? t("Same-session recovery is unavailable for this chat backend.") : t("Restart to continue this session.") }, recovery, fresh);
     return <RecoveryNotice cause="runtime" severity="red" rank={3} testId="chat-agent-exited" {...exited}
       primary={unavailable ? undefined : exited.primary} secondary={unavailable ? undefined : exited.secondary} />;
   }

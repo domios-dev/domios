@@ -164,8 +164,8 @@ function TelegramConnection({ bridge, store }: { bridge: BridgeConnectInfo; stor
       ) : (
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <div className="min-w-0 flex-1 text-[var(--ct-fg)]">
-            {bridge.phase === "connected" && (bridge.identity ? `Connected as ${bridge.identity}.` : "Connected.")}
-            {bridge.phase === "connecting" && "Starting. Waiting for Telegram to answer."}
+            {bridge.phase === "connected" && (bridge.identity ? t("Connected as {identity}.", { identity: bridge.identity }) : t("Connected."))}
+            {bridge.phase === "connecting" && t("Starting. Waiting for Telegram to answer.")}
           </div>
           {confirming ? (
             <>

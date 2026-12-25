@@ -23,7 +23,7 @@ function CopyPathButton({ path }: { path: string }) {
       onBlur={() => setCopied(false)}
     >
       {copied ? <Check size={12} aria-hidden /> : <Copy size={12} aria-hidden />}
-      {copied ? "Copied" : "Copy"}
+      {copied ? t("Copied") : t("Copy")}
     </button>
   );
 }
@@ -51,7 +51,7 @@ export function ImageResultBody({ src, failed, sized, onBroken, path, localPath,
     <figure ref={figureRef} data-testid="chat-rich-result-figure" className="m-0 mb-1.5 overflow-hidden rounded-lg border" style={{ borderColor: "var(--ct-border)" }}>
       <button
         type="button"
-        aria-label={`Open ${alt} fullscreen`}
+        aria-label={t("Open {alt} fullscreen", { alt })}
         disabled={!src}
         onClick={() => setFullscreen(true)}
         className={`group relative flex w-full cursor-zoom-in justify-center disabled:cursor-default focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--ct-accent)]${sized.unsized && !failed && !shown.revealed ? " ct-media-frame--unsized" : ""}`}
@@ -94,7 +94,7 @@ export function ImageResultBody({ src, failed, sized, onBroken, path, localPath,
       <figcaption className="flex min-w-0 items-center gap-1 border-t py-1 pl-2.5 pr-1" style={{ borderColor: "var(--ct-border)", background: "var(--ct-surface)" }}>
         <span data-field="path" className="min-w-0 flex-1 truncate font-mono text-[11px]" style={{ color: "var(--ct-muted-fg)" }} title={path}>{path}</span>
         <CopyPathButton path={path} />
-        <button type="button" className={FOOTER_ACTION} style={{ color: "var(--ct-muted-fg)" }} aria-label={`Reveal ${name}`} title={canReveal ? t("Reveal in file manager") : REVEAL_UNAVAILABLE} disabled={!canReveal} onClick={() => revealLocalFile(localPath)}>
+        <button type="button" className={FOOTER_ACTION} style={{ color: "var(--ct-muted-fg)" }} aria-label={t("Reveal {name}", { name })} title={canReveal ? t("Reveal in file manager") : t(REVEAL_UNAVAILABLE)} disabled={!canReveal} onClick={() => revealLocalFile(localPath)}>
           <FolderOpen size={12} aria-hidden />
           Reveal
         </button>

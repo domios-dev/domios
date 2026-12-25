@@ -125,7 +125,7 @@ export function GroupCloseConfirmDialog({
         rows: lanes.map((lane, index) => ({ id: `lane-${index}-${lane}`, name: lane, icon: "lane" })),
         testId: "close-group-lanes",
         count: lanes.length,
-        caption: LANES_CAPTION,
+        caption: t(LANES_CAPTION),
       });
     }
   }
@@ -139,11 +139,11 @@ export function GroupCloseConfirmDialog({
       consequence={isTeam ? teamConsequence(members.length, loading) : groupConsequence(members.length, bySection)}
       consequenceTestId="group-close-summary"
       groups={groups}
-      loadingLabel={isTeam && loading ? "Checking jobs and lanes…" : undefined}
+      loadingLabel={isTeam && loading ? t("Checking jobs and lanes…") : undefined}
       error={isTeam ? error : undefined}
-      errorSummary="Couldn't check this Team's jobs and lanes."
+      errorSummary={t("Couldn't check this Team's jobs and lanes.")}
       onRetry={onRetry}
-      confirmLabel={isTeam ? "Close Team" : "Close group"}
+      confirmLabel={isTeam ? t("Close Team") : t("Close group")}
       confirmDisabled={loading || error !== undefined}
       ariaLabel={
         isTeam

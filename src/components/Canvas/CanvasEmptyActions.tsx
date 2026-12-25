@@ -5,6 +5,7 @@ import { Plus } from "lucide-react";
 import type { ApiConfig } from "../../lib/types";
 import { useCanvasWorkspaceTarget } from "./canvasFocusStore";
 import { createCanvasPlanRequest } from "./canvasApi";
+import { t } from "../../i18n";
 
 export interface CanvasEmptyActionsProps {
   api: ApiConfig;
@@ -51,7 +52,7 @@ export function CanvasEmptyActions({ api, projectPath }: CanvasEmptyActionsProps
         }}
       >
         <Plus size={16} />
-        {busy ? "Creating…" : "Create Team plan"}
+        {busy ? t("Creating…") : t("Create Team plan")}
       </button>
       {error && (
         <InlineErrorNotice error={error} operation="starting this plan" />

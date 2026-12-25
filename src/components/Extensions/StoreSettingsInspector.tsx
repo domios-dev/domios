@@ -529,6 +529,7 @@ function FlatArrayField({
   onChange: (next: Record<string, unknown>[]) => void;
 }) {
   const isTranscriberDict = isTranscriberPlugin(entry) && field.key.toLowerCase() === "dictionary";
+  // i18n-ignore: neutral default key checked below before t()
   const rawItemLabel = isTranscriberDict ? "replacement" : (field.item_label ?? "replacement");
   const isDefaultReplacement = rawItemLabel.toLowerCase() === "replacement";
   const noun = isDefaultReplacement ? t("replacement") : rawItemLabel.toLowerCase();

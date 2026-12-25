@@ -82,8 +82,10 @@ export function StoreAppImportSheet({
 
   const fileCountLabel = (count: number) => tp("{count} file", "{count} files", count, { count });
   const subtitle = pluginPreview
+    // i18n-ignore: product name and version
     ? `${pluginPreview.id} · v${pluginPreview.version} · ${fileCountLabel(pluginPreview.file_count)} · ${formatBytes(pluginPreview.total_bytes)}${pluginPreview.exported_by && pluginPreview.exported_by !== "unknown" ? ` · Domios ${pluginPreview.exported_by}` : ""}`
     : preview
+      // i18n-ignore: product name and version
       ? `${preview.resolved_slug} · ${fileCountLabel(preview.file_count)} · ${formatBytes(preview.total_bytes)}${preview.exported_by && preview.exported_by !== "unknown" ? ` · Domios ${preview.exported_by}` : ""}`
       : loading
         ? t("Checking package…")

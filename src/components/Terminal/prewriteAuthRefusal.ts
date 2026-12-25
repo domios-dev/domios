@@ -56,6 +56,7 @@ export function formatPrewriteAuthRefusal(reason: unknown): string {
   let detail = prewriteAuthDetail(extractErrorText(reason).trim()).split(/["{}\\]/, 1)[0];
   if (accountAccessKind(reason)) detail = detail.slice(detail.indexOf(":") + 1);
   detail = detail.trim();
+  // i18n-ignore: neutral refusal key translated at render
   return !detail || /^\w*_\w*$/.test(detail) ? DEFAULT_AUTH_BLOCKED_MESSAGE : detail;
 }
 

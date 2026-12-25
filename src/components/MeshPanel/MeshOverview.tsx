@@ -50,7 +50,7 @@ export function MeshOverview({ state, account, name, tailscale }: {
     event?.preventDefault();
     guide.onOpen("mesh");
   };
-  const localName = cleanMachineName(name) ?? "This machine";
+  const localName = cleanMachineName(name) ?? t("This machine");
   const renameLocal = account.onRenameSelf ? { displayName: account.selfDisplayName, save: account.onRenameSelf } : undefined;
   const localNameHint = <DuplicateMachineNameHint name={localName} others={account.selfSameNameOthers} rename={renameLocal} />;
   if (state.kind === "unreachable") {

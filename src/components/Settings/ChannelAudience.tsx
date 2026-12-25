@@ -40,7 +40,7 @@ export function ChannelAudience({
         data-testid="settings-channel-audience"
         data-channel={channel.id}
         role="group"
-        aria-label={`${channel.label} recipients`}
+        aria-label={t("{label} recipients", { label: channel.label })}
       >
         {offered.map((id) => (
           <SwitchTile

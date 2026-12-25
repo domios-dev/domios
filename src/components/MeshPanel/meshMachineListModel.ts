@@ -212,12 +212,12 @@ export function projectMeshMachineRows({
 
   const networkLabel = privateNetworkLabel(tailscaleState);
   const selfStatusLabel = !meshEnabled
-    ? "Mesh off"
+    ? t("Mesh off")
     : account?.removed
-      ? "Removed"
+      ? t("Removed")
       : account?.reauthRequired
-        ? "Sign-in needed"
-        : "This machine";
+        ? t("Sign-in needed")
+        : t("This machine");
   const selfTone: MachineTone = !meshEnabled
     ? "muted"
     : account?.removed
@@ -365,8 +365,8 @@ export function projectMeshMachineRows({
     const storageTier = machineStorageTier(machine.storage_tier, machineStorage?.tier);
     const archiveLabel = storageTier === "evicting"
       ? storageTierLabel(storageTier)
-      : storageTier === "cold" ? "Archived" : null;
-    const statusLabel = archiveLabel ?? (view.state === "waking" ? "Waking up" : view.footerLabel);
+      : storageTier === "cold" ? t("Archived") : null;
+    const statusLabel = archiveLabel ?? (view.state === "waking" ? t("Waking up") : view.footerLabel);
     const tone: MachineTone = view.state === "out_of_credits" ? "warning" : view.footerTone;
 
     rows.push({
@@ -418,7 +418,7 @@ export function projectMeshMachineRows({
     const group = classifyAccountStatus(node.row.status, node.online, false);
     const statusLabel =
       group === "offline" && node.row.status !== "revoked"
-        ? "Offline"
+        ? t("Offline")
         : node.status;
 
     rows.push({

@@ -4,7 +4,7 @@ import { useNeighbors } from "../Neighbors/useNeighbors";
 import { useAccount } from "../Settings/useAccount";
 import type { MemAuthor } from "./types";
 import { Chip } from "../shared/Chip";
-import { colorForKind } from "./nodeKind";
+import { colorForKind, memoryKindLabel } from "./nodeKind";
 import { getLocale, t } from "../../i18n";
 
 export type MemoryFriend = Pick<Neighbor, "uid" | "friendship_id" | "displayName">;
@@ -85,7 +85,7 @@ export function MemoryDetailMetadata({ author, updatedAt, createdAt, importance 
 
 export function MemoryKindChip({ kind }: { kind: string }) {
   const color = colorForKind(kind);
-  return <Chip className="!h-[22px] !rounded-md !border-0 !px-2 !text-xs !font-semibold" style={{ background: `color-mix(in srgb, ${color} 14%, transparent)`, color }}>{kind}</Chip>;
+  return <Chip className="!h-[22px] !rounded-md !border-0 !px-2 !text-xs !font-semibold" style={{ background: `color-mix(in srgb, ${color} 14%, transparent)`, color }}>{memoryKindLabel(kind)}</Chip>;
 }
 
 export function MemoryImportance({ value }: { value: number }) {

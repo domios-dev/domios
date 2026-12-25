@@ -160,8 +160,8 @@ export function resolveFrameHealthIndicator(input: {
       kind: "stale",
       testId: "workspace-app-stale-status",
       popoverTestId: "workspace-app-stale-popover",
-      triggerLabel: "Not updated",
-      dialogLabel: "Reload failed",
+      triggerLabel: t("Not updated"),
+      dialogLabel: t("Reload failed"),
       message: t("Couldn’t load the latest version of {appTitle}.", { appTitle: input.appTitle }),
       detail: input.failedReload.detail,
     };
@@ -171,16 +171,16 @@ export function resolveFrameHealthIndicator(input: {
     const detail =
       backend.error?.trim() ||
       (backend.status === "exited" && typeof backend.exit_code === "number"
-        ? `Backend exited (code ${backend.exit_code})`
+        ? t("Backend exited (code {code})", { code: backend.exit_code })
         : backend.status === "exited"
-          ? "Backend exited"
-          : "Backend failed");
+          ? t("Backend exited")
+          : t("Backend failed"));
     return {
       kind: "backend",
       testId: "workspace-app-backend-status",
       popoverTestId: "workspace-app-backend-popover",
-      triggerLabel: backend.status === "exited" ? "Backend stopped" : "Backend failed",
-      dialogLabel: "App backend issue",
+      triggerLabel: backend.status === "exited" ? t("Backend stopped") : t("Backend failed"),
+      dialogLabel: t("App backend issue"),
       message:
         backend.status === "exited"
           ? t("The backend for {appTitle} stopped.", { appTitle: input.appTitle })
