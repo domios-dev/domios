@@ -362,4 +362,47 @@ describe("PhoneDoor UI states and shared code lifecycle", () => {
       await act(async () => root.unmount());
     }
   });
+
+  it("keeps a pending-removal phone visible with restart warning and Retry until revocation succeeds", async () => {
+    let pending = true;
+    mocks.invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "mobile_phones_list") {
+        return {
+          phones: pending
+            ? [
+                {
+                  id: "p-3",
+                  name: "Galaxy S24",
+                  created_at_ms: 1000,
+                  last_used_at_ms: 2000,
+                  connected: false,
+                  pending_removal: true,
+                },
+              ]
+            : [],
+        };
+      }
+      if (cmd === "mobile_phone_revoke") {
+        pending = false;
+        return { ok: true };
+      }
+      return {};
+    });
+    const root = createRoot(host);
+    try {
+      await act(async () => root.render(<PairedPhonesList active />));
+      expect(host.textContent).toContain("Galaxy S24");
+      expect(host.textContent).toContain("Not removed yet");
+      expect(host.querySelector('[role="alert"]')?.textContent).toContain("come back after a restart");
+      const retryBtn = Array.from(host.querySelectorAll("button")).find(
+        (btn) => btn.textContent === "Retry",
+      )!;
+      expect(retryBtn).toBeDefined();
+      await act(async () => retryBtn.click());
+      expect(mocks.invoke).toHaveBeenCalledWith("mobile_phone_revoke", { phoneId: "p-3" });
+      expect(host.textContent).not.toContain("Galaxy S24");
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
 });

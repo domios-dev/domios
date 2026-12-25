@@ -40,6 +40,7 @@ export interface PairedPhone {
   created_at_ms: number;
   last_used_at_ms: number | null;
   connected: boolean;
+  pending_removal?: boolean;
 }
 
 export interface PairingCodeRecord {

@@ -118,7 +118,7 @@ All errors return JSON `{ "code": "<machine_code>", "error": "<short description
 ## 3. Server Storage, Security & Lifecycle
 
 - **Codes**: 128-bit CSPRNG random, 5-minute TTL, kept **in memory only** as SHA-256 digests (raw code is never stored, never persisted, never logged). At most 4 active codes exist at once; older codes are evicted and tombstoned as expired. Comparison uses constant-time equality.
-- **Per-phone tokens & durable persistence**: 256-bit CSPRNG random with `dph_` prefix. Only the SHA-256 digest and metadata (`id`, `name`, `created_at_ms`, `last_used_at_ms`) are persisted atomically with owner-only file permissions in `<data_dir>/paired_phones.json`. Structural mutations (pair/revoke) are serialized through a single writer with a monotonic revision counter so an older snapshot can never resurrect a revoked phone on restart. If persisting a revocation fails, the revocation stays pending in memory (immediately invalidating the token) and retries on subsequent revocations rather than returning `404`. `last_used_at_ms` updates in memory only (no disk write per request).
+- **Per-phone tokens & durable persistence**: 256-bit CSPRNG random with `dph_` prefix. Only the SHA-256 digest and metadata (`id`, `name`, `created_at_ms`, `last_used_at_ms`) are persisted atomically with owner-only file permissions in `<data_dir>/paired_phones.json`. Structural mutations (pair/revoke) are serialized through a single writer with a monotonic revision counter so an older snapshot can never resurrect a revoked phone on restart. Before rewriting `paired_phones.json`, revocation writes a small fail-closed marker file `<data_dir>/paired_phones.revoked` (phone IDs) that wins over `paired_phones.json` on startup and is removed once `paired_phones.json` is cleanly updated. If persisting `paired_phones.json` fails, the phone is immediately locked out in memory, stays listed with `pending_removal: true` so the owner sees a restart warning and can retry, and still fails closed across restart whenever the marker file was written. `last_used_at_ms` updates in memory only (no disk write per request).
 - **Instant revocation across derived state**: Removing a phone deletes its record, rejects all further Bearer requests with `401 Unauthorized`, and fires a per-phone revocation signal that immediately closes open SSE event streams, cancels active dictation leases, invalidates issued tab media leases, and closes/rejects any derived mux carriers or WebSocket tickets/sessions bound to that `phone_id`.
 - **Zero leakage**: Pairing codes and tokens never appear in server logs, crash reports, telemetry, debug formatting, or URLs sent to external services.
 
@@ -126,7 +126,7 @@ All errors return JSON `{ "code": "<machine_code>", "error": "<short description
 Require the local owner credential (rejected for paired phone tokens, tab agents, and mesh peers):
 - `POST /api/mobile/pair/codes` -> `{ code_id, code, expires_in_secs, machine_name, addresses }` (`Cache-Control: no-store`)
 - `DELETE /api/mobile/pair/codes/{id}` -> `{ ok, cancelled }`
-- `GET /api/mobile/phones` -> `{ phones: [{ id, name, created_at_ms, last_used_at_ms, connected }] }`
+- `GET /api/mobile/phones` -> `{ phones: [{ id, name, created_at_ms, last_used_at_ms, connected, pending_removal }] }`
 - `DELETE /api/mobile/phones/{id}` -> `{ ok }`
 
 ### Local UI Events (Not Exposed to Peers or Other Phones)

@@ -52,11 +52,11 @@ export function usePairedPhones(active: boolean) {
     setPhones((current) => current.filter((phone) => phone.id !== phoneId));
   }, []);
 
-  return { phones, remove };
+  return { phones, remove, reload };
 }
 
 export function PairedPhonesList({ active, touch = false }: Props) {
-  const { phones, remove } = usePairedPhones(active);
+  const { phones, remove, reload } = usePairedPhones(active);
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [failedId, setFailedId] = useState<string | null>(null);
@@ -82,9 +82,11 @@ export function PairedPhonesList({ active, touch = false }: Props) {
     try {
       await remove(phoneId);
       setConfirmingId(null);
+      setFailedId(null);
     } catch {
       setConfirmingId(null);
       setFailedId(phoneId);
+      void reload();
     } finally {
       setBusyId(null);
     }
@@ -95,18 +97,31 @@ export function PairedPhonesList({ active, touch = false }: Props) {
       <div className="ct-phone-door__sep" role="separator" />
       <div className="ct-phone-door__phones">
         {phones.map((phone) => {
-          const confirming = confirmingId === phone.id;
+          const pendingRemoval = Boolean(phone.pending_removal);
+          const confirming = !pendingRemoval && confirmingId === phone.id;
           const busy = busyId === phone.id;
           const failed = failedId === phone.id;
           return (
             <div key={phone.id}>
               <div
-                className={`ct-phone-door__phone-row${confirming ? " ct-phone-door__phone-row--confirming" : ""}${touch ? " ct-phone-door__phone-row--touch" : ""}`}
+                className={`ct-phone-door__phone-row${confirming ? " ct-phone-door__phone-row--confirming" : ""}${pendingRemoval ? " ct-phone-door__phone-row--pending" : ""}${touch ? " ct-phone-door__phone-row--touch" : ""}`}
                 data-testid={`paired-phone-row-${phone.id}`}
               >
                 <Smartphone size={15} strokeWidth={1.8} className="ct-phone-door__phone-icon" aria-hidden="true" />
                 <span className="ct-phone-door__phone-name">{phone.name}</span>
-                {confirming ? (
+                {pendingRemoval ? (
+                  <>
+                    <span className="ct-phone-door__phone-pending">{t("Not removed yet")}</span>
+                    <button
+                      type="button"
+                      className="ct-phone-door__confirm-btn ct-phone-door__confirm-btn--danger"
+                      disabled={busy}
+                      onClick={() => void confirmRemove(phone.id)}
+                    >
+                      {t("Retry")}
+                    </button>
+                  </>
+                ) : confirming ? (
                   <>
                     <button
                       type="button"
@@ -152,10 +167,18 @@ export function PairedPhonesList({ active, touch = false }: Props) {
                   </>
                 )}
               </div>
-              {failed && (
+              {pendingRemoval ? (
                 <p role="alert" className="ct-phone-door__phone-error">
-                  {t("Couldn't remove")}
+                  {t(
+                    "Locked out now, but removal wasn't saved and this phone could come back after a restart.",
+                  )}
                 </p>
+              ) : (
+                failed && (
+                  <p role="alert" className="ct-phone-door__phone-error">
+                    {t("Couldn't remove")}
+                  </p>
+                )
               )}
             </div>
           );

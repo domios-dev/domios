@@ -71,6 +71,7 @@ pub struct PairedPhoneSummary {
     pub created_at_ms: u64,
     pub last_used_at_ms: Option<u64>,
     pub connected: bool,
+    pub pending_removal: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -212,6 +213,7 @@ struct PhoneRecord {
     created_at_ms: u64,
     last_used_at_ms: Option<u64>,
     active_connections: usize,
+    revoked: bool,
     revoked_tx: watch::Sender<bool>,
 }
 
@@ -232,7 +234,8 @@ impl PhoneRecord {
             name: self.name.clone(),
             created_at_ms: self.created_at_ms,
             last_used_at_ms: self.last_used_at_ms,
-            connected: self.active_connections > 0,
+            connected: !self.revoked && self.active_connections > 0,
+            pending_removal: self.revoked,
         }
     }
 }
@@ -241,15 +244,37 @@ impl PhoneRecord {
 struct PhonesState {
     revision: u64,
     records: Vec<PhoneRecord>,
-    pending_revocations: HashSet<String>,
+    marker_revoked_ids: HashSet<String>,
 }
 
 impl PhonesState {
     fn snapshot(&self) -> (u64, Vec<StoredPhone>) {
         (
             self.revision,
-            self.records.iter().map(PhoneRecord::to_stored).collect(),
+            self.records
+                .iter()
+                .filter(|record| !record.revoked)
+                .map(PhoneRecord::to_stored)
+                .collect(),
         )
+    }
+
+    fn all_revoked_ids(&self) -> Vec<String> {
+        let mut ids: Vec<String> = self
+            .marker_revoked_ids
+            .iter()
+            .cloned()
+            .chain(
+                self.records
+                    .iter()
+                    .filter(|record| record.revoked)
+                    .map(|record| record.id.clone()),
+            )
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+        ids.sort();
+        ids
     }
 }
 
@@ -294,7 +319,11 @@ pub struct PhonePairingStore {
 
 impl PhonePairingStore {
     pub fn open(path: PathBuf) -> Self {
-        let records = load_stored_phones(&path);
+        let marker_revoked_ids = load_revoked_marker(&path);
+        let records = load_stored_phones(&path)
+            .into_iter()
+            .filter(|record| !marker_revoked_ids.contains(&record.id))
+            .collect();
         Self {
             storage_path: Some(path),
             codes: Mutex::new(PairingCodes::default()),
@@ -303,7 +332,7 @@ impl PhonePairingStore {
             phones: Mutex::new(PhonesState {
                 revision: 0,
                 records,
-                pending_revocations: HashSet::new(),
+                marker_revoked_ids,
             }),
         }
     }
@@ -447,7 +476,13 @@ impl PhonePairingStore {
         let mut written_rev = self.persist_lock.lock();
         let (target_rev, snapshot) = {
             let mut phones = self.phones.lock();
-            if phones.records.len() >= MAX_PAIRED_PHONES {
+            if phones
+                .records
+                .iter()
+                .filter(|record| !record.revoked)
+                .count()
+                >= MAX_PAIRED_PHONES
+            {
                 return Err(ExchangeError::CapacityReached);
             }
             let (revoked_tx, _) = watch::channel(false);
@@ -458,6 +493,7 @@ impl PhonePairingStore {
                 created_at_ms: now_epoch_ms,
                 last_used_at_ms: Some(now_epoch_ms),
                 active_connections: 0,
+                revoked: false,
                 revoked_tx,
             });
             phones.revision = phones.revision.saturating_add(1);
@@ -471,7 +507,14 @@ impl PhonePairingStore {
             return Err(ExchangeError::PersistFailed(error));
         }
 
-        self.phones.lock().pending_revocations.clear();
+        {
+            let mut phones = self.phones.lock();
+            phones.records.retain(|record| !record.revoked);
+            phones.marker_revoked_ids.clear();
+        }
+        if let Some(path) = &self.storage_path {
+            clear_revocation_marker(path);
+        }
 
         Ok(ExchangedPhone {
             code_id: matched_code_id,
@@ -493,7 +536,7 @@ impl PhonePairingStore {
         let mut phones = self.phones.lock();
         let mut matched_index = None;
         for (index, record) in phones.records.iter().enumerate() {
-            if constant_time_eq(&record.token_hash, &candidate_hash) {
+            if !record.revoked && constant_time_eq(&record.token_hash, &candidate_hash) {
                 matched_index = Some(index);
             }
         }
@@ -507,7 +550,7 @@ impl PhonePairingStore {
         phones
             .records
             .iter()
-            .find(|item| item.id == phone_id)
+            .find(|item| item.id == phone_id && !item.revoked)
             .map(|item| item.revoked_tx.subscribe())
     }
 
@@ -518,7 +561,10 @@ impl PhonePairingStore {
     ) -> Option<(PhoneConnectionGuard, watch::Receiver<bool>)> {
         let (rx, became_connected) = {
             let mut phones = self.phones.lock();
-            let record = phones.records.iter_mut().find(|item| item.id == phone_id)?;
+            let record = phones
+                .records
+                .iter_mut()
+                .find(|item| item.id == phone_id && !item.revoked)?;
             let was_connected = record.active_connections > 0;
             record.active_connections = record.active_connections.saturating_add(1);
             (record.revoked_tx.subscribe(), !was_connected)
@@ -546,9 +592,13 @@ impl PhonePairingStore {
             .map(PhoneRecord::to_summary)
             .collect::<Vec<_>>();
         summaries.sort_by(|a, b| {
-            b.last_used_at_ms
-                .unwrap_or(b.created_at_ms)
-                .cmp(&a.last_used_at_ms.unwrap_or(a.created_at_ms))
+            b.pending_removal
+                .cmp(&a.pending_removal)
+                .then_with(|| {
+                    b.last_used_at_ms
+                        .unwrap_or(b.created_at_ms)
+                        .cmp(&a.last_used_at_ms.unwrap_or(a.created_at_ms))
+                })
                 .then_with(|| b.created_at_ms.cmp(&a.created_at_ms))
         });
         summaries
@@ -556,34 +606,40 @@ impl PhonePairingStore {
 
     pub fn revoke_phone(&self, phone_id: &str) -> Result<bool, String> {
         let mut written_rev = self.persist_lock.lock();
-        let (removed, target_rev, snapshot) = {
+        let (target_rev, snapshot, revoked_ids) = {
             let mut phones = self.phones.lock();
-            if let Some(index) = phones
+            let Some(record) = phones
                 .records
-                .iter()
-                .position(|record| record.id == phone_id)
-            {
-                let removed = phones.records.remove(index);
-                phones.pending_revocations.insert(phone_id.to_string());
-                phones.revision = phones.revision.saturating_add(1);
-                let (rev, snapshot) = phones.snapshot();
-                (Some(removed), rev, snapshot)
-            } else if phones.pending_revocations.contains(phone_id) {
-                phones.revision = phones.revision.saturating_add(1);
-                let (rev, snapshot) = phones.snapshot();
-                (None, rev, snapshot)
-            } else {
+                .iter_mut()
+                .find(|record| record.id == phone_id)
+            else {
                 return Ok(false);
+            };
+            if !record.revoked {
+                record.revoked = true;
+                record.revoked_tx.send_replace(true);
             }
+            phones.revision = phones.revision.saturating_add(1);
+            let (rev, snapshot) = phones.snapshot();
+            (rev, snapshot, phones.all_revoked_ids())
         };
-        if let Some(record) = removed {
-            record.revoked_tx.send_replace(true);
+        if let Some(path) = &self.storage_path {
+            if let Err(error) = write_revocation_marker(path, &revoked_ids) {
+                log::warn!("[phone-pairing] failed to write revocation marker: {error}");
+            }
         }
         if let Err(error) = self.persist_snapshot_locked(&snapshot, target_rev, &mut written_rev) {
             log::warn!("[phone-pairing] failed to persist phone revocation: {error}");
             return Err(error);
         }
-        self.phones.lock().pending_revocations.clear();
+        {
+            let mut phones = self.phones.lock();
+            phones.records.retain(|record| !record.revoked);
+            phones.marker_revoked_ids.clear();
+        }
+        if let Some(path) = &self.storage_path {
+            clear_revocation_marker(path);
+        }
         Ok(true)
     }
 
@@ -706,11 +762,63 @@ fn load_stored_phones(path: &Path) -> Vec<PhoneRecord> {
                 created_at_ms: stored.created_at_ms,
                 last_used_at_ms: stored.last_used_at_ms,
                 active_connections: 0,
+                revoked: false,
                 revoked_tx,
             })
         })
         .take(MAX_PAIRED_PHONES)
         .collect()
+}
+
+fn revocation_marker_path(storage_path: &Path) -> PathBuf {
+    storage_path.with_extension("revoked")
+}
+
+fn load_revoked_marker(storage_path: &Path) -> HashSet<String> {
+    let marker_path = revocation_marker_path(storage_path);
+    let content = match std::fs::read_to_string(&marker_path) {
+        Ok(content) => content,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return HashSet::new(),
+        Err(error) => {
+            log::warn!(
+                "[phone-pairing] failed to read {}: {}",
+                marker_path.display(),
+                error
+            );
+            return HashSet::new();
+        }
+    };
+    content
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+fn write_revocation_marker(storage_path: &Path, revoked_ids: &[String]) -> Result<(), String> {
+    let marker_path = revocation_marker_path(storage_path);
+    if revoked_ids.is_empty() {
+        clear_revocation_marker(storage_path);
+        return Ok(());
+    }
+    let mut body = revoked_ids.join("\n");
+    body.push('\n');
+    codeterm_util::private_file::write_atomic(&marker_path, body.as_bytes())
+        .map_err(|error| error.to_string())
+}
+
+fn clear_revocation_marker(storage_path: &Path) {
+    let marker_path = revocation_marker_path(storage_path);
+    if let Err(error) = std::fs::remove_file(&marker_path) {
+        if error.kind() != std::io::ErrorKind::NotFound {
+            log::warn!(
+                "[phone-pairing] failed to remove {}: {}",
+                marker_path.display(),
+                error
+            );
+        }
+    }
 }
 
 fn now_ms() -> u64 {

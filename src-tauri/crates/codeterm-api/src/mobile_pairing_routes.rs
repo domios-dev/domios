@@ -319,7 +319,20 @@ async fn revoke_phone(
             StatusCode::NOT_FOUND,
             serde_json::json!({ "code": "phone_not_found", "error": "Phone not found" }),
         ),
-        Ok(Err(_)) | Err(_) => no_store_json(
+        Ok(Err(_)) => {
+            state
+                .svc
+                .ui
+                .emit(PAIRED_PHONES_CHANGED_EVENT, serde_json::Value::Null);
+            no_store_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                serde_json::json!({
+                    "code": "phone_revoke_failed",
+                    "error": "Failed to remove phone",
+                }),
+            )
+        }
+        Err(_) => no_store_json(
             StatusCode::INTERNAL_SERVER_ERROR,
             serde_json::json!({
                 "code": "phone_revoke_failed",

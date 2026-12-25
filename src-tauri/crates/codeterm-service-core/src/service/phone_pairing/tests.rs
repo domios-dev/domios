@@ -221,9 +221,10 @@ fn revoke_during_concurrent_authentication_never_resurrects_phone_on_reload() {
 }
 
 #[test]
-fn failed_revocation_write_stays_pending_and_retries_without_not_found() {
+fn failed_revocation_write_keeps_phone_pending_fails_closed_via_marker_and_clears_on_retry() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("paired_phones.json");
+    let marker_path = revocation_marker_path(&path);
     let store = Arc::new(PhonePairingStore::open(path.clone()));
     let now = Instant::now();
     let created = store.create_code_at(now);
@@ -236,18 +237,45 @@ fn failed_revocation_write_stays_pending_and_retries_without_not_found() {
             1_000,
         )
         .unwrap();
+    let original_json = std::fs::read(&path).unwrap();
 
-    // Replace target file with a directory so atomic write fails deterministically.
+    // Replace target file with a directory so writing paired_phones.json fails deterministically
+    // while writing the sibling revocation marker still succeeds.
     std::fs::remove_file(&path).unwrap();
     std::fs::create_dir(&path).unwrap();
 
     assert!(store.revoke_phone(&exchanged.phone_id).is_err());
     assert_eq!(store.authenticate_token_at(&exchanged.token, 2_000), None);
-    // Retrying while still failing still errors rather than claiming "not found".
-    assert!(store.revoke_phone(&exchanged.phone_id).is_err());
+    let listed = store.list_phones();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].id, exchanged.phone_id);
+    assert!(listed[0].pending_removal);
+    assert!(!listed[0].connected);
+    assert!(marker_path.exists());
 
+    // Reloading with the original paired_phones.json + revocation marker fails closed.
+    let restart_temp = tempfile::tempdir().unwrap();
+    let restart_path = restart_temp.path().join("paired_phones.json");
+    std::fs::write(&restart_path, &original_json).unwrap();
+    std::fs::copy(&marker_path, revocation_marker_path(&restart_path)).unwrap();
+    let reloaded_with_marker = PhonePairingStore::open(restart_path);
+    assert_eq!(
+        reloaded_with_marker.authenticate_token_at(&exchanged.token, 2_500),
+        None
+    );
+    assert!(reloaded_with_marker.list_phones().is_empty());
+
+    // Retrying while still failing still errors and keeps the phone listed as pending.
+    assert!(store.revoke_phone(&exchanged.phone_id).is_err());
+    assert_eq!(store.list_phones().len(), 1);
+    assert!(store.list_phones()[0].pending_removal);
+
+    // Once paired_phones.json is writable again, retry succeeds and removes both record and marker.
     std::fs::remove_dir(&path).unwrap();
     assert_eq!(store.revoke_phone(&exchanged.phone_id).unwrap(), true);
+    assert!(store.list_phones().is_empty());
+    assert!(!marker_path.exists());
+
     let reloaded = PhonePairingStore::open(path);
     assert_eq!(
         reloaded.authenticate_token_at(&exchanged.token, 3_000),
