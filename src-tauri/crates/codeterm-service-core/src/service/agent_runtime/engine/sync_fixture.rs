@@ -84,13 +84,14 @@ pub struct FixtureCapabilities {
     pub async_compaction: bool,
     pub compact_method: Option<&'static str>,
     pub no_before_first_turn: bool,
+    pub notifications: &'static [&'static str],
 }
 
 pub fn runtime_fixture_with_capabilities(
     source: &str,
     caps: FixtureCapabilities,
 ) -> (ServiceFixture, String, tokio::io::DuplexStream, Cleanup) {
-    runtime_fixture_with_manifest_caps(source, &[], false, true, false, caps)
+    runtime_fixture_with_manifest_caps(source, caps.notifications, false, true, false, caps)
 }
 
 fn runtime_fixture_options(
