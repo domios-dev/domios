@@ -215,11 +215,11 @@ fn last_stored_user_matches(
     live_user_row: Option<&crate::agent::chat_types::ChatMsg>,
 ) -> bool {
     let Some(live_user) = live_user_row else {
-        return true;
+        return false;
     };
     let live_text = strip_whitespace(&live_user.content);
     if live_text.is_empty() {
-        return true;
+        return false;
     }
     persisted_visit_rows
         .iter()
@@ -228,16 +228,47 @@ fn last_stored_user_matches(
         .is_some_and(|stored| strip_whitespace(&stored.content) == live_text)
 }
 
-fn stored_turn_covers_shown(
-    persisted_visit_rows: &[crate::agent::chat_types::ChatMsg],
-    shown_assistant_rows: &[crate::agent::chat_types::ChatMsg],
-) -> bool {
-    let shown = normalized_assistant_text(shown_assistant_rows);
-    if shown.is_empty() {
-        return true;
+fn decide_interrupted_turn_patch(
+    stored_rows: &[crate::agent::chat_types::ChatMsg],
+    user_row: Option<crate::agent::chat_types::ChatMsg>,
+    shown_assistant_rows: Vec<crate::agent::chat_types::ChatMsg>,
+) -> (bool, Option<InterruptedTurnPatch>) {
+    let shown = normalized_assistant_text(&shown_assistant_rows);
+    let stored_tail = tail_after_last_user(stored_rows);
+    let stored = normalized_assistant_text(stored_tail);
+    let user_matches = last_stored_user_matches(stored_rows, user_row.as_ref());
+    let covered =
+        shown.is_empty() || ((user_matches || user_row.is_none()) && stored.contains(&shown));
+    if !covered {
+        // Only replace the last stored turn's assistant rows when the user matches and the stored
+        // assistant text is a whitespace-free prefix of what was shown (including empty).
+        if user_matches && shown.starts_with(&stored) {
+            let stored_turn_assistant_count = stored_tail
+                .iter()
+                .filter(|row| is_assistant_text_row(row))
+                .count();
+            return (
+                true,
+                Some(InterruptedTurnPatch::ReplaceStored {
+                    stored_turn_assistant_count,
+                    shown_assistant_rows,
+                }),
+            );
+        }
+        return (
+            true,
+            Some(InterruptedTurnPatch::AppendLiveTurn {
+                user_row,
+                shown_assistant_rows,
+            }),
+        );
     }
-    let stored = normalized_assistant_text(tail_after_last_user(persisted_visit_rows));
-    stored.contains(&shown)
+    let append_unwritten_user =
+        (!user_matches && user_row.is_some()).then(|| InterruptedTurnPatch::AppendLiveTurn {
+            user_row,
+            shown_assistant_rows: Vec::new(),
+        });
+    (false, append_unwritten_user)
 }
 
 enum InterruptedTurnPatch {
@@ -365,8 +396,6 @@ fn prepare_retired_source_handoff(
     let pushed_archive = archives.len() > tab.context_epoch_archives.len();
     let mut interrupted_patch: Option<InterruptedTurnPatch> = None;
     if retirement_outcome.interrupted_turn {
-        let has_shown_assistant =
-            !normalized_assistant_text(&retirement_outcome.shown_assistant_rows).is_empty();
         if pushed_archive {
             let latest = archives
                 .last()
@@ -382,13 +411,11 @@ fn prepare_retired_source_handoff(
                         .into(),
                 );
             }
-            let same_user =
-                last_stored_user_matches(&latest_rows, retirement_outcome.shown_user_row.as_ref());
-            let needs_cutoff = if same_user {
-                !stored_turn_covers_shown(&latest_rows, &retirement_outcome.shown_assistant_rows)
-            } else {
-                has_shown_assistant
-            };
+            let (needs_cutoff, patch) = decide_interrupted_turn_patch(
+                &latest_rows,
+                retirement_outcome.shown_user_row,
+                retirement_outcome.shown_assistant_rows,
+            );
             if needs_cutoff {
                 let mut mux = svc.mux.write();
                 let current = mux
@@ -405,38 +432,14 @@ fn prepare_retired_source_handoff(
                     entry.answer_cut_off = true;
                 }
             }
-            if !same_user {
-                interrupted_patch = Some(InterruptedTurnPatch::AppendLiveTurn {
-                    user_row: retirement_outcome.shown_user_row,
-                    shown_assistant_rows: retirement_outcome.shown_assistant_rows,
-                });
-            } else if needs_cutoff {
-                let stored_turn_count = tail_after_last_user(&latest_rows)
-                    .iter()
-                    .filter(|row| is_assistant_text_row(row))
-                    .count();
-                interrupted_patch = Some(InterruptedTurnPatch::ReplaceStored {
-                    stored_turn_assistant_count: stored_turn_count,
-                    shown_assistant_rows: retirement_outcome.shown_assistant_rows,
-                });
-            }
-        } else if !last_stored_user_matches(
-            pre_stop_messages,
-            retirement_outcome.shown_user_row.as_ref(),
-        ) {
-            interrupted_patch = Some(InterruptedTurnPatch::AppendLiveTurn {
-                user_row: retirement_outcome.shown_user_row,
-                shown_assistant_rows: retirement_outcome.shown_assistant_rows,
-            });
-        } else if has_shown_assistant {
-            let stored_turn_count = tail_after_last_user(pre_stop_messages)
-                .iter()
-                .filter(|row| is_assistant_text_row(row))
-                .count();
-            interrupted_patch = Some(InterruptedTurnPatch::ReplaceStored {
-                stored_turn_assistant_count: stored_turn_count,
-                shown_assistant_rows: retirement_outcome.shown_assistant_rows,
-            });
+            interrupted_patch = patch;
+        } else {
+            let (_, patch) = decide_interrupted_turn_patch(
+                pre_stop_messages,
+                retirement_outcome.shown_user_row,
+                retirement_outcome.shown_assistant_rows,
+            );
+            interrupted_patch = patch;
         }
     }
     match mode {

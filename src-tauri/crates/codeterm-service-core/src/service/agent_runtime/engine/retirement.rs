@@ -384,6 +384,11 @@ fn shown_turn_rows(
     (user_row, assistant_rows)
 }
 
+#[cfg(test)]
+static EXIT_CLEANUP_HOOK: LazyLock<
+    Mutex<HashMap<String, (Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>>,
+> = LazyLock::new(Default::default);
+
 fn retire_closed_session_on_exit(
     svc: ServiceContext,
     tab: String,
@@ -398,21 +403,14 @@ fn retire_closed_session_on_exit(
             }
         }
         let _ = process.recheck_owned_cleanup().await;
-        let removed = {
-            let mut sessions = SESSIONS.lock();
-            if sessions
-                .get(&tab)
-                .is_some_and(|current| Arc::ptr_eq(current, &session))
-            {
-                sessions.remove(&tab);
-                true
-            } else {
-                false
-            }
-        };
-        if !removed {
+        let still_mounted = SESSIONS
+            .lock()
+            .get(&tab)
+            .is_some_and(|current| Arc::ptr_eq(current, &session));
+        if !still_mounted {
             return;
         }
+        // Complete tab-scoped cleanup before freeing the SESSIONS slot so a restarted launch cannot be revoked.
         authority::revoke(&tab);
         environment::revoke(&tab);
         capture::revoke(&tab);
@@ -444,7 +442,6 @@ fn retire_closed_session_on_exit(
             thread_id.as_deref(),
             &nonce,
         );
-        session.control_changes.send_replace(());
         session.process.close();
         if let Some(thread_id) = thread_id.as_deref() {
             crate::service::tab_chat::chatbackend_history::ChatBackendHistory::release_runtime(
@@ -452,8 +449,31 @@ fn retire_closed_session_on_exit(
                 thread_id,
             );
         }
-        publish(&svc, &tab, &session);
-        svc.emit_state_changed(MuxEmitCause::RuntimeSignal);
+        #[cfg(test)]
+        {
+            let hook = EXIT_CLEANUP_HOOK.lock().remove(&tab);
+            if let Some((entered, release)) = hook {
+                entered.notify_one();
+                release.notified().await;
+            }
+        }
+        let removed = {
+            let mut sessions = SESSIONS.lock();
+            if sessions
+                .get(&tab)
+                .is_some_and(|current| Arc::ptr_eq(current, &session))
+            {
+                sessions.remove(&tab);
+                true
+            } else {
+                false
+            }
+        };
+        if removed {
+            session.control_changes.send_replace(());
+            publish(&svc, &tab, &session);
+            svc.emit_state_changed(MuxEmitCause::RuntimeSignal);
+        }
     });
 }
 
