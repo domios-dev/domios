@@ -70,6 +70,7 @@ struct Entry {
 
 struct Session {
     owner: HeaderValue,
+    phone_id: Option<String>,
     scheduler: Scheduler,
     entries: HashMap<String, Arc<Entry>>,
     #[cfg(test)]
@@ -168,10 +169,18 @@ fn owner(headers: &HeaderMap) -> Result<HeaderValue, Failure> {
         .ok_or_else(|| (StatusCode::BAD_REQUEST, "Mux client id required".into()))
 }
 
+fn caller_phone_id(caller: Option<&crate::auth::CallerIdentity>) -> Option<String> {
+    match caller {
+        Some(crate::auth::CallerIdentity::Phone { phone_id }) => Some(phone_id.clone()),
+        _ => None,
+    }
+}
+
 fn reserve_blocking(
     session_id: &str,
     id: &str,
     headers: &HeaderMap,
+    phone_id: Option<&str>,
     traffic: Traffic,
     stream: bool,
 ) -> Result<Reservation, Failure> {
@@ -195,7 +204,7 @@ fn reserve_blocking(
         .filter(|entry| !entry.stream && entry.traffic == Traffic::Bulk)
         .count();
     rpc::model::admission(
-        session.owner == client,
+        session.owner == client && session.phone_id.as_deref() == phone_id,
         session.entries.contains_key(id),
         stream,
         streams,
@@ -237,13 +246,23 @@ async fn reserve(
     session: &str,
     id: &str,
     headers: &HeaderMap,
+    phone_id: Option<String>,
     traffic: Traffic,
     stream: bool,
 ) -> Result<Reservation, Failure> {
     let (session, id, headers) = (session.to_owned(), id.to_owned(), headers.clone());
-    tokio::task::spawn_blocking(move || reserve_blocking(&session, &id, &headers, traffic, stream))
-        .await
-        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
+    tokio::task::spawn_blocking(move || {
+        reserve_blocking(
+            &session,
+            &id,
+            &headers,
+            phone_id.as_deref(),
+            traffic,
+            stream,
+        )
+    })
+    .await
+    .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
 }
 
 #[derive(serde::Deserialize)]
@@ -276,6 +295,7 @@ pub(crate) fn unix_micros() -> u128 {
 async fn open_session(
     session_id: String,
     owner: HeaderValue,
+    phone_id: Option<String>,
 ) -> Result<(SessionGuard, scheduler::Receiver), Failure> {
     let (scheduler, receiver) = Scheduler::new();
     let registered = scheduler.clone();
@@ -289,6 +309,7 @@ async fn open_session(
                 session_id.clone(),
                 Session {
                     owner,
+                    phone_id,
                     scheduler: registered,
                     entries: HashMap::new(),
                     #[cfg(test)]
@@ -304,6 +325,8 @@ async fn open_session(
 }
 
 pub(crate) async fn stream_mux_open(
+    dispatcher: Option<axum::Extension<dispatch::Dispatcher>>,
+    caller: Option<axum::Extension<crate::auth::CallerIdentity>>,
     headers: HeaderMap,
     Query(query): Query<MuxSessionQuery>,
 ) -> Result<Response, Failure> {
@@ -311,13 +334,34 @@ pub(crate) async fn stream_mux_open(
         return Err((StatusCode::BAD_REQUEST, "Invalid mux session id".into()));
     }
     let owner = owner(&headers)?;
-    let (guard, mut receiver) = open_session(query.session, owner).await?;
+    let phone_id = caller_phone_id(caller.as_deref());
+    let mut phone_session = if phone_id.is_some() {
+        let Some(axum::Extension(dispatcher)) = dispatcher else {
+            return Err((StatusCode::UNAUTHORIZED, "Phone access revoked".into()));
+        };
+        crate::mobile_pairing_routes::PhoneEventSession::open_from_service(
+            dispatcher.service(),
+            caller.as_deref(),
+        )?
+    } else {
+        None
+    };
+    let (guard, mut receiver) = open_session(query.session, owner, phone_id).await?;
     let stream = async_stream::stream! {
         let _guard = guard;
         yield Ok::<_, std::convert::Infallible>(axum::body::Bytes::from_static(b": mux\n\n"));
-        while let Some(bytes) = receiver.recv().await {
-            trace_app_frame(&bytes);
-            yield Ok(bytes);
+        loop {
+            tokio::select! {
+                biased;
+                _ = crate::mobile_pairing_routes::PhoneEventSession::wait_revoked(&mut phone_session) => {
+                    break;
+                }
+                next = receiver.recv() => {
+                    let Some(bytes) = next else { break; };
+                    trace_app_frame(&bytes);
+                    yield Ok(bytes);
+                }
+            }
         }
     };
     let mut response = Response::new(Body::from_stream(stream));
@@ -343,13 +387,17 @@ async fn cancel(
     session_id: String,
     id: String,
     headers: HeaderMap,
+    phone_id: Option<String>,
 ) -> Result<Json<serde_json::Value>, Failure> {
     let owner = owner(&headers)?;
     tokio::task::spawn_blocking(move || -> Result<Json<serde_json::Value>, Failure> {
         let target = {
             let sessions = locks::lock(&SESSIONS, "sessions");
             match sessions.get(&session_id) {
-                Some(session) if session.owner != owner => {
+                Some(session)
+                    if session.owner != owner
+                        || session.phone_id.as_deref() != phone_id.as_deref() =>
+                {
                     return Err((
                         StatusCode::FORBIDDEN,
                         "Mux client differs from session owner".into(),
@@ -385,15 +433,19 @@ pub(crate) struct Credit {
 
 /// The client acknowledges cumulative credited bulk frames so the writer can release more bulk.
 pub(crate) async fn stream_mux_credit(
+    caller: Option<axum::Extension<crate::auth::CallerIdentity>>,
     headers: HeaderMap,
     Path(session_id): Path<String>,
     Json(credit): Json<Credit>,
 ) -> Result<StatusCode, Failure> {
     let owner = owner(&headers)?;
+    let phone_id = caller_phone_id(caller.as_deref());
     let scheduler = {
         let sessions = SESSIONS.lock();
         match sessions.get(&session_id) {
-            Some(session) if session.owner != owner => {
+            Some(session)
+                if session.owner != owner || session.phone_id.as_deref() != phone_id.as_deref() =>
+            {
                 return Err((
                     StatusCode::FORBIDDEN,
                     "Mux client differs from session owner".into(),
@@ -408,14 +460,22 @@ pub(crate) async fn stream_mux_credit(
 }
 
 pub(crate) async fn stream_mux_close_channel(
+    caller: Option<axum::Extension<crate::auth::CallerIdentity>>,
     headers: HeaderMap,
     Path((session, channel)): Path<(String, String)>,
 ) -> Result<Json<serde_json::Value>, Failure> {
-    cancel(session, channel, headers).await
+    cancel(
+        session,
+        channel,
+        headers,
+        caller_phone_id(caller.as_deref()),
+    )
+    .await
 }
 pub(crate) async fn stream_mux_cancel_request(
+    caller: Option<axum::Extension<crate::auth::CallerIdentity>>,
     headers: HeaderMap,
     Path((session, id)): Path<(String, String)>,
 ) -> Result<Json<serde_json::Value>, Failure> {
-    cancel(session, id, headers).await
+    cancel(session, id, headers, caller_phone_id(caller.as_deref())).await
 }

@@ -39,6 +39,8 @@ async fn held_stream_mux_sessions_do_not_block_rest_worker() {
     .await;
     let session = format!("held-{}", uuid::Uuid::new_v4().simple());
     let mut opening = Box::pin(stream_mux_open(
+        None,
+        None,
         headers(),
         Query(MuxSessionQuery {
             session: session.clone(),
@@ -69,6 +71,7 @@ async fn held_stream_mux_sessions_do_not_block_rest_worker_for_ws_ticket() {
     .await;
     let session = format!("held-ws-{}", uuid::Uuid::new_v4().simple());
     let mut issuing = Box::pin(ws::stream_mux_ws_ticket(
+        None,
         None,
         headers(),
         Json(ws::WsTicketRequest {
@@ -121,6 +124,7 @@ async fn held_stream_mux_entry_does_not_block_rest_worker_and_cancel_settles() {
         &session,
         "held-entry",
         &headers(),
+        None,
         Traffic::Interactive,
         true,
     )
@@ -133,7 +137,12 @@ async fn held_stream_mux_entry_does_not_block_rest_worker_and_cancel_settles() {
         release.recv_timeout(Duration::from_secs(5)).unwrap();
     })
     .await;
-    let mut cancellation = Box::pin(cancel(session.clone(), "held-entry".into(), headers()));
+    let mut cancellation = Box::pin(cancel(
+        session.clone(),
+        "held-entry".into(),
+        headers(),
+        None,
+    ));
     assert!(cancellation.as_mut().now_or_never().is_none());
     crate::rest_liveness_tests::assert_health_list_send_respond(state).await;
     drop(held);

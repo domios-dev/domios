@@ -588,3 +588,93 @@ async fn leases_still_have_a_request_limit() {
     }
     assert!(admission.enter().await.unwrap_err() > Duration::from_secs(1));
 }
+
+#[tokio::test]
+async fn phone_media_lease_is_invalidated_immediately_when_phone_is_revoked() {
+    let fixture = MediaFixture::new();
+    fixture.state.config.lock().mesh.enabled = true;
+    {
+        let mut mesh = fixture.state.mesh.lock();
+        let mut account = mesh.account_state().clone();
+        account.presence = codeterm_service_core::mesh::account_mesh::AccountPresence::Unavailable;
+        mesh.apply_account_state(account);
+    }
+    let photo = fixture.root.join("chat/photo.png");
+    std::fs::create_dir_all(photo.parent().unwrap()).unwrap();
+    std::fs::write(&photo, png_bytes()).unwrap();
+    fixture.reference_tag(
+        &fixture.owner,
+        format!("<ds-image src=\"{}\" />", photo.display()),
+    );
+
+    let created = fixture.state.svc.phone_pairing.create_code();
+    let exchanged = fixture
+        .state
+        .svc
+        .phone_pairing
+        .exchange_code(
+            "100.64.0.42".parse().unwrap(),
+            &created.code,
+            Some("iPhone 16"),
+        )
+        .unwrap();
+
+    let mut lease_req = Request::builder()
+        .method("POST")
+        .uri(format!("/api/tabs/{}/media/lease", fixture.owner))
+        .header("content-type", "application/json")
+        .header("authorization", format!("Bearer {}", exchanged.token))
+        .body(axum::body::Body::from(
+            serde_json::json!({ "path": photo }).to_string(),
+        ))
+        .unwrap();
+    lease_req
+        .extensions_mut()
+        .insert(axum::extract::ConnectInfo(
+            "100.64.0.42:55555".parse::<std::net::SocketAddr>().unwrap(),
+        ));
+    lease_req
+        .extensions_mut()
+        .insert(codeterm_neighbors_service::service::account_mesh::tailnet::TailnetListener);
+    let leased = fixture.app.clone().oneshot(lease_req).await.unwrap();
+    assert_eq!(leased.status(), StatusCode::OK);
+    let leased_json: serde_json::Value =
+        serde_json::from_slice(&to_bytes(leased.into_body(), 4096).await.unwrap()).unwrap();
+    let lease_url = leased_json["url"].as_str().unwrap().to_owned();
+
+    // Valid before revocation (both capability URL and Bearer-authenticated).
+    let ok = fixture
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri(&lease_url)
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ok.status(), StatusCode::OK);
+
+    // Revoking the phone immediately invalidates the lease even without Bearer auth.
+    assert!(fixture
+        .state
+        .svc
+        .phone_pairing
+        .revoke_phone(&exchanged.phone_id)
+        .unwrap());
+    let revoked = fixture
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri(&lease_url)
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(revoked.status(), StatusCode::NOT_FOUND);
+}

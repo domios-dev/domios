@@ -115,30 +115,46 @@ fn active_code_pool_is_bounded_and_evicts_oldest() {
 }
 
 #[test]
-fn rate_limit_blocks_per_ip_bursts() {
+fn wrong_attempts_rate_limit_per_ip_without_blocking_valid_code_or_other_sources() {
     let store = PhonePairingStore::in_memory();
     let now = Instant::now();
-    let client_ip = IpAddr::V4(Ipv4Addr::new(100, 64, 2, 2));
+    let noisy_ip = IpAddr::V4(Ipv4Addr::new(100, 64, 2, 2));
+    let other_ip = IpAddr::V4(Ipv4Addr::new(100, 64, 2, 3));
+
+    let valid = store.create_code_at(now);
 
     for _ in 0..RATE_LIMIT_MAX_PER_IP {
         assert_eq!(
             store
-                .exchange_code_at(client_ip, "invalid_code_00000000", None, now, 1_000)
+                .exchange_code_at(noisy_ip, "invalid_code_00000000", None, now, 1_000)
                 .unwrap_err(),
             ExchangeError::Invalid
         );
     }
 
     assert!(matches!(
-        store.exchange_code_at(client_ip, "invalid_code_00000000", None, now, 1_000),
+        store.exchange_code_at(noisy_ip, "invalid_code_00000000", None, now, 1_000),
         Err(ExchangeError::RateLimited { retry_after_secs }) if retry_after_secs >= 1
     ));
+
+    // Another source IP is unaffected by noisy_ip's wrong-attempt budget.
+    assert_eq!(
+        store
+            .exchange_code_at(other_ip, "invalid_code_00000000", None, now, 1_000)
+            .unwrap_err(),
+        ExchangeError::Invalid
+    );
+
+    // A valid single-use code succeeds even from the IP whose wrong-attempt budget is full.
+    assert!(store
+        .exchange_code_at(noisy_ip, &valid.code, Some("Samsung A53"), now, 1_000)
+        .is_ok());
 
     let after_window = now + RATE_LIMIT_WINDOW + Duration::from_secs(1);
     assert_eq!(
         store
             .exchange_code_at(
-                client_ip,
+                noisy_ip,
                 "invalid_code_00000000",
                 None,
                 after_window,
@@ -147,6 +163,97 @@ fn rate_limit_blocks_per_ip_bursts() {
             .unwrap_err(),
         ExchangeError::Invalid
     );
+}
+
+#[test]
+fn revoke_during_concurrent_authentication_never_resurrects_phone_on_reload() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("paired_phones.json");
+    let store = Arc::new(PhonePairingStore::open(path.clone()));
+    let now = Instant::now();
+    let created = store.create_code_at(now);
+    let exchanged = store
+        .exchange_code_at(
+            IpAddr::V4(Ipv4Addr::new(100, 64, 4, 4)),
+            &created.code,
+            Some("Samsung A53"),
+            now,
+            1_000,
+        )
+        .unwrap();
+
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let started = Arc::new(std::sync::Barrier::new(5));
+    let mut workers = Vec::new();
+    for worker_id in 0..4u64 {
+        let store = store.clone();
+        let token = exchanged.token.clone();
+        let stop = stop.clone();
+        let started = started.clone();
+        workers.push(std::thread::spawn(move || {
+            let mut tick = 2_000 + worker_id * 100_000;
+            let _ = store.authenticate_token_at(&token, tick);
+            started.wait();
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                tick += 100_000;
+                let _ = store.authenticate_token_at(&token, tick);
+            }
+        }));
+    }
+
+    started.wait();
+    assert!(store.revoke_phone(&exchanged.phone_id).unwrap());
+    assert_eq!(
+        store.authenticate_token_at(&exchanged.token, 9_999_999),
+        None
+    );
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    for worker in workers {
+        worker.join().unwrap();
+    }
+
+    let reloaded = PhonePairingStore::open(path);
+    assert_eq!(
+        reloaded.authenticate_token_at(&exchanged.token, 10_000_000),
+        None
+    );
+    assert!(reloaded.list_phones().is_empty());
+}
+
+#[test]
+fn failed_revocation_write_stays_pending_and_retries_without_not_found() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("paired_phones.json");
+    let store = Arc::new(PhonePairingStore::open(path.clone()));
+    let now = Instant::now();
+    let created = store.create_code_at(now);
+    let exchanged = store
+        .exchange_code_at(
+            IpAddr::V4(Ipv4Addr::new(100, 64, 5, 5)),
+            &created.code,
+            Some("Pixel 9"),
+            now,
+            1_000,
+        )
+        .unwrap();
+
+    // Replace target file with a directory so atomic write fails deterministically.
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+
+    assert!(store.revoke_phone(&exchanged.phone_id).is_err());
+    assert_eq!(store.authenticate_token_at(&exchanged.token, 2_000), None);
+    // Retrying while still failing still errors rather than claiming "not found".
+    assert!(store.revoke_phone(&exchanged.phone_id).is_err());
+
+    std::fs::remove_dir(&path).unwrap();
+    assert_eq!(store.revoke_phone(&exchanged.phone_id).unwrap(), true);
+    let reloaded = PhonePairingStore::open(path);
+    assert_eq!(
+        reloaded.authenticate_token_at(&exchanged.token, 3_000),
+        None
+    );
+    assert!(reloaded.list_phones().is_empty());
 }
 
 #[test]

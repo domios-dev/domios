@@ -55,6 +55,7 @@ pub(crate) async fn close_preview(
             }
         }
         crate::auth::CallerIdentity::Tab(_)
+        | crate::auth::CallerIdentity::Phone { .. }
         | crate::auth::CallerIdentity::ServicePush { .. }
         | crate::auth::CallerIdentity::Relayed => {
             return Err((

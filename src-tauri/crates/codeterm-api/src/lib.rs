@@ -70,6 +70,7 @@ pub mod output_stream;
 pub mod pasteboard_routes;
 pub(crate) mod peer_redaction;
 pub(crate) mod permission_auto_confirm_routes;
+pub(crate) mod phone_policy;
 mod plan_quota_status;
 pub mod plan_routes;
 pub mod plugin_host_action_routes;

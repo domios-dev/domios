@@ -76,7 +76,7 @@ async fn cancelled_read_drops_handler_resources_but_cancelled_mutation_finishes_
             );
             entered.notified().await;
             assert!(
-                stream_mux_cancel_request(headers(), Path((session.clone(), id.into())))
+                stream_mux_cancel_request(None, headers(), Path((session.clone(), id.into())))
                     .await
                     .is_ok(),
                 "{carrier:?}"

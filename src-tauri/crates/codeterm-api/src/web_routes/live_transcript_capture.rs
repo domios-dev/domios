@@ -63,7 +63,7 @@ pub(crate) async fn require_direct_secure_owner(request: Request, next: Next) ->
     next.run(request).await
 }
 
-fn secure_capture_origin(request: &Request) -> bool {
+pub(super) fn secure_capture_origin(request: &Request) -> bool {
     let local = request
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()

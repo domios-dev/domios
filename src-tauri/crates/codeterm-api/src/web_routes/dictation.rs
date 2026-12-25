@@ -1,14 +1,17 @@
 use axum::{
     body::Bytes,
-    extract::{DefaultBodyLimit, Path, State},
+    extract::{DefaultBodyLimit, Path, Request, State},
     http::{header, HeaderMap, StatusCode},
-    middleware, Json, Router,
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
+    routing::post,
+    Extension, Json, Router,
 };
 use codeterm_service_core::service::dictation::{DictationFrameResult, DictationSessions};
 use codeterm_types::dictation::{DictationStart, DictationStartResult, MAX_PCM_BYTES};
 
-use super::live_transcript_capture::require_direct_secure_owner;
-use crate::plugin_host_action_routes::owner_post;
+use super::live_transcript_capture::secure_capture_origin;
+use crate::auth::{AuthenticatedOrigin, CallerIdentity};
 use crate::routes::AppState;
 
 type Refusal = (StatusCode, String);
@@ -17,47 +20,101 @@ pub(crate) fn router() -> Router<AppState> {
     Router::new()
         .route(
             "/api/dictation/start",
-            owner_post(start).layer(DefaultBodyLimit::max(1024)),
+            post(start).layer(DefaultBodyLimit::max(1024)),
         )
         .route(
             "/api/dictation/{session}/frame/{sequence}",
-            owner_post(frame).layer(DefaultBodyLimit::max(MAX_PCM_BYTES)),
+            post(frame).layer(DefaultBodyLimit::max(MAX_PCM_BYTES)),
         )
-        .route(
-            "/api/dictation/{session}/finish/{sequence}",
-            owner_post(finish),
-        )
-        .route("/api/dictation/{session}/cancel", owner_post(cancel))
-        .route_layer(middleware::from_fn(require_direct_secure_owner))
+        .route("/api/dictation/{session}/finish/{sequence}", post(finish))
+        .route("/api/dictation/{session}/cancel", post(cancel))
+        .route_layer(middleware::from_fn(require_direct_secure_dictation))
 }
 
-fn client(headers: &HeaderMap, session: &str) -> Result<String, Refusal> {
+async fn require_direct_secure_dictation(request: Request, next: Next) -> Response {
+    let owner = matches!(
+        request.extensions().get::<CallerIdentity>(),
+        Some(CallerIdentity::Local | CallerIdentity::Phone { .. })
+    ) && matches!(
+        request.extensions().get::<AuthenticatedOrigin>(),
+        Some(AuthenticatedOrigin::Owner)
+    );
+    if !owner || !secure_capture_origin(&request) {
+        return (
+            StatusCode::FORBIDDEN,
+            "Live audio needs a direct secure (HTTPS) owner session.",
+        )
+            .into_response();
+    }
+    next.run(request).await
+}
+
+fn client(
+    headers: &HeaderMap,
+    caller: Option<&CallerIdentity>,
+    session: &str,
+) -> Result<String, Refusal> {
     let valid = |input: &str| {
         uuid::Uuid::parse_str(input).is_ok_and(|id| id.hyphenated().to_string() == input)
     };
-    match headers
+    let raw = match headers
         .get("x-codeterm-client-id")
         .and_then(|value| value.to_str().ok())
     {
-        Some(client) if valid(client) && valid(session) => Ok(client.into()),
-        _ => Err((
-            StatusCode::BAD_REQUEST,
-            "Invalid dictation session or frontend identity.".into(),
-        )),
+        Some(client) if valid(client) && valid(session) => client,
+        _ => {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "Invalid dictation session or frontend identity.".into(),
+            ))
+        }
+    };
+    match caller {
+        Some(CallerIdentity::Phone { phone_id }) => Ok(format!("phone:{phone_id}:{raw}")),
+        _ => Ok(raw.into()),
     }
 }
 
 async fn start(
     State(state): State<AppState>,
+    caller: Option<Extension<CallerIdentity>>,
     headers: HeaderMap,
     Json(request): Json<DictationStart>,
 ) -> Result<Json<DictationStartResult>, Refusal> {
-    let client = client(&headers, &request.session)?;
-    Ok(Json(state.svc.start_dictation(&client, request).await))
+    let caller = caller.map(|ext| ext.0);
+    let revoked_rx = if let Some(CallerIdentity::Phone { ref phone_id }) = caller {
+        let Some(rx) = state.svc.phone_pairing.subscribe_revocation(phone_id) else {
+            return Err((StatusCode::UNAUTHORIZED, "Phone access revoked".into()));
+        };
+        if *rx.borrow() {
+            return Err((StatusCode::UNAUTHORIZED, "Phone access revoked".into()));
+        }
+        Some(rx)
+    } else {
+        None
+    };
+    let client = client(&headers, caller.as_ref(), &request.session)?;
+    let session = request.session.clone();
+    let result = state.svc.start_dictation(&client, request).await;
+    if matches!(result, DictationStartResult::Ready) {
+        if let Some(mut rx) = revoked_rx {
+            let svc = state.svc.clone();
+            tokio::spawn(async move {
+                if !*rx.borrow() {
+                    let _ = rx.changed().await;
+                }
+                if *rx.borrow() {
+                    svc.ext::<DictationSessions>().cancel(&client, &session);
+                }
+            });
+        }
+    }
+    Ok(Json(result))
 }
 
 async fn frame(
     State(state): State<AppState>,
+    caller: Option<Extension<CallerIdentity>>,
     Path((session, sequence)): Path<(String, u32)>,
     headers: HeaderMap,
     audio: Bytes,
@@ -72,26 +129,46 @@ async fn frame(
             "Expected little-endian 16-bit PCM.".into(),
         ));
     }
-    submit(&state, &headers, &session, sequence, audio.to_vec(), false).await
+    submit(
+        &state,
+        caller.as_deref(),
+        &headers,
+        &session,
+        sequence,
+        audio.to_vec(),
+        false,
+    )
+    .await
 }
 
 async fn finish(
     State(state): State<AppState>,
+    caller: Option<Extension<CallerIdentity>>,
     Path((session, sequence)): Path<(String, u32)>,
     headers: HeaderMap,
 ) -> Result<Json<DictationFrameResult>, Refusal> {
-    submit(&state, &headers, &session, sequence, Vec::new(), true).await
+    submit(
+        &state,
+        caller.as_deref(),
+        &headers,
+        &session,
+        sequence,
+        Vec::new(),
+        true,
+    )
+    .await
 }
 
 async fn submit(
     state: &AppState,
+    caller: Option<&CallerIdentity>,
     headers: &HeaderMap,
     session: &str,
     sequence: u32,
     pcm: Vec<u8>,
     finish: bool,
 ) -> Result<Json<DictationFrameResult>, Refusal> {
-    let client = client(headers, session)?;
+    let client = client(headers, caller, session)?;
     state
         .svc
         .ext::<DictationSessions>()
@@ -103,10 +180,11 @@ async fn submit(
 
 async fn cancel(
     State(state): State<AppState>,
+    caller: Option<Extension<CallerIdentity>>,
     Path(session): Path<String>,
     headers: HeaderMap,
 ) -> Result<StatusCode, Refusal> {
-    let client = client(&headers, &session)?;
+    let client = client(&headers, caller.as_deref(), &session)?;
     state
         .svc
         .ext::<DictationSessions>()

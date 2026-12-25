@@ -386,13 +386,13 @@ fn overflow_payload(
 pub async fn events_stream(
     AxumState(state): AxumState<AppState>,
     caller: Option<axum::Extension<crate::auth::CallerIdentity>>,
-    phone: Option<axum::Extension<crate::auth::PairedPhoneAuth>>,
     Query(q): Query<EventsStreamQuery>,
 ) -> Result<Sse<impl Stream<Item = Result<Event, std::convert::Infallible>>>, (StatusCode, String)>
 {
     let caller = caller.map(|caller| caller.0);
     peer_events::validate_scope(&state, &q, caller.as_ref())?;
-    let phone_session = crate::mobile_pairing_routes::PhoneEventSession::open(&state, phone)?;
+    let phone_session =
+        crate::mobile_pairing_routes::PhoneEventSession::open(&state, caller.as_ref())?;
     let stream_scope = crate::stream_census::stream_scope_for_caller(caller.as_ref());
     let placement_stream = crate::workspace_app_routes::placement::open_stream_for_events(
         &state,

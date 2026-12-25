@@ -105,7 +105,7 @@ async fn create_exchange_use_and_revoke_phone_token() {
     let api_req = with_peer(
         Request::builder()
             .method("GET")
-            .uri("/api/identify")
+            .uri("/api/mux/state")
             .header("authorization", format!("Bearer {phone_token}"))
             .body(Body::empty())
             .unwrap(),
@@ -115,6 +115,21 @@ async fn create_exchange_use_and_revoke_phone_token() {
     assert_eq!(
         app.clone().oneshot(api_req).await.unwrap().status(),
         StatusCode::OK
+    );
+
+    let identify_req = with_peer(
+        Request::builder()
+            .method("GET")
+            .uri("/api/identify")
+            .header("authorization", format!("Bearer {phone_token}"))
+            .body(Body::empty())
+            .unwrap(),
+        "100.64.0.42:51236",
+        true,
+    );
+    assert_eq!(
+        app.clone().oneshot(identify_req).await.unwrap().status(),
+        StatusCode::FORBIDDEN
     );
 
     let phone_mint_req = with_peer(
@@ -185,7 +200,7 @@ async fn create_exchange_use_and_revoke_phone_token() {
     let after_revoke_req = with_peer(
         Request::builder()
             .method("GET")
-            .uri("/api/identify")
+            .uri("/api/mux/state")
             .header("authorization", format!("Bearer {phone_token}"))
             .body(Body::empty())
             .unwrap(),
@@ -347,4 +362,290 @@ async fn cancel_code_ends_pairing_and_mesh_off_refuses_exchange() {
     let mesh_off_res = app.clone().oneshot(mesh_off_req).await.unwrap();
     assert_eq!(mesh_off_res.status(), StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(response_json(mesh_off_res).await["code"], "mesh_disabled");
+}
+
+#[tokio::test]
+async fn revocation_immediately_closes_open_phone_event_stream() {
+    use futures_util::StreamExt;
+    use std::time::Duration;
+
+    let (_fixture, state, owner_token) = setup_state();
+    let app = create_router(state.clone());
+
+    let created = state.svc.phone_pairing.create_code();
+    let exchanged = state
+        .svc
+        .phone_pairing
+        .exchange_code(
+            "100.64.0.42".parse().unwrap(),
+            &created.code,
+            Some("Samsung A53"),
+        )
+        .unwrap();
+
+    let sse_req = with_peer(
+        Request::builder()
+            .method("GET")
+            .uri("/api/events/stream")
+            .header("authorization", format!("Bearer {}", exchanged.token))
+            .body(Body::empty())
+            .unwrap(),
+        "100.64.0.42:51300",
+        true,
+    );
+    let sse_res = app.clone().oneshot(sse_req).await.unwrap();
+    assert_eq!(sse_res.status(), StatusCode::OK);
+    let mut stream = sse_res.into_body().into_data_stream();
+
+    // Publish one event so the phone stream is confirmed live before revocation.
+    state
+        .events
+        .publish_generic("tabs-updated", serde_json::json!({ "ok": true }));
+    let first = tokio::time::timeout(Duration::from_secs(2), stream.next())
+        .await
+        .expect("initial SSE frame deadline")
+        .expect("initial SSE frame present")
+        .expect("initial SSE frame ok");
+    assert!(!first.is_empty());
+
+    let revoke_req = with_peer(
+        Request::builder()
+            .method("DELETE")
+            .uri(format!("/api/mobile/phones/{}", exchanged.phone_id))
+            .header("authorization", format!("Bearer {owner_token}"))
+            .body(Body::empty())
+            .unwrap(),
+        "127.0.0.1:41030",
+        false,
+    );
+    assert_eq!(
+        app.clone().oneshot(revoke_req).await.unwrap().status(),
+        StatusCode::OK
+    );
+
+    let closed = tokio::time::timeout(Duration::from_secs(2), async {
+        while let Some(chunk) = stream.next().await {
+            assert!(chunk.is_ok());
+        }
+    })
+    .await;
+    assert!(
+        closed.is_ok(),
+        "revoking a phone must close its open SSE stream immediately"
+    );
+}
+
+#[tokio::test]
+async fn phone_pairing_events_are_not_delivered_to_other_paired_phones() {
+    use futures_util::StreamExt;
+    use std::time::Duration;
+
+    let (_fixture, state, _owner_token) = setup_state();
+    let app = create_router(state.clone());
+
+    let code_a = state.svc.phone_pairing.create_code();
+    let phone_a = state
+        .svc
+        .phone_pairing
+        .exchange_code(
+            "100.64.0.42".parse().unwrap(),
+            &code_a.code,
+            Some("Phone A"),
+        )
+        .unwrap();
+
+    let sse_req = with_peer(
+        Request::builder()
+            .method("GET")
+            .uri("/api/events/stream")
+            .header("authorization", format!("Bearer {}", phone_a.token))
+            .body(Body::empty())
+            .unwrap(),
+        "100.64.0.42:51301",
+        true,
+    );
+    let sse_res = app.clone().oneshot(sse_req).await.unwrap();
+    assert_eq!(sse_res.status(), StatusCode::OK);
+    let mut stream = sse_res.into_body().into_data_stream();
+
+    // Pair Phone B, emitting mobile-phone-paired + mobile-phones-changed on the event bus.
+    let code_b = state.svc.phone_pairing.create_code();
+    let exchange_b = with_peer(
+        Request::builder()
+            .method("POST")
+            .uri("/api/mobile/pair/exchange")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::json!({ "code": code_b.code, "device_name": "Phone B" }).to_string(),
+            ))
+            .unwrap(),
+        "100.64.0.43:51302",
+        true,
+    );
+    assert_eq!(
+        app.clone().oneshot(exchange_b).await.unwrap().status(),
+        StatusCode::OK
+    );
+
+    // Emit both pairing events directly on the broadcaster too, followed by a marker event.
+    state.events.publish_generic(
+        codeterm_service_core::service::phone_pairing::PHONE_PAIRED_EVENT,
+        serde_json::json!({ "phone_id": "b", "device_name": "Phone B" }),
+    );
+    state.events.publish_generic(
+        codeterm_service_core::service::phone_pairing::PAIRED_PHONES_CHANGED_EVENT,
+        serde_json::Value::Null,
+    );
+    state
+        .events
+        .publish_generic("phone-filter-marker", serde_json::json!({ "seen": true }));
+
+    let mut received = String::new();
+    let marker = tokio::time::timeout(Duration::from_secs(2), async {
+        while let Some(chunk) = stream.next().await {
+            let bytes = chunk.unwrap();
+            received.push_str(&String::from_utf8_lossy(&bytes));
+            if received.contains("phone-filter-marker") {
+                return true;
+            }
+        }
+        false
+    })
+    .await
+    .expect("marker event deadline");
+
+    assert!(marker, "phone stream must receive non-pairing events");
+    assert!(
+        !received.contains(codeterm_service_core::service::phone_pairing::PHONE_PAIRED_EVENT),
+        "other phones must not receive mobile-phone-paired: {received}"
+    );
+    assert!(
+        !received
+            .contains(codeterm_service_core::service::phone_pairing::PAIRED_PHONES_CHANGED_EVENT),
+        "other phones must not receive mobile-phones-changed: {received}"
+    );
+}
+
+#[tokio::test]
+async fn x_forwarded_for_ignored_from_tailscale_peer_and_honored_from_loopback_https() {
+    let (_fixture, state, _owner_token) = setup_state();
+    let app = create_router(state.clone());
+
+    let valid = state.svc.phone_pairing.create_code();
+
+    // Non-loopback Tailscale peer spoofing a fresh X-Forwarded-For on every wrong attempt
+    // must still trip the per-peer rate limit (X-Forwarded-For is ignored).
+    for attempt in 0..10u8 {
+        let req = with_peer(
+            Request::builder()
+                .method("POST")
+                .uri("/api/mobile/pair/exchange")
+                .header("content-type", "application/json")
+                .header("x-forwarded-for", format!("100.64.10.{attempt}"))
+                .body(Body::from(
+                    serde_json::json!({ "code": format!("wrong-code-{attempt}") }).to_string(),
+                ))
+                .unwrap(),
+            "100.64.0.77:51400",
+            true,
+        );
+        let res = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    let throttled_req = with_peer(
+        Request::builder()
+            .method("POST")
+            .uri("/api/mobile/pair/exchange")
+            .header("content-type", "application/json")
+            .header("x-forwarded-for", "100.64.10.99")
+            .body(Body::from(
+                serde_json::json!({ "code": "still-wrong" }).to_string(),
+            ))
+            .unwrap(),
+        "100.64.0.77:51401",
+        true,
+    );
+    let throttled_res = app.clone().oneshot(throttled_req).await.unwrap();
+    assert_eq!(throttled_res.status(), StatusCode::TOO_MANY_REQUESTS);
+
+    // Even while wrong attempts from 100.64.0.77 are rate-limited, a valid single-use code succeeds.
+    let valid_req = with_peer(
+        Request::builder()
+            .method("POST")
+            .uri("/api/mobile/pair/exchange")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::json!({ "code": valid.code, "device_name": "Pixel 9" }).to_string(),
+            ))
+            .unwrap(),
+        "100.64.0.77:51402",
+        true,
+    );
+    assert_eq!(
+        app.clone().oneshot(valid_req).await.unwrap().status(),
+        StatusCode::OK
+    );
+
+    // Loopback HTTPS proxy (Tailscale Serve): X-Forwarded-For separates per-client failure budgets.
+    for attempt in 0..10u8 {
+        let req = with_peer(
+            Request::builder()
+                .method("POST")
+                .uri("/api/mobile/pair/exchange")
+                .header("content-type", "application/json")
+                .header("x-forwarded-proto", "https")
+                .header("x-forwarded-for", "100.64.20.1")
+                .body(Body::from(
+                    serde_json::json!({ "code": format!("loop-wrong-{attempt}") }).to_string(),
+                ))
+                .unwrap(),
+            "127.0.0.1:51410",
+            false,
+        );
+        assert_eq!(
+            app.clone().oneshot(req).await.unwrap().status(),
+            StatusCode::UNAUTHORIZED
+        );
+    }
+    let blocked_same_xff = with_peer(
+        Request::builder()
+            .method("POST")
+            .uri("/api/mobile/pair/exchange")
+            .header("content-type", "application/json")
+            .header("x-forwarded-proto", "https")
+            .header("x-forwarded-for", "100.64.20.1")
+            .body(Body::from(
+                serde_json::json!({ "code": "loop-wrong-9" }).to_string(),
+            ))
+            .unwrap(),
+        "127.0.0.1:51411",
+        false,
+    );
+    assert_eq!(
+        app.clone()
+            .oneshot(blocked_same_xff)
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    let other_xff = with_peer(
+        Request::builder()
+            .method("POST")
+            .uri("/api/mobile/pair/exchange")
+            .header("content-type", "application/json")
+            .header("x-forwarded-proto", "https")
+            .header("x-forwarded-for", "100.64.20.2")
+            .body(Body::from(
+                serde_json::json!({ "code": "loop-other-wrong" }).to_string(),
+            ))
+            .unwrap(),
+        "127.0.0.1:51412",
+        false,
+    );
+    assert_eq!(
+        app.clone().oneshot(other_xff).await.unwrap().status(),
+        StatusCode::UNAUTHORIZED
+    );
 }

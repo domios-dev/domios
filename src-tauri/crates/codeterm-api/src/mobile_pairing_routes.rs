@@ -11,7 +11,7 @@ use codeterm_service_core::service::phone_pairing::{
 use serde::Deserialize;
 use std::net::{IpAddr, SocketAddr};
 
-use crate::auth::{AuthenticatedOrigin, CallerIdentity, PairedPhoneAuth};
+use crate::auth::{AuthenticatedOrigin, CallerIdentity};
 use crate::routes::AppState;
 
 pub(crate) const EXCHANGE_PATH: &str = "/api/mobile/pair/exchange";
@@ -25,19 +25,50 @@ pub(crate) struct PhoneEventSession {
 impl PhoneEventSession {
     pub(crate) fn open(
         state: &AppState,
-        phone: Option<Extension<PairedPhoneAuth>>,
+        caller: Option<&CallerIdentity>,
     ) -> Result<Option<Self>, (StatusCode, String)> {
-        let Some(Extension(phone)) = phone else {
+        let Some(CallerIdentity::Phone { phone_id }) = caller else {
             return Ok(None);
         };
         let Some((_guard, revoked_rx)) = state
             .svc
             .phone_pairing
-            .connect_phone(&phone.phone_id, Some(state.svc.ui.clone()))
+            .connect_phone(phone_id, Some(state.svc.ui.clone()))
         else {
             return Err((StatusCode::UNAUTHORIZED, "Phone access revoked".into()));
         };
         Ok(Some(Self { _guard, revoked_rx }))
+    }
+
+    pub(crate) fn open_from_service(
+        svc: &codeterm_service_core::service::ServiceState,
+        caller: Option<&CallerIdentity>,
+    ) -> Result<Option<Self>, (StatusCode, String)> {
+        let Some(CallerIdentity::Phone { phone_id }) = caller else {
+            return Ok(None);
+        };
+        let Some((_guard, revoked_rx)) = svc
+            .phone_pairing
+            .connect_phone(phone_id, Some(svc.ui.clone()))
+        else {
+            return Err((StatusCode::UNAUTHORIZED, "Phone access revoked".into()));
+        };
+        Ok(Some(Self { _guard, revoked_rx }))
+    }
+
+    pub(crate) async fn wait_revoked(session: &mut Option<Self>) {
+        let Some(active) = session.as_mut() else {
+            std::future::pending::<()>().await;
+            return;
+        };
+        if *active.revoked_rx.borrow() {
+            return;
+        }
+        loop {
+            if active.revoked_rx.changed().await.is_err() || *active.revoked_rx.borrow() {
+                return;
+            }
+        }
     }
 
     pub(crate) async fn next_event<T: Clone>(
@@ -92,11 +123,9 @@ fn no_store_json(status: StatusCode, body: serde_json::Value) -> Response {
 fn require_local_owner(
     caller: Option<&Extension<CallerIdentity>>,
     origin: Option<&Extension<AuthenticatedOrigin>>,
-    phone: Option<&Extension<PairedPhoneAuth>>,
 ) -> Result<(), Response> {
     if matches!(caller, Some(Extension(CallerIdentity::Local)))
         && matches!(origin, Some(Extension(AuthenticatedOrigin::Owner)))
-        && phone.is_none()
     {
         return Ok(());
     }
@@ -194,9 +223,8 @@ async fn create_code(
     AxumState(state): AxumState<AppState>,
     caller: Option<Extension<CallerIdentity>>,
     origin: Option<Extension<AuthenticatedOrigin>>,
-    phone: Option<Extension<PairedPhoneAuth>>,
 ) -> Response {
-    if let Err(response) = require_local_owner(caller.as_ref(), origin.as_ref(), phone.as_ref()) {
+    if let Err(response) = require_local_owner(caller.as_ref(), origin.as_ref()) {
         return response;
     }
     if !state.config.lock().mesh.enabled {
@@ -241,10 +269,9 @@ async fn cancel_code(
     AxumState(state): AxumState<AppState>,
     caller: Option<Extension<CallerIdentity>>,
     origin: Option<Extension<AuthenticatedOrigin>>,
-    phone: Option<Extension<PairedPhoneAuth>>,
     Path(code_id): Path<String>,
 ) -> Response {
-    if let Err(response) = require_local_owner(caller.as_ref(), origin.as_ref(), phone.as_ref()) {
+    if let Err(response) = require_local_owner(caller.as_ref(), origin.as_ref()) {
         return response;
     }
     let cancelled = state.svc.phone_pairing.cancel_code(&code_id);
@@ -258,9 +285,8 @@ async fn list_phones(
     AxumState(state): AxumState<AppState>,
     caller: Option<Extension<CallerIdentity>>,
     origin: Option<Extension<AuthenticatedOrigin>>,
-    phone: Option<Extension<PairedPhoneAuth>>,
 ) -> Response {
-    if let Err(response) = require_local_owner(caller.as_ref(), origin.as_ref(), phone.as_ref()) {
+    if let Err(response) = require_local_owner(caller.as_ref(), origin.as_ref()) {
         return response;
     }
     let phones = state.svc.phone_pairing.list_phones();
@@ -271,10 +297,9 @@ async fn revoke_phone(
     AxumState(state): AxumState<AppState>,
     caller: Option<Extension<CallerIdentity>>,
     origin: Option<Extension<AuthenticatedOrigin>>,
-    phone: Option<Extension<PairedPhoneAuth>>,
     Path(phone_id): Path<String>,
 ) -> Response {
-    if let Err(response) = require_local_owner(caller.as_ref(), origin.as_ref(), phone.as_ref()) {
+    if let Err(response) = require_local_owner(caller.as_ref(), origin.as_ref()) {
         return response;
     }
     let state_for_blocking = state.clone();

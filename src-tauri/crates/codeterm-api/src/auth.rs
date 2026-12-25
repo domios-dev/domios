@@ -32,14 +32,12 @@ use codeterm_service_core::service::tokens::token_fp;
 
 pub use codeterm_service_core::mesh::crown::AuthenticatedOrigin;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct PairedPhoneAuth {
-    pub phone_id: String,
-}
-
 #[derive(Clone, Debug)]
 pub enum CallerIdentity {
     Local,
+    Phone {
+        phone_id: String,
+    },
     Relayed,
     Tab(codeterm_service_core::service::tab_credentials::TabCaller),
     ServicePush {
@@ -260,21 +258,13 @@ pub(crate) fn is_inbound_webhook_path(method: &Method, path: &str) -> bool {
 }
 
 fn identify_caller(state: &AppState, auth_header: &str) -> Result<CallerIdentity, ()> {
-    authenticate_caller(state, auth_header).map(|(identity, _, _, _)| identity)
+    authenticate_caller(state, auth_header).map(|(identity, _, _)| identity)
 }
 
 fn authenticate_caller(
     state: &AppState,
     auth_header: &str,
-) -> Result<
-    (
-        CallerIdentity,
-        AuthenticatedOrigin,
-        Option<PeerGrant>,
-        Option<PairedPhoneAuth>,
-    ),
-    (),
-> {
+) -> Result<(CallerIdentity, AuthenticatedOrigin, Option<PeerGrant>), ()> {
     let token = auth_header.strip_prefix("Bearer ").unwrap_or("");
     if token.is_empty() {
         return Err(());
@@ -284,7 +274,6 @@ fn authenticate_caller(
         return Ok((
             CallerIdentity::Tab(caller),
             AuthenticatedOrigin::Agent,
-            None,
             None,
         ));
     }
@@ -297,21 +286,15 @@ fn authenticate_caller(
                 api_token.as_bytes(),
             )
         {
-            return Ok((
-                CallerIdentity::Local,
-                AuthenticatedOrigin::Owner,
-                None,
-                None,
-            ));
+            return Ok((CallerIdentity::Local, AuthenticatedOrigin::Owner, None));
         }
     }
 
     if let Some(phone_id) = state.svc.phone_pairing.authenticate_token(token) {
         return Ok((
-            CallerIdentity::Local,
+            CallerIdentity::Phone { phone_id },
             AuthenticatedOrigin::Owner,
             None,
-            Some(PairedPhoneAuth { phone_id }),
         ));
     }
 
@@ -323,7 +306,6 @@ fn authenticate_caller(
         return Ok((
             CallerIdentity::ServicePush { service_id: svc_id },
             AuthenticatedOrigin::Service,
-            None,
             None,
         ));
     }
@@ -337,7 +319,7 @@ fn authenticate_caller(
             } else {
                 CallerIdentity::Relayed
             };
-            Ok((identity, claims.origin, None, None))
+            Ok((identity, claims.origin, None))
         }
         Ok(claims) => {
             let sender_id = claims.from_instance_id;
@@ -365,7 +347,6 @@ fn authenticate_caller(
                 },
                 claims.origin,
                 Some(grant),
-                None,
             ))
         }
         Err(_) => Err(()),
@@ -428,7 +409,7 @@ pub(crate) fn authenticated_request(
         .and_then(|value| value.to_str().ok())
         .unwrap_or_default();
     authenticate_caller(state, auth)
-        .map(|(identity, origin, _, _)| (identity, origin))
+        .map(|(identity, origin, _)| (identity, origin))
         .map_err(|()| (StatusCode::UNAUTHORIZED, "Invalid or missing token".into()))
 }
 
@@ -579,7 +560,11 @@ pub(crate) fn caller_access_level(
     match identify_caller(state, auth) {
         Ok(CallerIdentity::Local | CallerIdentity::Tab(_)) => Ok(AccessLevel::Full),
         Ok(CallerIdentity::Peer { access_level, .. }) => Ok(access_level),
-        Ok(CallerIdentity::ServicePush { .. } | CallerIdentity::Relayed) => Err((
+        Ok(
+            CallerIdentity::ServicePush { .. }
+            | CallerIdentity::Relayed
+            | CallerIdentity::Phone { .. },
+        ) => Err((
             StatusCode::FORBIDDEN,
             "Caller lacks authority to inspect mesh inventory".into(),
         )),
@@ -797,17 +782,19 @@ fn authorize_request(state: AppState, mut req: Request) -> AuthOutcome {
         .to_string();
 
     let authenticated = authenticate_caller(&state, &auth);
-    if let Ok((_, origin, grant, phone)) = &authenticated {
+    if let Ok((_, origin, grant)) = &authenticated {
         req.extensions_mut().insert(*origin);
         if let Some(grant) = grant {
             req.extensions_mut().insert(grant.clone());
         }
-        if let Some(phone) = phone {
-            req.extensions_mut().insert(phone.clone());
-        }
     }
-    let caller = authenticated.map(|(identity, _, _, _)| identity);
-    if tailnet_listener && !matches!(caller, Ok(CallerIdentity::Local)) {
+    let caller = authenticated.map(|(identity, _, _)| identity);
+    if tailnet_listener
+        && !matches!(
+            caller,
+            Ok(CallerIdentity::Local | CallerIdentity::Phone { .. })
+        )
+    {
         let (account_ready, signed_out) = {
             let mesh = state.mesh.lock();
             (
@@ -841,6 +828,24 @@ fn authorize_request(state: AppState, mut req: Request) -> AuthOutcome {
     match caller {
         Ok(CallerIdentity::Local | CallerIdentity::Tab(_) | CallerIdentity::Relayed) => {
             AuthOutcome::Allowed(req, false)
+        }
+        Ok(CallerIdentity::Phone { ref phone_id }) => {
+            if crate::phone_policy::is_phone_route_allowed(&method, &path) {
+                AuthOutcome::Allowed(req, false)
+            } else {
+                log::warn!(
+                    "[auth] Phone {} denied on {} {} — route is not on mobile allow-list",
+                    phone_id,
+                    method,
+                    crate::remote_app_frame_routes::redact_path_for_log(&path)
+                );
+                (
+                    StatusCode::FORBIDDEN,
+                    "Phone tokens are not authorized for this route",
+                )
+                    .into_response()
+                    .into()
+            }
         }
         Ok(CallerIdentity::ServicePush { ref service_id }) => {
             if is_service_push_allowed(method.as_str(), &path) {

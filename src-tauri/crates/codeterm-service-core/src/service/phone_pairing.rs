@@ -3,7 +3,7 @@ use parking_lot::Mutex;
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
@@ -28,9 +28,7 @@ const MAX_DEVICE_NAME_CHARS: usize = 64;
 const MAX_PAIRED_PHONES: usize = 64;
 const RATE_LIMIT_WINDOW: Duration = Duration::from_secs(60);
 const RATE_LIMIT_MAX_PER_IP: usize = 10;
-const RATE_LIMIT_MAX_GLOBAL: usize = 30;
 const RATE_LIMIT_MAX_IPS: usize = 256;
-const LAST_USED_PERSIST_INTERVAL_MS: u64 = 60_000;
 
 pub struct CreatedPairingCode {
     pub code_id: String,
@@ -143,22 +141,17 @@ impl PairingCodes {
 }
 
 #[derive(Default)]
-struct RateLimiter {
-    global: VecDeque<Instant>,
+struct FailureRateLimiter {
     per_ip: HashMap<IpAddr, VecDeque<Instant>>,
 }
 
-impl RateLimiter {
-    fn check_and_record(&mut self, ip: IpAddr, now: Instant) -> Result<(), u64> {
+impl FailureRateLimiter {
+    fn check_and_record_failure(&mut self, ip: IpAddr, now: Instant) -> Result<(), u64> {
         let cutoff = now.checked_sub(RATE_LIMIT_WINDOW);
-        Self::prune_queue(&mut self.global, cutoff);
         self.per_ip.retain(|_, queue| {
             Self::prune_queue(queue, cutoff);
             !queue.is_empty()
         });
-        if self.global.len() >= RATE_LIMIT_MAX_GLOBAL {
-            return Err(Self::retry_after(&self.global, now));
-        }
         if let Some(queue) = self.per_ip.get(&ip) {
             if queue.len() >= RATE_LIMIT_MAX_PER_IP {
                 return Err(Self::retry_after(queue, now));
@@ -173,7 +166,6 @@ impl RateLimiter {
                 self.per_ip.remove(&oldest_ip);
             }
         }
-        self.global.push_back(now);
         self.per_ip.entry(ip).or_default().push_back(now);
         Ok(())
     }
@@ -219,7 +211,6 @@ struct PhoneRecord {
     token_hash: [u8; 32],
     created_at_ms: u64,
     last_used_at_ms: Option<u64>,
-    last_persisted_used_ms: Option<u64>,
     active_connections: usize,
     revoked_tx: watch::Sender<bool>,
 }
@@ -246,6 +237,22 @@ impl PhoneRecord {
     }
 }
 
+#[derive(Default)]
+struct PhonesState {
+    revision: u64,
+    records: Vec<PhoneRecord>,
+    pending_revocations: HashSet<String>,
+}
+
+impl PhonesState {
+    fn snapshot(&self) -> (u64, Vec<StoredPhone>) {
+        (
+            self.revision,
+            self.records.iter().map(PhoneRecord::to_stored).collect(),
+        )
+    }
+}
+
 pub struct PhoneConnectionGuard {
     store: Arc<PhonePairingStore>,
     phone_id: String,
@@ -256,7 +263,11 @@ impl Drop for PhoneConnectionGuard {
     fn drop(&mut self) {
         let changed = {
             let mut phones = self.store.phones.lock();
-            if let Some(record) = phones.iter_mut().find(|item| item.id == self.phone_id) {
+            if let Some(record) = phones
+                .records
+                .iter_mut()
+                .find(|item| item.id == self.phone_id)
+            {
                 let was_connected = record.active_connections > 0;
                 record.active_connections = record.active_connections.saturating_sub(1);
                 was_connected && record.active_connections == 0
@@ -275,18 +286,25 @@ impl Drop for PhoneConnectionGuard {
 pub struct PhonePairingStore {
     storage_path: Option<PathBuf>,
     codes: Mutex<PairingCodes>,
-    rate_limiter: Mutex<RateLimiter>,
-    phones: Mutex<Vec<PhoneRecord>>,
+    rate_limiter: Mutex<FailureRateLimiter>,
+    // Lock order: persist_lock -> phones (never acquire persist_lock while holding phones).
+    persist_lock: Mutex<u64>,
+    phones: Mutex<PhonesState>,
 }
 
 impl PhonePairingStore {
     pub fn open(path: PathBuf) -> Self {
-        let phones = load_stored_phones(&path);
+        let records = load_stored_phones(&path);
         Self {
             storage_path: Some(path),
             codes: Mutex::new(PairingCodes::default()),
-            rate_limiter: Mutex::new(RateLimiter::default()),
-            phones: Mutex::new(phones),
+            rate_limiter: Mutex::new(FailureRateLimiter::default()),
+            persist_lock: Mutex::new(0),
+            phones: Mutex::new(PhonesState {
+                revision: 0,
+                records,
+                pending_revocations: HashSet::new(),
+            }),
         }
     }
 
@@ -294,8 +312,9 @@ impl PhonePairingStore {
         Self {
             storage_path: None,
             codes: Mutex::new(PairingCodes::default()),
-            rate_limiter: Mutex::new(RateLimiter::default()),
-            phones: Mutex::new(Vec::new()),
+            rate_limiter: Mutex::new(FailureRateLimiter::default()),
+            persist_lock: Mutex::new(0),
+            phones: Mutex::new(PhonesState::default()),
         }
     }
 
@@ -370,10 +389,14 @@ impl PhonePairingStore {
         now: Instant,
         now_epoch_ms: u64,
     ) -> Result<ExchangedPhone, ExchangeError> {
-        if let Err(retry_after_secs) = self.rate_limiter.lock().check_and_record(client_ip, now) {
-            return Err(ExchangeError::RateLimited { retry_after_secs });
-        }
         if !is_pairing_code_shape(candidate_code) {
+            if let Err(retry_after_secs) = self
+                .rate_limiter
+                .lock()
+                .check_and_record_failure(client_ip, now)
+            {
+                return Err(ExchangeError::RateLimited { retry_after_secs });
+            }
             return Err(ExchangeError::Invalid);
         }
 
@@ -398,6 +421,14 @@ impl PhonePairingStore {
                         tombstone_reason = Some(entry.reason);
                     }
                 }
+                drop(codes);
+                if let Err(retry_after_secs) = self
+                    .rate_limiter
+                    .lock()
+                    .check_and_record_failure(client_ip, now)
+                {
+                    return Err(ExchangeError::RateLimited { retry_after_secs });
+                }
                 return match tombstone_reason {
                     Some(TombstoneReason::Used) => Err(ExchangeError::Used),
                     Some(TombstoneReason::Expired) => Err(ExchangeError::Expired),
@@ -413,32 +444,34 @@ impl PhonePairingStore {
         let phone_id = uuid::Uuid::new_v4().to_string();
         let clean_name = sanitize_device_name(device_name);
 
-        let snapshot = {
+        let mut written_rev = self.persist_lock.lock();
+        let (target_rev, snapshot) = {
             let mut phones = self.phones.lock();
-            if phones.len() >= MAX_PAIRED_PHONES {
+            if phones.records.len() >= MAX_PAIRED_PHONES {
                 return Err(ExchangeError::CapacityReached);
             }
             let (revoked_tx, _) = watch::channel(false);
-            phones.push(PhoneRecord {
+            phones.records.push(PhoneRecord {
                 id: phone_id.clone(),
                 name: clean_name.clone(),
                 token_hash,
                 created_at_ms: now_epoch_ms,
                 last_used_at_ms: Some(now_epoch_ms),
-                last_persisted_used_ms: Some(now_epoch_ms),
                 active_connections: 0,
                 revoked_tx,
             });
-            phones
-                .iter()
-                .map(PhoneRecord::to_stored)
-                .collect::<Vec<_>>()
+            phones.revision = phones.revision.saturating_add(1);
+            phones.snapshot()
         };
 
-        if let Err(error) = self.persist_snapshot(&snapshot) {
-            self.phones.lock().retain(|record| record.id != phone_id);
+        if let Err(error) = self.persist_snapshot_locked(&snapshot, target_rev, &mut written_rev) {
+            let mut phones = self.phones.lock();
+            phones.records.retain(|record| record.id != phone_id);
+            phones.revision = phones.revision.saturating_add(1);
             return Err(ExchangeError::PersistFailed(error));
         }
+
+        self.phones.lock().pending_revocations.clear();
 
         Ok(ExchangedPhone {
             code_id: matched_code_id,
@@ -457,40 +490,25 @@ impl PhonePairingStore {
             return None;
         }
         let candidate_hash = sha256_bytes(candidate.as_bytes());
-        let (matched_id, persist_snapshot) = {
-            let mut phones = self.phones.lock();
-            let mut matched_index = None;
-            for (index, record) in phones.iter().enumerate() {
-                if constant_time_eq(&record.token_hash, &candidate_hash) {
-                    matched_index = Some(index);
-                }
-            }
-            let index = matched_index?;
-            let id = phones[index].id.clone();
-            phones[index].last_used_at_ms = Some(now_epoch_ms);
-            let should_persist = self.storage_path.is_some()
-                && phones[index].last_persisted_used_ms.is_none_or(|prev| {
-                    now_epoch_ms.saturating_sub(prev) >= LAST_USED_PERSIST_INTERVAL_MS
-                });
-            let snapshot = if should_persist {
-                phones[index].last_persisted_used_ms = Some(now_epoch_ms);
-                Some(
-                    phones
-                        .iter()
-                        .map(PhoneRecord::to_stored)
-                        .collect::<Vec<_>>(),
-                )
-            } else {
-                None
-            };
-            (id, snapshot)
-        };
-        if let Some(snapshot) = persist_snapshot {
-            if let Err(error) = self.persist_snapshot(&snapshot) {
-                log::warn!("[phone-pairing] failed to persist phone last_used: {error}");
+        let mut phones = self.phones.lock();
+        let mut matched_index = None;
+        for (index, record) in phones.records.iter().enumerate() {
+            if constant_time_eq(&record.token_hash, &candidate_hash) {
+                matched_index = Some(index);
             }
         }
-        Some(matched_id)
+        let index = matched_index?;
+        phones.records[index].last_used_at_ms = Some(now_epoch_ms);
+        Some(phones.records[index].id.clone())
+    }
+
+    pub fn subscribe_revocation(&self, phone_id: &str) -> Option<watch::Receiver<bool>> {
+        let phones = self.phones.lock();
+        phones
+            .records
+            .iter()
+            .find(|item| item.id == phone_id)
+            .map(|item| item.revoked_tx.subscribe())
     }
 
     pub fn connect_phone(
@@ -500,7 +518,7 @@ impl PhonePairingStore {
     ) -> Option<(PhoneConnectionGuard, watch::Receiver<bool>)> {
         let (rx, became_connected) = {
             let mut phones = self.phones.lock();
-            let record = phones.iter_mut().find(|item| item.id == phone_id)?;
+            let record = phones.records.iter_mut().find(|item| item.id == phone_id)?;
             let was_connected = record.active_connections > 0;
             record.active_connections = record.active_connections.saturating_add(1);
             (record.revoked_tx.subscribe(), !was_connected)
@@ -523,6 +541,7 @@ impl PhonePairingStore {
     pub fn list_phones(&self) -> Vec<PairedPhoneSummary> {
         let phones = self.phones.lock();
         let mut summaries = phones
+            .records
             .iter()
             .map(PhoneRecord::to_summary)
             .collect::<Vec<_>>();
@@ -536,36 +555,60 @@ impl PhonePairingStore {
     }
 
     pub fn revoke_phone(&self, phone_id: &str) -> Result<bool, String> {
-        let (removed, snapshot) = {
+        let mut written_rev = self.persist_lock.lock();
+        let (removed, target_rev, snapshot) = {
             let mut phones = self.phones.lock();
-            let Some(index) = phones.iter().position(|record| record.id == phone_id) else {
-                return Ok(false);
-            };
-            let removed = phones.remove(index);
-            let snapshot = phones
+            if let Some(index) = phones
+                .records
                 .iter()
-                .map(PhoneRecord::to_stored)
-                .collect::<Vec<_>>();
-            (removed, snapshot)
+                .position(|record| record.id == phone_id)
+            {
+                let removed = phones.records.remove(index);
+                phones.pending_revocations.insert(phone_id.to_string());
+                phones.revision = phones.revision.saturating_add(1);
+                let (rev, snapshot) = phones.snapshot();
+                (Some(removed), rev, snapshot)
+            } else if phones.pending_revocations.contains(phone_id) {
+                phones.revision = phones.revision.saturating_add(1);
+                let (rev, snapshot) = phones.snapshot();
+                (None, rev, snapshot)
+            } else {
+                return Ok(false);
+            }
         };
-        let _ = removed.revoked_tx.send(true);
-        if let Err(error) = self.persist_snapshot(&snapshot) {
+        if let Some(record) = removed {
+            record.revoked_tx.send_replace(true);
+        }
+        if let Err(error) = self.persist_snapshot_locked(&snapshot, target_rev, &mut written_rev) {
             log::warn!("[phone-pairing] failed to persist phone revocation: {error}");
             return Err(error);
         }
+        self.phones.lock().pending_revocations.clear();
         Ok(true)
     }
 
-    fn persist_snapshot(&self, phones: &[StoredPhone]) -> Result<(), String> {
+    fn persist_snapshot_locked(
+        &self,
+        phones: &[StoredPhone],
+        target_rev: u64,
+        written_rev: &mut u64,
+    ) -> Result<(), String> {
         let Some(path) = &self.storage_path else {
+            *written_rev = (*written_rev).max(target_rev);
             return Ok(());
         };
+        if target_rev < *written_rev {
+            return Ok(());
+        }
         let payload = StoredPhoneFile {
             version: 1,
             phones: phones.to_vec(),
         };
         let bytes = serde_json::to_vec_pretty(&payload).map_err(|error| error.to_string())?;
-        codeterm_util::private_file::write_atomic(path, &bytes).map_err(|error| error.to_string())
+        codeterm_util::private_file::write_atomic(path, &bytes)
+            .map_err(|error| error.to_string())?;
+        *written_rev = target_rev;
+        Ok(())
     }
 }
 
@@ -662,7 +705,6 @@ fn load_stored_phones(path: &Path) -> Vec<PhoneRecord> {
                 token_hash,
                 created_at_ms: stored.created_at_ms,
                 last_used_at_ms: stored.last_used_at_ms,
-                last_persisted_used_ms: stored.last_used_at_ms,
                 active_connections: 0,
                 revoked_tx,
             })

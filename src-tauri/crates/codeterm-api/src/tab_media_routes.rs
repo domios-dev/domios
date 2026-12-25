@@ -37,6 +37,7 @@ struct LeaseEntry {
     source: Arc<Mutex<PassiveMediaSource>>,
     mime: &'static str,
     size: u64,
+    phone_revoked: Option<tokio::sync::watch::Receiver<bool>>,
     created_at: Instant,
     expires_at: Instant,
 }
@@ -51,13 +52,16 @@ static LEASE_STORE: LazyLock<Mutex<LeaseStore>> =
 
 impl LeaseStore {
     fn cleanup(&mut self, now: Instant) {
-        self.leases.retain(|_, entry| entry.expires_at > now);
+        self.leases.retain(|_, entry| {
+            entry.expires_at > now && !entry.phone_revoked.as_ref().is_some_and(|rx| *rx.borrow())
+        });
     }
 
     fn insert(
         &mut self,
         tab_id: String,
         source: PassiveMediaSource,
+        phone_revoked: Option<tokio::sync::watch::Receiver<bool>>,
         now: Instant,
     ) -> (String, &'static str, u64) {
         self.cleanup(now);
@@ -104,6 +108,7 @@ impl LeaseStore {
                 source: Arc::new(Mutex::new(source)),
                 mime,
                 size,
+                phone_revoked,
                 created_at: now,
                 expires_at: now + LEASE_TTL,
             },
@@ -114,7 +119,10 @@ impl LeaseStore {
     fn lookup(&mut self, tab_id: &str, lease: &str, now: Instant) -> Option<TabMediaReader> {
         self.cleanup(now);
         let entry = self.leases.get(lease)?;
-        if entry.tab_id != tab_id || entry.expires_at <= now {
+        if entry.tab_id != tab_id
+            || entry.expires_at <= now
+            || entry.phone_revoked.as_ref().is_some_and(|rx| *rx.borrow())
+        {
             return None;
         }
         Some(TabMediaReader {
@@ -127,9 +135,11 @@ impl LeaseStore {
     }
 
     fn valid(&self, tab_id: &str, lease: &str, now: Instant) -> bool {
-        self.leases
-            .get(lease)
-            .is_some_and(|entry| entry.tab_id == tab_id && entry.expires_at > now)
+        self.leases.get(lease).is_some_and(|entry| {
+            entry.tab_id == tab_id
+                && entry.expires_at > now
+                && !entry.phone_revoked.as_ref().is_some_and(|rx| *rx.borrow())
+        })
     }
 
     fn revoke_tab(&mut self, tab_id: &str) {
@@ -302,9 +312,21 @@ async fn lease(
             return preview_refusal::refusal("worker_failed", own_files);
         }
     };
-    let (lease, mime, bytes) = LEASE_STORE
-        .lock()
-        .insert(tab.clone(), source, Instant::now());
+    let phone_revoked = if let Some(Extension(CallerIdentity::Phone { ref phone_id })) = caller {
+        let Some(rx) = state.svc.phone_pairing.subscribe_revocation(phone_id) else {
+            return (StatusCode::UNAUTHORIZED, "Phone access revoked").into_response();
+        };
+        if *rx.borrow() {
+            return (StatusCode::UNAUTHORIZED, "Phone access revoked").into_response();
+        }
+        Some(rx)
+    } else {
+        None
+    };
+    let (lease, mime, bytes) =
+        LEASE_STORE
+            .lock()
+            .insert(tab.clone(), source, phone_revoked, Instant::now());
     let url = format!("/api/tabs/{tab}/media/{lease}");
     Json(LeaseResponse {
         lease,

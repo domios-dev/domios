@@ -502,3 +502,83 @@ async fn ws_carrier_closes_and_removes_session_when_remote_fence_flips() {
     assert!(!SESSIONS.lock().contains_key(&session));
     server.abort();
 }
+
+#[test]
+fn phone_bound_ws_ticket_is_rejected_once_phone_is_revoked() {
+    let mut store = TicketStore::default();
+    let t0 = Instant::now();
+    let owner = HeaderValue::from_static("phone-client");
+    let (revoke_tx, revoke_rx) = tokio::sync::watch::channel(false);
+
+    let ticket = store
+        .issue_bound(
+            "session-phone".into(),
+            owner.clone(),
+            Some(("phone-1".into(), revoke_rx.clone())),
+            t0,
+        )
+        .unwrap();
+
+    revoke_tx.send_replace(true);
+    assert!(store
+        .consume_bound(&ticket, "session-phone", t0 + Duration::from_secs(1))
+        .is_none());
+    assert!(store
+        .issue_bound(
+            "session-phone-2".into(),
+            owner,
+            Some(("phone-1".into(), revoke_rx)),
+            t0 + Duration::from_secs(1),
+        )
+        .is_none());
+}
+
+#[tokio::test]
+async fn ws_carrier_closes_and_removes_session_when_phone_is_revoked() {
+    let (_fixture, state) = fixture();
+    let app_router = app(Router::new(), state);
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let serve_router = app_router.clone();
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, serve_router).await;
+    });
+
+    let (revoke_tx, revoke_rx) = tokio::sync::watch::channel(false);
+    let session = format!("ws-phone-{}", uuid::Uuid::new_v4().simple());
+    let ticket = locks::lock(&WS_TICKETS, "ws_tickets")
+        .issue_bound(
+            session.clone(),
+            HeaderValue::from_static("test-client"),
+            Some(("phone-1".into(), revoke_rx)),
+            Instant::now(),
+        )
+        .unwrap();
+
+    let tcp = TcpStream::connect(addr).await.unwrap();
+    let (mut ws, resp) = tokio_tungstenite::client_async(
+        format!("ws://{addr}{WS_PATH}?session={session}&ticket={ticket}"),
+        tcp,
+    )
+    .await
+    .unwrap();
+    assert_eq!(resp.status().as_u16(), 101);
+    let removed = SESSIONS.lock().get(&session).unwrap().removed.clone();
+
+    revoke_tx.send_replace(true);
+    let close = tokio::time::timeout(Duration::from_secs(2), ws.next())
+        .await
+        .expect("close deadline")
+        .unwrap()
+        .unwrap();
+    assert!(
+        matches!(close, Message::Close(_)),
+        "expected Close frame on phone revocation, got {close:?}"
+    );
+    tokio::time::timeout(Duration::from_secs(2), removed.notified())
+        .await
+        .unwrap();
+    assert!(!SESSIONS.lock().contains_key(&session));
+    server.abort();
+}

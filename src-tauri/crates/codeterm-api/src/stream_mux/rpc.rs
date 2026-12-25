@@ -29,6 +29,8 @@ pub(crate) async fn stream_mux_open_channel(
     Path(session): Path<String>,
     request: Request,
 ) -> Result<Ack, Failure> {
+    let phone_id =
+        super::caller_phone_id(request.extensions().get::<crate::auth::CallerIdentity>());
     let context = Context::from_request(&request);
     let (parts, body) = request.into_parts();
     let bytes = axum::body::to_bytes(body, 16 * 1024)
@@ -43,6 +45,7 @@ pub(crate) async fn stream_mux_open_channel(
         &session,
         &channel.channel,
         &parts.headers,
+        phone_id,
         if super::paths::replayable_output(&uri) {
             Traffic::Output
         } else {
@@ -73,6 +76,8 @@ pub(crate) async fn stream_mux_request(
     Path((session, id)): Path<(String, String)>,
     request: Request,
 ) -> Result<Ack, Failure> {
+    let phone_id =
+        super::caller_phone_id(request.extensions().get::<crate::auth::CallerIdentity>());
     let context = Context::from_request(&request);
     let (parts, body) = request.into_parts();
     let path = metadata(&parts.headers, "x-domios-mux-path")?;
@@ -91,7 +96,8 @@ pub(crate) async fn stream_mux_request(
         "bulk" => Traffic::Bulk,
         _ => return Err((StatusCode::BAD_REQUEST, "Invalid mux class".into())),
     };
-    let reservation = super::reserve(&session, &id, &parts.headers, traffic, false).await?;
+    let reservation =
+        super::reserve(&session, &id, &parts.headers, phone_id, traffic, false).await?;
     let limit = if method == Method::POST && uri.path() == "/api/attachments/upload" {
         spool::UPLOAD_LIMIT
     } else {

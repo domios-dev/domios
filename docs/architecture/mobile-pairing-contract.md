@@ -33,13 +33,14 @@ Everything sensitive lives after `#`. Browsers and HTTP clients never transmit U
 ### `POST <base_url>/api/mobile/pair/exchange`
 Unauthenticated endpoint on the Domios daemon.
 
-#### Transport & Origin Enforcement
+#### Transport, Origin & Rate-Limit Enforcement
 - Refuses requests when Mesh is disabled (`503`, `mesh_disabled`).
 - Allows HTTPS requests arriving via local TLS termination (e.g. Tailscale Serve proxying to loopback with `X-Forwarded-Proto: https` or `Forwarded: proto=https`).
-- Allows plain HTTP **only** from Tailscale addresses (`100.64.0.0/10` or `fd7a:115c:a1e0::/48`).
+- **Loopback forwarding trust boundary**: `X-Forwarded-Proto`, `Forwarded`, and `X-Forwarded-For` are honored **only** when the peer socket is loopback (`127.0.0.1` / `::1`). Pairing codes are single-use and valid for 5 minutes; a local process running as the same OS user is not a security boundary defended by this endpoint.
+- Allows plain HTTP **only** from Tailscale addresses (`100.64.0.0/10` or `fd7a:115c:a1e0::/48`). For non-loopback peers, `X-Forwarded-For` is ignored and rate limiting keys strictly on the peer socket IP.
 - Refuses plain HTTP from LAN (`10/8`, `172.16/12`, `192.168/16`), public IPs, or non-proxied loopback (`403`, `pair_origin_refused`), even if `X-Forwarded-*` headers are spoofed by a non-loopback peer.
 - If a browser `Origin` header is present, allows only `https://domios.dev` or `https://*.ts.net`; any other `Origin` returns `403` (`pair_origin_refused`).
-- Rate-limited per client IP and globally (`429`, `pair_rate_limited`, with `Retry-After` header).
+- Per-source-IP failure rate limit (`429`, `pair_rate_limited`, with `Retry-After` header): only **wrong** pairing codes consume or check the rate-limit budget. A valid single-use code is never refused due to prior failed attempts.
 - All responses set `Cache-Control: no-store`.
 
 #### Request
@@ -65,8 +66,41 @@ Content-Type: application/json
 }
 ```
 - `base_url` is included when a canonical Tailscale Serve HTTPS URL is active, and omitted otherwise.
-- `token` is a per-phone 256-bit revocable Bearer credential (`Authorization: Bearer dph_...`) accepted by all Domios REST, SSE, and Stream-Mux endpoints.
-- Paired phone tokens cannot mint new pairing codes, list/remove phones, or fetch the master `web-token`.
+- `token` is a per-phone 256-bit revocable Bearer credential (`Authorization: Bearer dph_...`) bound to a dedicated `CallerIdentity::Phone { phone_id }` principal.
+- **Default-deny allow-list**: a phone principal may call **only** the exact endpoints listed in Section 2.1 below. Every other route (including secrets, config, tokens, services, mesh administration, updates, restarts, plugins, shell/exec, PTY input, WebSockets/Stream-Mux, and any newly added route) is refused by default with `403 Forbidden`.
+
+### 2.1 Authenticated Phone Allow-List (Default-Deny)
+
+Source-verified against `domios-mobile-core` (commit `b9c0054`, 26 authenticated routes):
+
+| Group | Method & Path |
+|---|---|
+| Health, state, providers & SSE | `GET /api/health` |
+| | `GET /api/mux/state` |
+| | `GET /api/agents/providers` |
+| | `GET /api/events/stream` |
+| Chat history & live subscription | `POST /api/tabs/{id}/chat-raw/start` |
+| | `POST /api/tabs/{id}/chat-raw/stop` |
+| | `POST /api/tabs/{id}/chat-raw/backfill` |
+| | `POST /api/tabs/{id}/chat-raw/history` |
+| | `POST /api/tabs/{id}/chat-raw/resume` |
+| Send, receipts, attachments & media | `POST /api/attachments/upload` |
+| | `POST /api/tabs/{id}/chat-send` |
+| | `GET /api/tabs/{id}/chat-send` |
+| | `POST /api/tabs/{id}/chat-send/admissions` |
+| | `POST /api/tabs/{id}/media/lease` |
+| | `GET /api/tabs/{id}/media/{lease}` (64-hex tab-scoped lease) |
+| Control, prompts & notifications | `POST /api/tabs/{id}/stop` |
+| | `POST /api/tabs/{id}/prompt/respond` |
+| | `POST /api/tabs/{id}/agent/runtime/questions/{item}/answer` |
+| | `GET /api/notifications` |
+| | `POST /api/notifications/{id}/answer` |
+| | `POST /api/tabs/{id}/agent/switch-provider` |
+| | `POST /api/tabs/{id}/agent/restart` |
+| Live composer dictation (HTTPS only) | `POST /api/dictation/start` |
+| | `POST /api/dictation/{session}/frame/{sequence}` |
+| | `POST /api/dictation/{session}/finish/{sequence}` |
+| | `POST /api/dictation/{session}/cancel` |
 
 #### Error Responses
 All errors return JSON `{ "code": "<machine_code>", "error": "<short description>" }` with `Cache-Control: no-store`:
@@ -84,8 +118,8 @@ All errors return JSON `{ "code": "<machine_code>", "error": "<short description
 ## 3. Server Storage, Security & Lifecycle
 
 - **Codes**: 128-bit CSPRNG random, 5-minute TTL, kept **in memory only** as SHA-256 digests (raw code is never stored, never persisted, never logged). At most 4 active codes exist at once; older codes are evicted and tombstoned as expired. Comparison uses constant-time equality.
-- **Per-phone tokens**: 256-bit CSPRNG random with `dph_` prefix. Only the SHA-256 digest and metadata (`id`, `name`, `created_at_ms`, `last_used_at_ms`) are persisted atomically with owner-only file permissions in `<data_dir>/paired_phones.json`.
-- **Instant revocation**: Removing a phone deletes its record, rejects all further Bearer requests with `401 Unauthorized`, and immediately terminates any open SSE event stream held by that phone.
+- **Per-phone tokens & durable persistence**: 256-bit CSPRNG random with `dph_` prefix. Only the SHA-256 digest and metadata (`id`, `name`, `created_at_ms`, `last_used_at_ms`) are persisted atomically with owner-only file permissions in `<data_dir>/paired_phones.json`. Structural mutations (pair/revoke) are serialized through a single writer with a monotonic revision counter so an older snapshot can never resurrect a revoked phone on restart. If persisting a revocation fails, the revocation stays pending in memory (immediately invalidating the token) and retries on subsequent revocations rather than returning `404`. `last_used_at_ms` updates in memory only (no disk write per request).
+- **Instant revocation across derived state**: Removing a phone deletes its record, rejects all further Bearer requests with `401 Unauthorized`, and fires a per-phone revocation signal that immediately closes open SSE event streams, cancels active dictation leases, invalidates issued tab media leases, and closes/rejects any derived mux carriers or WebSocket tickets/sessions bound to that `phone_id`.
 - **Zero leakage**: Pairing codes and tokens never appear in server logs, crash reports, telemetry, debug formatting, or URLs sent to external services.
 
 ### Local Owner Management Endpoints
@@ -95,9 +129,9 @@ Require the local owner credential (rejected for paired phone tokens, tab agents
 - `GET /api/mobile/phones` -> `{ phones: [{ id, name, created_at_ms, last_used_at_ms, connected }] }`
 - `DELETE /api/mobile/phones/{id}` -> `{ ok }`
 
-### Local UI Events (Not Exposed to Peers)
-- `mobile-phone-paired`: `{ code_id, phone_id, device_name }` (never contains code or token)
-- `mobile-phones-changed`: `null` (emitted on pair, revoke, and live SSE connect/disconnect)
+### Local UI Events (Not Exposed to Peers or Other Phones)
+- `mobile-phone-paired`: `{ code_id, phone_id, device_name }` (never contains code or token; delivered only to `CallerIdentity::Local`, never to mesh peers or other paired phones)
+- `mobile-phones-changed`: `null` (emitted on pair, revoke, and live SSE connect/disconnect; delivered only to `CallerIdentity::Local`)
 
 ## 4. `domios.dev` Website & OS Association Contract
 

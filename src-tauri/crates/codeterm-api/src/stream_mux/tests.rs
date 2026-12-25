@@ -88,6 +88,8 @@ impl Drop for CarrierStream {
 async fn open() -> (String, CarrierStream) {
     let id = format!("test-{}", uuid::Uuid::new_v4().simple());
     let response = stream_mux_open(
+        None,
+        None,
         headers(),
         Query(MuxSessionQuery {
             session: id.clone(),

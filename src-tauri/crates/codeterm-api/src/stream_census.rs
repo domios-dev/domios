@@ -165,6 +165,7 @@ pub(crate) fn stream_scope_for_caller(caller: Option<&crate::auth::CallerIdentit
         },
         Some(
             crate::auth::CallerIdentity::Tab(_)
+            | crate::auth::CallerIdentity::Phone { .. }
             | crate::auth::CallerIdentity::ServicePush { .. }
             | crate::auth::CallerIdentity::Relayed,
         ) => StreamScope::NonOwner,

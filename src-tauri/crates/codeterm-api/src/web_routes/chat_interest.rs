@@ -30,6 +30,7 @@ const MAX_VERSION_ENTRIES: usize = MAX_INTEREST_TABS * 4;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ChatInterestOwner {
     Local,
+    Phone(String),
     Relayed,
     Peer(String),
 }
@@ -80,6 +81,9 @@ pub(crate) fn router() -> Router<AppState> {
 pub(crate) fn owner_for_caller(caller: Option<&CallerIdentity>) -> Option<ChatInterestOwner> {
     match caller {
         None | Some(CallerIdentity::Local) => Some(ChatInterestOwner::Local),
+        Some(CallerIdentity::Phone { phone_id }) => {
+            Some(ChatInterestOwner::Phone(phone_id.clone()))
+        }
         Some(CallerIdentity::Relayed) => Some(ChatInterestOwner::Relayed),
         Some(CallerIdentity::Peer { instance_id, .. }) => {
             Some(ChatInterestOwner::Peer(instance_id.clone()))

@@ -97,6 +97,9 @@ impl Dispatcher {
     pub fn new(router: Router, service: codeterm_service_core::service::ServiceState) -> Self {
         Self { router, service }
     }
+    pub(super) fn service(&self) -> &codeterm_service_core::service::ServiceState {
+        &self.service
+    }
     pub async fn call(&self, request: Request) -> Response {
         let router = self
             .service

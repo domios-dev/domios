@@ -43,7 +43,13 @@ pub(crate) fn is_ws_upgrade_path(method: &Method, path: &str) -> bool {
 struct TicketEntry {
     session: String,
     owner: HeaderValue,
+    phone_revoked: Option<(String, tokio::sync::watch::Receiver<bool>)>,
     expires_at: Instant,
+}
+
+struct ConsumedTicket {
+    owner: HeaderValue,
+    phone_revoked: Option<(String, tokio::sync::watch::Receiver<bool>)>,
 }
 
 #[derive(Default)]
@@ -53,11 +59,31 @@ struct TicketStore {
 
 impl TicketStore {
     fn cleanup(&mut self, now: Instant) {
-        self.tickets.retain(|_, entry| entry.expires_at > now);
+        self.tickets.retain(|_, entry| {
+            entry.expires_at > now
+                && !entry
+                    .phone_revoked
+                    .as_ref()
+                    .is_some_and(|(_, rx)| *rx.borrow())
+        });
     }
 
+    #[cfg(test)]
     fn issue(&mut self, session: String, owner: HeaderValue, now: Instant) -> Option<String> {
+        self.issue_bound(session, owner, None, now)
+    }
+
+    fn issue_bound(
+        &mut self,
+        session: String,
+        owner: HeaderValue,
+        phone_revoked: Option<(String, tokio::sync::watch::Receiver<bool>)>,
+        now: Instant,
+    ) -> Option<String> {
         self.cleanup(now);
+        if phone_revoked.as_ref().is_some_and(|(_, rx)| *rx.borrow()) {
+            return None;
+        }
         if self.tickets.len() >= MAX_TICKETS {
             return None;
         }
@@ -71,22 +97,41 @@ impl TicketStore {
             TicketEntry {
                 session,
                 owner,
+                phone_revoked,
                 expires_at: now + TICKET_TTL,
             },
         );
         Some(ticket)
     }
 
+    #[cfg(test)]
     fn consume(&mut self, ticket: &str, session: &str, now: Instant) -> Option<HeaderValue> {
+        self.consume_bound(ticket, session, now)
+            .map(|consumed| consumed.owner)
+    }
+
+    fn consume_bound(
+        &mut self,
+        ticket: &str,
+        session: &str,
+        now: Instant,
+    ) -> Option<ConsumedTicket> {
         self.cleanup(now);
-        let matches = self
-            .tickets
-            .get(ticket)
-            .is_some_and(|entry| entry.session == session && entry.expires_at > now);
+        let matches = self.tickets.get(ticket).is_some_and(|entry| {
+            entry.session == session
+                && entry.expires_at > now
+                && !entry
+                    .phone_revoked
+                    .as_ref()
+                    .is_some_and(|(_, rx)| *rx.borrow())
+        });
         if !matches {
             return None;
         }
-        self.tickets.remove(ticket).map(|entry| entry.owner)
+        self.tickets.remove(ticket).map(|entry| ConsumedTicket {
+            owner: entry.owner,
+            phone_revoked: entry.phone_revoked,
+        })
     }
 }
 
@@ -105,6 +150,7 @@ pub(crate) struct WsOpenQuery {
 }
 
 pub(crate) async fn stream_mux_ws_ticket(
+    dispatcher: Option<Extension<super::dispatch::Dispatcher>>,
     caller: Option<Extension<CallerIdentity>>,
     headers: HeaderMap,
     Json(body): Json<WsTicketRequest>,
@@ -118,6 +164,24 @@ pub(crate) async fn stream_mux_ws_ticket(
     if !frames::valid_mux_id(&body.session) {
         return Err((StatusCode::BAD_REQUEST, "Invalid mux session id".into()));
     }
+    let phone_revoked = if let Some(Extension(CallerIdentity::Phone { ref phone_id })) = caller {
+        let Some(Extension(dispatcher)) = dispatcher else {
+            return Err((StatusCode::UNAUTHORIZED, "Phone access revoked".into()));
+        };
+        let Some(rx) = dispatcher
+            .service()
+            .phone_pairing
+            .subscribe_revocation(phone_id)
+        else {
+            return Err((StatusCode::UNAUTHORIZED, "Phone access revoked".into()));
+        };
+        if *rx.borrow() {
+            return Err((StatusCode::UNAUTHORIZED, "Phone access revoked".into()));
+        }
+        Some((phone_id.clone(), rx))
+    } else {
+        None
+    };
     let client = owner(&headers)?;
     let session_id = body.session;
     let ticket = tokio::task::spawn_blocking(move || -> Result<String, Failure> {
@@ -129,7 +193,7 @@ pub(crate) async fn stream_mux_ws_ticket(
         }
         let mut store = locks::lock(&WS_TICKETS, "ws_tickets");
         store
-            .issue(session_id, client, Instant::now())
+            .issue_bound(session_id, client, phone_revoked, Instant::now())
             .ok_or_else(|| {
                 (
                     StatusCode::SERVICE_UNAVAILABLE,
@@ -203,8 +267,12 @@ pub(crate) async fn stream_mux_ws_open(
     }
     let session_for_ticket = query.session.clone();
     let ticket = query.ticket;
-    let client = tokio::task::spawn_blocking(move || {
-        locks::lock(&WS_TICKETS, "ws_tickets").consume(&ticket, &session_for_ticket, Instant::now())
+    let consumed = tokio::task::spawn_blocking(move || {
+        locks::lock(&WS_TICKETS, "ws_tickets").consume_bound(
+            &ticket,
+            &session_for_ticket,
+            Instant::now(),
+        )
     })
     .await
     .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
@@ -226,8 +294,12 @@ pub(crate) async fn stream_mux_ws_open(
             "REST listener generation closed".into(),
         ));
     }
+    let (phone_id, phone_revoked) = match consumed.phone_revoked {
+        Some((id, rx)) => (Some(id), Some(rx)),
+        None => (None, None),
+    };
     let on_upgrade = hyper::upgrade::on(&mut request);
-    let (guard, receiver) = open_session(query.session, client).await?;
+    let (guard, receiver) = open_session(query.session, consumed.owner, phone_id).await?;
     tokio::spawn(async move {
         let _guard = guard;
         let Ok(upgraded) = on_upgrade.await else {
@@ -239,7 +311,7 @@ pub(crate) async fn stream_mux_ws_open(
             Some(ws_config()),
         )
         .await;
-        pump_ws(socket, receiver, fence, generation_closed).await;
+        pump_ws(socket, receiver, fence, generation_closed, phone_revoked).await;
     });
     Response::builder()
         .status(StatusCode::SWITCHING_PROTOCOLS)
@@ -255,6 +327,7 @@ async fn pump_ws<S>(
     mut receiver: Receiver,
     fence: Option<RemoteFence>,
     generation_closed: Option<GenerationClosed>,
+    mut phone_revoked: Option<tokio::sync::watch::Receiver<bool>>,
 ) where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
 {
@@ -271,7 +344,22 @@ async fn pump_ws<S>(
             None => std::future::pending::<()>().await,
         }
     };
-    tokio::pin!(fenced, generation);
+    let revoked = async {
+        match phone_revoked.as_mut() {
+            Some(rx) => {
+                if *rx.borrow() {
+                    return;
+                }
+                loop {
+                    if rx.changed().await.is_err() || *rx.borrow() {
+                        return;
+                    }
+                }
+            }
+            None => std::future::pending::<()>().await,
+        }
+    };
+    tokio::pin!(fenced, generation, revoked);
     loop {
         tokio::select! {
             biased;
@@ -280,6 +368,10 @@ async fn pump_ws<S>(
                 break;
             }
             _ = &mut fenced => {
+                let _ = sink.send(Message::Close(None)).await;
+                break;
+            }
+            _ = &mut revoked => {
                 let _ = sink.send(Message::Close(None)).await;
                 break;
             }

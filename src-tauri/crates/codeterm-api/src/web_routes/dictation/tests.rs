@@ -4,11 +4,18 @@ use super::*;
 fn dictation_requires_explicit_normalized_session_and_frontend_ids() {
     let value = "a2a9f17e-cb7c-4ba1-9a1b-7099ae215153";
     let mut headers = HeaderMap::new();
-    assert!(client(&headers, value).is_err());
+    assert!(client(&headers, None, value).is_err());
     headers.insert("x-codeterm-client-id", value.parse().unwrap());
-    assert_eq!(client(&headers, value).unwrap(), value);
-    assert!(client(&headers, "some-other-session").is_err());
-    assert!(client(&headers, &value.to_ascii_uppercase()).is_err());
+    assert_eq!(client(&headers, None, value).unwrap(), value);
+    let phone = CallerIdentity::Phone {
+        phone_id: "phone-1".into(),
+    };
+    assert_eq!(
+        client(&headers, Some(&phone), value).unwrap(),
+        format!("phone:phone-1:{value}")
+    );
+    assert!(client(&headers, None, "some-other-session").is_err());
+    assert!(client(&headers, None, &value.to_ascii_uppercase()).is_err());
 }
 
 mod origin_guard {
@@ -116,9 +123,33 @@ mod origin_guard {
                     origin_kind: AuthenticatedOrigin::Agent,
                     ..owner(LOOPBACK_PEER, None)
                 },
+                Call {
+                    caller: CallerIdentity::Phone {
+                        phone_id: "phone-1".into(),
+                    },
+                    ..owner(REMOTE_PEER, Some(&insecure))
+                },
             ] {
                 assert_eq!(status(&path, call).await, StatusCode::FORBIDDEN, "{path}");
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn phone_https_same_origin_passes_origin_guard() {
+        let same_origin = format!("https://{SERVE_HOST}");
+        for path in paths() {
+            let status = status(
+                &path,
+                Call {
+                    caller: CallerIdentity::Phone {
+                        phone_id: "phone-1".into(),
+                    },
+                    ..owner(REMOTE_PEER, Some(&same_origin))
+                },
+            )
+            .await;
+            assert_ne!(status, StatusCode::FORBIDDEN, "{path}");
         }
     }
 }
