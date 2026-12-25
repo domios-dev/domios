@@ -729,7 +729,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
     }
     if (message.systemSubtype === "context_epoch_boundary") {
       const boundaryLabel = !message.content || message.content === CONTEXT_EPOCH_BOUNDARY_TEXT
-        ? t(CONTEXT_EPOCH_BOUNDARY_TEXT)
+        ? t("Context cleared. The messages above stay here, but the agent no longer sees them.")
         : message.content;
       return (
         <div

@@ -4,7 +4,7 @@ import type { AccountMeshFailure } from "../../components/MeshPanel/accountMeshC
 import { cleanMachineName, type MeshIdentityProjection } from "../machineIdentity";
 import { machinePlacementChoicesFromPeers, type MachinePlacementChoice } from "../machinePlacement";
 import { RELAY_PROTOCOL_VERSION } from "../types";
-import { msg, t } from "../i18n";
+import { msg, t } from "../../i18n";
 
 type MeshPeersResponse = import("../../../gen/MeshPeersResponse").MeshPeersResponse;
 type PairedPeer = import("../../../gen/PairedPeer").PairedPeer;

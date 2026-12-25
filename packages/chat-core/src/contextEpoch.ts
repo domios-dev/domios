@@ -1,9 +1,9 @@
 import { isSessionResetMessage } from "./sessionReset";
 import type { NormalizedChatMessage } from "./types";
-import { msg } from "./i18n";
 
+// i18n-ignore: wire boundary constant; translated on render in MessageBubble.tsx
 export const CONTEXT_EPOCH_BOUNDARY_TEXT =
-  msg("Context cleared. The messages above stay here, but the agent no longer sees them.");
+  "Context cleared. The messages above stay here, but the agent no longer sees them.";
 
 const epochMessageCache = new WeakMap<
   NormalizedChatMessage,
@@ -29,7 +29,6 @@ function syntheticBoundaryFor(message: NormalizedChatMessage, epoch: number): No
   const boundary: NormalizedChatMessage = {
     id: `${message.id}:context-epoch-${epoch}`,
     type: "system",
-    // i18n-ignore: translated on render in MessageBubble.tsx
     content: CONTEXT_EPOCH_BOUNDARY_TEXT,
     systemSubtype: "context_epoch_boundary",
     contextEpoch: epoch,
