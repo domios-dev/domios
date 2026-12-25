@@ -62,7 +62,17 @@ interface HarnessProps {
 
 function createHarness() {
   __setChatSendRepositoryForTest(new MemoryChatSendRepository());
-  __setListenForTest(async () => () => {});
+  const listeners = new Map<string, Set<(e: { payload: unknown }) => void>>();
+  __setListenForTest(async <T,>(event: string, handler: (e: { payload: T }) => void) => {
+    let set = listeners.get(event);
+    if (!set) {
+      set = new Set();
+      listeners.set(event, set);
+    }
+    const wrapped = handler as (e: { payload: unknown }) => void;
+    set.add(wrapped);
+    return () => { set!.delete(wrapped); };
+  });
 
   const observedCounts: number[] = [];
   let latest!: ReturnType<typeof useChatSession>;
@@ -86,6 +96,12 @@ function createHarness() {
   return {
     observedCounts,
     get latest() { return latest; },
+    async emit(event: string, payload: unknown) {
+      await act(async () => {
+        for (const fn of [...(listeners.get(event) ?? [])]) fn({ payload });
+        await Promise.resolve();
+      });
+    },
     async render(props: HarnessProps) {
       await act(async () => { root!.render(createElement(Harness, props)); });
       await act(async () => { await Promise.resolve(); });
@@ -318,5 +334,189 @@ describe("useChatSession minimal local-tab provider switch hold", () => {
     await h.render({ tabId: remoteTab, sessionId: null, nonce: "nonce-r2", switchHandoff: activeRemote });
     expect(h.latest.holdingSwitchWindow).toBe(false);
     expect(h.latest.enrichedMessages).toEqual([]);
+  });
+
+  it("replays recorded Claude -> Codex and Codex -> Claude half-retired mux sequences with zero empty renders and no wasted chat_start", async () => {
+    for (const scenario of [
+      {
+        label: "claude-to-codex",
+        tabId: "80b03b15",
+        opId: "4edd905a-5b6f-4008-a707-b1af66945594",
+        sourceSid: "bbabe500-4dab-4763-9d55-440a6e750377",
+        sourceNonce: "2a272f22-0f45-44e1-83e1-9fb7ef25669f",
+        targetNonce: "6c4f1e46-fd71-4103-aaed-ffa332cedd51",
+        halfRetiredArchives: [{ provider: "claude", cwd: "/tmp", session_id: "bbabe500-4dab-4763-9d55-440a6e750377", boundary: "provider_handoff" as const }],
+        targetArchives: [{ provider: "claude", cwd: "/tmp", session_id: "bbabe500-4dab-4763-9d55-440a6e750377", boundary: "provider_handoff" as const }],
+      },
+      {
+        label: "codex-to-claude",
+        tabId: "e6bb4584",
+        opId: "8fe30bf8-5a9f-402f-a32b-2957f7c7f8e0",
+        sourceSid: "01a2ae01-eb16-7130-a6c1-028c1c510d13",
+        sourceNonce: "3c33b5d4-88f3-47b5-b5b1-4d50d561183f",
+        targetNonce: "33e0ca4e-fe2b-4a34-8526-1713b1f4a2d5",
+        halfRetiredArchives: [],
+        targetArchives: [{ provider: "codex", cwd: "/tmp", session_id: "01a2ae01-eb16-7130-a6c1-028c1c510d13", boundary: "provider_handoff" as const }],
+      },
+    ]) {
+      const sourceRows = [
+        row(`${scenario.label}-u1`, "user", "seed prompt", 0, scenario.sourceSid),
+        row(`${scenario.label}-a1`, "assistant", "seed reply", 1, scenario.sourceSid),
+        row(`${scenario.label}-u2`, "user", "long prompt", 2, scenario.sourceSid),
+        row(`${scenario.label}-a2`, "assistant", "partial interrupted reply", 3, scenario.sourceSid),
+      ];
+      const archivedRows = [
+        ...sourceRows.map((m, idx) => ({ ...m, id: `arch:${m.id}`, seq: idx })),
+        { id: `session-boundary:0:${scenario.label}:`, type: "system" as const, systemSubtype: "provider_handoff", content: "Provider handoff.", seq: sourceRows.length },
+      ];
+      const chatStartSids: Array<string | null> = [];
+      let resolveTargetStart: ((res: ChatStartResult) => void) | null = null;
+      __setInvokeForTest(async <T,>(command: string, args?: Record<string, unknown>) => {
+        if (command === "chat_start") {
+          const sid = (args?.agentSessionId as string | null) ?? null;
+          chatStartSids.push(sid);
+          if (sid === scenario.sourceSid) return snapshotResult(scenario.sourceSid, scenario.sourceNonce, sourceRows) as T;
+          return await new Promise<ChatStartResult>((resolve) => { resolveTargetStart = resolve; }) as T;
+        }
+        if (command === "chat_send_status" || command === "chat_send_dismissals") return [] as T;
+        return {} as T;
+      });
+
+      const h = createHarness();
+      await h.render({
+        tabId: scenario.tabId,
+        sessionId: scenario.sourceSid,
+        nonce: scenario.sourceNonce,
+        switchHandoff: switchHandoffForTab({ agent_booting: false, context_epoch_archives: [] }),
+      });
+      expect(h.latest.enrichedMessages).toHaveLength(4);
+      h.observedCounts.length = 0;
+
+      // 1. Daemon publishes provider-switch-status running before half-retired mux snapshot arrives.
+      await h.emit("provider-switch-status", { tab_id: scenario.tabId, operation_id: scenario.opId, phase: "pending" });
+      await h.emit("provider-switch-status", { tab_id: scenario.tabId, operation_id: scenario.opId, phase: "running", stage: "source_retirement" });
+
+      // 2. Paced RuntimeSignal exposes half-retired mux tab: sid=null, nonce=null, booting=false.
+      await h.render({
+        tabId: scenario.tabId,
+        sessionId: null,
+        nonce: null,
+        switchHandoff: switchHandoffForTab({ agent_booting: false, context_epoch_archives: scenario.halfRetiredArchives }),
+      });
+      expect(h.latest.holdingSwitchWindow).toBe(true);
+      expect(h.latest.enrichedMessages).toHaveLength(4);
+      expect(chatStartSids).toEqual([scenario.sourceSid]);
+
+      // 3. reserve_switch_launch publishes target nonce + booting=true + provider_handoff archive.
+      await h.render({
+        tabId: scenario.tabId,
+        sessionId: null,
+        nonce: scenario.targetNonce,
+        switchHandoff: switchHandoffForTab({ agent_booting: true, context_epoch_archives: scenario.targetArchives }),
+      });
+      expect(h.latest.holdingSwitchWindow).toBe(true);
+      expect(h.latest.enrichedMessages).toHaveLength(4);
+      expect(chatStartSids).toEqual([scenario.sourceSid, null]);
+
+      // 4. Target chat_start returns pending snapshot with archived rows -> hold ends cleanly.
+      await act(async () => {
+        resolveTargetStart?.(snapshotResult(null, scenario.targetNonce, [], { pending: true, archived: archivedRows }));
+        await Promise.resolve();
+      });
+      expect(Math.min(...h.observedCounts)).toBeGreaterThan(0);
+      expect(h.latest.holdingSwitchWindow).toBe(false);
+      expect(h.latest.enrichedMessages.length).toBeGreaterThanOrEqual(4);
+      await h.emit("provider-switch-status", { tab_id: scenario.tabId, operation_id: scenario.opId, phase: "completed" });
+
+      await act(async () => root?.unmount());
+      root = null;
+      clearTranscriptWindows();
+      forgetChatSendsInMemory();
+    }
+  });
+
+  it("releases hold immediately on failed or cancelled switch, ignores late events, isolates other tabs, and supports a second switch right after the first", async () => {
+    const tabId = "tab-lifecycle";
+    const s1Rows = [row("s1-u", "user", "turn-1", 0, "sid-1")];
+    const arch1Rows = [row("arch:s1-u", "user", "turn-1", 0, "sid-1")];
+    const s2Rows = [row("s2-u", "user", "turn-2", 1, "sid-2")];
+    const arch2Rows = [...arch1Rows, row("arch:s2-u", "user", "turn-2", 1, "sid-2")];
+    const s3Rows = [row("s3-u", "user", "turn-3", 2, "sid-3")];
+    let pendingTarget: ((res: ChatStartResult) => void) | null = null;
+    __setInvokeForTest(async <T,>(command: string, args?: Record<string, unknown>) => {
+      if (command === "chat_start") {
+        const sid = (args?.agentSessionId as string | null) ?? null;
+        if (sid === "sid-1") return snapshotResult("sid-1", "n-1", s1Rows) as T;
+        if (sid === "sid-2") return snapshotResult("sid-2", "n-2", s2Rows, { archived: arch1Rows }) as T;
+        if (sid === "sid-3") return snapshotResult("sid-3", "n-3", s3Rows, { archived: arch2Rows }) as T;
+        return await new Promise<ChatStartResult>((resolve) => { pendingTarget = resolve; }) as T;
+      }
+      if (command === "chat_send_status" || command === "chat_send_dismissals") return [] as T;
+      return {} as T;
+    });
+
+    const h = createHarness();
+    await h.render({ tabId, sessionId: "sid-1", nonce: "n-1", switchHandoff: switchHandoffForTab({ agent_booting: false, context_epoch_archives: [] }) });
+
+    // An event for another tab changes nothing.
+    await h.emit("provider-switch-status", { tab_id: "other-tab", operation_id: "op-other", phase: "running" });
+    await h.render({ tabId, sessionId: null, nonce: null, switchHandoff: switchHandoffForTab({ agent_booting: false, context_epoch_archives: [] }) });
+    expect(h.latest.holdingSwitchWindow).toBe(false);
+    expect(h.latest.enrichedMessages).toEqual([]);
+
+    // Failed switch releases hold immediately; late running event for the same op never resurrects hold.
+    await h.render({ tabId, sessionId: "sid-1", nonce: "n-1", switchHandoff: switchHandoffForTab({ agent_booting: false, context_epoch_archives: [] }) });
+    await h.emit("provider-switch-status", { tab_id: tabId, operation_id: "op-fail", phase: "running" });
+    await h.render({ tabId, sessionId: null, nonce: null, switchHandoff: switchHandoffForTab({ agent_booting: false, context_epoch_archives: [] }) });
+    expect(h.latest.holdingSwitchWindow).toBe(true);
+    // Unrelated tab failure must not drop this tab's hold.
+    await h.emit("provider-switch-status", { tab_id: "other-tab", operation_id: "op-other", phase: "failed" });
+    expect(h.latest.holdingSwitchWindow).toBe(true);
+    await h.emit("provider-switch-status", { tab_id: tabId, operation_id: "op-fail", phase: "failed" });
+    expect(h.latest.holdingSwitchWindow).toBe(false);
+    expect(h.latest.enrichedMessages).toEqual([]);
+    await h.render({ tabId, sessionId: "sid-1", nonce: "n-1", switchHandoff: switchHandoffForTab({ agent_booting: false, context_epoch_archives: [] }) });
+    await h.emit("provider-switch-status", { tab_id: tabId, operation_id: "op-fail", phase: "running" });
+    await h.render({ tabId, sessionId: null, nonce: null, switchHandoff: switchHandoffForTab({ agent_booting: false, context_epoch_archives: [] }) });
+    expect(h.latest.holdingSwitchWindow).toBe(false);
+    expect(h.latest.enrichedMessages).toEqual([]);
+
+    // Cancelled switch releases hold immediately.
+    await h.render({ tabId, sessionId: "sid-1", nonce: "n-1", switchHandoff: switchHandoffForTab({ agent_booting: false, context_epoch_archives: [] }) });
+    await h.emit("provider-switch-status", { tab_id: tabId, operation_id: "op-cancel", phase: "running" });
+    await h.render({ tabId, sessionId: null, nonce: null, switchHandoff: switchHandoffForTab({ agent_booting: false, context_epoch_archives: [] }) });
+    expect(h.latest.holdingSwitchWindow).toBe(true);
+    await h.emit("provider-switch-status", { tab_id: tabId, operation_id: "op-cancel", phase: "cancelled" });
+    expect(h.latest.holdingSwitchWindow).toBe(false);
+
+    // Consecutive switches right after each other: op-1 then op-2 with zero empty renders.
+    await h.render({ tabId, sessionId: "sid-1", nonce: "n-1", switchHandoff: switchHandoffForTab({ agent_booting: false, context_epoch_archives: [] }) });
+    h.observedCounts.length = 0;
+    await h.emit("provider-switch-status", { tab_id: tabId, operation_id: "op-1", phase: "running" });
+    await h.render({ tabId, sessionId: null, nonce: null, switchHandoff: switchHandoffForTab({ agent_booting: false, context_epoch_archives: [] }) });
+    expect(h.latest.holdingSwitchWindow).toBe(true);
+    await h.render({ tabId, sessionId: null, nonce: "n-2", switchHandoff: switchHandoffForTab({ agent_booting: true, context_epoch_archives: [{ provider: "p1", cwd: "/tmp", session_id: "sid-1", boundary: "provider_handoff" }] }) });
+    await act(async () => {
+      pendingTarget?.(snapshotResult(null, "n-2", [], { pending: true, archived: arch1Rows }));
+      await Promise.resolve();
+    });
+    await h.render({ tabId, sessionId: "sid-2", nonce: "n-2", switchHandoff: switchHandoffForTab({ agent_booting: false, context_epoch_archives: [{ provider: "p1", cwd: "/tmp", session_id: "sid-1", boundary: "provider_handoff" }] }) });
+    await h.emit("provider-switch-status", { tab_id: tabId, operation_id: "op-1", phase: "completed" });
+
+    // Second switch immediately after the first.
+    await h.emit("provider-switch-status", { tab_id: tabId, operation_id: "op-2", phase: "running" });
+    await h.render({ tabId, sessionId: null, nonce: null, switchHandoff: switchHandoffForTab({ agent_booting: false, context_epoch_archives: [{ provider: "p1", cwd: "/tmp", session_id: "sid-1", boundary: "provider_handoff" }] }) });
+    expect(h.latest.holdingSwitchWindow).toBe(true);
+    expect(h.latest.enrichedMessages.map((r) => r.msg.id)).toEqual(["arch:s1-u", "s2-u"]);
+    await h.render({ tabId, sessionId: null, nonce: "n-3", switchHandoff: switchHandoffForTab({ agent_booting: true, context_epoch_archives: [{ provider: "p1", cwd: "/tmp", session_id: "sid-1", boundary: "provider_handoff" }, { provider: "p2", cwd: "/tmp", session_id: "sid-2", boundary: "provider_handoff" }] }) });
+    await act(async () => {
+      pendingTarget?.(snapshotResult(null, "n-3", [], { pending: true, archived: arch2Rows }));
+      await Promise.resolve();
+    });
+    await h.render({ tabId, sessionId: "sid-3", nonce: "n-3", switchHandoff: switchHandoffForTab({ agent_booting: false, context_epoch_archives: [{ provider: "p1", cwd: "/tmp", session_id: "sid-1", boundary: "provider_handoff" }, { provider: "p2", cwd: "/tmp", session_id: "sid-2", boundary: "provider_handoff" }] }) });
+    await h.emit("provider-switch-status", { tab_id: tabId, operation_id: "op-2", phase: "completed" });
+    expect(Math.min(...h.observedCounts)).toBeGreaterThan(0);
+    expect(h.latest.holdingSwitchWindow).toBe(false);
+    expect(h.latest.enrichedMessages.map((r) => r.msg.id)).toEqual(["arch:s1-u", "arch:s2-u", "s3-u"]);
   });
 });
