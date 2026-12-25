@@ -337,6 +337,13 @@ impl KpiLedger {
         Self::open_at(&data_dir.join("kpi_ledger.db"))
     }
 
+    pub fn release_file(&self) -> Result<(), String> {
+        let memory = Connection::open_in_memory().map_err(|e| format!("open :memory:: {}", e))?;
+        let file = std::mem::replace(&mut *self.conn.lock(), memory);
+        file.close()
+            .map_err(|(_, error)| format!("close kpi.db: {error}"))
+    }
+
     pub fn open_at(db_path: &std::path::Path) -> Result<Self, String> {
         if let Some(parent) = db_path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| format!("create dir: {}", e))?;
