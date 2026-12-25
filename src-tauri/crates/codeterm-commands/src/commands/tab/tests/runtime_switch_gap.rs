@@ -173,11 +173,11 @@ fn make_runtime_service(
     fixture
         .service
         .agent_registry
-        .register_provider(Box::new(SyntheticRuntimeProvider { id: "claude-rt" }));
+        .register_provider(Box::new(SyntheticRuntimeProvider { id: "provider-a" }));
     fixture
         .service
         .agent_registry
-        .register_provider(Box::new(SyntheticRuntimeProvider { id: "codex-rt" }));
+        .register_provider(Box::new(SyntheticRuntimeProvider { id: "provider-b" }));
     let svc = Arc::new(fixture.service.clone());
     (fixture, svc, tab_id)
 }
@@ -234,53 +234,53 @@ fn runtime_visit(
 fn switch_gap_after_runtime_unload_serves_stored_history_for_snapshot_start_and_paging() {
     let root = tempfile::tempdir().unwrap();
     let cwd = root.path().to_string_lossy().into_owned();
-    let claude_path = root.path().join("claude-rt-claude-s1.jsonl");
-    let codex_path = root.path().join("codex-rt-codex-s1.jsonl");
+    let source_path = root.path().join("provider-a-source-s1.jsonl");
+    let target_path = root.path().join("provider-b-target-s1.jsonl");
 
-    let claude_offsets = write_runtime_jsonl(&claude_path, "claude", 420, 4000);
-    let codex_offsets = write_runtime_jsonl(&codex_path, "codex", 4, 32);
-    let codex_len = std::fs::metadata(&codex_path).unwrap().len();
+    let source_offsets = write_runtime_jsonl(&source_path, "source", 420, 4000);
+    let target_offsets = write_runtime_jsonl(&target_path, "target", 4, 32);
+    let target_len = std::fs::metadata(&target_path).unwrap().len();
 
     let (_fx, svc, tab_id) = make_runtime_service(&cwd);
-    let claude_visit = runtime_visit(
+    let source_visit = runtime_visit(
         &svc,
-        "claude-rt",
+        "provider-a",
         &cwd,
-        "claude-s1",
-        "visit-claude-1",
+        "source-s1",
+        "visit-source-1",
         &tab_id,
-        claude_offsets[20],
-        claude_offsets[19],
+        source_offsets[20],
+        source_offsets[19],
     );
-    let codex_visit = runtime_visit(
+    let target_visit = runtime_visit(
         &svc,
-        "codex-rt",
+        "provider-b",
         &cwd,
-        "codex-s1",
-        "visit-codex-1",
+        "target-s1",
+        "visit-target-1",
         &tab_id,
-        codex_len,
-        codex_offsets[3],
+        target_len,
+        target_offsets[3],
     );
 
     // Exact Gap State A: source runtime unloaded and clear_exited_agent_identity cleared
-    // agent_type/agent_session_id while TabBacking::ChatBackend still names installed "claude-rt".
+    // agent_type/agent_session_id while TabBacking::ChatBackend still names installed "provider-a".
     {
         let mut mux = svc.mux.write();
         let tab = mux.get_tab_mut(&tab_id).unwrap();
         tab.backing = TabBacking::ChatBackend {
-            plugin_id: "claude-rt".into(),
-            session_id: "claude-s1".into(),
+            plugin_id: "provider-a".into(),
+            session_id: "source-s1".into(),
         };
         tab.agent_type = None;
         tab.agent_session_id = None;
         tab.session_binding_nonce = None;
         tab.restorable_launch.exited_chat_binding = Some(ExitedChatBinding {
-            provider_id: "claude-rt".into(),
+            provider_id: "provider-a".into(),
             nonce: "retired-nonce".into(),
-            session_id: "claude-s1".into(),
+            session_id: "source-s1".into(),
         });
-        tab.context_epoch_archives = vec![claude_visit, codex_visit];
+        tab.context_epoch_archives = vec![source_visit, target_visit];
     }
 
     // 1. Snapshot succeeds (never chat_backend_plugin_removed) and shows archived + current visit without duplicates.
@@ -292,18 +292,18 @@ fn switch_gap_after_runtime_unload_serves_stored_history_for_snapshot_start_and_
     assert_eq!(segments.len(), 3);
     assert_eq!(
         conversation_texts(segments[0]).last().map(String::as_str),
-        Some("claude-0019")
+        Some("source-0019")
     );
     assert_eq!(
         conversation_texts(segments[1]),
-        ["codex-0000", "codex-0001", "codex-0002", "codex-0003"]
+        ["target-0000", "target-0001", "target-0002", "target-0003"]
     );
     assert!(
-        conversation_texts(segments[2]).contains(&"claude-0419".to_owned()),
+        conversation_texts(segments[2]).contains(&"source-0419".to_owned()),
         "current stored tail must remain visible in the unload gap"
     );
     assert!(
-        !conversation_texts(segments[2]).contains(&"claude-0019".to_owned()),
+        !conversation_texts(segments[2]).contains(&"source-0019".to_owned()),
         "prior visit rows must not be duplicated into the current segment"
     );
 
@@ -313,9 +313,9 @@ fn switch_gap_after_runtime_unload_serves_stored_history_for_snapshot_start_and_
             .unwrap();
     assert!(!started.pending);
     let start_rows = started.messages.unwrap();
-    assert!(start_rows.iter().any(|row| row.content == "claude-0419"));
+    assert!(start_rows.iter().any(|row| row.content == "source-0419"));
     let archived = started.archived_messages.unwrap();
-    assert!(archived.iter().any(|row| row.content == "codex-0003"));
+    assert!(archived.iter().any(|row| row.content == "target-0003"));
 
     // 3. Paging works in the unload gap: current-visit gap, archived-visit gap, and byte backfill.
     let (source, key, before) = start_rows
@@ -330,23 +330,23 @@ fn switch_gap_after_runtime_unload_serves_stored_history_for_snapshot_start_and_
             _ => None,
         })
         .expect("oversized current visit must expose a current-visit history gap");
-    assert_eq!(key, "visit:current-visit-claude-1:claude-s1");
+    assert_eq!(key, "visit:current-visit-source-1:source-s1");
     let older = history_gap::page(&svc, &tab_id, source, &key, before).unwrap();
     assert!(!conversation_texts(&older).is_empty());
     let archived_page = history_gap::page(
         &svc,
         &tab_id,
         ChatHistorySource::ChatBackend,
-        "visit:visit-claude-1:claude-s1",
-        claude_offsets[10],
+        "visit:visit-source-1:source-s1",
+        source_offsets[10],
     )
     .unwrap();
-    assert!(conversation_texts(&archived_page).contains(&"claude-0000".to_owned()));
+    assert!(conversation_texts(&archived_page).contains(&"source-0000".to_owned()));
 
     let backfilled = chat_backfill_core(
         &svc,
         tab_id.clone(),
-        claude_offsets[60],
+        source_offsets[60],
         Some(ChatOffsetKind::Bytes),
     )
     .unwrap();
@@ -354,61 +354,61 @@ fn switch_gap_after_runtime_unload_serves_stored_history_for_snapshot_start_and_
     assert!(backfilled
         .messages
         .iter()
-        .any(|row| row.content == "claude-0059"));
+        .any(|row| row.content == "source-0059"));
 }
 
 #[test]
 fn switch_gap_after_target_reset_before_runtime_register_shows_stored_or_waking_never_error() {
     let root = tempfile::tempdir().unwrap();
     let cwd = root.path().to_string_lossy().into_owned();
-    let claude_path = root.path().join("claude-rt-claude-s1.jsonl");
-    let codex_path = root.path().join("codex-rt-codex-s1.jsonl");
+    let source_path = root.path().join("provider-a-source-s1.jsonl");
+    let target_path = root.path().join("provider-b-target-s1.jsonl");
 
-    let claude_offsets = write_runtime_jsonl(&claude_path, "claude", 6, 32);
-    let codex_offsets = write_runtime_jsonl(&codex_path, "codex", 10, 32);
-    let claude_len = std::fs::metadata(&claude_path).unwrap().len();
-    let codex_len = std::fs::metadata(&codex_path).unwrap().len();
+    let source_offsets = write_runtime_jsonl(&source_path, "source", 6, 32);
+    let target_offsets = write_runtime_jsonl(&target_path, "target", 10, 32);
+    let source_len = std::fs::metadata(&source_path).unwrap().len();
+    let target_len = std::fs::metadata(&target_path).unwrap().len();
 
     let (_fx, svc, tab_id) = make_runtime_service(&cwd);
-    let claude_visit = runtime_visit(
+    let source_visit = runtime_visit(
         &svc,
-        "claude-rt",
+        "provider-a",
         &cwd,
-        "claude-s1",
-        "visit-claude-1",
+        "source-s1",
+        "visit-source-1",
         &tab_id,
-        claude_len,
-        claude_offsets[5],
+        source_len,
+        source_offsets[5],
     );
-    let codex_visit = runtime_visit(
+    let target_visit = runtime_visit(
         &svc,
-        "codex-rt",
+        "provider-b",
         &cwd,
-        "codex-s1",
-        "visit-codex-1",
+        "target-s1",
+        "visit-target-1",
         &tab_id,
-        codex_offsets[4],
-        codex_offsets[3],
+        target_offsets[4],
+        target_offsets[3],
     );
 
-    // Gap State B1: target reset to saved Codex session, booting, runtime not yet registered.
+    // Gap State B1: target reset to saved provider-b session, booting, runtime not yet registered.
     {
         let mut mux = svc.mux.write();
         let tab = mux.get_tab_mut(&tab_id).unwrap();
         tab.backing = TabBacking::ChatBackend {
-            plugin_id: "codex-rt".into(),
-            session_id: "codex-s1".into(),
+            plugin_id: "provider-b".into(),
+            session_id: "target-s1".into(),
         };
-        tab.agent_type = Some("codex-rt".into());
-        tab.agent_session_id = Some("codex-s1".into());
+        tab.agent_type = Some("provider-b".into());
+        tab.agent_session_id = Some("target-s1".into());
         tab.session_binding_nonce = None;
         tab.agent_booting = true;
-        tab.context_epoch_archives = vec![claude_visit.clone(), codex_visit.clone()];
+        tab.context_epoch_archives = vec![source_visit.clone(), target_visit.clone()];
     }
 
     let (snapshot, _) = tab_chat_snapshot(&svc, &tab_id, 0).unwrap();
-    assert!(snapshot.iter().any(|row| row.content == "claude-0005"));
-    assert!(snapshot.iter().any(|row| row.content == "codex-0009"));
+    assert!(snapshot.iter().any(|row| row.content == "source-0005"));
+    assert!(snapshot.iter().any(|row| row.content == "target-0009"));
 
     let started = chat_start_core(&svc, tab_id.clone(), "gap-b1".into(), None).unwrap();
     assert!(!started.pending);
@@ -416,30 +416,35 @@ fn switch_gap_after_target_reset_before_runtime_register_shows_stored_or_waking_
         .messages
         .unwrap()
         .iter()
-        .any(|row| row.content == "codex-0009"));
+        .any(|row| row.content == "target-0009"));
 
-    let page =
-        chat_backfill_core(&svc, tab_id.clone(), codex_len, Some(ChatOffsetKind::Bytes)).unwrap();
-    assert!(page.messages.iter().any(|row| row.content == "codex-0009"));
+    let page = chat_backfill_core(
+        &svc,
+        tab_id.clone(),
+        target_len,
+        Some(ChatOffsetKind::Bytes),
+    )
+    .unwrap();
+    assert!(page.messages.iter().any(|row| row.content == "target-0009"));
 
     // Gap State B2: target reset to a fresh session (no session_id yet), booting, runtime not yet registered.
     {
         let mut mux = svc.mux.write();
         let tab = mux.get_tab_mut(&tab_id).unwrap();
         tab.backing = TabBacking::ChatBackend {
-            plugin_id: "codex-rt".into(),
+            plugin_id: "provider-b".into(),
             session_id: String::new(),
         };
-        tab.agent_type = Some("codex-rt".into());
+        tab.agent_type = Some("provider-b".into());
         tab.agent_session_id = None;
         tab.session_binding_nonce = None;
         tab.agent_booting = true;
-        tab.context_epoch_archives = vec![claude_visit, codex_visit];
+        tab.context_epoch_archives = vec![source_visit, target_visit];
     }
 
     let (waking_snap, _) = tab_chat_snapshot(&svc, &tab_id, 0).unwrap();
     assert!(
-        waking_snap.iter().any(|row| row.content == "claude-0005"),
+        waking_snap.iter().any(|row| row.content == "source-0005"),
         "waking snapshot must still show archived history"
     );
 
@@ -451,7 +456,7 @@ fn switch_gap_after_target_reset_before_runtime_register_shows_stored_or_waking_
         .archived_messages
         .unwrap()
         .iter()
-        .any(|row| row.content == "claude-0005"));
+        .any(|row| row.content == "source-0005"));
 }
 
 #[test]
@@ -490,24 +495,24 @@ fn removed_plugin_error_is_returned_only_when_plugin_is_actually_not_installed()
 fn short_new_segment_loads_one_archived_page_while_full_segment_defers_archives() {
     let root = tempfile::tempdir().unwrap();
     let cwd = root.path().to_string_lossy().into_owned();
-    let older_path = root.path().join("claude-rt-claude-old.jsonl");
-    let prev_path = root.path().join("claude-rt-claude-prev.jsonl");
-    let short_path = root.path().join("codex-rt-codex-short.jsonl");
-    let full_path = root.path().join("codex-rt-codex-full.jsonl");
+    let older_path = root.path().join("provider-a-source-old.jsonl");
+    let prev_path = root.path().join("provider-a-source-prev.jsonl");
+    let short_path = root.path().join("provider-b-target-short.jsonl");
+    let full_path = root.path().join("provider-b-target-full.jsonl");
 
     let older_offsets = write_runtime_jsonl(&older_path, "alpha", 4, 32);
     let prev_offsets = write_runtime_jsonl(&prev_path, "alder", 2, 32);
-    let _ = write_runtime_jsonl(&short_path, "codex-short", 1, 32);
-    let _ = write_runtime_jsonl(&full_path, "codex-full", INITIAL_MIN_ROWS, 32);
+    let _ = write_runtime_jsonl(&short_path, "target-short", 1, 32);
+    let _ = write_runtime_jsonl(&full_path, "target-full", INITIAL_MIN_ROWS, 32);
     let older_len = std::fs::metadata(&older_path).unwrap().len();
     let prev_len = std::fs::metadata(&prev_path).unwrap().len();
 
     let (_fx, svc, tab_id) = make_runtime_service(&cwd);
     let older_visit = runtime_visit(
         &svc,
-        "claude-rt",
+        "provider-a",
         &cwd,
-        "claude-old",
+        "source-old",
         "visit-old",
         &tab_id,
         older_len,
@@ -515,25 +520,25 @@ fn short_new_segment_loads_one_archived_page_while_full_segment_defers_archives(
     );
     let prev_visit = runtime_visit(
         &svc,
-        "claude-rt",
+        "provider-a",
         &cwd,
-        "claude-prev",
+        "source-prev",
         "visit-prev",
         &tab_id,
         prev_len,
         prev_offsets[1],
     );
 
-    // 1. Pending start (new Codex provider still starting): returns one bounded page of prev_visit
+    // 1. Pending start (new target provider still starting): returns one bounded page of prev_visit
     //    with the archived_visit gap kept above it for older_visit (never reading older_visit).
     {
         let mut mux = svc.mux.write();
         let tab = mux.get_tab_mut(&tab_id).unwrap();
         tab.backing = TabBacking::ChatBackend {
-            plugin_id: "codex-rt".into(),
+            plugin_id: "provider-b".into(),
             session_id: String::new(),
         };
-        tab.agent_type = Some("codex-rt".into());
+        tab.agent_type = Some("provider-b".into());
         tab.agent_session_id = None;
         tab.session_binding_nonce = None;
         tab.agent_booting = true;
@@ -563,17 +568,17 @@ fn short_new_segment_loads_one_archived_page_while_full_segment_defers_archives(
         let mut mux = svc.mux.write();
         let tab = mux.get_tab_mut(&tab_id).unwrap();
         tab.backing = TabBacking::ChatBackend {
-            plugin_id: "codex-rt".into(),
-            session_id: "codex-short".into(),
+            plugin_id: "provider-b".into(),
+            session_id: "target-short".into(),
         };
-        tab.agent_session_id = Some("codex-short".into());
+        tab.agent_session_id = Some("target-short".into());
         tab.agent_booting = false;
     }
     let short_start = chat_start_core(&svc, tab_id.clone(), "short-fill".into(), None).unwrap();
     assert!(!short_start.pending);
     assert_eq!(
         conversation_texts(&short_start.messages.unwrap()),
-        ["codex-short-0000"]
+        ["target-short-0000"]
     );
     let short_archived = short_start.archived_messages.unwrap();
     assert_eq!(
@@ -630,10 +635,10 @@ fn short_new_segment_loads_one_archived_page_while_full_segment_defers_archives(
         let mut mux = svc.mux.write();
         let tab = mux.get_tab_mut(&tab_id).unwrap();
         tab.backing = TabBacking::ChatBackend {
-            plugin_id: "codex-rt".into(),
-            session_id: "codex-full".into(),
+            plugin_id: "provider-b".into(),
+            session_id: "target-full".into(),
         };
-        tab.agent_session_id = Some("codex-full".into());
+        tab.agent_session_id = Some("target-full".into());
     }
     let full_start = chat_start_core(&svc, tab_id, "full-defer".into(), None).unwrap();
     assert_eq!(
