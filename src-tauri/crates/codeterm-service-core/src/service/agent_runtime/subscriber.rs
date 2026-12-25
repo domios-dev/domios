@@ -310,7 +310,7 @@ pub fn start(
             super::prompt_answers::clear(&svc, &expired);
             session.prompts.lock().clear();
             if unload_retaining_degradation(&mut session.state.lock(), epoch, &reason) {
-                if unexpected {
+                if unexpected && !session.gate.is_closed() {
                     publish_runtime_ended(&svc, &session, &expired, epoch, &reason);
                 }
                 session

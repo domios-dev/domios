@@ -609,5 +609,54 @@ pub(super) fn rollback_failed_source_retirement(
     rolled_back
 }
 
+pub(super) fn switch_attempt_error(code: &str, error: super::super::RestartAttemptError) -> String {
+    match error {
+        super::super::RestartAttemptError::Request(error) => switch_restart_error(code, error),
+        super::super::RestartAttemptError::Failed { reason, .. } => format!("{code}: {reason}"),
+    }
+}
+
+pub(super) fn switch_restart_error(code: &str, error: super::super::AgentRestartError) -> String {
+    use super::super::AgentRestartError;
+    match error {
+        AgentRestartError::BackgroundWork { items } => {
+            format!("provider_switch_background_work: {}", items.join(", "))
+        }
+        AgentRestartError::RuntimeProviderHandoffUnsupported => {
+            "runtime_provider_handoff_unsupported: this harness cannot transfer its session".into()
+        }
+        AgentRestartError::RateLimited { retry_after_secs } => {
+            format!("provider_switch_rate_limited: {retry_after_secs}")
+        }
+        AgentRestartError::NotFound(message)
+        | AgentRestartError::BadRequest(message)
+        | AgentRestartError::Internal(message) => format!("{code}: {message}"),
+    }
+}
+
+pub(super) fn switch_preflight_error(
+    error: crate::service::spawn_cli::ProviderPreflightError,
+) -> String {
+    match error {
+        crate::service::spawn_cli::ProviderPreflightError::BinaryUnavailable {
+            display_name,
+            binary,
+            ..
+        } => format!(
+            "provider_switch_unavailable: {display_name} requires {binary}, which is not installed; install it before switching"
+        ),
+        other => format!("provider_switch_unavailable: {other}"),
+    }
+}
+
+pub(super) fn is_asleep_restored_runtime(tab: &Tab) -> bool {
+    tab.frozen
+        && tab.restored_from_snapshot
+        && tab.pty_id.is_none()
+        && matches!(tab.backing, TabBacking::ChatBackend { .. })
+        && tab.pending_prompt.is_none()
+        && crate::service::agent_runtime::engine::for_tab(&tab.id).is_none()
+}
+
 #[cfg(test)]
 mod tests;

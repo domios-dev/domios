@@ -227,6 +227,7 @@ fn runtime_visit(
             source_identity: Some(durable),
         }),
         empty: false,
+        answer_cut_off: false,
     }
 }
 
