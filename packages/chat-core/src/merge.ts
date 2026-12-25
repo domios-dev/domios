@@ -191,6 +191,28 @@ export function mergeById<T extends NormalizedChatMessage>(
   return mergeBatchesById([prev, ordered], (index) => (index === 0 ? "delta" : mode));
 }
 
+function isBareArchivedVisitGap(rows: readonly NormalizedChatMessage[]): boolean {
+  if (rows.length !== 1) return false;
+  const marker = rows[0].timelineMarker;
+  return marker?.kind === "history_gap" && marker.cursor === "archived_visit";
+}
+
+/** Keep already-loaded archived rows when a later same-authority snapshot reverts to a bare placeholder gap,
+ *  and replace a bare placeholder cleanly once materialized archived rows arrive. */
+export function mergeOldestArchivedRows<T extends NormalizedChatMessage>(
+  prev: T[],
+  incoming: T[],
+  mode: ReconcileMode = "snapshot",
+): T[] {
+  if (prev.length > 0 && !isBareArchivedVisitGap(prev) && isBareArchivedVisitGap(incoming)) {
+    return prev;
+  }
+  if (isBareArchivedVisitGap(prev) && incoming.length > 0 && !isBareArchivedVisitGap(incoming)) {
+    return inServerOrder(uniqueRows(incoming, mode));
+  }
+  return mergeById(prev, incoming, mode);
+}
+
 /** Source segments already carry order; cached segments can contain restarted local ordinals. */
 export function mergeBatchesById<T extends NormalizedChatMessage>(
   batches: Iterable<readonly T[]>,

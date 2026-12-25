@@ -481,6 +481,21 @@ export function reconcileTranscriptWindow(
   return outcome;
 }
 
+export function reconcileArchivedWindow(
+  key: string,
+  authority: TranscriptAuthority,
+  rows: readonly NormalizedChatMessage[] | undefined,
+): void {
+  if (!rows?.length) return;
+  reconcileTranscriptWindow(key, {
+    kind: "snapshot",
+    authority,
+    range: null,
+    placement: "oldest",
+    rows: [...rows],
+  });
+}
+
 export function clearTranscriptWindows(): void {
   knownWindows.clear();
   pendingEchoStamps.clear();

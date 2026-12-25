@@ -13,13 +13,16 @@ use codeterm_service_core::multiplexer::types::{
     ProviderSessionVisit, TabBacking,
 };
 use codeterm_service_core::service::tab_chat::results::ChatOffsetKind;
+use codeterm_service_core::service::tab_chat::runtime_stored::INITIAL_MIN_ROWS;
 use codeterm_service_core::service::tab_chat::{
-    history_gap, registry, session_record_digest, tab_chat_snapshot,
+    history_gap, registry, session_record_digest, session_segments, tab_chat_snapshot,
 };
 use codeterm_service_core::service::test_fixture::ServiceFixture;
 use codeterm_types::agent::delivery::SourceRecord;
 
-use super::super::{chat_backfill_core, chat_start_core, chat_start_core_with_follow};
+use super::super::{
+    chat_backfill_core, chat_start_core, chat_start_core_remote, chat_start_core_with_follow,
+};
 
 struct SyntheticRuntimeProvider {
     id: &'static str,
@@ -481,4 +484,173 @@ fn removed_plugin_error_is_returned_only_when_plugin_is_actually_not_installed()
     .unwrap();
     assert_eq!(start_err["code"], "chat_backend_plugin_removed");
     assert_eq!(start_err["plugin_id"], "truly-missing-plugin");
+}
+
+#[test]
+fn short_new_segment_loads_one_archived_page_while_full_segment_defers_archives() {
+    let root = tempfile::tempdir().unwrap();
+    let cwd = root.path().to_string_lossy().into_owned();
+    let older_path = root.path().join("claude-rt-claude-old.jsonl");
+    let prev_path = root.path().join("claude-rt-claude-prev.jsonl");
+    let short_path = root.path().join("codex-rt-codex-short.jsonl");
+    let full_path = root.path().join("codex-rt-codex-full.jsonl");
+
+    let older_offsets = write_runtime_jsonl(&older_path, "alpha", 4, 32);
+    let prev_offsets = write_runtime_jsonl(&prev_path, "alder", 2, 32);
+    let _ = write_runtime_jsonl(&short_path, "codex-short", 1, 32);
+    let _ = write_runtime_jsonl(&full_path, "codex-full", INITIAL_MIN_ROWS, 32);
+    let older_len = std::fs::metadata(&older_path).unwrap().len();
+    let prev_len = std::fs::metadata(&prev_path).unwrap().len();
+
+    let (_fx, svc, tab_id) = make_runtime_service(&cwd);
+    let older_visit = runtime_visit(
+        &svc,
+        "claude-rt",
+        &cwd,
+        "claude-old",
+        "visit-old",
+        &tab_id,
+        older_len,
+        older_offsets[3],
+    );
+    let prev_visit = runtime_visit(
+        &svc,
+        "claude-rt",
+        &cwd,
+        "claude-prev",
+        "visit-prev",
+        &tab_id,
+        prev_len,
+        prev_offsets[1],
+    );
+
+    // 1. Pending start (new Codex provider still starting): returns one bounded page of prev_visit
+    //    with the archived_visit gap kept above it for older_visit (never reading older_visit).
+    {
+        let mut mux = svc.mux.write();
+        let tab = mux.get_tab_mut(&tab_id).unwrap();
+        tab.backing = TabBacking::ChatBackend {
+            plugin_id: "codex-rt".into(),
+            session_id: String::new(),
+        };
+        tab.agent_type = Some("codex-rt".into());
+        tab.agent_session_id = None;
+        tab.session_binding_nonce = None;
+        tab.agent_booting = true;
+        tab.context_epoch_archives = vec![older_visit, prev_visit];
+    }
+    let pending_start = chat_start_core(&svc, tab_id.clone(), "pending-fill".into(), None).unwrap();
+    assert!(pending_start.pending);
+    let pending_archived = pending_start.archived_messages.unwrap();
+    assert_eq!(
+        conversation_texts(&pending_archived),
+        ["alder-0000", "alder-0001"]
+    );
+    assert!(pending_archived
+        .iter()
+        .all(|row| !row.content.starts_with("alpha-")));
+    assert!(matches!(
+        &pending_archived[0].timeline_marker,
+        Some(ChatTimelineMarker::HistoryGap {
+            cursor: Some(cursor),
+            ..
+        }) if cursor == session_segments::ARCHIVED_VISIT_CURSOR
+    ));
+
+    // 2. Short new segment (1 row < INITIAL_MIN_ROWS): returns one page of prev_visit + divider,
+    //    and paging the leading gap loads older_visit with zero duplicate IDs.
+    {
+        let mut mux = svc.mux.write();
+        let tab = mux.get_tab_mut(&tab_id).unwrap();
+        tab.backing = TabBacking::ChatBackend {
+            plugin_id: "codex-rt".into(),
+            session_id: "codex-short".into(),
+        };
+        tab.agent_session_id = Some("codex-short".into());
+        tab.agent_booting = false;
+    }
+    let short_start = chat_start_core(&svc, tab_id.clone(), "short-fill".into(), None).unwrap();
+    assert!(!short_start.pending);
+    assert_eq!(
+        conversation_texts(&short_start.messages.unwrap()),
+        ["codex-short-0000"]
+    );
+    let short_archived = short_start.archived_messages.unwrap();
+    assert_eq!(
+        conversation_texts(&short_archived),
+        ["alder-0000", "alder-0001"]
+    );
+    assert!(short_archived
+        .iter()
+        .any(|row| row.system_subtype.as_deref() == Some("provider_handoff")));
+    let (source, key, before) = match &short_archived[0].timeline_marker {
+        Some(ChatTimelineMarker::HistoryGap {
+            source,
+            session_id,
+            before_offset,
+            cursor: Some(cursor),
+        }) if cursor == session_segments::ARCHIVED_VISIT_CURSOR => {
+            (*source, session_id.clone(), *before_offset)
+        }
+        other => panic!("expected archived_visit gap above previous segment, got {other:?}"),
+    };
+    let older_page =
+        session_segments::archived_history_page(&svc, &tab_id, source, &key, before).unwrap();
+    assert_eq!(
+        conversation_texts(&older_page),
+        ["alpha-0000", "alpha-0001", "alpha-0002", "alpha-0003"]
+    );
+    let archived_ids: std::collections::HashSet<&str> =
+        short_archived.iter().map(|row| row.id.as_str()).collect();
+    assert!(
+        older_page
+            .iter()
+            .all(|row| !archived_ids.contains(row.id.as_str())),
+        "paging the older gap must never duplicate rows already returned by chat_start"
+    );
+
+    // 3. Remote start keeps only the bare archived_visit gap so remote_page's 256 KiB envelope stays bounded.
+    let remote_start =
+        chat_start_core_remote(&svc, tab_id.clone(), "remote-short".into(), None).unwrap();
+    let remote_archived = remote_start.archived_messages.unwrap();
+    assert_eq!(remote_archived.len(), 1);
+    assert!(matches!(
+        &remote_archived[0].timeline_marker,
+        Some(ChatTimelineMarker::HistoryGap {
+            before_offset: 0,
+            cursor: Some(cursor),
+            ..
+        }) if cursor == session_segments::ARCHIVED_VISIT_CURSOR
+    ));
+
+    // 4. Full current segment (>= INITIAL_MIN_ROWS): costs zero archive reads (returns only the bare gap
+    //    even after deleting the archived transcript file on disk).
+    std::fs::remove_file(&prev_path).unwrap();
+    {
+        let mut mux = svc.mux.write();
+        let tab = mux.get_tab_mut(&tab_id).unwrap();
+        tab.backing = TabBacking::ChatBackend {
+            plugin_id: "codex-rt".into(),
+            session_id: "codex-full".into(),
+        };
+        tab.agent_session_id = Some("codex-full".into());
+    }
+    let full_start = chat_start_core(&svc, tab_id, "full-defer".into(), None).unwrap();
+    assert_eq!(
+        conversation_texts(&full_start.messages.unwrap()).len(),
+        INITIAL_MIN_ROWS
+    );
+    let full_archived = full_start.archived_messages.unwrap();
+    assert_eq!(full_archived.len(), 1);
+    assert!(matches!(
+        &full_archived[0].timeline_marker,
+        Some(ChatTimelineMarker::HistoryGap {
+            before_offset: 0,
+            cursor: Some(cursor),
+            ..
+        }) if cursor == session_segments::ARCHIVED_VISIT_CURSOR
+    ));
+    assert!(full_archived
+        .iter()
+        .all(|row| row.system_subtype.as_deref() != Some("archived_session_unavailable")));
 }

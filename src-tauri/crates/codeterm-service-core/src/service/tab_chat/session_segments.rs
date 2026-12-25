@@ -7,7 +7,9 @@ use crate::{
 mod archive_pages;
 mod missing_cache;
 mod visit_validation;
-pub use archive_pages::{archived_history_gap, archived_history_page, ARCHIVED_VISIT_CURSOR};
+pub use archive_pages::{
+    archived_history_gap, archived_history_page, initial_archived_page, ARCHIVED_VISIT_CURSOR,
+};
 pub(super) use visit_validation::validate_visit_records;
 
 pub(crate) struct TimelineSegment {

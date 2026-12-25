@@ -3,7 +3,7 @@ import { foldCompactionRows, followsCompactCommand } from "./compactionFold";
 import { projectTranscriptParts } from "./messageParts";
 import { placePendingSends } from "./sendPlacement";
 import { placeQueuedRows } from "./queuedPlacement";
-import { inServerOrder, mergeBatchesById, mergeById, reconcileRow, type ReconcileMode } from "./merge";
+import { inServerOrder, mergeBatchesById, mergeOldestArchivedRows, reconcileRow, type ReconcileMode } from "./merge";
 import { matchesMatchedRow, reconcileSends, sendIsPositivelyOutside, type ChatSend, type SendEcho, type UnloadedHistoryWindow } from "./sendOrder";
 import { timestampMs } from "./time";
 import { orderTimelineItems } from "./timelineOrder";
@@ -624,7 +624,7 @@ function applyUnrangedRows(
   const previous = new Map(targetSegments.flatMap((segment) => [...(segment.places ?? [])]));
   const incomingOrdered = inServerOrder(incoming);
   const merged = placement === "oldest"
-    ? mergeById(unrangedRows(state, placement), targetIncoming, mode)
+    ? mergeOldestArchivedRows(unrangedRows(state, placement), targetIncoming, mode)
     : mergeUnrangedRows(unrangedRows(state, placement), incomingOrdered, targetIncoming, previous, externalIds, mode);
   const pinned = state.segments.some((segment) => isTarget(segment) && segment.pinned === true);
   const previousTurnStarted = Math.min(

@@ -56,7 +56,7 @@ pub fn chat_start_core(
     subscription_id: String,
     known_window: Option<KnownChatWindow>,
 ) -> Result<ChatStartResult, String> {
-    chat_start_core_with_follow(svc, tab_id, subscription_id, known_window, true, true)
+    chat_start_core_inner(svc, tab_id, subscription_id, known_window, true, true, true)
 }
 
 pub fn chat_start_core_with_follow(
@@ -66,6 +66,43 @@ pub fn chat_start_core_with_follow(
     known_window: Option<KnownChatWindow>,
     follow_tail: bool,
     defer_archived_history: bool,
+) -> Result<ChatStartResult, String> {
+    chat_start_core_inner(
+        svc,
+        tab_id,
+        subscription_id,
+        known_window,
+        follow_tail,
+        defer_archived_history,
+        true,
+    )
+}
+
+pub fn chat_start_core_remote(
+    svc: &ServiceState,
+    tab_id: String,
+    subscription_id: String,
+    known_window: Option<KnownChatWindow>,
+) -> Result<ChatStartResult, String> {
+    chat_start_core_inner(
+        svc,
+        tab_id,
+        subscription_id,
+        known_window,
+        true,
+        true,
+        false,
+    )
+}
+
+fn chat_start_core_inner(
+    svc: &ServiceState,
+    tab_id: String,
+    subscription_id: String,
+    known_window: Option<KnownChatWindow>,
+    follow_tail: bool,
+    defer_archived_history: bool,
+    fill_short_archived: bool,
 ) -> Result<ChatStartResult, String> {
     let started = std::time::Instant::now();
     let mut result = chat_start_inner(
@@ -147,12 +184,27 @@ pub fn chat_start_core_with_follow(
                     }
                 }
             }
+            let current_rows = result.messages.as_deref().unwrap_or(&[]);
+            let current_has_gap = current_rows.iter().any(|row| {
+                row.system_subtype.as_deref()
+                    == Some(codeterm_service_core::service::tab_chat::history_gap::SUBTYPE)
+            });
+            let short_current_segment = result.start_offset == 0
+                && !current_has_gap
+                && current_rows.len()
+                    < codeterm_service_core::service::tab_chat::runtime_stored::INITIAL_MIN_ROWS;
             let archived = if defer_archived_history {
-                codeterm_service_core::service::tab_chat::session_segments::archived_history_gap(
-                    &tab_id, &archives,
-                )
-                .into_iter()
-                .collect()
+                if fill_short_archived && short_current_segment {
+                    codeterm_service_core::service::tab_chat::session_segments::initial_archived_page(
+                        svc, &tab_id, &archives,
+                    )
+                } else {
+                    codeterm_service_core::service::tab_chat::session_segments::archived_history_gap(
+                        &tab_id, &archives,
+                    )
+                    .into_iter()
+                    .collect()
+                }
             } else {
                 super::context_epochs::materialize_archived_context_epochs(
                     svc,
