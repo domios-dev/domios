@@ -197,6 +197,8 @@ struct Inner {
     event_sequence: AtomicU64,
     initial_events: Mutex<Option<broadcast::Receiver<Ingress>>>,
     ended: watch::Sender<Option<RuntimeFailure>>,
+    is_stdio: bool,
+    reader_done: watch::Sender<Option<bool>>,
     admitted_turn: AtomicBool,
 }
 
@@ -236,7 +238,7 @@ impl Client {
         R: AsyncRead + Unpin + Send + 'static,
         W: AsyncWrite + Unpin + Send + 'static,
     {
-        let (client, mut messages) = Self::channel(envelope, 64, EVENT_BUFFER);
+        let (client, mut messages) = Self::channel_with_transport(envelope, 64, EVENT_BUFFER, true);
         let sender = client.clone();
         let mut ended = client.ended();
         crate::async_runtime::spawn(async move {
@@ -279,10 +281,19 @@ impl Client {
         });
         let receiver = client.clone();
         let mut ended = client.ended();
+        struct ReaderDoneGuard(Client);
+        impl Drop for ReaderDoneGuard {
+            fn drop(&mut self) {
+                self.0.mark_reader_done(false);
+            }
+        }
+        let done_guard = ReaderDoneGuard(receiver.clone());
         crate::async_runtime::spawn(async move {
+            let _done_guard = done_guard;
             let mut reader = BufReader::new(reader);
             loop {
                 let inbound = tokio::select! { _ = ended.changed() => break, frame = read_frame(&mut reader) => frame };
+                let eof = matches!(inbound, Ok(None));
                 let frame = match inbound.and_then(|frame| frame.ok_or(RuntimeFailure::PipeEof)) {
                     Ok(Inbound::Text(text)) => {
                         match decode_redacted(&text, &credential) {
@@ -320,6 +331,7 @@ impl Client {
                 match frame {
                     Ok(frame) => receiver.ingest(frame),
                     Err(error) => {
+                        receiver.mark_reader_done(eof);
                         receiver.close(error);
                         break;
                     }
@@ -334,9 +346,19 @@ impl Client {
         queue: usize,
         capacity: usize,
     ) -> (Self, mpsc::Receiver<Write>) {
+        Self::channel_with_transport(envelope, queue, capacity, false)
+    }
+
+    fn channel_with_transport(
+        envelope: Option<AgentRuntimeEnvelope>,
+        queue: usize,
+        capacity: usize,
+        is_stdio: bool,
+    ) -> (Self, mpsc::Receiver<Write>) {
         let (outgoing, messages) = mpsc::channel(queue);
         let (events, initial_events) = broadcast::channel(capacity);
         let (ended, _) = watch::channel(None);
+        let (reader_done, _) = watch::channel(None);
         let client = Self(Arc::new(Inner {
             scoped_thread: Mutex::new(None),
             envelope,
@@ -351,6 +373,8 @@ impl Client {
             events,
             initial_events: Mutex::new(Some(initial_events)),
             ended,
+            is_stdio,
+            reader_done,
             admitted_turn: AtomicBool::new(false),
         }));
         (client, messages)
@@ -425,6 +449,39 @@ impl Client {
 
     pub fn ended(&self) -> watch::Receiver<Option<RuntimeFailure>> {
         self.0.ended.subscribe()
+    }
+
+    fn mark_reader_done(&self, clean: bool) {
+        self.0.reader_done.send_if_modified(|current| {
+            if current.is_some() {
+                return false;
+            }
+            *current = Some(clean);
+            true
+        });
+    }
+
+    /// Wait for the stdio reader to reach clean EOF up to `deadline`; non-stdio transports return `false`.
+    pub(super) async fn wait_stdio_eof(&self, deadline: tokio::time::Instant) -> bool {
+        if !self.0.is_stdio {
+            return false;
+        }
+        let mut done = self.0.reader_done.subscribe();
+        if let Some(clean) = *done.borrow_and_update() {
+            return clean;
+        }
+        let outcome = tokio::time::timeout_at(deadline, async {
+            while done.borrow_and_update().is_none() {
+                done.changed().await.ok()?;
+            }
+            *done.borrow()
+        })
+        .await;
+        outcome.ok().flatten().unwrap_or(false)
+    }
+
+    pub(in crate::service::agent_runtime) fn stdio_eof_clean(&self) -> bool {
+        self.0.is_stdio && *self.0.reader_done.borrow() == Some(true)
     }
     #[cfg(any(test, feature = "test-support"))]
     pub async fn wait_for_subscriber_exit_for_test(&self) {

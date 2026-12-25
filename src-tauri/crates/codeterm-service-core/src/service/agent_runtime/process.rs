@@ -12,6 +12,24 @@ use std::{
 use tokio::{io::AsyncReadExt, sync::watch};
 
 pub(super) const STOP_TIMEOUT: Duration = Duration::from_secs(10);
+const STDIO_EOF_DRAIN_CAP: Duration = Duration::from_secs(2);
+
+pub(in crate::service::agent_runtime) async fn publish_exit(
+    dying: &Client,
+    ended: &watch::Sender<Option<RuntimeFailure>>,
+    end: RuntimeFailure,
+    requested: bool,
+    http_transport: bool,
+    stop_deadline: tokio::time::Instant,
+) {
+    if requested && !http_transport {
+        // Let the stdio reader drain buffered bytes to EOF before closing the client.
+        let eof_deadline = stop_deadline.min(tokio::time::Instant::now() + STDIO_EOF_DRAIN_CAP);
+        let _ = dying.wait_stdio_eof(eof_deadline).await;
+    }
+    dying.close(end.clone());
+    ended.send_replace(Some(end));
+}
 
 pub struct Process {
     pub client: Client,
@@ -358,7 +376,7 @@ impl Drop for Process {
 }
 
 #[cfg(test)]
-pub(super) fn spawn(
+pub(in crate::service::agent_runtime) fn spawn(
     launch: &super::launch_profile::ResolvedLaunch,
     tab_cwd: &str,
     env: HashMap<String, String>,
@@ -579,6 +597,7 @@ pub(super) fn spawn_with_env_removals(
             _ = transport_ended.changed(), if http_transport => matches!(&*transport_ended.borrow(), Some(RuntimeFailure::Superseded)),
             _ = stopping.changed() => stopping.borrow().unwrap_or(false),
         };
+        let stop_deadline = tokio::time::Instant::now() + STOP_TIMEOUT;
         if let Some(
             reason @ (RuntimeFailure::PipeFailure { .. } | RuntimeFailure::SseEventTooLarge { .. }),
         ) = &*transport_ended.borrow()
@@ -638,8 +657,15 @@ pub(super) fn spawn_with_env_removals(
                 log::debug!("[runtime-policy] phase=child_exit tab={process_tab} pid={pid} requested={requested} code={code:?} signal={signal:?}"),
             _ => log::debug!("[runtime-policy] phase=child_exit tab={process_tab} pid={pid} outcome=retirement_or_wait_failure"),
         }
-        dying.close(end.clone());
-        ended.send_replace(Some(end));
+        publish_exit(
+            &dying,
+            &ended,
+            end,
+            requested,
+            http_transport,
+            stop_deadline,
+        )
+        .await;
     });
     Ok(Process {
         binary_fingerprint,
