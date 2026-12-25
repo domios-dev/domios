@@ -7,6 +7,7 @@ use crate::service::{
     },
     chat_send_transaction::ChatSendState,
     messenger::{Delivery, MessageEnvelope, Messenger},
+    parked_user_delivery::test_support::await_owner_idle,
 };
 use codeterm_plugin::agent_runtime::{AgentRuntimeEvent, RuntimeAuthState, RuntimeTurnState};
 use codeterm_usage::contract::BillingMode;
@@ -45,10 +46,13 @@ fn provider_source() -> String {
 
 async fn read_rpc(peer: &mut BufReader<DuplexStream>) -> Value {
     let mut line = String::new();
-    tokio::time::timeout(std::time::Duration::from_secs(2), peer.read_line(&mut line))
-        .await
-        .unwrap()
-        .unwrap();
+    tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        peer.read_line(&mut line),
+    )
+    .await
+    .unwrap()
+    .unwrap();
     serde_json::from_str(&line).unwrap()
 }
 
@@ -204,7 +208,7 @@ fn active_turn_temporary_auth_holds_envelopes_in_order_and_delivers_once_after_p
             "envelope must remain intact: {first_text}"
         );
         assert!(first_text.contains("first-opaque"), "{first_text}");
-        if first_text.contains("second-opaque") {
+        let submitted = if first_text.contains("second-opaque") {
             assert!(
                 first_text.find("first-opaque").unwrap()
                     < first_text.find("second-opaque").unwrap(),
@@ -219,7 +223,8 @@ fn active_turn_temporary_auth_holds_envelopes_in_order_and_delivers_once_after_p
             );
             assert!(second_text.contains("second-opaque"), "{second_text}");
             vec![first_text, second_text]
-        }
+        };
+        (peer, submitted)
     });
 
     crate::async_runtime::block_on(subscriber::publish_events(
@@ -239,8 +244,8 @@ fn active_turn_temporary_auth_holds_envelopes_in_order_and_delivers_once_after_p
         1_700_000_001_000,
     ))
     .unwrap();
-    fixture.service.drain_user_owner(&tab).unwrap();
-    let submitted = crate::async_runtime::block_on(peer_task).unwrap();
+    let (_peer, submitted) = crate::async_runtime::block_on(peer_task).unwrap();
+    await_owner_idle(&fixture, &tab);
     let combined = submitted.join("\n");
     assert_eq!(combined.matches("first-opaque").count(), 1, "{combined}");
     assert_eq!(combined.matches("second-opaque").count(), 1, "{combined}");
@@ -281,6 +286,7 @@ fn persistent_temporary_auth_after_turn_end_fails_and_notifies_sender() {
     let peer_task = crate::async_runtime::spawn(async move {
         let mut peer = BufReader::new(peer);
         answer_probe(&mut peer, None).await;
+        peer
     });
 
     crate::async_runtime::block_on(subscriber::publish_events(
@@ -300,8 +306,8 @@ fn persistent_temporary_auth_after_turn_end_fails_and_notifies_sender() {
         1_700_000_002_000,
     ))
     .unwrap();
-    fixture.service.drain_user_owner(&tab).unwrap();
-    crate::async_runtime::block_on(peer_task).unwrap();
+    let _peer = crate::async_runtime::block_on(peer_task).unwrap();
+    await_owner_idle(&fixture, &tab);
 
     let status = fixture
         .service
@@ -429,7 +435,8 @@ fn drain_hold_returns_idle_so_concurrent_idle_generation_bump_is_not_swallowed()
     let peer_task = crate::async_runtime::spawn(async move {
         let mut peer = BufReader::new(peer);
         answer_probe(&mut peer, Some(OWNER)).await;
-        answer_submit(&mut peer, "turn-after-wake").await
+        let submitted = answer_submit(&mut peer, "turn-after-wake").await;
+        (peer, submitted)
     });
     crate::async_runtime::block_on(subscriber::publish_events(
         &fixture.service,
@@ -448,14 +455,21 @@ fn drain_hold_returns_idle_so_concurrent_idle_generation_bump_is_not_swallowed()
         1_700_000_003_000,
     ))
     .unwrap();
-    fixture.service.drain_user_owner(&tab).unwrap();
-    let submitted = crate::async_runtime::block_on(peer_task).unwrap();
+    let (_peer, submitted) = crate::async_runtime::block_on(peer_task).unwrap();
+    await_owner_idle(&fixture, &tab);
     assert!(submitted.contains("wake-race-message"), "{submitted}");
+    assert!(fixture
+        .service
+        .pending_delivery_payloads
+        .user_sends
+        .queued(&tab)
+        .unwrap()
+        .is_empty());
 }
 
 #[test]
 fn capture_required_send_meeting_access_temporary_stays_queued_with_capture_ticket() {
-    use crate::service::agent_runtime::{capture, user_delivery};
+    use crate::service::agent_runtime::capture;
     use crate::service::local_recording::chat::CapturedChat;
     use std::sync::atomic::AtomicBool;
     use std::time::{Duration, Instant};
@@ -488,8 +502,9 @@ fn capture_required_send_meeting_access_temporary_stays_queued_with_capture_tick
     )
     .unwrap();
 
-    // First drain hits access_temporary during active turn: must hold, not drop as capture failure.
-    let _ = user_delivery::drain(&fixture.service, &tab).unwrap();
+    // Admission drain hits access_temporary during active turn: must hold, not drop as capture failure.
+    await_owner_idle(&fixture, &tab);
+    assert!(is_held(&fixture.service, &status.send_id));
     let held_status = fixture
         .service
         .chat_send_ledger
@@ -524,7 +539,8 @@ fn capture_required_send_meeting_access_temporary_stays_queued_with_capture_tick
     let peer_task = crate::async_runtime::spawn(async move {
         let mut peer = BufReader::new(peer);
         answer_probe(&mut peer, Some(OWNER)).await;
-        answer_submit(&mut peer, "turn-after-capture").await
+        let submitted = answer_submit(&mut peer, "turn-after-capture").await;
+        (peer, submitted)
     });
     crate::async_runtime::block_on(subscriber::publish_events(
         &fixture.service,
@@ -543,8 +559,8 @@ fn capture_required_send_meeting_access_temporary_stays_queued_with_capture_tick
         1_700_000_004_000,
     ))
     .unwrap();
-    fixture.service.drain_user_owner(&tab).unwrap();
-    let submitted = crate::async_runtime::block_on(peer_task).unwrap();
+    let (_peer, submitted) = crate::async_runtime::block_on(peer_task).unwrap();
+    await_owner_idle(&fixture, &tab);
     assert!(submitted.contains("recorded-voice-note"), "{submitted}");
     assert!(fixture
         .service

@@ -202,6 +202,7 @@ fn warm_envelope_writes_once_after_gate_release_while_other_provisioning_is_held
             .unwrap();
         serde_json::from_str(&line).unwrap()
     });
+    crate::service::parked_user_delivery::test_support::await_owner_idle(&fixture, &tab);
     assert_eq!(request["method"], "fixture/submit");
     assert_eq!(request["params"]["sendId"], delivery_id);
     assert_eq!(
