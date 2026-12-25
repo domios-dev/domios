@@ -337,7 +337,7 @@ impl PlanStore {
         self.with_task_rows(
             plan_id,
             task_id,
-            crate::service_plan::store_db::hot_write::TaskHistory::None,
+            crate::service_plan::store_db::hot_write::TaskHistory::Core,
             now_ms,
             |edit| {
                 let task = &mut edit.task;
@@ -370,7 +370,7 @@ impl PlanStore {
         self.with_task_rows(
             plan_id,
             task_id,
-            crate::service_plan::store_db::hot_write::TaskHistory::None,
+            crate::service_plan::store_db::hot_write::TaskHistory::Core,
             now_ms,
             |edit| {
                 let task = &mut edit.task;

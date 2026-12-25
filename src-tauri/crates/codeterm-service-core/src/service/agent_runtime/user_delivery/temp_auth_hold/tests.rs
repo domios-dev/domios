@@ -74,6 +74,17 @@ async fn answer_probe(peer: &mut BufReader<DuplexStream>, label: Option<&str>) {
     write_rpc_reply(peer, &probe, json!({"events":events})).await;
 }
 
+async fn answer_submit(peer: &mut BufReader<DuplexStream>, turn_id: &str) -> String {
+    let submit = read_rpc(peer).await;
+    assert_eq!(submit["method"], "fixture/submit");
+    let text = submit["params"]["input"]["text"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    write_rpc_reply(peer, &submit, json!({"turnId": turn_id})).await;
+    text
+}
+
 async fn prepare_rotated_working_session(
     fixture: &crate::service::test_fixture::ServiceFixture,
     tab: &str,
@@ -400,7 +411,7 @@ fn drain_hold_returns_idle_so_concurrent_idle_generation_bump_is_not_swallowed()
     let epoch = session.context.lock().epoch;
     let peer_task = crate::async_runtime::spawn(async move {
         let mut peer = BufReader::new(peer);
-        answer_probe(&mut peer, Some("sub-new")).await;
+        answer_probe(&mut peer, Some(OWNER)).await;
         answer_submit(&mut peer, "turn-after-wake").await
     });
     crate::async_runtime::block_on(subscriber::publish_events(
@@ -430,12 +441,18 @@ fn capture_required_send_meeting_access_temporary_stays_queued_with_capture_tick
     use crate::service::agent_runtime::{capture, user_delivery};
     use crate::service::local_recording::chat::CapturedChat;
     use std::sync::atomic::AtomicBool;
-    use std::sync::Arc;
     use std::time::{Duration, Instant};
 
     let (fixture, tab, peer, _cleanup) =
         engine::sync_fixture::sdk_subscription_general_fixture(&provider_source());
     let session = crate::async_runtime::block_on(prepare_rotated_working_session(&fixture, &tab));
+    fixture
+        .service
+        .mux
+        .write()
+        .get_tab_mut(&tab)
+        .unwrap()
+        .boot_stage = Some(codeterm_types::pty::BootStage::AgentReady);
 
     let identity = fixture
         .service
@@ -456,7 +473,11 @@ fn capture_required_send_meeting_access_temporary_stays_queued_with_capture_tick
 
     // First drain hits access_temporary during active turn: must hold, not drop as capture failure.
     let _ = user_delivery::drain(&fixture.service, &tab).unwrap();
-    let held_status = fixture.service.chat_send_ledger.status(&status.id).unwrap();
+    let held_status = fixture
+        .service
+        .chat_send_ledger
+        .status(&status.send_id)
+        .unwrap();
     assert_eq!(held_status.state, ChatSendState::Pending);
     assert!(
         held_status
@@ -467,7 +488,7 @@ fn capture_required_send_meeting_access_temporary_stays_queued_with_capture_tick
         held_status.error
     );
     assert!(
-        capture::valid(&fixture.service, &tab, &status.id),
+        capture::valid(&fixture.service, &tab, &status.send_id),
         "capture ticket must remain live while held for temporary auth"
     );
     assert_eq!(
@@ -485,7 +506,7 @@ fn capture_required_send_meeting_access_temporary_stays_queued_with_capture_tick
     let epoch = session.context.lock().epoch;
     let peer_task = crate::async_runtime::spawn(async move {
         let mut peer = BufReader::new(peer);
-        answer_probe(&mut peer, Some("sub-new")).await;
+        answer_probe(&mut peer, Some(OWNER)).await;
         answer_submit(&mut peer, "turn-after-capture").await
     });
     crate::async_runtime::block_on(subscriber::publish_events(
