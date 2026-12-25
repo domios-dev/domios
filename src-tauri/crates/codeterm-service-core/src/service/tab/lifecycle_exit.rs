@@ -262,7 +262,7 @@ impl ServiceContext {
             );
         }
         self.schedule_session_persist_debounced();
-        self.emit_state_changed(MuxEmitCause::AgentIdentity);
+        // Do not emit the half-retired state before archive + target reset; reserve_switch_launch or rollback emits next.
         Ok(())
     }
 

@@ -683,7 +683,8 @@ export function useChatSession({
   });
   const { committedRows } = view;
   const switchHold = useProviderSwitchHold({ tabId, agentSessionId, windowKey, sessionBindingNonce, switchHandoff,
-    resetToken: historyRevision, committedRows, allMessages: view.allMessages, enrichedMessages: view.enrichedMessages, snapshotReady, attachmentState });
+    resetToken: historyRevision, committedRows, allMessages: view.allMessages, enrichedMessages: view.enrichedMessages,
+    snapshotReady, windowAuthority: transcript.authority, attachmentState });
 
   useEffect(() => {
     if (!attachmentActive) {
