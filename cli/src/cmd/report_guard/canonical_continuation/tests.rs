@@ -152,3 +152,74 @@ fn canonical_continuation_refuses_unmerged_lanes_foreign_diffs_and_owned_dirt() 
         assert!(fixture.report(&sha).is_err(), "accepted {case}");
     }
 }
+
+#[test]
+fn unmerged_lane_mismatched_sha_reports_plain_head_mismatch_not_empty_merge_base() {
+    let fixture = Fixture::new();
+    let older = fixture.commit(&fixture.lane, "owned.txt", "first commit");
+    let lane_tip = fixture.commit(&fixture.lane, "owned.txt", "second commit");
+
+    for given in [older.as_str(), &older[..7]] {
+        let err = fixture.report(given).unwrap_err();
+        assert!(
+            !err.reason.contains("merge-base"),
+            "unexpected merge-base refusal: {}",
+            err.reason
+        );
+        assert!(err.reason.contains(given), "{}", err.reason);
+        assert!(err.reason.contains(&lane_tip), "{}", err.reason);
+        assert!(
+            err.reason.contains("Push the commit to your lane or report the lane tip"),
+            "{}",
+            err.reason
+        );
+    }
+}
+
+#[test]
+fn short_sha_resolving_to_lane_tip_is_accepted_and_normalized() {
+    let fixture = Fixture::new();
+    let lane_tip = fixture.commit(&fixture.lane, "owned.txt", "lane work");
+    let short = &lane_tip[..7];
+
+    let (_, reported, _) = fixture.report(short).expect("short lane tip SHA should pass");
+    assert_eq!(reported.as_deref(), Some(lane_tip.as_str()));
+}
+
+#[test]
+fn integrated_lane_off_head_sha_explains_missing_ancestry_without_empty_git_error() {
+    let fixture = Fixture::new();
+    let lane_tip = fixture.commit(&fixture.lane, "owned.txt", "lane work");
+    git(
+        &fixture.canonical,
+        &["merge", "--no-ff", "--no-edit", "lane/task"],
+    );
+    let canonical_head = git(&fixture.canonical, &["rev-parse", "HEAD"]);
+    git(&fixture.canonical, &["checkout", "-b", "wip-other"]);
+    let off_head = fixture.commit(&fixture.canonical, "owned.txt", "wip work");
+    git(&fixture.canonical, &["checkout", "main"]);
+
+    let err = fixture.report(&off_head).unwrap_err();
+    assert!(
+        !err.reason.contains("merge-base"),
+        "exit-1 no must not render raw merge-base failure: {}",
+        err.reason
+    );
+    assert!(err.reason.contains(&off_head), "{}", err.reason);
+    assert!(err.reason.contains(&canonical_head), "{}", err.reason);
+    assert!(
+        err.reason.contains("not an ancestor of canonical HEAD"),
+        "{}",
+        err.reason
+    );
+    let _ = lane_tip;
+}
+
+#[test]
+fn integrated_lane_unknown_sha_reports_git_failure_with_status_and_detail() {
+    let fixture = Fixture::new();
+    let missing = "a".repeat(40);
+    let err = fixture.report(&missing).unwrap_err();
+    assert!(err.reason.contains("status"), "{}", err.reason);
+    assert!(!err.reason.trim_end().ends_with("failed:"), "{}", err.reason);
+}
