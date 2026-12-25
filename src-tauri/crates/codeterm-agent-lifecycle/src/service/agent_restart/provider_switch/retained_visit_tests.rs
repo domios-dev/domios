@@ -128,6 +128,14 @@ fn write_fallback_mirror(
     RemoveOnDrop(path)
 }
 
+fn framed_handoff(body: &str) -> crate::service::messenger::AgentInput {
+    prepare_handoff(&format!(
+        "<domios from=\"system\" context=\"{}\">{body}</domios>",
+        crate::service::provider_handoff::input::HANDOFF_CONTEXT
+    ))
+    .unwrap()
+}
+
 fn set_active_chat_backend(
     svc: &ServiceContext,
     tab_id: &str,
@@ -189,7 +197,7 @@ fn claude_opencode_claude_writes_owned_retained_visit_and_returns_with_mirror_ro
         &opencode,
         None,
         std::path::Path::new("archive-forward"),
-        SwitchHandoffMode::Fresh(prepare_handoff("forward-handoff").unwrap()),
+        SwitchHandoffMode::Fresh(framed_handoff("forward-handoff")),
         None,
     )
     .unwrap();
@@ -331,7 +339,7 @@ fn claude_codex_opencode_claude_three_provider_return_includes_both_intervening_
         &codex,
         None,
         std::path::Path::new("a1"),
-        SwitchHandoffMode::Fresh(prepare_handoff("h1").unwrap()),
+        SwitchHandoffMode::Fresh(framed_handoff("h1")),
         None,
     )
     .unwrap();
@@ -359,7 +367,7 @@ fn claude_codex_opencode_claude_three_provider_return_includes_both_intervening_
         &opencode,
         None,
         std::path::Path::new("a2"),
-        SwitchHandoffMode::Fresh(prepare_handoff("h2").unwrap()),
+        SwitchHandoffMode::Fresh(framed_handoff("h2")),
         None,
     )
     .unwrap();
@@ -630,7 +638,7 @@ fn truncated_fallback_mirror_shows_gap_row_and_omission_sentence_in_handoff() {
         &opencode,
         None,
         std::path::Path::new("t-a1"),
-        SwitchHandoffMode::Fresh(prepare_handoff("t-h1").unwrap()),
+        SwitchHandoffMode::Fresh(framed_handoff("t-h1")),
         None,
     )
     .unwrap();
@@ -769,7 +777,7 @@ fn daemon_restart_between_visits_preserves_return_handoff_and_archived_paging() 
             &opencode,
             None,
             std::path::Path::new("boot1-a1"),
-            SwitchHandoffMode::Fresh(prepare_handoff("boot1-h1").unwrap()),
+            SwitchHandoffMode::Fresh(framed_handoff("boot1-h1")),
             None,
         )
         .unwrap();

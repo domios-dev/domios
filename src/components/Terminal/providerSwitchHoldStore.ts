@@ -104,7 +104,7 @@ function reconcileTabSwitchOperation(tabId: string): void {
   const operationId = current.status.operation_id;
   const key = `${tabId}:${operationId}`;
   if (reconcileInFlight.has(key)) return;
-  const task = (async () => {
+  const run = async (): Promise<void> => {
     try {
       const status = await invoke<ProviderSwitchStatus | null>("provider_switch_status", {
         tabId,
@@ -119,11 +119,13 @@ function reconcileTabSwitchOperation(tabId: string): void {
     } catch {
       // Daemon no longer holds this operation (or restarted): release the hold instead of waiting on time.
       clearAbandonedActiveSwitch(tabId, operationId);
-    } finally {
-      if (reconcileInFlight.get(key) === task) reconcileInFlight.delete(key);
     }
-  })();
+  };
+  const task = run();
   reconcileInFlight.set(key, task);
+  void task.finally(() => {
+    if (reconcileInFlight.get(key) === task) reconcileInFlight.delete(key);
+  });
 }
 
 function reconcileAllLocalActiveSwitches(): void {

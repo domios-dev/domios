@@ -93,6 +93,7 @@ describe("useChatSession provider-switch held transcript window", () => {
         if (phase === "claude") {
           return {
             kind: "snapshot",
+            text: "",
             source_session_id: "claude-s1",
             session_binding_nonce: "n1",
             subscription_id: "sub-claude",
@@ -105,6 +106,8 @@ describe("useChatSession provider-switch held transcript window", () => {
         if (phase === "retired") {
           return {
             kind: "snapshot",
+            text: "",
+            offset: 0,
             pending: true,
             source_session_id: null,
             session_binding_nonce: null,
@@ -190,6 +193,7 @@ describe("useChatSession provider-switch held transcript window", () => {
           hasHeldWindow: latest.holdingSwitchWindow,
           attachmentState: latest.attachmentState,
           showRemoteState: false,
+          preSnapshotSends: [],
         }),
       ),
     ).toBe(true);
@@ -211,6 +215,8 @@ describe("useChatSession provider-switch held transcript window", () => {
     await act(async () => {
       pendingStartDeferred.resolve({
         kind: "snapshot",
+        text: "",
+        offset: 0,
         pending: true,
         source_session_id: null,
         session_binding_nonce: "n2",
@@ -231,6 +237,7 @@ describe("useChatSession provider-switch held transcript window", () => {
     await act(async () => {
       codexStartDeferred.resolve({
         kind: "snapshot",
+        text: "",
         source_session_id: "codex-s1",
         session_binding_nonce: "n2",
         subscription_id: "sub-codex",
@@ -268,6 +275,7 @@ describe("useChatSession provider-switch held transcript window", () => {
         if (mode === "claude") {
           return {
             kind: "snapshot",
+            text: "",
             source_session_id: "claude-s1",
             session_binding_nonce: "n1",
             subscription_id: "sub-1",
@@ -279,6 +287,8 @@ describe("useChatSession provider-switch held transcript window", () => {
         }
         return {
           kind: "snapshot",
+          text: "",
+          offset: 0,
           source_session_id: "target-empty",
           session_binding_nonce: "n2",
           subscription_id: "sub-2",
@@ -347,6 +357,7 @@ describe("useChatSession provider-switch held transcript window", () => {
         if (args?.agentSessionId === "claude-s1") {
           return {
             kind: "snapshot",
+            text: "",
             source_session_id: "claude-s1",
             session_binding_nonce: "n1",
             subscription_id: "sub-claude",
@@ -358,6 +369,8 @@ describe("useChatSession provider-switch held transcript window", () => {
         }
         return {
           kind: "snapshot",
+          text: "",
+          offset: 0,
           pending: true,
           source_session_id: null,
           session_binding_nonce: null,
@@ -446,6 +459,7 @@ describe("useChatSession provider-switch held transcript window", () => {
         if (args?.tabId === "tab-a" && args?.agentSessionId === "session-a") {
           return {
             kind: "snapshot",
+            text: "",
             source_session_id: "session-a",
             session_binding_nonce: "na",
             subscription_id: "sub-a",
@@ -457,6 +471,8 @@ describe("useChatSession provider-switch held transcript window", () => {
         }
         return {
           kind: "snapshot",
+          text: "",
+          offset: 0,
           pending: true,
           source_session_id: (args?.agentSessionId as string | null) ?? null,
           session_binding_nonce: null,
@@ -542,6 +558,7 @@ describe("useChatSession provider-switch held transcript window", () => {
         if (args?.agentSessionId === "claude-s1") {
           return {
             kind: "snapshot",
+            text: "",
             source_session_id: "claude-s1",
             session_binding_nonce: "n1",
             subscription_id: "sub-1",
@@ -553,6 +570,8 @@ describe("useChatSession provider-switch held transcript window", () => {
         }
         return {
           kind: "snapshot",
+          text: "",
+          offset: 0,
           source_session_id: "target-empty",
           session_binding_nonce: "n2",
           subscription_id: "sub-2",
