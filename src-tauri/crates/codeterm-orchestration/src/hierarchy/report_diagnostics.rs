@@ -51,14 +51,30 @@ impl HierarchyReportDiagnosticsExt for ServiceContext {
         reporter_tab_id: &str,
         message: &str,
     ) -> Result<String, String> {
-        let plan_owner = self
+        let binding = self
             .mux
             .read()
             .get_tab(reporter_tab_id)
             .and_then(|tab| tab.task_binding.as_ref())
-            .and_then(|binding| binding.plan_id.clone())
-            .and_then(|plan_id| self.plan_store.owner_of(&plan_id))
+            .and_then(|binding| Some((binding.plan_id.clone()?, binding.task_id.clone())));
+        let plan_owner = binding
+            .as_ref()
+            .and_then(|(plan_id, _)| self.plan_store.owner_of(plan_id))
             .and_then(|owner| owner.tab_id);
+        if let Some((plan_id, Some(task_id))) = binding.as_ref() {
+            let now_ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as u64;
+            if let Ok(true) = self.plan_store.mark_task_waiting_for_orchestrator(
+                plan_id,
+                task_id,
+                reporter_tab_id,
+                now_ms,
+            ) {
+                self.emit_plan_changed(plan_id);
+            }
+        }
         deliver_refused_report_diagnostic_with_fallback(
             &self.mux,
             reporter_tab_id,

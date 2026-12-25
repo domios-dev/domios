@@ -570,6 +570,9 @@ pub(super) fn dispatch(
                 {
                     svc.record_live_transcript_forward(src, &resolved_target, &raw_text);
                 }
+                if system_context.is_none() && !src.is_empty() {
+                    clear_waiting_on_orchestrator_reply(svc.as_ref(), src, &resolved_target);
+                }
                 gateway_send_response(delivery, pad_file)
             } else {
                 let (text, pad_file) = svc
@@ -726,6 +729,50 @@ fn signed_send_envelope(
         source,
         codeterm_service_core::service::messenger::MessageEnvelope::codeterm_reminder,
     )
+}
+
+fn clear_waiting_on_orchestrator_reply(
+    svc: &codeterm_service_core::service::ServiceContext,
+    source_tab_id: &str,
+    target_tab_id: &str,
+) {
+    let binding = {
+        let mux = svc.mux.read();
+        mux.get_tab(target_tab_id).and_then(|tab| {
+            let binding = tab.task_binding.as_ref()?;
+            Some((
+                binding.plan_id.clone()?,
+                binding.task_id.clone()?,
+                tab.parent_tab_id.clone(),
+            ))
+        })
+    };
+    let Some((plan_id, task_id, parent_tab_id)) = binding else {
+        return;
+    };
+    let is_parent = parent_tab_id.as_deref() == Some(source_tab_id);
+    let is_owner = is_parent
+        || svc
+            .plan_store
+            .owner_of(&plan_id)
+            .and_then(|owner| owner.tab_id)
+            .as_deref()
+            == Some(source_tab_id);
+    if !is_owner {
+        return;
+    }
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64;
+    if let Ok(true) = svc.plan_store.clear_task_waiting_for_orchestrator(
+        &plan_id,
+        &task_id,
+        target_tab_id,
+        now_ms,
+    ) {
+        svc.emit_plan_changed(&plan_id);
+    }
 }
 
 fn gateway_send_response(

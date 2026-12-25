@@ -5964,6 +5964,8 @@
     "Wait for this turn to finish": "Дождитесь завершения этого хода",
     "Waiting": "Ожидание",
     "Waiting for Neighbors status": "Ожидание сведений о связи с контактами",
+    "Waiting for Orchestrator": "Ждёт оркестратора",
+    "Waiting for Orchestrator · {age}": "Ждёт оркестратора · {age}",
     "Waiting for a connection attempt": "Ожидание попытки подключения",
     "Waiting for a verification code — enter it in the secure field below instead of chat.": "Ожидается код подтверждения. Введите его в защищённое поле ниже.",
     "Waiting for agent activity": "Ожидание действий агента",

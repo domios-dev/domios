@@ -217,6 +217,11 @@ impl PlanStore {
                     canvas: Default::default(),
                     attachments: vec![],
                 });
+                let partial_with_sha = report.status == Some(ReportStatus::Partial)
+                    && report
+                        .sha
+                        .as_deref()
+                        .is_some_and(|sha| !sha.trim().is_empty());
                 let owner_epoch = task.interruption.owner_epoch;
                 let report_attempt_index =
                     task.execution_attempts.iter_mut().rposition(|attempt| {
@@ -268,6 +273,16 @@ impl PlanStore {
                         now_ms,
                     );
                 }
+                if entering_review || task.status != TaskStatus::InProgress {
+                    task.waiting_for_orchestrator_since = None;
+                } else if partial_with_sha {
+                    let already_waiting = task
+                        .waiting_for_orchestrator_since
+                        .is_some_and(|ts| ts > 0 && ts >= task.status_changed_at);
+                    if !already_waiting {
+                        task.waiting_for_orchestrator_since = Some(now_ms);
+                    }
+                }
                 task.updated_at = now_ms;
                 if entering_review {
                     edit.review_credit -= 1;
@@ -305,6 +320,67 @@ impl PlanStore {
                     return Ok(false);
                 }
                 attempt.report_target_written_at = Some(now_ms);
+                Ok(true)
+            },
+        )
+    }
+
+    /// Marks an `in_progress` task as waiting for its Orchestrator (e.g. after a refused ready
+    /// report), preserving the earliest valid timestamp since the last status change.
+    pub fn mark_task_waiting_for_orchestrator(
+        &self,
+        plan_id: &str,
+        task_id: &str,
+        worker_tab_id: &str,
+        now_ms: u64,
+    ) -> Result<bool, PlanError> {
+        self.with_task_rows(
+            plan_id,
+            task_id,
+            crate::service_plan::store_db::hot_write::TaskHistory::None,
+            now_ms,
+            |edit| {
+                let task = &mut edit.task;
+                if task.status != TaskStatus::InProgress
+                    || task.assigned_tab_id.as_deref() != Some(worker_tab_id)
+                {
+                    return Ok(false);
+                }
+                let already_waiting = task
+                    .waiting_for_orchestrator_since
+                    .is_some_and(|ts| ts > 0 && ts >= task.status_changed_at);
+                if already_waiting {
+                    return Ok(false);
+                }
+                task.waiting_for_orchestrator_since = Some(now_ms);
+                task.updated_at = now_ms;
+                Ok(true)
+            },
+        )
+    }
+
+    /// Clears the waiting-for-Orchestrator mark when the Orchestrator replies to the bound Worker.
+    pub fn clear_task_waiting_for_orchestrator(
+        &self,
+        plan_id: &str,
+        task_id: &str,
+        worker_tab_id: &str,
+        now_ms: u64,
+    ) -> Result<bool, PlanError> {
+        self.with_task_rows(
+            plan_id,
+            task_id,
+            crate::service_plan::store_db::hot_write::TaskHistory::None,
+            now_ms,
+            |edit| {
+                let task = &mut edit.task;
+                let owned_by_worker = task.assigned_tab_id.as_deref() == Some(worker_tab_id)
+                    || task.lane.tab_id.as_deref() == Some(worker_tab_id);
+                if !owned_by_worker || task.waiting_for_orchestrator_since.is_none() {
+                    return Ok(false);
+                }
+                task.waiting_for_orchestrator_since = None;
+                task.updated_at = now_ms;
                 Ok(true)
             },
         )

@@ -157,6 +157,7 @@ fn corrupt_markdown_sidecar_keeps_plan_indexed_with_json_body() {
         execution_attempts: vec![],
         interruption: Default::default(),
         pause_reason: None,
+        waiting_for_orchestrator_since: None,
         personality: None,
         personality_provenance: None,
         attachments: vec![],

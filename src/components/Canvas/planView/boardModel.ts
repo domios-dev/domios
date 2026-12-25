@@ -19,6 +19,7 @@ import { qaChipText } from "./taskQa";
 import { competitionForTask } from "./competitionForTask";
 import { loopForTask } from "./loopForTask";
 import { deriveWorkingOnRow } from "./workingOnRow";
+import { formatSpan } from "../../../lib/timeLabels";
 import type { CompetitionForTaskResult } from "./competitionForTask";
 import type { LoopForTaskResult } from "./loopForTask";
 import type { WorkingOnRowModel } from "./workingOnRow";
@@ -76,6 +77,7 @@ export interface TaskLocator {
 export interface BoardTaskCardModel {
   task: BoardTaskCardTask;
   statusChipText: string;
+  waitingForOrchestratorLabel: string | null;
   presenceLabel: string | null;
   historicalExecutorSummary: string | null;
   roleLabel: string | null;
@@ -96,6 +98,7 @@ export interface BoardTaskCardTask {
   key?: string | null;
   handle?: string | null;
   pause_reason?: string | null;
+  waiting_for_orchestrator_since?: number | null;
   created_at?: number;
   updated_at?: number;
   status_changed_at?: number;
@@ -218,6 +221,22 @@ function buildTaskLocator(plan: Plan, task: Task): TaskLocator | null {
   };
 }
 
+function waitingForOrchestratorLabel(
+  status: TaskStatusType,
+  waitingSince: number | null | undefined,
+  statusChangedAt: number | undefined,
+  now: number,
+): string | null {
+  if (status !== TaskStatus.InProgress) return null;
+  if (typeof waitingSince !== "number" || !Number.isFinite(waitingSince) || waitingSince <= 0) {
+    return null;
+  }
+  if (typeof statusChangedAt === "number" && waitingSince < statusChangedAt) return null;
+  const elapsed = Math.max(0, now - waitingSince);
+  if (elapsed < 60_000) return t("Waiting for Orchestrator");
+  return t("Waiting for Orchestrator · {age}", { age: formatSpan(elapsed) });
+}
+
 function buildTaskCard(
   plan: Plan,
   task: Task,
@@ -231,6 +250,12 @@ function buildTaskCard(
   return {
     task,
     statusChipText: qaChipText(plan, task) ?? canonicalTaskStatusLabel(task, plan),
+    waitingForOrchestratorLabel: waitingForOrchestratorLabel(
+      task.status,
+      task.waiting_for_orchestrator_since,
+      task.status_changed_at,
+      now,
+    ),
     presenceLabel: presence?.label ?? null,
     historicalExecutorSummary: historical?.summary ?? null,
     roleLabel: presence ? clean(task.taken_by_role) : historical?.role ?? clean(task.taken_by_role),
@@ -317,6 +342,7 @@ export function buildSummaryBoardTaskCard(
     key: summary.key,
     handle: summary.handle,
     pause_reason: summary.pause_reason,
+    waiting_for_orchestrator_since: summary.waiting_for_orchestrator_since,
     created_at: summary.created_at,
     updated_at: summary.updated_at,
     status_changed_at: summary.status_changed_at,
@@ -336,6 +362,12 @@ export function buildSummaryBoardTaskCard(
   return {
     task,
     statusChipText: summaryStatusLabel(summary),
+    waitingForOrchestratorLabel: waitingForOrchestratorLabel(
+      summary.status,
+      summary.waiting_for_orchestrator_since,
+      summary.status_changed_at,
+      now,
+    ),
     presenceLabel,
     historicalExecutorSummary: executorSummary(summary.historical_executor, task, tabs),
     roleLabel: summary.historical_executor?.role?.trim() || task.taken_by_role?.trim() || null,
