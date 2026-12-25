@@ -750,3 +750,86 @@ async fn idle_unforced_and_refused_switches_never_send_interrupt() {
     assert!(!session2.gate.is_closed());
     SESSIONS.lock().remove(&tab_id2);
 }
+
+#[tokio::test]
+async fn ignored_interrupt_bounds_cleanup_and_finish_inside_single_stop_deadline() {
+    let provider = format!("interrupt-bound-{}", uuid::Uuid::new_v4());
+    let thread = format!("thread-bound-{}", uuid::Uuid::new_v4());
+    let calls = Arc::new(AtomicUsize::new(0));
+    let (fixture, tab_id, session, process, peer, stop_rx, _ended_tx) = setup_active_session(
+        &provider,
+        &thread,
+        "nonce-bound-1",
+        Some("turn-bound"),
+        vec![
+            ChatMsg {
+                id: "u-1".into(),
+                seq: 0,
+                kind: "user".into(),
+                content: "still streaming".into(),
+                ..Default::default()
+            },
+            ChatMsg {
+                id: "a-1".into(),
+                seq: 1,
+                kind: "assistant".into(),
+                content: "shown before deadline".into(),
+                ..Default::default()
+            },
+        ],
+        calls.clone(),
+    );
+    let snapshot = fixture
+        .service
+        .mux
+        .read()
+        .get_tab(&tab_id)
+        .cloned()
+        .unwrap();
+    let retirement = SwitchRetirement {
+        source: crate::service::messenger::switch_handoff::SwitchSourceAuthority::admitted(
+            &snapshot,
+        ),
+        context: session.context.lock().clone(),
+        process: Some(process.clone()),
+        require_fallback_mirror: false,
+        force: true,
+        cli: Mutex::new(None),
+    };
+    let (peer_read, _peer_write) = tokio::io::split(peer);
+    let peer_reader = tokio::spawn(async move {
+        let mut lines = BufReader::new(peer_read).lines();
+        let _ = lines.next_line().await;
+        // Ignore both interrupt and shutdown so process.ended never resolves.
+        std::future::pending::<()>().await;
+    });
+
+    // Share one tight absolute deadline across interrupt, background cleanup, and process finish.
+    let shared_deadline = tokio::time::Instant::now() + Duration::from_millis(80);
+    let err = stop_session_scoped_with_deadlines(
+        &fixture.service,
+        &tab_id,
+        session.clone(),
+        Some(&retirement),
+        Some(shared_deadline),
+        Some(shared_deadline),
+    )
+    .await
+    .unwrap_err();
+
+    assert_eq!(err, RuntimeFailure::Deadline.to_string());
+    assert!(
+        stop_rx.borrow().is_some(),
+        "process shutdown must still be signaled once interrupt hits the shared deadline"
+    );
+    assert!(
+        matches!(session.state.lock().phase, RuntimePhase::Degraded { .. }),
+        "expiring the shared stop deadline must degrade the session via existing failure handling"
+    );
+    assert!(
+        session.gate.is_closed(),
+        "source gate must remain closed so provider_switch reports [source_stopped]"
+    );
+    peer_reader.abort();
+    SESSIONS.lock().remove(&tab_id);
+}

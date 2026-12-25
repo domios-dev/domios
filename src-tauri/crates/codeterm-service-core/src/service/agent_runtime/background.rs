@@ -50,6 +50,7 @@ struct RuntimeIo<'a> {
     process: &'a Arc<Process>,
     captured: Vec<Member>,
     failure_cleanup: bool,
+    deadline: Option<tokio::time::Instant>,
 }
 #[async_trait::async_trait]
 impl CleanupIo for RuntimeIo<'_> {
@@ -81,6 +82,8 @@ impl CleanupIo for RuntimeIo<'_> {
     async fn finish(&mut self) -> Result<(), RuntimeFailure> {
         if self.failure_cleanup {
             self.process.finish_after_failure().await?;
+        } else if let Some(deadline) = self.deadline {
+            self.process.finish_by(deadline).await?;
         } else {
             self.process.finish().await?;
         }
@@ -99,6 +102,18 @@ pub(super) async fn cleanup(
     captured: Vec<Member>,
     rpc_allowed: bool,
 ) -> Result<(), RuntimeFailure> {
+    cleanup_with_deadline(svc, session, process, mode, captured, rpc_allowed, None).await
+}
+
+pub(super) async fn cleanup_with_deadline(
+    svc: &ServiceContext,
+    session: &Arc<Session>,
+    process: &Arc<Process>,
+    mode: Mode,
+    captured: Vec<Member>,
+    rpc_allowed: bool,
+    deadline: Option<tokio::time::Instant>,
+) -> Result<(), RuntimeFailure> {
     let context = session.context.lock().clone();
     let enabled = supported(session) && rpc_allowed;
     let mut io = RuntimeIo {
@@ -107,8 +122,9 @@ pub(super) async fn cleanup(
         process,
         captured,
         failure_cleanup: mode == Mode::Failure,
+        deadline,
     };
-    let result = coordinate(&mut io, &context, mode, enabled).await;
+    let result = coordinate_with_deadline(&mut io, &context, mode, enabled, deadline).await;
     if enabled && mode == Mode::Interrupt {
         process.background_changed.notify_one();
     }
@@ -695,21 +711,31 @@ async fn stop_for_tab_inner(
     })
 }
 
+#[cfg(test)]
 async fn coordinate(
     io: &mut impl CleanupIo,
     context: &RuntimeContext,
     mode: Mode,
     enabled: bool,
 ) -> Result<(), RuntimeFailure> {
+    coordinate_with_deadline(io, context, mode, enabled, None).await
+}
+
+async fn coordinate_with_deadline(
+    io: &mut impl CleanupIo,
+    context: &RuntimeContext,
+    mode: Mode,
+    enabled: bool,
+    deadline: Option<tokio::time::Instant>,
+) -> Result<(), RuntimeFailure> {
     let mut roster = Vec::new();
     let protocol = if enabled {
-        tokio::time::timeout(
-            Duration::from_secs(15),
-            drain(io, context, mode, &mut roster),
-        )
-        .await
-        .map_err(|_| RuntimeFailure::Deadline)
-        .and_then(|result| result)
+        let default_deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+        let drain_deadline = deadline.map_or(default_deadline, |bound| bound.min(default_deadline));
+        tokio::time::timeout_at(drain_deadline, drain(io, context, mode, &mut roster))
+            .await
+            .map_err(|_| RuntimeFailure::Deadline)
+            .and_then(|result| result)
     } else {
         Ok(())
     };

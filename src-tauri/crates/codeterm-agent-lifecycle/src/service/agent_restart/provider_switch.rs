@@ -511,11 +511,31 @@ impl ProviderSwitchExt for ServiceContext {
         };
         let retirement_outcome = match route.source {
             TargetRoute::Runtime => {
-                let outcome = agent_runtime::engine::stop_switch_source_blocking(
+                let outcome = match agent_runtime::engine::stop_switch_source_blocking(
                     self,
                     &source_authority,
                     force,
-                )?;
+                ) {
+                    Ok(outcome) => outcome,
+                    Err(reason) => {
+                        if reason.starts_with("provider_switch_superseded:") {
+                            binding_cleanup.preserve = true;
+                            return Err(reason);
+                        }
+                        let source_stopped = agent_runtime::engine::for_tab(&tab.id)
+                            .is_none_or(|session| session.gate.is_closed());
+                        if source_stopped
+                            && model::rollback_failed_source_retirement(
+                                self,
+                                &source_authority,
+                                &reason,
+                            )
+                        {
+                            return Err(format!("{reason} [source_stopped]"));
+                        }
+                        return Err(reason);
+                    }
+                };
                 self.finish_provider_switch_source_exit(&source_authority, false)?;
                 outcome
             }

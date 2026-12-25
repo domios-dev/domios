@@ -198,52 +198,49 @@ fn tail_after_last_user(
     &rows[start..]
 }
 
-fn shown_row_present_in(
-    persisted_tail: &[crate::agent::chat_types::ChatMsg],
-    shown: &crate::agent::chat_types::ChatMsg,
-) -> bool {
-    let shown_text = shown.content.trim();
-    if shown_text.is_empty() {
-        return true;
-    }
-    persisted_tail.iter().any(|candidate| {
-        if !is_assistant_text_row(candidate) {
-            return false;
-        }
-        if !shown.id.is_empty() && candidate.id == shown.id {
-            return true;
-        }
-        if shown.runtime_source_item_id.is_some()
-            && candidate.runtime_source_item_id == shown.runtime_source_item_id
-        {
-            return true;
-        }
-        let candidate_text = candidate.content.trim();
-        candidate_text == shown_text || candidate_text.starts_with(shown_text)
-    })
-}
-
-fn missing_shown_assistant_rows(
-    persisted_visit_rows: &[crate::agent::chat_types::ChatMsg],
-    shown_assistant_rows: &[crate::agent::chat_types::ChatMsg],
-) -> Vec<crate::agent::chat_types::ChatMsg> {
-    let tail = tail_after_last_user(persisted_visit_rows);
-    shown_assistant_rows
-        .iter()
-        .filter(|shown| is_assistant_text_row(shown) && !shown_row_present_in(tail, shown))
-        .cloned()
+fn normalized_assistant_text(rows: &[crate::agent::chat_types::ChatMsg]) -> String {
+    rows.iter()
+        .filter(|row| is_assistant_text_row(row))
+        .flat_map(|row| row.content.chars())
+        .filter(|ch| !ch.is_whitespace())
         .collect()
 }
 
-fn append_unique_shown_rows(
+fn stored_turn_covers_shown(
+    persisted_visit_rows: &[crate::agent::chat_types::ChatMsg],
+    shown_assistant_rows: &[crate::agent::chat_types::ChatMsg],
+) -> bool {
+    let shown = normalized_assistant_text(shown_assistant_rows);
+    if shown.is_empty() {
+        return true;
+    }
+    let stored = normalized_assistant_text(tail_after_last_user(persisted_visit_rows));
+    stored.contains(&shown)
+}
+
+fn replace_interrupted_turn_assistant_rows(
     messages: &mut Vec<crate::agent::chat_types::ChatMsg>,
-    missing: &[crate::agent::chat_types::ChatMsg],
+    stored_turn_assistant_count: usize,
+    shown_assistant_rows: &[crate::agent::chat_types::ChatMsg],
 ) {
-    for row in missing {
-        if !shown_row_present_in(tail_after_last_user(messages), row) {
-            messages.push(row.clone());
+    let mut remaining = stored_turn_assistant_count;
+    let mut index = messages.len();
+    while remaining > 0 && index > 0 {
+        index -= 1;
+        if messages[index].kind == "user" {
+            break;
+        }
+        if is_assistant_text_row(&messages[index]) {
+            messages.remove(index);
+            remaining -= 1;
         }
     }
+    messages.extend(
+        shown_assistant_rows
+            .iter()
+            .filter(|row| is_assistant_text_row(row))
+            .cloned(),
+    );
 }
 
 fn is_handoff_or_notice_row(row: &crate::agent::chat_types::ChatMsg) -> bool {
@@ -310,7 +307,7 @@ fn prepare_retired_source_handoff(
         .context_epoch_archives
         .clone();
     let pushed_archive = archives.len() > tab.context_epoch_archives.len();
-    let mut missing_shown = Vec::new();
+    let mut replace_with_shown: Option<(usize, Vec<crate::agent::chat_types::ChatMsg>)> = None;
     if retirement_outcome.interrupted_turn {
         if pushed_archive {
             let latest = archives
@@ -327,11 +324,11 @@ fn prepare_retired_source_handoff(
                         .into(),
                 );
             }
-            missing_shown = missing_shown_assistant_rows(
-                &latest_rows,
-                &retirement_outcome.shown_assistant_rows,
-            );
-            if !missing_shown.is_empty() {
+            if !stored_turn_covers_shown(&latest_rows, &retirement_outcome.shown_assistant_rows) {
+                let stored_turn_count = tail_after_last_user(&latest_rows)
+                    .iter()
+                    .filter(|row| is_assistant_text_row(row))
+                    .count();
                 let mut mux = svc.mux.write();
                 let current = mux
                     .get_tab_mut(&tab.id)
@@ -346,9 +343,15 @@ fn prepare_retired_source_handoff(
                 if let Some(entry) = current.context_epoch_archives.last_mut() {
                     entry.answer_cut_off = true;
                 }
+                replace_with_shown =
+                    Some((stored_turn_count, retirement_outcome.shown_assistant_rows));
             }
-        } else {
-            missing_shown = retirement_outcome.shown_assistant_rows;
+        } else if !normalized_assistant_text(&retirement_outcome.shown_assistant_rows).is_empty() {
+            let stored_turn_count = tail_after_last_user(pre_stop_messages)
+                .iter()
+                .filter(|row| is_assistant_text_row(row))
+                .count();
+            replace_with_shown = Some((stored_turn_count, retirement_outcome.shown_assistant_rows));
         }
     }
     match mode {
@@ -366,7 +369,13 @@ fn prepare_retired_source_handoff(
                 &archives,
                 return_target,
             )?;
-            append_unique_shown_rows(&mut incremental.messages, &missing_shown);
+            if let Some((stored_count, shown_rows)) = replace_with_shown.as_ref() {
+                replace_interrupted_turn_assistant_rows(
+                    &mut incremental.messages,
+                    *stored_count,
+                    shown_rows,
+                );
+            }
             let handoff = prepare_handoff(&build_provider_switch_input(
                 svc,
                 tab,
@@ -399,7 +408,13 @@ fn prepare_retired_source_handoff(
                 pre_stop_messages.to_vec()
             };
             fresh_messages.retain(|row| !is_handoff_or_notice_row(row));
-            append_unique_shown_rows(&mut fresh_messages, &missing_shown);
+            if let Some((stored_count, shown_rows)) = replace_with_shown.as_ref() {
+                replace_interrupted_turn_assistant_rows(
+                    &mut fresh_messages,
+                    *stored_count,
+                    shown_rows,
+                );
+            }
             let serialized = crate::service::launch_diagnostics::redact_secrets(
                 &serde_json::to_string(&fresh_messages).map_err(|error| error.to_string())?,
             );

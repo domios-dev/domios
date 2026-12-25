@@ -413,3 +413,210 @@ fn refused_provider_switch_leaves_active_turn_running_without_interrupt() {
     assert_eq!(tab.session_binding_nonce.as_deref(), Some("live-nonce-1"));
     assert!(tab.context_epoch_archives.is_empty());
 }
+
+#[test]
+fn stored_prefix_only_with_same_id_marks_cutoff_and_replaces_handoff_turn_with_shown_text_once() {
+    let (mut mux, tab_id) = MultiplexerState::new();
+    let cwd = tempfile::tempdir().unwrap();
+    let source_provider = format!("stored-prefix-src-{}", uuid::Uuid::new_v4());
+    let target_provider = format!("stored-prefix-dst-{}", uuid::Uuid::new_v4());
+    let source_session = "src-session-prefix";
+    // Same id "a-1" as shown, but stored file only kept the shorter prefix.
+    write_stored_messages(
+        cwd.path(),
+        source_session,
+        serde_json::json!([
+            { "id": "u-1", "type": "user", "content": "Give two sentences", "runtimeSourceItemId": "u-1" },
+            { "id": "a-1", "type": "assistant", "content": "First sentence.", "runtimeSourceItemId": "a-1" }
+        ]),
+    );
+    mux.get_tab_mut(&tab_id).unwrap().cwd = Some(cwd.path().to_string_lossy().to_string());
+    let fixture = ServiceFixture::new(mux);
+    fixture
+        .service
+        .agent_registry
+        .register_provider(Box::new(StoredRuntimeProvider::new(&source_provider)));
+    fixture
+        .service
+        .agent_registry
+        .register_provider(Box::new(StoredRuntimeProvider::new(&target_provider)));
+
+    bind_active_runtime_tab(
+        &fixture.service,
+        &tab_id,
+        &source_provider,
+        source_session,
+        "n-prefix",
+    );
+    let before = fixture
+        .service
+        .mux
+        .read()
+        .get_tab(&tab_id)
+        .cloned()
+        .unwrap();
+    let auth = SwitchSourceAuthority::admitted(&before);
+    fixture
+        .service
+        .finish_provider_switch_source_exit(&auth, false)
+        .unwrap();
+    let pad = fixture.service.ensure_agent_pad(&tab_id).unwrap();
+    let pre_stop_archive = pad.write_inbox_body(b"[]").unwrap();
+
+    let shown_full = "First sentence. Second sentence lost on disk.";
+    let (handoff, _) = finalize_retired_source_handoff_with_outcome(
+        &fixture.service,
+        &before,
+        &auth,
+        &target_provider,
+        None,
+        pre_stop_archive,
+        &[],
+        SwitchHandoffMode::Fresh(framed_handoff("pre-stop")),
+        SwitchRetirementOutcome {
+            fallback_mirror: None,
+            interrupted_turn: true,
+            shown_assistant_rows: vec![ChatMsg {
+                id: "a-1".into(),
+                seq: 1,
+                kind: "assistant".into(),
+                content: shown_full.into(),
+                ..Default::default()
+            }],
+        },
+    )
+    .unwrap();
+
+    let archives = fixture
+        .service
+        .mux
+        .read()
+        .get_tab(&tab_id)
+        .unwrap()
+        .context_epoch_archives
+        .clone();
+    assert!(
+        archives[0].answer_cut_off,
+        "shorter stored prefix with same id must set answer_cut_off"
+    );
+    let text = handoff_body(&handoff);
+    assert_eq!(
+        text.matches(shown_full).count(),
+        1,
+        "handoff must contain the full shown answer once: {text}"
+    );
+    assert_eq!(
+        text.matches("First sentence.").count(),
+        1,
+        "stored prefix must be replaced, not duplicated alongside shown text: {text}"
+    );
+    assert!(text.contains("[Interrupted before completion]"));
+}
+
+#[test]
+fn one_shown_row_stored_as_two_rows_and_whitespace_difference_stay_complete_without_cutoff() {
+    for (label, shown_content, stored_items, expected_fragments) in [
+        (
+            "split-rows",
+            "first\nsecond",
+            serde_json::json!([
+                { "id": "u-1", "type": "user", "content": "Split test", "runtimeSourceItemId": "u-1" },
+                { "id": "a-1", "type": "assistant", "content": "first", "runtimeSourceItemId": "a-1" },
+                { "id": "a-2", "type": "assistant", "content": "second", "runtimeSourceItemId": "a-2" }
+            ]),
+            vec!["first", "second"],
+        ),
+        (
+            "whitespace-diff",
+            "alpha   beta\n\tgamma",
+            serde_json::json!([
+                { "id": "u-1", "type": "user", "content": "Whitespace test", "runtimeSourceItemId": "u-1" },
+                { "id": "a-1", "type": "assistant", "content": "alpha beta gamma", "runtimeSourceItemId": "a-1" }
+            ]),
+            vec!["alpha beta gamma"],
+        ),
+    ] {
+        let (mut mux, tab_id) = MultiplexerState::new();
+        let cwd = tempfile::tempdir().unwrap();
+        let source_provider = format!("stored-{label}-src-{}", uuid::Uuid::new_v4());
+        let target_provider = format!("stored-{label}-dst-{}", uuid::Uuid::new_v4());
+        let source_session = format!("session-{label}");
+        write_stored_messages(cwd.path(), &source_session, stored_items);
+        mux.get_tab_mut(&tab_id).unwrap().cwd = Some(cwd.path().to_string_lossy().to_string());
+        let fixture = ServiceFixture::new(mux);
+        fixture
+            .service
+            .agent_registry
+            .register_provider(Box::new(StoredRuntimeProvider::new(&source_provider)));
+        fixture
+            .service
+            .agent_registry
+            .register_provider(Box::new(StoredRuntimeProvider::new(&target_provider)));
+
+        bind_active_runtime_tab(
+            &fixture.service,
+            &tab_id,
+            &source_provider,
+            &source_session,
+            "n-norm",
+        );
+        let before = fixture
+            .service
+            .mux
+            .read()
+            .get_tab(&tab_id)
+            .cloned()
+            .unwrap();
+        let auth = SwitchSourceAuthority::admitted(&before);
+        fixture
+            .service
+            .finish_provider_switch_source_exit(&auth, false)
+            .unwrap();
+        let pad = fixture.service.ensure_agent_pad(&tab_id).unwrap();
+        let pre_stop_archive = pad.write_inbox_body(b"[]").unwrap();
+
+        let (handoff, _) = finalize_retired_source_handoff_with_outcome(
+            &fixture.service,
+            &before,
+            &auth,
+            &target_provider,
+            None,
+            pre_stop_archive,
+            &[],
+            SwitchHandoffMode::Fresh(framed_handoff("pre-stop")),
+            SwitchRetirementOutcome {
+                fallback_mirror: None,
+                interrupted_turn: true,
+                shown_assistant_rows: vec![ChatMsg {
+                    id: "live-combined".into(),
+                    seq: 1,
+                    kind: "assistant".into(),
+                    content: shown_content.into(),
+                    ..Default::default()
+                }],
+            },
+        )
+        .unwrap();
+
+        let archives = fixture
+            .service
+            .mux
+            .read()
+            .get_tab(&tab_id)
+            .unwrap()
+            .context_epoch_archives
+            .clone();
+        assert!(
+            !archives[0].answer_cut_off,
+            "{label}: stored text covers shown text; must not set answer_cut_off"
+        );
+        let text = handoff_body(&handoff);
+        for fragment in expected_fragments {
+            assert_eq!(
+                text.matches(fragment).count(),
+                1,
+                "{label}: fragment {fragment:?} must appear once in handoff: {text}"
+            );
+        }
+    }
+}

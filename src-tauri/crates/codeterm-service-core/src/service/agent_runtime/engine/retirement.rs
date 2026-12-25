@@ -45,7 +45,7 @@ pub(super) fn initial_state(
 
 const SWITCH_INTERRUPT_CAP: Duration = Duration::from_secs(5);
 
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq)]
 pub struct SwitchRetirementOutcome {
     pub fallback_mirror: Option<transcript::SwitchFallbackMirror>,
     pub interrupted_turn: bool,
@@ -511,17 +511,28 @@ async fn stop_session_scoped_with_deadlines(
         context.active_turn_id.is_some() || !context.active_turns.is_empty()
     } || session.state.lock().active_turn_started_at_ms.is_some();
     if let Some(process) = process.as_ref() {
-        if let Err(reason) = client_bridge::cancel_all(svc, &session, process, true).await {
-            process.finish().await.map_err(|error| error.to_string())?;
+        let bridge_cancel = tokio::time::timeout_at(
+            stop_deadline,
+            client_bridge::cancel_all(svc, &session, process, true),
+        )
+        .await
+        .map_err(|_| RuntimeFailure::Deadline)
+        .and_then(|result| result);
+        if let Err(reason) = bridge_cancel {
+            let _ = process.finish_by(stop_deadline).await;
+            let epoch = session.context.lock().epoch;
+            session.state.lock().degrade(epoch, &reason);
+            publish(svc, tab, &session);
             return Err(reason.to_string());
         }
-        if let Err(reason) = background::cleanup(
+        if let Err(reason) = background::cleanup_with_deadline(
             svc,
             &session,
             process,
             background::Mode::Shutdown,
             Vec::new(),
             permit.is_some(),
+            Some(stop_deadline),
         )
         .await
         {
