@@ -310,7 +310,9 @@ pub fn start(
             super::prompt_answers::clear(&svc, &expired);
             session.prompts.lock().clear();
             if unload_retaining_degradation(&mut session.state.lock(), epoch, &reason) {
-                publish_runtime_ended(&svc, &session, &expired, epoch, &reason);
+                if unexpected {
+                    publish_runtime_ended(&svc, &session, &expired, epoch, &reason);
+                }
                 session
                     .thread_loaded
                     .store(false, std::sync::atomic::Ordering::Release);
