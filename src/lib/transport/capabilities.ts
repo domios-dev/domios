@@ -152,6 +152,12 @@ export function createCapabilitiesTransport(client: CapabilitiesClient) {
         path: s(a, "path"),
         kind: s(a, "kind"),
       }),
+    mobile_pair_cancel_code: (a) =>
+      webJson("DELETE", `/api/mobile/pair/codes/${enc(s(a, "codeId"))}`),
+    mobile_pair_create_code: () => webJson("POST", "/api/mobile/pair/codes"),
+    mobile_phone_revoke: (a) =>
+      webJson("DELETE", `/api/mobile/phones/${enc(s(a, "phoneId"))}`),
+    mobile_phones_list: () => webJson("GET", "/api/mobile/phones"),
     model_provider_manage: (a) => localJson(
       "POST",
       a.providerId ? `/api/model-providers?provider=${encodeURIComponent(String(a.providerId))}` : "/api/model-providers",

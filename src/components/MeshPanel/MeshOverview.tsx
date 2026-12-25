@@ -1,4 +1,4 @@
-import { useState, type MouseEvent } from "react";
+import { useState, type MouseEvent, type ReactNode } from "react";
 import { BookOpen, ChevronRight } from "lucide-react";
 import { useGuideNavigation } from "@codeterm/chat-ui/GuideDirective";
 import { nativeBridge } from "../../lib/nativeBridge";
@@ -37,11 +37,12 @@ function MachineNode({ name, status, tone, peerId, onSelect, selected }: {
     : <div className="mesh-overview__node">{body}</div>;
 }
 
-export function MeshOverview({ state, account, name, tailscale }: {
+export function MeshOverview({ state, account, name, tailscale, phoneCard }: {
   state: Overview;
   account: CanvasAccount;
   name: string;
   tailscale?: CanvasTailscale;
+  phoneCard?: ReactNode;
 }) {
   const guide = useGuideNavigation();
   const [selected, setSelected] = useState<string | null>(null);
@@ -75,12 +76,14 @@ export function MeshOverview({ state, account, name, tailscale }: {
   const signedOut = state.kind === "signed_out";
   const off = state.kind === "tailscale_off";
   return <div className="mesh-overview__content">
+    {phoneCard ? <div className="mb-2">{phoneCard}</div> : (
     <div className="mesh-overview__local">
       <MachineNode name={localName} tone={signedOut ? undefined : off ? "warning" : "online"}
         status={signedOut ? t("This machine") : off ? t("Tailscale is off") : t("online · this machine")} />
       {localNameHint}
       <div className="mesh-overview__identity"><MachineSessionControls name={localName} busy={false} identityPeer={null} rename={renameLocal} sameNameOthers={account.selfSameNameOthers} /></div>
     </div>
+    )}
     <div className="neighbor-me__signin mesh-overview__copy" role="status">
       <p className="neighbor-me__title">{signedOut ? t("Sign in to connect your machines") : off ? t("Turn on Tailscale to reach your machines") : t("No other machines yet")}</p>
       <p className="neighbor-me__hint">{signedOut ? t("Sign in with the same account on each machine. It joins here automatically.") : off

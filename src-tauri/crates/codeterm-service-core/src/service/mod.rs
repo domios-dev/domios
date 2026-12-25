@@ -173,6 +173,7 @@ pub mod permission_decision;
 pub mod permission_policy;
 pub use permission_policy::configured_permission_bypass_for as permission_policy_configured_permission_bypass_for;
 pub mod persona;
+pub mod phone_pairing;
 pub mod plan;
 pub mod plan_authority;
 pub mod plan_batch_authority;
@@ -476,6 +477,7 @@ pub struct ServiceContext {
     pub local_recordings: Arc<local_recording::RecordingLeases>,
     pub services_store: Arc<crate::service::store::ServicesStore>,
     pub tokens: Arc<crate::service::tokens::TokenStore>,
+    pub phone_pairing: Arc<crate::service::phone_pairing::PhonePairingStore>,
     pub usage_store: crate::usage::UsageStoreHandle,
     /// Global plan store with project-scoped queries. Sole writer.
     pub plan_store: Arc<crate::service::plan::PlanStore>,

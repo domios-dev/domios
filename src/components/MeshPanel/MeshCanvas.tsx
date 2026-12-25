@@ -494,7 +494,13 @@ export const MeshCanvas = memo(function MeshCanvas({
           view={<>{addMachinePill}{(overview.kind === "unreachable" || overview.kind === "tailscale_off") && <button type="button" className="ct-bar-pill" aria-label="Show inventory" onClick={() => setShowInventory(true)}>
             <Network size={13} aria-hidden="true" />
           </button>}</>} />}
-      <MeshOverview state={overview} account={account} name={account.selfName ?? thisMachine.name} tailscale={tailscale} />
+      <MeshOverview
+        state={overview}
+        account={account}
+        name={account.selfName ?? thisMachine.name}
+        tailscale={tailscale}
+        phoneCard={webCard && (overview.kind === "alone" || overview.kind === "tailscale_off") ? webCard(geometry.qrSize) : undefined}
+      />
       <AccountNotes notes={account.canvas.notes} />
       {accountActions}
     </section>;

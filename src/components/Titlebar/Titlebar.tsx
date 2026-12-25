@@ -1,10 +1,11 @@
-import { useCallback, type Ref } from "react";
+import { useCallback, useRef, useState, type Ref } from "react";
 import type { ApiConfig, ThemeConfig } from "../../lib/types";
 import { HamburgerIcon } from "../Icons";
 
 import { IS_WEB } from "../../lib/webApi";
 import { UI_TRAY_DIVIDER } from "../shared/design";
 import { KeepAwakeTray } from "./KeepAwakeTray";
+import { PhoneDoorPopover, PhoneDoorTray } from "../PhoneDoor/PhoneDoorTray";
 import { PluginTray } from "./PluginTray";
 import { ExtensionsTray } from "./ExtensionsTray";
 import { AnalyticsTray } from "./AnalyticsTray";
@@ -29,6 +30,7 @@ import { t } from "../../i18n";
 interface TitlebarProps {
   locked?: boolean;
   api?: ApiConfig;
+  meshEnabled?: boolean;
   onToggleSidebar?: () => void;
   showSidebarToggle?: boolean;
   onNewTab?: () => void;
@@ -55,6 +57,8 @@ interface TitlebarProps {
 
 export function Titlebar({
   locked = false,
+  api,
+  meshEnabled,
   onToggleSidebar,
   showSidebarToggle = false,
   theme: _theme,
@@ -80,6 +84,19 @@ export function Titlebar({
   const { native: isTauri, mac, maximized, focused } = useWindowFrameState();
   const narrow = usePhoneViewport();
   const phone = narrow && IS_WEB;
+  const [narrowPhoneOpen, setNarrowPhoneOpen] = useState(false);
+  const narrowOverflowAnchorRef = useRef<HTMLButtonElement>(null);
+  const mergeOverflowTriggerRef = useCallback(
+    (node: HTMLButtonElement | null) => {
+      narrowOverflowAnchorRef.current = node;
+      if (typeof analyticsButtonRef === "function") {
+        analyticsButtonRef(node);
+      } else if (analyticsButtonRef && typeof analyticsButtonRef === "object") {
+        (analyticsButtonRef as { current: HTMLButtonElement | null }).current = node;
+      }
+    },
+    [analyticsButtonRef],
+  );
   const openStoreSection = useCallback(
     (section: "apps" | "plugins") => {
       requestStoreSection(section);
@@ -95,6 +112,9 @@ export function Titlebar({
     );
   }
   if (onToggleAnalytics) overflowActions.push({ label: t("Analytics"), checked: analyticsOpen, onClick: onToggleAnalytics });
+  if (narrow && !phone && !locked) {
+    overflowActions.push({ label: t("Connect a phone"), onClick: () => setNarrowPhoneOpen(true) });
+  }
   const buildLabel = developmentBuildLabel(__CODETERM_DEV__, __APP_VERSION__);
   const hasToolsGroup = !narrow && Boolean(onOpenExtensions || onToggleAnalytics);
   const showBellControl = Boolean(
@@ -153,6 +173,7 @@ export function Titlebar({
         <RateUsTray locked={locked} />
         <PluginTray locked={locked} />
         <KeepAwakeTray />
+        {!narrow && !phone && <PhoneDoorTray locked={locked} meshEnabled={meshEnabled} apiPort={api?.port} />}
         {hasToolsGroup && (
           <>
             <span className={UI_TRAY_DIVIDER} aria-hidden />
@@ -185,7 +206,7 @@ export function Titlebar({
                   onOpenStore={!narrow && onOpenExtensions ? openStoreSection : undefined}
                   onToggleAnalytics={!narrow ? onToggleAnalytics : undefined}
                   overflowActions={narrow ? overflowActions : undefined}
-                  triggerRef={narrow ? analyticsButtonRef : undefined}
+                  triggerRef={narrow ? mergeOverflowTriggerRef : undefined}
                   afterGear={onOpenSettings ? <span data-first-run-allowed="true" style={{ display: "contents" }}><AccountTray locked={locked} onOpenPlans={() => { if (!locked) onOpenSettings("plans"); }} /></span> : undefined} />
               )}
             </div>
@@ -201,6 +222,15 @@ export function Titlebar({
           focused={focused}
           closeLabel="Close"
           platformOverride="windows"
+        />
+      )}
+      {narrow && !phone && !locked && (
+        <PhoneDoorPopover
+          open={narrowPhoneOpen}
+          anchor={narrowOverflowAnchorRef}
+          meshEnabledProp={meshEnabled}
+          apiPort={api?.port}
+          onClose={() => setNarrowPhoneOpen(false)}
         />
       )}
     </div>

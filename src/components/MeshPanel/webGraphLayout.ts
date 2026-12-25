@@ -1,13 +1,13 @@
-export const WEB_CARD_SCALE = 0.8;
+export const WEB_CARD_SCALE = 1;
 export const MACHINE_CARD_SCALE = 1;
 export const MACHINE_CARD_WIDTH = 360 * MACHINE_CARD_SCALE;
 export const MACHINE_CARD_HEIGHT = 260 * MACHINE_CARD_SCALE;
 const GAP = 64;
 
 export function webGraphLayout(width: number, height: number, machineCount: number, webHeight = 800, machineHeights: number[] = []) {
-  const originalWidth = Math.min(280, Math.max(0, width - 32));
+  const originalWidth = Math.min(298, Math.max(0, width - 32));
   const webWidth = originalWidth * WEB_CARD_SCALE;
-  const qrSize = Math.max(0, Math.min(160, originalWidth - 48)) * WEB_CARD_SCALE;
+  const qrSize = 208;
   const directions = Array.from({ length: machineCount }, (_, index) => {
     const angle = index / machineCount * Math.PI * 2 - Math.PI / 2;
     return { x: Math.cos(angle), y: Math.sin(angle) };

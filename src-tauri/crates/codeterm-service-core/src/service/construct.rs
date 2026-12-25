@@ -367,6 +367,9 @@ pub fn build_service_context(
         local_recordings: Arc::new(crate::service::local_recording::RecordingLeases::default()),
         services_store: Arc::new(services_store),
         tokens: Arc::new(crate::service::tokens::TokenStore::new()),
+        phone_pairing: Arc::new(crate::service::phone_pairing::PhonePairingStore::open(
+            crate::paths::data_dir().join("paired_phones.json"),
+        )),
         usage_store,
         worker_ack: Arc::new(crate::service::worker_ack::WorkerAckRegistry::default()),
         gateway: Arc::new(crate::service::message_gateway::MessageGateway::new()),

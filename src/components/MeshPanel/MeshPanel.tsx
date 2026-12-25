@@ -34,21 +34,17 @@ import { MeshOverview } from "./MeshOverview";
 import { ActivityTab } from "./ActivityTab";
 import { useTouchOptimizedUi } from "../../hooks/useTouchOptimizedUi";
 import { deriveWebUiView } from "./meshWebUi";
-import { WebNodeCard } from "./WebNodeCard";
-import { generateWebQr, type WebUiAction } from "./WebAccessPanel";
+import type { WebUiAction } from "./WebAccessPanel";
+import { MeshPhoneCard } from "../PhoneDoor/MeshPhoneCard";
 import { UI_PANEL, UI_TEXT } from "../shared/design";
 import { Segmented, type SegmentedOption } from "../shared/Segmented";
-import {
-  startWebAccessSetupHelper,
-  type ServeStatus,
-} from "../../lib/webAccess";
+import type { ServeStatus } from "../../lib/webAccess";
 import { buildWebUiTarget, displayedWebUrl, type NetworkInfo } from "./webUiTarget";
 import { msg, t, tp } from "../../i18n";
 
 const WEB_ACTIONS = {
   open: (link: string) => { void nativeBridge.openUrl(link); },
   copy: (link: string) => navigator.clipboard.writeText(link),
-  qr: generateWebQr,
 };
 
 const openPeerWebUi = (url: string) => { void nativeBridge.openUrl(url); };
@@ -359,13 +355,22 @@ export function MeshPanel({ config, onClose, tabRequest, onCloudTopUpOpened, vis
     setDrawerState({ kind: "peer", id });
   }, []);
   const closeDrawer = useCallback(() => setDrawerState(null), []);
-  const setupWebAccess = useCallback(async () => {
-    await startWebAccessSetupHelper(serve, buildWebUiTarget(config, network, serve).port, config.api);
-    onClose();
-  }, [serve, config, network, onClose]);
-  // The canvas and its QR card depend only on mesh data, so opening a drawer leaves them untouched.
-  const webCard = useCallback((qrSize: number) => <WebNodeCard qrSize={qrSize} config={config} network={network} serve={serve} loading={serveLoading}
-    actions={WEB_ACTIONS} onAction={runWebUiAction} onSetup={setupWebAccess} />, [config, network, serve, serveLoading, runWebUiAction, setupWebAccess]);
+  const webCard = useCallback(() => (
+    <MeshPhoneCard
+      config={config}
+      machineName={canvasAccount.selfName ?? data.thisMachine.name}
+      network={network}
+      serve={serve}
+      loading={serveLoading}
+      touch={touchUi}
+      active={visible && activeTab === "inventory"}
+      onOpenBrowser={WEB_ACTIONS.open}
+      onCopyLink={WEB_ACTIONS.copy}
+      onWebUiAction={runWebUiAction}
+      onTurnOnMesh={goOnline}
+      onAskedGeneral={onClose}
+    />
+  ), [config, canvasAccount.selfName, data.thisMachine.name, network, serve, serveLoading, touchUi, visible, activeTab, runWebUiAction, goOnline, onClose]);
   const webUiTarget = useMemo(() => buildWebUiTarget(config, network, serve), [config, network, serve]);
   const tailscale = useCanvasTailscale({ serve, network, loading: serveLoading, api: config.api, onOpened: onClose });
 
@@ -452,15 +457,8 @@ export function MeshPanel({ config, onClose, tabRequest, onCloudTopUpOpened, vis
       </div>
       <div className="relative flex-1 min-h-0 overflow-hidden">
         {activeTab === "inventory" && meshOff && (
-          <section aria-label="Mesh inventory" className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-[var(--ct-muted-fg)]">
-            <p>Mesh is off.</p>
-            <button
-              type="button"
-              onClick={() => { void goOnline(); }}
-              className="flex items-center gap-2 rounded-md border border-[var(--ct-border)] px-3 py-1.5 text-[var(--ct-fg)] transition-colors hover:bg-[var(--ct-hover)]"
-            >
-              Turn on Mesh
-            </button>
+          <section aria-label="Mesh inventory" className="ct-canvas-background absolute inset-0 flex flex-col items-center justify-center p-4">
+            {webCard()}
           </section>
         )}
         {activeTab === "inventory" && unavailable && (

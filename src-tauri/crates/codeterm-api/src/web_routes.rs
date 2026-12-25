@@ -386,11 +386,13 @@ fn overflow_payload(
 pub async fn events_stream(
     AxumState(state): AxumState<AppState>,
     caller: Option<axum::Extension<crate::auth::CallerIdentity>>,
+    phone: Option<axum::Extension<crate::auth::PairedPhoneAuth>>,
     Query(q): Query<EventsStreamQuery>,
 ) -> Result<Sse<impl Stream<Item = Result<Event, std::convert::Infallible>>>, (StatusCode, String)>
 {
     let caller = caller.map(|caller| caller.0);
     peer_events::validate_scope(&state, &q, caller.as_ref())?;
+    let phone_session = crate::mobile_pairing_routes::PhoneEventSession::open(&state, phone)?;
     let stream_scope = crate::stream_census::stream_scope_for_caller(caller.as_ref());
     let placement_stream = crate::workspace_app_routes::placement::open_stream_for_events(
         &state,
@@ -419,6 +421,7 @@ pub async fn events_stream(
         stream_scope,
         placement_stream,
         chat_interest,
+        phone_session,
         limited,
         move |event| peer_events::visible(&state, caller.as_ref(), scope, tab.as_deref(), event),
     ))
@@ -434,6 +437,7 @@ pub(crate) fn events_sse(
         q,
         census,
         crate::stream_census::StreamScope::Local,
+        None,
         None,
         None,
         false,
@@ -453,6 +457,7 @@ fn events_sse_filtered(
         q,
         census,
         crate::stream_census::StreamScope::Local,
+        None,
         None,
         None,
         false,
@@ -480,6 +485,7 @@ fn events_sse_filtered_with_scope(
     stream_scope: crate::stream_census::StreamScope,
     placement_stream: Option<codeterm_service_core::service::workspace_apps::PlacementStreamGuard>,
     chat_interest: Option<chat_interest::ChatInterestGuard>,
+    mut phone_session: Option<crate::mobile_pairing_routes::PhoneEventSession>,
     limited: bool,
     visible: impl Fn(&crate::events::SystemEvent) -> bool + Send + 'static,
 ) -> Sse<impl Stream<Item = Result<Event, std::convert::Infallible>>> {
@@ -560,8 +566,11 @@ fn events_sse_filtered_with_scope(
             }
             yield Ok(Event::default().data(frame.to_string()));
         }
-        loop {
-            match rx.recv().await {
+        while let Some(received) =
+            crate::mobile_pairing_routes::PhoneEventSession::next_event(&mut phone_session, &mut rx)
+                .await
+        {
+            match received {
                 Ok(se) => {
                     if se.seq <= replayed_max {
                         continue;

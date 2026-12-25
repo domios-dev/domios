@@ -311,6 +311,7 @@ pub(super) fn create_router_with_preview_admission(
             post(network_routes::serve_disable_handler),
         )
         .merge(network_routes::host_router())
+        .merge(super::mobile_pairing_routes::router())
         .route(
             "/api/themes",
             get(theme_routes::list_themes_api).post(theme_routes::save_theme_api),

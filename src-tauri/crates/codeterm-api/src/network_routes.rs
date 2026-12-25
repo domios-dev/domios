@@ -24,12 +24,16 @@ pub(crate) fn host_router() -> axum::Router<AppState> {
 pub async fn web_link_token(
     AxumState(state): AxumState<AppState>,
     caller: Option<axum::Extension<crate::auth::CallerIdentity>>,
+    phone: Option<axum::Extension<crate::auth::PairedPhoneAuth>>,
 ) -> Result<impl axum::response::IntoResponse, (StatusCode, &'static str)> {
     use crate::auth::CallerIdentity;
     let refused = (
         StatusCode::FORBIDDEN,
         "Token-bearing web links require the owner or authenticated General Agent",
     );
+    if phone.is_some() {
+        return Err(refused);
+    }
     match caller.as_ref().map(|caller| &caller.0) {
         Some(CallerIdentity::Local) => {}
         Some(CallerIdentity::Tab(actor)) => state

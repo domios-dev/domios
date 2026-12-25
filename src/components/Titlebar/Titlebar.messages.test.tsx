@@ -224,6 +224,7 @@ it("orders right-side utility icons as Keep Awake | Apps Analytics | Bell Settin
       .map((btn) => btn.getAttribute("aria-label"));
     expect(orderedLabels).toEqual([
       "Keep Awake",
+      "Connect a phone",
       "Apps",
       "Analytics",
       "Notifications",
@@ -234,10 +235,12 @@ it("orders right-side utility icons as Keep Awake | Apps Analytics | Bell Settin
     const dividers = tray.querySelectorAll(':scope > span[aria-hidden="true"]');
     expect(dividers).toHaveLength(2);
     const keepAwake = tray.querySelector('[data-testid="keepawake-tray"]')!;
+    const phoneDoor = tray.querySelector('[data-testid="phone-door-tray"]')!;
     const apps = tray.querySelector('[data-testid="extensions-tray"]')!;
     const analytics = tray.querySelector('button[aria-label="Analytics"]')!;
     const bell = tray.querySelector('button[aria-label="Notifications"]')!;
-    expect(keepAwake.compareDocumentPosition(dividers[0]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(keepAwake.compareDocumentPosition(phoneDoor) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(phoneDoor.compareDocumentPosition(dividers[0]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(dividers[0].compareDocumentPosition(apps) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(analytics.compareDocumentPosition(dividers[1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(dividers[1].compareDocumentPosition(bell) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

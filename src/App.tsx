@@ -874,11 +874,10 @@ function AppInner() {
           : "calc(0.5rem + var(--ct-safe-bottom, 0px))",
       } as React.CSSProperties}
     >
-      {/* Native + web mirror share one titlebar strip (parity decision A) — its
-          own --ct-safe-top padding covers the web notch/status-bar inset. */}
       <Titlebar
         locked={locked}
         api={stableApiConfig}
+        meshEnabled={config.mesh.enabled}
         onToggleSidebar={sidebarRailCollapsed && sidebarOpen ? () => setSidebarExpandRequest((count) => count + 1) : toggleSidebar}
         showSidebarToggle={phoneViewport || !sidebarOpen || sidebarRailCollapsed}
         onNewTab={handleNewTab}

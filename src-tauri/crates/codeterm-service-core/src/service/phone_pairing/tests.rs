@@ -1,0 +1,174 @@
+use super::*;
+use std::net::Ipv4Addr;
+
+#[test]
+fn create_and_exchange_succeeds_once_and_mints_revocable_token() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("paired_phones.json");
+    let store = Arc::new(PhonePairingStore::open(path.clone()));
+    let now = Instant::now();
+    let created = store.create_code_at(now);
+
+    assert_eq!(created.code.len(), 22);
+    assert_eq!(created.expires_in_secs, 300);
+    assert!(!format!("{created:?}").contains(&created.code));
+
+    let client_ip = IpAddr::V4(Ipv4Addr::new(100, 64, 0, 5));
+    let exchanged = store
+        .exchange_code_at(
+            client_ip,
+            &created.code,
+            Some("  Samsung\tA53\n "),
+            now,
+            1_000,
+        )
+        .unwrap();
+    assert_eq!(exchanged.code_id, created.code_id);
+    assert_eq!(exchanged.device_name, "Samsung A53");
+    assert!(is_phone_token_shape(&exchanged.token));
+    assert!(!format!("{exchanged:?}").contains(&exchanged.token));
+
+    let second = store.exchange_code_at(client_ip, &created.code, Some("Samsung A53"), now, 1_001);
+    assert_eq!(second.unwrap_err(), ExchangeError::Used);
+
+    assert_eq!(
+        store.authenticate_token_at(&exchanged.token, 2_000),
+        Some(exchanged.phone_id.clone())
+    );
+    assert_eq!(store.authenticate_token_at("wrong", 2_000), None);
+
+    let on_disk = std::fs::read_to_string(&path).unwrap();
+    assert!(!on_disk.contains(&exchanged.token));
+    assert!(!on_disk.contains(&created.code));
+    assert!(on_disk.contains("Samsung A53"));
+
+    let reloaded = PhonePairingStore::open(path);
+    assert_eq!(
+        reloaded.authenticate_token_at(&exchanged.token, 3_000),
+        Some(exchanged.phone_id.clone())
+    );
+    let phones = reloaded.list_phones();
+    assert_eq!(phones.len(), 1);
+    assert_eq!(phones[0].name, "Samsung A53");
+    assert!(!phones[0].connected);
+
+    assert!(reloaded.revoke_phone(&exchanged.phone_id).unwrap());
+    assert_eq!(
+        reloaded.authenticate_token_at(&exchanged.token, 4_000),
+        None
+    );
+    assert!(reloaded.list_phones().is_empty());
+}
+
+#[test]
+fn expired_and_cancelled_codes_are_refused() {
+    let store = PhonePairingStore::in_memory();
+    let now = Instant::now();
+    let client_ip = IpAddr::V4(Ipv4Addr::new(100, 64, 0, 9));
+
+    let expired = store.create_code_at(now);
+    let after_ttl = now + CODE_TTL + Duration::from_secs(1);
+    assert_eq!(
+        store
+            .exchange_code_at(client_ip, &expired.code, None, after_ttl, 5_000)
+            .unwrap_err(),
+        ExchangeError::Expired
+    );
+
+    let cancelled = store.create_code_at(after_ttl);
+    assert!(store.cancel_code_at(&cancelled.code_id, after_ttl));
+    assert!(!store.cancel_code_at(&cancelled.code_id, after_ttl));
+    assert_eq!(
+        store
+            .exchange_code_at(client_ip, &cancelled.code, None, after_ttl, 6_000)
+            .unwrap_err(),
+        ExchangeError::Expired
+    );
+}
+
+#[test]
+fn active_code_pool_is_bounded_and_evicts_oldest() {
+    let store = PhonePairingStore::in_memory();
+    let now = Instant::now();
+    let client_ip = IpAddr::V4(Ipv4Addr::new(100, 64, 1, 1));
+
+    let mut codes = Vec::new();
+    for _ in 0..=MAX_ACTIVE_CODES {
+        codes.push(store.create_code_at(now));
+    }
+
+    assert_eq!(
+        store
+            .exchange_code_at(client_ip, &codes[0].code, Some("Old"), now, 1_000)
+            .unwrap_err(),
+        ExchangeError::Expired
+    );
+    assert!(store
+        .exchange_code_at(
+            client_ip,
+            &codes[MAX_ACTIVE_CODES].code,
+            Some("New"),
+            now,
+            1_000
+        )
+        .is_ok());
+}
+
+#[test]
+fn rate_limit_blocks_per_ip_bursts() {
+    let store = PhonePairingStore::in_memory();
+    let now = Instant::now();
+    let client_ip = IpAddr::V4(Ipv4Addr::new(100, 64, 2, 2));
+
+    for _ in 0..RATE_LIMIT_MAX_PER_IP {
+        assert_eq!(
+            store
+                .exchange_code_at(client_ip, "invalid_code_00000000", None, now, 1_000)
+                .unwrap_err(),
+            ExchangeError::Invalid
+        );
+    }
+
+    assert!(matches!(
+        store.exchange_code_at(client_ip, "invalid_code_00000000", None, now, 1_000),
+        Err(ExchangeError::RateLimited { retry_after_secs }) if retry_after_secs >= 1
+    ));
+
+    let after_window = now + RATE_LIMIT_WINDOW + Duration::from_secs(1);
+    assert_eq!(
+        store
+            .exchange_code_at(
+                client_ip,
+                "invalid_code_00000000",
+                None,
+                after_window,
+                70_000
+            )
+            .unwrap_err(),
+        ExchangeError::Invalid
+    );
+}
+
+#[test]
+fn connection_guard_tracks_liveness_and_revoke_signals_watchers() {
+    let store = Arc::new(PhonePairingStore::in_memory());
+    let now = Instant::now();
+    let created = store.create_code_at(now);
+    let exchanged = store
+        .exchange_code_at(
+            IpAddr::V4(Ipv4Addr::new(100, 64, 3, 3)),
+            &created.code,
+            Some("Pixel 9"),
+            now,
+            1_000,
+        )
+        .unwrap();
+
+    let (guard, revoked_rx) = store.connect_phone(&exchanged.phone_id, None).unwrap();
+    assert!(!*revoked_rx.borrow());
+    assert!(store.list_phones()[0].connected);
+
+    assert!(store.revoke_phone(&exchanged.phone_id).unwrap());
+    assert!(*revoked_rx.borrow());
+    drop(guard);
+}

@@ -826,6 +826,13 @@ impl ServiceFixture {
             tokens: Arc::new(crate::service::tokens::TokenStore::new_with_root(
                 data_dir.join("tokens"),
             )),
+            phone_pairing: Arc::new(if persistent {
+                crate::service::phone_pairing::PhonePairingStore::open(
+                    data_dir.join("paired_phones.json"),
+                )
+            } else {
+                crate::service::phone_pairing::PhonePairingStore::in_memory()
+            }),
             usage_store,
             plan_store,
             plan_turn_counter,

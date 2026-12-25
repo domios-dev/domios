@@ -13,7 +13,7 @@ for (const width of [390, 1280, 1920]) {
         ...layout.machines.map((node) => ({ x: node.x - MACHINE_CARD_WIDTH / 2, y: node.y - MACHINE_CARD_HEIGHT / 2, width: MACHINE_CARD_WIDTH, height: MACHINE_CARD_HEIGHT })),
       ];
       assert.equal(layout.machines.length, count);
-      assert.equal(layout.qrSize, 128);
+      assert.equal(layout.qrSize, 208);
       assert.ok(layout.web.width < width);
       assert.equal(layout.web.x, width / 2);
       assert.equal(layout.web.y, 400);

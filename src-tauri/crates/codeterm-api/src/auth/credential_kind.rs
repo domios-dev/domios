@@ -20,6 +20,9 @@ pub(super) fn presented_kind(token: &str) -> &'static str {
             }
         }
     }
+    if codeterm_service_core::service::phone_pairing::is_phone_token_shape(token) {
+        return "phone-token";
+    }
     "bearer"
 }
 

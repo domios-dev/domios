@@ -56,9 +56,14 @@ vi.mock("./useMeshAccount", () => ({ useMeshAccount: () => ({ presence, signIn: 
 vi.mock("./useCanvasTailscale", () => ({ useCanvasTailscale: () => undefined }));
 vi.mock("../../lib/bridge", async (original) => ({
   ...await original<typeof import("../../lib/bridge")>(),
-  invoke: vi.fn(async (command: string) => { bridgeCommands.push(command); return command === "get_serve_status"
-    ? { installed: true, active: true, snapshot: webUiSnapshot("ready") }
-    : { api_port: 7686, local_ip: "192.168.1.2", web_listener: "100.64.1.2:7686" }; }),
+  invoke: vi.fn(async (command: string) => {
+    bridgeCommands.push(command);
+    if (command === "get_serve_status") return { installed: true, active: true, snapshot: webUiSnapshot("ready") };
+    if (command === "mobile_pair_create_code") return { code_id: "code-1", code: "abcdefghijklmnopqrstuv", expires_in_secs: 300, machine_name: "Local", addresses: ["https://host.tail.ts.net"] };
+    if (command === "mobile_pair_cancel_code") return { ok: true, cancelled: true };
+    if (command === "mobile_phones_list") return { phones: [] };
+    return { api_port: 7686, local_ip: "192.168.1.2", web_listener: "100.64.1.2:7686" };
+  }),
   listen: async (event: string, callback: () => void) => {
     if (event === "mesh-state-changed") meshListeners.add(callback);
     return () => { meshListeners.delete(callback); };
@@ -99,11 +104,11 @@ it("opens Activity on request and can return directly to machine creation in Inv
   });
   try {
     await navigate("activity");
-    expect(host.querySelector('[aria-label="Mesh UI"]')).toBeNull();
+    expect(host.querySelector('[data-testid="mesh-phone-card"]')).toBeNull();
     expect(client.enrollCalls).toBe(0);
     expect(client.listCalls).toBe(0);
     await navigate("inventory");
-    expect(host.querySelector('[aria-label="Mesh UI"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="mesh-phone-card"]')).not.toBeNull();
     const slot = host.querySelector('[aria-label="New machine"]');
     expect(slot?.querySelectorAll('[role="radio"]')).toHaveLength(1);
     await navigate("inventory", true);
@@ -160,7 +165,7 @@ it("shows the inventory as unavailable instead of an empty graph when the first 
     const view = host.querySelector('section[aria-label="Mesh inventory"]');
     expect(view?.textContent).toContain("Mesh data is unavailable.");
     expect(host.querySelector('[role="status"]')?.textContent).toBe("Mesh data is unavailable.");
-    expect(host.querySelector('[role="region"][aria-label="Mesh UI"]')).toBeNull();
+    expect(host.querySelector('[data-testid="mesh-phone-card"]')).toBeNull();
     expect(host.textContent).not.toContain("0 machines");
     expect(host.textContent).not.toContain("127.0.0.1");
 
@@ -172,7 +177,7 @@ it("shows the inventory as unavailable instead of an empty graph when the first 
     meshData = { ...inventory, error: null };
     await act(async () => retry!.click());
     expect(host.querySelector('section[aria-label="Mesh inventory"]')).toBeNull();
-    expect(host.querySelector('[role="region"][aria-label="Mesh UI"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="mesh-phone-card"]')).not.toBeNull();
     expect(host.textContent).toContain("2 machines");
   } finally {
     meshData = inventory;
@@ -203,7 +208,7 @@ it("shows a disabled mesh as off with a turn-on action instead of a retryable fa
     const view = host.querySelector('section[aria-label="Mesh inventory"]');
     const buttons = Array.from(view!.querySelectorAll("button"));
     expect(buttons.some((button) => button.textContent?.includes("Retry"))).toBe(false);
-    expect(host.querySelector('[role="region"][aria-label="Mesh UI"]')).toBeNull();
+    expect(host.querySelector('[data-phone-door-state="mesh_off"]')).not.toBeNull();
     const turnOn = buttons.find((button) => button.textContent?.trim() === "Turn on Mesh");
     expect(turnOn).toBeDefined();
     vi.mocked(invoke).mockImplementationOnce(async (command, args) => {
@@ -216,7 +221,7 @@ it("shows a disabled mesh as off with a turn-on action instead of a retryable fa
     expect(invoke).toHaveBeenCalledWith("mesh_set_enabled", { enabled: true });
     expect(updateConfig).not.toHaveBeenCalled();
     expect(host.querySelector('section[aria-label="Mesh inventory"]')).toBeNull();
-    expect(host.querySelector('[role="region"][aria-label="Mesh UI"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="mesh-phone-card"]')).not.toBeNull();
   } finally {
     meshData = inventory;
     await act(async () => root.unmount());
@@ -249,7 +254,7 @@ it("renders a loading header and inventory until cached or live data arrives, wi
     expect(host.textContent).toContain("4 machines · 2 connected");
     expect(host.querySelector('section[aria-label^="Registry only,"]')).not.toBeNull();
     expect(host.querySelector('section[aria-label="Mesh inventory"]')).toBeNull();
-    expect(host.querySelector('[role="region"][aria-label="Mesh UI"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="mesh-phone-card"]')).not.toBeNull();
   } finally {
     registryOnlyMachine = false;
     meshData = inventory;
@@ -287,7 +292,7 @@ it("opens the intended peer with a duplicate name and dismisses its drawer befor
   }
 });
 
-it("shows the access card directly in the graph without a duplicate details dialog", async () => {
+it("shows the Phone door card directly in the graph with browser access in the overflow menu", async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const host = document.createElement("div");
   document.body.append(host);
@@ -295,21 +300,17 @@ it("shows the access card directly in the graph without a duplicate details dial
   const config = { api: { port: 7686, token: "private-token" }, mesh: { enabled: true } } as AppConfig;
   try {
     await act(async () => root.render(<MeshPanel api={config.api} config={config} onConfigUpdate={async () => {}} onClose={() => {}} />));
-    const web = Array.from(host.querySelectorAll('button')).find((button) => button.textContent === 'Web details');
-    expect(host.querySelector('[role="region"][aria-label="Mesh UI"] img')).not.toBeNull();
-    expect(web).toBeUndefined();
-    expect(host.querySelector('section[role="status"][aria-label]')).toBeNull();
-    expect(host.querySelector('[role="alert"]')).toBeNull();
+    const card = host.querySelector('[data-testid="mesh-phone-card"]');
+    expect(card).not.toBeNull();
+    expect(card!.querySelector('[data-testid="phone-door-qr-tile"]')).not.toBeNull();
     expect(host.querySelector('[role="dialog"]')).toBeNull();
-    expect(host.querySelector('[data-testid="web-access-status"]')).toBeNull();
-    expect(host.querySelector('[role="region"][aria-label="Mesh UI"]')?.textContent).toContain('host.tail.ts' + '.net');
-    const expand = host.querySelector<HTMLButtonElement>('button[aria-label="Expand Mesh UI"]');
-    expect(expand).not.toBeNull();
-    await act(async () => expand!.click());
-    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
-    await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Collapse Mesh UI"]')!.click());
-    expect(document.querySelector('[role="dialog"]')).toBeNull();
-
+    const more = card!.querySelector<HTMLButtonElement>('button[aria-label="Browser access options"]');
+    expect(more).not.toBeNull();
+    await act(async () => more!.click());
+    const menu = document.querySelector('[role="menu"][aria-label="Browser access options"]');
+    expect(menu).not.toBeNull();
+    expect(menu!.textContent).toContain("Open in browser");
+    expect(menu!.textContent).toContain("Copy link");
   } finally {
     await act(async () => root.unmount());
     host.remove();
@@ -363,14 +364,14 @@ it("keeps the graph hidden while checking sign-in and when signed out, even with
   const render = () => act(async () => root.render(<MeshPanel api={config.api} config={config} onConfigUpdate={async () => {}} onClose={() => {}} />));
   try {
     await render();
-    expect(host.querySelector('[aria-label="Mesh UI"]')).toBeNull();
+    expect(host.querySelector('[data-testid="mesh-phone-card"]')).toBeNull();
     expect(host.textContent).not.toContain("Sign in to connect your machines");
     presence = "signed_out";
     await render();
     expect(host.textContent).toContain("Mesh");
     expect(host.textContent).toContain("Sign in to connect your machines");
     expect(host.textContent).not.toMatch(/\b\d+ (?:peer|machine)s?\b/);
-    expect(host.querySelector('[aria-label="Mesh UI"]')).toBeNull();
+    expect(host.querySelector('[data-testid="mesh-phone-card"]')).toBeNull();
   } finally {
     await act(async () => root.unmount());
     host.remove();

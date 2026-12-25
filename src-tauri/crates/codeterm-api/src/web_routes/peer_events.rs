@@ -127,6 +127,10 @@ pub(super) fn visible(
         SystemEvent::Generic { event_type, .. }
             if event_type
                 == codeterm_service_core::service::secure_input::SECURE_INPUT_CHANGED_EVENT
+                || event_type
+                    == codeterm_service_core::service::phone_pairing::PHONE_PAIRED_EVENT
+                || event_type
+                    == codeterm_service_core::service::phone_pairing::PAIRED_PHONES_CHANGED_EVENT
     ) {
         return matches!(caller, Some(CallerIdentity::Local));
     }
