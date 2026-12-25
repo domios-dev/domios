@@ -442,6 +442,7 @@ fn runtime_turn_completion_and_kpi_ingest_keep_turn_clock_empty_preserve_unit_an
         1_789_000_009_500,
     );
     assert!(session.state.lock().load(context.epoch, &thread));
+    engine::publish(&fixture.service, &tab, &session);
 
     {
         let mux = fixture.service.mux.read();
@@ -451,6 +452,7 @@ fn runtime_turn_completion_and_kpi_ingest_keep_turn_clock_empty_preserve_unit_an
             .agent_runtime_state
             .as_ref()
             .expect("published runtime state after turn 2");
+        assert_eq!(state["state"], "loaded");
         assert!(
             state["active_turn_started_at_ms"].is_null(),
             "active_turn_started_at_ms must remain empty after turn 2: {state}"
