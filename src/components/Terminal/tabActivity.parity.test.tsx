@@ -95,7 +95,7 @@ async function main() {
         if (active) {
           assert.equal(footer?.getAttribute("aria-label"), "Agent working", "working composer has a stable accessible status");
           assert.doesNotMatch(footer?.textContent ?? "", /Elapsed \d/, "working composer keeps changing timing out of its visible label");
-          assert.match(footer?.getAttribute("title") ?? "", /Elapsed \d/, "hover retains active timing");
+          assert.match(liveTail?.querySelector(".ct-chat-live-tail__time")?.textContent ?? "", /\d+s/, "live line shows active turn time");
         } else {
           assert.match(footer?.textContent ?? "", /Last turn 5s/, "idle composer retains the completed duration");
         }
