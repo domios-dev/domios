@@ -1,5 +1,5 @@
 import { isDsAbsolutePath } from "./dsBlocks.schema";
-import { t, msg } from "./i18n";
+import { msg } from "./i18n";
 
 const DS_CANVAS_BODY_LIMIT = 200_000;
 export const DS_CANVAS_ITEM_LIMIT = 64;
@@ -146,7 +146,8 @@ function readLayout(value: unknown): DsCanvasLayout | undefined {
 }
 
 function readRegion(value: unknown, index: number, ids: Set<string>): DsCanvasRegion {
-  const label = t("Region {value}", { value: index + 1 });
+  // i18n-ignore: agent-authored canvas file error
+  const label = `Region ${index + 1}`;
   if (!isRecord(value)) fail(`${label} is not an object.`);
   const extra = unknownField(value, ["id", "name", "owner_tab_id", "owner_label", "x", "y", "w", "h", "color", "layout"]);
   if (extra !== undefined) fail(`${label} has an unknown field "${extra}".`);
@@ -182,7 +183,8 @@ function readRegion(value: unknown, index: number, ids: Set<string>): DsCanvasRe
 }
 
 function readItem(value: unknown, index: number, ids: Set<string>): DsCanvasItem {
-  const label = t("Item {value}", { value: index + 1 });
+  // i18n-ignore: agent-authored canvas file error
+  const label = `Item ${index + 1}`;
   if (!isRecord(value)) fail(`${label} is not an object.`);
   if (!isKind(value.kind)) fail(`${label} needs a kind: ${DS_CANVAS_ITEM_KINDS.join(", ")}.`);
   const kind = value.kind;
@@ -235,7 +237,8 @@ function readItem(value: unknown, index: number, ids: Set<string>): DsCanvasItem
 }
 
 function readView(value: unknown, index: number, names: Set<string>): DsCanvasView {
-  const label = t("View {value}", { value: index + 1 });
+  // i18n-ignore: agent-authored canvas file error
+  const label = `View ${index + 1}`;
   if (!isRecord(value)) fail(`${label} is not an object.`);
   const extra = unknownField(value, ["name", "x", "y", "w", "h"]);
   if (extra !== undefined) fail(`${label} has an unknown field "${extra}".`);

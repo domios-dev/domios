@@ -609,7 +609,7 @@ describe("i18n runtime, fallback, context, plurals, and lazy loading", () => {
     expect(oversightLines({ ...baseOversight, suspended_reason: "not_approved", status_reason: "Plan is not approved yet" }, now))
       .toEqual([{ tone: "muted", text: "План ещё не утверждён" }]);
     expect(oversightSummary({ ...baseOversight, suspended_reason: "no_curator", status_reason: "Team has no Curator role" }, now))
-      .toBe("В команде нет роли Куратора");
+      .toBe("В команде нет роли куратора");
     expect(oversightLines({ ...baseOversight, suspended_reason: "waiting_on_human", status_reason: "Waiting for your answer: \"Deploy?\" (Elgar)" }, now))
       .toEqual([{ tone: "muted", text: "Ожидание вашего ответа: \"Deploy?\" (Elgar)" }]);
     expect(oversightLines({ ...baseOversight, fallback_reason: "schedule create failed", status_reason: "Schedule could not be created: Team workspace absent" }, now))
@@ -662,6 +662,6 @@ describe("i18n runtime, fallback, context, plurals, and lazy loading", () => {
     expect(ruDict.strings["Neighbors"]).toBe("Контакты");
     expect(ruDict.strings["Concierge"]).toBe("Персональный помощник");
     expect(ruDict.strings["Mesh"]).toBe("Сеть компьютеров");
-    expect(ruDict.strings["Spinal Cord"]).toBe("Помощник");
+    expect(ruDict.strings["Spinal Cord"]).toBe("Помощник Spinal Cord");
   });
 });

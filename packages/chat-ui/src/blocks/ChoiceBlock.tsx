@@ -92,6 +92,7 @@ export function ChoiceBlock({ options, source, variant }: { options: string[]; s
       name="choice"
       source={source}
       title={t("Choose a reply")}
+      askTitle="Choose a reply"
       icon={<MessageCircleQuestionMark size={14} aria-hidden="true" />}
       status={{ ...STATUS[outcome.kind], label: t(STATUS[outcome.kind].label) }}
       summary={summaryFor(outcome)}

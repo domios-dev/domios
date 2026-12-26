@@ -211,7 +211,7 @@ function Conversation({ friend, removed, locked, enabled, runtimeClient, concier
   const shownStanding = shownWork(work, (entries ?? []).map(entry => entry.message_id));
   const scrollTo = (messageId: string) => document.getElementById(`neighbor-msg-${messageId}`)?.scrollIntoView({ block: "center", behavior: "smooth" });
   // Your agents speak in your bubble; the caption names which one: the General Agent, or this friend's concierge.
-  const agentLabel = (entry: HistoryEntry) => typeof entry.author === "object" && tabs[entry.author.agent]?.protected ? t("General") : t("Your concierge");
+  const agentLabel = (entry: HistoryEntry) => typeof entry.author === "object" && tabs[entry.author.agent]?.protected ? t("General", undefined, "agent") : t("Your concierge");
   const allowance = typeof friend.their_daily_limit === "number" ? { limit: friend.their_daily_limit, sent: friend.sent_today ?? 0 } : null;
   const limitReached = allowance !== null && allowance.sent >= allowance.limit;
   // Pausing is one way: your own pause leaves the composer open, theirs closes it.

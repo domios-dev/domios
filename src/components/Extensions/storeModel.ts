@@ -705,7 +705,7 @@ function resolveAppOwner(
     return {
       ownerKind: "general",
       ownerId: "general",
-      ownerName: t("General"),
+      ownerName: t("General", undefined, "workspace"),
       teamId: null,
       ownerTabId: null,
       agentType: null,
@@ -730,7 +730,7 @@ function resolveAppOwner(
   return {
     ownerKind: "general",
     ownerId: "general",
-    ownerName: t("General"),
+    ownerName: t("General", undefined, "workspace"),
     teamId: null,
     ownerTabId: null,
     agentType: null,

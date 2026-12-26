@@ -111,6 +111,8 @@ export function InboundReportCard({ message, sender, expanded, onToggle, onFocus
       expanded={expanded}
       onToggle={onToggle}
       title={t("Report from {communicationEndpo}", { communicationEndpo: formatCommunicationEndpoint(sender) })}
+      askTitle={`Report from ${formatCommunicationEndpoint(sender)}`}
+      askKind="report"
       summary={taskObject(descriptor.task)}
       presentationSummary={<ReportTaskSummary task={descriptor.task} resolvePlanRef={resolvePlanRef} />}
       visual={{ glyph: MessageSquareText, color: "var(--ct-magenta)", label: t("report") }}

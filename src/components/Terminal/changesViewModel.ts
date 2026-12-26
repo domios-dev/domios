@@ -87,7 +87,8 @@ export function hunkCounts(hunk: FileDiffHunk): { additions: number; deletions: 
 
 /** "diff · ChangesPanel.tsx +26 −4" */
 export function diffCapsuleLabel(path: string, counts: { additions: number; deletions: number }): string {
-  return t("diff · {baseName} +{additions} −{deletions}", { baseName: baseName(path), additions: counts.additions, deletions: counts.deletions });
+  // i18n-ignore: diff capsule label sent to agent in attachment marker
+  return `diff · ${baseName(path)} +${counts.additions} −${counts.deletions}`;
 }
 
 /** What a diff capsule's file holds: the change summary, where the file lives now, and its recorded diff. */

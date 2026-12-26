@@ -483,7 +483,8 @@ function TabItemInner({
       split: (edge) => splitBesideMainIfRoom(tabSurface(tab.id), workspaceId, edge),
     }).catch((error) => {
       if ((action.type !== "compact" && action.type !== "sleep") || !muxActions) { console.warn("Tab action failed:", error); return; }
-      const operation = action.type === "sleep" ? t("putting this tab to sleep") : t("compacting this conversation");
+      // i18n-ignore: matched by describeError.ts and translated via KNOWN_OPERATIONS
+      const operation = action.type === "sleep" ? "putting this tab to sleep" : "compacting this conversation";
       const description = describeError(error, { operation });
       createNoticePublisher({ upsertToast: muxActions.upsertToast })({ kind: "toast", id: `tab-${action.type}-failure-${tab.id}`,
         title: description.title, detail: description.cause, severity: "Warning", tabId: tab.id, workspaceId });

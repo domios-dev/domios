@@ -12,7 +12,7 @@ import { clipMessage,
   type ClipMessage,
   type ClipNames,
   type NormalizedChatMessage,
-  type TimelineItem, t } from "@codeterm/chat-core";
+  type TimelineItem } from "@codeterm/chat-core";
 import { formatMessageTime, writeClipboardFlavours } from "@codeterm/chat-ui";
 import { matchesBinding } from "../../lib/keybindings";
 import type { MessageRowHandlers } from "./ChatMessageRow";
@@ -55,7 +55,8 @@ export function quoteMessages(tabId: string, clips: readonly ClipMessage[]) {
 export function askAboutMessages(tabId: string, clips: readonly ClipMessage[]) {
   if (!clips.length) return;
   const reference = messagesReference(clips);
-  insertIntoComposer(tabId, { kind: "message", label: clips.length === 1 ? t("msg · {reference}", { reference }) : reference, content: messagesMarkdown(clips) });
+  // i18n-ignore: capsule label sent to agent in attachment marker
+  insertIntoComposer(tabId, { kind: "message", label: clips.length === 1 ? `msg · ${reference}` : reference, content: messagesMarkdown(clips) });
 }
 
 function editable(target: EventTarget | null): boolean {

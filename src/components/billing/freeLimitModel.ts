@@ -1,4 +1,3 @@
-import { TAB_LIMIT_NOUN } from "./limitCopy";
 import type { MultiplexerState } from "../../lib/types";
 import { t, tp } from "../../i18n";
 
@@ -96,16 +95,22 @@ export function meshMachinesRefusal(refusal: unknown): MeshMachinesLimit | null 
   return { limit, activeCount };
 }
 
-const LOCKED_NOUN: Record<LocalLimitKey, string> = { workspaces: "Workspace", teams: "Team", "agent.tabs": "Tab" };
-
 /** What a row shows for a plan-limit lock: a locked item stays listed and names the limit its click opens. */
 export type LockedView = { locked: false } | { locked: true; limit: LocalLimitKey; label: string };
 
 const UNLOCKED: LockedView = { locked: false };
 
+function lockedLabel(limit: LocalLimitKey): string {
+  switch (limit) {
+    case "workspaces": return t("Workspace locked by your plan");
+    case "teams": return t("Team locked by your plan");
+    case "agent.tabs": return t("Tab locked by your plan");
+  }
+}
+
 /** Reads the daemon's `locked` mark on a workspace, tab, or Team; the daemon is the only authority. */
 export function lockedView(limit: LocalLimitKey, item: { locked?: boolean } | null | undefined): LockedView {
-  return item?.locked === true ? { locked: true, limit, label: t("{value} locked by your plan", { value: LOCKED_NOUN[limit] }) } : UNLOCKED;
+  return item?.locked === true ? { locked: true, limit, label: lockedLabel(limit) } : UNLOCKED;
 }
 
 /** A tab inherits the workspace and Team lock marks. */
@@ -132,7 +137,7 @@ export function limitHeadline(key: FreeLimitKey, max?: number | null): string {
   switch (key) {
     case "workspaces": return tp("Your plan includes {count} workspace.", "Your plan includes {count} workspaces.", count);
     case "teams": return tp("Your plan includes {count} Team across all workspaces.", "Your plan includes {count} Teams across all workspaces.", count);
-    case "agent.tabs": return t("Your plan allows {count} {noun}.", { count, noun: TAB_LIMIT_NOUN });
+    case "agent.tabs": return tp("Your plan allows {count} tab running at once.", "Your plan allows {count} tabs running at once.", count);
     case "mesh.machines": return tp("Your plan includes {count} machine in your mesh.", "Your plan includes {count} machines in your mesh.", count);
   }
 }

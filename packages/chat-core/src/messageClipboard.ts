@@ -1,5 +1,4 @@
 import { attachmentMarkerSegments, visibleAttachmentLabel } from "./attachmentMarker";
-import { tp } from "./i18n";
 import { fileDiffText } from "./fileDiffs";
 import { toolCommandLabel } from "./shellComposition";
 import type { ToolEvent } from "./toolEvents";
@@ -146,7 +145,8 @@ export function messagesReference(messages: readonly ClipMessage[]): string {
 
 /** The heading of a reply block: "Codex · 14:05" for one message, "3 messages" for several. */
 export function messagesReplyLabel(messages: readonly ClipMessage[]): string {
-  if (messages.length !== 1) return tp("{count} message", "{count} messages", messages.length);
+  // i18n-ignore: reply marker label sent to agent
+  if (messages.length !== 1) return `${messages.length} ${messages.length === 1 ? "message" : "messages"}`;
   const [message] = messages;
   return message.time ? `${message.author} · ${message.time}` : message.author;
 }
