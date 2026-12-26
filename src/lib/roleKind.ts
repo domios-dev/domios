@@ -39,6 +39,10 @@ const KIND_LABELS: Record<string, string> = {
   [REVIEWER_KIND]: msg("Reviewer"),
 };
 
+export function builtinRoleCanonicalLabel(kind: string): string | undefined {
+  return Object.prototype.hasOwnProperty.call(KIND_LABELS, kind) ? KIND_LABELS[kind] : undefined;
+}
+
 export function builtinRoleLabel(kind: string): string | undefined {
   return Object.prototype.hasOwnProperty.call(KIND_LABELS, kind) ? t(KIND_LABELS[kind]) : undefined;
 }

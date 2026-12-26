@@ -364,7 +364,7 @@ function observedWorkingCount(general: ObservedTab[], desk: ObservedTab[]) {
   return seen.size;
 }
 
-export function MachineOption({ name, identity, peerId, status, statusIcon = "dot", ready = false, working, local, online, selected, viewer, onSelect }: {
+export function MachineOption({ name, identity, peerId, status, statusIcon = "dot", ready, working, local, online, selected, viewer, onSelect }: {
   name: string;
   identity?: MachineIdentity;
   peerId?: string;
@@ -378,7 +378,7 @@ export function MachineOption({ name, identity, peerId, status, statusIcon = "do
   viewer: MachineAppearance["theme"];
   onSelect: (option: HTMLButtonElement) => void;
 }) {
-  const isReady = ready || (online && status === "online");
+  const isReady = ready ?? online;
   const busy = isReady && working > 0;
   const appearance = useMachineChromeAppearance(peerId, online);
   const doodle = useMachineDoodle(appearance, peerId, online);

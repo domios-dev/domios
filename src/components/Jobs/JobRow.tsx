@@ -3,6 +3,7 @@ import { InlineErrorNotice } from "../shared/ErrorNotice";
 import { useState, type CSSProperties, type ReactNode } from "react";
 import { useTouchOptimizedUi } from "../../hooks/useTouchOptimizedUi";
 import { AUTOMATION_ROW, AUTOMATION_TONE, stateTone } from "../Automation/styles";
+import { jobStateToneCode } from "./jobsModel";
 import { DropdownMenu } from "../shared/DropdownMenu";
 import { RowMenuButton } from "../shared/RowMenuButton";
 import { t } from "../../i18n";
@@ -18,7 +19,7 @@ export interface JobAction {
   onClick: () => void;
 }
 
-export function JobRow({ jobKey: key, icon, name, meta, idHint, type, tone, state, actionItems, onOpen, onTriggerRef, error, heldReason, teamName }: {
+export function JobRow({ jobKey: key, icon, name, meta, idHint, type, tone, state, stateCode, actionItems, onOpen, onTriggerRef, error, heldReason, teamName }: {
   heldReason?: string | null;
   teamName?: string;
   jobKey: string;
@@ -29,6 +30,8 @@ export function JobRow({ jobKey: key, icon, name, meta, idHint, type, tone, stat
   type: string;
   tone: keyof typeof AUTOMATION_TONE;
   state: string;
+  /** Raw language-neutral state code used for dot colouring; falls back to `state` when omitted. */
+  stateCode?: string;
   actionItems: JobAction[];
   onOpen: () => void;
   onTriggerRef: (element: HTMLButtonElement | null) => void;
@@ -49,7 +52,7 @@ export function JobRow({ jobKey: key, icon, name, meta, idHint, type, tone, stat
           </span>
           <span className="flex shrink-0 flex-wrap items-center gap-2 min-[480px]:gap-3">
             {teamName && <span className="rounded-full border border-[var(--ct-border)] px-2 py-0.5 text-xs text-[var(--ct-muted-fg)]">{teamName}</span>}
-            <span className="flex shrink-0 items-center gap-1.5 text-xs text-[var(--ct-muted-fg)]"><BlueprintPlanLock reason={heldReason} /><span className={`h-1.5 w-1.5 rounded-full ${stateTone(state)}`} aria-hidden="true" />{state}</span>
+            <span className="flex shrink-0 items-center gap-1.5 text-xs text-[var(--ct-muted-fg)]"><BlueprintPlanLock reason={heldReason} /><span className={`h-1.5 w-1.5 rounded-full ${stateTone(jobStateToneCode(stateCode ?? state))}`} aria-hidden="true" />{state}</span>
           </span>
         </span>
       </button>

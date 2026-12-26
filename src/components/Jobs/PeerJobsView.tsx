@@ -60,7 +60,7 @@ export function PeerJobsView({ peerId, peers, onMachineChange, onClose, clientFo
             icon={job.kind === "cron" ? <Clock3 size={15} /> : <Network size={15} />} name={job.title}
             meta={job.kind === "cron" ? cronMeta(job.cron) : job.kind === "blueprint" ? blueprintMeta(job.blueprint.pipeline.note || job.blueprint.pipeline.nodes[0]?.summary || "", job.state, job.blueprint.pipeline.deletesAt) : sentinelRowText(job.sentinel, job.title).meta}
             type={job.kind === "cron" ? t("Cron") : "Blueprint"} tone={job.kind === "cron" ? "cron" : "blueprint"}
-            state={jobStateLabel(job.state)} actionItems={[]} onOpen={() => setSelected(`${job.kind}:${mergedJobId(job)}`)} onTriggerRef={() => {}} error={null} />)}
+            state={jobStateLabel(job.state)} stateCode={job.state} actionItems={[]} onOpen={() => setSelected(`${job.kind}:${mergedJobId(job)}`)} onTriggerRef={() => {}} error={null} />)}
         </ul>
       </>}
       {selected && <article aria-label={selected.title} className="mx-auto max-w-3xl">

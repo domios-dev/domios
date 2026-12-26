@@ -2,6 +2,7 @@ import { CloseConfirmDialog } from "../shared/CloseConfirmDialog";
 import {
   type CloseConfirmGroup,
   type CloseConfirmRow,
+  closeMemberKindCode,
   closeMemberKindLabel,
   formatConjunction,
   LANES_CAPTION,
@@ -28,6 +29,7 @@ function memberToRow(member: OrchestrationGroupMember): CloseConfirmRow {
     id: member.tabId,
     name: member.title,
     kind: closeMemberKindLabel(member),
+    dataKind: closeMemberKindCode(member),
     icon: "agent",
     providerId: member.agentType,
   };
@@ -72,7 +74,7 @@ export function GroupCloseConfirmDialog({
   const groups: CloseConfirmGroup[] = [];
   if (!isTeam) {
     const allRows: CloseConfirmRow[] = [
-      { id: "orchestrator", name: orchestratorTitle, kind: "Orchestrator", icon: "agent", providerId: orchestratorAgentType },
+      { id: "orchestrator", name: orchestratorTitle, kind: t("Orchestrator"), dataKind: "Orchestrator", icon: "agent", providerId: orchestratorAgentType },
       ...memberRows,
     ];
     groups.push({ id: "agents", rows: allRows, testId: "close-group-agents", count: allRows.length });

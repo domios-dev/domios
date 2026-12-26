@@ -23,8 +23,13 @@ import {
 import { deliveryError, deliveryState, type DeliverySend } from "../components/Terminal/chatDeliveryModel";
 import { chatLiveTailAriaLabel } from "../components/Terminal/chatLiveTailLabel";
 import { plainPluginErrorReason } from "../components/Extensions/pluginUpdatesModel";
-import { canStopJob, clearableJobs, mergeJobs } from "../components/Jobs/jobsModel";
+import { canStopJob, clearableJobs, jobStateLabel, mergeJobs, NO_JOBS_FILTER } from "../components/Jobs/jobsModel";
+import { JobRow } from "../components/Jobs/JobRow";
 import { cronMeta } from "../components/Jobs/jobRowModel";
+import { ActivityLogRow } from "../components/Canvas/planView/ActivityLogRow";
+import { milestoneKindLabel } from "../components/Canvas/planView/taskActivityModel";
+import { GroupCloseConfirmDialog } from "../components/Sidebar/GroupCloseConfirmDialog";
+import { MachineOption } from "../components/WebPeerPicker/WebPeerPicker";
 import { CronRunHistory } from "../components/MeshPanel/CronDrawerSection/CronRunHistory";
 import { paneStateModel } from "../components/shared/paneStateModel";
 import { modelDefaultRows } from "../components/Settings/modelDefaultsModel";
@@ -496,5 +501,111 @@ describe("Russian-active behavior invariants (no translated strings treated as E
     expect(dialog!.querySelector('input[type="search"]')).not.toBeNull();
     expect(dialog!.querySelector('[role="listbox"]')?.getAttribute("aria-label")).toBe("Команды");
     expect(/[А-Яа-яЁё]/.test(dialog!.querySelector(".ct-menu-caption")?.textContent ?? "")).toBe(true);
+  });
+
+  it("Jobs cron states show Russian labels with the exact English dot classes, plus ActivityLogRow, MachineOption, and CloseConfirmDialog data-kind invariants", () => {
+    const enabledCron = {
+      id: "c-en", name: "Scheduled", schedule: "0 4 * * *", task: "run", workspace_id: "ws-1", enabled: true, last_run: null,
+    } as unknown as CronJob;
+    const runningCron = {
+      id: "c-run", name: "Running", schedule: "0 4 * * *", task: "run", workspace_id: "ws-1", enabled: false,
+      last_run: { run_id: "r1", status: "Running", started_at: 1, finished_at: null, tab_id: null },
+    } as unknown as CronJob;
+    const pausedCron = {
+      id: "c-off", name: "Paused", schedule: "0 4 * * *", task: "run", workspace_id: "ws-1", enabled: false, last_run: null,
+    } as unknown as CronJob;
+
+    const renderDots = (locale: "en" | "ru") => {
+      setLocaleRuntime(locale, locale === "ru" ? ruDict : null);
+      const merged = mergeJobs(NO_JOBS_FILTER, [enabledCron, runningCron, pausedCron], []);
+      const byId = new Map(merged.map((job) => [job.kind === "cron" ? job.cron.id : "", job]));
+      const out: Record<string, { state: string; label: string; dotClass: string }> = {};
+      for (const id of ["c-en", "c-run", "c-off"]) {
+        const job = byId.get(id)!;
+        const label = jobStateLabel(job.state);
+        act(() => {
+          root.render(
+            <ul>
+              <JobRow jobKey={id} icon={null} name={job.title} meta="meta" type="Cron" tone="cron" state={label} stateCode={job.state} actionItems={[]} onOpen={() => {}} onTriggerRef={() => {}} error={null} />
+            </ul>,
+          );
+        });
+        const dot = container.querySelector<HTMLSpanElement>("span.rounded-full");
+        out[id] = { state: job.state, label, dotClass: dot?.className ?? "" };
+      }
+      return out;
+    };
+
+    const en = renderDots("en");
+    const ru = renderDots("ru");
+
+    expect(en["c-en"].label).toBe("scheduled");
+    expect(en["c-run"].label).toBe("running");
+    expect(en["c-off"].label).toBe("stopped");
+    expect(ru["c-en"].label).toBe("запланировано");
+    expect(ru["c-run"].label).toBe("выполняется");
+    expect(ru["c-off"].label).toBe("остановлено");
+    // Exact same dot colour class in Russian as in English (scheduled=yellow, running=green, stopped=grey)
+    expect(ru["c-en"].dotClass).toBe(en["c-en"].dotClass);
+    expect(ru["c-en"].dotClass).toContain("bg-[var(--ct-yellow)]");
+    expect(ru["c-run"].dotClass).toBe(en["c-run"].dotClass);
+    expect(ru["c-run"].dotClass).toContain("bg-[var(--ct-green)]");
+    expect(ru["c-off"].dotClass).toBe(en["c-off"].dotClass);
+    expect(ru["c-off"].dotClass).toContain("bg-[var(--ct-muted)]");
+
+    // ActivityLogRow formats worker reports with Markdown & stripped prefix in Russian via rawKind
+    const reportText = "In Review: ## Changes\n\nNo source changes.\n\n- Kept **formatting**";
+    act(() => {
+      root.render(
+        <ActivityLogRow
+          kind={milestoneKindLabel("worker_report")}
+          rawKind="worker_report"
+          age="сейчас"
+          text={reportText}
+        />,
+      );
+    });
+    expect(container.querySelector(".ct-activity-row__text")?.textContent).toBe("No source changes.");
+    act(() => { container.querySelector<HTMLButtonElement>("button")!.click(); });
+    expect(container.querySelector(".ct-activity-row__full strong")?.textContent).toBe("formatting");
+
+    // MachineOption stays ready when online=true and status is Russian "в сети" (ready omitted)
+    act(() => {
+      root.render(
+        <MachineOption
+          name="ROG"
+          status={t("online")}
+          working={0}
+          online={true}
+          selected={false}
+          viewer={{ background: "#111111", foreground: "#eeeeee" } as never}
+          onSelect={() => {}}
+        />,
+      );
+    });
+    expect(container.querySelector(".ct-machine-option__dot")?.getAttribute("data-online")).toBe("true");
+
+    // GroupCloseConfirmDialog keeps stable English data-kind while displaying Russian role labels
+    act(() => {
+      root.render(
+        <GroupCloseConfirmDialog
+          mode="team"
+          orchestratorTitle="Elgar"
+          members={[
+            { tabId: "t1", title: "Elgar", role: "Manager", roleProfile: "orchestrator" },
+            { tabId: "t2", title: "Lingua", role: "Worker", roleProfile: "worker" },
+          ]}
+          onConfirm={() => {}}
+          onCancel={() => {}}
+        />,
+      );
+    });
+    const dialogRoot = document.body.querySelector('[role="dialog"]') ?? container;
+    const orchRow = dialogRoot.querySelector('[data-kind="Orchestrator"]');
+    const workerRow = dialogRoot.querySelector('[data-kind="Worker"]');
+    expect(orchRow).not.toBeNull();
+    expect(workerRow).not.toBeNull();
+    expect(orchRow!.textContent).toContain("Оркестратор");
+    expect(workerRow!.textContent).toContain("Исполнитель");
   });
 });

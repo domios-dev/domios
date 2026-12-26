@@ -88,7 +88,7 @@ function LocalMessengersCard({
     <SettingsCard
       icon={<MessageCircle size={16} />}
       title={t("Messengers")}
-      headerRight={bridge ? <span role="status"><SettingsPill tone={PILL_TONE[bridge.phase]}>{t("Telegram: {status}", { status: t(connectStatus(bridge.phase).label.toLowerCase()) })}</SettingsPill></span> : undefined}
+      headerRight={bridge ? <span role="status"><SettingsPill tone={PILL_TONE[bridge.phase]}>{t("Telegram: {status}", { status: connectStatus(bridge.phase).label.toLowerCase() })}</SettingsPill></span> : undefined}
       description={t("Talk to your General Agent from a chat app. Replies go back to the chat you wrote from.")}
     >
       {snapshot.kind === "loading" && <p className="m-0 text-xs text-[var(--ct-muted-fg)]">Checking the Telegram bridge…</p>}
