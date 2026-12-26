@@ -204,3 +204,45 @@ fn stale_question_publication_after_newer_idle_or_degraded_does_not_restore_old_
         }
     }
 }
+
+#[test]
+fn controls_publication_paused_across_question_still_commits_controls() {
+    let (fixture, id, _peer, _cleanup) =
+        runtime_fixture_without_remote_history(RUNTIME_FIXTURE_SOURCE);
+    let session = for_tab(&id).unwrap();
+    {
+        let mut context = session.context.lock();
+        context.settings.model = Some("old-model".into());
+        context.settings.mode = Some("old-mode".into());
+    }
+    publish(&fixture.service, &id, &session);
+
+    {
+        let mut context = session.context.lock();
+        context.settings.model = Some("new-model".into());
+        context.settings.mode = Some("new-mode".into());
+    }
+    let (entered, release) = hold_publication_for_test(&id);
+    let owner = fixture.service.clone();
+    let target = id.clone();
+    let controls_session = session.clone();
+    let controls_publisher = std::thread::spawn(move || {
+        publish_controls(&owner, &target, &controls_session);
+    });
+    entered.recv_timeout(Duration::from_secs(10)).unwrap();
+
+    let questions = serde_json::json!([{"itemId": "q-2"}]);
+    publish_questions(&fixture.service, &id, &session, questions.clone()).unwrap();
+
+    release.send(()).unwrap();
+    controls_publisher.join().unwrap();
+
+    let tab = fixture.service.mux.read().get_tab(&id).unwrap().clone();
+    assert_eq!(tab.agent_runtime_questions.as_ref(), Some(&questions));
+    let state = tab.agent_runtime_state.as_ref().unwrap();
+    assert_eq!(state["controls"]["model"], "new-model");
+    assert_eq!(state["controls"]["mode"], "new-mode");
+    let emitted = last_runtime_state_event(&fixture);
+    assert_eq!(emitted["controls"]["model"], "new-model");
+    assert_eq!(emitted["controls"]["mode"], "new-mode");
+}
