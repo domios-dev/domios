@@ -194,7 +194,8 @@ export function UsageBubble({
   const quotaLabel = balance ? t("{title}, {amount} left", { title: balance.title, amount: balance.amount })
     : billingLabel ?? (usageNotReported ? t("usage not reported") : isSpend ? t("usage {spend}", { spend: spendLabel }) : usageMetricsAriaLabel(metrics));
 
-  const resetSection = tabId && (accountReading || active.resets)
+  const hasSessionLimit = active.session_pct != null;
+  const resetSection = hasSessionLimit && tabId && (accountReading || active.resets)
     ? <ResetCreditsSection resets={active.resets} model={resetModel} readOnlyReason={resetTarget.readOnlyReason} />
     : undefined;
 
@@ -233,7 +234,7 @@ export function UsageBubble({
         aria-expanded={open}
         onClick={(e) => {
           e.stopPropagation();
-          if (!open && accountReading && resetTarget.tabId) {
+          if (!open && hasSessionLimit && accountReading && resetTarget.tabId) {
             void invoke("agent_runtime_reset_credits", {tabId: resetTarget.tabId, request: {action: "read"}}).then(() => refetch()).catch((error: unknown) => {
               if (DEV_BUILD) console.debug("Background reset credits refresh failed", error);
             });
@@ -261,7 +262,7 @@ export function UsageBubble({
         ) : (
           <span>{usagePillText(active)}</span>
         )}
-        {hasExpiringCredits(active.resets, active.usage_details, now) && <span className="ct-usage-credit-alert" role="img" aria-label="Unused credits expire within 3 days" />}
+        {hasExpiringCredits(hasSessionLimit ? active.resets : null, active.usage_details, now) && <span className="ct-usage-credit-alert" role="img" aria-label="Unused credits expire within 3 days" />}
         {isStale && <span className="stale-age">·{formatAge(active.captured_at, now)}</span>}
       </button>
 

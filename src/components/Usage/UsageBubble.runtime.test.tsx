@@ -237,6 +237,41 @@ assert.ok(resetDialog.textContent?.includes("32%"));
 assert.ok(resetDialog.textContent?.includes(formatResetsAt(resetAt,Date.now())));
 await act(async()=>container.querySelector("button")!.dispatchEvent(new MouseEvent("pointerenter",{bubbles:true})));
 assert.ok(resetDialog.textContent?.includes(formatResetsAt(resetAt,Date.now())));
+const weeklyResetNow = Date.now();
+const weeklyOnlyReading:RuntimeUsageProjection = {
+  ...reading,
+  rate_limits:{captured_at:weeklyResetNow,value:[{window:"primary",usedPercent:10,resetsAt:weeklyResetNow+86_400_000,windowMinutes:10080}]},
+  resets:{availableCount:2,nextExpiry:weeklyResetNow+3_600_000,credits:[{id:"soon",status:"available",expiresAt:weeklyResetNow+3_600_000}]},
+};
+snapshot = {provider:"codex",captured_at:weeklyResetNow,runtime_usage:[weeklyOnlyReading]} as UsageSnapshot;
+resetRequests.length = 0;
+await act(async()=>root.render(<UsageBubble key="codex-weekly-only" provider="codex" tabId="own" threadId="thread" trackingEnabled/>));
+const weeklyOnlyBtn = container.querySelector("button")!;
+assert.equal(weeklyOnlyBtn.getAttribute("aria-label"),"usage weekly 10%");
+assert.equal(weeklyOnlyBtn.querySelectorAll("svg").length, 1);
+assert.equal(container.querySelector('[aria-label="Unused credits expire within 3 days"]'), null);
+await act(async()=>weeklyOnlyBtn.click());
+assert.equal(resetRequests.length, 0);
+const weeklyOnlyDialog = document.querySelector('[role="dialog"][aria-label="usage details"]')!;
+assert.equal(weeklyOnlyDialog.textContent?.includes("Session"), false);
+assert.ok(weeklyOnlyDialog.textContent?.includes("Weekly"));
+assert.equal(weeklyOnlyDialog.querySelector('section[aria-label="Session resets"]'), null);
+snapshot = {
+  provider:"codex",
+  captured_at:weeklyResetNow+1,
+  runtime_usage:[{
+    ...weeklyOnlyReading,
+    rate_limits:{captured_at:weeklyResetNow+1,value:[
+      {window:"primary",usedPercent:15,resetsAt:weeklyResetNow+3_600_000,windowMinutes:300},
+      {window:"secondary",usedPercent:10,resetsAt:weeklyResetNow+86_400_000,windowMinutes:10080},
+    ]},
+  }],
+} as UsageSnapshot;
+await act(async()=>emit("codex"));
+assert.equal(container.querySelector("button")?.getAttribute("aria-label"),"usage session 15% weekly 10%");
+assert.equal(container.querySelector("button")?.querySelectorAll("svg").length, 2);
+assert.ok(weeklyOnlyDialog.textContent?.includes("Session"));
+assert.ok(weeklyOnlyDialog.querySelector('section[aria-label="Session resets"]'));
 const {QuotaReadingPill} = await import("./ProfileLimitsBubble");
 await act(async () => root.render(<QuotaReadingPill failure={null} modelId="gemini-4-neon"
   reading={{ title: "Account quota", limits: [

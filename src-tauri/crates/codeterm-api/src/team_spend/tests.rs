@@ -453,3 +453,26 @@ fn team_spend_distinguishes_unreported_providers_from_reported_zero() {
         ]
     );
 }
+
+#[test]
+fn team_spend_session_only_limit_clears_stale_weekly_while_no_limits_keeps_it() {
+    let mut old_weekly = usage_row("codex", None, "2026-01-02", Some(35.0));
+    old_weekly.id = 1;
+    let mut no_limits = usage_row("codex", None, "2026-01-03", None);
+    no_limits.id = 2;
+    let kept = weekly_limit_points_from_rows(
+        vec![old_weekly.clone(), no_limits],
+        range("2026-01-01", "2026-01-05"),
+    );
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].weekly_limit_points, 35.0);
+
+    let mut session_only = usage_row("codex", None, "2026-01-04", None);
+    session_only.id = 3;
+    session_only.session_pct = Some(18.0);
+    let cleared = weekly_limit_points_from_rows(
+        vec![old_weekly, session_only],
+        range("2026-01-01", "2026-01-05"),
+    );
+    assert!(cleared.is_empty());
+}

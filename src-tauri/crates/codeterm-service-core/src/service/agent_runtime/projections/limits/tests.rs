@@ -4,7 +4,7 @@ fn merge(
     incoming: Vec<RuntimeRateLimit>,
     at: u64,
 ) -> Reading<Vec<RuntimeRateLimit>> {
-    super::merge(previous, incoming, at).unwrap()
+    super::merge(previous, incoming, at, false).unwrap()
 }
 
 fn window(name: &str, reset: Option<u64>) -> RuntimeRateLimit {
@@ -76,7 +76,8 @@ fn accumulated_windows_keep_the_runtime_resource_bound() {
     assert!(super::merge(
         Some(first.clone()),
         vec![window("overflow", Some(1000))],
-        200
+        200,
+        false
     )
     .is_err());
     let replaced = merge(Some(first), vec![window("new", Some(1000))], 900);
@@ -107,4 +108,42 @@ fn many_model_limits_leave_room_for_the_account_windows() {
         300,
     );
     assert_eq!(held.value.len(), 8);
+}
+
+#[test]
+fn complete_snapshot_replaces_dropped_account_windows_without_touching_model_or_credit_updates() {
+    let mut primary_short = window("primary", Some(500));
+    primary_short.window_minutes = Some(300);
+    let mut secondary_week = window("secondary", Some(900));
+    secondary_week.window_minutes = Some(10_080);
+    let model = window("model:Spark", Some(950));
+    let first = super::merge(None, vec![primary_short, secondary_week, model], 100, true).unwrap();
+
+    // Primary switches to the weekly window alone: stale secondary is dropped, model limit stays,
+    // and the old 5h reset is not carried onto the 7d window.
+    let mut primary_week = window("primary", None);
+    primary_week.used_percent = 10.0;
+    primary_week.window_minutes = Some(10_080);
+    let weekly_only = super::merge(Some(first), vec![primary_week], 200, true).unwrap();
+    assert_eq!(weekly_only.value.len(), 2);
+    let primary = weekly_only
+        .value
+        .iter()
+        .find(|w| w.window == "primary")
+        .unwrap();
+    assert_eq!(primary.window_minutes, Some(10_080));
+    assert_eq!(primary.resets_at, None);
+    assert!(weekly_only.value.iter().any(|w| w.window == "model:Spark"));
+
+    // Side-limit-only and empty credit-only updates leave the account window intact.
+    let side_only = super::merge(
+        Some(weekly_only),
+        vec![window("model:Other", Some(990))],
+        300,
+        true,
+    )
+    .unwrap();
+    assert!(side_only.value.iter().any(|w| w.window == "primary"));
+    let credit_only = super::merge(Some(side_only), vec![], 400, true).unwrap();
+    assert!(credit_only.value.iter().any(|w| w.window == "primary"));
 }

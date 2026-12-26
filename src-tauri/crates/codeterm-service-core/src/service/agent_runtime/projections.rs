@@ -467,10 +467,14 @@ pub async fn rate_limits(
     let supported = super::reset_credits::supported(session).await;
     let context = session.context.lock().clone();
     let account = selected_account(session);
-    let observed = limits::merge(None, limits.clone(), at)
+    let observed = limits::merge(None, limits.clone(), at, false)
         .map_err(|error| RuntimeFailure::InvalidFrame(error.message))?;
     let mut sample = rate_sample(&session.provider, &observed.value, at);
     sample.account_id = account.clone();
+    let replace_account_windows = !matches!(
+        source,
+        Some(codeterm_plugin::agent_runtime::RuntimeQuotaSource::Turn)
+    );
     let source = match source {
         Some(codeterm_plugin::agent_runtime::RuntimeQuotaSource::Plan) => {
             codeterm_usage::store::UsageSource::Plan
@@ -499,8 +503,13 @@ pub async fn rate_limits(
             &context,
             account.as_deref(),
         );
-        let merged = limits::merge(reading.rate_limits.clone(), limits, at)
-            .map_err(|error| RuntimeFailure::InvalidFrame(error.message))?;
+        let merged = limits::merge(
+            reading.rate_limits.clone(),
+            limits,
+            at,
+            replace_account_windows,
+        )
+        .map_err(|error| RuntimeFailure::InvalidFrame(error.message))?;
         reading.captured_at = reading.captured_at.max(at);
         reading.resets = if supported { resets } else { None };
         reading.account_credits = account_credits;
@@ -543,40 +552,7 @@ fn rate_sample(
             })
         })
         .collect::<Vec<_>>();
-    let highest = limits
-        .iter()
-        .copied()
-        .max_by(|a, b| a.used_percent.total_cmp(&b.used_percent));
-    let longest = limits
-        .iter()
-        .copied()
-        .max_by_key(|window| window.window_minutes);
-    let shortest = limits
-        .iter()
-        .copied()
-        .min_by_key(|window| window.window_minutes);
-    let named = limits.is_empty()
-        || limits
-            .iter()
-            .any(|window| matches!(window.window.as_str(), "primary" | "secondary"));
-    let session = if named {
-        limits
-            .iter()
-            .copied()
-            .find(|window| window.window == "primary")
-    } else if highest == longest {
-        shortest
-    } else {
-        highest
-    };
-    let weekly = if named {
-        limits
-            .iter()
-            .copied()
-            .find(|window| window.window == "secondary")
-    } else {
-        longest.filter(|window| Some(*window) != session)
-    };
+    let (session, weekly) = limits::select_session_and_weekly(&limits);
     codeterm_usage::UsageSample {
         usage_details: (!scoped.is_empty()).then(|| serde_json::json!({ "limits": scoped })),
         provider: provider.into(),

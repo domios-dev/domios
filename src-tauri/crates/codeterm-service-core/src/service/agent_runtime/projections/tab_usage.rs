@@ -149,6 +149,65 @@ fn rows(value: &Value) -> &[Value] {
     }
 }
 
+fn window_minutes(window: &Value) -> Option<u64> {
+    window["windowMinutes"].as_u64().filter(|&minutes| minutes > 0)
+}
+
+fn used_percent(window: &Value) -> f64 {
+    window["usedPercent"].as_f64().unwrap_or(f64::NEG_INFINITY)
+}
+
+fn select_limit_windows<'a>(windows: &[&'a Value]) -> (Option<&'a Value>, Option<&'a Value>) {
+    let mut session = windows
+        .iter()
+        .copied()
+        .filter(|window| window_minutes(window).is_some_and(|minutes| minutes < super::limits::DAY_MINUTES))
+        .max_by(|a, b| used_percent(a).total_cmp(&used_percent(b)));
+    let mut weekly = windows
+        .iter()
+        .copied()
+        .filter(|window| window_minutes(window).is_some_and(|minutes| minutes >= super::limits::DAY_MINUTES))
+        .max_by(|a, b| {
+            window_minutes(a)
+                .cmp(&window_minutes(b))
+                .then_with(|| used_percent(a).total_cmp(&used_percent(b)))
+        });
+    let unlengthed: Vec<&'a Value> = windows
+        .iter()
+        .copied()
+        .filter(|window| window_minutes(window).is_none())
+        .collect();
+    if unlengthed.is_empty() {
+        return (session, weekly);
+    }
+    let has_named = windows
+        .iter()
+        .any(|window| window["window"] == "primary" || window["window"] == "secondary");
+    if has_named {
+        if session.is_none() {
+            session = unlengthed
+                .iter()
+                .copied()
+                .find(|window| window["window"] == "primary");
+        }
+        if weekly.is_none() {
+            weekly = unlengthed
+                .iter()
+                .copied()
+                .find(|window| window["window"] == "secondary");
+        }
+        return (session, weekly);
+    }
+    for window in unlengthed {
+        if session.is_none() {
+            session = Some(window);
+        } else if weekly.is_none() {
+            weekly = Some(window);
+        }
+    }
+    (session, weekly)
+}
+
 /// `runtimeLimitsSnapshot`: the session's own reading in the snapshot's shape.
 fn runtime_limits_view(snapshot: &Value, reading: &Value) -> Value {
     let windows: &[Value] = if reading["billing_mode"] == "subscription" {
@@ -164,18 +223,9 @@ fn runtime_limits_view(snapshot: &Value, reading: &Value) -> Value {
                 .is_some_and(|name| name.starts_with(super::MODEL_WINDOW))
         })
         .collect();
-    let has_named = windows
-        .iter()
-        .any(|window| window["window"] == "primary" || window["window"] == "secondary");
-    let named = |name: &str, position: usize| {
-        windows
-            .iter()
-            .find(|window| window["window"] == name)
-            .or_else(|| (!has_named).then(|| windows.get(position)).flatten())
-            .map(|window| (*window).clone())
-            .unwrap_or(Value::Null)
-    };
-    let (primary, secondary) = (named("primary", 0), named("secondary", 1));
+    let (session, weekly) = select_limit_windows(&windows);
+    let session = session.cloned().unwrap_or(Value::Null);
+    let weekly = weekly.cloned().unwrap_or(Value::Null);
     let captured_at = [
         &reading["rate_limits"]["captured_at"],
         &reading["token_usage"]["captured_at"],
@@ -193,10 +243,10 @@ fn runtime_limits_view(snapshot: &Value, reading: &Value) -> Value {
     view["parsed_ok"] = json!(true);
     view["billing_mode"] = reading["billing_mode"].clone();
     view["limits_reported"] = json!(!windows.is_empty());
-    view["session_pct"] = primary["usedPercent"].clone();
-    view["session_resets_at"] = primary["resetsAt"].clone();
-    view["weekly_pct"] = secondary["usedPercent"].clone();
-    view["weekly_resets_at"] = secondary["resetsAt"].clone();
+    view["session_pct"] = session["usedPercent"].clone();
+    view["session_resets_at"] = session["resetsAt"].clone();
+    view["weekly_pct"] = weekly["usedPercent"].clone();
+    view["weekly_resets_at"] = weekly["resetsAt"].clone();
     for cleared in [
         "spend_cents",
         "spend_limit_cents",

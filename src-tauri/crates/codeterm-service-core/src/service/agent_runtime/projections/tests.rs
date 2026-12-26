@@ -311,7 +311,7 @@ fn runtime_and_stored_views_keep_resets_after_partial_and_credit_only_events() {
                 &fixture.service,
                 &session,
                 windows,
-                None,
+                Some(codeterm_plugin::agent_runtime::RuntimeQuotaSource::Turn),
                 None,
                 None,
                 at + offset,
@@ -902,4 +902,243 @@ fn controls_persists_chosen_in_session_model_and_keeps_fallback_display_only() {
         target.agent_runtime_config.as_ref().unwrap()["model"],
         "model-chosen"
     );
+}
+
+#[test]
+fn rate_sample_classifies_by_window_minutes_and_keeps_claude_and_acp_shapes() {
+    let only_primary_weekly = rate_sample("codex", &[window("primary", 10.0, 10_080)], 100);
+    assert_eq!(only_primary_weekly.session_pct, None);
+    assert_eq!(only_primary_weekly.session_resets_at_ms, None);
+    assert_eq!(only_primary_weekly.weekly_pct, Some(10.0));
+    assert_eq!(only_primary_weekly.weekly_resets_at_ms, Some(9000));
+
+    let mut short = window("primary", 18.0, 300);
+    short.resets_at = Some(1500);
+    let mut long = window("secondary", 42.0, 10_080);
+    long.resets_at = Some(9000);
+    let normal = rate_sample("codex", &[short.clone(), long.clone()], 100);
+    assert_eq!(normal.session_pct, Some(18.0));
+    assert_eq!(normal.session_resets_at_ms, Some(1500));
+    assert_eq!(normal.weekly_pct, Some(42.0));
+    assert_eq!(normal.weekly_resets_at_ms, Some(9000));
+
+    let swapped = rate_sample(
+        "codex",
+        &[
+            RuntimeRateLimit {
+                window: "primary".into(),
+                ..long.clone()
+            },
+            RuntimeRateLimit {
+                window: "secondary".into(),
+                ..short.clone()
+            },
+        ],
+        100,
+    );
+    assert_eq!(swapped.session_pct, Some(18.0));
+    assert_eq!(swapped.session_resets_at_ms, Some(1500));
+    assert_eq!(swapped.weekly_pct, Some(42.0));
+    assert_eq!(swapped.weekly_resets_at_ms, Some(9000));
+
+    let day_boundary = rate_sample(
+        "codex",
+        &[window("primary", 33.0, 1439), window("secondary", 66.0, 1440)],
+        100,
+    );
+    assert_eq!(day_boundary.session_pct, Some(33.0));
+    assert_eq!(day_boundary.weekly_pct, Some(66.0));
+
+    let no_length = rate_sample(
+        "codex",
+        &[
+            RuntimeRateLimit {
+                window: "primary".into(),
+                used_percent: 15.0,
+                resets_at: Some(1200),
+                window_minutes: None,
+            },
+            RuntimeRateLimit {
+                window: "secondary".into(),
+                used_percent: 55.0,
+                resets_at: Some(8000),
+                window_minutes: None,
+            },
+        ],
+        100,
+    );
+    assert_eq!(no_length.session_pct, Some(15.0));
+    assert_eq!(no_length.weekly_pct, Some(55.0));
+
+    let claude_plan = rate_sample(
+        "claude",
+        &[
+            window("primary", 22.0, 300),
+            window("secondary", 48.0, 10_080),
+            window("model:Opus", 70.0, 10_080),
+            window("model:Sonnet", 12.0, 10_080),
+        ],
+        100,
+    );
+    assert_eq!(claude_plan.session_pct, Some(22.0));
+    assert_eq!(claude_plan.weekly_pct, Some(48.0));
+    assert_eq!(
+        claude_plan.usage_details.unwrap()["limits"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    let claude_turn_session = rate_sample("claude", &[window("primary", 24.0, 300)], 101);
+    assert_eq!(claude_turn_session.session_pct, Some(24.0));
+    assert_eq!(claude_turn_session.weekly_pct, None);
+    let claude_turn_weekly = rate_sample("claude", &[window("secondary", 50.0, 10_080)], 102);
+    assert_eq!(claude_turn_weekly.session_pct, None);
+    assert_eq!(claude_turn_weekly.weekly_pct, Some(50.0));
+
+    let acp_single = rate_sample(
+        "acp",
+        &[RuntimeRateLimit {
+            window: "daily-quota".into(),
+            used_percent: 31.0,
+            resets_at: Some(4000),
+            window_minutes: None,
+        }],
+        100,
+    );
+    assert_eq!(acp_single.session_pct, Some(31.0));
+    assert_eq!(acp_single.weekly_pct, None);
+    let acp_pair = rate_sample(
+        "acp",
+        &[
+            RuntimeRateLimit {
+                window: "5h-limit".into(),
+                used_percent: 12.0,
+                resets_at: Some(4000),
+                window_minutes: None,
+            },
+            RuntimeRateLimit {
+                window: "7d-limit".into(),
+                used_percent: 44.0,
+                resets_at: Some(9000),
+                window_minutes: None,
+            },
+        ],
+        100,
+    );
+    assert_eq!(acp_pair.session_pct, Some(12.0));
+    assert_eq!(acp_pair.weekly_pct, Some(44.0));
+}
+
+#[test]
+fn runtime_weekly_only_reading_clears_previous_session_in_store_and_memory() {
+    let (fixture, tab, _peer, _cleanup) = super::super::engine::test_support::runtime_fixture();
+    let session = super::super::engine::for_tab(&tab).unwrap();
+    *session.account.lock() = "codex-account".into();
+    declare_usage(&fixture.service, &session.provider, true);
+    let at = chrono::Utc::now().timestamp_millis() as u64;
+    let mut short = window("primary", 25.0, 300);
+    short.resets_at = Some(at + 3_600_000);
+    let mut long = window("secondary", 10.0, 10_080);
+    long.resets_at = Some(at + 86_400_000);
+    let mut primary_weekly = window("primary", 12.0, 10_080);
+    primary_weekly.resets_at = Some(at + 86_400_000);
+    let mut side = window("model:Spark", 55.0, 10_080);
+    side.resets_at = Some(at + 86_400_000);
+
+    crate::async_runtime::block_on(async {
+        rate_limits(
+            &fixture.service,
+            &session,
+            vec![short.clone(), long.clone()],
+            None,
+            None,
+            None,
+            at,
+        )
+        .await
+        .unwrap();
+        rate_limits(
+            &fixture.service,
+            &session,
+            vec![primary_weekly.clone()],
+            None,
+            None,
+            None,
+            at + 1,
+        )
+        .await
+        .unwrap();
+    });
+
+    let stored = fixture
+        .service
+        .usage_store
+        .get_latest_with_stale_reason(&session.provider, Some("codex-account"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.session_pct, None);
+    assert_eq!(stored.session_resets_at, None);
+    assert_eq!(stored.weekly_pct, Some(12.0));
+    assert_eq!(
+        stored.weekly_resets_at,
+        primary_weekly.resets_at.map(|ts| ts as i64)
+    );
+    {
+        let readings = USAGE.lock();
+        let runtime = readings[&tab].rate_limits.as_ref().unwrap();
+        assert_eq!(runtime.value.len(), 1);
+        assert_eq!(runtime.value[0].window, "primary");
+        assert_eq!(runtime.value[0].window_minutes, Some(10_080));
+    }
+
+    crate::async_runtime::block_on(async {
+        for (offset, windows) in [(2, vec![]), (3, vec![side])] {
+            rate_limits(
+                &fixture.service,
+                &session,
+                windows,
+                None,
+                None,
+                None,
+                at + offset,
+            )
+            .await
+            .unwrap();
+        }
+    });
+    let after_no_account_limits = fixture
+        .service
+        .usage_store
+        .get_latest_with_stale_reason(&session.provider, Some("codex-account"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(after_no_account_limits.session_pct, None);
+    assert_eq!(after_no_account_limits.weekly_pct, Some(12.0));
+
+    let mut returned_short = window("primary", 6.0, 300);
+    returned_short.resets_at = Some(at + 7_200_000);
+    let mut returned_long = window("secondary", 13.0, 10_080);
+    returned_long.resets_at = Some(at + 86_400_000);
+    crate::async_runtime::block_on(async {
+        rate_limits(
+            &fixture.service,
+            &session,
+            vec![returned_short, returned_long],
+            None,
+            None,
+            None,
+            at + 4,
+        )
+        .await
+        .unwrap();
+    });
+    let restored = fixture
+        .service
+        .usage_store
+        .get_latest_with_stale_reason(&session.provider, Some("codex-account"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(restored.session_pct, Some(6.0));
+    assert_eq!(restored.weekly_pct, Some(13.0));
 }
