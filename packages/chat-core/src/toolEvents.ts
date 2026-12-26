@@ -116,6 +116,14 @@ function eventStatus(message: NormalizedChatMessage, phase: ToolEvent["phase"]):
   return "success";
 }
 
+/** Lightweight status decision matching materializeToolEvent().status without parsing diffs, locations, or results. */
+export function toolEventStatus(
+  message: NormalizedChatMessage,
+  phase: ToolEvent["phase"] = message.type === "tool_call" ? "call" : "result",
+): ToolEvent["status"] {
+  return eventStatus(message, phase);
+}
+
 function normalizeToolLocations(raw: unknown): ToolLocation[] | undefined {
   if (!Array.isArray(raw)) return undefined;
   const out: ToolLocation[] = [];
