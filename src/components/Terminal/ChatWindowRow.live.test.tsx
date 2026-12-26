@@ -7,7 +7,8 @@ import type { NormalizedChatMessage } from "@codeterm/chat-core";
 import { ChatWindowRow } from "./ChatWindowRow";
 import { chatLiveOperationLabel } from "./chatTranscriptActivity";
 import { ChatLiveTail, ChatLiveTailSlot } from "./ChatLiveTail";
-import { projectChatTurnTail, stabilizeChatTurnTail } from "./chatTurnTailModel";
+import { projectChatTurnTail, stabilizeChatTurnTail, type ChatTurnTailCandidate } from "./chatTurnTailModel";
+import { useStabilizedChatTurnTail } from "./useChatTurnTail";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -257,6 +258,61 @@ it("keeps the fixed live-tail slot reserved when idle (including above a queue)"
   expect(slot?.getAttribute("data-has-tail")).toBeNull();
   expect(slot?.getAttribute("aria-hidden")).toBe("true");
   expect(slot?.querySelector('[data-testid="chat-live-tail"]')).toBeNull();
+});
+
+it("resets calm hold immediately when a hidden tab becomes active again while keeping holds inside a visible turn", async () => {
+  const now = vi.spyOn(Date, "now").mockReturnValue(5_000);
+  host ??= document.body.appendChild(document.createElement("div"));
+  root ??= createRoot(host);
+  const runningTool: NormalizedChatMessage = {
+    id: "tool-1",
+    type: "tool_call",
+    content: "",
+    toolId: "tool-1",
+    toolKind: "read",
+    toolName: "Read",
+    toolInput: { file_path: "src/app.ts" },
+    toolStatus: "running",
+    toolStartedAtMs: 1_000,
+  };
+  const reply: NormalizedChatMessage = { id: "reply-1", type: "assistant", content: "Checking." };
+  const toolCandidate = projectChatTurnTail({
+    activity: { kind: "working", phase: "work", label: "Working", genericWork: true, active: true },
+    surfaceReady: true,
+    sessionKey: "tab-1",
+    rows: [{ msg: runningTool }, { msg: reply }],
+    runtimeState: { state: "loaded", active_turn_started_at_ms: 1_000 },
+  })!;
+  const thinkingCandidate = projectChatTurnTail({
+    activity: { kind: "working", phase: "work", label: "Working", genericWork: true, active: true },
+    surfaceReady: true,
+    sessionKey: "tab-1",
+    rows: [{ msg: reply }],
+    runtimeState: { state: "loaded", active_turn_started_at_ms: 1_000 },
+  })!;
+
+  function Harness({ candidate, active }: { candidate: ChatTurnTailCandidate | null; active: boolean }) {
+    const view = useStabilizedChatTurnTail(candidate, active);
+    return <div data-testid="live-text">{view?.text ?? ""}</div>;
+  }
+
+  // Visible turn: hold last named action for 700 ms across a 200 ms gap
+  await act(async () => root?.render(<Harness candidate={toolCandidate} active />));
+  expect(host.querySelector('[data-testid="live-text"]')?.textContent).toBe("Reading app.ts");
+  now.mockReturnValue(5_200);
+  await act(async () => root?.render(<Harness candidate={thinkingCandidate} active />));
+  expect(host.querySelector('[data-testid="live-text"]')?.textContent).toBe("Reading app.ts");
+
+  // Hide the tab while showing toolCandidate, then reveal with thinkingCandidate within 200 ms: first paint shows Thinking
+  now.mockReturnValue(6_000);
+  await act(async () => root?.render(<Harness candidate={toolCandidate} active />));
+  expect(host.querySelector('[data-testid="live-text"]')?.textContent).toBe("Reading app.ts");
+  now.mockReturnValue(6_100);
+  await act(async () => root?.render(<Harness candidate={toolCandidate} active={false} />));
+  now.mockReturnValue(6_200);
+  await act(async () => root?.render(<Harness candidate={thinkingCandidate} active />));
+  expect(host.querySelector('[data-testid="live-text"]')?.textContent).toBe("Thinking");
+  now.mockRestore();
 });
 
 it("keeps the same retained command row across running -> failed, avoids duplicate Running, and opens on the error tail", async () => {
