@@ -85,7 +85,9 @@ export function SentMessageBubble({ inv, result, resolveTabName, resolvePeerName
     ? (msg.mesh ? t("Not sent to {recipient} @ {mesh}", { recipient: msg.recipient, mesh: msg.mesh }) : t("Not sent to {recipient}", { recipient: msg.recipient }))
     : (msg.mesh ? t("Sent to {recipient} @ {mesh}", { recipient: msg.recipient, mesh: msg.mesh }) : t("Sent to {recipient}", { recipient: msg.recipient }));
   const askSentTitle = cardStatus === "error"
+    // i18n-ignore: askAbout title sent to an agent and must stay English
     ? (msg.mesh ? `Not sent to ${msg.recipient} @ ${msg.mesh}` : `Not sent to ${msg.recipient}`)
+    // i18n-ignore: askAbout title sent to an agent and must stay English
     : (msg.mesh ? `Sent to ${msg.recipient} @ ${msg.mesh}` : `Sent to ${msg.recipient}`);
   return <InboundActivityCard
     testId="chat-sent-to-card"
