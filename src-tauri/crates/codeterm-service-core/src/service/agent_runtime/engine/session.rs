@@ -15,8 +15,8 @@ pub struct Session {
     pub(in crate::service::agent_runtime) update_recovery_available: std::sync::atomic::AtomicBool,
     pub(in crate::service::agent_runtime) publication_seq: std::sync::atomic::AtomicU64,
     /// Lock order: `publish_commit -> mux -> ...` (see `codeterm_util::lock_hold::order`).
-    /// Taken only in `publication::publish_state_inner` after the snapshot and test gate,
-    /// dropped before `release_lost_turn`, and never held across `.await`.
+    /// Taken only in `publication::publish_state` and `publication::publish_questions` after
+    /// the test gate, dropped before `release_lost_turn`, and never held across `.await`.
     pub(in crate::service::agent_runtime) publish_commit: TimedMutex<(u64, u64)>,
     pub provider: String,
     pub(in crate::service::agent_runtime) account: TimedMutex<String>,

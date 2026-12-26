@@ -2,7 +2,6 @@ use super::{
     engine,
     questions::{QuestionReceipt, QuestionRecord},
 };
-use crate::service::MuxEmitCause;
 use crate::service::{
     chat_send_transaction::ChatSendStatus,
     pending_delivery_payloads::user_sends::runtime_questions::QuestionResolution, ServiceContext,
@@ -15,21 +14,8 @@ pub fn publish(
     session: &engine::Session,
     questions: Vec<QuestionRecord>,
 ) -> Result<(), String> {
-    engine::validate_binding(svc, session).map_err(|reason| reason.to_string())?;
     let value = serde_json::to_value(questions).map_err(|reason| reason.to_string())?;
-    let nonce = session.context.lock().binding_nonce.clone();
-    {
-        let mut mux = svc.mux.write();
-        let target = mux.get_tab_mut(tab).ok_or("Question tab unavailable")?;
-        if target.session_binding_nonce.as_deref() != Some(&nonce) {
-            return Err("Question binding changed".into());
-        }
-        target.agent_runtime_questions = Some(value.clone());
-    }
-    let state = session.state.lock().snapshot();
-    svc.notify_event("agent-runtime-state", serde_json::json!({"tab_id":tab,"session_binding_nonce":nonce,"state":state,"questions":value}));
-    svc.emit_state_changed(MuxEmitCause::Prompt);
-    Ok(())
+    engine::publish_questions(svc, tab, session, value)
 }
 
 fn receipt(

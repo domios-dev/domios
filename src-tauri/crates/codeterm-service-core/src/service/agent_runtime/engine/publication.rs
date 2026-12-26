@@ -33,24 +33,60 @@ pub(in crate::service::agent_runtime) fn publish_controls(
     publish_state(svc, tab, session, false);
 }
 
-fn publish_state(svc: &ServiceContext, tab: &str, session: &Session, lifecycle: bool) {
-    publish_state_inner(svc, tab, session, lifecycle, false);
-}
-
-/// Commits `agent_runtime_state` and its `agent-runtime-state` event in snapshot order.
-/// Lock order: `publish_commit` (rank 5) is taken after the test gate, strictly before `svc.mux`
-/// (rank 10), dropped before `release_lost_turn`, and never held across `.await`.
-fn publish_state_inner(
+/// Commits `agent_runtime_questions` and emits `agent-runtime-state` with `questions`
+/// through the same `publication_seq` + `publish_commit` lock as `publish_state`.
+pub(in crate::service::agent_runtime) fn publish_questions(
     svc: &ServiceContext,
     tab: &str,
     session: &Session,
-    lifecycle: bool,
-    retried: bool,
-) {
-    let seq = session
+    questions: Value,
+) -> Result<(), String> {
+    validate_binding(svc, session).map_err(|reason| reason.to_string())?;
+    let mut seq = session
         .publication_seq
         .fetch_add(1, std::sync::atomic::Ordering::AcqRel)
         + 1;
+    let mut nonce = session.context.lock().binding_nonce.clone();
+    let mut state = snapshot(session);
+    #[cfg(any(test, feature = "test-support"))]
+    publication_gate(tab);
+    {
+        let mut committed = session.publish_commit.lock();
+        if seq < committed.0 {
+            seq = session
+                .publication_seq
+                .fetch_add(1, std::sync::atomic::Ordering::AcqRel)
+                + 1;
+            nonce = session.context.lock().binding_nonce.clone();
+            state = snapshot(session);
+        }
+        {
+            let mut mux = svc.mux.write();
+            let target = mux.get_tab_mut(tab).ok_or("Question tab unavailable")?;
+            if target.session_binding_nonce.as_deref() != Some(&nonce) {
+                return Err("Question binding changed".into());
+            }
+            target.agent_runtime_questions = Some(questions.clone());
+        }
+        committed.0 = seq;
+        svc.notify_event(
+            "agent-runtime-state",
+            serde_json::json!({"tab_id":tab,"session_binding_nonce":nonce,"state":state,"questions":questions}),
+        );
+    }
+    svc.emit_state_changed(MuxEmitCause::Prompt);
+    Ok(())
+}
+
+struct CapturedSnapshot {
+    switch_launch: Option<Arc<crate::service::messenger::switch_handoff::SwitchLaunchAuthority>>,
+    conversation_account: Option<String>,
+    context: RuntimeContext,
+    account: String,
+    value: Value,
+}
+
+fn capture_snapshot(svc: &ServiceContext, tab: &str, session: &Session) -> CapturedSnapshot {
     let switch_launch = crate::service::messenger::switch_handoff::launch_authority(svc, tab);
     let conversation_account = super::super::login::account::remembered(&session.login.lock());
     let context = session.context.lock().clone();
@@ -181,32 +217,58 @@ fn publish_state_inner(
             }
         }
     }
+    CapturedSnapshot {
+        switch_launch,
+        conversation_account,
+        context,
+        account,
+        value,
+    }
+}
+
+/// Commits `agent_runtime_state` and its `agent-runtime-state` event in snapshot order.
+/// Lock order: `publish_commit` (rank 5) is taken after the test gate, strictly before `svc.mux`
+/// (rank 10) and any `session.*` lock taken during a final lifecycle refresh, dropped before
+/// `release_lost_turn`, and never held across `.await`.
+fn publish_state(svc: &ServiceContext, tab: &str, session: &Session, lifecycle: bool) {
+    let mut seq = session
+        .publication_seq
+        .fetch_add(1, std::sync::atomic::Ordering::AcqRel)
+        + 1;
+    let mut captured = capture_snapshot(svc, tab, session);
     #[cfg(any(test, feature = "test-support"))]
     publication_gate(tab);
     {
         let mut committed = session.publish_commit.lock();
         let (latest, latest_lifecycle) = *committed;
         if seq < latest {
-            if lifecycle && !retried && seq > latest_lifecycle {
-                drop(committed);
-                publish_state_inner(svc, tab, session, true, true);
+            if !lifecycle || seq <= latest_lifecycle {
+                return;
             }
-            return;
+            // Final lifecycle retry under `publish_commit` so no further controls
+            // publication can overtake it before `agent_booting`/`boot_stage` commit.
+            seq = session
+                .publication_seq
+                .fetch_add(1, std::sync::atomic::Ordering::AcqRel)
+                + 1;
+            captured = capture_snapshot(svc, tab, session);
         }
         {
             let mut mux = svc.mux.write();
             let Some(target) = mux.get_tab_mut(tab) else {
                 return;
             };
-            if switch_launch
+            if captured
+                .switch_launch
                 .as_ref()
                 .is_some_and(|authority| !authority.matches(target))
             {
                 return;
             }
-            if crate::service::provider_accounts::selected_account(target) != account
+            if crate::service::provider_accounts::selected_account(target) != captured.account
                 || target.agent_type.as_deref() != Some(session.provider.as_str())
-                || target.session_binding_nonce.as_deref() != Some(context.binding_nonce.as_str())
+                || target.session_binding_nonce.as_deref()
+                    != Some(captured.context.binding_nonce.as_str())
             {
                 return;
             }
@@ -217,17 +279,17 @@ fn publish_state_inner(
                         .agent_runtime_state
                         .as_ref()
                         .and_then(|saved| saved.get(*field))
-                        != value.get(*field)
+                        != captured.value.get(*field)
                 })
             {
                 target.record_activity();
             }
             if lifecycle
-                && value["state"] == "loaded"
-                && context.thread_id.is_some()
-                && target.agent_session_id == context.thread_id
+                && captured.value["state"] == "loaded"
+                && captured.context.thread_id.is_some()
+                && target.agent_session_id == captured.context.thread_id
                 && target.reported_session_binding_nonce.as_deref()
-                    == Some(context.binding_nonce.as_str())
+                    == Some(captured.context.binding_nonce.as_str())
                 && session
                     .thread_loaded
                     .load(std::sync::atomic::Ordering::Acquire)
@@ -249,7 +311,10 @@ fn publish_state_inner(
                 {
                     target.frozen = true;
                 }
-            } else if lifecycle && value["state"] == "unloaded" && value["reason"].is_null() {
+            } else if lifecycle
+                && captured.value["state"] == "unloaded"
+                && captured.value["reason"].is_null()
+            {
                 if target.boot_stage.is_some_and(|stage| {
                     !matches!(
                         stage,
@@ -259,7 +324,7 @@ fn publish_state_inner(
                 }) {
                     target.set_boot_stage(None, None);
                 }
-            } else if lifecycle && value["state"] == "degraded" {
+            } else if lifecycle && captured.value["state"] == "degraded" {
                 if target.boot_stage.is_none_or(|stage| {
                     !matches!(
                         stage,
@@ -271,20 +336,27 @@ fn publish_state_inner(
                     crate::service::boot_stage::apply_boot_stage(
                         target,
                         codeterm_types::pty::BootStage::SpawnFailed,
-                        value["reason"].as_str(),
+                        captured.value["reason"].as_str(),
                     );
                 }
             }
             if let Some(previous) = &target.agent_runtime_state {
-                super::super::background::preserve_projection(previous, &mut value, &context);
-                crate::service::kpi_hooks::preserve_kpi_work_unit(Some(previous), &mut value);
+                super::super::background::preserve_projection(
+                    previous,
+                    &mut captured.value,
+                    &captured.context,
+                );
+                crate::service::kpi_hooks::preserve_kpi_work_unit(
+                    Some(previous),
+                    &mut captured.value,
+                );
             }
-            target.agent_runtime_state = Some(value.clone());
-            if conversation_account.is_some() {
-                target.restorable_launch.conversation_account = conversation_account;
+            target.agent_runtime_state = Some(captured.value.clone());
+            if captured.conversation_account.is_some() {
+                target.restorable_launch.conversation_account = captured.conversation_account;
             }
             if lifecycle {
-                target.agent_booting = value["state"] == "loading";
+                target.agent_booting = captured.value["state"] == "loading";
             }
         }
         committed.0 = seq;
@@ -293,16 +365,19 @@ fn publish_state_inner(
         }
         svc.notify_event(
             "agent-runtime-state",
-            serde_json::json!({"tab_id":tab,"session_binding_nonce":context.binding_nonce,"state":value}),
+            serde_json::json!({"tab_id":tab,"session_binding_nonce":captured.context.binding_nonce,"state":captured.value}),
         );
     }
-    let degradation = session.state.lock().take_degradation(context.epoch);
+    let degradation = session
+        .state
+        .lock()
+        .take_degradation(captured.context.epoch);
     if let Some(degradation) = degradation {
         log::warn!(
             "[agent-runtime] degraded tab={tab} provider={} thread={:?} epoch={} recovery_attempts={} exhausted={} reason={}",
             session.provider,
-            context.thread_id,
-            context.epoch,
+            captured.context.thread_id,
+            captured.context.epoch,
             degradation.attempts,
             degradation.exhausted,
             degradation.reason,
@@ -314,7 +389,7 @@ fn publish_state_inner(
     session.control_changes.send_replace(());
     if lifecycle
         && matches!(
-            value["state"].as_str(),
+            captured.value["state"].as_str(),
             Some("loaded" | "unloaded" | "degraded")
         )
     {
