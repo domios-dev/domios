@@ -139,7 +139,7 @@ fn live_merge_replaces_same_length_class_when_weekly_moves_between_slots() {
 }
 
 #[test]
-fn live_merge_keeps_both_for_claude_session_only_then_weekly_only_events() {
+fn live_merge_keeps_both_for_single_window_session_then_weekly_events() {
     let session_only = RuntimeRateLimit {
         window: "primary".into(),
         used_percent: 22.0,

@@ -433,7 +433,7 @@ fn disabled_usage_tracking_reports_nothing_and_says_so() {
 
 #[test]
 fn runtime_limits_view_classifies_by_window_minutes_with_name_fallback() {
-    let base = serde_json::json!({ "provider": "codex", "captured_at": 10 });
+    let base = serde_json::json!({ "provider": "fixture", "captured_at": 10 });
     let make = |windows: serde_json::Value| {
         runtime_limits_view(
             &base,
