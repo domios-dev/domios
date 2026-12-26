@@ -72,7 +72,7 @@ pub(in crate::service::agent_runtime) fn publish_questions(
 
 struct CapturedSnapshot {
     switch_launch: Option<Arc<crate::service::messenger::switch_handoff::SwitchLaunchAuthority>>,
-    conversation_account: Option<String>,
+    conversation_account: Option<Value>,
     context: RuntimeContext,
     account: String,
     value: Value,
