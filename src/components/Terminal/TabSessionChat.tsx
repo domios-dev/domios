@@ -956,15 +956,16 @@ function TabSessionChatBody({
   const statusOnStop = canInterrupt && !showChatComposer ? handleStopAgent : undefined;
   const statusOnCancel = effectiveChatBackend || !currentPtyId ? undefined : handleStopAgent;
   const statusOnOpenTerminal = effectiveChatBackend ? undefined : onOpenTerminalFallback;
+  const liveTailReady = transcriptActivityAvailable && !tabLock.locked && !signInState;
   const composerStatus = useMemo(() => (
     <AgentStateIndicator tab={tab} activity={composerActivity} activeTool={activeComposerTool} runtimeState={runtime.state}
       suppressLastTurn={sendFeedback.unsettled} showActivity={showComposerActivity} channelLoadingLabel={channelLoadingLabel}
-      providerName={composerProviderName} identityLabel={identityLabel} identityElsewhere={showChatComposer}
+      providerName={composerProviderName} identityLabel={identityLabel} identityElsewhere={showChatComposer} hideWorkingStatus={liveTailReady}
       model={workingModelBadge} reasoningEffort={tab?.reasoning_effort_identity} className="ct-composer-lane mx-auto w-full"
       onStop={statusOnStop} onCancel={statusOnCancel} onOpenTerminal={statusOnOpenTerminal}
       renderIdentity={tab ? renderComposerIdentity : undefined} />
   ), [tab, composerActivity, activeComposerTool, runtime.state, sendFeedback.unsettled, showComposerActivity, channelLoadingLabel,
-    composerProviderName, identityLabel, showChatComposer, workingModelBadge, statusOnStop, statusOnCancel, statusOnOpenTerminal, renderComposerIdentity]);
+    composerProviderName, identityLabel, showChatComposer, liveTailReady, workingModelBadge, statusOnStop, statusOnCancel, statusOnOpenTerminal, renderComposerIdentity]);
 
   const questionOpen = effectiveChatBackend && composerActivity.kind === "waiting-on-user" && Boolean(pendingPrompt);
   const toolbarOnStop = canInterrupt && (questionOpen || runtime.state?.openingLarge || (composerActivity.canStop && !composerActivity.quiet && composerActivity.kind !== "waiting-on-user")) ? handleStopAgent : undefined;
@@ -1018,7 +1019,7 @@ function TabSessionChatBody({
     <ChatBlockActivityProvider active={isActive}>
     <PluginNameProvider resolve={resolvePluginName}><TabNameProvider store={tabNameStore}>
     <HistoryGapProvider label={historyGapLabel} scope={historyGapScope} onLoad={historyGapScope ? loadHistoryGap : undefined}>
-    <ChatTurnTailProvider tabId={tabId} activity={composerActivity} surfaceReady={transcriptActivityAvailable && !tabLock.locked && !signInState}
+    <ChatTurnTailProvider tabId={tabId} activity={composerActivity} surfaceReady={liveTailReady}
       deliverySends={deliverySends} claimedSendIds={queue.claimed} hostStatuses={hostStatuses} rows={renderedEnrichedMessages}
       allMessages={allMessages} streamingId={streamingId} runtimeState={runtime.state}>
     <div
