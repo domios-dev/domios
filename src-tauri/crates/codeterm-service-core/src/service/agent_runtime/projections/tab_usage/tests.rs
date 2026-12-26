@@ -273,7 +273,7 @@ fn selected_account_reads_only_its_own_stored_limits() {
     let svc = &fixture.service;
     put_on_profile(svc, &tab, UNDECLARED_PROFILE);
     let provider = own_provider(svc, &tab);
-    let at = now_ms();
+    let at = now_ms() - 2_000;
     let usual = rate_sample(&provider, &[window("primary", 10.0, 300, at)], at);
     let mut named = rate_sample(
         &provider,
