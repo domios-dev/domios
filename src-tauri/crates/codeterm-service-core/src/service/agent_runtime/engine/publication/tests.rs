@@ -1,0 +1,142 @@
+use super::super::sync_fixture::{runtime_fixture_without_remote_history, RUNTIME_FIXTURE_SOURCE};
+use super::*;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+
+fn last_runtime_state_event(fixture: &crate::service::test_fixture::ServiceFixture) -> Value {
+    fixture
+        .ui
+        .0
+        .lock()
+        .iter()
+        .rev()
+        .find(|(event, _)| event == "agent-runtime-state")
+        .map(|(_, payload)| payload["state"].clone())
+        .expect("agent-runtime-state event emitted")
+}
+
+#[test]
+fn stale_masked_loading_publication_cannot_overwrite_newer_degraded() {
+    let (fixture, id, _peer, _cleanup) =
+        runtime_fixture_without_remote_history(RUNTIME_FIXTURE_SOURCE);
+    let session = for_tab(&id).unwrap();
+    let epoch = session.state.lock().epoch;
+    session
+        .state
+        .lock()
+        .degrade(epoch, &RuntimeFailure::Deadline);
+    session
+        .update_recovery_available
+        .store(true, Ordering::Release);
+
+    let (entered, release) = hold_publication_for_test(&id);
+    let owner = fixture.service.clone();
+    let target = id.clone();
+    let stale_session = session.clone();
+    let stale_publisher = std::thread::spawn(move || {
+        publish(&owner, &target, &stale_session);
+    });
+    entered.recv_timeout(Duration::from_secs(10)).unwrap();
+
+    session
+        .update_recovery_available
+        .store(false, Ordering::Release);
+    publish_degraded(&fixture.service, &id, &session);
+
+    release.send(()).unwrap();
+    stale_publisher.join().unwrap();
+
+    let tab = fixture.service.mux.read().get_tab(&id).unwrap().clone();
+    let state = tab.agent_runtime_state.as_ref().unwrap();
+    assert_eq!(state["state"], "degraded");
+    assert!(state["reason"]
+        .as_str()
+        .is_some_and(|reason| !reason.is_empty()));
+    assert!(!tab.agent_booting);
+    assert_eq!(last_runtime_state_event(&fixture)["state"], "degraded");
+}
+
+#[test]
+fn stale_working_turn_publication_cannot_overwrite_finished_idle_turn() {
+    let (fixture, id, _peer, _cleanup) =
+        runtime_fixture_without_remote_history(RUNTIME_FIXTURE_SOURCE);
+    let session = for_tab(&id).unwrap();
+    session.state.lock().working(false, 10_000, None);
+
+    let (entered, release) = hold_publication_for_test(&id);
+    let owner = fixture.service.clone();
+    let target = id.clone();
+    let stale_session = session.clone();
+    let stale_publisher = std::thread::spawn(move || {
+        publish(&owner, &target, &stale_session);
+    });
+    entered.recv_timeout(Duration::from_secs(10)).unwrap();
+
+    assert!(session.state.lock().completed(12_500, None));
+    publish(&fixture.service, &id, &session);
+
+    release.send(()).unwrap();
+    stale_publisher.join().unwrap();
+
+    let tab = fixture.service.mux.read().get_tab(&id).unwrap().clone();
+    let state = tab.agent_runtime_state.as_ref().unwrap();
+    assert_eq!(state["state"], "loaded");
+    assert!(state["active_turn_started_at_ms"].is_null());
+    assert_eq!(state["last_turn_duration_ms"], 2500);
+    let emitted = last_runtime_state_event(&fixture);
+    assert_eq!(emitted["state"], "loaded");
+    assert!(emitted["active_turn_started_at_ms"].is_null());
+    assert_eq!(emitted["last_turn_duration_ms"], 2500);
+}
+
+#[test]
+fn lifecycle_publication_overtaken_by_controls_retries_once_and_applies_booting() {
+    let (fixture, id, _peer, _cleanup) =
+        runtime_fixture_without_remote_history(RUNTIME_FIXTURE_SOURCE);
+    let session = for_tab(&id).unwrap();
+    fixture
+        .service
+        .mux
+        .write()
+        .get_tab_mut(&id)
+        .unwrap()
+        .agent_booting = true;
+    let epoch = session.state.lock().epoch;
+    session
+        .state
+        .lock()
+        .degrade(epoch, &RuntimeFailure::Deadline);
+
+    let (entered, release) = hold_publication_for_test(&id);
+    let owner = fixture.service.clone();
+    let target = id.clone();
+    let lifecycle_session = session.clone();
+    let lifecycle_publisher = std::thread::spawn(move || {
+        publish(&owner, &target, &lifecycle_session);
+    });
+    entered.recv_timeout(Duration::from_secs(10)).unwrap();
+
+    session.state.lock().notice = Some("updated-controls".into());
+    publish_controls(&fixture.service, &id, &session);
+    assert!(
+        fixture
+            .service
+            .mux
+            .read()
+            .get_tab(&id)
+            .unwrap()
+            .agent_booting
+    );
+
+    release.send(()).unwrap();
+    lifecycle_publisher.join().unwrap();
+
+    let tab = fixture.service.mux.read().get_tab(&id).unwrap().clone();
+    let state = tab.agent_runtime_state.as_ref().unwrap();
+    assert!(!tab.agent_booting);
+    assert_eq!(state["state"], "degraded");
+    assert_eq!(state["notice"], "updated-controls");
+    let emitted = last_runtime_state_event(&fixture);
+    assert_eq!(emitted["state"], "degraded");
+    assert_eq!(emitted["notice"], "updated-controls");
+}

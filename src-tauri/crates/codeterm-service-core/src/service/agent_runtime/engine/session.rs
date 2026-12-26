@@ -13,6 +13,11 @@ pub struct Session {
         Mutex<super::super::capacity_retry::RetryState>,
     pub(in crate::service::agent_runtime) update_generation: std::sync::atomic::AtomicU64,
     pub(in crate::service::agent_runtime) update_recovery_available: std::sync::atomic::AtomicBool,
+    pub(in crate::service::agent_runtime) publication_seq: std::sync::atomic::AtomicU64,
+    /// Lock order: `publish_commit -> mux -> ...` (see `codeterm_util::lock_hold::order`).
+    /// Taken only in `publication::publish_state_inner` after the snapshot and test gate,
+    /// dropped before `release_lost_turn`, and never held across `.await`.
+    pub(in crate::service::agent_runtime) publish_commit: TimedMutex<(u64, u64)>,
     pub provider: String,
     pub(in crate::service::agent_runtime) account: TimedMutex<String>,
     pub(in crate::service::agent_runtime) invocation:
@@ -54,6 +59,82 @@ pub struct Session {
 }
 
 impl Session {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn new(
+        tab: &str,
+        provider: String,
+        account: String,
+        invocation: Option<Arc<codeterm_plugin::provider_account::InvocationContext>>,
+        nonce: String,
+        thread: Option<String>,
+        cwd: String,
+        config: &Value,
+        state: RuntimeState,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            capacity_retry: Mutex::new(Default::default()),
+            recovery: Default::default(),
+            update_generation: std::sync::atomic::AtomicU64::new(0),
+            update_recovery_available: std::sync::atomic::AtomicBool::new(false),
+            publication_seq: std::sync::atomic::AtomicU64::new(0),
+            publish_commit: TimedMutex::new("publish_commit", (0, 0)),
+            provider,
+            account: TimedMutex::new("session.account", account),
+            invocation: Mutex::new(invocation),
+            adapter: Mutex::new(None),
+            controls_confirmation: Mutex::new(None),
+            control_changes: tokio::sync::watch::channel(()).0,
+            reverted_thread: Mutex::new(None),
+            completions: Mutex::new(Default::default()),
+            context: TimedMutex::new(
+                "session.context",
+                RuntimeContext {
+                    restored_row_ordinal: None,
+                    stream_window: None,
+                    host_mcp: None,
+                    client_bridges: None,
+                    restricted_cli: None,
+                    epoch: 0,
+                    tab_id: tab.into(),
+                    binding_nonce: nonce,
+                    host_owned: crate::agent::DOMIOS_HOST_OWNED_CAPABILITIES,
+                    thread_id: thread,
+                    active_turn_id: None,
+                    settings: super::super::model::settings_from_config(config),
+                    provider_settings: super::super::model::public_provider_settings(config),
+                    cwd,
+                    host_version: codeterm_build_info::version().into(),
+                    claimed_sends: Vec::new(),
+                    active_turns: Vec::new(),
+                    thread_parents: Vec::new(),
+                    pending_request: None,
+                },
+            ),
+            state: TimedMutex::new("session.state", state),
+            cache: Mutex::new(ItemCache::default()),
+            auth: Mutex::new(RuntimeAuthState::Unknown),
+            login: TimedMutex::new("session.login", Default::default()),
+            credential_stamp: Mutex::new(None),
+            thread_loaded: std::sync::atomic::AtomicBool::new(false),
+            stream_progress: tokio::sync::watch::channel(0).0,
+            turn_requests: Mutex::new(HashMap::new()),
+            hook_state: Mutex::new(Value::Null),
+            maps: Mutex::new(super::super::events::RuntimeMaps::default()),
+            bookkeeping: Default::default(),
+            transcript_io: Default::default(),
+            prompts: Mutex::new(HashMap::new()),
+            prompts_cancelled: std::sync::atomic::AtomicBool::new(false),
+            process: ProcessSlot::new(None),
+            gate: tokio::sync::Semaphore::new(1),
+            initialization: super::super::initialize::Initialization::default(),
+            compaction: Mutex::new(Default::default()),
+            abort_note: Mutex::new(None),
+            history_retry: Mutex::new(None),
+            older_history: Default::default(),
+            pending_store_binding: Mutex::new(None),
+        })
+    }
+
     pub(in crate::service) fn has_completed_turn(&self, thread_id: &str, turn_id: &str) -> bool {
         self.completions.lock().contains(thread_id, turn_id)
     }

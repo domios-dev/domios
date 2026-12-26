@@ -433,6 +433,13 @@ fn compaction_deadline_notice_states_waiting_for_running_turn_when_active_turn_s
 
     // Active turn is running (no open tool boundary) AND compaction runs inside it with a short deadline.
     crate::async_runtime::block_on(publish_working(svc, &session, "turn-still-running"));
+    let mut dispatches = svc
+        .pending_delivery_payloads
+        .user_sends
+        .tab(&tab)
+        .dispatch_events
+        .subscribe();
+    let before_dispatch = *dispatches.borrow_and_update();
     subscriber::compaction::begin_compacting_with_deadline(
         svc,
         &session,
@@ -446,7 +453,8 @@ fn compaction_deadline_notice_states_waiting_for_running_turn_when_active_turn_s
         UserDrain::Idle
     ));
 
-    // Wait via control_changes (no sleeps) until the deadline both clears compacting and posts its notice.
+    // Wait via control_changes + dispatch_events (no sleeps) until the deadline clears compacting,
+    // posts its notice, and wakes the user-send owner, then drain that owner before teardown.
     crate::async_runtime::block_on(async {
         let mut changes = session.control_changes.subscribe();
         tokio::time::timeout(Duration::from_secs(2), async {
@@ -460,10 +468,14 @@ fn compaction_deadline_notice_states_waiting_for_running_turn_when_active_turn_s
             {
                 changes.changed().await.unwrap();
             }
+            while *dispatches.borrow_and_update() <= before_dispatch {
+                dispatches.changed().await.unwrap();
+            }
         })
         .await
         .expect("compaction deadline must expire promptly");
     });
+    crate::service::parked_user_delivery::test_support::await_owner_idle(&fixture, &tab);
 
     // Queued message must STILL be held by the running turn (no RPC sent).
     assert_eq!(
