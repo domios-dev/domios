@@ -50,6 +50,7 @@
 }
 
 .ct-chat-live-tail__text {
+  --ct-live-shimmer-band: color-mix(in srgb, var(--ct-fg) 30%, white);
   flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
@@ -58,19 +59,25 @@
   color: var(--ct-muted-fg);
 }
 
-/* Shimmer moves a crisp full-strength foreground band left-to-right across muted text.
+:root[data-ct-theme="light"] .ct-chat-live-tail__text,
+[data-ct-theme="light"] .ct-chat-live-tail__text {
+  --ct-live-shimmer-band: var(--ct-fg);
+}
+
+/* Shimmer moves a crisp full-strength band left-to-right across muted text.
+   300% width with 38%-62% band starts and ends fully outside the text so the loop never jerks.
    steps(30) matches the 12 fps sprite cadence for low CPU/GPU cost. */
 .ct-chat-live-tail__text[data-shimmer="active"] {
   background-image: linear-gradient(
     90deg,
     var(--ct-muted-fg) 0%,
-    var(--ct-muted-fg) 26%,
-    var(--ct-fg) 46%,
-    var(--ct-fg) 54%,
-    var(--ct-muted-fg) 74%,
+    var(--ct-muted-fg) 38%,
+    var(--ct-live-shimmer-band) 48%,
+    var(--ct-live-shimmer-band) 52%,
+    var(--ct-muted-fg) 62%,
     var(--ct-muted-fg) 100%
   );
-  background-size: 240% 100%;
+  background-size: 300% 100%;
   background-position: 100% 0;
   -webkit-background-clip: text;
   background-clip: text;
