@@ -389,30 +389,43 @@ describe("draft restoration helpers", () => {
     expect(persistence.records.get("tab-session-chat:tab-q")).toContain("body of A");
   });
 
-  it("settles an uncertain take-back only on authoritative host proof", () => {
-    const pending = { sendId: "s1", correlationId: "c1" };
+  it("settles an uncertain take-back only on authoritative host proof and ignores stale negative reads", () => {
+    const pending = { sendId: "s1", correlationId: "c1", cancelReadSeq: 5 };
     const cancelled = makeStatus({ send_id: "s1", correlationId: "c1", state: "failed", error: "user_cancelled_queued_send", sequence: 1 });
     const held = makeStatus({ send_id: "s1", correlationId: "c1", state: "held", sequence: 1 });
     const written = makeStatus({ send_id: "s1", correlationId: "c1", state: "written", sequence: 1 });
+    const unconfirmed = makeStatus({ send_id: "s1", correlationId: "c1", state: "submit_unconfirmed", sequence: 1 });
     const delivered = makeStatus({ send_id: "s1", correlationId: "c1", state: "delivered", sequence: 1 });
     const otherFailed = makeStatus({ send_id: "s1", correlationId: "c1", state: "failed", error: "launch_ended_before_write", sequence: 1 });
     const unrelated = makeStatus({ send_id: "s2", correlationId: "c2", state: "failed", error: "user_cancelled_queued_send", sequence: 2 });
 
+    // Live events without a read number count only for positive proof or terminal state (delivered, failed).
     expect(settleUncertainTakeBack(pending, { kind: "status", status: cancelled })).toBe("restore");
     expect(settleUncertainTakeBack(pending, { kind: "status", status: held })).toBe("keep");
-    expect(settleUncertainTakeBack(pending, { kind: "status", status: written })).toBe("drop");
+    expect(settleUncertainTakeBack(pending, { kind: "status", status: written })).toBe("keep");
+    expect(settleUncertainTakeBack(pending, { kind: "status", status: unconfirmed })).toBe("keep");
     expect(settleUncertainTakeBack(pending, { kind: "status", status: delivered })).toBe("drop");
     expect(settleUncertainTakeBack(pending, { kind: "status", status: otherFailed })).toBe("drop");
     expect(settleUncertainTakeBack(pending, { kind: "status", status: unrelated })).toBe("keep");
 
-    expect(settleUncertainTakeBack(pending, { kind: "reconcile_statuses", statuses: [cancelled] })).toBe("restore");
-    expect(settleUncertainTakeBack(pending, { kind: "reconcile_statuses", statuses: [held] })).toBe("drop");
-    expect(settleUncertainTakeBack(pending, { kind: "reconcile_statuses", statuses: [written] })).toBe("drop");
-    expect(settleUncertainTakeBack(pending, { kind: "reconcile_statuses", statuses: [otherFailed] })).toBe("drop");
-    expect(settleUncertainTakeBack(pending, { kind: "reconcile_statuses", statuses: [unrelated] })).toBe("drop");
+    // Reads started before or at cancelReadSeq ignore negative evidence but still honor positive proof.
+    expect(settleUncertainTakeBack(pending, { kind: "reconcile_statuses", statuses: [cancelled], readSeq: 4 })).toBe("restore");
+    expect(settleUncertainTakeBack(pending, { kind: "reconcile_statuses", statuses: [held], readSeq: 5 })).toBe("keep");
+    expect(settleUncertainTakeBack(pending, { kind: "reconcile_statuses", statuses: [delivered], readSeq: 5 })).toBe("keep");
+    expect(settleUncertainTakeBack(pending, { kind: "reconcile_statuses", statuses: [unrelated], readSeq: 4 })).toBe("keep");
 
-    expect(settleUncertainTakeBack(pending, { kind: "queue", queue: { items: [makeQueueItem("s1", "c1")], claimed: [], edits: [] } })).toBe("drop");
-    expect(settleUncertainTakeBack(pending, { kind: "queue", queue: { items: [], claimed: ["s1"], edits: [] } })).toBe("drop");
-    expect(settleUncertainTakeBack(pending, { kind: "queue", queue: { items: [], claimed: [], edits: [] } })).toBe("keep");
+    // Reads started after cancelReadSeq settle both positive and negative outcomes.
+    expect(settleUncertainTakeBack(pending, { kind: "reconcile_statuses", statuses: [cancelled], readSeq: 6 })).toBe("restore");
+    expect(settleUncertainTakeBack(pending, { kind: "reconcile_statuses", statuses: [held], readSeq: 6 })).toBe("drop");
+    expect(settleUncertainTakeBack(pending, { kind: "reconcile_statuses", statuses: [written], readSeq: 6 })).toBe("drop");
+    expect(settleUncertainTakeBack(pending, { kind: "reconcile_statuses", statuses: [otherFailed], readSeq: 6 })).toBe("drop");
+    expect(settleUncertainTakeBack(pending, { kind: "reconcile_statuses", statuses: [unrelated], readSeq: 6 })).toBe("drop");
+
+    // Stale queue reads are ignored; fresh queue reads drop if still queued or claimed.
+    expect(settleUncertainTakeBack(pending, { kind: "queue", queue: { items: [makeQueueItem("s1", "c1")], claimed: [], edits: [] }, readSeq: 5 })).toBe("keep");
+    expect(settleUncertainTakeBack(pending, { kind: "queue", queue: { items: [], claimed: ["s1"], edits: [] }, readSeq: 4 })).toBe("keep");
+    expect(settleUncertainTakeBack(pending, { kind: "queue", queue: { items: [makeQueueItem("s1", "c1")], claimed: [], edits: [] }, readSeq: 6 })).toBe("drop");
+    expect(settleUncertainTakeBack(pending, { kind: "queue", queue: { items: [], claimed: ["s1"], edits: [] }, readSeq: 6 })).toBe("drop");
+    expect(settleUncertainTakeBack(pending, { kind: "queue", queue: { items: [], claimed: [], edits: [] }, readSeq: 6 })).toBe("keep");
   });
 });

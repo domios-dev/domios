@@ -2,7 +2,7 @@ import { useContext, useEffect, useLayoutEffect, useRef, type KeyboardEvent, typ
 import { useLatestCallback } from "../../hooks/useLatestCallback";
 import { DraftPersistenceContext } from "../../lib/usePersistentDraft";
 import { changeComposerSendQueue, refreshComposerSendQueue } from "./chatSendStatus";
-import { readChatSends, readComposerQueue, readHostChatSendStatuses } from "./chatSendStore";
+import { currentHostReadSeq, readChatSends, readComposerQueue, readHostChatSendStatuses } from "./chatSendStore";
 import type { CapsuleRegistry } from "./composerCapsules";
 import type { QueuedSendItem } from "./composerQueueModel";
 import { withReplyMarker, type ComposerReply } from "./composerReply";
@@ -180,6 +180,7 @@ export function useComposerQueueTakeBack(options: UseComposerQueueTakeBackOption
       return { latestSend, trackedMap, restored: reconstructRestoredDraft(latestSend, tracked) };
     };
 
+    const cancelReadSeq = currentHostReadSeq();
     let outcome;
     try {
       outcome = await changeComposerSendQueue(requestTabId, {
@@ -195,6 +196,7 @@ export function useComposerQueueTakeBack(options: UseComposerQueueTakeBackOption
         sendId: item.sendId,
         correlationId: item.correlationId,
         version: item.version,
+        cancelReadSeq,
         draft: restored,
       }, persistence);
       return;

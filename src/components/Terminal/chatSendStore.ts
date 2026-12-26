@@ -47,8 +47,8 @@ export interface ChatSendSnapshot {
 }
 export type HostSendEvidence =
   | { kind: "status"; status: ChatSendStatus }
-  | { kind: "reconcile_statuses"; statuses: readonly ChatSendStatus[] }
-  | { kind: "queue"; queue: ComposerSendQueue };
+  | { kind: "reconcile_statuses"; statuses: readonly ChatSendStatus[]; readSeq?: number }
+  | { kind: "queue"; queue: ComposerSendQueue; readSeq?: number };
 
 /** The ledger stays in memory for synchronous React reads; IndexedDB is record persistence only. */
 const sendsByTab = new Map<string, readonly DeliverySend[]>();
@@ -68,6 +68,7 @@ const dismissalRevisionByTab = new Map<string, number>();
 const prewriteAuthRefusalListeners = new Map<string, Set<(status: ChatSendStatus) => void>>();
 const hostEvidenceListeners = new Map<string, Set<(evidence: HostSendEvidence) => void>>();
 const memoryResetListeners = new Set<() => void>();
+let hostReadSeq = 0;
 const deleting = new Set<string>();
 const deletionKey = (tabId: string, id: string) => JSON.stringify([tabId, id]);
 const repository = createChatSendRepository();
@@ -487,12 +488,12 @@ export function readComposerQueue(tabId: string): ComposerSendQueue {
   return queuesByTab.get(tabId) ?? EMPTY_QUEUE;
 }
 
-export function observeComposerQueue(tabId: string, queue: ComposerSendQueue): void {
+export function observeComposerQueue(tabId: string, queue: ComposerSendQueue, readSeq?: number): void {
   if (!sameComposerQueue(queuesByTab.get(tabId) ?? EMPTY_QUEUE, queue)) queuesByTab.set(tabId, queue);
   const edits = new Map(queue.edits.map(edit => [edit.correlationId, edit]));
   updateQueueEdits(tabId, edits);
   notifyIfLoadedSnapshotChanged(tabId);
-  notifyHostSendEvidence(tabId, { kind: "queue", queue });
+  notifyHostSendEvidence(tabId, { kind: "queue", queue, readSeq });
 }
 
 export function observeComposerQueueEdit(tabId: string, edit: QueuedSendEdit): void {
@@ -539,6 +540,15 @@ export function subscribePrewriteAuthRefusal(
 
 function notifyPrewriteAuthRefusal(tabId: string, status: ChatSendStatus): void {
   for (const listener of prewriteAuthRefusalListeners.get(tabId) ?? []) listener(status);
+}
+
+export function nextHostReadSeq(): number {
+  hostReadSeq += 1;
+  return hostReadSeq;
+}
+
+export function currentHostReadSeq(): number {
+  return hostReadSeq;
 }
 
 export function subscribeHostSendEvidence(
@@ -684,7 +694,7 @@ export function recordChatSendAdmissionFailure(tabId: string, correlationId: str
 
 export function reconcileDeliveryStatuses(
   tabId: string, statuses: readonly ChatSendStatus[], requested?: readonly DeliverySend[],
-  requestedHost = readHostChatSendStatuses(tabId),
+  requestedHost = readHostChatSendStatuses(tabId), readSeq?: number,
 ): void {
   for (const status of statuses) {
     if (status.system_send && status.correlationId) observeDeliveryStatus(status);
@@ -715,7 +725,7 @@ export function reconcileDeliveryStatuses(
     hostStatusesByTab.set(tabId, reconciled);
   }
   notifyIfLoadedSnapshotChanged(tabId);
-  notifyHostSendEvidence(tabId, { kind: "reconcile_statuses", statuses });
+  notifyHostSendEvidence(tabId, { kind: "reconcile_statuses", statuses, readSeq });
 }
 
 export function beginChatSendRetry(
@@ -831,6 +841,7 @@ export function forgetChatSendsInMemory(): void {
   dismissalMarkersByTab.clear();
   dismissalLookupByTab.clear();
   dismissalRevisionByTab.clear();
+  hostReadSeq = 0;
   for (const listener of [...memoryResetListeners]) listener();
   for (const set of listeners.values()) for (const listener of set) listener();
 }

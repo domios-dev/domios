@@ -347,6 +347,7 @@ export interface UncertainTakeBack {
   sendId: string;
   correlationId: string;
   version: number;
+  cancelReadSeq: number;
   draft: RestoredQueuedDraft;
 }
 
@@ -358,18 +359,21 @@ function statusMatchesTakeBack(status: ChatSendStatus, pending: Pick<UncertainTa
 }
 
 export function settleUncertainTakeBack(
-  pending: Pick<UncertainTakeBack, "sendId" | "correlationId">,
+  pending: Pick<UncertainTakeBack, "sendId" | "correlationId" | "cancelReadSeq">,
   evidence: HostSendEvidence,
 ): UncertainTakeBackResolution {
   if (evidence.kind === "status") {
     if (!statusMatchesTakeBack(evidence.status, pending)) return "keep";
     if (isCancelledStatus(evidence.status)) return "restore";
-    return evidence.status.state === "held" ? "keep" : "drop";
+    return evidence.status.state === "delivered" || evidence.status.state === "failed" ? "drop" : "keep";
   }
   if (evidence.kind === "reconcile_statuses") {
     const match = evidence.statuses.find((status) => statusMatchesTakeBack(status, pending));
-    return match && isCancelledStatus(match) ? "restore" : "drop";
+    if (match && isCancelledStatus(match)) return "restore";
+    if (evidence.readSeq === undefined || evidence.readSeq <= pending.cancelReadSeq) return "keep";
+    return "drop";
   }
+  if (evidence.readSeq === undefined || evidence.readSeq <= pending.cancelReadSeq) return "keep";
   const stillQueued = evidence.queue.items.some(
     (item) => item.sendId === pending.sendId || item.correlationId === pending.correlationId,
   );

@@ -32,7 +32,7 @@ export {
 import { needsAdmissionEvidence, type AdmissionEvidence } from "./chatDeliveryModel";
 import { EVENT_STREAM_READY } from "../../lib/eventStreamReady";
 import { onResync } from "../../lib/resync";
-import { observeComposerQueue, observeComposerQueueCancelled, observeComposerQueueEdit, readHostChatSendStatuses } from "./chatSendStore";
+import { nextHostReadSeq, observeComposerQueue, observeComposerQueueCancelled, observeComposerQueueEdit, readHostChatSendStatuses } from "./chatSendStore";
 import { EMPTY_QUEUE, type ComposerSendQueue, type QueuedSendAction, type QueuedSendOutcome } from "./composerQueueModel";
 
 const activeAdmissions = new Set<string>();
@@ -174,6 +174,7 @@ export function reconcilePeerChatSends(peerId: string): void {
 }
 
 async function reconcileReadyChatMessages(tabId: string): Promise<ChatSendStatus[]> {
+  const readSeq = nextHostReadSeq();
   const requested = readChatSends(tabId);
   const requestedHost = readHostChatSendStatuses(tabId);
   const statusesRead = invoke<ChatSendStatus[]>("chat_send_status", { tabId });
@@ -192,8 +193,8 @@ async function reconcileReadyChatMessages(tabId: string): Promise<ChatSendStatus
       })
     : [];
   if (Array.isArray(dismissals)) for (const receipt of dismissals) if (receipt.send?.id) observeChatSendDismissal(tabId, receipt);
-  reconcileDeliveryStatuses(tabId, statuses, requested, requestedHost);
-  observeComposerQueue(tabId, Array.isArray(queue?.items) && Array.isArray(queue?.claimed) && Array.isArray(queue?.edits) ? queue : EMPTY_QUEUE);
+  reconcileDeliveryStatuses(tabId, statuses, requested, requestedHost, readSeq);
+  observeComposerQueue(tabId, Array.isArray(queue?.items) && Array.isArray(queue?.claimed) && Array.isArray(queue?.edits) ? queue : EMPTY_QUEUE, readSeq);
   const unresolved = readChatSends(tabId).filter((send) =>
     needsAdmissionEvidence(send, Boolean(send.correlationId) && ownsAdmission(tabId, send.correlationId!)));
   if (unresolved.length > 0) {
@@ -214,11 +215,12 @@ async function reconcileReadyChatMessages(tabId: string): Promise<ChatSendStatus
 }
 
 export async function refreshComposerSendQueue(tabId: string): Promise<ComposerSendQueue> {
+  const readSeq = nextHostReadSeq();
   const queue = await invoke<ComposerSendQueue>("chat_send_queue", { tabId });
   const normalized = Array.isArray(queue?.items) && Array.isArray(queue?.claimed) && Array.isArray(queue?.edits)
     ? queue
     : EMPTY_QUEUE;
-  observeComposerQueue(tabId, normalized);
+  observeComposerQueue(tabId, normalized, readSeq);
   return normalized;
 }
 

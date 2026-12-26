@@ -12,7 +12,7 @@ import { MuxStateStoreContext } from "../../store/multiplexer/context";
 import type { ExtendedState } from "../../store/multiplexer/tree";
 import type { Tab } from "../../lib/types";
 import { ChatComposer } from "./ChatComposer";
-import { reconcileTrackedChatMessages, type ChatSendStatus } from "./chatSendStatus";
+import { reconcileTrackedChatMessages, refreshComposerSendQueue, type ChatSendStatus } from "./chatSendStatus";
 import {
   __setChatSendRepositoryForTest,
   addChatSend,
@@ -860,4 +860,124 @@ it("restores into the originating tab's draft when answer is lost, tab is switch
   expect(chat.editor.value).toContain("lost across tab switch");
   expect(chat.editor.value).toContain("image");
   expect(chat.host.querySelector('[data-testid="reply-quote"]')).not.toBeNull();
+});
+
+it("ignores a reconcile started before cancel that resolves after parking with A held, then restores once when the next reconcile proves cancelled", async () => {
+  const item: QueuedSendItem = { sendId: "host-sr-1", correlationId: "corr-sr-1", version: 0, preview: "stale reconcile text" };
+  const held: ChatSendStatus = {
+    send_id: "host-sr-1", tab_id: "tab-stale-reconcile", correlationId: "corr-sr-1", state: "held",
+    pending_reason: "held_active_turn", ledger_id: "ledger-1", sequence: 1, retained_from: 1, error: null,
+  };
+  let statusReadCount = 0;
+  let finishStaleStatus!: (statuses: ChatSendStatus[]) => void;
+  let finishFreshStatus!: (statuses: ChatSendStatus[]) => void;
+  let finishStaleQueue!: (queue: ComposerSendQueue) => void;
+  const chat = await mountComposer({
+    tabId: "tab-stale-reconcile",
+    initialQueueItems: [item],
+    onStatusesRead: () => {
+      statusReadCount += 1;
+      if (statusReadCount === 1) return new Promise<ChatSendStatus[]>((resolve) => { finishStaleStatus = resolve; });
+      return new Promise<ChatSendStatus[]>((resolve) => { finishFreshStatus = resolve; });
+    },
+    onQueueRead: () => {
+      if (statusReadCount === 1) return new Promise<ComposerSendQueue>((resolve) => { finishStaleQueue = resolve; });
+      return { items: [], claimed: [], edits: [] };
+    },
+    onQueueChange: async () => { throw new Error("response lost"); },
+  });
+  addChatSend("tab-stale-reconcile", { id: "corr-sr-1", correlationId: "corr-sr-1", content: "stale reconcile text", sentAtMs: 100, status: held });
+  observeDeliveryStatus(held);
+
+  // Start reconcile #1 BEFORE ArrowUp so its readSeq predates the cancel attempt.
+  const reconcilePromise = reconcileTrackedChatMessages("tab-stale-reconcile");
+  await flush();
+  expect(statusReadCount).toBe(1);
+
+  await chat.key("ArrowUp");
+  await flush();
+  expect(chat.cancelCalls).toHaveLength(1);
+  expect(chat.editor.value).toBe("");
+
+  // Stale reconcile #1 resolves with A still held and queued -> must not drop the parked take-back.
+  await act(async () => {
+    finishStaleStatus([held]);
+    finishStaleQueue({ items: [item], claimed: [], edits: [] });
+  });
+  await flush();
+  expect(statusReadCount).toBe(2);
+  expect(chat.editor.value).toBe("");
+
+  // Operation stays open, so another Up does nothing.
+  await chat.key("ArrowUp");
+  await flush();
+  expect(chat.cancelCalls).toHaveLength(1);
+
+  // Post-cancel reconcile #2 proves user_cancelled_queued_send -> restores once.
+  const cancelledStatus: ChatSendStatus = { ...held, state: "failed", error: "user_cancelled_queued_send" };
+  await act(async () => { finishFreshStatus([cancelledStatus]); });
+  await act(async () => { await reconcilePromise; });
+  await flush();
+  expect(chat.editor.value).toBe("stale reconcile text");
+  expect(readChatSends("tab-stale-reconcile")[0]?.dismissed).toBe(true);
+
+  await act(async () => { observeDeliveryStatus(cancelledStatus); });
+  await flush();
+  expect(chat.editor.value).toBe("stale reconcile text");
+});
+
+it("ignores a stale queue read started before cancel that resolves after parking with A still queued, then restores once on reconnect", async () => {
+  const item: QueuedSendItem = { sendId: "host-sq-1", correlationId: "corr-sq-1", version: 0, preview: "stale queue text" };
+  const held: ChatSendStatus = {
+    send_id: "host-sq-1", tab_id: "tab-stale-queue", correlationId: "corr-sq-1", state: "held",
+    pending_reason: "held_active_turn", ledger_id: "ledger-1", sequence: 1, retained_from: 1, error: null,
+  };
+  let online = false;
+  let queueReadCount = 0;
+  let finishStaleQueue!: (queue: ComposerSendQueue) => void;
+  const chat = await mountComposer({
+    tabId: "tab-stale-queue",
+    initialQueueItems: [item],
+    onQueueRead: () => {
+      queueReadCount += 1;
+      if (queueReadCount === 1) return new Promise<ComposerSendQueue>((resolve) => { finishStaleQueue = resolve; });
+      return { items: [], claimed: [], edits: [] };
+    },
+    onStatusesRead: () => {
+      if (!online) throw new Error("connection lost");
+      return [{ ...held, state: "failed", error: "user_cancelled_queued_send" }];
+    },
+    onQueueChange: async () => { throw new Error("response lost"); },
+  });
+  addChatSend("tab-stale-queue", { id: "corr-sq-1", correlationId: "corr-sq-1", content: "stale queue text", sentAtMs: 100, status: held });
+  observeDeliveryStatus(held);
+
+  // Start a queue read BEFORE ArrowUp so its readSeq predates the cancel attempt.
+  const staleQueuePromise = refreshComposerSendQueue("tab-stale-queue");
+  await flush();
+  expect(queueReadCount).toBe(1);
+
+  await chat.key("ArrowUp");
+  await flush();
+  expect(chat.cancelCalls).toHaveLength(1);
+  expect(chat.editor.value).toBe("");
+
+  // Stale queue read resolves with A still queued -> must not drop the parked take-back.
+  await act(async () => {
+    finishStaleQueue({ items: [item], claimed: [], edits: [] });
+    await staleQueuePromise;
+  });
+  await flush();
+  expect(chat.editor.value).toBe("");
+
+  await chat.key("ArrowUp");
+  await flush();
+  expect(chat.cancelCalls).toHaveLength(1);
+
+  // Reconnect proves user_cancelled_queued_send -> restores once.
+  online = true;
+  await act(async () => { await reconcileTrackedChatMessages("tab-stale-queue"); });
+  await flush();
+  expect(chat.editor.value).toBe("stale queue text");
+  expect(readChatSends("tab-stale-queue")[0]?.dismissed).toBe(true);
 });
