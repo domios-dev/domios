@@ -8,6 +8,7 @@ import {
   projectChatTurnTail,
   stabilizeChatTurnTail,
   type ChatTurnTailCalmState,
+  type ChatTurnTailCandidate,
   type ChatTurnTailRow,
   type ChatTurnTailView,
 } from "./chatTurnTailModel";
@@ -44,6 +45,39 @@ export interface ChatTurnTailProviderProps {
   children: ReactNode;
 }
 
+/** Stabilizes a projected candidate, resetting calm holds when a hidden tab becomes active again. */
+export function useStabilizedChatTurnTail(
+  candidate: ChatTurnTailCandidate | null,
+  active: boolean,
+): ChatTurnTailView | null {
+  const [, setTick] = useState(0);
+  const calmRef = useRef<ChatTurnTailCalmState | null>(null);
+  const stableViewRef = useRef<ChatTurnTailView | null>(null);
+  const wasActiveRef = useRef(active);
+
+  if (!wasActiveRef.current && active) {
+    calmRef.current = null;
+  }
+  wasActiveRef.current = active;
+
+  const nowMs = Date.now();
+  const settled = stabilizeChatTurnTail(calmRef.current, candidate, nowMs);
+  calmRef.current = settled.state;
+  if (!sameView(stableViewRef.current, settled.shown)) {
+    stableViewRef.current = settled.shown;
+  }
+  const view = stableViewRef.current;
+
+  useEffect(() => {
+    if (!active || !Number.isFinite(settled.nextChangeAt)) return;
+    const delay = Math.max(0, settled.nextChangeAt - Date.now()) + 1;
+    const timer = window.setTimeout(() => setTick((count) => count + 1), delay);
+    return () => window.clearTimeout(timer);
+  }, [active, settled.nextChangeAt, candidate]);
+
+  return view;
+}
+
 const ChatTurnTailInner = memo(function ChatTurnTailInner({
   sessionKey,
   active = true,
@@ -59,7 +93,6 @@ const ChatTurnTailInner = memo(function ChatTurnTailInner({
   children,
 }: Omit<ChatTurnTailProviderProps, "tabId">) {
   const { items: backgroundWorkItems } = useComposerBackgroundWorkStatus();
-  const [, setTick] = useState(0);
 
   const sendingTurnStart = useMemo(
     () => deliverySends.some((send) => {
@@ -95,24 +128,7 @@ const ChatTurnTailInner = memo(function ChatTurnTailInner({
     [activity, surfaceReady, sendingTurnStart, rows, allMessages, streamingId, runtimeState, backgroundWorkItems, queuedSet, sessionKey],
   );
 
-  const calmRef = useRef<ChatTurnTailCalmState | null>(null);
-  const stableViewRef = useRef<ChatTurnTailView | null>(null);
-
-  const nowMs = Date.now();
-  const settled = stabilizeChatTurnTail(calmRef.current, candidate, nowMs);
-  calmRef.current = settled.state;
-  if (!sameView(stableViewRef.current, settled.shown)) {
-    stableViewRef.current = settled.shown;
-  }
-  const view = stableViewRef.current;
-
-  useEffect(() => {
-    if (!active || !Number.isFinite(settled.nextChangeAt)) return;
-    const delay = Math.max(0, settled.nextChangeAt - Date.now()) + 1;
-    const timer = window.setTimeout(() => setTick((count) => count + 1), delay);
-    return () => window.clearTimeout(timer);
-  }, [active, settled.nextChangeAt, candidate]);
-
+  const view = useStabilizedChatTurnTail(candidate, active);
   return <ChatTurnTailContext.Provider value={view}>{children}</ChatTurnTailContext.Provider>;
 });
 
