@@ -1,0 +1,579 @@
+import type { NormalizedChatMessage, TimelineItem } from "@codeterm/chat-core";
+import { t } from "../../i18n";
+import type { AgentRuntimeState } from "../../lib/agentRuntimeState";
+import type { TabActivity } from "../../lib/tabActivity";
+import { formatDuration } from "../../lib/timeLabels";
+import { formatLiveTurnToolLabel } from "./chatLiveTailLabel";
+import { CHAT_TOOL_SHOW_DELAY_MS } from "./chatTranscriptActivity";
+import { backgroundOwnsTool, type ComposerBackgroundWorkItem } from "./composerBackgroundWorkModel";
+
+/** Running calls are named only after this delay, matching the tool card reveal threshold. */
+export const LIVE_TURN_CALL_DELAY_MS = CHAT_TOOL_SHOW_DELAY_MS;
+/** Once a named state appears, keep it visible at least this long before swapping or falling back. */
+export const LIVE_TURN_MIN_HOLD_MS = 700;
+/** Show turn elapsed time once the turn has run at least this long. */
+export const LIVE_TURN_TIME_DELAY_MS = 3_000;
+/** Screen readers announce kind changes at most once per window, never on elapsed ticks. */
+export const LIVE_TURN_SR_THROTTLE_MS = 10_000;
+
+export type ChatTurnTailKind =
+  | "sending"
+  | "starting"
+  | "compacting"
+  | "retry"
+  | "tool"
+  | "subagents"
+  | "streaming"
+  | "thought"
+  | "thinking";
+
+export interface ChatTurnTailRow {
+  msg: NormalizedChatMessage;
+  item?: TimelineItem;
+}
+
+export interface ChatTurnTailInput {
+  /** Authoritative tab activity (post stop-settlement). */
+  activity: Pick<TabActivity, "kind" | "phase" | "label" | "genericWork" | "active">;
+  /** False while loading, in setup/attach error, or remote-blocked. */
+  surfaceReady: boolean;
+  /** True between pressing Send and the turn flipping to working (or starting first). */
+  sendingTurnStart?: boolean;
+  /** Visible transcript rows (after projectVisibleChatTools). */
+  rows: readonly ChatTurnTailRow[];
+  /** Un-delayed session messages so fast running tools and sub-agents are visible immediately. */
+  allMessages?: readonly NormalizedChatMessage[];
+  /** Currently streaming tail row id (from streamingMessageId). */
+  streamingId?: string | null;
+  /** Runtime state for active_turn_started_at_ms and degraded/unloaded guard. */
+  runtimeState?: Pick<AgentRuntimeState, "state" | "active_turn_started_at_ms"> | null;
+  /** Detached background work items — never treated as the foreground turn action. */
+  backgroundWorkItems?: readonly ComposerBackgroundWorkItem[];
+  /** Queued (not-yet-delivered) user row ids at the tail, excluded from the current turn boundary. */
+  queuedRowIds?: ReadonlySet<string>;
+}
+
+export interface ChatTurnTailCandidate {
+  kind: ChatTurnTailKind;
+  /** Text rendered in the live line (verb-only when the running card sits at the tail). */
+  text: string;
+  /** Full text for the scrolled-up pill, tooltip, and accessible name. */
+  fullText: string;
+  shimmer: boolean;
+  tone: "muted" | "warning";
+  /** Authoritative turn start timestamp (`active_turn_started_at_ms`), or null when unknown/hidden. */
+  startedAtMs: number | null;
+  /** Non-null only when a running tool card is buried above a later assistant row. */
+  revealMessageId: string | null;
+  /** Stable key for the running call (used by the 750 ms naming delay). */
+  callId?: string;
+  /** Call start timestamp when known, so restored mid-call rows name immediately. */
+  callStartedAtMs?: number;
+}
+
+export interface ChatTurnTailView {
+  kind: ChatTurnTailKind;
+  text: string;
+  fullText: string;
+  shimmer: boolean;
+  tone: "muted" | "warning";
+  startedAtMs: number | null;
+  revealMessageId: string | null;
+  /** Screen-reader announcement string (updated only on throttled kind/identity changes). */
+  srText: string;
+}
+
+export interface ChatTurnTailCalmState {
+  shown: ChatTurnTailCandidate;
+  shownAtMs: number;
+  namedHoldUntilMs: number;
+  /** Set when a named state drops back to generic thinking, holding the last label across short inter-call gaps. */
+  fallbackAtMs?: number;
+  pendingCall?: { id: string; observedAtMs: number };
+  srText: string;
+  srAnnouncedKind: ChatTurnTailKind;
+  srAnnouncedAtMs: number;
+}
+
+export interface ProviderRetryInfo {
+  attempt?: number;
+  reason?: string;
+}
+
+const RETRY_PATTERN = /^retrying(?:\s*\(attempt\s+(\d+)\))?(?:\s*:\s*(.+))?$/i;
+
+function validTime(value: number | null | undefined): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
+/** Strips lightweight markdown from the first non-empty line of a thought, keeping verbatim text. */
+export function plainThoughtHeadline(text: string): string {
+  const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  for (const raw of lines) {
+    const cleaned = raw
+      .replace(/^#{1,6}\s+/, "")
+      .replace(/^>\s*/, "")
+      .replace(/^(?:[-*+]|\d+[.)])\s+/, "")
+      .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+      .replace(/`([^`]+)`/g, "$1")
+      .replace(/\*\*([^*]+)\*\*/g, "$1")
+      .replace(/__([^_]+)__/g, "$1")
+      .replace(/\*([^*]+)\*/g, "$1")
+      .replace(/(^|[\s(])_([^_]+)_(?=[\s).,!?:;]|$)/g, "$1$2")
+      .replace(/~~([^~]+)~~/g, "$1")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (cleaned) return cleaned;
+  }
+  return "";
+}
+
+/** Parses a provider retry status line such as "Retrying (attempt 1): Free usage exceeded". */
+export function parseProviderRetry(statusLine: string | null | undefined): ProviderRetryInfo | null {
+  if (!statusLine) return null;
+  const trimmed = statusLine.trim();
+  if (!trimmed) return null;
+  const match = RETRY_PATTERN.exec(trimmed);
+  if (!match) return null;
+  const attempt = match[1] ? Number.parseInt(match[1], 10) : undefined;
+  const reason = match[2]?.trim() || undefined;
+  return {
+    ...(attempt !== undefined && Number.isFinite(attempt) ? { attempt } : {}),
+    ...(reason ? { reason } : {}),
+  };
+}
+
+function formatRetryText(retry: ProviderRetryInfo): string {
+  if (retry.attempt !== undefined && retry.reason) {
+    return t("Retry {n}: {reason}@@live", { n: retry.attempt, reason: retry.reason });
+  }
+  if (retry.attempt !== undefined) {
+    return t("Retry {n}@@live", { n: retry.attempt });
+  }
+  if (retry.reason) {
+    return t("Retrying: {reason}@@live", { reason: retry.reason });
+  }
+  return t("Retrying@@live");
+}
+
+function thinkingFallback(startedAtMs: number | null): ChatTurnTailCandidate {
+  const text = t("Thinking@@live");
+  return { kind: "thinking", text, fullText: text, shimmer: true, tone: "muted", startedAtMs, revealMessageId: null };
+}
+
+function turnStartTimestamp(runtimeState: ChatTurnTailInput["runtimeState"]): number | null {
+  if (runtimeState?.state !== "loaded") return null;
+  return validTime(runtimeState.active_turn_started_at_ms) ? runtimeState.active_turn_started_at_ms : null;
+}
+
+/** Index of the first row belonging to the current turn (after the latest delivered user row). */
+function currentTurnStartIndex<T>(
+  list: readonly T[],
+  getMsg: (entry: T) => NormalizedChatMessage,
+  queuedRowIds?: ReadonlySet<string>,
+): { start: number; end: number } {
+  let end = list.length;
+  while (end > 0 && queuedRowIds?.has(getMsg(list[end - 1]).id)) {
+    end -= 1;
+  }
+  for (let index = end - 1; index >= 0; index -= 1) {
+    const msg = getMsg(list[index]);
+    if (msg.type === "user" && !queuedRowIds?.has(msg.id)) {
+      return { start: index + 1, end };
+    }
+  }
+  return { start: 0, end };
+}
+
+function isAgentOnlyTool(message: NormalizedChatMessage): boolean {
+  return message.toolKind === "agent";
+}
+
+function isRunningForegroundCall(
+  message: NormalizedChatMessage,
+  backgroundWorkItems: readonly ComposerBackgroundWorkItem[],
+): boolean {
+  return message.type === "tool_call"
+    && message.toolStatus === "running"
+    && !isAgentOnlyTool(message)
+    && !backgroundOwnsTool(message, backgroundWorkItems);
+}
+
+interface RunningCallMatch {
+  message: NormalizedChatMessage;
+  rowId: string | null;
+  rowIndex: number;
+  buried: boolean;
+  atTail: boolean;
+  extraCount: number;
+}
+
+function findRunningForegroundCall(
+  rows: readonly ChatTurnTailRow[],
+  rowRange: { start: number; end: number },
+  allMessages: readonly NormalizedChatMessage[] | undefined,
+  queuedRowIds: ReadonlySet<string> | undefined,
+  backgroundWorkItems: readonly ComposerBackgroundWorkItem[],
+): RunningCallMatch | null {
+  const seenIds = new Set<string>();
+  const matches: Array<{ message: NormalizedChatMessage; rowId: string | null; rowIndex: number }> = [];
+
+  for (let index = rowRange.end - 1; index >= rowRange.start; index -= 1) {
+    const { msg, item } = rows[index];
+    if (item?.kind === "tool") {
+      const { event } = item;
+      const members = event.toolRun?.members ?? event.editRun ?? event.commandBatch ?? event.stream?.members ?? [event];
+      for (let memberIndex = members.length - 1; memberIndex >= 0; memberIndex -= 1) {
+        const member = members[memberIndex];
+        if (member.status !== "pending" || !isRunningForegroundCall(member.message, backgroundWorkItems)) continue;
+        if (seenIds.has(member.message.id)) continue;
+        seenIds.add(member.message.id);
+        matches.push({ message: member.message, rowId: msg.id, rowIndex: index });
+      }
+    } else if (isRunningForegroundCall(msg, backgroundWorkItems)) {
+      if (!seenIds.has(msg.id)) {
+        seenIds.add(msg.id);
+        matches.push({ message: msg, rowId: msg.id, rowIndex: index });
+      }
+    }
+  }
+
+  if (allMessages && allMessages.length > 0) {
+    const msgRange = currentTurnStartIndex(allMessages, (entry) => entry, queuedRowIds);
+    for (let index = msgRange.end - 1; index >= msgRange.start; index -= 1) {
+      const message = allMessages[index];
+      if (!isRunningForegroundCall(message, backgroundWorkItems) || seenIds.has(message.id)) continue;
+      seenIds.add(message.id);
+      // Fast running call (< 750 ms) not yet mounted in visible rows: prepend as newest if newer than row matches.
+      matches.unshift({ message, rowId: null, rowIndex: -1 });
+    }
+  }
+
+  if (matches.length === 0) return null;
+  const newest = matches[0];
+  let buried = false;
+  if (newest.rowIndex >= 0) {
+    for (let later = newest.rowIndex + 1; later < rowRange.end; later += 1) {
+      if (rows[later].msg.type === "assistant") {
+        buried = true;
+        break;
+      }
+    }
+  }
+  const atTail = newest.rowIndex >= 0 && newest.rowIndex === rowRange.end - 1;
+  return {
+    message: newest.message,
+    rowId: newest.rowId,
+    rowIndex: newest.rowIndex,
+    buried,
+    atTail,
+    extraCount: matches.length - 1,
+  };
+}
+
+function countRunningForegroundSubagents(
+  rows: readonly ChatTurnTailRow[],
+  rowRange: { start: number; end: number },
+  allMessages: readonly NormalizedChatMessage[] | undefined,
+  queuedRowIds: ReadonlySet<string> | undefined,
+  backgroundWorkItems: readonly ComposerBackgroundWorkItem[],
+): number {
+  const activeKeys = new Set<string>();
+  const bgSubagentIds = new Set(
+    backgroundWorkItems.filter((item) => item.kind === "agent").flatMap((item) => [item.id, item.rawId, item.sourceItemId].filter((v): v is string => Boolean(v))),
+  );
+  for (let index = rowRange.start; index < rowRange.end; index += 1) {
+    const { item } = rows[index];
+    if (item?.kind !== "tool" || !item.event.agents) continue;
+    for (const agent of item.event.agents.agents) {
+      if (agent.state !== "started" && agent.state !== "running") continue;
+      const key = agent.id ?? agent.callId ?? agent.key;
+      if (bgSubagentIds.has(key) || (agent.callId && bgSubagentIds.has(agent.callId))) continue;
+      activeKeys.add(key);
+    }
+  }
+  if (activeKeys.size > 0) return activeKeys.size;
+  if (allMessages) {
+    const msgRange = currentTurnStartIndex(allMessages, (entry) => entry, queuedRowIds);
+    for (let index = msgRange.start; index < msgRange.end; index += 1) {
+      const message = allMessages[index];
+      if (message.type !== "tool_call" || message.toolKind !== "agent" || message.toolStatus !== "running") continue;
+      if (backgroundOwnsTool(message, backgroundWorkItems)) continue;
+      activeKeys.add(message.toolId ?? message.id);
+    }
+  }
+  return activeKeys.size;
+}
+
+function findLeadingThought(
+  rows: readonly ChatTurnTailRow[],
+  rowRange: { start: number; end: number },
+  streamingId: string | null | undefined,
+): { headline: string; atTailStreaming: boolean } | null {
+  const tail = rowRange.end > rowRange.start ? rows[rowRange.end - 1] : null;
+  for (let index = rowRange.end - 1; index >= rowRange.start; index -= 1) {
+    const { msg } = rows[index];
+    // Once an assistant reply or a settled tool call appeared after a thought, that thought belongs to an earlier step.
+    if (msg.type === "assistant") return null;
+    if (msg.type === "tool_call" && msg.toolStatus !== "running") return null;
+    if (msg.type === "thinking") {
+      const headline = plainThoughtHeadline(msg.content);
+      if (!headline) continue;
+      const atTailStreaming = tail !== null && tail.msg.id === msg.id && streamingId === msg.id;
+      return { headline, atTailStreaming };
+    }
+  }
+  return null;
+}
+
+/**
+ * Pure projection of the single live turn status line at the end of a chat transcript.
+ * Returns null whenever no turn is actively running (question, approval, stopped, failed, asleep, idle/background-only).
+ */
+export function projectChatTurnTail(input: ChatTurnTailInput): ChatTurnTailCandidate | null {
+  const { activity, surfaceReady, sendingTurnStart = false, rows, allMessages, streamingId, runtimeState, queuedRowIds } = input;
+  if (!surfaceReady) return null;
+  if (runtimeState?.state === "degraded" || runtimeState?.state === "unloaded") return null;
+
+  if (activity.kind === "starting" && sendingTurnStart) {
+    const text = t("Starting…");
+    return { kind: "starting", text, fullText: text, shimmer: true, tone: "muted", startedAtMs: null, revealMessageId: null };
+  }
+  if (activity.kind === "idle" && sendingTurnStart) {
+    const text = t("Sending@@live");
+    return { kind: "sending", text, fullText: text, shimmer: true, tone: "muted", startedAtMs: null, revealMessageId: null };
+  }
+  if (activity.kind !== "working") return null;
+
+  const startedAtMs = turnStartTimestamp(runtimeState);
+
+  // 1. Compacting context
+  if (activity.phase === "compacting") {
+    const text = t("Compacting context@@live");
+    return { kind: "compacting", text, fullText: text, shimmer: true, tone: "muted", startedAtMs, revealMessageId: null };
+  }
+
+  // 2. Provider retry (warning colour, no shimmer)
+  if (!activity.genericWork) {
+    const retry = parseProviderRetry(activity.label);
+    if (retry) {
+      const text = formatRetryText(retry);
+      return { kind: "retry", text, fullText: text, shimmer: false, tone: "warning", startedAtMs, revealMessageId: null };
+    }
+  }
+
+  const backgroundWorkItems = input.backgroundWorkItems ?? [];
+  const rowRange = currentTurnStartIndex(rows, (entry) => entry.msg, queuedRowIds);
+
+  // 3. Running foreground tool call (newest)
+  const runningCall = findRunningForegroundCall(rows, rowRange, allMessages, queuedRowIds, backgroundWorkItems);
+  if (runningCall) {
+    const fullText = formatLiveTurnToolLabel(runningCall.message, { verbOnly: false, extraCount: runningCall.extraCount });
+    const text = runningCall.atTail && !runningCall.buried
+      ? formatLiveTurnToolLabel(runningCall.message, { verbOnly: true, extraCount: runningCall.extraCount })
+      : fullText;
+    return {
+      kind: "tool",
+      text,
+      fullText,
+      shimmer: true,
+      tone: "muted",
+      startedAtMs,
+      revealMessageId: runningCall.buried ? runningCall.rowId : null,
+      callId: runningCall.message.toolId ?? runningCall.message.id,
+      ...(validTime(runningCall.message.toolStartedAtMs) ? { callStartedAtMs: runningCall.message.toolStartedAtMs } : {}),
+    };
+  }
+
+  // 4. Only sub-agent calls run
+  const subagents = countRunningForegroundSubagents(rows, rowRange, allMessages, queuedRowIds, backgroundWorkItems);
+  if (subagents > 0) {
+    const text = t("Waiting for sub-agents: {count}@@live", { count: subagents });
+    return { kind: "subagents", text, fullText: text, shimmer: true, tone: "muted", startedAtMs, revealMessageId: null };
+  }
+
+  // 5. Answer text streams
+  if (activity.phase === "streaming") {
+    const text = t("Writing the answer@@live");
+    return { kind: "streaming", text, fullText: text, shimmer: true, tone: "muted", startedAtMs, revealMessageId: null };
+  }
+
+  // 6. Headline of the newest thought of THIS turn (no doubles when streaming thought sits at tail)
+  const thought = findLeadingThought(rows, rowRange, streamingId);
+  if (thought) {
+    if (thought.atTailStreaming) return thinkingFallback(startedAtMs);
+    return {
+      kind: "thought",
+      text: thought.headline,
+      fullText: thought.headline,
+      shimmer: true,
+      tone: "muted",
+      startedAtMs,
+      revealMessageId: null,
+    };
+  }
+
+  // 7. Fallback
+  return thinkingFallback(startedAtMs);
+}
+
+function isNamedKind(kind: ChatTurnTailKind): boolean {
+  return kind !== "thinking" && kind !== "sending" && kind !== "starting";
+}
+
+function isUrgentKind(kind: ChatTurnTailKind): boolean {
+  return kind === "compacting" || kind === "retry" || kind === "sending" || kind === "starting";
+}
+
+function toView(candidate: ChatTurnTailCandidate, srText: string): ChatTurnTailView {
+  return {
+    kind: candidate.kind,
+    text: candidate.text,
+    fullText: candidate.fullText,
+    shimmer: candidate.shimmer,
+    tone: candidate.tone,
+    startedAtMs: candidate.startedAtMs,
+    revealMessageId: candidate.revealMessageId,
+    srText,
+  };
+}
+
+/**
+ * Calm state machine for the live line:
+ * - A running tool call is named only after LIVE_TURN_CALL_DELAY_MS (750 ms).
+ * - A named state stays at least LIVE_TURN_MIN_HOLD_MS (700 ms), including between calls before falling back to Thinking.
+ * - Urgent states (compacting, retry, turn end) apply immediately.
+ * - Screen-reader announcements fire only on kind changes, at most once every LIVE_TURN_SR_THROTTLE_MS (10 s).
+ */
+export function stabilizeChatTurnTail(
+  previous: ChatTurnTailCalmState | null,
+  candidate: ChatTurnTailCandidate | null,
+  nowMs: number,
+): { state: ChatTurnTailCalmState | null; shown: ChatTurnTailView | null; nextChangeAt: number } {
+  if (!candidate) {
+    return { state: null, shown: null, nextChangeAt: Infinity };
+  }
+
+  let nextChangeAt = Infinity;
+  let pendingCall = previous?.pendingCall;
+  let effective: ChatTurnTailCandidate = candidate;
+
+  // Enforce 750 ms naming delay on running tool calls.
+  if (candidate.kind === "tool" && candidate.callId) {
+    const alreadyShownThisCall = previous?.shown.kind === "tool" && previous.shown.callId === candidate.callId;
+    if (alreadyShownThisCall) {
+      pendingCall = undefined;
+    } else {
+      const observedAt = pendingCall?.id === candidate.callId
+        ? pendingCall.observedAtMs
+        : candidate.callStartedAtMs !== undefined
+          ? candidate.callStartedAtMs
+          : nowMs;
+      const readyAt = observedAt + LIVE_TURN_CALL_DELAY_MS;
+      if (nowMs < readyAt) {
+        pendingCall = { id: candidate.callId, observedAtMs: observedAt };
+        nextChangeAt = Math.min(nextChangeAt, readyAt);
+        effective = thinkingFallback(candidate.startedAtMs);
+      } else {
+        pendingCall = undefined;
+      }
+    }
+  } else {
+    pendingCall = undefined;
+  }
+
+  if (!previous) {
+    const namedHoldUntilMs = isNamedKind(effective.kind) ? nowMs + LIVE_TURN_MIN_HOLD_MS : nowMs;
+    const state: ChatTurnTailCalmState = {
+      shown: effective,
+      shownAtMs: nowMs,
+      namedHoldUntilMs,
+      pendingCall,
+      srText: effective.fullText,
+      srAnnouncedKind: effective.kind,
+      srAnnouncedAtMs: nowMs,
+    };
+    return { state, shown: toView(effective, state.srText), nextChangeAt };
+  }
+
+  // Same displayed state (or same running call updating placement/reveal/startedAtMs): update metadata in place.
+  const sameState = previous.shown.kind === effective.kind
+    && previous.shown.text === effective.text
+    && previous.shown.fullText === effective.fullText
+    && previous.shown.callId === effective.callId;
+  if (sameState) {
+    const updatedShown: ChatTurnTailCandidate = {
+      ...previous.shown,
+      startedAtMs: effective.startedAtMs,
+      revealMessageId: effective.revealMessageId,
+    };
+    const state: ChatTurnTailCalmState = { ...previous, shown: updatedShown, fallbackAtMs: undefined, pendingCall };
+    return { state, shown: toView(updatedShown, state.srText), nextChangeAt };
+  }
+
+  // Hold a previously shown named text:
+  // 1) at least 700 ms after it first appeared, and
+  // 2) 700 ms across an inter-call gap before dropping back to generic Thinking.
+  let chosen = effective;
+  let shownAtMs = nowMs;
+  let namedHoldUntilMs = isNamedKind(effective.kind) ? nowMs + LIVE_TURN_MIN_HOLD_MS : previous.namedHoldUntilMs;
+  let fallbackAtMs: number | undefined;
+  const droppingToThinking = isNamedKind(previous.shown.kind) && effective.kind === "thinking";
+  const holdForMinDuration = isNamedKind(previous.shown.kind) && !isUrgentKind(effective.kind) && nowMs < previous.namedHoldUntilMs;
+  let holdForGap = false;
+  if (droppingToThinking) {
+    const targetFallback = previous.fallbackAtMs ?? Math.max(previous.namedHoldUntilMs, nowMs + LIVE_TURN_MIN_HOLD_MS);
+    if (nowMs < targetFallback) {
+      holdForGap = true;
+      fallbackAtMs = targetFallback;
+      nextChangeAt = Math.min(nextChangeAt, targetFallback);
+    }
+  }
+  if (holdForMinDuration || holdForGap) {
+    const sameCall = effective.kind === "tool" && effective.callId === previous.shown.callId;
+    chosen = {
+      ...previous.shown,
+      startedAtMs: effective.startedAtMs,
+      revealMessageId: sameCall ? effective.revealMessageId : droppingToThinking ? null : previous.shown.revealMessageId,
+    };
+    shownAtMs = previous.shownAtMs;
+    namedHoldUntilMs = previous.namedHoldUntilMs;
+    if (holdForMinDuration) nextChangeAt = Math.min(nextChangeAt, previous.namedHoldUntilMs);
+  }
+
+  // Screen-reader politeness: announce when work kind changes, at most once every 10 s.
+  let srText = previous.srText;
+  let srAnnouncedKind = previous.srAnnouncedKind;
+  let srAnnouncedAtMs = previous.srAnnouncedAtMs;
+  if (chosen.kind !== previous.srAnnouncedKind) {
+    const throttleEnd = previous.srAnnouncedAtMs + LIVE_TURN_SR_THROTTLE_MS;
+    if (nowMs >= throttleEnd) {
+      srText = chosen.fullText;
+      srAnnouncedKind = chosen.kind;
+      srAnnouncedAtMs = nowMs;
+    } else {
+      nextChangeAt = Math.min(nextChangeAt, throttleEnd);
+    }
+  }
+
+  const state: ChatTurnTailCalmState = {
+    shown: chosen,
+    shownAtMs,
+    namedHoldUntilMs,
+    ...(fallbackAtMs !== undefined ? { fallbackAtMs } : {}),
+    pendingCall,
+    srText,
+    srAnnouncedKind,
+    srAnnouncedAtMs,
+  };
+  return { state, shown: toView(chosen, srText), nextChangeAt };
+}
+
+/** Formats turn elapsed time once it reaches LIVE_TURN_TIME_DELAY_MS (3 s); returns null before that or when unknown. */
+export function liveTurnElapsedText(startedAtMs: number | null, nowMs: number): string | null {
+  if (!validTime(startedAtMs) || !validTime(nowMs)) return null;
+  const elapsed = nowMs - startedAtMs;
+  if (elapsed < LIVE_TURN_TIME_DELAY_MS) return null;
+  return formatDuration(elapsed);
+}
