@@ -168,9 +168,7 @@ fn latest_renders_runtime_token_counters_and_all_normalized_windows() {
 
 #[test]
 fn legacy_and_missing_runtime_counters_add_no_lines() {
-    assert!(
-        runtime_usage_lines(&serde_json::json!({"session_pct":10,"weekly_pct":20})).is_empty()
-    );
+    assert!(runtime_usage_lines(&serde_json::json!({"session_pct":10,"weekly_pct":20})).is_empty());
     assert!(runtime_usage_lines(&serde_json::json!({"runtime_usage":[{"tab_id":"own","token_usage":null,"rate_limits":null}]})).is_empty());
 }
 

@@ -150,7 +150,9 @@ fn rows(value: &Value) -> &[Value] {
 }
 
 fn window_minutes(window: &Value) -> Option<u64> {
-    window["windowMinutes"].as_u64().filter(|&minutes| minutes > 0)
+    window["windowMinutes"]
+        .as_u64()
+        .filter(|&minutes| minutes > 0)
 }
 
 fn used_percent(window: &Value) -> f64 {
@@ -161,12 +163,16 @@ fn select_limit_windows<'a>(windows: &[&'a Value]) -> (Option<&'a Value>, Option
     let mut session = windows
         .iter()
         .copied()
-        .filter(|window| window_minutes(window).is_some_and(|minutes| minutes < super::limits::DAY_MINUTES))
+        .filter(|window| {
+            window_minutes(window).is_some_and(|minutes| minutes < super::limits::DAY_MINUTES)
+        })
         .max_by(|a, b| used_percent(a).total_cmp(&used_percent(b)));
     let mut weekly = windows
         .iter()
         .copied()
-        .filter(|window| window_minutes(window).is_some_and(|minutes| minutes >= super::limits::DAY_MINUTES))
+        .filter(|window| {
+            window_minutes(window).is_some_and(|minutes| minutes >= super::limits::DAY_MINUTES)
+        })
         .max_by(|a, b| {
             window_minutes(a)
                 .cmp(&window_minutes(b))

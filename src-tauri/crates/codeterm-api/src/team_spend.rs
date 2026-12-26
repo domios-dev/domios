@@ -435,13 +435,13 @@ fn weekly_limit_points_from_rows(
     let mut latest_by_account = BTreeMap::<(String, Option<String>), UsageSnapshotRow>::new();
     for row in rows.into_iter().filter(|row| {
         row.parsed_ok
-            && (row.weekly_pct.is_some() || row.session_pct.is_some())
+            && row.weekly_pct.is_some()
             && snapshot_day(row.captured_at).is_some_and(|day| range.contains(day))
     }) {
         latest_by_account
             .entry((row.provider.clone(), row.account_id.clone()))
             .and_modify(|latest| {
-                if (row.captured_at, row.id) > (latest.captured_at, latest.id) {
+                if row.captured_at > latest.captured_at {
                     *latest = row.clone();
                 }
             })

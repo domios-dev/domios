@@ -4,7 +4,7 @@ fn merge(
     incoming: Vec<RuntimeRateLimit>,
     at: u64,
 ) -> Reading<Vec<RuntimeRateLimit>> {
-    super::merge(previous, incoming, at, false).unwrap()
+    super::merge(previous, incoming, at).unwrap()
 }
 
 fn window(name: &str, reset: Option<u64>) -> RuntimeRateLimit {
@@ -12,7 +12,11 @@ fn window(name: &str, reset: Option<u64>) -> RuntimeRateLimit {
         window: name.into(),
         used_percent: 42.0,
         resets_at: reset,
-        window_minutes: Some(300),
+        window_minutes: match name {
+            "primary" => Some(300),
+            "secondary" => Some(10_080),
+            _ => None,
+        },
     }
 }
 
@@ -76,8 +80,7 @@ fn accumulated_windows_keep_the_runtime_resource_bound() {
     assert!(super::merge(
         Some(first.clone()),
         vec![window("overflow", Some(1000))],
-        200,
-        false
+        200
     )
     .is_err());
     let replaced = merge(Some(first), vec![window("new", Some(1000))], 900);
@@ -111,39 +114,49 @@ fn many_model_limits_leave_room_for_the_account_windows() {
 }
 
 #[test]
-fn complete_snapshot_replaces_dropped_account_windows_without_touching_model_or_credit_updates() {
-    let mut primary_short = window("primary", Some(500));
-    primary_short.window_minutes = Some(300);
-    let mut secondary_week = window("secondary", Some(900));
-    secondary_week.window_minutes = Some(10_080);
-    let model = window("model:Spark", Some(950));
-    let first = super::merge(None, vec![primary_short, secondary_week, model], 100, true).unwrap();
+fn live_merge_replaces_same_length_class_when_weekly_moves_between_slots() {
+    let old_primary_weekly = RuntimeRateLimit {
+        window: "primary".into(),
+        used_percent: 10.0,
+        resets_at: Some(900),
+        window_minutes: Some(10_080),
+    };
+    let new_secondary_weekly = RuntimeRateLimit {
+        window: "secondary".into(),
+        used_percent: 14.0,
+        resets_at: Some(1000),
+        window_minutes: Some(10_080),
+    };
+    let first = merge(None, vec![old_primary_weekly], 100);
+    let updated = merge(Some(first), vec![new_secondary_weekly], 200);
+    assert_eq!(updated.value.len(), 1);
+    assert_eq!(updated.value[0].window, "secondary");
+    assert_eq!(updated.value[0].used_percent, 14.0);
+    let refs: Vec<&RuntimeRateLimit> = updated.value.iter().collect();
+    let (session, weekly) = select_session_and_weekly(&refs);
+    assert!(session.is_none());
+    assert_eq!(weekly.map(|w| w.used_percent), Some(14.0));
+}
 
-    // Primary switches to the weekly window alone: stale secondary is dropped, model limit stays,
-    // and the old 5h reset is not carried onto the 7d window.
-    let mut primary_week = window("primary", None);
-    primary_week.used_percent = 10.0;
-    primary_week.window_minutes = Some(10_080);
-    let weekly_only = super::merge(Some(first), vec![primary_week], 200, true).unwrap();
-    assert_eq!(weekly_only.value.len(), 2);
-    let primary = weekly_only
-        .value
-        .iter()
-        .find(|w| w.window == "primary")
-        .unwrap();
-    assert_eq!(primary.window_minutes, Some(10_080));
-    assert_eq!(primary.resets_at, None);
-    assert!(weekly_only.value.iter().any(|w| w.window == "model:Spark"));
-
-    // Side-limit-only and empty credit-only updates leave the account window intact.
-    let side_only = super::merge(
-        Some(weekly_only),
-        vec![window("model:Other", Some(990))],
-        300,
-        true,
-    )
-    .unwrap();
-    assert!(side_only.value.iter().any(|w| w.window == "primary"));
-    let credit_only = super::merge(Some(side_only), vec![], 400, true).unwrap();
-    assert!(credit_only.value.iter().any(|w| w.window == "primary"));
+#[test]
+fn live_merge_keeps_both_for_claude_session_only_then_weekly_only_events() {
+    let session_only = RuntimeRateLimit {
+        window: "primary".into(),
+        used_percent: 22.0,
+        resets_at: Some(500),
+        window_minutes: Some(300),
+    };
+    let weekly_only = RuntimeRateLimit {
+        window: "secondary".into(),
+        used_percent: 48.0,
+        resets_at: Some(900),
+        window_minutes: Some(10_080),
+    };
+    let first = merge(None, vec![session_only], 100);
+    let both = merge(Some(first), vec![weekly_only], 200);
+    assert_eq!(both.value.len(), 2);
+    let refs: Vec<&RuntimeRateLimit> = both.value.iter().collect();
+    let (session, weekly) = select_session_and_weekly(&refs);
+    assert_eq!(session.map(|w| w.used_percent), Some(22.0));
+    assert_eq!(weekly.map(|w| w.used_percent), Some(48.0));
 }

@@ -702,129 +702,162 @@ fn real_observations_select_separate_meter_sources_and_fall_back_after_reset() {
 }
 
 #[test]
-fn weekly_only_limit_reading_clears_older_session_while_no_limits_changes_nothing() {
+fn stored_session_with_reset_beyond_24h_is_ignored_while_short_and_no_reset_rows_win() {
+    let day = 86_400_000_i64;
+    let base = 1_700_000_000_000_i64;
+
+    // 1. Only a bogus session row with reset 6 days away: ignored in latest, history, and rollup.
     let store = UsageStore::open_in_memory().unwrap();
-    let mut old_both = UsageSample::empty("codex", "", 100);
-    old_both.limits_reported = true;
-    old_both.session_pct = Some(25.0);
-    old_both.session_resets_at_ms = Some(5_000);
-    old_both.weekly_pct = Some(10.0);
-    old_both.weekly_resets_at_ms = Some(9_000);
+    let mut six_day = UsageSample::empty("codex", "", base);
+    six_day.limits_reported = true;
+    six_day.session_pct = Some(10.0);
+    six_day.session_resets_at_ms = Some(base + 6 * day);
+    six_day.weekly_pct = Some(10.0);
+    six_day.weekly_resets_at_ms = Some(base + 6 * day);
     store
-        .insert_snapshot_from(&old_both, UsageSource::Probe)
+        .insert_snapshot_from(&six_day, UsageSource::Runtime)
         .unwrap();
-
-    // Newer complete-limit reading from Runtime reports weekly only: old Probe session must not stay.
-    let mut weekly_only = UsageSample::empty("codex", "", 200);
-    weekly_only.limits_reported = true;
-    weekly_only.weekly_pct = Some(12.0);
-    weekly_only.weekly_resets_at_ms = Some(9_000);
-    store
-        .insert_snapshot_from(&weekly_only, UsageSource::Runtime)
-        .unwrap();
-    let row = store.latest_at("codex", None, 250).unwrap().unwrap();
-    assert_eq!(row.session_pct, None);
-    assert_eq!(row.session_resets_at, None);
-    assert_eq!(row.weekly_pct, Some(12.0));
-    assert_eq!(row.weekly_resets_at, Some(9_000));
-
-    // A reading without any limits (spend/details only) changes nothing.
-    let mut spend_only = UsageSample::empty("codex", "", 260);
-    spend_only.spend_cents = Some(450.0);
-    store
-        .insert_snapshot_from(&spend_only, UsageSource::Probe)
-        .unwrap();
-    let after_no_limits = store.latest_at("codex", None, 270).unwrap().unwrap();
-    assert_eq!(after_no_limits.session_pct, None);
-    assert_eq!(after_no_limits.weekly_pct, Some(12.0));
-    assert_eq!(after_no_limits.spend_cents, Some(450.0));
-
-    // When the short window comes back later, it reappears without reviving the pre-gap reset.
-    let mut session_back = UsageSample::empty("codex", "", 300);
-    session_back.limits_reported = true;
-    session_back.session_pct = Some(5.0);
-    session_back.weekly_pct = Some(14.0);
-    session_back.weekly_resets_at_ms = Some(9_000);
-    store
-        .insert_snapshot_from(&session_back, UsageSource::Probe)
-        .unwrap();
-    let restored = store.latest_at("codex", None, 310).unwrap().unwrap();
-    assert_eq!(restored.session_pct, Some(5.0));
-    assert_eq!(restored.session_resets_at, None);
-    assert_eq!(restored.weekly_pct, Some(14.0));
-}
-
-#[test]
-fn session_only_limit_reading_clears_older_weekly_and_provider_history() {
-    let store = UsageStore::open_in_memory().unwrap();
-    let mut old_both = UsageSample::empty("fixture", "", 100);
-    old_both.limits_reported = true;
-    old_both.session_pct = Some(15.0);
-    old_both.weekly_pct = Some(40.0);
-    old_both.weekly_resets_at_ms = Some(9_000);
-    store
-        .insert_snapshot_from(&old_both, UsageSource::Probe)
-        .unwrap();
-
-    let mut session_only = UsageSample::empty("fixture", "", 200);
-    session_only.limits_reported = true;
-    session_only.session_pct = Some(22.0);
-    session_only.session_resets_at_ms = Some(5_000);
-    store
-        .insert_snapshot_from(&session_only, UsageSource::Probe)
-        .unwrap();
-
-    let row = store.latest_at("fixture", None, 250).unwrap().unwrap();
-    assert_eq!(row.session_pct, Some(22.0));
-    assert_eq!(row.weekly_pct, None);
-    assert_eq!(row.weekly_resets_at, None);
-    assert_eq!(store.weekly_pct_at("fixture", None, 250).unwrap(), None);
-    assert!(store
-        .get_provider_history("fixture", 0, 10)
+    let latest = store
+        .latest_at("codex", None, base + 1_000)
         .unwrap()
-        .is_empty());
-
-    // A reading without any limits leaves session intact and does not revive weekly.
-    let mut billing_only = UsageSample::empty("fixture", "", 260);
-    billing_only.billing_mode = crate::contract::BillingMode::Subscription;
-    store
-        .insert_snapshot_from(&billing_only, UsageSource::Probe)
         .unwrap();
-    let after = store.latest_at("fixture", None, 270).unwrap().unwrap();
-    assert_eq!(after.session_pct, Some(22.0));
-    assert_eq!(after.weekly_pct, None);
+    assert_eq!(latest.session_pct, None);
+    assert_eq!(latest.session_resets_at, None);
+    assert_eq!(latest.weekly_pct, Some(10.0));
+    let hist = store.get_history("codex", 0, 10, None).unwrap();
+    assert_eq!(hist.len(), 1);
+    assert_eq!(hist[0].session_pct, None);
+    assert_eq!(hist[0].session_resets_at, None);
+    let rollup = store.get_daily_rollup("codex", 0, None).unwrap();
+    assert_eq!(rollup.len(), 1);
+    assert_eq!(rollup[0].avg_session_pct, None);
+    assert_eq!(rollup[0].max_session_pct, None);
+    assert_eq!(rollup[0].max_weekly_pct, Some(10.0));
+
+    // 2. A normal 5 h session row still wins even when a newer bogus 6-day row exists.
+    let mut five_hour = UsageSample::empty("codex", "", base - 10_000);
+    five_hour.limits_reported = true;
+    five_hour.session_pct = Some(25.0);
+    five_hour.session_resets_at_ms = Some(base + 5 * 3_600_000);
+    five_hour.weekly_pct = Some(9.0);
+    five_hour.weekly_resets_at_ms = Some(base + 6 * day);
+    store
+        .insert_snapshot_from(&five_hour, UsageSource::Runtime)
+        .unwrap();
+    let latest = store
+        .latest_at("codex", None, base + 1_000)
+        .unwrap()
+        .unwrap();
+    assert_eq!(latest.session_pct, Some(25.0));
+    assert_eq!(latest.session_resets_at, Some(base + 5 * 3_600_000));
+    assert_eq!(latest.weekly_pct, Some(10.0));
+
+    // 3. A session row without a reset still wins and does not inherit the bogus 6-day reset.
+    let store_no_reset = UsageStore::open_in_memory().unwrap();
+    store_no_reset
+        .insert_snapshot_from(&six_day, UsageSource::Runtime)
+        .unwrap();
+    let mut no_reset = UsageSample::empty("codex", "", base + 2_000);
+    no_reset.limits_reported = true;
+    no_reset.session_pct = Some(33.0);
+    no_reset.weekly_pct = Some(11.0);
+    no_reset.weekly_resets_at_ms = Some(base + 6 * day);
+    store_no_reset
+        .insert_snapshot_from(&no_reset, UsageSource::Runtime)
+        .unwrap();
+    let latest = store_no_reset
+        .latest_at("codex", None, base + 3_000)
+        .unwrap()
+        .unwrap();
+    assert_eq!(latest.session_pct, Some(33.0));
+    assert_eq!(latest.session_resets_at, None);
+    assert_eq!(latest.weekly_pct, Some(11.0));
 }
 
 #[test]
-fn partial_turn_events_keep_the_other_window_from_plan_snapshots() {
-    let store = UsageStore::open_in_memory().unwrap();
-    let mut plan = UsageSample::empty("claude", "", 100);
-    plan.limits_reported = true;
-    plan.session_pct = Some(10.0);
-    plan.session_resets_at_ms = Some(5_000);
-    plan.weekly_pct = Some(30.0);
-    plan.weekly_resets_at_ms = Some(9_000);
-    store
-        .insert_snapshot_from(&plan, UsageSource::Plan)
-        .unwrap();
+fn expired_session_is_dropped_only_after_newer_complete_weekly_reading() {
+    let base = 1_700_000_000_000_i64;
+    let session_reset = base + 5 * 3_600_000;
+    let weekly_reset = base + 7 * 86_400_000;
 
-    let mut turn_session = UsageSample::empty("claude", "", 200);
-    turn_session.limits_reported = true;
-    turn_session.session_pct = Some(18.0);
-    turn_session.session_resets_at_ms = Some(5_000);
-    store
-        .insert_snapshot_from(&turn_session, UsageSource::Turn)
-        .unwrap();
-    let row = store.latest_at("claude", None, 210).unwrap().unwrap();
-    assert_eq!((row.session_pct, row.weekly_pct), (Some(18.0), Some(30.0)));
+    struct Case {
+        name: &'static str,
+        weekly_source: UsageSource,
+        weekly_at: i64,
+        session_return_at: Option<i64>,
+        now: i64,
+        expected_session: Option<f32>,
+    }
 
-    let mut turn_weekly = UsageSample::empty("claude", "", 220);
-    turn_weekly.limits_reported = true;
-    turn_weekly.weekly_pct = Some(33.0);
-    turn_weekly.weekly_resets_at_ms = Some(9_000);
-    store
-        .insert_snapshot_from(&turn_weekly, UsageSource::Turn)
-        .unwrap();
-    let row = store.latest_at("claude", None, 230).unwrap().unwrap();
-    assert_eq!((row.session_pct, row.weekly_pct), (Some(18.0), Some(33.0)));
+    let cases = [
+        Case {
+            name: "before post-reset poll keeps zeroed session",
+            weekly_source: UsageSource::Probe,
+            weekly_at: base + 1_000,
+            session_return_at: None,
+            now: session_reset + 1_000,
+            expected_session: Some(0.0),
+        },
+        Case {
+            name: "partial turn weekly after reset keeps zeroed session",
+            weekly_source: UsageSource::Turn,
+            weekly_at: session_reset + 60_000,
+            session_return_at: None,
+            now: session_reset + 120_000,
+            expected_session: Some(0.0),
+        },
+        Case {
+            name: "complete weekly reading after reset drops expired session",
+            weekly_source: UsageSource::Runtime,
+            weekly_at: session_reset + 60_000,
+            session_return_at: None,
+            now: session_reset + 120_000,
+            expected_session: None,
+        },
+        Case {
+            name: "returning session window reappears immediately",
+            weekly_source: UsageSource::Probe,
+            weekly_at: session_reset + 60_000,
+            session_return_at: Some(session_reset + 120_000),
+            now: session_reset + 180_000,
+            expected_session: Some(14.0),
+        },
+    ];
+
+    for case in cases {
+        let store = UsageStore::open_in_memory().unwrap();
+        let mut old = UsageSample::empty("codex", "", base);
+        old.limits_reported = true;
+        old.session_pct = Some(23.0);
+        old.session_resets_at_ms = Some(session_reset);
+        old.weekly_pct = Some(10.0);
+        old.weekly_resets_at_ms = Some(weekly_reset);
+        store
+            .insert_snapshot_from(&old, UsageSource::Probe)
+            .unwrap();
+
+        let mut weekly = UsageSample::empty("codex", "", case.weekly_at);
+        weekly.limits_reported = true;
+        weekly.weekly_pct = Some(12.0);
+        weekly.weekly_resets_at_ms = Some(weekly_reset);
+        store
+            .insert_snapshot_from(&weekly, case.weekly_source)
+            .unwrap();
+
+        if let Some(return_at) = case.session_return_at {
+            let mut returned = UsageSample::empty("codex", "", return_at);
+            returned.limits_reported = true;
+            returned.session_pct = Some(14.0);
+            returned.session_resets_at_ms = Some(return_at + 5 * 3_600_000);
+            returned.weekly_pct = Some(12.0);
+            returned.weekly_resets_at_ms = Some(weekly_reset);
+            store
+                .insert_snapshot_from(&returned, UsageSource::Runtime)
+                .unwrap();
+        }
+
+        let latest = store.latest_at("codex", None, case.now).unwrap().unwrap();
+        assert_eq!(latest.session_pct, case.expected_session, "{}", case.name);
+        assert_eq!(latest.weekly_pct, Some(12.0), "{}", case.name);
+    }
 }

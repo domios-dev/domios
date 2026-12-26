@@ -311,7 +311,7 @@ fn runtime_and_stored_views_keep_resets_after_partial_and_credit_only_events() {
                 &fixture.service,
                 &session,
                 windows,
-                Some(codeterm_plugin::agent_runtime::RuntimeQuotaSource::Turn),
+                None,
                 None,
                 None,
                 at + offset,
@@ -943,7 +943,10 @@ fn rate_sample_classifies_by_window_minutes_and_keeps_claude_and_acp_shapes() {
 
     let day_boundary = rate_sample(
         "codex",
-        &[window("primary", 33.0, 1439), window("secondary", 66.0, 1440)],
+        &[
+            window("primary", 33.0, 1439),
+            window("secondary", 66.0, 1440),
+        ],
         100,
     );
     assert_eq!(day_boundary.session_pct, Some(33.0));
@@ -1028,117 +1031,4 @@ fn rate_sample_classifies_by_window_minutes_and_keeps_claude_and_acp_shapes() {
     );
     assert_eq!(acp_pair.session_pct, Some(12.0));
     assert_eq!(acp_pair.weekly_pct, Some(44.0));
-}
-
-#[test]
-fn runtime_weekly_only_reading_clears_previous_session_in_store_and_memory() {
-    let (fixture, tab, _peer, _cleanup) = super::super::engine::test_support::runtime_fixture();
-    let session = super::super::engine::for_tab(&tab).unwrap();
-    *session.account.lock() = "codex-account".into();
-    declare_usage(&fixture.service, &session.provider, true);
-    let at = chrono::Utc::now().timestamp_millis() as u64;
-    let mut short = window("primary", 25.0, 300);
-    short.resets_at = Some(at + 3_600_000);
-    let mut long = window("secondary", 10.0, 10_080);
-    long.resets_at = Some(at + 86_400_000);
-    let mut primary_weekly = window("primary", 12.0, 10_080);
-    primary_weekly.resets_at = Some(at + 86_400_000);
-    let mut side = window("model:Spark", 55.0, 10_080);
-    side.resets_at = Some(at + 86_400_000);
-
-    crate::async_runtime::block_on(async {
-        rate_limits(
-            &fixture.service,
-            &session,
-            vec![short.clone(), long.clone()],
-            None,
-            None,
-            None,
-            at,
-        )
-        .await
-        .unwrap();
-        rate_limits(
-            &fixture.service,
-            &session,
-            vec![primary_weekly.clone()],
-            None,
-            None,
-            None,
-            at + 1,
-        )
-        .await
-        .unwrap();
-    });
-
-    let stored = fixture
-        .service
-        .usage_store
-        .get_latest_with_stale_reason(&session.provider, Some("codex-account"))
-        .unwrap()
-        .unwrap();
-    assert_eq!(stored.session_pct, None);
-    assert_eq!(stored.session_resets_at, None);
-    assert_eq!(stored.weekly_pct, Some(12.0));
-    assert_eq!(
-        stored.weekly_resets_at,
-        primary_weekly.resets_at.map(|ts| ts as i64)
-    );
-    {
-        let readings = USAGE.lock();
-        let runtime = readings[&tab].rate_limits.as_ref().unwrap();
-        assert_eq!(runtime.value.len(), 1);
-        assert_eq!(runtime.value[0].window, "primary");
-        assert_eq!(runtime.value[0].window_minutes, Some(10_080));
-    }
-
-    crate::async_runtime::block_on(async {
-        for (offset, windows) in [(2, vec![]), (3, vec![side])] {
-            rate_limits(
-                &fixture.service,
-                &session,
-                windows,
-                None,
-                None,
-                None,
-                at + offset,
-            )
-            .await
-            .unwrap();
-        }
-    });
-    let after_no_account_limits = fixture
-        .service
-        .usage_store
-        .get_latest_with_stale_reason(&session.provider, Some("codex-account"))
-        .unwrap()
-        .unwrap();
-    assert_eq!(after_no_account_limits.session_pct, None);
-    assert_eq!(after_no_account_limits.weekly_pct, Some(12.0));
-
-    let mut returned_short = window("primary", 6.0, 300);
-    returned_short.resets_at = Some(at + 7_200_000);
-    let mut returned_long = window("secondary", 13.0, 10_080);
-    returned_long.resets_at = Some(at + 86_400_000);
-    crate::async_runtime::block_on(async {
-        rate_limits(
-            &fixture.service,
-            &session,
-            vec![returned_short, returned_long],
-            None,
-            None,
-            None,
-            at + 4,
-        )
-        .await
-        .unwrap();
-    });
-    let restored = fixture
-        .service
-        .usage_store
-        .get_latest_with_stale_reason(&session.provider, Some("codex-account"))
-        .unwrap()
-        .unwrap();
-    assert_eq!(restored.session_pct, Some(6.0));
-    assert_eq!(restored.weekly_pct, Some(13.0));
 }

@@ -19,10 +19,26 @@ pub(crate) enum Metric {
     Details,
 }
 
+pub(super) const MAX_SESSION_RESET_HORIZON_MS: i64 = 86_400_000;
+pub(super) const SESSION_RESET_VALID_SQL: &str =
+    "(session_resets_at IS NULL OR session_resets_at <= captured_at + 86400000)";
+
+pub(super) fn valid_session_reset(captured_at: i64, resets_at: Option<i64>) -> bool {
+    resets_at.is_none_or(|reset| reset <= captured_at + MAX_SESSION_RESET_HORIZON_MS)
+}
+
+pub(super) fn reports_complete_limits(source: i64) -> bool {
+    source == UsageSource::Plan as i64
+        || source == UsageSource::Runtime as i64
+        || source == UsageSource::Probe as i64
+}
+
 impl Metric {
     pub(super) fn predicate(self) -> &'static str {
         match self {
-            Self::Session => "session_pct IS NOT NULL",
+            Self::Session => {
+                "session_pct IS NOT NULL AND (session_resets_at IS NULL OR session_resets_at <= captured_at + 86400000)"
+            }
             Self::Weekly => "weekly_pct IS NOT NULL",
             Self::Spend => "spend_cents IS NOT NULL OR spend_limit_cents IS NOT NULL OR spend_remaining_cents IS NOT NULL",
             Self::Details => "usage_details IS NOT NULL",
@@ -36,27 +52,6 @@ impl Metric {
             Self::Details | Self::Spend => "NULL",
         }
     }
-
-    fn value_column(self) -> Option<&'static str> {
-        match self {
-            Self::Session => Some("session_pct"),
-            Self::Weekly => Some("weekly_pct"),
-            Self::Details | Self::Spend => None,
-        }
-    }
-}
-
-fn reports_complete_limits(source: UsageSource) -> bool {
-    matches!(
-        source,
-        UsageSource::Plan | UsageSource::Runtime | UsageSource::Probe
-    )
-}
-
-fn source_reports_complete_limits(source: i64) -> bool {
-    source == UsageSource::Plan as i64
-        || source == UsageSource::Runtime as i64
-        || source == UsageSource::Probe as i64
 }
 
 #[derive(Clone, Copy)]
@@ -65,163 +60,6 @@ pub(crate) struct Head {
     pub source: i64,
     pub(crate) at: i64,
     pub(crate) reset: Option<i64>,
-}
-
-enum SourceLimitHead {
-    Present(Head),
-    Cleared(i64, i64),
-    Absent,
-}
-
-pub(super) struct ResetCursor<'a> {
-    pub provider: &'a str,
-    pub account: Option<&'a str>,
-    pub source: i64,
-    pub at: i64,
-    pub id: i64,
-}
-
-pub(super) fn latest_reset_before(
-    conn: &Connection,
-    cursor: ResetCursor<'_>,
-    metric: Metric,
-    require_value: bool,
-) -> Result<Option<i64>, String> {
-    let Some(value_col) = metric.value_column() else {
-        return Ok(None);
-    };
-    let reset_col = metric.reset();
-    let cleared = if source_reports_complete_limits(cursor.source) {
-        let clear_sql = format!(
-            "SELECT captured_at, id FROM usage_snapshots
-             WHERE provider = ?1 AND account_id IS ?2 AND source = ?3 AND parsed_ok = 1
-               AND (captured_at < ?4 OR (captured_at = ?4 AND id < ?5))
-               AND (session_pct IS NOT NULL OR weekly_pct IS NOT NULL)
-               AND {value_col} IS NULL
-             ORDER BY captured_at DESC, id DESC LIMIT 1"
-        );
-        conn.prepare_cached(&clear_sql)
-            .map_err(|error| error.to_string())?
-            .query_row(
-                params![
-                    cursor.provider,
-                    cursor.account,
-                    cursor.source,
-                    cursor.at,
-                    cursor.id
-                ],
-                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
-            )
-            .optional()
-            .map_err(|error| error.to_string())?
-    } else {
-        None
-    };
-    let value_clause = if require_value {
-        format!("AND ({}) ", metric.predicate())
-    } else {
-        String::new()
-    };
-    match cleared {
-        Some((clear_at, clear_id)) => {
-            let sql = format!(
-                "SELECT {reset_col} FROM usage_snapshots
-                 WHERE provider = ?1 AND account_id IS ?2 AND source = ?3 AND parsed_ok = 1
-                   {value_clause}AND captured_at <= ?4 AND {reset_col} IS NOT NULL
-                   AND (captured_at > ?5 OR (captured_at = ?5 AND id > ?6))
-                 ORDER BY captured_at DESC, id DESC LIMIT 1"
-            );
-            conn.prepare_cached(&sql)
-                .map_err(|error| error.to_string())?
-                .query_row(
-                    params![
-                        cursor.provider,
-                        cursor.account,
-                        cursor.source,
-                        cursor.at,
-                        clear_at,
-                        clear_id
-                    ],
-                    |row| row.get(0),
-                )
-                .optional()
-                .map_err(|error| error.to_string())
-        }
-        None => {
-            let sql = format!(
-                "SELECT {reset_col} FROM usage_snapshots
-                 WHERE provider = ?1 AND account_id IS ?2 AND source = ?3 AND parsed_ok = 1
-                   {value_clause}AND captured_at <= ?4 AND {reset_col} IS NOT NULL
-                 ORDER BY captured_at DESC, id DESC LIMIT 1"
-            );
-            conn.prepare_cached(&sql)
-                .map_err(|error| error.to_string())?
-                .query_row(
-                    params![cursor.provider, cursor.account, cursor.source, cursor.at],
-                    |row| row.get(0),
-                )
-                .optional()
-                .map_err(|error| error.to_string())
-        }
-    }
-}
-
-fn complete_limit_head(
-    conn: &Connection,
-    provider: &str,
-    account: Option<&str>,
-    source: UsageSource,
-    metric: Metric,
-    now: i64,
-) -> Result<SourceLimitHead, String> {
-    let Some(value_col) = metric.value_column() else {
-        return Ok(SourceLimitHead::Absent);
-    };
-    let sql = format!(
-        "SELECT id, captured_at, {value_col} IS NOT NULL, {} FROM usage_snapshots
-         WHERE provider = ?1 AND account_id IS ?2 AND source = ?3 AND captured_at <= ?4
-           AND parsed_ok = 1 AND (session_pct IS NOT NULL OR weekly_pct IS NOT NULL)
-         ORDER BY captured_at DESC, id DESC LIMIT 1",
-        metric.reset(),
-    );
-    let found = conn
-        .prepare_cached(&sql)
-        .map_err(|error| error.to_string())?
-        .query_row(params![provider, account, source as i64, now], |row| {
-            Ok((
-                Head {
-                    id: row.get(0)?,
-                    source: source as i64,
-                    at: row.get(1)?,
-                    reset: row.get(3)?,
-                },
-                row.get::<_, i64>(2)? != 0,
-            ))
-        })
-        .optional()
-        .map_err(|error| error.to_string())?;
-    match found {
-        Some((mut row, true)) => {
-            if row.reset.is_none() {
-                row.reset = latest_reset_before(
-                    conn,
-                    ResetCursor {
-                        provider,
-                        account,
-                        source: row.source,
-                        at: row.at,
-                        id: row.id,
-                    },
-                    metric,
-                    true,
-                )?
-                .filter(|reset| *reset > row.at);
-            }
-            Ok(SourceLimitHead::Present(row))
-        }
-        Some((row, false)) => Ok(SourceLimitHead::Cleared(row.at, row.id)),
-        None => Ok(SourceLimitHead::Absent),
-    }
 }
 
 pub(crate) fn head(
@@ -242,22 +80,8 @@ pub(crate) fn head(
     let mut statement = conn
         .prepare_cached(&sql)
         .map_err(|error| error.to_string())?;
-    let is_limit_metric = metric.value_column().is_some();
     let mut heads = Vec::with_capacity(SOURCES.len());
-    let mut cleared: Option<(i64, i64)> = None;
     for source in SOURCES {
-        if is_limit_metric && reports_complete_limits(source) {
-            match complete_limit_head(conn, provider, account, source, metric, now)? {
-                SourceLimitHead::Present(row) => heads.push(row),
-                SourceLimitHead::Cleared(at, id) => {
-                    if cleared.is_none_or(|prev| (at, id) > prev) {
-                        cleared = Some((at, id));
-                    }
-                }
-                SourceLimitHead::Absent => {}
-            }
-            continue;
-        }
         let row = statement
             .query_row(params![provider, account, source as i64, now], |row| {
                 Ok(Head {
@@ -271,25 +95,26 @@ pub(crate) fn head(
             .map_err(|error| error.to_string())?;
         if let Some(mut row) = row {
             if row.reset.is_none() && matches!(metric, Metric::Session | Metric::Weekly) {
-                row.reset = latest_reset_before(
-                    conn,
-                    ResetCursor {
-                        provider,
-                        account,
-                        source: row.source,
-                        at: row.at,
-                        id: row.id,
-                    },
-                    metric,
-                    true,
-                )?
-                .filter(|reset| *reset > row.at);
+                let reset = metric.reset();
+                let sql = format!(
+                    "SELECT {reset} FROM usage_snapshots
+                     WHERE provider = ?1 AND account_id IS ?2 AND source = ?3 AND parsed_ok = 1
+                       AND ({}) AND captured_at <= ?4 AND {reset} IS NOT NULL
+                     ORDER BY captured_at DESC, id DESC LIMIT 1",
+                    metric.predicate(),
+                );
+                row.reset = conn
+                    .query_row(
+                        &sql,
+                        params![provider, account, row.source, row.at],
+                        |row| row.get(0),
+                    )
+                    .optional()
+                    .map_err(|error| error.to_string())?
+                    .filter(|reset| *reset > row.at);
             }
             heads.push(row);
         }
-    }
-    if let Some(cleared) = cleared {
-        heads.retain(|head| (head.at, head.id) > cleared);
     }
     // A timed observation owns its metric through that quota window.
     let timed = heads
@@ -404,9 +229,6 @@ pub(super) fn create_indexes(conn: &Connection) -> Result<(), String> {
          CREATE INDEX IF NOT EXISTS idx_usage_series_session
          ON usage_snapshots(provider, account_id, source, captured_at DESC, id DESC)
          WHERE parsed_ok = 1 AND session_pct IS NOT NULL;
-         CREATE INDEX IF NOT EXISTS idx_usage_series_limits
-         ON usage_snapshots(provider, account_id, source, captured_at DESC, id DESC)
-         WHERE parsed_ok = 1 AND (session_pct IS NOT NULL OR weekly_pct IS NOT NULL);
          CREATE INDEX IF NOT EXISTS idx_usage_series_details
          ON usage_snapshots(provider, account_id, source, captured_at DESC, id DESC)
          WHERE parsed_ok = 1 AND usage_details IS NOT NULL;

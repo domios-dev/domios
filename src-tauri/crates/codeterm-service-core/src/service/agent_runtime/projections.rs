@@ -467,14 +467,10 @@ pub async fn rate_limits(
     let supported = super::reset_credits::supported(session).await;
     let context = session.context.lock().clone();
     let account = selected_account(session);
-    let observed = limits::merge(None, limits.clone(), at, false)
+    let observed = limits::merge(None, limits.clone(), at)
         .map_err(|error| RuntimeFailure::InvalidFrame(error.message))?;
     let mut sample = rate_sample(&session.provider, &observed.value, at);
     sample.account_id = account.clone();
-    let replace_account_windows = !matches!(
-        source,
-        Some(codeterm_plugin::agent_runtime::RuntimeQuotaSource::Turn)
-    );
     let source = match source {
         Some(codeterm_plugin::agent_runtime::RuntimeQuotaSource::Plan) => {
             codeterm_usage::store::UsageSource::Plan
@@ -503,13 +499,8 @@ pub async fn rate_limits(
             &context,
             account.as_deref(),
         );
-        let merged = limits::merge(
-            reading.rate_limits.clone(),
-            limits,
-            at,
-            replace_account_windows,
-        )
-        .map_err(|error| RuntimeFailure::InvalidFrame(error.message))?;
+        let merged = limits::merge(reading.rate_limits.clone(), limits, at)
+            .map_err(|error| RuntimeFailure::InvalidFrame(error.message))?;
         reading.captured_at = reading.captured_at.max(at);
         reading.resets = if supported { resets } else { None };
         reading.account_credits = account_credits;

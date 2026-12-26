@@ -95,29 +95,49 @@ pub(super) fn select_session_and_weekly<'a>(
     (session, weekly)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WindowClass {
+    Session,
+    Weekly,
+}
+
+fn window_class(window: &RuntimeRateLimit) -> Option<WindowClass> {
+    if scoped(window) {
+        return None;
+    }
+    window
+        .window_minutes
+        .filter(|&minutes| minutes > 0)
+        .map(|minutes| {
+            if minutes < DAY_MINUTES {
+                WindowClass::Session
+            } else {
+                WindowClass::Weekly
+            }
+        })
+}
+
 pub(super) fn merge(
     previous: Option<Reading<Vec<RuntimeRateLimit>>>,
     incoming: Vec<RuntimeRateLimit>,
     at: u64,
-    replace_account_windows: bool,
 ) -> Result<Reading<Vec<RuntimeRateLimit>>, RuntimeFailure> {
     let reported = incoming
         .iter()
         .map(|window| window.window.clone())
         .collect::<std::collections::HashSet<_>>();
-    let incoming_reports_account_windows = incoming.iter().any(|window| !scoped(window));
     let mut merged = previous.unwrap_or(Reading {
         captured_at: at,
         value: vec![],
     });
     // An update that measured nothing must not make the held percentages look freshly read.
     if at >= merged.captured_at && !incoming.is_empty() {
-        if replace_account_windows && incoming_reports_account_windows {
-            merged
-                .value
-                .retain(|held| scoped(held) || reported.contains(&held.window));
-        }
         for mut window in incoming {
+            if let Some(class) = window_class(&window) {
+                merged.value.retain(|held| {
+                    reported.contains(&held.window) || window_class(held) != Some(class)
+                });
+            }
             let full = held_scoped(&merged.value) >= MAX_SCOPED;
             match merged
                 .value
