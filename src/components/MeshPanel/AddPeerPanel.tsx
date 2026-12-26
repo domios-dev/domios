@@ -136,27 +136,31 @@ function SelfRow({ self, onRename, onPlans }: {
   };
   return (
     <div role="group" aria-label={machineLabel(self.name, identity, t("this machine"))} className="ct-card ct-card--quiet p-3 flex flex-col gap-2">
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
-          <MachineGlyph {...identity} size="tile" />
-          <span className="font-medium text-[var(--ct-fg)] truncate">{self.name}</span>
-          <SettingsPill tone="accent">This machine</SettingsPill>
-          {self.planLimited && <>
-            <LockBadge view={meshMachineLockedView({ status: "over_limit" })} />
-            <SettingsPill tone="amber">Over limit</SettingsPill>
-          </>}
+      <div className="flex items-start gap-2">
+        <MachineGlyph {...identity} size="tile" />
+        <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="min-w-0 truncate font-medium text-[var(--ct-fg)]">{self.name}</span>
+            <SettingsPill tone="accent" className="shrink-0 whitespace-nowrap">This machine</SettingsPill>
+            {self.planLimited && <>
+              <LockBadge view={meshMachineLockedView({ status: "over_limit" })} />
+              <SettingsPill tone="amber" className="shrink-0 whitespace-nowrap">Over limit</SettingsPill>
+            </>}
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            {!editing && !self.readOnly && (
+              <button
+                type="button"
+                ref={button}
+                onClick={() => { setDraft(self.displayName ?? ""); setEditing(true); }}
+                className={ACTION_BTN}
+              >
+                Rename this machine
+              </button>
+            )}
+            <MachineSessionControls name={self.name} busy={saving} identityPeer={null} sameNameOthers={self.sameNameOthers} rename={self.readOnly ? undefined : { displayName: self.displayName, save: onRename }} />
+          </div>
         </div>
-        {!editing && !self.readOnly && (
-          <button
-            type="button"
-            ref={button}
-            onClick={() => { setDraft(self.displayName ?? ""); setEditing(true); }}
-            className={ACTION_BTN}
-          >
-            Rename this machine
-          </button>
-        )}
-        <MachineSessionControls name={self.name} busy={saving} identityPeer={null} sameNameOthers={self.sameNameOthers} rename={self.readOnly ? undefined : { displayName: self.displayName, save: onRename }} />
       </div>
       <DuplicateMachineNameHint name={self.name} others={self.sameNameOthers} rename={self.readOnly ? undefined : { displayName: self.displayName, save: onRename }} />
       {self.planLimited && <div className="flex items-center justify-between gap-2">

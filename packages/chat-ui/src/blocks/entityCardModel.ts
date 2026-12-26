@@ -17,6 +17,8 @@ export interface EntityFact { label: string; value: string }
 /** Facts the host resolved for one created thing; the card derives everything it shows from these. */
 export interface EntityCardInfo {
   title: string;
+  /** Raw English title for outbound askAbout prompts when `title` fell back to a translated generic noun. */
+  askTitle?: string;
   goal: string | null;
   state: EntityLifeState;
   facts: readonly EntityFact[];

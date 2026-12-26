@@ -4,7 +4,7 @@ import { AnchoredPopover } from "./AnchoredPopover";
 import { UI_INPUT } from "./design";
 import { SELECT_TRIGGER } from "./DropdownMenu";
 import { Segmented, type SegmentedOption } from "./Segmented";
-import { t, tp, msg } from "../../i18n";
+import { t, tp } from "../../i18n";
 
 /** Where something lives: the machine's General home, one workspace, or one Team. */
 export type Destination = { kind: "general" } | { kind: "workspace"; id: string } | { kind: "team"; id: string };
@@ -14,7 +14,13 @@ export interface DestinationWorkspace { id: string; name: string; protected?: bo
 /** A Team may be unnamed; it then reads as its id. */
 export interface DestinationTeam { id: string; name?: string | null; workspace_id?: string | null }
 
-const KIND_LABEL: Record<DestinationKind, string> = { general: msg("General"), workspace: msg("Workspaces"), team: msg("Teams") };
+function kindLabel(entry: DestinationKind): string {
+  switch (entry) {
+    case "general": return t("General", undefined, "workspace");
+    case "workspace": return t("Workspaces");
+    case "team": return t("Teams");
+  }
+}
 const OPTION = '[role="option"]:not([aria-disabled="true"])';
 const MIN_POPOVER_WIDTH = 280;
 
@@ -52,18 +58,18 @@ export function DestinationPicker({ value, onChange, workspaces, teams, kinds = 
   const [query, setQuery] = useState("");
   const places = workspaces.filter((workspace) => !workspace.protected);
   const workspaceName = (id: string | null | undefined) => workspaces.find((workspace) => workspace.id === id)?.name;
-  const label = !value ? null : value.kind === "general" ? t("General")
+  const label = !value ? null : value.kind === "general" ? t("General", undefined, "workspace")
     : value.kind === "workspace" ? workspaceName(value.id) ?? value.id
     : teams.find((team) => team.id === value.id)?.name || value.id;
   const needle = query.trim().toLowerCase();
   const teamCount = (id: string) => teams.filter((team) => team.workspace_id === id).length;
-  const rows: Array<{ destination: Destination; name: string; hint?: string }> = kind === "general" ? [{ destination: { kind: "general" }, name: t("General"), hint: t("This machine's home") }]
+  const rows: Array<{ destination: Destination; name: string; hint?: string }> = kind === "general" ? [{ destination: { kind: "general" }, name: t("General", undefined, "workspace"), hint: t("This machine's home") }]
     : kind === "workspace" ? places.map((workspace) => ({ destination: { kind: "workspace" as const, id: workspace.id }, name: workspace.name,
       ...(teamCount(workspace.id) > 0 ? { hint: tp("{count} Team", "{count} Teams", teamCount(workspace.id)) } : {}) }))
     : teams.map((team) => ({ destination: { kind: "team" as const, id: team.id }, name: team.name || team.id, hint: workspaceName(team.workspace_id) }));
   const shown = needle ? rows.filter((row) => `${row.name} ${row.hint ?? ""}`.toLowerCase().includes(needle)) : rows;
   const enabled = kinds.includes(kind);
-  const options: SegmentedOption<DestinationKind>[] = (["general", "workspace", "team"] as const).map((entry) => ({ value: entry, label: t(KIND_LABEL[entry]), disabled: !kinds.includes(entry) }));
+  const options: SegmentedOption<DestinationKind>[] = (["general", "workspace", "team"] as const).map((entry) => ({ value: entry, label: kindLabel(entry), disabled: !kinds.includes(entry) }));
   const choose = (next: Destination) => { onChange(next); setOpen(false); trigger.current?.focus(); };
 
   // Opening lands on the current choice, or the first one, so arrows and Enter work at once.

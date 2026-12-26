@@ -8,6 +8,7 @@ import { messagesReplyLabel, parseDsCanvasFile, type NormalizedChatMessage, type
 import { GuideDirective } from "../../packages/chat-ui/src/GuideDirective";
 import { ChecklistBlock } from "../../packages/chat-ui/src/blocks/ChecklistBlock";
 import { ChoiceBlock } from "../../packages/chat-ui/src/blocks/ChoiceBlock";
+import { EntityCard } from "../../packages/chat-ui/src/blocks/EntityCard";
 import { CoordinationReportCard } from "../../packages/chat-ui/src/codeterm/CoordinationReportCard";
 import { InboundMessageCard } from "../../packages/chat-ui/src/codeterm/InboundMessageCard";
 import { InboundReportCard } from "../../packages/chat-ui/src/codeterm/InboundReportCard";
@@ -31,6 +32,7 @@ import { clipboardFileName } from "../components/Terminal/composerTransferModel"
 import { mapSaveBridgePayload } from "../components/Terminal/liveTranscriptBridge";
 import { askAboutMessages } from "../components/Terminal/useChatMessageSelection";
 import { checklistInfo, GETTING_STARTED } from "../lib/chatBlocks/checklists";
+import { entityCardState, type EntitySnapshot } from "../lib/chatBlocks/entityCardState";
 import type { TransientChatMount } from "../components/Terminal/transientTabChat";
 import type { Notification } from "../lib/types";
 import { DEFAULT_LOCALE, setLocaleRuntime, t, type LocaleDictionary } from "./index";
@@ -336,6 +338,18 @@ describe("Property 2 & 3: shown UI translates in Russian while user data and sen
     });
     const checklistState = { kind: "ready" as const, checklist: checklistData };
     const openChoiceState = { reply: null };
+    const entitySnapshot: EntitySnapshot = {
+      tabs: {},
+      teams: [{ id: "tm-1", name: "", workspace_id: "ws-1", lifecycle: "active", created_at: 0 } as EntitySnapshot["teams"][number]],
+      workspaces: [{ id: "ws-1", name: "   ", cwd: "/tmp/ws", tabs: [] } as unknown as EntitySnapshot["workspaces"][number]],
+      plans: [],
+      planIndex: [],
+      plansLoaded: true,
+      apps: { active: [], saved: [], loaded: true },
+      providerName: () => null,
+    };
+    const teamEntityState = entityCardState({ kind: "team", id: "tm-1" }, entitySnapshot);
+    const workspaceEntityState = entityCardState({ kind: "workspace", id: "ws-1" }, entitySnapshot);
     const hostValue = {
       askAbout: (item: { title: string; text: string }) => { sent.push(item); },
       renderMenu: ({ items }: { items: readonly { label: string; onSelect: () => void }[] }) => (
@@ -355,16 +369,25 @@ describe("Property 2 & 3: shown UI translates in Russian while user data and sen
         binding: { read: () => checklistState, subscribe: () => () => {}, refresh: () => {} },
         open: () => {},
       },
+      entities: {
+        binding: {
+          read: (key: string) => (key.startsWith("team:") ? teamEntityState : workspaceEntityState),
+          subscribe: () => () => {},
+          refresh: () => {},
+        },
+        open: () => {},
+        openMember: () => {},
+      },
     };
     const msg = (id: string, content: string): NormalizedChatMessage => ({ id, type: "user", content });
-    const toolEvent = (kind: ToolEvent["kind"], summary: string): ToolEvent => ({
-      id: `t-${kind}`,
+    const toolEvent = (kind: ToolEvent["kind"], summary: string, command?: string): ToolEvent => ({
+      id: `t-${kind}-${command ?? "plain"}`,
       phase: "result",
       status: "success",
       kind,
       summary,
       result: "ok",
-      message: { id: `m-${kind}`, type: "tool_call", content: "" },
+      message: { id: `m-${kind}-${command ?? "plain"}`, type: "tool_call", content: "", ...(command ? { toolInput: { command } } : {}) },
     });
     const sendInv = recognize('domios send "hello" --tab worker-1')!;
     const askLabel = t("Ask about this");
@@ -406,6 +429,26 @@ describe("Property 2 & 3: shown UI translates in Russian while user data and sen
       {
         name: "TaskCard",
         node: <TaskCard event={toolEvent("task", "Build module")} expanded={false} onToggle={() => {}} />,
+        expectRussianUi: true,
+      },
+      {
+        name: "ToolCardFrame (actionVisual: domios mem list)",
+        node: <ToolCardFrame event={toolEvent("command", "domios mem list", "domios mem list")} expanded={false} onToggle={() => {}}><span /></ToolCardFrame>,
+        expectRussianUi: true,
+      },
+      {
+        name: "ToolCardFrame (actionVisual: domios --help)",
+        node: <ToolCardFrame event={toolEvent("command", "domios --help", "domios --help")} expanded={false} onToggle={() => {}}><span /></ToolCardFrame>,
+        expectRussianUi: true,
+      },
+      {
+        name: "EntityCard (unnamed team)",
+        node: <EntityCard entity={{ kind: "team", id: "tm-1" }} source='<ds-team id="tm-1" />' />,
+        expectRussianUi: true,
+      },
+      {
+        name: "EntityCard (unnamed workspace)",
+        node: <EntityCard entity={{ kind: "workspace", id: "ws-1" }} source='<ds-workspace id="ws-1" />' />,
         expectRussianUi: true,
       },
     ];

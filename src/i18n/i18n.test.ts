@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { describeError } from "../lib/describeError";
 import { formatAge, formatDuration, formatSpan, formatUntil } from "../lib/timeLabels";
 import { formatCompact, formatExact } from "../lib/formatCompact";
 import { formatCount } from "../components/Canvas/missionControl/missionControlBoardModel";
@@ -663,5 +664,9 @@ describe("i18n runtime, fallback, context, plurals, and lazy loading", () => {
     expect(ruDict.strings["Concierge"]).toBe("Персональный помощник");
     expect(ruDict.strings["Mesh"]).toBe("Сеть компьютеров");
     expect(ruDict.strings["Spinal Cord"]).toBe("Помощник Spinal Cord");
+    // Error frame takes nominative operation labels after a colon (never prepositional "при {operation}").
+    expect(ruDict.strings["Something went wrong while {operation}"]).toMatch(/:\s*\{operation\}$/);
+    setLocaleRuntime("ru", ruDict);
+    expect(describeError("opaque-unmatched-error", { operation: "loading logs" }).title).toBe("Произошла ошибка: загрузка журналов");
   });
 });

@@ -92,7 +92,7 @@ function PluginMeta({
           <BadgeCheck size={12} strokeWidth={2.2} aria-hidden="true" />
         </span>
       )}
-      {version && <span className="store-meta-text store-tabular">· {version}</span>}
+      {version && <span className="store-meta-text store-tabular shrink-0">· {version}</span>}
     </>
   );
 }
