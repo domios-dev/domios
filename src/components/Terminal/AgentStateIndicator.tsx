@@ -93,8 +93,9 @@ export const AgentStateIndicator = memo(function AgentStateIndicator({
         : activity.label;
   const stableMessage = useStableStatusLabel(statusMessage, compacting ? "compacting" : activity.kind, !runningTool && !background && activity.genericWork === true);
   const workingOwnedByTranscript = hideWorkingStatus && activity.kind === "working";
-  const status = compacting || workingOwnedByTranscript ? "" : suppressLastTurn && activity.kind === "idle" ? stableMessage
+  const runtimeStatus = compacting ? "" : suppressLastTurn && activity.kind === "idle" ? stableMessage
     : runtimeActivityLabel(stableMessage, activity.kind, runtimeState, Date.now(), activity.lastTurnMs);
+  const status = workingOwnedByTranscript ? "" : runtimeStatus;
   const detail = workingOwnedByTranscript ? undefined : runningTool ? activityCommand(runningTool) : rawCommandStatusLine;
   const identity = identityLabel ?? agentIdentity(providerName, model, reasoningEffort);
   const text = [identity, status].filter(Boolean).join(" · ");
@@ -102,6 +103,9 @@ export const AgentStateIndicator = memo(function AgentStateIndicator({
   const silentRecovering = restore?.kind === "recovering";
   const animated = activity.active && !background;
   const dotsOnly = !workingOwnedByTranscript && identityElsewhere && activity.kind === "working" && !compacting;
+  const composerHoverTitle = (dotsOnly || (workingOwnedByTranscript && identityElsewhere && !compacting))
+    ? [detail, runtimeStatus].filter(Boolean).join(" · ") || undefined
+    : undefined;
   // The composer status indicator already shows failure state; avoid duplicating "Session unavailable" beside it.
   const suppressComposerFailureText = identityElsewhere && activity.kind === "failed";
   // One fixed-width slot: still dots beside a resting label, moving dots while working, the clock while starting.
@@ -147,7 +151,7 @@ export const AgentStateIndicator = memo(function AgentStateIndicator({
       role="status"
       aria-live={workingOwnedByTranscript ? "off" : "polite"}
       aria-label={silentRecovering ? t("Recovering session") : dotsOnly || workingOwnedByTranscript ? t("Agent working") : text ? t("Agent {text}", { text }) : t("Agent idle")}
-      title={silentRecovering ? recoveringTip : dotsOnly ? [detail, status].filter(Boolean).join(" · ") || undefined : undefined}
+      title={silentRecovering ? recoveringTip : composerHoverTitle}
     >
       {identityElsewhere || (renderIdentity && identity) ? (
         <>
