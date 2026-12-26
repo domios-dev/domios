@@ -1,9 +1,9 @@
-use super::{chat_send_text, send_text};
+use super::{chat_send_queue, chat_send_queue_change, chat_send_text, send_text};
 use axum::{
     body::Body,
     extract::ConnectInfo,
     http::{Request, StatusCode},
-    routing::post,
+    routing::{get, post},
     Router,
 };
 use codeterm_service_core::async_runtime::{block_on, spawn};
@@ -33,6 +33,10 @@ fn post_request(uri: String, token: &str, peer_addr: SocketAddr, body: Value) ->
 fn send_router(state: super::AppState) -> Router {
     Router::new()
         .route("/api/tabs/{id}/chat-send", post(chat_send_text))
+        .route(
+            "/api/tabs/{id}/chat-send/queue",
+            get(chat_send_queue).post(chat_send_queue_change),
+        )
         .route("/api/tabs/{id}/send", post(send_text))
         .with_state(state.clone())
         .layer(axum::middleware::from_fn_with_state(
@@ -165,4 +169,69 @@ fn programmatic_send_runs_once_on_the_owner_subscription_in_a_team_tab() {
     );
     let mut repeated = String::new();
     assert!(block_on(async { peer.read_line(&mut repeated).now_or_never() }).is_none());
+}
+
+#[test]
+fn chat_send_route_lists_and_cancels_held_composer_message_on_agent_runtime_tab() {
+    let (fixture, tab_id, peer, _cleanup) =
+        sdk_subscription_general_fixture(RUNTIME_FIXTURE_SOURCE);
+    let router = send_router(crate::transport_tabs::fixture::app_state(&fixture));
+    let loopback = SocketAddr::from(([127, 0, 0, 1], 43210));
+    let hold = fixture
+        .service
+        .hold_sends_for_provider_switch(&tab_id)
+        .unwrap();
+
+    // Real ChatComposer request on a ChatBackend agent-runtime tab without expected_recipient.
+    let send_res = block_on(router.clone().oneshot(post_request(
+        format!("/api/tabs/{tab_id}/chat-send"),
+        "preview-test-token",
+        loopback,
+        json!({
+            "text": "held composer message",
+            "client_token": "route-tok-1"
+        }),
+    )))
+    .unwrap();
+    assert_eq!(send_res.status(), StatusCode::OK);
+
+    let mut get_req = Request::builder()
+        .method("GET")
+        .uri(format!("/api/tabs/{tab_id}/chat-send/queue"))
+        .header("authorization", "Bearer preview-test-token")
+        .body(Body::empty())
+        .unwrap();
+    get_req.extensions_mut().insert(ConnectInfo(loopback));
+    let queue_res = block_on(router.clone().oneshot(get_req)).unwrap();
+    assert_eq!(queue_res.status(), StatusCode::OK);
+    let queue_bytes = block_on(axum::body::to_bytes(queue_res.into_body(), usize::MAX)).unwrap();
+    let queue: Value = serde_json::from_slice(&queue_bytes).unwrap();
+    let items = queue["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["correlationId"], "route-tok-1");
+    assert_eq!(items[0]["preview"], "held composer message");
+    let send_id = items[0]["sendId"].as_str().unwrap().to_owned();
+
+    let cancel_res = block_on(router.oneshot(post_request(
+        format!("/api/tabs/{tab_id}/chat-send/queue"),
+        "preview-test-token",
+        loopback,
+        json!({
+            "action": "cancel",
+            "sendId": send_id,
+            "correlationId": "route-tok-1",
+            "version": 0
+        }),
+    )))
+    .unwrap();
+    assert_eq!(cancel_res.status(), StatusCode::OK);
+    let cancel_bytes = block_on(axum::body::to_bytes(cancel_res.into_body(), usize::MAX)).unwrap();
+    let cancel_body: Value = serde_json::from_slice(&cancel_bytes).unwrap();
+    assert_eq!(cancel_body["outcome"], "cancelled");
+
+    drop(hold);
+    await_owner_idle(&fixture, &tab_id);
+    let mut peer = BufReader::new(peer);
+    let mut written = String::new();
+    assert!(block_on(async { peer.read_line(&mut written).now_or_never() }).is_none());
 }

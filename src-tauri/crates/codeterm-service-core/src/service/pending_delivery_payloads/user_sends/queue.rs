@@ -77,12 +77,15 @@ impl UserSendRecord {
         })
     }
 
-    fn editable(&self) -> bool {
+    fn cancellable(&self) -> bool {
         self.composer_pipeline.is_some()
             && self.state == UserSendState::Queued
             && self.handoff_session.is_none()
             && !self.queue_claimed
-            && !self.deferred_image_prep
+    }
+
+    fn appendable(&self) -> bool {
+        self.cancellable() && !self.deferred_image_prep
     }
 
     pub(super) fn queue_version(&self) -> u32 {
@@ -97,8 +100,15 @@ impl UserSendRecord {
         })
     }
 
-    fn matches_edit(&self, key: &QueuedSendKey) -> bool {
-        self.editable()
+    fn matches_cancel(&self, key: &QueuedSendKey) -> bool {
+        self.cancellable()
+            && self.send_id == key.send_id
+            && self.client_token.as_deref() == Some(key.correlation_id.as_str())
+            && self.queue_version() == key.version
+    }
+
+    fn matches_append(&self, key: &QueuedSendKey) -> bool {
+        self.appendable()
             && self.send_id == key.send_id
             && self.client_token.as_deref() == Some(key.correlation_id.as_str())
             && self.queue_version() == key.version
@@ -143,7 +153,7 @@ impl UserSendStore {
             .index
             .records
             .iter()
-            .filter(|record| record.editable())
+            .filter(|record| record.cancellable())
             .filter_map(|record| {
                 Some(QueuedSendItem {
                     key: record.queue_key()?,
@@ -195,7 +205,7 @@ impl UserSendStore {
             .index
             .records
             .iter()
-            .find(|record| record.matches_edit(key))
+            .find(|record| record.matches_append(key))
             .cloned())
     }
 
@@ -214,7 +224,7 @@ impl UserSendStore {
         };
         let mut next = loaded.index.clone();
         let Some(current) = next.records.iter_mut().find(|current| {
-            current.matches_edit(&key)
+            current.matches_append(&key)
                 && current.authority == record.authority
                 && current.owner_epoch == record.owner_epoch
         }) else {
@@ -244,7 +254,7 @@ impl UserSendStore {
             .index
             .records
             .iter()
-            .find(|record| record.matches_edit(key))
+            .find(|record| record.matches_cancel(key))
             .cloned()
         else {
             return Ok(loaded.index.receipts.iter().any(|receipt| {
