@@ -241,21 +241,28 @@ fn put_on_profile(svc: &ServiceContext, tab: &str, profile: &str) {
         .agent_runtime_config = Some(json!({"launchProfile":profile}));
 }
 
-fn window(name: &str, used: f64, minutes: u64) -> RuntimeRateLimit {
+fn now_ms() -> u64 {
+    chrono::Utc::now().timestamp_millis().max(0) as u64
+}
+
+fn window(name: &str, used: f64, minutes: u64, captured_at: u64) -> RuntimeRateLimit {
     RuntimeRateLimit {
         window: name.into(),
         used_percent: used,
-        // Year 2100: these readings must not expire against the real clock.
-        resets_at: Some(4_102_444_800_000),
+        resets_at: Some(captured_at + minutes * 60_000),
         window_minutes: Some(minutes),
     }
 }
 
 fn store_limits(svc: &ServiceContext, provider: &str) {
+    let at = now_ms();
     let sample = rate_sample(
         provider,
-        &[window("short", 10.0, 300), window("long", 80.0, 10080)],
-        1000,
+        &[
+            window("short", 10.0, 300, at),
+            window("long", 80.0, 10080, at),
+        ],
+        at,
     );
     svc.usage_store.insert_runtime_snapshot(&sample).unwrap();
 }
@@ -266,8 +273,13 @@ fn selected_account_reads_only_its_own_stored_limits() {
     let svc = &fixture.service;
     put_on_profile(svc, &tab, UNDECLARED_PROFILE);
     let provider = own_provider(svc, &tab);
-    let usual = rate_sample(&provider, &[window("primary", 10.0, 300)], 1000);
-    let mut named = rate_sample(&provider, &[window("primary", 80.0, 300)], 2000);
+    let at = now_ms();
+    let usual = rate_sample(&provider, &[window("primary", 10.0, 300, at)], at);
+    let mut named = rate_sample(
+        &provider,
+        &[window("primary", 80.0, 300, at + 1_000)],
+        at + 1_000,
+    );
     named.account_id = Some("work".into());
     svc.usage_store.insert_runtime_snapshot(&usual).unwrap();
     svc.usage_store.insert_runtime_snapshot(&named).unwrap();
@@ -367,6 +379,7 @@ fn the_own_reading_stays_binding_checked_while_the_limits_answer_does_not_depend
         .session_binding_nonce
         .clone()
         .unwrap();
+    let at = now_ms();
     USAGE.lock().insert(
         tab.clone(),
         UsageProjection {
@@ -377,11 +390,11 @@ fn the_own_reading_stays_binding_checked_while_the_limits_answer_does_not_depend
             nonce,
             epoch: 1,
             billing_mode: codeterm_usage::contract::BillingMode::Subscription,
-            captured_at: 10,
+            captured_at: at,
             token_usage: None,
             rate_limits: Some(Reading {
-                captured_at: 10,
-                value: vec![window("primary", 20.0, 300)],
+                captured_at: at,
+                value: vec![window("primary", 20.0, 300, at)],
             }),
             resets: None,
             account_credits: None,
