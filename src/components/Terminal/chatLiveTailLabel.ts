@@ -857,3 +857,124 @@ export function chatLiveTailPresentation(message: NormalizedChatMessage): ChatLi
 export function chatLiveTailLabel(message: NormalizedChatMessage): string {
   return chatLiveTailPresentation(message).label;
 }
+
+function resolveNonCommandLiveOp(message: NormalizedChatMessage, fields: Record<string, unknown>): LiveTailOp {
+  const name = (message.toolName ?? "").trim();
+  const diffPath = Array.isArray(message.fileDiffs) && message.fileDiffs.length > 0 && typeof message.fileDiffs[0]?.path === "string"
+    ? message.fileDiffs[0].path
+    : undefined;
+  const locPath = Array.isArray(message.toolLocations) && message.toolLocations.length > 0 && typeof message.toolLocations[0]?.path === "string"
+    ? message.toolLocations[0].path
+    : undefined;
+  const rawFile = diffPath ?? locPath ?? fields.file_path ?? fields.filePath ?? fields.path ?? fields.target_file ?? fields.TargetFile;
+  const file = safeBasename(rawFile) ?? safeBasename(message.toolSummary);
+
+  if (message.toolKind === "read" || /^(?:Read|read_file|view_file)$/i.test(name)) {
+    return file ? { kind: "read", target: file } : { kind: "read" };
+  }
+  if (/^(?:Write|write_file|write_to_file)$/i.test(name)) {
+    return file ? { kind: "write", target: file } : { kind: "write" };
+  }
+  if (message.toolKind === "edit" || /apply_patch|^(?:Edit|MultiEdit|replace_file_content|multi_replace_file_content)$/i.test(name)) {
+    return file ? { kind: "edit", target: file } : { kind: "edit" };
+  }
+  if (message.toolKind === "search" || /^(?:Grep|Glob|grep_search|find_by_name|list_dir)$/i.test(name)) {
+    if (/^(?:Glob|find_by_name|list_dir)$/i.test(name)) {
+      const target = safeShortPath(fields.path ?? fields.DirectoryPath ?? fields.SearchDirectory ?? message.toolSummary);
+      return target ? { kind: "list", target } : { kind: "list" };
+    }
+    const query = safeSearchQuery(fields.pattern ?? fields.query ?? fields.Query ?? message.toolSummary) ?? undefined;
+    const path = safeShortPath(fields.path ?? fields.SearchPath) ?? undefined;
+    return { kind: "search", ...(query ? { query } : {}), ...(path ? { path } : {}) };
+  }
+  const title = meaningfulHumanSummary(message.toolTitle, "")
+    ?? meaningfulHumanSummary(message.toolDescription, "")
+    ?? meaningfulHumanSummary(name, "");
+  return title ? { kind: "custom", text: title } : { kind: "custom", text: "" };
+}
+
+function formatLiveTurnOp(op: LiveTailOp, verbOnly: boolean, extraCount: number, commandBacked: boolean): string {
+  const more = (op.more ?? 0) + (extraCount > 0 ? extraCount : 0);
+  const moreOpt = more > 0 ? more : undefined;
+  let text: string;
+  switch (op.kind) {
+    case "read":
+      text = !verbOnly && op.target && moreOpt
+        ? t("Reading {name} +{more}@@live", { name: op.target, more: moreOpt })
+        : !verbOnly && op.target
+          ? t("Reading {name}@@live", { name: op.target })
+          : appendMore(t("Reading files@@live"), moreOpt);
+      return clip(text);
+    case "edit":
+      text = !verbOnly && op.target && moreOpt
+        ? t("Editing {name} +{more}@@live", { name: op.target, more: moreOpt })
+        : !verbOnly && op.target
+          ? t("Editing {name}@@live", { name: op.target })
+          : appendMore(t("Editing files@@live"), moreOpt);
+      return clip(text);
+    case "write":
+      text = !verbOnly && op.target && moreOpt
+        ? t("Writing {name} +{more}@@live", { name: op.target, more: moreOpt })
+        : !verbOnly && op.target
+          ? t("Writing {name}@@live", { name: op.target })
+          : appendMore(t("Writing files@@live"), moreOpt);
+      return clip(text);
+    case "search":
+      text = verbOnly
+        ? t("Searching@@live")
+        : op.query && op.path
+          ? t("Searching for {query} in {path}@@live", { query: op.query, path: op.path })
+          : op.query
+            ? t("Searching for {query}@@live", { query: op.query })
+            : op.path
+              ? t("Searching in {path}@@live", { path: op.path })
+              : t("Searching@@live");
+      return clip(appendMore(text, moreOpt));
+    case "list":
+      text = !verbOnly && op.target && moreOpt
+        ? t("Listing {path} +{more}@@live", { path: op.target, more: moreOpt })
+        : !verbOnly && op.target
+          ? t("Listing {path}@@live", { path: op.target })
+          : appendMore(t("Listing files@@live"), moreOpt);
+      return clip(text);
+    case "tests":
+      text = !verbOnly && op.crate
+        ? t("Running tests ({crate})@@live", { crate: op.crate })
+        : t("Running tests@@live");
+      return clip(appendMore(text, moreOpt));
+    case "check_types":
+      return clip(appendMore(t("Checking types@@live"), moreOpt));
+    case "build":
+      text = !verbOnly && op.sub
+        ? t("Building ({sub})@@live", { sub: op.sub })
+        : t("Building@@live");
+      return clip(appendMore(text, moreOpt));
+    case "run":
+      text = !verbOnly && op.target
+        ? t("Running: {command}@@live", { command: op.target })
+        : t("Running a command@@live");
+      return clip(appendMore(text, moreOpt));
+    case "custom":
+      if (verbOnly || !op.text) {
+        return clip(appendMore(
+          commandBacked ? t("Running a command@@live") : t("Using a tool@@live"),
+          moreOpt,
+        ));
+      }
+      text = commandBacked
+        ? t("Running: {command}@@live", { command: op.text })
+        : t("Using {title}@@live", { title: op.text });
+      return clip(appendMore(text, moreOpt));
+  }
+}
+
+/** First-person live-line label for a running tool call, with safe naming and optional verb-only mode. */
+export function formatLiveTurnToolLabel(
+  message: NormalizedChatMessage,
+  options?: { verbOnly?: boolean; extraCount?: number },
+): string {
+  const fields = asRecord(message.toolInput);
+  const commandBacked = isCommandBacked(message, fields);
+  const op = commandBacked ? resolveLiveTailOp(message).op : resolveNonCommandLiveOp(message, fields);
+  return formatLiveTurnOp(op, options?.verbOnly === true, options?.extraCount ?? 0, commandBacked);
+}

@@ -1,0 +1,488 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { describe, expect, it, afterEach } from "vitest";
+import { reduceToolEvents, type NormalizedChatMessage } from "@codeterm/chat-core";
+import { DEFAULT_LOCALE, setLocaleRuntime, type LocaleDictionary } from "../../i18n";
+import type { TabActivity } from "../../lib/tabActivity";
+import type { ComposerBackgroundWorkItem } from "./composerBackgroundWorkModel";
+import {
+  LIVE_TURN_CALL_DELAY_MS,
+  LIVE_TURN_MIN_HOLD_MS,
+  LIVE_TURN_SR_THROTTLE_MS,
+  LIVE_TURN_TIME_DELAY_MS,
+  liveTurnElapsedText,
+  parseProviderRetry,
+  plainThoughtHeadline,
+  projectChatTurnTail,
+  stabilizeChatTurnTail,
+  type ChatTurnTailInput,
+  type ChatTurnTailRow,
+} from "./chatTurnTailModel";
+
+const RU_JSON_PATH = path.resolve(__dirname, "../../i18n/locales/ru.json");
+const ruDict = JSON.parse(readFileSync(RU_JSON_PATH, "utf8")) as LocaleDictionary;
+
+const working = (patch: Partial<TabActivity> = {}): ChatTurnTailInput["activity"] => ({
+  kind: "working",
+  phase: "work",
+  label: "Working",
+  genericWork: true,
+  active: true,
+  ...patch,
+});
+
+const loadedRuntime = (active_turn_started_at_ms: number | null = 10_000) => ({
+  state: "loaded" as const,
+  active_turn_started_at_ms,
+});
+
+const userMsg = (id: string, content = "go!"): NormalizedChatMessage => ({
+  id,
+  type: "user",
+  content,
+});
+
+const assistantMsg = (id: string, content = "Done with step 1."): NormalizedChatMessage => ({
+  id,
+  type: "assistant",
+  content,
+});
+
+const thinkingMsg = (id: string, content: string): NormalizedChatMessage => ({
+  id,
+  type: "thinking",
+  content,
+});
+
+const toolMsg = (id: string, patch: Partial<NormalizedChatMessage> = {}): NormalizedChatMessage => ({
+  id,
+  type: "tool_call",
+  content: "",
+  toolId: id,
+  toolStatus: "running",
+  ...patch,
+});
+
+const asRows = (messages: readonly NormalizedChatMessage[]): ChatTurnTailRow[] =>
+  reduceToolEvents(messages).map((item) => ({
+    msg: item.kind === "tool" ? item.event.message : item.message,
+    item,
+  }));
+
+afterEach(() => {
+  setLocaleRuntime(DEFAULT_LOCALE, null);
+});
+
+describe("chatTurnTailModel: pure projection table", () => {
+  it.each([
+    { name: "question open", activity: working({ kind: "waiting-on-user", active: false, label: "Waiting" }) },
+    { name: "idle / finished", activity: working({ kind: "idle", active: false, label: "" }) },
+    { name: "asleep / frozen", activity: working({ kind: "idle", active: false, label: "Sleeping" }) },
+    { name: "failed", activity: working({ kind: "failed", active: false, label: "Session unavailable" }) },
+    { name: "starting without send", activity: working({ kind: "starting", active: false, label: "Starting…" }) },
+  ])("returns null when no turn runs: $name", ({ activity }) => {
+    expect(projectChatTurnTail({
+      activity,
+      surfaceReady: true,
+      rows: asRows([userMsg("u1"), assistantMsg("a1")]),
+      runtimeState: loadedRuntime(),
+    })).toBeNull();
+  });
+
+  it("returns null when surface is not ready or runtime is degraded/unloaded", () => {
+    expect(projectChatTurnTail({ activity: working(), surfaceReady: false, rows: [], runtimeState: loadedRuntime() })).toBeNull();
+    expect(projectChatTurnTail({ activity: working(), surfaceReady: true, rows: [], runtimeState: { state: "degraded", active_turn_started_at_ms: 10_000 } })).toBeNull();
+    expect(projectChatTurnTail({ activity: working(), surfaceReady: true, rows: [], runtimeState: { state: "unloaded", active_turn_started_at_ms: 10_000 } })).toBeNull();
+  });
+
+  it("handles pre-turn Sending and Starting states without elapsed time", () => {
+    setLocaleRuntime("ru", ruDict);
+    const sending = projectChatTurnTail({
+      activity: working({ kind: "idle", active: false, label: "" }),
+      surfaceReady: true,
+      sendingTurnStart: true,
+      rows: [],
+      runtimeState: loadedRuntime(10_000),
+    });
+    expect(sending).toMatchObject({ kind: "sending", text: "Отправляю", shimmer: true, tone: "muted", startedAtMs: null });
+
+    const starting = projectChatTurnTail({
+      activity: working({ kind: "starting", active: false, label: "Запуск…" }),
+      surfaceReady: true,
+      sendingTurnStart: true,
+      rows: [],
+      runtimeState: loadedRuntime(10_000),
+    });
+    expect(starting).toMatchObject({ kind: "starting", text: "Запуск…", shimmer: true, tone: "muted", startedAtMs: null });
+  });
+
+  it("follows exact priority order 1..7 in both EN and RU", () => {
+    const readTool = toolMsg("t-read", { toolKind: "read", toolName: "Read", toolInput: { file_path: "C:/repo/docs/SCRIPT_ru.md" } });
+    const editTool = toolMsg("t-edit", { toolKind: "edit", toolName: "Edit", toolInput: { file_path: "/abs/src/SCRIPT_ru.md" } });
+    const writeTool = toolMsg("t-write", { toolKind: "edit", toolName: "Write", toolInput: { file_path: "/abs/notes.md" } });
+    const searchTool = toolMsg("t-search", { toolKind: "search", toolName: "Grep", toolInput: { pattern: "абзац", path: "docs" } });
+    const cmdTool = toolMsg("t-cmd", { toolKind: "command", toolInput: { command: "python scripts/render.py" } });
+    const testTool = toolMsg("t-test", { toolKind: "command", toolInput: { command: "npm test" } });
+    const unknownTool = toolMsg("t-mcp", { toolKind: "generic", toolTitle: "Browser snapshot" });
+    const subagentA = toolMsg("ag-1", { toolKind: "agent", toolInput: { agent_id: "worker-1", agent_state: "running" } });
+    const subagentB = toolMsg("ag-2", { toolKind: "agent", toolInput: { agent_id: "worker-2", agent_state: "started" } });
+    const thought = thinkingMsg("th-1", "**Сверяю четыре абзаца с исходным текстом**\nВторая строка");
+
+    type Case = {
+      name: string;
+      input: Omit<ChatTurnTailInput, "surfaceReady">;
+      en: { kind: string; text: string; fullText?: string; shimmer: boolean; tone: "muted" | "warning"; revealMessageId?: string | null };
+      ru: { kind: string; text: string; fullText?: string };
+    };
+
+    const cases: Case[] = [
+      {
+        name: "1. compacting beats running tool and retry",
+        input: {
+          activity: working({ phase: "compacting", label: "Retrying (attempt 1): rate limit", genericWork: false }),
+          rows: asRows([userMsg("u1"), readTool, assistantMsg("a1")]),
+          runtimeState: loadedRuntime(5_000),
+        },
+        en: { kind: "compacting", text: "Compacting context", shimmer: true, tone: "muted" },
+        ru: { kind: "compacting", text: "Сжимаю контекст" },
+      },
+      {
+        name: "2. provider retry with attempt and reason (no shimmer, warning tone)",
+        input: {
+          activity: working({ label: "Retrying (attempt 1): Free usage exceeded", genericWork: false }),
+          rows: asRows([userMsg("u1"), readTool]),
+          runtimeState: loadedRuntime(5_000),
+        },
+        en: { kind: "retry", text: "Retry 1: Free usage exceeded", shimmer: false, tone: "warning" },
+        ru: { kind: "retry", text: "Повтор 1: Free usage exceeded" },
+      },
+      {
+        name: "2b. provider retry without attempt number",
+        input: {
+          activity: working({ label: "Retrying: Provider overloaded", genericWork: false }),
+          rows: asRows([userMsg("u1")]),
+          runtimeState: loadedRuntime(5_000),
+        },
+        en: { kind: "retry", text: "Retrying: Provider overloaded", shimmer: false, tone: "warning" },
+        ru: { kind: "retry", text: "Повторяю: Provider overloaded" },
+      },
+      {
+        name: "3a. running read buried above reply -> full basename + reveal arrow",
+        input: {
+          activity: working(),
+          rows: asRows([userMsg("u1"), readTool, assistantMsg("a1")]),
+          runtimeState: loadedRuntime(5_000),
+        },
+        en: { kind: "tool", text: "Reading SCRIPT_ru.md", shimmer: true, tone: "muted", revealMessageId: "t-read" },
+        ru: { kind: "tool", text: "Читаю SCRIPT_ru.md" },
+      },
+      {
+        name: "3b. running edit at tail -> verb only on line, full object in fullText",
+        input: {
+          activity: working(),
+          rows: asRows([userMsg("u1"), editTool]),
+          runtimeState: loadedRuntime(5_000),
+        },
+        en: { kind: "tool", text: "Editing files", fullText: "Editing SCRIPT_ru.md", shimmer: true, tone: "muted", revealMessageId: null },
+        ru: { kind: "tool", text: "Правлю файлы", fullText: "Правлю SCRIPT_ru.md" },
+      },
+      {
+        name: "3c. fast running write only in allMessages (not mounted yet) -> full basename",
+        input: {
+          activity: working(),
+          rows: asRows([userMsg("u1")]),
+          allMessages: [userMsg("u1"), writeTool],
+          runtimeState: loadedRuntime(5_000),
+        },
+        en: { kind: "tool", text: "Writing notes.md", shimmer: true, tone: "muted", revealMessageId: null },
+        ru: { kind: "tool", text: "Записываю notes.md" },
+      },
+      {
+        name: "3d. running search with query + path (buried)",
+        input: {
+          activity: working(),
+          rows: asRows([userMsg("u1"), searchTool, assistantMsg("a1")]),
+          runtimeState: loadedRuntime(5_000),
+        },
+        en: { kind: "tool", text: "Searching for абзац in docs", shimmer: true, tone: "muted", revealMessageId: "t-search" },
+        ru: { kind: "tool", text: "Ищу «абзац» в docs" },
+      },
+      {
+        name: "3e. running command script (buried)",
+        input: {
+          activity: working(),
+          rows: asRows([userMsg("u1"), cmdTool, assistantMsg("a1")]),
+          runtimeState: loadedRuntime(5_000),
+        },
+        en: { kind: "tool", text: "Running: render.py", shimmer: true, tone: "muted", revealMessageId: "t-cmd" },
+        ru: { kind: "tool", text: "Выполняю: render.py" },
+      },
+      {
+        name: "3f. running tests command at tail",
+        input: {
+          activity: working(),
+          rows: asRows([userMsg("u1"), testTool]),
+          runtimeState: loadedRuntime(5_000),
+        },
+        en: { kind: "tool", text: "Running tests", shimmer: true, tone: "muted", revealMessageId: null },
+        ru: { kind: "tool", text: "Запускаю тесты" },
+      },
+      {
+        name: "3g. unknown tool (buried)",
+        input: {
+          activity: working(),
+          rows: asRows([userMsg("u1"), unknownTool, assistantMsg("a1")]),
+          runtimeState: loadedRuntime(5_000),
+        },
+        en: { kind: "tool", text: "Using Browser snapshot", shimmer: true, tone: "muted", revealMessageId: "t-mcp" },
+        ru: { kind: "tool", text: "Использую Browser snapshot" },
+      },
+      {
+        name: "4. only foreground sub-agents running",
+        input: {
+          activity: working(),
+          rows: asRows([userMsg("u1"), subagentA, subagentB]),
+          runtimeState: loadedRuntime(5_000),
+        },
+        en: { kind: "subagents", text: "Waiting for sub-agents: 2", shimmer: true, tone: "muted" },
+        ru: { kind: "subagents", text: "Жду подагентов: 2" },
+      },
+      {
+        name: "5. answer text streams",
+        input: {
+          activity: working({ phase: "streaming" }),
+          rows: asRows([userMsg("u1"), thought, assistantMsg("a1", "Partial answer")]),
+          runtimeState: loadedRuntime(5_000),
+        },
+        en: { kind: "streaming", text: "Writing the answer", shimmer: true, tone: "muted" },
+        ru: { kind: "streaming", text: "Пишу ответ" },
+      },
+      {
+        name: "6a. newest thought of THIS turn (not streaming at tail -> verbatim headline)",
+        input: {
+          activity: working({ phase: "thinking" }),
+          rows: asRows([userMsg("u1"), thought]),
+          streamingId: null,
+          runtimeState: loadedRuntime(5_000),
+        },
+        en: { kind: "thought", text: "Сверяю четыре абзаца с исходным текстом", shimmer: true, tone: "muted" },
+        ru: { kind: "thought", text: "Сверяю четыре абзаца с исходным текстом" },
+      },
+      {
+        name: "6b. streaming thought already at tail -> Thinking (no double headline)",
+        input: {
+          activity: working({ phase: "thinking" }),
+          rows: asRows([userMsg("u1"), thought]),
+          streamingId: "th-1",
+          runtimeState: loadedRuntime(5_000),
+        },
+        en: { kind: "thinking", text: "Thinking", shimmer: true, tone: "muted" },
+        ru: { kind: "thinking", text: "Думаю" },
+      },
+      {
+        name: "7. fallback when nothing specific is known after a finished assistant sentence",
+        input: {
+          activity: working(),
+          rows: asRows([userMsg("u1"), thinkingMsg("old-th", "Earlier thought"), assistantMsg("a1", "Changing paragraphs 2-4.")]),
+          runtimeState: loadedRuntime(5_000),
+        },
+        en: { kind: "thinking", text: "Thinking", shimmer: true, tone: "muted" },
+        ru: { kind: "thinking", text: "Думаю" },
+      },
+    ];
+
+    for (const entry of cases) {
+      setLocaleRuntime(DEFAULT_LOCALE, null);
+      const enActual = projectChatTurnTail({ surfaceReady: true, ...entry.input });
+      expect(enActual, `EN ${entry.name}`).not.toBeNull();
+      expect(enActual!.kind, `EN ${entry.name}`).toBe(entry.en.kind);
+      expect(enActual!.text, `EN ${entry.name}`).toBe(entry.en.text);
+      expect(enActual!.fullText, `EN ${entry.name}`).toBe(entry.en.fullText ?? entry.en.text);
+      expect(enActual!.shimmer, `EN ${entry.name}`).toBe(entry.en.shimmer);
+      expect(enActual!.tone, `EN ${entry.name}`).toBe(entry.en.tone);
+      if (entry.en.revealMessageId !== undefined) {
+        expect(enActual!.revealMessageId, `EN ${entry.name}`).toBe(entry.en.revealMessageId);
+      }
+
+      setLocaleRuntime("ru", ruDict);
+      const ruActual = projectChatTurnTail({ surfaceReady: true, ...entry.input });
+      expect(ruActual, `RU ${entry.name}`).not.toBeNull();
+      expect(ruActual!.kind, `RU ${entry.name}`).toBe(entry.ru.kind);
+      expect(ruActual!.text, `RU ${entry.name}`).toBe(entry.ru.text);
+      expect(ruActual!.fullText, `RU ${entry.name}`).toBe(entry.ru.fullText ?? entry.ru.text);
+    }
+  });
+
+  it("isolates the current turn, skips trailing queued messages, and ignores detached background tools", () => {
+    const prevThought = thinkingMsg("th-prev", "Turn 1 thought");
+    const currTool = toolMsg("t-curr", { toolKind: "read", toolName: "Read", toolInput: { file_path: "src/app.ts" } });
+    const bgTool = toolMsg("t-bg", { toolKind: "command", toolInput: { command: "sleep 300" } });
+    const bgItem: ComposerBackgroundWorkItem = {
+      id: "t-bg",
+      sourceItemId: "t-bg",
+      kind: "shell",
+      name: "sleep 300",
+      threadId: "thread-1",
+      elapsed: "10s",
+    };
+
+    // Previous turn's thought must never appear in turn 2
+    const turn2 = projectChatTurnTail({
+      activity: working(),
+      surfaceReady: true,
+      rows: asRows([userMsg("u1"), prevThought, assistantMsg("a1"), userMsg("u2")]),
+      runtimeState: loadedRuntime(20_000),
+    });
+    expect(turn2?.kind).toBe("thinking");
+
+    // Queued user messages at the tail do not hide the running turn's buried tool
+    const queuedTail = projectChatTurnTail({
+      activity: working(),
+      surfaceReady: true,
+      rows: asRows([userMsg("u1"), currTool, assistantMsg("a1"), userMsg("u-queued", "and shorter title")]),
+      queuedRowIds: new Set(["u-queued"]),
+      runtimeState: loadedRuntime(20_000),
+    });
+    expect(queuedTail?.kind).toBe("tool");
+    expect(queuedTail?.text).toBe("Reading app.ts");
+    expect(queuedTail?.revealMessageId).toBe("t-curr");
+
+    // Detached background tool is skipped as foreground action -> falls back to Thinking
+    const onlyBg = projectChatTurnTail({
+      activity: working(),
+      surfaceReady: true,
+      rows: asRows([userMsg("u1"), bgTool]),
+      backgroundWorkItems: [bgItem],
+      runtimeState: loadedRuntime(20_000),
+    });
+    expect(onlyBg?.kind).toBe("thinking");
+
+    // Missing turn start leaves startedAtMs null (never guesses)
+    const noStart = projectChatTurnTail({
+      activity: working(),
+      surfaceReady: true,
+      rows: asRows([userMsg("u1")]),
+      runtimeState: null,
+    });
+    expect(noStart?.startedAtMs).toBeNull();
+  });
+
+  it("appends +N when multiple foreground calls run simultaneously", () => {
+    const readA = toolMsg("r1", { toolKind: "read", toolName: "Read", toolInput: { file_path: "a.ts" } });
+    const readB = toolMsg("r2", { toolKind: "read", toolName: "Read", toolInput: { file_path: "b.ts" } });
+    const res = projectChatTurnTail({
+      activity: working(),
+      surfaceReady: true,
+      rows: asRows([userMsg("u1"), readA, readB, assistantMsg("a1")]),
+      runtimeState: loadedRuntime(1_000),
+    });
+    expect(res?.text).toBe("Reading b.ts +1");
+  });
+});
+
+describe("chatTurnTailModel: calm timing, elapsed threshold, and SR throttle", () => {
+  it("delays naming a running call by 750 ms, holds named text for 700 ms across gaps, and applies urgent changes immediately", () => {
+    const readCandidate = projectChatTurnTail({
+      activity: working(),
+      surfaceReady: true,
+      rows: asRows([userMsg("u1"), toolMsg("r1", { toolKind: "read", toolName: "Read", toolInput: { file_path: "a.ts" } }), assistantMsg("a1")]),
+      runtimeState: loadedRuntime(0),
+    })!;
+    const thinkingCandidate = projectChatTurnTail({
+      activity: working(),
+      surfaceReady: true,
+      rows: asRows([userMsg("u1"), assistantMsg("a1")]),
+      runtimeState: loadedRuntime(0),
+    })!;
+    const retryCandidate = projectChatTurnTail({
+      activity: working({ label: "Retrying (attempt 1): limit", genericWork: false }),
+      surfaceReady: true,
+      rows: asRows([userMsg("u1")]),
+      runtimeState: loadedRuntime(0),
+    })!;
+
+    // t=1000: call just started -> still shows Thinking until 1000 + 750
+    const s1 = stabilizeChatTurnTail(null, readCandidate, 1_000);
+    expect(s1.shown?.kind).toBe("thinking");
+    expect(s1.nextChangeAt).toBe(1_000 + LIVE_TURN_CALL_DELAY_MS);
+
+    // t=1749: 1 ms shy of delay -> still Thinking
+    const s2 = stabilizeChatTurnTail(s1.state, readCandidate, 1_749);
+    expect(s2.shown?.kind).toBe("thinking");
+
+    // t=1750: delay reached -> names the call
+    const s3 = stabilizeChatTurnTail(s2.state, readCandidate, 1_750);
+    expect(s3.shown?.kind).toBe("tool");
+    expect(s3.shown?.text).toBe("Reading a.ts");
+
+    // t=5000: call finishes and drops back to Thinking -> holds last named label for 700 ms
+    const s4 = stabilizeChatTurnTail(s3.state, thinkingCandidate, 5_000);
+    expect(s4.shown?.kind).toBe("tool");
+    expect(s4.shown?.text).toBe("Reading a.ts");
+    expect(s4.shown?.revealMessageId).toBeNull();
+    expect(s4.nextChangeAt).toBe(5_000 + LIVE_TURN_MIN_HOLD_MS);
+
+    // t=5700: gap hold expires -> falls back cleanly to Thinking
+    const s5 = stabilizeChatTurnTail(s4.state, thinkingCandidate, 5_700);
+    expect(s5.shown?.kind).toBe("thinking");
+    expect(s5.shown?.text).toBe("Thinking");
+
+    // Urgent retry switches immediately without waiting 700 ms
+    const s6 = stabilizeChatTurnTail(s3.state, retryCandidate, 1_800);
+    expect(s6.shown?.kind).toBe("retry");
+    expect(s6.shown?.shimmer).toBe(false);
+    expect(s6.shown?.tone).toBe("warning");
+
+    // Turn end clears immediately
+    const s7 = stabilizeChatTurnTail(s3.state, null, 1_800);
+    expect(s7.shown).toBeNull();
+    expect(s7.state).toBeNull();
+  });
+
+  it("throttles screen-reader announcements to at most once every 10 s on kind changes", () => {
+    const thoughtCandidate = projectChatTurnTail({
+      activity: working(),
+      surfaceReady: true,
+      rows: asRows([userMsg("u1"), thinkingMsg("th1", "Checking tests")]),
+      runtimeState: loadedRuntime(0),
+    })!;
+    const streamingCandidate = projectChatTurnTail({
+      activity: working({ phase: "streaming" }),
+      surfaceReady: true,
+      rows: asRows([userMsg("u1")]),
+      runtimeState: loadedRuntime(0),
+    })!;
+
+    const s1 = stabilizeChatTurnTail(null, thoughtCandidate, 1_000);
+    expect(s1.shown?.srText).toBe("Checking tests");
+
+    // 2 seconds later: visual text swaps after 700 ms hold, but SR text stays throttled until 11_000
+    const s2 = stabilizeChatTurnTail(s1.state, streamingCandidate, 3_000);
+    expect(s2.shown?.text).toBe("Writing the answer");
+    expect(s2.shown?.srText).toBe("Checking tests");
+    expect(s2.nextChangeAt).toBe(1_000 + LIVE_TURN_SR_THROTTLE_MS);
+
+    // At 11_000: SR text updates cleanly
+    const s3 = stabilizeChatTurnTail(s2.state, streamingCandidate, 11_000);
+    expect(s3.shown?.srText).toBe("Writing the answer");
+  });
+
+  it("formats elapsed time only from 3 s and returns null when unknown", () => {
+    expect(liveTurnElapsedText(null, 10_000)).toBeNull();
+    expect(liveTurnElapsedText(10_000, 12_999)).toBeNull();
+    expect(liveTurnElapsedText(10_000, 10_000 + LIVE_TURN_TIME_DELAY_MS)).toBe("3s");
+    setLocaleRuntime("ru", ruDict);
+    expect(liveTurnElapsedText(10_000, 82_000)).toBe("1 мин 12 с");
+  });
+
+  it("strips markdown from thought headlines and parses provider retries", () => {
+    expect(plainThoughtHeadline("\n### **Checking** `SCRIPT_ru.md` and [docs](https://example.com)\nSecond line")).toBe(
+      "Checking SCRIPT_ru.md and docs",
+    );
+    expect(parseProviderRetry("Retrying (attempt 2): Free usage exceeded")).toEqual({ attempt: 2, reason: "Free usage exceeded" });
+    expect(parseProviderRetry("Retrying (attempt 3)")).toEqual({ attempt: 3 });
+    expect(parseProviderRetry("Retrying: Rate limited")).toEqual({ reason: "Rate limited" });
+    expect(parseProviderRetry("Retrying")).toEqual({});
+    expect(parseProviderRetry("Reading files")).toBeNull();
+  });
+});

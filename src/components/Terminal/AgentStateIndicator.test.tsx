@@ -222,6 +222,40 @@ async function main(): Promise<void> {
   assert(quiet?.getAttribute("role") === "status", "quiet state keeps the accessible status role");
   assert(quiet?.getAttribute("aria-label")?.includes("rebind"), "quiet state names the recovery action");
 
+  // When the transcript's live line owns working status: composer strip hides working dots & text,
+  // terminal-backed status row keeps identity and Stop without repeating words, and other states stay.
+  await act(async () => idle.root.render(
+    <AgentStateIndicator
+      activity={tabActivity({ agent_session_id: "bound-session", agent_state: { state: "working", status_line: "Editing files" } }, "Working")}
+      identityElsewhere
+      hideWorkingStatus
+    />,
+  ));
+  assert(!idle.host.querySelector('[data-testid="agent-activity-dots"]'), "composer hides working dots when the chat live line owns status");
+  assert(idle.host.querySelector(".ct-agent-msg")?.textContent === "", "composer strip hides working text when the chat live line owns status");
+
+  await act(async () => idle.root.render(
+    <AgentStateIndicator
+      activity={tabActivity({ agent_session_id: "bound-session", agent_state: { state: "idle", elapsed_ms: 8_000 } }, "Idle")}
+      identityElsewhere
+      hideWorkingStatus
+    />,
+  ));
+  assert(idle.host.querySelector(".ct-agent-msg")?.textContent?.includes("Last turn"), "composer keeps Last turn when idle");
+
+  await act(async () => idle.root.render(
+    <AgentStateIndicator
+      activity={tabActivity({ agent_session_id: "bound-session", agent_state: { state: "working", status_line: "Editing files" } }, "Working")}
+      providerName="Codex"
+      model="gpt-5.6-sol"
+      onStop={() => { stopCalls += 1; }}
+      hideWorkingStatus
+    />,
+  ));
+  assert(!idle.host.querySelector('[data-testid="agent-activity-dots"]'), "terminal-backed chat status row hides working dots when live line owns status");
+  assert(idle.host.querySelector(".ct-agent-msg")?.textContent === "Codex · gpt-5.6-sol", "terminal-backed chat status row keeps identity without repeating working words");
+  assert(Boolean(idle.host.querySelector('[data-testid="agent-stop"]')), "terminal-backed chat status row preserves Stop button");
+
   await act(async () => idle.root.unmount());
   idle.host.remove();
   console.log("agent status row checks passed");

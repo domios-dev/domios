@@ -5,7 +5,6 @@ import { useId, useLayoutEffect, useRef, useState, type CSSProperties } from "re
 import { usePersistedRowUiState } from "../chatRowUiState";
 import { thoughtPresentation } from "./thoughtModel";
 import { RichMarkdown } from "../MarkdownBody";
-import { MotionInlineDots } from "../motion/MotionInlineDots";
 import "./thoughtLine.css";
 
 /** A thought still arriving shows its newest lines in a window of at most three, the oldest fading out at the top.
@@ -30,7 +29,7 @@ export function ThoughtLine({ text, expanded, onToggle, label, testId = "chat-th
   streaming?: boolean;
 }) {
   const storageKey = label ?? "Thinking";
-  const displayLabel = label ?? t("Thinking");
+  const displayLabel = label ?? (streaming ? t("Thoughts") : t("Thinking"));
   const [localExpanded, setLocalExpanded] = usePersistedRowUiState<boolean>(`thought:${storageKey}`, defaultExpanded);
   const [clipped, setClipped] = useState(false);
   const body = useRef<HTMLDivElement>(null);
@@ -49,13 +48,10 @@ export function ThoughtLine({ text, expanded, onToggle, label, testId = "chat-th
   }, [text, open]);
   if (!headline) return null;
   const canExpand = expandable || clipped || open;
-  // While thoughts stream: the label shimmers in the accent and the body carries a flowing accent rail, so it is
-  // unmistakably filling; a settled thought is quiet again.
+  // While thoughts stream: highlighted caption and steady accent rail; no dots beside the caption
+  // because the single live turn status line at the end of the chat owns the active indicator.
   const caption = <span className="ct-thought-caption inline-flex items-center gap-2 text-[11px] leading-[16px]" data-streaming={streaming || undefined}>
     <span className="ct-thought-label">{displayLabel}</span>
-    {streaming && <span role="status" aria-label="Receiving thoughts">
-      <MotionInlineDots className="activity-dots ct-phase-dots activity-dots--small activity-dots--streaming activity-dots--active" />
-    </span>}
   </span>;
   return <ExpandableReader label={displayLabel} enabled={canExpand} openerPlacement="header">{(fullscreen, opener) => <div data-testid={testId} className="min-w-0 py-1">
     <div className="ct-reader-row ct-thought-row flex items-center justify-between">

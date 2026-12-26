@@ -89,7 +89,7 @@ import { agentIdentity, AgentStateIndicator } from "./AgentStateIndicator";
 import { ComposerToolbarProvider } from "./composerToolbar";
 import { TabStatusLineModelPicker } from "./StatusLineModelPicker";
 import { useTabActivity } from "../../lib/useTabActivity";
-import { ComposerBackgroundWorkProvider } from "./ComposerBackgroundWorkContext";
+import { ChatTurnTailProvider } from "./useChatTurnTail";
 import { useAttachments } from "./useAttachments";
 import { useChatSession, isCodeTermFrontendTestMode, paintTailSignature } from "./useChatSession";
 import { useOlderRowsReveal } from "./useChatWindowView";
@@ -104,7 +104,7 @@ import { usePluginDisplayNameResolver } from "../../hooks/usePluginProviderMeta"
 import type { ChatOrigin } from "../../lib/chatPrefixes";
 import { openChatAutomationJob } from "../../lib/peerCrons";
 import { WatcherReadOnlyBar } from "./WatcherReadOnlyBar";
-import { ScrollToLatestButton } from "./ScrollToLatestButton";
+import { ChatScrollToLatestButton } from "./ScrollToLatestButton";
 import { ChatSetupState, chatSetupView } from "./ChatSetupState";
 import { usePlanRefResolver } from "./usePlanRefResolver";
 import { createVisiblePlanRefs } from "./visiblePlanRefs";
@@ -956,15 +956,16 @@ function TabSessionChatBody({
   const statusOnStop = canInterrupt && !showChatComposer ? handleStopAgent : undefined;
   const statusOnCancel = effectiveChatBackend || !currentPtyId ? undefined : handleStopAgent;
   const statusOnOpenTerminal = effectiveChatBackend ? undefined : onOpenTerminalFallback;
+  const liveTailReady = transcriptActivityAvailable && !tabLock.locked && !signInState;
   const composerStatus = useMemo(() => (
     <AgentStateIndicator tab={tab} activity={composerActivity} activeTool={activeComposerTool} runtimeState={runtime.state}
       suppressLastTurn={sendFeedback.unsettled} showActivity={showComposerActivity} channelLoadingLabel={channelLoadingLabel}
-      providerName={composerProviderName} identityLabel={identityLabel} identityElsewhere={showChatComposer}
+      providerName={composerProviderName} identityLabel={identityLabel} identityElsewhere={showChatComposer} hideWorkingStatus={liveTailReady}
       model={workingModelBadge} reasoningEffort={tab?.reasoning_effort_identity} className="ct-composer-lane mx-auto w-full"
       onStop={statusOnStop} onCancel={statusOnCancel} onOpenTerminal={statusOnOpenTerminal}
       renderIdentity={tab ? renderComposerIdentity : undefined} />
   ), [tab, composerActivity, activeComposerTool, runtime.state, sendFeedback.unsettled, showComposerActivity, channelLoadingLabel,
-    composerProviderName, identityLabel, showChatComposer, workingModelBadge, statusOnStop, statusOnCancel, statusOnOpenTerminal, renderComposerIdentity]);
+    composerProviderName, identityLabel, showChatComposer, liveTailReady, workingModelBadge, statusOnStop, statusOnCancel, statusOnOpenTerminal, renderComposerIdentity]);
 
   const questionOpen = effectiveChatBackend && composerActivity.kind === "waiting-on-user" && Boolean(pendingPrompt);
   const toolbarOnStop = canInterrupt && (questionOpen || runtime.state?.openingLarge || (composerActivity.canStop && !composerActivity.quiet && composerActivity.kind !== "waiting-on-user")) ? handleStopAgent : undefined;
@@ -1018,6 +1019,9 @@ function TabSessionChatBody({
     <ChatBlockActivityProvider active={isActive}>
     <PluginNameProvider resolve={resolvePluginName}><TabNameProvider store={tabNameStore}>
     <HistoryGapProvider label={historyGapLabel} scope={historyGapScope} onLoad={historyGapScope ? loadHistoryGap : undefined}>
+    <ChatTurnTailProvider tabId={tabId} activity={composerActivity} surfaceReady={liveTailReady}
+      deliverySends={deliverySends} claimedSendIds={queue.claimed} hostStatuses={hostStatuses} rows={renderedEnrichedMessages}
+      allMessages={allMessages} streamingId={streamingId} runtimeState={runtime.state}>
     <div
       ref={chatRootRef}
       className="ct-chat-shell w-full h-full flex flex-col relative"
@@ -1098,7 +1102,7 @@ function TabSessionChatBody({
           end={mountedWindow.range.end}
           identities={mountedWindow.identities}
           liveToolId={chatTranscriptActivity.liveToolId}
-          liveActivityLabel={chatTranscriptActivity.label} buriedTool={chatTranscriptActivity.buriedTool}
+          liveActivityLabel={chatTranscriptActivity.label}
           daySeparators={daySeparators}
           originPropsById={originPropsById}
           reportRowsByRow={reportRows.byRow}
@@ -1153,23 +1157,12 @@ function TabSessionChatBody({
       </div>
       </CompactToolRowsProvider>
         {!setupInLog && setupState}
-      <MessageSelectionBar
-        count={closedChatReadOnly ? 0 : messageSelection.count}
-        partial={messageSelection.partial}
-        onCopy={messageSelection.copySelection}
-        onQuote={messageSelection.quoteSelection}
-        onAsk={messageSelection.askSelection}
-        onClear={messageSelection.clear}
-      />
+      <MessageSelectionBar count={closedChatReadOnly ? 0 : messageSelection.count} partial={messageSelection.partial}
+        onCopy={messageSelection.copySelection} onQuote={messageSelection.quoteSelection} onAsk={messageSelection.askSelection} onClear={messageSelection.clear} />
       {(showScrollDown || hasNewerMessages) && (
         <div className="ct-scroll-latest-anchor absolute z-30" style={{ bottom: `calc(${floatingBottomInset + 10}px - var(--ct-composer-above, 0px))`, pointerEvents: "none" }}>
-        <ScrollToLatestButton
-          testId="chat-scroll-bottom"
-          gestureOwned={gestureOwned}
-          userScrollingRef={chatUserScrollingRef}
-          onClick={handleScrollToLatestClick}
-          title={newerMessageLabel}
-        />
+          <ChatScrollToLatestButton testId="chat-scroll-bottom" gestureOwned={gestureOwned} userScrollingRef={chatUserScrollingRef}
+            onClick={handleScrollToLatestClick} title={newerMessageLabel} />
         </div>
       )}
       </div>
@@ -1186,8 +1179,9 @@ function TabSessionChatBody({
         onResend={readOnly ? undefined : resendRecovery} />
       {uploadStatus}
       <RecoveryDock />
-      <ComposerBackgroundWorkProvider tabId={tabId} messages={allMessages}>{composerDock}</ComposerBackgroundWorkProvider>
+      {composerDock}
     </div>
+    </ChatTurnTailProvider>
     </HistoryGapProvider>
     </TabNameProvider></PluginNameProvider>
     </ChatBlockActivityProvider>

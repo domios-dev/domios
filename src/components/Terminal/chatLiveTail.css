@@ -1,0 +1,122 @@
+/* Single live turn status line at the end of the transcript (or above the queue divider).
+   Fixed 28px slot + 4px top gap so appearing, changing, and disappearing never shift layout. */
+.ct-chat-live-tail-slot {
+  max-width: var(--ct-chat-readable-width);
+  margin-inline: auto;
+  margin-top: 4px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.ct-chat-live-tail {
+  max-width: var(--ct-chat-readable-width);
+  width: 100%;
+  margin-inline: auto;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  font-family: var(--ct-font-ui);
+  font-size: 13.5px;
+  line-height: 20px;
+}
+
+.ct-chat-live-tail--inline {
+  margin-top: 4px;
+}
+
+.ct-chat-live-tail__inner {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.ct-chat-live-tail__button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  border-radius: calc(6px * var(--ct-roundness, 1));
+  color: inherit;
+}
+
+.ct-chat-live-tail__button:hover .ct-chat-live-tail__arrow {
+  color: var(--ct-fg);
+}
+
+.ct-chat-live-tail__text {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ct-muted-fg);
+}
+
+/* Shimmer moves a crisp full-strength foreground band left-to-right across muted text.
+   steps(30) matches the 12 fps sprite cadence for low CPU/GPU cost. */
+.ct-chat-live-tail__text[data-shimmer="active"] {
+  background-image: linear-gradient(
+    90deg,
+    var(--ct-muted-fg) 0%,
+    var(--ct-muted-fg) 26%,
+    var(--ct-fg) 46%,
+    var(--ct-fg) 54%,
+    var(--ct-muted-fg) 74%,
+    var(--ct-muted-fg) 100%
+  );
+  background-size: 240% 100%;
+  background-position: 100% 0;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  animation: ct-live-tail-shimmer 2.4s steps(30, end) infinite;
+}
+
+.ct-chat-live-tail__text[data-shimmer="paused"] {
+  animation: none;
+  background-image: none;
+  color: var(--ct-fg);
+  -webkit-text-fill-color: var(--ct-fg);
+}
+
+.ct-chat-live-tail__text[data-tone="warning"] {
+  animation: none;
+  background-image: none;
+  color: var(--ct-yellow);
+  -webkit-text-fill-color: var(--ct-yellow);
+}
+
+.ct-chat-live-tail__time {
+  flex: none;
+  font-size: 12px;
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ct-muted-fg);
+  white-space: nowrap;
+}
+
+.ct-chat-live-tail__arrow {
+  flex: none;
+  color: var(--ct-muted-fg);
+}
+
+@keyframes ct-live-tail-shimmer {
+  from { background-position: 100% 0; }
+  to { background-position: 0% 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ct-chat-live-tail__text[data-shimmer="active"] {
+    animation: none;
+    background-image: none;
+    color: var(--ct-fg);
+    -webkit-text-fill-color: var(--ct-fg);
+  }
+}

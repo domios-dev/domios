@@ -8,9 +8,8 @@ import { ChatTranscriptRow, type ChatTranscriptRowContext, type OriginRowProps, 
 import { HoldWhileHidden } from "./HoldWhileHidden";
 import { queuedRowIds, useSettledQueue, type ChatQueueHead } from "./ChatQueue";
 import { queuedReleasedByStop } from "./ownerStopQueue";
-import { ChatLiveTail } from "./ChatLiveTail";
+import { ChatLiveTailSlot } from "./ChatLiveTail";
 import { useUnconfirmedGraceNow } from "./useUnconfirmedGraceNow";
-import type { NormalizedChatMessage } from "@codeterm/chat-core";
 
 const NO_RAIL_INDICES: readonly number[] = [];
 const NO_REPORTS: readonly OutboundReportEntry[] = [];
@@ -34,8 +33,6 @@ export interface MountedChatRowsProps {
   identities: readonly ChatAnchorIdentity[];
   liveToolId: string | null;
   liveActivityLabel?: string;
-  /** A running call the agent already wrote below; echoed at the tail, ahead of any queued messages. */
-  buriedTool?: NormalizedChatMessage;
   daySeparators: ReadonlyMap<number, string>;
   originPropsById: ReadonlyMap<string, OriginRowProps>;
   reportRowsByRow: ReadonlyMap<number, readonly OutboundReportEntry[]>;
@@ -75,7 +72,6 @@ export const MountedChatRows = memo(function MountedChatRows({
   identities,
   liveToolId,
   liveActivityLabel,
-  buriedTool,
   daySeparators,
   originPropsById,
   reportRowsByRow,
@@ -179,9 +175,9 @@ export const MountedChatRows = memo(function MountedChatRows({
             context={rowContext}
           />
         );
-        return buriedTool && queue[0] === msg.id ? [<ChatLiveTail key="chat-live-tail" message={buriedTool} revealElement={revealElement} />, row] : [row];
+        return queue[0] === msg.id ? [<ChatLiveTailSlot key="chat-live-tail" inline revealElement={revealElement} />, row] : [row];
       })}
-      {buriedTool && !queue.length && end === rows.length && <ChatLiveTail key="chat-live-tail" message={buriedTool} revealElement={revealElement} />}
+      {!queue.length && end === rows.length && <ChatLiveTailSlot key="chat-live-tail-slot" inline={rows.length === 0} revealElement={revealElement} />}
     </HoldWhileHidden>
   );
 });
