@@ -1,0 +1,133 @@
+import { createContext, memo, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import type { NormalizedChatMessage } from "@codeterm/chat-core";
+import type { AgentRuntimeState } from "../../lib/agentRuntimeState";
+import type { TabActivity } from "../../lib/tabActivity";
+import { deliveryState, type DeliverySend, type HostSendLedger } from "./chatDeliveryModel";
+import { queuedRowIds } from "./ChatQueue";
+import {
+  projectChatTurnTail,
+  stabilizeChatTurnTail,
+  type ChatTurnTailCalmState,
+  type ChatTurnTailRow,
+  type ChatTurnTailView,
+} from "./chatTurnTailModel";
+import { ComposerBackgroundWorkProvider, useComposerBackgroundWorkStatus } from "./ComposerBackgroundWorkContext";
+
+const ChatTurnTailContext = createContext<ChatTurnTailView | null>(null);
+
+function sameView(left: ChatTurnTailView | null, right: ChatTurnTailView | null): boolean {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  return left.kind === right.kind
+    && left.text === right.text
+    && left.fullText === right.fullText
+    && left.shimmer === right.shimmer
+    && left.tone === right.tone
+    && left.startedAtMs === right.startedAtMs
+    && left.revealMessageId === right.revealMessageId
+    && left.srText === right.srText;
+}
+
+export interface ChatTurnTailProviderProps {
+  tabId: string;
+  activity: TabActivity;
+  surfaceReady: boolean;
+  deliverySends: readonly DeliverySend[];
+  claimedSendIds: readonly string[];
+  hostStatuses?: HostSendLedger;
+  rows: readonly ChatTurnTailRow[];
+  allMessages: readonly NormalizedChatMessage[];
+  streamingId: string | null;
+  runtimeState: AgentRuntimeState | null;
+  children: ReactNode;
+}
+
+const ChatTurnTailInner = memo(function ChatTurnTailInner({
+  activity,
+  surfaceReady,
+  deliverySends,
+  claimedSendIds,
+  hostStatuses,
+  rows,
+  allMessages,
+  streamingId,
+  runtimeState,
+  children,
+}: Omit<ChatTurnTailProviderProps, "tabId">) {
+  const { items: backgroundWorkItems } = useComposerBackgroundWorkStatus();
+  const [, setTick] = useState(0);
+
+  const sendingTurnStart = useMemo(
+    () => deliverySends.some((send) => {
+      if (send.dismissed || send.restored || send.status?.system_send) return false;
+      const state = deliveryState(send);
+      return state === "sending"
+        || (state === "written" && !send.status?.matched_row)
+        || (state === "queued"
+          && send.status?.pending_reason !== "active_turn_hold"
+          && send.status?.pending_reason !== "stopped_by_person");
+    }),
+    [deliverySends],
+  );
+
+  const queuedSet = useMemo(() => {
+    const ids = queuedRowIds(rows, deliverySends, claimedSendIds, hostStatuses);
+    return ids.length > 0 ? new Set(ids) : undefined;
+  }, [rows, deliverySends, claimedSendIds, hostStatuses]);
+
+  const candidate = useMemo(
+    () => projectChatTurnTail({
+      activity,
+      surfaceReady,
+      sendingTurnStart,
+      rows,
+      allMessages,
+      streamingId,
+      runtimeState,
+      backgroundWorkItems,
+      queuedRowIds: queuedSet,
+    }),
+    [activity, surfaceReady, sendingTurnStart, rows, allMessages, streamingId, runtimeState, backgroundWorkItems, queuedSet],
+  );
+
+  const calmRef = useRef<ChatTurnTailCalmState | null>(null);
+  const stableViewRef = useRef<ChatTurnTailView | null>(null);
+
+  const nowMs = Date.now();
+  const settled = stabilizeChatTurnTail(calmRef.current, candidate, nowMs);
+  calmRef.current = settled.state;
+  if (!sameView(stableViewRef.current, settled.shown)) {
+    stableViewRef.current = settled.shown;
+  }
+  const view = stableViewRef.current;
+
+  useEffect(() => {
+    if (!Number.isFinite(settled.nextChangeAt)) return;
+    const delay = Math.max(0, settled.nextChangeAt - Date.now()) + 1;
+    const timer = window.setTimeout(() => setTick((count) => count + 1), delay);
+    return () => window.clearTimeout(timer);
+  }, [settled.nextChangeAt, candidate]);
+
+  return <ChatTurnTailContext.Provider value={view}>{children}</ChatTurnTailContext.Provider>;
+});
+
+/**
+ * Provides both ComposerBackgroundWorkProvider and the stabilized live turn tail view
+ * so timers and background-work ticks never re-render TabSessionChat or MountedChatRows.
+ */
+export const ChatTurnTailProvider = memo(function ChatTurnTailProvider({
+  tabId,
+  allMessages,
+  children,
+  ...rest
+}: ChatTurnTailProviderProps) {
+  return (
+    <ComposerBackgroundWorkProvider tabId={tabId} messages={allMessages}>
+      <ChatTurnTailInner allMessages={allMessages} {...rest}>{children}</ChatTurnTailInner>
+    </ComposerBackgroundWorkProvider>
+  );
+});
+
+export function useChatTurnTailView(): ChatTurnTailView | null {
+  return useContext(ChatTurnTailContext);
+}

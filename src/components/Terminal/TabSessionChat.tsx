@@ -89,7 +89,7 @@ import { agentIdentity, AgentStateIndicator } from "./AgentStateIndicator";
 import { ComposerToolbarProvider } from "./composerToolbar";
 import { TabStatusLineModelPicker } from "./StatusLineModelPicker";
 import { useTabActivity } from "../../lib/useTabActivity";
-import { ComposerBackgroundWorkProvider } from "./ComposerBackgroundWorkContext";
+import { ChatTurnTailProvider } from "./useChatTurnTail";
 import { useAttachments } from "./useAttachments";
 import { useChatSession, isCodeTermFrontendTestMode, paintTailSignature } from "./useChatSession";
 import { useOlderRowsReveal } from "./useChatWindowView";
@@ -1018,6 +1018,9 @@ function TabSessionChatBody({
     <ChatBlockActivityProvider active={isActive}>
     <PluginNameProvider resolve={resolvePluginName}><TabNameProvider store={tabNameStore}>
     <HistoryGapProvider label={historyGapLabel} scope={historyGapScope} onLoad={historyGapScope ? loadHistoryGap : undefined}>
+    <ChatTurnTailProvider tabId={tabId} activity={composerActivity} surfaceReady={transcriptActivityAvailable && !tabLock.locked && !signInState}
+      deliverySends={deliverySends} claimedSendIds={queue.claimed} hostStatuses={hostStatuses} rows={renderedEnrichedMessages}
+      allMessages={allMessages} streamingId={streamingId} runtimeState={runtime.state}>
     <div
       ref={chatRootRef}
       className="ct-chat-shell w-full h-full flex flex-col relative"
@@ -1098,7 +1101,7 @@ function TabSessionChatBody({
           end={mountedWindow.range.end}
           identities={mountedWindow.identities}
           liveToolId={chatTranscriptActivity.liveToolId}
-          liveActivityLabel={chatTranscriptActivity.label} buriedTool={chatTranscriptActivity.buriedTool}
+          liveActivityLabel={chatTranscriptActivity.label}
           daySeparators={daySeparators}
           originPropsById={originPropsById}
           reportRowsByRow={reportRows.byRow}
@@ -1153,23 +1156,12 @@ function TabSessionChatBody({
       </div>
       </CompactToolRowsProvider>
         {!setupInLog && setupState}
-      <MessageSelectionBar
-        count={closedChatReadOnly ? 0 : messageSelection.count}
-        partial={messageSelection.partial}
-        onCopy={messageSelection.copySelection}
-        onQuote={messageSelection.quoteSelection}
-        onAsk={messageSelection.askSelection}
-        onClear={messageSelection.clear}
-      />
+      <MessageSelectionBar count={closedChatReadOnly ? 0 : messageSelection.count} partial={messageSelection.partial}
+        onCopy={messageSelection.copySelection} onQuote={messageSelection.quoteSelection} onAsk={messageSelection.askSelection} onClear={messageSelection.clear} />
       {(showScrollDown || hasNewerMessages) && (
         <div className="ct-scroll-latest-anchor absolute z-30" style={{ bottom: `calc(${floatingBottomInset + 10}px - var(--ct-composer-above, 0px))`, pointerEvents: "none" }}>
-        <ScrollToLatestButton
-          testId="chat-scroll-bottom"
-          gestureOwned={gestureOwned}
-          userScrollingRef={chatUserScrollingRef}
-          onClick={handleScrollToLatestClick}
-          title={newerMessageLabel}
-        />
+          <ScrollToLatestButton testId="chat-scroll-bottom" gestureOwned={gestureOwned} userScrollingRef={chatUserScrollingRef}
+            onClick={handleScrollToLatestClick} title={newerMessageLabel} />
         </div>
       )}
       </div>
@@ -1186,8 +1178,9 @@ function TabSessionChatBody({
         onResend={readOnly ? undefined : resendRecovery} />
       {uploadStatus}
       <RecoveryDock />
-      <ComposerBackgroundWorkProvider tabId={tabId} messages={allMessages}>{composerDock}</ComposerBackgroundWorkProvider>
+      {composerDock}
     </div>
+    </ChatTurnTailProvider>
     </HistoryGapProvider>
     </TabNameProvider></PluginNameProvider>
     </ChatBlockActivityProvider>
