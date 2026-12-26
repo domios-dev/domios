@@ -50,6 +50,10 @@ import { RoleBadge } from "../components/Sidebar/RoleBadge";
 import { roleShieldLabel, roleShieldTestIdKey } from "../components/Sidebar/orchestrationSections";
 import { composePlanReviewMessage } from "../components/Canvas/planView/planAskModel";
 import { ThoughtLine } from "../../packages/chat-ui/src/toolcard/ThoughtLine";
+import { BlueprintNodeDetails } from "../components/Automation/blueprint/NodeDetails";
+import type { BlueprintBody, BlueprintGraphModel, BlueprintGraphNode } from "../components/Automation/blueprint/graphModel";
+import { irNodeKind } from "../components/Automation/blueprint/kinds";
+import type { BlueprintIrNode } from "../lib/blueprintApi";
 import { __setInvokeForTest } from "../lib/bridge";
 import type { CronJob } from "../lib/types";
 import { DEFAULT_LOCALE, setLocaleRuntime, type LocaleDictionary } from "./index";
@@ -607,5 +611,63 @@ describe("Russian-active behavior invariants (no translated strings treated as E
     expect(workerRow).not.toBeNull();
     expect(orchRow!.textContent).toContain("Оркестратор");
     expect(workerRow!.textContent).toContain("Исполнитель");
+  });
+
+  it("BlueprintNodeDetails chooses Command vs Code heading from raw node definition in Russian", () => {
+    const makeNode = (definition: BlueprintIrNode, body: BlueprintBody): BlueprintGraphNode => {
+      const kind = irNodeKind(definition, false);
+      return {
+        key: definition.id,
+        id: definition.id,
+        type: kind.type,
+        icon: kind.icon,
+        kindLabel: kind.label,
+        title: definition.id,
+        body,
+        inputs: [],
+        outputs: [],
+        callPath: [],
+        scope: "[]",
+        definition,
+        routes: [],
+        evidence: null,
+      };
+    };
+
+    const commandNode = makeNode(
+      { id: "run_cmd", run: "echo hi" },
+      { kind: "code", text: "echo hi", language: "shell" },
+    );
+    const probeNode = makeNode(
+      { id: "run_probe", uses: "probe", with: { command: { lit: "echo ready" } } },
+      { kind: "code", text: "echo ready", language: "shell" },
+    );
+    const codeNode = makeNode(
+      { id: "run_code", code: { lang: "ts", src: "return 1;" } },
+      { kind: "code", text: "return 1;", language: "ts" },
+    );
+    expect(commandNode.kindLabel).toBe("Команда");
+    expect(probeNode.kindLabel).toBe("Проверка");
+    expect(codeNode.kindLabel).toBe("Код");
+
+    const model: BlueprintGraphModel = {
+      nodes: [commandNode, probeNode, codeNode],
+      wires: [],
+      scopes: [],
+      mode: "definition",
+    };
+
+    const renderHeading = (node: BlueprintGraphNode) => {
+      act(() => {
+        root.render(
+          <BlueprintNodeDetails node={node} model={model} expanded={false} onExpand={() => {}} onClose={() => {}} />,
+        );
+      });
+      return container.querySelector('section[aria-label="Code body"] h4')?.textContent;
+    };
+
+    expect(renderHeading(commandNode)).toBe("Команда");
+    expect(renderHeading(probeNode)).toBe("Команда");
+    expect(renderHeading(codeNode)).toBe("Код");
   });
 });

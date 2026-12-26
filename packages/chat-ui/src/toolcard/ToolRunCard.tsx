@@ -1,4 +1,4 @@
-import { t, toolCallSummaryLine, type ToolEvent } from "@codeterm/chat-core";
+import { t, toolCallDisplaySummaryLine, type ToolEvent } from "@codeterm/chat-core";
 import { ChevronRight, CircleMinus } from "lucide-react";
 import { useId, useState } from "react";
 import { CardChevron } from "../CompactCard";
@@ -38,7 +38,7 @@ function writeOpenMembers(key: string, next: Set<string>): void {
 }
 
 function memberLabel(member: ToolEvent, ordinal: number): string {
-  return toolCallSummaryLine(member) ?? `${member.message.toolName?.trim() || t("Call")} #${ordinal}`;
+  return toolCallDisplaySummaryLine(member) ?? `${member.message.toolName?.trim() || t("Call")} #${ordinal}`;
 }
 
 export function ToolRunCard({ event, expanded, onToggle, renderAction }: {

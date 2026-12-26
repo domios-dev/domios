@@ -378,7 +378,7 @@ function describeInvocation(inv: CodetermInvocation, result?: string, resolve?: 
   if (isSend(inv)) {
     const sent = parseSend(inv, result, resolve, resolvePeer);
     return {
-      lead: "Sent to",
+      lead: t("Sent to"),
       object: formatCommunicationEndpoint(`${sent.recipient}${sent.mesh ? ` @ ${sent.mesh}` : ""}`),
       chips: sent.mesh ? ["mesh"] : ["tab"],
       detail: sent.body,

@@ -5,12 +5,11 @@ import { groupEditRuns, isTurnDiff, reconcileTurnDiffs } from "./editRuns";
 import { groupToolRuns, type ToolRunGroup } from "./toolRuns";
 import { wellFormedFileDiffs } from "./fileDiffs";
 import { parseUnifiedDiff } from "./unifiedDiff";
-import { planLabel } from "./planSteps";
+import { planDisplayLabel, planLabel } from "./planSteps";
 import { askedQuestionLabel } from "./questionCalls";
 import { assignedCommand, toolCommand, unwrapShellLauncher } from "./shellComposition";
 import { normalizeToolRichResult } from "./toolRichResult";
 import type { AgentActivity, FileDiff, NormalizedChatMessage, ToolEdit, ToolEventKind, ToolLocation, ToolRichResult } from "./types";
-import { t } from "./i18n";
 
 export type StreamEntry =
   | { kind: "action"; event: ToolEvent }
@@ -248,10 +247,9 @@ function mergeResult(call: ToolEvent, result: ToolEvent): ToolEvent {
   };
 }
 
-/** The label a stream may roll to: the source's description, else the command an assignment runs, else the call-derived title. */
-export function toolStreamLabel(event: ToolEvent): string | undefined {
+function streamLabel(event: ToolEvent, formatPlan: (event: ToolEvent) => string | undefined): string | undefined {
   if (event.description) return event.description;
-  const asked = askedQuestionLabel(event) ?? planLabel(event);
+  const asked = askedQuestionLabel(event) ?? formatPlan(event);
   if (asked) return asked;
   if (event.kind === "command") {
     const { command, argv } = toolCommand(event);
@@ -259,6 +257,16 @@ export function toolStreamLabel(event: ToolEvent): string | undefined {
     if (assigned) return assigned.label;
   }
   return event.title;
+}
+
+/** The label a stream may roll to: the source's description, else the command an assignment runs, else the call-derived title. */
+export function toolStreamLabel(event: ToolEvent): string | undefined {
+  return streamLabel(event, planLabel);
+}
+
+/** Localized display label for a stream member or head shown in the UI. */
+export function toolStreamDisplayLabel(event: ToolEvent): string | undefined {
+  return streamLabel(event, planDisplayLabel);
 }
 
 function commandFingerprint(value: string): string {
@@ -330,7 +338,8 @@ export function agentActionStream(agent: AgentNode, parent: NormalizedChatMessag
 }
 
 function agentActivityEvent(message: NormalizedChatMessage, records: AgentActivity[]): ToolEvent {
-  return { id: `${message.id}:agents`, phase: "call", status: "success", kind: "task", summary: t("Agents"), message, agents: buildAgentTree(records) };
+  // i18n-ignore: ToolEvent.summary is read by clipboard, Ask, and Quote sent to agents
+  return { id: `${message.id}:agents`, phase: "call", status: "success", kind: "task", summary: "Agents", message, agents: buildAgentTree(records) };
 }
 
 function callKey(event: ToolEvent): string {

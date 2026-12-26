@@ -1,5 +1,5 @@
 import { ExpandableReader } from "../ExpandableReader";
-import { t, toolStreamLabel, tp, type ToolEvent } from "@codeterm/chat-core";
+import { t, toolStreamDisplayLabel, toolStreamLabel, tp, type ToolEvent } from "@codeterm/chat-core";
 import { CardChevron } from "../CompactCard";
 import { RowMenuIsolate } from "../messageMenu";
 import { useId, useState, type ReactNode } from "react";
@@ -41,7 +41,7 @@ export function StatusGlyph({ status, event }: { status: ToolEvent["status"]; ev
 }
 
 function actionLabel(member: ToolEvent): string {
-  return toolStreamLabel(member) || member.summary || t("Tool activity");
+  return toolStreamDisplayLabel(member) || member.summary || t("Tool activity");
 }
 
 /** The parsed segments of a chained command member, or null when it renders as anything but a command group. */
@@ -71,6 +71,10 @@ export function ToolActivityStream({ event, expanded, onToggle, renderAction }: 
   const countLabel = tp("{count} action", "{count} actions", count);
   const running = stream.members.filter((member) => member.status === "pending").length;
   const miniView = stream.active && !expanded;
+  const latest = stream.members[stream.members.length - 1];
+  const headSummary = (latest && event.summary === toolStreamLabel(latest) ? toolStreamDisplayLabel(latest) : undefined)
+    || event.summary
+    || t("Tool activity");
 
   const renderMember = (member: ToolEvent) => {
     const rows = memberKey(member) === selectedKey ? null : chainRows(member);
@@ -144,7 +148,7 @@ export function ToolActivityStream({ event, expanded, onToggle, renderAction }: 
           className="min-w-0 flex-1 truncate font-mono text-[12px] motion-safe:transition-opacity motion-reduce:transition-none"
           style={{ color: "var(--ct-fg)" }}
         >
-          {event.summary || t("Tool activity")}
+          {headSummary}
         </span>
         {running > 0 && (
           <span data-testid="chat-tool-stream-running" className="shrink-0 font-mono text-[10.5px]" style={{ color: "var(--ct-yellow)" }}>{t("{count} running", { count: running })}</span>
