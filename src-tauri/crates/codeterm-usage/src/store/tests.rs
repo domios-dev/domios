@@ -772,6 +772,24 @@ fn stored_session_with_reset_beyond_24h_is_ignored_while_short_and_no_reset_rows
     assert_eq!(latest.session_pct, Some(33.0));
     assert_eq!(latest.session_resets_at, None);
     assert_eq!(latest.weekly_pct, Some(11.0));
+
+    // 4. Session-only bogus 6-day row (weekly_pct NULL, subscription billing): fallback must not
+    // leak the invalid session reading.
+    let store_session_only = UsageStore::open_in_memory().unwrap();
+    let mut bogus_session_only = UsageSample::empty("codex", "", base);
+    bogus_session_only.billing_mode = crate::contract::BillingMode::Subscription;
+    bogus_session_only.limits_reported = true;
+    bogus_session_only.session_pct = Some(10.0);
+    bogus_session_only.session_resets_at_ms = Some(base + 6 * day);
+    store_session_only
+        .insert_snapshot_from(&bogus_session_only, UsageSource::Runtime)
+        .unwrap();
+    let latest = store_session_only
+        .latest_at("codex", None, base + 1_000)
+        .unwrap();
+    assert!(latest.as_ref().is_none_or(|row| {
+        row.session_pct.is_none() && row.session_resets_at.is_none() && !row.limits_reported
+    }));
 }
 
 #[test]

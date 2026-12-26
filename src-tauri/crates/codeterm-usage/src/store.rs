@@ -573,7 +573,20 @@ fn current_row(
                      ORDER BY captured_at DESC, id DESC LIMIT 1"
                 ),
                 params![provider, account, now],
-                |row| Ok((Some(row_to_header(row)?), Some(row.get(20)?))),
+                |row| {
+                    let source = Some(row.get(20)?);
+                    let mut snapshot = row_to_header(row)?;
+                    if !series::valid_session_reset(
+                        snapshot.captured_at,
+                        snapshot.session_resets_at,
+                    ) {
+                        snapshot.session_pct = None;
+                        snapshot.session_resets_at = None;
+                        snapshot.limits_reported =
+                            snapshot.weekly_pct.is_some() || snapshot.usage_details.is_some();
+                    }
+                    Ok((Some(snapshot), source))
+                },
             )
             .optional()
             .map(|row| row.unwrap_or((None, None)))
