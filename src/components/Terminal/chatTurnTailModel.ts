@@ -375,7 +375,8 @@ function findRunningForegroundCall(
       }
     }
   }
-  const atTail = newest.rowIndex >= 0 && newest.rowIndex === rowRange.end - 1;
+  // An unmounted tail call (rowIndex < 0) mounts at the tail, so count it as atTail from the first moment (one call = one text).
+  const atTail = newest.rowIndex < 0 || newest.rowIndex === rowRange.end - 1;
   return {
     message: newest.message,
     rowId: newest.rowId,

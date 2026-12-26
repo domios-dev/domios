@@ -123,7 +123,7 @@ describe("chatTurnTailModel: pure projection table", () => {
     const searchTool = toolMsg("t-search", { toolKind: "search", toolName: "Grep", toolInput: { pattern: "абзац", path: "docs" } });
     const cmdTool = toolMsg("t-cmd", { toolKind: "command", toolInput: { command: "python scripts/render.py" } });
     const testTool = toolMsg("t-test", { toolKind: "command", toolInput: { command: "npm test" } });
-    const unknownTool = toolMsg("t-mcp", { toolKind: "generic", toolTitle: "Browser snapshot" });
+    const unknownTool = toolMsg("t-mcp", { toolKind: "generic", toolName: "browser_snapshot", toolTitle: "Browser snapshot" });
     const subagentA = toolMsg("ag-1", { toolKind: "agent", toolInput: { agent_id: "worker-1", agent_state: "running" } });
     const subagentB = toolMsg("ag-2", { toolKind: "agent", toolInput: { agent_id: "worker-2", agent_state: "started" } });
     const thought = thinkingMsg("th-1", "**Сверяю четыре абзаца с исходным текстом**\nВторая строка");
@@ -187,15 +187,15 @@ describe("chatTurnTailModel: pure projection table", () => {
         ru: { kind: "tool", text: "Правлю файлы", fullText: "Правлю SCRIPT_ru.md" },
       },
       {
-        name: "3c. fast running write only in allMessages (not mounted yet) -> full basename",
+        name: "3c. fast running write only in allMessages (not mounted yet) -> verb-only on line, full basename in fullText",
         input: {
           activity: working(),
           rows: asRows([userMsg("u1")]),
           allMessages: [userMsg("u1"), writeTool],
           runtimeState: loadedRuntime(5_000),
         },
-        en: { kind: "tool", text: "Writing notes.md", shimmer: true, tone: "muted", revealMessageId: null },
-        ru: { kind: "tool", text: "Записываю notes.md" },
+        en: { kind: "tool", text: "Writing files", fullText: "Writing notes.md", shimmer: true, tone: "muted", revealMessageId: null },
+        ru: { kind: "tool", text: "Записываю файлы", fullText: "Записываю notes.md" },
       },
       {
         name: "3d. running search with query + path (buried)",
@@ -749,13 +749,25 @@ describe("chatTurnTailModel: pure projection table", () => {
 
     // Earlier settled call behind a newer running call is never visited at all
     const activeTail = toolMsg("live-read", { toolKind: "read", toolName: "Read", toolInput: { file_path: "a.ts" } });
-    expect(projectChatTurnTail({
+    const activeTailRes = projectChatTurnTail({
       activity: working(),
       surfaceReady: true,
       rows: asRows([userMsg("u1")]),
       allMessages: [userMsg("u1"), earlierSettled, activeTail],
       runtimeState: loadedRuntime(1_000),
-    })?.text).toBe("Reading a.ts");
+    });
+    expect(activeTailRes).toMatchObject({ text: "Reading files", fullText: "Reading a.ts" });
+
+    // One call = one text: unmounted tail call matches mounted tail call (no swap once card mounts)
+    const mountedTailRes = projectChatTurnTail({
+      activity: working(),
+      surfaceReady: true,
+      rows: asRows([userMsg("u1"), activeTail]),
+      allMessages: [userMsg("u1"), earlierSettled, activeTail],
+      runtimeState: loadedRuntime(1_000),
+    });
+    expect(mountedTailRes?.text).toBe(activeTailRes?.text);
+    expect(mountedTailRes?.fullText).toBe(activeTailRes?.fullText);
 
     // Settled calls at the tail (outside projected rows) decide status without touching toolResult
     expect(projectChatTurnTail({
