@@ -104,7 +104,7 @@ import { usePluginDisplayNameResolver } from "../../hooks/usePluginProviderMeta"
 import type { ChatOrigin } from "../../lib/chatPrefixes";
 import { openChatAutomationJob } from "../../lib/peerCrons";
 import { WatcherReadOnlyBar } from "./WatcherReadOnlyBar";
-import { ScrollToLatestButton } from "./ScrollToLatestButton";
+import { ChatScrollToLatestButton } from "./ScrollToLatestButton";
 import { ChatSetupState, chatSetupView } from "./ChatSetupState";
 import { usePlanRefResolver } from "./usePlanRefResolver";
 import { createVisiblePlanRefs } from "./visiblePlanRefs";
@@ -1160,7 +1160,7 @@ function TabSessionChatBody({
         onCopy={messageSelection.copySelection} onQuote={messageSelection.quoteSelection} onAsk={messageSelection.askSelection} onClear={messageSelection.clear} />
       {(showScrollDown || hasNewerMessages) && (
         <div className="ct-scroll-latest-anchor absolute z-30" style={{ bottom: `calc(${floatingBottomInset + 10}px - var(--ct-composer-above, 0px))`, pointerEvents: "none" }}>
-          <ScrollToLatestButton testId="chat-scroll-bottom" gestureOwned={gestureOwned} userScrollingRef={chatUserScrollingRef}
+          <ChatScrollToLatestButton testId="chat-scroll-bottom" gestureOwned={gestureOwned} userScrollingRef={chatUserScrollingRef}
             onClick={handleScrollToLatestClick} title={newerMessageLabel} />
         </div>
       )}

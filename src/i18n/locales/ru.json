@@ -7428,6 +7428,7 @@
     "{label} · optional": "{label} · необязательно",
     "{label} · {chipText} used ({compactTokens} / {compactTokens2})": "{label} · использовано {chipText} ({compactTokens} / {compactTokens2})",
     "{label} · {model} ({dimension} dims)": "{label} · {model} (размерность: {dimension})",
+    "{label} — Scroll to latest": "{label} — к последнему сообщению",
     "{label}'s membership expired": "Срок доступа {label} истёк",
     "{label}, {count}, collapsed": "{label}, {count}, свёрнуто",
     "{label}, {count}, expanded": "{label}, {count}, развёрнуто",

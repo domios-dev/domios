@@ -6,7 +6,6 @@ import { usePrefersReducedMotion } from "../brand/usePrefersReducedMotion";
 import { observeElementVisibility } from "../shared/elementVisibilityObserver";
 import { liveTurnElapsedText, type ChatTurnTailView } from "./chatTurnTailModel";
 import { useChatTurnTailView } from "./useChatTurnTail";
-import "./chatLiveTail.css";
 
 /** Isolated 1-second leaf: updates only its single text node, never re-rendering the transcript or live line. */
 export const LiveTurnElapsed = memo(function LiveTurnElapsed({
