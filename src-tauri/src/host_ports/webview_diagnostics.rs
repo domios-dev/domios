@@ -14,6 +14,8 @@ use uuid::Uuid;
 const WEBVIEW_DIAGNOSTICS_DEADLINE: Duration = Duration::from_secs(2);
 const MAX_WEBVIEW_DIAGNOSTICS_BYTES: usize = 64 * 1024;
 pub(crate) const CLIENT_VIEW_QUERY: &str = "__codeterm_client_view";
+/// The page writes its own selection into the address before the root reports ready.
+const PAGE_SELECTION_QUERY: [&str; 2] = ["ws", "tab"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ClientViewGeneration {
@@ -178,10 +180,12 @@ pub(crate) fn with_root_generation(url: &Url, generation: ClientViewGeneration) 
     url
 }
 
-fn without_root_generation(url: &Url) -> Url {
+fn without_client_state(url: &Url) -> Url {
     let retained = url
         .query_pairs()
-        .filter(|(name, _)| name != CLIENT_VIEW_QUERY)
+        .filter(|(name, _)| {
+            name != CLIENT_VIEW_QUERY && !PAGE_SELECTION_QUERY.contains(&name.as_ref())
+        })
         .map(|(name, value)| (name.into_owned(), value.into_owned()))
         .collect::<Vec<_>>();
     let mut url = url.clone();
@@ -214,7 +218,7 @@ fn target_matches(
         return false;
     };
     root_generation_from_url(&target_url) == Some(generation)
-        && without_root_generation(&target_url) == without_root_generation(main_url)
+        && without_client_state(&target_url) == without_client_state(main_url)
         && web_socket.scheme() == "ws"
         && web_socket
             .host_str()
