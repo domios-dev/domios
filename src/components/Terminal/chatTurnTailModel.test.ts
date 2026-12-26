@@ -64,7 +64,7 @@ const toolMsg = (id: string, patch: Partial<NormalizedChatMessage> = {}): Normal
 });
 
 const asRows = (messages: readonly NormalizedChatMessage[]): ChatTurnTailRow[] =>
-  reduceToolEvents(messages).map((item) => ({
+  reduceToolEvents([...messages]).map((item) => ({
     msg: item.kind === "tool" ? item.event.message : item.message,
     item,
   }));
