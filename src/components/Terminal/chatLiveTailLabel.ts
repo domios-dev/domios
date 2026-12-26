@@ -138,7 +138,7 @@ function safeSearchQuery(raw: unknown): string | null {
   if (!trimmed || /[\r\n]/.test(trimmed) || trimmed.length > MAX_QUERY_CHARS) return null;
   if (trimmed.startsWith("-") || hasExpansion(trimmed) || hasSecret(trimmed)) return null;
   const compacted = trimmed.replace(/\s+/g, " ");
-  return /[A-Za-z0-9]/.test(compacted) ? compacted : null;
+  return /[\p{L}\p{N}]/u.test(compacted) ? compacted : null;
 }
 
 function safeProgramName(raw: string | undefined): string | null {
