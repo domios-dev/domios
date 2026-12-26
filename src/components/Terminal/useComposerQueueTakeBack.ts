@@ -12,11 +12,17 @@ import {
   decideQueuedTakeBack,
   joinPrependedDraft,
   reconstructRestoredDraft,
-  restoreDraftIntoPersistence,
   type QueuedTakeBackDecision,
   type RestoredQueuedDraft,
   type TrackedQueuedDraft,
 } from "./composerQueueRecall";
+import {
+  beginTakeBackInFlight,
+  deliverRestoredTakeBack,
+  isTakeBackBusy,
+  parkUncertainTakeBack,
+  registerLiveTakeBackRestorer,
+} from "./composerQueueTakeBackStore";
 
 const MAX_TRACKED_DRAFTS = 16;
 const MAX_TRACKED_TABS = 16;
@@ -46,7 +52,7 @@ export interface UseComposerQueueTakeBackOptions {
 }
 
 export function useComposerQueueTakeBack(options: UseComposerQueueTakeBackOptions) {
-  const { displayInput, textareaRef } = options;
+  const { tabId, displayInput, textareaRef } = options;
   const persistence = useContext(DraftPersistenceContext);
   const optionsRef = useRef(options);
   optionsRef.current = options;
@@ -58,7 +64,6 @@ export function useComposerQueueTakeBack(options: UseComposerQueueTakeBackOption
   }, []);
 
   const trackedByTabRef = useRef(new Map<string, Map<string, TrackedQueuedDraft>>());
-  const inFlightTabsRef = useRef(new Set<string>());
   const justRestoredRef = useRef(false);
   const pendingEndCaretRef = useRef(false);
 
@@ -77,11 +82,7 @@ export function useComposerQueueTakeBack(options: UseComposerQueueTakeBackOption
     }
   }, [displayInput, textareaRef]);
 
-  function applyRestore(requestTabId: string, restored: RestoredQueuedDraft): void {
-    if (!mountedRef.current || optionsRef.current.tabId !== requestTabId) {
-      restoreDraftIntoPersistence(persistence, requestTabId, restored);
-      return;
-    }
+  const applyLiveRestore = useLatestCallback((restored: RestoredQueuedDraft) => {
     const live = optionsRef.current;
     const restoredText = restored.fromSentContent
       ? live.adoptContentCapsules(restored.text)
@@ -102,7 +103,9 @@ export function useComposerQueueTakeBack(options: UseComposerQueueTakeBackOption
     pendingEndCaretRef.current = combined !== liveText;
     live.setInput(combined);
     live.onRestored();
-  }
+  }, []);
+
+  useLayoutEffect(() => registerLiveTakeBackRestorer(tabId, applyLiveRestore), [tabId, applyLiveRestore]);
 
   const trackSend = useLatestCallback((correlationId: string, draft: TrackedQueuedDraft) => {
     const scope = optionsRef.current.tabId;
@@ -166,6 +169,17 @@ export function useComposerQueueTakeBack(options: UseComposerQueueTakeBackOption
     }
 
     const { item } = decision;
+    const readCurrentRestored = () => {
+      const latestSend = readChatSends(requestTabId).find(send =>
+        send.id === decision.send.id
+        || send.correlationId === item.correlationId
+        || send.status?.send_id === item.sendId,
+      ) ?? decision.send;
+      const trackedMap = trackedByTabRef.current.get(requestTabId);
+      const tracked = latestSend.correlationId ? trackedMap?.get(latestSend.correlationId) : undefined;
+      return { latestSend, trackedMap, restored: reconstructRestoredDraft(latestSend, tracked) };
+    };
+
     let outcome;
     try {
       outcome = await changeComposerSendQueue(requestTabId, {
@@ -175,22 +189,22 @@ export function useComposerQueueTakeBack(options: UseComposerQueueTakeBackOption
         version: item.version,
       });
     } catch {
+      const { restored } = readCurrentRestored();
+      parkUncertainTakeBack({
+        tabId: requestTabId,
+        sendId: item.sendId,
+        correlationId: item.correlationId,
+        version: item.version,
+        draft: restored,
+      }, persistence);
       return;
     }
     if (outcome.outcome !== "cancelled") return;
 
     // A process crash between host cancel and this restore is accepted to avoid a second durable journal.
-    const latestSend = readChatSends(requestTabId).find(send =>
-      send.id === decision.send.id
-      || send.correlationId === item.correlationId
-      || send.status?.send_id === item.sendId,
-    ) ?? decision.send;
-    const trackedMap = trackedByTabRef.current.get(requestTabId);
-    const tracked = latestSend.correlationId ? trackedMap?.get(latestSend.correlationId) : undefined;
-    const restored = reconstructRestoredDraft(latestSend, tracked);
+    const { latestSend, trackedMap, restored } = readCurrentRestored();
     if (latestSend.correlationId) trackedMap?.delete(latestSend.correlationId);
-
-    applyRestore(requestTabId, restored);
+    deliverRestoredTakeBack(requestTabId, persistence, restored);
   }
 
   const handleArrowUp = useLatestCallback((event: KeyboardEvent<HTMLTextAreaElement>): boolean => {
@@ -209,7 +223,7 @@ export function useComposerQueueTakeBack(options: UseComposerQueueTakeBackOption
       remoteOffline: live.remoteOffline,
     };
     if (!canTriggerQueuedTakeBack(gate)) return false;
-    if (inFlightTabsRef.current.has(requestTabId)) {
+    if (isTakeBackBusy(requestTabId)) {
       event.preventDefault();
       return true;
     }
@@ -226,10 +240,8 @@ export function useComposerQueueTakeBack(options: UseComposerQueueTakeBackOption
     if (initialDecision.kind === "none") return false;
 
     event.preventDefault();
-    inFlightTabsRef.current.add(requestTabId);
-    void runTakeBack(requestTabId, initialDecision).finally(() => {
-      inFlightTabsRef.current.delete(requestTabId);
-    });
+    const release = beginTakeBackInFlight(requestTabId);
+    void runTakeBack(requestTabId, initialDecision).finally(release);
     return true;
   }, []);
 

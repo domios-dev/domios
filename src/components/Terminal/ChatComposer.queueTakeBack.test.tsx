@@ -3,6 +3,7 @@ import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { __setInvokeForTest, __setListenForTest } from "../../lib/bridge";
+import { EVENT_STREAM_READY } from "../../lib/eventStreamReady";
 import { frontendSignals } from "../../lib/frontendUpdate/appState";
 import { DraftPersistence } from "../../lib/frontendUpdate/draftPersistence";
 import { DraftPersistenceContext } from "../../lib/usePersistentDraft";
@@ -11,7 +12,7 @@ import { MuxStateStoreContext } from "../../store/multiplexer/context";
 import type { ExtendedState } from "../../store/multiplexer/tree";
 import type { Tab } from "../../lib/types";
 import { ChatComposer } from "./ChatComposer";
-import type { ChatSendStatus } from "./chatSendStatus";
+import { reconcileTrackedChatMessages, type ChatSendStatus } from "./chatSendStatus";
 import {
   __setChatSendRepositoryForTest,
   addChatSend,
@@ -51,6 +52,7 @@ interface HarnessOptions {
   persistence?: DraftPersistence;
   onQueueChange: (action: QueuedSendAction) => Promise<QueuedSendOutcome>;
   onQueueRead?: () => ComposerSendQueue | Promise<ComposerSendQueue>;
+  onStatusesRead?: () => ChatSendStatus[] | Promise<ChatSendStatus[]>;
   onSend?: (args: { text: string; clientToken: string }) => ChatSendStatus;
 }
 
@@ -91,7 +93,8 @@ async function mountComposer(options: HarnessOptions) {
       cancelCalls.push(action);
       return await options.onQueueChange(action);
     }
-    if (command === "chat_send_status" || command === "chat_send_dismissals") return [];
+    if (command === "chat_send_status") return await options.onStatusesRead?.() ?? [];
+    if (command === "chat_send_dismissals") return [];
     if (command.endsWith("_list") || command === "list_agent_providers") return [];
     return { items: [], receiverTargets: {} };
   }) as never);
@@ -648,4 +651,213 @@ it("keeps both reply quotes when the person picks Q2 while cancelling message A 
   expect(chat.host.querySelector('[data-testid="reply-quote"]')?.textContent).toContain("Second excerpt");
   expect(chat.editor.value).toContain("QuoteOne");
   expect(chat.editor.value).toContain("message with Q1");
+});
+
+it("recovers a lost cancel response once reconnect proves user_cancelled_queued_send, blocks Up meanwhile, and settles only once", async () => {
+  const queue: ComposerSendQueue = { items: [], claimed: [], edits: [] };
+  let online = false;
+  let statuses: ChatSendStatus[] = [];
+  const chat = await mountComposer({
+    tabId: "tab-lost-cancelled",
+    initialAttachments: ["/work/dropped.png"],
+    onSend: ({ text, clientToken }) => {
+      const sendId = "host-lost-1";
+      queue.items.push({ sendId, correlationId: clientToken, version: 0, preview: text });
+      return {
+        send_id: sendId,
+        tab_id: "tab-lost-cancelled",
+        correlationId: clientToken,
+        state: "held",
+        pending_reason: "held_active_turn",
+        ledger_id: "ledger-1",
+        sequence: 1,
+        retained_from: 1,
+        error: null,
+      };
+    },
+    onQueueRead: () => {
+      if (!online) return { items: [...queue.items], claimed: [], edits: [] };
+      return { items: [], claimed: [], edits: [] };
+    },
+    onStatusesRead: () => {
+      if (!online) throw new Error("connection lost");
+      return statuses;
+    },
+    onQueueChange: async () => { throw new Error("response lost"); },
+  });
+
+  await act(async () => replyInComposer("tab-lost-cancelled", {
+    label: "Agent", excerpt: "Lost response quote", ref: "msg-lost", content: "Lost response quote",
+  }));
+  await flush();
+  await chat.write("lost cancel reply");
+  await chat.key("Enter");
+  await flush();
+
+  // Up fires cancel; host cancels, but the response is lost while offline.
+  await chat.key("ArrowUp");
+  await flush();
+  expect(chat.cancelCalls).toHaveLength(1);
+  expect(chat.editor.value).toBe("");
+
+  // While the uncertain take-back is open, another Up in this tab does nothing.
+  await chat.key("ArrowUp");
+  await flush();
+  expect(chat.cancelCalls).toHaveLength(1);
+
+  // Reconnect reconciles the host ledger showing user_cancelled_queued_send.
+  const cancelledStatus: ChatSendStatus = {
+    send_id: "host-lost-1",
+    tab_id: "tab-lost-cancelled",
+    correlationId: chat.sent[0].clientToken,
+    state: "failed",
+    error: "user_cancelled_queued_send",
+    ledger_id: "ledger-1",
+    sequence: 1,
+    retained_from: 1,
+  };
+  online = true;
+  statuses = [cancelledStatus];
+  await act(async () => { await reconcileTrackedChatMessages("tab-lost-cancelled"); });
+  await flush();
+
+  expect(chat.editor.value).toBe("lost cancel reply");
+  expect(chat.editor.selectionStart).toBe(chat.editor.value.length);
+  expect(chat.attachments()).toEqual(["/work/dropped.png"]);
+  expect(chat.host.querySelector('[data-testid="reply-quote"]')).not.toBeNull();
+  expect(readChatSends("tab-lost-cancelled")[0]?.dismissed).toBe(true);
+
+  // Subsequent status or reconcile events never restore a second time.
+  await act(async () => {
+    observeDeliveryStatus(cancelledStatus);
+    await reconcileTrackedChatMessages("tab-lost-cancelled");
+  });
+  await flush();
+  expect(chat.editor.value).toBe("lost cancel reply");
+});
+
+it("drops an uncertain take-back and restores nothing when reconnect shows the message is still queued", async () => {
+  const item: QueuedSendItem = { sendId: "host-still-1", correlationId: "corr-still-1", version: 0, preview: "still queued" };
+  let online = false;
+  let shouldFailCancel = true;
+  const held: ChatSendStatus = {
+    send_id: "host-still-1",
+    tab_id: "tab-lost-queued",
+    correlationId: "corr-still-1",
+    state: "held",
+    pending_reason: "held_active_turn",
+    ledger_id: "ledger-1",
+    sequence: 1,
+    retained_from: 1,
+    error: null,
+  };
+  const chat = await mountComposer({
+    tabId: "tab-lost-queued",
+    initialQueueItems: [item],
+    onQueueRead: () => ({ items: [item], claimed: [], edits: [] }),
+    onStatusesRead: () => {
+      if (!online) throw new Error("connection lost");
+      return [held];
+    },
+    onQueueChange: async () => {
+      if (shouldFailCancel) throw new Error("connection lost");
+      return { outcome: "cancelled" };
+    },
+  });
+  addChatSend("tab-lost-queued", { id: "corr-still-1", correlationId: "corr-still-1", content: "still queued text", sentAtMs: 100, status: held });
+  observeDeliveryStatus(held);
+
+  await chat.key("ArrowUp");
+  await flush();
+  expect(chat.cancelCalls).toHaveLength(1);
+  expect(chat.editor.value).toBe("");
+
+  // Blocked while uncertain.
+  await chat.key("ArrowUp");
+  await flush();
+  expect(chat.cancelCalls).toHaveLength(1);
+
+  // Reconnect proves the message is still held/queued -> drop uncertain operation, keep composer empty.
+  online = true;
+  await act(async () => { await reconcileTrackedChatMessages("tab-lost-queued"); });
+  await flush();
+  expect(chat.editor.value).toBe("");
+  expect(readChatSends("tab-lost-queued")[0]?.dismissed).not.toBe(true);
+
+  // Now that the uncertain operation settled, a fresh Up works again.
+  shouldFailCancel = false;
+  await chat.key("ArrowUp");
+  await flush();
+  expect(chat.cancelCalls).toHaveLength(2);
+  expect(chat.editor.value).toBe("still queued text");
+});
+
+it("restores into the originating tab's draft when answer is lost, tab is switched, and reconnect proves cancelled", async () => {
+  const queue: ComposerSendQueue = { items: [], claimed: [], edits: [] };
+  let online = false;
+  let statuses: ChatSendStatus[] = [];
+  const chat = await mountComposer({
+    tabId: "tab-lost-a",
+    extraTabIds: ["tab-lost-b"],
+    initialAttachments: ["/work/switch-lost.png"],
+    onSend: ({ text, clientToken }) => {
+      const sendId = "host-lost-a";
+      queue.items.push({ sendId, correlationId: clientToken, version: 0, preview: text });
+      return {
+        send_id: sendId,
+        tab_id: "tab-lost-a",
+        correlationId: clientToken,
+        state: "held",
+        pending_reason: "held_active_turn",
+        ledger_id: "ledger-1",
+        sequence: 1,
+        retained_from: 1,
+        error: null,
+      };
+    },
+    onQueueRead: () => (online ? { items: [], claimed: [], edits: [] } : { items: [...queue.items], claimed: [], edits: [] }),
+    onStatusesRead: () => {
+      if (!online) throw new Error("connection lost");
+      return statuses;
+    },
+    onQueueChange: async () => { throw new Error("response lost"); },
+  });
+
+  await act(async () => replyInComposer("tab-lost-a", {
+    label: "Agent", excerpt: "Switched lost quote", ref: "msg-la", content: "Switched lost quote",
+  }));
+  await flush();
+  await chat.write("lost across tab switch");
+  await chat.key("Enter");
+  await flush();
+
+  await chat.key("ArrowUp");
+  await flush();
+  expect(chat.cancelCalls).toHaveLength(1);
+
+  await chat.switchTab("tab-lost-b");
+  await chat.write("tab b stays safe");
+  expect(chat.editor.value).toBe("tab b stays safe");
+
+  // Reconnect event reconciles tab-lost-a even while the person is on tab-lost-b.
+  online = true;
+  statuses = [{
+    send_id: "host-lost-a",
+    tab_id: "tab-lost-a",
+    correlationId: chat.sent[0].clientToken,
+    state: "failed",
+    error: "user_cancelled_queued_send",
+    ledger_id: "ledger-1",
+    sequence: 1,
+    retained_from: 1,
+  }];
+  await act(async () => { window.dispatchEvent(new Event(EVENT_STREAM_READY)); });
+  await flush();
+
+  expect(chat.editor.value).toBe("tab b stays safe");
+
+  await chat.switchTab("tab-lost-a");
+  expect(chat.editor.value).toContain("lost across tab switch");
+  expect(chat.editor.value).toContain("image");
+  expect(chat.host.querySelector('[data-testid="reply-quote"]')).not.toBeNull();
 });

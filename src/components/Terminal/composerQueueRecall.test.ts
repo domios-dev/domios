@@ -14,6 +14,7 @@ import {
   joinPrependedDraft,
   reconstructRestoredDraft,
   restoreDraftIntoPersistence,
+  settleUncertainTakeBack,
   type TrackedQueuedDraft,
 } from "./composerQueueRecall";
 
@@ -386,5 +387,32 @@ describe("draft restoration helpers", () => {
     const savedCapsules = decodeCapsuleRegistry(persistence.records.get("tab-session-chat-capsules:tab-q") ?? "");
     expect(Object.values(savedCapsules).map((capsule) => [capsule.kind, capsule.path])).toEqual([["quote", "/tmp/q1.md"]]);
     expect(persistence.records.get("tab-session-chat:tab-q")).toContain("body of A");
+  });
+
+  it("settles an uncertain take-back only on authoritative host proof", () => {
+    const pending = { sendId: "s1", correlationId: "c1" };
+    const cancelled = makeStatus({ send_id: "s1", correlationId: "c1", state: "failed", error: "user_cancelled_queued_send", sequence: 1 });
+    const held = makeStatus({ send_id: "s1", correlationId: "c1", state: "held", sequence: 1 });
+    const written = makeStatus({ send_id: "s1", correlationId: "c1", state: "written", sequence: 1 });
+    const delivered = makeStatus({ send_id: "s1", correlationId: "c1", state: "delivered", sequence: 1 });
+    const otherFailed = makeStatus({ send_id: "s1", correlationId: "c1", state: "failed", error: "launch_ended_before_write", sequence: 1 });
+    const unrelated = makeStatus({ send_id: "s2", correlationId: "c2", state: "failed", error: "user_cancelled_queued_send", sequence: 2 });
+
+    expect(settleUncertainTakeBack(pending, { kind: "status", status: cancelled })).toBe("restore");
+    expect(settleUncertainTakeBack(pending, { kind: "status", status: held })).toBe("keep");
+    expect(settleUncertainTakeBack(pending, { kind: "status", status: written })).toBe("drop");
+    expect(settleUncertainTakeBack(pending, { kind: "status", status: delivered })).toBe("drop");
+    expect(settleUncertainTakeBack(pending, { kind: "status", status: otherFailed })).toBe("drop");
+    expect(settleUncertainTakeBack(pending, { kind: "status", status: unrelated })).toBe("keep");
+
+    expect(settleUncertainTakeBack(pending, { kind: "reconcile_statuses", statuses: [cancelled] })).toBe("restore");
+    expect(settleUncertainTakeBack(pending, { kind: "reconcile_statuses", statuses: [held] })).toBe("drop");
+    expect(settleUncertainTakeBack(pending, { kind: "reconcile_statuses", statuses: [written] })).toBe("drop");
+    expect(settleUncertainTakeBack(pending, { kind: "reconcile_statuses", statuses: [otherFailed] })).toBe("drop");
+    expect(settleUncertainTakeBack(pending, { kind: "reconcile_statuses", statuses: [unrelated] })).toBe("drop");
+
+    expect(settleUncertainTakeBack(pending, { kind: "queue", queue: { items: [makeQueueItem("s1", "c1")], claimed: [], edits: [] } })).toBe("drop");
+    expect(settleUncertainTakeBack(pending, { kind: "queue", queue: { items: [], claimed: ["s1"], edits: [] } })).toBe("drop");
+    expect(settleUncertainTakeBack(pending, { kind: "queue", queue: { items: [], claimed: [], edits: [] } })).toBe("keep");
   });
 });

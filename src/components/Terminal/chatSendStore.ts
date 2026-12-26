@@ -45,6 +45,10 @@ export interface ChatSendSnapshot {
   hostStatuses: ReadonlyMap<string, ChatSendStatus>;
   queue: ComposerSendQueue;
 }
+export type HostSendEvidence =
+  | { kind: "status"; status: ChatSendStatus }
+  | { kind: "reconcile_statuses"; statuses: readonly ChatSendStatus[] }
+  | { kind: "queue"; queue: ComposerSendQueue };
 
 /** The ledger stays in memory for synchronous React reads; IndexedDB is record persistence only. */
 const sendsByTab = new Map<string, readonly DeliverySend[]>();
@@ -62,6 +66,8 @@ const dismissalMarkersByTab = new Map<string, Map<string, ChatSendDismissalMarke
 const dismissalLookupByTab = new Map<string, ChatSendDismissalLookup>();
 const dismissalRevisionByTab = new Map<string, number>();
 const prewriteAuthRefusalListeners = new Map<string, Set<(status: ChatSendStatus) => void>>();
+const hostEvidenceListeners = new Map<string, Set<(evidence: HostSendEvidence) => void>>();
+const memoryResetListeners = new Set<() => void>();
 const deleting = new Set<string>();
 const deletionKey = (tabId: string, id: string) => JSON.stringify([tabId, id]);
 const repository = createChatSendRepository();
@@ -486,6 +492,7 @@ export function observeComposerQueue(tabId: string, queue: ComposerSendQueue): v
   const edits = new Map(queue.edits.map(edit => [edit.correlationId, edit]));
   updateQueueEdits(tabId, edits);
   notifyIfLoadedSnapshotChanged(tabId);
+  notifyHostSendEvidence(tabId, { kind: "queue", queue });
 }
 
 export function observeComposerQueueEdit(tabId: string, edit: QueuedSendEdit): void {
@@ -534,6 +541,28 @@ function notifyPrewriteAuthRefusal(tabId: string, status: ChatSendStatus): void 
   for (const listener of prewriteAuthRefusalListeners.get(tabId) ?? []) listener(status);
 }
 
+export function subscribeHostSendEvidence(
+  tabId: string,
+  listener: (evidence: HostSendEvidence) => void,
+): () => void {
+  let existing = hostEvidenceListeners.get(tabId);
+  if (!existing) hostEvidenceListeners.set(tabId, (existing = new Set()));
+  existing.add(listener);
+  return () => {
+    existing!.delete(listener);
+    if (existing!.size === 0) hostEvidenceListeners.delete(tabId);
+  };
+}
+
+export function onChatSendMemoryReset(listener: () => void): () => void {
+  memoryResetListeners.add(listener);
+  return () => { memoryResetListeners.delete(listener); };
+}
+
+function notifyHostSendEvidence(tabId: string, evidence: HostSendEvidence): void {
+  for (const listener of [...(hostEvidenceListeners.get(tabId) ?? [])]) listener(evidence);
+}
+
 /** A refused message stays retryable with all its parts until the composer has taken it back. */
 function keepRefused(sends: readonly DeliverySend[], refusals: readonly ChatSendStatus[]): DeliverySend[] {
   return sends.map(send => {
@@ -554,6 +583,7 @@ export function observeDeliveryStatus(status: ChatSendStatus): void | Promise<vo
     if (next.some((send, index) => send !== current[index])) publish(status.tab_id, next);
     else notifyIfLoadedSnapshotChanged(status.tab_id);
     notifyPrewriteAuthRefusal(status.tab_id, status);
+    notifyHostSendEvidence(status.tab_id, { kind: "status", status });
     return;
   }
   if (status.system_send && status.correlationId && !readChatSends(status.tab_id)
@@ -564,6 +594,7 @@ export function observeDeliveryStatus(status: ChatSendStatus): void | Promise<vo
   const next = current.map((send) => applyDeliveryStatus(send, status, observedAtMs));
   if (next.some((send, index) => send !== current[index])) publish(status.tab_id, next);
   else notifyIfLoadedSnapshotChanged(status.tab_id);
+  notifyHostSendEvidence(status.tab_id, { kind: "status", status });
 }
 
 async function restoreSystemChatSend(status: ChatSendStatus): Promise<void> {
@@ -684,6 +715,7 @@ export function reconcileDeliveryStatuses(
     hostStatusesByTab.set(tabId, reconciled);
   }
   notifyIfLoadedSnapshotChanged(tabId);
+  notifyHostSendEvidence(tabId, { kind: "reconcile_statuses", statuses });
 }
 
 export function beginChatSendRetry(
@@ -799,6 +831,7 @@ export function forgetChatSendsInMemory(): void {
   dismissalMarkersByTab.clear();
   dismissalLookupByTab.clear();
   dismissalRevisionByTab.clear();
+  for (const listener of [...memoryResetListeners]) listener();
   for (const set of listeners.values()) for (const listener of set) listener();
 }
 

@@ -4,6 +4,7 @@ import type { DraftPersistence } from "../../lib/frontendUpdate/draftPersistence
 import { hasComposerDraft, readComposerDraft } from "../../lib/frontendUpdate/drafts";
 import { deliveryState, type DeliverySend } from "./chatDeliveryModel";
 import type { ChatSendStatus } from "./chatSendStatus";
+import type { HostSendEvidence } from "./chatSendStore";
 import {
   absorbContentCapsules,
   adoptRestoredCapsules,
@@ -339,4 +340,39 @@ export function restoreDraftIntoPersistence(
   if (replyPlan.reply && !existingReply) {
     writeSavedScope(persistence, replyScope, encodeComposerReply(replyPlan.reply));
   }
+}
+
+export interface UncertainTakeBack {
+  tabId: string;
+  sendId: string;
+  correlationId: string;
+  version: number;
+  draft: RestoredQueuedDraft;
+}
+
+export type UncertainTakeBackResolution = "keep" | "restore" | "drop";
+
+function statusMatchesTakeBack(status: ChatSendStatus, pending: Pick<UncertainTakeBack, "sendId" | "correlationId">): boolean {
+  return status.send_id === pending.sendId
+    || (status.correlationId != null && status.correlationId === pending.correlationId);
+}
+
+export function settleUncertainTakeBack(
+  pending: Pick<UncertainTakeBack, "sendId" | "correlationId">,
+  evidence: HostSendEvidence,
+): UncertainTakeBackResolution {
+  if (evidence.kind === "status") {
+    if (!statusMatchesTakeBack(evidence.status, pending)) return "keep";
+    if (isCancelledStatus(evidence.status)) return "restore";
+    return evidence.status.state === "held" ? "keep" : "drop";
+  }
+  if (evidence.kind === "reconcile_statuses") {
+    const match = evidence.statuses.find((status) => statusMatchesTakeBack(status, pending));
+    return match && isCancelledStatus(match) ? "restore" : "drop";
+  }
+  const stillQueued = evidence.queue.items.some(
+    (item) => item.sendId === pending.sendId || item.correlationId === pending.correlationId,
+  );
+  if (stillQueued || evidence.queue.claimed.includes(pending.sendId)) return "drop";
+  return "keep";
 }
