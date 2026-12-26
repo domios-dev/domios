@@ -663,7 +663,7 @@ describe("Russian-active behavior invariants (no translated strings treated as E
           <BlueprintNodeDetails node={node} model={model} expanded={false} onExpand={() => {}} onClose={() => {}} />,
         );
       });
-      return container.querySelector('section[aria-label="Code body"] h4')?.textContent;
+      return container.querySelector(`section[aria-label="${t("Code body")}"] h4`)?.textContent;
     };
 
     expect(renderHeading(commandNode)).toBe("Команда");
