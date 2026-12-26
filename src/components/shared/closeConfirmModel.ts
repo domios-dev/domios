@@ -1,4 +1,4 @@
-import { roleDisplayLabel, roleKind } from "../../lib/roleKind";
+import { builtinRoleCanonicalLabel, roleDisplayLabel, roleKind } from "../../lib/roleKind";
 import { t, tp, msg } from "../../i18n";
 
 export type CloseConfirmTargetKind = "Workspace" | "Team" | "Orchestration group" | "Tab";
@@ -8,6 +8,8 @@ export interface CloseConfirmRow {
   id: string;
   name: string;
   kind?: string;
+  /** Language-neutral kind written to `data-kind` so selectors stay stable across locales. */
+  dataKind?: string;
   icon: CloseConfirmRowIcon;
   providerId?: string | null;
 }
@@ -32,6 +34,22 @@ export interface CloseMemberLike {
 
 export const LANES_CAPTION = msg("Clean lanes are removed. Lanes with unmerged work are kept.");
 export const MAX_VISIBLE_CLOSE_ROWS = 5;
+
+export function closeMemberKindCode(member: Pick<CloseMemberLike, "role" | "roleProfile">): string {
+  const profile = member.roleProfile?.trim() || null;
+  if (profile) {
+    const resolved = member.role === "Worker"
+      ? roleKind({ role: "Worker", role_profile: profile }) ?? profile
+      : profile;
+    // i18n-ignore: canonical English role code written to data-kind attribute
+    return builtinRoleCanonicalLabel(resolved) ?? resolved;
+  }
+  const role = member.role?.trim();
+  // i18n-ignore: canonical English role code written to data-kind attribute
+  if (!role) return "Agent";
+  // i18n-ignore: canonical English role code written to data-kind attribute
+  return builtinRoleCanonicalLabel(role.toLowerCase()) ?? role;
+}
 
 export function closeMemberKindLabel(member: Pick<CloseMemberLike, "role" | "roleProfile">): string {
   const profile = member.roleProfile?.trim() || null;

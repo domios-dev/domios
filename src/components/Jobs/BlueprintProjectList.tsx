@@ -61,7 +61,7 @@ export function BlueprintProjectList({ workspaceIds, workspaceName = (id) => id,
         : <ul aria-label="Repository Blueprint list" className="flex flex-col gap-2">{entries.map((entry) => <JobRow key={`${entry.workspaceId}:${entry.path}`}
           jobKey={`repository:${entry.workspaceId}:${entry.path}`} icon={<FileCode2 size={15} aria-hidden="true" />} name={entry.name ?? entry.path}
           meta={entry.error ? t("Unreadable: {error}", { error: entry.error }) : [entry.path, entry.intent, several ? workspaceName(entry.workspaceId) : null].filter(Boolean).join(" · ")}
-          type={t("Repository Blueprint")} tone="blueprint" state={entry.error ? t("Unreadable") : t("Source")} actionItems={[]}
+          type={t("Repository Blueprint")} tone="blueprint" state={entry.error ? t("Unreadable") : t("Source")} stateCode={entry.error ? "unreadable" : "source"} actionItems={[]}
           onOpen={() => { if (!entry.error && !busy) void open(entry); }} onTriggerRef={() => {}} error={null} />)}</ul>}
       {error != null && <InlineErrorNotice error={error} operation={t("reading repository Blueprints")} blocking />}
   </>;

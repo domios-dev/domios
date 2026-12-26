@@ -2,6 +2,7 @@ import { CloseConfirmDialog } from "../shared/CloseConfirmDialog";
 import {
   type CloseConfirmGroup,
   type CloseConfirmRow,
+  closeMemberKindCode,
   closeMemberKindLabel,
   LANES_CAPTION,
   sortCloseMembers,
@@ -29,7 +30,8 @@ function standaloneAgentRow(agent: WorkspaceCloseAgent, index: number): CloseCon
   return {
     id: `agent-${index}-${agent.title}`,
     name: agent.title,
-    kind: agent.role || agent.roleProfile ? closeMemberKindLabel({ role: agent.role ?? null, roleProfile: agent.roleProfile ?? null }) : "Agent",
+    kind: agent.role || agent.roleProfile ? closeMemberKindLabel({ role: agent.role ?? null, roleProfile: agent.roleProfile ?? null }) : t("Agent"),
+    dataKind: agent.role || agent.roleProfile ? closeMemberKindCode({ role: agent.role ?? null, roleProfile: agent.roleProfile ?? null }) : "Agent",
     icon: "agent",
     providerId: agent.agentType,
   };
@@ -85,6 +87,7 @@ export function WorkspaceCloseConfirmDialog({
           id: member.tabId,
           name: member.title,
           kind: closeMemberKindLabel(member),
+          dataKind: closeMemberKindCode(member),
           icon: "agent" as const,
           providerId: member.agentType,
         })),

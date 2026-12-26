@@ -121,6 +121,7 @@ function TaskActivityTimelineBody({
               <ActivityLogRow
                 key={milestone.id}
                 kind={kind}
+                rawKind={milestone.kind}
                 color={color}
                 age={milestoneAgeLabel(milestone.ts, now)}
                 stamp={milestoneTimestampLabel(milestone.ts, now)}

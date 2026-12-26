@@ -107,7 +107,7 @@ export function SavedSolutions({ sources, revision, api = blueprintSolutionsApi,
     {groups.map((group) => <div key={group.workspaceId ?? "all"} className="flex flex-col gap-2">
       {group.workspaceId && <h4 className="m-0 text-xs font-semibold text-[var(--ct-muted-fg)]">{workspaceName(group.workspaceId)}</h4>}
       <ul aria-label={group.workspaceId ? t("Saved solutions in {workspace}", { workspace: workspaceName(group.workspaceId) }) : t("Saved solution list")} className="flex flex-col gap-2">{group.entries.map((entry) => <JobRow key={entry.solution.id} jobKey={`solution:${entry.solution.id}`}
-        icon={<BookOpen size={15} aria-hidden="true" />} name={entry.solution.when_to_use} meta={entry.error ? t("Unavailable: {error}", { error: entry.error }) : solutionMeta(entry)} type={t("Saved solution")} tone="blueprint" state={entry.kind ? t(KIND_LABEL[entry.kind]) : t("Saved")}
+        icon={<BookOpen size={15} aria-hidden="true" />} name={entry.solution.when_to_use} meta={entry.error ? t("Unavailable: {error}", { error: entry.error }) : solutionMeta(entry)} type={t("Saved solution")} tone="blueprint" state={entry.kind ? t(KIND_LABEL[entry.kind]) : t("Saved")} stateCode={entry.kind ?? "saved"}
         actionItems={[
           ...(onOpen && entry.document ? [{ label: t("Open", undefined, "action"), icon: <Eye size={12} aria-hidden="true" />, onClick: () => onOpen(entry) }] : []),
           { label: t("Delete"), icon: <Trash2 size={12} aria-hidden="true" />, danger: true, disabled: busy !== null, onClick: () => void remove(entry) },

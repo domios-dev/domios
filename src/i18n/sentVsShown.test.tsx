@@ -4,7 +4,7 @@ import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatBlockHostProvider, ChatBlockMessageProvider } from "@codeterm/chat-ui";
-import { messagesReplyLabel, parseDsCanvasFile, type NormalizedChatMessage, type ToolEvent } from "@codeterm/chat-core";
+import { messagesReplyLabel, parseDsCanvasFile, reduceToolEvents, type NormalizedChatMessage, type ToolEvent } from "@codeterm/chat-core";
 import { GuideDirective } from "../../packages/chat-ui/src/GuideDirective";
 import { ChecklistBlock } from "../../packages/chat-ui/src/blocks/ChecklistBlock";
 import { ChoiceBlock } from "../../packages/chat-ui/src/blocks/ChoiceBlock";
@@ -15,7 +15,10 @@ import { InboundReportCard } from "../../packages/chat-ui/src/codeterm/InboundRe
 import { OutboundReportCard } from "../../packages/chat-ui/src/codeterm/OutboundReportCard";
 import { SentMessageBubble } from "../../packages/chat-ui/src/codeterm/SentMessageBubble";
 import { recognize } from "../../packages/chat-ui/src/codeterm/recognize";
+import { describeAction } from "../../packages/chat-ui/src/codeterm/templates";
+import { AgentActivityCard } from "../../packages/chat-ui/src/toolcard/AgentActivityCard";
 import { TaskCard } from "../../packages/chat-ui/src/toolcard/TaskCard";
+import { ToolActivityStream } from "../../packages/chat-ui/src/toolcard/ToolActivityStream";
 import { ToolCardFrame } from "../../packages/chat-ui/src/toolcard/ToolCardFrame";
 import { AskButton, GuideAskProvider } from "../help/AskButton";
 import { composeSelectionAsk } from "../components/shared/SelectionAsk";
@@ -27,10 +30,10 @@ import { PromptSuggestionOverlay } from "../components/Terminal/PromptSuggestion
 import { MEMORY_KIND_LABELS, memoryKindLabel } from "../components/MemoryPanel/MemoryListTab";
 import { diffCapsuleLabel, hunkReference } from "../components/Terminal/changesViewModel";
 import { composerInsertionStore } from "../components/Terminal/composerInsertion";
-import { inlineReplyText, replyMarker } from "../components/Terminal/composerReply";
+import { composerReplyStore, inlineReplyText, replyMarker } from "../components/Terminal/composerReply";
 import { clipboardFileName } from "../components/Terminal/composerTransferModel";
 import { mapSaveBridgePayload } from "../components/Terminal/liveTranscriptBridge";
-import { askAboutMessages } from "../components/Terminal/useChatMessageSelection";
+import { askAboutMessages, chatClipNames, quoteMessages, rowClip } from "../components/Terminal/useChatMessageSelection";
 import { checklistInfo, GETTING_STARTED } from "../lib/chatBlocks/checklists";
 import { entityCardState, type EntitySnapshot } from "../lib/chatBlocks/entityCardState";
 import type { TransientChatMount } from "../components/Terminal/transientTabChat";
@@ -468,5 +471,123 @@ describe("Property 2 & 3: shown UI translates in Russian while user data and sen
       expect(/[А-Яа-яЁё]/.test(sent[0].title), `${entry.name} askAbout title leaked Russian: ${sent[0].title}`).toBe(false);
       expect(/[А-Яа-яЁё]/.test(sent[0].text), `${entry.name} askAbout text leaked Russian: ${sent[0].text}`).toBe(false);
     }
+  });
+
+  it("Ask and Quote through rowClip stay English for agent-activity rows and plan-starting streams while UI renders Russian", () => {
+    composerInsertionStore.clear();
+    composerReplyStore.clear();
+    const names = chatClipNames("Elgar");
+
+    // 1. Agent-activity row
+    const agentMsg: NormalizedChatMessage = {
+      id: "m-agent-act",
+      type: "tool_call",
+      content: "",
+      toolKind: "agent",
+      toolInput: { agent_id: "worker-1", agent_state: "running" },
+    };
+    const [agentItem] = reduceToolEvents([agentMsg]);
+    expect(agentItem?.kind).toBe("tool");
+    if (agentItem?.kind !== "tool") throw new Error("expected agent-activity tool item");
+    expect(agentItem.event.summary).toBe("Agents");
+
+    act(() => {
+      root.render(
+        <AgentActivityCard event={agentItem.event} expanded={false} onToggle={() => {}} renderAction={() => null} />,
+      );
+    });
+    expect(container.textContent).toContain("Агенты");
+
+    const agentClip = rowClip({ msg: agentMsg, item: agentItem }, names);
+    expect(agentClip.source).toContain("task: Agents");
+    expect(/[А-Яа-яЁё]/.test(agentClip.source)).toBe(false);
+
+    askAboutMessages("tab-agent", [agentClip]);
+    const agentAsked = composerInsertionStore.take("tab-agent");
+    expect(agentAsked).toHaveLength(1);
+    expect(agentAsked[0].content).toContain("task: Agents");
+    expect(/[А-Яа-яЁё]/.test(agentAsked[0].label ?? "")).toBe(false);
+    expect(/[А-Яа-яЁё]/.test(agentAsked[0].content ?? "")).toBe(false);
+
+    quoteMessages("tab-agent", [agentClip]);
+    const agentQuoted = composerReplyStore.take("tab-agent");
+    expect(agentQuoted).not.toBeNull();
+    expect(agentQuoted!.content).toContain("task: Agents");
+    expect(/[А-Яа-яЁё]/.test(agentQuoted!.label)).toBe(false);
+    expect(/[А-Яа-яЁё]/.test(agentQuoted!.excerpt)).toBe(false);
+    expect(/[А-Яа-яЁё]/.test(agentQuoted!.content)).toBe(false);
+
+    // 2. Stream that starts with a plan
+    const flowStart: NormalizedChatMessage = {
+      id: "flow-start-plan",
+      type: "tool_flow",
+      content: "start",
+      toolFlowId: "turn-plan",
+      sourceSessionId: "sess-plan",
+    };
+    const planFirst: NormalizedChatMessage = {
+      id: "m-plan-1",
+      type: "tool_call",
+      content: "",
+      toolName: "update_plan",
+      toolFlowId: "turn-plan",
+      sourceSessionId: "sess-plan",
+      toolInput: { plan: [{ step: "Inspect", status: "in_progress" }, { step: "Fix", status: "pending" }] },
+    };
+    const planSecond: NormalizedChatMessage = {
+      id: "m-plan-2",
+      type: "tool_call",
+      content: "",
+      toolName: "update_plan",
+      toolFlowId: "turn-plan",
+      sourceSessionId: "sess-plan",
+      toolInput: { plan: [{ step: "Inspect", status: "completed" }, { step: "Fix", status: "in_progress" }] },
+    };
+    const flowEnd: NormalizedChatMessage = {
+      id: "flow-end-plan",
+      type: "tool_flow",
+      content: "end",
+      toolFlowId: "turn-plan",
+      sourceSessionId: "sess-plan",
+    };
+    const [streamItem] = reduceToolEvents([flowStart, planFirst, planSecond, flowEnd]);
+    expect(streamItem?.kind).toBe("tool");
+    if (streamItem?.kind !== "tool") throw new Error("expected plan stream tool item");
+    expect(streamItem.event.stream).toBeDefined();
+    expect(streamItem.event.summary).toBe("Plan: 1 of 2 done · Now: Fix");
+
+    act(() => {
+      root.render(
+        <ToolActivityStream event={streamItem.event} expanded={true} onToggle={() => {}} renderAction={() => null} />,
+      );
+    });
+    expect(container.querySelector('[data-testid="chat-tool-stream-title"]')?.textContent).toBe(
+      "План: 1 of 2 done · Now: Fix",
+    );
+    expect(container.textContent).toContain("План: 0 of 2 done · Now: Inspect");
+
+    const planClip = rowClip({ msg: planFirst, item: streamItem }, names);
+    expect(planClip.source).toContain("update_plan: Plan: 1 of 2 done · Now: Fix");
+    expect(/[А-Яа-яЁё]/.test(planClip.source)).toBe(false);
+
+    askAboutMessages("tab-plan", [planClip]);
+    const planAsked = composerInsertionStore.take("tab-plan");
+    expect(planAsked).toHaveLength(1);
+    expect(planAsked[0].content).toContain("Plan: 1 of 2 done · Now: Fix");
+    expect(/[А-Яа-яЁё]/.test(planAsked[0].label ?? "")).toBe(false);
+    expect(/[А-Яа-яЁё]/.test(planAsked[0].content ?? "")).toBe(false);
+
+    quoteMessages("tab-plan", [planClip]);
+    const planQuoted = composerReplyStore.take("tab-plan");
+    expect(planQuoted).not.toBeNull();
+    expect(planQuoted!.content).toContain("Plan: 1 of 2 done · Now: Fix");
+    expect(/[А-Яа-яЁё]/.test(planQuoted!.label)).toBe(false);
+    expect(/[А-Яа-яЁё]/.test(planQuoted!.excerpt)).toBe(false);
+    expect(/[А-Яа-яЁё]/.test(planQuoted!.content)).toBe(false);
+
+    // 3. Grouped domios send lead translates cleanly without mixing EN + RU
+    const sendDesc = describeAction(recognize('domios send --tab c91a4b58 "hi"')!);
+    expect(sendDesc.lead).toBe("Отправлено:");
+    expect(sendDesc.object).toBe("вкладка c91a4b58");
   });
 });

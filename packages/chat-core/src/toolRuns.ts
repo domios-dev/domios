@@ -1,4 +1,4 @@
-import { planLabel } from "./planSteps";
+import { planDisplayLabel, planLabel } from "./planSteps";
 import { askedQuestionLabel } from "./questionCalls";
 import { toolCommandLabel } from "./shellComposition";
 import type { StreamEntry, TimelineItem, ToolEvent } from "./toolEvents";
@@ -91,8 +91,11 @@ export function normalizedToolIdentity(
   };
 }
 
-export function toolCallSummaryLine(event: ToolEvent): string | undefined {
-  const asked = cleanOneLine(askedQuestionLabel(event) ?? planLabel(event));
+function buildToolCallSummaryLine(
+  event: ToolEvent,
+  formatPlan: (event: ToolEvent) => string | undefined,
+): string | undefined {
+  const asked = cleanOneLine(askedQuestionLabel(event) ?? formatPlan(event));
   if (asked) return asked;
 
   const toolName = event.message.toolName?.trim() ?? "";
@@ -136,6 +139,14 @@ export function toolCallSummaryLine(event: ToolEvent): string | undefined {
   if (action) return action;
 
   return undefined;
+}
+
+export function toolCallSummaryLine(event: ToolEvent): string | undefined {
+  return buildToolCallSummaryLine(event, planLabel);
+}
+
+export function toolCallDisplaySummaryLine(event: ToolEvent): string | undefined {
+  return buildToolCallSummaryLine(event, planDisplayLabel);
 }
 
 function toolRunEvent(identity: ToolRunIdentity, members: ToolEvent[], entries: StreamEntry[]): ToolEvent {

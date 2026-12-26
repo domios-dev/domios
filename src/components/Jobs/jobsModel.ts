@@ -69,7 +69,7 @@ export function mergeJobs(filter: JobsFilter, crons: readonly CronJob[], sentine
         ? t("Curator rounds · {name}", { name: (cron.team_id && teamNames.get(cron.team_id)) || cron.curator_team_name || cron.curator_plan_name || cron.task })
         : cron.name,
       active: cron.enabled || isCronRunning(cron),
-      state: cronState(cron),
+      state: cronStateCode(cron),
     })),
     ...blueprints.filter((job) => matchesJobsFilter(filter, job.identity.workspace_id, job.identity.team_id)).map((blueprint): MergedJob => ({
       kind: "blueprint", blueprint, title: blueprint.pipeline.name,
@@ -122,6 +122,18 @@ export function canStopJob(job: MergedJob): boolean {
   return job.kind === "cron"
     ? isCronRunning(job.cron)
     : ["active", "running", "finishing"].includes(job.state.toLowerCase()) && Boolean(job.sentinel.root?.stop.allowed);
+}
+
+/** Normalizes raw job states to the canonical English tone key used by `stateTone` (enabled crons stay calm yellow, never green). */
+export function jobStateToneCode(state: string): string {
+  const value = state.toLowerCase();
+  if (["running", "finishing"].includes(value)) return "running";
+  if (value === "active") return "active";
+  if (["stopped", "paused", "expired", "finished"].includes(value)) return "stopped";
+  if (value === "enabled" || value === "scheduled") return "scheduled";
+  // i18n-ignore: raw state code consumed by stateTone for dot colour
+  if (value === "awaitingownerprompt" || value === "waiting on you") return "waiting on you";
+  return state;
 }
 
 export function jobStateLabel(state: string): string {

@@ -57,7 +57,7 @@ function RowIcon({ icon, providerId }: { icon: CloseConfirmRowIcon; providerId?:
 
 function CloseConfirmRowView({ row }: { row: CloseConfirmRow }) {
   return (
-    <div data-kind={row.kind ?? DEFAULT_DATA_KIND[row.icon]} className="flex h-7 min-w-0 items-center gap-2">
+    <div data-kind={row.dataKind ?? row.kind ?? DEFAULT_DATA_KIND[row.icon]} className="flex h-7 min-w-0 items-center gap-2">
       <RowIcon icon={row.icon} providerId={row.providerId} />
       <span className="min-w-0 flex-1 truncate text-[13px] text-[var(--ct-fg)]">{row.name}</span>
       {row.kind !== undefined && <span className="shrink-0 text-[12px] text-[var(--ct-muted-fg)]">{row.kind}</span>}

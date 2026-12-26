@@ -81,7 +81,7 @@ export function BlueprintNodeDetails({ node, model, call, expanded, onExpand, on
     </section>}
 
     {node.body?.kind === "prompt" && <section aria-label="Instruction" className="ct-detail__block"><h4 className={SECTION}>Instruction</h4><p className="ct-job-quote">{node.body.text}</p></section>}
-    {node.body?.kind === "code" && <section aria-label="Code body" className="ct-detail__block"><h4 className={SECTION}>{node.kindLabel === "Command" || node.kindLabel === "Probe" ? t("Command") : t("Code")}</h4><CodeBlock text={node.body.text} language={node.body.language} wrapLines
+    {node.body?.kind === "code" && <section aria-label="Code body" className="ct-detail__block"><h4 className={SECTION}>{definition?.run !== undefined || definition?.uses === "probe" || definition?.uses === "command" ? t("Command") : t("Code")}</h4><CodeBlock text={node.body.text} language={node.body.language} wrapLines
       fullscreenAside={definition ? <CodeAside definition={definition} language={node.body.language} languageLabel={node.kindLabel} source={node.body.text} /> : undefined} /></section>}
     {node.routes.length > 0 && <section aria-label="Routes" className="ct-detail__block">
       <h4 className={SECTION}>Routes</h4>
