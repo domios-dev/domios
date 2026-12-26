@@ -99,11 +99,11 @@ export function DestinationPicker({ value, onChange, workspaces, teams, kinds = 
     <AnchoredPopover open={open} anchor={trigger} width={Math.max(MIN_POPOVER_WIDTH, trigger.current?.getBoundingClientRect().width ?? 0)} onClose={() => setOpen(false)}>
       <div role="dialog" aria-label={resolvedAriaLabel} className="ct-menu flex flex-col gap-1.5 p-1.5">
         <Segmented<DestinationKind> aria-label={t("{label} kind", { label: resolvedAriaLabel })} className="self-start" value={kind} options={options} onChange={(next) => { setKind(next); setQuery(""); }} />
-        {kind !== "general" && <input type="search" className={UI_INPUT.fullCompact} aria-label={t("Search {kind}", { kind: t(KIND_LABEL[kind]).toLowerCase() })} placeholder={t("Search {kind}", { kind: t(KIND_LABEL[kind]).toLowerCase() })}
+        {kind !== "general" && <input type="search" className={UI_INPUT.fullCompact} aria-label={t("Search {kind}", { kind: kindLabel(kind).toLowerCase() })} placeholder={t("Search {kind}", { kind: kindLabel(kind).toLowerCase() })}
           value={query} disabled={!enabled} onChange={(event) => setQuery(event.target.value)}
           onKeyDown={(event) => { if (event.key !== "ArrowDown") return; event.preventDefault(); list.current?.querySelector<HTMLElement>(OPTION)?.focus(); }} />}
-        <div ref={list} id={listId} role="listbox" aria-label={t(KIND_LABEL[kind])} className="flex max-h-60 flex-col overflow-y-auto" onKeyDown={onListKey}>
-          {shown.length === 0 && <p className="ct-menu-caption">{needle ? t("Nothing matches “{query}”.", { query: query.trim() }) : t("No {kind} yet.", { kind: t(KIND_LABEL[kind]).toLowerCase() })}</p>}
+        <div ref={list} id={listId} role="listbox" aria-label={kindLabel(kind)} className="flex max-h-60 flex-col overflow-y-auto" onKeyDown={onListKey}>
+          {shown.length === 0 && <p className="ct-menu-caption">{needle ? t("Nothing matches “{query}”.", { query: query.trim() }) : t("No {kind} yet.", { kind: kindLabel(kind).toLowerCase() })}</p>}
           {shown.map((row) => {
             const selected = sameDestination(row.destination, value);
             return <div key={row.destination.kind === "general" ? "general" : row.destination.id} role="option" tabIndex={-1} aria-selected={selected} aria-disabled={!enabled || undefined}

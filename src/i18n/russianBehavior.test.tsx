@@ -29,6 +29,7 @@ import { CronRunHistory } from "../components/MeshPanel/CronDrawerSection/CronRu
 import { paneStateModel } from "../components/shared/paneStateModel";
 import { modelDefaultRows } from "../components/Settings/modelDefaultsModel";
 import { ProviderCard } from "../components/AgentPicker/ProviderCard";
+import { DestinationPicker } from "../components/shared/DestinationPicker";
 import { limitHeadline, lockedView } from "../components/billing/freeLimitModel";
 import { roleTiming } from "../lib/teamTemplates/startModel";
 import { t } from "./index";
@@ -455,5 +456,45 @@ describe("Russian-active behavior invariants (no translated strings treated as E
     expect(t("More", undefined, "scale")).toBe("Больше");
     expect(t("Inspect")).toBe("Просмотр");
     expect(t("Inspect", undefined, "action")).toBe("Проверить");
+  });
+
+  it("DestinationPicker opens cleanly for general, workspace, and team kinds in Russian without crashing", () => {
+    act(() => {
+      root.render(
+        <DestinationPicker
+          value={{ kind: "general" }}
+          onChange={() => {}}
+          workspaces={[{ id: "ws-general", name: "General", protected: true }]}
+          teams={[]}
+        />,
+      );
+    });
+
+    const trigger = container.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]');
+    expect(trigger).not.toBeNull();
+    expect(trigger!.textContent).toContain("Главное пространство");
+    expect(trigger!.textContent).not.toContain("Общие");
+
+    act(() => { trigger!.click(); });
+    const dialog = document.body.querySelector('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+
+    const generalTab = dialog!.querySelector<HTMLButtonElement>('[role="tab"][data-value="general"]');
+    const workspaceTab = dialog!.querySelector<HTMLButtonElement>('[role="tab"][data-value="workspace"]');
+    const teamTab = dialog!.querySelector<HTMLButtonElement>('[role="tab"][data-value="team"]');
+    expect(generalTab?.textContent).toBe("Главное пространство");
+    expect(dialog!.querySelector('[role="listbox"]')?.getAttribute("aria-label")).toBe("Главное пространство");
+
+    // Switch to workspace kind (exercises search input, listbox aria-label, and empty-state caption)
+    act(() => { workspaceTab!.click(); });
+    expect(dialog!.querySelector('input[type="search"]')).not.toBeNull();
+    expect(dialog!.querySelector('[role="listbox"]')?.getAttribute("aria-label")).toBe("Рабочие пространства");
+    expect(/[А-Яа-яЁё]/.test(dialog!.querySelector(".ct-menu-caption")?.textContent ?? "")).toBe(true);
+
+    // Switch to team kind
+    act(() => { teamTab!.click(); });
+    expect(dialog!.querySelector('input[type="search"]')).not.toBeNull();
+    expect(dialog!.querySelector('[role="listbox"]')?.getAttribute("aria-label")).toBe("Команды");
+    expect(/[А-Яа-яЁё]/.test(dialog!.querySelector(".ct-menu-caption")?.textContent ?? "")).toBe(true);
   });
 });
