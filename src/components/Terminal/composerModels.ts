@@ -10,11 +10,6 @@ export function approvalHotkey(prompt: PendingPrompt, digit: number, all: boolea
   return value?.endsWith(DELIBERATE_ANSWER_SUFFIX) ? undefined : value;
 }
 
-export function rememberPrompt(history: readonly string[], text: string): string[] {
-  if (!text.trim() || history[history.length - 1] === text) return [...history];
-  return [...history, text].slice(-50);
-}
-
 export function swapStash(draft: string, stashed: string): { draft: string; stashed: string } {
   return { draft: stashed, stashed: draft };
 }
@@ -115,13 +110,6 @@ export function permissionDetail(prompt: PendingPrompt): string {
   if (call) return call.detail;
   const rest = lines[0]?.trim() === permissionHeaderTitle(prompt) ? lines.slice(1) : lines;
   return rest.join("\n").trim();
-}
-
-export interface RecallPosition { index: number; draft: string }
-export function recallPrompt(history: readonly string[], position: RecallPosition | null, draft: string, direction: -1 | 1) {
-  const current = position ?? { index: history.length, draft };
-  const index = Math.max(0, Math.min(history.length, current.index + direction));
-  return { position: { ...current, index }, text: history[index] ?? current.draft };
 }
 
 export function createApprovalLatch() {

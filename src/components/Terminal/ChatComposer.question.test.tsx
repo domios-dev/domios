@@ -134,7 +134,7 @@ it("moves a secret typed in the composer to the hidden field and never into hist
   expect(await recalled(chat)).not.toBe("hunter2");
 });
 
-it("recalls a typed answer once it was taken, and not one that came back", async () => {
+it("does not recall a taken question answer on ArrowUp, and still returns a refused answer", async () => {
   const refused = await mount(color, async () => { throw new Error("offline"); });
   await refused.type("Teal");
   await act(async () => { refused.el.setSelectionRange(0, 0); });
@@ -142,7 +142,7 @@ it("recalls a typed answer once it was taken, and not one that came back", async
   await cleanup?.();
   const chat = await mount(color, async () => {});
   await chat.type("Green");
-  expect(await recalled(chat)).toBe("Green");
+  expect(await recalled(chat)).toBe("");
 });
 
 it("keeps both texts when an answer comes back while the person types on", async () => {

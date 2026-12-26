@@ -6,7 +6,9 @@ import { useComposerUploads } from "./useComposerUploads";
 import { storeBlob } from "./voice/audio";
 import {
   absorbAttachmentTags,
+  absorbContentCapsules,
   addCapsule,
+  adoptRestoredCapsules,
   capsuleArrowTarget,
   capsuleDeletionRange,
   capsulesForPaths,
@@ -326,7 +328,7 @@ export function useComposerCapsules({ tabId, textareaRef, sinkRef, onError, keep
     if (capsule?.path === from) commit({ ...registryRef.current, [label]: { ...capsule, path: to } });
   }, [commit]);
 
-  /** Draft text with capsules as tags: what history and the stash keep, independent of this registry. */
+  /** Draft text with capsules as tags: what the stash keeps, independent of this registry. */
   const toPortable = useCallback((text: string) => serializeCapsuleDraft(text, registryRef.current), []);
 
   const fromPortable = useCallback((text: string) => {
@@ -335,5 +337,17 @@ export function useComposerCapsules({ tabId, textareaRef, sinkRef, onError, keep
     return absorbed.text;
   }, [commit]);
 
-  return { registry, registryRef, clear, detach: () => commit(EMPTY_CAPSULES), insert, insertContext, attachTextAsFile, handlePaste, handleCopy, handleKeyDown, snapSelection, remove, replacePath, toPortable, fromPortable, uploads, draftSaveUnavailable: draftStatus.saveUnavailable };
+  const adopt = useCallback((text: string, source: CapsuleRegistry) => {
+    const merged = adoptRestoredCapsules(text, source, registryRef.current);
+    commit(merged.registry);
+    return merged.text;
+  }, [commit]);
+
+  const adoptFromContent = useCallback((text: string) => {
+    const absorbed = absorbContentCapsules(text, registryRef.current);
+    commit(absorbed.registry);
+    return absorbed.text;
+  }, [commit]);
+
+  return { registry, registryRef, clear, detach: () => commit(EMPTY_CAPSULES), insert, insertContext, attachTextAsFile, handlePaste, handleCopy, handleKeyDown, snapSelection, remove, replacePath, toPortable, fromPortable, adopt, adoptFromContent, uploads, draftSaveUnavailable: draftStatus.saveUnavailable };
 }

@@ -6,7 +6,7 @@ import { authoredCause } from "../../lib/describeError";
 import { formatPrewriteAuthRefusal, isProvenPrewriteAuthRefusal } from "./prewriteAuthRefusal";
 import { ZERO_WRITE_REFUSAL_CODE } from "./chatZeroWriteRefusal";
 import { sameDeliveryStatus } from "./chatDeliveryModel";
-import { applyQueuedSendEdit, EMPTY_QUEUE, sameComposerQueue, type ComposerSendQueue, type QueuedSendEdit } from "./composerQueueModel";
+import { applyQueuedSendEdit, EMPTY_QUEUE, sameComposerQueue, type ComposerSendQueue, type QueuedSendEdit, type QueuedSendKey } from "./composerQueueModel";
 import {
   createChatSendRepository,
   type ChatSendRepositoryPort,
@@ -477,6 +477,10 @@ export function readHostChatSendStatuses(tabId: string): ReadonlyMap<string, Cha
   return hostStatusesByTab.get(tabId) ?? EMPTY_HOST_STATUSES;
 }
 
+export function readComposerQueue(tabId: string): ComposerSendQueue {
+  return queuesByTab.get(tabId) ?? EMPTY_QUEUE;
+}
+
 export function observeComposerQueue(tabId: string, queue: ComposerSendQueue): void {
   if (!sameComposerQueue(queuesByTab.get(tabId) ?? EMPTY_QUEUE, queue)) queuesByTab.set(tabId, queue);
   const edits = new Map(queue.edits.map(edit => [edit.correlationId, edit]));
@@ -486,6 +490,21 @@ export function observeComposerQueue(tabId: string, queue: ComposerSendQueue): v
 
 export function observeComposerQueueEdit(tabId: string, edit: QueuedSendEdit): void {
   updateQueueEdits(tabId, new Map([[edit.correlationId, edit]]));
+}
+
+export function observeComposerQueueCancelled(tabId: string, key: Pick<QueuedSendKey, "sendId" | "correlationId">): void {
+  const queue = queuesByTab.get(tabId);
+  if (queue) {
+    const items = queue.items.filter(item => item.sendId !== key.sendId && item.correlationId !== key.correlationId);
+    if (items.length !== queue.items.length) queuesByTab.set(tabId, { ...queue, items });
+  }
+  const current = readChatSends(tabId);
+  const next = current.map(send => !send.dismissed
+    && (send.status?.send_id === key.sendId || send.correlationId === key.correlationId)
+    ? { ...send, dismissed: true }
+    : send);
+  if (next.some((send, index) => send !== current[index])) publish(tabId, next);
+  else notifyIfLoadedSnapshotChanged(tabId);
 }
 
 function updateQueueEdits(tabId: string, edits: ReadonlyMap<string, QueuedSendEdit>): void {

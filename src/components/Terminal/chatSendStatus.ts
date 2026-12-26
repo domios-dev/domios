@@ -32,7 +32,7 @@ export {
 import { needsAdmissionEvidence, type AdmissionEvidence } from "./chatDeliveryModel";
 import { EVENT_STREAM_READY } from "../../lib/eventStreamReady";
 import { onResync } from "../../lib/resync";
-import { observeComposerQueue, observeComposerQueueEdit, readHostChatSendStatuses } from "./chatSendStore";
+import { observeComposerQueue, observeComposerQueueCancelled, observeComposerQueueEdit, readHostChatSendStatuses } from "./chatSendStore";
 import { EMPTY_QUEUE, type ComposerSendQueue, type QueuedSendAction, type QueuedSendOutcome } from "./composerQueueModel";
 
 const activeAdmissions = new Set<string>();
@@ -213,10 +213,20 @@ async function reconcileReadyChatMessages(tabId: string): Promise<ChatSendStatus
   return statuses;
 }
 
+export async function refreshComposerSendQueue(tabId: string): Promise<ComposerSendQueue> {
+  const queue = await invoke<ComposerSendQueue>("chat_send_queue", { tabId });
+  const normalized = Array.isArray(queue?.items) && Array.isArray(queue?.claimed) && Array.isArray(queue?.edits)
+    ? queue
+    : EMPTY_QUEUE;
+  observeComposerQueue(tabId, normalized);
+  return normalized;
+}
+
 export async function changeComposerSendQueue(tabId: string, action: QueuedSendAction): Promise<QueuedSendOutcome> {
   try {
     const outcome = await invoke<QueuedSendOutcome>("chat_send_queue_change", { tabId, action });
     if (outcome.outcome === "appended") observeComposerQueueEdit(tabId, outcome.edit);
+    else if (outcome.outcome === "cancelled" && action.action === "cancel") observeComposerQueueCancelled(tabId, action);
     return outcome;
   } finally {
     void reconcileTrackedChatMessages(tabId).catch(() => {});
