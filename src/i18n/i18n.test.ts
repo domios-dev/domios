@@ -579,7 +579,7 @@ describe("i18n runtime, fallback, context, plurals, and lazy loading", () => {
     setLocaleRuntime("ru", ruDict);
     expect(formatAge(base - 10_000, base)).toBe("только что");
     expect(formatAge(base - 12 * 60_000, base)).toBe("12 мин назад");
-    expect(formatUntil(base + 30_000, base)).toBe("меньше минуты");
+    expect(formatUntil(base + 30_000, base)).toBe("через <1 мин");
     expect(formatUntil(base + 5 * 60_000, base)).toBe("через 5 мин");
     expect(formatDuration(3 * 60_000 + 10_000)).toBe("3 мин 10 с");
     expect(relativeTime(base - 120_000, base)).toBe("2 мин назад");
