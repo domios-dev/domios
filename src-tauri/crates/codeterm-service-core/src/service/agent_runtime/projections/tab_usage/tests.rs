@@ -430,3 +430,49 @@ fn disabled_usage_tracking_reports_nothing_and_says_so() {
         .unwrap()
         .contains("disabled"));
 }
+
+#[test]
+fn runtime_limits_view_classifies_by_window_minutes_with_name_fallback() {
+    let base = serde_json::json!({ "provider": "codex", "captured_at": 10 });
+    let make = |windows: serde_json::Value| {
+        runtime_limits_view(
+            &base,
+            &serde_json::json!({
+                "billing_mode": "subscription",
+                "captured_at": 100,
+                "rate_limits": { "captured_at": 100, "value": windows }
+            }),
+        )
+    };
+
+    let weekly_only = make(serde_json::json!([
+        { "window": "primary", "usedPercent": 10.0, "resetsAt": 9000, "windowMinutes": 10080 }
+    ]));
+    assert!(weekly_only["session_pct"].is_null());
+    assert!(weekly_only["session_resets_at"].is_null());
+    assert_eq!(weekly_only["weekly_pct"], 10.0);
+    assert_eq!(weekly_only["weekly_resets_at"], 9000);
+
+    let normal = make(serde_json::json!([
+        { "window": "primary", "usedPercent": 18.0, "resetsAt": 1500, "windowMinutes": 300 },
+        { "window": "secondary", "usedPercent": 42.0, "resetsAt": 9000, "windowMinutes": 10080 }
+    ]));
+    assert_eq!(normal["session_pct"], 18.0);
+    assert_eq!(normal["weekly_pct"], 42.0);
+
+    let swapped = make(serde_json::json!([
+        { "window": "primary", "usedPercent": 42.0, "resetsAt": 9000, "windowMinutes": 10080 },
+        { "window": "secondary", "usedPercent": 18.0, "resetsAt": 1500, "windowMinutes": 300 }
+    ]));
+    assert_eq!(swapped["session_pct"], 18.0);
+    assert_eq!(swapped["session_resets_at"], 1500);
+    assert_eq!(swapped["weekly_pct"], 42.0);
+    assert_eq!(swapped["weekly_resets_at"], 9000);
+
+    let no_length = make(serde_json::json!([
+        { "window": "primary", "usedPercent": 15.0, "resetsAt": 1200 },
+        { "window": "secondary", "usedPercent": 35.0, "resetsAt": 8000 }
+    ]));
+    assert_eq!(no_length["session_pct"], 15.0);
+    assert_eq!(no_length["weekly_pct"], 35.0);
+}

@@ -46,17 +46,55 @@ export function ownRuntimeUsage(snapshot: UsageLatestView | null, tabId?:string,
   return snapshot?.runtime_usage?.find(row => row.tab_id === tabId && row.thread_id === threadId) ?? null;
 }
 
+const DAY_MINUTES = 24 * 60;
+
+type RuntimeRateWindow = NonNullable<RuntimeUsageProjection["rate_limits"]>["value"][number];
+
+function knownMinutes(window: RuntimeRateWindow): number | null {
+  return typeof window.windowMinutes === "number" && Number.isFinite(window.windowMinutes) && window.windowMinutes > 0
+    ? window.windowMinutes
+    : null;
+}
+
+function selectLimitWindows(windows: RuntimeRateWindow[]): { session?: RuntimeRateWindow; weekly?: RuntimeRateWindow } {
+  let session: RuntimeRateWindow | undefined;
+  let weekly: RuntimeRateWindow | undefined;
+  let weeklyMinutes = 0;
+  const unlengthed: RuntimeRateWindow[] = [];
+  for (const window of windows) {
+    const minutes = knownMinutes(window);
+    if (minutes === null) {
+      unlengthed.push(window);
+    } else if (minutes < DAY_MINUTES) {
+      if (!session || window.usedPercent > session.usedPercent) session = window;
+    } else if (!weekly || minutes > weeklyMinutes || (minutes === weeklyMinutes && window.usedPercent > weekly.usedPercent)) {
+      weekly = window;
+      weeklyMinutes = minutes;
+    }
+  }
+  if (!unlengthed.length) return { session, weekly };
+  const hasNamed = windows.some(window => window.window === "primary" || window.window === "secondary");
+  if (hasNamed) {
+    if (!session) session = unlengthed.find(window => window.window === "primary");
+    if (!weekly) weekly = unlengthed.find(window => window.window === "secondary");
+    return { session, weekly };
+  }
+  for (const window of unlengthed) {
+    if (!session) session = window;
+    else if (!weekly) weekly = window;
+  }
+  return { session, weekly };
+}
+
 export function runtimeLimitsSnapshot(snapshot:UsageLatestView, reading:RuntimeUsageProjection): UsageSnapshot {
   const windows = reading.billing_mode === "subscription" ? reading.rate_limits?.value.filter(window => !window.window.startsWith("model:")) ?? [] : [];
-  const named = windows.some(window => window.window === "primary" || window.window === "secondary");
-  const primary = named ? windows.find(window => window.window === "primary") : windows[0];
-  const secondary = named ? windows.find(window => window.window === "secondary") : windows[1];
+  const { session, weekly } = selectLimitWindows(windows);
   return {...snapshot,id:0,provider:snapshot.provider,account_id:reading.account_id ?? null,usage_details:snapshot.usage_details,
     captured_at:reading.rate_limits?.captured_at ?? reading.token_usage?.captured_at ?? reading.captured_at ?? snapshot.captured_at ?? 0,
     resets:reading.resets,
     parsed_ok:true,billing_mode:reading.billing_mode,limits_reported:windows.length > 0,
-    session_pct:primary?.usedPercent ?? null,session_resets_at:primary?.resetsAt ?? null,
-    weekly_pct:secondary?.usedPercent ?? null,weekly_resets_at:secondary?.resetsAt ?? null,
+    session_pct:session?.usedPercent ?? null,session_resets_at:session?.resetsAt ?? null,
+    weekly_pct:weekly?.usedPercent ?? null,weekly_resets_at:weekly?.resetsAt ?? null,
     spend_cents:null,spend_limit_cents:null,spend_remaining_cents:null,spend_resets_at:null,
     failure_reason:null,probe_command:null};
 }

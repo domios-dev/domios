@@ -56,6 +56,10 @@ for (const code of ["rateLimitExceeded","usageLimitExceeded"]) {
     assert.equal(signal(code,snapshot).retryableKind,undefined);
   }
   assert.equal(signal(code,{primary:{usedPercent:100,resetsAt:1000},secondary:{usedPercent:20}}).retryAtMs,1_000_000);
+  const weeklyOnlySignal = signal(code,{primary:{usedPercent:100,resetsAt:2000,windowDurationMins:10080}});
+  assert.equal(weeklyOnlySignal.retryableKind,"rate_limited_until");
+  assert.equal(weeklyOnlySignal.retryAtMs,2_000_000);
+  assert.equal(JSON.stringify(weeklyOnlySignal).toLowerCase().includes("session"),false);
 }
 for (const info of ["unknownFutureCode", {unknownFutureCode:{httpStatusCode:503}}, "cancelled", "unsupportedModel", {serverOverloaded:{},unauthorized:{}}, {httpConnectionFailed:{httpStatusCode:503},other:{}}]) {
   assert.equal(signal(info,limits).retryableKind,undefined);
