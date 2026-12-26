@@ -1,14 +1,22 @@
 import { describe, expect, it } from "vitest";
 import { formatAttachmentMarker } from "@codeterm/chat-core";
+import { frontendSignals } from "../../lib/frontendUpdate/appState";
+import { DraftPersistence } from "../../lib/frontendUpdate/draftPersistence";
 import type { DeliverySend } from "./chatDeliveryModel";
 import type { ChatSendStatus } from "./chatSendStatus";
-import { absorbContentCapsules, adoptRestoredCapsules, capsuleToken, EMPTY_CAPSULES, type CapsuleRegistry } from "./composerCapsules";
+import { absorbContentCapsules, adoptRestoredCapsules, capsuleToken, decodeCapsuleRegistry, EMPTY_CAPSULES, type CapsuleRegistry } from "./composerCapsules";
 import type { QueuedSendItem } from "./composerQueueModel";
+import { decodeComposerReply } from "./composerReply";
 import {
   canTriggerQueuedTakeBack,
+  combineDisplacedReply,
   decideQueuedTakeBack,
+  decodePendingTakeBack,
+  encodePendingTakeBack,
   joinPrependedDraft,
   reconstructRestoredDraft,
+  restoreDraftIntoPersistence,
+  takeBackScope,
   type TrackedQueuedDraft,
 } from "./composerQueueRecall";
 
@@ -209,6 +217,58 @@ describe("decideQueuedTakeBack", () => {
       queueFresh: true,
     })).toEqual({ kind: "none" });
   });
+
+  it("orders local sends by when the person pressed send, not by late host admission sequence", () => {
+    // Slow-upload A was sent first (sentAtMs 100) but admitted second (sequence 2, held);
+    // plain B was sent second (sentAtMs 200) and reached the agent first (sequence 1, delivered).
+    const slowAStatus = makeStatus({ send_id: "s-a", correlationId: "c-a", state: "held", sequence: 2 });
+    const fastBStatus = makeStatus({ send_id: "s-b", correlationId: "c-b", state: "delivered", sequence: 1 });
+    const sendA = makeSend("c-a", "slow upload", 100, { status: slowAStatus });
+    const sendB = makeSend("c-b", "plain follow-up", 200, { status: fastBStatus });
+    const itemA = makeQueueItem("s-a", "c-a", 0, "slow upload");
+
+    expect(decideQueuedTakeBack({
+      queueItems: [itemA],
+      sends: [sendA, sendB],
+      hostStatuses: [fastBStatus, slowAStatus],
+      queueEditable: true,
+      composerEmpty: true,
+    })).toEqual({ kind: "none" });
+
+    // If both are still queued with A admitted after B, Up takes back B (the person's last send), not A.
+    const fastBHeld = makeStatus({ send_id: "s-b", correlationId: "c-b", state: "held", sequence: 1 });
+    const itemB = makeQueueItem("s-b", "c-b", 0, "plain follow-up");
+    expect(decideQueuedTakeBack({
+      queueItems: [itemB, itemA],
+      sends: [sendA, makeSend("c-b", "plain follow-up", 200, { status: fastBHeld })],
+      hostStatuses: [fastBHeld, slowAStatus],
+      queueEditable: true,
+      composerEmpty: true,
+    })).toEqual({
+      kind: "cancel",
+      item: itemB,
+      send: makeSend("c-b", "plain follow-up", 200, { status: fastBHeld }),
+    });
+  });
+
+  it("aborts after refresh when expectedTarget no longer matches the newest send", () => {
+    const statusA = makeStatus({ send_id: "s-a", correlationId: "c-a", state: "held", sequence: 1 });
+    const statusB = makeStatus({ send_id: "s-b", correlationId: "c-b", state: "held", sequence: 2 });
+    const sendA = makeSend("c-a", "first", 100, { status: statusA });
+    const sendB = makeSend("c-b", "second", 200, { status: statusB });
+    const itemA = makeQueueItem("s-a", "c-a", 0, "first");
+    const itemB = makeQueueItem("s-b", "c-b", 0, "second");
+
+    expect(decideQueuedTakeBack({
+      queueItems: [itemA, itemB],
+      sends: [sendA, sendB],
+      hostStatuses: [statusA, statusB],
+      queueEditable: true,
+      composerEmpty: true,
+      queueFresh: true,
+      expectedTarget: { id: sendA.id, correlationId: sendA.correlationId, sendId: statusA.send_id },
+    })).toEqual({ kind: "none" });
+  });
 });
 
 describe("draft restoration helpers", () => {
@@ -271,5 +331,96 @@ describe("draft restoration helpers", () => {
     expect(fromContent.text).toContain(fileMention);
     expect(fromContent.text).toContain(capsuleToken("image1"));
     expect(fromContent.registry.image1.path).toBe("/tmp/shot.png");
+  });
+
+  it("round-trips pending take-back records and rejects malformed ones", () => {
+    const encoded = encodePendingTakeBack({
+      sendId: "s1",
+      correlationId: "c1",
+      version: 2,
+      draft: {
+        text: `check ${capsuleToken("image1")}`,
+        capsules: { image1: { label: "image1", kind: "image", path: "/tmp/a.png" } },
+        attachments: ["/tmp/b.pdf"],
+        voice: [],
+        reply: { label: "Agent", excerpt: "hi", ref: "m1", path: "/tmp/q.md" },
+        fromSentContent: false,
+      },
+    });
+    expect(decodePendingTakeBack(encoded)).toEqual({
+      sendId: "s1",
+      correlationId: "c1",
+      version: 2,
+      draft: {
+        text: `check ${capsuleToken("image1")}`,
+        capsules: { image1: { label: "image1", kind: "image", path: "/tmp/a.png" } },
+        attachments: ["/tmp/b.pdf"],
+        voice: [],
+        reply: { label: "Agent", excerpt: "hi", ref: "m1", path: "/tmp/q.md" },
+        fromSentContent: false,
+      },
+    });
+    expect(decodePendingTakeBack("")).toBeNull();
+    expect(decodePendingTakeBack("not json")).toBeNull();
+    expect(decodePendingTakeBack(JSON.stringify({ sendId: "s1" }))).toBeNull();
+    expect(takeBackScope("tab-7")).toBe("tab-session-chat-takeback:tab-7");
+  });
+
+  it("writes restored text, capsules, docked attachments, and reply into the originating tab draft ahead of existing text", () => {
+    frontendSignals.hydrate({ activeWorkspaceId: null, activeTabId: null, drafts: {}, scroll: {} });
+    const persistence = new DraftPersistence({ read: async () => new Map(), write: async () => {} });
+    persistence.edit("tab-session-chat:tab-a", "already in draft");
+    restoreDraftIntoPersistence(persistence, "tab-a", {
+      text: `look ${capsuleToken("image1")}`,
+      capsules: { image1: { label: "image1", kind: "image", path: "/tmp/inline.png" } },
+      attachments: ["/tmp/docked.png"],
+      voice: [],
+      reply: { label: "Agent", excerpt: "quoted", ref: "m1", path: "/tmp/q.md" },
+      fromSentContent: false,
+    });
+
+    const savedText = persistence.records.get("tab-session-chat:tab-a") ?? "";
+    expect(savedText).toContain(`look ${capsuleToken("image1")}`);
+    expect(savedText.endsWith("\nalready in draft")).toBe(true);
+    const savedCapsules = decodeCapsuleRegistry(persistence.records.get("tab-session-chat-capsules:tab-a") ?? "");
+    expect(Object.values(savedCapsules).map((capsule) => capsule.path).sort()).toEqual(["/tmp/docked.png", "/tmp/inline.png"]);
+    expect(decodeComposerReply(persistence.records.get("tab-session-chat-reply:tab-a") ?? "")).toEqual({
+      label: "Agent",
+      excerpt: "quoted",
+      ref: "m1",
+      path: "/tmp/q.md",
+    });
+  });
+
+  it("keeps both reply quotes when a newer quote Q2 was chosen while Q1 was returning", () => {
+    const q1 = { label: "First", excerpt: "old quote", ref: "m1", path: "/tmp/q1.md" };
+    const q2 = { label: "Second", excerpt: "new quote", ref: "m2", path: "/tmp/q2.md" };
+    const filePlan = combineDisplacedReply("my message", q1, q2);
+    expect(filePlan.reply).toEqual(q2);
+    expect(filePlan.text).toBe("my message");
+    expect(filePlan.displacedQuoteMarker).toBe(formatAttachmentMarker("/tmp/q1.md", "quote", "First", { ref: "m1", excerpt: "old quote" }));
+
+    const inlineQ1 = { label: "First", excerpt: "old quote", ref: "m1", path: "", content: "First:\n> old quote" };
+    const inlinePlan = combineDisplacedReply("my message", inlineQ1, q2);
+    expect(inlinePlan.reply).toEqual(q2);
+    expect(inlinePlan.displacedQuoteMarker).toBeNull();
+    expect(inlinePlan.text).toBe("First:\n> old quote\n\nmy message");
+
+    // Persistence restore also preserves both Q2 in the reply slot and Q1 as a quote capsule ahead of A's text.
+    frontendSignals.hydrate({ activeWorkspaceId: null, activeTabId: null, drafts: {}, scroll: {} });
+    const persistence = new DraftPersistence({ read: async () => new Map(), write: async () => {} });
+    persistence.edit("tab-session-chat-reply:tab-q", JSON.stringify(q2));
+    restoreDraftIntoPersistence(persistence, "tab-q", {
+      text: "body of A",
+      capsules: EMPTY_CAPSULES,
+      attachments: [],
+      voice: [],
+      reply: q1,
+      fromSentContent: false,
+    });
+    expect(decodeComposerReply(persistence.records.get("tab-session-chat-reply:tab-q") ?? "")).toEqual(q2);
+    const savedCapsules = decodeCapsuleRegistry(persistence.records.get("tab-session-chat-capsules:tab-q") ?? "");
+    expect(Object.values(savedCapsules).map((capsule) => [capsule.kind, capsule.path])).toEqual([["quote", "/tmp/q1.md"]]);
+    expect(persistence.records.get("tab-session-chat:tab-q")).toContain("body of A");
   });
 });

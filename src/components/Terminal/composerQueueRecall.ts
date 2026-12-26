@@ -1,9 +1,29 @@
 import { splitReplyAttachment } from "@codeterm/chat-core";
+import { editFrontendDraft, frontendSignals } from "../../lib/frontendUpdate/appState";
+import type { DraftPersistence } from "../../lib/frontendUpdate/draftPersistence";
+import { hasComposerDraft, readComposerDraft } from "../../lib/frontendUpdate/drafts";
 import { deliveryState, type DeliverySend } from "./chatDeliveryModel";
 import type { ChatSendStatus } from "./chatSendStatus";
-import { EMPTY_CAPSULES, type CapsuleRegistry } from "./composerCapsules";
+import {
+  absorbContentCapsules,
+  adoptRestoredCapsules,
+  capsulesForPaths,
+  decodeCapsuleRegistry,
+  EMPTY_CAPSULES,
+  encodeCapsuleRegistry,
+  type CapsuleRegistry,
+} from "./composerCapsules";
 import type { QueuedSendItem } from "./composerQueueModel";
-import type { ComposerReply } from "./composerReply";
+import {
+  decodeComposerReply,
+  encodeComposerReply,
+  inlineReplyText,
+  replyMarker,
+  sameComposerReply,
+  withInlineReply,
+  withReplyMarker,
+  type ComposerReply,
+} from "./composerReply";
 
 export interface TrackedQueuedDraft {
   text: string;
@@ -25,6 +45,12 @@ export interface QueuedTakeBackGate {
   remoteOffline: boolean;
 }
 
+export interface ExpectedTakeBackTarget {
+  id: string;
+  correlationId?: string;
+  sendId?: string;
+}
+
 export interface QueuedTakeBackInput {
   queueItems: readonly QueuedSendItem[];
   claimedSendIds?: readonly string[];
@@ -33,6 +59,7 @@ export interface QueuedTakeBackInput {
   queueEditable: boolean;
   composerEmpty: boolean;
   queueFresh?: boolean;
+  expectedTarget?: ExpectedTakeBackTarget;
 }
 
 export type QueuedTakeBackDecision =
@@ -71,12 +98,16 @@ function matchesQueueItem(send: DeliverySend, item: QueuedSendItem): boolean {
 }
 
 function isNewerLocalSend(candidate: DeliverySend, candidateIndex: number, best: DeliverySend, bestIndex: number): boolean {
-  if (candidate.status && best.status && candidate.status.ledger_id === best.status.ledger_id) {
-    if (candidate.status.sequence !== best.status.sequence) return candidate.status.sequence > best.status.sequence;
-  }
   const candidateAt = candidate.retriedAtMs ?? candidate.sentAtMs;
   const bestAt = best.retriedAtMs ?? best.sentAtMs;
   return candidateAt > bestAt || (candidateAt === bestAt && candidateIndex > bestIndex);
+}
+
+function matchesExpectedTarget(send: DeliverySend, expected: ExpectedTakeBackTarget): boolean {
+  if (send.id !== expected.id) return false;
+  if (expected.correlationId !== undefined && send.correlationId !== expected.correlationId) return false;
+  if (expected.sendId !== undefined && send.status?.send_id && send.status.send_id !== expected.sendId) return false;
+  return true;
 }
 
 function hasFullLocalContent(send: DeliverySend, tracked?: TrackedQueuedDraft): boolean {
@@ -89,43 +120,41 @@ function hasFullLocalContent(send: DeliverySend, tracked?: TrackedQueuedDraft): 
   return send.content.trim().length > 0;
 }
 
-function hasNewerHostPersonSend(
-  target: DeliverySend,
+function hasNewerForeignHostSend(
   targetHostStatus: ChatSendStatus | undefined,
+  target: DeliverySend,
   hostStatuses: readonly ChatSendStatus[],
-  dismissedIds: ReadonlySet<string>,
-  dismissedCorrelations: ReadonlySet<string>,
+  knownLocalSendIds: ReadonlySet<string>,
+  knownLocalCorrelations: ReadonlySet<string>,
 ): boolean {
   const ownStatus = targetHostStatus ?? target.status;
   if (!ownStatus) return false;
   for (const status of hostStatuses) {
     if (status.system_send || isCancelledStatus(status)) continue;
     if (status.send_id === ownStatus.send_id) continue;
-    if (target.correlationId && status.correlationId === target.correlationId) continue;
-    if (dismissedIds.has(status.send_id) || (status.correlationId && dismissedCorrelations.has(status.correlationId))) continue;
+    if (knownLocalSendIds.has(status.send_id)) continue;
+    if (status.correlationId && knownLocalCorrelations.has(status.correlationId)) continue;
     if (status.ledger_id === ownStatus.ledger_id && status.sequence > ownStatus.sequence) return true;
   }
   return false;
 }
 
 export function decideQueuedTakeBack(
-  { queueItems, claimedSendIds = [], sends, hostStatuses = [], queueEditable, composerEmpty, queueFresh = false }: QueuedTakeBackInput,
+  { queueItems, claimedSendIds = [], sends, hostStatuses = [], queueEditable, composerEmpty, queueFresh = false, expectedTarget }: QueuedTakeBackInput,
   trackedByCorrelation?: ReadonlyMap<string, TrackedQueuedDraft>,
 ): QueuedTakeBackDecision {
   if (!queueEditable || !composerEmpty) return { kind: "none" };
 
-  const dismissedIds = new Set<string>();
-  const dismissedCorrelations = new Set<string>();
+  const knownLocalSendIds = new Set<string>();
+  const knownLocalCorrelations = new Set<string>();
   let newestLocal: DeliverySend | undefined;
   let newestIndex = -1;
 
   for (let index = 0; index < sends.length; index++) {
     const send = sends[index];
-    if (send.dismissed || isCancelledStatus(send.status)) {
-      if (send.status?.send_id) dismissedIds.add(send.status.send_id);
-      if (send.correlationId) dismissedCorrelations.add(send.correlationId);
-      continue;
-    }
+    if (send.status?.send_id) knownLocalSendIds.add(send.status.send_id);
+    if (send.correlationId) knownLocalCorrelations.add(send.correlationId);
+    if (send.dismissed || isCancelledStatus(send.status)) continue;
     if (send.status?.system_send) continue;
     if (!newestLocal || isNewerLocalSend(send, index, newestLocal, newestIndex)) {
       newestLocal = send;
@@ -134,6 +163,7 @@ export function decideQueuedTakeBack(
   }
 
   if (!newestLocal) return { kind: "none" };
+  if (expectedTarget && !matchesExpectedTarget(newestLocal, expectedTarget)) return { kind: "none" };
 
   const tracked = newestLocal.correlationId ? trackedByCorrelation?.get(newestLocal.correlationId) : undefined;
   if (!hasFullLocalContent(newestLocal, tracked)) return { kind: "none" };
@@ -141,7 +171,12 @@ export function decideQueuedTakeBack(
   const matchedQueueIndex = queueItems.findIndex(item => matchesQueueItem(newestLocal!, item));
   const matchedItem = matchedQueueIndex >= 0 ? queueItems[matchedQueueIndex] : undefined;
 
-  if (matchedItem && matchedQueueIndex !== queueItems.length - 1) return { kind: "none" };
+  if (matchedItem) {
+    const hasNewerForeignQueued = queueItems.slice(matchedQueueIndex + 1).some(
+      item => !knownLocalSendIds.has(item.sendId) && !knownLocalCorrelations.has(item.correlationId),
+    );
+    if (hasNewerForeignQueued) return { kind: "none" };
+  }
 
   const targetHostStatus = hostStatuses.find(status =>
     (matchedItem && status.send_id === matchedItem.sendId)
@@ -149,7 +184,7 @@ export function decideQueuedTakeBack(
     || (newestLocal!.correlationId != null && status.correlationId === newestLocal!.correlationId),
   );
 
-  if (hasNewerHostPersonSend(newestLocal, targetHostStatus, hostStatuses, dismissedIds, dismissedCorrelations)) {
+  if (hasNewerForeignHostSend(targetHostStatus, newestLocal, hostStatuses, knownLocalSendIds, knownLocalCorrelations)) {
     return { kind: "none" };
   }
 
@@ -177,6 +212,25 @@ export function joinPrependedDraft(restored: string, typed: string): string {
   if (!restored) return typed;
   if (!typed) return restored;
   return /\s$/.test(restored) || /^\s/.test(typed) ? `${restored}${typed}` : `${restored}\n${typed}`;
+}
+
+export function combineDisplacedReply(
+  restoredText: string,
+  restoredReply: ComposerReply | null,
+  existingReply: ComposerReply | null,
+): { text: string; reply: ComposerReply | null; displacedQuoteMarker: string | null } {
+  if (!restoredReply) return { text: restoredText, reply: existingReply, displacedQuoteMarker: null };
+  if (!existingReply || sameComposerReply(existingReply, restoredReply)) {
+    return { text: restoredText, reply: existingReply ?? restoredReply, displacedQuoteMarker: null };
+  }
+  if (restoredReply.path) {
+    return { text: restoredText, reply: existingReply, displacedQuoteMarker: replyMarker(restoredReply) };
+  }
+  return {
+    text: withInlineReply(inlineReplyText(restoredReply), restoredText),
+    reply: existingReply,
+    displacedQuoteMarker: null,
+  };
 }
 
 export function reconstructRestoredDraft(send: DeliverySend, tracked?: TrackedQueuedDraft): RestoredQueuedDraft {
@@ -217,4 +271,140 @@ export function reconstructRestoredDraft(send: DeliverySend, tracked?: TrackedQu
     reply,
     fromSentContent: true,
   };
+}
+
+export interface PendingTakeBack {
+  sendId: string;
+  correlationId: string;
+  version: number;
+  draft: RestoredQueuedDraft;
+}
+
+export function takeBackScope(tabId: string): string {
+  return `tab-session-chat-takeback:${tabId}`;
+}
+
+export function encodePendingTakeBack(pending: PendingTakeBack): string {
+  return JSON.stringify({
+    sendId: pending.sendId,
+    correlationId: pending.correlationId,
+    version: pending.version,
+    draft: {
+      text: pending.draft.text,
+      capsules: encodeCapsuleRegistry(pending.draft.capsules),
+      attachments: pending.draft.attachments,
+      voice: pending.draft.voice,
+      reply: encodeComposerReply(pending.draft.reply),
+      fromSentContent: pending.draft.fromSentContent,
+    },
+  });
+}
+
+export function decodePendingTakeBack(raw: string): PendingTakeBack | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<{
+      sendId: unknown;
+      correlationId: unknown;
+      version: unknown;
+      draft: Partial<{
+        text: unknown;
+        capsules: unknown;
+        attachments: unknown;
+        voice: unknown;
+        reply: unknown;
+        fromSentContent: unknown;
+      }>;
+    }>;
+    if (typeof parsed.sendId !== "string" || !parsed.sendId
+      || typeof parsed.correlationId !== "string" || !parsed.correlationId
+      || typeof parsed.version !== "number" || !Number.isInteger(parsed.version) || parsed.version < 0
+      || !parsed.draft || typeof parsed.draft.text !== "string") {
+      return null;
+    }
+    const stringArray = (value: unknown) => Array.isArray(value) ? value.filter((item): item is string => typeof item === "string" && item.length > 0) : [];
+    return {
+      sendId: parsed.sendId,
+      correlationId: parsed.correlationId,
+      version: parsed.version,
+      draft: {
+        text: parsed.draft.text,
+        capsules: typeof parsed.draft.capsules === "string" ? decodeCapsuleRegistry(parsed.draft.capsules) : EMPTY_CAPSULES,
+        attachments: stringArray(parsed.draft.attachments),
+        voice: stringArray(parsed.draft.voice),
+        reply: typeof parsed.draft.reply === "string" ? decodeComposerReply(parsed.draft.reply) : null,
+        fromSentContent: parsed.draft.fromSentContent === true,
+      },
+    };
+  } catch {
+    return null;
+  }
+}
+
+function readSavedScope(persistence: DraftPersistence, scope: string): string {
+  if (persistence.isUnsaved(scope)) return persistence.records.get(scope) ?? "";
+  const drafts = frontendSignals.checkpointView().drafts;
+  return hasComposerDraft(drafts, scope) ? readComposerDraft(drafts, scope) : persistence.records.get(scope) ?? "";
+}
+
+function writeSavedScope(persistence: DraftPersistence, scope: string, value: string): void {
+  editFrontendDraft(scope, persistence.staysInMemory(scope) ? "" : value);
+  persistence.edit(scope, value);
+}
+
+export function restoreDraftIntoPersistence(
+  persistence: DraftPersistence,
+  tabId: string,
+  draft: RestoredQueuedDraft,
+): void {
+  const textScope = `tab-session-chat:${tabId}`;
+  const capsulesScope = `tab-session-chat-capsules:${tabId}`;
+  const replyScope = `tab-session-chat-reply:${tabId}`;
+
+  const existingText = readSavedScope(persistence, textScope);
+  const existingCapsulesRaw = readSavedScope(persistence, capsulesScope);
+  const existingRegistry = decodeCapsuleRegistry(existingCapsulesRaw);
+
+  const merged = draft.fromSentContent
+    ? absorbContentCapsules(draft.text, existingRegistry)
+    : adoptRestoredCapsules(draft.text, draft.capsules, existingRegistry);
+  let nextRegistry = merged.registry;
+  let restoredText = merged.text;
+
+  if (draft.attachments.length > 0) {
+    const attached = capsulesForPaths(
+      nextRegistry,
+      draft.attachments.map((path) => ({
+        path,
+        ...(draft.voice.includes(path) ? { kind: "voice" as const } : {}),
+      })),
+      restoredText,
+    );
+    nextRegistry = attached.registry;
+    restoredText = restoredText ? `${restoredText} ${attached.text}` : attached.text;
+  }
+
+  const existingReply = decodeComposerReply(readSavedScope(persistence, replyScope));
+  const replyPlan = combineDisplacedReply(restoredText, draft.reply, existingReply);
+  if (replyPlan.displacedQuoteMarker) {
+    const absorbed = absorbContentCapsules(replyPlan.displacedQuoteMarker, nextRegistry);
+    nextRegistry = absorbed.registry;
+    restoredText = withReplyMarker(absorbed.text, replyPlan.text);
+  } else {
+    restoredText = replyPlan.text;
+  }
+
+  const encodedCapsules = encodeCapsuleRegistry(nextRegistry);
+  if (encodedCapsules !== existingCapsulesRaw) {
+    writeSavedScope(persistence, capsulesScope, encodedCapsules);
+  }
+
+  const combinedText = joinPrependedDraft(restoredText, existingText);
+  if (combinedText !== existingText) {
+    writeSavedScope(persistence, textScope, combinedText);
+  }
+
+  if (replyPlan.reply && !existingReply) {
+    writeSavedScope(persistence, replyScope, encodeComposerReply(replyPlan.reply));
+  }
 }

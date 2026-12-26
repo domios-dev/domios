@@ -23,11 +23,13 @@ import {
 } from "./chatSendStore";
 import { MemoryChatSendRepository } from "./chatSendRepository.testSupport";
 import type { ComposerSendQueue, QueuedSendAction, QueuedSendItem, QueuedSendOutcome } from "./composerQueueModel";
+import { encodePendingTakeBack, takeBackScope } from "./composerQueueRecall";
 import { replyInComposer } from "./composerReply";
 
+let storedBlobCount = 0;
 vi.mock("./voice/audio", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./voice/audio")>()),
-  storeBlob: async () => "/tmp/stored-quote.md",
+  storeBlob: async () => `/tmp/stored-quote-${++storedBlobCount}.md`,
 }));
 
 let cleanup: (() => Promise<void>) | null = null;
@@ -43,22 +45,25 @@ const flush = () => act(async () => { await new Promise<void>((resolve) => setIm
 
 interface HarnessOptions {
   tabId: string;
+  extraTabIds?: string[];
   queueEditable?: boolean;
   initialAttachments?: string[];
   initialQueueItems?: QueuedSendItem[];
+  persistence?: DraftPersistence;
   onQueueChange: (action: QueuedSendAction) => Promise<QueuedSendOutcome>;
-  onQueueRead?: () => ComposerSendQueue;
+  onQueueRead?: () => ComposerSendQueue | Promise<ComposerSendQueue>;
   onSend?: (args: { text: string; clientToken: string }) => ChatSendStatus;
 }
 
 async function mountComposer(options: HarnessOptions) {
   __setChatSendRepositoryForTest(new MemoryChatSendRepository());
   await ensureChatSendTabHydrated(options.tabId);
+  for (const extraId of options.extraTabIds ?? []) await ensureChatSendTabHydrated(extraId);
   const sent: Array<{ text: string; clientToken: string }> = [];
   const cancelCalls: QueuedSendAction[] = [];
   let sequence = 0;
 
-  const persistence = new DraftPersistence({ read: async () => new Map(), write: async () => {} });
+  const persistence = options.persistence ?? new DraftPersistence({ read: async () => new Map(), write: async () => {} });
   frontendSignals.hydrate({ activeWorkspaceId: null, activeTabId: null, drafts: {}, scroll: {} });
 
   __setInvokeForTest((async (command: string, args?: Record<string, unknown>) => {
@@ -80,7 +85,7 @@ async function mountComposer(options: HarnessOptions) {
       } satisfies ChatSendStatus;
     }
     if (command === "chat_send_queue") {
-      return options.onQueueRead?.() ?? { items: [], claimed: [], edits: [] };
+      return await options.onQueueRead?.() ?? { items: [], claimed: [], edits: [] };
     }
     if (command === "chat_send_queue_change") {
       const action = args?.action as QueuedSendAction;
@@ -95,9 +100,13 @@ async function mountComposer(options: HarnessOptions) {
 
   const tab = { id: options.tabId, pty_id: null, tab_type: "Terminal", title: "Chat", cwd: "/work", agent_type: null } as unknown as Tab;
   const refTab = { id: "tab-ref", pty_id: null, tab_type: "Terminal", title: "RefTab", cwd: "/work", agent_type: null } as unknown as Tab;
+  const extraTabs = Object.fromEntries((options.extraTabIds ?? []).map((id) => [
+    id,
+    { id, pty_id: null, tab_type: "Terminal", title: id, cwd: "/work", agent_type: null } as unknown as Tab,
+  ]));
   const state = {
     workspaces: [],
-    tabs: { [tab.id]: tab, [refTab.id]: refTab },
+    tabs: { [tab.id]: tab, [refTab.id]: refTab, ...extraTabs },
     teams: [],
     active_workspace_id: null,
     focused_tab_id: tab.id,
@@ -115,22 +124,25 @@ async function mountComposer(options: HarnessOptions) {
   const root = createRoot(host);
 
   let latestAttachments: string[] = [...(options.initialAttachments ?? [])];
+  let setActiveTabIdState: (nextTabId: string) => void = () => {};
   let setQueueItemsState: (items: QueuedSendItem[] | undefined) => void = () => {};
   let setQueueEditableState: (editable: boolean) => void = () => {};
   let optimisticCounter = 0;
 
   function Harness() {
+    const [activeTabId, setActiveTabId] = useState(options.tabId);
     const [attachments, setAttachments] = useState<string[]>(options.initialAttachments ?? []);
     const [queueItems, setQueueItems] = useState<QueuedSendItem[] | undefined>(options.initialQueueItems);
     const [queueEditable, setQueueEditable] = useState(options.queueEditable ?? true);
     latestAttachments = attachments;
+    setActiveTabIdState = setActiveTabId;
     setQueueItemsState = setQueueItems;
     setQueueEditableState = setQueueEditable;
     return (
       <MuxStateStoreContext.Provider value={store}>
         <DraftPersistenceContext.Provider value={persistence}>
           <ChatComposer
-            tabId={tab.id}
+            tabId={activeTabId}
             tabProvider={null}
             pendingPrompt={null}
             attachments={attachments}
@@ -142,10 +154,10 @@ async function mountComposer(options: HarnessOptions) {
             addOptimistic={(content) => {
               optimisticCounter += 1;
               const id = `opt-${optimisticCounter}`;
-              addChatSend(tab.id, { id, correlationId: id, content, sentAtMs: 1000 + optimisticCounter });
+              addChatSend(activeTabId, { id, correlationId: id, content, sentAtMs: 1000 + optimisticCounter });
               return id;
             }}
-            updateOptimistic={(id, content) => updateChatSendContent(tab.id, id, content)}
+            updateOptimistic={(id, content) => updateChatSendContent(activeTabId, id, content)}
             observeChatSendStatus={(status) => { void observeDeliveryStatus(status); }}
             showComposerError={() => {}}
             queueItems={queueItems}
@@ -159,32 +171,40 @@ async function mountComposer(options: HarnessOptions) {
   await act(async () => root.render(<Harness />));
   await flush();
 
-  cleanup = async () => {
+  let unmounted = false;
+  const unmount = async () => {
+    if (unmounted) return;
+    unmounted = true;
     await act(async () => root.unmount());
     host.remove();
   };
+  cleanup = unmount;
 
-  const editor = host.querySelector<HTMLTextAreaElement>('[data-testid="chat-composer"]')!;
+  const editor = () => host.querySelector<HTMLTextAreaElement>('[data-testid="chat-composer"]')!;
   const write = async (text: string) => {
     await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(editor, text);
-      editor.dispatchEvent(new Event("input", { bubbles: true }));
+      const target = editor();
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(target, text);
+      target.dispatchEvent(new Event("input", { bubbles: true }));
     });
   };
   const key = async (code: string, init: KeyboardEventInit = {}) => {
     const event = new KeyboardEvent("keydown", { key: init.key ?? code, code, bubbles: true, cancelable: true, ...init });
-    await act(async () => { editor.dispatchEvent(event); });
+    await act(async () => { editor().dispatchEvent(event); });
     return event;
   };
 
   return {
-    editor,
+    get editor() { return editor(); },
     host,
     sent,
     cancelCalls,
+    persistence,
     attachments: () => latestAttachments,
     write,
     key,
+    switchTab: async (nextTabId: string) => { await act(async () => setActiveTabIdState(nextTabId)); await flush(); },
+    unmount,
     setQueueItems: (items: QueuedSendItem[] | undefined) => act(async () => setQueueItemsState(items)),
     setQueueEditable: (editable: boolean) => act(async () => setQueueEditableState(editable)),
   };
@@ -306,6 +326,7 @@ it("prepends the returned text before text typed while cancel is in flight", asy
   observeDeliveryStatus(held);
 
   await chat.key("ArrowUp");
+  await flush();
   expect(chat.cancelCalls).toHaveLength(1);
 
   await chat.write("typed meanwhile");
@@ -344,6 +365,7 @@ it("cancels only one message on rapid double ArrowUp or key repeat", async () =>
   await chat.key("ArrowUp");
   await chat.key("ArrowUp");
   await chat.key("ArrowUp", { repeat: true });
+  await flush();
   expect(chat.cancelCalls).toEqual([{ action: "cancel", sendId: "s2", correlationId: "c2", version: 0 }]);
 
   await act(async () => { finishCancel({ outcome: "cancelled" }); });
@@ -399,4 +421,282 @@ it("does nothing on non-empty composer, modifiers, non-editable queue, or ArrowD
   // Restore stashed draft via Ctrl+Shift+S.
   await chat.key("KeyS", { key: "S", ctrlKey: true, shiftKey: true });
   expect(chat.editor.value).toBe("already typing");
+});
+
+it("restores into the originating tab's saved draft when the person switches tabs while cancel runs", async () => {
+  const queue: ComposerSendQueue = { items: [], claimed: [], edits: [] };
+  let finishCancel!: (outcome: QueuedSendOutcome) => void;
+  const chat = await mountComposer({
+    tabId: "tab-a",
+    extraTabIds: ["tab-b"],
+    initialAttachments: ["/work/spec.png"],
+    onSend: ({ text, clientToken }) => {
+      const sendId = "host-a1";
+      queue.items.push({ sendId, correlationId: clientToken, version: 0, preview: text });
+      return {
+        send_id: sendId,
+        tab_id: "tab-a",
+        correlationId: clientToken,
+        state: "held",
+        pending_reason: "held_active_turn",
+        ledger_id: "ledger-1",
+        sequence: 1,
+        retained_from: 1,
+        error: null,
+      };
+    },
+    onQueueRead: () => ({ items: [...queue.items], claimed: [], edits: [] }),
+    onQueueChange: () => new Promise<QueuedSendOutcome>((resolve) => { finishCancel = resolve; }),
+  });
+
+  await act(async () => replyInComposer("tab-a", {
+    label: "Agent", excerpt: "Keep this quote", ref: "msg-a", content: "Keep this quote",
+  }));
+  await flush();
+  await chat.write('Check <domios type="tab" id="tab-ref" /> before switch');
+  await chat.key("Enter");
+  await flush();
+  expect(chat.editor.value).toBe("");
+
+  await chat.key("ArrowUp");
+  await flush();
+  expect(chat.cancelCalls).toHaveLength(1);
+
+  // Type into tab-a while cancel is in flight, then switch to tab-b before cancel finishes.
+  await chat.write("existing tab-a note");
+  await chat.switchTab("tab-b");
+  await chat.write("tab b draft");
+  expect(chat.editor.value).toBe("tab b draft");
+
+  await act(async () => { finishCancel({ outcome: "cancelled" }); });
+  await flush();
+
+  // Tab B stays completely untouched.
+  expect(chat.editor.value).toBe("tab b draft");
+  expect(chat.persistence.records.get(takeBackScope("tab-a"))).toBe("");
+
+  // Returning to Tab A shows the cancelled message ahead of existing draft, with attachment capsule and reply quote.
+  await chat.switchTab("tab-a");
+  expect(chat.editor.value).toContain("Check @RefTab before switch");
+  expect(chat.editor.value).toContain("image");
+  expect(chat.editor.value.endsWith("\nexisting tab-a note")).toBe(true);
+  expect(chat.host.querySelector('[data-testid="reply-quote"]')).not.toBeNull();
+});
+
+it("restores into the originating tab's saved draft when the composer unmounts while cancel runs", async () => {
+  const queue: ComposerSendQueue = { items: [], claimed: [], edits: [] };
+  let finishCancel!: (outcome: QueuedSendOutcome) => void;
+  const records = new Map<string, string>();
+  const persistence = new DraftPersistence({
+    read: async () => new Map(records),
+    write: async (scope, value) => {
+      if (value === null) records.delete(scope);
+      else records.set(scope, value);
+    },
+  });
+
+  const first = await mountComposer({
+    tabId: "tab-u",
+    persistence,
+    initialAttachments: ["/work/diagram.png"],
+    onSend: ({ text, clientToken }) => {
+      const sendId = "host-u1";
+      queue.items.push({ sendId, correlationId: clientToken, version: 0, preview: text });
+      return {
+        send_id: sendId,
+        tab_id: "tab-u",
+        correlationId: clientToken,
+        state: "held",
+        pending_reason: "held_active_turn",
+        ledger_id: "ledger-1",
+        sequence: 1,
+        retained_from: 1,
+        error: null,
+      };
+    },
+    onQueueRead: () => ({ items: [...queue.items], claimed: [], edits: [] }),
+    onQueueChange: () => new Promise<QueuedSendOutcome>((resolve) => { finishCancel = resolve; }),
+  });
+
+  await act(async () => replyInComposer("tab-u", {
+    label: "Agent", excerpt: "Unmount quote", ref: "msg-u", content: "Unmount quote",
+  }));
+  await flush();
+  await first.write("survives unmount");
+  await first.key("Enter");
+  await flush();
+
+  await first.key("ArrowUp");
+  await flush();
+  expect(first.cancelCalls).toHaveLength(1);
+
+  await first.unmount();
+  await act(async () => { finishCancel({ outcome: "cancelled" }); });
+  await flush();
+
+  expect(records.get(takeBackScope("tab-u"))).toBe("");
+  expect(records.get("tab-session-chat:tab-u")).toContain("survives unmount");
+
+  const remounted = await mountComposer({
+    tabId: "tab-u",
+    persistence,
+    onQueueChange: async () => ({ outcome: "unavailable" }),
+  });
+  expect(remounted.editor.value).toContain("survives unmount");
+  expect(remounted.editor.value).toContain("image");
+  expect(remounted.host.querySelector('[data-testid="reply-quote"]')).not.toBeNull();
+});
+
+it("recovers a persisted take-back after reload when the host confirms cancellation, and clears it on unavailable", async () => {
+  const pendingPayload = encodePendingTakeBack({
+    sendId: "host-r1",
+    correlationId: "corr-r1",
+    version: 0,
+    draft: {
+      text: "recovered after reload",
+      capsules: {},
+      attachments: ["/work/recovered.png"],
+      voice: [],
+      reply: { label: "Agent", excerpt: "Reload quote", ref: "msg-r", path: "/tmp/stored-quote.md" },
+      fromSentContent: false,
+    },
+  });
+
+  const cancelledPersistence = new DraftPersistence({
+    read: async () => new Map([[takeBackScope("tab-r"), pendingPayload]]),
+    write: async () => {},
+  });
+  const recovered = await mountComposer({
+    tabId: "tab-r",
+    persistence: cancelledPersistence,
+    onQueueChange: async () => ({ outcome: "cancelled" }),
+  });
+  await flush();
+  expect(recovered.cancelCalls).toEqual([{ action: "cancel", sendId: "host-r1", correlationId: "corr-r1", version: 0 }]);
+  expect(recovered.editor.value).toBe("recovered after reload");
+  expect(recovered.attachments()).toEqual(["/work/recovered.png"]);
+  expect(recovered.host.querySelector('[data-testid="reply-quote"]')).not.toBeNull();
+  expect(cancelledPersistence.records.get(takeBackScope("tab-r"))).toBe("");
+  await recovered.unmount();
+
+  const unavailablePersistence = new DraftPersistence({
+    read: async () => new Map([[takeBackScope("tab-r2"), pendingPayload]]),
+    write: async () => {},
+  });
+  const skipped = await mountComposer({
+    tabId: "tab-r2",
+    persistence: unavailablePersistence,
+    onQueueChange: async () => ({ outcome: "unavailable" }),
+  });
+  await flush();
+  expect(skipped.cancelCalls).toHaveLength(1);
+  expect(skipped.editor.value).toBe("");
+  expect(skipped.attachments()).toEqual([]);
+  expect(unavailablePersistence.records.get(takeBackScope("tab-r2"))).toBe("");
+});
+
+it("aborts a refresh-backed take-back without cancelling B when B is sent while A's queue refresh is in flight", async () => {
+  const queue: ComposerSendQueue = { items: [], claimed: [], edits: [] };
+  let finishRefresh!: (value: ComposerSendQueue) => void;
+  let refreshCount = 0;
+  const chat = await mountComposer({
+    tabId: "tab-refresh-race",
+    onSend: ({ text, clientToken }) => {
+      const sendId = `host-${queue.items.length + 1}`;
+      queue.items.push({ sendId, correlationId: clientToken, version: 0, preview: text });
+      return {
+        send_id: sendId,
+        tab_id: "tab-refresh-race",
+        correlationId: clientToken,
+        state: "held",
+        pending_reason: "held_active_turn",
+        ledger_id: "ledger-1",
+        sequence: queue.items.length,
+        retained_from: 1,
+        error: null,
+      };
+    },
+    onQueueRead: () => {
+      refreshCount += 1;
+      if (refreshCount === 1) return new Promise<ComposerSendQueue>((resolve) => { finishRefresh = resolve; });
+      return { items: [...queue.items], claimed: [], edits: [] };
+    },
+    onQueueChange: async () => ({ outcome: "cancelled" }),
+  });
+
+  await chat.write("message A");
+  await chat.key("Enter");
+  await flush();
+  expect(chat.sent).toHaveLength(1);
+
+  // Up targets A and triggers the one-shot queue refresh.
+  await chat.key("ArrowUp");
+  await flush();
+  expect(refreshCount).toBe(1);
+  expect(chat.cancelCalls).toEqual([]);
+
+  // While A's refresh is in flight, the person types and sends B.
+  await chat.write("message B");
+  await chat.key("Enter");
+  await flush();
+  expect(chat.sent).toHaveLength(2);
+
+  // Refresh completes with both A and B queued; because B superseded A, neither is cancelled.
+  await act(async () => { finishRefresh({ items: [...queue.items], claimed: [], edits: [] }); });
+  await flush();
+  expect(chat.cancelCalls).toEqual([]);
+  expect(chat.editor.value).toBe("");
+});
+
+it("keeps both reply quotes when the person picks Q2 while cancelling message A carrying Q1", async () => {
+  const queue: ComposerSendQueue = { items: [], claimed: [], edits: [] };
+  let finishCancel!: (outcome: QueuedSendOutcome) => void;
+  const chat = await mountComposer({
+    tabId: "tab-two-quotes",
+    onSend: ({ text, clientToken }) => {
+      const sendId = "host-q1";
+      queue.items.push({ sendId, correlationId: clientToken, version: 0, preview: text });
+      return {
+        send_id: sendId,
+        tab_id: "tab-two-quotes",
+        correlationId: clientToken,
+        state: "held",
+        pending_reason: "held_active_turn",
+        ledger_id: "ledger-1",
+        sequence: 1,
+        retained_from: 1,
+        error: null,
+      };
+    },
+    onQueueRead: () => ({ items: [...queue.items], claimed: [], edits: [] }),
+    onQueueChange: () => new Promise<QueuedSendOutcome>((resolve) => { finishCancel = resolve; }),
+  });
+
+  await act(async () => replyInComposer("tab-two-quotes", {
+    label: "QuoteOne", excerpt: "First excerpt", ref: "m1", content: "First excerpt",
+  }));
+  await flush();
+  await chat.write("message with Q1");
+  await chat.key("Enter");
+  await flush();
+  expect(chat.host.querySelector('[data-testid="reply-quote"]')).toBeNull();
+
+  await chat.key("ArrowUp");
+  await flush();
+  expect(chat.cancelCalls).toHaveLength(1);
+
+  // Person picks Q2 while A's cancel is in flight.
+  await act(async () => replyInComposer("tab-two-quotes", {
+    label: "QuoteTwo", excerpt: "Second excerpt", ref: "m2", content: "Second excerpt",
+  }));
+  await flush();
+  expect(chat.host.querySelector('[data-testid="reply-quote"]')?.textContent).toContain("Second excerpt");
+
+  await act(async () => { finishCancel({ outcome: "cancelled" }); });
+  await flush();
+
+  // Q2 remains the live docked quote, and Q1 is preserved with A's text as a quote capsule.
+  expect(chat.host.querySelector('[data-testid="reply-quote"]')?.textContent).toContain("Second excerpt");
+  expect(chat.editor.value).toContain("QuoteOne");
+  expect(chat.editor.value).toContain("message with Q1");
 });
