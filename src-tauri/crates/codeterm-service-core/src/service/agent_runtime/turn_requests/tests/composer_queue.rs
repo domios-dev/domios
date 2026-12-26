@@ -184,12 +184,10 @@ fn composer_held_behind_active_turn_is_listed_emits_queue_change_and_cancel_prev
 
 #[test]
 fn composer_held_with_picture_can_be_cancelled_and_appended_text_arrives_on_turn_end() {
-    let source = SOURCE
-        .replace("turnId:'turn'", "turnId:op.sendId")
-        .replace(
-            "params:{threadId:op.threadId}",
-            "params:{threadId:op.threadId,input:op.input}",
-        );
+    let source = SOURCE.replace("turnId:'turn'", "turnId:op.sendId").replace(
+        "params:{threadId:op.threadId}",
+        "params:{threadId:op.threadId,input:op.input}",
+    );
     let (fixture, tab, peer, _cleanup) = runtime_fixture_turn_scoped(&source);
     let svc = &fixture.service;
     svc.bind_user_send_owner();
@@ -365,8 +363,7 @@ fn composer_held_survives_daemon_restart_while_agent_message_is_not_listed() {
         .service
         .hold_sends_for_provider_switch(&tab)
         .unwrap();
-    let after =
-        serde_json::to_value(restarted.service.composer_send_queue(&tab).unwrap()).unwrap();
+    let after = serde_json::to_value(restarted.service.composer_send_queue(&tab).unwrap()).unwrap();
     let after_items = after["items"].as_array().unwrap();
     assert_eq!(after_items.len(), 1);
     assert_eq!(after_items[0]["sendId"], composer.send_id);
