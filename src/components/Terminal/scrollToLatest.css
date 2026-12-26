@@ -90,7 +90,8 @@
 .ct-chat-shell:has(.ct-chat-bottom-bar .ct-ctx-slot .ct-ctx__head) .ct-scroll-latest-anchor {
   right: var(--ct-scroll-latest-margin);
 }
-.ct-scroll-latest-anchor:has(.ct-scroll-latest[data-live-pill="true"]) {
+.ct-scroll-latest-anchor:has(.ct-scroll-latest[data-live-pill="true"]),
+.ct-chat-shell:has(.ct-chat-bottom-bar .ct-ctx-slot .ct-ctx__head) .ct-scroll-latest-anchor:has(.ct-scroll-latest[data-live-pill="true"]) {
   left: 50%;
   right: auto;
   transform: translateX(-50%);

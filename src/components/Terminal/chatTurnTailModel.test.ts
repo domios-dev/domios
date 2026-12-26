@@ -315,17 +315,18 @@ describe("chatTurnTailModel: pure projection table", () => {
     }
   });
 
-  it("isolates the current turn, skips trailing queued messages, and ignores detached background tools", () => {
+  it("isolates the current turn, skips trailing queued messages, and applies newest-row background ownership rules", () => {
     const prevThought = thinkingMsg("th-prev", "Turn 1 thought");
     const currTool = toolMsg("t-curr", { toolKind: "read", toolName: "Read", toolInput: { file_path: "src/app.ts" } });
-    const bgTool = toolMsg("t-bg", { toolKind: "command", toolInput: { command: "sleep 300" } });
+    const bgTool = toolMsg("t-bg", { sourceSessionId: "thread-1", toolKind: "command", toolInput: { command: "sleep 300" } });
     const bgItem: ComposerBackgroundWorkItem = {
-      id: "t-bg",
+      id: "terminal:thread-1:60344",
       sourceItemId: "t-bg",
-      kind: "shell",
+      kind: "terminal",
       name: "sleep 300",
       threadId: "thread-1",
       elapsed: "10s",
+      status: "running",
     };
 
     // Previous turn's thought must never appear in turn 2
@@ -349,15 +350,73 @@ describe("chatTurnTailModel: pure projection table", () => {
     expect(queuedTail?.text).toBe("Reading app.ts");
     expect(queuedTail?.revealMessageId).toBe("t-curr");
 
-    // Detached background tool is skipped as foreground action -> falls back to Thinking
-    const onlyBg = projectChatTurnTail({
+    // A background-owned running call that is the NEWEST row of the current turn is what the turn waits for -> named
+    const waitedOnBg = projectChatTurnTail({
       activity: working(),
       surfaceReady: true,
       rows: asRows([userMsg("u1"), bgTool]),
       backgroundWorkItems: [bgItem],
       runtimeState: loadedRuntime(20_000),
     });
-    expect(onlyBg?.kind).toBe("thinking");
+    expect(waitedOnBg?.kind).toBe("tool");
+    expect(waitedOnBg?.text).toBe("Running a command");
+    expect(waitedOnBg?.fullText).toBe("Running: sleep");
+
+    // Once a newer thought or reply stands below the background-owned call, it is excluded
+    const bgWithLaterThought = projectChatTurnTail({
+      activity: working(),
+      surfaceReady: true,
+      rows: asRows([userMsg("u1"), bgTool, thinkingMsg("th-after", "Checking the next step")]),
+      backgroundWorkItems: [bgItem],
+      runtimeState: loadedRuntime(20_000),
+    });
+    expect(bgWithLaterThought?.kind).toBe("thought");
+    expect(bgWithLaterThought?.text).toBe("Checking the next step");
+
+    const bgWithLaterReply = projectChatTurnTail({
+      activity: working(),
+      surfaceReady: true,
+      rows: asRows([userMsg("u1"), bgTool, assistantMsg("a-after", "Started the background server.")]),
+      backgroundWorkItems: [bgItem],
+      runtimeState: loadedRuntime(20_000),
+    });
+    expect(bgWithLaterReply?.kind).toBe("thinking");
+
+    // Same newest-row rule for sub-agents listed in background work
+    const bgAgent = toolMsg("ag-bg", {
+      toolKind: "agent",
+      toolName: "agent_activity",
+      toolInput: { agent_id: "worker-bg", agent_call_id: "ag-bg", agent_state: "running" },
+    });
+    const bgAgentItem: ComposerBackgroundWorkItem = {
+      id: "agent:worker-bg",
+      rawId: "worker-bg",
+      sourceItemId: "ag-bg",
+      kind: "agent",
+      name: "worker-bg",
+      threadId: "worker-bg",
+      elapsed: "5s",
+      status: "running",
+    };
+    const waitedOnSubagent = projectChatTurnTail({
+      activity: working(),
+      surfaceReady: true,
+      rows: asRows([userMsg("u1"), bgAgent]),
+      backgroundWorkItems: [bgAgentItem],
+      runtimeState: loadedRuntime(20_000),
+    });
+    expect(waitedOnSubagent?.kind).toBe("subagents");
+    expect(waitedOnSubagent?.text).toBe("Waiting for sub-agents: 1");
+
+    const bgSubagentWithLaterThought = projectChatTurnTail({
+      activity: working(),
+      surfaceReady: true,
+      rows: asRows([userMsg("u1"), bgAgent, thinkingMsg("th-bg-ag", "Continuing in foreground")]),
+      backgroundWorkItems: [bgAgentItem],
+      runtimeState: loadedRuntime(20_000),
+    });
+    expect(bgSubagentWithLaterThought?.kind).toBe("thought");
+    expect(bgSubagentWithLaterThought?.text).toBe("Continuing in foreground");
 
     // Missing turn start leaves startedAtMs null (never guesses)
     const noStart = projectChatTurnTail({
@@ -367,6 +426,200 @@ describe("chatTurnTailModel: pure projection table", () => {
       runtimeState: null,
     });
     expect(noStart?.startedAtMs).toBeNull();
+  });
+
+  it("names running tools from normalized event status across real provider row shapes (Codex, Claude, OpenCode, ACP)", () => {
+    setLocaleRuntime("ru", ruDict);
+
+    // 1. Codex live commandExecution (recorded shape: no toolStatus, toolInput.status === "inProgress", also in backgroundProcesses)
+    const codexThreadId = "01a2b19f-a2db-7eb0-8818-a8fe5a5fa8db";
+    const codexCmdId = "exec-f2207b4c-8e8f-4c21-a969-93ea1c6f1c4e";
+    const codexRunningCmd: NormalizedChatMessage = {
+      id: codexCmdId,
+      type: "tool_call",
+      content: "",
+      sourceSessionId: codexThreadId,
+      toolId: codexCmdId,
+      toolKind: "command",
+      toolName: "commandExecution",
+      toolDetail: "Start-Sleep -Seconds 10",
+      toolSummary: "Start-Sleep -Seconds 10",
+      toolInput: {
+        type: "commandExecution",
+        id: codexCmdId,
+        status: "inProgress",
+        command: "Start-Sleep -Seconds 10",
+        cwd: "C:\\Developer\\codeterm-peer\\target-check\\nora-heavy-chat-ws",
+      },
+      collapsed: true,
+    };
+    const codexBgTerminal: ComposerBackgroundWorkItem = {
+      id: `terminal:${codexThreadId}:60344`,
+      kind: "terminal",
+      name: "Start-Sleep",
+      threadId: codexThreadId,
+      processId: "60344",
+      sourceItemId: codexCmdId,
+      command: "Start-Sleep -Seconds 10",
+      elapsed: "9s",
+      status: "running",
+    };
+    const codexTail = projectChatTurnTail({
+      activity: working({ label: "Start-Sleep -Seconds 10", genericWork: false }),
+      surfaceReady: true,
+      rows: asRows([userMsg("u1"), codexRunningCmd]),
+      allMessages: [userMsg("u1"), codexRunningCmd],
+      backgroundWorkItems: [codexBgTerminal],
+      runtimeState: loadedRuntime(10_000),
+    });
+    expect(codexTail).toMatchObject({
+      kind: "tool",
+      text: "Выполняю команду",
+      fullText: "Выполняю: Start-Sleep",
+      revealMessageId: null,
+    });
+
+    // Codex live file read via commandActions (no toolStatus, inProgress)
+    const codexRead: NormalizedChatMessage = {
+      id: "exec-read-1",
+      type: "tool_call",
+      content: "",
+      sourceSessionId: codexThreadId,
+      toolId: "exec-read-1",
+      toolKind: "read",
+      toolName: "commandExecution",
+      toolSummary: "SCRIPT_ru.md",
+      toolInput: {
+        type: "commandExecution",
+        id: "exec-read-1",
+        status: "inProgress",
+        command: "Get-Content docs/SCRIPT_ru.md",
+        commandActions: [{ type: "read", name: "SCRIPT_ru.md", path: "docs/SCRIPT_ru.md" }],
+      },
+    };
+    const codexReadTail = projectChatTurnTail({
+      activity: working(),
+      surfaceReady: true,
+      rows: asRows([userMsg("u1"), codexRead]),
+      runtimeState: loadedRuntime(10_000),
+    });
+    expect(codexReadTail).toMatchObject({
+      kind: "tool",
+      text: "Читаю файлы",
+      fullText: "Читаю SCRIPT_ru.md",
+    });
+
+    // Codex settled command (no toolStatus, toolError === false) ends an earlier thought and falls back to Думаю
+    const codexSettledCmd: NormalizedChatMessage = {
+      ...codexRunningCmd,
+      toolError: false,
+      toolExitCode: 0,
+      toolResult: "",
+      toolInput: { ...codexRunningCmd.toolInput, status: "completed" },
+    };
+    const codexBetween = projectChatTurnTail({
+      activity: working(),
+      surfaceReady: true,
+      rows: asRows([userMsg("u1"), thinkingMsg("th-old", "Earlier step"), codexSettledCmd]),
+      allMessages: [userMsg("u1"), thinkingMsg("th-old", "Earlier step"), codexSettledCmd],
+      runtimeState: loadedRuntime(10_000),
+    });
+    expect(codexBetween).toMatchObject({ kind: "thinking", text: "Думаю" });
+
+    // 2. Claude live stream.mjs row (toolStatus: "running") and settled tool_call + tool_result pair
+    const claudeLiveBash: NormalizedChatMessage = {
+      id: "toolu_01Bash",
+      type: "tool_call",
+      content: "",
+      toolId: "toolu_01Bash",
+      toolName: "Bash",
+      toolKind: "command",
+      toolStatus: "running",
+      toolInput: { command: "sleep 10" },
+      collapsed: true,
+    };
+    const claudeTail = projectChatTurnTail({
+      activity: working(),
+      surfaceReady: true,
+      rows: asRows([userMsg("u1"), claudeLiveBash]),
+      allMessages: [userMsg("u1"), claudeLiveBash],
+      runtimeState: loadedRuntime(10_000),
+    });
+    expect(claudeTail).toMatchObject({ kind: "tool", text: "Выполняю команду", fullText: "Выполняю: sleep" });
+
+    const claudePairedCall: NormalizedChatMessage = {
+      id: "toolu_02Done",
+      type: "tool_call",
+      content: "",
+      toolId: "toolu_02Done",
+      toolName: "Read",
+      toolKind: "read",
+      toolInput: { file_path: "src/app.ts" },
+    };
+    const claudePairedResult: NormalizedChatMessage = {
+      id: "toolu_02Done:result",
+      type: "tool_result",
+      content: "file contents",
+      toolId: "toolu_02Done",
+      toolResult: "file contents",
+      toolError: false,
+    };
+    const claudeAfterSettled = projectChatTurnTail({
+      activity: working(),
+      surfaceReady: true,
+      rows: asRows([userMsg("u1"), thinkingMsg("th-c", "Reading app"), claudePairedCall, claudePairedResult]),
+      allMessages: [userMsg("u1"), thinkingMsg("th-c", "Reading app"), claudePairedCall, claudePairedResult],
+      runtimeState: loadedRuntime(10_000),
+    });
+    expect(claudeAfterSettled).toMatchObject({ kind: "thinking", text: "Думаю" });
+
+    // 3. OpenCode live runtimeProjection / runtimeV2Projection row (toolStatus: "pending")
+    const opencodePending: NormalizedChatMessage = {
+      id: "msg_1:tool:call_oc1",
+      type: "tool_call",
+      content: "",
+      toolId: "call_oc1",
+      toolName: "read",
+      toolKind: "read",
+      toolSummary: "README.md",
+      toolInput: { filePath: "README.md" },
+      toolStatus: "pending" as NormalizedChatMessage["toolStatus"],
+    };
+    const opencodeTail = projectChatTurnTail({
+      activity: working(),
+      surfaceReady: true,
+      rows: asRows([userMsg("u1"), opencodePending]),
+      allMessages: [userMsg("u1"), opencodePending],
+      runtimeState: loadedRuntime(10_000),
+    });
+    expect(opencodeTail).toMatchObject({ kind: "tool", text: "Читаю файлы", fullText: "Читаю README.md" });
+
+    // 4. Antigravity / ACP live runtimeReduceTools row (toolStatus: "running", toolLocations)
+    const acpRunningRead: NormalizedChatMessage = {
+      id: "acp-call-1",
+      type: "tool_call",
+      content: "",
+      toolId: "acp-call-1",
+      toolName: "view_file",
+      toolTitle: "Read SCRIPT_ru.md",
+      toolKind: "read",
+      toolSummary: "docs/SCRIPT_ru.md",
+      toolLocations: [{ path: "docs/SCRIPT_ru.md", line: 1 }],
+      toolStatus: "running",
+      collapsed: true,
+    };
+    const acpTail = projectChatTurnTail({
+      activity: working(),
+      surfaceReady: true,
+      rows: asRows([userMsg("u1"), acpRunningRead, assistantMsg("a-acp", "Looking at the script.")]),
+      allMessages: [userMsg("u1"), acpRunningRead, assistantMsg("a-acp", "Looking at the script.")],
+      runtimeState: loadedRuntime(10_000),
+    });
+    expect(acpTail).toMatchObject({
+      kind: "tool",
+      text: "Читаю SCRIPT_ru.md",
+      revealMessageId: "acp-call-1",
+    });
   });
 
   it("appends +N when multiple foreground calls run simultaneously", () => {
