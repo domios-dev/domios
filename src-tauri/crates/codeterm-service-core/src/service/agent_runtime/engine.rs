@@ -1137,7 +1137,7 @@ pub(super) use status::snapshot;
 
 mod publication;
 pub use publication::publish;
-pub(super) use publication::{publish_controls, publish_degraded};
+pub(super) use publication::{publish_controls, publish_degraded, publish_questions};
 
 #[cfg(test)]
 #[path = "engine/tests.rs"]
