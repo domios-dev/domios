@@ -172,7 +172,8 @@ it("shows the running action instead of a wrapped WindowsApps shell path in the 
   host ??= document.body.appendChild(document.createElement("div"));
   root ??= createRoot(host);
   const pwsh = '"C:\\\\Users\\\\User\\\\AppData\\\\Local\\\\Microsoft\\\\WindowsApps\\\\pwsh.exe"';
-  const rawCommand = `${pwsh} -Command 'Set-Location C:/Developer/blender-agent-layer;$pad='"'C:/Users/User/.domios/pad'"'; $token="ghp_secret1234567890abcdef"; python scripts/render_valley.py --samples 64'`;
+  const fakeToken = ["ghp_", "secret1234567890abcdef"].join("");
+  const rawCommand = `${pwsh} -Command 'Set-Location C:/Developer/blender-agent-layer;$pad='"'C:/Users/User/.domios/pad'"'; $token="${fakeToken}"; python scripts/render_valley.py --samples 64'`;
   const wrapped: NormalizedChatMessage = {
     id: "wrapped-cmd",
     type: "tool_call",
@@ -202,7 +203,7 @@ it("shows the running action instead of a wrapped WindowsApps shell path in the 
   expect(tail.textContent).not.toContain("pwsh.exe");
   expect(tail.textContent).not.toContain("Set-Location");
   expect(tail.textContent).not.toContain("$pad");
-  expect(tail.textContent).not.toContain("ghp_secret");
+  expect(tail.textContent).not.toContain(fakeToken.slice(0, 10));
   expect(wrapped.toolDetail).toBe(rawCommand);
   const card = host.querySelector<HTMLElement>('[data-chat-window-row="wrapped-cmd"]')!;
   card.scrollIntoView = vi.fn();

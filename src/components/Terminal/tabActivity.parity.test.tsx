@@ -75,9 +75,9 @@ async function main() {
         store.notify();
       });
       const sidebar = host.querySelector('[data-testid="tab-working-activity"]');
-      const chatState = host.querySelector('[data-testid="agent-activity-dots"]')?.getAttribute("data-activity-state");
+      const liveTail = host.querySelector('[data-testid="chat-live-tail"]');
       assert.equal(Boolean(sidebar), active, "sidebar shows dots only for a working turn");
-      assert.equal(chatState === "active" || chatState === "reactivated", active, "chat dots move only when the sidebar shows work");
+      assert.equal(Boolean(liveTail), active, "chat live line is shown only when the sidebar shows work");
       assert.equal(
         host.querySelector('[data-testid="tab-item"]')?.getAttribute("data-tab-activity"),
         host.querySelector('[data-testid="agent-state"]')?.getAttribute("data-tab-activity"),

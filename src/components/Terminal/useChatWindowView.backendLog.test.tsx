@@ -4,6 +4,7 @@ import { afterEach, expect, it } from "vitest";
 import { createTranscriptState, reduceTranscript, type NormalizedChatMessage } from "@codeterm/chat-core";
 import { clearTranscriptWindows, useTranscriptWindow } from "./transcriptStore";
 import { useChatWindowView, useOlderRowsReveal } from "./useChatWindowView";
+import { __resetWebEventsForTest } from "../../lib/webEvents";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const authority = { sourceSessionId: "backend-log", sessionBindingNonce: "nonce" };
@@ -19,6 +20,7 @@ afterEach(async () => {
   await act(async () => root?.unmount());
   root = undefined;
   clearTranscriptWindows();
+  __resetWebEventsForTest();
   document.body.replaceChildren();
 });
 

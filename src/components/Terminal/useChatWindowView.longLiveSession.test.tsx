@@ -4,6 +4,7 @@ import { afterEach, expect, it } from "vitest";
 import { SOURCE_END, transcriptBackfillCursor, transcriptRows, type NormalizedChatMessage } from "@codeterm/chat-core";
 import { clearTranscriptWindows, commitTranscriptBatch, readTranscriptWindow, useTranscriptWindow } from "./transcriptStore";
 import { useChatWindowView, useOlderRowsReveal } from "./useChatWindowView";
+import { __resetWebEventsForTest } from "../../lib/webEvents";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const KEY = "long:session";
@@ -15,6 +16,7 @@ afterEach(async () => {
   await act(async () => root?.unmount());
   root = undefined;
   clearTranscriptWindows();
+  __resetWebEventsForTest();
 });
 
 const stored = (turn: number): NormalizedChatMessage[] => [
