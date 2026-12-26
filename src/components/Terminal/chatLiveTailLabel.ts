@@ -49,12 +49,16 @@ const SETUP_GETTERS = new Set([
   "pwd", "get-location", "mktemp", "resolve-path", "join-path", "split-path", "get-item", "test-path",
 ]);
 const GERUND_PREFIX = /^(?:Running|Reading|Searching|Listing|Checking|Editing|Writing|Building)\b/;
-const SECRET_PATTERN = /(?:^|[\s"'=:/])(?:sk-|sk_|pk_|ghp_|gho_|ghu_|ghs_|ghr_|github_pat_|glpat-|xox[bpoa]-|AI[A-Za-z0-9_-]{12,}|AKIA|ASIA|eyJ[A-Za-z0-9_-]{8,}\.)|\b(?:authorization\s*:|bearer\s+\S|basic\s+[A-Za-z0-9+/=]{8,})|\b(?:token|secret|password|passwd|api[_-]?key|access[_-]?key|private[_-]?key|cookie)\s*[:=]\s*\S|[a-z][a-z0-9+.-]*:\/\/[^/\s@]+:[^/\s@]+@/i;
+const CONTROL_OR_BIDI_PATTERN = /[\p{Cc}\p{Cf}]/u;
+const SECRET_PATTERN = /(?:^|[^A-Za-z0-9])(?:sk-|sk_|pk_|ghp_|gho_|ghu_|ghs_|ghr_|github_pat_|glpat-|xox[bpoa]-|AI[A-Za-z0-9_-]{12,}|AKIA|ASIA|eyJ[A-Za-z0-9_-]{8,}\.)|(?:^|[^A-Za-z0-9])(?:authorization\s*:|bearer\s+\S|basic\s+[A-Za-z0-9+/=]{8,})|(?:^|[^A-Za-z0-9])(?:token|secret|password|passwd|api[_-]?key|access[_-]?key|private[_-]?key|cookie)\s*[:=]\s*\S|[a-z][a-z0-9+.-]*:\/\/[^/\s@]+:[^/\s@]+@/i;
 const SHELL_EXPANSION = /[$`]|%[A-Za-z_][A-Za-z0-9_]*%/;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const OPAQUE_ID_PATTERN = /^(?:\d{4,}|(?=[0-9a-f]*\d)[0-9a-f]{7,}|[0-9a-f]{16,}|(?:task|pl|sec|attempt|tab|ws|msg|exec|call|turn|item)[_-][a-z0-9_-]{4,})$/i;
-const SAFE_BASENAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,47}$/;
-const SAFE_PATH_SEGMENT_PATTERN = /^\.?[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/;
+const EMBEDDED_OPAQUE_ID_PATTERN = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|(?:^|[^A-Za-z0-9])(?:(?=[0-9a-f]*\d)[0-9a-f]{7,}|[0-9a-f]{16,}|\d{6,}|(?:task|pl|sec|attempt|tab|ws|msg|exec|call|turn|item)[_-][a-z0-9_-]{4,})(?=$|[^A-Za-z0-9])/i;
+const SAFE_BASENAME_PATTERN = /^[\p{L}\p{N}\p{M}][\p{L}\p{N}\p{M}._+-]{0,47}$/u;
+const SAFE_STRUCTURED_BASENAME_PATTERN = /^[\p{L}\p{N}\p{M}](?:[\p{L}\p{N}\p{M}._+\- ()[\]]{0,46}[\p{L}\p{N}\p{M}._+\-)\]])?$/u;
+const SAFE_PATH_SEGMENT_PATTERN = /^\.?[\p{L}\p{N}\p{M}][\p{L}\p{N}\p{M}._-]{0,31}$/u;
+const SAFE_STRUCTURED_PATH_SEGMENT_PATTERN = /^\.?[\p{L}\p{N}\p{M}](?:[\p{L}\p{N}\p{M}._\- ()[\]]{0,30}[\p{L}\p{N}\p{M}._\-)\]])?$/u;
 const SAFE_PROGRAM_PATTERN = /^[A-Za-z][A-Za-z0-9._+-]{0,31}$/;
 const SAFE_SUBCOMMAND_PATTERN = /^[A-Za-z][A-Za-z0-9:_-]{0,23}$/;
 const SAFE_MODULE_PATTERN = /^[A-Za-z_][A-Za-z0-9_.-]{0,31}$/;
@@ -109,34 +113,44 @@ function isOpaqueId(value: string): boolean {
   return UUID_PATTERN.test(value) || OPAQUE_ID_PATTERN.test(value);
 }
 
-function safeBasename(raw: unknown): string | null {
+function containsOpaqueId(value: string): boolean {
+  return isOpaqueId(value) || EMBEDDED_OPAQUE_ID_PATTERN.test(value);
+}
+
+function hasControlOrBidi(value: string): boolean {
+  return CONTROL_OR_BIDI_PATTERN.test(value);
+}
+
+function safeBasename(raw: unknown, structured = false): string | null {
   if (typeof raw !== "string") return null;
   const trimmed = raw.trim().replace(/[\\/]+$/, "");
-  if (!trimmed || /[\r\n*?=&|;]/.test(trimmed) || hasExpansion(trimmed) || hasSecret(trimmed)) return null;
+  if (!trimmed || /[*?=&|;]/.test(trimmed) || hasControlOrBidi(trimmed) || hasExpansion(trimmed) || hasSecret(trimmed)) return null;
   const leaf = trimmed.split(/[\\/]/).pop() ?? "";
-  if (!leaf || leaf === "." || leaf === ".." || isOpaqueId(leaf) || !SAFE_BASENAME_PATTERN.test(leaf)) return null;
+  const pattern = structured ? SAFE_STRUCTURED_BASENAME_PATTERN : SAFE_BASENAME_PATTERN;
+  if (!leaf || leaf === "." || leaf === ".." || containsOpaqueId(leaf) || !pattern.test(leaf)) return null;
   return leaf;
 }
 
-function safeShortPath(raw: unknown): string | null {
+function safeShortPath(raw: unknown, structured = false): string | null {
   if (typeof raw !== "string") return null;
   const trimmed = raw.trim().replace(/[\\/]+$/, "");
-  if (!trimmed || /[\r\n*?=&|;]/.test(trimmed) || hasExpansion(trimmed) || hasSecret(trimmed)) return null;
+  if (!trimmed || /[*?=&|;]/.test(trimmed) || hasControlOrBidi(trimmed) || hasExpansion(trimmed) || hasSecret(trimmed)) return null;
   const normalized = trimmed.replace(/\\/g, "/");
   const absolute = /^[A-Za-z]:\//.test(normalized) || normalized.startsWith("/") || normalized.startsWith("~") || trimmed.startsWith("\\\\");
   const segments = normalized.replace(/^\.\//, "").split("/").filter(Boolean);
   if (segments.length === 0 || segments.includes("..")) return null;
-  if (absolute || segments.length > 2) return safeBasename(segments[segments.length - 1]);
-  if (!segments.every((part) => part !== "." && SAFE_PATH_SEGMENT_PATTERN.test(part) && !isOpaqueId(part))) return null;
+  if (absolute || segments.length > 2) return safeBasename(segments[segments.length - 1], structured);
+  const segPattern = structured ? SAFE_STRUCTURED_PATH_SEGMENT_PATTERN : SAFE_PATH_SEGMENT_PATTERN;
+  if (!segments.every((part) => part !== "." && segPattern.test(part) && !containsOpaqueId(part))) return null;
   const joined = segments.join("/");
-  return joined.length <= 28 ? joined : safeBasename(segments[segments.length - 1]);
+  return joined.length <= 28 ? joined : safeBasename(segments[segments.length - 1], structured);
 }
 
 function safeSearchQuery(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
   const trimmed = raw.trim();
-  if (!trimmed || /[\r\n]/.test(trimmed) || trimmed.length > MAX_QUERY_CHARS) return null;
-  if (trimmed.startsWith("-") || hasExpansion(trimmed) || hasSecret(trimmed)) return null;
+  if (!trimmed || hasControlOrBidi(trimmed) || trimmed.length > MAX_QUERY_CHARS) return null;
+  if (trimmed.startsWith("-") || hasExpansion(trimmed) || hasSecret(trimmed) || containsOpaqueId(trimmed)) return null;
   const compacted = trimmed.replace(/\s+/g, " ");
   return /[\p{L}\p{N}]/u.test(compacted) ? compacted : null;
 }
@@ -167,7 +181,7 @@ function isCommandBacked(message: NormalizedChatMessage, fields: Record<string, 
 function meaningfulHumanSummary(candidate: unknown, rawCommand: string): string | undefined {
   if (typeof candidate !== "string") return undefined;
   const trimmed = candidate.trim();
-  if (!trimmed || /[\r\n]/.test(trimmed) || trimmed.length > 160) return undefined;
+  if (!trimmed || hasControlOrBidi(trimmed) || trimmed.length > 160) return undefined;
   const text = compactLine(trimmed);
   if (!text || GENERIC_PLACEHOLDER.test(text) || /^[{\[]/.test(text)) return undefined;
   if (rawCommand && normalizeCompare(text) === normalizeCompare(rawCommand)) return undefined;
@@ -450,9 +464,9 @@ function formatSearchOp(exeLower: string, tokens: readonly string[]): LiveTailOp
   return buildSearchOp(rawQuery, rawPath);
 }
 
-function buildSearchOp(rawQuery: unknown, rawPath: unknown): LiveTailOp {
+function buildSearchOp(rawQuery: unknown, rawPath: unknown, structuredPath = false): LiveTailOp {
   const query = safeSearchQuery(rawQuery) ?? undefined;
-  const path = safeShortPath(rawPath) ?? undefined;
+  const path = safeShortPath(rawPath, structuredPath) ?? undefined;
   return { kind: "search", ...(query ? { query } : {}), ...(path ? { path } : {}) };
 }
 
@@ -708,7 +722,7 @@ function formatStructuredActions(
   if (!Array.isArray(rawActions) || rawActions.length === 0) return null;
   const actions = rawActions.slice(0, MAX_ACTIONS).map(asRecord);
   if (actions.every((action) => action.type === "read")) {
-    const names = uniqueStrings(actions.map((action) => safeBasename(action.name) ?? safeBasename(action.path)));
+    const names = uniqueStrings(actions.map((action) => safeBasename(action.name, true) ?? safeBasename(action.path, true)));
     const op: LiveTailOp = names.length > 1
       ? { kind: "read", target: names[0], more: names.length - 1 }
       : names.length === 1
@@ -717,7 +731,7 @@ function formatStructuredActions(
     return { op, structured: true };
   }
   if (actions.every((action) => action.type === "listFiles")) {
-    const paths = uniqueStrings(actions.map((action) => safeShortPath(action.path)));
+    const paths = uniqueStrings(actions.map((action) => safeShortPath(action.path, true)));
     const op: LiveTailOp = paths.length > 1
       ? { kind: "list", target: paths[0], more: paths.length - 1 }
       : paths.length === 1
@@ -728,10 +742,10 @@ function formatStructuredActions(
   if (actions.every((action) => action.type === "search" || action.type === "listFiles")) {
     const ops = uniqueOps(actions.map((action): LiveTailOp => {
       if (action.type === "listFiles") {
-        const path = safeShortPath(action.path);
+        const path = safeShortPath(action.path, true);
         return path ? { kind: "list", target: path } : { kind: "list" };
       }
-      return buildSearchOp(action.query, action.path);
+      return buildSearchOp(action.query, action.path, true);
     }));
     const first = ops[0] ?? { kind: "search" as const };
     const op: LiveTailOp = ops.length > 1 ? { ...first, more: ops.length - 1 } : first;
@@ -739,14 +753,14 @@ function formatStructuredActions(
   }
   const ops = uniqueOps(actions.map((action): LiveTailOp | null => {
     if (action.type === "read") {
-      const name = safeBasename(action.name) ?? safeBasename(action.path);
+      const name = safeBasename(action.name, true) ?? safeBasename(action.path, true);
       return name ? { kind: "read", target: name } : { kind: "read" };
     }
     if (action.type === "listFiles") {
-      const path = safeShortPath(action.path);
+      const path = safeShortPath(action.path, true);
       return path ? { kind: "list", target: path } : { kind: "list" };
     }
-    if (action.type === "search") return buildSearchOp(action.query, action.path);
+    if (action.type === "search") return buildSearchOp(action.query, action.path, true);
     return typeof action.command === "string"
       ? summarizeCommandOp(action.command, undefined, outerDialect)
       : null;
@@ -761,17 +775,21 @@ function projectedNonCommandKindOp(message: NormalizedChatMessage, rawCommand: s
   if (message.toolKind === "read") {
     if (/^read\s+/i.test(title)) {
       const target = title.replace(/^read\s+/i, "").trim();
-      if (target && !hasSecret(target) && !hasExpansion(target)) return { kind: "read", target };
+      if (target && !hasControlOrBidi(target) && !hasSecret(target) && !hasExpansion(target) && !containsOpaqueId(target)) {
+        return { kind: "read", target };
+      }
     }
     const cleanTitle = meaningfulHumanSummary(title, rawCommand);
     if (cleanTitle) return { kind: "custom", text: cleanTitle };
-    const file = safeBasename(message.toolSummary);
+    const file = safeBasename(message.toolSummary, true);
     return file ? { kind: "read", target: file } : { kind: "read" };
   }
   if (message.toolKind === "search") {
     if (/^search\s+/i.test(title)) {
       const target = title.replace(/^search\s+/i, "").trim();
-      if (target && !hasSecret(target) && !hasExpansion(target)) return { kind: "search", query: target };
+      if (target && !hasControlOrBidi(target) && !hasSecret(target) && !hasExpansion(target) && !containsOpaqueId(target)) {
+        return { kind: "search", query: target };
+      }
     }
     const cleanTitle = meaningfulHumanSummary(title, rawCommand);
     if (cleanTitle) return { kind: "custom", text: cleanTitle };
@@ -867,7 +885,7 @@ function resolveNonCommandLiveOp(message: NormalizedChatMessage, fields: Record<
     ? message.toolLocations[0].path
     : undefined;
   const rawFile = diffPath ?? locPath ?? fields.file_path ?? fields.filePath ?? fields.path ?? fields.target_file ?? fields.TargetFile;
-  const file = safeBasename(rawFile) ?? safeBasename(message.toolSummary);
+  const file = safeBasename(rawFile, true) ?? safeBasename(message.toolSummary, true);
 
   if (message.toolKind === "read" || /^(?:Read|read_file|view_file)$/i.test(name)) {
     return file ? { kind: "read", target: file } : { kind: "read" };
@@ -880,11 +898,11 @@ function resolveNonCommandLiveOp(message: NormalizedChatMessage, fields: Record<
   }
   if (message.toolKind === "search" || /^(?:Grep|Glob|grep_search|find_by_name|list_dir)$/i.test(name)) {
     if (/^(?:Glob|find_by_name|list_dir)$/i.test(name)) {
-      const target = safeShortPath(fields.path ?? fields.DirectoryPath ?? fields.SearchDirectory ?? message.toolSummary);
+      const target = safeShortPath(fields.path ?? fields.DirectoryPath ?? fields.SearchDirectory ?? message.toolSummary, true);
       return target ? { kind: "list", target } : { kind: "list" };
     }
     const query = safeSearchQuery(fields.pattern ?? fields.query ?? fields.Query ?? message.toolSummary) ?? undefined;
-    const path = safeShortPath(fields.path ?? fields.SearchPath) ?? undefined;
+    const path = safeShortPath(fields.path ?? fields.SearchPath, true) ?? undefined;
     return { kind: "search", ...(query ? { query } : {}), ...(path ? { path } : {}) };
   }
   const title = meaningfulHumanSummary(message.toolTitle, "")

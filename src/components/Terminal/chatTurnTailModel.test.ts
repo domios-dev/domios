@@ -783,6 +783,101 @@ describe("chatTurnTailModel: pure projection table", () => {
     })?.kind).toBe("thinking");
   });
 
+  it("accepts Unicode basenames, paths, queries, and structured spaces/brackets while still hiding secrets, ids, and bidi/control chars", () => {
+    setLocaleRuntime("ru", ruDict);
+
+    const projectBuried = (tool: NormalizedChatMessage) => projectChatTurnTail({
+      activity: working(),
+      surfaceReady: true,
+      rows: asRows([userMsg("u1"), tool, assistantMsg("a1")]),
+      runtimeState: loadedRuntime(1_000),
+    });
+
+    // Cyrillic query + Cyrillic folder
+    expect(projectBuried(toolMsg("u-search", {
+      toolKind: "search",
+      toolName: "Grep",
+      toolInput: { pattern: "абзац", path: "Документы" },
+    }))?.text).toBe("Ищу «абзац» в Документы");
+
+    // Cyrillic filename (structured Read AND parsed command line)
+    expect(projectBuried(toolMsg("u-read-struct", {
+      toolKind: "read",
+      toolName: "Read",
+      toolInput: { file_path: "C:/repo/Документы/Сценарий.md" },
+    }))?.text).toBe("Читаю Сценарий.md");
+    expect(projectBuried(toolMsg("u-read-cmd", {
+      toolKind: "command",
+      toolInput: { command: "cat Документы/Сценарий.md" },
+    }))?.text).toBe("Читаю Сценарий.md");
+
+    // Structured filename with spaces and brackets -> allowed
+    expect(projectBuried(toolMsg("u-read-spaces", {
+      toolKind: "read",
+      toolName: "Read",
+      toolInput: { file_path: "C:/Users/User/Документы/Отчёт за декабрь (2).docx" },
+    }))?.text).toBe("Читаю Отчёт за декабрь (2).docx");
+
+    // Parsed command line with spaces and brackets -> NOT allowed (falls back to verb-only)
+    expect(projectBuried(toolMsg("u-cmd-spaces", {
+      toolKind: "command",
+      toolInput: { command: 'cat "Отчёт за декабрь (2).docx"' },
+    }))?.text).toBe("Читаю файлы");
+
+    // Umlauts (both precomposed NFC and decomposed NFD combining mark)
+    expect(projectBuried(toolMsg("u-umlaut-nfc", {
+      toolKind: "read",
+      toolName: "Read",
+      toolInput: { file_path: "docs/Übung_über_Öl.md" },
+    }))?.text).toBe("Читаю Übung_über_Öl.md");
+    expect(projectBuried(toolMsg("u-umlaut-nfd", {
+      toolKind: "read",
+      toolName: "Read",
+      toolInput: { file_path: "docs/U\u0308bung.md" },
+    }))?.text).toBe("Читаю U\u0308bung.md");
+
+    // Secrets with Cyrillic around them stay hidden
+    expect(projectBuried(toolMsg("sec-cyril-sk", {
+      toolKind: "read",
+      toolName: "Read",
+      toolInput: { file_path: "Документы/ключ (sk-live123456).txt" },
+    }))?.text).toBe("Читаю файлы");
+    expect(projectBuried(toolMsg("sec-cyril-ghp", {
+      toolKind: "read",
+      toolName: "Read",
+      toolInput: { file_path: "Документы/секрет_ghp_1234567890abcdef.md" },
+    }))?.text).toBe("Читаю файлы");
+    expect(projectBuried(toolMsg("sec-cyril-query", {
+      toolKind: "search",
+      toolName: "Grep",
+      toolInput: { pattern: "ключ token=секрет123", path: "Документы" },
+    }))?.text).toBe("Ищу в Документы");
+
+    // Opaque IDs with Cyrillic around them stay hidden
+    expect(projectBuried(toolMsg("id-cyril-uuid", {
+      toolKind: "read",
+      toolName: "Read",
+      toolInput: { file_path: "Документы/Отчёт (550e8400-e29b-41d4-a716-446655440000).pdf" },
+    }))?.text).toBe("Читаю файлы");
+    expect(projectBuried(toolMsg("id-cyril-task", {
+      toolKind: "read",
+      toolName: "Read",
+      toolInput: { file_path: "Документы/Отчёт task_395f6b.md" },
+    }))?.text).toBe("Читаю файлы");
+
+    // Bidi and control characters stay hidden
+    expect(projectBuried(toolMsg("bidi-file", {
+      toolKind: "read",
+      toolName: "Read",
+      toolInput: { file_path: "Документы/Отчёт \u202Eexe.docx" },
+    }))?.text).toBe("Читаю файлы");
+    expect(projectBuried(toolMsg("ctrl-query", {
+      toolKind: "search",
+      toolName: "Grep",
+      toolInput: { pattern: "абзац\u0007", path: "Документы" },
+    }))?.text).toBe("Ищу в Документы");
+  });
+
   it("appends +N when multiple foreground calls run simultaneously", () => {
     const readA = toolMsg("r1", { toolKind: "read", toolName: "Read", toolInput: { file_path: "a.ts" } });
     const readB = toolMsg("r2", { toolKind: "read", toolName: "Read", toolInput: { file_path: "b.ts" } });
