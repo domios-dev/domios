@@ -31,6 +31,7 @@ function sameView(left: ChatTurnTailView | null, right: ChatTurnTailView | null)
 export interface ChatTurnTailProviderProps {
   tabId: string;
   sessionKey: string;
+  active?: boolean;
   activity: TabActivity;
   surfaceReady: boolean;
   deliverySends: readonly DeliverySend[];
@@ -45,6 +46,7 @@ export interface ChatTurnTailProviderProps {
 
 const ChatTurnTailInner = memo(function ChatTurnTailInner({
   sessionKey,
+  active = true,
   activity,
   surfaceReady,
   deliverySends,
@@ -105,14 +107,19 @@ const ChatTurnTailInner = memo(function ChatTurnTailInner({
   const view = stableViewRef.current;
 
   useEffect(() => {
-    if (!Number.isFinite(settled.nextChangeAt)) return;
+    if (!active || !Number.isFinite(settled.nextChangeAt)) return;
     const delay = Math.max(0, settled.nextChangeAt - Date.now()) + 1;
     const timer = window.setTimeout(() => setTick((count) => count + 1), delay);
     return () => window.clearTimeout(timer);
-  }, [settled.nextChangeAt, candidate]);
+  }, [active, settled.nextChangeAt, candidate]);
 
   return <ChatTurnTailContext.Provider value={view}>{children}</ChatTurnTailContext.Provider>;
 });
+
+/** Direct view provider for isolated transcript harnesses without a full Mux store. */
+export function ChatTurnTailViewProvider({ view, children }: { view: ChatTurnTailView | null; children: ReactNode }) {
+  return <ChatTurnTailContext.Provider value={view}>{children}</ChatTurnTailContext.Provider>;
+}
 
 /**
  * Provides both ComposerBackgroundWorkProvider and the stabilized live turn tail view
