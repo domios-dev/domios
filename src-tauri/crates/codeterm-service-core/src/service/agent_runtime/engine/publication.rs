@@ -34,6 +34,23 @@ pub(in crate::service::agent_runtime) fn publish_controls(
 }
 
 fn publish_state(svc: &ServiceContext, tab: &str, session: &Session, lifecycle: bool) {
+    publish_state_inner(svc, tab, session, lifecycle, false);
+}
+
+/// Commits `agent_runtime_state` and its `agent-runtime-state` event in snapshot order.
+/// Lock order: `publish_commit` (rank 5) is taken after the test gate, strictly before `svc.mux`
+/// (rank 10), dropped before `release_lost_turn`, and never held across `.await`.
+fn publish_state_inner(
+    svc: &ServiceContext,
+    tab: &str,
+    session: &Session,
+    lifecycle: bool,
+    retried: bool,
+) {
+    let seq = session
+        .publication_seq
+        .fetch_add(1, std::sync::atomic::Ordering::AcqRel)
+        + 1;
     let switch_launch = crate::service::messenger::switch_handoff::launch_authority(svc, tab);
     let conversation_account = super::super::login::account::remembered(&session.login.lock());
     let context = session.context.lock().clone();
@@ -167,98 +184,117 @@ fn publish_state(svc: &ServiceContext, tab: &str, session: &Session, lifecycle: 
     #[cfg(any(test, feature = "test-support"))]
     publication_gate(tab);
     {
-        let mut mux = svc.mux.write();
-        let Some(target) = mux.get_tab_mut(tab) else {
-            return;
-        };
-        if switch_launch
-            .as_ref()
-            .is_some_and(|authority| !authority.matches(target))
-        {
-            return;
-        }
-        if crate::service::provider_accounts::selected_account(target) != account
-            || target.agent_type.as_deref() != Some(session.provider.as_str())
-            || target.session_binding_nonce.as_deref() != Some(context.binding_nonce.as_str())
-        {
+        let mut committed = session.publish_commit.lock();
+        let (latest, latest_lifecycle) = *committed;
+        if seq < latest {
+            if lifecycle && !retried && seq > latest_lifecycle {
+                drop(committed);
+                publish_state_inner(svc, tab, session, true, true);
+            }
             return;
         }
-        if ["active_turn_started_at_ms", "last_turn_duration_ms"]
-            .iter()
-            .any(|field| {
-                target
-                    .agent_runtime_state
-                    .as_ref()
-                    .and_then(|saved| saved.get(*field))
-                    != value.get(*field)
-            })
         {
-            target.record_activity();
-        }
-        if lifecycle
-            && value["state"] == "loaded"
-            && context.thread_id.is_some()
-            && target.agent_session_id == context.thread_id
-            && target.reported_session_binding_nonce.as_deref()
-                == Some(context.binding_nonce.as_str())
-            && session
-                .thread_loaded
-                .load(std::sync::atomic::Ordering::Acquire)
-            && session
-                .process
-                .lock()
+            let mut mux = svc.mux.write();
+            let Some(target) = mux.get_tab_mut(tab) else {
+                return;
+            };
+            if switch_launch
                 .as_ref()
-                .is_some_and(|process| process.ended.borrow().is_none())
-        {
-            crate::service::boot_stage::apply_boot_stage(
-                target,
-                codeterm_types::pty::BootStage::AgentReady,
-                None,
-            );
-            if target
-                .neighbor_authority
-                .as_ref()
-                .is_some_and(|authority| svc.neighbor_friend_paused(&authority.friendship_id))
+                .is_some_and(|authority| !authority.matches(target))
             {
-                target.frozen = true;
+                return;
             }
-        } else if lifecycle && value["state"] == "unloaded" && value["reason"].is_null() {
-            if target.boot_stage.is_some_and(|stage| {
-                !matches!(
-                    stage,
-                    codeterm_types::pty::BootStage::AgentReady
-                        | codeterm_types::pty::BootStage::PtyReattached
-                )
-            }) {
-                target.set_boot_stage(None, None);
+            if crate::service::provider_accounts::selected_account(target) != account
+                || target.agent_type.as_deref() != Some(session.provider.as_str())
+                || target.session_binding_nonce.as_deref() != Some(context.binding_nonce.as_str())
+            {
+                return;
             }
-        } else if lifecycle && value["state"] == "degraded" {
-            if target.boot_stage.is_none_or(|stage| {
-                !matches!(
-                    stage,
-                    codeterm_types::pty::BootStage::AgentReady
-                        | codeterm_types::pty::BootStage::PtyReattached
-                        | codeterm_types::pty::BootStage::SpawnFailed
-                )
-            }) {
+            if ["active_turn_started_at_ms", "last_turn_duration_ms"]
+                .iter()
+                .any(|field| {
+                    target
+                        .agent_runtime_state
+                        .as_ref()
+                        .and_then(|saved| saved.get(*field))
+                        != value.get(*field)
+                })
+            {
+                target.record_activity();
+            }
+            if lifecycle
+                && value["state"] == "loaded"
+                && context.thread_id.is_some()
+                && target.agent_session_id == context.thread_id
+                && target.reported_session_binding_nonce.as_deref()
+                    == Some(context.binding_nonce.as_str())
+                && session
+                    .thread_loaded
+                    .load(std::sync::atomic::Ordering::Acquire)
+                && session
+                    .process
+                    .lock()
+                    .as_ref()
+                    .is_some_and(|process| process.ended.borrow().is_none())
+            {
                 crate::service::boot_stage::apply_boot_stage(
                     target,
-                    codeterm_types::pty::BootStage::SpawnFailed,
-                    value["reason"].as_str(),
+                    codeterm_types::pty::BootStage::AgentReady,
+                    None,
                 );
+                if target
+                    .neighbor_authority
+                    .as_ref()
+                    .is_some_and(|authority| svc.neighbor_friend_paused(&authority.friendship_id))
+                {
+                    target.frozen = true;
+                }
+            } else if lifecycle && value["state"] == "unloaded" && value["reason"].is_null() {
+                if target.boot_stage.is_some_and(|stage| {
+                    !matches!(
+                        stage,
+                        codeterm_types::pty::BootStage::AgentReady
+                            | codeterm_types::pty::BootStage::PtyReattached
+                    )
+                }) {
+                    target.set_boot_stage(None, None);
+                }
+            } else if lifecycle && value["state"] == "degraded" {
+                if target.boot_stage.is_none_or(|stage| {
+                    !matches!(
+                        stage,
+                        codeterm_types::pty::BootStage::AgentReady
+                            | codeterm_types::pty::BootStage::PtyReattached
+                            | codeterm_types::pty::BootStage::SpawnFailed
+                    )
+                }) {
+                    crate::service::boot_stage::apply_boot_stage(
+                        target,
+                        codeterm_types::pty::BootStage::SpawnFailed,
+                        value["reason"].as_str(),
+                    );
+                }
+            }
+            if let Some(previous) = &target.agent_runtime_state {
+                super::super::background::preserve_projection(previous, &mut value, &context);
+                crate::service::kpi_hooks::preserve_kpi_work_unit(Some(previous), &mut value);
+            }
+            target.agent_runtime_state = Some(value.clone());
+            if conversation_account.is_some() {
+                target.restorable_launch.conversation_account = conversation_account;
+            }
+            if lifecycle {
+                target.agent_booting = value["state"] == "loading";
             }
         }
-        if let Some(previous) = &target.agent_runtime_state {
-            super::super::background::preserve_projection(previous, &mut value, &context);
-            crate::service::kpi_hooks::preserve_kpi_work_unit(Some(previous), &mut value);
-        }
-        target.agent_runtime_state = Some(value.clone());
-        if conversation_account.is_some() {
-            target.restorable_launch.conversation_account = conversation_account;
-        }
+        committed.0 = seq;
         if lifecycle {
-            target.agent_booting = value["state"] == "loading";
+            committed.1 = seq;
         }
+        svc.notify_event(
+            "agent-runtime-state",
+            serde_json::json!({"tab_id":tab,"session_binding_nonce":context.binding_nonce,"state":value}),
+        );
     }
     let degradation = session.state.lock().take_degradation(context.epoch);
     if let Some(degradation) = degradation {
@@ -276,10 +312,6 @@ fn publish_state(svc: &ServiceContext, tab: &str, session: &Session, lifecycle: 
         super::super::subscriber::release_lost_turn(svc, session);
     }
     session.control_changes.send_replace(());
-    svc.notify_event(
-        "agent-runtime-state",
-        serde_json::json!({"tab_id":tab,"session_binding_nonce":context.binding_nonce,"state":value}),
-    );
     if lifecycle
         && matches!(
             value["state"].as_str(),
@@ -319,3 +351,6 @@ fn publication_gate(tab: &str) {
             .expect("publication is released before the failure deadline");
     }
 }
+
+#[cfg(test)]
+mod tests;

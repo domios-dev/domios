@@ -44,6 +44,8 @@ pub fn loaded_runtime(
         recovery: Default::default(),
         update_generation: std::sync::atomic::AtomicU64::new(0),
         update_recovery_available: std::sync::atomic::AtomicBool::new(false),
+        publication_seq: std::sync::atomic::AtomicU64::new(0),
+        publish_commit: TimedMutex::new("publish_commit", (0, 0)),
         provider: tab.agent_type.clone().unwrap(),
         adapter: Mutex::new(adapter),
         context: TimedMutex::new(
@@ -120,6 +122,8 @@ pub fn stopped_unloaded_runtime(tab: &Tab) -> StoppedRuntimeGuard {
         recovery: Default::default(),
         update_generation: std::sync::atomic::AtomicU64::new(0),
         update_recovery_available: std::sync::atomic::AtomicBool::new(false),
+        publication_seq: std::sync::atomic::AtomicU64::new(0),
+        publish_commit: TimedMutex::new("publish_commit", (0, 0)),
         provider: tab.agent_type.clone().unwrap(),
         adapter: Mutex::new(None),
         context: TimedMutex::new(
@@ -195,6 +199,8 @@ pub fn signed_out_runtime(
         recovery: Default::default(),
         update_generation: std::sync::atomic::AtomicU64::new(0),
         update_recovery_available: std::sync::atomic::AtomicBool::new(false),
+        publication_seq: std::sync::atomic::AtomicU64::new(0),
+        publish_commit: TimedMutex::new("publish_commit", (0, 0)),
         provider: tab.agent_type.clone().unwrap(),
         adapter: Mutex::new(Some(adapter)),
         context: TimedMutex::new(

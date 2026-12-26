@@ -73,6 +73,37 @@ fn session_locks_nest_under_mux_but_never_wait_for_it() {
 }
 
 #[test]
+fn publish_commit_precedes_mux_and_session_locks() {
+    let clean = on_thread("order-publish-commit-ok", || {
+        let publish_commit = TimedMutex::new("publish_commit", ());
+        let mux = TimedRwLock::new("mux", ());
+        let _commit = publish_commit.lock();
+        let _mux = mux.write();
+    });
+    assert!(clean.is_empty(), "{clean:?}");
+
+    let inverted_mux = on_thread("order-publish-commit-after-mux", || {
+        let publish_commit = TimedMutex::new("publish_commit", ());
+        let mux = TimedRwLock::new("mux", ());
+        let _mux = mux.read();
+        let _commit = publish_commit.lock();
+    });
+    assert_eq!(inverted_mux.len(), 1, "{inverted_mux:?}");
+    assert!(inverted_mux[0].contains("publish_commit acquired at"));
+    assert!(inverted_mux[0].contains("while holding mux"));
+
+    let inverted_session = on_thread("order-publish-commit-after-session", || {
+        let publish_commit = TimedMutex::new("publish_commit", ());
+        let state = TimedMutex::new("session.state", ());
+        let _state = state.lock();
+        let _commit = publish_commit.lock();
+    });
+    assert_eq!(inverted_session.len(), 1, "{inverted_session:?}");
+    assert!(inverted_session[0].contains("publish_commit acquired at"));
+    assert!(inverted_session[0].contains("while holding session.state"));
+}
+
+#[test]
 fn recursive_shared_read_is_reported_without_blocking() {
     let reports = on_thread("order-recursive-read", || {
         let mux = TimedRwLock::new("mux", ());

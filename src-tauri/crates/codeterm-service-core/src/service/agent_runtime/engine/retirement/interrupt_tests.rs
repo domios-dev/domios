@@ -245,6 +245,8 @@ fn setup_active_session(
         recovery: Default::default(),
         update_generation: std::sync::atomic::AtomicU64::new(0),
         update_recovery_available: std::sync::atomic::AtomicBool::new(false),
+        publication_seq: std::sync::atomic::AtomicU64::new(0),
+        publish_commit: TimedMutex::new("publish_commit", (0, 0)),
         provider: provider.to_owned(),
         adapter: Mutex::new(Some(adapter)),
         context: TimedMutex::new(
@@ -898,6 +900,8 @@ async fn ignored_interrupt_bounds_cleanup_and_finish_inside_single_stop_deadline
         recovery: Default::default(),
         update_generation: std::sync::atomic::AtomicU64::new(0),
         update_recovery_available: std::sync::atomic::AtomicBool::new(false),
+        publication_seq: std::sync::atomic::AtomicU64::new(0),
+        publish_commit: TimedMutex::new("publish_commit", (0, 0)),
         provider: provider.clone(),
         adapter: Mutex::new(restarted_adapter),
         context: TimedMutex::new(
