@@ -194,7 +194,8 @@ export function UsageBubble({
   const quotaLabel = balance ? t("{title}, {amount} left", { title: balance.title, amount: balance.amount })
     : billingLabel ?? (usageNotReported ? t("usage not reported") : isSpend ? t("usage {spend}", { spend: spendLabel }) : usageMetricsAriaLabel(metrics));
 
-  const resetSection = tabId && (accountReading || active.resets)
+  const showResetSection = active.session_pct != null || (active.resets?.availableCount ?? 0) > 0;
+  const resetSection = showResetSection && tabId && (accountReading || active.resets)
     ? <ResetCreditsSection resets={active.resets} model={resetModel} readOnlyReason={resetTarget.readOnlyReason} />
     : undefined;
 

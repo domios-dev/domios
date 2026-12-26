@@ -903,3 +903,132 @@ fn controls_persists_chosen_in_session_model_and_keeps_fallback_display_only() {
         "model-chosen"
     );
 }
+
+#[test]
+fn rate_sample_classifies_by_window_minutes_and_keeps_named_scoped_and_custom_shapes() {
+    let only_primary_weekly = rate_sample("fixture", &[window("primary", 10.0, 10_080)], 100);
+    assert_eq!(only_primary_weekly.session_pct, None);
+    assert_eq!(only_primary_weekly.session_resets_at_ms, None);
+    assert_eq!(only_primary_weekly.weekly_pct, Some(10.0));
+    assert_eq!(only_primary_weekly.weekly_resets_at_ms, Some(9000));
+
+    let mut short = window("primary", 18.0, 300);
+    short.resets_at = Some(1500);
+    let mut long = window("secondary", 42.0, 10_080);
+    long.resets_at = Some(9000);
+    let normal = rate_sample("fixture", &[short.clone(), long.clone()], 100);
+    assert_eq!(normal.session_pct, Some(18.0));
+    assert_eq!(normal.session_resets_at_ms, Some(1500));
+    assert_eq!(normal.weekly_pct, Some(42.0));
+    assert_eq!(normal.weekly_resets_at_ms, Some(9000));
+
+    let swapped = rate_sample(
+        "fixture",
+        &[
+            RuntimeRateLimit {
+                window: "primary".into(),
+                ..long.clone()
+            },
+            RuntimeRateLimit {
+                window: "secondary".into(),
+                ..short.clone()
+            },
+        ],
+        100,
+    );
+    assert_eq!(swapped.session_pct, Some(18.0));
+    assert_eq!(swapped.session_resets_at_ms, Some(1500));
+    assert_eq!(swapped.weekly_pct, Some(42.0));
+    assert_eq!(swapped.weekly_resets_at_ms, Some(9000));
+
+    let day_boundary = rate_sample(
+        "fixture",
+        &[
+            window("primary", 33.0, 1439),
+            window("secondary", 66.0, 1440),
+        ],
+        100,
+    );
+    assert_eq!(day_boundary.session_pct, Some(33.0));
+    assert_eq!(day_boundary.weekly_pct, Some(66.0));
+
+    let no_length = rate_sample(
+        "fixture",
+        &[
+            RuntimeRateLimit {
+                window: "primary".into(),
+                used_percent: 15.0,
+                resets_at: Some(1200),
+                window_minutes: None,
+            },
+            RuntimeRateLimit {
+                window: "secondary".into(),
+                used_percent: 55.0,
+                resets_at: Some(8000),
+                window_minutes: None,
+            },
+        ],
+        100,
+    );
+    assert_eq!(no_length.session_pct, Some(15.0));
+    assert_eq!(no_length.weekly_pct, Some(55.0));
+
+    let plan_windows = rate_sample(
+        "fixture",
+        &[
+            window("primary", 22.0, 300),
+            window("secondary", 48.0, 10_080),
+            window("model:Large", 70.0, 10_080),
+            window("model:Small", 12.0, 10_080),
+        ],
+        100,
+    );
+    assert_eq!(plan_windows.session_pct, Some(22.0));
+    assert_eq!(plan_windows.weekly_pct, Some(48.0));
+    assert_eq!(
+        plan_windows.usage_details.unwrap()["limits"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    let turn_session = rate_sample("fixture", &[window("primary", 24.0, 300)], 101);
+    assert_eq!(turn_session.session_pct, Some(24.0));
+    assert_eq!(turn_session.weekly_pct, None);
+    let turn_weekly = rate_sample("fixture", &[window("secondary", 50.0, 10_080)], 102);
+    assert_eq!(turn_weekly.session_pct, None);
+    assert_eq!(turn_weekly.weekly_pct, Some(50.0));
+
+    let custom_single = rate_sample(
+        "fixture",
+        &[RuntimeRateLimit {
+            window: "daily-quota".into(),
+            used_percent: 31.0,
+            resets_at: Some(4000),
+            window_minutes: None,
+        }],
+        100,
+    );
+    assert_eq!(custom_single.session_pct, Some(31.0));
+    assert_eq!(custom_single.weekly_pct, None);
+    let custom_pair = rate_sample(
+        "fixture",
+        &[
+            RuntimeRateLimit {
+                window: "5h-limit".into(),
+                used_percent: 12.0,
+                resets_at: Some(4000),
+                window_minutes: None,
+            },
+            RuntimeRateLimit {
+                window: "7d-limit".into(),
+                used_percent: 44.0,
+                resets_at: Some(9000),
+                window_minutes: None,
+            },
+        ],
+        100,
+    );
+    assert_eq!(custom_pair.session_pct, Some(12.0));
+    assert_eq!(custom_pair.weekly_pct, Some(44.0));
+}

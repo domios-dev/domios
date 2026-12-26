@@ -407,18 +407,20 @@ impl UsageStore {
             head(&conn, provider, account_id, Metric::Session, now)?.map(|head| head.source);
         let weekly =
             head(&conn, provider, account_id, Metric::Weekly, now)?.map(|head| head.source);
+        let session_pred = Metric::Session.predicate();
+        let sql = format!(
+            r#"SELECT date(captured_at/1000,'unixepoch','localtime') AS day,
+                      AVG(CASE WHEN source = ?4 AND ({session_pred}) THEN session_pct END),
+                      MAX(CASE WHEN source = ?4 AND ({session_pred}) THEN session_pct END),
+                      MAX(CASE WHEN source = ?5 THEN weekly_pct END)
+               FROM usage_snapshots
+               WHERE provider = ?1 AND captured_at >= ?2 AND parsed_ok = 1 AND account_id IS ?3
+                 AND ((source = ?4 AND ({session_pred})) OR (source = ?5 AND weekly_pct IS NOT NULL))
+               GROUP BY day
+               ORDER BY day"#,
+        );
         let mut stmt = conn
-            .prepare(
-                r#"SELECT date(captured_at/1000,'unixepoch','localtime') AS day,
-                          AVG(CASE WHEN source = ?4 THEN session_pct END),
-                          MAX(CASE WHEN source = ?4 THEN session_pct END),
-                          MAX(CASE WHEN source = ?5 THEN weekly_pct END)
-                   FROM usage_snapshots
-                   WHERE provider = ?1 AND captured_at >= ?2 AND parsed_ok = 1 AND account_id IS ?3
-                     AND ((source = ?4 AND session_pct IS NOT NULL) OR (source = ?5 AND weekly_pct IS NOT NULL))
-                   GROUP BY day
-                   ORDER BY day"#,
-            )
+            .prepare(&sql)
             .map_err(|e| format!("prepare rollup: {}", e))?;
         let out: Vec<DailyRollup> = stmt
             .query_map(
@@ -495,9 +497,10 @@ fn history(
     };
     let sql = format!(
         "{SELECT_HEADER} WHERE provider = ?1 AND account_id IS ?2 AND captured_at >= ?3 AND captured_at <= ?9 AND parsed_ok = 1
-         AND ((source = ?4 AND session_pct IS NOT NULL) OR (source = ?5 AND weekly_pct IS NOT NULL)
+         AND ((source = ?4 AND ({})) OR (source = ?5 AND weekly_pct IS NOT NULL)
            OR (source = ?6 AND usage_details IS NOT NULL) OR (source = ?7 AND ({})))
          ORDER BY captured_at DESC, id DESC LIMIT ?8",
+        Metric::Session.predicate(),
         Metric::Spend.predicate(),
     );
     let mut statement = conn
@@ -509,7 +512,12 @@ fn history(
             |row| {
                 let source = Some(row.get::<_, i64>(20)?);
                 let mut snapshot = row_to_header(row)?;
-                if source != session {
+                if source != session
+                    || !series::valid_session_reset(
+                        snapshot.captured_at,
+                        snapshot.session_resets_at,
+                    )
+                {
                     snapshot.session_pct = None;
                     snapshot.session_resets_at = None;
                 }
@@ -541,8 +549,15 @@ fn current_row(
     now: i64,
     apply_resets: bool,
 ) -> Result<(Option<UsageSnapshotRow>, Option<i64>), String> {
-    let session_head = head(conn, provider, account, Metric::Session, now)?;
     let weekly_head = head(conn, provider, account, Metric::Weekly, now)?;
+    let session_head = head(conn, provider, account, Metric::Session, now)?.filter(|session| {
+        !session.reset.is_some_and(|reset| {
+            reset <= now
+                && weekly_head.is_some_and(|weekly| {
+                    series::reports_complete_limits(weekly.source) && weekly.at > reset
+                })
+        })
+    });
     let details_head = current_details_head(conn, provider, account, now)?;
     let spend_head = head(conn, provider, account, Metric::Spend, now)?;
     let newest = [session_head, weekly_head, details_head, spend_head]
@@ -558,7 +573,20 @@ fn current_row(
                      ORDER BY captured_at DESC, id DESC LIMIT 1"
                 ),
                 params![provider, account, now],
-                |row| Ok((Some(row_to_header(row)?), Some(row.get(20)?))),
+                |row| {
+                    let source = Some(row.get(20)?);
+                    let mut snapshot = row_to_header(row)?;
+                    if !series::valid_session_reset(
+                        snapshot.captured_at,
+                        snapshot.session_resets_at,
+                    ) {
+                        snapshot.session_pct = None;
+                        snapshot.session_resets_at = None;
+                        snapshot.limits_reported =
+                            snapshot.weekly_pct.is_some() || snapshot.usage_details.is_some();
+                    }
+                    Ok((Some(snapshot), source))
+                },
             )
             .optional()
             .map(|row| row.unwrap_or((None, None)))
