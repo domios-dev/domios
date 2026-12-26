@@ -6,7 +6,7 @@ import { isTypedAnswer, namesCommand, type OpenQuestion } from "./questionAnswer
 export { OpenQuestionContext } from "./openQuestionContext";
 
 /** Routes plain typed text to the question open above this composer; everything else keeps the ordinary send. */
-export function useComposerQuestion({ input, commands, textareaRef, restore, prepend, holdsMore, remember, resend }: {
+export function useComposerQuestion({ input, commands, textareaRef, restore, prepend, holdsMore, resend }: {
   input: string;
   commands: readonly { name: string }[];
   textareaRef: RefObject<HTMLTextAreaElement | null>;
@@ -14,8 +14,6 @@ export function useComposerQuestion({ input, commands, textareaRef, restore, pre
   prepend: (text: string) => void;
   /** Files or a quote wait in the composer; they belong to another message. */
   holdsMore: () => boolean;
-  /** Puts accepted text into the recall history; a secret never gets there. */
-  remember: (text: string) => void;
   /** The composer's ordinary send, with all its checks; the text stays in the composer when one refuses. */
   resend: (text: string) => void;
 }) {
@@ -40,7 +38,7 @@ export function useComposerQuestion({ input, commands, textareaRef, restore, pre
       if (outcome === "closed") {
         closed.current = question;
         sendOrdinary(text);
-      } else if (outcome !== "hidden") remember(text);
+      }
     }, () => giveBack(text));
     return "taken";
   };

@@ -275,3 +275,44 @@ fn limited_peer_cannot_cancel_owners_queued_message_but_may_cancel_its_own() {
     ));
     assert!(store.queued(&tab).unwrap().is_empty());
 }
+
+#[test]
+fn deferred_image_prep_is_listed_and_cancellable_while_append_stays_closed() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = UserSendStore::open(dir.path()).unwrap();
+    let authority = UserSendAuthority {
+        tab_id: "tab".into(),
+        pty_id: Some("pty".into()),
+        binding_nonce: "launch".into(),
+        pty_session_generation: Some(1),
+        provider_id: "provider".into(),
+        session_id: Some("thread".into()),
+        observed_session_id: Some("thread".into()),
+        prelaunch: false,
+    };
+    let mut reservation = store
+        .reserve(authority, Some("tok-pic".into()), || {
+            (uuid::Uuid::new_v4().to_string(), 1)
+        })
+        .unwrap();
+    reservation.composer_pipeline = Some(false);
+    let original = "see <domios type=\"attachment\" kind=\"image\" path=\"/owned/pic.png\" />";
+    let deferred = store
+        .admit_with_follow_up_deferred(&reservation, original, original, None, None, true, true)
+        .unwrap();
+    drop(reservation);
+
+    let queue = store.composer_queue("tab").unwrap();
+    assert_eq!(queue.items.len(), 1);
+    assert_eq!(queue.items[0].key.send_id, deferred.send_id);
+    assert_eq!(queue.items[0].preview, "see [image]");
+
+    let key = deferred.queue_key().unwrap();
+    assert!(store.queue_edit_target("tab", &key).unwrap().is_none());
+    assert!(store.cancel_queued("tab", &key, WorkOrigin::Owner).unwrap());
+    assert!(store.composer_queue("tab").unwrap().items.is_empty());
+    assert!(!store.claim(&deferred, "thread").unwrap());
+    let receipt = store.receipts("tab").unwrap().pop().unwrap();
+    assert_eq!(receipt.send_id, deferred.send_id);
+    assert_eq!(receipt.state, continuity::ReceiptState::Cancelled);
+}

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { composerPickerState, createApprovalLatch, recallPrompt, approvalActions, approvalHotkey, permissionDetail, permissionHeaderTitle, rememberPrompt, swapStash } from "./composerModels";
+import { composerPickerState, createApprovalLatch, approvalActions, approvalHotkey, permissionDetail, permissionHeaderTitle, swapStash } from "./composerModels";
 import { modelSwitchLabel, supportsLiveModelSwitch } from "../../lib/modelSwitch";
 
 test("approval docking orders allow, always allow, then reject, and its keys follow that order", () => {
@@ -52,13 +52,6 @@ test("a title that hides a deletion does not hide it on the card", () => {
   assert.equal(permissionDetail(prompt), "Tidy up\n/work/a.txt");
 });
 
-test("recall retains distinct submitted prompts within a bounded stack", () => {
-  assert.deepEqual(rememberPrompt(["a"], "a"), ["a"]);
-  assert.deepEqual(rememberPrompt(["a"], " "), ["a"]);
-  assert.deepEqual(rememberPrompt(["a"], "b"), ["a", "b"]);
-  assert.equal(rememberPrompt(Array.from({ length: 50 }, (_, i) => String(i)), "next").length, 50);
-});
-
 test("stash swaps without discarding an existing draft", () => {
   const first = swapStash("draft", "");
   assert.deepEqual(first, { draft: "", stashed: "draft" });
@@ -69,16 +62,6 @@ test("model switching remains unavailable without a declaration", () => {
   assert.equal(supportsLiveModelSwitch(undefined), false);
   assert.equal(modelSwitchLabel("next_turn"), "Next turn");
   assert.equal(modelSwitchLabel(undefined), "Unavailable");
-});
-
-test("recall traverses history and restores the draft on ArrowDown", () => {
-  const first = recallPrompt(["a", "b"], null, "draft", -1);
-  assert.equal(first.text, "b");
-  const second = recallPrompt(["a", "b"], first.position, "b", -1);
-  assert.equal(second.text, "a");
-  const next = recallPrompt(["a", "b"], second.position, "a", 1);
-  assert.equal(next.text, "b");
-  assert.equal(recallPrompt(["a", "b"], next.position, "b", 1).text, "draft");
 });
 
 test("approval latch permits one response across competing UI actions", () => {

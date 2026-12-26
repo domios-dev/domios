@@ -850,6 +850,7 @@ async fn silent_reply_settlement_follows_the_retirement_marker() {
 }
 
 mod active_turn_hold;
+mod composer_queue;
 mod busy_refusal;
 #[path = "tests/cancelled_delivery.rs"]
 mod cancelled_delivery;
