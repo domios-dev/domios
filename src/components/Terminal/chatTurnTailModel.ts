@@ -51,10 +51,14 @@ export interface ChatTurnTailInput {
   backgroundWorkItems?: readonly ComposerBackgroundWorkItem[];
   /** Queued (not-yet-delivered) user row ids at the tail, excluded from the current turn boundary. */
   queuedRowIds?: ReadonlySet<string>;
+  /** Stable session/tab identity so switching tabs or sessions resets calm hold state immediately. */
+  sessionKey?: string;
 }
 
 export interface ChatTurnTailCandidate {
   kind: ChatTurnTailKind;
+  /** Stable identity for the active turn/session; changing it resets calm holds immediately. */
+  turnKey: string;
   /** Text rendered in the live line (verb-only when the running card sits at the tail). */
   text: string;
   /** Full text for the scrolled-up pill, tooltip, and accessible name. */
@@ -146,20 +150,20 @@ export function parseProviderRetry(statusLine: string | null | undefined): Provi
 
 function formatRetryText(retry: ProviderRetryInfo): string {
   if (retry.attempt !== undefined && retry.reason) {
-    return t("Retry {n}: {reason}@@live", { n: retry.attempt, reason: retry.reason });
+    return t("Retry {n}: {reason}", { n: retry.attempt, reason: retry.reason }, "live");
   }
   if (retry.attempt !== undefined) {
-    return t("Retry {n}@@live", { n: retry.attempt });
+    return t("Retry {n}", { n: retry.attempt }, "live");
   }
   if (retry.reason) {
-    return t("Retrying: {reason}@@live", { reason: retry.reason });
+    return t("Retrying: {reason}", { reason: retry.reason }, "live");
   }
-  return t("Retrying@@live");
+  return t("Retrying", undefined, "live");
 }
 
-function thinkingFallback(startedAtMs: number | null): ChatTurnTailCandidate {
-  const text = t("Thinking@@live");
-  return { kind: "thinking", text, fullText: text, shimmer: true, tone: "muted", startedAtMs, revealMessageId: null };
+function thinkingFallback(startedAtMs: number | null, turnKey: string): ChatTurnTailCandidate {
+  const text = t("Thinking", undefined, "live");
+  return { kind: "thinking", turnKey, text, fullText: text, shimmer: true, tone: "muted", startedAtMs, revealMessageId: null };
 }
 
 function turnStartTimestamp(runtimeState: ChatTurnTailInput["runtimeState"]): number | null {
@@ -172,7 +176,7 @@ function currentTurnStartIndex<T>(
   list: readonly T[],
   getMsg: (entry: T) => NormalizedChatMessage,
   queuedRowIds?: ReadonlySet<string>,
-): { start: number; end: number } {
+): { start: number; end: number; anchorUserId: string | null } {
   let end = list.length;
   while (end > 0 && queuedRowIds?.has(getMsg(list[end - 1]).id)) {
     end -= 1;
@@ -180,10 +184,10 @@ function currentTurnStartIndex<T>(
   for (let index = end - 1; index >= 0; index -= 1) {
     const msg = getMsg(list[index]);
     if (msg.type === "user" && !queuedRowIds?.has(msg.id)) {
-      return { start: index + 1, end };
+      return { start: index + 1, end, anchorUserId: msg.id };
     }
   }
-  return { start: 0, end };
+  return { start: 0, end, anchorUserId: null };
 }
 
 function isAgentOnlyTool(message: NormalizedChatMessage): boolean {
@@ -332,26 +336,28 @@ function findLeadingThought(
  * Returns null whenever no turn is actively running (question, approval, stopped, failed, asleep, idle/background-only).
  */
 export function projectChatTurnTail(input: ChatTurnTailInput): ChatTurnTailCandidate | null {
-  const { activity, surfaceReady, sendingTurnStart = false, rows, allMessages, streamingId, runtimeState, queuedRowIds } = input;
+  const { activity, surfaceReady, sendingTurnStart = false, rows, allMessages, streamingId, runtimeState, queuedRowIds, sessionKey = "" } = input;
   if (!surfaceReady) return null;
   if (runtimeState?.state === "degraded" || runtimeState?.state === "unloaded") return null;
 
+  const rowRange = currentTurnStartIndex(rows, (entry) => entry.msg, queuedRowIds);
+  const startedAtMs = turnStartTimestamp(runtimeState);
+  const turnKey = `${sessionKey}|${startedAtMs ?? ""}|${rowRange.anchorUserId ?? ""}`;
+
   if (activity.kind === "starting" && sendingTurnStart) {
     const text = t("Starting…");
-    return { kind: "starting", text, fullText: text, shimmer: true, tone: "muted", startedAtMs: null, revealMessageId: null };
+    return { kind: "starting", turnKey: `${sessionKey}|starting`, text, fullText: text, shimmer: true, tone: "muted", startedAtMs: null, revealMessageId: null };
   }
   if (activity.kind === "idle" && sendingTurnStart) {
-    const text = t("Sending@@live");
-    return { kind: "sending", text, fullText: text, shimmer: true, tone: "muted", startedAtMs: null, revealMessageId: null };
+    const text = t("Sending", undefined, "live");
+    return { kind: "sending", turnKey: `${sessionKey}|sending`, text, fullText: text, shimmer: true, tone: "muted", startedAtMs: null, revealMessageId: null };
   }
   if (activity.kind !== "working") return null;
 
-  const startedAtMs = turnStartTimestamp(runtimeState);
-
   // 1. Compacting context
   if (activity.phase === "compacting") {
-    const text = t("Compacting context@@live");
-    return { kind: "compacting", text, fullText: text, shimmer: true, tone: "muted", startedAtMs, revealMessageId: null };
+    const text = t("Compacting context", undefined, "live");
+    return { kind: "compacting", turnKey, text, fullText: text, shimmer: true, tone: "muted", startedAtMs, revealMessageId: null };
   }
 
   // 2. Provider retry (warning colour, no shimmer)
@@ -359,12 +365,11 @@ export function projectChatTurnTail(input: ChatTurnTailInput): ChatTurnTailCandi
     const retry = parseProviderRetry(activity.label);
     if (retry) {
       const text = formatRetryText(retry);
-      return { kind: "retry", text, fullText: text, shimmer: false, tone: "warning", startedAtMs, revealMessageId: null };
+      return { kind: "retry", turnKey, text, fullText: text, shimmer: false, tone: "warning", startedAtMs, revealMessageId: null };
     }
   }
 
   const backgroundWorkItems = input.backgroundWorkItems ?? [];
-  const rowRange = currentTurnStartIndex(rows, (entry) => entry.msg, queuedRowIds);
 
   // 3. Running foreground tool call (newest)
   const runningCall = findRunningForegroundCall(rows, rowRange, allMessages, queuedRowIds, backgroundWorkItems);
@@ -375,6 +380,7 @@ export function projectChatTurnTail(input: ChatTurnTailInput): ChatTurnTailCandi
       : fullText;
     return {
       kind: "tool",
+      turnKey,
       text,
       fullText,
       shimmer: true,
@@ -389,22 +395,23 @@ export function projectChatTurnTail(input: ChatTurnTailInput): ChatTurnTailCandi
   // 4. Only sub-agent calls run
   const subagents = countRunningForegroundSubagents(rows, rowRange, allMessages, queuedRowIds, backgroundWorkItems);
   if (subagents > 0) {
-    const text = t("Waiting for sub-agents: {count}@@live", { count: subagents });
-    return { kind: "subagents", text, fullText: text, shimmer: true, tone: "muted", startedAtMs, revealMessageId: null };
+    const text = t("Waiting for sub-agents: {count}", { count: subagents }, "live");
+    return { kind: "subagents", turnKey, text, fullText: text, shimmer: true, tone: "muted", startedAtMs, revealMessageId: null };
   }
 
   // 5. Answer text streams
   if (activity.phase === "streaming") {
-    const text = t("Writing the answer@@live");
-    return { kind: "streaming", text, fullText: text, shimmer: true, tone: "muted", startedAtMs, revealMessageId: null };
+    const text = t("Writing the answer", undefined, "live");
+    return { kind: "streaming", turnKey, text, fullText: text, shimmer: true, tone: "muted", startedAtMs, revealMessageId: null };
   }
 
   // 6. Headline of the newest thought of THIS turn (no doubles when streaming thought sits at tail)
   const thought = findLeadingThought(rows, rowRange, streamingId);
   if (thought) {
-    if (thought.atTailStreaming) return thinkingFallback(startedAtMs);
+    if (thought.atTailStreaming) return thinkingFallback(startedAtMs, turnKey);
     return {
       kind: "thought",
+      turnKey,
       text: thought.headline,
       fullText: thought.headline,
       shimmer: true,
@@ -415,7 +422,7 @@ export function projectChatTurnTail(input: ChatTurnTailInput): ChatTurnTailCandi
   }
 
   // 7. Fallback
-  return thinkingFallback(startedAtMs);
+  return thinkingFallback(startedAtMs, turnKey);
 }
 
 function isNamedKind(kind: ChatTurnTailKind): boolean {
@@ -439,21 +446,45 @@ function toView(candidate: ChatTurnTailCandidate, srText: string): ChatTurnTailV
   };
 }
 
+function nextSrAnnouncement(
+  previous: ChatTurnTailCalmState,
+  chosen: ChatTurnTailCandidate,
+  nowMs: number,
+  nextChangeAt: number,
+): { srText: string; srAnnouncedKind: ChatTurnTailKind; srAnnouncedAtMs: number; nextChangeAt: number } {
+  let { srText, srAnnouncedKind, srAnnouncedAtMs } = previous;
+  if (chosen.kind !== previous.srAnnouncedKind) {
+    const throttleEnd = previous.srAnnouncedAtMs + LIVE_TURN_SR_THROTTLE_MS;
+    if (nowMs >= throttleEnd) {
+      srText = chosen.fullText;
+      srAnnouncedKind = chosen.kind;
+      srAnnouncedAtMs = nowMs;
+    } else {
+      nextChangeAt = Math.min(nextChangeAt, throttleEnd);
+    }
+  }
+  return { srText, srAnnouncedKind, srAnnouncedAtMs, nextChangeAt };
+}
+
 /**
  * Calm state machine for the live line:
+ * - Resets immediately when the turn or session identity changes (no stale label from an earlier turn).
  * - A running tool call is named only after LIVE_TURN_CALL_DELAY_MS (750 ms).
  * - A named state stays at least LIVE_TURN_MIN_HOLD_MS (700 ms), including between calls before falling back to Thinking.
  * - Urgent states (compacting, retry, turn end) apply immediately.
  * - Screen-reader announcements fire only on kind changes, at most once every LIVE_TURN_SR_THROTTLE_MS (10 s).
  */
 export function stabilizeChatTurnTail(
-  previous: ChatTurnTailCalmState | null,
+  previousInput: ChatTurnTailCalmState | null,
   candidate: ChatTurnTailCandidate | null,
   nowMs: number,
 ): { state: ChatTurnTailCalmState | null; shown: ChatTurnTailView | null; nextChangeAt: number } {
   if (!candidate) {
     return { state: null, shown: null, nextChangeAt: Infinity };
   }
+
+  // A new turn or session never inherits the previous turn's hold or SR throttle state.
+  const previous = previousInput && previousInput.shown.turnKey === candidate.turnKey ? previousInput : null;
 
   let nextChangeAt = Infinity;
   let pendingCall = previous?.pendingCall;
@@ -474,7 +505,7 @@ export function stabilizeChatTurnTail(
       if (nowMs < readyAt) {
         pendingCall = { id: candidate.callId, observedAtMs: observedAt };
         nextChangeAt = Math.min(nextChangeAt, readyAt);
-        effective = thinkingFallback(candidate.startedAtMs);
+        effective = thinkingFallback(candidate.startedAtMs, candidate.turnKey);
       } else {
         pendingCall = undefined;
       }
@@ -497,7 +528,8 @@ export function stabilizeChatTurnTail(
     return { state, shown: toView(effective, state.srText), nextChangeAt };
   }
 
-  // Same displayed state (or same running call updating placement/reveal/startedAtMs): update metadata in place.
+  // Same displayed state (or same running call updating placement/reveal/startedAtMs):
+  // still evaluate delayed SR announcements once the 10 s throttle expires.
   const sameState = previous.shown.kind === effective.kind
     && previous.shown.text === effective.text
     && previous.shown.fullText === effective.fullText
@@ -508,8 +540,17 @@ export function stabilizeChatTurnTail(
       startedAtMs: effective.startedAtMs,
       revealMessageId: effective.revealMessageId,
     };
-    const state: ChatTurnTailCalmState = { ...previous, shown: updatedShown, fallbackAtMs: undefined, pendingCall };
-    return { state, shown: toView(updatedShown, state.srText), nextChangeAt };
+    const sr = nextSrAnnouncement(previous, updatedShown, nowMs, nextChangeAt);
+    const state: ChatTurnTailCalmState = {
+      ...previous,
+      shown: updatedShown,
+      fallbackAtMs: undefined,
+      pendingCall,
+      srText: sr.srText,
+      srAnnouncedKind: sr.srAnnouncedKind,
+      srAnnouncedAtMs: sr.srAnnouncedAtMs,
+    };
+    return { state, shown: toView(updatedShown, sr.srText), nextChangeAt: sr.nextChangeAt };
   }
 
   // Hold a previously shown named text:
@@ -542,32 +583,18 @@ export function stabilizeChatTurnTail(
     if (holdForMinDuration) nextChangeAt = Math.min(nextChangeAt, previous.namedHoldUntilMs);
   }
 
-  // Screen-reader politeness: announce when work kind changes, at most once every 10 s.
-  let srText = previous.srText;
-  let srAnnouncedKind = previous.srAnnouncedKind;
-  let srAnnouncedAtMs = previous.srAnnouncedAtMs;
-  if (chosen.kind !== previous.srAnnouncedKind) {
-    const throttleEnd = previous.srAnnouncedAtMs + LIVE_TURN_SR_THROTTLE_MS;
-    if (nowMs >= throttleEnd) {
-      srText = chosen.fullText;
-      srAnnouncedKind = chosen.kind;
-      srAnnouncedAtMs = nowMs;
-    } else {
-      nextChangeAt = Math.min(nextChangeAt, throttleEnd);
-    }
-  }
-
+  const sr = nextSrAnnouncement(previous, chosen, nowMs, nextChangeAt);
   const state: ChatTurnTailCalmState = {
     shown: chosen,
     shownAtMs,
     namedHoldUntilMs,
     ...(fallbackAtMs !== undefined ? { fallbackAtMs } : {}),
     pendingCall,
-    srText,
-    srAnnouncedKind,
-    srAnnouncedAtMs,
+    srText: sr.srText,
+    srAnnouncedKind: sr.srAnnouncedKind,
+    srAnnouncedAtMs: sr.srAnnouncedAtMs,
   };
-  return { state, shown: toView(chosen, srText), nextChangeAt };
+  return { state, shown: toView(chosen, sr.srText), nextChangeAt: sr.nextChangeAt };
 }
 
 /** Formats turn elapsed time once it reaches LIVE_TURN_TIME_DELAY_MS (3 s); returns null before that or when unknown. */

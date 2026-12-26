@@ -6,7 +6,7 @@ import { ChatBlockHostProvider } from "../../../packages/chat-ui/src/blocks/Chat
 import type { NormalizedChatMessage } from "@codeterm/chat-core";
 import { ChatWindowRow } from "./ChatWindowRow";
 import { chatLiveOperationLabel } from "./chatTranscriptActivity";
-import { ChatLiveTail } from "./ChatLiveTail";
+import { ChatLiveTail, ChatLiveTailSlot } from "./ChatLiveTail";
 import { projectChatTurnTail, stabilizeChatTurnTail } from "./chatTurnTailModel";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -246,6 +246,17 @@ it("prefers structured command actions and hides elapsed time before 3s in the l
   // Turn elapsed is 2s (< 3s threshold), so no time node is rendered yet
   expect(tail.querySelector(".ct-chat-live-tail__time")).toBeNull();
   expect(tail.textContent).not.toContain("WindowsApps");
+});
+
+it("keeps the fixed live-tail slot reserved when idle (including above a queue)", async () => {
+  host ??= document.body.appendChild(document.createElement("div"));
+  root ??= createRoot(host);
+  await act(async () => root?.render(<ChatLiveTailSlot />));
+  const slot = host.querySelector<HTMLElement>(".ct-chat-live-tail-slot");
+  expect(slot).not.toBeNull();
+  expect(slot?.getAttribute("data-has-tail")).toBeNull();
+  expect(slot?.getAttribute("aria-hidden")).toBe("true");
+  expect(slot?.querySelector('[data-testid="chat-live-tail"]')).toBeNull();
 });
 
 it("keeps the same retained command row across running -> failed, avoids duplicate Running, and opens on the error tail", async () => {

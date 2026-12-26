@@ -30,6 +30,7 @@ function sameView(left: ChatTurnTailView | null, right: ChatTurnTailView | null)
 
 export interface ChatTurnTailProviderProps {
   tabId: string;
+  sessionKey: string;
   activity: TabActivity;
   surfaceReady: boolean;
   deliverySends: readonly DeliverySend[];
@@ -43,6 +44,7 @@ export interface ChatTurnTailProviderProps {
 }
 
 const ChatTurnTailInner = memo(function ChatTurnTailInner({
+  sessionKey,
   activity,
   surfaceReady,
   deliverySends,
@@ -86,8 +88,9 @@ const ChatTurnTailInner = memo(function ChatTurnTailInner({
       runtimeState,
       backgroundWorkItems,
       queuedRowIds: queuedSet,
+      sessionKey,
     }),
-    [activity, surfaceReady, sendingTurnStart, rows, allMessages, streamingId, runtimeState, backgroundWorkItems, queuedSet],
+    [activity, surfaceReady, sendingTurnStart, rows, allMessages, streamingId, runtimeState, backgroundWorkItems, queuedSet, sessionKey],
   );
 
   const calmRef = useRef<ChatTurnTailCalmState | null>(null);

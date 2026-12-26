@@ -298,6 +298,8 @@ describe("chatTurnTailModel: pure projection table", () => {
       expect(enActual!.kind, `EN ${entry.name}`).toBe(entry.en.kind);
       expect(enActual!.text, `EN ${entry.name}`).toBe(entry.en.text);
       expect(enActual!.fullText, `EN ${entry.name}`).toBe(entry.en.fullText ?? entry.en.text);
+      expect(enActual!.text.includes("@@"), `EN ${entry.name} leaked context separator`).toBe(false);
+      expect(enActual!.fullText.includes("@@"), `EN ${entry.name} leaked context separator`).toBe(false);
       expect(enActual!.shimmer, `EN ${entry.name}`).toBe(entry.en.shimmer);
       expect(enActual!.tone, `EN ${entry.name}`).toBe(entry.en.tone);
       if (entry.en.revealMessageId !== undefined) {
@@ -462,9 +464,94 @@ describe("chatTurnTailModel: calm timing, elapsed threshold, and SR throttle", (
     expect(s2.shown?.srText).toBe("Checking tests");
     expect(s2.nextChangeAt).toBe(1_000 + LIVE_TURN_SR_THROTTLE_MS);
 
-    // At 11_000: SR text updates cleanly
-    const s3 = stabilizeChatTurnTail(s2.state, streamingCandidate, 11_000);
+    // Intermediate sameState tick before 11_000 keeps scheduling the delayed SR announcement
+    const s2b = stabilizeChatTurnTail(s2.state, streamingCandidate, 5_000);
+    expect(s2b.shown?.srText).toBe("Checking tests");
+    expect(s2b.nextChangeAt).toBe(1_000 + LIVE_TURN_SR_THROTTLE_MS);
+
+    // At 11_000: sameState evaluates the delayed SR announcement cleanly
+    const s3 = stabilizeChatTurnTail(s2b.state, streamingCandidate, 11_000);
     expect(s3.shown?.srText).toBe("Writing the answer");
+  });
+
+  it("never leaks @@ context markers in English or when a Russian translation is missing", () => {
+    const partialRu: LocaleDictionary = { strings: {}, plurals: {} };
+    const probeInputs: ChatTurnTailInput[] = [
+      { activity: working({ phase: "compacting" }), surfaceReady: true, rows: [], runtimeState: loadedRuntime(0) },
+      { activity: working({ label: "Retrying (attempt 1): limit", genericWork: false }), surfaceReady: true, rows: [], runtimeState: loadedRuntime(0) },
+      {
+        activity: working(),
+        surfaceReady: true,
+        rows: asRows([userMsg("u1"), toolMsg("r1", { toolKind: "read", toolName: "Read", toolInput: { file_path: "a.ts" } }), assistantMsg("a1")]),
+        runtimeState: loadedRuntime(0),
+      },
+      {
+        activity: working(),
+        surfaceReady: true,
+        rows: asRows([userMsg("u1"), toolMsg("c1", { toolKind: "command", toolInput: { command: "python build.py" } })]),
+        runtimeState: loadedRuntime(0),
+      },
+      {
+        activity: working(),
+        surfaceReady: true,
+        rows: asRows([userMsg("u1"), toolMsg("ag-1", { toolKind: "agent", toolInput: { agent_id: "w1", agent_state: "running" } })]),
+        runtimeState: loadedRuntime(0),
+      },
+      { activity: working({ phase: "streaming" }), surfaceReady: true, rows: [], runtimeState: loadedRuntime(0) },
+      { activity: working(), surfaceReady: true, rows: [], runtimeState: loadedRuntime(0) },
+      { activity: working({ kind: "idle", active: false, label: "" }), surfaceReady: true, sendingTurnStart: true, rows: [], runtimeState: null },
+    ];
+
+    for (const localeSetup of [
+      () => setLocaleRuntime(DEFAULT_LOCALE, null),
+      () => setLocaleRuntime("ru", partialRu),
+    ]) {
+      localeSetup();
+      for (const input of probeInputs) {
+        const res = projectChatTurnTail(input);
+        expect(res).not.toBeNull();
+        expect(res!.text.includes("@@"), `leaked @@ in text: ${res!.text}`).toBe(false);
+        expect(res!.fullText.includes("@@"), `leaked @@ in fullText: ${res!.fullText}`).toBe(false);
+      }
+    }
+  });
+
+  it("resets calm hold immediately when a queued turn starts or the session changes", () => {
+    const turn1Tool = projectChatTurnTail({
+      activity: working(),
+      surfaceReady: true,
+      sessionKey: "tab-1:sess-1",
+      rows: asRows([userMsg("u1"), toolMsg("r1", { toolKind: "read", toolName: "Read", toolInput: { file_path: "old.ts" }, toolStartedAtMs: 0 }), assistantMsg("a1")]),
+      runtimeState: loadedRuntime(1_000),
+    })!;
+    const s1 = stabilizeChatTurnTail(null, turn1Tool, 2_000);
+    expect(s1.shown?.kind).toBe("tool");
+    expect(s1.shown?.text).toBe("Reading old.ts");
+
+    // Queued Turn 2 starts immediately (new active_turn_started_at_ms & new user row) — must NOT hold Turn 1's label for 700 ms
+    const turn2Thinking = projectChatTurnTail({
+      activity: working(),
+      surfaceReady: true,
+      sessionKey: "tab-1:sess-1",
+      rows: asRows([userMsg("u1"), assistantMsg("a1"), userMsg("u2", "next task")]),
+      runtimeState: loadedRuntime(2_100),
+    })!;
+    const s2 = stabilizeChatTurnTail(s1.state, turn2Thinking, 2_100);
+    expect(s2.shown?.kind).toBe("thinking");
+    expect(s2.shown?.text).toBe("Thinking");
+    expect(s2.shown?.startedAtMs).toBe(2_100);
+
+    // Switching sessions also clears any prior hold immediately
+    const otherSessionThinking = projectChatTurnTail({
+      activity: working(),
+      surfaceReady: true,
+      sessionKey: "tab-2:sess-2",
+      rows: asRows([userMsg("u1")]),
+      runtimeState: loadedRuntime(1_000),
+    })!;
+    const s3 = stabilizeChatTurnTail(s1.state, otherSessionThinking, 2_100);
+    expect(s3.shown?.kind).toBe("thinking");
+    expect(s3.shown?.text).toBe("Thinking");
   });
 
   it("formats elapsed time only from 3 s and returns null when unknown", () => {

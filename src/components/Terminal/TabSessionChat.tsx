@@ -1019,7 +1019,7 @@ function TabSessionChatBody({
     <ChatBlockActivityProvider active={isActive}>
     <PluginNameProvider resolve={resolvePluginName}><TabNameProvider store={tabNameStore}>
     <HistoryGapProvider label={historyGapLabel} scope={historyGapScope} onLoad={historyGapScope ? loadHistoryGap : undefined}>
-    <ChatTurnTailProvider tabId={tabId} activity={composerActivity} surfaceReady={liveTailReady}
+    <ChatTurnTailProvider tabId={tabId} sessionKey={displaySessionKey} activity={composerActivity} surfaceReady={liveTailReady}
       deliverySends={deliverySends} claimedSendIds={queue.claimed} hostStatuses={hostStatuses} rows={renderedEnrichedMessages}
       allMessages={allMessages} streamingId={streamingId} runtimeState={runtime.state}>
     <div

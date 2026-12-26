@@ -175,7 +175,7 @@ export const MountedChatRows = memo(function MountedChatRows({
             context={rowContext}
           />
         );
-        return queue[0] === msg.id ? [<ChatLiveTailSlot key="chat-live-tail" inline revealElement={revealElement} />, row] : [row];
+        return queue[0] === msg.id ? [<ChatLiveTailSlot key="chat-live-tail" revealElement={revealElement} />, row] : [row];
       })}
       {!queue.length && end === rows.length && <ChatLiveTailSlot key="chat-live-tail-slot" inline={rows.length === 0} revealElement={revealElement} />}
     </HoldWhileHidden>

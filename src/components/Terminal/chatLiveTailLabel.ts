@@ -900,70 +900,70 @@ function formatLiveTurnOp(op: LiveTailOp, verbOnly: boolean, extraCount: number,
   switch (op.kind) {
     case "read":
       text = !verbOnly && op.target && moreOpt
-        ? t("Reading {name} +{more}@@live", { name: op.target, more: moreOpt })
+        ? t("Reading {name} +{more}", { name: op.target, more: moreOpt }, "live")
         : !verbOnly && op.target
-          ? t("Reading {name}@@live", { name: op.target })
-          : appendMore(t("Reading files@@live"), moreOpt);
+          ? t("Reading {name}", { name: op.target }, "live")
+          : appendMore(t("Reading files", undefined, "live"), moreOpt);
       return clip(text);
     case "edit":
       text = !verbOnly && op.target && moreOpt
-        ? t("Editing {name} +{more}@@live", { name: op.target, more: moreOpt })
+        ? t("Editing {name} +{more}", { name: op.target, more: moreOpt }, "live")
         : !verbOnly && op.target
-          ? t("Editing {name}@@live", { name: op.target })
-          : appendMore(t("Editing files@@live"), moreOpt);
+          ? t("Editing {name}", { name: op.target }, "live")
+          : appendMore(t("Editing files", undefined, "live"), moreOpt);
       return clip(text);
     case "write":
       text = !verbOnly && op.target && moreOpt
-        ? t("Writing {name} +{more}@@live", { name: op.target, more: moreOpt })
+        ? t("Writing {name} +{more}", { name: op.target, more: moreOpt }, "live")
         : !verbOnly && op.target
-          ? t("Writing {name}@@live", { name: op.target })
-          : appendMore(t("Writing files@@live"), moreOpt);
+          ? t("Writing {name}", { name: op.target }, "live")
+          : appendMore(t("Writing files", undefined, "live"), moreOpt);
       return clip(text);
     case "search":
       text = verbOnly
-        ? t("Searching@@live")
+        ? t("Searching", undefined, "live")
         : op.query && op.path
-          ? t("Searching for {query} in {path}@@live", { query: op.query, path: op.path })
+          ? t("Searching for {query} in {path}", { query: op.query, path: op.path }, "live")
           : op.query
-            ? t("Searching for {query}@@live", { query: op.query })
+            ? t("Searching for {query}", { query: op.query }, "live")
             : op.path
-              ? t("Searching in {path}@@live", { path: op.path })
-              : t("Searching@@live");
+              ? t("Searching in {path}", { path: op.path }, "live")
+              : t("Searching", undefined, "live");
       return clip(appendMore(text, moreOpt));
     case "list":
       text = !verbOnly && op.target && moreOpt
-        ? t("Listing {path} +{more}@@live", { path: op.target, more: moreOpt })
+        ? t("Listing {path} +{more}", { path: op.target, more: moreOpt }, "live")
         : !verbOnly && op.target
-          ? t("Listing {path}@@live", { path: op.target })
-          : appendMore(t("Listing files@@live"), moreOpt);
+          ? t("Listing {path}", { path: op.target }, "live")
+          : appendMore(t("Listing files", undefined, "live"), moreOpt);
       return clip(text);
     case "tests":
       text = !verbOnly && op.crate
-        ? t("Running tests ({crate})@@live", { crate: op.crate })
-        : t("Running tests@@live");
+        ? t("Running tests ({crate})", { crate: op.crate }, "live")
+        : t("Running tests", undefined, "live");
       return clip(appendMore(text, moreOpt));
     case "check_types":
-      return clip(appendMore(t("Checking types@@live"), moreOpt));
+      return clip(appendMore(t("Checking types", undefined, "live"), moreOpt));
     case "build":
       text = !verbOnly && op.sub
-        ? t("Building ({sub})@@live", { sub: op.sub })
-        : t("Building@@live");
+        ? t("Building ({sub})", { sub: op.sub }, "live")
+        : t("Building", undefined, "live");
       return clip(appendMore(text, moreOpt));
     case "run":
       text = !verbOnly && op.target
-        ? t("Running: {command}@@live", { command: op.target })
-        : t("Running a command@@live");
+        ? t("Running: {command}", { command: op.target }, "live")
+        : t("Running a command", undefined, "live");
       return clip(appendMore(text, moreOpt));
     case "custom":
       if (verbOnly || !op.text) {
         return clip(appendMore(
-          commandBacked ? t("Running a command@@live") : t("Using a tool@@live"),
+          commandBacked ? t("Running a command", undefined, "live") : t("Using a tool", undefined, "live"),
           moreOpt,
         ));
       }
       text = commandBacked
-        ? t("Running: {command}@@live", { command: op.text })
-        : t("Using {title}@@live", { title: op.text });
+        ? t("Running: {command}", { command: op.text }, "live")
+        : t("Using {title}", { title: op.text }, "live");
       return clip(appendMore(text, moreOpt));
   }
 }
