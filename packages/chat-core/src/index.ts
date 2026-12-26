@@ -191,6 +191,7 @@ export {
   agentActionStream,
   materializeToolEvent,
   reduceToolEvents,
+  toolEventStatus,
   toolStreamDisplayLabel,
   toolStreamLabel,
   type StreamEntry,

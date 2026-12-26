@@ -1,4 +1,4 @@
-import { materializeToolEvent, type NormalizedChatMessage, type TimelineItem } from "@codeterm/chat-core";
+import { toolEventStatus, type NormalizedChatMessage, type TimelineItem } from "@codeterm/chat-core";
 import { t } from "../../i18n";
 import type { AgentRuntimeState } from "../../lib/agentRuntimeState";
 import type { TabActivity } from "../../lib/tabActivity";
@@ -198,10 +198,17 @@ function isSubstantiveTurnMessage(message: NormalizedChatMessage): boolean {
   return message.type === "thinking" || message.type === "assistant" || message.type === "tool_call";
 }
 
-/** Single source of truth for whether a raw tool_call message is still running (normalized event status). */
+/** Single source of truth for whether a raw tool_call message is still running (normalized event status, no diff/result parse). */
 function isRawCallPending(message: NormalizedChatMessage): boolean {
-  if (message.type !== "tool_call") return false;
-  return materializeToolEvent(message)?.status === "pending";
+  return message.type === "tool_call" && toolEventStatus(message, "call") === "pending";
+}
+
+function isRawAgentPending(message: NormalizedChatMessage): boolean {
+  if (!isRawCallPending(message) || !isAgentOnlyTool(message)) return false;
+  const agentState = typeof (message.toolInput as Record<string, unknown> | undefined)?.agent_state === "string"
+    ? String((message.toolInput as Record<string, unknown>).agent_state)
+    : undefined;
+  return agentState === undefined || agentState === "started" || agentState === "running";
 }
 
 function isRowCallPending(row: ChatTurnTailRow): boolean {
@@ -222,40 +229,70 @@ function hasNewerSubstantiveRow(rows: readonly ChatTurnTailRow[], rowIndex: numb
   return false;
 }
 
-function hasNewerSubstantiveMessage(
-  allMessages: readonly NormalizedChatMessage[] | undefined,
-  msgRange: { start: number; end: number } | null,
-  messageIndex: number,
-): boolean {
-  if (!allMessages || !msgRange || messageIndex < 0) return false;
-  for (let later = messageIndex + 1; later < msgRange.end; later += 1) {
-    if (isSubstantiveTurnMessage(allMessages[later])) return true;
-  }
-  return false;
+interface RawTurnTail {
+  /** Newest substantive message (`thinking` | `assistant` | `tool_call`) in the current turn of `allMessages`. */
+  newestSubstantive: NormalizedChatMessage | null;
+  /** True when `newestSubstantive` is a `tool_call` already ended by a later `tool_flow` or `tool_result`. */
+  newestCallClosed: boolean;
 }
 
-interface TurnMessageIndex {
-  range: { start: number; end: number };
-  indexById: Map<string, number>;
-  resultToolIds: Set<string>;
-}
-
-function indexCurrentTurnMessages(
+/**
+ * Walks backward from the tail of `allMessages` (skipping trailing queued rows) only to the newest
+ * substantive message of the current turn, avoiding full-turn scans or result/diff parsing.
+ */
+function inspectRawTurnTail(
   allMessages: readonly NormalizedChatMessage[] | undefined,
   queuedRowIds: ReadonlySet<string> | undefined,
-): TurnMessageIndex | null {
+): RawTurnTail | null {
   if (!allMessages || allMessages.length === 0) return null;
-  const range = currentTurnStartIndex(allMessages, (entry) => entry, queuedRowIds);
-  const indexById = new Map<string, number>();
-  const resultToolIds = new Set<string>();
-  for (let index = range.start; index < range.end; index += 1) {
-    const message = allMessages[index];
-    indexById.set(message.id, index);
-    if (message.type === "tool_result" && message.toolId) {
-      resultToolIds.add(message.toolId);
-    }
+  let end = allMessages.length;
+  while (end > 0 && queuedRowIds?.has(allMessages[end - 1].id)) {
+    end -= 1;
   }
-  return { range, indexById, resultToolIds };
+  const supersededSessions = new Set<string>();
+  const endedAllFlowSessions = new Set<string>();
+  const endedAnyFlowSessions = new Set<string>();
+  const endedFlowKeys = new Set<string>();
+  const resultToolIds = new Set<string>();
+
+  for (let index = end - 1; index >= 0; index -= 1) {
+    const message = allMessages[index];
+    if (message.type === "user" && !queuedRowIds?.has(message.id)) {
+      return { newestSubstantive: null, newestCallClosed: false };
+    }
+    if (message.type === "tool_flow") {
+      const session = message.sourceSessionId ?? "";
+      supersededSessions.add(session);
+      if (message.content === "end") {
+        endedAnyFlowSessions.add(session);
+        const flowId = message.toolFlowId?.trim() || "";
+        if (flowId) endedFlowKeys.add(`${session}:${flowId}`);
+        else endedAllFlowSessions.add(session);
+      }
+      continue;
+    }
+    if (message.type === "tool_result") {
+      if (message.toolId) resultToolIds.add(message.toolId);
+      continue;
+    }
+    if (!isSubstantiveTurnMessage(message)) continue;
+
+    if (message.type !== "tool_call") {
+      return { newestSubstantive: message, newestCallClosed: false };
+    }
+    const session = message.sourceSessionId ?? "";
+    const flowId = message.toolFlowId?.trim() || "";
+    const flowEnded = endedAllFlowSessions.has(session)
+      || (flowId !== "" ? endedFlowKeys.has(`${session}:${flowId}`) : endedAnyFlowSessions.has(session))
+      || (supersededSessions.has(session) && message.toolStatus !== "running");
+    const hasResult = Boolean(message.toolId && resultToolIds.has(message.toolId));
+    return { newestSubstantive: message, newestCallClosed: flowEnded || hasResult };
+  }
+  return { newestSubstantive: null, newestCallClosed: false };
+}
+
+function isNewestTurnMessage(rawTail: RawTurnTail | null, messageId: string): boolean {
+  return !rawTail?.newestSubstantive || rawTail.newestSubstantive.id === messageId;
 }
 
 function recordSeenTool(seen: Set<string>, message: NormalizedChatMessage, toolId?: string): void {
@@ -276,8 +313,7 @@ interface RunningCallMatch {
 function findRunningForegroundCall(
   rows: readonly ChatTurnTailRow[],
   rowRange: { start: number; end: number },
-  allMessages: readonly NormalizedChatMessage[] | undefined,
-  turnMessages: TurnMessageIndex | null,
+  rawTail: RawTurnTail | null,
   backgroundWorkItems: readonly ComposerBackgroundWorkItem[],
 ): RunningCallMatch | null {
   const seenRowToolIds = new Set<string>();
@@ -294,11 +330,10 @@ function findRunningForegroundCall(
         const member = members[memberIndex];
         recordSeenTool(seenRowToolIds, member.message, member.toolId);
         if (member.status !== "pending" || isAgentOnlyTool(member.message)) continue;
-        const msgIdx = turnMessages?.indexById.get(member.message.id) ?? -1;
         // A running call at the very end of the current turn is what the turn waits for, even if listed in background work.
         const waitedOn = !hasLaterRow
           && memberIndex === members.length - 1
-          && !hasNewerSubstantiveMessage(allMessages, turnMessages?.range ?? null, msgIdx);
+          && isNewestTurnMessage(rawTail, member.message.id);
         if (!waitedOn && backgroundOwnsTool(member.message, backgroundWorkItems)) continue;
         if (seenMatchIds.has(member.message.id)) continue;
         seenMatchIds.add(member.message.id);
@@ -307,8 +342,7 @@ function findRunningForegroundCall(
     } else if (msg.type === "tool_call") {
       recordSeenTool(seenRowToolIds, msg);
       if (!isRawCallPending(msg) || isAgentOnlyTool(msg)) continue;
-      const msgIdx = turnMessages?.indexById.get(msg.id) ?? -1;
-      const waitedOn = !hasLaterRow && !hasNewerSubstantiveMessage(allMessages, turnMessages?.range ?? null, msgIdx);
+      const waitedOn = !hasLaterRow && isNewestTurnMessage(rawTail, msg.id);
       if (!waitedOn && backgroundOwnsTool(msg, backgroundWorkItems)) continue;
       if (!seenMatchIds.has(msg.id)) {
         seenMatchIds.add(msg.id);
@@ -317,24 +351,17 @@ function findRunningForegroundCall(
     }
   }
 
-  if (allMessages && turnMessages) {
-    const unmountedMatches: Array<{ message: NormalizedChatMessage; rowId: string | null; rowIndex: number }> = [];
-    for (let index = turnMessages.range.end - 1; index >= turnMessages.range.start; index -= 1) {
-      const message = allMessages[index];
-      if (message.type !== "tool_call" || isAgentOnlyTool(message)) continue;
-      if (seenRowToolIds.has(message.id) || (message.toolId && seenRowToolIds.has(message.toolId))) continue;
-      if (message.toolId && turnMessages.resultToolIds.has(message.toolId)) continue;
-      if (!isRawCallPending(message)) continue;
-      const waitedOn = !hasNewerSubstantiveMessage(allMessages, turnMessages.range, index);
-      if (!waitedOn && backgroundOwnsTool(message, backgroundWorkItems)) continue;
-      if (seenMatchIds.has(message.id)) continue;
-      seenMatchIds.add(message.id);
-      // Fast running call (< 750 ms) not yet mounted in visible rows: keep newest-first order ahead of row matches.
-      unmountedMatches.push({ message, rowId: null, rowIndex: -1 });
-    }
-    if (unmountedMatches.length > 0) {
-      matches.unshift(...unmountedMatches);
-    }
+  // Only inspect the single newest substantive tail call in allMessages (< 750 ms unmounted or scrolled to older pages); +N stays from projected rows only.
+  const tailMsg = rawTail && !rawTail.newestCallClosed ? rawTail.newestSubstantive : null;
+  if (
+    tailMsg
+    && tailMsg.type === "tool_call"
+    && !isAgentOnlyTool(tailMsg)
+    && !seenRowToolIds.has(tailMsg.id)
+    && !(tailMsg.toolId && seenRowToolIds.has(tailMsg.toolId))
+    && isRawCallPending(tailMsg)
+  ) {
+    matches.unshift({ message: tailMsg, rowId: null, rowIndex: -1 });
   }
 
   if (matches.length === 0) return null;
@@ -362,8 +389,7 @@ function findRunningForegroundCall(
 function countRunningForegroundSubagents(
   rows: readonly ChatTurnTailRow[],
   rowRange: { start: number; end: number },
-  allMessages: readonly NormalizedChatMessage[] | undefined,
-  turnMessages: TurnMessageIndex | null,
+  rawTail: RawTurnTail | null,
   backgroundWorkItems: readonly ComposerBackgroundWorkItem[],
 ): number {
   const activeKeys = new Set<string>();
@@ -376,8 +402,7 @@ function countRunningForegroundSubagents(
     const hasLaterRow = hasNewerSubstantiveRow(rows, index, rowRange.end);
     if (item?.kind === "tool" && item.event.agents) {
       recordSeenTool(seenRowAgentIds, msg, item.event.toolId);
-      const msgIdx = turnMessages?.indexById.get(msg.id) ?? -1;
-      const waitedOn = !hasLaterRow && !hasNewerSubstantiveMessage(allMessages, turnMessages?.range ?? null, msgIdx);
+      const waitedOn = !hasLaterRow && isNewestTurnMessage(rawTail, msg.id);
       for (const agent of item.event.agents.agents) {
         if (agent.id) seenRowAgentIds.add(agent.id);
         if (agent.callId) seenRowAgentIds.add(agent.callId);
@@ -390,28 +415,25 @@ function countRunningForegroundSubagents(
       recordSeenTool(seenRowAgentIds, msg);
       if (!isRowCallPending(rows[index])) continue;
       const key = msg.toolId ?? msg.id;
-      const msgIdx = turnMessages?.indexById.get(msg.id) ?? -1;
-      const waitedOn = !hasLaterRow && !hasNewerSubstantiveMessage(allMessages, turnMessages?.range ?? null, msgIdx);
+      const waitedOn = !hasLaterRow && isNewestTurnMessage(rawTail, msg.id);
       if (!waitedOn && (backgroundOwnsTool(msg, backgroundWorkItems) || bgSubagentIds.has(key) || bgSubagentIds.has(msg.id))) continue;
       activeKeys.add(key);
     }
   }
   if (activeKeys.size > 0) return activeKeys.size;
-  if (allMessages && turnMessages) {
-    for (let index = turnMessages.range.start; index < turnMessages.range.end; index += 1) {
-      const message = allMessages[index];
-      if (message.type !== "tool_call" || !isAgentOnlyTool(message)) continue;
-      if (seenRowAgentIds.has(message.id) || (message.toolId && seenRowAgentIds.has(message.toolId))) continue;
-      const inputAgentId = typeof (message.toolInput as Record<string, unknown> | undefined)?.agent_id === "string"
-        ? (message.toolInput as Record<string, unknown>).agent_id as string
-        : undefined;
-      if (inputAgentId && seenRowAgentIds.has(inputAgentId)) continue;
-      if (message.toolId && turnMessages.resultToolIds.has(message.toolId)) continue;
-      if (!isRawCallPending(message)) continue;
-      const key = message.toolId ?? message.id;
-      const waitedOn = !hasNewerSubstantiveMessage(allMessages, turnMessages.range, index);
-      if (!waitedOn && (backgroundOwnsTool(message, backgroundWorkItems) || bgSubagentIds.has(key) || bgSubagentIds.has(message.id))) continue;
-      activeKeys.add(key);
+  const tailMsg = rawTail && !rawTail.newestCallClosed ? rawTail.newestSubstantive : null;
+  if (
+    tailMsg
+    && tailMsg.type === "tool_call"
+    && isAgentOnlyTool(tailMsg)
+    && !seenRowAgentIds.has(tailMsg.id)
+    && !(tailMsg.toolId && seenRowAgentIds.has(tailMsg.toolId))
+  ) {
+    const inputAgentId = typeof (tailMsg.toolInput as Record<string, unknown> | undefined)?.agent_id === "string"
+      ? (tailMsg.toolInput as Record<string, unknown>).agent_id as string
+      : undefined;
+    if ((!inputAgentId || !seenRowAgentIds.has(inputAgentId)) && isRawAgentPending(tailMsg)) {
+      activeKeys.add(tailMsg.toolId ?? tailMsg.id);
     }
   }
   return activeKeys.size;
@@ -478,10 +500,10 @@ export function projectChatTurnTail(input: ChatTurnTailInput): ChatTurnTailCandi
   }
 
   const backgroundWorkItems = input.backgroundWorkItems ?? [];
-  const turnMessages = indexCurrentTurnMessages(allMessages, queuedRowIds);
+  const rawTail = inspectRawTurnTail(allMessages, queuedRowIds);
 
   // 3. Running foreground tool call (newest)
-  const runningCall = findRunningForegroundCall(rows, rowRange, allMessages, turnMessages, backgroundWorkItems);
+  const runningCall = findRunningForegroundCall(rows, rowRange, rawTail, backgroundWorkItems);
   if (runningCall) {
     const fullText = formatLiveTurnToolLabel(runningCall.message, { verbOnly: false, extraCount: runningCall.extraCount });
     const text = runningCall.atTail && !runningCall.buried
@@ -502,7 +524,7 @@ export function projectChatTurnTail(input: ChatTurnTailInput): ChatTurnTailCandi
   }
 
   // 4. Only sub-agent calls run
-  const subagents = countRunningForegroundSubagents(rows, rowRange, allMessages, turnMessages, backgroundWorkItems);
+  const subagents = countRunningForegroundSubagents(rows, rowRange, rawTail, backgroundWorkItems);
   if (subagents > 0) {
     const text = t("Waiting for sub-agents: {count}", { count: subagents }, "live");
     return { kind: "subagents", turnKey, text, fullText: text, shimmer: true, tone: "muted", startedAtMs, revealMessageId: null };

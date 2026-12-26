@@ -622,6 +622,167 @@ describe("chatTurnTailModel: pure projection table", () => {
     });
   });
 
+  it("treats raw unmounted tool and agent calls as over when their tool_flow ends after them", () => {
+    const flowCall: NormalizedChatMessage = {
+      id: "raw-flow-call",
+      type: "tool_call",
+      content: "",
+      sourceSessionId: "sess-1",
+      toolId: "raw-flow-call",
+      toolFlowId: "flow-1",
+      toolKind: "command",
+      toolInput: { command: "npm test" },
+    };
+    const flowEnd: NormalizedChatMessage = {
+      id: "flow-1:end",
+      type: "tool_flow",
+      content: "end",
+      sourceSessionId: "sess-1",
+      toolFlowId: "flow-1",
+    };
+
+    // Call outside projected rows whose flow ended must not come back as running
+    const afterFlowEnd = projectChatTurnTail({
+      activity: working(),
+      surfaceReady: true,
+      rows: asRows([userMsg("u1")]),
+      allMessages: [userMsg("u1"), flowCall, flowEnd],
+      runtimeState: loadedRuntime(1_000),
+    });
+    expect(afterFlowEnd?.kind).toBe("thinking");
+
+    // Same for an unmounted agent call whose flow ended
+    const flowAgent: NormalizedChatMessage = {
+      id: "raw-flow-agent",
+      type: "tool_call",
+      content: "",
+      sourceSessionId: "sess-1",
+      toolId: "raw-flow-agent",
+      toolFlowId: "flow-2",
+      toolKind: "agent",
+      toolName: "agent_activity",
+      toolInput: { agent_id: "w-1", agent_state: "running" },
+    };
+    const flow2End: NormalizedChatMessage = {
+      id: "flow-2:end",
+      type: "tool_flow",
+      content: "end",
+      sourceSessionId: "sess-1",
+      toolFlowId: "flow-2",
+    };
+    const afterAgentFlowEnd = projectChatTurnTail({
+      activity: working(),
+      surfaceReady: true,
+      rows: asRows([userMsg("u1")]),
+      allMessages: [userMsg("u1"), flowAgent, flow2End],
+      runtimeState: loadedRuntime(1_000),
+    });
+    expect(afterAgentFlowEnd?.kind).toBe("thinking");
+
+    // Without flow end, the unmounted call at the tail IS named (e.g. scrolled up on an older page)
+    const stillOpen = projectChatTurnTail({
+      activity: working(),
+      surfaceReady: true,
+      rows: asRows([userMsg("u1")]),
+      allMessages: [userMsg("u1"), flowCall],
+      runtimeState: loadedRuntime(1_000),
+    });
+    expect(stillOpen?.kind).toBe("tool");
+    expect(stillOpen?.text).toBe("Running tests");
+  });
+
+  it("never reads toolResult of settled calls during the raw allMessages tail scan", () => {
+    const withThrowingResult = (msg: NormalizedChatMessage): NormalizedChatMessage => {
+      Object.defineProperty(msg, "toolResult", {
+        enumerable: true,
+        get() {
+          throw new Error(`must not read toolResult of settled call ${msg.id}`);
+        },
+      });
+      return msg;
+    };
+
+    const earlierSettled = withThrowingResult({
+      id: "settled-early",
+      type: "tool_call",
+      content: "",
+      toolId: "settled-early",
+      toolKind: "edit",
+      toolStatus: "completed",
+      toolInput: { file_path: "src/huge.ts" },
+    });
+    const tailSettledCompleted = withThrowingResult({
+      id: "settled-tail-status",
+      type: "tool_call",
+      content: "",
+      toolId: "settled-tail-status",
+      toolKind: "edit",
+      toolStatus: "completed",
+      toolInput: { file_path: "src/huge.ts" },
+    });
+    const tailSettledNoError = withThrowingResult({
+      id: "settled-tail-error-false",
+      type: "tool_call",
+      content: "",
+      toolId: "settled-tail-error-false",
+      toolKind: "edit",
+      toolError: false,
+      toolInput: { file_path: "src/huge.ts" },
+    });
+    const tailEndedByFlow = withThrowingResult({
+      id: "settled-tail-flow",
+      type: "tool_call",
+      content: "",
+      sourceSessionId: "sess-1",
+      toolId: "settled-tail-flow",
+      toolFlowId: "flow-closed",
+      toolKind: "edit",
+      toolInput: { file_path: "src/huge.ts" },
+    });
+    const flowClosed: NormalizedChatMessage = {
+      id: "flow-closed:end",
+      type: "tool_flow",
+      content: "end",
+      sourceSessionId: "sess-1",
+      toolFlowId: "flow-closed",
+    };
+
+    // Earlier settled call behind a newer running call is never visited at all
+    const activeTail = toolMsg("live-read", { toolKind: "read", toolName: "Read", toolInput: { file_path: "a.ts" } });
+    expect(projectChatTurnTail({
+      activity: working(),
+      surfaceReady: true,
+      rows: asRows([userMsg("u1")]),
+      allMessages: [userMsg("u1"), earlierSettled, activeTail],
+      runtimeState: loadedRuntime(1_000),
+    })?.text).toBe("Reading a.ts");
+
+    // Settled calls at the tail (outside projected rows) decide status without touching toolResult
+    expect(projectChatTurnTail({
+      activity: working(),
+      surfaceReady: true,
+      rows: asRows([userMsg("u1")]),
+      allMessages: [userMsg("u1"), earlierSettled, tailSettledCompleted],
+      runtimeState: loadedRuntime(1_000),
+    })?.kind).toBe("thinking");
+
+    expect(projectChatTurnTail({
+      activity: working(),
+      surfaceReady: true,
+      rows: asRows([userMsg("u1")]),
+      allMessages: [userMsg("u1"), earlierSettled, tailSettledNoError],
+      runtimeState: loadedRuntime(1_000),
+    })?.kind).toBe("thinking");
+
+    expect(projectChatTurnTail({
+      activity: working(),
+      surfaceReady: true,
+      rows: asRows([userMsg("u1")]),
+      allMessages: [userMsg("u1"), earlierSettled, tailEndedByFlow, flowClosed],
+      runtimeState: loadedRuntime(1_000),
+    })?.kind).toBe("thinking");
+  });
+
   it("appends +N when multiple foreground calls run simultaneously", () => {
     const readA = toolMsg("r1", { toolKind: "read", toolName: "Read", toolInput: { file_path: "a.ts" } });
     const readB = toolMsg("r2", { toolKind: "read", toolName: "Read", toolInput: { file_path: "b.ts" } });
