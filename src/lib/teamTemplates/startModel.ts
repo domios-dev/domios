@@ -154,6 +154,12 @@ function durationMinutes(value: string): number | null {
 const durationUnit = (minutes: number) => minutes % 60 === 0 ? "h" : "min";
 const durationAmount = (minutes: number) => minutes % 60 === 0 ? minutes / 60 : minutes;
 
+function formatSchedulePart(minutes: number): string {
+  return durationUnit(minutes) === "h"
+    ? t("{value} h", { value: durationAmount(minutes) })
+    : t("{value} min", { value: minutes });
+}
+
 /**
  * Smallest first. Both ends in whole hours read "1 to 2 h"; a longest end in minutes keeps both in minutes ("60 to 90 min");
  * only a short start before whole hours mixes units ("45 min to 2 h").
@@ -163,9 +169,20 @@ function scheduleText(values: readonly string[]): string {
   if (minutes.some((value) => value === null)) return values.map((value) => value.trim()).join(" to ");
   const sorted = (minutes as number[]).sort((a, b) => a - b);
   const longest = sorted[sorted.length - 1];
-  if (sorted.every((value) => durationUnit(value) === "h")) return `${sorted.map(durationAmount).join(" to ")} h`;
-  if (durationUnit(longest) === "min") return t("{join} min", { join: sorted.join(" to ") });
-  return sorted.map((value) => `${durationAmount(value)} ${durationUnit(value)}`).join(" to ");
+  if (sorted.length === 1) return formatSchedulePart(sorted[0]);
+  if (sorted.length === 2) {
+    const [from, to] = sorted;
+    if (durationUnit(from) === "h" && durationUnit(to) === "h") {
+      return t("{from} to {to} h", { from: durationAmount(from), to: durationAmount(to) });
+    }
+    if (durationUnit(longest) === "min") {
+      return t("{from} to {to} min", { from, to });
+    }
+    return t("{from} to {to}", { from: formatSchedulePart(from), to: formatSchedulePart(to) });
+  }
+  if (sorted.every((value) => durationUnit(value) === "h")) return t("{join} h", { join: sorted.map(durationAmount).join(" – ") });
+  if (durationUnit(longest) === "min") return t("{join} min", { join: sorted.join(" – ") });
+  return sorted.map(formatSchedulePart).join(" – ");
 }
 
 export function roleTiming(start: RoleStart): string | null {

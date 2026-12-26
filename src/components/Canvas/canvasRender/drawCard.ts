@@ -59,7 +59,7 @@ function drawChips(ctx: CanvasRenderingContext2D, tags: CardTag[], x: number, y:
 
 // A clear expand affordance; avoid status-like wording such as "Open".
 function drawViewPill(ctx: CanvasRenderingContext2D, w: number, accent: string, p: CanvasPalette): HitRegion {
-  const label = t("View");
+  const label = t("View", undefined, "action");
   ctx.font = `600 11px ${FONT}`;
   const bw = ctx.measureText(label).width + 18;
   const bh = 19;

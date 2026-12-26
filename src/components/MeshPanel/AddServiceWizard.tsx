@@ -186,7 +186,7 @@ export function AddServiceWizard({ onClose, onCreated }: Props) {
                   disabled={!url.trim() || inspecting}
                   className="ct-bar-pill disabled:opacity-40"
                 >
-                  {inspecting ? "…" : t("Inspect")}
+                  {inspecting ? "…" : t("Inspect", undefined, "action")}
                 </button>
               </div>
               {inspectError != null && <InlineErrorNotice error={inspectError} operation={t("inspecting this service")} blocking />}

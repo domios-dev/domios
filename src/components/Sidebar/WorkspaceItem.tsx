@@ -282,6 +282,7 @@ function WorkspaceItemInner({
             { label: shellsError ? t("Retry shell detection") : t("Refresh shells"), disabled: shellsLoading, onClick: () => void refreshShells() },
           ],
         },
+        "data-testid": "workspace-new-terminal",
       },
     ];
     if (onOpenMap || onOpenAutomation) {
@@ -341,7 +342,8 @@ function WorkspaceItemInner({
         danger: true,
       });
     }
-    return workspace.cwd_missing ? items.filter((item) => "separator" in item || !["New session", "Quick spawn", "New terminal"].includes(item.label ?? "")) : items;
+    const launchTestIds = new Set(["workspace-new-session", "workspace-quick-spawn", "workspace-new-terminal"]);
+    return workspace.cwd_missing ? items.filter((item) => "separator" in item || !launchTestIds.has(item["data-testid"] ?? "")) : items;
   }, [readOnly, observedPeerId, observedAvailability, canCloseObservedWorkspace, readOnlyCloseDisabledReason, canClose, onNewTerminal, onNewSession, newSessionDisabled, onNewAgent, onOpenMap, onOpenAutomation, onClose, workspace.id, workspace.name, workspace.protected, workspace.cwd, workspace.cwd_missing, agentsConfig, providers, profiles, refreshShells, shellsLoading, shellsError, accounts.providers, accounts.choose]);
 
   return <>

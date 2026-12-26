@@ -29,17 +29,19 @@ export function ChecklistBlock({ checklistId, source, renderBlock }: { checklist
 function ChecklistCard({ checklist, host, source, renderBlock }: { checklist: ChecklistInfo; host: ChecklistBlockHost; source: string; renderBlock: RenderBlock }) {
   const progress = checklistProgress(checklist.items);
   const complete = progress.total > 0 && progress.done === progress.total;
+  const displayTitle = t(checklist.title);
   return (
     <ChatBlockFrame
       name="checklist"
       source={source}
-      title={checklist.title}
+      title={displayTitle}
+      askTitle={checklist.title}
       icon={<ProgressRing progress={progress} />}
       accent={complete ? TONE_COLOR.ok : undefined}
       status={{ label: checklistStatusLabel(progress), tone: complete ? "ok" : "accent" }}
       summary={complete ? t("Every step is done.") : progress.unknown > 0 ? t("Checking your setup…") : t("Steps tick themselves as you finish them.")}
       body={(
-        <ol className="m-0 grid list-none gap-0.5 p-0" aria-label={t("{title} steps", { title: checklist.title })}>
+        <ol className="m-0 grid list-none gap-0.5 p-0" aria-label={t("{title} steps", { title: displayTitle })}>
           {checklist.items.map((item) => (
             <ChecklistRow key={item.id} item={item} onOpen={() => host.open(checklist.id, item.id)} renderBlock={renderBlock} />
           ))}
@@ -68,9 +70,9 @@ function ChecklistRow({ item, onOpen, renderBlock }: { item: ChecklistItemInfo; 
         <div className="min-w-0 flex-1">
           <p className="m-0 text-[13px] leading-5" style={{ color: item.done === true ? "var(--ct-muted-fg)" : "var(--ct-fg)" }}>
             <span className="sr-only">{stateText}: </span>
-            {item.label}
+            {t(item.label)}
           </p>
-          {item.done !== true && <p className="m-0 text-xs leading-relaxed" style={{ color: "var(--ct-muted-fg)" }}>{item.hint}</p>}
+          {item.done !== true && <p className="m-0 text-xs leading-relaxed" style={{ color: "var(--ct-muted-fg)" }}>{t(item.hint)}</p>}
         </div>
         {item.done !== true && (
           <button
@@ -84,7 +86,7 @@ function ChecklistRow({ item, onOpen, renderBlock }: { item: ChecklistItemInfo; 
             className="ct-bar-pill shrink-0"
             style={{ height: 24 }}
           >
-            {action.label}
+            {t(action.label)}
           </button>
         )}
       </div>

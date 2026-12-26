@@ -53,6 +53,7 @@ export function GuideDirective({ sectionId }: { sectionId: string }) {
         name="guide"
         source={serializeDsBlock({ kind: "guide", section: sectionId })}
         title={destination?.title ?? t("Guide")}
+        askTitle={destination?.title ?? "Guide"}
         icon={<BookOpen size={18} aria-hidden="true" />}
         summary={notice ?? destination?.subtitle}
         actions={[{

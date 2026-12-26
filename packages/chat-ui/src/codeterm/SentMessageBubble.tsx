@@ -84,6 +84,9 @@ export function SentMessageBubble({ inv, result, resolveTabName, resolvePeerName
   const sentTitle = cardStatus === "error"
     ? (msg.mesh ? t("Not sent to {recipient} @ {mesh}", { recipient: msg.recipient, mesh: msg.mesh }) : t("Not sent to {recipient}", { recipient: msg.recipient }))
     : (msg.mesh ? t("Sent to {recipient} @ {mesh}", { recipient: msg.recipient, mesh: msg.mesh }) : t("Sent to {recipient}", { recipient: msg.recipient }));
+  const askSentTitle = cardStatus === "error"
+    ? (msg.mesh ? `Not sent to ${msg.recipient} @ ${msg.mesh}` : `Not sent to ${msg.recipient}`)
+    : (msg.mesh ? `Sent to ${msg.recipient} @ ${msg.mesh}` : `Sent to ${msg.recipient}`);
   return <InboundActivityCard
     testId="chat-sent-to-card"
     headerTestId="chat-sent-header"
@@ -91,6 +94,8 @@ export function SentMessageBubble({ inv, result, resolveTabName, resolvePeerName
     statusLabel={msg.status?.label ?? (cardStatus === "unresolved" ? t("unresolved") : undefined)}
     message={{ id: eventId ?? generatedId, type: "user", content: msg.body }}
     title={sentTitle}
+    askTitle={askSentTitle}
+    askKind="sent"
     subtitle={msg.recipientTitleResolved && msg.recipientId ? t("Tab ID {id}", { id: msg.recipientId }) : undefined}
     summary=""
     status={cardStatus}

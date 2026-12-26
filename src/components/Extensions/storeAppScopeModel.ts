@@ -66,7 +66,7 @@ export function generalStoreInstallTarget(
     key: "general",
     kind: "general",
     workspaceId: generalWs?.id ?? "general",
-    label: t("General"),
+    label: t("General", undefined, "workspace"),
   };
 }
 

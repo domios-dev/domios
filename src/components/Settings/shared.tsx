@@ -96,12 +96,14 @@ const PILL_TONES: Record<string, ChipVariant> = {
 export function SettingsPill({
   children,
   tone = "muted",
+  className,
 }: {
   children: ReactNode;
   tone?: keyof typeof PILL_TONES;
+  className?: string;
 }) {
   return (
-    <Chip variant={PILL_TONES[tone]} data-testid="settings-pill">{children}</Chip>
+    <Chip variant={PILL_TONES[tone]} className={className} data-testid="settings-pill">{children}</Chip>
   );
 }
 

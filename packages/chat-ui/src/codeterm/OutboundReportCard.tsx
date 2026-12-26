@@ -71,7 +71,10 @@ export function OutboundReportCard({ report, onFocusTab, onOpenPlan, resolvePlan
       expanded={expanded}
       onToggle={() => setExpanded((previous) => !previous)}
       title={taskReport ? t("Report to {recipient}", { recipient }) : t("Update to {recipient}", { recipient })}
+      askTitle={taskReport ? `Report to ${recipient}` : `Update to ${recipient}`}
       summary={report.task ?? t("status update")}
+      askSummary={report.task ?? "status update"}
+      askKind={taskReport ? "report" : "update"}
       presentationSummary={<ReportTaskSummary task={report.task} resolvePlanRef={resolvePlanRef} />}
       visual={{ glyph: Send, color: "var(--ct-magenta)", label: taskReport ? t("report") : t("update") }}
       chips={chips}

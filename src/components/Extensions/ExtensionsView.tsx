@@ -59,13 +59,17 @@ const SECTION_OPTIONS: readonly SegmentedOption<StoreSection>[] = [
   { value: "plugins", label: msg("Plugins") },
 ];
 
-const APPS_FILTERS: ReadonlyArray<{ key: AppsFilter; label: string }> = [
-  { key: "all", label: msg("All") },
-  { key: "running", label: msg("Running") },
-  { key: "general", label: msg("General") },
-  { key: "teams", label: msg("Teams") },
-  { key: "agents", label: msg("Agents") },
-];
+const APPS_FILTERS: readonly AppsFilter[] = ["all", "running", "general", "teams", "agents"];
+
+function appsFilterLabel(key: AppsFilter): string {
+  switch (key) {
+    case "all": return t("All");
+    case "running": return t("Running");
+    case "general": return t("General", undefined, "workspace");
+    case "teams": return t("Teams");
+    case "agents": return t("Agents");
+  }
+}
 
 const TEAMS_FILTERS: ReadonlyArray<{ key: TeamsFilter; label: string }> = [
   { key: "all", label: msg("All") },
@@ -666,21 +670,21 @@ export function ExtensionsView({
 
                   {section === "apps" && (
                     <div className="store-filter-row" role="tablist" aria-label="App filters">
-                      {APPS_FILTERS.map((item) => (
+                      {APPS_FILTERS.map((key) => (
                         <button
-                          key={item.key}
+                          key={key}
                           type="button"
                           role="tab"
                           className="store-filter-tab"
                           data-testid="store-apps-filter"
-                          data-app-filter={item.key}
-                          aria-selected={appsFilter === item.key}
+                          data-app-filter={key}
+                          aria-selected={appsFilter === key}
                           onClick={() => {
-                            setAppsFilter(item.key);
+                            setAppsFilter(key);
                             setSelectedAppId(null);
                           }}
                         >
-                          {t(item.label)}
+                          {appsFilterLabel(key)}
                         </button>
                       ))}
                     </div>

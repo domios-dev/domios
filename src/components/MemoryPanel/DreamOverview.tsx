@@ -14,7 +14,7 @@ export function DreamOverview({ nights, now }: { nights: DreamNight[]; now: numb
   ];
   return <section className="dream-card dream-overview" aria-label="Last 18 weeks">
     <div className="dream-heat-wrap"><div className="dream-row dream-small dream-muted dream-heat-heading"><span>Last 18 weeks</span><span className="dream-heat-description">· each square is a night</span><span className="dream-spacer" />
-      <span className="dream-row dream-heat-key">{t("Less")}{[0, 22, 42, 62, 85].map((value) => <i key={value} style={{ "--dream-strength": `${value}%` } as CSSProperties} />)}{t("More")}</span>
+      <span className="dream-row dream-heat-key">{t("Less")}{[0, 22, 42, 62, 85].map((value) => <i key={value} style={{ "--dream-strength": `${value}%` } as CSSProperties} />)}{t("More", undefined, "scale")}</span>
     </div>
     <div className="dream-heat" aria-label="Nightly activity">{cells.map((cell) => {
       const stopped = cell.nights.some((night) => night.state === "stopped");

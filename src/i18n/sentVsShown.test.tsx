@@ -1,10 +1,22 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { act } from "react";
+import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatBlockHostProvider, ChatBlockMessageProvider } from "@codeterm/chat-ui";
+import { messagesReplyLabel, parseDsCanvasFile, type NormalizedChatMessage, type ToolEvent } from "@codeterm/chat-core";
+import { GuideDirective } from "../../packages/chat-ui/src/GuideDirective";
+import { ChecklistBlock } from "../../packages/chat-ui/src/blocks/ChecklistBlock";
 import { ChoiceBlock } from "../../packages/chat-ui/src/blocks/ChoiceBlock";
+import { EntityCard } from "../../packages/chat-ui/src/blocks/EntityCard";
+import { CoordinationReportCard } from "../../packages/chat-ui/src/codeterm/CoordinationReportCard";
+import { InboundMessageCard } from "../../packages/chat-ui/src/codeterm/InboundMessageCard";
+import { InboundReportCard } from "../../packages/chat-ui/src/codeterm/InboundReportCard";
+import { OutboundReportCard } from "../../packages/chat-ui/src/codeterm/OutboundReportCard";
+import { SentMessageBubble } from "../../packages/chat-ui/src/codeterm/SentMessageBubble";
+import { recognize } from "../../packages/chat-ui/src/codeterm/recognize";
+import { TaskCard } from "../../packages/chat-ui/src/toolcard/TaskCard";
+import { ToolCardFrame } from "../../packages/chat-ui/src/toolcard/ToolCardFrame";
 import { AskButton, GuideAskProvider } from "../help/AskButton";
 import { composeSelectionAsk } from "../components/shared/SelectionAsk";
 import { ChatAskCard } from "../components/Notifications/ChatAskCard";
@@ -13,8 +25,14 @@ import { ComposerStopButton } from "../components/Terminal/ComposerStopButton";
 import { ComposerQueueTray } from "../components/Terminal/ComposerQueueTray";
 import { PromptSuggestionOverlay } from "../components/Terminal/PromptSuggestionOverlay";
 import { MEMORY_KIND_LABELS, memoryKindLabel } from "../components/MemoryPanel/MemoryListTab";
-import { hunkReference } from "../components/Terminal/changesViewModel";
+import { diffCapsuleLabel, hunkReference } from "../components/Terminal/changesViewModel";
+import { composerInsertionStore } from "../components/Terminal/composerInsertion";
+import { inlineReplyText, replyMarker } from "../components/Terminal/composerReply";
 import { clipboardFileName } from "../components/Terminal/composerTransferModel";
+import { mapSaveBridgePayload } from "../components/Terminal/liveTranscriptBridge";
+import { askAboutMessages } from "../components/Terminal/useChatMessageSelection";
+import { checklistInfo, GETTING_STARTED } from "../lib/chatBlocks/checklists";
+import { entityCardState, type EntitySnapshot } from "../lib/chatBlocks/entityCardState";
 import type { TransientChatMount } from "../components/Terminal/transientTabChat";
 import type { Notification } from "../lib/types";
 import { DEFAULT_LOCALE, setLocaleRuntime, t, type LocaleDictionary } from "./index";
@@ -273,5 +291,182 @@ describe("Property 2 & 3: shown UI translates in Russian while user data and sen
 
     const pasted = new File(["hello"], "", { type: "text/plain" });
     expect(clipboardFileName(pasted)).toBe("Pasted text.txt");
+  });
+
+  it("attachment labels, reply markers, Memory fallback titles, and canvas file errors stay English in Russian mode", () => {
+    composerInsertionStore.clear();
+    askAboutMessages("tab-1", [{ id: "m1", role: "assistant", author: "Fermi", time: "14:05", source: "Hello" }]);
+    const [capsule] = composerInsertionStore.take("tab-1");
+    expect(capsule?.label).toBe("msg · Fermi 14:05");
+    expect(/[А-Яа-яЁё]/.test(capsule?.label ?? "")).toBe(false);
+
+    const diffLabel = diffCapsuleLabel("src/App.tsx", { additions: 12, deletions: 3 });
+    expect(diffLabel).toBe("diff · App.tsx +12 −3");
+    expect(/[А-Яа-яЁё]/.test(diffLabel)).toBe(false);
+
+    const replyLabel = messagesReplyLabel([
+      { id: "m1", role: "assistant", author: "Fermi", source: "One" },
+      { id: "m2", role: "assistant", author: "Fermi", source: "Two" },
+    ]);
+    expect(replyLabel).toBe("2 messages");
+    const marker = replyMarker({ path: "/tmp/q.md", ref: "m1", label: replyLabel, excerpt: "One" });
+    expect(marker).toContain('label="2 messages"');
+    expect(/[А-Яа-яЁё]/.test(marker)).toBe(false);
+    const inline = inlineReplyText({ path: "/tmp/q.md", ref: "m1", label: replyLabel, excerpt: "One" });
+    expect(inline).toBe("2 messages:\n> One");
+
+    const saved = mapSaveBridgePayload({ text: "Selected snippet" });
+    expect(saved?.title).toBe("Live Transcript selection");
+    expect(/[А-Яа-яЁё]/.test(saved?.title ?? "")).toBe(false);
+
+    const badRegion = parseDsCanvasFile(JSON.stringify({ format: "domios.canvas/2", regions: [123], items: [] }));
+    const badItem = parseDsCanvasFile(JSON.stringify({ format: "domios.canvas/2", items: [123] }));
+    const badView = parseDsCanvasFile(JSON.stringify({ format: "domios.canvas/2", items: [], views: [123] }));
+    expect(badRegion.ok ? "" : badRegion.reason).toBe("Region 1 is not an object.");
+    expect(badItem.ok ? "" : badItem.reason).toBe("Item 1 is not an object.");
+    expect(badView.ok ? "" : badView.reason).toBe("View 1 is not an object.");
+  });
+
+  it("all askAbout callers show Russian chrome while sending strictly English title and text", () => {
+    const sent: Array<{ title: string; text: string }> = [];
+    const checklistData = checklistInfo(GETTING_STARTED, {
+      agentSpawned: false,
+      phoneConnected: false,
+      pluginInstalled: false,
+      blueprintCreated: false,
+      memorySaved: false,
+    });
+    const checklistState = { kind: "ready" as const, checklist: checklistData };
+    const openChoiceState = { reply: null };
+    const entitySnapshot: EntitySnapshot = {
+      tabs: {},
+      teams: [{ id: "tm-1", name: "", workspace_id: "ws-1", lifecycle: "active", created_at: 0 } as EntitySnapshot["teams"][number]],
+      workspaces: [{ id: "ws-1", name: "   ", cwd: "/tmp/ws", tabs: [] } as unknown as EntitySnapshot["workspaces"][number]],
+      plans: [],
+      planIndex: [],
+      plansLoaded: true,
+      apps: { active: [], saved: [], loaded: true },
+      providerName: () => null,
+    };
+    const teamEntityState = entityCardState({ kind: "team", id: "tm-1" }, entitySnapshot);
+    const workspaceEntityState = entityCardState({ kind: "workspace", id: "ws-1" }, entitySnapshot);
+    const hostValue = {
+      askAbout: (item: { title: string; text: string }) => { sent.push(item); },
+      renderMenu: ({ items }: { items: readonly { label: string; onSelect: () => void }[] }) => (
+        <>
+          {items.map((item) => (
+            <button key={item.label} type="button" data-test-menu={item.label} onClick={item.onSelect}>
+              {item.label}
+            </button>
+          ))}
+        </>
+      ),
+      choice: {
+        binding: { read: () => openChoiceState, subscribe: () => () => {}, refresh: () => {} },
+        choose: async () => true,
+      },
+      checklists: {
+        binding: { read: () => checklistState, subscribe: () => () => {}, refresh: () => {} },
+        open: () => {},
+      },
+      entities: {
+        binding: {
+          read: (key: string) => (key.startsWith("team:") ? teamEntityState : workspaceEntityState),
+          subscribe: () => () => {},
+          refresh: () => {},
+        },
+        open: () => {},
+        openMember: () => {},
+      },
+    };
+    const msg = (id: string, content: string): NormalizedChatMessage => ({ id, type: "user", content });
+    const toolEvent = (kind: ToolEvent["kind"], summary: string, command?: string): ToolEvent => ({
+      id: `t-${kind}-${command ?? "plain"}`,
+      phase: "result",
+      status: "success",
+      kind,
+      summary,
+      result: "ok",
+      message: { id: `m-${kind}-${command ?? "plain"}`, type: "tool_call", content: "", ...(command ? { toolInput: { command } } : {}) },
+    });
+    const sendInv = recognize('domios send "hello" --tab worker-1')!;
+    const askLabel = t("Ask about this");
+
+    const cases: Array<{ name: string; node: ReactNode; expectRussianUi: boolean }> = [
+      { name: "GuideDirective", node: <GuideDirective sectionId="phone" />, expectRussianUi: true },
+      { name: "ChoiceBlock", node: <ChatBlockMessageProvider messageId="m-choice"><ChoiceBlock options={["Yes"]} source="<ds-choice />" /></ChatBlockMessageProvider>, expectRussianUi: true },
+      { name: "ChecklistBlock", node: <ChecklistBlock checklistId="getting-started" source='<ds-checklist id="getting-started" />' renderBlock={() => null} />, expectRussianUi: true },
+      {
+        name: "CoordinationReportCard",
+        node: <CoordinationReportCard descriptor={{ event: "task_failed", state: "blocked", task: "task_1", diagnostics: "trace" }} message={msg("m-coord", "diag body")} sender="Worker" expanded={false} onToggle={() => {}} />,
+        expectRussianUi: true,
+      },
+      {
+        name: "InboundReportCard",
+        node: <InboundReportCard message={msg("m-inrep", "task: task_1\nstatus: done\n\nAll good")} sender="Worker" expanded={false} onToggle={() => {}} />,
+        expectRussianUi: true,
+      },
+      {
+        name: "InboundMessageCard",
+        node: <InboundMessageCard message={msg("m-inmsg", "Ping from worker")} sender="Worker" expanded={false} onToggle={() => {}} />,
+        expectRussianUi: true,
+      },
+      {
+        name: "OutboundReportCard",
+        node: <OutboundReportCard report={{ reportId: "r-1", recipient: "Elgar", task: null, status: "progress", sha: null, message: "Halfway done", taskOutcome: null }} />,
+        expectRussianUi: true,
+      },
+      {
+        name: "SentMessageBubble",
+        node: <SentMessageBubble inv={sendInv} result={JSON.stringify({ ok: true })} activityStatus="success" />,
+        expectRussianUi: true,
+      },
+      {
+        name: "ToolCardFrame",
+        node: <ToolCardFrame event={toolEvent("read", "src/app.ts")} expanded={false} onToggle={() => {}}><span /></ToolCardFrame>,
+        expectRussianUi: true,
+      },
+      {
+        name: "TaskCard",
+        node: <TaskCard event={toolEvent("task", "Build module")} expanded={false} onToggle={() => {}} />,
+        expectRussianUi: true,
+      },
+      {
+        name: "ToolCardFrame (actionVisual: domios mem list)",
+        node: <ToolCardFrame event={toolEvent("command", "domios mem list", "domios mem list")} expanded={false} onToggle={() => {}}><span /></ToolCardFrame>,
+        expectRussianUi: true,
+      },
+      {
+        name: "ToolCardFrame (actionVisual: domios --help)",
+        node: <ToolCardFrame event={toolEvent("command", "domios --help", "domios --help")} expanded={false} onToggle={() => {}}><span /></ToolCardFrame>,
+        expectRussianUi: true,
+      },
+      {
+        name: "EntityCard (unnamed team)",
+        node: <EntityCard entity={{ kind: "team", id: "tm-1" }} source='<ds-team id="tm-1" />' />,
+        expectRussianUi: true,
+      },
+      {
+        name: "EntityCard (unnamed workspace)",
+        node: <EntityCard entity={{ kind: "workspace", id: "ws-1" }} source='<ds-workspace id="ws-1" />' />,
+        expectRussianUi: true,
+      },
+    ];
+
+    for (const entry of cases) {
+      sent.length = 0;
+      act(() => {
+        root.render(<ChatBlockHostProvider value={hostValue}>{entry.node}</ChatBlockHostProvider>);
+      });
+      if (entry.expectRussianUi) {
+        expect(/[А-Яа-яЁё]/.test(container.textContent ?? ""), `${entry.name} should render Russian UI`).toBe(true);
+      }
+      const askBtn = container.querySelector<HTMLButtonElement>(`button[data-test-menu="${askLabel}"]`);
+      expect(askBtn, `${entry.name} should expose Ask about this`).not.toBeNull();
+      act(() => { askBtn!.click(); });
+      expect(sent, `${entry.name} should call askAbout`).toHaveLength(1);
+      expect(/[А-Яа-яЁё]/.test(sent[0].title), `${entry.name} askAbout title leaked Russian: ${sent[0].title}`).toBe(false);
+      expect(/[А-Яа-яЁё]/.test(sent[0].text), `${entry.name} askAbout text leaked Russian: ${sent[0].text}`).toBe(false);
+    }
   });
 });

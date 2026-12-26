@@ -105,7 +105,7 @@ export function TemplateBrings({ payload, optOut, onToggle, collapsible = true, 
                           {script ? <>{t("Runs")} <span className="font-mono">{script}</span></> : t("Runs scripts")}
                         </span>
                         {!isApp && item.script_path && template && <button type="button" className="shrink-0 text-[var(--ct-accent)] hover:underline"
-                          aria-label={t("View {path}", { path: item.script_path })} onClick={() => setViewing(item.script_path ?? null)}>View</button>}
+                          aria-label={t("View {path}", { path: item.script_path })} onClick={() => setViewing(item.script_path ?? null)}>{t("View", undefined, "action")}</button>}
                       </div>
                     )}
                   </div>

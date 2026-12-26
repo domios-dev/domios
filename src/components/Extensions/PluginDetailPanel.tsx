@@ -256,10 +256,10 @@ export function PluginDetailPanel({
 
       {!embedded && (
         <section
-          aria-label="About"
+          aria-label={t("About", undefined, "plugin")}
           className="ct-card ct-card--static p-4"
         >
-          <GroupLabel>About</GroupLabel>
+          <GroupLabel>{t("About", undefined, "plugin")}</GroupLabel>
           {entry.readmeMarkdown ? (
             <MarkdownDescription markdown={entry.readmeMarkdown} />
           ) : entry.description ? (

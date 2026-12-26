@@ -533,7 +533,7 @@ export function resolveWorkspaceAppAskTarget(
   return {
     status: "unowned",
     generalFallback: general
-      ? makeTarget(general.id, general.title || "General", "general_fallback", peerId)
+      ? makeTarget(general.id, general.title || t("General", undefined, "agent"), "general_fallback", peerId)
       : null,
   };
 }

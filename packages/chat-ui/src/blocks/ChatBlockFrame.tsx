@@ -40,6 +40,7 @@ export interface ChatBlockFrameProps {
   details?: React.ReactNode;
   actions?: readonly ChatBlockAction[];
   fullPage?: { label: string; open(): void };
+  askTitle?: string;
   askText?: string;
   muted?: boolean;
   /** False for one-shot blocks whose state belongs to their message, such as a choice. */
@@ -62,7 +63,7 @@ export const BLOCK_INPUT = "ct-field";
 
 /** The shared chrome every chat block renders in: header, inline body, expandable details, actions and extras. */
 export function ChatBlockFrame({
-  name, source, title, icon, accent, status, summary, body, details, actions = [], fullPage, askText, muted = false, pinnable = true,
+  name, source, title, icon, accent, status, summary, body, details, actions = [], fullPage, askTitle, askText, muted = false, pinnable = true,
 }: ChatBlockFrameProps) {
   const host = useChatBlockHost();
   const pinned = useLiveBinding(host.pinned, source, false);
@@ -118,7 +119,7 @@ export function ChatBlockFrame({
           {summary && <div className="ct-card__meta mt-0.5 leading-relaxed">{summary}</div>}
         </div>
         {opener}
-        <BlockMenu source={source} title={title} askText={askText} pinned={pinned} pinnable={pinnable} leading={readerItems} />
+        <BlockMenu source={source} title={title} askTitle={askTitle} askText={askText} pinned={pinned} pinnable={pinnable} leading={readerItems} />
       </header>
 
       {body && <div data-testid="chat-block-body" className="ct-card__body" style={hasFooter ? { paddingBottom: 0 } : undefined}>{body}</div>}
@@ -195,16 +196,17 @@ export function BlockButton({ primary = false, children, className = "", ...prop
   );
 }
 
-function BlockMenu({ source, title, askText, pinned, pinnable, leading }: { source: string; title: string; askText?: string; pinned: boolean; pinnable: boolean; leading: readonly ChatCardMenuItem[] }) {
+function BlockMenu({ source, title, askTitle, askText, pinned, pinnable, leading }: { source: string; title: string; askTitle?: string; askText?: string; pinned: boolean; pinnable: boolean; leading: readonly ChatCardMenuItem[] }) {
   const host = useChatBlockHost();
   const items: ChatCardMenuItem[] = [...leading];
   if (host.askAbout) {
     const askAbout = host.askAbout;
+    const outboundTitle = askTitle ?? title;
     items.push({
       label: t("Ask about this"),
       icon: <MessageSquarePlus size={14} aria-hidden="true" />,
       testId: "chat-block-ask",
-      onSelect: () => askAbout({ title, text: askText ?? `About ${title} (\`${source}\`)` }),
+      onSelect: () => askAbout({ title: outboundTitle, text: askText ?? `About ${outboundTitle} (\`${source}\`)` }),
     });
   }
   if (host.pin && pinnable) {

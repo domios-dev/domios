@@ -525,7 +525,8 @@ export function mapSaveBridgePayload(
   const payload = asPayloadObject(rawPayload);
   const text = typeof payload.text === "string" ? payload.text : "";
   if (!text) return null;
-  const title = nonEmptyString(payload.title) ?? t("Live Transcript selection");
+  // i18n-ignore: fallback Memory title read by agents
+  const title = nonEmptyString(payload.title) ?? "Live Transcript selection";
   return { title, text };
 }
 

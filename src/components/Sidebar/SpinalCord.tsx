@@ -63,12 +63,12 @@ function Vertebrae({ className }: { className?: string }) {
   );
 }
 
-const AGENTS = [msg("General"), msg("Team"), msg("Workers")] as const;
 const SENSES = [msg("Memory"), msg("Blueprints"), msg("Heartbeats")] as const;
 const ROWS = [22, 70, 118] as const;
 const BONES = [10, 32, 54, 76, 98, 120] as const;
 
 function SpinalGraphic() {
+  const agents = [t("General", undefined, "agent"), t("Team"), t("Workers")];
   return (
     <svg className="ct-spinal-graphic" viewBox="0 0 280 152" role="img" aria-label="Signals from your agents travel along the spinal cord to memory, Blueprints and team heartbeats">
       {ROWS.map((y, index) => {
@@ -82,7 +82,7 @@ function SpinalGraphic() {
             <path className="ct-spinal-graphic__line" d={outbound} />
             <path className="ct-spinal-graphic__pulse ct-spinal-graphic__pulse--out" style={{ animationDelay: `${0.8 + index * 0.35}s` }} d={outbound} />
             <circle className="ct-spinal-graphic__node" cx="44" cy={y} r="13" />
-            <text className="ct-spinal-graphic__label" x="44" y={y + 25}>{t(AGENTS[index])}</text>
+            <text className="ct-spinal-graphic__label" x="44" y={y + 25}>{agents[index]}</text>
             <circle className="ct-spinal-graphic__node ct-spinal-graphic__node--sense" cx="236" cy={y} r="13" />
             <text className="ct-spinal-graphic__label" x="236" y={y + 25}>{t(SENSES[index])}</text>
           </g>

@@ -29,6 +29,8 @@ import { CronRunHistory } from "../components/MeshPanel/CronDrawerSection/CronRu
 import { paneStateModel } from "../components/shared/paneStateModel";
 import { modelDefaultRows } from "../components/Settings/modelDefaultsModel";
 import { ProviderCard } from "../components/AgentPicker/ProviderCard";
+import { limitHeadline, lockedView } from "../components/billing/freeLimitModel";
+import { roleTiming } from "../lib/teamTemplates/startModel";
 import { t } from "./index";
 import { cronBlockInfo } from "../lib/chatBlocks/jobBlockState";
 import { cloudHoursStatusKind } from "../lib/cloudMachines/usageModel";
@@ -408,5 +410,50 @@ describe("Russian-active behavior invariants (no translated strings treated as E
     const badgeEl = container.querySelector(".agent-provider-card-badge")?.textContent ?? "";
     expect(/[А-Яа-яЁё]/.test(badgeEl)).toBe(true);
     expect(badgeEl).not.toBe("free tokens");
+  });
+
+  it("compared-in-code operations, billing limits, schedule ranges, and context splits work in Russian", () => {
+    // Raw English operation strings still match describeError branches in Russian mode
+    const sleepConflict = describeError({ code: "lifecycle_conflict" }, { operation: "putting this tab to sleep" });
+    expect(sleepConflict.genericFallback).toBeUndefined();
+    expect(/[А-Яа-яЁё]/.test(sleepConflict.title)).toBe(true);
+
+    const switchErr = describeError("provider_switch_unavailable: Provider not installed: opaque", { operation: "switching providers" });
+    expect(switchErr.genericFallback).toBeUndefined();
+
+    // Billing limit headline and lockedView have no leftover English nouns in Russian
+    const tabsLimit = limitHeadline("agent.tabs", 5);
+    expect(/[А-Яа-яЁё]/.test(tabsLimit)).toBe(true);
+    expect(tabsLimit).not.toContain("tabs running at once");
+    for (const key of ["workspaces", "teams", "agent.tabs"] as const) {
+      const view = lockedView(key, { locked: true });
+      expect(view.locked).toBe(true);
+      if (view.locked) {
+        expect(/[А-Яа-яЁё]/.test(view.label)).toBe(true);
+        expect(view.label).not.toMatch(/\b(Workspace|Team|Tab)\b/);
+      }
+    }
+
+    // Team template schedule ranges translate cleanly without English "to" / "min" / "h"
+    const rangeMin = roleTiming({ schedule: "5m..15m" });
+    expect(rangeMin).toContain("от 5 до 15 мин");
+    expect(rangeMin).not.toMatch(/\bto\b|\bmin\b/);
+    const rangeMixed = roleTiming({ schedule: "45m..2h" });
+    expect(rangeMixed).not.toMatch(/\bto\b|\bmin\b|\bh\b/);
+
+    // Context splits resolve to distinct senses in Russian
+    expect(t("General")).toBe("Общие");
+    expect(t("General", undefined, "agent")).toBe("Главный агент");
+    expect(t("General", undefined, "workspace")).toBe("Главное пространство");
+    expect(t("View")).toBe("Вид");
+    expect(t("View", undefined, "action")).toBe("Открыть");
+    expect(t("About")).toBe("О программе");
+    expect(t("About", undefined, "plugin")).toBe("О плагине");
+    expect(t("Previous plans")).toBe("Предыдущие планы");
+    expect(t("Previous plans", undefined, "billing")).toBe("Предыдущие тарифы");
+    expect(t("More")).toBe("Ещё");
+    expect(t("More", undefined, "scale")).toBe("Больше");
+    expect(t("Inspect")).toBe("Просмотр");
+    expect(t("Inspect", undefined, "action")).toBe("Проверить");
   });
 });

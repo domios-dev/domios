@@ -522,7 +522,7 @@ export function StoreAppsTab({
   );
 
   const importScopeOptions: ImportScopeOption[] = useMemo(() => {
-    const options: ImportScopeOption[] = [{ value: "general", label: t("General") }];
+    const options: ImportScopeOption[] = [{ value: "general", label: t("General", undefined, "workspace") }];
     for (const team of mux.teams) {
       options.push({
         value: `team:${team.id}`,

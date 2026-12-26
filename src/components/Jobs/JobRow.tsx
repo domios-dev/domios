@@ -41,13 +41,17 @@ export function JobRow({ jobKey: key, icon, name, meta, idHint, type, tone, stat
   return <li className="min-w-0">
     <div className={`${AUTOMATION_ROW} relative`} style={{ "--ct-card-tone": AUTOMATION_TONE[tone] } as CSSProperties}>
       <button type="button" data-job-key={key} aria-label={`${name}, ${type}, ${state}`} title={idHint} className={JOB_OPEN} onClick={onOpen}>
-        <span className="ct-card__icon" title={type}>{icon}</span>
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-[length:var(--ct-font-size-sm)] font-medium">{name}</span>
-          <span className="block truncate text-xs text-[var(--ct-muted-fg)]">{meta}</span>
+        <span className="ct-card__icon max-[479px]:mt-0.5 max-[479px]:self-start" title={type}>{icon}</span>
+        <span className="flex min-w-0 flex-1 flex-col gap-1 min-[480px]:flex-row min-[480px]:items-center min-[480px]:gap-3">
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-[length:var(--ct-font-size-sm)] font-medium">{name}</span>
+            <span className="block text-xs text-[var(--ct-muted-fg)] max-[479px]:line-clamp-2 min-[480px]:truncate">{meta}</span>
+          </span>
+          <span className="flex shrink-0 flex-wrap items-center gap-2 min-[480px]:gap-3">
+            {teamName && <span className="rounded-full border border-[var(--ct-border)] px-2 py-0.5 text-xs text-[var(--ct-muted-fg)]">{teamName}</span>}
+            <span className="flex shrink-0 items-center gap-1.5 text-xs text-[var(--ct-muted-fg)]"><BlueprintPlanLock reason={heldReason} /><span className={`h-1.5 w-1.5 rounded-full ${stateTone(state)}`} aria-hidden="true" />{state}</span>
+          </span>
         </span>
-        {teamName && <span className="rounded-full border border-[var(--ct-border)] px-2 py-0.5 text-xs text-[var(--ct-muted-fg)]">{teamName}</span>}
-        <span className="flex shrink-0 items-center gap-1.5 text-xs text-[var(--ct-muted-fg)]"><BlueprintPlanLock reason={heldReason} /><span className={`h-1.5 w-1.5 rounded-full ${stateTone(state)}`} aria-hidden="true" />{state}</span>
       </button>
       {actionItems.length > 0 ? <DropdownMenu
         menuLabel={actionsLabel}

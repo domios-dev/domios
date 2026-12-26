@@ -1,4 +1,4 @@
-import { toolCommand, type ToolEvent, t, msg } from "@codeterm/chat-core";
+import { toolCommand, type ToolEvent, msg } from "@codeterm/chat-core";
 import type { CodetermInvocation } from "../codeterm/recognize";
 import { commandShape } from "../codeterm/commandShape";
 import { isHelp } from "../codeterm/templates";
@@ -56,26 +56,26 @@ export function actionVisual(invocation: CodetermInvocation): ToolKindVisual {
   const { path } = invocation;
   const command = path.join(" ");
   if (isHelp(invocation)) {
-    return { glyph: BookOpen, color: toolTones.muted, label: t("help") };
+    return { glyph: BookOpen, color: toolTones.muted, label: msg("help") };
   }
   if (command === "send" && typeof invocation.flags.mesh === "string") {
-    return { glyph: RadioTower, color: toolTones.info, label: t("mesh send") };
+    return { glyph: RadioTower, color: toolTones.info, label: msg("mesh send") };
   }
   if (ACTION_VISUALS[command]) return ACTION_VISUALS[command];
   const family = path[0];
-  if (family === "notify") return { glyph: Bell, color: toolTones.info, label: t("notify") };
-  if (family === "send") return { glyph: Send, color: toolTones.info, label: t("send") };
-  if (family === "plan") return { glyph: Map, color: toolTones.info, label: t("plan") };
-  if (family === "spec") return { glyph: FileText, color: toolTones.info, label: t("spec") };
-  if (family === "agent") return { glyph: Bot, color: toolTones.info, label: t("agent") };
-  if (family === "mem") return { glyph: Brain, color: toolTones.warning, label: t("mem") };
-  if (family === "mesh") return { glyph: Network, color: toolTones.info, label: t("mesh") };
+  if (family === "notify") return { glyph: Bell, color: toolTones.info, label: msg("notify") };
+  if (family === "send") return { glyph: Send, color: toolTones.info, label: msg("send") };
+  if (family === "plan") return { glyph: Map, color: toolTones.info, label: msg("plan") };
+  if (family === "spec") return { glyph: FileText, color: toolTones.info, label: msg("spec") };
+  if (family === "agent") return { glyph: Bot, color: toolTones.info, label: msg("agent") };
+  if (family === "mem") return { glyph: Brain, color: toolTones.warning, label: msg("mem") };
+  if (family === "mesh") return { glyph: Network, color: toolTones.info, label: msg("mesh") };
   if (family === "tab") return { glyph: Grid3X3, color: toolTones.info, label: path.join(" ") };
-  if (family === "workspace") return { glyph: Grid3X3, color: toolTones.muted, label: t("workspace") };
+  if (family === "workspace") return { glyph: Grid3X3, color: toolTones.muted, label: msg("workspace") };
   if (family === "cron" || family === "keepawake") return { glyph: Clock3, color: toolTones.info, label: family };
-  if (family === "docs") return { glyph: BookOpen, color: toolTones.muted, label: t("docs") };
-  if (family === "plugin") return { glyph: Puzzle, color: toolTones.warning, label: t("plugin") };
-  return { glyph: Terminal, color: toolTones.info, label: t("codeterm") };
+  if (family === "docs") return { glyph: BookOpen, color: toolTones.muted, label: msg("docs") };
+  if (family === "plugin") return { glyph: Puzzle, color: toolTones.warning, label: msg("plugin") };
+  return { glyph: Terminal, color: toolTones.info, label: msg("codeterm") };
 }
 
 export const toolOutcomeVisual: Record<ToolEvent["status"], ToolKindVisual> = {

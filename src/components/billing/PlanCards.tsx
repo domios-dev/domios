@@ -240,7 +240,7 @@ export function PlanCards({ currentPlan = null, subscribedPlan = null, subscript
           ))}
         </div>
         {row.edges.previous && <div className="ct-plan-row-edge ct-plan-row-edge-start">
-          <Button size="sm" variant="outline" aria-label="Previous plans" onClick={() => row.move(-1)}><ChevronLeft size={16} aria-hidden="true" /></Button>
+          <Button size="sm" variant="outline" aria-label={t("Previous plans", undefined, "billing")} onClick={() => row.move(-1)}><ChevronLeft size={16} aria-hidden="true" /></Button>
         </div>}
         {row.edges.next && <div className="ct-plan-row-edge ct-plan-row-edge-end">
           <Button size="sm" variant="outline" aria-label="Next plans" onClick={() => row.move(1)}><ChevronRight size={16} aria-hidden="true" /></Button>

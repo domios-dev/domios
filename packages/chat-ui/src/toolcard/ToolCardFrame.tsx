@@ -43,6 +43,7 @@ interface ToolCardFrameProps {
   action?: ReactNode;
   variant?: "smart" | "codeterm";
   visualOverride?: ToolKindVisual;
+  askLabel?: string;
   disclosureLabel?: string;
   disclosureToggleLabel?: { expanded: string; collapsed: string };
   /** Overflow items in place of the tool defaults (copy command, copy output, ask). */
@@ -64,7 +65,8 @@ function toolMenuItems(event: ToolEvent, label: string, host: ChatBlockHost): Ch
   if (host.askAbout) {
     const askAbout = host.askAbout;
     const summary = plainSummary(event);
-    const title = [label, summary].filter(Boolean).join(" ") || t("Tool call");
+    // i18n-ignore: askAbout title sent to agent
+    const title = [label, summary].filter(Boolean).join(" ") || "Tool call";
     const text = [
       `About this ${label || "tool"} call: ${summary}`,
       command && command !== summary ? `Command:\n${askExcerpt(command)}` : "",
@@ -91,7 +93,7 @@ function shortLocationLabel(path: string, line?: number): string {
   return line !== undefined ? `${base}:${line}` : base;
 }
 
-export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onToggle, children, primaryContent, title, subtitle, summary, metric, chips, tail, action, variant = "smart", visualOverride, disclosureLabel, disclosureToggleLabel, menu, minHeight, communication = false, showTechnicalDetails = true, headerTestId, statusTestId = "toolcard-status", statusLabel, statusSlot, expandable = true }: ToolCardFrameProps) {
+export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onToggle, children, primaryContent, title, subtitle, summary, metric, chips, tail, action, variant = "smart", visualOverride, askLabel, disclosureLabel, disclosureToggleLabel, menu, minHeight, communication = false, showTechnicalDetails = true, headerTestId, statusTestId = "toolcard-status", statusLabel, statusSlot, expandable = true }: ToolCardFrameProps) {
   const host = useChatBlockHost();
   const compact = useCompactToolRow();
   const [technicalOpen, setTechnicalOpen] = usePersistedRowUiState<boolean>("tool:technical", false);
@@ -149,7 +151,7 @@ export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onTo
   const cardDisclosureLabel = communication && disclosureToggleLabel
     ? open ? disclosureToggleLabel.expanded : disclosureToggleLabel.collapsed
     : open ? t("Collapse card") : t("Expand card");
-  const baseMenu = menu ?? toolMenuItems(event, labelText, host);
+  const baseMenu = menu ?? toolMenuItems(event, askLabel ?? visual.label, host);
   const menuItems: readonly ChatCardMenuItem[] = showTechnicalDetails ? [...baseMenu, {
     label: t("Details"),
     kind: "details",

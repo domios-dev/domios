@@ -64,11 +64,13 @@ function ReadyEntityCard({ entity, info, host, entityKey: key, source }: { entit
   }));
   const machine = info.machine ?? entity.peer;
   const summary = entitySummary(info.members, machine);
+  const outboundTitle = info.askTitle ?? info.title;
   return (
     <ChatBlockFrame
       name={`entity-${entity.kind}`}
       source={source}
       title={info.title}
+      askTitle={outboundTitle}
       icon={<Icon size={14} aria-hidden="true" />}
       status={entityStatus(info.state)}
       summary={summary}
@@ -81,7 +83,7 @@ function ReadyEntityCard({ entity, info, host, entityKey: key, source }: { entit
       )}
       actions={actions}
       // i18n-ignore: askText is sent to an agent and must stay English
-      askText={`About the ${ENTITY_LABEL[entity.kind].toLowerCase()} ${info.title} (\`${source}\`): `}
+      askText={`About the ${ENTITY_LABEL[entity.kind].toLowerCase()} ${outboundTitle} (\`${source}\`): `}
       muted={entityMuted(info.state)}
       pinnable={false}
     />

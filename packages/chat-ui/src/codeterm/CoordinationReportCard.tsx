@@ -43,6 +43,8 @@ export function CoordinationReportCard({ descriptor, message, sender, expanded, 
       expanded={expanded}
       onToggle={onToggle}
       title={t("Report from {communicationEndpo}", { communicationEndpo: formatCommunicationEndpoint(worker) })}
+      askTitle={`Report from ${formatCommunicationEndpoint(worker)}`}
+      askKind="coordination"
       summary={`${descriptor.event} · ${task}`}
       presentationSummary={<><span>{descriptor.event} · </span><LinkedText text={task} onOpenPlan={onOpenPlan} resolvePlanRef={resolvePlanRef} /></>}
       visual={{ glyph: RadioTower, color: failed ? "var(--ct-red)" : "var(--ct-accent)", label: t("coordination") }}

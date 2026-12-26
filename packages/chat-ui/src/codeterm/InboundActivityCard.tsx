@@ -20,6 +20,9 @@ interface Props {
   testId: string;
   title: string;
   summary: string;
+  askTitle?: string;
+  askSummary?: string;
+  askKind?: string;
   subtitle?: ReactNode;
   presentationSummary?: ReactNode;
   chips?: string[];
@@ -45,7 +48,7 @@ export function inboundActivityEvent(message: ChatMessage, summary: string, stat
   };
 }
 
-export function InboundActivityCard({ message, testId, title, summary, subtitle, presentationSummary, chips = [], status = "success", statusSlot, primaryContent, visual, expanded, onToggle, onFocusTab, focusTabName, children, disclosureLabel, disclosureToggleLabel, technicalCommand, showTechnicalDetails = true, focusTabTestId = "inbound-show-tab", headerTestId, statusTestId, statusLabel }: Props) {
+export function InboundActivityCard({ message, testId, title, summary, askTitle, askSummary, askKind, subtitle, presentationSummary, chips = [], status = "success", statusSlot, primaryContent, visual, expanded, onToggle, onFocusTab, focusTabName, children, disclosureLabel, disclosureToggleLabel, technicalCommand, showTechnicalDetails = true, focusTabTestId = "inbound-show-tab", headerTestId, statusTestId, statusLabel }: Props) {
   const host = useChatBlockHost();
   const event = { ...inboundActivityEvent(message, summary, status), detail: technicalCommand };
   const text = decodeCliMessageText(message.content).trim();
@@ -53,7 +56,10 @@ export function InboundActivityCard({ message, testId, title, summary, subtitle,
   if (text) menu.push({ label: t("Copy text"), icon: <Copy size={14} aria-hidden />, onSelect: () => copyPlainText(text) });
   if (host.askAbout && text) {
     const askAbout = host.askAbout;
-    menu.push({ label: t("Ask about this"), icon: <MessageSquarePlus size={14} aria-hidden />, onSelect: () => askAbout({ title: `${title}: ${summary}`, text: `About this ${visual.label} (${title}, ${summary}):\n\n${askExcerpt(text)}` }) });
+    const outboundTitle = askTitle ?? title;
+    const outboundSummary = askSummary ?? summary;
+    const outboundKind = askKind ?? visual.label;
+    menu.push({ label: t("Ask about this"), icon: <MessageSquarePlus size={14} aria-hidden />, onSelect: () => askAbout({ title: `${outboundTitle}: ${outboundSummary}`, text: `About this ${outboundKind} (${outboundTitle}, ${outboundSummary}):\n\n${askExcerpt(text)}` }) });
   }
 
   return (
