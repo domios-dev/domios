@@ -648,7 +648,7 @@ describe("Russian-active behavior invariants (no translated strings treated as E
     );
     expect(commandNode.kindLabel).toBe("Команда");
     expect(probeNode.kindLabel).toBe("Проверка");
-    expect(codeNode.kindLabel).toBe("Код");
+    expect(codeNode.kindLabel).toBe("TypeScript");
 
     const model: BlueprintGraphModel = {
       nodes: [commandNode, probeNode, codeNode],
