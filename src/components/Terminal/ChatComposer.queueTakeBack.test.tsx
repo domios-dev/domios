@@ -23,7 +23,6 @@ import {
 } from "./chatSendStore";
 import { MemoryChatSendRepository } from "./chatSendRepository.testSupport";
 import type { ComposerSendQueue, QueuedSendAction, QueuedSendItem, QueuedSendOutcome } from "./composerQueueModel";
-import { encodePendingTakeBack, takeBackScope } from "./composerQueueRecall";
 import { replyInComposer } from "./composerReply";
 
 let storedBlobCount = 0;
@@ -473,7 +472,6 @@ it("restores into the originating tab's saved draft when the person switches tab
 
   // Tab B stays completely untouched.
   expect(chat.editor.value).toBe("tab b draft");
-  expect(chat.persistence.records.get(takeBackScope("tab-a"))).toBe("");
 
   // Returning to Tab A shows the cancelled message ahead of existing draft, with attachment capsule and reply quote.
   await chat.switchTab("tab-a");
@@ -534,7 +532,6 @@ it("restores into the originating tab's saved draft when the composer unmounts w
   await act(async () => { finishCancel({ outcome: "cancelled" }); });
   await flush();
 
-  expect(records.get(takeBackScope("tab-u"))).toBe("");
   expect(records.get("tab-session-chat:tab-u")).toContain("survives unmount");
 
   const remounted = await mountComposer({
@@ -545,54 +542,6 @@ it("restores into the originating tab's saved draft when the composer unmounts w
   expect(remounted.editor.value).toContain("survives unmount");
   expect(remounted.editor.value).toContain("image");
   expect(remounted.host.querySelector('[data-testid="reply-quote"]')).not.toBeNull();
-});
-
-it("recovers a persisted take-back after reload when the host confirms cancellation, and clears it on unavailable", async () => {
-  const pendingPayload = encodePendingTakeBack({
-    sendId: "host-r1",
-    correlationId: "corr-r1",
-    version: 0,
-    draft: {
-      text: "recovered after reload",
-      capsules: {},
-      attachments: ["/work/recovered.png"],
-      voice: [],
-      reply: { label: "Agent", excerpt: "Reload quote", ref: "msg-r", path: "/tmp/stored-quote.md" },
-      fromSentContent: false,
-    },
-  });
-
-  const cancelledPersistence = new DraftPersistence({
-    read: async () => new Map([[takeBackScope("tab-r"), pendingPayload]]),
-    write: async () => {},
-  });
-  const recovered = await mountComposer({
-    tabId: "tab-r",
-    persistence: cancelledPersistence,
-    onQueueChange: async () => ({ outcome: "cancelled" }),
-  });
-  await flush();
-  expect(recovered.cancelCalls).toEqual([{ action: "cancel", sendId: "host-r1", correlationId: "corr-r1", version: 0 }]);
-  expect(recovered.editor.value).toBe("recovered after reload");
-  expect(recovered.attachments()).toEqual(["/work/recovered.png"]);
-  expect(recovered.host.querySelector('[data-testid="reply-quote"]')).not.toBeNull();
-  expect(cancelledPersistence.records.get(takeBackScope("tab-r"))).toBe("");
-  await recovered.unmount();
-
-  const unavailablePersistence = new DraftPersistence({
-    read: async () => new Map([[takeBackScope("tab-r2"), pendingPayload]]),
-    write: async () => {},
-  });
-  const skipped = await mountComposer({
-    tabId: "tab-r2",
-    persistence: unavailablePersistence,
-    onQueueChange: async () => ({ outcome: "unavailable" }),
-  });
-  await flush();
-  expect(skipped.cancelCalls).toHaveLength(1);
-  expect(skipped.editor.value).toBe("");
-  expect(skipped.attachments()).toEqual([]);
-  expect(unavailablePersistence.records.get(takeBackScope("tab-r2"))).toBe("");
 });
 
 it("aborts a refresh-backed take-back without cancelling B when B is sent while A's queue refresh is in flight", async () => {

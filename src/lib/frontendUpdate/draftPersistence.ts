@@ -166,7 +166,7 @@ export class DraftPersistence {
     await this.initialize();
     if (!this.loaded || revision !== this.pruneRevision) return;
     for (const scope of this.records.keys()) {
-      const match = /^(?:tab-session-chat(?:-capsules|-reply|-takeback)?|chat-view):(.+)$/.exec(scope);
+      const match = /^(?:tab-session-chat(?:-capsules|-reply)?|chat-view):(.+)$/.exec(scope);
       if (match && !liveTabIds.has(match[1])) {
         this.records.delete(scope);
         this.unsaved.delete(scope);

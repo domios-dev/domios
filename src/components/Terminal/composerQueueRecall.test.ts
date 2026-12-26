@@ -11,12 +11,9 @@ import {
   canTriggerQueuedTakeBack,
   combineDisplacedReply,
   decideQueuedTakeBack,
-  decodePendingTakeBack,
-  encodePendingTakeBack,
   joinPrependedDraft,
   reconstructRestoredDraft,
   restoreDraftIntoPersistence,
-  takeBackScope,
   type TrackedQueuedDraft,
 } from "./composerQueueRecall";
 
@@ -331,39 +328,6 @@ describe("draft restoration helpers", () => {
     expect(fromContent.text).toContain(fileMention);
     expect(fromContent.text).toContain(capsuleToken("image1"));
     expect(fromContent.registry.image1.path).toBe("/tmp/shot.png");
-  });
-
-  it("round-trips pending take-back records and rejects malformed ones", () => {
-    const encoded = encodePendingTakeBack({
-      sendId: "s1",
-      correlationId: "c1",
-      version: 2,
-      draft: {
-        text: `check ${capsuleToken("image1")}`,
-        capsules: { image1: { label: "image1", kind: "image", path: "/tmp/a.png" } },
-        attachments: ["/tmp/b.pdf"],
-        voice: [],
-        reply: { label: "Agent", excerpt: "hi", ref: "m1", path: "/tmp/q.md" },
-        fromSentContent: false,
-      },
-    });
-    expect(decodePendingTakeBack(encoded)).toEqual({
-      sendId: "s1",
-      correlationId: "c1",
-      version: 2,
-      draft: {
-        text: `check ${capsuleToken("image1")}`,
-        capsules: { image1: { label: "image1", kind: "image", path: "/tmp/a.png" } },
-        attachments: ["/tmp/b.pdf"],
-        voice: [],
-        reply: { label: "Agent", excerpt: "hi", ref: "m1", path: "/tmp/q.md" },
-        fromSentContent: false,
-      },
-    });
-    expect(decodePendingTakeBack("")).toBeNull();
-    expect(decodePendingTakeBack("not json")).toBeNull();
-    expect(decodePendingTakeBack(JSON.stringify({ sendId: "s1" }))).toBeNull();
-    expect(takeBackScope("tab-7")).toBe("tab-session-chat-takeback:tab-7");
   });
 
   it("writes restored text, capsules, docked attachments, and reply into the originating tab draft ahead of existing text", () => {

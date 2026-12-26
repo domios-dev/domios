@@ -1,6 +1,5 @@
 import { useContext, useEffect, useLayoutEffect, useRef, type KeyboardEvent, type MutableRefObject, type RefObject } from "react";
 import { useLatestCallback } from "../../hooks/useLatestCallback";
-import type { DraftPersistence } from "../../lib/frontendUpdate/draftPersistence";
 import { DraftPersistenceContext } from "../../lib/usePersistentDraft";
 import { changeComposerSendQueue, refreshComposerSendQueue } from "./chatSendStatus";
 import { readChatSends, readComposerQueue, readHostChatSendStatuses } from "./chatSendStore";
@@ -11,13 +10,9 @@ import {
   canTriggerQueuedTakeBack,
   combineDisplacedReply,
   decideQueuedTakeBack,
-  decodePendingTakeBack,
-  encodePendingTakeBack,
   joinPrependedDraft,
   reconstructRestoredDraft,
   restoreDraftIntoPersistence,
-  takeBackScope,
-  type PendingTakeBack,
   type QueuedTakeBackDecision,
   type RestoredQueuedDraft,
   type TrackedQueuedDraft,
@@ -25,16 +20,6 @@ import {
 
 const MAX_TRACKED_DRAFTS = 16;
 const MAX_TRACKED_TABS = 16;
-const inFlightByPersistence = new WeakMap<DraftPersistence, Set<string>>();
-
-function inFlightTabsFor(persistence: DraftPersistence): Set<string> {
-  let set = inFlightByPersistence.get(persistence);
-  if (!set) {
-    set = new Set();
-    inFlightByPersistence.set(persistence, set);
-  }
-  return set;
-}
 
 export interface UseComposerQueueTakeBackOptions {
   tabId: string;
@@ -61,7 +46,7 @@ export interface UseComposerQueueTakeBackOptions {
 }
 
 export function useComposerQueueTakeBack(options: UseComposerQueueTakeBackOptions) {
-  const { tabId, displayInput, textareaRef } = options;
+  const { displayInput, textareaRef } = options;
   const persistence = useContext(DraftPersistenceContext);
   const optionsRef = useRef(options);
   optionsRef.current = options;
@@ -73,6 +58,7 @@ export function useComposerQueueTakeBack(options: UseComposerQueueTakeBackOption
   }, []);
 
   const trackedByTabRef = useRef(new Map<string, Map<string, TrackedQueuedDraft>>());
+  const inFlightTabsRef = useRef(new Set<string>());
   const justRestoredRef = useRef(false);
   const pendingEndCaretRef = useRef(false);
 
@@ -117,40 +103,6 @@ export function useComposerQueueTakeBack(options: UseComposerQueueTakeBackOption
     live.setInput(combined);
     live.onRestored();
   }
-
-  const settlePendingTakeBack = useLatestCallback(async (requestTabId: string, pending: PendingTakeBack): Promise<void> => {
-    let outcome;
-    try {
-      outcome = await changeComposerSendQueue(requestTabId, {
-        action: "cancel",
-        sendId: pending.sendId,
-        correlationId: pending.correlationId,
-        version: pending.version,
-      });
-    } catch {
-      return;
-    }
-    if (outcome.outcome === "cancelled") {
-      applyRestore(requestTabId, pending.draft);
-    }
-    persistence.edit(takeBackScope(requestTabId), "");
-  }, []);
-
-  useEffect(() => {
-    const scope = takeBackScope(tabId);
-    const inFlight = inFlightTabsFor(persistence);
-    let active = true;
-    void persistence.initialize().then(() => {
-      if (!active || inFlight.has(tabId)) return;
-      const pending = decodePendingTakeBack(persistence.records.get(scope) ?? "");
-      if (!pending) return;
-      inFlight.add(tabId);
-      void settlePendingTakeBack(tabId, pending).finally(() => {
-        inFlight.delete(tabId);
-      });
-    });
-    return () => { active = false; };
-  }, [tabId, persistence, settlePendingTakeBack]);
 
   const trackSend = useLatestCallback((correlationId: string, draft: TrackedQueuedDraft) => {
     const scope = optionsRef.current.tabId;
@@ -214,18 +166,6 @@ export function useComposerQueueTakeBack(options: UseComposerQueueTakeBackOption
     }
 
     const { item } = decision;
-    const trackedMap = trackedByTabRef.current.get(requestTabId);
-    const initialTracked = decision.send.correlationId ? trackedMap?.get(decision.send.correlationId) : undefined;
-    const preCancelDraft = reconstructRestoredDraft(decision.send, initialTracked);
-    const pendingScope = takeBackScope(requestTabId);
-    persistence.edit(pendingScope, encodePendingTakeBack({
-      sendId: item.sendId,
-      correlationId: item.correlationId,
-      version: item.version,
-      draft: preCancelDraft,
-    }));
-    await persistence.flush().catch(() => {});
-
     let outcome;
     try {
       outcome = await changeComposerSendQueue(requestTabId, {
@@ -237,22 +177,20 @@ export function useComposerQueueTakeBack(options: UseComposerQueueTakeBackOption
     } catch {
       return;
     }
-    if (outcome.outcome !== "cancelled") {
-      persistence.edit(pendingScope, "");
-      return;
-    }
+    if (outcome.outcome !== "cancelled") return;
 
+    // A process crash between host cancel and this restore is accepted to avoid a second durable journal.
     const latestSend = readChatSends(requestTabId).find(send =>
       send.id === decision.send.id
       || send.correlationId === item.correlationId
       || send.status?.send_id === item.sendId,
     ) ?? decision.send;
+    const trackedMap = trackedByTabRef.current.get(requestTabId);
     const tracked = latestSend.correlationId ? trackedMap?.get(latestSend.correlationId) : undefined;
     const restored = reconstructRestoredDraft(latestSend, tracked);
     if (latestSend.correlationId) trackedMap?.delete(latestSend.correlationId);
 
     applyRestore(requestTabId, restored);
-    persistence.edit(pendingScope, "");
   }
 
   const handleArrowUp = useLatestCallback((event: KeyboardEvent<HTMLTextAreaElement>): boolean => {
@@ -271,8 +209,7 @@ export function useComposerQueueTakeBack(options: UseComposerQueueTakeBackOption
       remoteOffline: live.remoteOffline,
     };
     if (!canTriggerQueuedTakeBack(gate)) return false;
-    const inFlight = inFlightTabsFor(persistence);
-    if (inFlight.has(requestTabId)) {
+    if (inFlightTabsRef.current.has(requestTabId)) {
       event.preventDefault();
       return true;
     }
@@ -289,9 +226,9 @@ export function useComposerQueueTakeBack(options: UseComposerQueueTakeBackOption
     if (initialDecision.kind === "none") return false;
 
     event.preventDefault();
-    inFlight.add(requestTabId);
+    inFlightTabsRef.current.add(requestTabId);
     void runTakeBack(requestTabId, initialDecision).finally(() => {
-      inFlight.delete(requestTabId);
+      inFlightTabsRef.current.delete(requestTabId);
     });
     return true;
   }, []);
