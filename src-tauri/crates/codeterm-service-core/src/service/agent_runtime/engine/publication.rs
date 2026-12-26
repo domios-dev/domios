@@ -33,8 +33,9 @@ pub(in crate::service::agent_runtime) fn publish_controls(
     publish_state(svc, tab, session, false);
 }
 
-/// Commits `agent_runtime_questions` and emits `agent-runtime-state` with `questions`
-/// through the same `publication_seq` + `publish_commit` lock as `publish_state`.
+/// Commits `agent_runtime_questions` under `publish_commit` and emits `agent-runtime-state`
+/// carrying the last committed `agent_runtime_state` (never touching `publication_seq` or the
+/// watermark, so it can neither restore an older state nor swallow a pending controls commit).
 pub(in crate::service::agent_runtime) fn publish_questions(
     svc: &ServiceContext,
     tab: &str,
@@ -42,33 +43,24 @@ pub(in crate::service::agent_runtime) fn publish_questions(
     questions: Value,
 ) -> Result<(), String> {
     validate_binding(svc, session).map_err(|reason| reason.to_string())?;
-    let mut seq = session
-        .publication_seq
-        .fetch_add(1, std::sync::atomic::Ordering::AcqRel)
-        + 1;
-    let mut nonce = session.context.lock().binding_nonce.clone();
-    let mut state = snapshot(session);
+    let nonce = session.context.lock().binding_nonce.clone();
     #[cfg(any(test, feature = "test-support"))]
     publication_gate(tab);
     {
-        let mut committed = session.publish_commit.lock();
-        if seq < committed.0 {
-            seq = session
-                .publication_seq
-                .fetch_add(1, std::sync::atomic::Ordering::AcqRel)
-                + 1;
-            nonce = session.context.lock().binding_nonce.clone();
-            state = snapshot(session);
-        }
-        {
+        let _committed = session.publish_commit.lock();
+        let state = {
             let mut mux = svc.mux.write();
             let target = mux.get_tab_mut(tab).ok_or("Question tab unavailable")?;
             if target.session_binding_nonce.as_deref() != Some(&nonce) {
                 return Err("Question binding changed".into());
             }
             target.agent_runtime_questions = Some(questions.clone());
-        }
-        committed.0 = seq;
+            target.agent_runtime_state.clone()
+        };
+        let state = match state {
+            Some(state) => state,
+            None => serde_json::to_value(session.state.lock().snapshot()).unwrap_or(Value::Null),
+        };
         svc.notify_event(
             "agent-runtime-state",
             serde_json::json!({"tab_id":tab,"session_binding_nonce":nonce,"state":state,"questions":questions}),
