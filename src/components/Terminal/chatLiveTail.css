@@ -50,10 +50,11 @@
 }
 
 .ct-chat-live-tail__text {
-  --ct-live-shimmer-rest: var(--ct-muted-fg);
-  --ct-live-shimmer-band: color-mix(in srgb, var(--ct-fg) 30%, white);
+  --ct-live-shimmer-color: color-mix(in srgb, var(--ct-fg) 30%, white);
+  --ct-live-shimmer-mask: var(--ct-motion-shimmer-dark);
   flex: 0 1 auto;
   min-width: 0;
+  padding-block: 1px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -62,44 +63,35 @@
 
 :root[data-ct-theme="light"] .ct-chat-live-tail__text,
 [data-ct-theme="light"] .ct-chat-live-tail__text {
-  --ct-live-shimmer-rest: color-mix(in srgb, var(--ct-fg) 65%, var(--ct-bg));
-  --ct-live-shimmer-band: var(--ct-fg);
+  --ct-live-shimmer-color: var(--ct-fg);
+  --ct-live-shimmer-mask: var(--ct-motion-shimmer-light);
 }
 
-/* Shimmer moves a crisp full-strength band left-to-right across muted text.
-   300% width with 38%-62% band starts and ends fully outside the text so the loop never jerks.
-   steps(30) matches the 12 fps sprite cadence for low CPU/GPU cost. */
+/* 12 fps APNG alpha mask (zero CSS keyframes or continuous WebView2 commits).
+   Covers only the text box so ellipsis, descenders, elapsed time, and reveal arrow stay intact. */
 .ct-chat-live-tail__text[data-shimmer="active"] {
-  background-image: linear-gradient(
-    90deg,
-    var(--ct-live-shimmer-rest) 0%,
-    var(--ct-live-shimmer-rest) 38%,
-    var(--ct-live-shimmer-band) 48%,
-    var(--ct-live-shimmer-band) 52%,
-    var(--ct-live-shimmer-rest) 62%,
-    var(--ct-live-shimmer-rest) 100%
-  );
-  background-size: 300% 100%;
-  background-position: 100% 0;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  -webkit-text-fill-color: transparent;
-  animation: ct-live-tail-shimmer 2.4s steps(30, end) infinite;
+  color: var(--ct-live-shimmer-color);
+  -webkit-mask-image: var(--ct-live-shimmer-mask);
+  mask-image: var(--ct-live-shimmer-mask);
+  -webkit-mask-size: 100% 100%;
+  mask-size: 100% 100%;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: 0 0;
+  mask-position: 0 0;
 }
 
+[data-motion="paused"] .ct-chat-live-tail__text[data-shimmer="active"],
 .ct-chat-live-tail__text[data-shimmer="paused"] {
-  animation: none;
-  background-image: none;
+  -webkit-mask-image: none;
+  mask-image: none;
   color: var(--ct-fg);
-  -webkit-text-fill-color: var(--ct-fg);
 }
 
 .ct-chat-live-tail__text[data-tone="warning"] {
-  animation: none;
-  background-image: none;
+  -webkit-mask-image: none;
+  mask-image: none;
   color: var(--ct-yellow);
-  -webkit-text-fill-color: var(--ct-yellow);
 }
 
 .ct-chat-live-tail__time {
@@ -116,16 +108,10 @@
   color: var(--ct-muted-fg);
 }
 
-@keyframes ct-live-tail-shimmer {
-  from { background-position: 100% 0; }
-  to { background-position: 0% 0; }
-}
-
 @media (prefers-reduced-motion: reduce) {
   .ct-chat-live-tail__text[data-shimmer="active"] {
-    animation: none;
-    background-image: none;
+    -webkit-mask-image: none;
+    mask-image: none;
     color: var(--ct-fg);
-    -webkit-text-fill-color: var(--ct-fg);
   }
 }

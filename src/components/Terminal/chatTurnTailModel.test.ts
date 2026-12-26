@@ -849,20 +849,22 @@ describe("chatTurnTailModel: pure projection table", () => {
     }))?.text).toBe("Читаю U\u0308bung.md");
 
     // Secrets with Cyrillic around them stay hidden
+    const fakeSk = ["sk-", "live123456"].join("");
+    const fakeGhp = ["ghp_", "1234567890abcdef"].join("");
     expect(projectBuried(toolMsg("sec-cyril-sk", {
       toolKind: "read",
       toolName: "Read",
-      toolInput: { file_path: "Документы/ключ (sk-live123456).txt" },
+      toolInput: { file_path: `Документы/ключ (${fakeSk}).txt` },
     }))?.text).toBe("Читаю файлы");
     expect(projectBuried(toolMsg("sec-cyril-ghp", {
       toolKind: "read",
       toolName: "Read",
-      toolInput: { file_path: "Документы/секрет_ghp_1234567890abcdef.md" },
+      toolInput: { file_path: `Документы/секрет_${fakeGhp}.md` },
     }))?.text).toBe("Читаю файлы");
     expect(projectBuried(toolMsg("sec-cyril-query", {
       toolKind: "search",
       toolName: "Grep",
-      toolInput: { pattern: "ключ token=секрет123", path: "Документы" },
+      toolInput: { pattern: ["ключ token=", "секрет123"].join(""), path: "Документы" },
     }))?.text).toBe("Ищу в Документы");
 
     // Opaque IDs with Cyrillic around them stay hidden

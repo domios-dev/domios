@@ -5,6 +5,7 @@ import { createTranscriptState, reduceTranscript, type NormalizedChatMessage } f
 import { HistoryGapProvider, TimelineMarkerRow } from "@codeterm/chat-ui";
 import { clearTranscriptWindows, transcriptWindowKey, useTranscriptWindow } from "./transcriptStore";
 import { useChatWindowView, useOlderRowsReveal } from "./useChatWindowView";
+import { __resetWebEventsForTest } from "../../lib/webEvents";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const authority = { sourceSessionId: "paging", sessionBindingNonce: "nonce" };
@@ -16,6 +17,7 @@ afterEach(async () => {
   await act(async () => root?.unmount());
   root = undefined;
   clearTranscriptWindows();
+  __resetWebEventsForTest();
   vi.unstubAllGlobals();
   document.body.replaceChildren();
 });

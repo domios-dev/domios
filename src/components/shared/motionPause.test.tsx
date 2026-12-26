@@ -241,7 +241,7 @@ describe("motion pauses off-screen, covered, and minimized without freezing on b
 
   it("locks all shared APNG sprites to the 83ms tick with static still-frame companions and zero infinite CSS animations in Part 1 sheets", () => {
     const assetsDir = path.resolve(process.cwd(), "packages/chat-ui/src/motion/assets");
-    for (const base of ["dots-3", "dots-2", "dots-1", "spinner", "brand-breathe"]) {
+    for (const base of ["dots-3", "dots-2", "dots-1", "spinner", "brand-breathe", "shimmer-dark", "shimmer-light"]) {
       const anim = fs.readFileSync(path.join(assetsDir, `${base}.png`));
       const still = fs.readFileSync(path.join(assetsDir, `${base}-still.png`));
       expect(anim.subarray(0, 8)).toEqual(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
@@ -270,6 +270,7 @@ describe("motion pauses off-screen, covered, and minimized without freezing on b
     for (const rel of [
       "src/styles/agent-state.css",
       "src/components/Sidebar/sidebarPanel.css",
+      "src/components/Terminal/chatLiveTail.css",
       "packages/chat-ui/src/toolcard/thoughtLine.css",
       "packages/chat-ui/src/motion/motionSprites.css",
     ]) {

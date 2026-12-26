@@ -15,6 +15,10 @@
   --ct-motion-spinner-still: url("./assets/spinner-still.png");
   --ct-motion-brand: url("./assets/brand-breathe.png");
   --ct-motion-brand-still: url("./assets/brand-breathe-still.png");
+  --ct-motion-shimmer-dark: url("./assets/shimmer-dark.png");
+  --ct-motion-shimmer-dark-still: url("./assets/shimmer-dark-still.png");
+  --ct-motion-shimmer-light: url("./assets/shimmer-light.png");
+  --ct-motion-shimmer-light-still: url("./assets/shimmer-light-still.png");
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -24,6 +28,8 @@
     --ct-motion-dots-1: var(--ct-motion-dots-1-still);
     --ct-motion-spinner: var(--ct-motion-spinner-still);
     --ct-motion-brand: var(--ct-motion-brand-still);
+    --ct-motion-shimmer-dark: var(--ct-motion-shimmer-dark-still);
+    --ct-motion-shimmer-light: var(--ct-motion-shimmer-light-still);
   }
 }
 
@@ -36,6 +42,8 @@
   --ct-motion-dots-1: var(--ct-motion-dots-1-still);
   --ct-motion-spinner: var(--ct-motion-spinner-still);
   --ct-motion-brand: var(--ct-motion-brand-still);
+  --ct-motion-shimmer-dark: var(--ct-motion-shimmer-dark-still);
+  --ct-motion-shimmer-light: var(--ct-motion-shimmer-light-still);
 }
 
 .ct-motion-spinner {
