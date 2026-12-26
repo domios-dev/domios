@@ -1,4 +1,4 @@
-import { toolCommand, type ToolEvent, msg } from "@codeterm/chat-core";
+import { toolCommand, type ToolEvent, t, msg } from "@codeterm/chat-core";
 import type { CodetermInvocation } from "../codeterm/recognize";
 import { commandShape } from "../codeterm/commandShape";
 import { isHelp } from "../codeterm/templates";
