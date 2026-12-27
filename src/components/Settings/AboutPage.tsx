@@ -10,6 +10,7 @@ import { DotMatrixCanvas } from "../brand/DotMatrixCanvas";
 import { useBusyWaves } from "../brand/useBusyWaves";
 import { usePrefersReducedMotion } from "../brand/usePrefersReducedMotion";
 import { AboutLink, InfoRow, SettingsCard, SettingsPage } from "./shared";
+import { siteLinks } from "../../../shared/siteLinks";
 import { UpdateSection } from "./UpdateSection";
 
 const AUTHORS = [
@@ -55,6 +56,7 @@ export function AboutPage({ config, onUpdate }: {
         <UpdateSection config={config} onUpdate={onUpdate} />
 
         <CommunityLinks icon={<MessagesSquare size={16} />} />
+        <AboutLink href={siteLinks.repository} label={t("Rate Domios on GitHub")} Icon={ExternalLink} />
 
         <SettingsCard icon={<Users size={16} />} title={t("Authors")}>
           <div className="flex flex-col">

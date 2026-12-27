@@ -28,7 +28,7 @@ function formatErrorTooltip(message: string | null, recovery: string | null, det
 }
 
 /** The one Updates card: the titlebar popover and Settings both render it; `waves` off where the host page owns the dot stage. */
-export function UpdatePanel({ children, waves = true }: { children?: ReactNode; waves?: boolean }) {
+export function UpdatePanel({ children, waves = true, hiddenProviderOffers = [] }: { children?: ReactNode; waves?: boolean; hiddenProviderOffers?: readonly string[] }) {
   const { busy, error } = useUpdatePanel();
   const reducedMotion = usePrefersReducedMotion();
   const { matrix, emitWave } = useBusyWaves(busy, Boolean(error));
@@ -36,13 +36,14 @@ export function UpdatePanel({ children, waves = true }: { children?: ReactNode; 
     backdrop={waves ? <DotMatrixCanvas ref={matrix} mode="loading" reducedMotion={reducedMotion} intensity={0.35} /> : undefined}
     icon={waves && busy ? <span data-dot-origin className="inline-flex"><BrandMark motion="load" onRelease={emitWave} /></span> : <Download size={16} />}
     title={t("Updates")}>
-    <UpdatePanelContents>{children}</UpdatePanelContents>
+    <UpdatePanelContents hiddenProviderOffers={hiddenProviderOffers}>{children}</UpdatePanelContents>
   </SettingsCard>;
 }
 
-function UpdatePanelContents({ children }: { children?: ReactNode }) {
+function UpdatePanelContents({ children, hiddenProviderOffers }: { children?: ReactNode; hiddenProviderOffers: readonly string[] }) {
   const update = useUpdatePanel();
   const touchMode = useTouchOptimizedUi();
+  const rows = update.rows.filter(row => row.state !== "available" || !update.providerRows.some(provider => provider.id === row.id && hiddenProviderOffers.includes(provider.target.provider)));
   const hasUpdatable = update.rows.some(item =>
     !item.channelError
     && item.state !== "completed"
@@ -57,7 +58,7 @@ function UpdatePanelContents({ children }: { children?: ReactNode }) {
       <div className="flex flex-col gap-2.5">
         {update.rows.length > 0 && (
           <div className="min-w-0">
-            {groupUpdates(update.rows).map(section => (
+            {groupUpdates(rows).map(section => (
               <section key={section.group} aria-label={t("{group} updates", { group: section.group })} className="min-w-0">
                 {section.items.map(item => {
                   const row = update.rows.find(current => current.id === item.id)!;

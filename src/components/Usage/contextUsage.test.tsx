@@ -263,6 +263,11 @@ describe("the usage bubble for a harness without quota", () => {
     expect(popover.textContent).toContain("84K of 200K used · 116K left");
     const sessionSection = popover.querySelector('section[aria-label="Session usage"]')!;
     expect(sessionSection).not.toBeNull();
+    const disclosure = sessionSection.closest("details")!;
+    expect(disclosure.open).toBe(false);
+    expect(disclosure.querySelector("summary")?.textContent).toBe("Details");
+    await act(async () => disclosure.querySelector("summary")!.click());
+    expect(disclosure.open).toBe(true);
     expect(sessionSection.textContent).toContain("Session cost$0.42");
     expect(sessionSection.textContent).not.toContain("Session tokens");
   });
@@ -413,6 +418,8 @@ describe("the usage bubble for a harness without quota", () => {
     await act(async () => bubble.click());
     const dialog = document.body.querySelector('[role="dialog"][aria-label="usage details"]')!;
     expect(dialog.textContent).toContain("Limit unknown");
+    expect(dialog.querySelector('[aria-label="Chat context"]')?.textContent).toContain("No data");
+    expect(dialog.querySelector('[aria-label="Chat context"] .bar-wrap')).toBeNull();
     const sessionSection = dialog.querySelector('section[aria-label="Session usage"]')!;
     expect(sessionSection.textContent).toContain("Session tokens313");
     const breakdown = sessionSection.querySelector('[aria-label="Token breakdown"]');
@@ -505,7 +512,7 @@ it("keeps context remaining, reported session and weekly values in one trigger a
   expect(details.textContent).toContain("84K of 200K used · 116K left");
   expect(details.textContent).toContain("Session");
   expect(details.textContent).toContain("Weekly");
-  expect(details.textContent).toContain("Full view");
+  expect(details.textContent).toContain("History");
   expect(bridge.invoke.mock.calls.some(([command]) => command === "usage_history")).toBe(true);
 });
 

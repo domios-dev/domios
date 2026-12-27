@@ -1060,26 +1060,10 @@ export function buildLiveTeamModels(
       team.lifecycle === "active";
 
     const managers = teamTabs.filter((tab) => tab.role === "Manager");
-    const workers = teamTabs.filter((tab) => tab.role != null && tab.role !== "Manager");
-    const roleParts: string[] = [];
-    for (const mgr of managers.slice(0, 3)) {
-      const label = formatTeamRoleLabel(mgr.role_profile) || mgr.title.trim();
-      if (label && !roleParts.includes(label)) roleParts.push(label);
-    }
-    if (workers.length > 0) {
-      roleParts.push(tp("{count} worker", "{count} workers", workers.length, { count: workers.length }));
-    }
-    if (roleParts.length === 0) {
-      roleParts.push(
-        teamTabs.length > 0
-          ? tp("{count} member", "{count} members", teamTabs.length, { count: teamTabs.length })
-          : t("No active members"),
-      );
-    }
 
     const apps = [...(appsByTeam.get(team.id) ?? [])];
     const appCount = apps.length;
-    const metaParts = [roleParts.join(", ")];
+    const metaParts = [tp("{count} member", "{count} members", teamTabs.length, { count: teamTabs.length })];
     if (appCount > 0) metaParts.push(tp("{count} app", "{count} apps", appCount, { count: appCount }));
 
     const workspace = workspacesById.get(team.workspace_id);

@@ -1,6 +1,28 @@
+import type { ProviderUpdateModel } from "./providerUpdateModel";
+
 const dismissed = new Set<string>();
 const owners = new Map<string, string>();
 const listeners = new Set<() => void>();
+export interface ProviderUpdateOffer {
+  key: string;
+  ownerId: string;
+  providerId: string;
+  peerId?: string;
+  model: ProviderUpdateModel;
+  update: () => void;
+  dismiss: () => void;
+}
+const offers = new Map<string, ProviderUpdateOffer>();
+export function providerUpdateOffers(): ProviderUpdateOffer[] { return [...offers.values()]; }
+export function publishProviderUpdateOffer(offer: ProviderUpdateOffer): void {
+  offers.set(offer.key, offer);
+  emit();
+}
+export function removeProviderUpdateOffer(key: string, ownerId: string): void {
+  if (offers.get(key)?.ownerId !== ownerId) return;
+  offers.delete(key);
+  emit();
+}
 let version = 0;
 
 function emit() {
@@ -48,6 +70,7 @@ export function releaseProviderUpdateNotice(noticeKey: string, ownerId: string):
 }
 
 export function resetProviderUpdateNoticeStoreForTest(): void {
+  offers.clear();
   dismissed.clear();
   owners.clear();
   emit();

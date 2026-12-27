@@ -224,7 +224,7 @@ test("a held CLI notice shows its queued state while collapsed and drops it once
   await act(async () => root.unmount());
 });
 
-test("held inbound tab card replaces the checkmark with delivery status and shows waiting copy until delivered", async () => {
+test("held inbound tab card shows delivery status and waiting copy until delivered, then stays quiet", async () => {
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
@@ -253,7 +253,9 @@ test("held inbound tab card replaces the checkmark with delivery status and show
       origin={{ kind: "tab", title: "Peer", tabIdShort: "peer0001" }}
     />,
   ));
-  assert.ok(host.querySelector('[data-testid="toolcard-status"][aria-label="success"]'), "delivered inbound card restores the checkmark");
+  assert.ok(!host.querySelector('[role="status"][data-state="queued"]'), "delivery removes the queued state");
+  assert.ok(!host.querySelector('[data-testid="toolcard-status"][aria-label="success"]'), "delivered inbound card keeps the quiet success look");
+  assert.ok(!host.querySelector('[role="alert"], summary [role="status"]'), "delivered inbound card claims no remaining problem");
   assert.ok(!host.textContent?.includes("Waiting. Send a message or press Restart to start the agent."));
 
   // Coordination report parked under stopped_by_person also replaces the checkmark and shows waiting copy while collapsed.
