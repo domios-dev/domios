@@ -714,7 +714,7 @@ export function ModelPickerPopover({
         </div>
       ) : !immediate && (
         <div className="ct-model-picker__footer">
-          {gate.timing !== "next_turn" && <p className="ct-model-picker__note">{gate.note}</p>}
+          {gate.note && <p className="ct-model-picker__note">{gate.note}</p>}
           <div className="ct-model-picker__actions">
             <button type="button" className={FOOTER_BUTTON.ghost} onClick={onClose}>Cancel</button>
             <button type="button" className={FOOTER_BUTTON.primary} disabled={busy || selectionPlan.action === "none"} onClick={() => commit()}>Apply</button>

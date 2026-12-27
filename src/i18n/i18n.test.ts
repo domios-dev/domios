@@ -2,6 +2,8 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { describeError } from "../lib/describeError";
+import { contextUsage } from "../components/Usage/contextUsage";
+import { scopedUsageLabel, usageLimits } from "../components/Usage/usageDetailsModel";
 import { formatAge, formatDuration, formatSpan, formatUntil } from "../lib/timeLabels";
 import { formatCompact, formatExact } from "../lib/formatCompact";
 import { formatCount } from "../components/Canvas/missionControl/missionControlBoardModel";
@@ -76,6 +78,26 @@ function createManualClock(): { clock: TimeoutClock; advanceBy: (ms: number) => 
 }
 
 describe("i18n runtime, fallback, context, plurals, and lazy loading", () => {
+  it("localizes usage wording while preserving provider model labels and readings", () => {
+    setLocaleRuntime("ru", ruDict);
+    const context = { used_tokens: 12_400, window_tokens: 0 };
+    const occupancy = contextUsage(context, null)!;
+    expect(occupancy.detailValue).toBe(`Использовано ${occupancy.chipText}`);
+    expect(occupancy.detailNote).toBe("Лимит неизвестен");
+    expect(context).toEqual({ used_tokens: 12_400, window_tokens: 0 });
+    expect(contextUsage({ cost_usd: 0.1 }, null)?.detailNote).toBe("Лимит неизвестен");
+    const details = { limits: [{ kind: "weekly_scoped", label: "Weekly · Fable", percent: 47, resets_at: null }] };
+    const [limit] = usageLimits(details);
+    expect(scopedUsageLabel(limit.label)).toBe("Неделя · Fable");
+    expect(limit.label).toBe("Weekly · Fable");
+    expect(details.limits[0].label).toBe("Weekly · Fable");
+    expect(scopedUsageLabel("Weekly · Memory · Mesh")).toBe("Неделя · Memory · Mesh");
+    expect(scopedUsageLabel("Custom allowance")).toBe("Custom allowance");
+    setLocaleRuntime("en", null);
+    expect(scopedUsageLabel(limit.label)).toBe("Weekly · Fable");
+    expect(contextUsage(context, null)?.detailNote).toBe("Limit unknown");
+  });
+
   it("defaults to English and never calls the Russian loader in English mode", async () => {
     const loader = vi.fn(async () => ruDict);
     const loaded = await initI18n("en", loader);
@@ -662,7 +684,7 @@ describe("i18n runtime, fallback, context, plurals, and lazy loading", () => {
     expect(ruDict.strings["Workers"]).toBe("Исполнители");
     expect(ruDict.strings["Neighbors"]).toBe("Контакты");
     expect(ruDict.strings["Concierge"]).toBe("Персональный помощник");
-    expect(ruDict.strings["Mesh"]).toBe("Сеть компьютеров");
+    expect(ruDict.strings["Mesh"]).toBe("Mesh");
     expect(ruDict.strings["Spinal Cord"]).toBe("Помощник Spinal Cord");
     // Error frame takes nominative operation labels after a colon (never prepositional "при {operation}").
     expect(ruDict.strings["Something went wrong while {operation}"]).toMatch(/:\s*\{operation\}$/);
