@@ -260,7 +260,9 @@ it("makes URLs clickable on real Bash, Read, Fetch, Web, MCP, and Sub-agent chat
   expect(open).toHaveBeenCalledWith("https://example.com/cmd-out");
   // Clicking the link must not expand the card; clicking the toggle button expands it.
   expect(host.querySelector('[data-testid="toolcard-result"]')).toBeNull();
-  await act(async () => { (host.querySelector('button[aria-expanded="false"]') as HTMLButtonElement).click(); });
+  const agentToggle = host.querySelector<HTMLElement>('[data-testid="chat-agent-activity"] summary[aria-expanded="false"]');
+  expect(agentToggle).not.toBeNull();
+  await act(async () => agentToggle!.click());
   const expandedResultLink = host.querySelector('[data-testid="toolcard-result"] a[href="https://example.com/cmd-out"]') as HTMLAnchorElement | null;
   expect(expandedResultLink).not.toBeNull();
   open.mockClear();
