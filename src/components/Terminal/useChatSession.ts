@@ -610,9 +610,11 @@ export function useChatSession({
       );
       frontendBootDiagnostic("chat-scroll", { chat: { scope: tabId, edge: "backfill_merged", at: performance.now(),
         state: { beforeOffset, rows: page.length, requestMs: receivedAt - requestedAt, mergeMs: performance.now() - receivedAt, outcome } } });
+      const rawSpan = Math.min(beforeOffset, res.end_offset) - res.start_offset;
       return outcome === "adopted" ? {
         cursor: res.start_offset,
-        consumedBytes: offsetKind === "items" ? 0 : Math.min(beforeOffset, res.end_offset) - res.start_offset,
+        consumedBytes: offsetKind === "items" ? 0
+          : page.length > 0 ? Math.min(rawSpan, maxBytes) : rawSpan,
         rows: page.length,
         messages: page,
         olderLost: res.older_lost,
@@ -1177,6 +1179,7 @@ export function useChatSession({
     newerMessageLabel: view.newerMessageLabel,
     canBackfillOlder: view.canBackfillOlder || historyLoading,
     backfillLoading: view.backfillLoading || historyLoading,
+    initialFillExhausted: view.initialFillExhausted,
     backfillNotice: view.backfillNotice,
     olderResting: view.olderResting,
     olderRowsRead: view.olderRowsRead,

@@ -18,7 +18,12 @@ import { t } from "../../i18n";
 /** Wheel events further apart than this belong to different gestures; momentum sends them every frame. */
 const WHEEL_GESTURE_GAP_MS = 150;
 
-export type ChatHistoryLoadSource = "sentinel" | "scroll" | "manual";
+export type ChatHistoryLoadSource = "sentinel" | "scroll" | "manual" | "short_fill";
+
+/** Whether a top-sentinel request is an automatic viewport fill rather than manual scroll-back. */
+export function isAutoFillLoadSource(source: ChatHistoryLoadSource, followTail: boolean): boolean {
+  return source === "short_fill" || (source === "sentinel" && followTail);
+}
 
 export interface ChatHistoryTopSentinelProps {
   scrollRef: RefObject<HTMLDivElement | null>;
@@ -29,6 +34,8 @@ export interface ChatHistoryTopSentinelProps {
   stalled: boolean;
   /** The last step ended at its limit or failed; the reader decides whether to look further. */
   resting?: boolean;
+  /** Initial auto-fill spent its budget while the viewport may still be short. */
+  fillExhausted?: boolean;
   /** The reader paged all the way back to the first message. */
   beginning?: boolean;
   /** The reader paged back to the oldest message still kept; earlier ones are gone. */
@@ -56,6 +63,7 @@ function useChatHistorySentinel({
   mounted,
   sessionKey,
   config,
+  fillExhausted,
   userScrollingRef,
   gestureOwned,
   onReadUp,
@@ -65,7 +73,8 @@ function useChatHistorySentinel({
   sentinelRef: RefObject<HTMLDivElement | null>;
   mounted: boolean;
   config: ChatHistorySentinelConfig;
-  onLoad: (source?: "scroll") => boolean | void;
+  fillExhausted: boolean;
+  onLoad: (source: ChatHistoryLoadSource) => boolean | void;
 }) {
   const controllerRef = useRef<HistorySentinelController | null>(null);
   /** A gesture began since the history came to rest; the momentum of an earlier one asks for nothing. */
@@ -85,12 +94,19 @@ function useChatHistorySentinel({
   const tryFillShort = useLatestCallback(() => {
     const current = latestConfigRef.current;
     if (!shortRef.current || !current.active || !current.hasMore || current.loading || current.paused || current.stalled) return;
-    const started = latestOnLoad() !== false;
+    const scroller = scrollRef.current;
+    if (scroller && scroller.clientHeight > 0 && scroller.scrollHeight > scroller.clientHeight + 1) {
+      shortRef.current = false;
+      setCannotScroll(false);
+      setShortIdle(false);
+      return;
+    }
+    const started = latestOnLoad("short_fill") !== false;
     setShortIdle(!started);
-  }, []);
+  }, [scrollRef]);
 
   const handleSentinelLoad = useLatestCallback((source?: "scroll") => {
-    const started = latestOnLoad(source) !== false;
+    const started = latestOnLoad(source ?? "sentinel") !== false;
     if (shortRef.current) setShortIdle(!started);
     return started;
   }, []);
@@ -224,7 +240,7 @@ function useChatHistorySentinel({
   useLayoutEffect(() => {
     if (paused) newGestureRef.current = false;
   }, [paused]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const prev = prevStateRef.current;
     prevStateRef.current = { loading, active };
     if (loading) setShortIdle(false);
@@ -239,7 +255,10 @@ function useChatHistorySentinel({
     controllerRef.current?.ask("scroll");
   }, [gestureOwned]);
 
-  return { controllerRef, showShortButton: cannotScroll && shortIdle && !loading };
+  const scroller = cannotScroll ? scrollRef.current : null;
+  const stillShort = cannotScroll
+    && !(scroller && scroller.clientHeight > 0 && scroller.scrollHeight > scroller.clientHeight + 1);
+  return { controllerRef, showShortButton: stillShort && (shortIdle || fillExhausted) && !loading };
 }
 
 export const ChatHistoryTopSentinel = memo(function ChatHistoryTopSentinel({
@@ -250,6 +269,7 @@ export const ChatHistoryTopSentinel = memo(function ChatHistoryTopSentinel({
   loading,
   stalled,
   resting = false,
+  fillExhausted = false,
   beginning = false,
   olderLost = false,
   olderMessageLabel,
@@ -285,7 +305,8 @@ export const ChatHistoryTopSentinel = memo(function ChatHistoryTopSentinel({
     mounted: showHistoryRail,
     sessionKey,
     config: sentinelConfig,
-    onLoad: (source) => onLoadOlder(source ?? "sentinel"),
+    fillExhausted,
+    onLoad: (source) => onLoadOlder(source),
     createObserver,
   });
 
@@ -305,7 +326,7 @@ export const ChatHistoryTopSentinel = memo(function ChatHistoryTopSentinel({
 
   if (railsVisible && !hasMore && (beginning || olderLost)) {
     return (
-      <p className="py-2 text-center text-[11px] text-[var(--ct-muted-fg)]" data-testid="chat-history-beginning">
+      <p className="flex h-8 w-full items-center justify-center text-center text-[11px] text-[var(--ct-muted-fg)]" data-testid="chat-history-beginning">
         {olderLost ? t("Older messages are no longer available") : t("Beginning of the conversation")}
       </p>
     );
@@ -324,7 +345,7 @@ export const ChatHistoryTopSentinel = memo(function ChatHistoryTopSentinel({
             data-testid="chat-history-sentinel"
             className="pointer-events-none absolute inset-0"
           />
-          <div className={resting || showShortButton ? "relative" : "sr-only focus-within:not-sr-only"}>
+          <div className={!loading && (resting || showShortButton) ? "relative" : "sr-only focus-within:not-sr-only"}>
             <Button
               variant="ghost"
               size="sm"

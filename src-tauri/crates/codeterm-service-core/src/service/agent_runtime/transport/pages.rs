@@ -13,7 +13,8 @@ use crate::service::{
     tab_chat::{
         chatbackend_history::retained::LoadedRows,
         results::{ChatStartKind, KnownChatWindow},
-        runtime_stored::bootstrap_origin,
+        runtime_stored::{bootstrap_origin, INITIAL_MIN_ROWS},
+        visible_rows::visible_row_count,
     },
     ServiceContext,
 };
@@ -241,12 +242,32 @@ where
         };
     }
 
-    let start_idx = total.saturating_sub(page_rows);
-    let messages: Vec<ChatMsg> = rows
-        .skip(start_idx)
-        .take(total - start_idx)
-        .cloned()
-        .collect();
+    let (start_idx, messages) = if page_rows < PAGE_ROWS && total > page_rows {
+        let initial_start = total.saturating_sub(page_rows);
+        let initial: Vec<ChatMsg> = rows.clone().skip(initial_start).cloned().collect();
+        if visible_row_count(&initial) >= INITIAL_MIN_ROWS {
+            (initial_start, initial)
+        } else {
+            let min_start = total.saturating_sub(PAGE_ROWS);
+            let expanded: Vec<ChatMsg> = rows.skip(min_start).cloned().collect();
+            let mut cursor = initial_start - min_start;
+            while cursor > 0 && visible_row_count(&expanded[cursor..]) < INITIAL_MIN_ROWS {
+                cursor -= 1;
+            }
+            (
+                min_start + cursor,
+                expanded.into_iter().skip(cursor).collect(),
+            )
+        }
+    } else {
+        let start_idx = total.saturating_sub(page_rows);
+        let messages: Vec<ChatMsg> = rows
+            .skip(start_idx)
+            .take(total - start_idx)
+            .cloned()
+            .collect();
+        (start_idx, messages)
+    };
     let start = match messages.first() {
         Some(_) if start_idx == 0 && !has_older => 0,
         Some(first) => seq_to_offset(first.seq),
