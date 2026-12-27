@@ -104,13 +104,13 @@ describe("live work on running tool calls", () => {
     expect(view.querySelector<HTMLElement>('[data-testid="chat-tool-run"]')?.dataset.live).toBeUndefined();
   });
 
-  it("shows 'Asking a question' instead of raw JSON while a question tool call starts or waits", async () => {
+  it("keeps question activity quiet and readable while its full wording stays in details", async () => {
     const starting: NormalizedChatMessage = {
       id: "ask-start", type: "tool_call", content: "", toolId: "tu-ask-1", toolName: "AskUserQuestion",
       toolKind: "generic", toolStatus: "running", toolInput: {},
     };
     let view = await render([starting]);
-    expect(view.textContent).toContain("Asking a question");
+    expect(view.textContent).toContain("Question for you");
     expect(view.textContent).not.toContain('{"questions"');
 
     const asking: NormalizedChatMessage = {
@@ -120,9 +120,11 @@ describe("live work on running tool calls", () => {
     };
     view = await render([asking]);
     const header = view.querySelector(".ct-card__header")?.textContent ?? "";
-    expect(header).toContain("Pick a color?");
-    expect(header).toContain("Asking a question");
+    expect(header).toContain("Question for you");
+    expect(header).not.toContain("Asking a question");
     expect(header).not.toContain('{"questions"');
+    await act(async () => view.querySelector<HTMLButtonElement>('button[aria-label="Expand tool details"]')?.click());
+    expect(view.querySelector('[data-testid="toolcard-question"]')?.textContent).toContain("Pick a color?");
   });
 
   it("shows 'Waiting for your decision on the plan' instead of raw JSON for ExitPlanMode", async () => {

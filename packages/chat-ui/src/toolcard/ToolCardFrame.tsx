@@ -25,6 +25,7 @@ interface ToolCardFrameProps {
   headerTestId?: string;
   statusTestId?: string;
   statusLabel?: string;
+  showHeaderFacts?: boolean;
   /** Custom status node rendered in place of the default outcome icon (e.g. pending delivery state on an inbound card). */
   statusSlot?: ReactNode;
   minHeight?: number;
@@ -93,7 +94,7 @@ function shortLocationLabel(path: string, line?: number): string {
   return line !== undefined ? `${base}:${line}` : base;
 }
 
-export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onToggle, children, primaryContent, title, subtitle, summary, metric, chips, tail, action, variant = "smart", visualOverride, askLabel, disclosureLabel, disclosureToggleLabel, menu, minHeight, communication = false, showTechnicalDetails = true, headerTestId, statusTestId = "toolcard-status", statusLabel, statusSlot, expandable = true }: ToolCardFrameProps) {
+export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onToggle, children, primaryContent, title, subtitle, summary, metric, chips, tail, action, variant = "smart", visualOverride, askLabel, disclosureLabel, disclosureToggleLabel, menu, minHeight, communication = false, showTechnicalDetails = true, showHeaderFacts = true, headerTestId, statusTestId = "toolcard-status", statusLabel, statusSlot, expandable = true }: ToolCardFrameProps) {
   const host = useChatBlockHost();
   const compact = useCompactToolRow();
   const [technicalOpen, setTechnicalOpen] = usePersistedRowUiState<boolean>("tool:technical", false);
@@ -204,8 +205,8 @@ export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onTo
               <>
                 <span className={resolvedSummary === null ? "hidden" : "ct-tool-subject min-w-0 max-w-full truncate"} data-testid="toolcard-summary" style={{ color: "var(--ct-fg)" }}>{resolvedSummary}</span>
                 {metric ?? chips}
-                <ToolOutcomeFacts event={event} />
-                {!expanded && live && <LiveLine event={event} testId={event.kind === "command" ? "chat-live-command-output" : undefined} />}
+                {showHeaderFacts && <ToolOutcomeFacts event={event} />}
+                {showHeaderFacts && !expanded && live && <LiveLine event={event} testId={event.kind === "command" ? "chat-live-command-output" : undefined} />}
               </>
             )}
           </span>
@@ -216,8 +217,8 @@ export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onTo
               <LinkifiedText text={resolvedSummary} />
             </span>
             {metric ?? chips}
-            <ToolOutcomeFacts event={event} />
-            {!expanded && live && <LiveLine event={event} testId={event.kind === "command" ? "chat-live-command-output" : undefined} />}
+            {showHeaderFacts && <ToolOutcomeFacts event={event} />}
+            {showHeaderFacts && !expanded && live && <LiveLine event={event} testId={event.kind === "command" ? "chat-live-command-output" : undefined} />}
           </span>
         )}
         {!expanded && !live && tail}
@@ -271,6 +272,7 @@ export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onTo
         {open || fullscreen ? (
           <RowMenuIsolate>
             <ToolOutcomeFacts event={event} details />
+            {!showHeaderFacts && <ToolOutcomeFacts event={event} />}
             {children}
             {images?.length ? <AttachmentStrip images={images} files={[]} captioned={false} /> : null}
             {technicalOpen && showTechnicalDetails && <><div className="mt-2 text-[10.5px]" style={{ color: "var(--ct-muted-fg)" }}>Command</div><BoundedMessageContent collapsedHeight="12rem" as="pre"
