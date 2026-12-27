@@ -918,7 +918,7 @@ fn held_report_precedes_fresh_owner_input_and_a_second_stop_holds_only_proven_un
     );
 
     // The person's new message resumes with the held report in the same input.
-    let _p2 = admit_send(&fixture.service, &tab, 3, "r5-p2", "person next");
+    let p2 = admit_send(&fixture.service, &tab, 3, "r5-p2", "person next");
     fixture.service.wake_user_owner_on_state_change(&tab);
     crate::async_runtime::block_on(wait_5s("p2 Working", p2_working_rx)).unwrap();
     let env2 = admit_send(
@@ -941,7 +941,7 @@ fn held_report_precedes_fresh_owner_input_and_a_second_stop_holds_only_proven_un
     ))
     .unwrap();
     assert_eq!(stop2["stopped"], json!(true));
-    let _peer = crate::async_runtime::block_on(wait_5s("server completion", server)).unwrap();
+    let mut peer = crate::async_runtime::block_on(wait_5s("server completion", server)).unwrap();
 
     // The digest was written; only the separately withdrawn report returns to the queue.
     let queued_after = store.queued(&tab).unwrap();
@@ -966,6 +966,63 @@ fn held_report_precedes_fresh_owner_input_and_a_second_stop_holds_only_proven_un
             .unwrap()
             .state,
         ChatSendState::Unknown
+    );
+    assert_eq!(
+        fixture
+            .service
+            .chat_send_ledger
+            .status(&p2.send_id)
+            .unwrap()
+            .state,
+        ChatSendState::Unknown
+    );
+    crate::async_runtime::block_on(wait_5s(
+        "stopped owner request retires before late evidence",
+        async {
+            let mut changes = session.control_changes.subscribe();
+            loop {
+                changes.borrow_and_update();
+                if !session.turn_requests.lock().contains_key(&p2.send_id) {
+                    break;
+                }
+                changes.changed().await.unwrap();
+            }
+        },
+    ));
+    assert_eq!(
+        session.maps.lock().digest_members(&p2.send_id),
+        vec![env1.send_id.clone()]
+    );
+    crate::async_runtime::block_on(super::super::super::subscriber::publish_events(
+        &fixture.service,
+        &session,
+        epoch,
+        vec![AgentRuntimeEvent::SendEvidence {
+            thread_id: thread,
+            send_id: p2.send_id.clone(),
+            turn_id: p2.send_id.clone(),
+            item_id: None,
+        }],
+        4,
+    ))
+    .unwrap();
+    for send in [&p2.send_id, &env1.send_id] {
+        assert_eq!(
+            fixture.service.chat_send_ledger.status(send).unwrap().state,
+            ChatSendState::Sent
+        );
+    }
+    assert!(session.maps.lock().digest_members(&p2.send_id).is_empty());
+    let still_held = store.queued(&tab).unwrap();
+    assert_eq!(still_held.len(), 1);
+    assert_eq!(still_held[0].send_id, env2.send_id);
+    assert!(still_held[0].held_after_stop);
+    assert!(
+        matches!(
+            Pin::new(&mut peer).poll_fill_buf(&mut Context::from_waker(Waker::noop())),
+            Poll::Pending
+        ),
+        "late proof never writes another input"
     );
 }
 

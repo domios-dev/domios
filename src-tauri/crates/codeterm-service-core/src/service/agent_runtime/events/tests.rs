@@ -1,4 +1,5 @@
 use super::*;
+mod digest_links;
 
 fn item(id: &str, running: bool, content: &str) -> ChatMsg {
     let mut row = ChatMsg::default();

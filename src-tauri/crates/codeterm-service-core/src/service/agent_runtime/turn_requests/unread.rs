@@ -4,6 +4,48 @@ use super::*;
 
 const UNREADABLE: &str = "The agent replied, but its reply could not be read";
 
+pub(in crate::service::agent_runtime) async fn settle_stopped_reply(
+    svc: &ServiceContext,
+    session: &Arc<Session>,
+    pending: &PendingTurn,
+    thread: &str,
+    turn: &str,
+    interrupted: bool,
+) -> Result<(), RuntimeFailure> {
+    if pending.input_only
+        || pending.context.thread_id.as_deref() != Some(thread)
+        || pending.turn != turn
+        || !pending.witness.written()
+        || pending.observed.load(Ordering::Acquire)
+        || !svc
+            .chat_send_ledger
+            .status(&pending.send_id)
+            .is_some_and(|status| {
+                status.state == crate::service::chat_send_transaction::ChatSendState::Written
+            })
+    {
+        return Ok(());
+    }
+    validate(svc, session, &pending.context)?;
+    if let Some(status) = svc
+        .chat_send_ledger
+        .note_rpc_turn_ended_unproven(&pending.send_id, interrupted)
+    {
+        svc.ui.emit(
+            "chat-send-status",
+            serde_json::to_value(status).unwrap_or_default(),
+        );
+        let owner = svc.clone();
+        let send = pending.send_id.clone();
+        tokio::task::spawn_blocking(move || super::super::inbound::persist_outcome(&owner, &send))
+            .await
+            .map_err(|error| RuntimeFailure::HookFailed(error.to_string()))?;
+    }
+    super::super::inbound::sync_digest_members(svc, session, &pending.context, &pending.send_id)
+        .await;
+    Ok(())
+}
+
 /// Decides it without the provider, whose error codes could read as a refusal before the write.
 /// A receipt says nothing about the turn; a reply that ends turns still proves this one ended.
 pub(super) fn failure(session: &Session, pending: &PendingTurn) -> RuntimeFailure {
