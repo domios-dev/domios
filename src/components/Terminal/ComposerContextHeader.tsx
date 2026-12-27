@@ -6,7 +6,7 @@ import { SYSTEM_ORIGIN_LABEL, type ChatSessionIntent } from "@codeterm/chat-core
 import { useRuntimeStatusPopover } from "./useRuntimeStatusPopover";
 import { InlineErrorNotice } from "../shared/ErrorNotice";
 import { memo, useEffect, useId, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
-import { Activity, Bot, ChevronUp, CircleCheck, Clock3, HeartPulse, TriangleAlert, Infinity as InfinityIcon, Map, Plus, SquareTerminal, Timer, Target, Workflow, X } from "lucide-react";
+import { Activity, Bot, ChevronUp, ListTodo, Clock3, HeartPulse, TriangleAlert, Infinity as InfinityIcon, Map, Plus, SquareTerminal, Timer, Target, Workflow, X } from "lucide-react";
 import type { AutomationGraphAdapter } from "../Automation/types";
 import { JobConfirmationDialog } from "../Jobs/JobConfirmationDialog";
 import { deleteJobConfirmation, deleteMergedJob, stopMergedJob, type JobsActionAdapter } from "../Jobs/jobActions";
@@ -382,7 +382,7 @@ function ContextHeaderBody({ pluginError, sessionIntent, tabId, workspaceId, del
 
   const total = kinds.reduce((sum, kind) => sum + counts[kind], 0) + Number(hasPluginError);
   const workingTask = plan?.activity?.kind === "working" ? plan.activity : null;
-  const PillIcon = workingTask ? CircleCheck : plan ? Map : kinds.length > 0 ? KIND_ICON[kinds[0]] : heartbeats.length > 0 ? HeartPulse : hasGoal ? Target : TriangleAlert;
+  const PillIcon = workingTask ? ListTodo : plan ? Map : kinds.length > 0 ? KIND_ICON[kinds[0]] : heartbeats.length > 0 ? HeartPulse : hasGoal ? Target : TriangleAlert;
   const pillTitle = workingTask?.taskTitle ?? plan?.activity?.planTitle ?? (kinds[0] ? t(KIND_LABEL[kinds[0]]) : undefined) ?? (heartbeats.length > 0 ? SYSTEM_ORIGIN_LABEL : hasGoal ? t("Session goal") : hasPluginError ? t("Plugin removed") : t("Subagents"));
   const pill = phone && (
     <button
@@ -399,7 +399,7 @@ function ContextHeaderBody({ pluginError, sessionIntent, tabId, workspaceId, del
         if (unfolded) setRequested(null);
       }}
     >
-      <PillIcon size={12} aria-hidden="true" className="ct-ctx-pill__icon" data-kind={workingTask ? "task" : plan ? "plan" : kinds[0]} />
+      <PillIcon size={workingTask ? 14 : 12} aria-hidden="true" className="ct-ctx-pill__icon" data-kind={workingTask ? "task" : plan ? "plan" : kinds[0]} />
       <span className="ct-ctx-pill__title">{pillTitle}</span>
       {total > 0 && <span className="ct-ctx-pill__count">+{total}</span>}
       {total > 0 && <ChevronUp size={12} aria-hidden="true" className="ct-ctx-pill__chev" />}
@@ -513,11 +513,11 @@ function ContextTitle({ kind, prefix, primary, secondary, extra, onOpen }: {
   extra?: number;
   onOpen?: () => void;
 }) {
-  const Icon = kind === "plan" ? Map : kind === "task" ? CircleCheck : KIND_ICON[kind];
+  const Icon = kind === "plan" ? Map : kind === "task" ? ListTodo : KIND_ICON[kind];
   const tooltip = secondary ? `${prefix} ${primary} · ${secondary}` : `${prefix} ${primary}`;
   const body = (
     <>
-      <Icon size={13} aria-hidden="true" className="ct-ctx__title-icon" />
+      <Icon size={kind === "task" ? 14 : 13} aria-hidden="true" className="ct-ctx__title-icon" />
       <span className="ct-ctx__prefix">{prefix}</span>
       <span className="ct-ctx__primary">{primary}</span>
       {extra ? <span className="ct-ctx__extra">+{extra}</span> : null}
