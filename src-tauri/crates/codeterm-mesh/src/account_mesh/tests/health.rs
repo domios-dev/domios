@@ -248,7 +248,7 @@ async fn health_parallel_ping_succeeds_without_waiting_for_stalled_address() {
     assert_eq!(PROBE_PING_TIMEOUT, std::time::Duration::from_secs(5));
     let addresses = vec![
         PeerAddress {
-            ip: "100.64.0.10".into(),
+            ip: "192.0.2.10".into(),
             is_tailscale: true,
         },
         PeerAddress {
@@ -262,7 +262,7 @@ async fn health_parallel_ping_succeeds_without_waiting_for_stalled_address() {
         let started = started_probe.clone();
         async move {
             started.fetch_add(1, Ordering::SeqCst);
-            if addr.ip == "100.64.0.10" {
+            if addr.ip == "192.0.2.10" {
                 std::future::pending::<Option<crate::transport::PeerClient>>().await
             } else {
                 Some(client)
