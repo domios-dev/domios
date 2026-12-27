@@ -725,8 +725,16 @@ fn shutdown(
     runtime: &tokio::runtime::Runtime,
     rest_api_active_for_exact_quit: bool,
 ) -> Vec<String> {
+    // Shutdown order:
+    // 1. Refuse external mutations with 503 (hooks get quiet 200, quit may finish); listener stays open.
+    // 2. Polite stop all agents in parallel (4 s shared cap): interrupt/close, drain output, archive transcripts.
+    // 3. Kill every still-live agent and PTY tree (all SESSIONS unfiltered), then revoke access.
+    // 4. Close listener, fence writers, write final snapshot (holding step 2 archives), flush storage and WAL.
+    // 5. Wait bounded for kills, clean up policies/surfaces/children, and return any leftovers.
     use codeterm_service_core::{crash, service::session_persist, startup};
     use codeterm_types::server_bootstrap::shutdown_deadlines;
+
+    // Step 1: arm shutdown gate so external mutations get 503 while hooks get 200 and quit finishes.
     crash::shutdown::mark_shutting_down_for(crash::shutdown::ShutdownReason::Signal);
     codeterm_service_core::service::restore_admission::notify_changed();
     let teardown_budget = CleanupBudget::new(shutdown_deadlines::SERVER_TEARDOWN_BOUND);
@@ -736,45 +744,28 @@ fn shutdown(
     let surfaces =
         codeterm_service_core::service::surface::begin_surface_shutdown(&running.service);
     let mut leftovers = Vec::new();
-    // Stop accepting HTTP mutations first unless an exact-quit HTTP response is still pending.
-    if !rest_api_active_for_exact_quit {
-        if let Err(error) = runtime.block_on(running.states.rest_api.shutdown_and_wait_bounded(
-            teardown_budget.step_budget(shutdown_deadlines::REST_API_SHUTDOWN),
-        )) {
-            log::warn!("[shutdown] REST API stop failed: {error}");
-            leftovers.push(error);
-        }
-    }
     let spawn_wait = teardown_budget.step_budget(shutdown_deadlines::SPAWN_GATE_WAIT);
     if let Err(error) = spawn_gate.wait_for_idle(std::time::Instant::now() + spawn_wait) {
         log::warn!("[shutdown] spawn gate wait failed: {error}");
         leftovers.push(error);
     }
+
+    // Step 2: polite stop all agents in parallel (shared 4 s cap) so output drains and transcripts archive.
+    let polite_sessions =
+        codeterm_service_core::service::agent_runtime::engine::polite_stop_all_for_server_exit(
+            &running.service,
+            teardown_budget.step_budget(shutdown_deadlines::AGENT_POLITE_STOP),
+        );
     running.service.capture_shutdown_shells();
-    match session_persist::commit_final_snapshot_and_stop_bounded(
-        &running.service,
-        &running.service.mux,
-        teardown_budget.step_budget(shutdown_deadlines::SESSION_PERSIST_STOP),
-    ) {
-        Ok(codeterm_service_core::session::store::SaveOutcome::Saved) => {}
-        Ok(outcome) => {
-            let message = format!("Shutdown snapshot refused: {outcome:?}");
-            log::warn!("[shutdown] {message}");
-            leftovers.push(message);
-        }
-        Err(error) => {
-            log::warn!("[shutdown] session snapshot/stop failed: {error}");
-            leftovers.push(error);
-        }
-    }
-    // Kill phase: send termination to every agent runtime tree and every PTY tree right after
-    // the snapshot, even if the teardown wait budget is already exhausted.
+
+    // Step 3: kill every still-live agent and PTY tree (unfiltered SESSIONS), then revoke access.
     #[cfg(windows)]
     let owned_tree = codeterm_util::process_tree::OwnedProcessTree::capture_current_server()
         .map_err(|error| io::Error::other(format!("Owned process tree capture failed: {error}")));
     let pending_agents =
         codeterm_service_core::service::agent_runtime::engine::kill_all_for_server_exit(
             &running.service,
+            polite_sessions,
         );
     let reapers = running.states.pty.lock().begin_shutdown();
     let active_reapers = match reapers {
@@ -797,9 +788,55 @@ fn shutdown(
             Vec::new()
         }
     };
-    // Wait phase: only confirmation of exit is bounded; every kill above has already been sent.
+    pending_agents.revoke_access();
+    running.service.revoke_all_tab_credentials();
+
+    // Step 4: close listener, fence writers, write final snapshot, flush storage, checkpoint & fence WAL.
+    if !rest_api_active_for_exact_quit {
+        if let Err(error) = runtime.block_on(running.states.rest_api.shutdown_and_wait_bounded(
+            teardown_budget.step_budget(shutdown_deadlines::REST_API_SHUTDOWN),
+        )) {
+            log::warn!("[shutdown] REST API stop failed: {error}");
+            leftovers.push(error);
+        }
+    }
+    match session_persist::commit_final_snapshot_and_stop_bounded(
+        &running.service,
+        &running.service.mux,
+        teardown_budget.step_budget(shutdown_deadlines::SESSION_PERSIST_STOP),
+    ) {
+        Ok(codeterm_service_core::session::store::SaveOutcome::Saved) => {}
+        Ok(outcome) => {
+            let message = format!("Shutdown snapshot refused: {outcome:?}");
+            log::warn!("[shutdown] {message}");
+            leftovers.push(message);
+        }
+        Err(error) => {
+            log::warn!("[shutdown] session snapshot/stop failed: {error}");
+            leftovers.push(error);
+        }
+    }
+    // Dedicated durability budgets: earlier teardown overruns cannot starve storage or WAL checkpoint.
+    if let Err(error) = startup::shutdown_bounded_with_timeout(
+        &running.states.storage,
+        shutdown_deadlines::STORAGE_SHUTDOWN,
+    ) {
+        let message = error.to_string();
+        log::warn!("[shutdown] storage shutdown failed: {message}");
+        leftovers.push(message);
+    }
+    if let Err(error) = running
+        .service
+        .mem
+        .checkpoint_and_close_bounded(shutdown_deadlines::MEM_CHECKPOINT)
+    {
+        log::warn!("[shutdown] memory checkpoint failed: {error}");
+        leftovers.push(error);
+    }
+
+    // Step 5: wait bounded for kills, clean up policies/surfaces/children, return leftovers.
     for error in pending_agents
-        .wait_bounded(teardown_budget.step_budget(shutdown_deadlines::AGENT_RUNTIME_SHUTDOWN))
+        .wait_bounded(teardown_budget.step_budget(shutdown_deadlines::AGENT_KILL_WAIT))
     {
         log::warn!("[shutdown] {error}");
         leftovers.push(error);
@@ -824,7 +861,6 @@ fn shutdown(
         leftovers.push(error);
     }
     surfaces.wait_bounded(teardown_budget.step_budget(shutdown_deadlines::SURFACES_WAIT));
-    running.service.revoke_all_tab_credentials();
     let stopped_plugin_execs = codeterm_service_core::plugin::shutdown_plugin_execs();
     if stopped_plugin_execs > 0 {
         log::info!("[shutdown] stopped {stopped_plugin_execs} plugin exec process tree(s)");
@@ -834,23 +870,6 @@ fn shutdown(
         log::info!(
             "[shutdown] stopped {stopped_git} plugin git child(ren) still writing the data dir"
         );
-    }
-    // Durability phase gets its own dedicated budgets; teardown overruns cannot starve it.
-    if let Err(error) = startup::shutdown_bounded_with_timeout(
-        &running.states.storage,
-        shutdown_deadlines::STORAGE_SHUTDOWN,
-    ) {
-        let message = error.to_string();
-        log::warn!("[shutdown] storage shutdown failed: {message}");
-        leftovers.push(message);
-    }
-    if let Err(error) = running
-        .service
-        .mem
-        .checkpoint_and_close_bounded(shutdown_deadlines::MEM_CHECKPOINT)
-    {
-        log::warn!("[shutdown] memory checkpoint failed: {error}");
-        leftovers.push(error);
     }
     codeterm_service_core::keepawake::cleanup_active_children_for_exit_with_state(
         &running.states.keepawake,

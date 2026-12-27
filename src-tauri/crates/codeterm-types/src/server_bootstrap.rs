@@ -18,7 +18,10 @@ pub mod shutdown_deadlines {
     pub const REST_API_SHUTDOWN: Duration = Duration::from_secs(4);
     pub const SPAWN_GATE_WAIT: Duration = Duration::from_secs(4);
     pub const SESSION_PERSIST_STOP: Duration = Duration::from_secs(6);
-    pub const AGENT_RUNTIME_SHUTDOWN: Duration = Duration::from_secs(15);
+    pub const AGENT_POLITE_STOP: Duration = Duration::from_secs(4);
+    pub const AGENT_KILL_WAIT: Duration = Duration::from_secs(11);
+    pub const AGENT_RUNTIME_SHUTDOWN: Duration =
+        sum_durations(&[AGENT_POLITE_STOP, AGENT_KILL_WAIT]);
     pub const PROCESS_TREE_TERMINATE: Duration = Duration::from_secs(6);
     pub const PTY_REAP_TOTAL: Duration = Duration::from_secs(6);
     pub const SURFACES_WAIT: Duration = Duration::from_secs(5);

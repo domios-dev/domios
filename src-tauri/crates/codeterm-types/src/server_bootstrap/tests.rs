@@ -290,6 +290,8 @@ fn shutdown_deadlines_enforce_strict_nesting_order() {
         REST_API_SHUTDOWN,
         SPAWN_GATE_WAIT,
         SESSION_PERSIST_STOP,
+        AGENT_POLITE_STOP,
+        AGENT_KILL_WAIT,
         AGENT_RUNTIME_SHUTDOWN,
         PROCESS_TREE_TERMINATE,
         PTY_REAP_TOTAL,
@@ -305,6 +307,7 @@ fn shutdown_deadlines_enforce_strict_nesting_order() {
         assert!(component > Duration::ZERO);
     }
 
+    assert_eq!(AGENT_RUNTIME_SHUTDOWN, AGENT_POLITE_STOP + AGENT_KILL_WAIT);
     let teardown_steps = REST_API_SHUTDOWN
         + SPAWN_GATE_WAIT
         + SESSION_PERSIST_STOP
