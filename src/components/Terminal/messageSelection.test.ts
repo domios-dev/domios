@@ -146,6 +146,7 @@ it("quote previews clip zero rows on a miss and only one owner for an assistant 
   expect(visited).toEqual(["owner", "group-a", "group-b", "group-c", "tail"]);
   visited.length = 0;
   expect(index.previewClipFor("missing")).toBeUndefined();
+  expect(index.previewClipFor("missing:1")).toBeUndefined();
   expect(index.previewClipFor("missing:1-3")).toBeUndefined();
   expect(clipped).toEqual([]);
   expect(visited).toEqual([]);

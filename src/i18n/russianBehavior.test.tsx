@@ -549,9 +549,9 @@ describe("Russian-active behavior invariants (no translated strings treated as E
     expect(ru["c-en"].label).toBe("запланировано");
     expect(ru["c-run"].label).toBe("выполняется");
     expect(ru["c-off"].label).toBe("остановлено");
-    // Exact same dot colour class in Russian as in English (scheduled=yellow, running=green, stopped=grey)
+    // Exact same dot colour class in Russian as in English (scheduled=green, running=green, stopped=grey)
     expect(ru["c-en"].dotClass).toBe(en["c-en"].dotClass);
-    expect(ru["c-en"].dotClass).toContain("bg-[var(--ct-yellow)]");
+    expect(ru["c-en"].dotClass).toContain("bg-[var(--ct-green)]");
     expect(ru["c-run"].dotClass).toBe(en["c-run"].dotClass);
     expect(ru["c-run"].dotClass).toContain("bg-[var(--ct-green)]");
     expect(ru["c-off"].dotClass).toBe(en["c-off"].dotClass);

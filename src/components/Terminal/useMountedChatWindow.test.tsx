@@ -161,9 +161,13 @@ describe("mounted chat wiring", () => {
   it("keeps a detached reader inside a viewed row steady on first-to-second arrival and late dimensions", async () => {
     rows[100].height = renderedBox(viewedImageBox(null), 720).height;
     await render();
-    await move(10030);
+    await act(async () => { expect(mountApi.prepareMessage("m100")).toBe(true); });
+    await act(async () => { expect(scrollApi.revealMessage("m100")).toBe(true); });
     const target = host.querySelector<HTMLElement>('[data-message-id="m100"]')!;
+    expect(target).not.toBeNull();
+    await move(target.offsetTop + 30);
     const position = target.offsetTop - scroller().scrollTop;
+    expect(position).toBe(-30);
     const top = scroller().scrollTop;
     expect(followTail.current).toBe(false);
     for (const [size, single] of [[null, false], [{ width: 1170, height: 2532 }, false], [{ width: 40, height: 30 }, true]] as const) {

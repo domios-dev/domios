@@ -218,14 +218,11 @@ test("team header renders the live compact status tally", async () => {
 
   const tally = host.querySelector('[data-testid="team-status-tally"]');
   assert(!host.querySelector('[data-testid="team-open-effort"]'), "superseded effort row is absent");
-  assert(
-    Array.from(tally?.querySelectorAll('[data-testid^="team-status-"]') ?? []).map((item) => item.textContent?.trim()).join(",") === "3 todo,1 review,1 blocked,3 done",
-    `tally=${tally?.textContent}`,
-  );
-  const items = Array.from(tally?.querySelectorAll('[data-testid^="team-status-"]') ?? []) as HTMLElement[];
-  assert(items.length === 4, "tally exposes the four compact status buckets");
-  assert(items.map((item) => item.querySelector(".ct-plan-status-breakdown-label")?.textContent?.trim()).join(",") === "todo,review,blocked,done", "paused stays out of the compact tally");
-  assert(tally?.textContent?.replace(/\s+/g, " ").trim() === "3 todo · 1 review · 1 blocked · 3 done", "tally uses middle-dot separators");
+  const items = Array.from(tally?.querySelectorAll<HTMLElement>("[data-status]") ?? []);
+  assert(items.map(item => item.getAttribute("title")).join(",") === "1 blocked,1 review,3 todo,3 done", "each nonzero count has its status name on hover, with trouble first");
+  assert(items.every(item => item.getAttribute("aria-label") === item.getAttribute("title")), "status names are also available to assistive technology");
+  assert(items.map(item => item.textContent?.trim()).join(",") === "1,1,3,3", "the compact tally shows only the count beside each state dot");
+  assert(!tally?.querySelector('[data-status="paused"]'), "zero-count paused bucket is absent");
   const managers = host.querySelector('[data-testid="managers-section"]');
   const disclosure = host.querySelector('[data-testid="team-collapse-toggle"]');
   assert(
@@ -262,7 +259,7 @@ test("team header renders the live compact status tally", async () => {
   ));
   await rerender([updatedPlan]);
   assert(
-    Array.from(host.querySelector('[data-testid="team-status-tally"]')?.querySelectorAll('[data-testid^="team-status-"]') ?? []).map((item) => item.textContent?.trim()).join(",") === "3 todo,1 review,0 blocked,4 done",
+    Array.from(host.querySelector('[data-testid="team-status-tally"]')?.querySelectorAll("[data-status]") ?? []).map(item => item.getAttribute("title")).join(",") === "1 review,3 todo,4 done",
     "live plan updates replace the tally counts",
   );
   await act(async () => root.unmount());

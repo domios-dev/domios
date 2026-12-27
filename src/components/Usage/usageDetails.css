@@ -101,8 +101,6 @@
   border-color: var(--u-overlay-2);
 }
 .ct-usage-popover .ico-btn svg { width: 13px; height: 13px; }
-.ct-usage-popover .ico-btn.spin svg { animation: ct-usage-spin 0.9s linear infinite; }
-@keyframes ct-usage-spin { to { transform: rotate(360deg); } }
 
 
 .ct-usage-details-disclosure {

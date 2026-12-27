@@ -241,8 +241,8 @@ describe("Property 2 & 3: shown UI translates in Russian while user data and sen
     expect(stopBtn?.getAttribute("title")).toBe("Остановить и отправить 2 сообщения из очереди (Esc)");
     expect(stopBtn?.getAttribute("aria-label")).toBe("Остановить агента и отправить 2 сообщения из очереди");
 
-    const queueBtn = container.querySelector<HTMLButtonElement>(".ct-ctx-bubble__open");
-    expect(queueBtn?.getAttribute("aria-label")).toBe("В очереди: 2");
+    const queueBtn = container.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]');
+    expect(queueBtn?.getAttribute("aria-label")).toBe("В очереди · 2");
     expect(queueBtn?.textContent).toContain("В очереди");
   });
 

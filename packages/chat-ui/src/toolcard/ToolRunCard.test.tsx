@@ -219,7 +219,7 @@ describe("ToolRunCard UI behaviour", () => {
       const view = await renderTimeline([
         ...first,
         ...computerStep(session, 2, "Later success"),
-        { id: `${session}-next-turn`, type: "user", sourceSessionId: session, content: "Next turn" },
+        { id: `${session}-next-turn`, type: "user", sourceSessionId: session, seq: 10, content: "Next turn" },
       ]);
       const run = view.querySelector<HTMLElement>('[data-testid="chat-tool-run"]');
       expect(run?.dataset.toolStatus).toBe(earlier);
