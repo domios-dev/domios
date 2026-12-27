@@ -142,7 +142,7 @@ async function mountProvider(options: {
   roster?: () => MeshPeersResponse["paired"];
   installations?: () => MeshPeersResponse["installations"];
   pairedCacheAccount?: string | null;
-  peerMux?: (peerId: string) => Promise<MultiplexerState>;
+  peerMux?: (peerId: string, signal?: AbortSignal) => Promise<MultiplexerState>;
   peerTabs?: (peerId: string) => RemotePeerTabs;
   selectedLeaf?: boolean;
   ordinaryTabs?: () => Tab[];
@@ -198,7 +198,7 @@ async function mountProvider(options: {
       };
       return response as T;
     }
-    if (cmd === "mesh_peer_mux_state" && options.peerMux) return await options.peerMux(String(args?.peerId)) as T;
+    if (cmd === "mesh_peer_mux_state" && options.peerMux) return await options.peerMux(String(args?.peerId), args?.signal as AbortSignal | undefined) as T;
     if (cmd === "mux_set_focused_tab") focusCalls.push(String(args?.tabId));
     if (cmd === "mesh_peer_tabs_list") {
       const peerId = args?.peerId;
@@ -861,6 +861,91 @@ test("account change, public key rotation, and signed-out peer never show old wo
     assert(generalCount() === 0, "account change hides old sessions");
     assert(browseWorkspaces().length === 0, "account change hides old browse workspaces");
     assert(peerWorkspaces().length === 0, "account change hides old peerWorkspaces");
+  } finally {
+    await harness.act(async () => setWorkspaceBrowseTarget(null));
+    await harness.unmount();
+  }
+});
+
+test("single inventory miss retries once while reconnecting, two misses mark unreachable, and daemon offline cancels retry", async () => {
+  let peer = { ...onlinePeer, instance_id: "retry-peer", instance_name: "ROG", relay_protocol_version: RELAY_PROTOCOL_VERSION };
+  const probe = {
+    mode: "ok" as "ok" | "fail-once" | "fail-all" | "hang-then-offline",
+    workspaceName: "Alpha",
+    muxAttempts: 0,
+    failedOnce: false,
+    lastSignal: undefined as AbortSignal | undefined,
+    retryDeferred: null as Deferred<MultiplexerState> | null,
+  };
+  const { setWorkspaceBrowseTarget } = await import("../../lib/workspaceBrowseTarget");
+  const harness = await mountProvider({
+    roster: () => [peer],
+    peerMux: (id, signal) => {
+      probe.muxAttempts += 1;
+      probe.lastSignal = signal;
+      if (probe.mode === "ok") return Promise.resolve(peerSnapshot(id, probe.workspaceName));
+      if (probe.mode === "fail-once") {
+        if (!probe.failedOnce) {
+          probe.failedOnce = true;
+          return Promise.reject(new Error("transient timeout"));
+        }
+        probe.retryDeferred = deferred<MultiplexerState>();
+        return probe.retryDeferred.promise;
+      }
+      if (probe.mode === "fail-all") return Promise.reject(new Error("peer down"));
+      return new Promise<MultiplexerState>((_resolve, reject) => {
+        signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+      });
+    },
+    peerTabs: id => ({ peer_id: id, peer_name: "ROG", tabs: [peerMain(id)] }),
+  });
+  const availability = () => harness.inventory.generals[0]?.availability;
+  const browseAvailability = () => harness.inventory.browse?.availability;
+  const browseNames = () => (harness.inventory.browse?.workspaces ?? []).map(w => w.workspace.name).join(",");
+  const attempts = () => probe.muxAttempts;
+  const signalAborted = () => probe.lastSignal?.aborted;
+  try {
+    await harness.act(async () => setWorkspaceBrowseTarget({ id: peer.instance_id, name: "ROG" }));
+    assert(availability() === "online" && browseNames() === "Alpha", "peer starts online with Alpha");
+
+    // Single miss: stays reconnecting with last-known list while attempt 2 runs, then recovers online.
+    const rail = harness.peerListeners.get(peer.instance_id)!;
+    probe.mode = "fail-once";
+    probe.failedOnce = false;
+    probe.muxAttempts = 0;
+    probe.workspaceName = "AlphaRetry";
+    await harness.act(async () => rail({ type: "mux-state-changed", data: {} }));
+    assert(attempts() === 2, `single miss immediately starts one bounded retry (got ${attempts()})`);
+    assert(availability() === "reconnecting", "availability shows reconnecting during retry, never unreachable");
+    assert(browseAvailability() === "reconnecting", "browse availability shows reconnecting during retry");
+    assert(browseNames() === "Alpha", "last known workspaces remain visible during retry");
+    const pendingRetry = probe.retryDeferred;
+    assert(pendingRetry !== null, "retry attempt is in flight");
+    probe.retryDeferred = null;
+    await harness.act(async () => pendingRetry.resolve(peerSnapshot(peer.instance_id, probe.workspaceName)));
+    assert(availability() === "online", "retry success returns online");
+    assert(browseNames() === "AlphaRetry", "fresh workspaces replace retained after retry");
+
+    // Two consecutive misses: marks unreachable after 2 attempts and keeps last known workspaces.
+    probe.mode = "fail-all";
+    probe.muxAttempts = 0;
+    await harness.act(async () => rail({ type: "mux-state-changed", data: {} }));
+    assert(attempts() === 2, `two consecutive misses stop after 2 bounded attempts (got ${attempts()})`);
+    assert(availability() === "unreachable", "two consecutive misses mark peer unreachable");
+    assert(browseAvailability() === "unreachable", "browse marks peer unreachable after 2 misses");
+    assert(browseNames() === "AlphaRetry", "last known workspaces stay visible when unreachable");
+
+    // Daemon says offline while an inventory read is in flight: aborts signal immediately with zero retry.
+    probe.mode = "hang-then-offline";
+    probe.muxAttempts = 0;
+    await harness.act(async () => rail({ type: "mux-state-changed", data: {} }));
+    assert(attempts() === 1 && signalAborted() === false, "in-flight read receives live AbortSignal");
+    peer = { ...peer, online: false };
+    await harness.act(async () => harness.emit("mesh-state-changed"));
+    assert(signalAborted() === true, "daemon offline aborts in-flight inventory signal");
+    assert(attempts() === 1, "daemon offline cancels without starting a retry");
+    assert(availability() === "offline", "daemon offline shows offline");
+    assert(browseNames() === "AlphaRetry", "offline keeps last known workspaces");
   } finally {
     await harness.act(async () => setWorkspaceBrowseTarget(null));
     await harness.unmount();

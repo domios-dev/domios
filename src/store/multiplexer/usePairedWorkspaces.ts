@@ -12,8 +12,9 @@ import {
   pairedAvailability, pairedPeerIdentity, projectBrowsedWorkspaces, projectPairedGeneral, resolvePeerLastActiveTab,
   type BrowsedWorkspace, type GeneralAvailability, type PairedGeneral, type PeerLastActiveSelection, type PeerOrdinaryTabSummary,
 } from "./pairedWorkspaceProjection";
+import { PEER_INVENTORY_TIMEOUT_MS, runPeerInventoryRead } from "./peerInventoryReadModel";
 
-export const PEER_INVENTORY_TIMEOUT_MS = 6_000;
+export { PEER_INVENTORY_TIMEOUT_MS };
 
 type CacheAccount = string | false | null;
 
@@ -163,17 +164,11 @@ export function usePairedWorkspaces(roster: PairedRoster | null, rosterSettled: 
     const account = accountRef.current;
     const read: PeerRead = { account, publicKey: peer.public_key, controller: new AbortController(), again: false };
     const { signal } = read.controller;
-    let timedOut = false;
-    const timeout = setTimeout(() => {
-      timedOut = true;
-      read.controller.abort(new DOMException("Peer inventory timed out", "TimeoutError"));
-    }, PEER_INVENTORY_TIMEOUT_MS);
-    (timeout as unknown as { unref?: () => void }).unref?.();
     reads.current.set(peerId, read);
     const publish = (next: (previous: GeneralSnapshot | undefined) => GeneralSnapshot | undefined) => {
       const currentRoster = peerRoster.current;
       const current = currentRoster?.paired.find(item => item.instance_id === peerId);
-      if ((!signal.aborted || timedOut) && accountRef.current === account && current && current.public_key === peer.public_key
+      if (!signal.aborted && accountRef.current === account && current && current.public_key === peer.public_key
         && pairedAvailability(current, currentRoster?.installations) === "reconnecting") {
         setGeneral(previous => {
           const known = previous.get(peerId);
@@ -182,10 +177,23 @@ export function usePairedWorkspaces(roster: PairedRoster | null, rosterSettled: 
         });
       }
     };
-    void Promise.all([
-      invoke<MultiplexerState>("mesh_peer_mux_state", { peerId, signal }),
-      readPeerOrdinaryTabs(peerId, signal),
-    ])
+    void runPeerInventoryRead({
+      signal,
+      execute: (attemptSignal) => Promise.all([
+        invoke<MultiplexerState>("mesh_peer_mux_state", { peerId, signal: attemptSignal }),
+        readPeerOrdinaryTabs(peerId, attemptSignal),
+      ]),
+      onRetry: () => publish(previous => ({
+        account,
+        publicKey: peer.public_key,
+        sessions: previous?.sessions,
+        teamNames: previous?.teamNames,
+        workspaces: previous?.workspaces,
+        lastActiveTab: previous?.lastActiveTab,
+        availability: "reconnecting",
+        revision: ++snapshotRevisionRef.current,
+      })),
+    })
       .then(([snapshot, ordinaryTabs]) => {
         if (!signal.aborted) {
           const sessions = projectPairedGeneral(peerId, snapshot);
@@ -226,18 +234,20 @@ export function usePairedWorkspaces(roster: PairedRoster | null, rosterSettled: 
           });
         }
       })
-      .catch(() => publish(previous => ({
-        account,
-        publicKey: peer.public_key,
-        sessions: previous?.sessions,
-        teamNames: previous?.teamNames,
-        workspaces: previous?.workspaces,
-        lastActiveTab: previous?.lastActiveTab,
-        availability: "unreachable",
-        revision: ++snapshotRevisionRef.current,
-      })))
+      .catch(() => {
+        if (signal.aborted) return;
+        publish(previous => ({
+          account,
+          publicKey: peer.public_key,
+          sessions: previous?.sessions,
+          teamNames: previous?.teamNames,
+          workspaces: previous?.workspaces,
+          lastActiveTab: previous?.lastActiveTab,
+          availability: "unreachable",
+          revision: ++snapshotRevisionRef.current,
+        }));
+      })
       .finally(() => {
-        clearTimeout(timeout);
         if (reads.current.get(peerId) !== read) return;
         reads.current.delete(peerId);
         if (read.again) refreshPeerInventory(peerId);

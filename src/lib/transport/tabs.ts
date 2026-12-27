@@ -36,14 +36,24 @@ function hasExplicitPeer(args: Args): boolean {
 }
 export interface PtyCursors { offsets: Map<string, number>; truncations: Map<string, number> }
 /** One relayed request on a paired peer; the peer's own refusal travels back as the error. */
-export async function relayToPeer(client: TabsTransportClient, peer: string, method: string, path: string, body: unknown): Promise<unknown> {
+export async function relayToPeer(
+    client: TabsTransportClient,
+    peer: string,
+    method: string,
+    path: string,
+    body: unknown,
+    opts?: { signal?: AbortSignal },
+): Promise<unknown> {
     if (!peer.trim()) throw new Error("An exact peer installation id is required");
     const isRead = method.toUpperCase() === "GET" || method.toUpperCase() === "HEAD";
     type RelayResponse = { ok?: boolean; data?: unknown; error?: string | null; peer?: { instance_id: string } };
     const request = { target_instance_id: peer, method, path, body };
     const response = isRead
-        ? await client.json<RelayResponse>("POST", "/api/mesh/relay-to", request, { timeoutMs: REST_READ_TIMEOUT_MS })
-        : await client.json<RelayResponse>("POST", "/api/mesh/relay-to", request);
+        ? await client.json<RelayResponse>("POST", "/api/mesh/relay-to", request, {
+            timeoutMs: REST_READ_TIMEOUT_MS,
+            ...(opts?.signal ? { signal: opts.signal } : {}),
+        })
+        : await client.json<RelayResponse>("POST", "/api/mesh/relay-to", request, opts?.signal ? { signal: opts.signal } : undefined);
     if (!response.ok) throw Object.assign(new Error(response.error ?? `${peer} did not answer ${method} ${path}`), { cause: response.data });
     if (response.peer?.instance_id !== peer) throw new Error("Relay answered for a different installation");
     return response.data;
@@ -242,9 +252,9 @@ export function createTabsTransport(client: TabsTransportClient, cursors: PtyCur
                     .filter(([tabId]) => localTabIds.has(tabId))),
             };
         },
-        mesh_peer_workspaces_list: (a: Args) => relayToPeer(clientFor(a), s(a, "peerId", "peer_id"), "GET", "/api/workspaces", null),
+        mesh_peer_workspaces_list: (a: Args) => relayToPeer(clientFor(a), s(a, "peerId", "peer_id"), "GET", "/api/workspaces", null, a.signal ? { signal: a.signal } : undefined),
         // The peer's published multiplexer state: the only read that names both its workspaces and Teams.
-        mesh_peer_mux_state: (a: Args) => relayToPeer(clientFor(a), s(a, "peerId", "peer_id"), "GET", "/api/mux/state", null).then(hydrateMuxSnapshot),
+        mesh_peer_mux_state: (a: Args) => relayToPeer(clientFor(a), s(a, "peerId", "peer_id"), "GET", "/api/mux/state", null, a.signal ? { signal: a.signal } : undefined).then(hydrateMuxSnapshot),
         mesh_peer_notifications_list: (a: Args) => relayToPeer(clientFor(a), exactPeerId(a), "GET", "/api/notifications", null),
         mesh_peer_notification_action: (a: Args) => {
             const peerId = exactPeerId(a);
