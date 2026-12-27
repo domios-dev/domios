@@ -501,9 +501,12 @@ describe("mixed command batch reconciliation across mobile reconnect", () => {
       member("d2", "Get-Content b.log", { toolDescription: "Inspect run logs", toolStatus: "completed", toolError: false, toolExitCode: 0 }),
     ]);
     const describedEvent = described[0]?.kind === "tool" ? described[0].event : null;
-    const describedHost = await render(<ToolCallBubble event={describedEvent!} expanded onToggle={() => {}} />);
+    const describedHost = await render(<Stateful event={describedEvent!} initiallyExpanded />);
     expect(describedHost.querySelector('[data-testid="chat-command-group-title"]')?.textContent).toBe("Inspect run logs");
     expect(describedHost.querySelector('[data-testid="chat-command-group-count"]')?.textContent).toBe("2 commands");
+    expect(describedHost.querySelector('[data-testid="chat-command-group-toggle"] [data-testid="toolcard-outcome-facts"]')).toBeNull();
+    expect(describedHost.querySelector('[data-testid="toolcard-exit-code"]')?.textContent).toBe("exit 0");
+    await click(describedHost.querySelector('[data-testid="chat-command-group-toggle"]'));
     expect(describedHost.querySelector('[data-testid="toolcard-outcome-facts"]')).toBeNull();
 
     // Interrupted and unknown/unresolved batches never invent failure or hide interrupted/unknown status.

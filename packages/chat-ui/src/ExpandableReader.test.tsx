@@ -87,7 +87,10 @@ it("retains compact pending and error status without adding action targets", asy
       return <ToolCardFrame key={status} event={event} expanded={false} onToggle={() => { toggles += 1; }}><p>Opaque detail</p></ToolCardFrame>;
     })}
   </ChatBlockHostProvider></CompactSurface>);
-  expect(host.querySelectorAll('[role="status"]')).toHaveLength(2);
+  expect(host.querySelectorAll('[role="status"]')).toHaveLength(3);
+  const success = host.querySelector('[role="status"][aria-label="success"]');
+  expect(success).not.toBeNull();
+  expect(success?.querySelector("svg")).toBeNull();
   for (const status of ["pending", "error"]) {
     const indicator = host.querySelector(`[role="status"][aria-label="${status}"]`);
     expect(indicator?.querySelector(status === "pending" ? ".ct-motion-spinner" : "svg")).toBeTruthy();
