@@ -12,7 +12,8 @@ export function cronMeta(job: CronJob): string {
   const next = job.enabled && job.next_run
     ? `${schedule} · ${t("next {when}", { when: formatFuture(job.next_run) })}`
     : schedule;
-  return `${next} · ${t("last run: {status}", { status: job.last_run?.status ? runStatusLabel(job.last_run.status) : t("none") })}`;
+  return job.last_run?.status === "Failed" || job.last_run?.status === "AwaitingOwnerPrompt"
+    ? `${next} · ${t("last run: {status}", { status: runStatusLabel(job.last_run.status) })}` : next;
 }
 
 /** A Blueprint row's secondary line describes what it does; ids live only in the hover hint. */
