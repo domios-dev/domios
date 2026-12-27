@@ -1,3 +1,4 @@
+import { useChatBlockActivity } from "../../../packages/chat-ui/src/blocks/liveBinding";
 import { SessionGoalDetails } from "./SessionGoalDetails";
 import { ComposerContextChip } from "./ComposerContextChip";
 import { RemovedChatPlugin } from "./RemovedChatPlugin";
@@ -174,6 +175,7 @@ function PlannedContextHeader(props: ComposerContextHeaderProps) {
 }
 
 function ContextHeaderBody({ pluginError, sessionIntent, tabId, workspaceId, delayed: queue, heartbeats = [], onEditDelayed, onDeleteDelayed, onScheduleDelayed, draftActive = false, adapter, jobActionAdapter, plan, queueItems = [], queueEditable = false, queueTarget }: ComposerContextHeaderProps & { plan: ResolvedPlan | null }) {
+  const active = useChatBlockActivity();
   const delayedModel = composerDelayedModel(queue, Date.now());
   const delayed = delayedModel.chips;
   const [heartbeatId, setHeartbeatId] = useState<string | null>(null);
@@ -225,7 +227,7 @@ function ContextHeaderBody({ pluginError, sessionIntent, tabId, workspaceId, del
   const [unfolded, setUnfolded] = useState(false);
 
   useEffect(() => {
-    if (requested !== "goal") return;
+    if (!active || requested !== "goal") return;
     const dismiss = (event: KeyboardEvent) => {
       if (event.code !== "Escape" || event.defaultPrevented) return;
       setRequested(null);
@@ -233,7 +235,7 @@ function ContextHeaderBody({ pluginError, sessionIntent, tabId, workspaceId, del
     };
     document.addEventListener("keydown", dismiss);
     return () => document.removeEventListener("keydown", dismiss);
-  }, [requested]);
+  }, [active, requested]);
 
   useEffect(() => {
     if (!draftActive) return;
