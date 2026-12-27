@@ -268,12 +268,12 @@ export const Sidebar = memo(function Sidebar({
     if (!workspace) return;
     try {
       const inventory = await readTeamClosePlanMetadata(workspaceId, null);
-      if (!workspaceCloseNeedsConfirm(inventory)) {
+      if (!workspaceCloseNeedsConfirm(inventory) && !inventory.guests?.length) {
         closeWorkspace(workspaceId, true);
         return;
       }
       const enriched = enrichWorkspaceCloseTargets(inventory.teams, inventory.agentTitles, inventory.agentTabs, Object.values(state.tabs));
-      setPendingWorkspaceClose({ id: workspaceId, name: workspace.name, tabCount: workspace.tabs.length, ...inventory, ...enriched });
+      setPendingWorkspaceClose({ ...inventory, id: workspaceId, name: workspace.name, tabCount: inventory.tabCount ?? workspace.tabs.length, ...enriched });
     } catch (error) {
       createNoticePublisher({ upsertToast })({ kind: "toast", tabId: null,
         workspaceId,
@@ -698,6 +698,7 @@ export const Sidebar = memo(function Sidebar({
   const closingTabIds = useMemo(() => new Set(closingTabs.keys()), [closingTabs]);
   const workspaceDetailData = useMemo<SidebarWorkspaceDetailData>(() => ({
     tabs: state.tabs,
+    physicalTabsByWorkspace: Object.fromEntries(state.workspaces.map(workspace => [workspace.id, workspace.tabs])),
     tabStatuses: state.tabStatuses,
     attention,
     teams: state.teams,
@@ -717,7 +718,7 @@ export const Sidebar = memo(function Sidebar({
     sidebarActionText,
     orchestrators: orchestratorTabs,
     newSessionDisabled: false,
-  }), [state.tabs, state.tabStatuses, attention, state.teams, planIndex, fullPlans.plans, visibleProviders,
+  }), [state.tabs, state.workspaces, state.tabStatuses, attention, state.teams, planIndex, fullPlans.plans, visibleProviders,
     providersLoading, closingTabIds, closingTeamIds, state.activeTabIds, state.active_workspace_id,
     isWorkspaceMode, workspaceCanvasActive, touchMode, uiFontScale, isCompact, sidebarActionText, orchestratorTabs]);
   const requestSelectedWorkspaceClose = useCallback((workspaceId: string) => {
@@ -1124,6 +1125,7 @@ export const Sidebar = memo(function Sidebar({
         <WorkspaceCloseConfirmDialog
           workspaceName={pendingWorkspaceClose.name}
           tabCount={pendingWorkspaceClose.tabCount}
+          guests={pendingWorkspaceClose.guests}
           agentTitles={pendingWorkspaceClose.agentTitles}
           agents={pendingWorkspaceClose.agents}
           crons={pendingWorkspaceClose.crons}
@@ -1143,7 +1145,7 @@ export const Sidebar = memo(function Sidebar({
         const remoteTabs = observedWorkspace?.workspace.id === pending.workspaceId ? observedWorkspace.tabs : undefined;
         const enriched = enrichWorkspaceCloseTargets(pending.teams, pending.agentTitles, undefined, (remoteTabs ?? []).map((entry) => entry.tab));
         return <WorkspaceCloseConfirmDialog workspaceName={pending.workspaceName} machineName={pending.machineName}
-          tabCount={remoteTabs?.length} agentTitles={pending.agentTitles} agents={enriched.agents} crons={pending.crons}
+          tabCount={pending.tabCount ?? remoteTabs?.length} guests={pending.guests} agentTitles={pending.agentTitles} agents={enriched.agents} crons={pending.crons}
           blueprints={pending.blueprints} teams={enriched.teams} warnings={pending.warnings}
           onCancel={remoteWorkspaceClose.cancel} onConfirm={() => { void confirmRemoteWorkspaceClose(); }} />;
       })()}

@@ -1,5 +1,13 @@
 {
   "strings": {
+    "The workspace closes.": "Рабочее пространство закроется.",
+    "1 agent moves back to {team}.": "1 агент вернётся в {team}.",
+    "{count} agents move back to {team}.": "Агенты ({count}) вернутся в {team}.",
+    "1 agent of {team} is here": "Здесь находится 1 агент команды {team}",
+    "Another close is still in progress. Wait for it to finish, then try again.": "Другое закрытие ещё выполняется. Дождитесь его завершения и попробуйте снова.",
+    "Checking what would close took too long. The workspace stays open. Try again.": "Проверка закрываемых ресурсов заняла слишком много времени. Рабочее пространство остаётся открытым. Попробуйте снова.",
+    "Some Team resources could not be closed. Review the details and try again.": "Не удалось закрыть некоторые ресурсы команды. Посмотрите подробности и попробуйте снова.",
+    "The workspace could not be closed. Review the details and try again.": "Не удалось закрыть рабочее пространство. Посмотрите подробности и попробуйте снова.",
     "parent": "родитель",
     "Open tab": "Открыть вкладку",
     "Report received; task status unchanged. {cause}": "Отчёт получен; статус задачи не изменён. {cause}",

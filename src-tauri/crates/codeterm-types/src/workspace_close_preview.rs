@@ -33,6 +33,8 @@ pub struct WorkspaceClosePreview {
     pub workspace_id: String,
     pub workspace_name: String,
     pub protected: bool,
+    pub tab_count: usize,
+    pub guests: Vec<WorkspaceClosePreviewTeam>,
     pub agent_tabs: Vec<WorkspaceClosePreviewTab>,
     pub remote_members: Vec<WorkspaceClosePreviewRemoteMember>,
     pub crons: Vec<String>,

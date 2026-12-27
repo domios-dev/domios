@@ -60,6 +60,17 @@ const fixtures: { input: unknown; title: string; actions: ErrorAction[] }[] = [
   { input: "attachment ENOENT", title: "Something went wrong while opening this file", actions: ["retry"] },
 ];
 
+test("workspace close failure keeps the reason and technical evidence through a notice", () => {
+  const raw = 'workspace Team cleanup failed: opaque-team: {"type":"close_scope_busy","message":"A close is already in progress for this scope"}';
+  for (const input of [raw, JSON.stringify({ code: "workspace_close_failed", raw })]) {
+    const description = describeError(input);
+    assert.equal(description.title, "Workspace close failed");
+    assert.equal(description.cause, "Another close is still in progress. Wait for it to finish, then try again.");
+    assert.ok(description.raw.includes("opaque-team"));
+    assert.ok(description.raw.includes("close_scope_busy"));
+  }
+});
+
 for (const [index, fixture] of fixtures.entries()) {
   test(`classifies error fixture ${index + 1}`, () => {
     const view = describeError(fixture.input, { operation: "opening this file" });

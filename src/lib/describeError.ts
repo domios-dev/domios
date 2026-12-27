@@ -390,6 +390,7 @@ export function isPendingRuntimeDeadline(input: unknown): boolean {
   const unpacked = unpack(input);
   const { raw, code } = unpacked;
   const kind = code.toLowerCase();
+
   if (kind === "during_turn_switch_incident" || /mid-turn model switch incident/i.test(raw) || RUNTIME_RECOVERY_REQUIRED.test(raw)) return false;
   if (classifyStartupPromptWait(unpacked)) return false;
   if (kind) return ["runtime_deadline", "deadline", "deadline_exceeded"].includes(kind);
@@ -404,6 +405,16 @@ export function describeError(input: unknown, context: ErrorContext = {}): Error
   const details = switching ? message.replace(/^Error:\s*/, "").slice(0, 2048) : raw;
   const result = (title: string, causeText: string, actions: ErrorAction[], pending = false): ErrorDescription => ({ title, cause: causeText, actions, raw: details, ...(pending ? { pending: true } : {}) });
   const kind = code.toLowerCase();
+  if (kind === "workspace_close_failed" || /close_scope_busy|close_inventory_busy|close_inventory_timeout|workspace Team cleanup failed/.test(raw)) {
+    const reason = /close_scope_busy|close_inventory_busy|Workspace is closing/.test(raw)
+      ? t("Another close is still in progress. Wait for it to finish, then try again.")
+      : /close_inventory_timeout/.test(raw)
+        ? t("Checking what would close took too long. The workspace stays open. Try again.")
+        : /cleanup failed|cleanup errors/.test(raw)
+          ? t("Some Team resources could not be closed. Review the details and try again.")
+          : t("The workspace could not be closed. Review the details and try again.");
+    return { ...result(t("Workspace close failed"), reason, ["retry"]), raw: detailRaw ?? details };
+  }
   if (kind === AUTHORED_CAUSE && message.trim()) return { title: message.trim(), cause: "", actions: [], raw: detailRaw ?? "" };
   const commandRefusal = describeCommandRefusal(kind, context.providerName, message)
     ?? describeCommandRefusal((unpacked.reason ?? "").toLowerCase(), context.providerName, message);

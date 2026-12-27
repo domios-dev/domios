@@ -42,7 +42,7 @@ impl MultiplexerState {
         id: String,
         now: u64,
     ) -> Result<ClosedStructure, String> {
-        let workspace = self
+        let mut workspace = self
             .get_workspace(workspace_id)
             .ok_or("Workspace not found")?
             .clone();
@@ -54,14 +54,7 @@ impl MultiplexerState {
             .into_iter()
             .filter(|team| {
                 team_id.map_or_else(
-                    || {
-                        team.workspace_id == workspace_id
-                            || workspace.tabs.iter().any(|id| {
-                                self.get_tab(id).is_some_and(|tab| {
-                                    tab.team_id.as_deref() == Some(team.id.as_str())
-                                })
-                            })
-                    },
+                    || team.workspace_id == workspace_id,
                     |id| team.id == id,
                 )
             })
@@ -80,7 +73,8 @@ impl MultiplexerState {
                 tab.team_id
                     .as_deref()
                     .is_some_and(|id| team_ids.contains(id))
-                    || (team_id.is_none() && workspace.tabs.contains(&tab.id))
+                    || (team_id.is_none() && workspace.tabs.contains(&tab.id)
+                        && self.workspace_guest_home(workspace_id, &tab.id).is_none())
             })
             .map(|tab| ArchivedTab {
                 tab: tab.clone(),
@@ -88,6 +82,12 @@ impl MultiplexerState {
                 paired_planner_tab_id: tab.pending_paired_planner_tab_id.clone(),
             })
             .collect();
+        if team_id.is_none() {
+            workspace.tabs.retain(|id| self.workspace_guest_home(workspace_id, id).is_none());
+            if workspace.active_tab_id.as_ref().is_some_and(|id| !workspace.tabs.contains(id)) {
+                workspace.active_tab_id = workspace.tabs.first().cloned();
+            }
+        }
         let workspaces = self
             .workspaces
             .iter()
@@ -98,7 +98,7 @@ impl MultiplexerState {
                         .iter()
                         .any(|id| tabs.iter().any(|item| &item.tab.id == id))
             })
-            .cloned()
+            .map(|candidate| if candidate.id == workspace_id { workspace.clone() } else { candidate.clone() })
             .collect();
         let label = team_id
             .and_then(|id| teams.iter().find(|team| team.id == id))
