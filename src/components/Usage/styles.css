@@ -200,7 +200,9 @@
 /* ---------- Projection markers (surveyor mark on bar) ---------- */
 .ct-usage-mark {
   position: absolute;
-  top: 0;
+  top: -6px;
+  width: 16px;
+  height: 16px;
   transform: translateX(-50%);
   pointer-events: auto;
   z-index: 2;
@@ -219,7 +221,7 @@
 .ct-usage-mark .dot {
   position: absolute;
   left: 50%;
-  top: 3px;
+  top: 50%;
   transform: translate(-50%, -50%);
   width: 8px;
   height: 8px;
@@ -238,23 +240,10 @@
     0 0 0 1.5px var(--u-bg-elev),
     0 0 10px color-mix(in srgb, currentColor 65%, transparent);
 }
-.ct-usage-mark.pinned .dot::after {
-  content: "";
-  position: absolute;
-  left: 8px;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 0;
-  height: 0;
-  border-top: 3px solid transparent;
-  border-bottom: 3px solid transparent;
-  border-left: 4px solid currentColor;
-}
-
 .ct-usage-mark .num {
   position: absolute;
   left: 50%;
-  top: -3px;
+  top: 3px;
   transform: translate(-50%, -100%);
   font-family: var(--u-font-mono);
   font-size: 8.5px;
@@ -468,7 +457,7 @@
   color: var(--ct-muted-fg, #8b949e);
   margin-bottom: 4px;
 }
-.ct-usage-spark svg { display: block; width: 100%; height: 78px; overflow: visible; }
+.ct-usage-spark svg { display: block; width: 100%; height: 108px; overflow: visible; }
 .ct-usage-spark .foot {
   margin-top: 6px;
   font-family: var(--u-font-mono);
@@ -1099,3 +1088,23 @@
 .ct-usage-bubble { position: relative; }
 .ct-usage-bubble .ct-usage-credit-alert { background: var(--ct-danger, #ef4444); }
 .ct-usage-credit-expiry { color: var(--ct-danger, #ef4444); }
+
+.ct-usage-chart-exhaustion {
+  margin: 0 0 8px;
+  color: var(--ct-fg);
+  font-size: 12px;
+  line-height: 18px;
+}
+.ct-usage-chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 6px;
+  color: var(--ct-muted-fg);
+  font-size: 12px;
+  line-height: 18px;
+}
+.ct-usage-chart-legend > span { display: inline-flex; align-items: center; gap: 5px; }
+.ct-usage-chart-swatch { width: 10px; height: 8px; background: var(--u-weekly); }
+.ct-usage-chart-swatch.is-forecast { border: 1px dashed var(--u-weekly); background: transparent; }
+.ct-usage-chart-swatch.is-limit { width: 0; border-left: 1px dashed var(--ct-red); background: transparent; }
