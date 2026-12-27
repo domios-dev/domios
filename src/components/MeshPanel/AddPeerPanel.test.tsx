@@ -38,8 +38,7 @@ async function mount(client: FakeAccountMeshClient, account: AccountPresence, pr
 const button = (name: string) => host.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)
   ?? [...document.querySelectorAll<HTMLButtonElement>("button")].find((candidate) => candidate.textContent?.trim() === name && !candidate.hasAttribute("aria-label"))
   ?? null;
-const row = (list: string, name: string) => host.querySelector<HTMLLIElement>(`ul[aria-label="${list}"] li[aria-label^="${name},"]`);
-const account = (name: string) => row("Your account's machines", name);
+const account = (name: string) => host.querySelector<HTMLLIElement>(`li[aria-label^="${name},"]`);
 const click = async (target: HTMLElement | null) => {
   expect(target).not.toBeNull();
   await act(async () => target!.click());
@@ -115,9 +114,10 @@ it("updates registry names on backend events without another registry read", asy
 it("renames the current installation using its exact metadata revision", async () => {
   const client = new FakeAccountMeshClient(snapshot());
   await mount(client, "signed_in");
-  await click(button("Rename this machine"));
-  await act(async () => type(host.querySelector<HTMLInputElement>('input[aria-label="Machine name"]')!, "Studio"));
-  await click(button("Save"));
+  await choose(selfRow.display_name!, "Rename…");
+  const input = document.querySelector<HTMLInputElement>("input[data-machine-name]")!;
+  await act(async () => type(input, "Studio"));
+  await act(async () => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
   expect(client.renameCalls).toEqual([[selfRow.metadata_revision, "Studio"]]);
 });
 it("offers sign-in without exposing old transport cards when signed out", async () => {
@@ -140,4 +140,22 @@ it("shows a failed machine action with shared error details and its cause", asyn
   expect(details?.open).toBe(false);
   expect(details?.querySelector("pre")?.textContent).toBe('{"reason":"forbidden"}');
   expect(details?.querySelector("button")?.textContent).toBe("Copy");
+});
+
+it("folds old sign-ins and removed entries while opening failed actions for the owner", async () => {
+  const stale = machine("stale", "Old laptop", { presence: "signed_out" });
+  const removed = machine("removed", "Removed laptop", { active: false, eligibility: "revoked" });
+  const client = new FakeAccountMeshClient(snapshot({ registry: { observed_at: NOW, rows: [selfRow, stale, removed] } }));
+  client.revokeOutcomes.push({ ok: false, failure: { reason: "forbidden" } });
+  await mount(client, "signed_in");
+  const group = account("Old laptop")!.closest("details")!;
+  expect(group.open).toBe(false);
+  expect(group.querySelector("summary")?.textContent).toContain("Sign-in needed · 1");
+  expect(account("Removed laptop")!.closest("details")!.querySelector("summary")?.textContent).toContain("Removed · 1");
+  await act(async () => { group.open = true; });
+  await choose("Old laptop", "Remove from mesh");
+  await click(button("Confirm remove"));
+  expect(group.open).toBe(true);
+  expect(account("Old laptop")?.querySelector('[role="alert"]')?.textContent).toContain("Your account does not allow this action.");
+  expect(client.revokeCalls).toEqual([targetOf(stale)]);
 });

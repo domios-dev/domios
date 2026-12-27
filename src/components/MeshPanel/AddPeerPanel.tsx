@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { InlineErrorNotice } from "../shared/ErrorNotice";
 import { UI_BUTTON, UI_TEXT } from "../shared/design";
 import { BusyState } from "../shared/BusyState";
@@ -7,7 +7,6 @@ import { SettingsPill } from "../Settings/shared";
 import { LockBadge } from "../billing/LockBadge";
 import { meshMachineLockedView } from "../billing/lockSurfaces";
 import { plansAction } from "../billing/purchaseSwitch";
-import { DuplicateMachineNameHint } from "./DuplicateMachineNameHint";
 import { MachineSessionControls } from "./MachineSessionControls";
 import { useMyMachines, type MyMachines as MachinesController, type MyMachinesOptions } from "./useMyMachines";
 import { failureMessage, type SelfRowView, type MachineRowView } from "./accountMachines";
@@ -34,29 +33,45 @@ export function MachineManagement({ machines }: { machines: MachinesController }
     <p role="status">{view.headline}</p>
     <MachineJoinAction signingIn={machines.signingIn} onSignIn={machines.signIn} onCancel={machines.cancelSignIn} />
   </section>;
+  function folded(row: MachineRowView): "signin" | "removed" | false {
+    if (row.status === "revoked") return "removed";
+    return ["signed_out", "expired", "membership_expired"].includes(row.status) ? "signin" : false;
+  }
+  function renderFold(label: string, rows: MachineRowView[]) {
+    if (rows.length === 0) return null;
+    return <li><details open={rows.some(row => machines.failures.has(row.key) || machines.busy === row.key) || undefined}>
+      <summary className="cursor-pointer py-3 text-sm text-[var(--ct-fg)]"><span aria-hidden="true" className={`mr-2 inline-block h-1.5 w-1.5 rounded-full ${label === t("Sign-in needed") ? "bg-[var(--ct-yellow)]" : "bg-[var(--ct-muted-fg)]"}`} />{label} · {rows.length}</summary>
+      <ul className="flex flex-col" aria-label={label}>{rows.map(renderMachine)}</ul>
+    </details></li>;
+  }
+  function renderMachine(row: MachineRowView) {
+    const failure = machines.failures.get(row.key);
+    const rename = row.online && row.target && row.pairInstanceId
+      ? { displayName: row.displayName, save: (name: string) => machines.rename(row, name) } : undefined;
+    return <PeerMachineListRow key={row.key} row={row} menu={<MachineSessionControls name={row.name}
+      online={row.online === true} sameNameOthers={row.sameNameOthers} busy={machines.busy === row.key}
+      onSignOut={row.canSignOut ? () => machines.revokeSession(row) : undefined}
+      onRemove={row.controls.revoke ? alsoSignOut => machines.revoke(row, row.controls.revoke!, alsoSignOut) : undefined}
+      identityPeer={row.online && row.target ? row.pairInstanceId ?? undefined : undefined} rename={rename} />}>
+      {row.controls.plans && <button type="button" className={ACTION_BTN} onClick={() => machines.openPlans(row.key)}>{plansAction(t("See plans"))}</button>}
+      {failure && <InlineErrorNotice role="alert" description={{ title: t("Could not {operation}", { operation: failure.operation }), cause: failureMessage(failure.failure), raw: JSON.stringify(failure.failure), actions: [] }} />}
+    </PeerMachineListRow>;
+  }
+  const duplicateNames = [...new Set([...(view.self?.sameNameOthers ? [view.self.name] : []), ...view.machines.filter(row => row.sameNameOthers).map(row => row.name)])];
   return <section aria-label="My machines" className="flex flex-col gap-3">
     <button type="button" disabled={machines.refreshing} className={ACTION_BTN} onClick={() => void machines.load()}>Refresh</button>
     {view.self && <SelfRow self={view.self} onRename={machines.renameSelf} onPlans={() => machines.openPlans(view.self!.installationId)} />}
     {view.machineLimit && !view.self && <button type="button" onClick={() => machines.openPlans("self")} className={ACTION_BTN}>{t("{action} for this machine", { action: plansAction(t("See plans")) })}</button>}
-    <ul aria-label="Your account's machines" className="ct-card ct-card--quiet flex flex-col">
+    <ul aria-label="Your account's machines" className="flex flex-col">
       {view.machines.length === 0 && <li>No other machines yet. Sign in with this account on another machine to connect automatically.</li>}
-      {view.machines.map(row => {
-        const failure = machines.failures.get(row.key);
-        const rename = row.online && row.target && row.pairInstanceId
-          ? { displayName: row.displayName, save: (name: string) => machines.rename(row, name) } : undefined;
-        return <PeerMachineListRow key={row.key} row={row}>
-          <p role="status" className={UI_TEXT.meta}>{row.detail}</p>
-          <DuplicateMachineNameHint name={row.name} others={row.sameNameOthers} peerId={row.pairInstanceId ?? undefined} rename={rename} />
-          {row.controls.plans && <button type="button" className={ACTION_BTN} onClick={() => machines.openPlans(row.key)}>{plansAction(t("See plans"))}</button>}
-          {(row.canSignOut || row.controls.revoke || row.sameNameOthers) && <MachineSessionControls name={row.name} online={row.online === true} sameNameOthers={row.sameNameOthers} busy={machines.busy === row.key}
-            onSignOut={row.canSignOut ? () => machines.revokeSession(row) : undefined}
-            onRemove={row.controls.revoke ? alsoSignOut => machines.revoke(row, row.controls.revoke!, alsoSignOut) : undefined}
-            identityPeer={row.online && row.target ? row.pairInstanceId ?? undefined : undefined}
-            rename={rename} />}
-          {failure && <InlineErrorNotice role="alert" description={{ title: t("Could not {operation}", { operation: failure.operation }), cause: failureMessage(failure.failure), raw: JSON.stringify(failure.failure), actions: [] }} />}
-        </PeerMachineListRow>;
-      })}
+      {view.machines.filter(row => !folded(row)).map(renderMachine)}
+      {renderFold(t("Sign-in needed"), view.machines.filter(row => folded(row) === "signin"))}
+      {renderFold(t("Removed"), view.machines.filter(row => folded(row) === "removed"))}
     </ul>
+    {duplicateNames.length > 0 && <details className={UI_TEXT.metaMuted}>
+      <summary className="cursor-pointer">{t("Duplicate names")} · {duplicateNames.length}</summary>
+      <p>{duplicateNames.join(", ")} · {t("Use a computer’s menu to rename it.")}</p>
+    </details>}
     {view.notes.map(note => <p key={note} role="status" className={UI_TEXT.metaMuted}>{note}</p>)}
     {(view.removed || view.reauthRequired) && <button type="button" className={PRIMARY_BTN} onClick={() => void machines.signIn()}>{view.removed ? t("Sign in and rejoin") : t("Sign in again")}</button>}
   </section>;
@@ -86,10 +101,18 @@ export function MachineJoinAction({ signingIn, onSignIn, onCancel, compact = fal
   </div>;
 }
 
-function PeerMachineListRow({ row, children }: { row: MachineRowView; children: React.ReactNode }) {
+function PeerMachineListRow({ row, menu, children }: { row: MachineRowView; menu: React.ReactNode; children: React.ReactNode }) {
   const identity = useMeshMachineIdentity(row.pairInstanceId, Boolean(row.pairInstanceId));
-  return <li className="p-3 flex flex-col gap-2" aria-label={machineLabel(row.name, identity, row.online ? "online" : row.detail)}>
-    <div className="flex min-w-0 items-center gap-2"><MachineGlyph {...identity} size="tile" /><span className="truncate" title={row.name}>{row.name}</span></div>
+  return <li className="py-3 flex flex-col gap-2" aria-label={machineLabel(row.name, identity, row.online ? "online" : row.detail)}>
+    <div className="grid min-w-0 grid-cols-[auto_auto_minmax(0,1fr)_auto] items-center gap-2">
+      <span aria-hidden="true" className={`h-1.5 w-1.5 shrink-0 rounded-full ${row.online ? "bg-[var(--ct-green)]" : "bg-[var(--ct-muted-fg)]"}`} />
+      <MachineGlyph {...identity} size="tile" />
+      <div className="min-w-0 flex-1">
+        <span className="block truncate text-sm font-medium text-[var(--ct-fg)]" title={row.name}>{row.name}</span>
+        <span className={`block text-xs ${row.online ? "text-[var(--ct-muted-fg)]" : "text-[var(--ct-fg)]"}`}>{row.detail}</span>
+      </div>
+      <div className="contents">{menu}</div>
+    </div>
     {children}
   </li>;
 }
@@ -100,93 +123,21 @@ function SelfRow({ self, onRename, onPlans }: {
   onPlans: () => void;
 }) {
   const identity = useMeshMachineIdentity();
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
-  const pending = useRef(false);
-  const input = useRef<HTMLInputElement | null>(null);
-  const button = useRef<HTMLButtonElement | null>(null);
-  const returnFocus = useRef(false);
-  useEffect(() => {
-    if (editing || !returnFocus.current) return;
-    returnFocus.current = false;
-    button.current?.focus();
-  }, [editing]);
-  const close = () => {
-    returnFocus.current = true;
-    setEditing(false);
-  };
-  const save = async () => {
-    const name = draft.trim();
-    if (!name || pending.current) return;
-    pending.current = true;
-    setSaving(true);
-    setFailure(null);
-    try {
-      if (await onRename(name)) close();
-      else input.current?.focus();
-    } catch (error) {
-      setFailure(error instanceof Error ? error.message : t("Could not rename. Try again."));
-      input.current?.focus();
-    } finally {
-      pending.current = false;
-      setSaving(false);
-    }
-  };
-  return (
-    <div role="group" aria-label={machineLabel(self.name, identity, t("this machine"))} className="ct-card ct-card--quiet p-3 flex flex-col gap-2">
-      <div className="flex items-start gap-2">
-        <MachineGlyph {...identity} size="tile" />
-        <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-2">
-            <span className="min-w-0 truncate font-medium text-[var(--ct-fg)]">{self.name}</span>
-            <SettingsPill tone="accent" className="shrink-0 whitespace-nowrap">This machine</SettingsPill>
-            {self.planLimited && <>
-              <LockBadge view={meshMachineLockedView({ status: "over_limit" })} />
-              <SettingsPill tone="amber" className="shrink-0 whitespace-nowrap">Over limit</SettingsPill>
-            </>}
-          </div>
-          <div className="flex shrink-0 items-center gap-2">
-            {!editing && !self.readOnly && (
-              <button
-                type="button"
-                ref={button}
-                onClick={() => { setDraft(self.displayName ?? ""); setEditing(true); }}
-                className={ACTION_BTN}
-              >
-                Rename this machine
-              </button>
-            )}
-            <MachineSessionControls name={self.name} busy={saving} identityPeer={null} sameNameOthers={self.sameNameOthers} rename={self.readOnly ? undefined : { displayName: self.displayName, save: onRename }} />
-          </div>
-        </div>
+  return <div role="group" aria-label={machineLabel(self.name, identity, t("this machine"))} className="flex flex-col gap-2 py-3">
+    <div className="flex min-w-0 items-center gap-2">
+      <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--ct-green)]" />
+      <MachineGlyph {...identity} size="tile" />
+      <div className="min-w-0 flex-1">
+        <span className="block truncate text-sm font-medium text-[var(--ct-fg)]" title={self.name}>{self.name}</span>
+        <span className={UI_TEXT.metaMuted}>{t("This machine")}</span>
       </div>
-      <DuplicateMachineNameHint name={self.name} others={self.sameNameOthers} rename={self.readOnly ? undefined : { displayName: self.displayName, save: onRename }} />
-      {self.planLimited && <div className="flex items-center justify-between gap-2">
-        <span className={UI_TEXT.metaMuted}>This machine is outside your plan's machine limit.</span>
-        <button type="button" aria-label={t("{action} for this machine", { action: plansAction(t("See plans")) })} onClick={onPlans} className={`${UI_BUTTON.accent} ${UI_BUTTON.compact}`}>{plansAction(t("See plans"))}</button>
-      </div>}
-      {editing && !self.readOnly && (
-        <form className="flex items-center gap-2" onSubmit={(event) => { event.preventDefault(); void save(); }}>
-          <input
-            ref={input}
-            aria-label="Machine name"
-            value={draft}
-            onChange={(event) => setDraft(event.target.value)}
-            onKeyDown={(event) => { if (event.key === "Escape") close(); }}
-            className="ct-field flex-1"
-            maxLength={128}
-            autoFocus
-          />
-          <button type="submit" disabled={saving || !draft.trim()} aria-busy={saving} className={PRIMARY_BTN}>
-            {saving ? t("Saving…") : t("Save")}
-          </button>
-          <button type="button" onClick={close} disabled={saving} className={ACTION_BTN}>Cancel</button>
-        </form>
-      )}
-      {editing && failure && <InlineErrorNotice error={failure} operation={t("renaming the machine")} />}
+      {self.planLimited && <><LockBadge view={meshMachineLockedView({ status: "over_limit" })} /><SettingsPill tone="amber">Over limit</SettingsPill></>}
+      <MachineSessionControls name={self.name} busy={false} identityPeer={null} sameNameOthers={self.sameNameOthers}
+        rename={self.readOnly ? undefined : { displayName: self.displayName, save: onRename }} />
     </div>
-  );
+    {self.planLimited && <div className="flex flex-wrap items-center justify-between gap-2">
+      <span className={UI_TEXT.metaMuted}>This machine is outside your plan's machine limit.</span>
+      <button type="button" aria-label={t("{action} for this machine", { action: plansAction(t("See plans")) })} onClick={onPlans} className={ACTION_BTN}>{plansAction(t("See plans"))}</button>
+    </div>}
+  </div>;
 }
-
