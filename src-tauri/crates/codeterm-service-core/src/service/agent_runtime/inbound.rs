@@ -667,6 +667,11 @@ pub(super) fn begin_digest_for_mode(
     max_acceptance_sequence: Option<u64>,
 ) -> Option<Digest> {
     let thread = context.thread_id.clone()?;
+    let store = &svc.pending_delivery_payloads.user_sends;
+    let resume_held = !joining_turn
+        && head.is_person_message()
+        && store.has_held_after_stop(tab)
+        && !user_delivery::is_continuation_candidate(svc, tab, session, context, head).ok()?;
     let stop_admissions = {
         let maps = session.maps.lock();
         if maps.needs_individual_delivery(&head.send_id) {
@@ -690,6 +695,7 @@ pub(super) fn begin_digest_for_mode(
         || session.compaction.lock().busy(context.epoch)
         || (!turn_requests::holds_busy_submits(session)
             && !turn_requests::boundary::has_async_compaction(session)
+            && !resume_held
             && !(head.is_person_message() && stopped_head))
         || !foldable(head, head_text)
     {
@@ -697,17 +703,20 @@ pub(super) fn begin_digest_for_mode(
     }
     let provider_limit = svc.tab_max_message_bytes(tab);
     let max_digest_bytes = digest_budget_bytes(provider_limit);
-    let store = &svc.pending_delivery_payloads.user_sends;
     let mut bytes = head_text.len();
     let mut candidates = Vec::new();
     let mut trial = vec![(head.clone(), head_text.to_owned())];
     for mut next in store.queued(tab).ok()?.into_iter().filter(|next| {
-        next.acceptance_sequence > head.acceptance_sequence
-            && max_acceptance_sequence.is_none_or(|max| next.acceptance_sequence <= max)
-            && !next.held_after_stop
+        if resume_held {
+            next.held_after_stop && !next.is_person_message()
+        } else {
+            next.acceptance_sequence > head.acceptance_sequence
+                && max_acceptance_sequence.is_none_or(|max| next.acceptance_sequence <= max)
+                && !next.held_after_stop
+        }
     }) {
-        // Never mix owner text and agent envelopes in one frame; each class batches in its own order.
-        if next.is_person_message() != head.is_person_message() {
+        // Ordinary batches keep owner text separate from agent envelopes.
+        if !resume_held && next.is_person_message() != head.is_person_message() {
             continue;
         }
         if joining_turn && next.requeued_after_stop {
@@ -722,34 +731,55 @@ pub(super) fn begin_digest_for_mode(
                         &next.authority,
                         &carried.authority,
                     ) {
+                        if resume_held {
+                            return None;
+                        }
                         break;
                     }
                     next = carried;
                 }
+                _ if resume_held => return None,
                 _ => break,
             }
         }
-        if (!joining_turn
+        if (!resume_held
+            && !joining_turn
             && stop_admissions
                 .as_ref()
                 .is_some_and(|admissions| admissions.includes(&next) != stopped_head))
             || session.maps.lock().needs_individual_delivery(&next.send_id)
-            || !same_digest_queue(head, &next)
+            || if resume_held {
+                next.authority != head.authority
+            } else {
+                !same_digest_queue(head, &next)
+            }
             || !store.eligible(&next)
             || svc
                 .require_admitted_input_allowed(tab, Some(&next.send_id))
                 .is_err()
         {
+            if resume_held {
+                return None;
+            }
             break;
         }
         let Ok(text) = store.prepared(&next) else {
+            if resume_held {
+                return None;
+            }
             break;
         };
         if !foldable(&next, &text) || bytes + text.len() > max_digest_bytes {
+            if resume_held {
+                return None;
+            }
             break;
         }
         trial.push((next.clone(), text.clone()));
         if digest_frame(&trial).to_message().len() > max_digest_bytes {
+            if resume_held {
+                return None;
+            }
             break;
         }
         bytes += text.len();
@@ -772,6 +802,12 @@ pub(super) fn begin_digest_for_mode(
     let mut members = Vec::with_capacity(candidates.len());
     for (next, text) in candidates {
         if !hand_off(svc, tab, &next, &text, &thread, &binding) {
+            if resume_held {
+                for (member, _) in &members {
+                    release_handoff(svc, tab, store, member, &binding);
+                }
+                return None;
+            }
             break;
         }
         members.push((next, text));
@@ -780,8 +816,13 @@ pub(super) fn begin_digest_for_mode(
         return None;
     }
     let mut entries = Vec::with_capacity(members.len() + 1);
-    entries.push((head.clone(), head_text.to_owned()));
+    if !resume_held {
+        entries.push((head.clone(), head_text.to_owned()));
+    }
     entries.extend(members.iter().cloned());
+    if resume_held {
+        entries.push((head.clone(), head_text.to_owned()));
+    }
     let body = section(&entries);
     let framed = Messenger::from(MessageEnvelope::codeterm_reminder(DIGEST_CONTEXT))
         .framed_delivery(&body)

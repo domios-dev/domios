@@ -5,7 +5,8 @@ mod temp_auth_hold;
 pub(crate) use queue_order::TURN_RESUME_TOKEN;
 use queue_order::{next_queued, resumes_interrupted_turn, update_envelope_priority};
 pub(in crate::service::agent_runtime) use stop_continuation::{
-    bind_turn_from_evidence, on_turn_ended, reconcile_idle_after_restart, record_stop_policy,
+    bind_turn_from_evidence, is_continuation_candidate, on_turn_ended,
+    reconcile_idle_after_restart, record_stop_policy,
 };
 
 use super::{engine, model::RuntimePhase, transport};
@@ -886,6 +887,13 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
         }
         let dispatch_generation = owner.dispatch_generation.load(Ordering::Acquire);
         let joining_turn = super::turn_requests::joins_running_turn(&session, &text);
+        let is_stop_continuation =
+            is_continuation_candidate(svc, tab, &session, &context, &record)?;
+        let resume_held = !joining_turn
+            && context.active_turn_id.is_none()
+            && record.is_person_message()
+            && !is_stop_continuation
+            && store.has_held_after_stop(tab);
         let mut digest = if recovering {
             None
         } else {
@@ -901,6 +909,11 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
             )
         };
         let digest_used = digest.is_some();
+        if resume_held && !digest_used {
+            store.finish_handoff(&record, true)?;
+            stop_continuation::mark_resume_digest_held(svc, &record);
+            return Ok(UserDrain::Idle);
+        }
         trace_stage(
             &record.send_id,
             "send.claimed",
@@ -926,8 +939,6 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
             joining_turn && !super::turn_requests::joined::reply_meaning(&session).is_delivered();
         let proves_withdrawal = super::turn_requests::boundary::proves_withdrawal(&session)
             || !super::turn_requests::boundary::has_tool_boundary(&session);
-        let is_stop_continuation =
-            stop_continuation::is_continuation_candidate(svc, tab, &session, &context, &record)?;
         let batch_max_seq = digest
             .as_ref()
             .map_or(record.acceptance_sequence, |digest| {
@@ -1040,6 +1051,10 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
         );
         if let Some(reason) = rejection {
             if digest_used {
+                if resume_held {
+                    stop_continuation::mark_resume_digest_held(svc, &record);
+                    return Ok(UserDrain::Idle);
+                }
                 continue;
             }
             let was_temp_auth_held = temp_auth_hold::is_held(svc, &record.send_id);

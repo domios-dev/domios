@@ -498,6 +498,7 @@ it("explains under a waiting message bubble when the agent was stopped", async (
   try {
     await act(async () => root.render(
       <ChatTranscriptRow entry={entry} reports={[]} asks={[]} ariaLabel="Waiting message"
+        waitsForStoppedAgent
         deliverySend={queued} deliveryView="queued" selected={false} joinNext={false}
         selecting={false} cursor={false} streaming={false} latestFailedToolCall={false}
         forkable={false} revertible={false} context={context} />,
@@ -506,7 +507,7 @@ it("explains under a waiting message bubble when the agent was stopped", async (
 
     await act(async () => root.render(
       <ChatTranscriptRow entry={entry} reports={[]} asks={[]} ariaLabel="Waiting message"
-        deliverySend={{ ...queued, status: { ...queued.status!, pending_reason: "awaiting_agent_ready" } }}
+        deliverySend={queued}
         deliveryView="queued" selected={false} joinNext={false}
         selecting={false} cursor={false} streaming={false} latestFailedToolCall={false}
         forkable={false} revertible={false} context={context} />,

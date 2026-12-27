@@ -1,6 +1,10 @@
 [
  {"name":"duration","valid":true,"contract":{"prefix":"Quota resets in ","suffix":".","reset":"duration"}},
  {"name":"time","valid":true,"contract":{"prefix":"Reset at ","suffix":"","reset":"time"}},
+ {"name":"alternate forms","valid":true,"contract":{"prefix":"Quota resets in ","suffix":".","reset":"duration","alternatePrefixes":["Other quota reached"],"resetPrefix":"Resets in "}},
+ {"name":"null reset marker","valid":false,"contract":{"prefix":"Quota resets in ","suffix":".","reset":"duration","resetPrefix":null}},
+ {"name":"alternate without reset marker","valid":false,"contract":{"prefix":"Quota resets in ","suffix":".","reset":"duration","alternatePrefixes":["Other quota reached"]}},
+ {"name":"alternate with controls","valid":false,"contract":{"prefix":"Quota resets in ","suffix":".","reset":"duration","alternatePrefixes":["Other\nquota"],"resetPrefix":"Resets in "}},
  {"name":"empty prefix","valid":false,"contract":{"prefix":"","suffix":".","reset":"duration"}},
  {"name":"control","valid":false,"contract":{"prefix":"quota\n","suffix":".","reset":"duration"}},
  {"name":"unknown reset","valid":false,"contract":{"prefix":"quota","suffix":".","reset":"epoch"}},

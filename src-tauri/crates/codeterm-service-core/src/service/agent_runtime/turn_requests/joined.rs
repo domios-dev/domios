@@ -9,6 +9,10 @@ use crate::service::chat_send_transaction::ChatSendState;
 
 type PromptReply = Result<rpc::TurnReply, RuntimeFailure>;
 
+pub(super) fn close(owner: &PendingTurn) {
+    owner.link.closing.store(true, Ordering::Release);
+}
+
 /// How one request takes part in a turn it shares with others.
 pub(super) struct Link {
     prompt: bool,

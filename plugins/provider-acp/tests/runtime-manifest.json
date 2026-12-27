@@ -34,6 +34,8 @@
         },
         "limitMessage": {
           "prefix": "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in ",
+          "alternatePrefixes": ["Individual quota reached", "5-hour third-party usage limit reached", "⚠ 5-hour third-party usage limit reached"],
+          "resetPrefix": "Resets in ",
           "suffix": ".",
           "reset": "duration"
         },

@@ -7,6 +7,20 @@ use crate::service::{
 };
 use codeterm_plugin::agent_runtime::{RuntimeContext, RuntimeTurnDetail};
 
+pub(super) fn mark_resume_digest_held(svc: &ServiceContext, record: &UserSendRecord) {
+    svc.chat_send_ledger
+        .zero_write_user_handoff(&record.send_id);
+    if let Some(status) = svc
+        .chat_send_ledger
+        .set_user_pending_reason(&record.send_id, Some("held_resume_digest_unavailable"))
+    {
+        svc.ui.emit(
+            "chat-send-status",
+            serde_json::to_value(status).unwrap_or_default(),
+        );
+    }
+}
+
 pub(in crate::service::agent_runtime) fn release_and_emit(
     svc: &ServiceContext,
     tab: &str,
@@ -62,7 +76,7 @@ pub(in crate::service::agent_runtime) fn record_stop_policy(
     }
 }
 
-pub(super) fn is_continuation_candidate(
+pub(in crate::service::agent_runtime) fn is_continuation_candidate(
     svc: &ServiceContext,
     tab: &str,
     session: &Session,

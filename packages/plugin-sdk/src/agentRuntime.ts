@@ -94,6 +94,7 @@ export interface AgentRuntime {
   runtimeStoredRecords?(sessionId:string, records:readonly ParsedSessionRecord[], meta:SessionRecordsMeta): readonly ChatMsg[];
   runtimePlan(ctx:RuntimeContext, op:Operation): RuntimePlan;
   runtimeResponse(ctx:RuntimeContext, op:Operation, state:JsonValue, reply:RpcReply): RuntimeStep;
+  runtimeReplyEndsTurn?(ctx:RuntimeContext, op:Operation, state:JsonValue, reply:RpcReply, throughSequence:number): boolean;
   runtimeReduce(ctx:RuntimeContext, state:JsonValue, frames:readonly RuntimeFrame[]): RuntimeReduction;
 }
 export type RuntimeRateLimit = OptionalWireFields<import("./gen/RuntimeRateLimit").RuntimeRateLimit, "resetsAt" | "windowMinutes">;

@@ -89,11 +89,27 @@ pub struct RuntimeLaunchProfile {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RuntimeLimitMessage {
     pub prefix: String,
     pub suffix: String,
     pub reset: RuntimeLimitReset,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional)]
+    pub alternate_prefixes: Vec<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_reset_prefix"
+    )]
+    #[ts(optional)]
+    pub reset_prefix: Option<String>,
+}
+
+fn present_reset_prefix<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    String::deserialize(deserializer).map(Some)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
@@ -132,6 +148,11 @@ impl RuntimeMidTurnPrompt {
 
 impl RuntimeLimitMessage {
     pub fn valid(&self) -> bool {
+        let valid_prefix = |prefix: &str| {
+            !prefix.is_empty()
+                && prefix.chars().count() <= 512
+                && !prefix.chars().any(char::is_control)
+        };
         !self.prefix.is_empty()
             && self.prefix.chars().count() <= 512
             && self.suffix.chars().count() <= 512
@@ -140,6 +161,13 @@ impl RuntimeLimitMessage {
                 .chars()
                 .chain(self.suffix.chars())
                 .any(char::is_control)
+            && self.alternate_prefixes.len() <= 4
+            && self
+                .alternate_prefixes
+                .iter()
+                .all(|prefix| valid_prefix(prefix))
+            && self.reset_prefix.as_deref().is_none_or(valid_prefix)
+            && (self.alternate_prefixes.is_empty() || self.reset_prefix.is_some())
     }
 }
 

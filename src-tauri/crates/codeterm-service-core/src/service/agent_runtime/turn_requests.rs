@@ -21,6 +21,7 @@ pub(super) mod late;
 mod own_turns;
 mod refusal;
 mod task_spawn;
+mod terminal_reply;
 use task_spawn::spawn_turn_task;
 #[cfg(test)]
 pub(super) use task_spawn::TestTurnTasks;
@@ -668,7 +669,14 @@ async fn await_reply(
         }
     };
     pending.witness.wait().await?;
-    let (reply, last_prompt) = joined::final_reply(svc, session, pending, reply).await?;
+    let terminal =
+        terminal_reply::ends_turn(svc, session, process, pending, operation, plan, &reply).await?;
+    let _terminal_gate = terminal_reply::guard(session, pending, terminal).await?;
+    let (reply, last_prompt) = if terminal {
+        (reply, None)
+    } else {
+        joined::final_reply(svc, session, pending, reply).await?
+    };
     if completes_with_events(session) && pending.observed.load(Ordering::Acquire) {
         // Exact own-session evidence already accepted this turn; its late reply is a no-op.
         if let Some(Ok(result)) = pending.outcome.borrow().clone() {
@@ -775,6 +783,9 @@ async fn await_reply(
     .await?;
     if worked_on {
         joined::note_worked_on(svc, session, pending).await;
+    }
+    if terminal {
+        terminal_reply::retire(svc, session, process, pending);
     }
     Ok(result)
 }

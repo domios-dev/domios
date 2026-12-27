@@ -12,7 +12,7 @@ import { headUnits } from "../../provider-shared/textCut";
 import { runtimePrompt, runtimeAnswer } from "./runtimePrompts";
 import { authentication, sessionSettings, modelOption, effortOption, label, sessionModel, selectedSessionModel, configOptions } from "./runtimeControls";
 import { launchSelection } from "./launchSelection";
-import { classifyPromptQuotaError } from "./runtimeQuota";
+import { classifyLimitMessage, classifyPromptQuotaError, type LimitMessageContract } from "./runtimeQuota";
 import { promptSteering, readEvidence, type PromptSteering } from "./runtimeMidTurn";
 
 interface Negotiation {
@@ -39,6 +39,8 @@ interface Negotiation {
   mcpUnavailable?:string;
   projection?:JsonValue;
   promptSend?:{sendId:string};
+  replyText?:{prompt:number;entries:{sequence:number;text?:string}[]};
+  terminalText?:{prompt:number;sendId:string;text:string};
 }
 const epochs = new Map<string, Negotiation>();
 const object = (value:unknown):Record<string,JsonValue> =>
@@ -440,6 +442,8 @@ export function runtimePlan(ctx:RuntimeContext, op:Operation):RuntimePlan {
         return plan;
       }
       state.promptSteering?.reads.clear();
+      delete state.replyText;
+      delete state.terminalText;
       const prompt:JsonValue[] = [];
       if (state.instructions) prompt.push({type:"text", text:state.instructions});
       prompt.push({type:"text", text:op.input.text});
@@ -517,6 +521,24 @@ function steeringResponse(ctx:RuntimeContext, op:Extract<Operation,{kind:"submit
   if (outcome !== "injected" && outcome !== "startedNewTurn" || !sessionId || typeof turnId !== "string")
     return {kind:"refused",reason:{code:"protocol_error",message:"Invalid ACP steering response"},beforeAcceptance:false};
   return {kind:"complete",result:{kind:"turnAccepted",threadId:sessionId,sendId:op.sendId,turnId}};
+}
+
+export function runtimeReplyEndsTurn(ctx:RuntimeContext, op:Operation, raw:JsonValue, reply:RpcReply, throughSequence?:number):boolean {
+  binding(ctx,op);
+  if (op.kind !== "submitTurn" || object(raw).method !== methods.prompt
+    || reply.kind !== "success" || object(reply.value).stopReason !== "end_turn") return false;
+  const state=negotiated(ctx);
+  const projection=object(state?.projection);
+  if (!state?.inFlight || state.promptSend?.sendId !== op.sendId
+    || object(raw).prompt !== state.cursor.prompt || projection.settled === true
+    || projection.epoch !== ctx.epoch || projection.nonce !== ctx.bindingNonce
+    || projection.sessionId !== ctx.threadId) return false;
+  const finalAssistant=throughSequence === undefined ? projection.finalAssistant
+    : state.replyText?.prompt === state.cursor.prompt
+      ? state.replyText.entries.filter(entry=>entry.sequence <= throughSequence).at(-1)?.text : undefined;
+  if (typeof finalAssistant !== "string" || !classifyLimitMessage(finalAssistant,object(ctx.providerSettings).limitMessage as unknown as LimitMessageContract | undefined)) return false;
+  state.terminalText={prompt:state.cursor.prompt,sendId:op.sendId,text:finalAssistant};
+  return true;
 }
 
 export function runtimeResponse(ctx:RuntimeContext, op:Operation, raw:JsonValue, reply:RpcReply):RuntimeStep {
@@ -728,7 +750,11 @@ export function runtimeResponse(ctx:RuntimeContext, op:Operation, raw:JsonValue,
     }
     state.inFlight=false;
     state.instructions = undefined;
-    const projected=reduceStream(ctx,state.projection ?? null,[],state.cursor,{sendId:op.sendId,input:op.input},true);
+    const terminal=state.terminalText;
+    delete state.terminalText;
+    const projection=terminal?.prompt === turn && terminal.sendId === op.sendId
+      ? {...object(state.projection),finalAssistant:terminal.text} : state.projection ?? null;
+    const projected=reduceStream(ctx,projection,[],state.cursor,{sendId:op.sendId,input:op.input},true);
     const streamed=streamTurnUsage(projected.state);
     const settled=settleStream(ctx,projected.state,value.stopReason,undefined,undefined,stopDetail);
     state.projection=settled.state;
@@ -785,6 +811,13 @@ export function runtimeReduce(ctx:RuntimeContext, raw:JsonValue, frames:readonly
     const claim=frameContext.claimedSends.find(claim=>claim.threadId === ctx.threadId && claim.sendId === state.promptSend?.sendId);
     const reduced=reduceStream(frameContext,projection,[frame],cursor,state.inFlight && attributable && claim ? {sendId:claim.sendId,input:claim.input} : undefined,false,admitImage);
     projection=reduced.state;events.push(...reduced.events);
+    if (state.promptSteering && state.inFlight && sequence !== undefined) {
+      const history=state.replyText?.prompt === state.cursor.prompt ? state.replyText
+        : (state.replyText={prompt:state.cursor.prompt,entries:[]});
+      const finalAssistant=object(projection).finalAssistant;
+      history.entries.push({sequence,...(typeof finalAssistant === "string" ? {text:finalAssistant} : {})});
+      if (history.entries.length > 8) history.entries.shift();
+    }
     if (state.promptSteering && state.inFlight && attributable)
       events.push(...readEvidence(ctx,state.promptSteering,update,sequence,`${ctx.threadId}:turn:${state.cursor.prompt}`));
   }

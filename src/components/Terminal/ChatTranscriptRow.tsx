@@ -15,7 +15,7 @@ import { ChatQueueDivider, ChatQueueMore, type ChatQueueHead } from "./ChatQueue
 import { VoiceTranscriptionProgress } from "./voice/VoiceTranscriptionProgress";
 import { isTranscriptionFailure, TranscriberSetupAction } from "./voice/TranscriberSetupAction";
 import { isRemoteMessageAttachmentRefusal } from "../../lib/remoteChatState";
-import { STOPPED_BY_PERSON, canRetryChatSend, canDeleteChatSend, canEditChatSend, deliveryError, resendsWithCli, type DeliverySend, type DeliveryState } from "./chatDeliveryModel";
+import { canRetryChatSend, canDeleteChatSend, canEditChatSend, deliveryError, resendsWithCli, type DeliverySend, type DeliveryState } from "./chatDeliveryModel";
 import { ZERO_WRITE_REFUSAL_CODE } from "./chatZeroWriteRefusal";
 import { editChatDelivery } from "./chatDeliveryComposer";
 import { messageForkCursor, messageTurnId, type ForkCursorMode } from "./messageForkModel";
@@ -199,7 +199,7 @@ export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySep
   const queued = deliveryView === "queued" && !queuePending;
   const waitingNotice = waitsForLargeChat
     ? <p role="status" className="text-xs text-[var(--ct-muted-fg)]">Opening a large chat, this can take a few minutes</p>
-    : (waitsForStoppedAgent || (deliveryView === "queued" && deliverySend?.status?.pending_reason === STOPPED_BY_PERSON))
+    : waitsForStoppedAgent
       ? <p role="status" className="text-xs text-[var(--ct-muted-fg)]">Waiting. Send a message or press Restart to start the agent.</p>
       : undefined;
   return (
