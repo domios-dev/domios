@@ -53,6 +53,7 @@ interface ComposerContextHeaderProps {
   /** Queued sends render in this row, never between the model picker and the input. */
   queueItems?: readonly QueuedSendItem[];
   queueEditable?: boolean;
+  queueTarget?: HTMLElement | null;
 }
 
 type OwnedBlueprint = ReturnType<typeof useTabJobs>["blueprints"][number];
@@ -172,7 +173,7 @@ function PlannedContextHeader(props: ComposerContextHeaderProps) {
   return <ContextHeaderBody {...props} plan={plan.activity ? plan : null} />;
 }
 
-function ContextHeaderBody({ pluginError, sessionIntent, tabId, workspaceId, delayed: queue, heartbeats = [], onEditDelayed, onDeleteDelayed, onScheduleDelayed, draftActive = false, adapter, jobActionAdapter, plan, queueItems = [], queueEditable = false }: ComposerContextHeaderProps & { plan: ResolvedPlan | null }) {
+function ContextHeaderBody({ pluginError, sessionIntent, tabId, workspaceId, delayed: queue, heartbeats = [], onEditDelayed, onDeleteDelayed, onScheduleDelayed, draftActive = false, adapter, jobActionAdapter, plan, queueItems = [], queueEditable = false, queueTarget }: ComposerContextHeaderProps & { plan: ResolvedPlan | null }) {
   const delayedModel = composerDelayedModel(queue, Date.now());
   const delayed = delayedModel.chips;
   const [heartbeatId, setHeartbeatId] = useState<string | null>(null);
@@ -467,12 +468,12 @@ function ContextHeaderBody({ pluginError, sessionIntent, tabId, workspaceId, del
 
   return (
     <div className="ct-ctx" data-testid="composer-context-header" data-open-kind={open ?? undefined} data-phone={phone || undefined} data-narrow-active={hasNarrowActiveControls || undefined}>
-      {hasContext && <div className="ct-ctx__head ct-ctx__compact">
+      {hasContext && <div className="ct-ctx__head ct-ctx__compact" data-queue-only={!(hasGoal || hasPluginError || plan !== null || kinds.length > 0 || heartbeats.length > 0) || undefined} data-queue-portaled={Boolean(queueTarget) || undefined}>
         {queueItems.length > 0 && !(hasGoal || hasPluginError || plan !== null || kinds.length > 0 || heartbeats.length > 0)
           ? null
           : phone ? pill : plan ? <PlanTitle plan={plan} /> : fallbackTitle()}
         {!phone && linkedChips}
-        {queueItems.length > 0 && <ComposerQueueTray key={tabId} tabId={tabId} items={queueItems} editable={queueEditable} inline />}
+        {queueItems.length > 0 && <ComposerQueueTray key={tabId} tabId={tabId} items={queueItems} editable={queueEditable} target={queueTarget} inline />}
       </div>}
       {phone && linkedChips}
       {heartbeat && <SystemHeartbeatDetail message={heartbeat} busy={false} onClose={() => setHeartbeatId(null)} />}

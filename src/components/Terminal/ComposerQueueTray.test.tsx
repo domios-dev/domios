@@ -35,10 +35,12 @@ test("the tray submits the observed version and surfaces a refused claim race", 
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
+  const queueHeader = document.createElement("div");
+  document.body.append(queueHeader);
   try {
     await act(async () => root.render(<ComposerQueueTray tabId="tab" items={[item]} editable />));
     const trigger = host.querySelector("button")!;
-    expect(trigger.textContent).toBe("Queued: 1");
+    expect(trigger.textContent).toBe("Queued · 1");
     await act(async () => trigger.click());
     const dialog = document.querySelector('[role="dialog"][aria-label="Queued messages"]')!;
     const append = dialog.querySelector<HTMLButtonElement>('button[aria-label="Append to queued message 1"]')!;
@@ -54,13 +56,21 @@ test("the tray submits the observed version and surfaces a refused claim race", 
     const key = { sendId: item.sendId, correlationId: item.correlationId, version: item.version };
     expect(change).toHaveBeenLastCalledWith("tab", { ...key, action: "append", text: "a detail" });
     expect(host.querySelector('[role="alert"]')?.textContent).toMatch(/left the editable queue or changed/);
+    await act(async () => root.render(<ComposerQueueTray tabId="tab" items={[item]} editable target={queueHeader} />));
+    expect(queueHeader.querySelector('[role="alert"]')?.textContent).toMatch(/left the editable queue or changed/);
+    expect(document.querySelector('[aria-label="Queued messages"] textarea')).toBe(editor);
+    expect(editor.value).toBe("a detail");
     await act(async () => dialog.querySelector<HTMLButtonElement>('button[aria-label="Cancel queued message 1"]')!.click());
     expect(change).toHaveBeenLastCalledWith("tab", { ...key, action: "cancel" });
+    await act(async () => queueHeader.querySelector<HTMLButtonElement>('button[aria-label="Queued · 1"]')!.click());
+    expect(document.querySelector('[aria-label="Queued messages"]')).toBeNull();
+    expect(queueHeader.querySelector('[role="alert"]')?.textContent).toMatch(/left the editable queue or changed/);
     await act(async () => root.render(<ComposerQueueTray tabId="tab" items={[]} editable />));
     expect(document.querySelector('[aria-label="Queued messages"]')).toBeNull();
     expect(host.textContent).not.toContain("Sending…");
   } finally {
     await act(async () => root.unmount());
     host.remove();
+    queueHeader.remove();
   }
 });

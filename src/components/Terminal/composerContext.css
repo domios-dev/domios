@@ -21,6 +21,8 @@
   color: var(--ct-muted-fg);
 }
 
+.ct-ctx__head[data-queue-only="true"][data-queue-portaled="true"] { display: contents; }
+
 .ct-ctx__title {
   display: inline-flex;
   flex: 0 1 auto;
