@@ -27,15 +27,19 @@ fn deliver_refused_report_diagnostic_with_fallback(
         let valid_target = |candidate: Option<&str>| {
             candidate
                 .map(str::trim)
+                .and_then(|id| guard.resolve_tab_id(id))
                 .filter(|id| {
                     !id.is_empty() && *id != reporter_tab_id && guard.get_tab(id).is_some()
                 })
-                .map(str::to_string)
         };
         guard
             .get_tab(reporter_tab_id)
             .and_then(|tab| {
-                let recipient = valid_target(tab.parent_tab_id.as_deref())
+                let explicit_target = tab.report_target_mesh_peer.as_deref()
+                    .filter(|peer| !peer.trim().is_empty()).is_none()
+                    .then(|| valid_target(tab.report_target_tab_id.as_deref())).flatten();
+                let recipient = explicit_target
+                    .or_else(|| valid_target(tab.parent_tab_id.as_deref()))
                     .or_else(|| valid_target(fallback_owner))
                     .or_else(|| valid_target(tab.report_target_tab_id.as_deref()))
                     .or_else(|| valid_target(tab.spawned_by_tab_id.as_deref()))?;

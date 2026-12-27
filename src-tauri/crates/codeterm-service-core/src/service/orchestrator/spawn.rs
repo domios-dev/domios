@@ -507,9 +507,6 @@ fn apply_worker_hierarchy_defaults(params: &mut SpawnAgentParams) {
     if params.parent_tab_id.is_none() {
         params.parent_tab_id = params.spawned_by_tab_id.clone().filter(|sb| !sb.is_empty());
     }
-    if params.report_target_tab_id.is_none() {
-        params.report_target_tab_id = params.parent_tab_id.clone();
-    }
 }
 
 mod remote_binding;

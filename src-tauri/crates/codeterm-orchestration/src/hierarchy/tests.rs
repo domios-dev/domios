@@ -547,7 +547,7 @@ fn cron_report_target_is_used_when_no_parent() {
 }
 
 #[test]
-fn parent_tab_id_takes_priority_over_other_targets() {
+fn explicit_report_target_wins_and_a_closed_target_falls_back_to_parent() {
     let (mut mux, orch, worker) = build_orchestrator_with_worker("Worker-Pri");
     let workspace_id = mux.find_workspace_for_tab(&orch).unwrap();
     let other = mux.create_tab(&workspace_id).unwrap();
@@ -560,9 +560,24 @@ fn parent_tab_id_takes_priority_over_other_targets() {
     let (_, target) = resolve_report_target(&mux, &worker).unwrap();
     assert_eq!(
         target,
-        Some(ReportTarget::Local(orch.clone())),
-        "explicit parent_tab_id wins over report_target and spawned_by"
+        Some(ReportTarget::Local(other.clone())),
+        "explicit report target wins over the hierarchy parent"
     );
+    assert_eq!(mux.get_tab(&worker).unwrap().parent_tab_id.as_deref(), Some(orch.as_str()));
+    mux.register_alias("report-desk", &other);
+    mux.get_tab_mut(&worker).unwrap().report_target_tab_id = Some("report-desk".into());
+    assert_eq!(resolve_report_target(&mux, &worker).unwrap().1, target);
+    let plan_owner = Some(ReportTarget::Local(spawner.clone()));
+    assert_eq!(codeterm_service_core::service::report_target::select_report_delivery_target(
+        &mux, &worker, plan_owner.clone(), target.clone()), target);
+    mux.close_tab(&other).unwrap();
+    let fallback = resolve_report_target(&mux, &worker).unwrap().1;
+    assert_eq!(fallback, Some(ReportTarget::Local(orch.clone())));
+    assert_eq!(codeterm_service_core::service::report_target::select_report_delivery_target(
+        &mux, &worker, plan_owner, fallback.clone()), fallback);
+    mux.get_tab_mut(&worker).unwrap().report_target_tab_id = None;
+    assert_eq!(codeterm_service_core::service::report_target::select_report_delivery_target(
+        &mux, &worker, Some(ReportTarget::Local(spawner.clone())), fallback), Some(ReportTarget::Local(spawner)));
 }
 
 #[test]
@@ -611,6 +626,9 @@ fn never_routes_back_to_self_even_when_targets_point_at_self() {
         "self-referential targets must be filtered out; got {:?}",
         target
     );
+    mux.register_alias("self-report", &orch);
+    mux.get_tab_mut(&orch).unwrap().report_target_tab_id = Some("self-report".into());
+    assert!(resolve_report_target(&mux, &orch).unwrap().1.is_none());
 }
 
 #[test]

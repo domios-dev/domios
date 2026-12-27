@@ -400,7 +400,7 @@ impl HierarchyExt for ServiceContext {
 
     /// Send report to the resolved target. Routing priority:
     /// remote mesh target (`report_target_mesh_peer` + tab/alias) →
-    /// `parent_tab_id` → `report_target_tab_id` → `spawned_by_tab_id`.
+    /// `report_target_tab_id` → `parent_tab_id` → `spawned_by_tab_id`.
     /// NEVER routes back to the reporter's own tab; errors when none resolve.
     ///
     /// Plan/task resolution order:
@@ -606,7 +606,9 @@ impl HierarchyExt for ServiceContext {
             .and_then(|owner| owner.tab_id)
             .filter(|target| !target.is_empty() && target != tab_id)
             .map(ReportTarget::Local);
-        let target = plan_owner_target.or(default_target_opt);
+        let target = codeterm_service_core::service::report_target::select_report_delivery_target(
+            &self.mux.read(), tab_id, plan_owner_target, default_target_opt,
+        );
         // A Team-root plan owner has nobody above it; its report is plan evidence only.
         let record_only = matches!(
             plan_only_authority,

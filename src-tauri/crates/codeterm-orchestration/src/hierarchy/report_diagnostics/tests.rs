@@ -120,3 +120,27 @@ fn refused_report_diagnostic_falls_back_to_plan_owner_when_parent_tab_was_closed
     assert_eq!(envelope.context.as_deref(), Some("report_refused"));
     assert!(body.contains("REFUSED REPORT DIAGNOSTIC"));
 }
+
+#[test]
+fn refused_report_diagnostic_uses_explicit_target_then_the_parent() {
+    let (mut mux, parent) = MultiplexerState::new();
+    let workspace = mux.find_workspace_for_tab(&parent).unwrap();
+    let worker = mux.create_tab(&workspace).unwrap();
+    let target = mux.create_tab(&workspace).unwrap();
+    mux.set_tab_role(&worker, AgentRole::Worker, Some(&parent)).unwrap();
+    mux.get_tab_mut(&worker).unwrap().report_target_tab_id = Some(target.clone());
+    let fixture = ServiceFixture::new(mux);
+    let receive = |expected: &str| {
+        let recipient = deliver_refused_report_diagnostic(&fixture.service.mux, &worker,
+            "opaque refusal", |recipient, _, body| {
+                assert_eq!(recipient, expected);
+                assert!(body.contains("opaque refusal"));
+                Ok(())
+            }).unwrap();
+        assert_eq!(recipient, expected);
+    };
+    receive(&target);
+    fixture.service.mux.write().close_tab(&target).unwrap();
+    receive(&parent);
+    assert_eq!(fixture.service.mux.read().get_tab(&worker).unwrap().parent_tab_id.as_deref(), Some(parent.as_str()));
+}
