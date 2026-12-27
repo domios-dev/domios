@@ -645,7 +645,12 @@ test("Enter commits the staged effort once and shows it in the status line", asy
   const view = await mount(descriptor("next_turn"));
   try {
     await act(async () => view.trigger()!.click());
-    await chooseSetting("Reasoning", "Low");
+    await openSetting("Reasoning");
+    const low = settingOption("Low");
+    assert.ok(low);
+    await act(async () => low.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true })));
+    assert.equal(document.body.querySelector('[role="menu"][aria-label="Reasoning"]:not([hidden])'), null);
+    assert.ok(view.picker(), "Enter in the level list stages the choice without applying it");
     assert.deepEqual(calls, []);
     await act(async () => view.option("Deep").dispatchEvent(new KeyboardEvent("keydown", { code: "Enter", bubbles: true })));
     assert.deepEqual(calls, [["tab", "deep", "low"]]);
