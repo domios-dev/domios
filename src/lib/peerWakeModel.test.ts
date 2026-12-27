@@ -1,0 +1,126 @@
+import { expect, finish, it } from "../test/standaloneTest";
+import {
+  createCoalescedWake,
+  createHiddenWakeTracker,
+  createStaggeredPeerWake,
+  HIDDEN_WAKE_THRESHOLD_MS,
+  PEER_WAKE_SLOT_TIMEOUT_MS,
+  type WakeScheduler,
+} from "./peerWakeModel";
+
+function createFakeScheduler() {
+  let now = 0;
+  let nextId = 0;
+  const timers = new Map<number, { dueAt: number; callback: () => void }>();
+  const scheduler: WakeScheduler = {
+    schedule(callback, timeoutMs) {
+      const id = ++nextId;
+      timers.set(id, { dueAt: now + timeoutMs, callback });
+      return id;
+    },
+    cancel(handle) {
+      timers.delete(handle as number);
+    },
+  };
+  const advance = (ms: number) => {
+    now += ms;
+    for (const [id, timer] of [...timers]) {
+      if (timer.dueAt <= now) {
+        timers.delete(id);
+        timer.callback();
+      }
+    }
+  };
+  return { scheduler, advance, pending: () => timers.size };
+}
+
+it("hidden wake tracker fires once only when returning visible after more than 30s hidden", () => {
+  let clock = 1_000;
+  let wakes = 0;
+  const tracker = createHiddenWakeTracker({
+    now: () => clock,
+    onWake: () => { wakes += 1; },
+  });
+
+  // Exactly 30s hidden does not fire; > 30s fires once.
+  tracker.onVisibilityChange(true);
+  clock += HIDDEN_WAKE_THRESHOLD_MS;
+  expect(tracker.onVisibilityChange(false)).toBe(false);
+  expect(wakes).toBe(0);
+
+  tracker.onVisibilityChange(true);
+  clock += HIDDEN_WAKE_THRESHOLD_MS + 1;
+  expect(tracker.onVisibilityChange(false)).toBe(true);
+  expect(wakes).toBe(1);
+
+  // Repeated visible events without a new hide do not double-fire.
+  expect(tracker.onVisibilityChange(false)).toBe(false);
+  expect(wakes).toBe(1);
+});
+
+it("staggered wake opens 2 rails at a time with visible peer first, skips healthy peers, and releases stuck slots", () => {
+  const clock = createFakeScheduler();
+  const started: string[] = [];
+  const healthy = new Set(["p3"]);
+  const wake = createStaggeredPeerWake({
+    concurrency: 2,
+    scheduler: clock.scheduler,
+    wakeOne: (peerId) => {
+      started.push(peerId);
+      return !healthy.has(peerId);
+    },
+  });
+
+  // 6 peers with p5 visible -> opens [p5, p1] first (2 at a time, visible peer first).
+  wake.enqueue(["p1", "p2", "p3", "p4", "p5", "p6"], "p5");
+  expect(started).toEqual(["p5", "p1"]);
+
+  // Duplicate wake signals while in-flight coalesce with zero extra starts.
+  wake.enqueue(["p1", "p2", "p3", "p4", "p5", "p6"], "p5");
+  expect(started).toEqual(["p5", "p1"]);
+
+  // Settling p5 advances to p2.
+  wake.settle("p5");
+  expect(started).toEqual(["p5", "p1", "p2"]);
+
+  // Settling p1 checks p3 (healthy no-op, 0 slots) and immediately starts p4.
+  wake.settle("p1");
+  expect(started).toEqual(["p5", "p1", "p2", "p3", "p4"]);
+
+  // Bounded slot timeout frees stuck p2/p4 and advances to p6.
+  clock.advance(PEER_WAKE_SLOT_TIMEOUT_MS);
+  expect(started).toEqual(["p5", "p1", "p2", "p3", "p4", "p6"]);
+
+  wake.dispose();
+  expect(clock.pending()).toBe(0);
+});
+
+it("coalesced wake joins simultaneous and overlapping wake triggers into one refresh", async () => {
+  const state = { runs: 0, release: null as (() => void) | null };
+  const wake = createCoalescedWake(async () => {
+    state.runs += 1;
+    await new Promise<void>(resolve => { state.release = resolve; });
+  });
+
+  const p1 = wake.trigger();
+  const p2 = wake.trigger();
+  const p3 = wake.trigger();
+  expect(p1).toBe(p2);
+  expect(p2).toBe(p3);
+  await Promise.resolve();
+  expect(state.runs).toBe(1);
+  expect(wake.isRunning()).toBe(true);
+
+  state.release?.();
+  await p1;
+  expect(wake.isRunning()).toBe(false);
+
+  // Next wake after completion starts a fresh run.
+  const p4 = wake.trigger();
+  await Promise.resolve();
+  expect(state.runs).toBe(2);
+  state.release?.();
+  await p4;
+});
+
+void finish();

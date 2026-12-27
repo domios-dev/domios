@@ -164,6 +164,7 @@ async function mountProvider(options: {
   };
   peerEventRail.resume = (peerId, resumeOptions) => {
     resumedPeers.push({ peerId, wake: resumeOptions?.wake });
+    return Boolean(resumeOptions?.wake);
   };
 
   let actions!: ReturnType<typeof useMultiplexer>;
@@ -959,41 +960,64 @@ test("single inventory miss retries once while reconnecting, two misses mark unr
   }
 });
 
-test("phone wake via EVENT_STREAM_READY and onResync resumes parked peer rails and refreshes peer roster", async () => {
-  let peer = { ...onlinePeer, instance_id: "wake-peer", instance_name: "Green", relay_protocol_version: RELAY_PROTOCOL_VERSION };
+test("phone wake via PEER_WAKE_EVENT, EVENT_STREAM_READY, and onResync staggers rails 2 at a time and coalesces roster refreshes", async () => {
+  let peers = [
+    { ...onlinePeer, instance_id: "wake-a", instance_name: "Alpha", relay_protocol_version: RELAY_PROTOCOL_VERSION },
+    { ...onlinePeer, instance_id: "wake-b", instance_name: "Beta", relay_protocol_version: RELAY_PROTOCOL_VERSION },
+    { ...onlinePeer, instance_id: "wake-c", instance_name: "Gamma", relay_protocol_version: RELAY_PROTOCOL_VERSION },
+  ];
   let workspaceName = "BeforeSleep";
+  const counts = { rosterReads: 0 };
   const { EVENT_STREAM_READY } = await import("../../lib/eventStreamReady");
+  const { PEER_WAKE_EVENT } = await import("../../lib/peerWakeModel");
   const { fireResync } = await import("../../lib/resync");
   const { setWorkspaceBrowseTarget } = await import("../../lib/workspaceBrowseTarget");
   const harness = await mountProvider({
-    roster: () => [peer],
+    roster: () => {
+      counts.rosterReads += 1;
+      return peers;
+    },
     peerMux: async id => peerSnapshot(id, workspaceName),
-    peerTabs: id => ({ peer_id: id, peer_name: "Green", tabs: [peerMain(id)] }),
+    peerTabs: id => ({ peer_id: id, peer_name: id, tabs: [peerMain(id)] }),
   });
-  const availability = () => harness.inventory.generals[0]?.availability;
+  const availability = (id: string) => harness.inventory.generals.find(g => g.peerId === id)?.availability;
   const browseNames = () => (harness.inventory.browse?.workspaces ?? []).map(w => w.workspace.name).join(",");
+  const rosterReads = () => counts.rosterReads;
   try {
-    await harness.act(async () => setWorkspaceBrowseTarget({ id: peer.instance_id, name: "Green" }));
-    assert(availability() === "online" && browseNames() === "BeforeSleep", "peer starts online");
+    await harness.act(async () => setWorkspaceBrowseTarget({ id: "wake-c", name: "Gamma" }));
+    assert(availability("wake-c") === "online" && browseNames() === "BeforeSleep", "visible peer starts online");
 
-    // While hidden, peer went offline and no mesh-state-changed reached the phone.
-    peer = { ...peer, online: false };
+    // Simultaneous wake burst (visibility wake + stream ready + overflow resync):
+    // 1. Roster refreshes ONCE for the joined burst.
+    // 2. Peer rails resume 2 at a time, visible computer (wake-c) first.
     harness.resumedPeers.length = 0;
-    await harness.act(async () => { window.dispatchEvent(new Event(EVENT_STREAM_READY)); });
-    assert(
-      harness.resumedPeers.some(entry => entry.peerId === peer.instance_id && entry.wake === true),
-      "EVENT_STREAM_READY immediately wakes active peer rails",
-    );
-    assert(availability() === "offline", "EVENT_STREAM_READY refreshes roster so offline peer is shown immediately");
-    assert(browseNames() === "BeforeSleep", "last known workspaces remain visible while offline");
+    const beforeBurst = rosterReads();
+    await harness.act(async () => {
+      window.dispatchEvent(new Event(PEER_WAKE_EVENT));
+      window.dispatchEvent(new Event(EVENT_STREAM_READY));
+      harness.emit("mesh-state-changed");
+      fireResync("overflow");
+    });
+    assert(rosterReads() - beforeBurst === 1, `joined wake burst refreshes roster once (got ${rosterReads() - beforeBurst})`);
+    const firstBatch = harness.resumedPeers.filter(entry => entry.wake === true).map(entry => entry.peerId);
+    assert(firstBatch.length === 2, `wake opens at most 2 rails at once (got ${firstBatch.join(",")})`);
+    assert(firstBatch[0] === "wake-c", `visible peer resumes first (got ${firstBatch[0]})`);
 
-    // Peer returns online while hidden; overflow resync wakes rails and refreshes roster + inventory.
-    peer = { ...peer, online: true };
+    // Settling wake-c opens the 3rd peer (wake-b) automatically.
+    await harness.act(async () => harness.peerListeners.get("wake-c")?.({ type: "reconcile" }));
+    const allWoken = harness.resumedPeers.filter(entry => entry.wake === true).map(entry => entry.peerId);
+    assert(allWoken.includes("wake-b"), `settling first slot advances queue to wake-b (got ${allWoken.join(",")})`);
+
+    // Separate visibility wake after settle reflects offline and online changes without reload.
+    peers = peers.map(item => item.instance_id === "wake-a" ? { ...item, online: false } : item);
+    await harness.act(async () => { window.dispatchEvent(new Event(PEER_WAKE_EVENT)); });
+    assert(availability("wake-a") === "offline", "PEER_WAKE_EVENT reflects offline peer without reload");
+
+    peers = peers.map(item => ({ ...item, online: true }));
     workspaceName = "AfterWake";
-    harness.resumedPeers.length = 0;
-    await harness.act(async () => { fireResync("overflow"); });
-    assert(availability() === "online", "onResync brings returned peer back online without reload");
-    assert(browseNames() === "AfterWake", "onResync refreshes workspaces without reload");
+    await harness.act(async () => { window.dispatchEvent(new Event(PEER_WAKE_EVENT)); });
+    assert(availability("wake-a") === "online", "PEER_WAKE_EVENT brings returned peer back online without reload");
+    assert(browseNames() === "AfterWake", "PEER_WAKE_EVENT refreshes workspaces without reload");
   } finally {
     await harness.act(async () => setWorkspaceBrowseTarget(null));
     await harness.unmount();

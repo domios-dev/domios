@@ -175,12 +175,17 @@ it("preserves explicit focus flag on workspace-app-open-link peer frames and fai
   stop();
 });
 
-it("applies bounded backoff to 504 and transport errors, and reconnects immediately on explicit wake without bypassing 401 refusal backoff", async () => {
+it("applies bounded backoff to every parked end, shortens non-auth pauses on wake, and keeps 401/403/426 blocked", async () => {
+  expect(peerRailBackoffMode({ reason: "http", status: 500 })).toBe("transport");
+  expect(peerRailBackoffMode({ reason: "http", status: 502 })).toBe("transport");
+  expect(peerRailBackoffMode({ reason: "http", status: 503 })).toBe("transport");
   expect(peerRailBackoffMode({ reason: "http", status: 504 })).toBe("transport");
   expect(peerRailBackoffMode({ reason: "error" })).toBe("transport");
+  expect(peerRailBackoffMode({ reason: "capacity" })).toBe("transport");
+  expect(peerRailBackoffMode({ reason: "eof" })).toBe("transport");
   expect(peerRailBackoffMode({ reason: "http", status: 401 })).toBe("refusal");
-  expect(peerRailBackoffMode({ reason: "http", status: 503 })).toBe("refusal");
-  expect(peerRailBackoffMode({ reason: "eof" })).toBe("none");
+  expect(peerRailBackoffMode({ reason: "http", status: 403 })).toBe("refusal");
+  expect(peerRailBackoffMode({ reason: "http", status: 426 })).toBe("refusal");
 
   let clock = 5_000;
   let nextHandle = 0;
@@ -223,9 +228,9 @@ it("applies bounded backoff to 504 and transport errors, and reconnects immediat
   const stop = rail.subscribe("blackstar", "link-504", () => {});
   expect(calls.length).toBe(1);
 
-  // HTTP 504 backs off 1000ms without refreshing credentials, and plain resume() respects backoff.
-  calls[0][2]?.onEnd?.({ reason: "http", status: 504 });
-  rail.resume("blackstar");
+  // HTTP 502 (and 500/504/capacity/zero-progress eof) never parks forever: schedules bounded backoff.
+  calls[0][2]?.onEnd?.({ reason: "http", status: 502 });
+  expect(rail.resume("blackstar")).toBe(false);
   expect(calls.length).toBe(1);
   await advance(999);
   expect(calls.length).toBe(1);
@@ -233,25 +238,29 @@ it("applies bounded backoff to 504 and transport errors, and reconnects immediat
   expect(calls.length).toBe(2);
   expect(refreshes).toBe(0);
 
-  // Transport error doubles backoff to 2000ms; explicit wake reconnects immediately.
-  calls[1][2]?.onEnd?.({ reason: "error" });
-  rail.resume("blackstar");
-  expect(calls.length).toBe(2);
-  rail.resume("blackstar", { wake: true });
+  // Zero-progress eof also schedules bounded retry (2000ms); wake shortens immediately.
+  calls[1][2]?.onEnd?.({ reason: "eof" });
+  expect(rail.resume("blackstar")).toBe(false);
+  expect(rail.resume("blackstar", { wake: true })).toBe(true);
   expect(calls.length).toBe(3);
-  expect(refreshes).toBe(0);
 
-  // 401 refusal still blocks even explicit wake until backoff expires.
-  calls[2][2]?.onEnd?.({ reason: "http", status: 401 });
-  rail.resume("blackstar", { wake: true });
-  expect(calls.length).toBe(3);
-  await advance(1_000);
+  // HTTP 503 respects backoff on plain resume, but explicit wake shortens it immediately.
+  calls[2][2]?.onEnd?.({ reason: "http", status: 503, retryAfterMs: 10_000 });
+  expect(rail.resume("blackstar")).toBe(false);
+  expect(rail.resume("blackstar", { wake: true })).toBe(true);
   expect(calls.length).toBe(4);
+
+  // 401/403/426 refusals still block explicit wake until backoff expires.
+  calls[3][2]?.onEnd?.({ reason: "http", status: 401 });
+  expect(rail.resume("blackstar", { wake: true })).toBe(false);
+  expect(calls.length).toBe(4);
+  await advance(1_000);
+  expect(calls.length).toBe(5);
   expect(refreshes).toBe(1);
   stop();
 });
 
-it("stalls after 30s silence with bounded backoff and wakes immediately after 40s hidden with cursor intact", async () => {
+it("treats an open rail silent past 30s as dead immediately on wake even when browser timers were frozen", async () => {
   let clock = 10_000;
   let nextHandle = 0;
   const timers = new Map<number, { dueAt: number; callback: () => void }>();
@@ -265,17 +274,6 @@ it("stalls after 30s silence with bounded backoff and wakes immediately after 40
     cancel(handle: unknown) {
       timers.delete(handle as number);
     },
-  };
-  const advance = async (ms: number) => {
-    clock += ms;
-    for (const [id, timer] of [...timers]) {
-      if (timer.dueAt <= clock) {
-        timers.delete(id);
-        timer.callback();
-      }
-    }
-    await Promise.resolve();
-    await Promise.resolve();
   };
 
   const calls: Parameters<TransportClient["subscribe"]>[] = [];
@@ -294,22 +292,18 @@ it("stalls after 30s silence with bounded backoff and wakes immediately after 40
   calls[0][1]("message", { event_type: "peer-replay-complete", boot: "boot-a", seq: 2, data: null });
   expect(events).toEqual([{ type: "reconcile" }]);
 
-  // Tab hidden for 30s: silence deadline stalls and parks the stream with invalidate + bounded retry.
-  await advance(REMOTE_SILENCE_TIMEOUT_MS);
+  // Fresh open rail (only 5s silent) stays untouched on wake.
+  clock += 5_000;
+  expect(rail.resume("rog", { wake: true })).toBe(false);
+  expect(calls.length).toBe(1);
+
+  // Mobile OS freezes timers for 40s (no timer callback fires): wake detects silence >= 30s and reconnects immediately.
+  clock += REMOTE_SILENCE_TIMEOUT_MS + 10_000;
+  expect(rail.resume("rog", { wake: true })).toBe(true);
   expect(calls[0][2]?.signal?.aborted).toBe(true);
-  expect(events).toEqual([{ type: "reconcile" }, { type: "invalidate" }]);
-
-  // Retry timer fires during background throttle and fails with transport error -> backed off to 2000ms.
-  await advance(1_000);
   expect(calls.length).toBe(2);
-  calls[1][2]?.onEnd?.({ reason: "error" });
-
-  // After 40s total hidden, phone wakes: explicit wake reconnects immediately with saved cursor and reconciles.
-  clock += 9_000;
-  rail.resume("rog", { wake: true });
-  expect(calls.length).toBe(3);
-  expect(new URL(calls[2][0], "http://local").searchParams.get("since")).toBe("boot-a:2");
-  calls[2][1]("message", { event_type: "peer-replay-complete", boot: "boot-a", seq: 3, data: null });
+  expect(new URL(calls[1][0], "http://local").searchParams.get("since")).toBe("boot-a:2");
+  calls[1][1]("message", { event_type: "peer-replay-complete", boot: "boot-a", seq: 3, data: null });
   expect(events).toEqual([{ type: "reconcile" }, { type: "invalidate" }, { type: "reconcile" }]);
   stop();
 });

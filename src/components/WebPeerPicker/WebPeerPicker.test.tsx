@@ -15,6 +15,7 @@ import { usePairedWorkspaces } from "../../store/multiplexer/usePairedWorkspaces
 import { workspaceBrowseTarget } from "../../lib/workspaceBrowseTarget";
 import { WebPeerPicker } from "./WebPeerPicker";
 import { EVENT_STREAM_READY } from "../../lib/eventStreamReady";
+import { PEER_WAKE_EVENT } from "../../lib/peerWakeModel";
 import { fireResync } from "../../lib/resync";
 import { applyCloudAvailability } from "../../lib/cloudMachines/availability";
 import { __setCloudMachinesUiEnabledForTest } from "../../lib/cloudMachines/featureFlag";
@@ -496,7 +497,7 @@ it("merges an enrolled cloud machine into one online row, persists switching, lo
   }
 });
 
-it("refreshes the peer list on EVENT_STREAM_READY and onResync after waking a hidden browser tab", async () => {
+it("refreshes the peer list once per joined wake burst (PEER_WAKE_EVENT, EVENT_STREAM_READY, onResync)", async () => {
   peersResponse.mockResolvedValue({
     local_instance_name: "BLACKSTAR",
     paired: [{ instance_id: "rog", instance_name: "ROG", addresses: [], api_port: 7685, online: false }],
@@ -505,18 +506,26 @@ it("refreshes the peer list on EVENT_STREAM_READY and onResync after waking a hi
   await act(async () => chip.host.querySelector<HTMLButtonElement>('[data-testid="peer-picker-button"]')!.click());
   expect(document.querySelector<HTMLButtonElement>('[data-peer-id="rog"]')?.getAttribute("aria-label")).toContain("offline");
 
+  peersResponse.mockClear();
   peersResponse.mockResolvedValue({
     local_instance_name: "BLACKSTAR",
     paired: [{ instance_id: "rog", instance_name: "ROG", addresses: [], api_port: 7685, online: true }],
   });
-  await act(async () => { window.dispatchEvent(new Event(EVENT_STREAM_READY)); });
+  await act(async () => {
+    window.dispatchEvent(new Event(PEER_WAKE_EVENT));
+    window.dispatchEvent(new Event(EVENT_STREAM_READY));
+    fireResync("overflow");
+  });
+  expect(peersResponse).toHaveBeenCalledTimes(1);
   expect(document.querySelector<HTMLButtonElement>('[data-peer-id="rog"]')?.getAttribute("aria-label")).toContain("online");
 
+  peersResponse.mockClear();
   peersResponse.mockResolvedValue({
     local_instance_name: "BLACKSTAR",
     paired: [{ instance_id: "rog", instance_name: "ROG", addresses: [], api_port: 7685, online: false }],
   });
-  await act(async () => { fireResync("overflow"); });
+  await act(async () => { window.dispatchEvent(new Event(PEER_WAKE_EVENT)); });
+  expect(peersResponse).toHaveBeenCalledTimes(1);
   expect(document.querySelector<HTMLButtonElement>('[data-peer-id="rog"]')?.getAttribute("aria-label")).toContain("offline");
   await chip.unmount();
 });

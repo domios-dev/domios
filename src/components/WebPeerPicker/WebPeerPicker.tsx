@@ -7,6 +7,7 @@ import { useCloudMachinesUiEnabled } from "../../lib/cloudMachines/featureFlag";
 import type { CloudReceipt, EnrichedMeshPeersResponse, EnrichedPairedPeer } from "../../lib/cloudMachines/types";
 import { listen } from "../../lib/bridge";
 import { EVENT_STREAM_READY } from "../../lib/eventStreamReady";
+import { createCoalescedWake, PEER_WAKE_EVENT } from "../../lib/peerWakeModel";
 import { effectiveWallpaper, wallpaperRenderStyle } from "../../lib/chatWallpaper";
 import type { MachineAppearance } from "../../lib/chatWallpaperClient";
 import { deriveColor } from "../../lib/colors";
@@ -120,11 +121,16 @@ export function WebPeerPicker({ compact = false }: { compact?: boolean }) {
     let unlisten: (() => void) | undefined;
     let stopIdentity: (() => void) | undefined;
     const stopPeersLoaded = onMeshPeersLoaded(() => void refresh());
-    const onWake = () => void refresh();
+    const coalescedWake = createCoalescedWake(refresh);
+    const onWake = () => { void coalescedWake.trigger(); };
     window.addEventListener(EVENT_STREAM_READY, onWake);
+    window.addEventListener(PEER_WAKE_EVENT, onWake);
     const stopResync = onResync(onWake);
     void refresh();
-    void listen("mesh-state-changed", () => void refresh()).then((registered) => {
+    void listen("mesh-state-changed", () => {
+      if (coalescedWake.isRunning()) return;
+      void refresh();
+    }).then((registered) => {
       if (active) {
         unlisten = registered;
         void refresh();
@@ -139,6 +145,7 @@ export function WebPeerPicker({ compact = false }: { compact?: boolean }) {
     return () => {
       active = false;
       window.removeEventListener(EVENT_STREAM_READY, onWake);
+      window.removeEventListener(PEER_WAKE_EVENT, onWake);
       stopResync();
       stopPeersLoaded();
       unlisten?.();
