@@ -110,3 +110,50 @@ export async function refreshAttachedRemoteAgentStates(
   }
   return { tabs, statuses };
 }
+
+/**
+ * Reconciles a completed remote projection with concurrent ref updates while the read was in flight.
+ * Peer tab reads prove `control` and tab metadata only — never overwrite `output` or `chat` channels updated in flight.
+ */
+export function reconcileInFlightRemoteProjection(
+  starting: Readonly<Record<string, Tab>>,
+  attached: Readonly<Record<string, Tab>>,
+  current: Readonly<Record<string, Tab>>,
+  projectionTabs: Readonly<Record<string, Tab>>,
+  ordinaryRemote: Readonly<Record<string, Tab>>,
+): { kept: Record<string, Tab>; tabs: Record<string, Tab> } {
+  const tabs: Record<string, Tab> = { ...projectionTabs };
+  const kept: Record<string, Tab> = {};
+  for (const [id, tab] of Object.entries({ ...starting, ...current })) {
+    if (current[id] !== attached[id]) {
+      const latest = current[id];
+      if (!latest) {
+        if (!ordinaryRemote[id]) delete tabs[id];
+        continue;
+      }
+      const projected = projectionTabs[id];
+      if (!projected) {
+        kept[id] = latest;
+        tabs[id] = latest;
+        continue;
+      }
+      const beforeChannels = attached[id]?.remote_channels;
+      const currentChannels = latest.remote_channels;
+      const mergedChannels = currentChannels
+        ? {
+            ...(projected.remote_channels ?? currentChannels),
+            ...(currentChannels.output !== undefined ? { output: currentChannels.output } : {}),
+            ...(currentChannels.chat !== undefined ? { chat: currentChannels.chat } : {}),
+            ...(currentChannels.control !== beforeChannels?.control ? { control: currentChannels.control } : {}),
+          }
+        : projected.remote_channels;
+      const merged = mergedChannels ? { ...projected, remote_channels: mergedChannels } : projected;
+      kept[id] = merged;
+      tabs[id] = merged;
+      continue;
+    }
+    const resolved = projectionTabs[id];
+    if (resolved) kept[id] = resolved ?? tab;
+  }
+  return { kept, tabs };
+}

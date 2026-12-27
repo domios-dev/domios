@@ -68,7 +68,7 @@ import { EVENT_STREAM_READY, eventStreamVersion } from "../../lib/eventStreamRea
 import { mountSnapshotReadiness } from "./snapshotReadiness";
 import { createPeerRebindGate } from "./peerRebindGate";
 import type { Tab } from "../../lib/types";
-import { remoteControllerSignature, remoteTabsFromOrdinaryProjection, refreshAttachedRemoteAgentStates, shouldRefreshRemoteTabs } from "./remoteTabProjection";
+import { reconcileInFlightRemoteProjection, remoteControllerSignature, remoteTabsFromOrdinaryProjection, refreshAttachedRemoteAgentStates, shouldRefreshRemoteTabs } from "./remoteTabProjection";
 import {
   loadAttachedRemoteTabs,
   hydrateAttachedRemoteTabs,
@@ -76,7 +76,7 @@ import {
   saveAttachedRemoteTabs,
   type RemotePeerTabs,
 } from "../../lib/remoteTabPortal";
-import { onRemoteTransportState } from "../../lib/remoteTabTransportState";
+import { onRemoteTransportState, type RemoteTransportAvailability, type RemoteTransportChannel } from "../../lib/remoteTabTransportState";
 import { clearPeerRemoteChatFailures, remoteChatPeer, resetRemoteChatStatus } from "../../lib/remoteChatStatus";
 import { useMeshPeerProjection, type PairedRoster } from "./useMeshPeerProjection";
 import { useMuxNotificationActions } from "./useMuxNotificationActions";
@@ -273,13 +273,10 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
     );
     if (!remoteProjectionActiveRef.current || generation !== remoteProjectionGeneration.current) return;
     const current = attachedRemoteTabsRef.current;
-    const kept = Object.fromEntries(Object.entries({ ...starting, ...current }).flatMap(([id, tab]) => {
-      if (current[id] !== attached[id]) return current[id] ? [[id, current[id]]] : [];
-      return projection.tabs[id] ? [[id, projection.tabs[id] ?? tab]] : [];
-    }));
+    const { kept, tabs: mergedTabs } = reconcileInFlightRemoteProjection(starting, attached, current, projection.tabs, remote);
     attachedRemoteTabsRef.current = kept;
     if (Object.keys(kept).length !== Object.keys(current).length) saveAttachedRemoteTabs(kept);
-    applyRemoteProjection(projection.tabs, projection.statuses);
+    applyRemoteProjection(mergedTabs, projection.statuses);
     resumeRemoteOutputStreams();
     resumeRemoteTabEvents();
   }, [applyRemoteProjection]);
@@ -382,17 +379,20 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
     void restoreFromBackend();
   }, [state.muxResyncRequired, restoreFromBackend]);
 
+  const updateRemoteChannel = useCallback((tabId: string, channel: RemoteTransportChannel, availability: RemoteTransportAvailability) => {
+    const attached = attachedRemoteTabsRef.current[tabId];
+    if (attached && attached.remote_channels?.[channel] !== availability) {
+      attachedRemoteTabsRef.current = { ...attachedRemoteTabsRef.current, [tabId]: { ...attached, remote_channels: { ...attached.remote_channels, [channel]: availability } } };
+    }
+    dispatch({ type: "UPDATE_REMOTE_CHANNEL", tabId, channel, availability });
+  }, []);
   const markRemoteChannelsReconnecting = useCallback((peerId?: string) => {
     remoteProjectionGeneration.current++;
-    for (const tab of Object.values(stateRef.current.tabs)) {
+    for (const tab of Object.values({ ...stateRef.current.tabs, ...attachedRemoteTabsRef.current })) {
       if (!tab.remote_peer_id || (peerId && tab.remote_peer_id !== peerId)) continue;
-      const attached = attachedRemoteTabsRef.current[tab.id];
-      if (attached) attachedRemoteTabsRef.current = { ...attachedRemoteTabsRef.current, [tab.id]: { ...attached, remote_channels: { control: "reconnecting", output: "reconnecting", chat: "reconnecting" } } };
-      for (const channel of ["control", "output", "chat"] as const) {
-        dispatch({ type: "UPDATE_REMOTE_CHANNEL", tabId: tab.id, channel, availability: "reconnecting" });
-      }
+      for (const channel of ["control", "output", "chat"] as const) updateRemoteChannel(tab.id, channel, "reconnecting");
     }
-  }, []);
+  }, [updateRemoteChannel]);
   const [pairedRoster, setPairedRoster] = useState<PairedRoster | null>(null);
   const [rosterSettled, setRosterSettled] = useState(false);
   const settleInitialRoster = useCallback(() => setRosterSettled(true), []);
@@ -427,13 +427,7 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
     attachedRef: attachedRemoteTabsRef, stateRef, dispatch, applyRemoteProjection,
   });
 
-  useEffect(() => onRemoteTransportState(({ ordinaryTabId, channel, availability }) => {
-    const attached = attachedRemoteTabsRef.current[ordinaryTabId];
-    if (attached && attached.remote_channels?.[channel] !== availability) {
-      attachedRemoteTabsRef.current = { ...attachedRemoteTabsRef.current, [ordinaryTabId]: { ...attached, remote_channels: { ...attached.remote_channels, [channel]: availability } } };
-    }
-    dispatch({ type: "UPDATE_REMOTE_CHANNEL", tabId: ordinaryTabId, channel, availability });
-  }), []);
+  useEffect(() => onRemoteTransportState(({ ordinaryTabId, channel, availability }) => updateRemoteChannel(ordinaryTabId, channel, availability)), [updateRemoteChannel]);
 
   useEffect(() => {
     const unlisteners: (() => void)[] = [];

@@ -143,7 +143,7 @@ async function mountProvider(options: {
   installations?: () => MeshPeersResponse["installations"];
   pairedCacheAccount?: string | null;
   peerMux?: (peerId: string, signal?: AbortSignal) => Promise<MultiplexerState>;
-  peerTabs?: (peerId: string) => RemotePeerTabs;
+  peerTabs?: (peerId: string) => RemotePeerTabs | Promise<RemotePeerTabs>;
   selectedLeaf?: boolean;
   ordinaryTabs?: () => Tab[];
 } = {}) {
@@ -197,10 +197,9 @@ async function mountProvider(options: {
       return { orchestrator_tab_id: "new-lead", planner_tab_id: "new-planner" } as T;
     }
     if (cmd === "mesh_list_peers" && (options.roster || options.pairedPeerCount !== undefined)) {
-      const raw = options.roster
-        ? options.roster()
+      const paired = options.roster
+        ? await options.roster()
         : Array.from({ length: options.pairedPeerCount ?? 0 }, () => onlinePeer);
-      const paired = raw instanceof Promise ? await raw : raw;
       const response: MeshPeersResponse = {
         paired,
         installations: options.installations?.(),
@@ -213,7 +212,7 @@ async function mountProvider(options: {
     if (cmd === "mesh_peer_tabs_list") {
       const peerId = args?.peerId;
       if (typeof peerId !== "string" || (!options.roster && peerId !== onlinePeer.instance_id)) throw new Error(`Unexpected peer tab read: ${peerId}`);
-      const response: RemotePeerTabs = options.peerTabs?.(peerId) ?? {
+      const response: RemotePeerTabs = options.peerTabs ? await options.peerTabs(peerId) : {
         peer_id: peerId, peer_name: onlinePeer.instance_name,
         tabs: options.roster ? [peerMain(peerId)] : [],
       };
@@ -1073,6 +1072,43 @@ test("live mesh-state-changed arriving during an in-flight wake refresh triggers
     await harness.act(async () => slowWake.resolve([{ ...peer, online: true }]));
     assert(reads() - before === 2, `mid-flight live events coalesce into one trailing read (got ${reads() - before})`);
     assert(availability() === "offline", "trailing read reflects ROG offline instead of staying stuck online");
+  } finally {
+    await harness.unmount();
+  }
+});
+
+test("async roster offline keeps reconnecting across refresh, and in-flight channel updates merge with recovered control", async () => {
+  let online = true;
+  const peer = { ...onlinePeer, instance_id: "race-peer", instance_name: "Air", relay_protocol_version: RELAY_PROTOCOL_VERSION };
+  const holdTabs = { pending: null as Deferred<RemotePeerTabs> | null };
+  const { publishRemoteTransportState } = await import("../../lib/remoteTabTransportState");
+  const harness = await mountProvider({
+    roster: async () => [{ ...peer, online }],
+    peerMux: async id => peerSnapshot(id, "Project"),
+    peerTabs: id => holdTabs.pending ? holdTabs.pending.promise : { peer_id: id, peer_name: "Air", tabs: [peerMain(id)] },
+  });
+  const viewer = "mesh:race-peer/main";
+  const channels = () => harness.tabs[viewer]?.remote_channels;
+  try {
+    await harness.act(async () => harness.actions.setActiveTab("ws-renewal", viewer));
+    await harness.act(async () => publishRemoteTransportState(viewer, "chat", "available"));
+    assert(channels()?.chat === "available", "starts available");
+    online = false;
+    await harness.act(async () => harness.emit("mesh-state-changed"));
+    assert(channels()?.chat === "reconnecting" && channels()?.control === "reconnecting", "offline reconnecting survives immediate async refresh");
+    const pending = deferred<RemotePeerTabs>();
+    holdTabs.pending = pending;
+    online = true;
+    await harness.act(async () => harness.emit("mesh-state-changed"));
+    await harness.act(async () => {
+      publishRemoteTransportState(viewer, "chat", "unavailable");
+      publishRemoteTransportState(viewer, "output", "available");
+    });
+    holdTabs.pending = null;
+    await harness.act(async () => pending.resolve({ peer_id: peer.instance_id, peer_name: "Air", tabs: [peerMain(peer.instance_id)] }));
+    assert(channels()?.control === "available", "recovered control stays available");
+    assert(channels()?.chat === "unavailable", "channel that died in flight stays unavailable");
+    assert(channels()?.output === "available", "channel that came back in flight stays available");
   } finally {
     await harness.unmount();
   }
