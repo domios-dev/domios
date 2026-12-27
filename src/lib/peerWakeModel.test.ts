@@ -134,4 +134,73 @@ it("coalesced wake starts synchronously when idle, joins same-tick bursts, and r
   await p4;
 });
 
+it("coalesced wake handles re-entrant triggers, sync throw, failed run with trailing read, and two-tick burst", async () => {
+  // 1. Re-entrant trigger() and triggerAuthoritative() inside run()'s synchronous prologue never start two concurrent reads.
+  const reentrant = { runs: 0, runningInside: false, release: null as (() => void) | null };
+  const reentrantWake = createCoalescedWake(async () => {
+    reentrant.runs += 1;
+    reentrant.runningInside = reentrantWake.isRunning();
+    void reentrantWake.trigger();
+    void reentrantWake.triggerAuthoritative();
+    await new Promise<void>(resolve => { reentrant.release = resolve; });
+  });
+  const rp = reentrantWake.trigger();
+  expect(reentrant.runs).toBe(1);
+  expect(reentrant.runningInside).toBe(true);
+  reentrant.release?.();
+  await rp;
+  expect(reentrant.runs).toBe(1);
+  expect(reentrantWake.isRunning()).toBe(false);
+
+  // 2. Sync throw clears inFlight without locking, and its queued microtask does not spoil a later same-tick run's burst.
+  const syncFail = { shouldThrow: true, runs: 0, release: null as (() => void) | null };
+  const syncFailWake = createCoalescedWake(() => {
+    syncFail.runs += 1;
+    if (syncFail.shouldThrow) throw new Error("sync boom");
+    return new Promise<void>(resolve => { syncFail.release = resolve; });
+  });
+  const failed = syncFailWake.trigger();
+  expect(syncFailWake.isRunning()).toBe(false);
+  let caught: unknown;
+  try { await failed; } catch (error) { caught = error; }
+  expect(caught instanceof Error && caught.message === "sync boom").toBe(true);
+
+  syncFail.shouldThrow = false;
+  const recovered = syncFailWake.trigger();
+  // Same-tick burst right after recovery joins without queuing a duplicate trailing run.
+  const joined = syncFailWake.triggerAuthoritative();
+  expect(joined).toBe(recovered);
+  expect(syncFail.runs).toBe(2);
+  syncFail.release?.();
+  await recovered;
+  expect(syncFail.runs).toBe(2);
+
+  // 3. Async rejection with a queued trailing authoritative read still executes the trailing read and resolves.
+  const trailing = { runs: 0, failFirst: true, rejectFirst: null as ((e: Error) => void) | null, releaseSecond: null as (() => void) | null };
+  const trailingWake = createCoalescedWake(async () => {
+    trailing.runs += 1;
+    if (trailing.failFirst) {
+      trailing.failFirst = false;
+      await new Promise<void>((_resolve, reject) => { trailing.rejectFirst = reject; });
+      return;
+    }
+    await new Promise<void>(resolve => { trailing.releaseSecond = resolve; });
+  });
+  // Two-tick burst: tick 1 starts synchronously; tick 2 trigger() joins while triggerAuthoritative() queues 1 trailing run.
+  const tp = trailingWake.trigger();
+  expect(trailing.runs).toBe(1);
+  await Promise.resolve();
+  expect(trailingWake.trigger()).toBe(tp);
+  expect(trailingWake.triggerAuthoritative()).toBe(tp);
+  trailing.rejectFirst?.(new Error("transient fail"));
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(trailing.runs).toBe(2);
+  expect(trailingWake.isRunning()).toBe(true);
+  trailing.releaseSecond?.();
+  await tp;
+  expect(trailing.runs).toBe(2);
+  expect(trailingWake.isRunning()).toBe(false);
+});
+
 void finish();

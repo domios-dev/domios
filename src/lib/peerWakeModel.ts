@@ -160,29 +160,61 @@ export interface CoalescedWake {
 export function createCoalescedWake(run: () => Promise<void> | void): CoalescedWake {
   let inFlight: Promise<void> | null = null;
   let burstActive = false;
+  let burstToken = 0;
   let dirty = false;
 
   const launch = (): Promise<void> => {
     if (inFlight) return inFlight;
     dirty = false;
     burstActive = true;
-    queueMicrotask(() => { burstActive = false; });
-    let settled = false;
-    const current = (async () => {
-      try {
-        do {
-          dirty = false;
-          await run();
-        } while (dirty);
-      } finally {
-        settled = true;
-        if (inFlight === current) {
-          inFlight = null;
-          dirty = false;
-        }
+    const token = ++burstToken;
+    queueMicrotask(() => {
+      if (burstToken === token) burstActive = false;
+    });
+
+    let resolveOuter!: () => void;
+    let rejectOuter!: (error: unknown) => void;
+    const current = new Promise<void>((resolve, reject) => {
+      resolveOuter = resolve;
+      rejectOuter = reject;
+    });
+    inFlight = current;
+
+    const finish = (error?: { value: unknown }) => {
+      if (inFlight === current) {
+        inFlight = null;
+        dirty = false;
       }
-    })();
-    if (!settled) inFlight = current;
+      if (error) rejectOuter(error.value);
+      else resolveOuter();
+    };
+
+    const runStep = () => {
+      dirty = false;
+      let outcome: Promise<void> | void;
+      try {
+        outcome = run();
+      } catch (value) {
+        if (dirty) {
+          runStep();
+          return;
+        }
+        finish({ value });
+        return;
+      }
+      Promise.resolve(outcome).then(
+        () => {
+          if (dirty) runStep();
+          else finish();
+        },
+        (value: unknown) => {
+          if (dirty) runStep();
+          else finish({ value });
+        },
+      );
+    };
+
+    runStep();
     return current;
   };
 
