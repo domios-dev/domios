@@ -1,9 +1,12 @@
+import { readFileSync } from "node:fs";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { ProviderUpdateBubble, ProviderUpdateNotice } from "./ProviderUpdateBubble";
 import { resetProviderUpdateNoticeStoreForTest } from "../../lib/providerUpdateNoticeStore";
-import { setLocale } from "../../i18n";
+import { DEFAULT_LOCALE, setLocaleRuntime, type LocaleDictionary } from "../../i18n";
+
+const ruDict = JSON.parse(readFileSync(new URL("../../i18n/locales/ru.json", import.meta.url), "utf8")) as LocaleDictionary;
 
 const mocked = vi.hoisted(() => {
   const makeStatus = () => ({
@@ -44,7 +47,7 @@ const root = createRoot(host);
 afterEach(async () => {
   await act(async () => root.render(null));
   resetProviderUpdateNoticeStoreForTest();
-  setLocale("en");
+  setLocaleRuntime(DEFAULT_LOCALE, null);
   mocked.status = mocked.makeStatus();
   mocked.refresh.mockClear();
   mocked.useProviderCliStatus.mockClear();
@@ -222,7 +225,7 @@ it("renders a plain non-failure line when a newer version installed despite a sk
   expect(host.querySelector('[data-testid="provider-update-failed"]')).toBeNull();
   expect(host.querySelector('[role="status"]')?.textContent).toBe("fixture CLI updated to 0.180.0. Background part was not updated.");
 
-  setLocale("ru");
+  setLocaleRuntime("ru", ruDict);
   await act(async () => root.render(
     <ChatComposerSurface view={{ kind: "none" }} providerId="fixture" tabId="tab-1" active>
       <textarea aria-label="Draft" />

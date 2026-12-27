@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { providerUpdateModel } from "./providerUpdateModel";
 import type { ProviderCliStatus } from "./providerCli";
-import { setLocale } from "../i18n";
+import { DEFAULT_LOCALE, setLocaleRuntime, type LocaleDictionary } from "../i18n";
+
+const ruDict = JSON.parse(readFileSync(new URL("../i18n/locales/ru.json", import.meta.url), "utf8")) as LocaleDictionary;
 
 const status: ProviderCliStatus = { required: true, installed: true, binary: "fixture", resolved_path: "/tools/fixture", availability: "available", searched: [], installer: null, updater: "opaque", detected_version: "1.2.2", latest_version: "1.2.3" };
 assert.equal(providerUpdateModel("Fixture", status)?.canUpdate, true);
@@ -70,7 +73,7 @@ assert.equal(partialEn?.canUpdate, false);
 assert.equal(partialEn?.message, "Fixture CLI updated to 0.180.0. Background part was not updated.");
 
 try {
-  setLocale("ru");
+  setLocaleRuntime("ru", ruDict);
   const partialRu = providerUpdateModel("Fixture", partialStatus);
   assert.equal(partialRu?.message, "CLI Fixture обновлён до 0.180.0. Фоновая часть не обновилась.");
   const failedRu = providerUpdateModel("Fixture", {
@@ -79,7 +82,7 @@ try {
   });
   assert.equal(failedRu?.message, "Полный вывод во вкладке обновления.");
 } finally {
-  setLocale("en");
+  setLocaleRuntime(DEFAULT_LOCALE, null);
 }
 
 console.log("providerUpdateModel: all assertions passed");

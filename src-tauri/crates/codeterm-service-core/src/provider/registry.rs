@@ -384,12 +384,11 @@ impl ProviderRegistry {
                     status.detected_version.as_deref(),
                 )
                 .map(|version| version.latest_version);
-                status.update_job =
-                    crate::service::provider_cli_actions::update_job_for_detected(
-                        id,
-                        status.detected_version.as_deref(),
-                        status.latest_version.as_deref(),
-                    );
+                status.update_job = crate::service::provider_cli_actions::update_job_for_detected(
+                    id,
+                    status.detected_version.as_deref(),
+                    status.latest_version.as_deref(),
+                );
                 if let Some(capability) = provider.provider_self_update_capability() {
                     status.apply_self_update(&capability, platform);
                 }
