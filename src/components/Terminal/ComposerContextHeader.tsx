@@ -152,12 +152,13 @@ function stateTone(state: string): string {
 }
 
 function delayedWhen(message: DelayedMessage): string {
+  if (message.state === "unconfirmed") return t("Delivery not confirmed");
   if (message.state === "stashed") return t("stashed");
   return message.state === "failed" ? t("failed") : formatScheduledTime(message.scheduledAtMs);
 }
 
 function delayedTone(message: DelayedMessage): string {
-  if (message.state === "failed") return "waiting";
+  if (message.state === "failed" || message.state === "unconfirmed") return "waiting";
   return message.state === "stashed" ? "stashed" : "scheduled";
 }
 

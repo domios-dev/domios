@@ -51,6 +51,7 @@ export function DelayedMessageModal({ target, busy, onSubmit, onStash, onDelete,
   const textId = useId();
   const textRef = useRef<HTMLTextAreaElement>(null);
   const editing = target.kind === "edit" ? target.message : null;
+  const unconfirmed = editing?.state === "unconfirmed";
   const recurrence = editing?.recurrence ?? null;
   const [text, setText] = useState(editing ? editing.text : target.kind === "create" ? target.text : "");
   const [mode, setMode] = useState<SendMode>(recurrence ? "every" : "in");
@@ -78,7 +79,7 @@ export function DelayedMessageModal({ target, busy, onSubmit, onStash, onDelete,
   const valid = text.trim().length > 0 && scheduledAtMs != null && scheduledAtMs > Date.now();
 
   const submit = () => {
-    if (!valid || scheduledAtMs == null) return;
+    if (unconfirmed || !valid || scheduledAtMs == null) return;
     onSubmit({
       text,
       scheduledAtMs,
@@ -113,8 +114,10 @@ export function DelayedMessageModal({ target, busy, onSubmit, onStash, onDelete,
           </button>
         </div>
         <div className="ct-delayed-modal__body">
+          {unconfirmed && <p role="status">{t("Delivery not confirmed")}</p>}
           <label className="sr-only" htmlFor={textId}>Message</label>
           <textarea
+            readOnly={unconfirmed}
             id={textId}
             ref={textRef}
             value={text}
@@ -126,7 +129,7 @@ export function DelayedMessageModal({ target, busy, onSubmit, onStash, onDelete,
               }
             }}
           />
-          <div className="ct-delayed-modal__when">
+          {!unconfirmed && <div className="ct-delayed-modal__when">
             <span className="ct-delayed-modal__label">Send</span>
             <span className="ct-delayed-modal__seg" role="group" aria-label="When to send">
               {modes.map((option) => (
@@ -157,8 +160,8 @@ export function DelayedMessageModal({ target, busy, onSubmit, onStash, onDelete,
                   : t("goes out at {time}", { time: formatClock(scheduledAtMs) })}
               </span>
             )}
-          </div>
-          {mode !== "every" && (
+          </div>}
+          {!unconfirmed && mode !== "every" && (
             <div className="ct-delayed-modal__presets" role="group" aria-label="Quick times">
               {QUICK_PRESETS.map((preset) => (
                 // i18n-ignore: preset.label is React key and regex selector; display uses t(preset.label)
@@ -169,13 +172,13 @@ export function DelayedMessageModal({ target, busy, onSubmit, onStash, onDelete,
         </div>
         <div className="ct-delayed-modal__foot">
           {onDelete && <button type="button" className="ct-delayed-modal__btn ct-delayed-modal__btn--danger" disabled={busy} onClick={onDelete}>Delete</button>}
-          {onSendNow && <button type="button" className="ct-delayed-modal__btn ct-delayed-modal__btn--quiet" disabled={busy || !canSendDelayedMessage(editing ?? undefined)} onClick={onSendNow}>Send now</button>}
-          {onStash && <button type="button" className="ct-delayed-modal__btn ct-delayed-modal__btn--quiet" disabled={busy || !text.trim()} onClick={() => onStash(text)}>Stash</button>}
+          {onSendNow && <button type="button" className="ct-delayed-modal__btn ct-delayed-modal__btn--quiet" disabled={busy || !canSendDelayedMessage(editing ?? undefined)} onClick={onSendNow}>{unconfirmed ? t("Resend") : t("Send now")}</button>}
+          {onStash && !unconfirmed && <button type="button" className="ct-delayed-modal__btn ct-delayed-modal__btn--quiet" disabled={busy || !text.trim()} onClick={() => onStash(text)}>Stash</button>}
           <span className="ct-delayed-modal__spacer" />
           <button type="button" className="ct-delayed-modal__btn" disabled={busy} onClick={onClose}>Cancel</button>
-          <button type="button" className="ct-delayed-modal__btn ct-delayed-modal__btn--primary" disabled={busy || !valid} onClick={submit}>
+          {!unconfirmed && <button type="button" className="ct-delayed-modal__btn ct-delayed-modal__btn--primary" disabled={busy || !valid} onClick={submit}>
             {editing ? t("Save") : t("Schedule")}
-          </button>
+          </button>}
         </div>
       </div>
     </div>,

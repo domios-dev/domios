@@ -1,5 +1,6 @@
-use super::DelayedMessage;
+use super::{ClaimPhase, DelayedClaim, DelayedMessage, DelayedSendQueue};
 use crate::multiplexer::types::{Tab, TabBacking};
+use crate::service::messenger::Delivery;
 use crate::service::ServiceState;
 use codeterm_types::pty::BootStage;
 use std::time::Duration;
@@ -17,14 +18,29 @@ fn recipient_ready(tab: &Tab, live_pty: Option<&str>) -> bool {
     }
 }
 
-pub(super) async fn deliver(svc: &ServiceState, msg: &DelayedMessage) -> Result<(), String> {
+pub(super) enum DeliveryAttempt {
+    Submitted(Delivery),
+    Skipped,
+    Deferred,
+}
+
+pub(super) async fn deliver(
+    svc: &ServiceState,
+    msg: &DelayedMessage,
+) -> Result<DeliveryAttempt, String> {
     let ready = {
         let service = svc.clone();
         let tab_id = msg.tab_id.clone();
         match tokio::task::spawn_blocking(move || {
+            if crate::crash::is_shutting_down() {
+                return Ok(false);
+            }
             service.ensure_tab_pty_for_send(&tab_id)?;
             let deadline = std::time::Instant::now() + Duration::from_secs(120);
             let ready = crate::service::boot_wait::wait_until(deadline, || {
+                if crate::crash::is_shutting_down() {
+                    return true;
+                }
                 let live_pty = service.resolve_pty_id(&tab_id).ok();
                 service
                     .mux
@@ -33,7 +49,7 @@ pub(super) async fn deliver(svc: &ServiceState, msg: &DelayedMessage) -> Result<
                     .is_some_and(|tab| recipient_ready(tab, live_pty.as_deref()))
             });
             if ready {
-                Ok(())
+                Ok(!crate::crash::is_shutting_down())
             } else {
                 Err(
                     "recipient did not reach its ready stage before the delivery deadline"
@@ -47,9 +63,19 @@ pub(super) async fn deliver(svc: &ServiceState, msg: &DelayedMessage) -> Result<
             Err(error) => Err(format!("delayed readiness task failed: {error}")),
         }
     };
-    ready?;
+    if !ready? {
+        return Ok(DeliveryAttempt::Deferred);
+    }
 
-    let envelope = super::reminder_envelope(msg);
+    let claim = DelayedClaim::for_message(msg);
+    let tracked = svc.ext::<DelayedSendQueue>().claim_phase(&claim).is_some();
+    let mut envelope = super::reminder_envelope(msg);
+    if tracked {
+        envelope.delivery_observer =
+            Some(crate::service::messenger::DeliveryWriteObserver::Delayed {
+                claim: claim.clone(),
+            });
+    }
     let svc_for_deliver = svc.clone();
     let tab_id = msg.tab_id.clone();
     let body = svc
@@ -68,7 +94,15 @@ pub(super) async fn deliver(svc: &ServiceState, msg: &DelayedMessage) -> Result<
             &deliver_tab_id,
             &message_id,
         ) {
-            return Ok(());
+            return Ok(DeliveryAttempt::Skipped);
+        }
+        if crate::crash::is_shutting_down() {
+            return Ok(DeliveryAttempt::Deferred);
+        }
+        if tracked {
+            svc_for_deliver
+                .ext::<DelayedSendQueue>()
+                .set_claim_phase(&claim, ClaimPhase::Gateway)?;
         }
         // A turn starting after this check may harmlessly receive an extra continue like user input.
         svc_for_deliver
@@ -78,7 +112,7 @@ pub(super) async fn deliver(svc: &ServiceState, msg: &DelayedMessage) -> Result<
                 &body,
                 crate::service::message_gateway::DeliveryClass::AgentTraffic,
             )
-            .map(|_| ())
+            .map(DeliveryAttempt::Submitted)
     })
     .await
     .map_err(|e| format!("delayed delivery task failed: {e}"))

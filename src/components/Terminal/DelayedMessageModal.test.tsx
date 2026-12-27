@@ -104,6 +104,17 @@ async function main() {
   await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
   assert.equal(calls.closed, 1, "Escape closes the editor");
 
+  const uncertain: DelayedMessage = { ...stashed, id: "uncertain", state: "unconfirmed", text: "opaque uncertain body" };
+  await render({ kind: "edit", message: uncertain }, { edit: true });
+  assert.equal(dialog()!.querySelector("textarea")?.value, uncertain.text);
+  assert.equal(dialog()!.querySelector("textarea")?.readOnly, true);
+  assert.equal(dialog()!.querySelector('[role="status"]')?.textContent, "Delivery not confirmed");
+  assert.equal(button("Save"), null);
+  assert.equal(button("Send now"), null);
+  assert.deepEqual(modes(), []);
+  await act(async () => { button("Resend")!.click(); });
+  assert.equal(calls.sentNow, 2);
+
   const system: DelayedMessage = {
     id: "system:heartbeat:pl:tab", tabId: "tab", text: "opaque-body\nsecond-line", scheduledAtMs: 120_000,
     createdAtMs: 0, state: "queued", sessionChanged: false, origin: "system",

@@ -62,6 +62,9 @@ pub struct MessageEnvelope {
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DeliveryWriteObserver {
+    Delayed {
+        claim: crate::delayed_send::DelayedClaim,
+    },
     Report {
         report_id: String,
         plan_id: Option<String>,
@@ -464,8 +467,8 @@ impl Messenger {
             return Err(refusal);
         }
         if svc.tab_chat_backing(to_tab).is_some() {
-            svc.wake_frozen_tab(to_tab)?;
             if !super::agent_runtime::requested_for_tab(svc, to_tab) {
+                svc.wake_frozen_tab(to_tab)?;
                 svc.chatbackend_reopen_if_restored(to_tab)?;
             }
             let (plugin_id, session_id) = svc

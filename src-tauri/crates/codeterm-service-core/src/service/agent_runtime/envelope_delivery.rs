@@ -30,11 +30,23 @@ pub(super) fn send(
 ) -> Result<Delivery, String> {
     let rendered = frame.to_message();
     let input = rendered.as_str();
+    let delayed_owner = crate::delayed_send::runtime_before_wake(svc, observer.as_ref())?;
     svc.wake_frozen_tab(tab)?;
     let token = format!("runtime-envelope:{token}");
     svc.restore_durable_user_statuses(tab)?;
     let store = &svc.pending_delivery_payloads.user_sends;
-    if let Some(id) = store.runtime_envelope_id(tab, &token)? {
+    let existing = store.runtime_envelope_id(tab, &token)?;
+    if delayed_owner
+        .as_ref()
+        .is_some_and(|id| existing.as_ref() != Some(id))
+    {
+        return Err(
+            "submit_unconfirmed: original delayed runtime admission could not be established"
+                .into(),
+        );
+    }
+    if let Some(id) = existing {
+        crate::delayed_send::runtime_admitted(svc, observer.as_ref(), &id)?;
         let status = svc
             .chat_send_ledger
             .status(&id)
@@ -57,8 +69,10 @@ pub(super) fn send(
         crate::async_runtime::block_on(super::engine::ensure(svc, tab))
             .map_err(|reason| super::transport::before_write(tab, reason).ledger_message())?;
     }
+    crate::delayed_send::runtime_before_admission(svc, observer.as_ref())?;
     let reservation = svc.reserve_user_send(tab, Some(token))?;
     if reservation.wait_existing()? {
+        crate::delayed_send::runtime_admitted(svc, observer.as_ref(), &reservation.send_id)?;
         let status = svc
             .chat_send_ledger
             .status(&reservation.send_id)
@@ -78,7 +92,9 @@ pub(super) fn send(
         &crate::service::messenger::AgentInput::Framed(frame.clone()),
         false,
     )?;
-    let record = store.admit_runtime_envelope(&reservation, input, observer, frame.provenance())?;
+    let record =
+        store.admit_runtime_envelope(&reservation, input, observer.clone(), frame.provenance())?;
+    crate::delayed_send::runtime_admitted(svc, observer.as_ref(), &record.send_id)?;
     let status = svc.chat_send_ledger.admit_user(&record);
     let status = svc
         .chat_send_ledger
@@ -103,6 +119,19 @@ pub(super) fn send(
 }
 
 pub(super) fn record_write(svc: &ServiceContext, status: &ChatSendStatus) -> Result<(), String> {
+    if let Some(claim) = svc
+        .pending_delivery_payloads
+        .user_sends
+        .delayed_terminal_observer(status)?
+    {
+        crate::delayed_send::complete_claim_outcome(
+            svc,
+            &status.tab_id,
+            &claim,
+            status.state == ChatSendState::Unknown,
+            status.error.clone(),
+        )?;
+    }
     let observation = svc
         .pending_delivery_payloads
         .user_sends
