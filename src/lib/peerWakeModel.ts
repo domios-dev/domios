@@ -159,29 +159,30 @@ export interface CoalescedWake {
 /** Joins simultaneous or overlapping wake triggers into one roster refresh, never dropping live changes mid-flight. */
 export function createCoalescedWake(run: () => Promise<void> | void): CoalescedWake {
   let inFlight: Promise<void> | null = null;
-  let started = false;
+  let burstActive = false;
   let dirty = false;
 
   const launch = (): Promise<void> => {
     if (inFlight) return inFlight;
-    started = false;
     dirty = false;
-    const current = Promise.resolve()
-      .then(async () => {
+    burstActive = true;
+    queueMicrotask(() => { burstActive = false; });
+    let settled = false;
+    const current = (async () => {
+      try {
         do {
           dirty = false;
-          started = true;
           await run();
         } while (dirty);
-      })
-      .finally(() => {
+      } finally {
+        settled = true;
         if (inFlight === current) {
           inFlight = null;
-          started = false;
           dirty = false;
         }
-      });
-    inFlight = current;
+      }
+    })();
+    if (!settled) inFlight = current;
     return current;
   };
 
@@ -190,8 +191,8 @@ export function createCoalescedWake(run: () => Promise<void> | void): CoalescedW
       return launch();
     },
     triggerAuthoritative() {
-      if (inFlight && started) {
-        dirty = true;
+      if (inFlight) {
+        if (!burstActive) dirty = true;
         return inFlight;
       }
       return launch();
