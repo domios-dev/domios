@@ -22,6 +22,16 @@ fn authority(tab: &str) -> UserSendAuthority {
 }
 
 fn admit(svc: &ServiceState, claim: &DelayedClaim, tab: &str, native: bool) -> String {
+    admit_text(svc, claim, tab, native, "opaque body")
+}
+
+fn admit_text(
+    svc: &ServiceState,
+    claim: &DelayedClaim,
+    tab: &str,
+    native: bool,
+    text: &str,
+) -> String {
     let observer = DeliveryWriteObserver::Delayed {
         claim: claim.clone(),
     };
@@ -33,7 +43,7 @@ fn admit(svc: &ServiceState, claim: &DelayedClaim, tab: &str, native: bool) -> S
                 crate::service::messenger::MessageEnvelope::from_codeterm()
                     .id(Some(claim.delivery_key.clone())),
             )
-            .framed_delivery("opaque body"),
+            .framed_delivery(text),
             observer: Some(observer),
             idempotency_key: Some(claim.delivery_key.clone()),
             expected_pty_id: None,
@@ -58,16 +68,13 @@ fn admit(svc: &ServiceState, claim: &DelayedClaim, tab: &str, native: bool) -> S
             )
             .unwrap();
         let record = store
-            .admit_runtime_envelope(
-                &reservation,
-                "opaque body",
-                Some(observer),
-                InputProvenance::Local,
-            )
+            .admit_runtime_envelope(&reservation, text, Some(observer), InputProvenance::Local)
             .unwrap();
         record.send_id
     }
 }
+
+mod review;
 
 #[test]
 fn crash_after_durable_admission_without_any_later_delayed_save_adopts_the_one_runtime_or_native_owner(

@@ -9,6 +9,7 @@ fn queue() -> (tempfile::TempDir, DelayedSendQueue) {
 #[test]
 fn reminder_envelope_carries_creator_metadata() {
     let msg = DelayedMessage {
+        admission_incarnation: None,
         id: "dmsg-7".into(),
         tab_id: "target-tab".into(),
         workspace_id: None,

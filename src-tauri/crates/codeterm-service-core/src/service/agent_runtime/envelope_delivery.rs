@@ -48,7 +48,11 @@ pub(super) fn send(
         record_write(svc, &status)?;
         return outcome(status);
     }
-    crate::delayed_send::runtime_before_wake(svc, observer.as_ref())?;
+    crate::delayed_send::mark_runtime_claim(
+        svc,
+        observer.as_ref(),
+        crate::delayed_send::ClaimPhase::Waiting,
+    )?;
     let reservation = svc.reserve_user_send(tab, Some(token))?;
     if reservation.wait_existing()? {
         let status = svc
@@ -70,7 +74,11 @@ pub(super) fn send(
         &crate::service::messenger::AgentInput::Framed(frame.clone()),
         false,
     )?;
-    crate::delayed_send::runtime_before_admission(svc, observer.as_ref())?;
+    crate::delayed_send::mark_runtime_claim(
+        svc,
+        observer.as_ref(),
+        crate::delayed_send::ClaimPhase::Admitting,
+    )?;
     let record = store.admit_runtime_envelope(&reservation, input, observer, frame.provenance())?;
     let status = svc.chat_send_ledger.admit_user(&record);
     let status = svc

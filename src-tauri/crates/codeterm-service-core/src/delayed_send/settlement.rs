@@ -62,6 +62,21 @@ impl DelayedSendQueue {
                 return Ok(None);
             }
             inner.claims.remove(id);
+            if inner.messages[index]
+                .recurrence
+                .as_ref()
+                .is_some_and(|rule| {
+                    recurrence::validate(
+                        rule,
+                        inner.messages[index]
+                            .series_start_at_ms
+                            .unwrap_or(inner.messages[index].scheduled_at_ms),
+                    )
+                    .is_err()
+                })
+            {
+                inner.messages[index].recurrence = None;
+            }
             if inner.messages[index].recurrence.is_none() {
                 if error.is_none() {
                     inner.messages.remove(index);

@@ -43,7 +43,7 @@ fn follow(svc: &ServiceState, message: &DelayedMessage, owner: Owner) -> Result<
     let claim = DelayedClaim::for_message(message);
     match owner.status.as_ref().map(|status| status.state.clone()) {
         Some(ChatSendState::Pending) => {
-            queue.adopt_pending(&claim)?;
+            queue.adopt_pending(&claim);
             if owner.runtime {
                 svc.wake_user_owner(
                     &message.tab_id,

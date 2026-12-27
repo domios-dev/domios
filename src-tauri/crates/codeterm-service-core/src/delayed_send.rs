@@ -14,10 +14,12 @@ use crate::service::ServiceState;
 
 mod claims;
 mod delivery;
+mod lifecycle;
 mod ownership;
+pub(crate) use lifecycle::deliver_claimed;
 mod settlement;
-pub(crate) use claims::{runtime_before_admission, runtime_before_wake};
-use claims::{ClaimPhase, ClaimProgress};
+use claims::ClaimProgress;
+pub(crate) use claims::{mark_runtime_claim, ClaimPhase};
 pub(crate) use settlement::{complete_claim_outcome, complete_claim_written};
 pub mod recurrence;
 mod system_entries;
@@ -90,12 +92,13 @@ impl DelayedSendQueue {
                 .as_ref()
                 .and_then(|rule| recurrence::validate(rule, start).err());
             if let Some(error) = invalid_rule {
-                let unwritten = file.claims.get(&msg.id).is_some_and(|progress| {
-                    progress.claim == DelayedClaim::for_message(msg)
-                        && matches!(progress.phase, ClaimPhase::Waiting)
-                });
-                let uncertain = msg.state == DelayedMessageState::Sending && !unwritten;
-                msg.recurrence = None;
+                let uncertain = matches!(
+                    msg.state,
+                    DelayedMessageState::Sending | DelayedMessageState::Unconfirmed
+                ) || file
+                    .claims
+                    .get(&msg.id)
+                    .is_some_and(|progress| progress.claim == DelayedClaim::for_message(msg));
                 msg.state = if uncertain {
                     DelayedMessageState::Unconfirmed
                 } else {
@@ -266,6 +269,7 @@ impl DelayedSendQueue {
             recurrence::validate(rule, scheduled_at_ms)?;
         }
         let msg = DelayedMessage {
+            admission_incarnation: Some(uuid::Uuid::new_v4().to_string()),
             id: format!("dmsg-{}", uuid::Uuid::new_v4().simple()),
             tab_id,
             workspace_id,
@@ -365,6 +369,12 @@ impl DelayedSendQueue {
                 updated.skipped_ticks = 0;
                 updated.last_tick_unconfirmed = false;
                 updated.last_tick_send_sequence = last_tick_send_sequence.unwrap_or_default();
+            }
+            if schedule_changed
+                || recurrence_changed
+                || updated.state == DelayedMessageState::Failed
+            {
+                updated.admission_incarnation = Some(uuid::Uuid::new_v4().to_string());
             }
             updated.state = if stash == Some(true) {
                 DelayedMessageState::Stashed
@@ -513,8 +523,14 @@ fn queue_records(root: &serde_json::Value) -> Result<&Vec<serde_json::Value>, St
 fn validate_queue_strict(text: &str) -> Result<(), String> {
     let root: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
     if let Some(claims) = root.get("claims") {
-        serde_json::from_value::<HashMap<String, ClaimProgress>>(claims.clone())
+        let claims = serde_json::from_value::<HashMap<String, ClaimProgress>>(claims.clone())
             .map_err(|e| e.to_string())?;
+        if claims
+            .iter()
+            .any(|(id, progress)| *id != progress.claim.message_id)
+        {
+            return Err("delayed claim identity mismatch".into());
+        }
     }
     for (index, record) in queue_records(&root)?.iter().enumerate() {
         reject_legacy_queue_fields(record).map_err(|e| format!("record {index}: {e}"))?;
@@ -534,9 +550,22 @@ fn parse_queue(path: &Path, text: &str) -> Result<QueueFile, String> {
         .collect();
     let claims = root
         .get("claims")
-        .cloned()
-        .and_then(|value| serde_json::from_value(value).ok())
-        .unwrap_or_default();
+        .and_then(serde_json::Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter_map(
+            |(id, value)| match serde_json::from_value::<ClaimProgress>(value.clone()) {
+                Ok(progress) if progress.claim.message_id == *id => Some((id.clone(), progress)),
+                _ => {
+                    log::error!(
+                        "[delayed_send] quarantined claim {id} in {}; source left unchanged",
+                        path.display()
+                    );
+                    None
+                }
+            },
+        )
+        .collect();
     Ok(QueueFile {
         version: QUEUE_VERSION,
         messages,
@@ -963,75 +992,6 @@ pub fn start_scheduler(svc: ServiceState) {
             }
         }
     });
-}
-
-pub(crate) async fn deliver_claimed(svc: &ServiceState, msg: DelayedMessage) -> Result<(), String> {
-    let queue = svc.ext::<DelayedSendQueue>();
-    let claim = DelayedClaim::for_message(&msg);
-    if crate::crash::is_shutting_down() && queue.release_waiting_claim(&claim)? {
-        return Ok(());
-    }
-    if !target_tab_exists(svc, &msg.tab_id) {
-        let error = format!("recipient tab {} no longer exists", msg.tab_id);
-        if msg.recurrence.is_some() {
-            svc.ext::<crate::delayed_send::DelayedSendQueue>()
-                .stop_recurring_for_missing_target(&msg.id)?;
-        } else {
-            svc.ext::<crate::delayed_send::DelayedSendQueue>()
-                .mark_failed(&msg.id, error.clone())?;
-        }
-        return Err(error);
-    }
-    let last_tick_send_sequence = latest_ledger_sequence(svc, &msg.tab_id);
-    let tab_id = msg.tab_id.clone();
-    let result = delivery::deliver(svc, &msg).await;
-    match result {
-        Ok(delivery::DeliveryAttempt::Deferred) => {
-            queue.release_waiting_claim(&claim)?;
-            Ok(())
-        }
-        Ok(delivery::DeliveryAttempt::Submitted(
-            crate::service::messenger::Delivery::Unconfirmed { .. },
-        )) => {
-            queue.unconfirm_claim(&claim, "Delivery not confirmed".into())?;
-            Ok(())
-        }
-        Ok(delivery::DeliveryAttempt::Submitted(
-            crate::service::messenger::Delivery::Pending { .. },
-        )) => Ok(()),
-        Ok(_) => {
-            queue.finish_claimed_tick(&claim, now_ms(), None, Some(last_tick_send_sequence))?;
-            Ok(())
-        }
-        Err(e) => {
-            if crate::crash::is_shutting_down() && queue.release_waiting_claim(&claim)? {
-                return Ok(());
-            }
-            if !matches!(queue.claim_phase(&claim), Some(ClaimPhase::Waiting)) {
-                queue.unconfirm_claim(&claim, format!("Delivery not confirmed: {e}"))?;
-                return Err(e);
-            }
-            if msg.recurrence.is_some() && !target_tab_exists(svc, &tab_id) {
-                svc.ext::<crate::delayed_send::DelayedSendQueue>()
-                    .stop_recurring_for_missing_target(&msg.id)?;
-                log::warn!(
-                    "[delayed_send] stopped recurring series id={} tab={}: target tab no longer exists",
-                    msg.id,
-                    tab_id
-                );
-            } else {
-                svc.ext::<crate::delayed_send::DelayedSendQueue>()
-                    .finish_tick_at_sequence(
-                        &msg.id,
-                        now_ms(),
-                        Some(e.clone()),
-                        false,
-                        Some(last_tick_send_sequence),
-                    )?;
-            }
-            Err(e)
-        }
-    }
 }
 
 fn target_tab_exists(svc: &ServiceState, tab_id: &str) -> bool {

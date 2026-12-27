@@ -24,6 +24,9 @@ impl MessageOrigin {
 #[serde(rename_all = "camelCase")]
 pub struct DelayedMessage {
     pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub admission_incarnation: Option<String>,
     pub tab_id: String,
     pub workspace_id: Option<String>,
     pub text: String,

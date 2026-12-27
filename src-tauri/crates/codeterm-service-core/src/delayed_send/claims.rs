@@ -1,7 +1,7 @@
 use super::*;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub(super) enum ClaimPhase {
+pub(crate) enum ClaimPhase {
     Waiting,
     Admitting,
 }
@@ -61,6 +61,7 @@ impl DelayedSendQueue {
                 DelayedMessageState::Unconfirmed | DelayedMessageState::Failed
             ) {
                 message.id = format!("dmsg-{}", uuid::Uuid::new_v4().simple());
+                message.admission_incarnation = Some(uuid::Uuid::new_v4().to_string());
                 message.created_at_ms = now_ms();
             }
             message.state = DelayedMessageState::Sending;
@@ -113,7 +114,7 @@ impl DelayedSendQueue {
         self.persist()
     }
 
-    pub(super) fn adopt_pending(&self, claim: &DelayedClaim) -> Result<(), String> {
+    pub(super) fn adopt_pending(&self, claim: &DelayedClaim) {
         {
             let mut inner = self.inner.lock();
             let Some(message) = inner
@@ -121,12 +122,11 @@ impl DelayedSendQueue {
                 .iter_mut()
                 .find(|message| DelayedClaim::for_message(message) == *claim)
             else {
-                return Ok(());
+                return;
             };
             message.state = DelayedMessageState::Sending;
             message.error = None;
         }
-        self.persist()
     }
 
     pub(super) fn release_waiting_claim(&self, claim: &DelayedClaim) -> Result<bool, String> {
@@ -146,8 +146,20 @@ impl DelayedSendQueue {
             }) else {
                 return Ok(false);
             };
-            message.state = DelayedMessageState::Queued;
-            message.error = None;
+            message.error = message.recurrence.as_ref().and_then(|rule| {
+                recurrence::validate(
+                    rule,
+                    message
+                        .series_start_at_ms
+                        .unwrap_or(message.scheduled_at_ms),
+                )
+                .err()
+            });
+            message.state = if message.error.is_some() {
+                DelayedMessageState::Failed
+            } else {
+                DelayedMessageState::Queued
+            };
             inner.claims.remove(&claim.message_id);
         }
         self.persist()?;
@@ -188,24 +200,14 @@ fn observer_claim(
     }
 }
 
-pub(crate) fn runtime_before_wake(
+pub(crate) fn mark_runtime_claim(
     svc: &crate::service::ServiceContext,
     observer: Option<&crate::service::messenger::DeliveryWriteObserver>,
+    phase: ClaimPhase,
 ) -> Result<(), String> {
     if let Some(claim) = observer_claim(observer) {
         svc.ext::<DelayedSendQueue>()
-            .set_claim_phase(claim, ClaimPhase::Waiting)?;
-    }
-    Ok(())
-}
-
-pub(crate) fn runtime_before_admission(
-    svc: &crate::service::ServiceContext,
-    observer: Option<&crate::service::messenger::DeliveryWriteObserver>,
-) -> Result<(), String> {
-    if let Some(claim) = observer_claim(observer) {
-        svc.ext::<DelayedSendQueue>()
-            .set_claim_phase(claim, ClaimPhase::Admitting)?;
+            .set_claim_phase(claim, phase)?;
     }
     Ok(())
 }

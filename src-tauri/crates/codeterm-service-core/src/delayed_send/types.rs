@@ -24,7 +24,12 @@ impl DelayedClaim {
             message_id: message.id.clone(),
             tick_index: message.tick_index,
             scheduled_at_ms: message.scheduled_at_ms,
-            delivery_key: if message.recurrence.is_some() {
+            delivery_key: if let Some(incarnation) = &message.admission_incarnation {
+                format!(
+                    "{}:attempt:{incarnation}:tick:{}",
+                    message.id, message.tick_index
+                )
+            } else if message.recurrence.is_some() {
                 format!("{}:tick:{}", message.id, message.tick_index)
             } else {
                 message.id.clone()
