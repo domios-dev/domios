@@ -1,12 +1,14 @@
 import { createNoticePublisher } from "../../lib/notices";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AnchoredPopover } from "../shared/AnchoredPopover";
-import { ArrowDownToLine, CircleAlert } from "lucide-react";
+import { CircleAlert } from "lucide-react";
 import { MotionSpinner } from "@codeterm/chat-ui/MotionSpinner";
 import { useUpdatePanel } from "../../hooks/useUpdatePanel";
 import { useUpdate, type UpdatePhase } from "../../hooks/useUpdate";
 import { useMultiplexer } from "../../store/multiplexer/context";
 import { describeError } from "../../lib/describeError";
+import { ProviderUpdateNotice } from "../Terminal/ProviderUpdateBubble";
+import { providerUpdateOffers, providerUpdateNoticeSnapshot, subscribeProviderUpdateNotice } from "../../lib/providerUpdateNoticeStore";
 import { UpdatePanel } from "../UpdatePanel";
 import { updateIndicator } from "../../lib/updateStatusModel";
 import { t } from "../../i18n";
@@ -40,6 +42,8 @@ function DownloadProgress({ value }: { value: number }) {
 
 export function UpdateTray() {
   const update = useUpdatePanel();
+  useSyncExternalStore(subscribeProviderUpdateNotice, providerUpdateNoticeSnapshot);
+  const providerOffers = providerUpdateOffers();
   const app = useUpdate();
   const { upsertToast } = useMultiplexer();
   const [open, setOpen] = useState(false);
@@ -86,7 +90,9 @@ export function UpdateTray() {
   const close = useCallback(() => setOpen(false), []);
   const indicator = updateIndicator(update.rows, { busy: update.busy, checking: update.checking,
     failed: Boolean(update.error), appStaged: update.appStaged });
-  const { offers, active, visible, state: activityState } = indicator;
+  const { active, state: activityState } = indicator;
+  const offers = indicator.offers || providerOffers.length > 0;
+  const visible = indicator.visible || providerOffers.length > 0;
   useEffect(() => {
     if (!visible) setOpen(false);
     else if (open) panel.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
@@ -98,9 +104,9 @@ export function UpdateTray() {
   const downloadPercent = !failed && app.installing && app.phase === "downloading"
     ? knownDownloadPercent(app.downloadedBytes, app.downloadTotalBytes) : null;
   const activityDescription = !failed && !update.checking && appPhase
-    ? `${appPhase}${downloadPercent === null ? "" : ` ${downloadPercent}% downloaded.`}` : indicator.description;
+    ? `${appPhase}${downloadPercent === null ? "" : ` ${downloadPercent}% downloaded.`}` : providerOffers.length ? providerOffers.map(offer => offer.model.message).join(" ") : indicator.description;
   const triggerTone = failed ? "bg-[var(--ct-surface)] text-[var(--ct-red)]"
-    : "bg-[var(--ct-accent)] text-[var(--ct-on-accent)]";
+    : "text-[var(--ct-accent)]";
   return <>
     <button ref={trigger} type="button" data-testid="settings-update-action" aria-label="Update" aria-description={activityDescription}
       aria-haspopup="dialog" aria-expanded={open} aria-busy={active} data-activity-state={activityState}
@@ -109,11 +115,16 @@ export function UpdateTray() {
       {downloadPercent !== null ? <DownloadProgress value={downloadPercent} />
         : failed ? <CircleAlert size={15} aria-hidden="true" />
           : active ? <MotionSpinner size={15} />
-            : <ArrowDownToLine size={15} aria-hidden="true" />}
+            : <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[var(--ct-accent)]" />}
     </button>
     <AnchoredPopover open={open} anchor={trigger} placement="bottom-end" onClose={app.blocking ? undefined : close}>
       <div id="update-tray-dialog" ref={panel} role="dialog" aria-label="Updates" className="w-[400px] max-w-[calc(100vw-24px)] max-h-[min(640px,80vh)] overflow-y-auto">
-        <UpdatePanel />
+        <UpdatePanel hiddenProviderOffers={providerOffers.filter(offer => !offer.peerId).map(offer => offer.providerId)}>
+          {providerOffers.map(offer => <div key={offer.key} className="min-w-0">
+            {offer.peerId && <p className="text-xs text-[var(--ct-muted-fg)]">{offer.peerId}</p>}
+            <ProviderUpdateNotice model={offer.model} onUpdate={offer.update} onDismiss={offer.dismiss} />
+          </div>)}
+        </UpdatePanel>
       </div>
     </AnchoredPopover>
   </>;
