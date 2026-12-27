@@ -250,12 +250,13 @@ fn parse_single_line(
     true
 }
 
-pub fn parse_records_with_limit(
+fn parse_records_inner(
     bytes: &[u8],
     from: u64,
     source: &RecordSource,
     session: Option<&str>,
     limit: u64,
+    compact_encoded: bool,
 ) -> RecordWindow {
     let mut window = RecordWindow {
         records: Vec::new(),
@@ -275,11 +276,16 @@ pub fn parse_records_with_limit(
         let offset = window.meta.new_offset;
         let raw_len = line.len() as u64;
         window.meta.new_offset += raw_len;
+        let effective = if compact_encoded {
+            super::compact::compact_encoded_json_line(line)
+        } else {
+            std::borrow::Cow::Borrowed(line)
+        };
         if !parse_single_line(
             raw_len,
             offset,
             row,
-            line,
+            &effective,
             source,
             session,
             limit,
@@ -289,6 +295,29 @@ pub fn parse_records_with_limit(
         }
     }
     window
+}
+
+pub fn parse_records_with_limit(
+    bytes: &[u8],
+    from: u64,
+    source: &RecordSource,
+    session: Option<&str>,
+    limit: u64,
+) -> RecordWindow {
+    parse_records_inner(bytes, from, source, session, limit, false)
+}
+
+/// Like [`parse_records_with_limit`], but compacts `> 32 KiB` inline encoded blobs
+/// first so `storedHistory` delta/range reads match cold compacted tail/backfill
+/// pages identically on `> 1 MiB` picture records.
+pub fn parse_compacted_records_with_limit(
+    bytes: &[u8],
+    from: u64,
+    source: &RecordSource,
+    session: Option<&str>,
+    limit: u64,
+) -> RecordWindow {
+    parse_records_inner(bytes, from, source, session, limit, true)
 }
 
 pub fn parse_compacted_page(

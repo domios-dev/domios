@@ -66,7 +66,7 @@ pub fn stored_window_with_limit(
     }
     let (bytes, start) = codeterm_plugin::jsonl_window::read_range(path, page.start, page.end)
         .map_err(|error| error.to_string())?;
-    let mut window = codeterm_plugin::jsonl_window::records::parse_records_with_limit(
+    let mut window = codeterm_plugin::jsonl_window::records::parse_compacted_records_with_limit(
         &bytes,
         start,
         source,
@@ -116,7 +116,7 @@ pub fn stored_range(
         .ok_or("Stored record source is undeclared")?;
     let (bytes, start) = codeterm_plugin::jsonl_window::read_range(path, from, until)
         .map_err(|error| error.to_string())?;
-    let mut window = codeterm_plugin::jsonl_window::records::parse_records_with_limit(
+    let mut window = codeterm_plugin::jsonl_window::records::parse_compacted_records_with_limit(
         &bytes,
         start,
         source,

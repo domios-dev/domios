@@ -324,3 +324,6 @@ pub(super) fn read_stored_tail_at_path_with_priority(
 
     Ok(last_window.expect("budgets must not be empty"))
 }
+
+#[cfg(test)]
+mod tests;
