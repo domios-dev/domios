@@ -21,6 +21,7 @@ import { getCurrentTabUiMode, resolveInitialTabUiMode, setClientTabUiMode } from
 import { tabChatCapable } from "./lib/chatUiMode";
 import { useComposerDraftGc } from "./lib/useComposerDraftGc";
 import { Titlebar } from "./components/Titlebar/Titlebar";
+import { RateUsTray } from "./components/Titlebar/RateUsTray";
 import { Sidebar } from "./components/Sidebar/Sidebar";
 import { SidebarDrawer } from "./components/Sidebar/SidebarDrawer";
 import { NewSessionPickerHost } from "./components/Terminal/NewSessionPickerHost";
@@ -900,6 +901,7 @@ function AppInner() {
         onDismissToast={dismissToast}
         onNavigateToast={navigateToNotificationTab}
       />
+      <RateUsTray locked={locked} />
       <PlansProvider api={stableApiConfig} enabled={!configLoading}>
       <AppChatBlockServices api={stableApiConfig}>
       <ServerConnectionLayer
