@@ -20,6 +20,7 @@ import { matchesBinding } from "../../lib/keybindings";
 import type { MessageRowHandlers } from "./ChatMessageRow";
 import { insertIntoComposer } from "./composerInsertion";
 import { replyInComposer } from "./composerReply";
+import { createMessagePartLookup, type MessagePartLookup } from "./messagePartLookup";
 import { clipsForParts, indexLazyMessageParts, partSelectionSummary } from "./messagePartSelection";
 import { EMPTY_SELECTION, orderedSelection, reduceMessageSelection, selectionActive } from "./messageSelection";
 
@@ -112,6 +113,8 @@ export function useChatMessageSelection({ tabId, rows, agent, surfaceRef, stream
 }) {
   const [state, dispatch] = useReducer(reduceMessageSelection, EMPTY_SELECTION);
   const renderingStreamId = useDeferredValue(streamingMessageId);
+  const lookup = useRef<MessagePartLookup<SelectableRow> | null>(null);
+  lookup.current ??= createMessagePartLookup(selectableRowMembers);
   const clipCacheRef = useRef(new WeakMap<NormalizedChatMessage, { item: TimelineItem; agent: string; clip: ClipMessage }>());
   const index = useMemo(() => {
     const names = chatClipNames(agent);
@@ -122,7 +125,7 @@ export function useChatMessageSelection({ tabId, rows, agent, surfaceRef, stream
       const clip = rowClip(row, names);
       cache.set(row.msg, { item: row.item, agent, clip });
       return clip;
-    }, renderingStreamId, selectableRowMembers);
+    }, renderingStreamId, selectableRowMembers, lookup.current!);
   }, [rows, agent, renderingStreamId]);
   const live = useRef({ index, state });
   live.current = { index, state };

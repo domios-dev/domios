@@ -129,19 +129,39 @@ it("selects and copies individual folded members while keeping whole-run copy co
 
 it("quote previews clip zero rows on a miss and only one owner for an assistant part", async () => {
   const { indexLazyMessageParts, indexMessageParts } = await import("./messagePartSelection");
+  const { createMessagePartLookup } = await import("./messagePartLookup");
   const { messageParts } = await import("@codeterm/chat-ui");
   const source = "Opaque first paragraph.\n\nOpaque second paragraph.";
-  const rows = ["owner", "untouched"].map(id => ({ msg: { id }, source }));
+  interface Row { msg: { id: string }; source: string; members?: Row[] }
+  const owner: Row = { msg: { id: "owner" }, source };
+  const group: Row = { msg: { id: "group-a" }, source, members: ["group-a", "group-b", "group-c"].map(id => ({ msg: { id }, source })) };
+  const rows: Row[] = [owner, group, { msg: { id: "tail" }, source }];
   const clipped: string[] = [];
-  const clip = (row: typeof rows[number]) => ({ id: row.msg.id, role: "assistant" as const, author: "Opaque agent", source: row.source });
-  const index = indexLazyMessageParts(rows, row => { clipped.push(row.msg.id); return clip(row); });
+  const visited: string[] = [];
+  const clip = (row: Row) => ({ id: row.msg.id, role: "assistant" as const, author: "Opaque agent", source: row.source });
+  const membersOf = (row: Row) => { const members = row.members ?? [row]; visited.push(...members.map(member => member.msg.id)); return members; };
+  const lookup = createMessagePartLookup(membersOf);
+  const makeIndex = (rows: Row[]) => indexLazyMessageParts(rows, row => { clipped.push(row.msg.id); return clip(row); }, undefined, membersOf, lookup);
+  const index = makeIndex(rows);
+  expect(visited).toEqual(["owner", "group-a", "group-b", "group-c", "tail"]);
+  visited.length = 0;
   expect(index.previewClipFor("missing")).toBeUndefined();
   expect(index.previewClipFor("missing:1-3")).toBeUndefined();
   expect(clipped).toEqual([]);
+  expect(visited).toEqual([]);
   const part = messageParts("owner", source)[1];
   const expected = source.slice(part.start, part.end);
   expect(index.previewClipFor(part.id)?.source).toBe(expected);
   expect(clipped).toEqual(["owner"]);
+  expect(visited).toEqual([]);
+  for (let chunk = 0; chunk < 10; chunk++) {
+    const streamed = makeIndex([owner, group, { msg: { id: "tail" }, source: `opaque chunk ${chunk}` }]);
+    expect(visited).toEqual(["tail"]);
+    visited.length = 0;
+    expect(streamed.previewClipFor("missing")).toBeUndefined();
+    expect(streamed.previewClipFor(part.id)?.source).toBe(expected);
+    expect(visited).toEqual([]);
+  }
   const eager = indexMessageParts(rows.map(clip));
   expect(eager.previewClipFor(part.id)?.source).toBe(expected);
   expect(eager.previewClipFor("missing")).toBeUndefined();

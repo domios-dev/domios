@@ -1,3 +1,4 @@
+import { createMessagePartLookup, type MessagePartLookup } from "./messagePartLookup";
 import type { ClipMessage } from "@codeterm/chat-core";
 import { messageParts, type MessagePart } from "@codeterm/chat-ui";
 
@@ -74,11 +75,10 @@ export function indexLazyMessageParts<Row extends { msg: { id: string; sourceMes
   clipRow: (row: Row) => ClipMessage,
   streamingMessageId?: string | null,
   membersOf: (row: Row) => readonly Row[] = row => [row],
+  lookup: MessagePartLookup<Row> = createMessagePartLookup(membersOf),
 ): MessagePartIndex {
-  let rowById: Map<string, Row> | null = null;
+  lookup.update(rows);
   const clipById = new Map<string, ClipMessage>();
-  const groupRows = new Map<string, Row>();
-  const groupMembers = new Map<string, readonly Row[]>();
   const wholeClips = new Map<string, ClipMessage>();
   const knownParts = new Map<string, PartOwner>();
   const partsById = new Map<string, readonly MessagePart[]>();
@@ -86,32 +86,10 @@ export function indexLazyMessageParts<Row extends { msg: { id: string; sourceMes
   let order: readonly string[] | null = null;
   let partOwners: Map<string, { clip: ClipMessage; part: MessagePart }> | null = null;
 
-  const mapById = () => {
-    if (!rowById) {
-      rowById = new Map();
-      for (const row of rows) {
-        const members = membersOf(row);
-        if (members.length > 1) {
-          groupRows.set(row.msg.id, row);
-          groupMembers.set(row.msg.id, members);
-        }
-        for (const member of members) {
-          rowById.set(member.msg.id, member);
-          if (member.msg.sourceMessageId && !rowById.has(member.msg.sourceMessageId)) rowById.set(member.msg.sourceMessageId, member);
-        }
-      }
-    }
-    return rowById;
-  };
-  const rowFor = (id: string): Row | undefined => {
-    const tail = rows[rows.length - 1];
-    if (tail && tail.msg.id === id && membersOf(tail).length === 1) return tail;
-    return mapById().get(id);
-  };
   const clipForMessage = (id: string): ClipMessage | undefined => {
     const existing = clipById.get(id);
     if (existing) return existing;
-    const row = rowFor(id);
+    const row = lookup.rowFor(id);
     if (!row) return undefined;
     const clip = clipRow(row);
     clipById.set(id, clip);
@@ -119,8 +97,7 @@ export function indexLazyMessageParts<Row extends { msg: { id: string; sourceMes
   };
   const materializeClips = () => {
     if (!allClips) {
-      mapById();
-      allClips = rows.flatMap(row => membersOf(row)).map((row) => {
+      allClips = rows.flatMap(row => [...lookup.membersFor(row)]).map((row) => {
         const clip = clipRow(row);
         clipById.set(row.msg.id, clip);
         return clip;
@@ -148,15 +125,13 @@ export function indexLazyMessageParts<Row extends { msg: { id: string; sourceMes
     previewClipFor: id => lookupPreviewClip(id, clipForMessage, partsOf, knownParts),
     partsOf,
     partsFor: (messageId) => {
-      mapById();
-      const members = groupMembers.get(messageId);
+      const members = lookup.groupFor(messageId)?.members;
       if (members) return members.flatMap(member => partsOf(clipForMessage(member.msg.id)!));
       const clip = clipForMessage(messageId);
       return clip ? partsOf(clip) : [];
     },
     clipFor: (id) => {
-      mapById();
-      const group = groupRows.get(id);
+      const group = lookup.groupFor(id)?.row;
       if (group) {
         let whole = wholeClips.get(id);
         if (!whole) { whole = clipRow(group); wholeClips.set(id, whole); }
@@ -167,7 +142,7 @@ export function indexLazyMessageParts<Row extends { msg: { id: string; sourceMes
       const owner = owners().get(id);
       return owner && { ...owner.clip, source: owner.clip.source.slice(owner.part.start, owner.part.end) };
     },
-    messageOf: (id) => rowFor(id)?.msg.id ?? owners().get(id)?.clip.id,
+    messageOf: (id) => lookup.rowFor(id)?.msg.id ?? owners().get(id)?.clip.id,
     get order() {
       return order ??= materializeClips().flatMap((clip) => partsOf(clip).map((part) => part.id));
     },
