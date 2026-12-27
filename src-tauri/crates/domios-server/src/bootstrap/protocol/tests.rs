@@ -5,6 +5,7 @@ async fn process_split_contract_shutdown_reply_follows_clean_cleanup_once() {
     use super::super::channel::reply_after_cleanup;
     use std::cell::Cell;
     let replies = Cell::new(0);
+    let replies = &replies;
     let result = reply_after_cleanup(Vec::new(), |leftovers| async move {
         assert!(leftovers.is_empty());
         replies.set(replies.get() + 1);
@@ -21,6 +22,7 @@ async fn process_split_contract_cleanup_leftovers_still_send_bounded_shutdown_re
     use super::super::channel::reply_after_cleanup;
     use std::cell::Cell;
     let replies = Cell::new(0);
+    let replies = &replies;
     let result = reply_after_cleanup(
         vec![
             "PTY tab-1 reap failed: deadline".into(),

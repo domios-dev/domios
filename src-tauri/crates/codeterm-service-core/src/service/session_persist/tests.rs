@@ -1135,7 +1135,7 @@ fn final_snapshot_and_stop_fences_all_subsequent_session_writes() {
         Duration::from_secs(5),
     )
     .expect("final snapshot and stop");
-    assert_eq!(outcome, SaveOutcome::Saved);
+    assert!(matches!(outcome, SaveOutcome::Saved));
 
     let late = submit_session_snapshot_with_intent(
         &fixture.service,

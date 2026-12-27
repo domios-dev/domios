@@ -213,7 +213,7 @@ impl PendingAgentShutdown {
                 })
                 .collect()
         } else {
-            let finish = || {
+            let finish = |processes: Vec<(String, String, Arc<Process>, Option<String>)>| {
                 crate::async_runtime::block_on(async move {
                     let deadline = tokio::time::Instant::now() + timeout;
                     let mut waits = tokio::task::JoinSet::new();
@@ -245,7 +245,7 @@ impl PendingAgentShutdown {
                 Ok(handle)
                     if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread =>
                 {
-                    tokio::task::block_in_place(finish)
+                    tokio::task::block_in_place(|| finish(processes))
                 }
                 Ok(_) => processes
                     .into_iter()
@@ -258,7 +258,7 @@ impl PendingAgentShutdown {
                         )
                     })
                     .collect(),
-                Err(_) => finish(),
+                Err(_) => finish(processes),
             }
         };
         let mut leftovers = leftovers;
@@ -685,15 +685,16 @@ mod tests {
             )
             .unwrap();
 
+        let service_state = Arc::new(fixture.service.clone());
         {
             let _shutdown = crate::crash::arm_shutdown_for_test();
             assert!(
-                crate::delayed_send::claim_due_if_running(&fixture.service, 200)
+                crate::delayed_send::claim_due_if_running(&service_state, 200)
                     .unwrap()
                     .is_empty()
             );
             assert!(crate::delayed_send::send_message_now(
-                fixture.service.clone(),
+                Arc::clone(&service_state),
                 delayed.id.clone()
             )
             .await
@@ -734,7 +735,7 @@ mod tests {
         }
 
         // Once shutdown is not armed (equivalent to after restart), the due delayed message is claimable.
-        let claimed = crate::delayed_send::claim_due_if_running(&fixture.service, 200).unwrap();
+        let claimed = crate::delayed_send::claim_due_if_running(&service_state, 200).unwrap();
         assert_eq!(claimed.len(), 1);
         assert_eq!(claimed[0].id, delayed.id);
         authority::revoke(&tab_id);
