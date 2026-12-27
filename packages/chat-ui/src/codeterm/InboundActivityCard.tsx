@@ -6,6 +6,7 @@ import { askExcerpt, copyPlainText } from "../ChatCardMenu";
 import { ToolCardActionButton } from "../toolcard/ToolCardFrame";
 import { decodeCliMessageText } from "./messageText";
 import { CommunicationRow } from "./CommunicationRow";
+import { ExpandableReader } from "../ExpandableReader";
 import { communicationNeedsAttention, communicationPreview } from "./communicationPreview";
 import type { ToolKindVisual } from "../toolcard/toolKindVisual";
 
@@ -72,7 +73,7 @@ export function InboundActivityCard({ message, peerName, kind, kindLabel, previe
   const forceOpen = attention || status !== "success" || Boolean(statusSlot || primaryContent) || communicationNeedsAttention(message, askKind === "coordination");
   const at = timestampMs(message.timestamp);
   const timestamp = at == null ? null : new Date(at);
-  return <CommunicationRow
+  return <ExpandableReader label={title} openerPlacement="header">{(fullscreen, opener) => <CommunicationRow
     name={peerName ?? focusTabName ?? title}
     kindLabel={kindLabel}
     kind={kind}
@@ -82,12 +83,12 @@ export function InboundActivityCard({ message, peerName, kind, kindLabel, previe
     toolStatus={status}
     testId={testId}
     headerTestId={headerTestId}
-    expanded={expanded}
+    expanded={expanded || fullscreen}
     forceOpen={forceOpen}
     onToggle={onToggle}
     status={statusSlot ?? (status !== "success" ? <span role="status" aria-label={statusLabel ?? status} data-testid={statusTestId}>{statusLabel ?? t("Needs attention")}</span> : undefined)}
     menu={menu}
-    footer={<>{timestamp && !Number.isNaN(timestamp.getTime()) && <time dateTime={timestamp.toISOString()}>{new Intl.DateTimeFormat(getLocale(), { hour: "numeric", minute: "2-digit" }).format(timestamp)}</time>}{onFocusTab && <ToolCardActionButton label={t("Open tab")} ariaLabel={focusTabName ? t("Show tab {name}", { name: focusTabName }) : undefined} onClick={onFocusTab} testId={focusTabTestId} />}</>}
+    footer={<>{timestamp && !Number.isNaN(timestamp.getTime()) && <time dateTime={timestamp.toISOString()}>{new Intl.DateTimeFormat(getLocale(), { hour: "numeric", minute: "2-digit" }).format(timestamp)}</time>}{onFocusTab && <ToolCardActionButton label={t("Open tab")} ariaLabel={focusTabName ? t("Show tab {name}", { name: focusTabName }) : undefined} onClick={onFocusTab} testId={focusTabTestId} />}{opener}</>}
     details={<><div>{title}</div>{subtitle}<div>{message.fromContext}</div><div>{presentationSummary ?? summary}</div><div>{chips.join(" · ")}</div><div>{visual.label} · {statusLabel ?? status}</div>{showTechnicalDetails && technicalCommand && <pre>{technicalCommand}</pre>}<span className="sr-only">{disclosureLabel}{disclosureToggleLabel?.expanded}{disclosureToggleLabel?.collapsed}</span></>}
-  >{primaryContent}{children}</CommunicationRow>;
+  >{primaryContent}{children}</CommunicationRow>}</ExpandableReader>;
 }

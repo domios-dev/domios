@@ -181,20 +181,12 @@ it("keeps the same interactive content through open, Escape, close and focus ret
 });
 
 it("reads the entire report including its final table row inline and in fullscreen", async () => {
-  const callbacks: ResizeObserverCallback[] = [];
-  vi.stubGlobal("ResizeObserver", class {
-    constructor(cb: ResizeObserverCallback) { callbacks.push(cb); }
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  });
   const rows = Array.from({ length: 90 }, (_, i) => `| row ${i} | opaque value ${i} |`).join("\n");
-  await mount(<InboundReportCard sender="Lens" expanded onToggle={() => {}}
+  await mount(<InboundReportCard sender="Lens" expanded={false} onToggle={() => {}}
     message={{ id: "reader-report", type: "user", content: `status: in_review\n\n| Key | Value |\n| --- | --- |\n${rows}\n\nFinal report sentinel` }} />);
+  expect(host.querySelector('[data-testid="chat-inbound-report-body"]')).toBeNull();
+  await act(async () => host.querySelector<HTMLElement>('summary[aria-expanded="false"]')!.click());
   const region = host.querySelector<HTMLElement>('[role="region"]')!;
-  Object.defineProperties(region, { scrollHeight: { configurable: true, value: 2000 }, clientHeight: { configurable: true, value: 160 } });
-  await act(async () => callbacks.forEach((cb) => cb([], {} as ResizeObserver)));
-  await act(async () => button("Show all").click());
   expect(region.textContent).toContain("opaque value 89");
   expect(region.textContent).toContain("Final report sentinel");
   const table = region.querySelector("table");

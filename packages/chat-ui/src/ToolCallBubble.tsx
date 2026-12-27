@@ -57,11 +57,6 @@ export function ToolCallBubble(props: ToolCallBubbleProps) {
     return <ReportCallCard event={event} invocation={communicationShape.invocation} resolveTabName={props.resolveTabName}
       onFocusTab={props.onFocusTab} onOpenPlan={props.onOpenPlan} resolvePlanRef={props.resolvePlanRef} fontScale={props.fontScale} />;
   }
-  if (communicationShape.kind === "codeterm" && isSend(communicationShape.invocation) && !event.stream && !event.commandBatch && !event.toolRun) {
-    return <CodetermSentContent event={event} invocation={communicationShape.invocation} technicalCommand={toolCommand(event).command}
-      resolveTabName={props.resolveTabName} resolvePeerName={props.resolvePeerName} onFocusTab={props.onFocusTab}
-      onOpenPlan={props.onOpenPlan} resolvePlanRef={props.resolvePlanRef} fontScale={props.fontScale} />;
-  }
   if (retainCommandShell && event.kind === "command" && !event.stream && !event.commandBatch && !event.toolRun) {
     const navigation = { resolveTabName: props.resolveTabName, resolvePeerName: props.resolvePeerName,
       onFocusTab: props.onFocusTab, onOpenPlan: props.onOpenPlan, resolvePlanRef: props.resolvePlanRef, fontScale: props.fontScale };
@@ -72,6 +67,12 @@ export function ToolCallBubble(props: ToolCallBubbleProps) {
       <StreamedCommandDetail event={event} {...navigation} />
     </CommandCard>;
   }
+  if (communicationShape.kind === "codeterm" && isSend(communicationShape.invocation) && !event.stream && !event.commandBatch && !event.toolRun) {
+    return <CodetermSentContent event={event} invocation={communicationShape.invocation} technicalCommand={toolCommand(event).command}
+      resolveTabName={props.resolveTabName} resolvePeerName={props.resolvePeerName} onFocusTab={props.onFocusTab}
+      onOpenPlan={props.onOpenPlan} resolvePlanRef={props.resolvePlanRef} fontScale={props.fontScale} />;
+  }
+
   return <ToolCallBubbleContent {...props} event={event} />;
 }
 
