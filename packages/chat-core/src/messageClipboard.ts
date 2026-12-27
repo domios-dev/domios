@@ -204,6 +204,7 @@ export function toolQuotePreview(event: ToolEvent): QuotePreview {
     ?? event.fileDiffs?.[0]?.path ?? "";
   const name = event.message.toolName?.trim();
   const excerpt = firstQuoteLine(summary);
+  // i18n-ignore: quote previews store English keys; ReplyQuote translates them at render time
   return { label: agentName ?? QUOTE_LABELS[event.agents ? "agent" : event.kind], excerpt: excerpt === name ? "" : excerpt, translateLabel: !agentName };
 }
 

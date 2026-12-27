@@ -85,7 +85,7 @@ export const ShellCommandItem = React.memo(function ShellCommandItem({ message, 
             </button>
           )}
         </span>
-        <CardChevron expanded={expanded} controls={regionId} label={expanded ? t("Hide full command") : t("Show full command")} onToggle={() => setExpanded(!expanded)} />
+        <CardChevron expanded={expanded} controls={regionId} label={expanded ? t("Hide {label}", { label: t("full command") }) : t("Show {label}", { label: t("full command") })} onToggle={() => setExpanded(!expanded)} />
       </div>
       {expanded && <div id={regionId} role="region" aria-label={t("Command output")} className="px-3 pb-2 font-mono text-xs" style={{ color: "var(--ct-muted-fg)" }}>
         {message.shellExitCode != null && <span data-testid="chat-shell-exit">{t("exit {code}", { code: message.shellExitCode })}</span>}
