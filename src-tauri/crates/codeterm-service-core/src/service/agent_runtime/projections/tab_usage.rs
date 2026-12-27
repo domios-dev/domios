@@ -114,7 +114,7 @@ fn tab_facts(svc: &ServiceContext, tab_id: &str) -> Result<TabFacts, String> {
             tab.agent_session_id.clone(),
             nonce,
             launch_profile::of_tab(tab),
-            tab.context.clone(),
+            tab.visible_context_reading().cloned(),
             matches!(tab.backing, TabBacking::ChatBackend { .. }),
         )
     };
