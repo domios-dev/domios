@@ -818,7 +818,7 @@ test("Teams tab renders Your teams with member stack, Templates, and flat detail
 
     const atlasCard = view.host.querySelector<HTMLElement>('[data-testid="store-team-card"][data-team-id="team_atlas"]');
     assert(atlasCard?.textContent?.includes("running"), "active team should show running status");
-    assert(atlasCard?.textContent?.includes("Orchestrator, Planner, 1 worker · 2 apps"), `team roles must be capitalized cleanly, got: ${atlasCard?.textContent}`);
+    assert(atlasCard?.textContent?.includes("3 members · 2 apps"), `team card shows the actual roster count, got: ${atlasCard?.textContent}`);
     const atlasStack = atlasCard?.querySelector('[data-testid="store-team-member-stack"]');
     assert(atlasStack, "team card renders member stack for harness agents");
     assert(

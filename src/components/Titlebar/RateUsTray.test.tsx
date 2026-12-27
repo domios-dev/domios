@@ -12,7 +12,7 @@ vi.mock("../../lib/nativeBridge", () => ({ nativeBridge: bridge }));
 
 import { siteLinks } from "../../../shared/siteLinks";
 import { RateUsTray } from "./RateUsTray";
-import { DAY_MS, SNOOZE_MS, localDayKey, type RateUsState } from "./rateUsModel";
+import { DAY_MS, localDayKey, type RateUsState } from "./rateUsModel";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -53,16 +53,16 @@ it("shows the invite when due without taking focus, and Star opens the repositor
   await mount();
   expect(invite()).not.toBeNull();
   expect(document.activeElement).toBe(outside);
-  await act(async () => button("Star on GitHub").click());
+  await act(async () => button("Rate").click());
   expect(bridge.openUrl).toHaveBeenCalledExactlyOnceWith(siteLinks.repository);
   expect(lastSaved().done).toBe(true);
   expect(invite()).toBeNull();
 });
 
-it("Later snoozes for seven days and hides it", async () => {
+it("Later ends the one-time invitation and hides it", async () => {
   await mount();
   await act(async () => button("Later").click());
-  expect(lastSaved()).toMatchObject({ snoozes: 1, snooze_until: NOW + SNOOZE_MS, done: false });
+  expect(lastSaved()).toMatchObject({ snoozes: 1, done: true });
   expect(invite()).toBeNull();
   expect(bridge.openUrl).not.toHaveBeenCalled();
 });
@@ -75,19 +75,15 @@ it("Don't ask again ends it without opening anything", async () => {
   expect(bridge.openUrl).not.toHaveBeenCalled();
 });
 
-it("the tray star folds the dropdown away and back without answering it", async () => {
+it("records showing once and does not invite again after reload without an answer", async () => {
   await mount();
-  const star = host.querySelector<HTMLButtonElement>("button[aria-controls]")!;
-  await act(async () => star.click());
+  expect(host.querySelector('[data-testid="rate-us-invite"]')).not.toBeNull();
+  expect(document.querySelector("[data-anchored-popover]")).toBeNull();
+  settings.stored = lastSaved();
+  expect(lastSaved().done).toBe(true);
+  await act(async () => root!.unmount());
+  await mount();
   expect(invite()).toBeNull();
-  expect(settings.setUiSettings).not.toHaveBeenCalled();
-  await act(async () => star.click());
-  expect(invite()).not.toBeNull();
-  await act(async () => button("Later").focus());
-  await act(async () => button("Later").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
-  expect(invite()).toBeNull();
-  expect(document.activeElement).toBe(star);
-  expect(settings.setUiSettings).not.toHaveBeenCalled();
 });
 
 it("stays away during first run and while a modal is open", async () => {
