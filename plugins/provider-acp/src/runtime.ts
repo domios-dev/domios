@@ -12,7 +12,7 @@ import { headUnits } from "../../provider-shared/textCut";
 import { runtimePrompt, runtimeAnswer } from "./runtimePrompts";
 import { authentication, sessionSettings, modelOption, effortOption, label, sessionModel, selectedSessionModel, configOptions } from "./runtimeControls";
 import { launchSelection } from "./launchSelection";
-import { classifyPromptQuotaError } from "./runtimeQuota";
+import { classifyLimitMessage, classifyPromptQuotaError, type LimitMessageContract } from "./runtimeQuota";
 import { promptSteering, readEvidence, type PromptSteering } from "./runtimeMidTurn";
 
 interface Negotiation {
@@ -39,6 +39,7 @@ interface Negotiation {
   mcpUnavailable?:string;
   projection?:JsonValue;
   promptSend?:{sendId:string};
+  terminalText?:{prompt:number;sendId:string;text:string;atMs:number};
 }
 const epochs = new Map<string, Negotiation>();
 const object = (value:unknown):Record<string,JsonValue> =>
@@ -440,6 +441,7 @@ export function runtimePlan(ctx:RuntimeContext, op:Operation):RuntimePlan {
         return plan;
       }
       state.promptSteering?.reads.clear();
+      delete state.terminalText;
       const prompt:JsonValue[] = [];
       if (state.instructions) prompt.push({type:"text", text:state.instructions});
       prompt.push({type:"text", text:op.input.text});
@@ -517,6 +519,23 @@ function steeringResponse(ctx:RuntimeContext, op:Extract<Operation,{kind:"submit
   if (outcome !== "injected" && outcome !== "startedNewTurn" || !sessionId || typeof turnId !== "string")
     return {kind:"refused",reason:{code:"protocol_error",message:"Invalid ACP steering response"},beforeAcceptance:false};
   return {kind:"complete",result:{kind:"turnAccepted",threadId:sessionId,sendId:op.sendId,turnId}};
+}
+
+export function runtimeReplyEndsTurn(ctx:RuntimeContext, op:Operation, raw:JsonValue, reply:RpcReply, _throughSequence?:number):boolean {
+  binding(ctx,op);
+  if (op.kind !== "submitTurn" || object(raw).method !== methods.prompt
+    || reply.kind !== "success" || object(reply.value).stopReason !== "end_turn") return false;
+  const state=negotiated(ctx);
+  const projection=object(state?.projection);
+  if (!state?.inFlight || state.promptSend?.sendId !== op.sendId
+    || object(raw).prompt !== state.cursor.prompt || projection.settled === true
+    || projection.epoch !== ctx.epoch || projection.nonce !== ctx.bindingNonce
+    || projection.sessionId !== ctx.threadId) return false;
+  const finalAssistant=projection.finalAssistant;
+  const atMs=Date.now();
+  if (typeof finalAssistant !== "string" || !classifyLimitMessage(finalAssistant,object(ctx.providerSettings).limitMessage as unknown as LimitMessageContract | undefined,atMs)) return false;
+  state.terminalText={prompt:state.cursor.prompt,sendId:op.sendId,text:finalAssistant,atMs};
+  return true;
 }
 
 export function runtimeResponse(ctx:RuntimeContext, op:Operation, raw:JsonValue, reply:RpcReply):RuntimeStep {
@@ -728,9 +747,14 @@ export function runtimeResponse(ctx:RuntimeContext, op:Operation, raw:JsonValue,
     }
     state.inFlight=false;
     state.instructions = undefined;
-    const projected=reduceStream(ctx,state.projection ?? null,[],state.cursor,{sendId:op.sendId,input:op.input},true);
+    const terminal=state.terminalText;
+    delete state.terminalText;
+    const terminalAt=terminal?.prompt === turn && terminal.sendId === op.sendId ? terminal.atMs : undefined;
+    const projection=terminalAt !== undefined && terminal
+      ? {...object(state.projection),finalAssistant:terminal.text} : state.projection ?? null;
+    const projected=reduceStream(ctx,projection,[],state.cursor,{sendId:op.sendId,input:op.input},true);
     const streamed=streamTurnUsage(projected.state);
-    const settled=settleStream(ctx,projected.state,value.stopReason,undefined,undefined,stopDetail);
+    const settled=settleStream(ctx,projected.state,value.stopReason,undefined,terminalAt,stopDetail);
     state.projection=settled.state;
     const mapped=usageFromReply(value) ?? streamed;
     const events:import("@codeterm/plugin-sdk").AgentEvent[]=[...sessionAuthentication(state),...(mapped ? [{kind:"usage" as const,threadId:sessionId,usage:accountedUsage(mapped,op.sendId)}] : []),...projected.events,...settled.events];

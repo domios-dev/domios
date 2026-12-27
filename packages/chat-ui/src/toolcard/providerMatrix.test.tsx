@@ -33,6 +33,9 @@ if (!reportRow?.querySelector(".lucide-message-square-text") || !reportRow.textC
   throw new Error("Claude agent report lost its CodeTerm card inside the group");
 }
 await act(async () => reportRow.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')?.click());
+const reportToggle = reportRow.querySelector<HTMLElement>('summary[aria-expanded="false"]');
+if (!reportToggle) throw new Error("agent report disclosure was not reachable after opening its command member");
+await act(async () => reportToggle.click());
 if (!reportRow.textContent?.includes("979a8683e") || !reportRow.textContent.includes("Added cards") || !reportRow.textContent.includes("12 passed")) {
   throw new Error("agent report fields were not rendered");
 }

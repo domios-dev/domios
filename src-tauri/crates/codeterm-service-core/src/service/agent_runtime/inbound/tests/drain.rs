@@ -1,6 +1,105 @@
 use super::*;
 use crate::service::agent_runtime::{engine::test_support::runtime_fixture, transport};
 
+fn held_report(svc: &ServiceContext, tab: &str, token: &str, text: &str) -> UserSendRecord {
+    let record = admit_with_token(svc, tab, text, Some(token));
+    assert_eq!(
+        svc.pending_delivery_payloads
+            .user_sends
+            .hold_queued_envelopes_on_stop(tab)
+            .unwrap(),
+        [record.send_id.clone()]
+    );
+    record
+}
+
+#[test]
+fn a_command_after_stop_goes_alone_and_held_reports_follow_once_after_its_turn() {
+    let (fixture, tab, peer, _cleanup) = runtime_fixture_turn_scoped(SOURCE);
+    let svc = &fixture.service;
+    let (session, mut mock) = MockTurn::start(&fixture, &tab, peer);
+    let first = held_report(
+        svc,
+        &tab,
+        "runtime-envelope:first",
+        "<domios from=\"tab\">opaque first report</domios>",
+    );
+    let second = held_report(
+        svc,
+        &tab,
+        "runtime-envelope:second",
+        "<domios from=\"tab\">opaque second report</domios>",
+    );
+    let command = admit(svc, &tab, "/compact");
+    mock.end_busy();
+    let request = mock.next();
+    assert_eq!(request["params"]["sendId"], command.send_id);
+    assert_eq!(request["params"]["text"], "/compact");
+    await_owner_idle(&fixture, &tab);
+    assert_eq!(
+        queued(svc, &tab),
+        [first.send_id.clone(), second.send_id.clone()]
+    );
+    for record in [&first, &second] {
+        assert_eq!(state(svc, record), ChatSendState::Pending);
+    }
+    mock.accept(&request);
+    let reports = mock.next();
+    let wire = reports["params"]["text"].as_str().unwrap();
+    assert!(wire.find("opaque first report").unwrap() < wire.find("opaque second report").unwrap());
+    assert!(!wire.contains("/compact"));
+    mock.accept(&reports);
+    mock.finish(&fixture, &tab, &session);
+}
+
+#[test]
+fn a_resume_digest_stops_at_a_whole_report_and_keeps_the_rest_in_order() {
+    let (fixture, tab, peer, _cleanup) = runtime_fixture_turn_scoped(SOURCE);
+    let svc = &fixture.service;
+    let (session, mut mock) = MockTurn::start(&fixture, &tab, peer);
+    let first_text = format!(
+        "<domios from=\"tab\">opaque first {}</domios>",
+        "x".repeat(300)
+    );
+    let second_text = format!(
+        "<domios from=\"tab\">opaque second {}</domios>",
+        "y".repeat(300)
+    );
+    let first = held_report(svc, &tab, "runtime-envelope:first", &first_text);
+    let second = held_report(svc, &tab, "runtime-envelope:second", &second_text);
+    let owner = admit(svc, &tab, "opaque owner");
+    let prefix = [
+        (first.clone(), first_text.clone()),
+        (owner.clone(), "opaque owner".into()),
+    ];
+    let input = transport::runtime_input(&AgentInput::Framed(digest_frame(&prefix))).unwrap();
+    let limit = serde_json::to_vec(&input).unwrap().len();
+    let rest = user_delivery::restore_input(&second, &second_text).unwrap();
+    assert!(
+        serde_json::to_vec(&transport::runtime_input(&rest).unwrap())
+            .unwrap()
+            .len()
+            <= limit
+    );
+    svc.ext_or_init(|| transport::TestSerializedInputLimit(limit));
+
+    mock.end_busy();
+    let request = mock.next();
+    assert_eq!(request["params"]["sendId"], owner.send_id);
+    let wire = request["params"]["text"].as_str().unwrap();
+    assert!(wire.find(&first_text).unwrap() < wire.find("opaque owner").unwrap());
+    assert!(!wire.contains("opaque second"));
+    await_owner_idle(&fixture, &tab);
+    assert_eq!(queued(svc, &tab), [second.send_id.clone()]);
+    assert_eq!(state(svc, &second), ChatSendState::Pending);
+    mock.accept(&request);
+    let report = mock.next();
+    assert_eq!(report["params"]["sendId"], second.send_id);
+    assert_eq!(report["params"]["text"], second_text);
+    mock.accept(&report);
+    mock.finish(&fixture, &tab, &session);
+}
+
 #[test]
 fn oversized_serialized_digest_drains_as_individual_requests_in_order() {
     let (fixture, tab, peer, _cleanup) = runtime_fixture_turn_scoped(SOURCE);

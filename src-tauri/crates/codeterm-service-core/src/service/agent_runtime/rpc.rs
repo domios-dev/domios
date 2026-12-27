@@ -42,6 +42,7 @@ pub(super) struct TurnReply {
 pub(super) struct WriteWitness {
     boundary: AtomicU64,
     replied: AtomicU64,
+    reply_fence: Mutex<Option<oneshot::Receiver<()>>>,
     admission: watch::Sender<Admission>,
 }
 impl Default for WriteWitness {
@@ -49,6 +50,7 @@ impl Default for WriteWitness {
         Self {
             boundary: AtomicU64::new(0),
             replied: AtomicU64::new(0),
+            reply_fence: Mutex::new(None),
             admission: watch::channel(Admission::Pending).0,
         }
     }
@@ -310,6 +312,9 @@ impl Client {
             let _done_guard = done_guard;
             let mut reader = BufReader::new(reader);
             loop {
+                if ended.borrow().is_some() {
+                    break;
+                }
                 let inbound = tokio::select! { _ = ended.changed() => break, frame = read_frame(&mut reader) => frame };
                 let eof = matches!(inbound, Ok(None));
                 let frame = match inbound.and_then(|frame| frame.ok_or(RuntimeFailure::PipeEof)) {
@@ -347,7 +352,18 @@ impl Client {
                     Err(error) => Err(error),
                 };
                 match frame {
-                    Ok(frame) => receiver.ingest(frame),
+                    Ok(frame) => {
+                        if let Some(resume) = receiver.ingest_with_reply_fence(frame) {
+                            tokio::select! {
+                                biased;
+                                _ = ended.changed() => break,
+                                _ = resume => {},
+                            }
+                            if ended.borrow().is_some() {
+                                break;
+                            }
+                        }
+                    }
                     Err(error) => {
                         receiver.mark_reader_done(eof);
                         receiver.close(error);
@@ -400,6 +416,10 @@ impl Client {
     }
 
     fn ingest(&self, frame: WireFrame) {
+        let _ = self.ingest_with_reply_fence(frame);
+    }
+
+    fn ingest_with_reply_fence(&self, frame: WireFrame) -> Option<oneshot::Receiver<()>> {
         match frame {
             WireFrame::Response { id, result } => {
                 let entry = {
@@ -410,15 +430,24 @@ impl Client {
                         if let Some(witness) = &pending.witness {
                             witness.record_reply(received);
                         }
-                        (pending.reply, received)
+                        let fence = pending
+                            .witness
+                            .as_ref()
+                            .and_then(|witness| witness.reply_fence.lock().take());
+                        (pending.reply, received, fence)
                     })
                 };
-                if let Some((reply, received)) = entry {
-                    let _ = reply.send(Ok(TurnReply {
-                        result,
-                        through: self.0.event_sequence.load(Ordering::Acquire),
-                        received,
-                    }));
+                if let Some((reply, received, fence)) = entry {
+                    if reply
+                        .send(Ok(TurnReply {
+                            result,
+                            through: self.0.event_sequence.load(Ordering::Acquire),
+                            received,
+                        }))
+                        .is_ok()
+                    {
+                        return fence;
+                    }
                 }
             }
             WireFrame::Event(frame) => {
@@ -431,6 +460,16 @@ impl Client {
                 });
             }
         }
+        None
+    }
+
+    pub(super) fn hold_turn_reply(&self, witness: &WriteWitness) -> Option<oneshot::Sender<()>> {
+        if !self.0.is_stdio {
+            return None;
+        }
+        let (resume, fence) = oneshot::channel();
+        *witness.reply_fence.lock() = Some(fence);
+        Some(resume)
     }
 
     /// Drops one unreadable line unless it may be a reply a caller still waits for.

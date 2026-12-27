@@ -62,7 +62,7 @@ pub(in crate::service::agent_runtime) fn record_stop_policy(
     }
 }
 
-pub(super) fn is_continuation_candidate(
+pub(in crate::service::agent_runtime) fn is_continuation_candidate(
     svc: &ServiceContext,
     tab: &str,
     session: &Session,

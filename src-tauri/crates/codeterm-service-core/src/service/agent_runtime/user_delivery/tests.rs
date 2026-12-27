@@ -14,6 +14,8 @@ use std::{
 };
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufReader};
 
+mod resume_digest;
+
 #[test]
 fn durable_neighbor_provenance_reaches_restored_drain_submit_without_attachments() {
     let (mut fixture, tab, peer, _cleanup) = engine::test_support::runtime_fixture();

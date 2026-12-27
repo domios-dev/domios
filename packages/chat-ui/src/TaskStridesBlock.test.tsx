@@ -64,6 +64,12 @@ async function assertCollapsibleStrides(
     }
   }
 
+  const communication = host.querySelector<HTMLElement>('details[data-chat-disclosure] > summary[aria-expanded="false"]');
+  if (communication) {
+    assert(!host.querySelector('[data-testid="chat-task-strides"]'), `${label}: closed message defers its strides card`);
+    await act(async () => communication.click());
+  }
+
   assert(host.textContent?.includes(expectedVisibleToken), `${label}: surrounding prose stays visible`);
   assert(!host.textContent?.includes("<codeterm-task-strides"), `${label}: raw marker tag never leaks`);
 

@@ -70,6 +70,17 @@ pub trait AgentProvider: Send + Sync {
         ))
     }
 
+    async fn runtime_reply_ends_turn(
+        &self,
+        _ctx: &crate::agent_runtime::RuntimeContext,
+        _op: &crate::agent_runtime::RuntimeOperation,
+        _state: &serde_json::Value,
+        _reply: &crate::agent_runtime::RpcReply,
+        _through_sequence: u64,
+    ) -> Result<bool, crate::agent_runtime::RuntimeFailure> {
+        Ok(false)
+    }
+
     async fn runtime_reduce(
         &self,
         _ctx: &crate::agent_runtime::RuntimeContext,
