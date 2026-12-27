@@ -340,7 +340,15 @@ pub(crate) fn request_client_quit_exact(
             ExactServerShutdownResult::Confirmed {
                 server,
                 client_generation,
+                shutdown_leftovers,
             } => {
+                if !shutdown_leftovers.is_empty() {
+                    log::warn!(
+                        "[client] server exited with cleanup leftovers; epoch={} leftovers={}",
+                        server.epoch,
+                        shutdown_leftovers.join("; ")
+                    );
+                }
                 log::debug!("[client] exact server exit observed; epoch={} client_generation={client_generation}", server.epoch);
             }
             ExactServerShutdownResult::RefusedBeforeDispatch(reason) => {
@@ -349,7 +357,7 @@ pub(crate) fn request_client_quit_exact(
             }
             ExactServerShutdownResult::UncertainAfterDispatch(reason) => {
                 crash::exit::mark_client_exit_uncertain(ticket);
-                log::debug!("[client] exact server exit remains uncertain: {reason:?}");
+                log::debug!("[client] exact server exit remains uncertain: {reason}");
             }
         }
         quit_plan::finish_quit(

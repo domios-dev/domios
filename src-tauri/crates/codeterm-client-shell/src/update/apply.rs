@@ -201,8 +201,13 @@ async fn check_and_apply_plugin(
             server_stop.prepare_update(&target_version).await?;
             evidence.record_async("server_stop_requested", None).await?;
             update_state.lock().set_phase(UpdatePhase::Applying);
-            stop_pair_server(server_stop.as_ref(), &server_stopped, holders).await?;
-            evidence.record_async("server_stopped", None).await?;
+            let leftovers =
+                stop_pair_server(server_stop.as_ref(), &server_stopped, holders).await?;
+            let leftovers_note = (!leftovers.is_empty())
+                .then(|| format!("cleanup leftovers: {}", leftovers.join("; ")));
+            evidence
+                .record_async("server_stopped", leftovers_note.as_deref())
+                .await?;
             Ok(Vec::new())
         },
         |verified_bytes| async {
@@ -263,8 +268,8 @@ async fn check_and_apply_plugin(
 }
 
 /// A stop request that reached the server owes a relaunch even when its exit stays unconfirmed.
-fn server_stop_owes_relaunch(result: &Result<(), ServerStopError>) -> bool {
-    result.as_ref().map_or_else(|e| e.dispatched, |()| true)
+fn server_stop_owes_relaunch<T>(result: &Result<T, ServerStopError>) -> bool {
+    result.as_ref().map_or_else(|e| e.dispatched, |_| true)
 }
 
 /// Stops the attached server, then releases install holders; `stopped` records that a relaunch is owed.
@@ -272,7 +277,7 @@ pub(super) async fn stop_pair_server(
     stop: &dyn ServerStop,
     stopped: &std::sync::atomic::AtomicBool,
     holders: super::install_holders::PreparedHolders,
-) -> Result<(), String> {
+) -> Result<Vec<String>, String> {
     log::info!("[updater] stopping the attached server before installing the pair");
     let request = holders.shutdown_reservation_request();
     let reservation = stop.reserve_install_shutdown(request);
@@ -280,20 +285,20 @@ pub(super) async fn stop_pair_server(
     if server_stop_owes_relaunch(&result) {
         stopped.store(true, std::sync::atomic::Ordering::SeqCst);
     }
-    result.map_err(|e| {
+    let leftovers = result.map_err(|e| {
         format!(
             "installer launch cancelled because the server did not stop: {}",
             e.reason
         )
     })?;
     holders.confirm_exited().await?;
-    Ok(())
+    Ok(leftovers)
 }
 
 async fn stop_reserved_server(
     stop: &dyn ServerStop,
     reservation: impl std::future::Future<Output = Result<String, String>> + Send,
-) -> Result<(), ServerStopError> {
+) -> Result<Vec<String>, ServerStopError> {
     let reservation = reservation.await.map_err(|reason| ServerStopError {
         dispatched: false,
         reason,

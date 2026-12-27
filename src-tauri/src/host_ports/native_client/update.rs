@@ -511,7 +511,7 @@ impl ServerStop for UpdateServerStop {
         .map_err(|e| e.to_string())?
     }
 
-    async fn stop_server(&self) -> Result<(), ServerStopError> {
+    async fn stop_server(&self) -> Result<Vec<String>, ServerStopError> {
         let operation = self.operation.clone();
         tokio::task::spawn_blocking(move || {
             operation.mutate(|record| record.advance(Phase::Relaunching))

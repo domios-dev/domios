@@ -71,7 +71,7 @@ async fn admit_then_launch(
     let server = stop.install_identity()?;
     let holders = super::install_holders::preflight(server, stop, None).await?;
     state.lock().set_phase(UpdatePhase::Applying);
-    super::apply::stop_pair_server(stop, stopped, holders).await?;
+    let _ = super::apply::stop_pair_server(stop, stopped, holders).await?;
     tokio::task::spawn_blocking(move || launch(&cli, &installer))
         .await
         .map_err(|error| format!("install retry task failed: {error}"))?

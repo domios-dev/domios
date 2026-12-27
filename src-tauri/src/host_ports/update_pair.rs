@@ -186,7 +186,7 @@ impl ServerStop for AttachedServerStop {
         )
     }
 
-    async fn stop_server(&self) -> Result<(), ServerStopError> {
+    async fn stop_server(&self) -> Result<Vec<String>, ServerStopError> {
         let refused = |reason: String| ServerStopError {
             dispatched: false,
             reason,
@@ -207,22 +207,65 @@ impl ServerStop for AttachedServerStop {
         };
         let ticket = crash::exit::begin_client_exit(crash::exit::ClientExitReason::ExplicitQuit)
             .map_err(|_| refused("another quit is already in progress".into()))?;
-        match native.request_exact_server_shutdown(&api, None).await {
-            ExactServerShutdownResult::Confirmed { .. } => {
+        let outcome = native.request_exact_server_shutdown(&api, None).await;
+        match &outcome {
+            ExactServerShutdownResult::Confirmed {
+                shutdown_leftovers, ..
+            } => {
+                if !shutdown_leftovers.is_empty() {
+                    log::warn!(
+                        "[updater] server stopped with cleanup leftovers: {}",
+                        shutdown_leftovers.join("; ")
+                    );
+                }
                 crash::exit::confirm_client_exit(ticket);
-                Ok(())
             }
-            ExactServerShutdownResult::RefusedBeforeDispatch(reason) => {
+            ExactServerShutdownResult::RefusedBeforeDispatch(_) => {
                 crash::exit::refuse_client_exit_before_dispatch(ticket);
-                Err(refused(format!("server stop refused: {reason:?}")))
             }
-            ExactServerShutdownResult::UncertainAfterDispatch(reason) => {
+            ExactServerShutdownResult::UncertainAfterDispatch(_) => {
                 crash::exit::mark_client_exit_uncertain(ticket);
-                Err(ServerStopError {
-                    dispatched: true,
-                    reason: format!("server exit unconfirmed: {reason:?}"),
-                })
             }
         }
+        map_shutdown_result(outcome)
+    }
+}
+
+fn map_shutdown_result(result: ExactServerShutdownResult) -> Result<Vec<String>, ServerStopError> {
+    match result {
+        ExactServerShutdownResult::Confirmed {
+            shutdown_leftovers, ..
+        } => Ok(shutdown_leftovers),
+        ExactServerShutdownResult::RefusedBeforeDispatch(reason) => Err(ServerStopError {
+            dispatched: false,
+            reason: format!("server stop refused: {reason:?}"),
+        }),
+        ExactServerShutdownResult::UncertainAfterDispatch(reason) => Err(ServerStopError {
+            dispatched: true,
+            reason: format!("server exit unconfirmed: {reason}"),
+        }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::host_ports::native_client::ExactServerShutdownUncertainty;
+
+    #[test]
+    fn shutdown_uncertainty_surfaces_exit_code_and_server_error_in_update_report() {
+        let error = map_shutdown_result(ExactServerShutdownResult::UncertainAfterDispatch(
+            ExactServerShutdownUncertainty::HelperOutcomeUnknown {
+                exit_code: Some(1),
+                detail: Some("domios-server refused: Bootstrap attach deadline".into()),
+            },
+        ))
+        .unwrap_err();
+        assert!(error.dispatched);
+        assert!(error.reason.contains("HelperOutcomeUnknown"));
+        assert!(error.reason.contains("exit_code=1"));
+        assert!(error
+            .reason
+            .contains("domios-server refused: Bootstrap attach deadline"));
     }
 }
