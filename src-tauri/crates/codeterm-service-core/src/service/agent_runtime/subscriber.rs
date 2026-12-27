@@ -256,6 +256,7 @@ pub fn start(
             ) {
                 session.control_changes.send_replace(());
             }
+            session.maps.lock().retire_digests(&expired);
             let diagnostics = format!("epoch={epoch} thread={:?} turn={:?} after_compaction={} unexpected={unexpected} observed={observed:?} exit={reason:?} cleanup={cleanup:?}", expired.thread_id, expired.active_turn_id, session.compaction.lock().observed(epoch));
             let journal = svc.lifecycle_journal.clone();
             let tab = expired.tab_id.clone();

@@ -177,6 +177,7 @@ pub struct RuntimeMaps {
     routed_inputs: HashMap<String, routed::RoutedInput>,
     owner_digests: VecDeque<routed::OwnerDigestHead>,
     digest_members: HashMap<String, Vec<String>>,
+    digests_retired: bool,
     stop_batch: Option<(RestoreBinding, StopAdmissions)>,
     digest_fallback: HashSet<String>,
     usage: HashMap<String, TokenUsage>,
@@ -304,6 +305,8 @@ impl RuntimeMaps {
                 stored.terminal_output = None;
             }
             self.owner_digests.clear();
+            self.digest_members.clear();
+            self.digests_retired = false;
         } else {
             self.owner_digests
                 .retain(|digest| digest.survives_sync(context));
@@ -387,6 +390,7 @@ impl RuntimeMaps {
             self.routed_inputs.remove(send);
             self.owner_digests.retain(|digest| digest.send_id() != send);
             self.evidence.remove(send);
+            self.retire_digest_claim(send);
         }
         expired
     }

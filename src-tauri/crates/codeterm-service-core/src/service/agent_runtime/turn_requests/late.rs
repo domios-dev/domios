@@ -62,6 +62,7 @@ fn forget(session: &Session, expected: &RuntimeContext, sends: &[String]) {
     let mut maps = session.maps.lock();
     for send in sends {
         maps.forget_input_claim(send);
+        maps.retire_digest_claim(send);
     }
 }
 
