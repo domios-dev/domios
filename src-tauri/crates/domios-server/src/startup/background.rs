@@ -121,18 +121,25 @@ pub(crate) fn start_background_tasks(
                         probes.spawn(async move {
                             let now = probe_mesh.lock().now();
                             let outcome =
-                                mesh::health::check_peer(&probe_mesh, &peer_id, last_sync).await;
+                                mesh::health::check_peer_detailed(&probe_mesh, &peer_id, last_sync)
+                                    .await;
                             (peer_id, was_online, now, outcome)
                         });
                     }
                     let mut changed = false;
+                    let mut identity_changed = false;
                     while let Some(result) = probes.join_next().await {
-                        let Ok((peer_id, was_online, now, Some(online))) = result else {
+                        let Ok((peer_id, was_online, now, Some(outcome))) = result else {
                             continue;
                         };
                         last_sync_secs.insert(peer_id.clone(), now);
-                        changed = true;
-                        let needs_announce = online
+                        if outcome.state_changed || was_online != outcome.online {
+                            changed = true;
+                        }
+                        if outcome.identity_changed {
+                            identity_changed = true;
+                        }
+                        let needs_announce = outcome.online
                             && !was_online
                             && mesh.lock().has_unacked_announce(&peer_id);
                         if needs_announce {
@@ -143,6 +150,9 @@ pub(crate) fn start_background_tasks(
                     // Backstop for tabs closed on a peer while no client was listing them.
                     if let Some(service) = roster.upgrade() {
                         service.refresh_all_remote_team_members().await;
+                    }
+                    if identity_changed {
+                        ui.emit("mesh-identity-changed", serde_json::Value::Null);
                     }
                     if changed {
                         ui.emit("mesh-state-changed", serde_json::Value::Null);

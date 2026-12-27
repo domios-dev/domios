@@ -1,5 +1,5 @@
 use super::*;
-use crate::health::{check_peer_with, check_peer_with_reprobe};
+use crate::health::{check_peer_with, check_peer_with_reprobe, check_peer_with_reprobe_outcome};
 use crate::manager::{ConnectionPhase, PEER_OFFLINE_MISS_THRESHOLD};
 use crate::transport::SyncFailure;
 use crate::types::{MeshSyncPayload, PeerAddress};
@@ -258,6 +258,64 @@ async fn health_reprobe_recovers_single_loss_and_marks_real_loss_offline_in_two_
         c.mesh.lock().connection_phases()[0].phase,
         ConnectionPhase::AuthRefused
     );
+}
+
+#[tokio::test]
+async fn health_steady_sync_reports_no_change_and_no_gate_bump() {
+    let (a, b) = connected().await;
+    let gate = a.mesh.lock().gate_watch();
+    let outcome = check_peer_with_reprobe_outcome(
+        &a.mesh,
+        &b.id(),
+        None,
+        |_| async { Ok(()) },
+        |(), _| async { Ok(payload()) },
+    )
+    .await
+    .unwrap();
+    assert!(outcome.online);
+    assert!(!outcome.state_changed);
+    assert!(!outcome.identity_changed);
+    assert!(!gate.has_changed().unwrap());
+
+    // Single recovered miss also reports no state change and no gate bump.
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let attempts_ping = attempts.clone();
+    let recovered = check_peer_with_reprobe_outcome(
+        &a.mesh,
+        &b.id(),
+        None,
+        move |_| {
+            let n = attempts_ping.fetch_add(1, Ordering::SeqCst);
+            async move {
+                if n == 0 {
+                    Err(())
+                } else {
+                    Ok(())
+                }
+            }
+        },
+        |(), _| async { Ok(payload()) },
+    )
+    .await
+    .unwrap();
+    assert!(recovered.online);
+    assert!(!recovered.state_changed);
+    assert!(!gate.has_changed().unwrap());
+
+    // Real loss (two consecutive misses) reports state_changed = true.
+    let lost = check_peer_with_reprobe_outcome(
+        &a.mesh,
+        &b.id(),
+        None,
+        |_| async { Err::<(), _>(()) },
+        |(), _| async { panic!("unreachable peer cannot sync") },
+    )
+    .await
+    .unwrap();
+    assert!(!lost.online);
+    assert!(lost.state_changed);
+    assert!(gate.has_changed().unwrap());
 }
 
 #[tokio::test]

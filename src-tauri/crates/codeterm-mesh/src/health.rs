@@ -53,8 +53,25 @@ impl HealthProbe {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PeerCheckOutcome {
+    pub online: bool,
+    pub state_changed: bool,
+    pub identity_changed: bool,
+}
+
 pub async fn check_peer(mesh: &MeshState, peer_id: &str, last_sync: Option<u64>) -> Option<bool> {
-    check_peer_with_reprobe(
+    check_peer_detailed(mesh, peer_id, last_sync)
+        .await
+        .map(|outcome| outcome.online)
+}
+
+pub async fn check_peer_detailed(
+    mesh: &MeshState,
+    peer_id: &str,
+    last_sync: Option<u64>,
+) -> Option<PeerCheckOutcome> {
+    check_peer_with_reprobe_outcome(
         mesh,
         peer_id,
         last_sync,
@@ -64,12 +81,13 @@ pub async fn check_peer(mesh: &MeshState, peer_id: &str, last_sync: Option<u64>)
     .await
 }
 
+#[cfg(test)]
 pub(crate) async fn check_peer_with_reprobe<C, P, PF, S, SF>(
     mesh: &MeshState,
     peer_id: &str,
     last_sync: Option<u64>,
-    mut ping: P,
-    mut sync: S,
+    ping: P,
+    sync: S,
 ) -> Option<bool>
 where
     P: FnMut(PeerEndpoint) -> PF,
@@ -77,23 +95,48 @@ where
     S: FnMut(C, MeshSyncPayload) -> SF,
     SF: Future<Output = Result<MeshSyncPayload, SyncFailure>>,
 {
-    let first = check_peer_with(mesh, peer_id, last_sync, &mut ping, &mut sync).await;
-    if first == Some(false) {
-        let (reprobe, still_online) = {
-            let manager = mesh.lock();
-            (
-                manager.peer_needs_immediate_reprobe(peer_id),
-                manager
-                    .paired_peers
-                    .get(peer_id)
-                    .is_some_and(|peer| manager.effective_peer_online(peer)),
-            )
-        };
-        if reprobe {
-            return check_peer_with(mesh, peer_id, last_sync, &mut ping, &mut sync).await;
-        }
-        if still_online {
-            return Some(true);
+    check_peer_with_reprobe_outcome(mesh, peer_id, last_sync, ping, sync)
+        .await
+        .map(|outcome| outcome.online)
+}
+
+pub(crate) async fn check_peer_with_reprobe_outcome<C, P, PF, S, SF>(
+    mesh: &MeshState,
+    peer_id: &str,
+    last_sync: Option<u64>,
+    mut ping: P,
+    mut sync: S,
+) -> Option<PeerCheckOutcome>
+where
+    P: FnMut(PeerEndpoint) -> PF,
+    PF: Future<Output = Result<C, ()>>,
+    S: FnMut(C, MeshSyncPayload) -> SF,
+    SF: Future<Output = Result<MeshSyncPayload, SyncFailure>>,
+{
+    let first = check_peer_with_outcome(mesh, peer_id, last_sync, &mut ping, &mut sync).await;
+    if let Some(first_outcome) = first {
+        if !first_outcome.online {
+            let (reprobe, still_online) = {
+                let manager = mesh.lock();
+                (
+                    manager.peer_needs_immediate_reprobe(peer_id),
+                    manager
+                        .paired_peers
+                        .get(peer_id)
+                        .is_some_and(|peer| manager.effective_peer_online(peer)),
+                )
+            };
+            if reprobe {
+                return check_peer_with_outcome(mesh, peer_id, last_sync, &mut ping, &mut sync)
+                    .await;
+            }
+            if still_online {
+                return Some(PeerCheckOutcome {
+                    online: true,
+                    state_changed: false,
+                    identity_changed: false,
+                });
+            }
         }
     }
     first
@@ -114,6 +157,7 @@ async fn ping(endpoint: PeerEndpoint) -> Result<PeerClient, ()> {
     .map_err(|_| ())
 }
 
+#[cfg(test)]
 pub(crate) async fn check_peer_with<C, P, PF, S, SF>(
     mesh: &MeshState,
     peer_id: &str,
@@ -121,6 +165,24 @@ pub(crate) async fn check_peer_with<C, P, PF, S, SF>(
     ping: P,
     sync: S,
 ) -> Option<bool>
+where
+    P: FnOnce(PeerEndpoint) -> PF,
+    PF: Future<Output = Result<C, ()>>,
+    S: FnOnce(C, MeshSyncPayload) -> SF,
+    SF: Future<Output = Result<MeshSyncPayload, SyncFailure>>,
+{
+    check_peer_with_outcome(mesh, peer_id, last_sync, ping, sync)
+        .await
+        .map(|outcome| outcome.online)
+}
+
+pub(crate) async fn check_peer_with_outcome<C, P, PF, S, SF>(
+    mesh: &MeshState,
+    peer_id: &str,
+    last_sync: Option<u64>,
+    ping: P,
+    sync: S,
+) -> Option<PeerCheckOutcome>
 where
     P: FnOnce(PeerEndpoint) -> PF,
     PF: Future<Output = Result<C, ()>>,
@@ -145,7 +207,7 @@ where
         }
         Err(()) => Err(SyncFailure::Request),
     };
-    let status = {
+    let (status, online_changed) = {
         let mut manager = mesh.lock();
         if manager.account_state().account_epoch != probe.account_epoch
             || manager.account_state().signed_in_account() != Some(probe.account_id.as_str())
@@ -156,18 +218,37 @@ where
         {
             return None;
         }
+        let was_online = manager
+            .paired_peers
+            .get(peer_id)
+            .is_some_and(|peer| manager.effective_peer_online(peer));
         let status = match &result {
             Ok(_) => 200,
             Err(SyncFailure::Refused(status)) => *status,
             Err(_) => 0,
         };
         manager.record_peer_http_status(peer_id, probe.link_nonce.as_deref(), status);
-        status
+        let now_online = manager
+            .paired_peers
+            .get(peer_id)
+            .is_some_and(|peer| manager.effective_peer_online(peer));
+        (status, was_online != now_online)
     };
-    if let Ok(payload) = result {
-        mesh.lock()
+    let (identity_changed, endpoints_changed) = if let Ok(payload) = result {
+        let identity_changed = mesh
+            .lock()
             .apply_machine_identity_sync(peer_id, &payload.peers);
-        crate::endpoint_gossip::receive_endpoint_records(mesh, payload.endpoints).await;
-    }
-    Some((200..=299).contains(&status))
+        let endpoints_changed =
+            !crate::endpoint_gossip::receive_endpoint_records(mesh, payload.endpoints)
+                .await
+                .is_empty();
+        (identity_changed, endpoints_changed)
+    } else {
+        (false, false)
+    };
+    Some(PeerCheckOutcome {
+        online: (200..=299).contains(&status),
+        state_changed: online_changed || endpoints_changed,
+        identity_changed,
+    })
 }
