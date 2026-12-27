@@ -4,8 +4,51 @@ import { act } from "react";
 import { RichMarkdown, LocalArtifactScope, configureLocalArtifactLoader, mount } from "../dsBlocks.testdata";
 import { configureLocalArtifactOpener } from "../localArtifactLoader";
 import { configureMarkdownLocalFileOpener } from "../MarkdownLink";
+import { LocalArtifactBlock } from "../LocalArtifactBlock";
+import type { LocalPreviewFile } from "../localArtifactLoader";
 
 const card = (tabId = "owner") => <LocalArtifactScope tabId={tabId}><RichMarkdown text={'<ds-document src="/work/report.pdf" />'} /></LocalArtifactScope>;
+
+test("either expand entry remembers the request while PDF metadata is still loading", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalCreate = URL.createObjectURL;
+  const originalRevoke = URL.revokeObjectURL;
+  const originalViewer = Object.getOwnPropertyDescriptor(navigator, "pdfViewerEnabled");
+  Object.defineProperty(navigator, "pdfViewerEnabled", { configurable: true, value: true });
+  URL.createObjectURL = () => "blob:expanded-pdf";
+  URL.revokeObjectURL = () => {};
+  globalThis.fetch = async () => new Response(new Blob(["%PDF-1.7\n"], { type: "application/pdf" }));
+  try {
+    for (const external of [false, true]) {
+      const view = await mount();
+      const reads: string[] = [];
+      let resolveInfo!: (file: LocalPreviewFile) => void;
+      configureLocalArtifactLoader(async (_path, kind) => {
+        reads.push(kind);
+        if (kind === "pdf-info") return new Promise<LocalPreviewFile>(resolve => { resolveInfo = resolve; });
+        return { data: "data:application/pdf;base64,JVBERi0xLjcK", media_type: "application/pdf" };
+      });
+      const render = (request = 0) => <LocalArtifactScope tabId="owner"><LocalArtifactBlock directive={{ kind: "document", path: "/work/report.pdf" }} fullscreenRequest={request} renderMarkdown={text => text} /></LocalArtifactScope>;
+      try {
+        await view.render(render());
+        assert.deepEqual(reads, ["pdf-info"]);
+        if (external) await view.render(render(1));
+        else await act(async () => view.host.querySelector<HTMLButtonElement>('[aria-label="Fullscreen report.pdf"]')!.click());
+        assert.deepEqual(reads, ["pdf-info"]);
+        await act(async () => resolveInfo({ data: JSON.stringify({ size: 12, limit: 32 * 1024 * 1024 }), media_type: "application/json" }));
+        assert.deepEqual(reads, ["pdf-info", "document"]);
+        assert.equal(document.querySelector('[aria-modal="true"] iframe')?.getAttribute("src"), "blob:expanded-pdf");
+      } finally { await view.close(); }
+    }
+  } finally {
+    configureLocalArtifactLoader(null);
+    globalThis.fetch = originalFetch;
+    URL.createObjectURL = originalCreate;
+    URL.revokeObjectURL = originalRevoke;
+    if (originalViewer) Object.defineProperty(navigator, "pdfViewerEnabled", originalViewer);
+    else Reflect.deleteProperty(navigator, "pdfViewerEnabled");
+  }
+});
 
 test("PDF card reads only metadata until Show, leaves wheel input to chat, and releases its blob", async () => {
   const view = await mount();

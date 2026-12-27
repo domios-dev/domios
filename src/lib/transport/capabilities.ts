@@ -186,7 +186,11 @@ export function createCapabilitiesTransport(client: CapabilitiesClient) {
       const file = await webJson<{ data: string }>("POST", `/api/tabs/${previewTab(a)}/preview/read`, { path: a.path, kind: "page", ...canvasSource(a) });
       return file.data;
     },
-    read_local_preview_file: (a) => webJson("POST", `/api/tabs/${previewTab(a)}/preview/read`, { path: a.path, kind: a.kind, ...canvasSource(a) }),
+    read_local_preview_file: (a) => {
+      const path = `/api/tabs/${previewTab(a)}/preview/read`;
+      const body = { path: a.path, kind: a.kind, ...canvasSource(a) };
+      return a.signal ? webJson("POST", path, body, { signal: a.signal as AbortSignal }) : webJson("POST", path, body);
+    },
     read_workspace_essence_maps: (a) => {
       const paths = Array.isArray(a.projectPaths) ? a.projectPaths : [];
       return webJson("POST", "/api/essence-maps", { path: paths });

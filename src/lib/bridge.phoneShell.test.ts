@@ -14,6 +14,40 @@ afterEach(() => {
 });
 
 describe("phone shell transport contracts", () => {
+  it("aborting a local or mesh PDF read cancels the HTTP response transfer", async () => {
+    const { configureDaemonTransport } = await import("./daemonBootstrap");
+    configureDaemonTransport({ origin: window.location.origin, token: "fixture-token" });
+    const { invoke } = await import("./bridge");
+    for (const tabId of ["tab", "mesh:peer/tab"]) {
+      let reading!: () => void;
+      let cancelled!: () => void;
+      const started = new Promise<void>(resolve => { reading = resolve; });
+      const stopped = new Promise<void>(resolve => { cancelled = resolve; });
+      const observed: { signal?: AbortSignal } = {};
+      vi.stubGlobal("fetch", muxMockFetch(async (_url: string, init: RequestInit) => {
+        observed.signal = init.signal ?? undefined;
+        let sent = false;
+        return new Response(new ReadableStream<Uint8Array>({
+          pull(controller) {
+            if (!sent) {
+              sent = true;
+              controller.enqueue(new TextEncoder().encode('{"partial":'));
+            } else reading();
+          },
+          cancel() { cancelled(); },
+        }), { headers: { "Content-Type": "application/json" } });
+      }));
+      const controller = new AbortController();
+      const result = invoke("read_local_preview_file", { tabId, path: "/work/report.pdf", kind: "document" }, controller.signal).catch((error: unknown) => error);
+      await started;
+      expect(observed.signal?.aborted).toBe(false);
+      controller.abort();
+      await stopped;
+      expect(observed.signal?.aborted).toBe(true);
+      expect(await result).toMatchObject({ name: "AbortError" });
+    }
+  });
+
   it("sends a JSON path sequence and preserves the returned map files", async () => {
     const files = [{ project_path: "/opaque/one", content: "opaque map" }];
     const fetch = vi.fn().mockResolvedValue(Response.json(files));

@@ -26,9 +26,13 @@ export function PdfDocumentBlock({ path, bare = false, fullscreenRequest = 0, on
   const href = `file://${normalized.startsWith("/") ? "" : "/"}${encoded}`;
   const size = preview.info ? new Intl.NumberFormat(getLocale(), { style: "unit", unit: "byte", unitDisplay: "long" }).format(preview.info.size) : "";
   const items = buildMediaMenuItems({ label: name, path, tabId });
+  const requestShow = preview.show;
   useEffect(() => {
-    if (fullscreenRequest) setFullscreen(true);
-  }, [fullscreenRequest]);
+    if (fullscreenRequest) {
+      setFullscreen(true);
+      requestShow();
+    }
+  }, [fullscreenRequest, requestShow]);
   function expand() {
     setFullscreen(true);
     void preview.show();
