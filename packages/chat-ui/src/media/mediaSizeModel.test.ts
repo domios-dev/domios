@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { dataImageSize } from "./dataImageSize";
-import { renderedBox, resultImageBox, rowImageBox, servedSize, singleImageBox, stageRatio, type MediaBox } from "./mediaSizeModel";
+import { renderedBox, resultImageBox, rowImageBox, servedSize, singleImageBox, stageRatio, viewedImageBox, type MediaBox } from "./mediaSizeModel";
 
 const DESKTOP = 720;
 const PHONE = 358;
@@ -37,6 +37,14 @@ test("gallery tiles share one row height and result pictures have their own cap"
   assert.deepEqual(laid(rowImageBox({ width: 4000, height: 500 }), PHONE), [358, 160]);
   assert.deepEqual(laid(resultImageBox(WIDE), DESKTOP), [720, 405]);
   assert.deepEqual(laid(resultImageBox({ width: 200, height: 100 }), PHONE), [200, 100]);
+});
+
+test("viewed image stages reserve the series height before dimensions arrive", () => {
+  for (const column of [DESKTOP, PHONE]) {
+    for (const size of [null, WIDE, PHONE_SHOT, { width: 40, height: 30 }]) {
+      assert.equal(renderedBox(viewedImageBox(size), column).height, 144);
+    }
+  }
 });
 
 test("the served size follows the read: downscaled preview, rotated original", () => {

@@ -56,7 +56,9 @@ export function resolveChatPrependAnchorTop(rows: readonly ChatAnchorGeometry[],
   return belowTop ?? resolveChatAnchorTop(rows, anchor);
 }
 
-export function chatRevealIndex(messages: readonly { id: string; sourceMessageId?: string }[], messageId: string): number {
+export function chatRevealIndex(messages: readonly { id: string; sourceMessageId?: string; aliases?: readonly string[] }[], messageId: string): number {
   const source = messages.findIndex((message) => (message.sourceMessageId ?? message.id) === messageId);
-  return source >= 0 ? source : messages.findIndex((message) => message.id === messageId);
+  if (source >= 0) return source;
+  const exact = messages.findIndex((message) => message.id === messageId);
+  return exact >= 0 ? exact : messages.findIndex(message => message.aliases?.includes(messageId));
 }

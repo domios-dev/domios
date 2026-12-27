@@ -4,6 +4,7 @@ use ts_rs::TS;
 
 mod activity;
 mod boot_stage;
+mod context_reading;
 mod runtime_state;
 mod shell;
 pub use shell::{

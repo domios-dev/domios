@@ -62,6 +62,8 @@ pub struct TabSnapshot {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AgentIdentitySnapshot {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_reading: Option<codeterm_types::agent::context::TurnContext>,
     #[serde(default)]
     pub description_origin: crate::multiplexer::types::TabDescriptionOrigin,
     #[serde(default, skip_serializing_if = "Option::is_none")]

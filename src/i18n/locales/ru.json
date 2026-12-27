@@ -7999,7 +7999,16 @@
     "The harness is waiting on a confirmation Domios could not recognize. Review the tab's terminal.": "Оболочка ждёт подтверждения, которое Domios не смог распознать. Проверьте терминал вкладки.",
     "The harness did not confirm the model switch. Review the incident details.": "Оболочка не подтвердила смену модели. Проверьте подробности инцидента.",
     "Install {provider} to start this agent, then retry.": "Установите {provider}, чтобы запустить агента, и повторите попытку.",
-    "Install {provider} on this machine, then retry.": "Установите {provider} на этом компьютере и повторите попытку."
+    "Install {provider} on this machine, then retry.": "Установите {provider} на этом компьютере и повторите попытку.",
+    "Last known at {time}": "Последние известные данные на {time}",
+    "Last known": "Последние известные данные",
+    "Viewed image": "Посмотрел изображение",
+    "Created image": "Создал изображение",
+    "Viewing image": "Смотрит изображение",
+    "Creating image": "Создаёт изображение",
+    "Could not view": "Не удалось посмотреть",
+    "Could not create image": "Не удалось создать изображение",
+    "Could not view {path}: {reason}": "Не удалось посмотреть {path}: {reason}"
   },
   "plurals": {
     "(+{count} more task)|(+{count} more tasks)": {
@@ -9210,6 +9219,18 @@
       "few": "~{count} недели при 4 ч/день",
       "many": "~{count} недель при 4 ч/день",
       "other": "~{count} недели при 4 ч/день"
+    },
+    "Viewed images · {count}": {
+      "one": "Посмотрел изображение · {count}",
+      "few": "Посмотрел изображения · {count}",
+      "many": "Посмотрел изображения · {count}",
+      "other": "Посмотрел изображения · {count}"
+    },
+    "Show {count} more images": {
+      "one": "Показать ещё {count} изображение",
+      "few": "Показать ещё {count} изображения",
+      "many": "Показать ещё {count} изображений",
+      "other": "Показать ещё {count} изображения"
     }
   }
 }

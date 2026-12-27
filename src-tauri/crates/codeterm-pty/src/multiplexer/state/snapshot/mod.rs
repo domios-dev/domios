@@ -202,6 +202,7 @@ impl MultiplexerState {
                 agent_type_locked: tab.map(|p| p.agent_type_locked).unwrap_or(false),
                 agent_session_id: tab.and_then(|p| p.agent_session_id.clone()),
                 agent_identity: tab.map(|p| AgentIdentitySnapshot {
+                    context_reading: p.saved_context_reading(),
                     description_origin: p.description_origin,
                     agent_runtime_state: p.agent_runtime_state.clone().map(|mut state| {
                         if let Some(fields) = state.as_object_mut() {
@@ -899,6 +900,13 @@ fn install_leaf(
             input_launch_nonce: None,
         },
     );
+    if let Some(tab) = tabs.get_mut(tab_id) {
+        tab.restore_context_reading(
+            agent_identity
+                .as_ref()
+                .and_then(|identity| identity.context_reading.clone()),
+        );
+    }
     if failed_launch {
         if let Some(tab) = tabs
             .get_mut(tab_id)
