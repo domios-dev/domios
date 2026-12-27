@@ -158,8 +158,8 @@ function NeighborhoodPage({ identity, account, client, runtimeClient, conciergeC
     <div className="neighbors-body" data-panel={panelOpen || undefined}>
       <div className="neighbors-canvas ct-canvas-background">
         {((enabled && neighbors.error) || agentError) && <div className="neighbors-notices">
-          {enabled && neighbors.error && <InlineErrorNotice error={neighbors.error} operation={t("managing your Neighbors")} role="alert" />}
-          {agentError && <InlineErrorNotice error={agentError} operation={t("asking your General Agent")} role="alert" />}
+          {enabled && neighbors.error && <InlineErrorNotice error={neighbors.error} operation="managing your Neighbors" role="alert" />}
+          {agentError && <InlineErrorNotice error={agentError} operation="asking your General Agent" role="alert" />}
         </div>}
         <div className="neighbors-stage" role="group" aria-label="Your neighborhood" onKeyDown={moveFocus}>
           <svg className="neighbors-edges" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">

@@ -133,7 +133,7 @@ test("provider switch failures name auth deadlines and bound transport details",
 });
 
 test("provider switch refusals distinguish cooldown, lifecycle contention and changed binding", () => {
-  const context = { operation: "switching providers" };
+  const context = { operation: "switching providers" } as const;
   for (const raw of ["provider_switch_rate_limited: 19", "Error: provider_switch_in_progress: RateLimited { retry_after_secs: 19 }"]) {
     const view = describeError(raw, context);
     assert.equal(view.retryAfterSeconds, 19);

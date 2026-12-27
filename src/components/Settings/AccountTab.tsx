@@ -117,7 +117,7 @@ function LocalAccountTab({ focusCard, purchases: explicitPurchases }: { focusCar
   const manageSubscription = async () => {
     if (!paidSubscription && !refusedAsSubscribed) { revealPlans(); return; }
     const failure = await billing.manage();
-    if (failure) notify(billingFailureToast(failure, t("managing your subscription"), billing.plan?.status, () => manageSubscription()));
+    if (failure) notify(billingFailureToast(failure, "managing your subscription", billing.plan?.status, () => manageSubscription()));
   };
   const staff = billing.plan?.fullAccess === true;
   const unverified = unverifiedPlanNotice(billing.plan?.unverified);
@@ -150,7 +150,7 @@ function LocalAccountTab({ focusCard, purchases: explicitPurchases }: { focusCar
         {model.kind === "signed_out" && model.sessionRevoked && <p role="status" className={MUTED}>{t(SESSION_REVOKED_MESSAGE)}</p>}
         {model.kind === "signed_out" && !model.sessionRevoked && model.targetMismatch && <p role="status" className={MUTED}>{model.targetMismatch}</p>}
         <p className={MUTED}>Sign in to keep your plan and settings with your account.</p>
-        {model.kind === "error" && !model.failure && <InlineErrorNotice error={model.message} operation={t("updating your account")} blocking />}
+        {model.kind === "error" && !model.failure && <InlineErrorNotice error={model.message} operation="updating your account" blocking />}
         {join.view && join.value && <MachineJoinPreview name={join.view.name} value={join.value} onChange={join.setDraft} />}
         {join.error && retryHint.current && <MachineIdentitySaveError error={join.error} retry={() => { if (retryHint.current) void startSignIn(retryHint.current); }} />}
         <div className="flex flex-wrap items-center gap-2">
@@ -219,7 +219,7 @@ function LocalAccountTab({ focusCard, purchases: explicitPurchases }: { focusCar
         {!purchases && !signedIn && <p className={MUTED}>Sign in to redeem a key.</p>}
         {desktopBilling.subscription && <p role="status">{scheduledPlanCopy(desktopBilling.subscription, seconds => new Date(seconds * 1000).toLocaleDateString(getLocale()))}</p>}
         {purchases && signedIn && !desktopBilling.subscription && <p role="status" className={MUTED}>Verifying your subscription status. Refresh plan offers to check again.</p>}
-        {offersReady && desktopBilling.error && <InlineErrorNotice error={desktopBilling.error} operation={t("managing your plan")} />}
+        {offersReady && desktopBilling.error && <InlineErrorNotice error={desktopBilling.error} operation="managing your plan" />}
         {purchases && signedIn && <Button type="button" size="sm" variant="ghost" onClick={desktopBilling.refresh}>Refresh plan offers</Button>}
         {purchases && !signedIn && <p className={MUTED}>You’ll sign in when you choose a plan.</p>}
         {purchases && <div className="mt-3 w-full">

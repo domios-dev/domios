@@ -17,7 +17,7 @@ export function SavedSolutionView({ entry, backLabel, onBack, onDeleted, api = b
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const pipeline = solutionPipeline(entry);
-  if (!pipeline || !entry.document) return <InlineErrorNotice error={entry.error ?? t("Saved solution unavailable")} operation={t("opening this saved solution")} blocking />;
+  if (!pipeline || !entry.document) return <InlineErrorNotice error={entry.error ?? t("Saved solution unavailable")} operation="opening this saved solution" blocking />;
   const document = entry.document;
   const remove = async () => {
     setDeleting(true); setError(null);
@@ -29,6 +29,6 @@ export function SavedSolutionView({ entry, backLabel, onBack, onDeleted, api = b
     <button type="button" className={`${AUTOMATION_TOOL} bp-stop`} disabled={deleting} aria-busy={deleting || undefined} onClick={() => void remove()}><Trash2 size={12} aria-hidden="true" />{deleting ? t("Deleting…") : t("Delete")}</button>
   </>;
   const about = { purpose: entry.solution.when_to_use, intents: (entry.solution.intents ?? []).filter((intent) => intent !== entry.solution.when_to_use), facts: [solutionMeta(entry)] };
-  const notices = error != null ? <InlineErrorNotice error={error} operation={t("deleting this saved solution")} blocking /> : null;
+  const notices = error != null ? <InlineErrorNotice error={error} operation="deleting this saved solution" blocking /> : null;
   return <BlueprintView navigationScope={JSON.stringify([entry.solution.workspaceId, "solution", entry.solution.id])} pipeline={pipeline} backLabel={backLabel} onBack={onBack} actions={actions} about={about} hostNotices={notices} history={false} headingLevel={3} fill />;
 }

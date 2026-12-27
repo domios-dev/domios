@@ -242,7 +242,7 @@ function MemoryPanelContent({ api, onClose, initialState, config, onConfigUpdate
           <Loader variant="overlay" data-testid="memory-graph-loading" label={t("Loading memory graph")} />
         )}
         {activeTab === "inspect" && inspectView === "graph" && snapshotError && (
-          <div data-testid="memory-graph-error"><InlineErrorNotice error={snapshotError} operation={t("loading memory")} blocking /></div>
+          <div data-testid="memory-graph-error"><InlineErrorNotice error={snapshotError} operation="loading memory" blocking /></div>
         )}
         {activeTab === "inspect" && inspectView === "graph" && showSnapshotEmpty && (
           <div className="absolute inset-0 flex items-center justify-center">

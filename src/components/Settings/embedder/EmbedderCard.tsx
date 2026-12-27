@@ -40,7 +40,7 @@ export function EmbedderCard({ config }: { config: AppConfig }) {
     return (
       <SettingsCard icon={<Cpu size={16} />} title={t("Memory embedder")}>
         {error
-          ? <InlineErrorNotice error={error} operation={t("loading the memory embedder")} blocking />
+          ? <InlineErrorNotice error={error} operation="loading the memory embedder" blocking />
           : <BusyState label={t("Loading memory embedder")} inline />}
       </SettingsCard>
     );

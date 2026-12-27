@@ -176,7 +176,7 @@ export function StoreTeamsTab({
         <div className="store-notice-slot" data-testid="store-teams-error">
           <InlineErrorNotice
             error={error}
-            operation={t("loading team templates")}
+            operation="loading team templates"
             role="alert"
             actions={[{ label: t("Retry"), onClick: () => { void loadTemplates(); } }]}
           />

@@ -49,7 +49,7 @@ it("wires the supplied title, actions, collapsed raw disclosure and copy control
 it("keeps focus in the adjacent form when a blocking inline failure appears", async () => {
   const host = document.createElement("div"); document.body.append(host);
   const root = createRoot(host);
-  const form = (failed: boolean) => <><input aria-label="fixture input" />{failed && <InlineErrorNotice error="opaque refusal" operation="saving the form" blocking actions={[{ label: "Retry", onClick: vi.fn() }]} />}</>;
+  const form = (failed: boolean) => <><input aria-label="fixture input" />{failed && <InlineErrorNotice error="opaque refusal" operation="updating this setting" blocking actions={[{ label: "Retry", onClick: vi.fn() }]} />}</>;
   try {
     await act(async () => root.render(form(false)));
     const input = host.querySelector("input")!; input.focus();

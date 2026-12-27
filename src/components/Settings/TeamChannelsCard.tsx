@@ -153,7 +153,7 @@ export function TeamChannelsCard({ transport }: { transport?: () => TeamTemplate
         {rows === null && !loadError && (
           <DeferredLoader state="present" aria-busy="true"><BusyState inline label={t("Loading team channels")} phase="work" /></DeferredLoader>
         )}
-        {rows === null && loadError != null && <InlineErrorNotice error={loadError} operation={t("loading team channels")} />}
+        {rows === null && loadError != null && <InlineErrorNotice error={loadError} operation="loading team channels" />}
         {rows !== null && (
           <ul aria-label="Team channels" className="m-0 flex list-none flex-col overflow-hidden rounded-lg border border-[var(--ct-border)] p-0">
             {views.map((view) => confirming === view.name

@@ -151,7 +151,7 @@ export function MissionControlPlanLifecycleDialog({
           {preview && (preview.plan_title || preview.plan_id)}
         </p>
         {state.status === "error" && (
-          <InlineErrorNotice error={state.message} operation={t("previewing this plan change")} blocking />
+          <InlineErrorNotice error={state.message} operation="previewing this plan change" blocking />
         )}
         {preview && !preview.applicable && (
           <p role="status" className="mc-lifecycle-meta" data-testid={`${testId}-not-applicable`}>
@@ -217,7 +217,7 @@ export function MissionControlPlanLifecycleDialog({
           </>
         )}
         {submitError && (
-          <InlineErrorNotice error={submitError} operation={t("updating this plan")} blocking />
+          <InlineErrorNotice error={submitError} operation="updating this plan" blocking />
         )}
         <div className="mc-lifecycle-actions">
           <button

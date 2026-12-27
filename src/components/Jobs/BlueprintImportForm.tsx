@@ -112,7 +112,7 @@ export function BlueprintImportForm({ creators, onCreated, onCancel, api = bluep
             onChange={(event) => { const value = event.currentTarget.value; setBindings((current) => ({ ...current, [key]: value })); }} />
         </Section>)}
       </>}
-    {error && <InlineErrorNotice error={error} operation={t("importing this Blueprint")} role="alert" />}
+    {error && <InlineErrorNotice error={error} operation="importing this Blueprint" role="alert" />}
     <footer className="flex justify-end gap-2 pt-1">
       <Button size="sm" disabled={busy} onClick={onCancel}>Cancel</Button>
       {from === "file" && <Button size="sm" variant="primary" type="submit" loading={busy} disabled={!valid}>Import</Button>}

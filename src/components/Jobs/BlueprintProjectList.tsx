@@ -63,7 +63,7 @@ export function BlueprintProjectList({ workspaceIds, workspaceName = (id) => id,
           meta={entry.error ? t("Unreadable: {error}", { error: entry.error }) : [entry.path, entry.intent, several ? workspaceName(entry.workspaceId) : null].filter(Boolean).join(" · ")}
           type={t("Repository Blueprint")} tone="blueprint" state={entry.error ? t("Unreadable") : t("Source")} stateCode={entry.error ? "unreadable" : "source"} actionItems={[]}
           onOpen={() => { if (!entry.error && !busy) void open(entry); }} onTriggerRef={() => {}} error={null} />)}</ul>}
-      {error != null && <InlineErrorNotice error={error} operation={t("reading repository Blueprints")} blocking />}
+      {error != null && <InlineErrorNotice error={error} operation="reading repository Blueprints" blocking />}
   </>;
   if (embedded) return <section aria-label="Repository Blueprints" className="flex min-w-0 flex-col gap-2">{body}</section>;
   return <section aria-label="Repository Blueprints" className="ct-card ct-card--static" style={{ "--ct-card-tone": AUTOMATION_TONE.blueprint } as CSSProperties}>

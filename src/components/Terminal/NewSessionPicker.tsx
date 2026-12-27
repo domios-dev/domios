@@ -710,7 +710,7 @@ export function NewSessionPicker({
                   accountSlot={accountProviderId ? spawnAccountSlot(accounts, selectedProvider?.display_name ?? "", busy) : undefined}
                   unavailableModels={accounts.unavailableModels}
                 />
-                {accountProviderId && accounts.error && <InlineErrorNotice error={accounts.error} operation={t("choosing an account")} />}
+                {accountProviderId && accounts.error && <InlineErrorNotice error={accounts.error} operation="choosing an account" />}
                 {singleProfile.details}</>
               ) : choice.mode === "terminal" ? (
                 <TerminalModePanel

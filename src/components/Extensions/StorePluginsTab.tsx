@@ -1052,7 +1052,7 @@ export function StorePluginsTab({
           <div className="store-sheet-sec">
             <InlineErrorNotice
               error={snapshotError ?? new Error(t("Plugin details for {id} are unavailable.", { id: selectedId }))}
-              operation={t("loading plugin details")}
+              operation="loading plugin details"
               role="alert"
               actions={[{ label: t("Retry"), onClick: onRetrySnapshot }]}
             />
