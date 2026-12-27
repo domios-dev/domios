@@ -500,7 +500,7 @@ async function main() {
     assert(
       stageHost.querySelector('[data-testid="team-status-todo"] .ct-plan-status-breakdown-count')?.textContent === "36"
       && stageHost.querySelector('[data-testid="team-status-review"] .ct-plan-status-breakdown-count')?.textContent === "10"
-      && stageHost.querySelector('[data-testid="team-status-blocked"] .ct-plan-status-breakdown-count')?.textContent === "0"
+      && stageHost.querySelector('[data-testid="team-status-blocked"]') === null
       && stageHost.querySelector('[data-testid="team-status-done"] .ct-plan-status-breakdown-count')?.textContent === "1579",
       "matching nonzero summary renders exact task buckets",
     );
@@ -966,7 +966,7 @@ async function main() {
     assert(
       rekapCard.querySelector('[data-testid="team-status-tally"]')?.getAttribute("data-status-state") === "verified"
       && rekapCard.querySelector('[data-testid="team-status-done"] .ct-plan-status-breakdown-count')?.textContent === "94"
-      && rekapCard.querySelector('[data-testid="team-status-todo"] .ct-plan-status-breakdown-count')?.textContent === "0",
+      && rekapCard.querySelector('[data-testid="team-status-todo"]') === null,
       "remote Team card renders authoritative Done 94, never loaded page 25 or fabricated 0",
     );
     assert(

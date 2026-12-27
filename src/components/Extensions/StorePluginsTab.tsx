@@ -407,6 +407,7 @@ export function StorePluginsTab({
           "data-plugin-load-error": entry.loadError ? "true" : "false",
           ...extraAttrs,
         }}
+        meta={updatable ? <span className="min-w-0 truncate" title={pluginVersionText(entry, updatable)}>{pluginVersionText(entry, updatable)}</span> : undefined}
         action={cardActionFor(entry)}
       />
     );
