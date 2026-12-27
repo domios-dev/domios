@@ -526,6 +526,7 @@ describe("projection markers on weekly and session gauges", () => {
     const markers = weeklyProjectionMarkers(weeklyProj(81, 85), 81);
     expect(markers).toHaveLength(1);
     expect(markers[0].title).toBe("End of cycle");
+    expect(markers[0].projectionKind).toBe("cycle_end");
     expect(markers[0].valuePct).toBe(85);
     expect(markers[0].variant).toBe("warn");
 
@@ -541,7 +542,9 @@ describe("projection markers on weekly and session gauges", () => {
 
     // Session projection also omits a redundant dot at or below current session fill.
     expect(sessionProjectionMarkers({ projected_pct: 40, confidence: "high" } as never, 40)).toEqual([]);
-    expect(sessionProjectionMarkers({ projected_pct: 68, confidence: "high" } as never, 40)).toHaveLength(1);
+    const sessionMarkers = sessionProjectionMarkers({ projected_pct: 68, confidence: "high" } as never, 40);
+    expect(sessionMarkers).toHaveLength(1);
+    expect(sessionMarkers[0].projectionKind).toBe("session_reset");
   });
 
   it("renders one labelled End of cycle marker whose focus opens the projection tooltip", async () => {
