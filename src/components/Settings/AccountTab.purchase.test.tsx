@@ -152,7 +152,7 @@ const finishLogin = async (outcome: "ok" | "fail") => {
   });
 };
 const toast = () => host.querySelector('[data-testid="notification-toast"]');
-const planFailure = () => host.querySelector('[role="status"][aria-label="Something went wrong while managing your plan"]');
+const planFailure = () => host.querySelector('[role="status"][aria-label="Could not manage your plan."]');
 
 it("signed out: Choose starts sign-in on that card, then opens checkout with no second click", async () => {
   await mount();

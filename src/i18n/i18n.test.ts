@@ -703,9 +703,11 @@ describe("i18n runtime, fallback, context, plurals, and lazy loading", () => {
     expect(ruDict.strings["Concierge"]).toBe("Персональный помощник");
     expect(ruDict.strings["Mesh"]).toBe("Mesh");
     expect(ruDict.strings["Spinal Cord"]).toBe("Помощник Spinal Cord");
-    // Error frame takes nominative operation labels after a colon (never prepositional "при {operation}").
-    expect(ruDict.strings["Something went wrong while {operation}"]).toMatch(/:\s*\{operation\}$/);
+    expect(ruDict.strings["Could not complete this operation."]).toBe("Не удалось выполнить эту операцию.");
     setLocaleRuntime("ru", ruDict);
-    expect(describeError("opaque-unmatched-error", { operation: "loading logs" }).title).toBe("Произошла ошибка: загрузка журналов");
+    expect(describeError("opaque-unmatched-error", { operation: "loading logs" }).title).toBe("Не удалось загрузить журналы.");
+    const generic = describeError("opaque-unmatched-error");
+    expect(generic.title).toBe("Не удалось выполнить эту операцию.");
+    expect(generic.raw).toBe("opaque-unmatched-error");
   });
 });

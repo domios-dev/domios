@@ -169,7 +169,8 @@ function useChatHistorySentinel({
     const onKey = (event: KeyboardEvent) => {
       if (event.target !== scroller || chatScrollKeyDirection(event.code, event.shiftKey) >= 0) return;
       if (!event.repeat) newGestureRef.current = true;
-      readUp();
+      if (scroller!.scrollTop <= 0) requestAtTop();
+      else readUp();
     };
     scroller?.addEventListener("pointerdown", onPointer, { passive: true });
     scroller?.addEventListener("touchstart", onTouchStart, { passive: true });
