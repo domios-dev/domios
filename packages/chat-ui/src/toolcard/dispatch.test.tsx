@@ -20,14 +20,16 @@ const expectedLabels: Record<ToolEventKind, string> = {
   fetch: "fetch",
   codeterm: "Sent to",
   web: "web",
-  image: "image",
+  image: "Could not view",
   generic: "generic summary",
 };
 
 for (const kind of Object.keys(expectedLabels) as ToolEventKind[]) {
   const detail = kind === "codeterm" ? 'codeterm send --tab e3fa0754 "hello"' : undefined;
   const host = await render(<ToolCallBubble event={tool(kind, detail)} expanded={false} onToggle={() => {}} />);
-  if (!host.textContent?.includes(expectedLabels[kind])) throw new Error(`${kind} dispatched to the wrong card`);
+  const card = kind === "image" ? host.querySelector('[data-testid="chat-tool-image-result"]') : host;
+  if (!card?.textContent?.includes(expectedLabels[kind])) throw new Error(`${kind} dispatched to the wrong card`);
+  if (kind === "image" && !card.textContent?.includes("not shown: no local path reported")) throw new Error("a missing image must remain visibly unavailable");
 }
 
 const commandFocusCalls: string[] = [];
