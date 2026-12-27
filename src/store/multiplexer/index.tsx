@@ -257,7 +257,7 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
     const attached = attachedRemoteTabsRef.current;
     const attachedLive = Object.fromEntries(
       Object.entries(attached).map(([id, tab]) => {
-        const liveChannels = stateRef.current.tabs[id]?.remote_channels;
+        const liveChannels = tab.remote_channels ?? stateRef.current.tabs[id]?.remote_channels;
         return [id, liveChannels ? { ...tab, remote_channels: liveChannels } : tab];
       }),
     );

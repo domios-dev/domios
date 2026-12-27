@@ -197,9 +197,10 @@ async function mountProvider(options: {
       return { orchestrator_tab_id: "new-lead", planner_tab_id: "new-planner" } as T;
     }
     if (cmd === "mesh_list_peers" && (options.roster || options.pairedPeerCount !== undefined)) {
-      const paired = options.roster
-        ? await options.roster()
+      const raw = options.roster
+        ? options.roster()
         : Array.from({ length: options.pairedPeerCount ?? 0 }, () => onlinePeer);
+      const paired = raw instanceof Promise ? await raw : raw;
       const response: MeshPeersResponse = {
         paired,
         installations: options.installations?.(),
