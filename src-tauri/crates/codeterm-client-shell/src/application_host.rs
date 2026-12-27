@@ -49,8 +49,8 @@ pub trait ServerStop: Send + Sync {
         Ok(())
     }
 
-    /// Resolves only after the server process exit was observed.
-    async fn stop_server(&self) -> Result<(), ServerStopError>;
+    /// Resolves only after the server process exit was observed, returning any cleanup leftovers.
+    async fn stop_server(&self) -> Result<Vec<String>, ServerStopError>;
 }
 
 #[derive(Clone)]

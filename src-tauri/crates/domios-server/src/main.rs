@@ -158,6 +158,7 @@ fn execute() -> io::Result<()> {
                 challenge: String::new(),
                 ready: ready.clone(),
                 api_token: token.map(str::to_string),
+                shutdown_leftovers: Vec::new(),
             })
         }),
         "launch" => {

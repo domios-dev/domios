@@ -50,6 +50,13 @@ impl ServiceContext {
         emit_state_change: bool,
         ready_tx: Option<tokio::sync::oneshot::Sender<Result<(), String>>>,
     ) -> Result<TabHandle, String> {
+        if crate::crash::is_shutting_down() {
+            let error = "Server is shutting down".to_string();
+            if let Some(ready_tx) = ready_tx {
+                let _ = ready_tx.send(Err(error.clone()));
+            }
+            return Err(error);
+        }
         let require_signed_in = ready_tx.is_some()
             && spec
                 .chatbackend_launch

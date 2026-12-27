@@ -62,3 +62,35 @@ fn available_connection_returns_checkpoint_row_without_warning() {
     assert_eq!(actual, expected);
     assert_eq!(mem.checkpoint().unwrap(), expected);
 }
+
+#[test]
+fn checkpoint_and_fence_reports_busy_lock_and_nonzero_busy_as_leftovers() {
+    assert!(classify_checkpoint_row((0, 0, 0)).is_ok());
+    let busy_err = classify_checkpoint_row((1, 4, 2)).unwrap_err();
+    assert!(busy_err.contains("busy=1"));
+
+    let directory = tempfile::tempdir().unwrap();
+    let mem = Arc::new(SqliteMemStore::open_in_memory(directory.path()).unwrap());
+    let _held = mem.conn.lock();
+    let err = mem
+        .checkpoint_and_close_bounded(Duration::from_millis(20))
+        .unwrap_err();
+    assert!(err.contains("memory WAL checkpoint"));
+}
+
+#[test]
+fn checkpoint_and_fence_rejects_post_checkpoint_writes() {
+    let directory = tempfile::tempdir().unwrap();
+    let mem = Arc::new(SqliteMemStore::open_in_memory(directory.path()).unwrap());
+    mem.checkpoint_and_close_bounded(Duration::from_secs(2))
+        .expect("clean checkpoint and fence");
+
+    let write_attempt = mem.conn.lock().execute(
+        "CREATE TABLE should_fail_after_fence (id INTEGER PRIMARY KEY)",
+        [],
+    );
+    assert!(
+        write_attempt.is_err(),
+        "post-checkpoint writes must be refused by query_only fence"
+    );
+}

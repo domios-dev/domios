@@ -48,6 +48,7 @@ fn reply(expected: &ServerReady, challenge: &str) -> AttachReply {
         challenge: challenge.to_string(),
         ready: expected.clone(),
         api_token: None,
+        shutdown_leftovers: Vec::new(),
     }
 }
 

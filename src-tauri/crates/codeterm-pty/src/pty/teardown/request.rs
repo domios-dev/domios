@@ -29,6 +29,11 @@ impl PtyReaper {
             .map_or("", |request| request.pty_id.as_str())
     }
 
+    /// Synchronously closes input queues and signals `kill_tree()` before any bounded wait.
+    pub fn start_teardown(self) -> Result<ActivePtyReaper, String> {
+        self.start()
+    }
+
     fn start(mut self) -> Result<ActivePtyReaper, String> {
         self.request
             .take()

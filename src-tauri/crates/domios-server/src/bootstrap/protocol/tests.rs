@@ -1,11 +1,12 @@
 use super::*;
 
 #[tokio::test]
-async fn process_split_contract_shutdown_reply_follows_successful_cleanup_once() {
-    use super::super::channel::after_successful_cleanup;
+async fn process_split_contract_shutdown_reply_follows_clean_cleanup_once() {
+    use super::super::channel::reply_after_cleanup;
     use std::cell::Cell;
     let replies = Cell::new(0);
-    let result = after_successful_cleanup(Ok(()), || async {
+    let result = reply_after_cleanup(Vec::new(), |leftovers| async move {
+        assert!(leftovers.is_empty());
         replies.set(replies.get() + 1);
         Ok(42)
     })
@@ -16,20 +17,30 @@ async fn process_split_contract_shutdown_reply_follows_successful_cleanup_once()
 }
 
 #[tokio::test]
-async fn process_split_contract_failed_cleanup_cannot_send_successful_shutdown_reply() {
-    use super::super::channel::after_successful_cleanup;
+async fn process_split_contract_cleanup_leftovers_still_send_bounded_shutdown_reply() {
+    use super::super::channel::reply_after_cleanup;
     use std::cell::Cell;
     let replies = Cell::new(0);
-    let result = after_successful_cleanup(
-        Err(io::Error::other("fixture persistence refusal")),
-        || async {
+    let result = reply_after_cleanup(
+        vec![
+            "PTY tab-1 reap failed: deadline".into(),
+            "storage shutdown timed out".into(),
+        ],
+        |leftovers| async move {
             replies.set(replies.get() + 1);
-            Ok(42)
+            Ok(leftovers)
         },
     )
-    .await;
-    assert!(result.is_err());
-    assert_eq!(replies.get(), 0);
+    .await
+    .unwrap();
+    assert_eq!(replies.get(), 1);
+    assert_eq!(
+        result,
+        vec![
+            "PTY tab-1 reap failed: deadline",
+            "storage shutdown timed out",
+        ]
+    );
 }
 
 #[test]
@@ -201,6 +212,7 @@ fn process_split_contract_pid_reuse_and_stale_reply_never_authenticate() {
         challenge: request.challenge.clone(),
         ready: ready.clone(),
         api_token: None,
+        shutdown_leftovers: Vec::new(),
     };
     assert!(validate_reply(&request, &reply, &ready.process).is_ok());
     reply.ready.process.created = "reused-pid".into();
@@ -245,4 +257,22 @@ fn process_split_contract_artifact_and_prod_selectors_cannot_cross_attach() {
         port: 17886,
     };
     assert!(options.validate(cfg!(debug_assertions)).is_err());
+}
+
+#[test]
+fn shutdown_attach_uses_derived_helper_deadline_strictly_above_server_cleanup_bound() {
+    use super::super::channel::attach_deadline;
+    use codeterm_types::server_bootstrap::shutdown_deadlines;
+
+    assert_eq!(
+        attach_deadline(BootstrapOperation::Inspect),
+        FAILURE_DEADLINE
+    );
+    assert_eq!(
+        attach_deadline(BootstrapOperation::Shutdown),
+        shutdown_deadlines::HELPER_SHUTDOWN_DEADLINE
+    );
+    assert!(
+        attach_deadline(BootstrapOperation::Shutdown) > shutdown_deadlines::SERVER_CLEANUP_BOUND
+    );
 }

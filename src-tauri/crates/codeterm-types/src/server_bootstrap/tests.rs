@@ -280,3 +280,67 @@ fn server_bootstrap_debug_verification_instance_survives_wire_and_rejects_invali
     unknown["instance"]["socket_override"] = serde_json::json!("foreign.sock");
     assert!(serde_json::from_value::<LaunchOptions>(unknown).is_err());
 }
+
+#[test]
+fn shutdown_deadlines_enforce_strict_nesting_order() {
+    use super::shutdown_deadlines::*;
+    use std::time::Duration;
+
+    for component in [
+        REST_API_SHUTDOWN,
+        SPAWN_GATE_WAIT,
+        SESSION_PERSIST_STOP,
+        AGENT_POLITE_STOP,
+        AGENT_KILL_WAIT,
+        AGENT_RUNTIME_SHUTDOWN,
+        PROCESS_TREE_TERMINATE,
+        PTY_REAP_TOTAL,
+        SURFACES_WAIT,
+        STORAGE_SHUTDOWN,
+        MEM_CHECKPOINT,
+        SERVER_CLEANUP_MISC_BUDGET,
+        HELPER_REPLY_MARGIN,
+        SERVER_POST_REPLY_RUNTIME_DRAIN,
+        CLIENT_ARTIFACT_VERIFY_BOUND,
+        CLIENT_EXIT_MARGIN,
+    ] {
+        assert!(component > Duration::ZERO);
+    }
+
+    assert_eq!(AGENT_RUNTIME_SHUTDOWN, AGENT_POLITE_STOP + AGENT_KILL_WAIT);
+    let teardown_steps = REST_API_SHUTDOWN
+        + SPAWN_GATE_WAIT
+        + SESSION_PERSIST_STOP
+        + AGENT_RUNTIME_SHUTDOWN
+        + PROCESS_TREE_TERMINATE
+        + PTY_REAP_TOTAL
+        + SURFACES_WAIT;
+    assert!(SERVER_TEARDOWN_BOUND >= teardown_steps);
+    assert_eq!(SERVER_DURABILITY_BOUND, STORAGE_SHUTDOWN + MEM_CHECKPOINT);
+    assert_eq!(
+        SERVER_CLEANUP_BOUND,
+        SERVER_TEARDOWN_BOUND + SERVER_DURABILITY_BOUND
+    );
+    assert!(SERVER_CLEANUP_BOUND < HELPER_SHUTDOWN_DEADLINE);
+    assert!(HELPER_SHUTDOWN_DEADLINE < CLIENT_SHUTDOWN_DEADLINE);
+    assert!(
+        CLIENT_ARTIFACT_VERIFY_BOUND + HELPER_SHUTDOWN_DEADLINE + SERVER_POST_REPLY_RUNTIME_DRAIN
+            < CLIENT_SHUTDOWN_DEADLINE
+    );
+}
+
+#[test]
+fn bound_shutdown_leftovers_caps_count_and_entry_length() {
+    use super::{bound_shutdown_leftovers, MAX_SHUTDOWN_LEFTOVERS, MAX_SHUTDOWN_LEFTOVER_CHARS};
+
+    let long = "x".repeat(MAX_SHUTDOWN_LEFTOVER_CHARS + 50);
+    let mut raw = vec![long];
+    for idx in 1..=(MAX_SHUTDOWN_LEFTOVERS + 3) {
+        raw.push(format!("leftover-{idx}"));
+    }
+    let bounded = bound_shutdown_leftovers(&raw);
+    assert_eq!(bounded.len(), MAX_SHUTDOWN_LEFTOVERS + 1);
+    assert_eq!(bounded[0].chars().count(), MAX_SHUTDOWN_LEFTOVER_CHARS + 3);
+    assert!(bounded[0].ends_with("..."));
+    assert_eq!(bounded.last().map(String::as_str), Some("... (+4 more)"));
+}

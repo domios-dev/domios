@@ -143,6 +143,9 @@ fn tick_with(
     mut fire: impl FnMut(&FireSpec) -> FireStart,
     mut on_missed: impl FnMut(),
 ) -> TickWait {
+    if crate::crash::is_shutting_down() {
+        return TickWait::Until(FAILURE_DEADLINE_MS);
+    }
     if scheduler_unavailable(cron_state) {
         return TickWait::Unavailable;
     }

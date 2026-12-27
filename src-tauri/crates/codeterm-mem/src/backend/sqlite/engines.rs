@@ -214,6 +214,13 @@ impl EngineStore for SqliteMemStore {
         )
     }
 
+    fn checkpoint_and_close_bounded(
+        &self,
+        timeout: std::time::Duration,
+    ) -> Result<(i64, i64, i64), String> {
+        super::checkpoint::checkpoint_and_fence(self.conn.clone(), timeout)
+    }
+
     fn purge_precompact(
         &self,
         ctx: &WriteContext,

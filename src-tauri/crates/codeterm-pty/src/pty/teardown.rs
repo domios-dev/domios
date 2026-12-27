@@ -101,7 +101,7 @@ fn teardown_boundary_reached(
     child_exited && (!require_cleanup || reader_finished)
 }
 
-pub(super) struct ActivePtyReaper {
+pub struct ActivePtyReaper {
     pub(super) pty_id: String,
     pub(super) session: Arc<PtySession>,
     pub(super) kill_error: Option<String>,

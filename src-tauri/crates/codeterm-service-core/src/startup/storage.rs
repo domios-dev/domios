@@ -135,12 +135,19 @@ fn unavailable(storage: Option<Storage>, reason: String) -> StorageAuthority {
 }
 
 pub fn shutdown_bounded(authority: &StorageAuthority) -> Result<(), String> {
+    shutdown_bounded_with_timeout(authority, STARTUP_DEADLINE)
+}
+
+pub fn shutdown_bounded_with_timeout(
+    authority: &StorageAuthority,
+    timeout: Duration,
+) -> Result<(), String> {
     let Some(storage) = authority.shutdown_handle() else {
         return Ok(());
     };
     storage
         .shutdown()
-        .wait(STARTUP_DEADLINE)
+        .wait(timeout)
         .map(|_| ())
         .map_err(|error| format!("storage shutdown was not confirmed: {error}"))
 }
