@@ -7771,7 +7771,8 @@
     "✓ Auto-unlock armed — the backend restores its own session without a prompt.": "✓ Авторазблокировка включена — хранилище восстановит сеанс автоматически.",
     "✓ done": "✓ готово",
     "✗ failed": "✗ ошибка",
-    "🖼 {alt} (not shown)": "🖼 {alt} (не показано)"
+    "🖼 {alt} (not shown)": "🖼 {alt} (не показано)",
+    "To {recipient}": "Кому: {recipient}"
   },
   "plurals": {
     "(+{count} more task)|(+{count} more tasks)": {

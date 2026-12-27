@@ -6,7 +6,7 @@ import type { OpenPlan, ResolvedChatPlanRef } from "./LinkedText";
 import { useId, useState } from "react";
 import { InboundActivityCard } from "./InboundActivityCard";
 import { CompactMessageContent } from "./CompactMessageContent";
-import { RadioTower, Send } from "lucide-react";
+import { ArrowUpRight, RadioTower, Send } from "lucide-react";
 
 interface Props {
   inv: CodetermInvocation;
@@ -84,6 +84,13 @@ export function SentMessageBubble({ inv, result, resolveTabName, resolvePeerName
     ? (msg.mesh ? `Not sent to ${askRecipient} @ ${msg.mesh}` : `Not sent to ${askRecipient}`)
     // i18n-ignore: askAbout title sent to an agent and must stay English
     : (msg.mesh ? `Sent to ${askRecipient} @ ${msg.mesh}` : `Sent to ${askRecipient}`);
+  if (embedded) return <div data-testid="chat-sent-to-card" data-embedded role="group" aria-label={sentTitle}>
+    <div data-testid="chat-sent-header" className="flex min-w-0 items-center gap-2 text-xs" style={{ color: "var(--ct-green)" }}>
+      <ArrowUpRight size={14} aria-hidden />
+      <span>{t("To {recipient}", { recipient: msg.mesh ? `${msg.recipient} @ ${msg.mesh}` : msg.recipient })}</span>
+    </div>
+    {body}
+  </div>;
   return <InboundActivityCard
     testId="chat-sent-to-card"
     headerTestId="chat-sent-header"
