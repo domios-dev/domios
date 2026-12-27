@@ -1,9 +1,14 @@
 import { IS_WEB } from "./webApi";
 import { wakeWebEvents } from "./webEvents";
 import { verifyStreamMuxes } from "./streamMux";
+import { createHiddenWakeTracker, PEER_WAKE_EVENT } from "./peerWakeModel";
 
 let mountedStop: (() => void) | null = null;
 let sawHidden = false;
+const emitPeerWake = () => {
+  window.dispatchEvent(new Event(PEER_WAKE_EVENT));
+};
+const hiddenWakeTracker = createHiddenWakeTracker({ onWake: emitPeerWake });
 
 function wakeConnection(): void {
   void verifyStreamMuxes();
@@ -11,7 +16,9 @@ function wakeConnection(): void {
 }
 
 function onVisibilityChange(): void {
-  if (document.hidden) {
+  const hidden = document.hidden;
+  hiddenWakeTracker.onVisibilityChange(hidden);
+  if (hidden) {
     sawHidden = true;
     return;
   }
@@ -22,11 +29,15 @@ function onVisibilityChange(): void {
 }
 
 function onPageShow(e: Event): void {
-  if ((e as PageTransitionEvent).persisted) wakeConnection();
+  if ((e as PageTransitionEvent).persisted) {
+    wakeConnection();
+    emitPeerWake();
+  }
 }
 
 function onOnline(): void {
   wakeConnection();
+  emitPeerWake();
 }
 
 export function mountWebLifecycle(): () => void {
@@ -34,6 +45,8 @@ export function mountWebLifecycle(): () => void {
   if (mountedStop) return mountedStop;
 
   sawHidden = document.hidden;
+  hiddenWakeTracker.reset();
+  if (sawHidden) hiddenWakeTracker.onVisibilityChange(true);
   document.addEventListener("visibilitychange", onVisibilityChange);
   window.addEventListener("pageshow", onPageShow);
   window.addEventListener("online", onOnline);
@@ -42,6 +55,7 @@ export function mountWebLifecycle(): () => void {
     document.removeEventListener("visibilitychange", onVisibilityChange);
     window.removeEventListener("pageshow", onPageShow);
     window.removeEventListener("online", onOnline);
+    hiddenWakeTracker.reset();
     mountedStop = null;
   };
   mountedStop = stop;

@@ -3,6 +3,9 @@ use std::sync::Arc;
 
 use super::MeshManager;
 
+/// Consecutive transient probe failures required before marking a peer offline.
+pub const PEER_OFFLINE_MISS_THRESHOLD: u8 = 2;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ts_rs::TS)]
 #[serde(rename_all = "snake_case")]
 pub enum ConnectionPhase {
@@ -150,6 +153,22 @@ impl MeshManager {
         self.connection_phases.insert(installation, phase);
     }
 
+    pub fn peer_needs_immediate_reprobe(&self, peer_id: &str) -> bool {
+        self.paired_peers.get(peer_id).is_some_and(|peer| {
+            peer.online
+                && peer.consecutive_misses > 0
+                && peer.consecutive_misses < PEER_OFFLINE_MISS_THRESHOLD
+        })
+    }
+
+    /// Resets transient miss count on authenticated outbound proof that we reached the peer.
+    pub fn record_outbound_liveness(&mut self, peer_id: &str) {
+        if let Some(peer) = self.paired_peers.get_mut(peer_id) {
+            peer.consecutive_misses = 0;
+            peer.last_seen = Some(chrono::Utc::now().to_rfc3339());
+        }
+    }
+
     pub fn record_peer_http_status(
         &mut self,
         peer_id: &str,
@@ -172,14 +191,33 @@ impl MeshManager {
         let Some(installation) = installation else {
             return;
         };
-        let online = (200..=299).contains(&status);
+        let is_success = (200..=299).contains(&status);
+        let immediate_refusal = matches!(status, 401 | 403 | 426);
+        let mut stayed_online_on_miss = false;
+        let mut online_changed = false;
         if let Some(peer) = self.paired_peers.get_mut(peer_id) {
-            peer.online = online;
-            if online {
+            let was_online = peer.online;
+            if is_success {
+                peer.online = true;
                 peer.last_seen = Some(chrono::Utc::now().to_rfc3339());
                 peer.consecutive_misses = 0;
+            } else if immediate_refusal {
+                peer.online = false;
+                peer.consecutive_misses = PEER_OFFLINE_MISS_THRESHOLD;
+            } else if peer.online {
+                peer.consecutive_misses = peer.consecutive_misses.saturating_add(1);
+                if peer.consecutive_misses >= PEER_OFFLINE_MISS_THRESHOLD {
+                    peer.online = false;
+                } else {
+                    stayed_online_on_miss = true;
+                }
             }
+            online_changed = peer.online != was_online;
         }
+        if stayed_online_on_miss {
+            return;
+        }
+        let had_retry = self.peer_request_retry.contains_key(peer_id);
         let phase = match status {
             401 | 426 => {
                 self.peer_request_retry
@@ -196,8 +234,14 @@ impl MeshManager {
             }
             _ => ConnectionPhase::Failed,
         };
-        self.bump_gate();
-        self.set_connection_phase(&installation, phase);
+        let retry_changed = self.peer_request_retry.contains_key(peer_id) != had_retry;
+        let phase_changed = self.connection_phases.get(&installation) != Some(&phase);
+        if online_changed || retry_changed {
+            self.bump_gate();
+        }
+        if phase_changed {
+            self.set_connection_phase(&installation, phase);
+        }
     }
 
     pub fn retain_connection_phases(&mut self, retain: impl Fn(&str) -> bool) {

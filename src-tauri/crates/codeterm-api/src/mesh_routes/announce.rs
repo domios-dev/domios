@@ -25,10 +25,12 @@ pub async fn mesh_refresh(
         codeterm_service_core::mesh::AnnounceReport::default()
     };
 
-    state
-        .svc
-        .ui
-        .emit("mesh-state-changed", serde_json::Value::Null);
+    if changed {
+        state
+            .svc
+            .ui
+            .emit("mesh-state-changed", serde_json::Value::Null);
+    }
     let mesh = state.mesh.lock();
     Ok(Json(serde_json::json!({
         "ok": true,
