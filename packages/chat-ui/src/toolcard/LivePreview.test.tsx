@@ -132,7 +132,13 @@ describe("live work on running tool calls", () => {
     await act(async () => view.querySelector<HTMLButtonElement>('button[aria-label="Expand tool details"]')?.click());
     expect(view.querySelector('[data-testid="toolcard-question"]')?.textContent).toContain("Pick a color?");
     expect(view.querySelector('[data-testid="toolcard-question"]')?.textContent).toContain("Red");
+    expect(view.querySelector(".ct-card__header")?.textContent).toContain("Question for you");
+    expect(view.querySelector(".ct-card__header")?.textContent).not.toContain("Pick a color?");
+    expect(view.textContent?.match(/Pick a color\?/g)).toHaveLength(1);
     expect(view.querySelector('.ct-motion-spinner, [role="timer"], [data-testid="toolcard-outcome-facts"]')).toBeNull();
+    await act(async () => view.querySelector<HTMLButtonElement>('button[aria-label="Collapse tool details"]')?.click());
+    expect(view.querySelector(".ct-card__header")?.textContent).toContain("Pick a color?");
+    expect(view.querySelector('[data-testid="toolcard-question"]')).toBeNull();
   });
 
   it("shows 'Waiting for your decision on the plan' instead of raw JSON for ExitPlanMode", async () => {
