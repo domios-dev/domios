@@ -126,7 +126,10 @@ pub fn version_at_least(actual: Option<&str>, expected: Option<&str>) -> bool {
 }
 
 fn version_matches(actual: Option<&str>, expected: Option<&str>) -> bool {
-    match (actual.and_then(parse_semver), expected.and_then(parse_semver)) {
+    match (
+        actual.and_then(parse_semver),
+        expected.and_then(parse_semver),
+    ) {
         (Some(a), Some(e)) => a == e,
         _ => expected.is_some() && actual.map(str::trim) == expected.map(str::trim),
     }
@@ -170,10 +173,7 @@ pub fn evaluate_update_outcome(
         };
     }
 
-    if exit_code == Some(0)
-        && expected_version.is_none()
-        && (old_version.is_none() || unchanged)
-    {
+    if exit_code == Some(0) && expected_version.is_none() && (old_version.is_none() || unchanged) {
         return UpdateOutcome::Succeeded;
     }
 
@@ -503,7 +503,8 @@ mod tests {
             job: ProviderCliUpdateJob {
                 tab_id: "tab-u".into(),
                 state: "failed".into(),
-                summary: "fixture CLI update: command failed with exit code 1; CLI installed".into(),
+                summary: "fixture CLI update: command failed with exit code 1; CLI installed"
+                    .into(),
             },
             baseline_version: Some("0.179.0".into()),
             target_version: Some("0.180.0".into()),
