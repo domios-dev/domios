@@ -8,24 +8,176 @@ use std::sync::{
 
 pub use crate::service::provider_update::reserve_active_update as reserve;
 
-static JOBS: LazyLock<Mutex<HashMap<String, ProviderCliUpdateJob>>> =
+pub const BACKGROUND_WARNING_NOTE: &str = "background part was not updated";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UpdateOutcome {
+    /// Command exited 0 and the installed version / presence verified.
+    Succeeded,
+    /// A newer version (or the expected target) is installed after the command finished,
+    /// even though the command returned a non-zero exit code (for example, a background step failed).
+    SucceededWithWarning,
+    /// Update did not succeed (timed out, CLI missing, or installed version did not advance).
+    Failed,
+}
+
+impl UpdateOutcome {
+    pub fn is_success(self) -> bool {
+        !matches!(self, Self::Failed)
+    }
+}
+
+#[derive(Debug, Clone)]
+struct RecordedJob {
+    job: ProviderCliUpdateJob,
+    baseline_version: Option<String>,
+    target_version: Option<String>,
+}
+
+static JOBS: LazyLock<Mutex<HashMap<String, RecordedJob>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 static REVISION: AtomicU64 = AtomicU64::new(0);
 
-pub fn record(provider: &str, job: ProviderCliUpdateJob) {
-    JOBS.lock().insert(provider.to_owned(), job);
+pub fn record(
+    provider: &str,
+    job: ProviderCliUpdateJob,
+    baseline_version: Option<String>,
+    target_version: Option<String>,
+) {
+    JOBS.lock().insert(
+        provider.to_owned(),
+        RecordedJob {
+            job,
+            baseline_version,
+            target_version,
+        },
+    );
     REVISION.fetch_add(1, Ordering::Release);
 }
 
-pub fn job(provider: &str) -> Option<ProviderCliUpdateJob> {
-    JOBS.lock().get(provider).cloned()
+pub fn job_for_detected(
+    provider: &str,
+    detected_version: Option<&str>,
+    latest_version: Option<&str>,
+) -> Option<ProviderCliUpdateJob> {
+    let recorded = JOBS.lock().get(provider).cloned()?;
+    resolve_recorded_job(&recorded, detected_version, latest_version)
 }
+
+fn resolve_recorded_job(
+    recorded: &RecordedJob,
+    detected_version: Option<&str>,
+    latest_version: Option<&str>,
+) -> Option<ProviderCliUpdateJob> {
+    match recorded.job.state.as_str() {
+        "running" => Some(recorded.job.clone()),
+        "failed" => {
+            if recorded.target_version.as_deref().is_some_and(|target| {
+                version_at_least(detected_version, Some(target)) || latest_version.is_none()
+            }) {
+                return None;
+            }
+            if recorded
+                .baseline_version
+                .as_deref()
+                .is_some_and(|base| version_is_newer(Some(base), detected_version))
+            {
+                return None;
+            }
+            Some(recorded.job.clone())
+        }
+        "succeeded" => {
+            if latest_version.is_some()
+                || recorded
+                    .target_version
+                    .as_deref()
+                    .is_some_and(|target| version_is_newer(Some(target), detected_version))
+            {
+                return None;
+            }
+            Some(recorded.job.clone())
+        }
+        _ => Some(recorded.job.clone()),
+    }
+}
+
 pub fn revision() -> u64 {
     REVISION.load(Ordering::Acquire)
 }
 
-pub fn verified(exit_code: Option<i32>, expected: Option<&str>, actual: Option<&str>) -> bool {
-    exit_code == Some(0) && expected.is_some() && expected == actual
+fn parse_semver(version: &str) -> Option<semver::Version> {
+    semver::Version::parse(version.trim().trim_start_matches(['v', 'V'])).ok()
+}
+
+pub fn version_is_newer(old: Option<&str>, new: Option<&str>) -> bool {
+    matches!(
+        (old.and_then(parse_semver), new.and_then(parse_semver)),
+        (Some(old), Some(new)) if new > old
+    )
+}
+
+pub fn version_at_least(actual: Option<&str>, expected: Option<&str>) -> bool {
+    matches!(
+        (actual.and_then(parse_semver), expected.and_then(parse_semver)),
+        (Some(actual), Some(expected)) if actual >= expected
+    )
+}
+
+fn version_matches(actual: Option<&str>, expected: Option<&str>) -> bool {
+    match (actual.and_then(parse_semver), expected.and_then(parse_semver)) {
+        (Some(a), Some(e)) => a == e,
+        _ => expected.is_some() && actual.map(str::trim) == expected.map(str::trim),
+    }
+}
+
+pub fn evaluate_update_outcome(
+    explicit_update: bool,
+    completed: bool,
+    exit_code: Option<i32>,
+    installed: Option<bool>,
+    old_version: Option<&str>,
+    expected_version: Option<&str>,
+    new_version: Option<&str>,
+) -> UpdateOutcome {
+    if !completed || installed == Some(false) {
+        return UpdateOutcome::Failed;
+    }
+    if explicit_update {
+        let target_reached = expected_version.is_some()
+            && (version_matches(new_version, expected_version)
+                || (version_is_newer(old_version, new_version)
+                    && version_at_least(new_version, expected_version)));
+        if !target_reached {
+            return UpdateOutcome::Failed;
+        }
+        if exit_code == Some(0) {
+            return UpdateOutcome::Succeeded;
+        }
+        let advanced = match old_version {
+            Some(_) => version_is_newer(old_version, new_version),
+            None => new_version.is_some(),
+        };
+        return if exit_code.is_some() && advanced {
+            UpdateOutcome::SucceededWithWarning
+        } else {
+            UpdateOutcome::Failed
+        };
+    }
+    if installed != Some(true) {
+        return UpdateOutcome::Failed;
+    }
+    if version_is_newer(old_version, new_version) {
+        return if exit_code == Some(0) {
+            UpdateOutcome::Succeeded
+        } else {
+            UpdateOutcome::SucceededWithWarning
+        };
+    }
+    if exit_code == Some(0) {
+        UpdateOutcome::Succeeded
+    } else {
+        UpdateOutcome::Failed
+    }
 }
 
 /// After a verified update, standalone installs keep only the current and previous releases.
@@ -108,11 +260,159 @@ mod tests {
     }
 
     #[test]
-    fn success_requires_exit_and_exact_installed_version() {
-        assert!(super::verified(Some(0), Some("1.2.3"), Some("1.2.3")));
-        assert!(!super::verified(Some(1), Some("1.2.3"), Some("1.2.3")));
-        assert!(!super::verified(None, Some("1.2.3"), Some("1.2.3")));
-        assert!(!super::verified(Some(0), Some("1.2.3"), Some("1.2.2")));
-        assert!(!super::verified(Some(0), None, None));
+    fn outcome_judges_by_installed_version_even_when_exit_code_is_nonzero() {
+        use super::{evaluate_update_outcome, UpdateOutcome};
+
+        // Generic updater: exit 1 after installing a newer version is a partial success, not a failure.
+        assert_eq!(
+            evaluate_update_outcome(
+                false,
+                true,
+                Some(1),
+                Some(true),
+                Some("0.179.0"),
+                Some("0.180.0"),
+                Some("0.180.0"),
+            ),
+            UpdateOutcome::SucceededWithWarning
+        );
+        // Generic updater: exit 0 with newer version is a clean success.
+        assert_eq!(
+            evaluate_update_outcome(
+                false,
+                true,
+                Some(0),
+                Some(true),
+                Some("0.179.0"),
+                Some("0.180.0"),
+                Some("0.180.0"),
+            ),
+            UpdateOutcome::Succeeded
+        );
+        // Generic updater: exit 1 when version did NOT advance stays a failure.
+        assert_eq!(
+            evaluate_update_outcome(
+                false,
+                true,
+                Some(1),
+                Some(true),
+                Some("0.179.0"),
+                Some("0.180.0"),
+                Some("0.179.0"),
+            ),
+            UpdateOutcome::Failed
+        );
+        // Generic updater: timeout (completed = false) or missing CLI stays a failure.
+        assert_eq!(
+            evaluate_update_outcome(
+                false,
+                false,
+                None,
+                Some(true),
+                Some("0.179.0"),
+                Some("0.180.0"),
+                Some("0.180.0"),
+            ),
+            UpdateOutcome::Failed
+        );
+        assert_eq!(
+            evaluate_update_outcome(
+                false,
+                true,
+                Some(0),
+                Some(false),
+                Some("0.179.0"),
+                Some("0.180.0"),
+                Some("0.180.0"),
+            ),
+            UpdateOutcome::Failed
+        );
+        // Explicit updater: clean exit 0 at target version succeeds.
+        assert_eq!(
+            evaluate_update_outcome(
+                true,
+                true,
+                Some(0),
+                Some(true),
+                Some("1.2.2"),
+                Some("1.2.3"),
+                Some("1.2.3"),
+            ),
+            UpdateOutcome::Succeeded
+        );
+        // Explicit updater: exit 1 when version advanced to target succeeds with warning.
+        assert_eq!(
+            evaluate_update_outcome(
+                true,
+                true,
+                Some(1),
+                Some(true),
+                Some("1.2.2"),
+                Some("1.2.3"),
+                Some("1.2.3"),
+            ),
+            UpdateOutcome::SucceededWithWarning
+        );
+        // Explicit updater: exit 1 without advancing version, or without exit code, or wrong version fails.
+        assert_eq!(
+            evaluate_update_outcome(
+                true,
+                true,
+                Some(1),
+                Some(true),
+                Some("1.2.3"),
+                Some("1.2.3"),
+                Some("1.2.3"),
+            ),
+            UpdateOutcome::Failed
+        );
+        assert_eq!(
+            evaluate_update_outcome(
+                true,
+                true,
+                None,
+                Some(true),
+                Some("1.2.2"),
+                Some("1.2.3"),
+                Some("1.2.3"),
+            ),
+            UpdateOutcome::Failed
+        );
+        assert_eq!(
+            evaluate_update_outcome(
+                true,
+                true,
+                Some(0),
+                Some(true),
+                Some("1.2.1"),
+                Some("1.2.3"),
+                Some("1.2.2"),
+            ),
+            UpdateOutcome::Failed
+        );
+        assert_eq!(
+            evaluate_update_outcome(true, true, Some(0), Some(true), None, None, None),
+            UpdateOutcome::Failed
+        );
+    }
+
+    #[test]
+    fn stale_failed_job_clears_once_installed_version_is_current() {
+        use super::{resolve_recorded_job, RecordedJob};
+        use codeterm_plugin::provider_cli::ProviderCliUpdateJob;
+
+        let failed = RecordedJob {
+            job: ProviderCliUpdateJob {
+                tab_id: "tab-u".into(),
+                state: "failed".into(),
+                summary: "fixture CLI update: command failed with exit code 1; CLI installed".into(),
+            },
+            baseline_version: Some("0.179.0".into()),
+            target_version: Some("0.180.0".into()),
+        };
+        assert!(resolve_recorded_job(&failed, Some("0.179.0"), Some("0.180.0")).is_some());
+        assert!(resolve_recorded_job(&failed, Some("0.180.0"), None).is_none());
+        assert!(resolve_recorded_job(&failed, Some("0.180.0"), Some("0.180.0")).is_none());
+        assert!(resolve_recorded_job(&failed, Some("0.181.0"), None).is_none());
     }
 }

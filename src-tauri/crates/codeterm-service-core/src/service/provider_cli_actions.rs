@@ -4,7 +4,7 @@ use super::ServiceContext;
 use crate::service::MuxEmitCause;
 use codeterm_plugin::provider_cli::ProviderCliStatus;
 mod update;
-pub use update::{job as update_job, revision as update_revision};
+pub use update::{job_for_detected as update_job_for_detected, revision as update_revision};
 
 #[derive(Debug, Clone, Copy, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -273,6 +273,8 @@ pub fn launch_with_dispatch(
                 state: "running".into(),
                 summary: "Updating CLI…".into(),
             },
+            initial_version.clone(),
+            target.as_ref().map(|v| v.latest_version.clone()),
         );
         svc.ui.emit(
             "provider-cli-started",
@@ -314,15 +316,57 @@ pub fn launch_with_dispatch(
             if let (Some(s), Some(version)) = (status.as_mut(), new_version.as_deref()) {
                 s.detected_version = Some(version.to_owned());
             }
-            let success = if explicit_update {
-                update::verified(completion.and_then(ExecCompletion::exit_code), target.as_ref().map(|v| v.latest_version.as_str()), new_version.as_deref())
-            } else { completion.and_then(ExecCompletion::exit_code) == Some(0) && status.as_ref().and_then(|s| s.installed) == Some(true) };
+            let exit_code = completion.and_then(ExecCompletion::exit_code);
+            let outcome = if is_update {
+                update::evaluate_update_outcome(
+                    explicit_update,
+                    completion.is_some(),
+                    exit_code,
+                    status.as_ref().and_then(|s| s.installed),
+                    old_version.as_deref(),
+                    target.as_ref().map(|v| v.latest_version.as_str()),
+                    new_version.as_deref(),
+                )
+            } else if exit_code == Some(0)
+                && status.as_ref().and_then(|s| s.installed) == Some(true)
+            {
+                update::UpdateOutcome::Succeeded
+            } else {
+                update::UpdateOutcome::Failed
+            };
+            let success = outcome.is_success();
             if explicit_update && success {
                 update::prune_releases(&service, &provider, verified_path.as_deref());
             }
-            let summary = if explicit_update {
-                if success { format!("{} CLI updated to {}", provider, new_version.as_deref().unwrap_or_default()) }
-                else { format!("{}; installed version could not be verified as the requested target", completion_summary_with_output(&provider, operation, completion, status.as_ref(), failure_output.as_deref())) }
+            let summary = if is_update && outcome == update::UpdateOutcome::SucceededWithWarning {
+                match new_version.as_deref() {
+                    Some(version) => format!(
+                        "{provider} CLI updated to {version}; {}",
+                        update::BACKGROUND_WARNING_NOTE
+                    ),
+                    None => format!(
+                        "{provider} CLI updated; {}",
+                        update::BACKGROUND_WARNING_NOTE
+                    ),
+                }
+            } else if explicit_update {
+                if success {
+                    format!(
+                        "{} CLI updated to {}",
+                        provider,
+                        new_version.as_deref().unwrap_or_default()
+                    )
+                } else {
+                    format!(
+                        "{}; installed version could not be verified as the requested target",
+                        completion_summary(
+                            &provider,
+                            operation,
+                            completion,
+                            status.as_ref(),
+                        )
+                    )
+                }
             } else if is_update && success {
                 if let Some(version) = new_version
                     .as_deref()
@@ -334,8 +378,40 @@ pub fn launch_with_dispatch(
                 }
             } else if success {
                 completion_summary(&provider, operation, completion, status.as_ref())
+            } else if is_update {
+                completion_summary(&provider, operation, completion, status.as_ref())
             } else {
-                completion_summary_with_output(&provider, operation, completion, status.as_ref(), failure_output.as_deref())
+                completion_summary_with_output(
+                    &provider,
+                    operation,
+                    completion,
+                    status.as_ref(),
+                    failure_output.as_deref(),
+                )
+            };
+            let report_summary = if is_update && !success {
+                if explicit_update {
+                    format!(
+                        "{}; installed version could not be verified as the requested target",
+                        completion_summary_with_output(
+                            &provider,
+                            operation,
+                            completion,
+                            status.as_ref(),
+                            failure_output.as_deref(),
+                        )
+                    )
+                } else {
+                    completion_summary_with_output(
+                        &provider,
+                        operation,
+                        completion,
+                        status.as_ref(),
+                        failure_output.as_deref(),
+                    )
+                }
+            } else {
+                summary.clone()
             };
             if is_update {
                 let terminal_job = codeterm_plugin::provider_cli::ProviderCliUpdateJob {
@@ -343,12 +419,44 @@ pub fn launch_with_dispatch(
                     state: if success { "succeeded" } else { "failed" }.into(),
                     summary: summary.clone(),
                 };
-                update::record(&provider, terminal_job.clone());
+                let recorded_target = if success {
+                    new_version
+                        .clone()
+                        .or_else(|| target.as_ref().map(|v| v.latest_version.clone()))
+                } else {
+                    target.as_ref().map(|v| v.latest_version.clone())
+                };
+                update::record(
+                    &provider,
+                    terminal_job.clone(),
+                    old_version.clone(),
+                    recorded_target,
+                );
                 if let Some(s) = status.as_mut() {
+                    if success
+                        && update::version_at_least(
+                            new_version.as_deref(),
+                            s.latest_version.as_deref(),
+                        )
+                    {
+                        s.latest_version = None;
+                    }
                     s.update_job = Some(terminal_job);
                 }
                 if explicit_update {
-                    super::provider_update::publish_available(&service, &provider, if success { None } else { target });
+                    super::provider_update::publish_available(
+                        &service,
+                        &provider,
+                        if success { None } else { target },
+                    );
+                } else if success {
+                    let remaining = super::provider_update::newer_target_for_detected(
+                        super::provider_update::available_version(&provider),
+                        new_version.as_deref(),
+                    );
+                    if remaining.is_none() {
+                        super::provider_update::publish_available(&service, &provider, None);
+                    }
                 }
             }
             let _ = service
@@ -370,15 +478,15 @@ pub fn launch_with_dispatch(
             service.ui.emit("provider-cli-completed", serde_json::to_value(serde_json::json!({
                 "provider": provider, "operation": operation, "tab_id": monitor_tab,
                 "success": success, "old_version": old_version, "new_version": new_version,
-                "exit_code": completion.and_then(ExecCompletion::exit_code), "status": status, "summary": summary,
+                "exit_code": exit_code, "status": status, "summary": summary,
             })).unwrap_or_default());
             if matches!(operation, CliOperation::Install) {
                 refresh_catalogue(&service, &provider);
             }
             if let Some(caller) = caller.filter(|_| !explicit_update) {
-                report_completion(&service, &caller, &monitor_tab, &summary);
+                report_completion(&service, &caller, &monitor_tab, &report_summary);
             }
-            if success {
+            if outcome == update::UpdateOutcome::Succeeded {
                 let _ = service.close_tab(&monitor_tab);
             }
         }).await;
