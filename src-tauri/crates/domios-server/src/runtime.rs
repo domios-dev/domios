@@ -639,6 +639,21 @@ fn step_budget_at(
     deadline.saturating_duration_since(now).min(cap)
 }
 
+fn kill_all_items<R, A, K>(items: Vec<(String, R)>, kill: K) -> (Vec<(String, A)>, Vec<String>)
+where
+    K: Fn(R) -> Result<A, String>,
+{
+    let mut active = Vec::with_capacity(items.len());
+    let mut errors = Vec::new();
+    for (label, item) in items {
+        match kill(item) {
+            Ok(started) => active.push((label, started)),
+            Err(error) => errors.push(error),
+        }
+    }
+    (active, errors)
+}
+
 fn run_parallel_bounded<T, F>(
     items: Vec<(String, T)>,
     deadline: std::time::Instant,
@@ -752,20 +767,43 @@ fn shutdown(
             leftovers.push(error);
         }
     }
-    if let Err(error) =
-        codeterm_service_core::service::agent_runtime::engine::shutdown_blocking_bounded(
-            &running.service,
-            teardown_budget.step_budget(shutdown_deadlines::AGENT_RUNTIME_SHUTDOWN),
-        )
-    {
-        let message = format!("Agent runtime shutdown failed: {error}");
-        log::warn!("[shutdown] {message}");
-        leftovers.push(message);
-    }
+    // Kill phase: send termination to every agent runtime tree and every PTY tree right after
+    // the snapshot, even if the teardown wait budget is already exhausted.
     #[cfg(windows)]
     let owned_tree = codeterm_util::process_tree::OwnedProcessTree::capture_current_server()
         .map_err(|error| io::Error::other(format!("Owned process tree capture failed: {error}")));
+    let pending_agents =
+        codeterm_service_core::service::agent_runtime::engine::kill_all_for_server_exit(
+            &running.service,
+        );
     let reapers = running.states.pty.lock().begin_shutdown();
+    let active_reapers = match reapers {
+        Ok(reapers) => {
+            let items = reapers
+                .into_iter()
+                .map(|reaper| (reaper.pty_id().to_string(), reaper))
+                .collect();
+            let (active, kill_errors) = kill_all_items(items, |reaper| reaper.start_teardown());
+            for error in kill_errors {
+                log::warn!("[shutdown] PTY kill_tree failed: {error}");
+                leftovers.push(error);
+            }
+            active
+        }
+        Err(error) => {
+            let message = error.to_string();
+            log::warn!("[shutdown] PTY begin_shutdown failed: {message}");
+            leftovers.push(message);
+            Vec::new()
+        }
+    };
+    // Wait phase: only confirmation of exit is bounded; every kill above has already been sent.
+    for error in pending_agents
+        .wait_bounded(teardown_budget.step_budget(shutdown_deadlines::AGENT_RUNTIME_SHUTDOWN))
+    {
+        log::warn!("[shutdown] {error}");
+        leftovers.push(error);
+    }
     #[cfg(windows)]
     if let Err(error) = owned_tree.and_then(|tree| {
         tree.terminate_remaining(
@@ -777,26 +815,13 @@ fn shutdown(
         log::warn!("[shutdown] {message}");
         leftovers.push(message);
     }
-    match reapers {
-        Ok(reapers) => {
-            let pty_deadline = std::time::Instant::now()
-                + teardown_budget.step_budget(shutdown_deadlines::PTY_REAP_TOTAL);
-            let items = reapers
-                .into_iter()
-                .map(|reaper| (reaper.pty_id().to_string(), reaper))
-                .collect();
-            for error in run_parallel_bounded(items, pty_deadline, |reaper, timeout| {
-                reaper.wait_bounded(timeout)
-            }) {
-                log::warn!("[shutdown] {error}");
-                leftovers.push(error);
-            }
-        }
-        Err(error) => {
-            let message = error.to_string();
-            log::warn!("[shutdown] PTY begin_shutdown failed: {message}");
-            leftovers.push(message);
-        }
+    let pty_deadline =
+        std::time::Instant::now() + teardown_budget.step_budget(shutdown_deadlines::PTY_REAP_TOTAL);
+    for error in run_parallel_bounded(active_reapers, pty_deadline, |active, timeout| {
+        active.wait_bounded(timeout)
+    }) {
+        log::warn!("[shutdown] {error}");
+        leftovers.push(error);
     }
     surfaces.wait_bounded(teardown_budget.step_budget(shutdown_deadlines::SURFACES_WAIT));
     running.service.revoke_all_tab_credentials();

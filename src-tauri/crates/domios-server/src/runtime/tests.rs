@@ -217,3 +217,29 @@ fn cleanup_budget_clamps_steps_to_remaining_teardown_window() {
         Duration::ZERO
     );
 }
+
+#[test]
+fn kill_phase_runs_for_every_item_even_when_wait_deadline_is_already_expired() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    let killed = Arc::new(AtomicUsize::new(0));
+    let (release_tx, release_rx) = mpsc::channel::<()>();
+    let release_rx = Arc::new(parking_lot::Mutex::new(release_rx));
+    let rx_for_wait = Arc::clone(&release_rx);
+    let killed_in_kill = Arc::clone(&killed);
+    let items: Vec<(String, usize)> = (0..4).map(|idx| (format!("pty-{idx}"), idx)).collect();
+    let (active, kill_errors) = kill_all_items(items, move |idx| {
+        killed_in_kill.fetch_add(1, Ordering::SeqCst);
+        Ok(idx)
+    });
+    assert!(kill_errors.is_empty());
+    let errors = run_parallel_bounded(active, Instant::now(), move |_idx, _timeout| {
+        let _ = rx_for_wait.lock().recv_timeout(Duration::from_secs(5));
+        Ok(())
+    });
+    let _ = release_tx.send(());
+    assert_eq!(killed.load(Ordering::SeqCst), 4);
+    assert_eq!(errors.len(), 4);
+}

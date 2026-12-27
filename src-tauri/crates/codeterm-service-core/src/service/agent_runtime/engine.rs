@@ -36,6 +36,8 @@ mod retirement;
 pub(crate) use retirement::stop_removed_provider;
 use retirement::stop_session;
 pub use retirement::{stop_switch_source_blocking, SwitchRetirementOutcome};
+mod server_shutdown;
+pub use server_shutdown::{kill_all_for_server_exit, PendingAgentShutdown};
 mod session;
 pub use session::{OutstandingRequest, Session};
 

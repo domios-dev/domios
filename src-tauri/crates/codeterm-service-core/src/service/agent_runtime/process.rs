@@ -304,6 +304,29 @@ impl Process {
     pub fn stop(&self) {
         self.signal_stop(true);
     }
+    /// Immediately signals stop and terminates the owned Job Object / Unix process group.
+    pub(super) fn force_terminate_tree(&self) -> Result<(), RuntimeFailure> {
+        self.signal_stop(true);
+        if let Some(boundary) = self.boundary.as_ref() {
+            boundary.force_terminate()?;
+        }
+        Ok(())
+    }
+    pub(super) async fn wait_ended(&self, deadline: tokio::time::Instant) -> bool {
+        if self.terminated() {
+            return true;
+        }
+        let mut ended = self.ended.clone();
+        let _ = tokio::time::timeout_at(deadline, async {
+            while ended.borrow_and_update().is_none() {
+                if ended.changed().await.is_err() {
+                    break;
+                }
+            }
+        })
+        .await;
+        self.terminated()
+    }
     pub(super) fn stop_requested(&self) -> bool {
         *self.stop.borrow() == Some(true)
     }
