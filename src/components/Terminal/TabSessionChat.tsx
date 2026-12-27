@@ -974,7 +974,7 @@ function TabSessionChatBody({
   const composerUnavailableReason = remoteChat.sendUnavailableReason ?? ptyComposerPlaceholder ?? authBlockedSummary?.composerReason ?? (accessRecovery && composerError?.access?.kind === "signIn" ? "Sign in to send messages." : null);
   const recoveryActive = useContext(RecoveryContext)?.active ?? false;
   const composerDock = useMemo(() => closedChatReadOnly ? null : (
-      <ChatComposerSurface tab={tab} lock={tabLock} view={setupView} providerId={tabProvider ?? undefined} tabId={tabId} turnInProgress={turnInProgress}
+      <ChatComposerSurface tab={tab} lock={tabLock} view={setupView} providerId={tabProvider ?? undefined} tabId={tabId} turnInProgress={turnInProgress} active={isActive}
         above={(isWatcherTab && watcherSpec) || showChatComposer || recoveryActive ? undefined : <div className="ct-composer-status w-full">{composerStatus}</div>}>
         {remoteChatReconnecting && !remoteChat.state && <span className="sr-only" role="status" aria-live="polite">Reconnecting</span>}
         {isWatcherTab && watcherSpec ? (
