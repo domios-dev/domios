@@ -66,8 +66,8 @@ export function mergeJobs(filter: JobsFilter, crons: readonly CronJob[], sentine
       kind: "cron",
       cron,
       title: cron.role === "curator"
-        ? t("Curator rounds · {name}", { name: (cron.team_id && teamNames.get(cron.team_id)) || cron.curator_team_name || cron.curator_plan_name || cron.task })
-        : cron.name,
+        ? t("Curator · {name}", { name: (cron.team_id && teamNames.get(cron.team_id)) || cron.curator_team_name || cron.curator_plan_name || cron.task })
+        : cron.protected && cron.name === "mem-dreaming-auto" ? t("Tidy up memory") : cron.name,
       active: cron.enabled || isCronRunning(cron),
       state: cronStateCode(cron),
     })),

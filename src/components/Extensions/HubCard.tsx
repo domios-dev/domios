@@ -192,6 +192,7 @@ export function TeamMemberStack({
 }
 
 export function HubCard({
+  layout,
   title,
   description,
   icon,
@@ -214,6 +215,7 @@ export function HubCard({
   drag,
   dataAttributes,
 }: {
+  layout?: "plugin-row";
   title: string;
   description: string;
   icon?: ReactNode;
@@ -277,7 +279,7 @@ export function HubCard({
       aria-describedby={drag?.attributes["aria-describedby"]}
       data-dnd-id={drag?.id}
       data-card-dragging={drag?.isDragging || undefined}
-      className={`store-card${selected ? " is-selected" : ""}${drag ? ` ${drag.className}` : ""}`}
+      className={`store-card${layout === "plugin-row" ? " is-plugin-row" : ""}${selected ? " is-selected" : ""}${drag ? ` ${drag.className}` : ""}`}
       onClick={handleClick}
       onMouseDown={drag?.onMouseDown}
       onTouchStart={drag?.onTouchStart}
@@ -354,133 +356,6 @@ export function HubCard({
         )}
       </div>
     </div>
-  );
-}
-
-export function HubFeaturedCard({
-  title,
-  description,
-  adds,
-  icon,
-  iconAccent,
-  meta,
-  action,
-  selected = false,
-  onSelect,
-  dataAttributes,
-}: {
-  title: string;
-  description: string;
-  adds?: string | null;
-  icon?: ReactNode;
-  iconAccent?: string | null;
-  meta: ReactNode;
-  action?: CardAction | null;
-  selected?: boolean;
-  onSelect: () => void;
-  dataAttributes?: Record<string, string | undefined>;
-}) {
-  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.code === "Enter" || event.code === "Space") {
-      event.preventDefault();
-      onSelect();
-    }
-  };
-
-  const handleActionClick = (event: MouseEvent<HTMLButtonElement>) => {
-    event.stopPropagation();
-    action?.onClick();
-  };
-
-  return (
-    <div
-      role="button"
-      tabIndex={0}
-      aria-pressed={selected}
-      className={`store-card is-featured${selected ? " is-selected" : ""}`}
-      onClick={onSelect}
-      onKeyDown={handleKeyDown}
-      {...dataAttributes}
-    >
-      <div className="store-featured-top">
-        <div
-          className={`store-icon-56${iconAccent ? " has-accent" : ""}`}
-          style={iconTileStyle(iconAccent)}
-          aria-hidden="true"
-        >
-          {icon ?? monogramFor(title)}
-        </div>
-        <div className="store-featured-body">
-          <div className="store-card-title" title={title}>
-            {title}
-          </div>
-          <p className="store-featured-val">{description}</p>
-          {adds && <p className="store-featured-adds">{adds}</p>}
-        </div>
-      </div>
-
-      <div className="store-card-r3">
-        <span className="store-meta-line">{meta}</span>
-        {action && (
-          <button
-            type="button"
-            className="store-btn-sec"
-            data-testid={action.testId}
-            data-plugin-id={action.pluginId}
-            disabled={action.disabled}
-            title={action.title}
-            onClick={handleActionClick}
-          >
-            {action.label}
-          </button>
-        )}
-      </div>
-    </div>
-  );
-}
-
-export function HubAgentTile({
-  title,
-  icon,
-  iconAccent,
-  needsSetup = false,
-  selected = false,
-  onSelect,
-  dataAttributes,
-}: {
-  title: string;
-  icon?: ReactNode;
-  iconAccent?: string | null;
-  needsSetup?: boolean;
-  selected?: boolean;
-  onSelect: () => void;
-  dataAttributes?: Record<string, string | undefined>;
-}) {
-  return (
-    <button
-      type="button"
-      aria-pressed={selected}
-      className={`store-agent-tile${selected ? " is-selected" : ""}`}
-      onClick={onSelect}
-      {...dataAttributes}
-    >
-      <span
-        className={`store-agent-tile-icon${iconAccent ? " has-accent" : ""}`}
-        style={iconTileStyle(iconAccent)}
-        aria-hidden="true"
-      >
-        {icon ?? monogramFor(title)}
-      </span>
-      <span className="store-agent-tile-name" title={title}>
-        {title}
-      </span>
-      {needsSetup && (
-        <span className="store-agent-tile-status" role="status">
-          <span className="store-status-dot is-warn" aria-hidden="true" />
-          <span>needs setup</span>
-        </span>
-      )}
-    </button>
   );
 }
 

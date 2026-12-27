@@ -31,9 +31,7 @@ import { capabilityLabel, pluginCapabilityLabel } from "./CapabilityChip";
 import { ChatPreprocessorPresetManager } from "./ChatPreprocessorPresetManager";
 import { ConfigureWithAiButton } from "./ConfigureWithAiButton";
 import {
-  HubAgentTile,
   HubCard,
-  HubFeaturedCard,
   HubSystemRow,
   StatusInline,
   type CardAction,
@@ -59,7 +57,6 @@ import {
   groupPluginsByCapability,
   isOfficialPlugin,
   partitionPluginsForAll,
-  pluginAddsSummary,
   pluginBrandAccent,
   pluginDescription,
   pluginOverviewDescription,
@@ -386,6 +383,7 @@ export function StorePluginsTab({
     const st = pluginCardStatus(entry, pluginNeedsSetup(entry), activity);
     return (
       <HubCard
+        layout="plugin-row"
         key={entry.id}
         title={entry.displayName}
         description={pluginDescription(entry)}
@@ -409,7 +407,6 @@ export function StorePluginsTab({
           "data-plugin-load-error": entry.loadError ? "true" : "false",
           ...extraAttrs,
         }}
-        meta={<PluginMeta entry={entry} updateAvailable={updatable} />}
         action={cardActionFor(entry)}
       />
     );
@@ -431,7 +428,7 @@ export function StorePluginsTab({
           </p>
         )
       ) : (
-        <div className="store-card-grid">
+        <div className="store-plugin-list">
           {visibleChannels.map((channel) => {
             const count = channelPluginCounts.get(channel.name) ?? 0;
             const official = channel.system === true || PROTECTED_CHANNELS.has(channel.name);
@@ -774,7 +771,7 @@ export function StorePluginsTab({
                   <span className="store-sec-count">· {partition.needsAttention.length}</span>
                 </h3>
               </div>
-              <div className="store-card-grid">
+              <div className="store-plugin-list">
                 {partition.needsAttention.map((entry) =>
                   renderPluginCard(entry, { "data-attention": "true" }),
                 )}
@@ -787,29 +784,8 @@ export function StorePluginsTab({
               <div className={nextSectionHeadClass()}>
                 <h3 className="store-sec-title">Featured</h3>
               </div>
-              <div className="store-featured-grid">
-                {partition.featured.map((entry) => (
-                  <HubFeaturedCard
-                    key={entry.id}
-                    title={entry.displayName}
-                    description={pluginDescription(entry)}
-                    adds={pluginAddsSummary(entry)}
-                    icon={<PluginIcon plugin={iconOf(entry)} size={28} />}
-                    iconAccent={pluginBrandAccent(entry)}
-                    selected={selectedId === entry.id}
-                    onSelect={() => onSelectId(selectedId === entry.id ? null : entry.id)}
-                    dataAttributes={{
-                      "data-testid": "extensions-plugin-row",
-                      "data-plugin-id": entry.id,
-                      "data-plugin-installed": "false",
-                      "data-plugin-update-available": "false",
-                      "data-channel-name": entry.channel ?? undefined,
-                      "data-featured": "true",
-                    }}
-                    meta={<PluginMeta entry={entry} updateAvailable={false} />}
-                    action={cardActionFor(entry)}
-                  />
-                ))}
+              <div className="store-plugin-list">
+                {partition.featured.map(entry => renderPluginCard(entry, { "data-featured": "true" }))}
               </div>
             </section>
           )}
@@ -819,25 +795,8 @@ export function StorePluginsTab({
               <div className={nextSectionHeadClass()}>
                 <h3 className="store-sec-title">Agents</h3>
               </div>
-              <div className="store-agent-strip" role="list" aria-label="Agent harnesses">
-                {partition.agents.map((entry) => (
-                  <HubAgentTile
-                    key={entry.id}
-                    title={entry.displayName}
-                    icon={<PluginIcon plugin={iconOf(entry)} size={28} />}
-                    iconAccent={pluginBrandAccent(entry)}
-                    needsSetup={pluginNeedsSetup(entry)}
-                    selected={selectedId === entry.id}
-                    onSelect={() => onSelectId(selectedId === entry.id ? null : entry.id)}
-                    dataAttributes={{
-                      "data-testid": "extensions-plugin-row",
-                      "data-plugin-id": entry.id,
-                      "data-plugin-installed": entry.installed ? "true" : "false",
-                      "data-channel-name": entry.channel ?? undefined,
-                      "data-agent-tile": "true",
-                    }}
-                  />
-                ))}
+              <div className="store-plugin-list" role="list" aria-label="Agent harnesses">
+                {partition.agents.map(entry => renderPluginCard(entry, { "data-agent-tile": "true" }))}
               </div>
             </section>
           )}
@@ -850,7 +809,7 @@ export function StorePluginsTab({
                   <span className="store-sec-count">· {group.entries.length}</span>
                 </h3>
               </div>
-              <div className="store-card-grid">
+              <div className="store-plugin-list">
                 {group.entries.map((entry) => renderPluginCard(entry))}
               </div>
             </section>
@@ -912,7 +871,7 @@ export function StorePluginsTab({
                 <span className="store-sec-count">· {group.entries.length}</span>
               </h3>
             </div>
-            <div className="store-card-grid">
+            <div className="store-plugin-list">
               {group.entries.map((entry) => renderPluginCard(entry))}
             </div>
           </section>

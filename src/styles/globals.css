@@ -3040,9 +3040,6 @@ button {
   width: calc(100% + var(--team-controls-width) + var(--team-controls-gap));
 }
 
-.sidebar-team-status-fit[data-compact] .ct-plan-status-breakdown-label {
-  display: none;
-}
 
 @media (prefers-reduced-motion: reduce) {
   .sidebar-team-readout .ct-plan-status-breakdown-item,
