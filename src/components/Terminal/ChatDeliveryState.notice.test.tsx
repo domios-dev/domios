@@ -248,6 +248,13 @@ test("held inbound tab card shows delivery status and waiting copy until deliver
   assert.ok(host.textContent?.includes("Waiting. Send a message or press Restart to start the agent."), "waiting copy must be visible while collapsed");
 
   await act(async () => root.render(
+    <MessageBubble message={inboundMsg} origin={{ kind: "tab", title: "Peer", tabIdShort: "peer0001" }} queued
+      noticeStatus={<ChatDeliveryState inline state="queued" pendingReason="stopped_by_person" systemSend />} />,
+  ));
+  assert.ok(host.querySelector('[role="status"][data-state="queued"]'), "resuming keeps a still-held card queued");
+  assert.ok(!host.textContent?.includes("Waiting. Send a message or press Restart to start the agent."), "a stale hold reason does not restore the stopped explanation");
+
+  await act(async () => root.render(
     <MessageBubble
       message={inboundMsg}
       origin={{ kind: "tab", title: "Peer", tabIdShort: "peer0001" }}
