@@ -219,3 +219,7 @@ export {
 } from "./chatRowUiState";
 export { observeElementVisibility } from "./motion/elementVisibilityObserver";
 export { MotionSpinner, type MotionSpinnerProps } from "./motion/MotionSpinner";
+
+export { CommunicationRow, CommunicationGroupName } from "./codeterm/CommunicationRow";
+export { communicationPreview, communicationNeedsAttention } from "./codeterm/communicationPreview";
+export { revealChatDisclosures } from "./revealChatDisclosures";

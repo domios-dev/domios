@@ -28,6 +28,7 @@ export function InboundMessageCard({ message, sender, model, channel = "tab", ex
   return (
     <InboundActivityCard
       message={message}
+      peerName={sender}
       testId="chat-inbound-message"
       title={t("Received from {communicationEndpo}", { communicationEndpo: formatCommunicationEndpoint(sender) })}
       askTitle={`Received from ${formatCommunicationEndpoint(sender)}`}
@@ -43,7 +44,7 @@ export function InboundMessageCard({ message, sender, model, channel = "tab", ex
       focusTabName={sender}
       disclosureToggleLabel={{ expanded: "Collapse message", collapsed: "Expand message" }}
     >
-      <CompactMessageContent segments={message.segments} text={decodeCliMessageText(message.content)} fontScale={fontScale} onOpenPlan={onOpenPlan} resolvePlanRef={resolvePlanRef} />
+      <CompactMessageContent segments={message.segments} text={decodeCliMessageText(message.content)} fontScale={fontScale} onOpenPlan={onOpenPlan} resolvePlanRef={resolvePlanRef} collapseAfter={Number.POSITIVE_INFINITY} />
     </InboundActivityCard>
   );
 }

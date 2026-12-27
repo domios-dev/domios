@@ -231,17 +231,14 @@ describe("sub-agent activity card", () => {
     const cards = all(view, "chat-agent-activity");
     expect(cards).toHaveLength(1);
     const [card] = cards;
-    const toggle = card.querySelector<HTMLButtonElement>("button[aria-expanded]");
+    const toggle = card.querySelector<HTMLButtonElement>("summary[aria-expanded]");
     const region = card.querySelector<HTMLElement>('[role="region"]');
-    expect(toggle?.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle?.getAttribute("aria-expanded")).toBe("true");
     expect(toggle?.getAttribute("aria-controls")).toBe(region?.id);
-    expect(region?.hasAttribute("hidden")).toBe(true);
-    expect(all(card, "chat-agent-row")).toHaveLength(0);
+    expect(all(card, "chat-agent-row")).toHaveLength(2);
     expect(card.querySelector('[data-testid="chat-agent-counts"]')?.textContent).toBe("2 agents · 2 messages");
-
     await click(toggle);
     expect(toggle?.getAttribute("aria-expanded")).toBe("true");
-    expect(region?.hasAttribute("hidden")).toBe(false);
     const rows = all(card, "chat-agent-row");
     expect(rows.map((row) => row.querySelector('[data-testid="chat-agent-name"]')?.textContent)).toEqual(["worker_a", "probe"]);
     expect(rows.map((row) => row.querySelector('[data-testid="chat-agent-path"]')?.textContent)).toEqual(["/root/worker_a", "/root/worker_a/probe"]);
@@ -264,7 +261,7 @@ describe("sub-agent activity card", () => {
       agent("m-5", { messageFrom: " ", messageTo: "/root/x" }),
     ]);
     const [card] = all(view, "chat-agent-activity");
-    await click(card.querySelector("button[aria-expanded]"));
+    await click(card.querySelector("summary[aria-expanded]"));
     expect(all(card, "chat-agent-row").map((row) => row.dataset.agentState)).toEqual(["unknown"]);
     expect(all(card, "chat-agent-message")).toHaveLength(0);
     expect(card.querySelector('[data-testid="chat-agent-counts"]')?.textContent).toBe("1 agent");
@@ -282,7 +279,7 @@ describe("sub-agent activity card", () => {
     ]);
     const cards = all(view, "chat-agent-activity");
     expect(cards).toHaveLength(2);
-    for (const card of cards) await click(card.querySelector("button[aria-expanded]"));
+    for (const card of cards) await click(card.querySelector("summary[aria-expanded]"));
     expect(cards.map((card) => all(card, "chat-agent-name").map((name) => name.textContent))).toEqual([
       ["mine", "01a05d8b-6c0a-76b1-8921-b8a95660b790"], ["theirs"],
     ]);

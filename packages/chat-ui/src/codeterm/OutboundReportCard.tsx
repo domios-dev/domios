@@ -33,6 +33,7 @@ export interface OutboundReportDescriptor {
 
 interface Props {
   report: OutboundReportDescriptor;
+  timestamp?: string;
   onFocusTab?: () => void;
   onOpenPlan?: OpenPlan;
   resolvePlanRef?: (planId: string, focusId?: string, focusKind?: "plan" | "task" | "section") => ResolvedChatPlanRef | null;
@@ -40,7 +41,7 @@ interface Props {
   defaultExpanded?: boolean;
 }
 
-export function OutboundReportCard({ report, onFocusTab, onOpenPlan, resolvePlanRef, fontScale, defaultExpanded = false }: Props) {
+export function OutboundReportCard({ report, timestamp, onFocusTab, onOpenPlan, resolvePlanRef, fontScale, defaultExpanded = false }: Props) {
   const [expanded, setExpanded] = usePersistedRowUiState<boolean>(
     `outboundReport:${report.reportId}`,
     defaultExpanded,
@@ -66,7 +67,10 @@ export function OutboundReportCard({ report, onFocusTab, onOpenPlan, resolvePlan
   return (
     <InboundActivityCard
       testId="chat-outbound-report"
-      message={{ id: `report-${report.reportId}`, type: "user", content: body }}
+      message={{ id: `report-${report.reportId}`, type: "user", content: rawBody, timestamp }}
+      peerName={recipient}
+      outgoing
+      attention={outcome?.reportOutcome === "block_proposed"}
       status={failed ? "error" : "success"}
       expanded={expanded}
       onToggle={() => setExpanded((previous) => !previous)}
