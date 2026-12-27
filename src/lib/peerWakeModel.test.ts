@@ -95,30 +95,41 @@ it("staggered wake opens 2 rails at a time with visible peer first, skips health
   expect(clock.pending()).toBe(0);
 });
 
-it("coalesced wake joins simultaneous and overlapping wake triggers into one refresh", async () => {
+it("coalesced wake joins simultaneous bursts into one refresh and runs one trailing refresh for mid-flight authoritative events", async () => {
   const state = { runs: 0, release: null as (() => void) | null };
   const wake = createCoalescedWake(async () => {
     state.runs += 1;
     await new Promise<void>(resolve => { state.release = resolve; });
   });
 
+  // Same-tick burst (including authoritative mesh-state-changed before run() starts) -> exactly 1 run.
   const p1 = wake.trigger();
   const p2 = wake.trigger();
-  const p3 = wake.trigger();
+  const p3 = wake.triggerAuthoritative();
   expect(p1).toBe(p2);
   expect(p2).toBe(p3);
   await Promise.resolve();
   expect(state.runs).toBe(1);
   expect(wake.isRunning()).toBe(true);
 
+  // Live mesh-state-changed events arriving AFTER run() started coalesce into 1 trailing rerun.
+  void wake.triggerAuthoritative();
+  void wake.triggerAuthoritative();
+  state.release?.();
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(state.runs).toBe(2);
+  expect(wake.isRunning()).toBe(true);
+
   state.release?.();
   await p1;
+  expect(state.runs).toBe(2);
   expect(wake.isRunning()).toBe(false);
 
   // Next wake after completion starts a fresh run.
   const p4 = wake.trigger();
   await Promise.resolve();
-  expect(state.runs).toBe(2);
+  expect(state.runs).toBe(3);
   state.release?.();
   await p4;
 });

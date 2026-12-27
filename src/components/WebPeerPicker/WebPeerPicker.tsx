@@ -128,8 +128,7 @@ export function WebPeerPicker({ compact = false }: { compact?: boolean }) {
     const stopResync = onResync(onWake);
     void refresh();
     void listen("mesh-state-changed", () => {
-      if (coalescedWake.isRunning()) return;
-      void refresh();
+      void coalescedWake.triggerAuthoritative();
     }).then((registered) => {
       if (active) {
         unlisten = registered;

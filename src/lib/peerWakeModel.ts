@@ -149,23 +149,52 @@ export function createStaggeredPeerWake(options: StaggeredPeerWakeOptions): Stag
 }
 
 export interface CoalescedWake {
+  /** Joins simultaneous or in-flight wake signals into one refresh. */
   trigger(): Promise<void>;
+  /** Joins a queued pre-start burst, or schedules one trailing refresh if a fetch is already in flight. */
+  triggerAuthoritative(): Promise<void>;
   isRunning(): boolean;
 }
 
-/** Joins simultaneous or overlapping wake triggers into one roster refresh at a time. */
+/** Joins simultaneous or overlapping wake triggers into one roster refresh, never dropping live changes mid-flight. */
 export function createCoalescedWake(run: () => Promise<void> | void): CoalescedWake {
   let inFlight: Promise<void> | null = null;
+  let started = false;
+  let dirty = false;
+
+  const launch = (): Promise<void> => {
+    if (inFlight) return inFlight;
+    started = false;
+    dirty = false;
+    const current = Promise.resolve()
+      .then(async () => {
+        do {
+          dirty = false;
+          started = true;
+          await run();
+        } while (dirty);
+      })
+      .finally(() => {
+        if (inFlight === current) {
+          inFlight = null;
+          started = false;
+          dirty = false;
+        }
+      });
+    inFlight = current;
+    return current;
+  };
+
   return {
     trigger() {
-      if (inFlight) return inFlight;
-      const current = Promise.resolve()
-        .then(() => run())
-        .finally(() => {
-          if (inFlight === current) inFlight = null;
-        });
-      inFlight = current;
-      return current;
+      return launch();
+    },
+    triggerAuthoritative() {
+      if (inFlight && started) {
+        dirty = true;
+        return inFlight;
+      }
+      return launch();
     },
     isRunning: () => inFlight !== null,
   };

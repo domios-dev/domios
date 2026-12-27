@@ -139,7 +139,7 @@ async function mountProvider(options: {
   refuseInitialOrdinary?: boolean;
   storageUnavailableInitialMux?: boolean;
   pairedPeerCount?: number;
-  roster?: () => MeshPeersResponse["paired"];
+  roster?: () => MeshPeersResponse["paired"] | Promise<MeshPeersResponse["paired"]>;
   installations?: () => MeshPeersResponse["installations"];
   pairedCacheAccount?: string | null;
   peerMux?: (peerId: string, signal?: AbortSignal) => Promise<MultiplexerState>;
@@ -197,8 +197,11 @@ async function mountProvider(options: {
       return { orchestrator_tab_id: "new-lead", planner_tab_id: "new-planner" } as T;
     }
     if (cmd === "mesh_list_peers" && (options.roster || options.pairedPeerCount !== undefined)) {
+      const paired = options.roster
+        ? await options.roster()
+        : Array.from({ length: options.pairedPeerCount ?? 0 }, () => onlinePeer);
       const response: MeshPeersResponse = {
-        paired: options.roster?.() ?? Array.from({ length: options.pairedPeerCount ?? 0 }, () => onlinePeer),
+        paired,
         installations: options.installations?.(),
         local_instance_name: "Local",
       };
@@ -1020,6 +1023,56 @@ test("phone wake via PEER_WAKE_EVENT, EVENT_STREAM_READY, and onResync staggers 
     assert(browseNames() === "AfterWake", "PEER_WAKE_EVENT refreshes workspaces without reload");
   } finally {
     await harness.act(async () => setWorkspaceBrowseTarget(null));
+    await harness.unmount();
+  }
+});
+
+test("live mesh-state-changed arriving during an in-flight wake refresh triggers one trailing roster read", async () => {
+  const peer = { ...onlinePeer, instance_id: "midflight-peer", instance_name: "ROG", relay_protocol_version: RELAY_PROTOCOL_VERSION };
+  const state = {
+    online: true,
+    hold: null as Deferred<MeshPeersResponse["paired"]> | null,
+    reads: 0,
+  };
+  const { PEER_WAKE_EVENT } = await import("../../lib/peerWakeModel");
+  const harness = await mountProvider({
+    roster: () => {
+      state.reads += 1;
+      if (state.hold) {
+        const pending = state.hold;
+        state.hold = null;
+        return pending.promise;
+      }
+      return [{ ...peer, online: state.online }];
+    },
+    peerMux: async id => peerSnapshot(id, "Project"),
+    peerTabs: id => ({ peer_id: id, peer_name: "ROG", tabs: [peerMain(id)] }),
+  });
+  const availability = () => harness.inventory.generals[0]?.availability;
+  const reads = () => state.reads;
+  try {
+    assert(availability() === "online", "peer starts online");
+    const slowWake = deferred<MeshPeersResponse["paired"]>();
+    state.hold = slowWake;
+    const before = reads();
+
+    // Wake starts slow GET /api/mesh/peers (snapshot S0 has ROG online).
+    await harness.act(async () => { window.dispatchEvent(new Event(PEER_WAKE_EVENT)); });
+    assert(reads() - before === 1, "wake starts one in-flight roster read");
+
+    // While S0 is still in flight, ROG flips offline and emits live mesh-state-changed twice.
+    state.online = false;
+    await harness.act(async () => {
+      harness.emit("mesh-state-changed");
+      harness.emit("mesh-state-changed");
+    });
+    assert(reads() - before === 1, "mid-flight events wait for active read instead of racing it");
+
+    // S0 arrives with stale online:true; coalesced wake immediately runs exactly one trailing read for S1.
+    await harness.act(async () => slowWake.resolve([{ ...peer, online: true }]));
+    assert(reads() - before === 2, `mid-flight live events coalesce into one trailing read (got ${reads() - before})`);
+    assert(availability() === "offline", "trailing read reflects ROG offline instead of staying stuck online");
+  } finally {
     await harness.unmount();
   }
 });

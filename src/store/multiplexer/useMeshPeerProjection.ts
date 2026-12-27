@@ -138,8 +138,7 @@ export function useMeshPeerProjection(
     const coalescedWake = createCoalescedWake(refreshPeers);
     const coalescedAccountWake = createCoalescedWake(refreshAccountNames);
     const onMeshStateChanged = () => {
-      if (coalescedWake.isRunning()) return;
-      void refreshPeers();
+      void coalescedWake.triggerAuthoritative();
     };
     const onStreamWake = () => {
       void coalescedWake.trigger();
