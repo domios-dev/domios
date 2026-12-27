@@ -624,6 +624,11 @@ mod tests {
             tab.agent_type = Some(provider.clone());
             tab.agent_session_id = Some(thread.clone());
             tab.session_binding_nonce = Some(nonce.clone());
+            tab.reported_session_binding_nonce = Some(nonce.clone());
+            tab.backing = crate::multiplexer::types::TabBacking::ChatBackend {
+                plugin_id: provider.clone(),
+                session_id: thread.clone(),
+            };
         }
         let fixture = ServiceFixture::new(mux);
         fixture
