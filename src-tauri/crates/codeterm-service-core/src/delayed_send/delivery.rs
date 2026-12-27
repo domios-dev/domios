@@ -1,11 +1,14 @@
 use super::DelayedMessage;
-use crate::multiplexer::types::Tab;
+use crate::multiplexer::types::{Tab, TabBacking};
 use crate::service::ServiceState;
 use codeterm_types::pty::BootStage;
 use std::time::Duration;
 
 fn recipient_ready(tab: &Tab, live_pty: Option<&str>) -> bool {
-    if tab.agent_type.is_some() {
+    if matches!(&tab.backing, TabBacking::ChatBackend { .. }) {
+        // The gateway starts lazy chat runtimes; waiting here would prevent that start.
+        true
+    } else if tab.agent_type.is_some() {
         tab.boot_stage == Some(BootStage::AgentReady)
     } else {
         tab.pty_id
