@@ -769,17 +769,22 @@ pub(super) fn begin_digest_for_mode(
             }
             break;
         };
-        if !foldable(&next, &text) || bytes + text.len() > max_digest_bytes {
+        if !foldable(&next, &text) {
             if resume_held {
                 return None;
             }
             break;
         }
+        if bytes + text.len() > max_digest_bytes {
+            break;
+        }
         trial.push((next.clone(), text.clone()));
-        if digest_frame(&trial).to_message().len() > max_digest_bytes {
-            if resume_held {
-                return None;
-            }
+        let frame = digest_frame(&trial);
+        if frame.to_message().len() > max_digest_bytes
+            || resume_held
+                && !super::transport::runtime_input(&AgentInput::Framed(frame))
+                    .is_ok_and(|input| super::transport::serialized_input_fits(svc, &input))
+        {
             break;
         }
         bytes += text.len();
