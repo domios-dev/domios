@@ -360,6 +360,7 @@
   min-width: 0;
   position: relative;
   width: 100%;
+  font-family: var(--ct-font-ui);
 }
 
 .ct-reply-quote::before {
@@ -381,7 +382,7 @@
   flex: 1;
   gap: 7px;
   min-width: 0;
-  padding: 3px 8px 3px 11px;
+  padding: 6px 12px;
   text-align: left;
 }
 
@@ -395,19 +396,23 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
+  max-width: 100%;
 }
 
 .ct-reply-quote__label {
   color: var(--ct-fg, #c9d1d9);
   font-size: 12px;
   font-weight: 550;
-  line-height: 16px;
+  line-height: 18px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .ct-reply-quote__excerpt {
   color: var(--ct-muted-fg, #8b949e);
   font-size: 12px;
-  line-height: 16px;
+  line-height: 18px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -457,10 +462,6 @@
 
 .ct-reply-quote[data-variant="sent"] button.ct-reply-quote__body:hover {
   background: color-mix(in srgb, var(--ct-bg, #0d1117) 50%, transparent);
-}
-
-.ct-reply-quote[data-variant="sent"] .ct-reply-quote__excerpt {
-  color: color-mix(in srgb, var(--ct-fg, #c9d1d9) 62%, transparent);
 }
 
 @media (max-width: 480px) {

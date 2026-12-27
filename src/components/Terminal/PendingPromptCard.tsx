@@ -4,6 +4,7 @@ import type { PendingPrompt, PromptSection } from "../../lib/types";
 import { isFreeTextPromptOption } from "../../lib/promptAnswers";
 import { promptQuestionParts } from "../../lib/promptQuestion";
 import { encodePromptSelection } from "../../lib/promptSelection";
+import { t } from "../../i18n";
 
 const WIZARD_SUBMIT_VALUE = "9000";
 
@@ -59,12 +60,13 @@ function PromptCard({
   };
 
   return (
-    <div className="mb-2" role="group" aria-label={pendingPrompt.question} data-testid="tab-pending-prompt">
+    <div className="ct-question mb-2" role="group" aria-label={pendingPrompt.question} data-testid="tab-pending-prompt">
       <div className="py-2">
+        <div className="ct-question__label mb-2"><span aria-hidden="true" />{t("Question for you")}</div>
         {isWizard && <Stepper sections={sections} />}
 
         <p
-          className="text-sm font-medium leading-snug break-words"
+          className="ct-question__prompt"
           style={{ color: "var(--ct-fg)" }}
           data-testid="tab-pending-prompt-question"
         >
@@ -86,7 +88,7 @@ function PromptCard({
           </p>
         )}
 
-        <div className="mt-2 flex flex-wrap gap-1.5">
+        <div className="ct-question__options mt-2">
           {pendingPrompt.options.map((opt, idx) => {
             const checked = selected.has(opt.value);
             const keyLabel = /^\d+$/.test(opt.value) ? opt.value : String(idx + 1);
@@ -113,23 +115,15 @@ function PromptCard({
                 aria-expanded={freeText ? false : undefined}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => (freeText ? setEditingValue(opt.value) : handleOption(opt.value))}
-                className="ct-bar-pill inline-flex items-center gap-2 text-left"
-                style={{
-                  background: checked
-                    ? "color-mix(in srgb, var(--ct-accent) 16%, var(--ct-surface))"
-                    : "var(--ct-surface)",
-                  borderColor: checked
-                    ? "color-mix(in srgb, var(--ct-accent) 55%, transparent)"
-                    : "color-mix(in srgb, var(--ct-border) 60%, transparent)",
-                  color: "var(--ct-fg)",
-                }}
+                className="ct-question__option inline-flex items-center gap-2"
+                data-selected={checked || undefined}
               >
                 {multiSelect ? (
                   <CheckBox checked={checked} />
                 ) : freeText ? (
                   <PencilCap />
                 ) : null}
-                <span className="min-w-0 flex-1 truncate">{opt.label}</span>
+                <span className="min-w-0 flex-1 whitespace-pre-wrap break-words">{opt.label}</span>
                 {freeText && (
                   <span className="text-xs" style={{ color: "var(--ct-muted-fg)" }}>
                     type your own

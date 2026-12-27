@@ -1,5 +1,12 @@
 {
   "strings": {
+    "Question for you": "Вопрос к вам",
+    "Choose one or more options": "Выберите один или несколько вариантов",
+    "Choose an option or type an answer": "Выберите вариант или введите ответ",
+    "Agents' work": "Работа агентов",
+    "File change": "Изменения файла",
+    "Fetch": "Загрузка",
+    "Web search": "Поиск в интернете",
     "The workspace closes.": "Рабочее пространство закроется.",
     "1 agent moves back to {team}.": "1 агент вернётся в {team}.",
     "{count} agents move back to {team}.": "Агенты ({count}) вернутся в {team}.",

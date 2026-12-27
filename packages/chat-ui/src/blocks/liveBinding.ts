@@ -6,6 +6,10 @@ export function ChatBlockActivityProvider({ active, children }: { active: boolea
   return createElement(LiveBindingActivity.Provider, { value: active }, children);
 }
 
+export function useChatBlockActivity() {
+  return useContext(LiveBindingActivity);
+}
+
 /** Read-only view of host state a block renders from; `read` must return a stable value until the state changes. */
 export interface LiveBindingSource<T> {
   subscribe(listener: () => void): () => void;

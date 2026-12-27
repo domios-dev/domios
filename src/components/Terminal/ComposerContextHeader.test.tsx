@@ -4,6 +4,7 @@ import { orchestrationTestClient } from "../../lib/transport/orchestration.testd
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { act } from "react";
+import { ChatBlockActivityProvider } from "../../../packages/chat-ui/src/blocks/liveBinding";
 import { createRoot } from "react-dom/client";
 import { Window } from "happy-dom";
 import type { CronJob, ProviderDescriptor } from "../../lib/types";
@@ -288,6 +289,32 @@ async function main() {
     }
     goalReads.length = 0;
   }
+
+  await act(async () => { root.render(null); });
+  const renderActiveGoal = (active: boolean) => root.render(
+    <ChatBlockActivityProvider active={active}><MuxStateStoreContext.Provider value={store}>
+      <ComposerContextHeader tabId="tab-a" workspaceId="workspace-a" delayed={[]} adapter={adapter}
+        sessionIntent={{ goal: "Goal retained across chat switches" }}
+        onEditDelayed={() => undefined} onDeleteDelayed={() => undefined} onScheduleDelayed={() => undefined} />
+    </MuxStateStoreContext.Provider></ChatBlockActivityProvider>,
+  );
+  await act(async () => { renderActiveGoal(true); });
+  const goalFold = host.querySelector<HTMLButtonElement>('button[aria-controls]');
+  if (goalFold) await act(async () => { goalFold.click(); });
+  await act(async () => { host.querySelector<HTMLButtonElement>('button[aria-label="Session goal"]')!.click(); });
+  assert.ok(host.querySelector('[role="dialog"][aria-label="Session goal"]'));
+  await act(async () => { renderActiveGoal(false); });
+  const otherChatControl = document.createElement("button");
+  document.body.append(otherChatControl);
+  otherChatControl.focus();
+  await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { code: "Escape", bubbles: true })); });
+  assert.equal(document.activeElement, otherChatControl, "an inactive goal listener cannot focus its hidden trigger");
+  await act(async () => { renderActiveGoal(true); });
+  assert.ok(host.querySelector('[role="dialog"][aria-label="Session goal"]'), "Escape in another chat leaves the stored goal panel open");
+  await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { code: "Escape", bubbles: true })); });
+  assert.equal(host.querySelector('[role="dialog"][aria-label="Session goal"]'), null, "active goal Escape resumes");
+  assert.equal(document.activeElement, host.querySelector('button[aria-label="Session goal"]'));
+  otherChatControl.remove();
 
   failGoalRead = true;
   await act(async () => { root.render(null); });

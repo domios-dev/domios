@@ -608,6 +608,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
           <ReplyQuote
             label={reply.label ?? t("Quote")}
             excerpt={reply.excerpt ?? ""}
+            reference={quotedId}
             onOpen={onJumpToMessage && quotedId ? () => onJumpToMessage(quotedId) : undefined}
           />
         )}

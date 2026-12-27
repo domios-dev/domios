@@ -46,7 +46,7 @@ const cases: Array<[string, () => Promise<void>]> = [
     const host = await renderMessages([
       call("timed-failure", { toolId: "call-tool", toolStatus: "failed", toolStartedAtMs: 1000, toolCompletedAtMs: 3000, toolError: true }),
       result("timed-failure-result", { toolDurationMs: 2800, toolError: true }),
-    ]);
+    ], true);
     expect(host.querySelector('[role="timer"]')?.textContent).toBe("failed");
     expect(host.querySelectorAll('[data-testid="toolcard-duration"]')).toHaveLength(1);
     expect(host.querySelector('[data-testid="toolcard-duration"]')?.textContent).toBe("2.8s");
@@ -60,7 +60,7 @@ const cases: Array<[string, () => Promise<void>]> = [
         toolExitCode: 0,
         toolDurationMs: 1250,
       }),
-    ]);
+    ], true);
     if (host.querySelector('[data-testid="toolcard-exit-code"]')?.textContent !== "exit 0") throw new Error("Claude exit fact was not rendered");
     if (host.querySelector('[data-testid="toolcard-duration"]')?.textContent !== "1.3s") throw new Error("Claude duration fact was not rendered");
     if (host.querySelector('[data-tool-status="error"]')) throw new Error("successful Claude outcome was marked as an error");
@@ -69,7 +69,7 @@ const cases: Array<[string, () => Promise<void>]> = [
     const host = await renderMessages([
       call("claude-failed", { toolId: "call-tool" }),
       result("claude-failed-result", { toolExitCode: 7 }),
-    ]);
+    ], true);
     if (!host.querySelector('[data-tool-status="error"]')) throw new Error("nonzero exit did not mark the command error");
     if (!host.querySelector('[data-testid="toolcard-exit-code"]')?.textContent?.includes("exit 7")) throw new Error("nonzero exit fact was not rendered");
   }],
@@ -146,8 +146,13 @@ const cases: Array<[string, () => Promise<void>]> = [
     const item = reduceToolEvents(messages)[0];
     if (!item || item.kind !== "tool" || !item.event.stream) throw new Error("expected an activity stream");
     const host = await render(<ToolCallBubble event={item.event} expanded onToggle={() => {}} />);
-    if (host.querySelectorAll('[data-testid="toolcard-outcome-facts"]').length !== 2) throw new Error("stream member facts were not presented");
-    if (!host.textContent?.includes("exit 0") || !host.textContent.includes("2.1s")) throw new Error("stream member facts changed presentation");
+    expect(host.querySelector('[data-testid="toolcard-exit-code"]')).toBeNull();
+    expect(host.querySelector('[data-testid="toolcard-duration"]')).toBeNull();
+    const buttons = host.querySelectorAll<HTMLButtonElement>('[data-testid="chat-tool-stream-action"]');
+    await act(async () => buttons[0].click());
+    expect(host.querySelector('[data-testid="toolcard-exit-code"]')?.textContent).toBe("exit 0");
+    await act(async () => buttons[1].click());
+    expect(host.querySelector('[data-testid="toolcard-duration"]')?.textContent).toBe("2.1s");
   }],
   ["missing and malformed facts stay absent on ordinary successful rows", async () => {
     const event = materializeToolEvent(call("ordinary", { toolId: "ordinary-tool", toolError: false }));

@@ -1,10 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { ChatDaySeparator } from "@codeterm/chat-ui";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ChevronRight } from "lucide-react";
 import type { NormalizedChatMessage } from "@codeterm/chat-core";
 import { deliveryPresentation, deliverySendForRow, waitsOnHost, type DeliverySend, type HostSendLedger } from "./chatDeliveryModel";
 import { t, tp } from "../../i18n";
 
-/** The tail of messages still waiting for the agent: the next one to go shows, the rest fold under "N more". */
 export interface ChatQueueHead {
   count: number;
   open: boolean;
@@ -58,32 +57,18 @@ function RollingCount({ value }: { value: number }) {
   return <span key={value} className="ct-chat-queue-count">{value}</span>;
 }
 
-/** The line over the queue; the same separator the transcript uses between days. */
-export function ChatQueueDivider({ count }: { count: number }) {
-  const label = count > 1 ? t("Queued · {count}", { count }) : t("Queued");
-  return (
-    <div data-testid="chat-queue-divider" className="ct-chat-queue-divider">
-      <ChatDaySeparator label={label}>
-        {t("Queued")}{count > 1 && <> · <RollingCount value={count} /></>}
-      </ChatDaySeparator>
-    </div>
-  );
+export function QueueLabel({ count }: { count: number }) {
+  return <><span className="ct-chat-queue-dot" aria-hidden="true" /><span>{t("Queued")} · <RollingCount value={count} /></span></>;
 }
 
-/** The quiet link at the bottom of the queue that opens or folds the rest. */
-export function ChatQueueMore({ hidden, open, onToggle }: { hidden: number; open: boolean; onToggle: () => void }) {
-  if (hidden < 1) return null;
-  return (
-    <button
-      type="button"
-      data-testid="chat-queue-more"
-      aria-expanded={open}
-      onClick={onToggle}
-      className="ct-chat-queue-more"
-    >
-      {open
-        ? tp("Fold {count} queued", "Fold {count} queued", hidden)
-        : tp("{count} more queued", "{count} more queued", hidden)}
-    </button>
-  );
+export function ChatQueueDivider({ count, open = false, onToggle, tray }: { count: number; open?: boolean; onToggle?: () => void; tray?: ReactNode }) {
+  const label = t("Queued · {count}", { count });
+  const foldLabel = open ? tp("Fold {count} queued", "Fold {count} queued", count - 1) : tp("{count} more queued", "{count} more queued", count - 1);
+  return <div data-testid="chat-queue-divider" className="ct-chat-queue-divider" role="group" aria-label={label}>
+    {tray ?? <span role="status" className="ct-chat-queue-toggle"><QueueLabel count={count} /></span>}
+    {count > 1 && onToggle && <button type="button" data-testid="chat-queue-toggle" className="ct-chat-queue-fold"
+      aria-label={foldLabel} aria-expanded={open} onClick={onToggle}>
+      <ChevronRight size={14} aria-hidden="true" className={open ? "rotate-90" : undefined} />
+    </button>}
+  </div>;
 }

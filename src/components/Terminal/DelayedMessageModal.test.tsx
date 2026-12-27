@@ -1,6 +1,7 @@
 // Run: node scripts/run-ts-unit-tests.mjs src/components/Terminal/DelayedMessageModal.test.tsx
 import assert from "node:assert/strict";
 import { act } from "react";
+import { ChatBlockActivityProvider } from "../../../packages/chat-ui/src/blocks/liveBinding";
 import { Window } from "happy-dom";
 import type { DelayedMessage } from "./delayedSend";
 import type { DelayedMessagePatch, DelayedModalTarget } from "./DelayedMessageModal";
@@ -21,9 +22,9 @@ async function main() {
   document.body.appendChild(host);
   const root = createRoot(host);
   const calls: { submit: DelayedMessagePatch[]; stash: string[]; deleted: number; sentNow: number; closed: number } = { submit: [], stash: [], deleted: 0, sentNow: 0, closed: 0 };
-  const render = (target: DelayedModalTarget, extra: { edit?: boolean } = {}) => act(async () => {
+  const render = (target: DelayedModalTarget, extra: { edit?: boolean; active?: boolean } = {}) => act(async () => {
     root.render(
-      <DelayedMessageModal
+      <ChatBlockActivityProvider active={extra.active ?? true}><DelayedMessageModal
         key={target.kind === "edit" ? target.message.id : "create"}
         target={target}
         busy={false}
@@ -32,7 +33,7 @@ async function main() {
         onStash={extra.edit ? undefined : (text) => calls.stash.push(text)}
         onDelete={extra.edit ? () => { calls.deleted += 1; } : undefined}
         onSendNow={extra.edit ? () => { calls.sentNow += 1; } : undefined}
-      />,
+      /></ChatBlockActivityProvider>,
     );
   });
   const dialog = () => document.querySelector<HTMLElement>('[data-testid="delayed-message-modal"]');
@@ -88,6 +89,16 @@ async function main() {
   assert.deepEqual(modes(), ["Every"], "a recurring message keeps its rhythm");
   assert.equal(button("Stash"), null, "editing offers no stash");
   await setValue(minutesField("Repeat every, minutes")!, "20");
+  await setValue(dialog()!.querySelector("textarea")!, "unsaved edited message");
+  const closedWhileEditing = calls.closed;
+  await render({ kind: "edit", message: recurring }, { edit: true, active: false });
+  assert.equal(dialog(), null, "switching chats removes the delayed editor portal");
+  await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
+  assert.equal(calls.closed, closedWhileEditing, "an inactive editor ignores the other chat's Escape");
+  await render({ kind: "edit", message: recurring }, { edit: true });
+  assert.equal(dialog()!.querySelector("textarea")?.value, "unsaved edited message", "returning keeps the edited draft");
+  assert.equal(minutesField("Repeat every, minutes")?.value, "20", "the unsaved recurrence interval survives switching");
+  assert.equal(document.activeElement, dialog()!.querySelector("textarea"), "the restored editor receives focus");
   await act(async () => { button("Save")!.click(); });
   assert.deepEqual(calls.submit[2].recurrence, { everyMs: 20 * 60_000, untilMs: 999, count: 4 }, "changing the interval keeps the series limits");
 
@@ -125,6 +136,15 @@ async function main() {
   }
   assert.ok(labels.includes("Close"));
   assert.equal(dialog()?.querySelector("textarea"), null, "a system heartbeat is not editable");
+  const closedBeforeSwitch = calls.closed;
+  await render({ kind: "edit", message: system }, { edit: true, active: false });
+  assert.equal(dialog(), null, "the heartbeat detail also leaves the other chat clear");
+  await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
+  assert.equal(calls.closed, closedBeforeSwitch, "an inactive heartbeat does not close on Escape");
+  await render({ kind: "edit", message: system }, { edit: true });
+  assert.ok(dialog(), "the heartbeat returns with its chat");
+  await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
+  assert.equal(calls.closed, closedBeforeSwitch + 1, "the heartbeat has exactly one active Escape listener");
   const closedBefore = calls.closed;
   await act(async () => { button("Close")!.click(); });
   assert.equal(calls.closed, closedBefore + 1);
@@ -138,6 +158,21 @@ async function main() {
     assert.ok(content.includes(fragment), "readable reminder text renders");
     assert.equal(dialog()?.textContent?.includes("codeterm-"), false, "no raw marker in the details");
   }
+
+  const { SystemHeartbeatDetail } = await import("./SystemHeartbeatDetail");
+  const directHeartbeat = (active: boolean) => <ChatBlockActivityProvider active={active}>
+    <SystemHeartbeatDetail message={system} busy={false} onClose={() => { calls.closed += 1; }} />
+  </ChatBlockActivityProvider>;
+  await act(async () => root.render(directHeartbeat(true)));
+  assert.ok(dialog(), "the composer header can open a heartbeat directly");
+  await act(async () => root.render(directHeartbeat(false)));
+  assert.equal(dialog(), null, "a directly opened heartbeat is hidden in an inactive chat");
+  const closedBeforeDirect = calls.closed;
+  await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
+  assert.equal(calls.closed, closedBeforeDirect);
+  await act(async () => root.render(directHeartbeat(true)));
+  await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
+  assert.equal(calls.closed, closedBeforeDirect + 1, "a directly opened heartbeat resumes Escape handling");
 
   await act(async () => { root.unmount(); });
   console.log("Delayed message modal passed");
