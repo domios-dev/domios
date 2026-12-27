@@ -415,7 +415,7 @@ fn retryable_or_foreign_turn_errors_do_not_clear_compaction_hold_while_matching_
 }
 
 #[test]
-fn compaction_deadline_notice_states_waiting_for_running_turn_when_active_turn_still_holds_queue() {
+fn compaction_hold_deadline_keeps_a_quiet_status_and_the_running_turn_still_holds_queue() {
     let caps = FixtureCapabilities {
         holds_busy_sends: true,
         tool_boundary: true,
@@ -453,8 +453,7 @@ fn compaction_deadline_notice_states_waiting_for_running_turn_when_active_turn_s
         UserDrain::Idle
     ));
 
-    // Wait via control_changes + dispatch_events (no sleeps) until the deadline clears compacting,
-    // posts its notice, and wakes the user-send owner, then drain that owner before teardown.
+    // Await hold expiry and dispatch acknowledgement without treating elapsed time as completion.
     crate::async_runtime::block_on(async {
         let mut changes = session.control_changes.subscribe();
         tokio::time::timeout(Duration::from_secs(2), async {
@@ -464,7 +463,7 @@ fn compaction_deadline_notice_states_waiting_for_running_turn_when_active_turn_s
                     .lock()
                     .snapshot()
                     .iter()
-                    .any(|row| row.id.contains("compaction-unknown-"))
+                    .any(|row| row.system_subtype.as_deref() == Some("compaction_status"))
             {
                 changes.changed().await.unwrap();
             }
@@ -488,24 +487,16 @@ fn compaction_deadline_notice_states_waiting_for_running_turn_when_active_turn_s
     );
     assert_no_pending_rpc(&mut peer);
 
-    // Chat notice MUST NOT falsely claim queued messages were released; it must say they are still
-    // waiting for the running turn and name Stop as the way out.
     let rows = session.cache.lock().snapshot();
     let notice = rows
         .iter()
-        .find(|row| row.id.contains("compaction-unknown-"))
-        .expect("deadline notice must be posted");
+        .find(|row| row.system_subtype.as_deref() == Some("compaction_status"))
+        .expect("quiet compaction status must remain");
     assert!(
         !notice.content.contains("Queued messages were released"),
         "false release claim when active turn still holds queue: {}",
         notice.content
     );
-    assert!(
-        notice
-            .content
-            .contains("still waiting for the running turn")
-            && notice.content.contains("Stop"),
-        "notice must honestly state queue is waiting for running turn with Stop as way out: {}",
-        notice.content
-    );
+    assert_eq!(notice.tool_input.as_ref().unwrap()["state"], "running");
+    assert!(!notice.content.contains("Stop"));
 }

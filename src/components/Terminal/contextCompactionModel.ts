@@ -1,4 +1,4 @@
-import { timestampMs, type NormalizedChatMessage } from "@codeterm/chat-core";
+import { runtimeCompactionStatus, timestampMs, type NormalizedChatMessage } from "@codeterm/chat-core";
 import type { TabAgentState } from "../../lib/types";
 
 export function compactionPhase(live?: TabAgentState | null, failed = false): "compacting" | "other" | "failed" | "cancelled" | "unknown" {
@@ -80,6 +80,31 @@ export function reconcileCompactionRows(history: CompactionHistory, messages: re
 }
 
 export function projectCompactionRows(messages: readonly NormalizedChatMessage[], history: CompactionHistory): NormalizedChatMessage[] {
+  const statuses = messages.flatMap(message => {
+    const status = runtimeCompactionStatus(message);
+    return status ? [{ message, status }] : [];
+  });
+  if (statuses.length) {
+    const byId = new Map<string, NormalizedChatMessage>();
+    for (const message of messages) {
+      byId.set(message.id, message);
+      if (message.sourceMessageId) byId.set(message.sourceMessageId, message);
+    }
+    const completions = new Set(statuses.flatMap(({ message }) => typeof message.toolInput?.completionId === "string" ? [message.toolInput.completionId] : []));
+    const firstStarted = statuses.reduce((first, { status }) => Math.min(first, status.startedAt), Infinity);
+    const priorHistory = { ...history, rows: history.rows.filter(row => row.endedAt != null && row.endedAt < firstStarted) };
+    messages = messages.filter(message => !completions.has(message.id) && !completions.has(message.sourceMessageId ?? ""))
+      .map(message => {
+        const status = runtimeCompactionStatus(message);
+        if (!status) return message;
+        const completionId = message.toolInput?.completionId;
+        const echo = typeof completionId === "string" ? byId.get(completionId) : undefined;
+        return { ...message, timelineMarker: { kind: "context_compaction" as const }, contextCompaction: status,
+          ...(echo ? { sourceMessageId: echo.id } : {}),
+          ...(echo?.isCompactSummary ? { content: echo.content, isCompactSummary: true, collapsed: echo.collapsed } : {}) };
+      });
+    history = priorHistory;
+  }
   if (history.rows.length === 0) return messages as NormalizedChatMessage[];
   const observedByProvider = new Map(history.rows.flatMap((row) => row.providerRowId ? [[row.providerRowId, row] as const] : []));
   const result = messages.map((message): NormalizedChatMessage => {

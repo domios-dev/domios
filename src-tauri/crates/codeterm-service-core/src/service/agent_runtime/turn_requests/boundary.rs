@@ -370,6 +370,12 @@ pub(in crate::service::agent_runtime) fn observe_turn_update(
                 .observe_turn(context.epoch, active);
         }
         RuntimeTurnState::Idle => {
+            super::super::subscriber::compaction::observe_turn_ended(
+                svc,
+                session,
+                context.epoch,
+                None,
+            );
             if session.compaction.lock().end_compacting(context.epoch) {
                 session.control_changes.send_replace(());
             }

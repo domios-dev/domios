@@ -68,3 +68,31 @@ it("wires provider-neutral phases through the persisted model into a bottom row 
     expect(host.querySelectorAll('[role="status"]').length).toBe(1);
   } finally { await act(async () => root.unmount()); }
 });
+it("keeps native progress live after the delivery phase clears and replaces it on completion", async () => {
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const key = compactionHistoryKey("native-wiring", "session");
+  const startedAt = Date.now() - 196_000;
+  function Surface({ phase, completed }: { phase: TabAgentState; completed: boolean }) {
+    const message: NormalizedChatMessage = { id: "native-status", type: "system", content: "opaque fallback", systemSubtype: "compaction_status",
+      toolInput: { state: completed ? "completed" : "running", startedAt } };
+    const rows = [message];
+    useContextCompactionObserver({ "native-wiring": { id: "native-wiring", agent_session_id: "session", agent_state: phase,
+      agent_runtime_state: { state: "loaded", epoch: 1 } } as Tab }, {}, true);
+    const { history } = useContextCompaction("native-wiring", "session", rows);
+    return <>{projectCompactionRows(rows, history).map(row => <TimelineMarkerRow key={row.id} message={row} />)}</>;
+  }
+  try {
+    await act(async () => root.render(<Surface phase={{ state: "working", phase: "compacting" }} completed={false} />));
+    const row = host.firstElementChild;
+    await act(async () => root.render(<Surface phase={{ state: "idle" }} completed={false} />));
+    expect(host.firstElementChild).toBe(row);
+    expect(host.querySelector('[aria-busy="true"]')).not.toBeNull();
+    expect(host.textContent).not.toContain("failed");
+    expect(contextCompactionStore.get(key).rows).toHaveLength(0);
+    await act(async () => root.render(<Surface phase={{ state: "idle" }} completed />));
+    expect(host.firstElementChild).toBe(row);
+    expect(host.querySelector('[aria-busy="true"]')).toBeNull();
+    expect(host.textContent).toBe("Context compacted");
+  } finally { await act(async () => root.unmount()); }
+});

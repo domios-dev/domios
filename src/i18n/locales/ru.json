@@ -7792,7 +7792,12 @@
     "Enjoying Domios?": "Нравится Domios?",
     "Rate": "Оценить",
     "To {recipient}": "Кому: {recipient}",
-    "History": "История"
+    "History": "История",
+    "Compacting the conversation…": "Сжимаю разговор…",
+    "Compacting the conversation, {minutes} min": "Сжимаю разговор, {minutes} мин",
+    "Compaction has not been confirmed": "Сжатие разговора не подтверждено",
+    "Messages are waiting for the running turn. You can press Stop to interrupt it and send them. The compaction request was not repeated.": "Сообщения ждут завершения текущего хода. Можно нажать «Остановить», чтобы прервать его и отправить сообщения. Запрос на сжатие не повторялся.",
+    "It may have finished, but Domios has no confirmation. The compaction request was not repeated.": "Возможно, сжатие завершилось, но Domios не получил подтверждения. Запрос на сжатие не повторялся."
   },
   "plurals": {
     "(+{count} more task)|(+{count} more tasks)": {

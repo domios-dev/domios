@@ -4,6 +4,9 @@ import type { NormalizedChatMessage } from "@codeterm/chat-core";
 import { reduceToolEvents } from "@codeterm/chat-core";
 import { compactionPhase, emptyCompactionHistory, observeCompaction, projectCompactionRows, reconcileCompactionRows, type CompactionHistory } from "./contextCompactionModel";
 import { createCompactionStore, type CompactionPersistence } from "./contextCompactionStore";
+import { compactionCopy } from "../../../packages/chat-ui/src/compactionCopy";
+import { runtimeCompactionStatus, setLocaleRuntime } from "@codeterm/chat-core";
+import ruDict from "../../i18n/locales/ru.json";
 
 const start = { phase: "compacting" as const, at: 1_800_000_000_000, id: "compact-1", afterId: "a" };
 const rows: NormalizedChatMessage[] = [
@@ -162,4 +165,42 @@ test("interrupted compaction maps to cancelled and removes the running divider i
   assert.deepEqual(cancelled.rows, []);
   assert.deepEqual(projectCompactionRows(rows, cancelled).map((row) => row.id), ["a", "b"]);
   assert.equal(observeCompaction(cancelled, { ...start, phase: "cancelled", at: start.at + 500 }), cancelled);
+});
+test("an injected clock keeps long live compaction quiet in English and Russian, with Stop only for waiting messages", () => {
+  const startedAt = 1_800_000_000_000;
+  const clock = () => startedAt + 196_000;
+  const running = { state: "running" as const, startedAt };
+  try {
+    setLocaleRuntime("en", null);
+    assert.equal(compactionCopy(running, clock()).label, "Compacting the conversation, 3 min");
+    assert.equal(compactionCopy(running, clock()).detail, null);
+    const unknown = { ...running, state: "unknown" as const };
+    assert.doesNotMatch(compactionCopy(unknown, clock()).detail!, /Stop/);
+    assert.match(compactionCopy({ ...unknown, waiting: true }, clock()).detail!, /Stop/);
+    setLocaleRuntime("ru", ruDict);
+    assert.equal(compactionCopy(running, clock()).label, "Сжимаю разговор, 3 мин");
+    assert.doesNotMatch(compactionCopy(unknown, clock()).detail!, /Stop|Остановить/);
+    assert.match(compactionCopy({ ...unknown, waiting: true }, clock()).detail!, /Остановить/);
+  } finally { setLocaleRuntime("en", null); }
+});
+
+test("a runtime status replaces its unknown outcome and exact provider echo without losing identity", () => {
+  const status = (state: string): NormalizedChatMessage => ({
+    id: "runtime-compaction", type: "system", content: "opaque source fallback", systemSubtype: "compaction_status",
+    toolInput: { state, startedAt: start.at, endedAt: state === "running" ? null : start.at + 917_000, waiting: state === "unknown", completionId: state === "completed" ? "native-boundary" : null },
+  });
+  const oldObservation = observeCompaction(observeCompaction(emptyCompactionHistory, start), { ...start, phase: "failed", at: start.at + 180_000 });
+  const live = projectCompactionRows([...rows, status("running")], oldObservation);
+  assert.equal(live.length, 3);
+  assert.equal(live[2].contextCompaction?.state, "running");
+  const unknown = projectCompactionRows([...rows, status("unknown")], oldObservation);
+  assert.equal(unknown[2].id, live[2].id);
+  const completed = projectCompactionRows([...rows, status("completed"), { id: "native-boundary", type: "system", content: "opaque original summary", isCompactSummary: true, timelineMarker: { kind: "context_compaction" } }], oldObservation);
+  assert.equal(completed.length, 3);
+  assert.equal(completed[2].id, live[2].id);
+  assert.equal(runtimeCompactionStatus(completed[2])?.state, "completed");
+  assert.equal(runtimeCompactionStatus(completed[2])?.waiting, undefined);
+  assert.equal(completed[2].content, "opaque original summary");
+  assert.equal(completed[2].isCompactSummary, true);
+  assert.equal(completed[2].sourceMessageId, "native-boundary");
 });

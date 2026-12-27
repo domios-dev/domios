@@ -818,19 +818,6 @@ fn interrupt_pressed(
                 );
                 if compaction_unconfirmed {
                     session.compaction.lock().mark_outcome_unknown(target.epoch);
-                    let still_held_by_turn =
-                        super::super::turn_requests::holds_submit(&session, "");
-                    let notice = if still_held_by_turn {
-                        "Compaction did not confirm cancellation when Stop was pressed; its outcome is unknown and the compaction request was not repeated. Queued messages are still waiting for the running turn; press Stop to interrupt the turn and send them."
-                    } else {
-                        "Compaction did not confirm cancellation when Stop was pressed; its outcome is unknown. Queued messages were released without repeating the compaction request."
-                    };
-                    super::super::subscriber::tell(
-                        svc,
-                        &session,
-                        &format!("compaction-stop-unconfirmed-{}", target.epoch),
-                        notice,
-                    );
                 }
             }
             mark_stop_batch(&session, &context, press.as_ref());
@@ -841,6 +828,14 @@ fn interrupt_pressed(
                 target.epoch,
                 compaction_generation,
                 Some(RuntimeTurnDetail::Interrupted),
+            );
+        }
+        if had_compaction && ended {
+            super::super::subscriber::compaction::observe_turn_ended(
+                svc,
+                &session,
+                target.epoch,
+                compaction_generation,
             );
         }
         drop(permit);
