@@ -1,18 +1,4 @@
-/**
- * When to invite the user to star Domios on GitHub.
- *
- * Eligibility: first seen at least 24 h ago AND real activity on at least two
- * distinct local days. Two separate days of use say the user came back, and it
- * costs at most two writes, with no timer persisting usage time every minute.
- *
- * The invite shows once. "Later" snoozes it for 7 days and lets it show once
- * more; a second "Later", "Star on GitHub" or "Don't ask again" ends it for good.
- */
-
 export const DAY_MS = 24 * 60 * 60 * 1000;
-export const SNOOZE_MS = 7 * DAY_MS;
-/** How many "Later"s still allow another showing. */
-const MAX_SNOOZES = 1;
 /** Two distinct days are all eligibility needs, so the stored list never grows past that. */
 const DAYS_KEPT = 2;
 
@@ -70,14 +56,6 @@ export function isRateUsDue(state: RateUsState, now: number): boolean {
 }
 
 /** The state after the user answers the invite. */
-export function answerRateUs(state: RateUsState, action: RateUsAction, now: number): RateUsState {
-  if (action === "later" && state.snoozes < MAX_SNOOZES) {
-    return { ...state, snoozes: state.snoozes + 1, snooze_until: now + SNOOZE_MS };
-  }
+export function answerRateUs(state: RateUsState, action: RateUsAction): RateUsState {
   return { ...state, snoozes: action === "later" ? state.snoozes + 1 : state.snoozes, done: true };
-}
-
-/** Never covers what the user is typing into: an editable element under the invite keeps it hidden. */
-export function overlaps(a: { left: number; top: number; right: number; bottom: number }, b: { left: number; top: number; right: number; bottom: number }): boolean {
-  return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
 }

@@ -269,6 +269,7 @@ it.each([false, true])("keeps outbound message content primary when arguments st
   const first = await renderPart(startsComplete ? pending : part());
   const row = first.querySelector("[data-chat-window-row]");
   const card = first.querySelector('[data-testid="chat-tool-call"], [data-testid="chat-sent-to-card"]');
+  if (!startsComplete) await act(async () => first.querySelector<HTMLButtonElement>('button[aria-label="Show full command"]')!.click());
   await renderPart(pending);
   const body = host!.querySelector('[data-testid="chat-sent-message"]');
   expect(body).not.toBeNull();
@@ -280,6 +281,7 @@ it.each([false, true])("keeps outbound message content primary when arguments st
   const completed = { ...pending, toolError: false };
   await renderPart(completed);
   expect(host?.querySelector('[data-testid="chat-sent-message"]')).toBe(body);
+  if (!startsComplete) expect(host?.querySelector('button[aria-label="Hide full command"]')?.getAttribute("aria-expanded")).toBe("true");
   if (!startsComplete) {
     // The command card already carries the title, status and disclosure: the send inside adds no second card.
     const embedded = host!.querySelector('[data-testid="chat-sent-to-card"]')!;
@@ -288,7 +290,8 @@ it.each([false, true])("keeps outbound message content primary when arguments st
     expect(embedded.querySelector('[data-testid="chat-sent-header"]')?.textContent).toMatch(/^To /);
   }
   if (!startsComplete) {
-    const disclosure = host!.querySelector<HTMLButtonElement>('button[aria-label="Show full command"]')!;
+    const disclosure = host!.querySelector<HTMLButtonElement>('button[aria-label="Hide full command"]')!;
+    await act(async () => disclosure.click());
     expect(disclosure.getAttribute("aria-expanded")).toBe("false");
     await act(async () => disclosure.click());
     expect(host?.querySelectorAll('[data-testid="chat-sent-message"]')).toHaveLength(1);

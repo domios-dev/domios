@@ -271,6 +271,22 @@ async function run() {
   assert(opened.includes("neighbors") && focus?.id === friendship && focus.section === "permissions", "a settings notice opens the exact friend's permissions");
   window.removeEventListener("codeterm:open-panel", onPanel as unknown as Parameters<typeof window.removeEventListener>[1]);
 
+  let clearedEmpty = 0;
+  const renderEmpty = (loading: boolean) => act(async () => root.render(<NotificationPanel notifications={[]} loading={loading}
+    onMarkRead={() => {}} onMarkAllRead={() => { clearedEmpty++; }} onDelete={() => {}}
+    onClearAll={() => { clearedEmpty++; }} onJumpToTab={() => {}} onClose={() => {}} />));
+  await renderEmpty(true);
+  assert(host.querySelector('[data-testid="notification-skeleton"]'), "history still loading is not empty");
+  assert(!host.textContent?.includes("No new events"), "unknown history cannot claim no new events");
+  await renderEmpty(false);
+  assert(host.textContent?.includes("No new events"), "loaded empty history shows the calm empty message");
+  assert(!host.querySelector('[aria-label="Mark all read"]') && !host.querySelector('[aria-label="Clear all notifications"]'), "empty history has no inactive bulk actions");
+  assert(host.querySelector('[aria-label="Close notifications"]'), "empty history remains dismissible");
+  await render(asked);
+  assert(host.querySelector('[aria-label="Mark all read"]'), "history actions return when a question arrives");
+  assert(buttonLabels(host).join() === "Rebase,Merge", "the arriving question remains answerable");
+  assert(clearedEmpty === 0, "empty transitions never clear or mark history read");
+
   await act(async () => root.unmount());
   __setInvokeForTest(null);
   console.log(`NotificationPanel tests: ${checked} assertions passed`);

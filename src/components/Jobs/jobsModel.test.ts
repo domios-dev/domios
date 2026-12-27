@@ -32,9 +32,9 @@ const sentinelEntries = blueprintScenarioJobs(crossTeamGraph, { workspace_id: "w
 const all = mergeJobs({ workspaceId: "workspace-a", teamId: null }, [cron("team-cron", "team-a"), cron("no-team-cron", null), cron("foreign-cron", null, "workspace-b")], sentinelEntries);
 const curator = { ...cron("curator:plan-a", "team-a", "workspace-a", false), role: "curator", protected: true, oneshot: true };
 const curatorJobs = mergeJobs(NO_JOBS_FILTER, [curator], [], [], new Map([["team-a", "Example Team"]]));
-assert.equal(curatorJobs[0].title, "Curator rounds · Example Team");
-assert.equal(mergeJobs(NO_JOBS_FILTER, [{ ...curator, curator_plan_name: "Plan A" }], [])[0].title, "Curator rounds · Plan A");
-assert.equal(mergeJobs(NO_JOBS_FILTER, [curator], [])[0].title, "Curator rounds · curator:plan-a");
+assert.equal(curatorJobs[0].title, "Curator · Example Team");
+assert.equal(mergeJobs(NO_JOBS_FILTER, [{ ...curator, curator_plan_name: "Plan A" }], [])[0].title, "Curator · Plan A");
+assert.equal(mergeJobs(NO_JOBS_FILTER, [curator], [])[0].title, "Curator · curator:plan-a");
 assert.equal(clearableJobs(curatorJobs).length, 0, "live system-owned rounds cannot be cleared manually");
 assert.equal(clearableJobs(mergeJobs(NO_JOBS_FILTER, [{ ...curator, protected: false }], [])).length, 1, "orphan rounds can be cleared");
 assert.deepEqual(all.map((job) => job.title).sort(), ["first-completed", "no-team-cron", "question: inspect workspace", "team-cron", "Blueprint no team", "Blueprint scenario A"].sort());
@@ -108,3 +108,8 @@ for (const scope of [NO_JOBS_FILTER, { workspaceId: "workspace-a", teamId: null 
 }
 
 console.log("Jobs model and indicator and tab-binding cases passed");
+
+const dreaming = { ...cron("mem-dreaming-auto", null), protected: true };
+assert.equal(mergeJobs(NO_JOBS_FILTER, [dreaming], [])[0].title, "Tidy up memory");
+assert.equal(mergeJobs(NO_JOBS_FILTER, [{ ...dreaming, protected: false }], [])[0].title, "mem-dreaming-auto", "a user job with a system-like name keeps its name");
+assert.equal(dreaming.name, "mem-dreaming-auto", "display titles never change scheduler names");

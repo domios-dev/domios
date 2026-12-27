@@ -24,7 +24,8 @@ import { UsageGauge, type GaugeMarker } from "./UsageGauge";
 import { unreportedBillingLabel, visibleUsageMetrics } from "./metrics";
 import { staleBannerCopy } from "./staleBanner";
 import { useUsageMachine } from "../../hooks/usageMachine";
-import { ContextUsageSection } from "./ContextUsageDetail";
+import { UsageDetailsDisclosure } from "./UsageDetailsDisclosure";
+import { ContextUsageSection, SessionUsageSection } from "./ContextUsageDetail";
 import type { ContextUsage } from "./contextUsage";
 
 interface UsageDetailProps {
@@ -154,7 +155,7 @@ export function UsageDetail({ snapshot, context, accountCreditsLabel, onRefresh,
 
       {isStale && <StaleBanner snapshot={snapshot} now={now} />}
 
-      {context && <ContextUsageSection usage={context} now={now} />}
+      {context && <ContextUsageSection usage={context} now={now} includeSession={!showHistory} />}
 
       {billingLabel && <div role="status">{billingLabel}</div>}
 
@@ -162,10 +163,11 @@ export function UsageDetail({ snapshot, context, accountCreditsLabel, onRefresh,
         const limit = usageLimits(snapshot.usage_details).find(
           (item) => item.kind === (metric.key === "session" ? "session" : "weekly_all"),
         );
+        const label = metric.key === "weekly" ? t("Weekly limit") : metric.label;
         return (
           <UsageGauge
             key={metric.key}
-            label={limit?.is_active ? t("{label} · active", { label: metric.label }) : metric.label}
+            label={limit?.is_active ? t("{label} · active", { label }) : label}
             variant={metric.key}
             pct={metric.pct}
             resetsAt={metric.resetsAt}
@@ -180,16 +182,19 @@ export function UsageDetail({ snapshot, context, accountCreditsLabel, onRefresh,
       <UsageScopedLimits details={snapshot.usage_details} now={now} />
       <UsageAllowanceRows details={snapshot.usage_details} now={now} />
       <UsageAccountCreditsRow label={accountCreditsLabel} />
-      {showHistory && <MiniWeekBars buckets={buckets} />}
+      {showHistory && <UsageDetailsDisclosure>
+        {context && <SessionUsageSection session={context.session} />}
+        <MiniWeekBars buckets={buckets} />
+      </UsageDetailsDisclosure>}
 
       {resetSection}
       <div className="ct-usage-foot">
         <span className="live">
-          <span className="pulse ct-live-pulse" />
+          <span aria-hidden="true" className="ct-usage-reading-dot" />
           <span>{t("last updated {when}", { when: formatRelative(now, snapshot.captured_at) })}</span>
         </span>
         {onOpenHistory && <button type="button" className="link" onClick={onOpenHistory}>
-          <span>Full view</span>
+          <span>History</span>
           <ArrowRight size={11} />
         </button>}
       </div>
@@ -275,7 +280,7 @@ export function UsageSpendDetail({ snapshot, context, accountCreditsLabel, onRef
       {resetSection}
       <div className="ct-usage-foot">
         <span className="live">
-          <span className="pulse ct-live-pulse" />
+          <span aria-hidden="true" className="ct-usage-reading-dot" />
           <span>{balance ? t("Updated {when}", { when: formatRelative(now, snapshot.captured_at) }) : t("last updated {when}", { when: formatRelative(now, snapshot.captured_at) })}</span>
         </span>
       </div>

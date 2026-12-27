@@ -1,3 +1,4 @@
+import { createMessagePartLookup, type MessagePartLookup } from "./messagePartLookup";
 import type { ClipMessage } from "@codeterm/chat-core";
 import { messageParts, type MessagePart } from "@codeterm/chat-ui";
 
@@ -7,14 +8,31 @@ export interface MessagePartIndex {
   partsFor(messageId: string): readonly MessagePart[];
   /** A whole message, or one part of it with the part's source. */
   clipFor(id: string): ClipMessage | undefined;
+  previewClipFor(id: string): ClipMessage | undefined;
   messageOf(id: string): string | undefined;
   readonly order: readonly string[];
+}
+
+type PartOwner = { clip: ClipMessage; part: MessagePart };
+function lookupPreviewClip(id: string, direct: (id: string) => ClipMessage | undefined,
+  partsOf: (clip: ClipMessage) => readonly MessagePart[], known: ReadonlyMap<string, PartOwner>): ClipMessage | undefined {
+  const clip = direct(id);
+  if (clip) return clip;
+  let owner = known.get(id);
+  if (!owner) {
+    const messageId = /^(.*):\d+-\d+$/.exec(id)?.[1];
+    const message = messageId ? direct(messageId) : undefined;
+    const part = message && partsOf(message).find(part => part.id === id);
+    if (message && part) owner = { clip: message, part };
+  }
+  return owner && { ...owner.clip, source: owner.clip.source.slice(owner.part.start, owner.part.end) };
 }
 
 /** Messages are split into parts on first use, so mounting a long transcript parses only the rows it shows. */
 export function indexMessageParts(clips: readonly ClipMessage[], streamingMessageId?: string | null): MessagePartIndex {
   const clipById = new Map(clips.map((clip) => [clip.id, clip]));
   const partsById = new Map<string, readonly MessagePart[]>();
+  const knownParts = new Map<string, PartOwner>();
   let order: readonly string[] | null = null;
   let partOwners: Map<string, { clip: ClipMessage; part: MessagePart }> | null = null;
   const partsOf = (clip: ClipMessage) => {
@@ -24,12 +42,14 @@ export function indexMessageParts(clips: readonly ClipMessage[], streamingMessag
         ? messageParts(clip.id, clip.source)
         : [{ id: clip.id, start: 0, end: clip.source.length, renderedStart: 0, renderedEnd: clip.source.length }];
       partsById.set(clip.id, parts);
+      for (const part of parts) knownParts.set(part.id, { clip, part });
     }
     return parts;
   };
   const owners = () => partOwners ??= new Map(clips.flatMap((clip) => partsOf(clip).map((part) => [part.id, { clip, part }] as const)));
   return {
     clips,
+    previewClipFor: id => lookupPreviewClip(id, messageId => clipById.get(messageId), partsOf, knownParts),
     partsOf,
     partsFor: (messageId) => {
       const clip = clipById.get(messageId);
@@ -50,34 +70,26 @@ export function indexMessageParts(clips: readonly ClipMessage[], streamingMessag
 
 /** Lazy variant that builds ClipMessages only for rows actually queried, avoiding full-window
  *  clip/time formatting on every streamed chunk while nobody is selecting. */
-export function indexLazyMessageParts<Row extends { msg: { id: string } }>(
+export function indexLazyMessageParts<Row extends { msg: { id: string; sourceMessageId?: string } }>(
   rows: readonly Row[],
   clipRow: (row: Row) => ClipMessage,
   streamingMessageId?: string | null,
+  membersOf: (row: Row) => readonly Row[] = row => [row],
+  lookup: MessagePartLookup<Row> = createMessagePartLookup(membersOf),
 ): MessagePartIndex {
-  let rowById: Map<string, Row> | null = null;
+  lookup.update(rows);
   const clipById = new Map<string, ClipMessage>();
+  const wholeClips = new Map<string, ClipMessage>();
+  const knownParts = new Map<string, PartOwner>();
   const partsById = new Map<string, readonly MessagePart[]>();
   let allClips: readonly ClipMessage[] | null = null;
   let order: readonly string[] | null = null;
   let partOwners: Map<string, { clip: ClipMessage; part: MessagePart }> | null = null;
 
-  const mapById = () => {
-    if (!rowById) {
-      rowById = new Map();
-      for (let i = 0; i < rows.length; i++) rowById.set(rows[i].msg.id, rows[i]);
-    }
-    return rowById;
-  };
-  const rowFor = (id: string): Row | undefined => {
-    const tail = rows[rows.length - 1];
-    if (tail && tail.msg.id === id) return tail;
-    return mapById().get(id);
-  };
   const clipForMessage = (id: string): ClipMessage | undefined => {
     const existing = clipById.get(id);
     if (existing) return existing;
-    const row = rowFor(id);
+    const row = lookup.rowFor(id);
     if (!row) return undefined;
     const clip = clipRow(row);
     clipById.set(id, clip);
@@ -85,7 +97,7 @@ export function indexLazyMessageParts<Row extends { msg: { id: string } }>(
   };
   const materializeClips = () => {
     if (!allClips) {
-      allClips = rows.map((row) => {
+      allClips = rows.flatMap(row => [...lookup.membersFor(row)]).map((row) => {
         const clip = clipRow(row);
         clipById.set(row.msg.id, clip);
         return clip;
@@ -100,6 +112,7 @@ export function indexLazyMessageParts<Row extends { msg: { id: string } }>(
         ? messageParts(clip.id, clip.source)
         : [{ id: clip.id, start: 0, end: clip.source.length, renderedStart: 0, renderedEnd: clip.source.length }];
       partsById.set(clip.id, parts);
+      for (const part of parts) knownParts.set(part.id, { clip, part });
     }
     return parts;
   };
@@ -109,18 +122,27 @@ export function indexLazyMessageParts<Row extends { msg: { id: string } }>(
     get clips() {
       return materializeClips();
     },
+    previewClipFor: id => lookupPreviewClip(id, clipForMessage, partsOf, knownParts),
     partsOf,
     partsFor: (messageId) => {
+      const members = lookup.groupFor(messageId)?.members;
+      if (members) return members.flatMap(member => partsOf(clipForMessage(member.msg.id)!));
       const clip = clipForMessage(messageId);
       return clip ? partsOf(clip) : [];
     },
     clipFor: (id) => {
+      const group = lookup.groupFor(id)?.row;
+      if (group) {
+        let whole = wholeClips.get(id);
+        if (!whole) { whole = clipRow(group); wholeClips.set(id, whole); }
+        return whole;
+      }
       const clip = clipForMessage(id);
       if (clip) return clip;
       const owner = owners().get(id);
       return owner && { ...owner.clip, source: owner.clip.source.slice(owner.part.start, owner.part.end) };
     },
-    messageOf: (id) => (rowFor(id) ? id : owners().get(id)?.clip.id),
+    messageOf: (id) => lookup.rowFor(id)?.msg.id ?? owners().get(id)?.clip.id,
     get order() {
       return order ??= materializeClips().flatMap((clip) => partsOf(clip).map((part) => part.id));
     },

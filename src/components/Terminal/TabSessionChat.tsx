@@ -117,6 +117,7 @@ import { useChatScroll } from "./useChatScroll";
 import { resolveTabNavigationTarget } from "./tabNavigation";
 import { useMeshPeerNameResolver } from "./useMeshPeerNameResolver";
 import { useOutboundReportRows, useOutboundReportOwnership } from "./useOutboundReportRows";
+import { anchorUnplacedReportRows } from "./outboundReportRows";
 import { flushTranscriptWindow, readTranscriptWindow, transcriptWindowKey } from "./transcriptStore";
 import { CHAT_BODY_NONE, chatBodyView, chatChannelLoadingRow, chatRailsVisible, chatRowsPartial, chatRowVisible, placeChatRails, preSnapshotDeliverySends, setupFlowsInLog } from "./chatBodyVisibility";
 import { chatSessionId, lazyFirstTurnComposerIsLive } from "../../lib/tabActivity";
@@ -698,7 +699,8 @@ function TabSessionChatBody({
     [agentSessionId, allMessages, asks, canBackfillOlder, evictedOlder, hasHiddenOlder, hasNewerMessages, outboundReports, railsVisible,
       renderedEnrichedMessages],
   );
-  const ownedReportCallIds = useOutboundReportOwnership(reportRows, reportPlacement);
+  const placedReportRows = useMemo(() => anchorUnplacedReportRows(reportRows, reportPlacement, railsVisible), [reportRows, reportPlacement, railsVisible]);
+  const ownedReportCallIds = useOutboundReportOwnership(placedReportRows, reportPlacement);
   // Record the visible tail after paint with one coalesced probe so streamed
   // chunks do not cancel and re-request double rAF frames on every delta.
   const paintTail = paintTailSignature(renderedEnrichedMessages[renderedEnrichedMessages.length - 1]?.msg);
@@ -1109,7 +1111,7 @@ function TabSessionChatBody({
           liveActivityLabel={chatTranscriptActivity.label}
           daySeparators={daySeparators}
           originPropsById={originPropsById}
-          reportRowsByRow={reportRows.byRow}
+          reportRowsByRow={placedReportRows.byRow}
           reportAfterIndex={reportPlacement.afterIndex}
           outboundReports={outboundReports}
           askAfterIndex={askPlacement.afterIndex}
