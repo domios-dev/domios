@@ -96,7 +96,7 @@ export function EnvelopeContent({ segments, attachments = [], renderText, render
       if (segment.type === "frame") return null;
       if (segment.type !== "attachment") return <span key={index}>{renderText(segmentText(segment))}</span>;
       const reference = segment.reference;
-      if (reference) return <ReplyQuote key={index} label={segment.label ?? t("Quote")} excerpt={segment.excerpt ?? ""}
+      if (reference) return <ReplyQuote key={index} label={segment.label ?? t("Quote")} excerpt={segment.excerpt ?? ""} reference={reference}
         onOpen={onJumpToMessage ? () => onJumpToMessage(reference) : undefined} />;
       if (segment.kind === "voice") return <VoiceCard key={index} v={{
         transcript: segment.status === "untranscribed" ? null : segment.body,

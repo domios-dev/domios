@@ -1,4 +1,4 @@
-import { attachmentPathName as fileName, inlineArtifactBlockBoundary, msg, presentedAttachmentSegments, t } from "@codeterm/chat-core";
+import { attachmentPathName as fileName, inlineArtifactBlockBoundary, msg, presentedAttachmentSegments, quoteTitlePreview, t } from "@codeterm/chat-core";
 import { Fragment, useCallback, useContext, useId, useLayoutEffect, useRef, useState, type ClipboardEvent, type CSSProperties, type HTMLAttributes, type ReactNode } from "react";
 import { Button } from "./Button";
 import { AnchoredPopover } from "./AnchoredPopover";
@@ -19,6 +19,7 @@ import { localArtifactOpeningAvailable } from "./localArtifactLoader";
 import { useLocalImage, type LocalImage } from "./localImage";
 import { useLocalTextPreview } from "./localText";
 import { truncateChipTitle } from "./codeterm/ReferenceChip";
+import { QuoteContent } from "./ReplyQuote";
 
 export const CAPSULE_ICONS: Record<AttachmentKind, LucideIcon> = {
   voice: Mic,
@@ -142,6 +143,7 @@ function InteractiveAttachmentCapsule({ attachment, image: nativeImage, labelCon
   const tabId = useLocalArtifactTabId();
   const { kind, path } = attachment;
   const label = attachment.label ?? fileName(path);
+  const quote = kind === "quote" ? quoteTitlePreview(capsuleLabelParts(label).detail.replace(/^ · /, "") || visibleAttachmentLabel(label)) : undefined;
   const accessibleName = attachmentAccessibleName(kind, path, label);
   const inline = nativeImage ? inlineAttachmentSrc(nativeImage) : null;
   const local = useLocalImage(kind === "image" && !inline ? attachment.previewPath ?? path : undefined);
@@ -225,9 +227,11 @@ function InteractiveAttachmentCapsule({ attachment, image: nativeImage, labelCon
           else if (canReveal) revealLocalFile(path);
           else setPreviewing(true);
         }}
-        className="ct-capsule-button pointer-events-auto"
+        className={quote ? "ct-reply-quote pointer-events-auto" : "ct-capsule-button pointer-events-auto"}
+        data-variant={quote ? "sent" : undefined}
       >
-        <CapsuleContent attachment={attachment} labelContent={labelContent} decoration={decoration} spanProps={spanProps} />
+        {quote ? <span className="ct-reply-quote__body"><QuoteContent label={t(quote.label)} excerpt={quote.excerpt} /></span>
+          : <CapsuleContent attachment={attachment} labelContent={labelContent} decoration={decoration} spanProps={spanProps} />}
       </button>
       <AnchoredPopover open={previewing && !open && !playing && !(kind === "image" && image.failed)} anchor={triggerRef} floatingRef={previewRef} placement="top-start" gap={0} onClose={closePreview} style={{ overflow: "auto" }} onPointerEnter={() => setPreviewing(true)} onPointerLeave={(event) => { if (event.pointerType === "mouse") setPreviewing(false); }}>
           <CapsulePreview kind={kind} path={path} label={label} image={image} onClose={closePreview} closeLabel={t("Close preview {name}", { name: accessibleName })} actions={(actions || showReveal || showExpand || showOverpaint) && <>{actions}

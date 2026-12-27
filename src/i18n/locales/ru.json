@@ -1,5 +1,9 @@
 {
   "strings": {
+    "Agents' work": "Работа агентов",
+    "File change": "Изменения файла",
+    "Fetch": "Загрузка",
+    "Web search": "Поиск в интернете",
     "parent": "родитель",
     "Open tab": "Открыть вкладку",
     "Report received; task status unchanged. {cause}": "Отчёт получен; статус задачи не изменён. {cause}",

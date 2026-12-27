@@ -8,6 +8,7 @@ import { clipMessage,
   messagesQuote,
   messagesReference,
   messagesReplyLabel,
+  messagesQuotePreview,
   timestampMs,
   type ClipMessage,
   type ClipNames,
@@ -48,7 +49,7 @@ export function rowClip(row: SelectableRow, names: ClipNames): ClipMessage {
 /** Quote: the messages as attributed blockquotes in the composer's one reply block. */
 export function quoteMessages(tabId: string, clips: readonly ClipMessage[]) {
   if (!clips.length) return;
-  replyInComposer(tabId, { label: messagesReplyLabel(clips), excerpt: messagesExcerpt(clips), ref: clips[0].id, content: messagesQuote(clips) });
+  replyInComposer(tabId, { label: messagesReplyLabel(clips), excerpt: messagesExcerpt(clips), ref: clips[0].id, content: messagesQuote(clips), preview: messagesQuotePreview(clips) });
 }
 
 /** Ask: the messages' full transcript in one message capsule. */

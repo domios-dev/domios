@@ -122,6 +122,11 @@ export {
   toolEventText,
   type ClipboardFlavours,
   type ClipMessage,
+  type QuotePreview,
+  firstQuoteLine,
+  messagesQuotePreview,
+  toolQuotePreview,
+  quoteTitlePreview,
   type ClipNames,
   type ClipRole,
 } from "./messageClipboard";

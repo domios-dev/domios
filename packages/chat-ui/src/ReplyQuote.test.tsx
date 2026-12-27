@@ -1,8 +1,9 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
-import { formatAttachmentMarker, type NormalizedChatMessage } from "@codeterm/chat-core";
+import { formatAttachmentMarker, type NormalizedChatMessage, type QuotePreview } from "@codeterm/chat-core";
 import { MessageBubble } from "./MessageBubble";
+import { ChatBlockHostProvider } from "./blocks/ChatBlockHost";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -16,12 +17,12 @@ afterEach(async () => {
   host = null;
 });
 
-async function render(content: string, onJumpToMessage?: (id: string) => void) {
+async function render(content: string, onJumpToMessage?: (id: string) => void, quotePreview?: (reference: string) => QuotePreview | undefined) {
   const message: NormalizedChatMessage = { id: "u9", type: "user", content };
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
-  await act(async () => root?.render(<MessageBubble message={message} onJumpToMessage={onJumpToMessage} />));
+  await act(async () => root?.render(<ChatBlockHostProvider value={{ quotePreview }}><MessageBubble message={message} onJumpToMessage={onJumpToMessage} /></ChatBlockHostProvider>));
   return host;
 }
 
@@ -45,4 +46,16 @@ it("shows the reply without a jump control when nothing can scroll", async () =>
   const view = await render(REPLY);
   expect(view.querySelector('[data-testid="reply-quote"]')).not.toBeNull();
   expect(view.querySelector('[data-testid="reply-quote"] button')).toBeNull();
+});
+
+it("shows a referenced tool's readable preview without changing its reference or marker text", async () => {
+  const marker = formatAttachmentMarker("/tmp/q.md", "quote", "agent_activity", { ref: "agent-row", excerpt: 'agent_activity: Agents {"opaque":1}' });
+  const jump = vi.fn();
+  const view = await render(marker, jump, reference => reference === "agent-row" ? { label: "Agents' work", excerpt: "Check the build\nReport findings", translateLabel: true } : undefined);
+  const block = view.querySelector<HTMLElement>('[data-testid="reply-quote"]');
+  expect(block?.getAttribute("aria-label")).toBe("In reply to Agents' work");
+  expect(block?.textContent).toContain("Check the build");
+  expect(block?.textContent).not.toMatch(/agent_activity|opaque|Report findings/);
+  await act(async () => block?.querySelector("button")?.click());
+  expect(jump).toHaveBeenCalledWith("agent-row");
 });

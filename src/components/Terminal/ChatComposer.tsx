@@ -878,7 +878,7 @@ function ChatComposerImpl({
       hasText={liveLocked || input.trim().length > 0 || attachments.length > 0 || reply.reply !== null}
       cardNotice={!liveLocked ? messageLimit.notice : undefined}
       cardHeader={(reply.reply || attachments.length > 0) && <>
-        {reply.reply && <ReplyQuote label={reply.reply.label} excerpt={reply.reply.excerpt} onRemove={() => { reply.clear(); refocusComposer(); }} />}
+        {reply.reply && <ReplyQuote label={reply.reply.label} excerpt={reply.reply.excerpt} reference={reply.reply.ref} preview={reply.reply.preview} onRemove={() => { reply.clear(); refocusComposer(); }} />}
         {attachments.length > 0 && <ComposerBubbleRow attachments={attachments} onRemove={removeAttachment} />}
       </>}
       cardFooter={(draftSaveHint || paste.notice || remoteOfflineNotice) ? <>

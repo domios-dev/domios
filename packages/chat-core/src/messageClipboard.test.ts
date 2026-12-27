@@ -12,11 +12,13 @@ import {
   messagesExcerpt,
   messagesReference,
   messagesReplyLabel,
+  messagesQuotePreview,
+  firstQuoteLine,
   sourceDiffersFromVisible,
   toolEventText,
   type ClipMessage,
 } from "./messageClipboard";
-import { materializeToolEvent } from "./toolEvents";
+import { materializeToolEvent, reduceToolEvents } from "./toolEvents";
 import type { NormalizedChatMessage } from "./types";
 
 const IMAGE = formatAttachmentMarker("C:\\tmp\\shot.png", "image", "image1");
@@ -151,5 +153,30 @@ describe("tool rows", () => {
     expect(clipMessage({ id: "s", type: "shell_command", content: "out\n", shellCommand: "echo hi" }, undefined, names)).toMatchObject({ role: "tool", author: "Shell", source: "$ echo hi\nout" });
     expect(clipMessage({ id: "u", type: "user", content: "hi", timestamp: "2026-01-01T14:05:00Z" }, undefined, names)).toEqual({ id: "u", role: "user", author: "You", time: "14:05", source: "hi" });
     expect(clipMessage({ id: "a", type: "assistant", content: "ok" }, undefined, names)).toEqual({ id: "a", role: "assistant", author: "Fermi", source: "ok" });
+  });
+
+  it("keeps quote display separate from exact tool content, marker labels and clipboard flavours", () => {
+    const message = call({ toolName: "commandExecution", toolInput: { command: "git status\ngit diff" }, toolResult: "output" });
+    const clip = clipMessage(message, materializeToolEvent(message)!, names);
+    expect(messagesQuotePreview([clip])).toEqual({ label: "Command", excerpt: "git status", translateLabel: true });
+    const original = { ...clip };
+    delete original.quotePreview;
+    expect(messagesQuote([clip])).toBe(messagesQuote([original]));
+    expect(messagesReplyLabel([clip])).toBe("commandExecution");
+    expect(messagesExcerpt([clip])).toBe(messagesExcerpt([original]));
+    expect(messagesClipboard([clip])).toEqual(messagesClipboard([original]));
+
+    const activity = call({ toolName: "agent_activity", toolKind: "agent", toolInput: {
+      agent_id: "worker", agent_state: "running", agent_path: "/root/Iris", agent_description: "Check the build\nReport findings", agent_binding_nonce: "opaque-private-value",
+    } });
+    const [item] = reduceToolEvents([activity]);
+    if (item.kind !== "tool") throw new Error("expected agent activity");
+    const agentClip = clipMessage(activity, item.event, names);
+    expect(messagesQuotePreview([agentClip])).toEqual({ label: "Iris", excerpt: "Check the build", translateLabel: false });
+    expect(agentClip.source).toContain("agent_binding_nonce");
+    expect(messagesQuotePreview([agentClip]).excerpt).not.toContain("opaque-private-value");
+    expect(messagesQuotePreview([{ ...agent("Hello\nLater"), author: "commandExecution" }])).toEqual({ label: "commandExecution · 14:06", excerpt: "Hello" });
+    expect(firstQuoteLine('agent_activity: Agents {"agent_binding_nonce":"opaque"}')).toBe("");
+    expect(firstQuoteLine('{\n "opaque": 1\n}')).toBe("");
   });
 });
