@@ -6,7 +6,7 @@ import { ReportPresentationScope } from "@codeterm/chat-ui";
 import { ChatTranscriptRow, OutboundReportRow, type ChatTranscriptRowContext } from "./ChatTranscriptRow";
 import type { MessageRowHandlers } from "./ChatMessageRow";
 import type { EnrichedChatEntry } from "./chatEnrichment";
-import { outboundReportRows, type LiveOutboundReport } from "./outboundReportRows";
+import { anchorUnplacedReportRows, outboundReportRows, type LiveOutboundReport } from "./outboundReportRows";
 import { useOutboundReportOwnership } from "./useOutboundReportRows";
 import { placeChatRails } from "./chatBodyVisibility";
 import { chatEntryTimeMs } from "./outboundReportPlacement";
@@ -36,23 +36,24 @@ function ReportWindow({ event, hiddenAfter = false, newer, live = [] }: {
   const projection = outboundReportRows({ rows, transcript: [event.message], live, recipient: () => "Opaque receiver" });
   const placement = placeChatRails({ visible: true, hiddenBefore: false, hiddenAfter, messages: rows,
     messageTimeMs: chatEntryTimeMs, reportTimes: projection.rail.map(report => report.at), askTimes: [] }).reports;
-  const ownedCallIds = useOutboundReportOwnership(projection, placement);
+  const anchored = anchorUnplacedReportRows(projection, placement);
+  const ownedCallIds = useOutboundReportOwnership(anchored, placement);
   const railRow = (index: number) => <OutboundReportRow key={index} entry={projection.rail[index]} context={context} />;
   return <ReportPresentationScope ownedCallIds={ownedCallIds}>
     {(placement.afterIndex.get(-1) ?? []).map(railRow)}
     {rows.map((row, index) => <ChatTranscriptRow key={row.msg.id} entry={row}
-      reports={[...(projection.byRow.get(index) ?? []), ...(placement.afterIndex.get(index) ?? []).map(at => projection.rail[at])]} asks={[]}
+      reports={[...(anchored.byRow.get(index) ?? []), ...(placement.afterIndex.get(index) ?? []).map(at => projection.rail[at])]} asks={[]}
       selected={false} joinNext={false} selecting={false} cursor={false} streaming={false}
       latestFailedToolCall={false} forkable={false} revertible={false} context={context} />)}
     {placement.trailing.map(railRow)}
   </ReportPresentationScope>;
 }
 
-async function mounted(event: ToolEvent, check: (host: HTMLElement) => void | Promise<void>) {
+async function mounted(event: ToolEvent, check: (host: HTMLElement) => void | Promise<void>, options?: { hiddenAfter?: boolean; live?: LiveOutboundReport[] }) {
   const host = document.createElement("div"); document.body.append(host);
   const root = createRoot(host);
   try {
-    await act(async () => root.render(<ReportWindow event={event} />));
+    await act(async () => root.render(<ReportWindow event={event} {...options} />));
     await check(host);
   } finally { await act(async () => root.unmount()); host.remove(); }
 }
@@ -83,20 +84,21 @@ it("keeps one visible report before and after paging past a later receipt", asyn
   const root = createRoot(host);
   try {
     await act(async () => root.render(<ReportWindow event={event} hiddenAfter newer={newer} live={live} />));
-    expect(host.querySelectorAll('[data-testid="chat-report-call"]').length).toBe(1);
-    expect(host.querySelector('[data-testid="chat-outbound-report"]')).toBeNull();
+    expect(host.querySelector('[data-testid="chat-report-call"]')).toBeNull();
+    expect(host.querySelectorAll('[data-testid="chat-outbound-report"]').length).toBe(1);
     await act(async () => root.render(<ReportWindow event={event} hiddenAfter={false} newer={newer} live={live} />));
     expect(host.querySelector('[data-testid="chat-report-call"]')).toBeNull();
     expect(host.querySelectorAll('[data-testid="chat-outbound-report"]').length).toBe(1);
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
 
-it("a rejected transition remains open outside its folded command run", async () => {
+it("a rejected transition with a later receipt remains open outside its folded run at an older window edge", async () => {
   const report = command("rejected-call", "domios agent report --from-pad result.md", JSON.stringify({
     report_id: "rejected-owner", target_tab_id: "target",
     task_report: { persisted: false, transition_rejected: true, cause: "opaque refusal", report_outcome: "transition_rejected" },
   }));
   const other = command("ordinary-call", "git status");
+  other.message.timestamp = "2026-01-02T03:04:05Z";
   const run: ToolEvent = { ...other, toolRun: { toolName: "Bash", kind: "command", members: [other, report],
     entries: [{ kind: "action", event: other }, { kind: "action", event: report }],
     runningCount: 0, failedCount: 0, latestStatus: "success", errors: [] } };
@@ -107,7 +109,10 @@ it("a rejected transition remains open outside its folded command run", async ()
     expect(owner.querySelector("details[open]")).not.toBeNull();
     expect(owner.textContent).toContain("opaque refusal");
     expect(owner.closest("[data-message-id]")).toBeNull();
-  });
+    expect(host.querySelector('[data-testid="chat-tool-run"]')?.getAttribute("data-expanded")).toBe("false");
+  }, { hiddenAfter: true, live: [{ targetTabId: "target", at: Date.parse("2026-01-02T03:04:06Z"), position: null,
+    descriptor: { reportId: "rejected-owner", recipient: "Opaque receiver", task: null, status: null, sha: null, message: "Opaque report",
+      taskOutcome: { persisted: false, transitionRejected: true, cause: "opaque refusal", reportOutcome: "transition_rejected" } } }] });
 });
 
 it("a command without a receipt keeps one report call row", async () => {

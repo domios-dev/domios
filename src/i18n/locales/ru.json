@@ -1,16 +1,5 @@
 {
   "strings": {
-    "Weekly limit": "Лимит недели",
-    "No data": "Нет данных",
-    "Data is out of date": "Данные устарели",
-    "No new events": "Новых событий нет",
-    "Agent questions and messages will appear here.": "Здесь будут вопросы и сообщения агентов.",
-    "Duplicate names": "Повторяющиеся имена",
-    "Use a computer’s menu to rename it.": "Чтобы изменить имя, откройте меню компьютера.",
-    "Curator · {name}": "Куратор · {name}",
-    "Tidy up memory": "Упорядочить память",
-    "Enjoying Domios?": "Нравится Domios?",
-    "Rate": "Оценить",
     "parent": "родитель",
     "Open tab": "Открыть вкладку",
     "Report received; task status unchanged. {cause}": "Отчёт получен; статус задачи не изменён. {cause}",
@@ -7782,7 +7771,26 @@
     "✓ done": "✓ готово",
     "✗ failed": "✗ ошибка",
     "🖼 {alt} (not shown)": "🖼 {alt} (не показано)",
-    "To {recipient}": "Кому: {recipient}"
+    "Viewed image": "Посмотрел изображение",
+    "Created image": "Создал изображение",
+    "Viewing image": "Смотрит изображение",
+    "Creating image": "Создаёт изображение",
+    "Could not view": "Не удалось посмотреть",
+    "Could not create image": "Не удалось создать изображение",
+    "Could not view {path}: {reason}": "Не удалось посмотреть {path}: {reason}",
+    "Weekly limit": "Лимит недели",
+    "No data": "Нет данных",
+    "Data is out of date": "Данные устарели",
+    "No new events": "Новых событий нет",
+    "Agent questions and messages will appear here.": "Здесь будут вопросы и сообщения агентов.",
+    "Duplicate names": "Повторяющиеся имена",
+    "Use a computer’s menu to rename it.": "Чтобы изменить имя, откройте меню компьютера.",
+    "Curator · {name}": "Куратор · {name}",
+    "Tidy up memory": "Упорядочить память",
+    "Enjoying Domios?": "Нравится Domios?",
+    "Rate": "Оценить",
+    "To {recipient}": "Кому: {recipient}",
+    "History": "История"
   },
   "plurals": {
     "(+{count} more task)|(+{count} more tasks)": {
@@ -8993,6 +9001,18 @@
       "few": "~{count} недели при 4 ч/день",
       "many": "~{count} недель при 4 ч/день",
       "other": "~{count} недели при 4 ч/день"
+    },
+    "Viewed images · {count}": {
+      "one": "Посмотрел изображение · {count}",
+      "few": "Посмотрел изображения · {count}",
+      "many": "Посмотрел изображения · {count}",
+      "other": "Посмотрел изображения · {count}"
+    },
+    "Show {count} more images": {
+      "one": "Показать ещё {count} изображение",
+      "few": "Показать ещё {count} изображения",
+      "many": "Показать ещё {count} изображений",
+      "other": "Показать ещё {count} изображения"
     }
   }
 }

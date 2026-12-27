@@ -94,8 +94,6 @@ function taskOf(receipt: Receipt, invocation: CodetermInvocation): string | null
 }
 
 function reportInvocations(event: ToolEvent): Array<{ invocation: CodetermInvocation; result: string; callId: string; status: ToolEvent["status"] }> {
-  const members = event.toolRun?.members ?? event.stream?.members;
-  if (members) return members.flatMap(reportInvocations);
   const shape = toolCommandShape(event);
   const rows = shape.kind === "codeterm" ? [{ invocation: shape.invocation, member: event }]
     : shape.kind === "group" ? shape.rows.flatMap((row) => row.role === "codeterm" ? [{ invocation: row.invocation, member: row.event ?? event }] : [])
@@ -109,6 +107,19 @@ function reportInvocations(event: ToolEvent): Array<{ invocation: CodetermInvoca
 export function outboundReportCalls(event: ToolEvent): readonly OutboundReportCall[] {
   const cached = CALLS.get(event);
   if (cached) return cached;
+  const members = event.toolRun?.members ?? event.stream?.members;
+  if (members) {
+    const entries = members.flatMap(outboundReportCallEntries);
+    const seen = new Set<string>();
+    const calls = entries.flatMap(({ call }) => {
+      if (seen.has(call.reportId)) return [];
+      seen.add(call.reportId);
+      return [call];
+    });
+    ENTRIES.set(event, entries);
+    CALLS.set(event, calls);
+    return calls;
+  }
   const calls: OutboundReportCall[] = [];
   const entries: OutboundReportCallEntry[] = [];
   {

@@ -129,8 +129,7 @@ const rows = (scope: ParentNode) => [...scope.querySelectorAll<HTMLElement>('[da
 const toggle = (row: HTMLElement) => row.querySelector<HTMLButtonElement>("button[aria-controls]");
 const field = (row: HTMLElement, name: string) => row.querySelector(`dd[data-field="${name}"]`)?.textContent;
 const summary = (row: HTMLElement) => row.querySelector('[data-testid="chat-rich-result-summary"]')?.textContent;
-const figure = (row: HTMLElement) => row.querySelector<HTMLElement>('[data-testid="chat-rich-result-figure"]');
-const figurePath = (row: HTMLElement) => figure(row)?.querySelector('[data-field="path"]')?.textContent;
+const imageRows = (scope: ParentNode) => [...scope.querySelectorAll<HTMLElement>('[data-testid="chat-tool-image-result"]')];
 
 describe("web results", () => {
   it("renders web_search_end as a compact query and result-count row without result content", async () => {
@@ -176,60 +175,52 @@ describe("web results", () => {
 });
 
 describe("image results", () => {
-  it("shows a local thumbnail for image_generation_end with honest alt text and exact detail", async () => {
+  it("shows one generated picture immediately through the shared image component", async () => {
     const view = await render([generated()]);
-    const [row] = rows(view);
+    const [row] = imageRows(view);
     expect(loader).toHaveBeenCalledTimes(1);
     expect(loader).toHaveBeenCalledWith(imageEnd.saved_path, "image", "result-owner", undefined, expect.any(AbortSignal));
-    const img = row.querySelector<HTMLImageElement>('[data-testid="chat-rich-result-thumbnail"]');
-    expect(img?.getAttribute("src")).toBe(PNG);
-    expect(img?.getAttribute("alt")).toBe("Generated image: lighthouse.png");
-    expect(summary(row)).toBe("lighthouse.png");
+    expect(row.querySelectorAll("img")).toHaveLength(1);
+    expect(row.querySelector("img")?.getAttribute("src")).toBe(PNG);
+    expect(row.querySelector("img")?.getAttribute("alt")).toBe("lighthouse.png");
+    expect(row.textContent).toContain("Created image");
+    expect(row.textContent).toContain("lighthouse.png");
     expect(view.innerHTML).not.toContain(imageEnd.result);
-
-    await click(toggle(row));
-    expect(figure(row)?.querySelector('[data-testid="chat-rich-result-image"]')?.getAttribute("src")).toBe(PNG);
-    expect(figurePath(row)).toBe(imageEnd.saved_path);
-    expect(field(row, "prompt")).toBe(imageEnd.revised_prompt);
-    expect(field(row, "status")).toBe("completed");
-    expect(field(row, "thumbnail")).toBeUndefined();
+    expect(rows(view)).toHaveLength(0);
   });
 
-  it("opens the expanded image in the shared fullscreen overlay and closes it on Escape", async () => {
+  it("opens the picture in the shared fullscreen overlay and closes it on Escape", async () => {
     const view = await render([generated()]);
-    const [row] = rows(view);
-    await click(toggle(row));
-    await click(figure(row)?.querySelector('button[aria-label="Open Generated image: lighthouse.png fullscreen"]'));
+    await click(imageRows(view)[0].querySelector('button[aria-label="Fullscreen lighthouse.png"]'));
     const dialog = document.querySelector<HTMLElement>('[role="dialog"][aria-label="Image lighthouse.png"]');
     expect(dialog?.querySelector('img[alt="lighthouse.png"]')?.getAttribute("src")).toBe(PNG);
-    await act(async () => {
-      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true }));
-    });
+    await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true })); });
     expect(document.querySelector('[role="dialog"][aria-label="Image lighthouse.png"]')).toBeNull();
   });
 
-  it("copies and reveals the image path from the footer", async () => {
+  it("copies and reveals the image path through the existing image menu", async () => {
     const revealed: string[] = [];
-    configureLocalArtifactOpener(async (path) => { revealed.push(path); });
+    configureLocalArtifactOpener(async path => { revealed.push(path); });
     const writeText = vi.fn(async () => undefined);
     vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
-    const view = await render([viewed()]);
-    const [row] = rows(view);
-    await click(toggle(row));
-    await click(figure(row)?.querySelector('button[aria-label="Copy image path"]'));
-    expect(writeText).toHaveBeenCalledWith(imageViewItem.path);
-    await click(figure(row)?.querySelector('button[aria-label="Reveal before.png"]'));
-    expect(revealed).toEqual(["C:/repo/shots/before.png"]);
-    configureLocalArtifactOpener(null);
+    try {
+      const view = await render([viewed()]);
+      const row = imageRows(view)[0];
+      await click(row.querySelector('button[aria-label="Actions for before.png"]'));
+      await click([...document.querySelectorAll('[role="menuitem"]')].find(item => item.textContent?.trim() === "Copy path"));
+      expect(writeText).toHaveBeenCalledWith("C:/repo/shots/before.png");
+      await click(row.querySelector('button[aria-label="Actions for before.png"]'));
+      await click(document.querySelector('[role="menuitem"][aria-label="Reveal before.png"]'));
+      expect(revealed).toEqual(["C:/repo/shots/before.png"]);
+    } finally { configureLocalArtifactOpener(null); }
   });
 
-  it("reads an ImageView file URI as its local path while the detail keeps the exact source path", async () => {
+  it("reads an ImageView URI as its local path and retains the exact source path on the name", async () => {
     const view = await render([viewed()]);
-    const [row] = rows(view);
+    const row = imageRows(view)[0];
     expect(loader).toHaveBeenCalledWith("C:/repo/shots/before.png", "image", "result-owner", undefined, expect.any(AbortSignal));
-    expect(row.querySelector('[data-testid="chat-rich-result-thumbnail"]')?.getAttribute("alt")).toBe("Viewed image: before.png");
-    await click(toggle(row));
-    expect(figurePath(row)).toBe(imageViewItem.path);
+    expect(row.textContent).toContain("Viewed image");
+    expect(row.querySelector(`[title="${imageViewItem.path}"]`)).not.toBeNull();
   });
 
   it.each([
@@ -237,37 +228,53 @@ describe("image results", () => {
     ["a network share", "\\\\fileserver\\share\\cat.png", "not shown: path is not local, nothing was fetched"],
     ["a file URI with a host", "file://fileserver/share/cat.png", "not shown: path is not local, nothing was fetched"],
     ["a relative path", "images/cat.png", "not shown: path is not absolute"],
-    ["a non-image file", "C:\\repo\\notes.txt", "not shown: not an image file"],
+    ["a non-image file", "C:/repo/notes.txt", "not shown: not an image file"],
     ["no path", undefined, "not shown: no local path reported"],
-  ])("keeps %s as an honest text result without reading or fetching", async (_label, path, note) => {
+  ])("keeps %s unavailable without reading or fetching", async (_label, path, note) => {
     const view = await render([generated({ saved_path: path })]);
-    const [row] = rows(view);
     expect(loader).not.toHaveBeenCalled();
     expect(view.querySelector("img")).toBeNull();
-    await click(toggle(row));
-    expect(field(row, "path")).toBe(path ?? "not reported");
-    expect(field(row, "thumbnail")).toBe(note);
-    expect(view.querySelector("img")).toBeNull();
+    expect(imageRows(view)[0].textContent).toContain(note);
+    if (path) expect(imageRows(view)[0].textContent).toContain(path);
   });
 
-  it("falls back to text when the local file cannot be read", async () => {
-    const view = await render([generated({ saved_path: "C:\\repo\\missing.png" })]);
-    const [row] = rows(view);
-    expect(loader).toHaveBeenCalledWith("C:\\repo\\missing.png", "image", "result-owner", undefined, expect.any(AbortSignal));
-    expect(view.querySelector("img")).toBeNull();
-    await click(toggle(row));
-    expect(field(row, "thumbnail")).toBe("not shown: local file could not be read");
+  it("keeps a failed series member visible beyond +N without reading hidden previews", async () => {
+    const messages = Array.from({ length: 9 }, (_, index) => {
+      const message = viewed();
+      const id = `view-${index}`;
+      return { ...message, id, toolId: id, toolError: index === 7,
+        toolResult: index === 7 ? "Opaque image refusal" : undefined,
+        toolRichResult: { kind: "image" as const, origin: "viewed" as const, path: `C:/repo/image-${index}.png` } };
+    });
+    const view = await render(messages);
+    const [row] = imageRows(view);
+    expect(imageRows(view)).toHaveLength(1);
+    expect(loader).toHaveBeenCalledTimes(3);
+    expect(row.querySelector('button[aria-label="Show 6 more images"]')).not.toBeNull();
+    expect(row.textContent).toContain("C:/repo/image-7.png");
+    expect(row.textContent).toContain("Opaque image refusal");
+    expect(row.querySelector('[data-message-id="view-7"]')).not.toBeNull();
+    await click(row.querySelector('button[aria-label="Show 6 more images"]'));
+    expect(document.querySelector('[aria-modal="true"]')?.textContent).toContain("4 / 9");
+    await click(document.querySelector('button[aria-label="Next image"]'));
+    expect(document.querySelector('[aria-modal="true"]')?.textContent).toContain("5 / 9");
   });
 
-  it("removes a thumbnail that fails to decode instead of leaving a broken image", async () => {
+  it("falls back to an unavailable image with its path when the local read fails", async () => {
+    const view = await render([generated({ saved_path: "C:/repo/missing.png" })]);
+    expect(loader).toHaveBeenCalledWith("C:/repo/missing.png", "image", "result-owner", undefined, expect.any(AbortSignal));
+    expect(view.querySelector("img")).toBeNull();
+    expect(imageRows(view)[0].textContent).toContain("C:/repo/missing.png");
+    expect(imageRows(view)[0].textContent).toContain("Unable to resolve Local preview file");
+  });
+
+  it("replaces an undecodable image with the shared unavailable state", async () => {
     const view = await render([generated()]);
-    const [row] = rows(view);
-    const img = row.querySelector('[data-testid="chat-rich-result-thumbnail"]');
+    const img = imageRows(view)[0].querySelector("img");
     expect(img).not.toBeNull();
     await act(async () => { img?.dispatchEvent(new Event("error")); });
     expect(view.querySelector("img")).toBeNull();
-    await click(toggle(row));
-    expect(field(row, "thumbnail")).toBe("not shown: local file could not be read");
+    expect(view.textContent).toContain("This image could not be shown");
   });
 });
 
@@ -285,17 +292,14 @@ describe("isolation and ordering", () => {
     const garbage = { ...web(), id: "bad-web", toolId: "bad-web", toolRichResult: "garbage" as unknown as ToolRichResult };
     const view = await render([web(), malformedImage, garbage, viewed()]);
     const all = rows(view);
-    expect(all).toHaveLength(4);
+    expect(all).toHaveLength(2);
     expect(summary(all[0])).toBe(webEnd.query);
-    expect(all[3].querySelector('[data-testid="chat-rich-result-thumbnail"]')).not.toBeNull();
+    expect(imageRows(view)).toHaveLength(2);
+    expect(imageRows(view)[1].querySelector("img")).not.toBeNull();
+    expect(imageRows(view)[0].textContent).toContain("not shown: no local path reported");
     expect(loader).toHaveBeenCalledTimes(1);
-
     await click(toggle(all[1]));
-    expect(field(all[1], "path")).toBe("not reported");
-    expect(field(all[1], "source")).toBeUndefined();
-    expect(all[1].querySelector("img")).toBeNull();
-    await click(toggle(all[2]));
-    expect(all[2].querySelector('[data-testid="chat-rich-result-unavailable"]')).not.toBeNull();
+    expect(all[1].querySelector('[data-testid="chat-rich-result-unavailable"]')).not.toBeNull();
   });
 
   it("keeps result rows in source order inside their owning turn stream", async () => {
@@ -309,18 +313,18 @@ describe("isolation and ordering", () => {
       boundary("start", "turn-b"), later,
     ];
     const stream = reduceToolEvents(messages).find((item) => item.kind === "tool" && item.event.stream);
-    expect(stream?.kind === "tool" && stream.event.stream?.members.map((member) => member.id)).toEqual(["call-a1", "result-ws-1", "activity-view-1"]);
+    expect(stream?.kind === "tool" && stream.event.stream?.members.map((member) => member.id)).toEqual(["call-a1", "result-ws-1"]);
 
     const view = await render(messages);
     const streams = view.querySelectorAll<HTMLElement>('[data-testid="chat-tool-stream"]');
     expect(streams).toHaveLength(1);
-    await click(streams[0].querySelector('button[aria-label="Expand 3 actions"]'));
+    await click(streams[0].querySelector('button[aria-label="Expand 2 actions"]'));
     const labels = [...streams[0].querySelectorAll('[data-testid="chat-tool-stream-action"]')].map((node) => node.textContent?.trim());
-    expect(labels).toEqual(["npm test", webEnd.query, "before.png"]);
+    expect(labels).toEqual(["npm test", webEnd.query]);
 
-    await click(streams[0].querySelector('button[aria-label="Show before.png"]'));
-    const member = rows(streams[0])[0];
-    expect(figurePath(member)).toBe(imageViewItem.path);
+    const viewedRow = imageRows(view)[0];
+    expect(viewedRow.querySelector("img")).not.toBeNull();
+    expect(streams[0].compareDocumentPosition(viewedRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
     const outside = rows(view).filter((row) => !streams[0].contains(row));
     expect(outside.map(summary)).toEqual(["second query"]);
@@ -350,10 +354,12 @@ describe("accessibility and presentation", () => {
 describe("provider neutrality", () => {
   const semanticResult = async (message: NormalizedChatMessage, expand: boolean) => {
     const view = await render([message]);
-    const [row] = rows(view);
-    if (expand) await click(toggle(row));
+    const row = rows(view)[0] ?? imageRows(view)[0];
+    if (expand && toggle(row)) await click(toggle(row));
     return {
       kind: row.dataset.richKind,
+      imageOrigin: row.dataset.imageOrigin,
+      label: row.getAttribute("aria-label"),
       summary: summary(row)?.trim(),
       count: row.querySelector('[data-testid="chat-rich-result-count"]')?.textContent?.trim(),
       expanded: toggle(row)?.getAttribute("aria-expanded"),
@@ -372,5 +378,14 @@ describe("provider neutrality", () => {
     for (const expand of [false, true]) {
       expect(await semanticResult(claude, expand)).toEqual(await semanticResult(codex, expand));
     }
+  });
+
+  it("renders file Read images from Claude and ACP through the same viewed image component", async () => {
+    const image = viewed();
+    const read: NormalizedChatMessage = { ...image, toolKind: "read", toolName: "Read", toolRichResult: undefined,
+      toolInput: { file_path: imageViewItem.path }, toolDetail: imageViewItem.path };
+    const codex = await semanticResult(image, false);
+    expect(await semanticResult({ ...read, provider: "claude" }, false)).toEqual(codex);
+    expect(await semanticResult({ ...read, provider: "acp", toolName: "read_file", toolInput: { path: imageViewItem.path } }, false)).toEqual(codex);
   });
 });

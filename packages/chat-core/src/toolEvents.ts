@@ -8,7 +8,7 @@ import { parseUnifiedDiff } from "./unifiedDiff";
 import { planDisplayLabel, planLabel } from "./planSteps";
 import { askedQuestionLabel } from "./questionCalls";
 import { assignedCommand, toolCommand, unwrapShellLauncher } from "./shellComposition";
-import { normalizeToolRichResult } from "./toolRichResult";
+import { normalizeToolRichResult, toolImageResult } from "./toolRichResult";
 import type { AgentActivity, FileDiff, NormalizedChatMessage, ToolEdit, ToolEventKind, ToolLocation, ToolRichResult } from "./types";
 
 export type StreamEntry =
@@ -373,7 +373,7 @@ function groupToolStreams(
       if (item.message.type !== "thinking") run++;
       return;
     }
-    if (item.event.message.toolInput?.commandBatchId || (liveTools && item.event.message.toolStatus)) {
+    if (toolImageResult(item.event) || item.event.message.toolInput?.commandBatchId || (liveTools && item.event.message.toolStatus)) {
       run++;
       return;
     }

@@ -1,4 +1,6 @@
-import type { TimelineItem } from "@codeterm/chat-core";
+import { timelineItemAliases, type TimelineItem, type ToolEvent } from "@codeterm/chat-core";
+import { indexChatTranscript } from "./chatMountedTranscript";
+import { mountedChatWindowFromGeometry } from "./chatMountedWindow";
 import {
   CHAT_WINDOW_SIZE,
   chatWindowRange,
@@ -18,6 +20,28 @@ function items(count: number, offset = 0): TimelineItem[] {
     kind: "message" as const,
     message: { id: `m-${i + offset}`, type: "assistant" as const, content: `c${i + offset}` },
   }));
+}
+
+{
+  const members: ToolEvent[] = ["a", "b", "c"].map(id => ({ id, phase: "call", status: "success", kind: "command", summary: id,
+    message: { id, sourceMessageId: `source-${id}`, type: "tool_call", content: id } }));
+  const run: TimelineItem = { kind: "tool", event: { ...members[0], id: "run", toolRun: { toolName: "Bash", kind: "command", members,
+    entries: members.map(event => ({ kind: "action", event })), runningCount: 0, failedCount: 0, latestStatus: "success", errors: [] } } };
+  const all = items(500);
+  all[100] = run;
+  assert(!chatWindowProjection(all, null).items.includes(run), "the folded run starts outside the logical window");
+  for (const id of ["b", "source-b"]) {
+    const anchor = chatMessageAnchor(all, id);
+    assert(anchor === "a", "a non-head member resolves to its owning logical row");
+    const logical = chatWindowProjection(all, anchor).items;
+    const messages = logical.map(item => ({ ...(item.kind === "tool" ? item.event.message : item.message), aliases: timelineItemAliases(item) }));
+    const index = indexChatTranscript(messages, new Map(messages.map(message => [message.id, 100])));
+    const targetIndex = index.bySource.get(id) ?? index.byId.get(id)!;
+    const before = mountedChatWindowFromGeometry({ geometry: index.geometry, scrollTop: 0, viewportHeight: 200 });
+    assert(targetIndex >= before.end, "the owning row starts outside the mounted window too");
+    const after = mountedChatWindowFromGeometry({ geometry: index.geometry, scrollTop: 0, viewportHeight: 200, targetIndex });
+    assert(after.start <= targetIndex && targetIndex < after.end, "the mounted reveal brings in the non-head member's owning row");
+  }
 }
 
 {
