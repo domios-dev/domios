@@ -1,5 +1,5 @@
 import { chatRevealIndex } from "./chatAnchorModel";
-import type { TimelineItem } from "@codeterm/chat-core";
+import { timelineItemAliases, type TimelineItem } from "@codeterm/chat-core";
 
 /** Logical history projection; the mounted viewport is bounded independently. */
 export const CHAT_WINDOW_SIZE = 220;
@@ -9,7 +9,7 @@ export function timelineItemKey(item: TimelineItem): string {
 }
 
 export function chatMessageAnchor(items: readonly TimelineItem[], sourceMessageId: string): string | null {
-  const index = chatRevealIndex(items.map((candidate) => candidate.kind === "message" ? candidate.message : candidate.event.message), sourceMessageId);
+  const index = chatRevealIndex(items.map((candidate) => ({ ...(candidate.kind === "message" ? candidate.message : candidate.event.message), aliases: timelineItemAliases(candidate) })), sourceMessageId);
   const item = items[index];
   return item ? timelineItemKey(item) : null;
 }
@@ -75,7 +75,7 @@ export function chatWindowAnchorIdentity(
 ): ChatWindowAnchorIdentity | null {
   if (anchorKey == null) return null;
   const item = items.find((candidate) => timelineItemKey(candidate) === anchorKey
-    || itemMessage(candidate).collapsedSourceIds?.includes(anchorKey));
+    || timelineItemAliases(candidate).includes(anchorKey));
   if (!item) return null;
   const message = itemMessage(item);
   return { sourceId: message.sourceMessageId ?? message.id, correlationId: message.correlationId };
@@ -92,6 +92,7 @@ export function rekeyedChatWindowAnchor(
     if (
       (message.sourceMessageId ?? message.id) === identity.sourceId
       || message.collapsedSourceIds?.includes(identity.sourceId)
+      || timelineItemAliases(items[index]).includes(identity.sourceId)
       || (identity.correlationId != null && message.correlationId === identity.correlationId)
     ) {
       return timelineItemKey(items[index]);

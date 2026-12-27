@@ -5,6 +5,30 @@ use super::*;
 use axum::http::HeaderMap;
 
 #[test]
+fn report_to_records_explicit_intent_and_legacy_targets_do_not() {
+    for (input, explicit) in [
+        (
+            serde_json::json!({"report_to":"recipient"}),
+            Some("recipient"),
+        ),
+        (
+            serde_json::json!({"report_target_tab_id":"legacy-parent"}),
+            None,
+        ),
+        (serde_json::json!({}), None),
+    ] {
+        let body: SpawnAgentBody = serde_json::from_value(input).unwrap();
+        let params = super::spawn_request::into_params(body, Default::default(), None);
+        assert_eq!(params.explicit_report_target.as_deref(), explicit);
+    }
+    let direct = codeterm_service_core::service::SpawnAgentParams::from_json(
+        &serde_json::json!({"report_to":"recipient"}),
+    )
+    .unwrap();
+    assert_eq!(direct.explicit_report_target.as_deref(), Some("recipient"));
+}
+
+#[test]
 fn general_workspace_agent_refusal_keeps_typed_422_without_unclassified_retry_hint() {
     let code = codeterm_service_core::service::general_agent::GENERAL_WORKSPACE_AGENT_REFUSED;
     let message = format!("{code}: pass a project --workspace <id>");

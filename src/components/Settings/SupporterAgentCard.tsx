@@ -248,7 +248,7 @@ export function SupporterAgentCard({ apiBase, apiHeaders, onOpenGuide }: Props) 
         {Object.entries(controls.errors)
           .filter(([adapter]) => !rows.some((row) => row.adapter === adapter))
           .map(([adapter, error]) => (
-            <div key={adapter}><InlineErrorNotice error={error.message} operation={t("connecting the Supporter")} blocking /></div>
+            <div key={adapter}><InlineErrorNotice error={error.message} operation="connecting the Supporter" blocking /></div>
           ))}
         <InlineLinkButton
           label={t("How it works")}

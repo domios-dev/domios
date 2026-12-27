@@ -19,7 +19,7 @@ export function BlueprintSemanticDiff({ load }: { load: () => Promise<BlueprintV
   const selected = history?.versions.find((entry) => entry.version === version);
   const rows = selected?.diff ? blueprintDiffModel(selected.diff) : [];
   return <section aria-label="Semantic diff" className="ct-card ct-card--static bp-panel">
-    {error != null && <InlineErrorNotice error={error} operation={t("reading Blueprint definition history")} blocking />}
+    {error != null && <InlineErrorNotice error={error} operation="reading Blueprint definition history" blocking />}
     {!history && !error && <Loader variant="compact" label={t("Reading definition history…")} />}
     {history && <>
       <label className="ct-job-note flex items-center gap-2"><span>Definition version</span> <select aria-label="Definition version" className={UI_INPUT.select} value={version ?? ""} onChange={(event) => setVersion(Number(event.target.value))}>{history.versions.map((entry) => <option key={entry.version} value={entry.version}>{entry.version}</option>)}</select></label>

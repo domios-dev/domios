@@ -1,5 +1,17 @@
 import { isImagePath } from "./attachmentMarker";
 import type { ToolRichResult } from "./types";
+import type { ToolEvent } from "./toolEvents";
+
+export const VIEWED_IMAGE_RUN_LIMIT = 32;
+
+export function toolImageResult(event: ToolEvent): ToolRichResult | undefined {
+  if (event.richResult?.kind === "image") return event.richResult;
+  if (event.kind === "image") return { kind: "image" };
+  if (event.kind !== "read") return undefined;
+  const input = event.message.toolInput;
+  const path = event.locations?.[0]?.path ?? input?.file_path ?? input?.filePath ?? input?.path ?? event.detail;
+  return typeof path === "string" && isImagePath(path) ? { kind: "image", origin: "viewed", path } : undefined;
+}
 
 export type ThumbnailSource =
   | { kind: "local"; path: string }

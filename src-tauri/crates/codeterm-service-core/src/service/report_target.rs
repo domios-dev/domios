@@ -48,8 +48,8 @@ pub fn is_explicit_plan_foreign(explicit_plan_id: Option<&str>, eff_plan_id: Opt
 /// 1. `report_target_mesh_peer` (+ tab/alias) — explicit remote target set by
 ///    `agent spawn --mesh PEER --report-to ...`; wins so a remote worker reports
 ///    across the mesh, not into a stale local field.
-/// 2. `parent_tab_id` — direct parent in the role hierarchy (cascades up)
-/// 3. `report_target_tab_id` — cron / mem worker non-hierarchy target
+/// 2. `restorable_launch.explicit_report_target` — explicit local recipient
+/// 3. `parent_tab_id`, then legacy `report_target_tab_id`
 /// 4. `spawned_by_tab_id` — agent that ran `agent spawn`, even when no
 ///    role parent (top-level Orchestrator spawned by another agent)
 ///
@@ -82,6 +82,15 @@ pub fn resolve_report_target(
         ));
     }
 
+    if let Some(target) = tab
+        .restorable_launch
+        .explicit_report_target
+        .as_deref()
+        .and_then(|id| mux.resolve_tab_id(id.trim()))
+        .filter(|id| id != tab_id && mux.get_tab(id).is_some())
+    {
+        return Ok((title, Some(ReportTarget::Local(target))));
+    }
     let local = [
         tab.parent_tab_id.as_deref(),
         tab.report_target_tab_id.as_deref(),
@@ -89,9 +98,33 @@ pub fn resolve_report_target(
     ]
     .into_iter()
     .flatten()
-    .find(|candidate| !candidate.is_empty() && *candidate != tab_id)
+    .filter(|id| mux.resolve_tab_id(id).as_deref() != Some(tab_id))
+    .find(|id| !id.is_empty() && *id != tab_id)
     .map(|id| ReportTarget::Local(id.to_string()));
     Ok((title, local))
+}
+
+pub fn select_report_delivery_target(
+    mux: &crate::multiplexer::state::MultiplexerState,
+    tab_id: &str,
+    plan_owner: Option<ReportTarget>,
+    resolved: Option<ReportTarget>,
+) -> Option<ReportTarget> {
+    let explicit_local = mux.get_tab(tab_id).is_some_and(|tab| {
+        tab.report_target_mesh_peer
+            .as_deref()
+            .map_or(true, |peer| peer.trim().is_empty())
+            && tab
+                .restorable_launch
+                .explicit_report_target
+                .as_deref()
+                .is_some_and(|id| !id.trim().is_empty())
+    });
+    if explicit_local {
+        resolved.or(plan_owner)
+    } else {
+        plan_owner.or(resolved)
+    }
 }
 
 /// Resolve a paired peer by instance name (case-insensitive) or instance id and

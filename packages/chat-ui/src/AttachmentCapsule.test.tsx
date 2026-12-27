@@ -159,7 +159,7 @@ describe("inline attachment capsules in the user bubble", () => {
     expect(button.title).toBe(path);
   });
 
-  it.each([["image", "image1", "a.bin"], ["video", "video2", "video"], ["quote", "quote3 · a line", "quote · a line"]] as const)("never shows the generated number of a %s capsule", async (kind, label, shown) => {
+  it.each([["image", "image1", "a.bin"], ["video", "video2", "video"], ["quote", "quote3 · a line", "Quotea line"]] as const)("never shows the generated number of a %s capsule", async (kind, label, shown) => {
     const host = await render(formatAttachmentMarker("/tmp/a.bin", kind, label));
     const [button] = capsules(host);
     expect(button.textContent).toBe(shown);

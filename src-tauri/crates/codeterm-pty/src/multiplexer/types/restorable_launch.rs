@@ -55,6 +55,9 @@ impl ReasoningEffortIdentity {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct RestorableLaunchParameters {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub explicit_report_target: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub account_notices: Vec<AccountContinuationNotice>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -191,7 +194,8 @@ impl RestorableLaunchParameters {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.account_notices.is_empty()
+        self.explicit_report_target.is_none()
+            && self.account_notices.is_empty()
             && self.account_id.is_none()
             && self.account_namespace.is_none()
             && self.execution_mode.is_none()

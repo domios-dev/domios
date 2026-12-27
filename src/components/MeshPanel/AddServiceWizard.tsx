@@ -189,7 +189,7 @@ export function AddServiceWizard({ onClose, onCreated }: Props) {
                   {inspecting ? "…" : t("Inspect", undefined, "action")}
                 </button>
               </div>
-              {inspectError != null && <InlineErrorNotice error={inspectError} operation={t("inspecting this service")} blocking />}
+              {inspectError != null && <InlineErrorNotice error={inspectError} operation="inspecting this service" blocking />}
               {inspectHint && (
                 <p className="text-[10px] text-[var(--ct-muted)] mt-1">
                   {inspectHint}
@@ -261,7 +261,7 @@ export function AddServiceWizard({ onClose, onCreated }: Props) {
         </label>
 
         {error && (
-          <InlineErrorNotice error={error} operation={t("adding this service")} />
+          <InlineErrorNotice error={error} operation="adding this service" />
         )}
 
         <div className="flex gap-2 mt-2 justify-end">

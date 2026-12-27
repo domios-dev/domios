@@ -27,6 +27,7 @@ import { t } from "../../i18n";
 
 interface WorkspaceItemProps {
   workspace: Workspace;
+  physicalTabCount?: number;
   isActive: boolean;
   isExpanded: boolean;
   onClick: () => void;
@@ -55,6 +56,7 @@ interface WorkspaceItemProps {
 
 function WorkspaceItemInner({
   workspace,
+  physicalTabCount,
   isActive,
   isExpanded,
   onClick,
@@ -429,7 +431,7 @@ function WorkspaceItemInner({
         <LockBadge view={lock} />
         {workspace.cwd_missing && <span role="img" aria-label={t("Folder missing for {name}", { name: workspace.name })} title={t("Folder not found: {cwd}", { cwd: workspace.cwd ?? "" })} className="shrink-0 text-[var(--ct-red)]"><AlertTriangle size={13} aria-hidden /></span>}
         <span className={`${workspaceCountText} text-[var(--ct-muted)]`}>
-          {workspace.tabs.length}
+          {physicalTabCount ?? workspace.tabs.length}
         </span>
       </div>
       {/* Hover Map + 3-dot menu */}
@@ -473,6 +475,7 @@ function workspacePropsEqual(prev: WorkspaceItemProps, next: WorkspaceItemProps)
     prev.isActive === next.isActive &&
     prev.isExpanded === next.isExpanded &&
     prev.status === next.status &&
+    prev.physicalTabCount === next.physicalTabCount &&
     prev.canClose === next.canClose &&
     prev.allowReadOnlyClose === next.allowReadOnlyClose &&
     prev.readOnlyCloseDisabledReason === next.readOnlyCloseDisabledReason &&

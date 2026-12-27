@@ -92,9 +92,9 @@ export function MissionControlBoard({
       className="mc-board"
     >
       <ConnectedPlanSettings key={plan.id} plan={plan} api={api} initial={state?.control_loop ?? ("control_loop" in plan ? plan.control_loop : undefined)} fromSnapshot={Boolean(api)} now={now} />
-      {spendError && <InlineErrorNotice role="alert" error={spendError} operation={t("loading team spend")} />}
+      {spendError && <InlineErrorNotice role="alert" error={spendError} operation="loading team spend" />}
       {error && (
-        <div data-testid="mc-board-error"><InlineErrorNotice error={error} operation={t("loading plans")} /></div>
+        <div data-testid="mc-board-error"><InlineErrorNotice error={error} operation="loading plans" /></div>
       )}
       {!mc && !error && (
         <p data-testid="mc-board-pending" className="mc-board-note">

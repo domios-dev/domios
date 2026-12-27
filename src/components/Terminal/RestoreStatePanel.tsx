@@ -19,7 +19,7 @@ export function RestoreStatePanel({ view, pulse = false, deferred = false }: {
   </section>;
   if (view.phase === "failed") {
     return <BrandState model={brandStateModel({ error: { title: view.label, sentence: view.hint ?? t("The session could not be restored.") } })} className="ct-loading-material">
-      {view.detail && <InlineErrorNotice error={view.detail} operation={t("restoring this session")} />}
+      {view.detail && <InlineErrorNotice error={view.detail} operation="restoring this session" />}
     </BrandState>;
   }
   return (

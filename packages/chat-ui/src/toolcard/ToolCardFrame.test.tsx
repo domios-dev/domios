@@ -29,6 +29,17 @@ async function render(node: React.ReactElement) {
 }
 
 const { host } = await render(<CommandCard event={event()} expanded={false} onToggle={() => {}} />);
+for (const outcome of [
+  { status: "success" as const, exitCode: 0, expected: "success" },
+  { status: "success" as const, exitCode: 7, expected: "error" },
+  { status: "error" as const, exitCode: 0, expected: "error" },
+]) {
+  const { host: closed } = await render(<CommandCard event={event(outcome)} expanded={false} onToggle={() => {}} />);
+  const status = closed.querySelector('[data-testid="toolcard-status"]');
+  if (status?.getAttribute("aria-label") !== outcome.expected) throw new Error("settled row must retain its truthful accessible outcome");
+  if (outcome.expected === "success" && status?.querySelector("svg")) throw new Error("ordinary success must have no mark");
+  if (closed.querySelector('[data-testid="toolcard-exit-code"]')) throw new Error("closed rows must keep exit codes inside details");
+}
 for (const source of [{toolInput:{changes:{opaque:{value:17}}}}, {toolResult:"opaque raw patch"}]) {
   const message = {id:"unknown", type:"tool_call" as const, content:"", ...source};
   const {host: rawHost} = await render(<ToolCardFrame event={event({kind:"edit", summary:"", detail:undefined, result:source.toolResult, message})} expanded onToggle={() => {}}><span /></ToolCardFrame>);
@@ -191,7 +202,7 @@ const groupedFailure = await render(
       backgroundTaskId: "term-err",
       message: { id: "err-1", type: "tool_call", content: "", toolStatus: "failed", toolExitCode: 2, toolBackgroundTaskId: "term-err" },
     })}
-    expanded={false}
+    expanded
     onToggle={() => {}}
   >
     <span />
@@ -240,12 +251,7 @@ try {
   );
   compactRoot = compactFailure.root;
   const compactExit = compactFailure.host.querySelector('[data-testid="toolcard-exit-code"]');
-  if (compactExit?.textContent !== "exit 91") {
-    throw new Error(`compact 390px failure must show only exit 91, got: ${compactExit?.textContent}`);
-  }
-  if (compactExit.getAttribute("aria-label") !== "Failed, exit code 91") {
-    throw new Error("compact 390px failure must retain accessible failed text");
-  }
+  if (compactExit) throw new Error("closed 390px failure must keep the exit code inside details");
   if (!compactFailure.host.querySelector('[data-testid="toolcard-status"][aria-label="error"] svg')) {
     throw new Error("compact 390px failure must retain error status icon");
   }

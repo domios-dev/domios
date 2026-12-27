@@ -31,9 +31,9 @@ test("refusals relayed over the web transport map to the same reasons", () => {
 
 test("the rendered toast names the typed reason, not the generic close failure", () => {
   const notice = tabCloseRejectionNotice(new Error("Cannot close protected Tab"), "w1", "t1");
-  const shown = describeError(notice.detail, { operation: `handling ${notice.title}` });
+  const shown = describeError(notice.detail, { operation: "closing this tab" });
   assert.equal(shown.title, "This tab is protected and cannot be closed.");
-  const opaque = describeError(tabCloseRejectionNotice("opaque-fragment", "w1", "t1").detail, { operation: `handling ${notice.title}` });
+  const opaque = describeError(tabCloseRejectionNotice("opaque-fragment", "w1", "t1").detail, { operation: "closing this tab" });
   assert.equal(opaque.title, "opaque-fragment");
   assert.ok(opaque.raw.includes("opaque-fragment"));
 });

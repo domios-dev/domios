@@ -1,3 +1,4 @@
+import type { ErrorOperation } from "../../lib/errorOperations";
 import { createNoticePublisher } from "../../lib/notices";
 import { describeError } from "../../lib/describeError";
 import { useMultiplexer } from "../../store/multiplexer/hooks";
@@ -181,7 +182,7 @@ export function TabTopBar({
   const pluginTabMenu = usePluginTabMenu();
   const telegramThread = useTelegramThreadMenu(tabId, menuTab !== null && !menuTab.remote_peer_id);
 
-  const reportFailure = useCallback((error: unknown, operation: string, retry?: () => void | Promise<void>) => {
+  const reportFailure = useCallback((error: unknown, operation: ErrorOperation, retry?: () => void | Promise<void>) => {
     const description = describeError(error, { operation });
     createNoticePublisher({ upsertToast })({ kind: "toast", id: `tab-header-action-failure-${tabId}`,
       title: description.title,
@@ -202,7 +203,7 @@ export function TabTopBar({
       ] });
   }, [tabId, upsertToast, workspaceId]);
 
-  const runRetryable = useCallback(async (operation: string, action: () => Promise<unknown>): Promise<void> => {
+  const runRetryable = useCallback(async (operation: ErrorOperation, action: () => Promise<unknown>): Promise<void> => {
     const run = async () => {
       try {
         await action();

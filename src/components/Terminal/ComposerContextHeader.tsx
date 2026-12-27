@@ -1,3 +1,4 @@
+import { useChatBlockActivity } from "../../../packages/chat-ui/src/blocks/liveBinding";
 import { SessionGoalDetails } from "./SessionGoalDetails";
 import { ComposerContextChip } from "./ComposerContextChip";
 import { RemovedChatPlugin } from "./RemovedChatPlugin";
@@ -6,7 +7,7 @@ import { SYSTEM_ORIGIN_LABEL, type ChatSessionIntent } from "@codeterm/chat-core
 import { useRuntimeStatusPopover } from "./useRuntimeStatusPopover";
 import { InlineErrorNotice } from "../shared/ErrorNotice";
 import { memo, useEffect, useId, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
-import { Activity, Bot, ChevronUp, CircleCheck, Clock3, HeartPulse, TriangleAlert, Infinity as InfinityIcon, Map, Plus, SquareTerminal, Timer, Target, Workflow, X } from "lucide-react";
+import { Activity, Bot, ChevronUp, ListTodo, Clock3, HeartPulse, TriangleAlert, Infinity as InfinityIcon, Map, Plus, SquareTerminal, Timer, Target, Workflow, X } from "lucide-react";
 import type { AutomationGraphAdapter } from "../Automation/types";
 import { JobConfirmationDialog } from "../Jobs/JobConfirmationDialog";
 import { deleteJobConfirmation, deleteMergedJob, stopMergedJob, type JobsActionAdapter } from "../Jobs/jobActions";
@@ -53,6 +54,7 @@ interface ComposerContextHeaderProps {
   /** Queued sends render in this row, never between the model picker and the input. */
   queueItems?: readonly QueuedSendItem[];
   queueEditable?: boolean;
+  queueTarget?: HTMLElement | null;
 }
 
 type OwnedBlueprint = ReturnType<typeof useTabJobs>["blueprints"][number];
@@ -173,7 +175,8 @@ function PlannedContextHeader(props: ComposerContextHeaderProps) {
   return <ContextHeaderBody {...props} plan={plan.activity ? plan : null} />;
 }
 
-function ContextHeaderBody({ pluginError, sessionIntent, tabId, workspaceId, delayed: queue, heartbeats = [], onEditDelayed, onDeleteDelayed, onScheduleDelayed, draftActive = false, adapter, jobActionAdapter, plan, queueItems = [], queueEditable = false }: ComposerContextHeaderProps & { plan: ResolvedPlan | null }) {
+function ContextHeaderBody({ pluginError, sessionIntent, tabId, workspaceId, delayed: queue, heartbeats = [], onEditDelayed, onDeleteDelayed, onScheduleDelayed, draftActive = false, adapter, jobActionAdapter, plan, queueItems = [], queueEditable = false, queueTarget }: ComposerContextHeaderProps & { plan: ResolvedPlan | null }) {
+  const active = useChatBlockActivity();
   const delayedModel = composerDelayedModel(queue, Date.now());
   const delayed = delayedModel.chips;
   const [heartbeatId, setHeartbeatId] = useState<string | null>(null);
@@ -225,7 +228,7 @@ function ContextHeaderBody({ pluginError, sessionIntent, tabId, workspaceId, del
   const [unfolded, setUnfolded] = useState(false);
 
   useEffect(() => {
-    if (requested !== "goal") return;
+    if (!active || requested !== "goal") return;
     const dismiss = (event: KeyboardEvent) => {
       if (event.code !== "Escape" || event.defaultPrevented) return;
       setRequested(null);
@@ -233,7 +236,7 @@ function ContextHeaderBody({ pluginError, sessionIntent, tabId, workspaceId, del
     };
     document.addEventListener("keydown", dismiss);
     return () => document.removeEventListener("keydown", dismiss);
-  }, [requested]);
+  }, [active, requested]);
 
   useEffect(() => {
     if (!draftActive) return;
@@ -383,7 +386,7 @@ function ContextHeaderBody({ pluginError, sessionIntent, tabId, workspaceId, del
 
   const total = kinds.reduce((sum, kind) => sum + counts[kind], 0) + Number(hasPluginError);
   const workingTask = plan?.activity?.kind === "working" ? plan.activity : null;
-  const PillIcon = workingTask ? CircleCheck : plan ? Map : kinds.length > 0 ? KIND_ICON[kinds[0]] : heartbeats.length > 0 ? HeartPulse : hasGoal ? Target : TriangleAlert;
+  const PillIcon = workingTask ? ListTodo : plan ? Map : kinds.length > 0 ? KIND_ICON[kinds[0]] : heartbeats.length > 0 ? HeartPulse : hasGoal ? Target : TriangleAlert;
   const pillTitle = workingTask?.taskTitle ?? plan?.activity?.planTitle ?? (kinds[0] ? t(KIND_LABEL[kinds[0]]) : undefined) ?? (heartbeats.length > 0 ? SYSTEM_ORIGIN_LABEL : hasGoal ? t("Session goal") : hasPluginError ? t("Plugin removed") : t("Subagents"));
   const pill = phone && (
     <button
@@ -400,7 +403,7 @@ function ContextHeaderBody({ pluginError, sessionIntent, tabId, workspaceId, del
         if (unfolded) setRequested(null);
       }}
     >
-      <PillIcon size={12} aria-hidden="true" className="ct-ctx-pill__icon" data-kind={workingTask ? "task" : plan ? "plan" : kinds[0]} />
+      <PillIcon size={workingTask ? 14 : 12} aria-hidden="true" className="ct-ctx-pill__icon" data-kind={workingTask ? "task" : plan ? "plan" : kinds[0]} />
       <span className="ct-ctx-pill__title">{pillTitle}</span>
       {total > 0 && <span className="ct-ctx-pill__count">+{total}</span>}
       {total > 0 && <ChevronUp size={12} aria-hidden="true" className="ct-ctx-pill__chev" />}
@@ -468,12 +471,12 @@ function ContextHeaderBody({ pluginError, sessionIntent, tabId, workspaceId, del
 
   return (
     <div className="ct-ctx" data-testid="composer-context-header" data-open-kind={open ?? undefined} data-phone={phone || undefined} data-narrow-active={hasNarrowActiveControls || undefined}>
-      {hasContext && <div className="ct-ctx__head ct-ctx__compact">
+      {hasContext && <div className="ct-ctx__head ct-ctx__compact" data-queue-only={!(hasGoal || hasPluginError || plan !== null || kinds.length > 0 || heartbeats.length > 0) || undefined} data-queue-portaled={Boolean(queueTarget) || undefined}>
         {queueItems.length > 0 && !(hasGoal || hasPluginError || plan !== null || kinds.length > 0 || heartbeats.length > 0)
           ? null
           : phone ? pill : plan ? <PlanTitle plan={plan} /> : fallbackTitle()}
         {!phone && linkedChips}
-        {queueItems.length > 0 && <ComposerQueueTray key={tabId} tabId={tabId} items={queueItems} editable={queueEditable} inline />}
+        {queueItems.length > 0 && <ComposerQueueTray key={tabId} tabId={tabId} items={queueItems} editable={queueEditable} target={queueTarget} inline />}
       </div>}
       {phone && linkedChips}
       {heartbeat && <SystemHeartbeatDetail message={heartbeat} busy={false} onClose={() => setHeartbeatId(null)} />}
@@ -514,11 +517,11 @@ function ContextTitle({ kind, prefix, primary, secondary, extra, onOpen }: {
   extra?: number;
   onOpen?: () => void;
 }) {
-  const Icon = kind === "plan" ? Map : kind === "task" ? CircleCheck : KIND_ICON[kind];
+  const Icon = kind === "plan" ? Map : kind === "task" ? ListTodo : KIND_ICON[kind];
   const tooltip = secondary ? `${prefix} ${primary} · ${secondary}` : `${prefix} ${primary}`;
   const body = (
     <>
-      <Icon size={13} aria-hidden="true" className="ct-ctx__title-icon" />
+      <Icon size={kind === "task" ? 14 : 13} aria-hidden="true" className="ct-ctx__title-icon" />
       <span className="ct-ctx__prefix">{prefix}</span>
       <span className="ct-ctx__primary">{primary}</span>
       {extra ? <span className="ct-ctx__extra">+{extra}</span> : null}

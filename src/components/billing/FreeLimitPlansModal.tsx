@@ -53,7 +53,7 @@ function PlansModal({ limit, max, detail, onClose, onUpgrade, catalog }: {
   const subscribed = subscriptionPlan ?? (refusedAsSubscribed ? "already_subscribed" : null);
   const manage = async () => {
     const failure = await billing.manage();
-    if (failure) publishNotice(billingFailureToast(failure, t("managing your subscription"), billing.plan?.status, () => manage()));
+    if (failure) publishNotice(billingFailureToast(failure, "managing your subscription", billing.plan?.status, () => manage()));
   };
   const done = useRef<HTMLButtonElement>(null);
   useEffect(() => { if (intent.kind === "owned") done.current?.focus(); }, [intent.kind]);

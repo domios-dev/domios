@@ -328,6 +328,20 @@ it("sends the reply once as its quote attachment ahead of the text, then clears 
   expect(replyBlock()).toBeNull();
 });
 
+it("shows a human tool quote and sends its unchanged full content and marker", async () => {
+  await render("tool-quote-send-tab");
+  await openMenu("t1");
+  await act(async () => item("t1", "Reply")!.click());
+  await settle();
+  expect(replyBlock()?.getAttribute("aria-label")).toBe("Replying to Command");
+  expect(replyBlock()?.textContent).toContain("ls");
+  expect(await stored.blobs[0].text).toBe("Tool · Bash:\n> $ ls\n> a.ts");
+  await typeInComposer("why?");
+  await keyOn(composer(), "Enter", false, "Enter");
+  await settle();
+  expect(String(sends()[0].args.text)).toBe(`${formatAttachmentMarker("/tmp/ct/1-quote-bash.md", "quote", "Bash", { ref: "t1", excerpt: "$ ls a.ts" })}\nwhy?`);
+});
+
 it("selects with Shift+click, copies in order with role headings, and asks about the selection as one quote", async () => {
   await render("select-tab");
   await shiftClick("a1");

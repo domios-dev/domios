@@ -59,6 +59,24 @@ test("only accepted report calls produce cards", () => {
   assert.deepEqual(outboundReportCalls(other), [], "another command printing a report id is not a report");
 });
 
+test("a growing run does not read a finished member's result again", () => {
+  const member = finishedCall("domios agent report --from-pad report.md", humanReceipt("cached-member"));
+  const result = member.result;
+  let reads = 0;
+  Object.defineProperty(member, "result", { get: () => { reads++; return result; } });
+  const run = (members: ToolEvent[]): ToolEvent => ({ id: "run", phase: "call", status: "pending", kind: "command", summary: "",
+    message: { id: "run", type: "tool_call", content: "" }, toolRun: { toolName: "Bash", kind: "command", members,
+      entries: members.map(event => ({ kind: "action", event })), runningCount: 1, failedCount: 0, latestStatus: "pending", errors: [] } });
+  const first = outboundReportCalls(run([member]));
+  const parsedReads = reads;
+  assert.ok(parsedReads > 0);
+  const next = finishedCall("domios agent report --from-pad next.md", humanReceipt("next-member"), "next");
+  const grown = outboundReportCalls(run([member, next]));
+  assert.equal(reads, parsedReads, "extending the run reuses the finished result's parse");
+  assert.equal(grown[0], first[0]);
+  assert.deepEqual(grown.map(call => call.reportId), ["cached-member", "next-member"]);
+});
+
 test("report ids are read from raw printed output", () => {
   assert.deepEqual(outboundReportIds(humanReceipt("r-4")), ["r-4"]);
   assert.deepEqual(outboundReportIds("report_id r-5 inline"), []);

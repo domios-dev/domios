@@ -88,7 +88,7 @@ function ProviderAccountsContent({ provider, snapshot: supplied, loading, error,
   return <SettingsCard icon={<Users size={16} />} title={t("Accounts")}
     description={t("Tabs start on the first account and move down the list when one reaches its limit.")}>
     <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">{controls.announcement}</div>
-    {error && <InlineErrorNotice error={error} operation={t("updating accounts")} actions={[{ label: t("Try again"), onClick: onRefresh, disabled: controls.busy }]} />}
+    {error && <InlineErrorNotice error={error} operation="updating accounts" actions={[{ label: t("Try again"), onClick: onRefresh, disabled: controls.busy }]} />}
     {!snapshot && loading && <Loader label={t("Loading accounts")} />}
     {!snapshot && !loading && !error && <button type="button" className="ct-bar-pill min-h-11 self-start px-3" onClick={onRefresh}>Refresh accounts</button>}
     {snapshot && <>

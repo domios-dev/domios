@@ -66,6 +66,7 @@ pub(in super::super) fn validate_upgrade_authority(
     } else {
         store::load_saved_app_by_slug(root, &expected.slug, Some(&expected.workspace_id))?
     };
+    let current = super::super::scope_visibility::project_saved_scopes(svc, &current);
     if current.id != expected.id
         || current.revision != expected.revision
         || current.scope != expected.scope

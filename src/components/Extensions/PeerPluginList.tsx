@@ -60,7 +60,7 @@ export function PeerPluginList({
       {load.error && (
         <InlineErrorNotice
           error={load.error}
-          operation={`loading plugins from ${peerName}`}
+          operation="loading plugins from {peerName}" operationParams={{ peerName }}
           role="alert"
           actions={[{ label: t("Retry"), onClick: () => setRetry((n) => n + 1) }]}
         />

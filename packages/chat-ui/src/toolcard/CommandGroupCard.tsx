@@ -62,6 +62,7 @@ function SegmentDetail({ event, row, index, navigation }: { event: ToolEvent; ro
     );
   if (row.event) {
     return <>
+      <ToolOutcomeFacts event={row.event} details />
       {body}
       {row.event.result && <ToolOutputContent text={row.event.result} maxHeight="12rem" />}
     </>;
@@ -114,14 +115,14 @@ function CommandBatchOutcomeFacts({ event, members }: { event: ToolEvent; member
   }
 
   const facts: ReactElement[] = [];
+  if (failed > 0) {
+    facts.push(<span key="failed" data-testid="toolcard-batch-failed" style={{ color: "var(--ct-red)" }}>{t("{count} failed", { count: failed })}</span>);
+  }
   if (status === "pending") {
     if (hasLiveProgressFact(event)) {
       facts.push(<ToolCallProgress key="progress" message={event.message} />);
     }
   } else {
-    if (failed > 0) {
-      facts.push(<span key="failed" data-testid="toolcard-batch-failed">{t("{count} failed", { count: failed })}</span>);
-    }
     if (interrupted > 0) {
       facts.push(<span key="interrupted" data-testid="toolcard-interrupted">{t("{count} interrupted", { count: interrupted })}</span>);
     }
@@ -192,7 +193,7 @@ export function CommandGroupCard({ event, rows, expanded, onToggle, ...navigatio
       </button>
       {opener}
       <span className="ct-tool-status-slot">
-      <span data-testid="chat-command-group-status" role="status" aria-label={statusName(status)} className="ct-tool-status-icon flex items-center justify-center">
+      <span data-testid="chat-command-group-status" role="status" aria-label={statusName(status)} className={status === "success" ? "sr-only" : "ct-tool-status-icon flex items-center justify-center"}>
         <StatusGlyph status={status} />
       </span>
       <ChatCardMenu label={t("Actions for {title}", { title })} items={[...readerItems, {
@@ -204,6 +205,7 @@ export function CommandGroupCard({ event, rows, expanded, onToggle, ...navigatio
       </div>
       {shellFileOperationPreview(summaryEvent)}
       <div className="pb-1 pr-2">
+        {(expanded || fullscreen) && <ToolOutcomeFacts event={summaryEvent} details />}
         <CommandGroupDetail event={summaryEvent} rows={rows} expanded={expanded || fullscreen} onExpand={() => onToggle(true)} {...navigation} />
       </div>
       <div id={regionId} role="region" aria-label="Command output" hidden={!technicalOpen} className="px-3 pb-2">

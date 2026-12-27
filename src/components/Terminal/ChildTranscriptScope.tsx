@@ -44,7 +44,7 @@ function ChildTranscript({ tabId, threadId, authority, onClose }: { tabId: strin
       <span className="ct-child-transcript__chip">Read only</span>
       <Button variant="icon" aria-label={t("Refresh transcript")} title={t("Refresh transcript")} disabled={transcript.loading} onClick={transcript.refresh}><RefreshCw size={16} aria-hidden="true" /></Button>
     </header>
-    {transcript.error && <div role="alert" className="ct-child-transcript__notice"><InlineErrorNotice error={transcript.error} operation={t("loading the subagent transcript")} /></div>}
+    {transcript.error && <div role="alert" className="ct-child-transcript__notice"><InlineErrorNotice error={transcript.error} operation="loading the subagent transcript" /></div>}
     <div ref={scroll} role="log" aria-label="Subagent messages" aria-busy={transcript.loading} className="ct-child-transcript__messages" onScroll={event => { if (event.currentTarget.scrollTop <= 32) older(); }}>
       <div className="ct-child-transcript__lane">
         {transcript.nextCursor && <div className="ct-child-transcript__older"><Button size="compact" disabled={transcript.loading} onClick={older}>Load older messages</Button></div>}

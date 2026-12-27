@@ -351,6 +351,7 @@ fn a_profile_declaring_unavailable_keeps_its_reason_and_reports_the_context_fill
     put_on_profile(svc, &tab, OPAQUE_PROFILE);
     store_limits(svc, &own_provider(svc, &tab));
     svc.mux.write().get_tab_mut(&tab).unwrap().context = Some(TurnContext {
+        observation: None,
         used_tokens: 50,
         window_tokens: 200,
         compaction_threshold_tokens: None,

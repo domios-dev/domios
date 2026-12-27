@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useMemo } from "react";
-import { DS_KINDS, type DsKind } from "@codeterm/chat-core";
+import { DS_KINDS, type DsKind, type QuotePreview } from "@codeterm/chat-core";
 import type { LiveBindingSource } from "./liveBinding";
 import type { ConnectBlockState } from "./connectBlockModel";
 import type { PluginBlockState, PluginLifecycleKind } from "./pluginBlockModel";
@@ -144,6 +144,7 @@ export interface ChatBlockHost {
   renderMenu?(menu: ChatCardMenuSpec): React.ReactNode;
   /** Adds the block to the tab composer as context; `text` is what the agent reads. */
   askAbout?(request: { title: string; text: string }): void;
+  quotePreview?(reference: string): QuotePreview | undefined;
   pin?(source: string): void;
   pinned?: LiveBindingSource<boolean>;
   plugins?: PluginBlockHost;

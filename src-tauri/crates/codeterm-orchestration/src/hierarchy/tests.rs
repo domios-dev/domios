@@ -547,21 +547,101 @@ fn cron_report_target_is_used_when_no_parent() {
 }
 
 #[test]
-fn parent_tab_id_takes_priority_over_other_targets() {
+fn explicit_report_target_wins_and_a_closed_target_falls_back_to_parent() {
     let (mut mux, orch, worker) = build_orchestrator_with_worker("Worker-Pri");
     let workspace_id = mux.find_workspace_for_tab(&orch).unwrap();
     let other = mux.create_tab(&workspace_id).unwrap();
     let spawner = mux.create_tab(&workspace_id).unwrap();
     if let Some(tab) = mux.get_tab_mut(&worker) {
         tab.report_target_tab_id = Some(other.clone());
+        tab.restorable_launch.explicit_report_target = Some(other.clone());
         tab.spawned_by_tab_id = Some(spawner.clone());
     }
 
     let (_, target) = resolve_report_target(&mux, &worker).unwrap();
     assert_eq!(
         target,
-        Some(ReportTarget::Local(orch.clone())),
-        "explicit parent_tab_id wins over report_target and spawned_by"
+        Some(ReportTarget::Local(other.clone())),
+        "explicit report target wins over the hierarchy parent"
+    );
+    assert_eq!(
+        mux.get_tab(&worker).unwrap().parent_tab_id.as_deref(),
+        Some(orch.as_str())
+    );
+    mux.register_alias("report-desk", &other);
+    mux.get_tab_mut(&worker).unwrap().report_target_tab_id = Some("report-desk".into());
+    mux.get_tab_mut(&worker)
+        .unwrap()
+        .restorable_launch
+        .explicit_report_target = Some("report-desk".into());
+    assert_eq!(resolve_report_target(&mux, &worker).unwrap().1, target);
+    let plan_owner = Some(ReportTarget::Local(spawner.clone()));
+    assert_eq!(
+        codeterm_service_core::service::report_target::select_report_delivery_target(
+            &mux,
+            &worker,
+            plan_owner.clone(),
+            target.clone()
+        ),
+        target
+    );
+    mux.close_tab(&other).unwrap();
+    let fallback = resolve_report_target(&mux, &worker).unwrap().1;
+    assert_eq!(fallback, Some(ReportTarget::Local(orch.clone())));
+    assert_eq!(
+        codeterm_service_core::service::report_target::select_report_delivery_target(
+            &mux,
+            &worker,
+            plan_owner,
+            fallback.clone()
+        ),
+        fallback
+    );
+    mux.get_tab_mut(&worker).unwrap().report_target_tab_id = None;
+    mux.get_tab_mut(&worker)
+        .unwrap()
+        .restorable_launch
+        .explicit_report_target = None;
+    assert_eq!(
+        codeterm_service_core::service::report_target::select_report_delivery_target(
+            &mux,
+            &worker,
+            Some(ReportTarget::Local(spawner.clone())),
+            fallback
+        ),
+        Some(ReportTarget::Local(spawner))
+    );
+}
+
+#[test]
+fn restored_legacy_targets_do_not_override_plan_owner_or_a_new_parent() {
+    let (mut mux, planner, worker) = build_orchestrator_with_worker("LegacyWorker");
+    let workspace = mux.find_workspace_for_tab(&planner).unwrap();
+    let owner = mux.create_tab(&workspace).unwrap();
+    let new_parent = mux.create_tab(&workspace).unwrap();
+    mux.get_tab_mut(&worker).unwrap().report_target_tab_id = Some(planner.clone());
+    let encoded = serde_json::to_string(&mux.to_session_snapshot()).unwrap();
+    let snapshot = serde_json::from_str(&encoded).unwrap();
+    let mut restored = MultiplexerState::from_session_snapshot(&snapshot);
+    let route = resolve_report_target(&restored, &worker).unwrap().1;
+    assert_eq!(route, Some(ReportTarget::Local(planner.clone())));
+    assert_eq!(
+        codeterm_service_core::service::report_target::select_report_delivery_target(
+            &restored,
+            &worker,
+            Some(ReportTarget::Local(owner.clone())),
+            route
+        ),
+        Some(ReportTarget::Local(owner))
+    );
+    restored.get_tab_mut(&worker).unwrap().parent_tab_id = Some(new_parent.clone());
+    assert_eq!(
+        resolve_report_target(&restored, &worker).unwrap().1,
+        Some(ReportTarget::Local(new_parent))
+    );
+    assert_eq!(
+        restored.get_tab(&worker).unwrap().report_target_tab_id,
+        Some(planner)
     );
 }
 
@@ -611,6 +691,9 @@ fn never_routes_back_to_self_even_when_targets_point_at_self() {
         "self-referential targets must be filtered out; got {:?}",
         target
     );
+    mux.register_alias("self-report", &orch);
+    mux.get_tab_mut(&orch).unwrap().report_target_tab_id = Some("self-report".into());
+    assert!(resolve_report_target(&mux, &orch).unwrap().1.is_none());
 }
 
 #[test]

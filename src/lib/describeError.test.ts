@@ -22,7 +22,7 @@ const fixtures: { input: unknown; title: string; actions: ErrorAction[] }[] = [
   {input:{code:"session_store_unavailable",raw:"opaque"},title:"The recorded session store is unavailable",actions:["retry"]},
   {input:"/api/tabs/opaque/chat-raw/start → HTTP 409: ConversationMissing: opaque diagnostic",title:"The agent no longer has this conversation, so it can't continue.",actions:["start-new-conversation"]},
   {input:{kind:"conversationMissing",detail:"opaque diagnostic"},title:"The agent no longer has this conversation, so it can't continue.",actions:["start-new-conversation"]},
-  { input: { code: "constructor", raw: "opaque" }, title: "Something went wrong while opening this file", actions: ["retry"] },
+  { input: { code: "constructor", raw: "opaque" }, title: "Could not open this file.", actions: ["retry"] },
   { input: { code: "memory_run_incomplete", raw: "opaque" }, title: "The memory run needs attention", actions: ["retry"] },
   { input: { code: "frontend_version_mismatch", raw: "opaque" }, title: "The interface needs an update", actions: ["retry"] },
   { input: { code: "frontend_crash", raw: "opaque" }, title: "The interface could not render", actions: [] },
@@ -56,9 +56,20 @@ const fixtures: { input: unknown; title: string; actions: ErrorAction[] }[] = [
   { input: { code: "spawn_failed", raw: "opaque" }, title: "The tab could not start", actions: ["retry"] },
   { input: { code: "provider_auth_lost", raw: "spawn shell: os error 267" }, title: "Sign in to continue", actions: ["sign-in"] },
   { input: { body: 'HTTP 422: {"error":{"code":"workspace_cwd_missing","message":"opaque"}}' }, title: "The tab's folder no longer exists", actions: ["choose-folder"] },
-  { input: new Error("opaque unknown"), title: "Something went wrong while opening this file", actions: ["retry"] },
-  { input: "attachment ENOENT", title: "Something went wrong while opening this file", actions: ["retry"] },
+  { input: new Error("opaque unknown"), title: "Could not open this file.", actions: ["retry"] },
+  { input: "attachment ENOENT", title: "Could not open this file.", actions: ["retry"] },
 ];
+
+test("workspace close failure keeps the reason and technical evidence through a notice", () => {
+  const raw = 'workspace Team cleanup failed: opaque-team: {"type":"close_scope_busy","message":"A close is already in progress for this scope"}';
+  for (const input of [raw, JSON.stringify({ code: "workspace_close_failed", raw })]) {
+    const description = describeError(input);
+    assert.equal(description.title, "Could not close this workspace.");
+    assert.equal(description.cause, "Another close is still in progress. Wait for it to finish, then try again.");
+    assert.ok(description.raw.includes("opaque-team"));
+    assert.ok(description.raw.includes("close_scope_busy"));
+  }
+});
 
 for (const [index, fixture] of fixtures.entries()) {
   test(`classifies error fixture ${index + 1}`, () => {
@@ -122,7 +133,7 @@ test("provider switch failures name auth deadlines and bound transport details",
 });
 
 test("provider switch refusals distinguish cooldown, lifecycle contention and changed binding", () => {
-  const context = { operation: "switching providers" };
+  const context = { operation: "switching providers" } as const;
   for (const raw of ["provider_switch_rate_limited: 19", "Error: provider_switch_in_progress: RateLimited { retry_after_secs: 19 }"]) {
     const view = describeError(raw, context);
     assert.equal(view.retryAfterSeconds, 19);

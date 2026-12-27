@@ -140,7 +140,7 @@ impl Handle {
             .lock()
             .list()
             .iter()
-            .filter(|job| job.workspace_id == workspace)
+            .filter(|job| job.workspace_id == workspace && job.team_id.is_none())
             .cloned()
             .collect();
         for job in jobs {

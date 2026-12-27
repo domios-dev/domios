@@ -318,7 +318,7 @@ function Conversation({ friend, removed, locked, enabled, runtimeClient, concier
       <div className="neighbor-chat__column" role="log" aria-label={t("Conversation with {name}", { name })}>
         {before && <div className="neighbor-chat__earlier"><Button size="sm" onClick={() => { void loadEarlier(); }}>Show earlier messages</Button></div>}
         {entries === null && !historyFailure && <Loader label={t("Loading the conversation")} />}
-        {entries === null && historyFailure && <InlineErrorNotice error={historyFailure} operation={t("loading your conversation with {name}", { name })}
+        {entries === null && historyFailure && <InlineErrorNotice error={historyFailure} operation="loading your conversation with {name}" operationParams={{ name }}
           actions={[{ label: t("Retry"), onClick: retryHistory }]} />}
         {entries !== null && entries.length === 0 && pendingSends.length === 0 && !error && <div className="neighbor-chat__empty">
           <p className="neighbor-me__title">{removed ? t("No longer connected") : t("No messages yet")}</p>
@@ -349,7 +349,7 @@ function Conversation({ friend, removed, locked, enabled, runtimeClient, concier
       </div>
     </div>
     <div className="neighbor-chat__composer">
-      {error && <InlineErrorNotice error={error} operation={t("messaging {name}", { name })} role="alert" />}
+      {error && <InlineErrorNotice error={error} operation="messaging {name}" operationParams={{ name }} role="alert" />}
       {ended && <p role="status" className="neighbor-note neighbor-chat__limit">{t("This connection with {name} has ended. The conversation stays here for you to read.", { name })}</p>}
       {!ended && limitReached && enabled && !locked && <p role="status" className="neighbor-note neighbor-chat__limit">{tp("Limit reached: {name} allows {count} message a day. Ask them to raise it.", "Limit reached: {name} allows {count} messages a day. Ask them to raise it.", allowance!.limit, { name })}</p>}
       {!ended && paused && <div role="status" className="neighbor-note neighbor-chat__limit neighbor-chat__paused">

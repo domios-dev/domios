@@ -386,6 +386,7 @@ pub fn context(
         &session.provider,
         &context,
         codeterm_types::agent::context::TurnContext {
+            observation: None,
             used_tokens,
             window_tokens,
             compaction_threshold_tokens,

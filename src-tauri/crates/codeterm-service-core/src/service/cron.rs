@@ -4,7 +4,7 @@ mod curator_owner;
 mod terminal;
 use crate::cron::store::{
     commit, CronCommitError, CronCommitted, CronCreateParams, CronJob, CronRunInfo, CronRunStatus,
-    CronScope, CronStore, CronUpdateParams,
+    CronStore, CronUpdateParams,
 };
 use crate::multiplexer::types::TabCloseReason;
 use crate::service::message_gateway::DeliveryClass;
@@ -519,10 +519,28 @@ impl ServiceContext {
         wake: Option<&CronWake>,
         workspace_id: &str,
     ) -> Result<(), String> {
-        let removed = commit(cron, |store| {
-            store.prepare_delete_scope(CronScope::Workspace(workspace_id.to_string()))
-        })?
-        .removed;
+        let jobs = cron
+            .lock()
+            .list()
+            .iter()
+            .filter(|job| job.workspace_id == workspace_id && job.team_id.is_none())
+            .map(|job| job.id.clone())
+            .collect::<Vec<_>>();
+        let mut removed = Vec::new();
+        for id in jobs {
+            removed.extend(
+                commit(cron, |_| {
+                    Ok(crate::cron::store::Prepared::new(
+                        crate::cron::store::CronChange::Remove {
+                            id: id.clone(),
+                            keep_history: false,
+                        },
+                        (),
+                    ))
+                })?
+                .removed,
+            );
+        }
         if removed.is_empty() {
             return Ok(());
         }
@@ -568,8 +586,6 @@ impl ServiceContext {
             .map(|_| ())
     }
 
-    /// Delivers the ended run's status to its report tab, records the outcome in history,
-    /// and retires a oneshot job while keeping that history.
     pub(crate) fn cron_settle_run_end_with(
         &self,
         cron: &CronState,
@@ -899,7 +915,6 @@ impl ServiceContext {
                 } else {
                     None
                 };
-                // Register with the auto-complete watcher (cron flavor).
                 if let Some(owner) = launch_owner.filter(|owner| owner.pty_id().is_some()) {
                     let global_timeout = self.configuration().memory.worker_timeout_seconds;
                     let timeout = job_timeout.unwrap_or(global_timeout);

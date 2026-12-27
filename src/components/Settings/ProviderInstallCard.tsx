@@ -95,8 +95,8 @@ export function ProviderCliControls({ providerId, compact = false, peerId }: {
           compact
         />
       )}
-      {error && <InlineErrorNotice error={error} operation={t("detecting the provider program")} />}
-      {launchError && <InlineErrorNotice error={launchError} operation={t("installing this provider")} blocking />}
+      {error && <InlineErrorNotice error={error} operation="detecting the provider program" />}
+      {launchError && <InlineErrorNotice error={launchError} operation="installing this provider" blocking />}
       {summary && <p role="status" className="m-0 text-[11px] text-[var(--ct-muted-fg)]">{summary}</p>}
     </div>
   );
