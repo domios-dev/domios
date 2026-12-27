@@ -241,7 +241,7 @@ it("makes URLs clickable on real Bash, Read, Fetch, Web, MCP, and Sub-agent chat
   const open = vi.fn(async () => {});
   configureMarkdownLinkOpener(open);
 
-  // 1. Exact Bash tool_call row (collapsed result tail + expanded output + failed tail view).
+  // 1. Command links stay in the subject; output links appear in the opened row.
   const bashMsg = {
     id: "qa-t-1",
     type: "tool_call" as const,
@@ -253,16 +253,16 @@ it("makes URLs clickable on real Bash, Read, Fetch, Web, MCP, and Sub-agent chat
     toolResult: "Command result link: https://example.com/cmd-out\n",
   };
   await render(<MessageBubble message={bashMsg} />);
-  const collapsedTailLink = host.querySelector('[data-testid="toolcard-result-tail"] a[href="https://example.com/cmd-out"]') as HTMLAnchorElement | null;
-  expect(collapsedTailLink).not.toBeNull();
-  expect(collapsedTailLink!.closest("button")).toBeNull();
-  await activate(collapsedTailLink!);
-  expect(open).toHaveBeenCalledWith("https://example.com/cmd-out");
+  const collapsedCommandLink = host.querySelector('[data-testid="toolcard-summary"] a[href="https://example.com/cmd-out"]') as HTMLAnchorElement | null;
+  expect(collapsedCommandLink).not.toBeNull();
+  expect(collapsedCommandLink!.closest("button")).toBeNull();
+  await activate(collapsedCommandLink!);
+  expect(open).toHaveBeenCalledExactlyOnceWith("https://example.com/cmd-out");
   // Clicking the link must not expand the card; clicking the toggle button expands it.
   expect(host.querySelector('[data-testid="toolcard-result"]')).toBeNull();
-  const agentToggle = host.querySelector<HTMLElement>('[data-testid="chat-agent-activity"] summary[aria-expanded="false"]');
-  expect(agentToggle).not.toBeNull();
-  await act(async () => agentToggle!.click());
+  const commandToggle = host.querySelector<HTMLButtonElement>('button[aria-label="Show full command"]');
+  expect(commandToggle).not.toBeNull();
+  await act(async () => commandToggle!.click());
   const expandedResultLink = host.querySelector('[data-testid="toolcard-result"] a[href="https://example.com/cmd-out"]') as HTMLAnchorElement | null;
   expect(expandedResultLink).not.toBeNull();
   open.mockClear();
@@ -326,6 +326,18 @@ it("makes URLs clickable on real Bash, Read, Fetch, Web, MCP, and Sub-agent chat
     ],
     [
       {
+        id: "qa-web",
+        type: "tool_call" as const,
+        content: "",
+        toolName: "web.run",
+        toolKind: "web" as const,
+        toolStatus: "completed" as const,
+        toolRichResult: { kind: "web" as const, query: "Reference page", url: "https://example.com/web-result" },
+      },
+      "https://example.com/web-result",
+    ],
+    [
+      {
         id: "qa-mcp",
         type: "tool_call" as const,
         content: "",
@@ -342,6 +354,7 @@ it("makes URLs clickable on real Bash, Read, Fetch, Web, MCP, and Sub-agent chat
     await act(async () => { (host.querySelector('button[aria-expanded="false"]') as HTMLButtonElement).click(); });
     const link = host.querySelector(`a[href="${expectedUrl}"]`) as HTMLAnchorElement | null;
     expect(link, msg.id).not.toBeNull();
+    expect(link!.closest("button"), msg.id).toBeNull();
     open.mockClear();
     await activate(link!);
     expect(open).toHaveBeenCalledExactlyOnceWith(expectedUrl);
@@ -377,7 +390,9 @@ it("makes URLs clickable on real Bash, Read, Fetch, Web, MCP, and Sub-agent chat
       }}
     />,
   );
-  await act(async () => { (host.querySelector('button[aria-expanded="false"]') as HTMLButtonElement).click(); });
+  const agentToggle = host.querySelector<HTMLElement>('[data-testid="chat-agent-activity"] summary[aria-expanded="false"]');
+  expect(agentToggle).not.toBeNull();
+  await act(async () => agentToggle!.click());
   const agentLink = host.querySelector('[data-testid="chat-agent-result"] a[href="https://example.com/subagent-out"]') as HTMLAnchorElement | null;
   expect(agentLink).not.toBeNull();
   open.mockClear();
