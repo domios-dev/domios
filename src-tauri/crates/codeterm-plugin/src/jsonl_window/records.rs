@@ -175,6 +175,81 @@ pub fn parse_records(
     parse_records_with_limit(bytes, from, source, session, super::MAX_RECORD_BYTES)
 }
 
+#[allow(clippy::too_many_arguments)]
+fn parse_single_line(
+    raw_len: u64,
+    offset: u64,
+    row: usize,
+    compacted: &[u8],
+    source: &RecordSource,
+    session: Option<&str>,
+    limit: u64,
+    window: &mut RecordWindow,
+) -> bool {
+    window.meta.counts.total += 1;
+    let effective_limit = source.max_record_bytes.unwrap_or(limit).min(limit);
+    let oversized = compacted.len() as u64 > effective_limit;
+    window.meta.counts.oversized += usize::from(oversized);
+    let text = String::from_utf8_lossy(compacted);
+    if oversized && serde_json::from_str::<&serde_json::value::RawValue>(&text).is_err() {
+        window.meta.counts.invalid += 1;
+        return true;
+    }
+    let parsed = if oversized {
+        let mut paths = source.oversized.keep.clone();
+        paths.push(vec!["type".into()]);
+        if let Some(filter) = &source.filter.record_type {
+            paths.push(filter.path.clone());
+        }
+        paths.extend(
+            source
+                .filter
+                .predicates
+                .iter()
+                .map(|predicate| predicate.path.clone()),
+        );
+        super::projection::project_ordered(&text, &paths, limit as usize)
+    } else {
+        serde_json::from_str::<super::ordered::OrderedValue>(&text)
+            .map_err(|error| error.to_string())
+    };
+    let ordered = match parsed {
+        Ok(value) => value,
+        Err(error) => {
+            if oversized {
+                window.projection_error = Some(error);
+                return false;
+            }
+            window.meta.counts.invalid += 1;
+            return true;
+        }
+    };
+    let value = ordered.to_value();
+    if !source.filter.matches(&value, session) {
+        return true;
+    }
+    let value = if oversized {
+        super::projection::retain_paths(&value, &source.oversized.keep)
+    } else {
+        value
+    };
+    let ordered_value = Some(if oversized {
+        ordered.retain_shape(&value)
+    } else {
+        ordered
+    });
+    window.records.push(ParsedRecord {
+        offset,
+        row,
+        value,
+        ordered_value,
+        oversized,
+        bytes: oversized.then_some(raw_len),
+    });
+    window.meta.counts.matched += 1;
+    true
+}
+
 pub fn parse_records_with_limit(
     bytes: &[u8],
     from: u64,
@@ -198,67 +273,54 @@ pub fn parse_records_with_limit(
             break;
         }
         let offset = window.meta.new_offset;
-        window.meta.new_offset += line.len() as u64;
-        window.meta.counts.total += 1;
-        let oversized = line.len() as u64 > source.max_record_bytes.unwrap_or(limit).min(limit);
-        window.meta.counts.oversized += usize::from(oversized);
-        let text = String::from_utf8_lossy(line);
-        if oversized && serde_json::from_str::<&serde_json::value::RawValue>(&text).is_err() {
-            window.meta.counts.invalid += 1;
-            continue;
-        }
-        let parsed = if oversized {
-            let mut paths = source.oversized.keep.clone();
-            paths.push(vec!["type".into()]);
-            if let Some(filter) = &source.filter.record_type {
-                paths.push(filter.path.clone());
-            }
-            paths.extend(
-                source
-                    .filter
-                    .predicates
-                    .iter()
-                    .map(|predicate| predicate.path.clone()),
-            );
-            super::projection::project_ordered(&text, &paths, limit as usize)
-        } else {
-            serde_json::from_str::<super::ordered::OrderedValue>(&text)
-                .map_err(|error| error.to_string())
-        };
-        let ordered = match parsed {
-            Ok(value) => value,
-            Err(error) => {
-                if oversized {
-                    window.projection_error = Some(error);
-                    break;
-                }
-                window.meta.counts.invalid += 1;
-                continue;
-            }
-        };
-        let value = ordered.to_value();
-        if !source.filter.matches(&value, session) {
-            continue;
-        }
-        let value = if oversized {
-            super::projection::retain_paths(&value, &source.oversized.keep)
-        } else {
-            value
-        };
-        let ordered_value = Some(if oversized {
-            ordered.retain_shape(&value)
-        } else {
-            ordered
-        });
-        window.records.push(ParsedRecord {
+        let raw_len = line.len() as u64;
+        window.meta.new_offset += raw_len;
+        let compacted = super::compact::compact_encoded_json_line(line);
+        if !parse_single_line(
+            raw_len,
             offset,
             row,
-            value,
-            ordered_value,
-            oversized,
-            bytes: oversized.then_some(line.len() as u64),
-        });
-        window.meta.counts.matched += 1;
+            &compacted,
+            source,
+            session,
+            limit,
+            &mut window,
+        ) {
+            break;
+        }
+    }
+    window
+}
+
+pub fn parse_compacted_page(
+    page: &super::compact::CompactedPage,
+    source: &RecordSource,
+    session: Option<&str>,
+    limit: u64,
+) -> RecordWindow {
+    let mut window = RecordWindow {
+        records: Vec::new(),
+        projection_error: None,
+        meta: RecordMeta {
+            from_offset: page.start,
+            to_offset: page.end,
+            new_offset: page.end,
+            ..Default::default()
+        },
+    };
+    for (row, line) in page.lines.iter().enumerate() {
+        if !parse_single_line(
+            line.raw_len,
+            line.offset,
+            row,
+            &line.bytes,
+            source,
+            session,
+            limit,
+            &mut window,
+        ) {
+            break;
+        }
     }
     window
 }

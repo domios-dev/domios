@@ -451,3 +451,211 @@ it("reveals in-memory hidden older rows when a view becomes short and shows the 
   const button = host.querySelector<HTMLButtonElement>('[data-testid="chat-load-older"]')!;
   expect(button.parentElement?.className).not.toContain("sr-only");
 });
+
+it("keeps one quiet loading state without button flash or label churn during multi-page initial fill while live rows arrive", async () => {
+  const clientHeight = 900;
+  const rowHeight = 60;
+  let view!: ReturnType<typeof useChatWindowView>;
+  let contentEl: HTMLDivElement | null = null;
+  const roListeners = new Set<{ targets: Set<Element>; cb: ResizeObserverCallback }>();
+  vi.stubGlobal("ResizeObserver", class {
+    private entry: { targets: Set<Element>; cb: ResizeObserverCallback };
+    constructor(cb: ResizeObserverCallback) {
+      this.entry = { targets: new Set(), cb };
+      roListeners.add(this.entry);
+    }
+    observe(target: Element) { this.entry.targets.add(target); }
+    unobserve(target: Element) { this.entry.targets.delete(target); }
+    disconnect() { this.entry.targets.clear(); roListeners.delete(this.entry); }
+  });
+  const currentContentHeight = () => (contentEl?.querySelectorAll("[data-row]").length ?? 0) * rowHeight;
+  const notifyContent = () => act(async () => {
+    const height = currentContentHeight();
+    for (const listener of Array.from(roListeners)) {
+      if (contentEl && listener.targets.has(contentEl)) {
+        listener.cb([{ target: contentEl, contentRect: { height, width: 390 }, borderBoxSize: [{ blockSize: height, inlineSize: 390 }] } as unknown as ResizeObserverEntry], {} as ResizeObserver);
+      }
+    }
+  });
+
+  // Initial tail: 6 folded commands + report + final text = 3 visible rows (180px <= 900px) at 29..30 MB.
+  const initialTail: NormalizedChatMessage[] = [
+    ...Array.from({ length: 6 }, (_, i): NormalizedChatMessage => ({
+      id: `tail-cmd-${i}`, type: "tool_call", content: "", toolId: `tail-cmd-${i}`, toolName: "exec_command", toolKind: "command", toolSummary: `cmd ${i}`,
+    })),
+    text("tail-report"),
+    text("tail-final"),
+  ];
+  commitTranscriptBatch(KEY, { kind: "snapshot", authority, range: { start: 29 * MB, end: 30 * MB, unit: "bytes" }, rows: initialTail });
+
+  const pendingPages: Array<{ before: number; resolve: () => void }> = [];
+  const loadingTransitions: boolean[] = [];
+  const loadingLabels = new Set<string>();
+  let buttonFlashed = false;
+  let host!: HTMLDivElement;
+
+  const loadOlderPage = (before: number) => new Promise<{ cursor: number; consumedBytes: number; rows: number; messages: NormalizedChatMessage[] } | null>(resolve => {
+    pendingPages.push({
+      before,
+      resolve: () => {
+        const start = before - MB;
+        const pageIndex = start / MB;
+        // 4 visible rows per page (240px each) so 4 pages fill past 900px.
+        const rows = many(4, at => text(`p${pageIndex}-${at}`));
+        const outcome = commitTranscriptBatch(KEY, { kind: "backfill", authority, range: { start, end: before, unit: "bytes" }, rows }, false);
+        resolve(outcome === "adopted" ? { cursor: start, consumedBytes: MB, rows: rows.length, messages: rows } : null);
+      },
+    });
+  });
+
+  function Harness() {
+    const scrollRef = useRef<HTMLDivElement>(null);
+    const followTail = useRef(true);
+    const { anchorKey, transcript } = useTranscriptWindow(KEY);
+    view = useChatWindowView({ tabId: "quiet-fill", windowKey: KEY, transcript, anchorKey, followTailRef: followTail, scrollRef, loadOlderPage });
+    useOlderRowsReveal(view, false);
+    if (loadingTransitions[loadingTransitions.length - 1] !== view.backfillLoading) {
+      loadingTransitions.push(view.backfillLoading);
+    }
+    if (view.backfillLoading) loadingLabels.add(view.olderProgressLabel);
+    const attachLog = (node: HTMLDivElement | null) => {
+      scrollRef.current = node;
+      if (node) {
+        Object.defineProperty(node, "clientHeight", { configurable: true, get: () => clientHeight });
+        Object.defineProperty(node, "scrollHeight", { configurable: true, get: () => currentContentHeight() });
+      }
+    };
+    return (
+      <div ref={attachLog} role="log">
+        <div ref={(el) => { contentEl = el; }}>
+          <ChatHistoryTopSentinel scrollRef={scrollRef} active railsVisible hasMore={view.hasHiddenOlder || view.canBackfillOlder}
+            loading={view.backfillLoading} stalled={view.backfillNotice === "stalled_cursor"} resting={view.olderResting}
+            olderMessageLabel={view.olderMessageLabel} progressLabel={view.olderProgressLabel} sessionKey={KEY}
+            onLoadOlder={source => view.loadOlder(source === "sentinel" && followTail.current) !== false}
+            createObserver={cb => ({ observe: () => queueMicrotask(() => cb(true)), disconnect() {} })} />
+          {view.enrichedMessages.map(entry => <div key={entry.msg.id} data-row="" />)}
+        </div>
+      </div>
+    );
+  }
+
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  const checkButtonStillHidden = () => {
+    const btn = host.querySelector<HTMLButtonElement>('[data-testid="chat-load-older"]');
+    if (btn && !btn.parentElement?.className.includes("sr-only")) buttonFlashed = true;
+  };
+
+  await act(async () => root!.render(<Harness />));
+  checkButtonStillHidden();
+  expect(pendingPages).toHaveLength(1);
+  expect(view.backfillLoading).toBe(true);
+
+  // Mid-fill: working agent streams live rows and content resizes while page 1 is in flight.
+  await act(async () => {
+    commitTranscriptBatch(KEY, { kind: "delta", authority, range: null, rows: [text("live-1")] }, false);
+  });
+  await notifyContent();
+  checkButtonStillHidden();
+  expect(view.backfillLoading).toBe(true);
+
+  // Resolve pages one by one until viewport overflows (> 900px); live row also arrives after page 2.
+  let steps = 0;
+  while (pendingPages.length > 0 && steps < 6) {
+    steps += 1;
+    const next = pendingPages.shift()!;
+    await act(async () => { next.resolve(); });
+    checkButtonStillHidden();
+    if (steps === 2) {
+      await act(async () => {
+        commitTranscriptBatch(KEY, { kind: "delta", authority, range: null, rows: [text("live-2")] }, false);
+      });
+      await notifyContent();
+      checkButtonStillHidden();
+    }
+  }
+  await notifyContent();
+  checkButtonStillHidden();
+
+  // Exactly one quiet loading cycle across all pages (no true->false->true flicker).
+  expect(loadingTransitions.filter((state, idx) => idx === 0 || state !== loadingTransitions[idx - 1])).toEqual([false, true, false]);
+  expect([...loadingLabels]).toEqual(["Loading earlier messages"]);
+  expect(buttonFlashed).toBe(false);
+  expect(view.backfillLoading).toBe(false);
+  expect(currentContentHeight()).toBeGreaterThan(clientHeight);
+});
+
+it("applies the same quiet multi-page fill for item-based sessions (OpenCode/ACP) with folded commands", async () => {
+  const clientHeight = 900;
+  const rowHeight = 60;
+  let view!: ReturnType<typeof useChatWindowView>;
+  let contentEl: HTMLDivElement | null = null;
+  const loadingTransitions: boolean[] = [];
+
+  commitTranscriptBatch(KEY, {
+    kind: "snapshot",
+    authority,
+    range: { start: 300, end: 320, unit: "items" },
+    rows: [
+      ...Array.from({ length: 18 }, (_, i): NormalizedChatMessage => ({
+        id: `item-cmd-${i}`, type: "tool_call", content: "", toolId: `item-cmd-${i}`, toolName: "shell", toolKind: "command", toolSummary: `step ${i}`,
+      })),
+      text("item-report"),
+      text("item-final"),
+    ],
+  });
+
+  const loadOlderPage = async (before: number) => {
+    const start = Math.max(0, before - 20);
+    const rows = [
+      ...Array.from({ length: 15 }, (_, i): NormalizedChatMessage => ({
+        id: `old-cmd-${start}-${i}`, type: "tool_call", content: "", toolId: `old-cmd-${start}-${i}`, toolName: "shell", toolKind: "command", toolSummary: `s ${i}`,
+      })),
+      ...many(5, at => text(`old-msg-${start}-${at}`)),
+    ];
+    const outcome = commitTranscriptBatch(KEY, { kind: "backfill", authority, range: { start, end: before, unit: "items" }, rows }, false);
+    return outcome === "adopted" ? { cursor: start, consumedBytes: 0, rows: rows.length, messages: rows } : null;
+  };
+
+  const currentContentHeight = () => (contentEl?.querySelectorAll("[data-row]").length ?? 0) * rowHeight;
+
+  function Harness() {
+    const scrollRef = useRef<HTMLDivElement>(null);
+    const followTail = useRef(true);
+    const { anchorKey, transcript } = useTranscriptWindow(KEY);
+    view = useChatWindowView({ tabId: "items-fill", windowKey: KEY, transcript, anchorKey, followTailRef: followTail, scrollRef, loadOlderPage });
+    useOlderRowsReveal(view, false);
+    if (loadingTransitions[loadingTransitions.length - 1] !== view.backfillLoading) {
+      loadingTransitions.push(view.backfillLoading);
+    }
+    const attachLog = (node: HTMLDivElement | null) => {
+      scrollRef.current = node;
+      if (node) {
+        Object.defineProperty(node, "clientHeight", { configurable: true, get: () => clientHeight });
+        Object.defineProperty(node, "scrollHeight", { configurable: true, get: () => currentContentHeight() });
+      }
+    };
+    return (
+      <div ref={attachLog} role="log">
+        <div ref={(el) => { contentEl = el; }}>
+          <ChatHistoryTopSentinel scrollRef={scrollRef} active railsVisible hasMore={view.hasHiddenOlder || view.canBackfillOlder}
+            loading={view.backfillLoading} stalled={false} resting={view.olderResting}
+            olderMessageLabel={view.olderMessageLabel} progressLabel={view.olderProgressLabel} sessionKey={KEY}
+            onLoadOlder={source => view.loadOlder(source === "sentinel" && followTail.current) !== false}
+            createObserver={cb => ({ observe: () => queueMicrotask(() => cb(true)), disconnect() {} })} />
+          {view.enrichedMessages.map(entry => <div key={entry.msg.id} data-row="" />)}
+        </div>
+      </div>
+    );
+  }
+
+  const host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  await act(async () => root!.render(<Harness />));
+
+  expect(loadingTransitions.filter((state, idx) => idx === 0 || state !== loadingTransitions[idx - 1])).toEqual([false, true, false]);
+  expect(view.backfillLoading).toBe(false);
+  expect(currentContentHeight()).toBeGreaterThan(clientHeight);
+});

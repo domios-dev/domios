@@ -5,15 +5,10 @@ use std::collections::BTreeMap;
 
 /// Longest string a shortened container keeps, tried in turn until the container fits.
 const STRING_CAPS: [usize; 4] = [256 * 1024, 32 * 1024, 4 * 1024, 256];
-/// A string that starts with this much unbroken base64 is encoded data, not text to read.
-const ENCODED_SAMPLE_BYTES: usize = 4 * 1024;
 const CUT_MARKER: &str = "\n[truncated]";
 
 fn is_encoded(text: &str) -> bool {
-    text.len() > ENCODED_SAMPLE_BYTES
-        && text.as_bytes()[..ENCODED_SAMPLE_BYTES]
-            .iter()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"+/=_-".contains(byte))
+    super::compact::is_encoded_value(text)
 }
 
 fn cut_strings(value: &mut OrderedValue, cap: usize) {

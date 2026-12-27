@@ -80,6 +80,29 @@ pub fn stored_window_with_limit(
     Ok(window)
 }
 
+pub fn parse_stored_compacted_page(
+    provider: &dyn AgentProvider,
+    session: &str,
+    path: &Path,
+    page: &codeterm_plugin::jsonl_window::compact::CompactedPage,
+    record_limit: u64,
+) -> Result<codeterm_plugin::jsonl_window::records::RecordWindow, String> {
+    let source = provider
+        .record_source("storedHistory")
+        .ok_or("Stored record source is undeclared")?;
+    let mut window = codeterm_plugin::jsonl_window::records::parse_compacted_page(
+        page,
+        source,
+        Some(session),
+        record_limit,
+    );
+    window.meta.source_key = Some(path.to_string_lossy().into_owned());
+    if let Some(reason) = &window.projection_error {
+        return Err(reason.clone());
+    }
+    Ok(window)
+}
+
 pub fn stored_range(
     provider: &dyn AgentProvider,
     session: &str,

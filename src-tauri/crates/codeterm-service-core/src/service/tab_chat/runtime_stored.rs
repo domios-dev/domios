@@ -21,6 +21,7 @@ pub(crate) mod compact_origin;
 pub(crate) mod handoff_origin;
 pub(super) mod history_window;
 mod projection;
+mod tail_scan;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StoredHistoryFailure {
@@ -576,28 +577,12 @@ fn read_stored_tail_at_path(
     before: Option<u64>,
     min_rows: usize,
 ) -> Result<StoredWindow, String> {
-    let mut last = None;
-    for &budget in budgets {
-        let window = read_stored_window_at_path(provider, path, session, before, budget)?;
-        if window.start == 0 || page_has_conversation(&window.messages, min_rows) {
-            return Ok(window);
-        }
-        last = Some(window);
-    }
-    Ok(last.expect("budgets must not be empty"))
+    tail_scan::read_stored_tail_at_path(provider, path, session, budgets, before, min_rows)
 }
 
 fn page_has_conversation(messages: &[ChatMsg], min_rows: usize) -> bool {
-    messages.len() >= min_rows
-        && (min_rows == 0
-            || messages.iter().any(|message| {
-                matches!(message.kind.as_str(), "user" | "assistant")
-                    && (!message.content.trim().is_empty()
-                        || message
-                            .attachments
-                            .as_ref()
-                            .is_some_and(|files| !files.is_empty()))
-            }))
+    super::visible_rows::visible_row_count(messages) >= min_rows
+        && (min_rows == 0 || super::visible_rows::has_conversation_message(messages))
 }
 
 fn read_stored_window_adaptive(

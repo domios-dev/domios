@@ -85,9 +85,16 @@ function useChatHistorySentinel({
   const tryFillShort = useLatestCallback(() => {
     const current = latestConfigRef.current;
     if (!shortRef.current || !current.active || !current.hasMore || current.loading || current.paused || current.stalled) return;
+    const scroller = scrollRef.current;
+    if (scroller && scroller.clientHeight > 0 && scroller.scrollHeight > scroller.clientHeight + 1) {
+      shortRef.current = false;
+      setCannotScroll(false);
+      setShortIdle(false);
+      return;
+    }
     const started = latestOnLoad() !== false;
     setShortIdle(!started);
-  }, []);
+  }, [scrollRef]);
 
   const handleSentinelLoad = useLatestCallback((source?: "scroll") => {
     const started = latestOnLoad(source) !== false;
@@ -305,7 +312,7 @@ export const ChatHistoryTopSentinel = memo(function ChatHistoryTopSentinel({
 
   if (railsVisible && !hasMore && (beginning || olderLost)) {
     return (
-      <p className="py-2 text-center text-[11px] text-[var(--ct-muted-fg)]" data-testid="chat-history-beginning">
+      <p className="flex h-8 w-full items-center justify-center text-center text-[11px] text-[var(--ct-muted-fg)]" data-testid="chat-history-beginning">
         {olderLost ? t("Older messages are no longer available") : t("Beginning of the conversation")}
       </p>
     );
@@ -324,7 +331,7 @@ export const ChatHistoryTopSentinel = memo(function ChatHistoryTopSentinel({
             data-testid="chat-history-sentinel"
             className="pointer-events-none absolute inset-0"
           />
-          <div className={resting || showShortButton ? "relative" : "sr-only focus-within:not-sr-only"}>
+          <div className={!loading && (resting || showShortButton) ? "relative" : "sr-only focus-within:not-sr-only"}>
             <Button
               variant="ghost"
               size="sm"
