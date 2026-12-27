@@ -671,7 +671,7 @@ function TabSessionChatBody({
     readOnly: readOnly || Boolean(remoteChat.peerId) || runtimeUnavailable || runtimeFailed,
   }), [allMessages, supportsMessageFork, hasNewerMessages, usesAssistantCursorFork, agentSessionId, streamingId, turnInProgress, readOnly, remoteChat.peerId, runtimeUnavailable, runtimeFailed]));
   const messageSelection = useChatMessageSelection({ tabId, rows: renderedEnrichedMessages, agent: tab?.title || provider?.displayName || "Agent", surfaceRef: scrollRef, streamingMessageId: streamingId, prepareMessage: mountedWindow.prepareMessage, revealElement, contentVersion: mountedContentVersion, visible: isActive, onCopyError: showComposerError });
-  const quotePreview = useLatestCallback((reference: string) => { const clip = messageSelection.rowHandlers.clipFor(reference); return clip ? messagesQuotePreview([clip]) : undefined; }, []);
+  const quotePreview = useLatestCallback((reference: string) => { const clip = messageSelection.previewClipFor(reference); return clip ? messagesQuotePreview([clip]) : undefined; }, []);
   const chatBlockHost = useMemo(() => ({ ...tabBlockHost, choice: closedChatReadOnly ? undefined : choiceHost, appEmbed: appEmbedHost, quotePreview }), [tabBlockHost, choiceHost, closedChatReadOnly, appEmbedHost, quotePreview]);
   const jumpToQuoted = useLatestCallback((messageId: string) => { requestChatMessageReveal(tabId, messageId); }, [tabId]);
 

@@ -1,5 +1,5 @@
 import { Quote, X } from "lucide-react";
-import { firstQuoteLine, t, type QuotePreview } from "@codeterm/chat-core";
+import { firstQuoteLine, t, tp, type QuotePreview } from "@codeterm/chat-core";
 import { useChatBlockHost } from "./blocks/ChatBlockHost";
 
 export function QuoteContent({ label, excerpt }: { label: string; excerpt: string }) {
@@ -24,9 +24,15 @@ export function ReplyQuote({ label, excerpt, reference, preview, onOpen, onRemov
   onRemove?: () => void;
 }) {
   const host = useChatBlockHost();
-  const display = preview ?? (reference ? host.quotePreview?.(reference) : undefined);
-  const shownLabel = display ? display.translateLabel ? t(display.label) : display.label : reference && host.quotePreview ? t("Quote") : label;
-  const shownExcerpt = display?.excerpt ?? (reference && host.quotePreview ? "" : excerpt);
+  const count = Number(/^(\d+) messages$/.exec(label)?.[1] ?? 0);
+  const multiple = Number.isSafeInteger(count) && count > 1;
+  const display = preview ?? (multiple ? undefined : reference ? host.quotePreview?.(reference) : undefined);
+  const storedName = label.split(" · ", 1)[0].trim();
+  const technical = /^(?:agent_activity|commandExecution|command_execution|mcp__\S+|(?:functions|tools|multi_tool_use)\.[\w.]+)$/.test(storedName) || !firstQuoteLine(label);
+  const shownLabel = multiple ? tp("{count} message", "{count} messages", count)
+    : display ? display.translateLabel ? t(display.label) : display.label : technical ? t("Quote") : label;
+  const storedExcerpt = firstQuoteLine(excerpt);
+  const shownExcerpt = display?.excerpt ?? (technical && storedExcerpt.startsWith(storedName) ? storedExcerpt.slice(storedName.length).replace(/^:\s*/, "") : storedExcerpt);
   const body = <QuoteContent label={shownLabel} excerpt={firstQuoteLine(shownExcerpt)} />;
   return (
     <div
