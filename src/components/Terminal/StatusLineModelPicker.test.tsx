@@ -121,6 +121,9 @@ test("a busy apply closes the picker and cancel or Escape clears its staged requ
   const view = await mount(descriptor("live_command"));
   try {
     await act(async () => view.trigger()!.click());
+    assert.equal(view.picker()!.textContent?.includes("Applies now"), false);
+    assert.equal(button("Cancel").isConnected, true);
+    assert.equal(button("Apply").isConnected, true);
     await act(async () => view.option("Fast").click());
     await act(async () => button("Apply").click());
     assert.equal(view.picker(), null);
