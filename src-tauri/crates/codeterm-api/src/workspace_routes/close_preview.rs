@@ -3,10 +3,13 @@ use axum::{
     http::{HeaderMap, Method, StatusCode},
     Json,
 };
-use codeterm_types::workspace_close_preview::WorkspaceClosePreview;
+use codeterm_service_core::multiplexer::state::MultiplexerState;
+use codeterm_types::workspace_close_preview::{
+    WorkspaceClosePreview, WorkspaceClosePreviewMember, WorkspaceClosePreviewTeam,
+};
 use serde::Deserialize;
 
-use super::{build_workspace_close_preview, WorkspaceClosePreviewError};
+use super::{build_workspace_close_preview, empty_preview_team, PreviewBudget, WorkspaceClosePreviewError};
 use crate::routes::AppState;
 
 #[derive(Default, Deserialize)]
@@ -14,6 +17,39 @@ pub(crate) struct ClosePreviewScope {
     pub(super) team_id: Option<String>,
     #[serde(default)]
     pub(super) resources_only: bool,
+}
+
+pub(super) fn guest_previews(
+    mux: &MultiplexerState,
+    workspace_id: &str,
+    scope: &ClosePreviewScope,
+    budget: &mut PreviewBudget,
+) -> Result<Vec<WorkspaceClosePreviewTeam>, WorkspaceClosePreviewError> {
+    let mut guests = std::collections::BTreeMap::new();
+    if scope.team_id.is_some() {
+        return Ok(Vec::new());
+    }
+    let workspace = mux.get_workspace(workspace_id).ok_or(WorkspaceClosePreviewError::NotFound)?;
+    for id in &workspace.tabs {
+        if mux.workspace_guest_home(workspace_id, id).is_none() {
+            continue;
+        }
+        let tab = mux.get_tab(id).ok_or(WorkspaceClosePreviewError::NotFound)?;
+        let team = tab.team_id.as_deref().and_then(|id| mux.get_team(id))
+            .ok_or(WorkspaceClosePreviewError::NotFound)?;
+        let guest = guests.entry(team.id.clone()).or_insert_with(|| {
+            empty_preview_team(team.id.clone(), team.name.clone().unwrap_or_else(|| "Team".into()), false)
+        });
+        guest.members.push(WorkspaceClosePreviewMember {
+            tab_id: tab.id.clone(),
+            title: tab.title.clone(),
+            role: tab.role.as_ref().map(|role| format!("{role:?}")),
+            role_profile: tab.role_profile.clone(),
+            remote: false,
+        });
+        budget.add(1)?;
+    }
+    Ok(guests.into_values().collect())
 }
 
 pub(crate) async fn close_preview(

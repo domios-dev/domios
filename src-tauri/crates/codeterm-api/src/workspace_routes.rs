@@ -500,27 +500,8 @@ fn build_workspace_close_preview(
                 });
             }
         }
-        let mut guests = BTreeMap::new();
-        if scope.team_id.is_none() {
-            for id in &workspace.tabs {
-                if mux.workspace_guest_home(workspace_id, id).is_none() {
-                    continue;
-                }
-                let tab = mux.get_tab(id).ok_or(WorkspaceClosePreviewError::NotFound)?;
-                let team = tab.team_id.as_deref().and_then(|id| mux.get_team(id))
-                    .ok_or(WorkspaceClosePreviewError::NotFound)?;
-                let guest = guests.entry(team.id.clone()).or_insert_with(|| {
-                    empty_preview_team(team.id.clone(), team.name.clone().unwrap_or_else(|| "Team".into()), false)
-                });
-                guest.members.push(WorkspaceClosePreviewMember {
-                    tab_id: tab.id.clone(), title: tab.title.clone(),
-                    role: tab.role.as_ref().map(|role| format!("{role:?}")),
-                    role_profile: tab.role_profile.clone(), remote: false,
-                });
-                budget.add(1)?;
-            }
-        }
-        (workspace.name.clone(), tabs, teams, missing_team_metadata, guests.into_values().collect::<Vec<_>>())
+        let guests = close_preview::guest_previews(&mux, workspace_id, scope, &mut budget)?;
+        (workspace.name.clone(), tabs, teams, missing_team_metadata, guests)
     };
     budget.add(teams.len())?;
     budget.add(teams.values().map(|team| team.members.len()).sum::<usize>())?;
