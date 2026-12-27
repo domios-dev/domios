@@ -1,6 +1,6 @@
 import { ReportCommandMember } from "../codeterm/ReportPresentationScope";
 import { t, toolCallDisplaySummaryLine, type ToolEvent } from "@codeterm/chat-core";
-import { ChevronRight, CircleMinus } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import { useId, useState } from "react";
 import { CardChevron } from "../CompactCard";
 import { RowMenuIsolate } from "../messageMenu";
@@ -80,7 +80,6 @@ export function ToolRunCard({ event, expanded, onToggle, renderAction }: {
     const ordinal = ordinalById.get(member.id) ?? 1;
     const summary = memberLabel(member, ordinal);
     const isOpen = openMembers.has(key);
-    const isError = member.status === "error";
     return (
       <li
         key={member.id}
@@ -99,10 +98,7 @@ export function ToolRunCard({ event, expanded, onToggle, renderAction }: {
               aria-label={t("Show {summary}", { summary })}
               onClick={() => setMemberOpen(key, true)}
               className="flex w-full min-w-0 items-center gap-2 rounded px-2 py-1 text-left font-mono text-[11.5px] transition-colors hover:bg-[var(--ct-surface)] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ct-accent)]"
-              style={{
-                // The status glyph says it failed; the row itself stays calm.
-                color: isError ? "var(--ct-muted-fg)" : "var(--ct-fg)",
-              }}
+              style={{ color: "var(--ct-fg)" }}
             >
               <StatusGlyph status={member.status} />
               <span className="shrink-0 text-[10.5px]" style={{ color: "var(--ct-muted-fg)" }}>{`#${ordinal}`}</span>
@@ -118,12 +114,13 @@ export function ToolRunCard({ event, expanded, onToggle, renderAction }: {
   // The call running now (newest first), shown under a collapsed group's header so the group says what it does.
   const liveMember = [...toolRun.members].reverse().find(isLiveToolEvent);
   const liveOrdinal = liveMember ? ordinalById.get(liveMember.id) ?? 1 : 0;
-  const mixed = toolRun.failedCount > 0 && toolRun.failedCount < toolRun.members.length && event.status === "error";
+  const failed = toolRun.failedCount > 0;
+  const status = failed && event.status === "success" ? "error" : event.status;
   return (
     <RowMenuIsolate>
       <section
         data-testid="chat-tool-run"
-        data-tool-status={event.status}
+        data-tool-status={status}
         data-live={liveMember ? true : undefined}
         data-tool-kind={toolRun.kind}
         data-expanded={expanded}
@@ -157,7 +154,7 @@ export function ToolRunCard({ event, expanded, onToggle, renderAction }: {
                 <span
                   data-testid="chat-tool-run-failures"
                   className="shrink-0 font-mono text-[11px]"
-                  style={{ color: "var(--ct-muted-fg)" }}
+                  style={{ color: "var(--ct-red)" }}
                 >
                   {`· ${t("{count} failed", { count: toolRun.failedCount })}`}
                 </span>
@@ -167,11 +164,12 @@ export function ToolRunCard({ event, expanded, onToggle, renderAction }: {
           <span
             data-testid="chat-tool-run-status"
             role="status"
-            aria-label={mixed ? t("Done, {count} failed", { count: toolRun.failedCount }) : statusName(event.status)}
-            className="ct-tool-status-icon flex w-4 shrink-0 items-center justify-center"
+            aria-label={failed ? event.status === "success" || event.status === "error"
+              ? t("Done, {count} failed", { count: toolRun.failedCount })
+              : `${statusName(status)}, ${t("{count} failed", { count: toolRun.failedCount })}` : statusName(status)}
+            className={status === "success" ? "sr-only" : "ct-tool-status-icon flex w-4 shrink-0 items-center justify-center"}
           >
-            {/* Some calls done, some failed: a neutral mark, neither a success tick nor an error cross. */}
-            {mixed ? <CircleMinus aria-hidden="true" size={12} className="shrink-0" style={{ color: "var(--ct-muted-fg)" }} /> : <StatusGlyph status={event.status} />}
+            <StatusGlyph status={status} />
           </span>
           <CardChevron
             expanded={expanded}
@@ -180,7 +178,6 @@ export function ToolRunCard({ event, expanded, onToggle, renderAction }: {
             onToggle={() => onToggle(!expanded)}
           />
         </div>
-        {/* A failed call is ordinary: it stays inside its group, counted quietly in the header. */}
         <div
           id={regionId}
           role="region"

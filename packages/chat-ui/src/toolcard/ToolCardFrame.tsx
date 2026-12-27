@@ -114,7 +114,7 @@ export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onTo
   const inlineCommand = event.kind === "command";
   const quietOperation = !communication && variant !== "codeterm"
     && (event.kind === "read" || event.kind === "search" || event.kind === "generic" || event.kind === "fetch");
-  const inlineRow = inlineCommand || quietOperation;
+  const inlineRow = !communication;
   const iconColor = quietOperation || stopKind ? "var(--ct-muted-fg)" : visual.color;
   const statusColor = status === "success" || status === "pending" || stopKind ? "var(--ct-muted-fg)" : outcome.color;
   const live = !stopKind && isLiveToolEvent(event);
@@ -125,10 +125,10 @@ export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onTo
       : live
         ? t("running")
         : t(outcome.label);
-  const statusIcon = <span data-testid={statusTestId} role="status" className="ct-tool-status-icon flex w-4 shrink-0 items-center justify-center" aria-label={statusLabel ?? defaultStatusLabel} style={{ color: statusColor }}>
-    {status === "pending"
+  const statusIcon = <span data-testid={statusTestId} role="status" className={status === "success" ? "sr-only" : "ct-tool-status-icon flex w-4 shrink-0 items-center justify-center"} aria-label={statusLabel ?? defaultStatusLabel} style={{ color: statusColor }}>
+    {status !== "success" && (status === "pending"
       ? <MotionSpinner size={12} />
-      : <StatusGlyph aria-hidden="true" size={14} />}
+      : <StatusGlyph aria-hidden="true" size={14} />)}
   </span>;
   const quiet = !error && !open && variant !== "codeterm";
   const visualLabel = t(visual.label);
@@ -198,7 +198,7 @@ export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onTo
             : communication
               ? "ct-tool-labels flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-0.5 overflow-hidden font-mono text-[12.5px]"
               : "ct-tool-labels flex min-w-0 flex-1 items-baseline gap-2 overflow-hidden font-mono text-[12.5px]"}>
-            {label && <span className={inlineCommand ? "sr-only" : `${communication ? "min-w-0 max-w-full shrink" : "max-w-[60%] shrink-0"} truncate ${quietOperation ? "font-medium" : "font-semibold"}`} style={{ color: communication || quietOperation ? "var(--ct-fg)" : visual.color }}>{label}</span>}
+            {label && <span className={inlineCommand ? "sr-only" : `${communication ? "min-w-0 max-w-full shrink" : "max-w-[60%] shrink-0"} truncate font-medium`} style={{ color: "var(--ct-fg)" }}>{label}</span>}
             {subtitle && <span className="max-w-full truncate text-[10.5px] font-normal leading-[14px]" style={{ color: "color-mix(in srgb, var(--ct-muted-fg) 72%, transparent)" }}>{subtitle}</span>}
             {!linkedSummary && (
               <>
@@ -252,7 +252,7 @@ export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onTo
           <span data-testid="toolcard-no-result" className="shrink-0 font-mono text-[10.5px]" style={{ color: "var(--ct-muted-fg)" }}>no result</span>
         )}
         {action}
-        {compact && (statusSlot ?? (status !== "success" && statusIcon))}
+        {compact && (statusSlot ?? statusIcon)}
         <span className="ct-tool-status-slot">
         {!compact && (statusSlot ?? statusIcon)}
         <ChatCardMenu label={t("Actions for {name}", { name: labelText || t("tool call") })} items={[...readerItems, ...menuItems]} joinRow />
@@ -270,6 +270,7 @@ export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onTo
       >
         {open || fullscreen ? (
           <RowMenuIsolate>
+            <ToolOutcomeFacts event={event} details />
             {children}
             {images?.length ? <AttachmentStrip images={images} files={[]} captioned={false} /> : null}
             {technicalOpen && showTechnicalDetails && <><div className="mt-2 text-[10.5px]" style={{ color: "var(--ct-muted-fg)" }}>Command</div><BoundedMessageContent collapsedHeight="12rem" as="pre"

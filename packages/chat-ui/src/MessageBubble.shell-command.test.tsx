@@ -83,6 +83,9 @@ test("renders a running command with the spinner glyph", async () => {
 test("renders a failed command with exit code and cwd", async () => {
   const { host, root } = await render(base({ shellCommand: "boom", shellStatus: "failed", shellExitCode: 127, shellCwd: "/home/me/repo" }));
   assert(byTestId(host, "chat-shell-command")?.getAttribute("data-shell-status") === "failed", "failed status");
+  assert(!byTestId(host, "chat-shell-exit"), "exit code stays inside details");
+  assert(byTestId(host, "chat-shell-status-glyph")?.getAttribute("aria-label") === "error", "failure stays accessible while closed");
+  await act(async () => click(host.querySelector('button[aria-label="Show full command"]')!));
   const exit = byTestId(host, "chat-shell-exit");
   assert(exit && exit.textContent!.includes("127"), "exit code surfaced");
   const cwd = byTestId(host, "chat-shell-cwd");
@@ -142,6 +145,9 @@ test("A/D-only finished command still renders boundary + exit + cwd", async () =
   const { host, root } = await render(base({ shellCommand: "git status", shellStatus: "ok", shellExitCode: 0, shellCwd: "/x", shellHasOutputStart: false }));
   assert(byTestId(host, "chat-shell-command"), "item renders without output-start");
   assert(byTestId(host, "chat-shell-cwd"), "cwd shown in A/D-only mode");
+  assert(!byTestId(host, "chat-shell-status-glyph")?.querySelector("svg"), "success has no mark");
+  await act(async () => click(host.querySelector('button[aria-label="Show full command"]')!));
+  assert(byTestId(host, "chat-shell-exit")?.textContent === "exit 0", "A/D-only exit remains available inside");
   await act(async () => { root.unmount(); });
 });
 

@@ -171,7 +171,16 @@ describe("ToolRunCard UI behaviour", () => {
     const run = view.querySelector<HTMLElement>('[data-testid="chat-tool-run"]');
     expect(run?.dataset.expanded).toBe("false");
     expect(run?.querySelector('[data-testid="chat-tool-run-failures"]')?.textContent).toContain("1 failed");
+    expect(run?.dataset.toolStatus).toBe("error");
+    expect(run?.querySelector('[data-testid="chat-tool-run-status"]')?.getAttribute("aria-label")).toBe("Done, 1 failed");
     expect(run?.querySelector('[data-testid="chat-tool-run-error-member"]')).toBeNull();
+    await renderTimeline([
+      ...computerStep(s, 1, "Click Add step"),
+      ...computerStep(s, 2, "Rename checkout step", { error: true }),
+      ...computerStep(s, 3, "Cancel modal", { error: true }),
+    ]);
+    expect(run?.dataset.toolStatus).toBe("error");
+    expect(run?.querySelector('[data-testid="chat-tool-run-status"]')?.getAttribute("aria-label")).toBe("Done, 2 failed");
   });
 
   it("never hides a tool call with a pending prompt inside a collapsed group", async () => {

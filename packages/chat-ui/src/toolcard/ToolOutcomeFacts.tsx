@@ -19,7 +19,9 @@ export function intentionalStopKind(event: ToolEvent): IntentionalStopKind | nul
 }
 
 export function effectiveToolStatus(event: ToolEvent): ToolEvent["status"] {
-  return intentionalStopKind(event) ? "interrupted" : event.status;
+  if (intentionalStopKind(event)) return "interrupted";
+  if (event.status === "pending") return "pending";
+  return event.error || (event.exitCode !== undefined && event.exitCode !== 0) ? "error" : event.status;
 }
 
 export function hasLiveProgressFact(event: ToolEvent): boolean {
@@ -42,15 +44,15 @@ function isLiveBackgroundTask(event: ToolEvent): boolean {
     && event.error !== true;
 }
 
-const NOTABLE = new Set(["progress", "exit", "interrupted"]);
+const NOTABLE = new Set(["progress", "interrupted"]);
 
-export function ToolOutcomeFacts({ event }: { event: ToolEvent }) {
-  const status = effectiveToolStatus(event);
+export function ToolOutcomeFacts({ event, details = false }: { event: ToolEvent; details?: boolean }) {
   const { brief } = useCompactCard();
-  const all = outcomeFacts(event, brief);
-  const facts = brief
-    ? all.filter(fact => NOTABLE.has(String(fact.key)) && !(fact.key === "exit" && event.exitCode === 0 && status !== "error")).slice(0, 1)
-    : all;
+  const all = outcomeFacts(event, details ? false : brief);
+  const visible = all.filter(fact => details === (fact.key === "exit" || fact.key === "duration"));
+  const facts = brief && !details
+    ? visible.filter(fact => NOTABLE.has(String(fact.key))).slice(0, 1)
+    : visible;
   if (facts.length === 0) return null;
   return (
     <span data-testid="toolcard-outcome-facts" className="inline-flex shrink-0 items-center gap-1.5 font-mono text-[10.5px]" style={{ color: "var(--ct-muted-fg)" }}>
