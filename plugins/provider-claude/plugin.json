@@ -1,7 +1,7 @@
 {
   "id": "claude",
-  "version": "1.15.9",
-  "minCodeterm": "1.25.0",
+  "version": "1.15.10",
+  "minCodeterm": "1.25.2",
   "hostApi": 2,
   "accounts": {
     "credentialFiles": [
