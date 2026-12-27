@@ -5,7 +5,7 @@ import { NotificationOrigin } from "./NotificationOrigin";
 import type { Notification } from "../../lib/types";
 import { isCloudTopUpAction, neighborNotificationTarget, runNotificationAction } from "../../lib/notificationActions";
 import { useCloudMachinesEnabled } from "../../lib/cloudMachines/availability";
-import { Bell, Check, ChevronDown, Trash2, X, CheckCheck } from "lucide-react";
+import { Check, ChevronDown, Trash2, X, CheckCheck } from "lucide-react";
 import { timeAgo } from "../../lib/formatters";
 import { isAnswerUndeliverable, isAnswerUndelivered } from "../../lib/notificationAnswer";
 import { notificationLevel, notificationTone } from "../../lib/notifyLevels";
@@ -68,7 +68,8 @@ export function NotificationPanel({
   const rowClass = "ct-row group flex items-start gap-2 px-2 py-2.5";
   // The card cannot widen past the panel it lives in, so reading room is the
   // panel's to give: it grows while anything is open and returns when nothing is.
-  const anyExpanded = expandedIds.size > 0;
+  const loadedEmpty = !loading && sorted.length === 0;
+  const anyExpanded = sorted.length > 0 && expandedIds.size > 0;
 
   return (
     <div
@@ -78,16 +79,16 @@ export function NotificationPanel({
       style={{
         // A plain width. `max-w-full` hands the clamp to the anchored wrapper,
         // which knows how much room exists to the left of the bell.
-        width: anyExpanded ? "600px" : "420px",
+        width: loadedEmpty ? "360px" : anyExpanded ? "600px" : "420px",
+        maxWidth: loadedEmpty ? "min(100%, calc(100vw - 32px))" : undefined,
         transition: "width var(--ct-duration-normal) var(--ct-ease-out-expo)",
         maxHeight: "min(520px, calc(100dvh - var(--ct-safe-top, 0px) - var(--ct-safe-bottom, 0px) - 48px))",
       }}
     >
       <div aria-label="Notifications" role="toolbar" className="flex min-h-9 shrink-0 items-center justify-end gap-x-2 px-2 py-1">
-        {/* The bell already says where this is: no title, just the panel's actions on the right. */}
+        {loadedEmpty && <span className="pl-2 text-sm font-medium text-[var(--ct-fg)]">Notifications</span>}
         <div className="ml-auto flex shrink-0 items-center gap-1">
-          {/* Header actions as quiet icons (names in their tooltips), the same size as Close. */}
-          <button
+          {sorted.length > 0 && <><button
             type="button"
             onClick={onMarkAllRead}
             disabled={sorted.length === 0}
@@ -107,6 +108,7 @@ export function NotificationPanel({
           >
             <Trash2 size={14} strokeWidth={2} />
           </button>
+          </>}
           <button
             type="button"
             onClick={onClose}
@@ -134,10 +136,9 @@ export function NotificationPanel({
             ))}
           </Skeleton>
         ) : sorted.length === 0 ? (
-          <div className="flex flex-col items-center justify-center gap-1.5 px-6 pb-7 pt-5 text-center">
-            <span className="mb-1 flex h-9 w-9 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--ct-fg)_6%,transparent)] text-[var(--ct-muted-fg)]"><Bell size={16} /></span>
-            <span className="text-[13px] font-medium text-[var(--ct-fg)]">You are all caught up</span>
-            <span className="text-[12px] text-[var(--ct-muted-fg)]">Agents that need you will show up here.</span>
+          <div className="flex min-h-[76px] flex-col justify-center gap-1 px-4 pb-4 pt-2">
+            <span className="text-[14px] leading-5 text-[var(--ct-fg)]">No new events</span>
+            <span className="text-xs leading-[18px] text-[var(--ct-muted-fg)]">Agent questions and messages will appear here.</span>
           </div>
         ) : (
           sorted.map((notif) => (
