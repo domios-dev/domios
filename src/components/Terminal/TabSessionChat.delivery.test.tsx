@@ -251,14 +251,14 @@ test("composer feedback follows the durable queue and the written receipt until 
     await act(async () => { await reconcileTrackedChatMessages(tabId); });
     // The live status sits in the composer toolbar, which remounts when management hands the composer back.
     const status = () => host.querySelector('[data-testid="agent-state"]')!;
-    const queueChip = () => host.querySelector<HTMLButtonElement>('button[aria-label="Queued: 1"]');
+    const queueChip = () => host.querySelector<HTMLButtonElement>('button[aria-label="Queued · 1"]');
     assert(queueChip()?.getAttribute("aria-haspopup") === "dialog", "the durable queue supplies the edit control");
     assert(!status().textContent?.includes("Last turn"), "held input suppresses stale timing");
     await act(async () => setManaged({ manager_tab_id: "manager", manager_name: "Manager", manager_closed: false }));
     assert(!host.querySelector('[data-testid="chat-composer"]'), "management hides the composer");
     assert(queueChip()?.disabled, "management preserves the held count and disables editing");
     await act(async () => setManaged(undefined));
-    assert(host.querySelectorAll('button[aria-label="Queued: 1"]').length === 1, "the restored composer shows one queue control");
+    assert(host.querySelectorAll('button[aria-label="Queued · 1"]').length === 1, "the restored composer shows one queue control");
     seed.queue = { ...seed.queue, items: [], claimed: [held.send_id] };
     await act(async () => dispatch("chat-send-queue-changed", { tab_id: tabId }));
     assert(!status().textContent?.includes("Sending…"), "composer does not render a Sending row above the input");
@@ -298,7 +298,7 @@ for (const [kind, authority, editable] of [
     });
     try {
       await act(async () => { await reconcileTrackedChatMessages(tabId); });
-      const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="Queued: 1"]');
+      const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="Queued · 1"]');
       assert(trigger, "the queue count stays visible");
       if (editable) {
         assert(!trigger.disabled && trigger.getAttribute("aria-haspopup") === "dialog", "the count opens the queue editor");

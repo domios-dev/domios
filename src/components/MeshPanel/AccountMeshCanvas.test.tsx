@@ -171,12 +171,18 @@ describe("Mesh canvas wiring", () => {
   });
 
   it("confirms a named machine sign-out on the canvas without removing its pairing", async () => {
-    const client = new FakeAccountMeshClient(snapshot());
-    await mount(client);
+    const client = new FakeAccountMeshClient(snapshot({ pairs: [pair("mesh-mac", "MacBook", { installation_id: macRow.installation_id, online: true })] }));
+    await mount(client, [peer("mesh-mac", "MacBook", { online: true })]);
     await act(async () => button("More for MacBook")!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })));
-    await click([...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((entry) => entry.textContent === "Sign out this machine") ?? null);
+    expect(document.activeElement?.textContent).toBe("Change icon");
+    await act(async () => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })));
+    expect(document.activeElement?.textContent).toBe("Rename…");
+    await act(async () => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })));
+    expect(document.activeElement?.textContent).toBe("Sign out this machine");
+    await click(document.activeElement as HTMLElement);
     expect(client.sessionRevokeCalls).toEqual([]);
-    const confirmation = node("MacBook")!.querySelector('[role="group"][aria-label="Sign out MacBook"]');
+    const card = host.querySelector('[role="group"][aria-label^="MacBook,"]')!;
+    const confirmation = card.querySelector('[role="group"][aria-label="Sign out MacBook"]');
     expect(confirmation).not.toBeNull();
     await click([...confirmation!.querySelectorAll<HTMLButtonElement>("button")].find((entry) => entry.textContent === "Confirm sign out") ?? null);
     expect(client.sessionRevokeCalls).toEqual([macRow.installation_id]);
@@ -478,6 +484,8 @@ describe("Mesh canvas wiring", () => {
     more.focus();
     await act(async () => more.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })));
     expect(document.activeElement?.textContent).toBe("Change icon");
+    await act(async () => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })));
+    expect(document.activeElement?.textContent).toBe("Rename…");
     await act(async () => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })));
     expect(document.activeElement?.textContent).toBe("Sign out this machine");
     await act(async () => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })));

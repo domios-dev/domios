@@ -1,7 +1,7 @@
 use super::*;
 use crate::cron::{
     clock::MockClock,
-    store::{CronChange, CronCreateParams, CronStorageOptions, CronStore},
+    store::{CronChange, CronCreateParams, CronRunInfo, CronStorageOptions, CronStore},
 };
 use crate::service::test_fixture::ServiceFixture;
 use codeterm_cron::occurrence::{FireDecision, Occurrence};

@@ -488,7 +488,7 @@ test("Plugins All IA: Needs attention, Featured, Agents strip, capability groups
     assert(view.host.querySelector('[data-testid="store-attention-section"]'), "Needs attention renders when updates exist");
     assert(view.host.querySelector('[data-testid="store-featured-section"]'), "Featured renders for uninstalled plugins");
     const agentsSection = view.host.querySelector('[data-testid="store-agents-section"]');
-    assert(agentsSection?.querySelector('[data-agent-tile="true"][data-plugin-id="claude"]'), "Claude renders in horizontal Agents tile strip");
+    assert(agentsSection?.querySelector('[data-agent-tile="true"][data-plugin-id="claude"]'), "Claude renders in the shared Agents list");
     assert(!view.host.textContent?.includes("Domios system."), "must never show Domios system filler");
     assert(!view.host.textContent?.includes("installed"), "plugin cards must never display installed status");
 
@@ -839,11 +839,15 @@ test("Teams tab renders Your teams with member stack, Templates, and flat detail
 
     const mediaCard = view.host.querySelector<HTMLElement>('[data-testid="store-team-card"][data-team-id="team_media"]');
     assert(mediaCard?.textContent?.includes("not running"), "a team with no active work reads as not running");
-    assert(mediaCard?.textContent?.includes("Lead"), "lowercase lead role_profile must capitalize to Lead");
+    assert(mediaCard?.textContent?.includes("1 member"), "the quiet card shows its real roster size");
     assert(
       mediaCard?.querySelector('[data-testid="store-team-member-stack"]') === null,
       "team with zero harness agentType tabs must omit TeamMemberStack instead of rendering a monogram",
     );
+
+    await act(async () => mediaCard!.click());
+    const mediaMembers = view.host.querySelector('aside.store-sheet [data-testid="store-sheet-team-members"]');
+    assert(mediaMembers?.textContent?.includes("Lead"), "lowercase lead role_profile capitalizes to Lead inside the member details");
 
     const tplCard = view.host.querySelector<HTMLElement>('[data-testid="store-template-card"][data-template-name="feature-squad"]');
     assert(tplCard?.querySelector('[data-testid="store-template-use-btn"]')?.textContent === "Use template", "template card should show Use template button");

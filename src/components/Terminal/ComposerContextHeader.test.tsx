@@ -291,6 +291,7 @@ async function main() {
   }
 
   await act(async () => { root.render(null); });
+  goalReads.length = 0;
   const renderActiveGoal = (active: boolean) => root.render(
     <ChatBlockActivityProvider active={active}><MuxStateStoreContext.Provider value={store}>
       <ComposerContextHeader tabId="tab-a" workspaceId="workspace-a" delayed={[]} adapter={adapter}
@@ -303,6 +304,7 @@ async function main() {
   if (goalFold) await act(async () => { goalFold.click(); });
   await act(async () => { host.querySelector<HTMLButtonElement>('button[aria-label="Session goal"]')!.click(); });
   assert.ok(host.querySelector('[role="dialog"][aria-label="Session goal"]'));
+  assert.equal(goalReads.length, 1, "opening the goal reads it once");
   await act(async () => { renderActiveGoal(false); });
   const otherChatControl = document.createElement("button");
   document.body.append(otherChatControl);
@@ -311,11 +313,13 @@ async function main() {
   assert.equal(document.activeElement, otherChatControl, "an inactive goal listener cannot focus its hidden trigger");
   await act(async () => { renderActiveGoal(true); });
   assert.ok(host.querySelector('[role="dialog"][aria-label="Session goal"]'), "Escape in another chat leaves the stored goal panel open");
+  assert.equal(goalReads.length, 1, "activity changes do not re-read the goal");
   await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { code: "Escape", bubbles: true })); });
   assert.equal(host.querySelector('[role="dialog"][aria-label="Session goal"]'), null, "active goal Escape resumes");
   assert.equal(document.activeElement, host.querySelector('button[aria-label="Session goal"]'));
   otherChatControl.remove();
 
+  goalReads.length = 0;
   failGoalRead = true;
   await act(async () => { root.render(null); });
   await act(async () => { root.render(

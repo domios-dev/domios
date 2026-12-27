@@ -3,6 +3,7 @@ import { useChatBlockActivity } from "../../../packages/chat-ui/src/blocks/liveB
 import { getLocale, msg, t, tp } from "../../i18n";
 import { createPortal } from "react-dom";
 import { invoke } from "../../lib/bridge";
+import { BusySpinner } from "../shared/BusyState";
 import { RefreshCw, X, LineChart, Table as TableIcon } from "lucide-react";
 import { classify, type UsageSnapshot } from "../../types/usage";
 import { useUsageHistory, useUsageProjection } from "../../hooks/useUsageSnapshot";
@@ -140,12 +141,12 @@ export function UsageHistoryModal({ provider, accountId, onClose }: UsageHistory
               <RangeTabs range={range} onChange={(next) => { setRange(next); setSampleLimit(20); }} />
               <button
                 type="button"
-                className={`refresh-btn ${refreshing ? "spin" : ""}`}
+                className="refresh-btn"
                 onClick={handleRefresh}
                 disabled={refreshing}
                 aria-busy={refreshing}
               >
-                <RefreshCw />
+                <BusySpinner icon={RefreshCw} size={12} spinning={refreshing} />
                 {refreshing ? t("Refreshing…") : t("Refresh")}
               </button>
             </div>

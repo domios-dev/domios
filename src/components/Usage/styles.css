@@ -641,7 +641,6 @@
 }
 .ct-usage-modal .refresh-btn svg { width: 12px; height: 12px; }
 .ct-usage-modal .refresh-btn:disabled { cursor: progress; opacity: 0.7; }
-.ct-usage-modal .refresh-btn.spin svg { animation: ct-usage-spin 0.9s linear infinite; }
 
 .ct-usage-check {
   display: inline-flex;

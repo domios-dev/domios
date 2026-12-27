@@ -2,6 +2,7 @@ import {usageLimits} from "./usageDetailsModel";
 import { t } from "../../i18n";
 import {UsageAllowanceRows, UsageScopedLimits} from "./UsageAllowanceRows";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { BusySpinner } from "../shared/BusyState";
 import { RefreshCw, ArrowRight } from "lucide-react";
 import { classify, type UsageSnapshot } from "../../types/usage";
 import { getCachedConfig, setUiSettings } from "../../lib/clientSettings";
@@ -142,14 +143,14 @@ export function UsageDetail({ snapshot, context, accountCreditsLabel, onRefresh,
         <span className="title">{t("{provider} usage", { provider: snapshot.provider })}</span>
         <button
           type="button"
-          className={`ico-btn ${refreshing ? "spin" : ""}`}
+          className="ico-btn"
           onClick={handleRefresh}
           title={refreshing ? t("Refreshing…") : t("Refresh")}
           aria-label="Refresh usage"
           aria-busy={refreshing}
           disabled={refreshing}
         >
-          <RefreshCw />
+          <BusySpinner icon={RefreshCw} size={13} spinning={refreshing} />
         </button>
       </div>
 
@@ -241,14 +242,14 @@ export function UsageSpendDetail({ snapshot, context, accountCreditsLabel, onRef
         <span className="title">{balance?.title ?? t("{provider} usage", { provider: snapshot.provider })}</span>
         <button
           type="button"
-          className={`ico-btn ${refreshing ? "spin" : ""}`}
+          className="ico-btn"
           onClick={handleRefresh}
           title={refreshing ? t("Refreshing…") : t("Refresh")}
           aria-label="Refresh usage"
           aria-busy={refreshing}
           disabled={refreshing}
         >
-          <RefreshCw />
+          <BusySpinner icon={RefreshCw} size={13} spinning={refreshing} />
         </button>
       </div>
 
