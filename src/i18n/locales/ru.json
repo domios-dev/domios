@@ -2420,6 +2420,8 @@
     "Last 18 weeks": "Последние 18 недель",
     "Last error": "Последняя ошибка",
     "Last frame / commit duration": "Последний кадр / длительность обновления",
+    "Last known at {time}": "Последние известные данные на {time}",
+    "Last known": "Последние известные данные",
     "Last known cron — peer is offline": "Последнее известное расписание — компьютер не в сети",
     "Last known cron — peer unreachable": "Последнее известное расписание — компьютер недоступен",
     "Last known state — peer is offline": "Последнее известное состояние — компьютер не в сети",

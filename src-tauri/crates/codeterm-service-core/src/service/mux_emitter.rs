@@ -266,7 +266,7 @@ pub(super) fn emit_snapshot(service: &ServiceContext, causes: u64) {
             false
         }
     };
-    if !unchanged && !desk_unchanged {
+    if !unchanged && !desk_unchanged && causes != MuxEmitCause::ContextFeed.bit() {
         let submit = if is_paced_causes(causes) {
             super::session_persist::submit_session_snapshot_paced(
                 service,

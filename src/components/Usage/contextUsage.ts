@@ -53,6 +53,8 @@ export function summarizeSessionTokens(tokens: {
 }
 
 interface ContextUsageBase {
+  lastKnown?: boolean;
+  capturedAt?: number | null;
   state: UsageState;
   chipText: string;
   detailValue: string;
@@ -171,7 +173,7 @@ function readContextFields(context: unknown, runtime: RuntimeUsageProjection | n
  * Shows percentage of the compaction threshold (or model window when no compaction threshold is reported)
  * currently used, computed from the last request's real occupancy. Unknown limits stay honest and never fabricate a percentage.
  */
-export function contextUsage(
+function readContextUsage(
   context: unknown,
   runtime: RuntimeUsageProjection | null | undefined,
   billingMode?: RuntimeUsageProjection["billing_mode"] | null,
@@ -285,6 +287,38 @@ export function contextUsage(
   }
 
   return null;
+}
+
+export function contextUsage(
+  context: unknown,
+  runtime: RuntimeUsageProjection | null | undefined,
+  billingMode?: RuntimeUsageProjection["billing_mode"] | null,
+): ContextUsage | null {
+  const usage = readContextUsage(context, runtime, billingMode);
+  if (!usage || !context || typeof context !== "object") return usage;
+  const raw = (context as Record<string, unknown>).observation;
+  if (!raw || typeof raw !== "object") return usage;
+  const observation = raw as Record<string, unknown>;
+  const at = nonNegativeInt(observation.captured_at_ms);
+  if (at == null || at > 8_640_000_000_000_000) return usage;
+  const capturedAt = at > 0 ? at : null;
+  if (observation.last_known !== true) return { ...usage, capturedAt };
+  const mark = (message: string) => t("{message} · last known", { message });
+  return {
+    ...usage,
+    lastKnown: true,
+    capturedAt,
+    chipText: mark(usage.chipText),
+    tooltip: mark(usage.tooltip),
+    ariaLabel: mark(usage.ariaLabel),
+  };
+}
+
+export function contextObservationLabel(usage: ContextUsage): string | undefined {
+  if (!usage.lastKnown) return undefined;
+  return usage.capturedAt
+    ? t("Last known at {time}", { time: new Date(usage.capturedAt).toLocaleString() })
+    : t("Last known");
 }
 
 export function formatCostMicros(micros: number): string {

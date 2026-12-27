@@ -211,6 +211,7 @@ fn intern(bucket: &mut BTreeMap<String, Value>, value: Value) -> String {
 
 fn prepare_wire_tab(tab: &Tab, assets: &mut RuntimeAssets) -> Tab {
     let mut wire = tab.clone();
+    wire.context = tab.visible_context_reading().cloned();
     if let Some(mode) = &tab.restorable_launch.execution_mode {
         let config = wire
             .agent_runtime_config
