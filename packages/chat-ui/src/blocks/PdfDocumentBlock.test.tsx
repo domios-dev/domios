@@ -9,6 +9,9 @@ import type { LocalPreviewFile } from "../localArtifactLoader";
 
 const card = (tabId = "owner") => <LocalArtifactScope tabId={tabId}><RichMarkdown text={'<ds-document src="/work/report.pdf" />'} /></LocalArtifactScope>;
 
+// A real Response body streams over several tasks, longer than one act() waits.
+const pdfResponse = async () => ({ blob: async () => new Blob(["%PDF-1.7\n"], { type: "application/pdf" }) }) as Response;
+
 test("either expand entry remembers the request while PDF metadata is still loading", async () => {
   const originalFetch = globalThis.fetch;
   const originalCreate = URL.createObjectURL;
@@ -17,7 +20,7 @@ test("either expand entry remembers the request while PDF metadata is still load
   Object.defineProperty(navigator, "pdfViewerEnabled", { configurable: true, value: true });
   URL.createObjectURL = () => "blob:expanded-pdf";
   URL.revokeObjectURL = () => {};
-  globalThis.fetch = async () => new Response(new Blob(["%PDF-1.7\n"], { type: "application/pdf" }));
+  globalThis.fetch = pdfResponse;
   try {
     for (const external of [false, true]) {
       const view = await mount();
@@ -61,7 +64,7 @@ test("PDF card reads only metadata until Show, leaves wheel input to chat, and r
   Object.defineProperty(navigator, "pdfViewerEnabled", { configurable: true, value: true });
   URL.createObjectURL = () => "blob:pdf-fixture";
   URL.revokeObjectURL = url => { revoked.push(url); };
-  globalThis.fetch = async () => new Response(new Blob(["%PDF-1.7\n"], { type: "application/pdf" }));
+  globalThis.fetch = pdfResponse;
   configureLocalArtifactLoader(async (_path, kind) => {
     reads.push(kind);
     return kind === "pdf-info"
@@ -118,6 +121,7 @@ test("PDF cards without a viewer or above the limit retain metadata and existing
       assert.equal(view.host.querySelector("iframe"), null);
       assert.equal(view.host.querySelector('[role="alert"]'), null);
       assert.ok(view.host.textContent?.includes("report.pdf"));
+      assert.ok(view.host.textContent?.includes(available ? "34.6 MB" : "12 bytes"));
       assert.ok(Array.from(view.host.querySelectorAll("a")).some(link => link.textContent === "Open"));
       assert.equal(Array.from(view.host.querySelectorAll("button")).some(button => button.textContent === "Show"), false);
       const actions = view.host.querySelector<HTMLButtonElement>('[aria-label="Actions for report.pdf"]')!;

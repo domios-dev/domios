@@ -8,6 +8,13 @@ import { MarkdownLink } from "../MarkdownLink";
 import { buildMediaMenuItems } from "./mediaBlockShared";
 import { usePdfPreview } from "./usePdfPreview";
 
+function fileSize(bytes: number): string {
+  const [unit, divisor] = bytes >= 1e6 ? ["megabyte", 1e6] as const : bytes >= 1e3 ? ["kilobyte", 1e3] as const : ["byte", 1] as const;
+  return new Intl.NumberFormat(getLocale(), {
+    style: "unit", unit, unitDisplay: unit === "byte" ? "long" : "short", maximumFractionDigits: unit === "megabyte" ? 1 : 0,
+  }).format(bytes / divisor);
+}
+
 export function PdfDocumentBlock({ path, bare = false, fullscreenRequest = 0, onOpen }: {
   path: string;
   bare?: boolean;
@@ -24,7 +31,7 @@ export function PdfDocumentBlock({ path, bare = false, fullscreenRequest = 0, on
   const normalized = path.replaceAll("\\", "/");
   const encoded = normalized.split("/").map((part, index) => index === 0 && /^[a-z]:$/i.test(part) ? part : encodeURIComponent(part)).join("/");
   const href = `file://${normalized.startsWith("/") ? "" : "/"}${encoded}`;
-  const size = preview.info ? new Intl.NumberFormat(getLocale(), { style: "unit", unit: "byte", unitDisplay: "long" }).format(preview.info.size) : "";
+  const size = preview.info ? fileSize(preview.info.size) : "";
   const items = buildMediaMenuItems({ label: name, path, tabId });
   const requestShow = preview.show;
   useEffect(() => {
