@@ -181,12 +181,32 @@ async fn check_and_apply_plugin(
         .map_err(|error| format!("installer refusal cleanup task failed: {error}"))??;
     }
     let server_stopped = std::sync::atomic::AtomicBool::new(false);
+    let update = std::sync::Arc::new(std::sync::Mutex::new(update));
+    let preflight_update = std::sync::Arc::clone(&update);
+    let preflight_bytes = std::sync::Arc::clone(&bytes);
+    let preflight_app = app.clone();
     let outcome = super::orchestrate::install_after_shutdown(
         bytes,
         // Defect 1: prove the update can land BEFORE any pane is destroyed.
         move || async move {
+            let relaunch_ready = super::restart::preflight_relaunch(&preflight_app);
             tokio::task::spawn_blocking(move || {
-                super::viability::plugin_install_viability(verified_len)
+                let payload_verified = preflight_update
+                    .lock()
+                    .map_err(|_| "updater state lock poisoned".to_string())
+                    .and_then(|updater| {
+                        updater
+                            .verify(preflight_bytes.as_slice())
+                            .map_err(|e| e.to_string())
+                    });
+                if payload_verified.is_err() {
+                    STAGED_PAYLOAD.clear();
+                }
+                super::viability::plugin_install_viability(
+                    verified_len,
+                    relaunch_ready,
+                    payload_verified,
+                )
             })
             .await
             .map_err(|e| format!("viability probe task failed: {e}"))??;
@@ -215,6 +235,7 @@ async fn check_and_apply_plugin(
             log::info!("[updater] starting verified installer after the server stopped");
             let evidence = evidence.clone();
             let install_app = app.clone();
+            let install_update = std::sync::Arc::clone(&update);
             tokio::task::spawn_blocking(move || {
                 #[cfg(windows)]
                 {
@@ -230,9 +251,12 @@ async fn check_and_apply_plugin(
                 }
                 #[cfg(not(windows))]
                 let _ = install_app;
-                codeterm_update::receipt::stage_app(&update.version);
+                let updater = install_update
+                    .lock()
+                    .map_err(|_| "updater state lock poisoned".to_string())?;
+                codeterm_update::receipt::stage_app(&updater.version);
                 evidence.record("installer_call_started", None)?;
-                let outcome = update
+                let outcome = updater
                     .install(verified_bytes.as_slice())
                     .map_err(|e| format!("installer launch failed: {}", e));
                 evidence.record(

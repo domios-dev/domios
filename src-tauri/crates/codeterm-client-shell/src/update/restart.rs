@@ -8,9 +8,21 @@ pub(crate) async fn restart_from_async(app: &AppHandle) -> Result<(), String> {
         .map_err(|error| format!("application restart task failed: {error}"))?
 }
 
-pub(crate) fn restart(app: &AppHandle) -> Result<(), String> {
+/// Proves the client can relaunch itself before stopping the server for an update.
+pub(crate) fn preflight_relaunch(app: &AppHandle) -> Result<std::path::PathBuf, String> {
     let executable =
         tauri::process::current_binary(&app.env()).map_err(|error| error.to_string())?;
+    if app
+        .try_state::<codeterm_paths::relaunch_env::ApplicationRelaunchEnv>()
+        .is_none()
+    {
+        return Err("application relaunch environment is unavailable".into());
+    }
+    Ok(executable)
+}
+
+pub(crate) fn restart(app: &AppHandle) -> Result<(), String> {
+    let executable = preflight_relaunch(app)?;
     let mut command = relaunch_command(&executable);
     command.args(std::env::args_os().skip(1));
     app.try_state::<codeterm_paths::relaunch_env::ApplicationRelaunchEnv>()

@@ -4,6 +4,7 @@ pub mod autostart;
 pub mod cloud_endpoint;
 pub mod embedding_cpu;
 pub mod fs_links;
+pub mod fs_space;
 pub mod git_checkout;
 pub mod headless_cli;
 pub mod instance_token;
