@@ -4,13 +4,14 @@ use crate::service::ServiceState;
 use codeterm_types::pty::BootStage;
 use std::time::Duration;
 
-fn recipient_ready(tab: &Tab) -> bool {
-    let required = if tab.agent_type.is_some() {
-        BootStage::AgentReady
+fn recipient_ready(tab: &Tab, live_pty: Option<&str>) -> bool {
+    if tab.agent_type.is_some() {
+        tab.boot_stage == Some(BootStage::AgentReady)
     } else {
-        BootStage::ShellReady
-    };
-    tab.boot_stage == Some(required)
+        tab.pty_id
+            .as_deref()
+            .is_some_and(|pty| live_pty == Some(pty))
+    }
 }
 
 pub(super) async fn deliver(svc: &ServiceState, msg: &DelayedMessage) -> Result<(), String> {
@@ -21,11 +22,12 @@ pub(super) async fn deliver(svc: &ServiceState, msg: &DelayedMessage) -> Result<
             service.ensure_tab_pty_for_send(&tab_id)?;
             let deadline = std::time::Instant::now() + Duration::from_secs(120);
             let ready = crate::service::boot_wait::wait_until(deadline, || {
+                let live_pty = service.resolve_pty_id(&tab_id).ok();
                 service
                     .mux
                     .read()
                     .get_tab(&tab_id)
-                    .is_some_and(recipient_ready)
+                    .is_some_and(|tab| recipient_ready(tab, live_pty.as_deref()))
             });
             if ready {
                 Ok(())
