@@ -217,7 +217,7 @@ jobs:
           version="${tag#v}"
           if [ "$DRY_RUN" = true ]; then
             node scripts/check-release-locks.mjs
-            node scripts/sync-plugin-versions.mjs --check
+            npm run check:versions
             {
               echo "tag=$tag"
               echo "branch=release/next"
@@ -235,7 +235,7 @@ jobs:
           published_repo="$SOURCE_REPO"
           if [ "$kind" = app ]; then
             node scripts/check-release-locks.mjs
-            node scripts/sync-plugin-versions.mjs --check
+            npm run check:versions
           else
             frontend_version=$(node -p "require('./frontend-release-contract.json').version")
             [ "$frontend_version" = "$version" ] || { echo "::error::frontend version must match $version"; exit 1; }

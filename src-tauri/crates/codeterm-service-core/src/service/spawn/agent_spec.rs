@@ -37,6 +37,8 @@ pub struct AgentSpawnSpec {
     pub can_spawn: Option<bool>,
     #[serde(default)]
     pub report_target_tab_id: Option<String>,
+    #[serde(default, skip_deserializing)]
+    pub explicit_report_target: Option<String>,
     #[serde(default)]
     pub worker_id: Option<String>,
     #[serde(default)]
@@ -56,4 +58,13 @@ pub struct AgentSpawnSpec {
     pub activate: Option<bool>,
     #[serde(skip)]
     pub(crate) launch_purpose: crate::service::unattended_launch::LaunchPurpose,
+}
+
+impl AgentSpawnSpec {
+    pub(super) fn apply_report_target(&self, tab: &mut crate::multiplexer::types::Tab) {
+        if let Some(target) = &self.report_target_tab_id {
+            tab.report_target_tab_id = Some(target.clone());
+            tab.restorable_launch.explicit_report_target = self.explicit_report_target.clone();
+        }
+    }
 }

@@ -17,7 +17,9 @@ import { SYNTAX_HIGHLIGHT_ROOT_CLASS, themeAwarePrismStyle } from "../syntaxThem
 import { toolKindVisual } from "./toolKindVisual";
 import { toolOutcomeVisual } from "./toolVisualModel";
 import { rawToolPayload } from "./toolParsing";
-import { toolDurationLabel } from "./toolDuration";
+import { effectiveToolStatus, ToolOutcomeFacts } from "./ToolOutcomeFacts";
+import { ToolCallProgress } from "./ToolCallProgress";
+import { StatusGlyph } from "./ToolActivityStream";
 
 type LineTone = "add" | "del" | "context";
 
@@ -196,8 +198,8 @@ function FileEditCard({ event, diff, initiallyExpanded, renderHunkActions, rawCo
     : t("Edited {name} +{additions} −{deletions}", { name, additions: diff.additions, deletions: diff.deletions });
   const cardLabel = heading;
   const language = knownLanguageFromPath(diff.movePath ?? diff.path);
-  const outcome = toolOutcomeVisual[event.status];
-  const OutcomeGlyph = outcome.glyph;
+  const status = effectiveToolStatus(event);
+  const outcome = toolOutcomeVisual[status];
   const path = diff.movePath ?? diff.path;
   const menu: ChatCardMenuItem[] = [
     { label: t("Copy path"), icon: <Copy size={14} aria-hidden />, onSelect: () => copyPlainText(path) },
@@ -212,7 +214,7 @@ function FileEditCard({ event, diff, initiallyExpanded, renderHunkActions, rawCo
     <ExpandableReader label={heading} openerPlacement="header" ownsMenu>{(fullscreen, opener, _openReader, readerItems) => (
     <section
       data-testid="file-diff-card"
-      data-tool-status={event.status}
+      data-tool-status={status}
       data-expanded={expanded}
       data-live={isLiveToolEvent(event) || undefined}
       aria-label={cardLabel}
@@ -239,14 +241,15 @@ function FileEditCard({ event, diff, initiallyExpanded, renderHunkActions, rawCo
         </span>
       </button>
       {opener}
-      {event.durationMs !== undefined && <span data-testid="file-diff-duration" aria-label={t("Duration {ms} milliseconds", { ms: event.durationMs })} title={t("{durationMs}ms", { durationMs: event.durationMs })} className="shrink-0 font-mono text-[10.5px]" style={{ color: "var(--ct-muted-fg)" }}>{toolDurationLabel(event.durationMs)}</span>}
+      {isLiveToolEvent(event) && <ToolCallProgress message={event.message} />}
       <span className="ct-tool-status-slot">
-        <span data-testid="file-diff-status" role="status" aria-label={t(outcome.label)} className="ct-tool-status-icon flex size-4 shrink-0 items-center justify-center" style={{ color: outcome.color }}><OutcomeGlyph aria-hidden size={14} /></span>
+        <span data-testid="file-diff-status" role="status" aria-label={t(outcome.label)} className={status === "success" ? "sr-only" : "ct-tool-status-icon flex size-4 shrink-0 items-center justify-center"}><StatusGlyph status={status} /></span>
         <ChatCardMenu label={t("Actions for {name}", { name })} items={[...readerItems, ...menu]} joinRow />
       </span>
       <CardChevron expanded={expanded} label={expanded ? t("Collapse diff for {name}", { name }) : t("Expand diff for {name}", { name })} onToggle={() => setExpanded(!expanded)} />
       </div>
       <div id={regionId} role="region" aria-label={t("Diff for {name}", { name })} hidden={!expanded && !fullscreen} className="overflow-x-auto pb-1.5">
+        {(expanded || fullscreen) && <ToolOutcomeFacts event={event} details />}
         {(expanded || fullscreen) && diff.hunks.length === 0 && (
           <div className="px-3 font-mono text-[11px]" style={{ color: "var(--ct-muted-fg)" }}>Empty file</div>
         )}

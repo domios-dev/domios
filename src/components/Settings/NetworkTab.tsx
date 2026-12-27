@@ -77,7 +77,7 @@ function RestApiListenerStatus() {
 
   if (!status || status.phase === "listening") return null;
   return (
-    <InlineErrorNotice error={status.message} operation={t("starting the REST API listener")} blocking
+    <InlineErrorNotice error={status.message} operation="starting the REST API listener" blocking
       actions={[{ label: restarting ? t("Restarting…") : t("Restart REST API"), disabled: restarting, onClick: () => { void restart(); } }]} />
   );
 }
@@ -217,7 +217,7 @@ function WebAccessSection() {
           </button>
         </div>
       )}
-      {resultError != null && <div data-testid="web-access-result"><InlineErrorNotice error={resultError} operation={t("updating web access")} blocking /></div>}
+      {resultError != null && <div data-testid="web-access-result"><InlineErrorNotice error={resultError} operation="updating web access" blocking /></div>}
       {resultMsg && (
         <p data-testid="web-access-result" className="text-xs text-[var(--ct-muted)] leading-snug">
           {resultMsg}

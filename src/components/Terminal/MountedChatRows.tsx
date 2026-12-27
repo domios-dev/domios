@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ExpectedChatRecipient, Notification } from "../../lib/types";
 import type { TabActivity } from "../../lib/tabActivity";
 import type { ChatAnchorIdentity } from "./chatAnchorModel";
@@ -60,6 +60,7 @@ export interface MountedChatRowsProps {
   forkableMessages: ReadonlySet<string>;
   canRevertTurns: boolean;
   rowContext: ChatTranscriptRowContext;
+  queueTray?: ReactNode;
   revealElement?: (element: HTMLElement, alignment: "center") => void;
 }
 
@@ -99,6 +100,7 @@ export const MountedChatRows = memo(function MountedChatRows({
   forkableMessages,
   canRevertTurns,
   rowContext,
+  queueTray,
   revealElement,
 }: MountedChatRowsProps) {
   const deliveryNowMs = useUnconfirmedGraceNow(deliverySends);
@@ -158,7 +160,7 @@ export const MountedChatRows = memo(function MountedChatRows({
             waitsForLargeChat={openingLargeChat && waiting[0] === msg.id}
             waitsForStoppedAgent={runtimeStoppedQuietly && waiting[0] === msg.id}
             queueHead={queue[0] === msg.id ? queueHead : undefined}
-            queueTail={(queueOpen ? queue[queue.length - 1] : queue[0]) === msg.id ? queueHead : undefined}
+            queueTray={visible && queue[0] === msg.id ? queueTray : undefined}
             queueFolded={!queueOpen && queue[0] !== msg.id && queue.includes(msg.id)}
             queueFresh={freshQueued.has(msg.id)}
             queuePending={waiting.includes(msg.id) && !queue.includes(msg.id)}

@@ -337,7 +337,8 @@ export function SettingsPanel({
               <div className="mb-4 max-w-[720px] mx-auto" data-testid="settings-save-error">
                 <InlineErrorNotice
                   error={saveError}
-                  operation={remoteTarget ? t("saving settings for {machine}", { machine: remoteTarget.name }) : t("saving settings")}
+                  operation={remoteTarget ? "saving settings for {machine}" : "saving settings"}
+                  operationParams={remoteTarget ? { machine: remoteTarget.name } : undefined}
                   blocking
                 />
               </div>
@@ -392,7 +393,7 @@ export function SettingsPanel({
                 ) : (
                   <InlineErrorNotice
                     error={settingsConfig.error ?? t("Settings are unavailable")}
-                    operation={t("loading settings for {machine}", { machine: remoteTarget.name })}
+                    operation="loading settings for {machine}" operationParams={{ machine: remoteTarget.name }}
                     actions={[{ label: t("Try again"), onClick: settingsConfig.retry }]}
                     blocking
                   />

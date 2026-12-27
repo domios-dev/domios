@@ -7,7 +7,7 @@ import { toolCommandShape, type CommandRow } from "../codeterm/commandShape";
 import { COMMAND_TREE_CAP, CommandTree, commandCallKey, rememberOpenSegment } from "./CommandTree";
 import { MemberBranches } from "./MemberBranches";
 import { ThoughtLine } from "./ThoughtLine";
-import { ToolOutcomeFacts } from "./ToolOutcomeFacts";
+import { effectiveToolStatus, ToolOutcomeFacts } from "./ToolOutcomeFacts";
 import { shellFileOperationPreview } from "./ShellFileOperations";
 import { MotionSpinner } from "../motion/MotionSpinner";
 
@@ -28,15 +28,16 @@ export function statusName(status: ToolEvent["status"]): string {
 }
 
 export function StatusGlyph({ status, event }: { status: ToolEvent["status"]; event?: ToolEvent }) {
-  const visual = event ? toolStepVisual(event) : toolOutcomeVisual[status];
+  status = event ? effectiveToolStatus(event) : status;
+  const visual = event ? toolStepVisual({ ...event, status }) : toolOutcomeVisual[status];
   const Glyph = visual.glyph;
   const testId = status === "pending" ? "chat-tool-stream-spinner"
     : status === "unresolved" ? "chat-tool-stream-no-result"
     : status === "interrupted" ? "chat-tool-stream-interrupted" : undefined;
-  return <span role={event ? "img" : undefined} aria-label={event ? visual.label : undefined} className="flex shrink-0">
-    {status === "pending"
+  return <span role={event ? "img" : undefined} aria-label={event ? visual.label : undefined} className={status === "success" ? "sr-only" : "flex shrink-0"}>
+    {status !== "success" && (status === "pending"
       ? <MotionSpinner size={12} data-testid={testId} style={{ color: "var(--ct-muted-fg)" }} />
-      : <Glyph data-testid={testId} aria-hidden="true" size={12} className="shrink-0" style={{ color: visual.color }} />}
+      : <Glyph data-testid={testId} aria-hidden="true" size={12} className="shrink-0" style={{ color: visual.color }} />)}
   </span>;
 }
 
@@ -124,13 +125,12 @@ export function ToolActivityStream({ event, expanded, onToggle, renderAction }: 
       data-flow-active={stream.active ? "true" : "false"}
       data-tool-status={event.status}
       aria-label={t("Tool activity, {countLabel}", { countLabel })}
-      className="mx-auto mb-1.5 w-full max-w-4xl min-w-0 overflow-hidden rounded-md"
+      className="ct-card ct-command-inline mx-auto mb-1.5 w-full max-w-4xl min-w-0 overflow-hidden rounded-md"
       style={{
-        background: "color-mix(in srgb, var(--ct-surface) 60%, transparent)",
         maxHeight: miniView && !fullscreen ? MINI_VIEW_MAX_PX : undefined,
       }}
     >
-      <div className="ct-reader-row flex min-w-0 items-center gap-2 px-3 py-1.5">
+      <div className="ct-reader-row ct-command-inline__head flex min-w-0 items-center gap-2">
       <button
         type="button"
         aria-expanded={expanded}

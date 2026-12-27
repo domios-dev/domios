@@ -48,7 +48,7 @@ export function ResetCreditsSection({resets, model, readOnlyReason}: {resets?:Re
     {model.key && !model.busy && <button type="button" className="ct-usage-reset-use" onClick={() => {void model.retry();}}>Retry reset</button>}
     {model.busy && <div role="status" className="ct-usage-reset-note">Resetting limits…</div>}
     {model.outcome && <div role="status" className="ct-usage-reset-note">{t(resetOutcomeLabels[model.outcome])} · {resetBalanceLabel(model.beforeCount, model.afterCount)}</div>}
-    {model.error && <InlineErrorNotice error={model.error} operation={t("resetting the rate limits")} />}
+    {model.error && <InlineErrorNotice error={model.error} operation="resetting the rate limits" />}
     {model.confirming && <ConfirmDialog
       icon={resetIcon}
       title={t("Use a session reset?")}

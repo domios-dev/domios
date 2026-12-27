@@ -4,6 +4,7 @@ import { act, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { Window } from "happy-dom";
+import { ChatBlockActivityProvider } from "../../../packages/chat-ui/src/blocks/liveBinding";
 import { AnchoredPopover } from "./AnchoredPopover";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -150,5 +151,28 @@ test("the popover grows to fit options that arrive after it was first measured",
     await act(async () => root.unmount());
     host.remove();
     if (offsetHeight) Object.defineProperty(window.HTMLElement.prototype, "offsetHeight", offsetHeight);
+  }
+});
+
+
+test("inactive chats suspend floating popovers without closing their stored state", async () => {
+  const closes: string[] = [];
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const view = (active: boolean) => <ChatBlockActivityProvider active={active}><Harness closes={closes} /></ChatBlockActivityProvider>;
+  try {
+    await act(async () => root.render(view(true)));
+    assert.ok(document.querySelector('[data-testid="outer"]'));
+    await act(async () => root.render(view(false)));
+    assert.equal(document.querySelector('[data-testid="outer"]'), null);
+    await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    assert.deepEqual(closes, []);
+    await act(async () => root.render(view(true)));
+    assert.ok(document.querySelector('[data-testid="outer"]'));
+    assert.deepEqual(closes, []);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
   }
 });

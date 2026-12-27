@@ -54,7 +54,7 @@ export function SessionBindingRecoveryForm({
       <button type="button" onClick={onClose} className="rounded-md px-2 py-1 text-sm">
         Cancel
       </button>
-      {error && <InlineErrorNotice error={error} operation={t("repairing this session")} blocking />}
+      {error && <InlineErrorNotice error={error} operation="repairing this session" blocking />}
     </form>
   );
 }

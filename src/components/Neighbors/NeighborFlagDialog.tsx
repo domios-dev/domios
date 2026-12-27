@@ -52,7 +52,7 @@ export function NeighborFlagDialog({ name, onFlag, onClose }: {
         onChange={event => setReason(event.currentTarget.value)} />
       <span>{reason.length}/{REASON_LIMIT}</span>
     </label>
-    {error && <InlineErrorNotice error={error} operation={t("flagging this message")} role="alert" />}
+    {error && <InlineErrorNotice error={error} operation="flagging this message" role="alert" />}
     <div className="flex justify-end gap-2">
       <Button size="sm" disabled={busy} onClick={onClose}>Cancel</Button>
       <Button size="sm" variant="primary" type="submit" loading={busy} disabled={!valid}>Flag message</Button>

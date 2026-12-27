@@ -148,6 +148,7 @@ impl SpawnAgentParams {
             force_tab: params.get("force_tab").and_then(|v| v.as_bool()),
             existing_tab_id: json_str(params, "existing_tab_id"),
             skip_orchestrator_onboarding: None,
+            explicit_report_target: json_str(params, "report_to"),
             report_target_tab_id: json_str(params, "report_to")
                 .or_else(|| json_str(params, "report_target_tab_id")),
             report_target_mesh_peer: json_str(params, "origin_peer")

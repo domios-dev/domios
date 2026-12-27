@@ -32,7 +32,7 @@ export function CronWorkspaceView({ cronId, peerId, peerName, actionAdapter, aut
     ? <BackPill label={backLabel} onBack={onBack} />
     : <BackPill ariaLabel={t("Close cron details")} onBack={() => cronSelectionStore.close()} />;
   if (error && !job) {
-    return <div className="h-full grid place-items-center gap-3 text-sm text-[var(--ct-red)]"><InlineErrorNotice error={error} operation={t("loading scheduled jobs")} blocking />{back}</div>;
+    return <div className="h-full grid place-items-center gap-3 text-sm text-[var(--ct-red)]"><InlineErrorNotice error={error} operation="loading scheduled jobs" blocking />{back}</div>;
   }
   if (!job || !service) return <div className="p-4">{back}</div>;
 

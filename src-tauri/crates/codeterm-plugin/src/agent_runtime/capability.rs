@@ -95,7 +95,7 @@ pub struct RuntimeLimitMessage {
     pub suffix: String,
     pub reset: RuntimeLimitReset,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[ts(optional)]
+    #[ts(as = "Option<Vec<String>>", optional)]
     pub alternate_prefixes: Vec<String>,
 }
 

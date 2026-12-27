@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import type { FloatingPlacement } from "./floatingPosition";
 import { useAnchoredPopoverPosition, type PopoverAnchor } from "./useAnchoredPopoverPosition";
 import { dismissOnEscape } from "./useEscapeDismissal";
+import { useChatBlockActivity } from "./blocks/liveBinding";
 import { useFullscreenViewer } from "./FullscreenOverlay";
 
 export interface AnchoredPopoverProps {
@@ -65,6 +66,8 @@ export function AnchoredPopover({
   portalContainer,
   inline = false,
 }: AnchoredPopoverProps) {
+  const active = useChatBlockActivity();
+  open = open && active;
   const viewer = useFullscreenViewer();
   const ownRef = useRef<HTMLDivElement>(null);
   const contentRef = floatingRef ?? ownRef;

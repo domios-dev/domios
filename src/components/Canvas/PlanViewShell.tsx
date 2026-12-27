@@ -307,7 +307,7 @@ export function PlanViewShell(props: PlanViewSurfaceProps) {
           <div className="absolute inset-0">
             {taskDetail.error && !detail && (
               <div data-testid="plan-task-segment-error" className="absolute inset-y-0 right-0 z-50 flex w-[min(43vw,720px)] flex-col items-center justify-center gap-3 border-l px-6 text-center" style={{ background: "var(--ct-bg)", borderColor: "var(--ct-border)" }}>
-                <InlineErrorNotice error={taskDetail.error} operation={t("loading task details")} />
+                <InlineErrorNotice error={taskDetail.error} operation="loading task details" />
                 <button type="button" onClick={taskDetail.retry} className="rounded border px-3 py-1 text-xs">Retry</button>
               </div>
             )}

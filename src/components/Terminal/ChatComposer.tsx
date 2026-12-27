@@ -126,6 +126,7 @@ function ChatComposerImpl({
   sendUnavailableReason, remoteOfflineNotice,
   queueItems,
   queueEditable = false,
+  queueTarget,
 }: {
   tabId: string;
   tabProvider: string | null;
@@ -160,6 +161,7 @@ function ChatComposerImpl({
   contextSlot?: HTMLElement | null;
   queueItems?: readonly QueuedSendItem[];
   queueEditable?: boolean;
+  queueTarget?: HTMLElement | null;
 }) {
   recordComposerRender(tabId);
   const provider = useAgentDescriptor(tabProvider);
@@ -878,7 +880,7 @@ function ChatComposerImpl({
       hasText={liveLocked || input.trim().length > 0 || attachments.length > 0 || reply.reply !== null}
       cardNotice={!liveLocked ? messageLimit.notice : undefined}
       cardHeader={(reply.reply || attachments.length > 0) && <>
-        {reply.reply && <ReplyQuote label={reply.reply.label} excerpt={reply.reply.excerpt} onRemove={() => { reply.clear(); refocusComposer(); }} />}
+        {reply.reply && <ReplyQuote label={reply.reply.label} excerpt={reply.reply.excerpt} reference={reply.reply.ref} preview={reply.reply.preview} onRemove={() => { reply.clear(); refocusComposer(); }} />}
         {attachments.length > 0 && <ComposerBubbleRow attachments={attachments} onRemove={removeAttachment} />}
       </>}
       cardFooter={(draftSaveHint || paste.notice || remoteOfflineNotice) ? <>
@@ -1118,7 +1120,7 @@ function ChatComposerImpl({
           onDeleteDelayed={deleteDelayed}
           onScheduleDelayed={openScheduleModal}
           draftActive={input.length > 0}
-          queueItems={queueItems}
+          queueItems={queueItems} queueTarget={queueTarget}
           queueEditable={queueEditable}
         />
       </SlotContent>}
@@ -1167,7 +1169,6 @@ function ChatComposerImpl({
     </ComposerDock>
   );
 }
-
 export const ChatComposer = memo(ChatComposerImpl, (a, b) =>
   a.tabId === b.tabId
   && a.tabProvider === b.tabProvider
@@ -1193,6 +1194,7 @@ export const ChatComposer = memo(ChatComposerImpl, (a, b) =>
   && a.contextSlot === b.contextSlot
   && a.queueItems === b.queueItems
   && a.queueEditable === b.queueEditable
+  && a.queueTarget === b.queueTarget
   && a.isActive === b.isActive
   && a.sendUnavailableReason === b.sendUnavailableReason && a.remoteOfflineNotice === b.remoteOfflineNotice
 );

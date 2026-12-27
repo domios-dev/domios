@@ -16,6 +16,7 @@ import { t } from "../../i18n";
 /** Sidebar-wide data every workspace detail reads; built once per sidebar render. */
 export interface SidebarWorkspaceDetailData {
   tabs: Record<string, Tab>;
+  physicalTabsByWorkspace?: Readonly<Record<string, readonly string[]>>;
   tabStatuses: Record<string, TabStatus>;
   attention: Readonly<Record<string, TabAttention>>;
   teams: Team[];
@@ -90,6 +91,13 @@ export function SidebarWorkspaceDetail({ workspace, status, data, actions, obser
 }) {
   const readOnly = observedContent != null;
   const workspaceId = workspace.id;
+  const physicalTabs = data.physicalTabsByWorkspace?.[workspaceId];
+  const guests = readOnly ? [] : (physicalTabs ?? []).flatMap(id => {
+    const tab = data.tabs[id];
+    const team = tab?.team_id ? data.teams.find(team => team.id === tab.team_id) : undefined;
+    return tab && team && team.workspace_id !== workspaceId && !tab.remote_peer_id
+      ? [{ tab, team }] : [];
+  });
   const canCloseObservedWorkspace = Boolean(readOnly && allowObservedWorkspaceClose && !workspace.protected);
   const cwd = workspace.cwd ?? null;
   const isActiveVisual = !readOnly && workspaceId === data.activeWorkspaceId && data.isWorkspaceMode;
@@ -105,6 +113,7 @@ export function SidebarWorkspaceDetail({ workspace, status, data, actions, obser
     <div className="sidebar-workspace-detail" data-testid="workspace-detail" data-workspace-id={workspaceId} role="region" aria-label={t("{name} workspace contents", { name: workspace.name })}>
       <WorkspaceItem
         workspace={workspace}
+        physicalTabCount={readOnly ? undefined : physicalTabs?.length}
         isActive={isActiveVisual}
         isExpanded
         onClick={readOnly ? () => undefined : activate}
@@ -130,6 +139,12 @@ export function SidebarWorkspaceDetail({ workspace, status, data, actions, obser
         countActiveJobs
         uiFontScale={data.uiFontScale}
       />
+      {guests.map(({ tab, team }) => <button key={tab.id} type="button"
+        className="block w-full truncate px-3 py-1 text-left text-xs text-[var(--ct-muted-fg)] hover:bg-[var(--ct-hover)] hover:text-[var(--ct-fg)]"
+        title={tab.title}
+        onClick={() => actions.activateTab(workspaceId, tab.id)}>
+        {t("1 agent of {team} is here", { team: team.name || "Team" })}
+      </button>)}
       <SidebarWholeWorkspace.Provider value>
       {readOnly ? observedContent : <SidebarWorkspaceTabs
         workspace={workspace}
