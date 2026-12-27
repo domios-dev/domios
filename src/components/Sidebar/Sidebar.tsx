@@ -35,7 +35,7 @@ import {
   WS_PREFIX,
 } from "./sortable";
 import { RemoteFolderPicker } from "../shared/RemoteFolderPicker";
-import { LiquidFlip } from "../shared/LiquidToggle";
+import { LiquidToggle } from "../shared/LiquidToggle";
 import type { MeshPresence } from "./meshPresenceHeader";
 import { flattenSidebarTabs, isGeneralSectionTab, isSidebarTabVisible, tabsInWorkspace } from "./workspaceTabs";
 import { aggregateTabStatuses, countWorkingTabs } from "./tabStatuses";
@@ -55,6 +55,7 @@ import { SidebarScrollLayout } from "./SidebarScrollLayout";
 import { SidebarSkeleton } from "./SidebarSkeleton";
 import type { JobsTarget } from "../Jobs/JobsView";
 import type { JobsOpenScope } from "../Jobs/jobsLayout";
+import { useSidebarWorkspaceInitials } from "./useSidebarWorkspaceInitials";
 import { WorkspaceCardGrid } from "./WorkspaceCardGrid";
 import { WorkspaceBrowseSection } from "./WorkspaceBrowseSection";
 import { usePairedWorkspaceInventory } from "../../store/multiplexer/context";
@@ -581,6 +582,7 @@ export const Sidebar = memo(function Sidebar({
       selected: observed.selected,
     })),
   ], [ordinaryWorkspaces, peerWorkspaces, closedRemoteWorkspaceKeys, activeOrdinaryWorkspaceId]);
+  const workspaceInitials = useSidebarWorkspaceInitials(workspaceCandidates, generalWorkspace);
   const workspaceView = useMemo(() => selectSidebarWorkspaceView(workspaceCandidates, preferredWorkspaceKey, machineFilter),
     [workspaceCandidates, preferredWorkspaceKey, machineFilter]);
   const selectedWorkspace = workspaceView.selected?.workspace ?? null;
@@ -808,7 +810,7 @@ export const Sidebar = memo(function Sidebar({
       const tabs = tabsInWorkspace(tabIds, state.tabs).filter((tab) => isSidebarTabVisible(tab) && !isConciergeTab(tab) && !tab.parent_tab_id && keep(tab));
       const active = tabs.find((tab) => isWorkspaceTabActive(workspaceActive, workspaceCanvasActive, tab.id, state.activeTabIds[workspaceId]));
       const activeTabId = workspaceActive && !workspaceCanvasActive ? state.activeTabIds[workspaceId] ?? active?.id ?? null : active?.id ?? null;
-      return { workspaceId, label, tabs, activeTabId };
+      return { workspaceId, workspaceKey: sidebarWorkspaceKey(null, workspaceId), label, tabs, activeTabId };
     };
     const groups: CompactRailGroup[] = [];
     if (generalWorkspace) {
@@ -828,6 +830,7 @@ export const Sidebar = memo(function Sidebar({
         && !groups.some(group => group.tabs.some(visibleTab => visibleTab.id === viewerId)));
       groups.push({
         workspaceId: workspace.id,
+        workspaceKey: sidebarWorkspaceKey(peerId, workspace.id),
         label: workspace.name,
         wholeWorkspace: true,
         tabs: visible.map(({ viewerId, tab }) => state.tabs[viewerId] ?? { ...tab, id: viewerId }),
@@ -879,6 +882,7 @@ export const Sidebar = memo(function Sidebar({
               {isCompact && !restoring && (
                 <SidebarCompactRail
                   groups={compactGroups}
+                  initials={workspaceInitials.labels}
                   attentionByTab={attention}
                   tabStatuses={state.tabStatuses}
                   touchMode={touchMode}
@@ -910,6 +914,8 @@ export const Sidebar = memo(function Sidebar({
                     return <WorkspaceCardGrid
                       key={index === 0 ? "workspace-grid-primary" : groupKey}
                       workspaces={group.workspaces.map(({ key, workspace }) => ({ ...workspace, id: key }))}
+                      displayInitials={workspaceInitials.labels}
+                      onInitialsChange={workspaceInitials.change}
                       selectedWorkspaceId={selectedWorkspaceKey}
                       statuses={workspaceStatuses}
                       workingByWorkspace={workspaceWorking}
@@ -1015,7 +1021,7 @@ export const Sidebar = memo(function Sidebar({
                   {...navButtonLayout}
                 />
                 {!isCompact && (
-                  <LiquidFlip
+                  <LiquidToggle
                     data-testid="neighbors-toggle"
                     aria-label="Neighbors"
                     className="shrink-0 text-[10px]"
@@ -1035,7 +1041,7 @@ export const Sidebar = memo(function Sidebar({
                   {...navButtonLayout}
                 />
                 {!isCompact && (
-                  <LiquidFlip
+                  <LiquidToggle
                     data-testid="mesh-presence-toggle"
                     aria-label="Mesh presence"
                     className="shrink-0 text-[10px]"

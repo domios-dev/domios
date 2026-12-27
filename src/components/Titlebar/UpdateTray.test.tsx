@@ -38,6 +38,7 @@ vi.mock("../../lib/bridge", () => ({ listen: async (_event: string, handler: typ
   return () => { fake.availabilityChanged = null; };
 } }));
 import { UpdatePanelProvider } from "../../hooks/useUpdatePanel";
+import { publishProviderUpdateOffer, resetProviderUpdateNoticeStoreForTest } from "../../lib/providerUpdateNoticeStore";
 import { UpdateTray } from "./UpdateTray";
 import { UpdatePanel } from "../UpdatePanel";
 import { UpdateProgressLayer } from "../UpdateProgressLayer";
@@ -56,6 +57,7 @@ const snapshot: UpdateAvailabilitySnapshot = { errors: {}, items: [
   { id: "core", kind: "plugin", installed: "1.0.0", latest: "2.0.0", compatible: true, state: "core_silent", reason: "silent", channel: "core" },
 ] };
 afterEach(() => {
+  resetProviderUpdateNoticeStoreForTest();
   localStorage.clear();
   fake.offer = null;
   fake.summary = null;
@@ -487,4 +489,25 @@ it("sends the frontend completion toast with the trigger hidden and no panel clu
     expect(testActions.upsertToast).toHaveBeenCalledWith(expect.objectContaining({ id: "frontend-update-completed", body: "What’s new: Preserves drafts" }));
     expect(fake.install).not.toHaveBeenCalled();
   } finally { await act(async () => root.unmount()); host.remove(); }
+});
+
+it("opens contextual provider offers in Updates with update and dismiss actions", async () => {
+  fake.check.mockResolvedValue({ items: [], errors: {} });
+  const update = vi.fn(), dismiss = vi.fn();
+  publishProviderUpdateOffer({ key: "peer:fixture:2", ownerId: "chat", providerId: "fixture", peerId: "peer",
+    model: { key: "2", state: "available", message: "A remote update is available", canUpdate: true }, update, dismiss });
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  await act(async () => root.render(<UpdatePanelProvider><UpdateTrayWithActions /></UpdatePanelProvider>));
+  const trigger = host.querySelector<HTMLButtonElement>('[data-testid="settings-update-action"]')!;
+  expect(trigger.getAttribute("aria-description")).toContain("A remote update is available");
+  expect(document.querySelector('[role="dialog"][aria-label="Updates"]')).toBeNull();
+  await act(async () => trigger.click());
+  const dialog = document.querySelector('[role="dialog"][aria-label="Updates"]')!;
+  expect(dialog.textContent).toContain("peer");
+  await act(async () => [...dialog.querySelectorAll("button")].find(button => button.textContent === "Update")!.click());
+  expect(update).toHaveBeenCalledTimes(1);
+  await act(async () => dialog.querySelector<HTMLButtonElement>('[aria-label="Dismiss provider update"]')!.click());
+  expect(dismiss).toHaveBeenCalledTimes(1);
+  await act(async () => root.unmount()); host.remove();
 });

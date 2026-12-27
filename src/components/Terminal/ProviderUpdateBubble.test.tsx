@@ -4,7 +4,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { ProviderUpdateBubble, ProviderUpdateNotice } from "./ProviderUpdateBubble";
-import { resetProviderUpdateNoticeStoreForTest } from "../../lib/providerUpdateNoticeStore";
+import { providerUpdateOffers, resetProviderUpdateNoticeStoreForTest } from "../../lib/providerUpdateNoticeStore";
 import { DEFAULT_LOCALE, setLocaleRuntime, type LocaleDictionary } from "../../i18n";
 
 const ruDict = JSON.parse(readFileSync(path.resolve(__dirname, "../../i18n/locales/ru.json"), "utf8")) as LocaleDictionary;
@@ -71,7 +71,8 @@ it("offers update and dismissal and displays the model result in the same status
   expect([...host.querySelectorAll("button")].some(button => button.textContent === "Update")).toBe(false);
 });
 
-it("places provider updates before and outside the complete composer group", async () => {
+it("keeps running provider updates before and outside the complete composer group", async () => {
+  mocked.status!.update_job = { tab_id: "updating", state: "running", summary: "Working" };
   const { ChatComposerSurface } = await import("./ChatComposerSurface");
   await act(async () => root.render(<ChatComposerSurface view={{kind:"none"}} providerId="fixture" tabId="parent"><button type="button">Plan fixture</button><textarea aria-label="Draft" /></ChatComposerSurface>));
   const notice=host.querySelector('[role="group"][aria-label="Provider CLI update"]')!;
@@ -87,22 +88,39 @@ it("omits an update action with an empty notice", async () => {
   expect(host.childElementCount).toBe(0);
 });
 
-it("shows the provider notice after settlement and preserves dismissal through the next turn", async () => {
+it("moves optional availability into the header after settlement and preserves dismissal", async () => {
   const { ChatComposerSurface } = await import("./ChatComposerSurface");
-  const notice = () => host.querySelector('[role="group"][aria-label="Provider CLI update"]');
   const render = (turnInProgress: boolean) => act(async () => root.render(
     <ChatComposerSurface view={{ kind: "none" }} providerId="fixture" turnInProgress={turnInProgress}>
       <textarea aria-label="Draft" />
     </ChatComposerSurface>,
   ));
   await render(true);
-  expect(notice()).toBeNull();
+  expect(providerUpdateOffers()).toHaveLength(0);
   await render(false);
-  expect(notice()).not.toBeNull();
-  await act(async () => notice()?.querySelector<HTMLButtonElement>('button[aria-label="Dismiss provider update"]')?.click());
+  expect(host.querySelector('[aria-label="Provider CLI update"]')).toBeNull();
+  expect(providerUpdateOffers()).toHaveLength(1);
+  await act(async () => providerUpdateOffers()[0].dismiss());
   await render(true);
   await render(false);
-  expect(notice()).toBeNull();
+  expect(providerUpdateOffers()).toHaveLength(0);
+});
+
+it("header offers keep the exact remote target and failures stay visible during a turn", async () => {
+  const { ChatComposerSurface } = await import("./ChatComposerSurface");
+  const render = (turnInProgress: boolean) => act(async () => root.render(
+    <ChatComposerSurface view={{ kind: "none" }} providerId="fixture" tabId="mesh:blackstar/remote-tab-9" turnInProgress={turnInProgress}>
+      <textarea aria-label="Draft" />
+    </ChatComposerSurface>,
+  ));
+  await render(false);
+  expect(providerUpdateOffers()[0].peerId).toBe("blackstar");
+  mocked.launchProviderUpdate.mockRejectedValueOnce(new Error("Remote updater refused"));
+  await act(async () => providerUpdateOffers()[0].update());
+  expect(mocked.launchProviderUpdate).toHaveBeenCalledExactlyOnceWith("fixture", "remote-tab-9", "blackstar");
+  expect(providerUpdateOffers()).toHaveLength(0);
+  await render(true);
+  expect(host.querySelector('[data-testid="provider-update-failed"]')?.textContent).toContain("Remote updater refused");
 });
 
 it("targets the remote peer and its own tab id for a composite mesh tab and surfaces errors", async () => {
@@ -122,7 +140,8 @@ it("targets the remote peer and its own tab id for a composite mesh tab and surf
   expect(host.querySelector('[role="status"]')?.textContent ?? "").not.toContain("Remote updater refused");
 });
 
-it("shows the strip once across chats of the same provider and hides it everywhere once dismissed", async () => {
+it("shows a running update once across chats and hides it everywhere once dismissed", async () => {
+  mocked.status!.update_job = { tab_id: "updating", state: "running", summary: "Working" };
   const { ChatComposerSurface } = await import("./ChatComposerSurface");
   const renderPair = (firstActive: boolean, secondActive: boolean) => act(async () => root.render(
     <div>

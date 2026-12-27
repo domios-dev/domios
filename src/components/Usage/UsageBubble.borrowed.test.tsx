@@ -62,7 +62,7 @@ async function main() {
   assert.equal(own.rows.resetRows.length, 2);
   assert.equal(borrowed.rows.label, own.rows.label);
   assert.match(borrowed.rows.text ?? "", /Credits15,765\.14/);
-  assert.doesNotMatch(borrowed.rows.text ?? "", /78%|Full view/);
+  assert.doesNotMatch(borrowed.rows.text ?? "", /78%|History/);
   assert.deepEqual(borrowed.rows.resetRows, own.rows.resetRows);
   assert.equal(own.historyRead, true);
   assert.equal(borrowed.historyRead, false);
