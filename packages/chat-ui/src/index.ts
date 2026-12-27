@@ -49,7 +49,7 @@ export { useVisibleSecondClock } from "./visibleClock";
 export type { HtmlFileLoader } from "./htmlFileLoader";
 export { configureLocalArtifactLoader, configureLocalArtifactOpener, loadLocalArtifact, openLocalArtifact } from "./localArtifactLoader";
 export { FileDiffCards, FileDiffPreview } from "./toolcard/FileDiffCards";
-export type { LocalArtifactLoader, LocalArtifactKind, LocalPreviewFile } from "./localArtifactLoader";
+export type { LocalArtifactLoader, LocalArtifactKind, LocalArtifactReadKind, LocalPreviewFile } from "./localArtifactLoader";
 export { CHAT_HTML_SANITIZE_SCHEMA, containsHtmlMarkup, sanitizeStyleValue } from "./htmlSanitize";
 export { AttachedDiscussionDocView } from "./AttachedDiscussionDoc";
 export { parseAttachedDiscussionDoc } from "./discussionDoc";
