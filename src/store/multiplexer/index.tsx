@@ -1,4 +1,5 @@
 import { createNoticePublisher } from "../../lib/notices";
+import { describeError } from "../../lib/describeError";
 import { agentTabSelection, recordProductEvent } from "../../lib/productAnalytics";
 import { useContextCompactionObserver } from "../../components/Terminal/useContextCompactionObserver";
 import { tabCloseRejectionNotice } from "./tabCloseRejection";
@@ -776,7 +777,7 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
       dispatch({ type: "CLOSE_WORKSPACE", id });
       guardedInvoke("mux_close_workspace", { workspaceId: id, force })
         .then(() => refreshFromBackend())
-        .catch(async () => {
+        .catch(async (error: unknown) => {
           const revision = backendStateRevisionRef.current;
           const current = await invoke<MultiplexerState>("mux_get_state").catch(() => null);
           if (!current) return;
@@ -784,12 +785,11 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
           dispatch({ type: "REMOVE_PENDING_CLOSE", tabIds });
           acceptBackendState(current, current.generation === cachedBackendGenerationRef.current && revision === backendStateRevisionRef.current);
           if (!remaining) return;
-          const survivors = remaining.tabs.map(tabId => current.tabs[tabId]?.title || tabId);
           publishNotice({ kind: "toast", id: uid(),
             tabId: null,
             workspaceId: id,
-            title: t("Workspace close failed"),
-            detail: survivors.length ? survivors.join("\n") : remaining.name,
+            title: t("Could not close this workspace."),
+            detail: JSON.stringify({ code: "workspace_close_failed", raw: describeError(error).raw }),
             severity: "Error",
             actions: [{ label: t("Retry"), run: () => closeWorkspace(id, true) }] });
           void restoreFromBackend();

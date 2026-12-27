@@ -250,6 +250,9 @@ fn collect_app_team_ids_inner(
     }
     ids.sort();
     ids.dedup();
+    if !require_live_tabs {
+        ids.retain(|id| mux.get_team(id).is_some());
+    }
     Ok(ids)
 }
 

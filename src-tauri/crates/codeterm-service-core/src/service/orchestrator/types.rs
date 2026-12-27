@@ -171,6 +171,8 @@ pub struct SpawnAgentParams {
     /// With `report_target_mesh_peer` set, this is a tab id / `main` / `general`
     /// alias on that remote peer.
     pub report_target_tab_id: Option<String>,
+    #[serde(default, skip_deserializing)]
+    pub explicit_report_target: Option<String>,
     /// Paired mesh peer the report target lives on. Set (un-spoofably, from the
     /// authenticated relay sender) when `agent spawn --mesh PEER` lands here, so
     /// the spawned worker reports back across the mesh.

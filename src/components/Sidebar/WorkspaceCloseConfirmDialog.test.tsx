@@ -16,6 +16,26 @@ const team: TeamCloseResource = {
 };
 
 describe("workspace close confirmation", () => {
+  it("confirms returning a guest without listing it among agents that stop", async () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    let confirmed = false;
+    try {
+      await act(async () => root.render(<WorkspaceCloseConfirmDialog workspaceName="Side"
+        tabCount={0} agentTitles={[]} teams={[]} guests={[{ name: "Home Team", count: 1 }]}
+        onConfirm={() => { confirmed = true; }} onCancel={() => {}} />));
+      expect(document.body.textContent).toContain("1 agent moves back to Home Team.");
+      expect(document.body.textContent).not.toContain("running agents stop");
+      const confirm = [...document.body.querySelectorAll("button")].find(button => button.textContent === "Close workspace");
+      expect(confirm).toBeDefined();
+      await act(async () => confirm!.click());
+      expect(confirmed).toBe(true);
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  });
   it("lists warnings, Team group summary, members, jobs, blueprints, and lanes while suppressing empty groups", async () => {
     const host = document.createElement("div");
     document.body.appendChild(host);

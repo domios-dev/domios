@@ -257,6 +257,34 @@ impl MultiplexerState {
         self.move_tab_inner(tab_id, from_workspace_id, to_workspace_id, true)
     }
 
+    pub fn workspace_guest_home(&self, workspace_id: &str, tab_id: &str) -> Option<&str> {
+        let tab = self.get_tab(tab_id)?;
+        if tab.ownership.is_some() || tab.remote_origin_peer_id.is_some() {
+            return None;
+        }
+        let team = self.get_team(tab.team_id.as_deref()?)?;
+        (team.workspace_id != workspace_id).then_some(team.workspace_id.as_str())
+    }
+
+    pub fn workspace_close_tab_ids(&self, workspace_id: &str) -> Vec<String> {
+        let mut ids = self
+            .get_workspace(workspace_id)
+            .map_or_else(Vec::new, |workspace| {
+                workspace
+                    .tabs
+                    .iter()
+                    .filter(|id| self.workspace_guest_home(workspace_id, id).is_none())
+                    .cloned()
+                    .collect::<Vec<_>>()
+            });
+        for team in self.teams_for_workspace(workspace_id) {
+            ids.extend(self.team_member_tab_ids(&team.id));
+        }
+        ids.sort();
+        ids.dedup();
+        ids
+    }
+
     fn move_tab_inner(
         &mut self,
         tab_id: &str,

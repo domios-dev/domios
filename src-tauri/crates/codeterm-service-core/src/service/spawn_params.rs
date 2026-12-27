@@ -148,6 +148,7 @@ impl SpawnTabSpec {
             role_profile: params.role_profile.clone(),
             can_spawn: params.can_spawn,
             report_target_tab_id: params.report_target_tab_id.clone(),
+            explicit_report_target: params.explicit_report_target.clone(),
             worker_id: None,
             extra_env: task_launch_env,
             task_preamble: None,
@@ -331,6 +332,7 @@ impl SpawnTabSpec {
             existing_tab_id: None,
             skip_orchestrator_onboarding: None,
             report_target_tab_id: agent.report_target_tab_id.clone(),
+            explicit_report_target: agent.explicit_report_target.clone(),
             // AgentSpawnSpec (sync/local spawn path) carries no remote target;
             // mesh workers spawn via the async HTTP path which sets it directly.
             report_target_mesh_peer: None,

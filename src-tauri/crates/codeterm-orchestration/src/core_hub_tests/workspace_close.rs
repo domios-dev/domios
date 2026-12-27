@@ -30,6 +30,11 @@ async fn human_force_close_of_team_workspace_tears_down_team_via_close_team() {
         .team_id;
     mux.get_tab_mut(&second_orchestrator).unwrap().agent_type = Some("fixture".into());
 
+    let side_workspace = mux.create_workspace("Guest workspace".into(), None).id;
+    let bystander = mux.create_tab(&side_workspace).unwrap();
+    mux.move_tab_allowing_empty_source(&worker, &workspace_id, &side_workspace)
+        .unwrap();
+
     let fixture = ServiceFixture::new(mux);
     let plan_store = &fixture.service.plan_store;
     let plan = plan_store
@@ -117,6 +122,8 @@ async fn human_force_close_of_team_workspace_tears_down_team_via_close_team() {
     assert!(mux.get_tab(&orchestrator).is_none());
     assert!(mux.get_tab(&worker).is_none());
     assert!(mux.get_tab(&second_orchestrator).is_none());
+    assert!(mux.get_workspace(&side_workspace).is_some());
+    assert!(mux.get_tab(&bystander).is_some());
     drop(mux);
     assert!(cron.lock().list_for_team(&team_id).is_empty());
     let closed_plan = plan_store.get(&plan.id).unwrap();

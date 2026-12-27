@@ -448,6 +448,7 @@ pub(crate) fn remote_worker_spawn_params(
             peer_name: origin_peer_name.into(),
             team: None,
         }),
+        explicit_report_target: None,
         report_target_tab_id: Some(request.origin_tab_id),
         report_target_mesh_peer: Some(origin_peer_id.clone()),
         remote_task_binding: Some(codeterm_service_core::service::RemoteTaskBinding {

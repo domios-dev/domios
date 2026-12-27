@@ -243,6 +243,101 @@ fn workspace_close_skips_peer_anchored_team_ids() {
     assert!(!team_ids.contains(&qualified_remote_team_id));
 }
 
+#[tokio::test]
+async fn workspace_close_returns_only_guest_alive_without_closing_its_team() {
+    let mut mux = MultiplexerState::empty();
+    let home = mux.create_workspace("Home".into(), None).id;
+    let side = mux.create_workspace("Side".into(), None).id;
+    let team = codeterm_types::team::Team::new(home.clone(), 0);
+    let team_id = team.id.clone();
+    mux.upsert_team(team.clone());
+    let sibling = mux.create_tab(&home).unwrap();
+    let guest = mux.create_tab(&side).unwrap();
+    for id in [&sibling, &guest] {
+        let tab = mux.get_tab_mut(id).unwrap();
+        tab.team_id = Some(team_id.clone());
+        tab.agent_type = Some("fixture-provider".into());
+        tab.agent_session_id = Some(format!("session-{id}"));
+    }
+    let saved_guest = mux.get_tab(&guest).unwrap().clone();
+    let saved_sibling = mux.get_tab(&sibling).unwrap().clone();
+    let fixture = ServiceFixture::new(mux);
+    assert!(fixture.service.workspace_team_ids(&side).is_empty());
+    assert!(fixture.service.workspace_is_empty(&side));
+    assert!(fixture.service.workspace_agent_tab_titles(&side).is_empty());
+    let reservation = fixture
+        .service
+        .mux
+        .write()
+        .reserve_workspace_close(&home)
+        .unwrap();
+    assert!(fixture
+        .service
+        .close_workspace_guarded_for(WorkspaceCloseCaller::Human, &side, false)
+        .await
+        .is_err());
+    assert!(fixture
+        .service
+        .mux
+        .read()
+        .closed_structure_records()
+        .unwrap()
+        .is_empty());
+    fixture
+        .service
+        .mux
+        .write()
+        .abort_workspace_close(&reservation);
+    fixture
+        .service
+        .close_workspace_guarded_for(WorkspaceCloseCaller::Human, &side, false)
+        .await
+        .unwrap();
+    let mux = fixture.service.mux.read();
+    assert!(mux.get_workspace(&side).is_none());
+    assert_eq!(
+        mux.find_workspace_for_tab(&guest).as_deref(),
+        Some(home.as_str())
+    );
+    let moved = mux.get_tab(&guest).unwrap();
+    assert_eq!(moved.agent_session_id, saved_guest.agent_session_id);
+    assert_eq!(moved.team_id, saved_guest.team_id);
+    assert_eq!(
+        mux.get_tab(&sibling).unwrap().agent_session_id,
+        saved_sibling.agent_session_id
+    );
+    assert_eq!(
+        mux.get_team(&team_id).unwrap().workspace_id,
+        team.workspace_id
+    );
+    assert!(mux.list_recently_closed(&home).is_empty());
+}
+
+#[test]
+fn workspace_inventory_excludes_foreign_guests_and_includes_home_members_elsewhere() {
+    let mut mux = MultiplexerState::empty();
+    let home = mux.create_workspace("Home".into(), None).id;
+    let side = mux.create_workspace("Side".into(), None).id;
+    let team = codeterm_types::team::Team::new(home.clone(), 0);
+    let team_id = team.id.clone();
+    mux.upsert_team(team);
+    let guest = mux.create_tab(&side).unwrap();
+    mux.get_tab_mut(&guest).unwrap().team_id = Some(team_id.clone());
+    let side_record = mux
+        .capture_structure(&side, None, "side-close".into(), 1)
+        .unwrap();
+    assert!(side_record.tabs.is_empty());
+    assert!(side_record.teams.is_empty());
+    assert!(side_record.workspace.tabs.is_empty());
+    let home_record = mux
+        .capture_structure(&home, None, "home-close".into(), 2)
+        .unwrap();
+    assert_eq!(home_record.tabs.len(), 1);
+    assert_eq!(home_record.tabs[0].tab.id, guest);
+    assert_eq!(home_record.teams[0].id, team_id);
+    assert_eq!(mux.workspace_close_tab_ids(&home), vec![guest]);
+}
+
 fn prompt(question: &str) -> PendingPrompt {
     PendingPrompt {
         request_id: None,
