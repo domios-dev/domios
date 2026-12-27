@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import path from "node:path";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
@@ -6,7 +7,7 @@ import { ProviderUpdateBubble, ProviderUpdateNotice } from "./ProviderUpdateBubb
 import { resetProviderUpdateNoticeStoreForTest } from "../../lib/providerUpdateNoticeStore";
 import { DEFAULT_LOCALE, setLocaleRuntime, type LocaleDictionary } from "../../i18n";
 
-const ruDict = JSON.parse(readFileSync(new URL("../../i18n/locales/ru.json", import.meta.url), "utf8")) as LocaleDictionary;
+const ruDict = JSON.parse(readFileSync(path.resolve(__dirname, "../../i18n/locales/ru.json"), "utf8")) as LocaleDictionary;
 
 const mocked = vi.hoisted(() => {
   const makeStatus = () => ({
