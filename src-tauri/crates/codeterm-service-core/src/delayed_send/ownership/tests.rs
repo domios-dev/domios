@@ -74,6 +74,7 @@ fn admit_text(
     }
 }
 
+mod mutation;
 mod review;
 
 #[test]

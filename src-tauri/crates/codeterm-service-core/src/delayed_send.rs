@@ -391,6 +391,14 @@ impl DelayedSendQueue {
     }
 
     pub fn delete(&self, id: &str) -> Result<DelayedMessage, String> {
+        self.delete_checked(id, None)
+    }
+
+    fn delete_checked(
+        &self,
+        id: &str,
+        cancelled: Option<&DelayedMessage>,
+    ) -> Result<DelayedMessage, String> {
         system_entries::refuse_system_mutation(id)?;
         let removed = {
             let mut inner = self.inner.lock();
@@ -399,7 +407,22 @@ impl DelayedSendQueue {
                 .iter()
                 .position(|msg| msg.id == id)
                 .ok_or_else(|| "Delayed message not found".to_string())?;
-            if inner.messages[idx].state == DelayedMessageState::Sending {
+            if cancelled.is_some_and(|expected| {
+                DelayedClaim::for_message(expected)
+                    != DelayedClaim::for_message(&inner.messages[idx])
+                    || expected.state != inner.messages[idx].state
+                    || expected.text != inner.messages[idx].text
+            }) {
+                return Err(
+                    "The message changed before deletion; check its current delivery state.".into(),
+                );
+            }
+            if cancelled.is_none()
+                && matches!(
+                    inner.messages[idx].state,
+                    DelayedMessageState::Sending | DelayedMessageState::Unconfirmed
+                )
+            {
                 return Err("Message is currently sending".into());
             }
             inner.messages.remove(idx)
@@ -781,6 +804,7 @@ pub fn update_message(
     stash: Option<bool>,
     recurrence: Option<RecurrenceRule>,
 ) -> Result<DelayedMessageView, String> {
+    ownership::before_edit(svc, &id)?;
     let existing = svc
         .ext::<crate::delayed_send::DelayedSendQueue>()
         .list(None)
@@ -823,9 +847,7 @@ pub fn delete_message(
     svc: &crate::service::ServiceContext,
     id: String,
 ) -> Result<DelayedMessageView, String> {
-    let msg = svc
-        .ext::<crate::delayed_send::DelayedSendQueue>()
-        .delete(&id)?;
+    let msg = ownership::delete(svc, &id)?;
     emit_changed(svc, &msg.tab_id);
     Ok(to_view(svc, msg))
 }
@@ -915,11 +937,22 @@ pub fn start_scheduler(svc: ServiceState) {
             for msg in due {
                 let tab_id = msg.tab_id.clone();
                 if crate::crash::is_shutting_down() {
-                    if let Err(error) = svc
-                        .ext::<DelayedSendQueue>()
-                        .release_waiting_claim(&DelayedClaim::for_message(&msg))
+                    let service = svc.clone();
+                    let claim = DelayedClaim::for_message(&msg);
+                    match tokio::task::spawn_blocking(move || {
+                        service
+                            .ext::<DelayedSendQueue>()
+                            .release_waiting_claim(&claim)
+                    })
+                    .await
                     {
-                        log::warn!("[delayed_send] shutdown claim retained: {error}");
+                        Ok(Ok(_)) => {}
+                        Ok(Err(error)) => {
+                            log::warn!("[delayed_send] shutdown claim retained: {error}")
+                        }
+                        Err(error) => {
+                            log::warn!("[delayed_send] shutdown claim save failed: {error}")
+                        }
                     }
                     continue;
                 }

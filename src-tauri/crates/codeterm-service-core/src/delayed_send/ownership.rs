@@ -7,7 +7,10 @@ struct Owner {
     status: Option<ChatSendStatus>,
 }
 
-fn lookup(svc: &ServiceState, message: &DelayedMessage) -> Result<Option<Owner>, String> {
+fn lookup(
+    svc: &crate::service::ServiceContext,
+    message: &DelayedMessage,
+) -> Result<Option<Owner>, String> {
     let claim = DelayedClaim::for_message(message);
     let runtime = svc
         .pending_delivery_payloads
@@ -38,9 +41,16 @@ fn lookup(svc: &ServiceState, message: &DelayedMessage) -> Result<Option<Owner>,
     }))
 }
 
-fn follow(svc: &ServiceState, message: &DelayedMessage, owner: Owner) -> Result<(), String> {
+fn follow(
+    svc: &crate::service::ServiceContext,
+    message: &DelayedMessage,
+    owner: Owner,
+) -> Result<(), String> {
     let queue = svc.ext::<DelayedSendQueue>();
     let claim = DelayedClaim::for_message(message);
+    if message.state == DelayedMessageState::Queued {
+        queue.adopt_pending(&claim);
+    }
     match owner.status.as_ref().map(|status| status.state.clone()) {
         Some(ChatSendState::Pending) => {
             queue.adopt_pending(&claim);
@@ -71,6 +81,109 @@ fn follow(svc: &ServiceState, message: &DelayedMessage, owner: Owner) -> Result<
     }
     emit_changed(svc, &message.tab_id);
     Ok(())
+}
+
+fn legacy_queued(message: &DelayedMessage) -> bool {
+    message.admission_incarnation.is_none() && message.state == DelayedMessageState::Queued
+}
+
+pub(super) fn before_edit(svc: &crate::service::ServiceContext, id: &str) -> Result<(), String> {
+    let message = svc
+        .ext::<DelayedSendQueue>()
+        .list(None)
+        .into_iter()
+        .find(|message| message.id == id)
+        .ok_or("Delayed message not found")?;
+    if legacy_queued(&message) {
+        if let Some(owner) = lookup(svc, &message)? {
+            follow(svc, &message, owner)?;
+            return Err(
+                "The original delivery still owns this message; check its outcome before editing."
+                    .into(),
+            );
+        }
+        if matches!(
+            svc.ext::<DelayedSendQueue>()
+                .claim_phase(&DelayedClaim::for_message(&message)),
+            Some(ClaimPhase::Admitting)
+        ) {
+            svc.ext::<DelayedSendQueue>().unconfirm_claim(
+                &DelayedClaim::for_message(&message),
+                "Delivery not confirmed".into(),
+            )?;
+            return Err(
+                "The original delivery is not confirmed; check its outcome before editing.".into(),
+            );
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn delete(
+    svc: &crate::service::ServiceContext,
+    id: &str,
+) -> Result<DelayedMessage, String> {
+    let unresolved = "Cannot delete this message because it may already have been delivered.";
+    let queue = svc.ext::<DelayedSendQueue>();
+    let message = queue
+        .list(None)
+        .into_iter()
+        .find(|message| message.id == id)
+        .ok_or("Delayed message not found")?;
+    match lookup(svc, &message)? {
+        Some(owner) => {
+            let status = owner.status.ok_or(unresolved)?;
+            if owner.live || status.state == ChatSendState::Pending {
+                if owner.runtime {
+                    let token = format!(
+                        "runtime-envelope:{}",
+                        DelayedClaim::for_message(&message).delivery_key
+                    );
+                    if !svc
+                        .pending_delivery_payloads
+                        .user_sends
+                        .cancel_runtime_envelope(&message.tab_id, &token, &status.send_id)?
+                    {
+                        return Err(unresolved.into());
+                    }
+                    drop(svc.chat_send_ledger.take_user_submit_claim(&status.send_id));
+                    if let Some(status) = svc
+                        .chat_send_ledger
+                        .expire_owned_before_write(&status.send_id, "cancelled_before_write")
+                    {
+                        svc.ui.emit(
+                            "chat-send-status",
+                            serde_json::to_value(status).unwrap_or_default(),
+                        );
+                    }
+                    svc.wake_user_owner(
+                        &message.tab_id,
+                        crate::service::parked_user_delivery::UserWake::Readiness,
+                    );
+                } else {
+                    let store = &svc.pending_delivery_payloads.agent_deliveries;
+                    if !store
+                        .refuse_held(&message.tab_id, &status.send_id, "cancelled_before_write")
+                        .map_err(|_| unresolved.to_string())?
+                    {
+                        return Err(unresolved.into());
+                    }
+                    store.discard_expired(&message.tab_id, &status.send_id)?;
+                }
+            } else if status.state != ChatSendState::Failed {
+                return Err(unresolved.into());
+            }
+        }
+        None if matches!(
+            message.state,
+            DelayedMessageState::Sending | DelayedMessageState::Unconfirmed
+        ) =>
+        {
+            return Err(unresolved.into());
+        }
+        None => {}
+    }
+    queue.delete_checked(id, Some(&message))
 }
 
 pub(super) fn claim_manual(svc: &ServiceState, id: &str) -> Result<Option<DelayedMessage>, String> {
@@ -108,14 +221,16 @@ pub(super) fn recover(svc: &ServiceState) {
         matches!(
             message.state,
             DelayedMessageState::Sending | DelayedMessageState::Unconfirmed
-        ) || queue
-            .claim_phase(&DelayedClaim::for_message(message))
-            .is_some()
+        ) || legacy_queued(message)
+            || queue
+                .claim_phase(&DelayedClaim::for_message(message))
+                .is_some()
     }) {
         let claim = DelayedClaim::for_message(&message);
         let recovered = (|| match lookup(svc, &message)? {
             Some(owner) => follow(svc, &message, owner),
             None if queue.release_waiting_claim(&claim)? => Ok(()),
+            None if legacy_queued(&message) && queue.claim_phase(&claim).is_none() => Ok(()),
             None => queue.unconfirm_claim(&claim, "Delivery not confirmed after restart".into()),
         })();
         if let Err(error) = recovered {
