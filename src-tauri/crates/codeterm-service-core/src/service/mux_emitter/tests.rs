@@ -1,6 +1,81 @@
 use super::*;
 
 #[test]
+fn context_only_publications_commit_nothing_and_a_lifecycle_snapshot_saves_the_latest_reading() {
+    use crate::multiplexer::{state::MultiplexerState, types::TabBacking};
+    use crate::service::{session_persist, test_fixture::ServiceFixture};
+    use codeterm_types::agent::context::TurnContext;
+
+    let (mut mux, id) = MultiplexerState::new();
+    let tab = mux.get_tab_mut(&id).unwrap();
+    tab.agent_type = Some("fixture".into());
+    tab.agent_session_id = Some("thread".into());
+    tab.backing = TabBacking::ChatBackend {
+        plugin_id: "fixture".into(),
+        session_id: "thread".into(),
+    };
+    let fixture = ServiceFixture::new(mux);
+    let storage = fixture.install_seeded_storage_desk();
+    let adapter = crate::session::store::StorageDeskAdapter::from_storage(storage);
+    let service = &fixture.service;
+    session_persist::flush_session_persistence(service).unwrap();
+    let before = adapter.state().unwrap().revision;
+    let commits = || {
+        fixture
+            .ui
+            .0
+            .lock()
+            .iter()
+            .filter(|(event, _)| event == "desk-revision-committed")
+            .count()
+    };
+    let before_commits = commits();
+    for used_tokens in [100, 200, 300] {
+        service
+            .mux
+            .write()
+            .get_tab_mut(&id)
+            .unwrap()
+            .record_context_reading(
+                TurnContext {
+                    used_tokens,
+                    window_tokens: 1_000_000,
+                    compaction_threshold_tokens: Some(367_000),
+                    cost_usd: None,
+                    tokens_per_sec: None,
+                    source: "agent-runtime".into(),
+                    observation: None,
+                },
+                1234,
+            );
+        emit(
+            service.clone(),
+            true,
+            Vec::new(),
+            MuxEmitCause::ContextFeed.bit(),
+        );
+    }
+    session_persist::flush_session_persistence(service).unwrap();
+    assert_eq!(commits(), before_commits);
+    assert_eq!(adapter.state().unwrap().revision, before);
+    service
+        .mux
+        .write()
+        .rename_tab(&id, "Lifecycle change")
+        .unwrap();
+    emit(service.clone(), true, Vec::new(), MuxEmitCause::Title.bit());
+    session_persist::flush_session_persistence(service).unwrap();
+    assert_eq!(commits(), before_commits + 1);
+    assert_ne!(adapter.state().unwrap().revision, before);
+    let restored = MultiplexerState::from_session_snapshot(&adapter.snapshot().unwrap());
+    let tab = restored.get_tab(&id).unwrap();
+    let reading = tab.context.as_ref().unwrap();
+    assert_eq!(reading.used_tokens, 300);
+    assert!(reading.observation.as_ref().unwrap().last_known);
+    assert_eq!(reading.observation.as_ref().unwrap().captured_at_ms, 1234);
+}
+
+#[test]
 fn status_delta_fanout_stays_small_with_221_tabs() {
     use crate::multiplexer::state::MultiplexerState;
     use crate::service::test_fixture::ServiceFixture;

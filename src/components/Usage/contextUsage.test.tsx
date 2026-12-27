@@ -8,7 +8,7 @@ import { UnavailableLimitsBubble } from "./ProfileLimitsBubble";
 import { UsageBubble } from "./UsageBubble";
 import { sessionProjectionMarkers, weeklyProjectionMarkers } from "./UsageDetail";
 import { UsageGauge } from "./UsageGauge";
-import { contextUsage, hasQuota, summarizeSessionTokens } from "./contextUsage";
+import { contextObservationLabel, contextUsage, hasQuota, summarizeSessionTokens } from "./contextUsage";
 
 const bridge = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn() }));
 vi.mock("../../lib/bridge", async (original) => ({ ...(await original<typeof import("../../lib/bridge")>()), invoke: bridge.invoke, listen: bridge.listen }));
@@ -18,6 +18,27 @@ const fill = { used_tokens: 84_000, window_tokens: 200_000 };
 const compactFill = { used_tokens: 45_500, window_tokens: 131_072, compaction_threshold_tokens: 114_688 };
 
 describe("the shared context projection model", () => {
+  it("marks restored context as last known until fresh evidence replaces it without a percentage jump", () => {
+    const raw = { used_tokens: 113_663, window_tokens: 0, compaction_threshold_tokens: 367_000 };
+    const saved = contextUsage({ ...raw, observation: { last_known: true, captured_at_ms: 1_798_000_000_000 } }, null)!;
+    const fresh = contextUsage({ ...raw, window_tokens: 1_000_000 }, null)!;
+    expect(saved.lastKnown).toBe(true);
+    expect(saved.capturedAt).toBe(1_798_000_000_000);
+    expect(saved.chipText).toContain("last known");
+    expect(saved.ariaLabel).toContain("last known");
+    expect(contextObservationLabel(saved)).toContain("Last known at");
+    const undated = contextUsage({ ...raw, observation: { last_known: true, captured_at_ms: 0 } }, null)!;
+    expect(undated.lastKnown).toBe(true);
+    expect(undated.capturedAt).toBeNull();
+    expect(undated.chipText).toContain("last known");
+    expect(undated.detailNote).not.toContain("Last known at");
+    expect(contextObservationLabel(undated)).toBe("Last known");
+    expect(fresh.lastKnown).toBeUndefined();
+    expect(fresh.chipText).not.toContain("last known");
+    expect(fresh.usedPercent).toBe(saved.usedPercent);
+    expect(fresh.remaining).toBe(saved.remaining);
+    expect(contextUsage({ ...raw, compaction_threshold_tokens: 0, window_tokens: 1_000_000 }, null)!.limitKind).toBe("window");
+  });
   it("keeps the compaction percentage when the full window first arrives", () => {
     const raw = { used_tokens: 45_500, window_tokens: 0, compaction_threshold_tokens: 650_000 };
     const before = contextUsage(raw, null)!;
@@ -236,6 +257,20 @@ async function mount(context: unknown, snapshot: UsageSnapshot | null = null) {
 }
 
 describe("the usage bubble for a harness without quota", () => {
+  it.each([0, 1_798_000_000_000])("keeps one last-known reading beside the percentage outside Details (age %s)", async (at) => {
+    await mount({ ...fill, cost_usd: 0.42, observation: { last_known: true, captured_at_ms: at } });
+    const bubble = host.querySelector<HTMLButtonElement>('[data-testid="usage-context-bubble"] button')!;
+    await act(async () => bubble.click());
+    const popover = document.body.querySelector('[role="dialog"][aria-label="usage details"]')!;
+    expect(popover.textContent?.match(/last known/gi)).toHaveLength(1);
+    const details = popover.querySelector("details")!;
+    expect(details).not.toBeNull();
+    expect(details.open).toBe(false);
+    expect(details.textContent?.toLowerCase()).not.toContain("last known");
+    expect(popover.textContent).not.toContain("Data is out of date");
+    expect(popover.textContent).not.toContain("reported by the agent");
+    expect(popover.textContent).toContain(at ? "Last known at" : "Last known");
+  });
   it("opens the reported compaction usage while the full window is unknown", async () => {
     await mount({ used_tokens: 45_500, window_tokens: 0, compaction_threshold_tokens: 650_000 });
     const bubble = host.querySelector<HTMLButtonElement>('[data-testid="usage-context-bubble"] button')!;
