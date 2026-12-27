@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { Window } from "happy-dom";
 import {
   defaultWorkspaceInitials,
+  workspaceDisplayInitials,
   loadWorkspaceInitials,
   loadSelectedWorkspaceId,
   normalizeWorkspaceInitials,
@@ -25,3 +26,10 @@ persistSelectedWorkspaceId("ws2");
 assert.equal(loadSelectedWorkspaceId(), "ws2");
 
 console.log("workspace card metadata tests: passed");
+
+const workspaces = [{ id: "a", name: "My App" }, { id: "b", name: "My Agent" }, { id: "c", name: "My App" }];
+const initials = workspaceDisplayInitials(workspaces);
+assert.equal(new Set(initials.values()).size, workspaces.length);
+assert.deepEqual(workspaceDisplayInitials([...workspaces].reverse()), initials, "reordering never changes labels");
+assert.equal(workspaceDisplayInitials(workspaces, { b: "XY" }).get("b"), "XY");
+assert.deepEqual(loadWorkspaceInitials(), { ws1: "XY", ws2: "TO" }, "automatic labels never write custom initials");

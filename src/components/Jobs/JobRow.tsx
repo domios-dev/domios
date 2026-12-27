@@ -52,7 +52,7 @@ export function JobRow({ jobKey: key, icon, name, meta, idHint, type, state, sta
           </span>
           <span className="flex shrink-0 flex-wrap items-center gap-2 min-[480px]:gap-3">
             {teamName && !name.includes(teamName) && <span className="rounded-full border border-[var(--ct-border)] px-2 py-0.5 text-xs text-[var(--ct-muted-fg)]">{teamName}</span>}
-            <span className="flex shrink-0 items-center gap-1.5 text-xs text-[var(--ct-muted-fg)]"><BlueprintPlanLock reason={heldReason} /><span className={`h-1.5 w-1.5 rounded-full ${stateTone(jobStateToneCode(stateCode ?? state))}`} aria-hidden="true" />{state}</span>
+            <span className="flex shrink-0 items-center gap-1.5 text-xs text-[var(--ct-muted-fg)]"><BlueprintPlanLock reason={heldReason} /><span className={`h-1.5 w-1.5 rounded-full ${jobStateToneCode(stateCode ?? state) === "scheduled" ? "bg-[var(--ct-green)]" : stateTone(jobStateToneCode(stateCode ?? state))}`} aria-hidden="true" />{state}</span>
           </span>
         </span>
       </button>

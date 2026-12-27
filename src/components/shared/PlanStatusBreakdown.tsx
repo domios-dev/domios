@@ -12,6 +12,7 @@ export interface PlanStatusCounts {
 
 export interface PlanStatusBreakdownProps extends HTMLAttributes<HTMLSpanElement> {
   counts: PlanStatusCounts;
+  dotsOnly?: boolean;
   itemTestIdPrefix?: string;
   tone?: "status" | "muted";
 }
@@ -30,13 +31,15 @@ function statusLabel(status: PlanStatusKind): string {
 
 export function PlanStatusBreakdown({
   counts,
+  dotsOnly = false,
   className = "",
   itemTestIdPrefix,
   tone = "status",
   "aria-label": ariaLabel,
   ...props
 }: PlanStatusBreakdownProps) {
-  const summary = STATUS_ORDER.map((status) => `${counts[status]} ${statusLabel(status)}`).join(", ");
+  const statuses: readonly PlanStatusKind[] = dotsOnly ? ["blocked", "review", "paused", "todo", "done"].filter(status => counts[status as PlanStatusKind] > 0) as PlanStatusKind[] : STATUS_ORDER;
+  const summary = statuses.map((status) => `${counts[status]} ${statusLabel(status)}`).join(", ");
 
   const empty = STATUS_ORDER.every((status) => counts[status] === 0) && counts.paused === 0;
 
@@ -46,9 +49,9 @@ export function PlanStatusBreakdown({
       aria-label={ariaLabel ?? (empty ? t("No tasks yet") : summary)}
       {...props}
     >
-      {empty ? t("No tasks yet") : STATUS_ORDER.map((status, index) => (
+      {empty ? t("No tasks yet") : statuses.map((status, index) => (
         <span key={status} className="ct-plan-status-breakdown-segment">
-          {index > 0 && (
+          {index > 0 && !dotsOnly && (
             <span
               data-testid="plan-status-separator"
               className="ct-plan-status-breakdown-separator"
@@ -60,14 +63,19 @@ export function PlanStatusBreakdown({
           <span
             data-testid={itemTestIdPrefix ? `${itemTestIdPrefix}-${status}` : undefined}
             data-status={status}
+            title={dotsOnly ? `${counts[status]} ${statusLabel(status)}` : undefined}
+            aria-label={dotsOnly ? `${counts[status]} ${statusLabel(status)}` : undefined}
             className="ct-plan-status-breakdown-item"
             style={{
               "--ct-plan-status-color": PLAN_STATUS_COLORS[status],
+              gap: dotsOnly ? 4 : undefined,
+              marginRight: dotsOnly ? 8 : undefined,
               color: tone === "muted" ? "var(--ct-plan-status-foreground, var(--ct-muted-fg))" : PLAN_STATUS_COLORS[status],
             } as CSSProperties}
           >
+            {dotsOnly && <span aria-hidden="true" style={{ width: 6, height: 6, borderRadius: "50%", background: PLAN_STATUS_COLORS[status] }} />}
             <span className="ct-plan-status-breakdown-count">{counts[status]}</span>
-            <span className="ct-plan-status-breakdown-label"> {statusLabel(status)}</span>
+            {!dotsOnly && <span className="ct-plan-status-breakdown-label"> {statusLabel(status)}</span>}
           </span>
         </span>
       ))}

@@ -13,6 +13,7 @@ import { isFirstRunGeneralTab } from "../AgentPicker/constants";
 import { RemoteTabIcon, useRemoteTabPresentation, type ObservedTabMachine } from "./RemoteTabPresentation";
 import { matchesSidebarMachine, useSidebarMachineFilter } from "./sidebarMachineFilter";
 import { effectiveTeamId } from "./workspaceTeamModel";
+import { loadWorkspaceInitials, workspaceDisplayInitials } from "./workspaceCardMetadata";
 import { t } from "../../i18n";
 import { SidebarSelectedRowContext, useSidebarSelectedRow } from "./sidebarSelectedRow";
 
@@ -43,11 +44,6 @@ interface Peek {
 
 const PEEK_RELEASE_MS = 140;
 
-function monogram(label: string): string {
-  const words = label.trim().split(/[\s_-]+/).filter(Boolean);
-  if (words.length > 1) return `${words[0][0]}${words[1][0]}`.toUpperCase();
-  return label.trim().slice(0, 2).toUpperCase();
-}
 
 function RailTab({ tab, observed, status, attention, active, touchMode, hidden, onActivate, onPeek, onLeave }: {
   tab: Tab; observed?: ObservedTabMachine; status: TabStatus | null; attention?: TabAttention; active: boolean; touchMode: boolean;
@@ -111,6 +107,8 @@ function CompactRailStatusDot({ working, backgroundActive }: { working: boolean;
 }
 
 export function SidebarCompactRail({ groups, tabStatuses, onActivate, attentionByTab = {}, touchMode = false }: Props) {
+  const [customInitials] = useState(loadWorkspaceInitials);
+  const initials = workspaceDisplayInitials(groups.map(group => ({ id: group.workspaceId, name: group.label })), customInitials);
   const [peek, setPeek] = useState<Peek | null>(null);
   const releaseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const filter = useSidebarMachineFilter();
@@ -136,7 +134,7 @@ export function SidebarCompactRail({ groups, tabStatuses, onActivate, attentionB
         const visibleTeams = new Set(group.tabs.filter(matches).map(effectiveTeamId).filter(Boolean));
         return <div key={group.workspaceId} className="ct-compact-rail__group" role="group" aria-label={group.label}
           hidden={!group.tabs.some(matches)}>
-          <span className="ct-compact-rail__label" title={group.label} aria-hidden="true">{monogram(group.label)}</span>
+          <span className="ct-compact-rail__label" title={group.label} aria-hidden="true">{initials.get(group.workspaceId)}</span>
           {group.tabs.map(tab => {
             const observed = group.observed?.get(tab.id);
             const active = tab.id === group.activeTabId;

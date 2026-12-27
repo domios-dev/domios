@@ -14,6 +14,7 @@ import { useSidebarVisible } from "./SidebarDrawer";
 import { SortableContext, SortableRow, WS_PREFIX, rectSortingStrategy } from "./sortable";
 import {
   defaultWorkspaceInitials,
+  workspaceDisplayInitials,
   loadWorkspaceInitials,
   normalizeWorkspaceInitials,
   persistWorkspaceInitials,
@@ -97,6 +98,10 @@ export function WorkspaceCardGrid({ workspaces, selectedWorkspaceId, statuses, w
     ? cleanMachineName(machineName, machinePeerId) ?? t("Machine")
     : cleanMachineName(machineName) ?? localInstanceLabel();
   const status = machinePeerId ? machineStatus : "online";
+  const initials = workspaceDisplayInitials(workspaces, Object.fromEntries(workspaces.flatMap(workspace => {
+    const value = customInitials[localWorkspaceIds?.get(workspace.id) ?? workspace.id];
+    return value ? [[workspace.id, value]] : [];
+  })));
   const allIds = workspaces.map((workspace) => workspace.id);
   const { visible, hidden } = visibleWorkspaceIds(allIds, selectedWorkspaceId, columns, expanded, showCreate);
   const visibleSet = new Set(visible);
@@ -213,7 +218,7 @@ export function WorkspaceCardGrid({ workspaces, selectedWorkspaceId, statuses, w
                     onDoubleClick={(event) => beginEditing(workspace, event.currentTarget)}
                   >
                     <span className={`sidebar-workspace-card-initials ${lockedDimClass(lock)}`.trim()}>
-                      {customInitials[localWorkspaceIds?.get(workspace.id) ?? workspace.id] ?? defaultWorkspaceInitials(workspace.name)}
+                      {initials.get(workspace.id)}
                     </span>
                   </button>
                   {lock.locked && <LockBadge view={lock} className="sidebar-workspace-card-lock" />}

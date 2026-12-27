@@ -35,7 +35,7 @@ import {
   WS_PREFIX,
 } from "./sortable";
 import { RemoteFolderPicker } from "../shared/RemoteFolderPicker";
-import { LiquidFlip } from "../shared/LiquidToggle";
+import { LiquidToggle } from "../shared/LiquidToggle";
 import type { MeshPresence } from "./meshPresenceHeader";
 import { flattenSidebarTabs, isGeneralSectionTab, isSidebarTabVisible, tabsInWorkspace } from "./workspaceTabs";
 import { aggregateTabStatuses, countWorkingTabs } from "./tabStatuses";
@@ -1015,7 +1015,7 @@ export const Sidebar = memo(function Sidebar({
                   {...navButtonLayout}
                 />
                 {!isCompact && (
-                  <LiquidFlip
+                  <LiquidToggle
                     data-testid="neighbors-toggle"
                     aria-label="Neighbors"
                     className="shrink-0 text-[10px]"
@@ -1035,7 +1035,7 @@ export const Sidebar = memo(function Sidebar({
                   {...navButtonLayout}
                 />
                 {!isCompact && (
-                  <LiquidFlip
+                  <LiquidToggle
                     data-testid="mesh-presence-toggle"
                     aria-label="Mesh presence"
                     className="shrink-0 text-[10px]"
