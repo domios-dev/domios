@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 export type WatcherStatusTone = "neutral" | "ok" | "warn" | "danger";
 
 export function watcherStatusTone(status: string | null | undefined): WatcherStatusTone {
@@ -15,10 +16,10 @@ export function watcherStatusTone(status: string | null | undefined): WatcherSta
 
 export function watcherStatusLabel(status: string | null | undefined): string {
   const key = (status ?? "").trim().toLowerCase();
-  if (key === "ok") return "OK";
-  if (key === "attention") return "ATTENTION";
-  if (key === "stalled") return "STALLED";
-  return "WATCHER";
+  if (key === "ok") return t("OK");
+  if (key === "attention") return t("ATTENTION");
+  if (key === "stalled") return t("STALLED");
+  return t("WATCHER");
 }
 
 export const WATCHER_TONE_STYLES: Record<

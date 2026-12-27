@@ -6,6 +6,7 @@ import type { AccountMeshFailure } from "../MeshPanel/accountMeshClient";
 import { useMeshAccount } from "../MeshPanel/useMeshAccount";
 import { useMultiplexer } from "../../store/multiplexer/context";
 import { SettingsCard, SettingsPage } from "./shared";
+import { t } from "../../i18n";
 
 export function MeshSettings() {
   const account = useMeshAccount();
@@ -18,11 +19,11 @@ export function MeshSettings() {
   return (
     <div className="h-full overflow-y-auto">
       <div className="p-6">
-        <SettingsPage title="Connect your machines">
+        <SettingsPage pageId="Connect your machines" title={t("Connect your machines")}>
           <SettingsCard
             icon={<Users size={16} />}
-            title="My machines"
-            description="Machines signed in to your Domios account connect automatically when both are online."
+            title={t("My machines")}
+            description={t("Machines signed in to your Domios account connect automatically when both are online.")}
           >
             <MyMachines
               account={account.presence}

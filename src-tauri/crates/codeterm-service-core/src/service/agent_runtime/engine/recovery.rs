@@ -475,7 +475,7 @@ pub(super) fn apply_stopped_by_person(session: &Session, epoch: u64) {
     state.failure_code = None;
     state.store_mismatch = None;
     state.restore_state = None;
-    state.active_turn_started_at_ms = None;
+    state.clear_active_turn();
     state.phase = RuntimePhase::Unloaded { reason: None };
 }
 

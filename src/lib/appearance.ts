@@ -1,3 +1,4 @@
+import { msg } from "../i18n";
 import type { ChatWallpaper } from "../../gen/ChatWallpaper";
 import type { AppearanceTuning } from "../../gen/AppearanceTuning";
 import type { ThemeConfig } from "./types";
@@ -68,13 +69,13 @@ export const DEFAULT_APPEARANCE: AppearanceTuning = {
 };
 
 export const PALETTE_CONTROLS = [
-  { key: "background", label: "Base" },
-  { key: "foreground", label: "Ink" },
-  { key: "blue", label: "Accent" },
-  { key: "bright_black", label: "Muted" },
-  { key: "green", label: "Success" },
-  { key: "yellow", label: "Warning" },
-  { key: "red", label: "Error" },
+  { key: "background", label: msg("Base") },
+  { key: "foreground", label: msg("Ink") },
+  { key: "blue", label: msg("Accent") },
+  { key: "bright_black", label: msg("Muted") },
+  { key: "green", label: msg("Success") },
+  { key: "yellow", label: msg("Warning") },
+  { key: "red", label: msg("Error") },
 ] as const;
 
 export const TERMINAL_COLOURS = [

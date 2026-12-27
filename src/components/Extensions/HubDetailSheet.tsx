@@ -9,6 +9,7 @@ import { Segmented, type SegmentedOption } from "../shared/Segmented";
 import { iconTileStyle, StatusInline } from "./HubCard";
 import type { CardStatusKind } from "./storeModel";
 import { monogramFor } from "./storeModel";
+import { msg, t } from "../../i18n";
 
 export const StoreSheetHostContext = createContext<HTMLElement | null>(null);
 
@@ -20,8 +21,8 @@ const STORE_SHEET_MOTION: PresenceMotion = {
 };
 
 const SHEET_TAB_OPTIONS: readonly SegmentedOption<DetailSheetTab>[] = [
-  { value: "overview", label: "Overview" },
-  { value: "settings", label: "Settings" },
+  { value: "overview", label: msg("Overview") },
+  { value: "settings", label: msg("Settings") },
 ];
 
 export interface SheetAction {
@@ -180,14 +181,14 @@ export function HubDetailSheet(props: HubDetailSheetProps) {
     secondaryActions = [],
     overflowActions = [],
     note,
-    aboutTitle = "What it does",
+    aboutTitle = t("What it does"),
     description,
     descriptionTestId,
     capabilities = [],
-    accessTitle = "Access",
+    accessTitle = t("Access"),
     accessRows = [],
     accessExtra,
-    usedByTitle = "Used by",
+    usedByTitle = t("Used by"),
     usedBy = [],
     overviewExtra,
     settingsTab,
@@ -266,8 +267,8 @@ export function HubDetailSheet(props: HubDetailSheetProps) {
       <SidePanelFrame
         panelRef={presence.ref}
         state={presence.state}
-        label={`${viewTitle} details`}
-        closeLabel="Close details"
+        label={t("{title} details", { title: viewTitle })}
+        closeLabel={t("Close details")}
         closeTestId="store-sheet-close"
         onClose={viewOnClose}
         contentKey={presence.item ?? undefined}
@@ -284,7 +285,7 @@ export function HubDetailSheet(props: HubDetailSheetProps) {
         {...viewDataAttributes}
         actions={overflowActions.length > 0 ? (
           <DropdownMenu
-            menuLabel={`More actions for ${viewTitle}`}
+            menuLabel={t("More actions for {title}", { title: viewTitle })}
             placement="bottom-end"
             items={overflowActions.map((action) => ({
               label: action.label,
@@ -296,7 +297,7 @@ export function HubDetailSheet(props: HubDetailSheetProps) {
             }))}
             trigger={
               <button type="button" className="plan-side-panel__action" data-testid="store-sheet-more"
-                aria-label={`More actions for ${viewTitle}`} title="More actions">
+                aria-label={t("More actions for {title}", { title: viewTitle })} title="More actions">
                 <KebabGlyph />
               </button>
             }
@@ -333,11 +334,11 @@ export function HubDetailSheet(props: HubDetailSheetProps) {
                 <div className="store-sheet-tabs-wrap">
                   <Segmented
                     value={activeTab}
-                    options={SHEET_TAB_OPTIONS}
+                    options={SHEET_TAB_OPTIONS.map((opt) => ({ ...opt, label: t(opt.label) }))}
                     onChange={setTab}
                     height={28}
                     className="store-sheet-tabs"
-                    aria-label="Detail sections"
+                    aria-label={t("Detail sections")}
                     data-testid="store-sheet-tabs"
                   />
                 </div>

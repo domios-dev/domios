@@ -408,7 +408,7 @@ impl AutomationGraphExt for ServiceContext {
                         .edges
                         .extend(snapshot.edges.into_iter().take(edge_room));
                 }
-                combined.revision = format!("{:x}", Sha256::digest(revisions.join("|")));
+                combined.revision = crate::hex_bytes(&Sha256::digest(revisions.join("|")));
                 combined.all_teams = true;
                 for node in &mut combined.nodes {
                     if let Some(detail) = &mut node.detail {

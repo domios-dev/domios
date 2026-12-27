@@ -125,10 +125,10 @@ host.io.exec = function* (options) {
         assert_eq!(tab.agent_session_id.as_deref(), Some("ses_resume"));
     }
     assert!(svc.pty.lock().get_session(&old_id).is_none());
+    // On Unix the teardown may reap the child before its watcher reads the code: ended, code unknown.
     assert!(old_session
         .child_exit
         .wait_resolved(Duration::from_secs(10))
-        .unwrap()
         .is_some());
     let after = svc
         .agent_registry

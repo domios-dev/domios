@@ -13,6 +13,7 @@ import {
 import { SupporterConnectionRow } from "./SupporterConnectionRow";
 import { SupporterConnectPanel } from "./SupporterConnectPanel";
 import { useDecisionToken, type SupporterConnection, type SupporterStatus } from "./useDecisionToken";
+import { msg, t } from "../../i18n";
 
 interface Props {
   apiBase: string;
@@ -21,22 +22,22 @@ interface Props {
 }
 
 function readiness(status: SupporterStatus, selected: SupporterConnection) {
-  if (status.state === "budget_reached" || status.budget.reached || status.spend.exhausted) return "Budget exhausted";
-  if (status.state === "credit_exhausted") return "Credit exhausted";
-  if (status.state === "no_token") return "Token required";
-  if (status.state === "token_unusable") return "Token needs repair";
-  if (status.state === "adapter_unavailable") return "Adapter unavailable";
-  if (selected.error?.code === "no_token") return "Token required";
+  if (status.state === "budget_reached" || status.budget.reached || status.spend.exhausted) return msg("Budget exhausted");
+  if (status.state === "credit_exhausted") return msg("Credit exhausted");
+  if (status.state === "no_token") return msg("Token required");
+  if (status.state === "token_unusable") return msg("Token needs repair");
+  if (status.state === "adapter_unavailable") return msg("Adapter unavailable");
+  if (selected.error?.code === "no_token") return msg("Token required");
   if (selected.error?.code === "token_unusable" || selected.error?.code === "authentication_failed") {
-    return "Token needs repair";
+    return msg("Token needs repair");
   }
-  if (selected.token_mode === "required" && !selected.token.present) return "Token required";
-  if (selected.token_mode === "required" && selected.token.mode_ok === false) return "Token needs repair";
-  if (selected.token_mode === "required" && selected.token.mode_ok !== true) return "Token status unknown";
-  if (!selected.token_mode) return "Availability unknown";
-  if (status.state === "not_connected" || !status.connected) return "Disconnected";
-  if (status.state === "active") return "Ready";
-  return "Availability unknown";
+  if (selected.token_mode === "required" && !selected.token.present) return msg("Token required");
+  if (selected.token_mode === "required" && selected.token.mode_ok === false) return msg("Token needs repair");
+  if (selected.token_mode === "required" && selected.token.mode_ok !== true) return msg("Token status unknown");
+  if (!selected.token_mode) return msg("Availability unknown");
+  if (status.state === "not_connected" || !status.connected) return msg("Disconnected");
+  if (status.state === "active") return msg("Ready");
+  return msg("Availability unknown");
 }
 
 export function SupporterAgentCard({ apiBase, apiHeaders, onOpenGuide }: Props) {
@@ -64,7 +65,7 @@ export function SupporterAgentCard({ apiBase, apiHeaders, onOpenGuide }: Props) 
   const selectionLabel = (adapterId: string, modelId: string | null) => {
     const adapter = controls.catalog.find((entry) => entry.id === adapterId);
     const name = adapter?.metadata?.display_name ?? adapterId;
-    const model = adapter?.models.find((entry) => entry.id === modelId)?.display_name ?? modelId ?? "Model not reported";
+    const model = adapter?.models.find((entry) => entry.id === modelId)?.display_name ?? modelId ?? t("Model not reported");
     return `${name} · ${model}`;
   };
   const focusAfterRemoval = (removedAdapter: string, selectedAdapter: string | null) => {
@@ -105,10 +106,10 @@ export function SupporterAgentCard({ apiBase, apiHeaders, onOpenGuide }: Props) 
     const selection = status.adapter ? selectionLabel(status.adapter, status.model) : null;
     setAnnouncement(
       removed.active && !status.adapter
-        ? `${removed.name} removed. The Spinal Cord stopped with no automatic fallback.`
+        ? t("{name} removed. The Spinal Cord stopped with no automatic fallback.", { name: removed.name })
         : selectionUnchanged
-          ? `${removed.name} removed. The current Spinal Cord is unchanged.`
-          : `${removed.name} removed. Current Spinal Cord: ${selection ?? "none selected"}.`,
+          ? t("{name} removed. The current Spinal Cord is unchanged.", { name: removed.name })
+          : t("{name} removed. Current Spinal Cord: {selection}.", { name: removed.name, selection: selection ?? t("none selected") }),
     );
     focusAfterRemoval(removedAdapter, status.adapter);
   }, [status, controls.statusFailed, reconciling, rows, selectionLabel, focusAfterRemoval]);
@@ -121,30 +122,30 @@ export function SupporterAgentCard({ apiBase, apiHeaders, onOpenGuide }: Props) 
         connection ? nameFor(connection) : controls.catalog.find((entry) => entry.id === adapter)?.metadata?.display_name ?? adapter;
       setAnnouncement(
         active
-          ? `${name} is active. Previous connections are saved.`
-          : `${name} saved, not active. Retry activation from its connection menu.`,
+          ? t("{name} is active. Previous connections are saved.", { name })
+          : t("{name} saved, not active. Retry activation from its connection menu.", { name }),
       );
     } else add.current?.querySelector("button")?.focus();
   };
   const disabled = controls.busy || controls.statusFailed;
   const currentReadiness = !status
-    ? "Availability unknown"
+    ? msg("Availability unknown")
     : !status.adapter
-      ? "Stopped"
+      ? msg("Stopped")
       : selected
         ? readiness(status, selected)
-        : "Selection unknown";
+        : msg("Selection unknown");
   const overall = controls.statusFailed
     ? status
-      ? "Status stale"
-      : "Status unavailable"
+      ? t("Status stale")
+      : t("Status unavailable")
     : !status
-      ? "Checking status"
-      : currentReadiness;
+      ? t("Checking status")
+      : t(currentReadiness);
   return (
     <SettingsCard
       icon={<Sparkles size={16} />}
-      title="Spinal Cord"
+      title={t("Spinal Cord")}
       headerRight={
         <div className="flex items-center gap-1.5">
           <SettingsPill tone={controls.statusFailed ? "amber" : currentReadiness === "Ready" ? "green" : "muted"}>
@@ -163,7 +164,7 @@ export function SupporterAgentCard({ apiBase, apiHeaders, onOpenGuide }: Props) 
           </Button>
         </div>
       }
-      description="Helps Domios pick useful memory and read what an agent tab is doing."
+      description={t("Helps Domios pick useful memory and read what an agent tab is doing.")}
     >
       <div ref={host} className="flex flex-col gap-2">
         <p role="status" aria-live="polite" className="sr-only">
@@ -175,8 +176,8 @@ export function SupporterAgentCard({ apiBase, apiHeaders, onOpenGuide }: Props) 
         {!selected && status && !status.adapter && (
           <p className="text-xs text-[var(--ct-muted-fg)]">
             {controls.statusFailed
-              ? "Last-known selection: none. Refresh status before relying on this state."
-              : "The Spinal Cord is stopped. Deterministic behavior is available."}
+              ? t("Last-known selection: none. Refresh status before relying on this state.")
+              : t("The Spinal Cord is stopped. Deterministic behavior is available.")}
           </p>
         )}
         <section aria-label="Spinal Cord connections" className="ct-rows -mx-2">
@@ -189,16 +190,16 @@ export function SupporterAgentCard({ apiBase, apiHeaders, onOpenGuide }: Props) 
                   row={row}
                   controls={controls}
                   stale={controls.statusFailed}
-                  unavailableReason={selectedReadiness && selectedReadiness !== "Ready" ? selectedReadiness : undefined}
+                  unavailableReason={selectedReadiness && selectedReadiness !== "Ready" ? t(selectedReadiness) : undefined}
                   removed={(selection) => {
                     const unchanged = selection?.adapter === status?.adapter && selection?.model === status?.model;
                     const current = selection?.adapter ? selectionLabel(selection.adapter, selection.model) : null;
                     setAnnouncement(
                       row.active && !selection?.adapter
-                        ? `${nameFor(row)} removed. The Spinal Cord stopped with no automatic fallback.`
+                        ? t("{name} removed. The Spinal Cord stopped with no automatic fallback.", { name: nameFor(row) })
                         : unchanged
-                          ? `${nameFor(row)} removed. The current Spinal Cord is unchanged.`
-                          : `${nameFor(row)} removed. Current Spinal Cord: ${current ?? "none selected"}.`,
+                          ? t("{name} removed. The current Spinal Cord is unchanged.", { name: nameFor(row) })
+                          : t("{name} removed. Current Spinal Cord: {selection}.", { name: nameFor(row), selection: current ?? t("none selected") }),
                     );
                     focusAfterRemoval(row.adapter, selection?.adapter ?? null);
                   }}
@@ -237,7 +238,7 @@ export function SupporterAgentCard({ apiBase, apiHeaders, onOpenGuide }: Props) 
         ) : (
           <div ref={add}>
             <InlineLinkButton
-              label="+ Connect another adapter"
+              label={t("+ Connect another adapter")}
               onClick={() => setConnecting(true)}
               disabled={disabled || !status || controls.catalogFailed}
               testId="supporter-agent-connect-link"
@@ -247,10 +248,10 @@ export function SupporterAgentCard({ apiBase, apiHeaders, onOpenGuide }: Props) 
         {Object.entries(controls.errors)
           .filter(([adapter]) => !rows.some((row) => row.adapter === adapter))
           .map(([adapter, error]) => (
-            <div key={adapter}><InlineErrorNotice error={error.message} operation="connecting the Supporter" blocking /></div>
+            <div key={adapter}><InlineErrorNotice error={error.message} operation={t("connecting the Supporter")} blocking /></div>
           ))}
         <InlineLinkButton
-          label="How it works"
+          label={t("How it works")}
           onClick={() => onOpenGuide("supporter-agent")}
           testId="supporter-agent-guide-link"
         />

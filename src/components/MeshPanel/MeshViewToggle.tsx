@@ -1,3 +1,4 @@
+import { msg, t } from "../../i18n";
 import { useCallback, type KeyboardEvent } from "react";
 import { List, Network } from "lucide-react";
 import type { MeshInventoryViewMode } from "./meshViewModeModel";
@@ -10,8 +11,8 @@ export interface MeshViewToggleProps {
 }
 
 const OPTIONS: ReadonlyArray<{ value: MeshInventoryViewMode; label: string; Icon: typeof Network }> = [
-  { value: "canvas", label: "Canvas", Icon: Network },
-  { value: "list", label: "List", Icon: List },
+  { value: "canvas", label: msg("Canvas"), Icon: Network },
+  { value: "list", label: msg("List"), Icon: List },
 ];
 
 export function MeshViewToggle({
@@ -58,14 +59,15 @@ export function MeshViewToggle({
     >
       {OPTIONS.map(({ value: optionValue, label, Icon }) => {
         const checked = value === optionValue;
+        const translatedLabel = t(label);
         return (
           <button
             key={optionValue}
             type="button"
             role="radio"
             aria-checked={checked}
-            aria-label={label}
-            title={label}
+            aria-label={translatedLabel}
+            title={translatedLabel}
             tabIndex={checked ? 0 : -1}
             data-value={optionValue}
             data-testid={`mesh-view-toggle-${optionValue}`}
@@ -73,7 +75,7 @@ export function MeshViewToggle({
             className={`ct-mesh-view-rail__opt${checked ? " ct-mesh-view-rail__opt--active" : ""}`}
           >
             <Icon size={13} aria-hidden="true" className="shrink-0" />
-            {!iconOnly && <span>{label}</span>}
+            {!iconOnly && <span>{translatedLabel}</span>}
           </button>
         );
       })}

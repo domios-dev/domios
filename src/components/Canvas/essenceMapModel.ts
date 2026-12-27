@@ -1,3 +1,4 @@
+import { t } from "../../i18n";
 export const ESSENCE_MAP_MAX_NODES = 100;
 
 export type EssenceMapNodeType = "vector" | "capability" | "core" | "client";
@@ -346,7 +347,7 @@ function placeRegion(
   const height = REGION_HEADER_HEIGHT + gridHeight(nodes.length, columns) + REGION_PADDING;
   return {
     type,
-    label: type === "core" ? "Core parts" : "Clients",
+    label: type === "core" ? t("Core parts") : t("Clients"),
     x: CANVAS_PADDING,
     y,
     width: contentWidth,
@@ -555,7 +556,7 @@ function layoutEssenceMapProjectClustered(nodes: EssenceMapNode[], availableWidt
   const boundsFor = (items: EssenceMapNodeLayout[]) => { const minX = Math.max(8, Math.min(...items.map((item) => item.x)) - 18); const minY = Math.max(8, Math.min(...items.map((item) => item.y)) - 28); const maxX = Math.min(width - 8, Math.max(...items.map((item) => item.x + item.width)) + 18); const maxY = Math.min(height - 8, Math.max(...items.map((item) => item.y + item.height)) + 28); return { x: minX, y: minY, width: maxX - minX, height: maxY - minY }; };
   const clusters: EssenceMapClusterLayout[] = vectors.map((vector, index) => { const items = layouts.filter((item) => item.node.id === vector.id || item.node.vector === vector.id); const bounds = boundsFor(items); return { vectorId: vector.id, vector, colorIndex: index, ...bounds, nodeIds: items.map((item) => item.node.id) }; });
   const unassigned = layouts.filter((item) => item.node.type === "capability" && !item.node.vector); if (unassigned.length) clusters.push({ vectorId: null, vector: null, colorIndex: vectors.length, ...boundsFor(unassigned), nodeIds: unassigned.map((item) => item.node.id) });
-  const regions = ([{ type: "core" as const, label: "Core parts", items: layouts.filter((item) => item.node.type === "core") }, { type: "client" as const, label: "Clients", items: layouts.filter((item) => item.node.type === "client") }]).filter(({ items }) => items.length > 0).map(({ type, label, items }) => ({ type, label, ...boundsFor(items), nodeIds: items.map((item) => item.node.id) }));
+  const regions = ([{ type: "core" as const, label: t("Core parts"), items: layouts.filter((item) => item.node.type === "core") }, { type: "client" as const, label: t("Clients"), items: layouts.filter((item) => item.node.type === "client") }]).filter(({ items }) => items.length > 0).map(({ type, label, items }) => ({ type, label, ...boundsFor(items), nodeIds: items.map((item) => item.node.id) }));
   return { width, height, nodes: layouts, nodeById, clusters, regions };
 }
 

@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { useNavigationReturn, navigationStore } from "./navigationStore";
+import { t } from "../../i18n";
 
 interface Props {
   onBack: () => void;
@@ -32,7 +33,7 @@ export function NavigationBackBar({ onBack }: Props) {
       title="Back (Alt+Left)"
     >
       <span>←</span>
-      <span>Back to {nav.label}</span>
+      <span>{t("Back to {label}", { label: nav.label })}</span>
     </button>
   );
 }

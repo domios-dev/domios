@@ -8,6 +8,7 @@ import { computeTreeLayout } from "./layout";
 import type { SwarmState, SwarmNode, SwarmEdge, ReportParticle } from "./types";
 import type { Tab } from "../../lib/types";
 import { ORCHESTRATOR_KIND, roleKind } from "../../lib/roleKind";
+import { t, tp } from "../../i18n";
 
 let particleCounter = 0;
 
@@ -205,9 +206,9 @@ export function SwarmOverlay({ visible, onClose }: SwarmOverlayProps) {
           userSelect: "none",
         }}
       >
-        Agent Swarm
+        <span>Agent Swarm</span>
         <span style={{ fontWeight: 400, opacity: 0.6, marginLeft: 8 }}>
-          {swarmState.nodes.size} agent{swarmState.nodes.size !== 1 ? "s" : ""}
+          {tp("{count} agent", "{count} agents", swarmState.nodes.size, { count: swarmState.nodes.size })}
         </span>
       </div>
 
@@ -253,7 +254,7 @@ export function SwarmOverlay({ visible, onClose }: SwarmOverlayProps) {
         >
           <div style={{ fontSize: 14, opacity: 0.6 }}>No active agents</div>
           <div style={{ fontSize: 11, opacity: 0.4 }}>
-            Spawn agents with <code style={{ opacity: 0.8 }}>codeterm agent spawn</code>
+            {t("Spawn agents with {cmd}", { cmd: "codeterm agent spawn" })}
           </div>
         </div>
       )}

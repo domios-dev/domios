@@ -40,6 +40,7 @@ function doneCard(t: Task): BoardTaskCardModel {
     task: t,
     statusChipText: t.status,
     presenceLabel: null,
+    waitingForOrchestratorLabel: null,
     historicalExecutorSummary: null,
     roleLabel: null,
     branch: null,

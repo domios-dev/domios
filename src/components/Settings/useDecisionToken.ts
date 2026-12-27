@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { DEV_BUILD } from "../../lib/devBuild";
 import type { SupporterAdapter, SupporterFailure, SupporterMutation, SupporterStatus } from "./supporterTypes";
 import { isSupporterCatalog, isSupporterStatus, redactSupporterError } from "./supporterResponse";
+import { t } from "../../i18n";
 
 export type SupporterConnectionOutcome = Pick<Extract<SupporterMutation, { state: string }>, "adapter" | "state">;
 export type * from "./supporterTypes";
@@ -146,7 +147,7 @@ export function useDecisionToken(apiBase: string, apiHeaders: HeadersInit) {
         /* Plain HTTP bodies are also actionable. */
       }
       if (!response.ok) {
-        const message = (parsed && "error" in parsed ? parsed.error.message : undefined) || text || `HTTP ${response.status}`;
+        const message = (parsed && "error" in parsed ? parsed.error.message : undefined) || text || t("HTTP {status}", { status: response.status });
         setErrors((old) => ({
           ...old,
           [adapter]: {
@@ -175,7 +176,7 @@ export function useDecisionToken(apiBase: string, apiHeaders: HeadersInit) {
           ...old,
           [adapter]: {
             code: "outcome_unconfirmed",
-            message: "The daemon returned an unknown outcome. Refreshing status before retry.",
+            message: t("The daemon returned an unknown outcome. Refreshing status before retry."),
           },
         }));
       }
@@ -185,7 +186,7 @@ export function useDecisionToken(apiBase: string, apiHeaders: HeadersInit) {
         ...old,
         [adapter]: {
           code: "outcome_unconfirmed",
-          message: "The outcome is unknown. Refreshing authoritative status before retry.",
+          message: t("The outcome is unknown. Refreshing authoritative status before retry."),
         },
       }));
     }

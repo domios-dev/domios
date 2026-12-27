@@ -8,6 +8,7 @@ import { updatePresentation } from "../lib/updatePresentation";
 import { RestoreStatePanel } from "./Terminal/RestoreStatePanel";
 import type { RestoreStageView } from "../lib/restoreStageView";
 import { updateStageView } from "../lib/updateStageView";
+import { t } from "../i18n";
 
 export function UpdateProgressLayer() {
   const { status, latestVersion, error, toastOpen, installing, dismissUpdateToast, applyUpdate } = useUpdate();
@@ -26,7 +27,7 @@ export function UpdateProgressLayer() {
     createNoticePublisher({ upsertToast })({
       kind: "toast", id: "app-update", tabId: null, workspaceId: null,
       title: notice.title, detail: notice.body, severity: notice.severity, persistent: notice.retry,
-      actions: notice.retry ? [{ label: "Try again", run: () => { void applyUpdate({ retry: true }); } }] : undefined,
+      actions: notice.retry ? [{ label: t("Try again"), run: () => { void applyUpdate({ retry: true }); } }] : undefined,
     });
     dismissUpdateToast();
   }, [toastOpen, background, retry, title, error, latestVersion, upsertToast, dismissUpdateToast, applyUpdate]);

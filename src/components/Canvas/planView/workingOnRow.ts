@@ -4,6 +4,7 @@ import type { Tab } from "../../../lib/types";
 import type { TaskStatus } from "../types";
 import { CHIP_FIELD_LABELS, pickHighestLaneWarning, type LaneWarningId } from "./laneWatchdogLabels";
 import { middleTruncateSlug } from "./textTruncate";
+import { t } from "../../../i18n";
 
 export type WorkingOnTone = "info" | "amber" | "red" | "grey";
 
@@ -70,7 +71,7 @@ function chip(
   tone: WorkingOnTone,
   label: string,
 ): WorkingOnChip {
-  return { kind, tone, fieldLabel: CHIP_FIELD_LABELS[kind], label };
+  return { kind, tone, fieldLabel: t(CHIP_FIELD_LABELS[kind]), label };
 }
 
 function sortChips(chips: WorkingOnChip[]): WorkingOnChip[] {

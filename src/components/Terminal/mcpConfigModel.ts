@@ -5,6 +5,7 @@ import type {
   McpScope,
 } from "../../../plugins/provider-shared/mcpConfig";
 import type { McpServerEntry } from "./mcpModel";
+import { t } from "../../i18n";
 
 export type { McpChange, McpConfigResult, McpEntry, McpScope };
 export type McpConfigList = Extract<McpConfigResult, { op: "list" }>;
@@ -91,6 +92,6 @@ export function mcpFormChange(form: McpForm): McpChange {
 }
 
 export function mcpScopeLabel(scope: McpScope): string {
-  if (scope === "user") return "All projects";
-  return scope === "project" ? "This project, shared" : "This project, only me";
+  if (scope === "user") return t("All projects");
+  return scope === "project" ? t("This project, shared") : t("This project, only me");
 }

@@ -13,6 +13,7 @@ import { BusyState } from "../shared/BusyState";
 import type { Tab } from "../../lib/types";
 import { useComposerBackgroundWorkStatus } from "./ComposerBackgroundWorkContext";
 import { backgroundOwnsTool } from "./composerBackgroundWorkModel";
+import { t } from "../../i18n";
 
 import type { TabActivity } from "../../lib/tabActivity";
 export type { AgentState } from "../../lib/tabActivity";
@@ -45,6 +46,7 @@ export const AgentStateIndicator = memo(function AgentStateIndicator({
   onOpenTerminal,
   renderIdentity,
   identityElsewhere = false,
+  hideWorkingStatus = false,
   showActivity = true,
   suppressLastTurn = false,
   channelLoadingLabel,
@@ -64,6 +66,8 @@ export const AgentStateIndicator = memo(function AgentStateIndicator({
   renderIdentity?: (label: string) => ReactNode;
   /** The composer toolbar owns identity and Stop; this row is only the dim status strip. */
   identityElsewhere?: boolean;
+  /** The chat transcript's live turn line owns active working status; suppress composer dots and repeated words. */
+  hideWorkingStatus?: boolean;
   showActivity?: boolean;
   suppressLastTurn?: boolean;
   channelLoadingLabel?: string;
@@ -88,15 +92,16 @@ export const AgentStateIndicator = memo(function AgentStateIndicator({
       : rawCommandStatusLine ? statusActivityLabel({ toolKind: "command", toolDetail: rawCommandStatusLine })
         : activity.label;
   const stableMessage = useStableStatusLabel(statusMessage, compacting ? "compacting" : activity.kind, !runningTool && !background && activity.genericWork === true);
-  const status = compacting ? "" : suppressLastTurn && activity.kind === "idle" ? stableMessage
+  const workingOwnedByTranscript = hideWorkingStatus && activity.kind === "working";
+  const status = compacting || workingOwnedByTranscript ? "" : suppressLastTurn && activity.kind === "idle" ? stableMessage
     : runtimeActivityLabel(stableMessage, activity.kind, runtimeState, Date.now(), activity.lastTurnMs);
-  const detail = runningTool ? activityCommand(runningTool) : rawCommandStatusLine;
+  const detail = workingOwnedByTranscript ? undefined : runningTool ? activityCommand(runningTool) : rawCommandStatusLine;
   const identity = identityLabel ?? agentIdentity(providerName, model, reasoningEffort);
   const text = [identity, status].filter(Boolean).join(" · ");
   const restore = effectiveRestoreState(runtimeState);
   const silentRecovering = restore?.kind === "recovering";
   const animated = activity.active && !background;
-  const dotsOnly = identityElsewhere && activity.kind === "working" && !compacting;
+  const dotsOnly = !workingOwnedByTranscript && identityElsewhere && activity.kind === "working" && !compacting;
   // The composer status indicator already shows failure state; avoid duplicating "Session unavailable" beside it.
   const suppressComposerFailureText = identityElsewhere && activity.kind === "failed";
   // One fixed-width slot: still dots beside a resting label, moving dots while working, the clock while starting.
@@ -105,7 +110,7 @@ export const AgentStateIndicator = memo(function AgentStateIndicator({
   // In the composer's dim strip, still dots beside "Last turn" read as busy, so a resting strip shows the label alone.
   const restingWithoutLabel = (!animated && activity.kind !== "starting" && (!status || identityElsewhere)) || activity.kind === "failed";
   const recoveringTip = silentRecovering
-    ? `Recovering session (${restore.attempt} of ${restore.limit})`
+    ? t("Recovering session ({attempt} of {limit})", { attempt: restore.attempt, limit: restore.limit })
     : undefined;
   const dots = silentRecovering
     ? (
@@ -117,10 +122,10 @@ export const AgentStateIndicator = memo(function AgentStateIndicator({
     )
     : channelLoadingLabel
       ? <BusyState inline hideLabel deferred label={channelLoadingLabel} phase="work" />
-      : !showActivity || compacting || (!dotsOnly && restingWithoutLabel) ? null : (
+      : !showActivity || compacting || workingOwnedByTranscript || (!dotsOnly && restingWithoutLabel) ? null : (
         <span data-testid="agent-activity-slot" className="inline-flex w-6 shrink-0 items-center justify-center">
           {activity.kind === "starting"
-            ? <TabLoadingIndicator label={tab ? tabStartingLabel(tab) : "Agent starting"} compact />
+            ? <TabLoadingIndicator label={tab ? tabStartingLabel(tab) : t("Agent starting")} compact />
             : <ActivityDots
               data-testid="agent-activity-dots"
               size="small"
@@ -140,8 +145,8 @@ export const AgentStateIndicator = memo(function AgentStateIndicator({
       data-agent-subtype={activity.subtype ?? undefined}
       data-agent-phase={phase}
       role="status"
-      aria-live="polite"
-      aria-label={silentRecovering ? "Recovering session" : dotsOnly ? "Agent working" : text ? `Agent ${text}` : "Agent idle"}
+      aria-live={workingOwnedByTranscript ? "off" : "polite"}
+      aria-label={silentRecovering ? t("Recovering session") : dotsOnly || workingOwnedByTranscript ? t("Agent working") : text ? t("Agent {text}", { text }) : t("Agent idle")}
       title={silentRecovering ? recoveringTip : dotsOnly ? [detail, status].filter(Boolean).join(" · ") || undefined : undefined}
     >
       {identityElsewhere || (renderIdentity && identity) ? (
@@ -185,7 +190,7 @@ export const AgentStateIndicator = memo(function AgentStateIndicator({
           tabIndex={stoppable ? undefined : -1}
           className={`ct-agent-stop shrink-0 inline-flex items-center gap-1.5 px-2.5 py-0.5 text-xs font-medium${stoppable ? "" : " invisible"}`}
           aria-label="Stop the agent"
-          title={stoppable ? "Stop the agent" : undefined}
+          title={stoppable ? t("Stop the agent") : undefined}
         >
           <Square size={9} strokeWidth={0} fill="currentColor" aria-hidden />
           <span className="ct-agent-stop__label">Stop</span>

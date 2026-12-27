@@ -1,6 +1,7 @@
 import { resolveAppScope, sameAppScope, savedAppMatchesScope, type ActiveAppInstance, type AppScope, type SavedWorkspaceApp } from "../../lib/workspaceApps";
 import type { AppOwnerKind, StoreAppItem, StoreAppWireExtra } from "../Extensions/storeModel";
 import type { SortableGroupData } from "../Sidebar/sidebarReorderModel";
+import { t } from "../../i18n";
 
 export type AppCardSource = { kind: "running"; app: ActiveAppInstance } | { kind: "saved"; app: SavedWorkspaceApp };
 export type AppCardDrop = { kind: "noop" } | { kind: "bind"; appId: string; scope: AppScope }
@@ -127,8 +128,8 @@ export function appCardTarget(
 
 export function appCardDropError(source: AppCardSource, rollbackFailed = false): string {
   const title = source.app.title;
-  if (rollbackFailed) return `Couldn’t launch ${title}. It’s still installed here.`;
-  return source.kind === "saved" ? `Couldn’t launch ${title} here.` : `Couldn’t move ${title} here.`;
+  if (rollbackFailed) return t("Couldn’t launch {title}. It’s still installed here.", { title });
+  return source.kind === "saved" ? t("Couldn’t launch {title} here.", { title }) : t("Couldn’t move {title} here.", { title });
 }
 
 export interface AppCardDragData {

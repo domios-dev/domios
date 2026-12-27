@@ -1,3 +1,4 @@
+// i18n-ignore-file: dev-only notification action provenance fixture
 /**
  * One fixture for both notification surfaces.
  *

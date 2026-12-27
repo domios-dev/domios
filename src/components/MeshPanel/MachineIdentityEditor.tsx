@@ -10,6 +10,7 @@ import { AgentIcon } from "../AgentIcon";
 import { Button } from "../shared/Button";
 import { MachineGlyph, MachineIconBadge } from "../shared/MachineGlyph";
 import { MachineIdentityControls, MachineIdentitySaveError } from "./MachineIdentityControls";
+import { t } from "../../i18n";
 
 export function useMachineJoin(enabled: boolean, peerId?: string) {
   const [view, setView] = useState<MachineIdentityView>();
@@ -56,12 +57,12 @@ export function MachineIdentityEditor({ name, value, setValue, error, retry, onC
   nameField?: React.ReactNode;
 }) {
   const providerId = useContext(PageDataContext)?.config.config.general_agent.agent_provider;
-  const displayName = cleanMachineName(name) ?? "This machine";
-  const appearance = MACHINE_KINDS[value.kind].label;
+  const displayName = cleanMachineName(name) ?? t("This machine");
+  const appearance = t(MACHINE_KINDS[value.kind].label);
   return <div role="group" aria-label="Machine icon" className="machine-identity-editor">
     {phone && <span className="machine-identity-editor__handle" aria-hidden="true" />}
     <div className="flex items-center justify-between text-[length:var(--ct-font-size-md)] font-semibold">
-      Machine icon
+      <span>Machine icon</span>
       {!phone && <Button size="compact" variant="icon" aria-label="Close" onClick={onClose}><X size={14} /></Button>}
     </div>
     <div className="machine-identity-editor__preview" aria-hidden="true">
@@ -112,7 +113,7 @@ export function MachineIdentityPopover({ name, peerId, initial, onClose, anchor,
     if (!rename || draft === undefined || namePending.current) return;
     const next = cleanMachineName(draft);
     if (!next || new TextEncoder().encode(next).length > 128 || [...next].some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127)) {
-      setNameError("Enter a machine name up to 128 bytes without control characters.");
+      setNameError(t("Enter a machine name up to 128 bytes without control characters."));
       return;
     }
     if (next === (savedName.current ?? baseName)) {
@@ -122,7 +123,7 @@ export function MachineIdentityPopover({ name, peerId, initial, onClose, anchor,
     namePending.current = true;
     setSavingName(true);
     try {
-      if (!await rename.save(next)) throw new Error("The machine is unavailable.");
+      if (!await rename.save(next)) throw new Error(t("The machine is unavailable."));
       savedName.current = next;
       setDraft(current => current === draft ? next : current);
       setNameError(undefined);
@@ -167,7 +168,7 @@ export function MachineIdentityPopover({ name, peerId, initial, onClose, anchor,
       <MachineIdentityEditor name={previewName} value={value} setValue={update} error={failure} retry={() => update(value)} onClose={onClose} phone={phone}
         nameField={rename && <>
           <label className="grid gap-1 text-[length:var(--ct-font-size-meta)] text-[var(--ct-muted-fg)]">
-            Machine name
+            <span>Machine name</span>
             <input className="ct-field text-[var(--ct-fg)]" data-machine-name value={draft ?? baseName ?? ""} readOnly={savingName} aria-busy={savingName || undefined}
               onChange={event => { setDraft(event.target.value); setNameError(undefined); }}
               onBlur={() => void saveName()} maxLength={128}
@@ -177,7 +178,7 @@ export function MachineIdentityPopover({ name, peerId, initial, onClose, anchor,
                 void saveName();
               }} />
           </label>
-          {nameError && <MachineIdentitySaveError title="Couldn't save the machine name." error={nameError} retry={() => void saveName()} />}
+          {nameError && <MachineIdentitySaveError title={t("Couldn't save the machine name.")} error={nameError} retry={() => void saveName()} />}
         </>} />
     </div>
   </AnchoredPopover>;

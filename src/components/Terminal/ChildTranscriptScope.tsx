@@ -8,6 +8,7 @@ import { Button } from "../shared/Button";
 import { useChildTranscript } from "./useChildTranscript";
 import { childTranscriptTitle, childTranscriptViewState, subagentTone } from "./childTranscriptViewModel";
 import { Loader } from "../shared/Loader";
+import { t } from "../../i18n";
 
 function ChildTranscript({ tabId, threadId, authority, onClose }: { tabId: string; threadId: string; authority: ChildTranscriptAuthority; onClose: () => void }) {
   const transcript = useChildTranscript(tabId, threadId, authority);
@@ -32,7 +33,7 @@ function ChildTranscript({ tabId, threadId, authority, onClose }: { tabId: strin
   };
   return <section aria-label="Subagent transcript" className="ct-child-transcript">
     <header className="ct-child-transcript__header">
-      <Button ref={back} variant="icon" aria-label="Back to parent" title="Back to parent (Esc)" onClick={onClose}><ArrowLeft size={18} aria-hidden="true" /></Button>
+      <Button ref={back} variant="icon" aria-label={t("Back to parent")} title={t("Back to parent (Esc)")} onClick={onClose}><ArrowLeft size={18} aria-hidden="true" /></Button>
       <div className="ct-child-transcript__identity">
         <h2>{childTranscriptTitle(transcript.child)}</h2>
         {transcript.child?.prompt && <p title={transcript.child.prompt}>{transcript.child.prompt}</p>}
@@ -41,9 +42,9 @@ function ChildTranscript({ tabId, threadId, authority, onClose }: { tabId: strin
         </div>
       </div>
       <span className="ct-child-transcript__chip">Read only</span>
-      <Button variant="icon" aria-label="Refresh transcript" title="Refresh transcript" disabled={transcript.loading} onClick={transcript.refresh}><RefreshCw size={16} aria-hidden="true" /></Button>
+      <Button variant="icon" aria-label={t("Refresh transcript")} title={t("Refresh transcript")} disabled={transcript.loading} onClick={transcript.refresh}><RefreshCw size={16} aria-hidden="true" /></Button>
     </header>
-    {transcript.error && <div role="alert" className="ct-child-transcript__notice"><InlineErrorNotice error={transcript.error} operation="loading the subagent transcript" /></div>}
+    {transcript.error && <div role="alert" className="ct-child-transcript__notice"><InlineErrorNotice error={transcript.error} operation={t("loading the subagent transcript")} /></div>}
     <div ref={scroll} role="log" aria-label="Subagent messages" aria-busy={transcript.loading} className="ct-child-transcript__messages" onScroll={event => { if (event.currentTarget.scrollTop <= 32) older(); }}>
       <div className="ct-child-transcript__lane">
         {transcript.nextCursor && <div className="ct-child-transcript__older"><Button size="compact" disabled={transcript.loading} onClick={older}>Load older messages</Button></div>}
@@ -52,7 +53,7 @@ function ChildTranscript({ tabId, threadId, authority, onClose }: { tabId: strin
           return <MessageBubble key={message.id} message={{ ...message, interactive: [] }} item={item.kind === "tool" ? item : undefined} />;
         })}
       </div>
-      {state === "loading" && <Loader variant="compact" label="Loading transcript" />}
+      {state === "loading" && <Loader variant="compact" label={t("Loading transcript")} />}
       {state === "empty" && <p role="status" className="ct-child-transcript__empty">This sub-agent has not produced output</p>}
     </div>
   </section>;

@@ -1,3 +1,4 @@
+import { msg } from "../../i18n";
 // List and Canvas stay implemented, but are parked from the switcher.
 export const PLAN_VIEW_MODES = ["board", "apps", "jobs", "spec", "plan", "tasks"] as const;
 
@@ -10,14 +11,14 @@ export const PARKED_PLAN_VIEW_MODES = ["list", "canvas"] as const;
 export const DEFAULT_PLAN_VIEW_MODE: PlanViewMode = "board";
 
 export const PLAN_VIEW_MODE_LABELS: Record<PlanViewMode, string> = {
-  canvas: "Canvas",
-  list: "List",
-  board: "Board",
-  apps: "Apps",
-  jobs: "Jobs",
-  plan: "Plan",
-  spec: "Spec",
-  tasks: "Tasks",
+  canvas: msg("Canvas"),
+  list: msg("List"),
+  board: msg("Board"),
+  apps: msg("Apps"),
+  jobs: msg("Jobs"),
+  plan: msg("Plan"),
+  spec: msg("Spec"),
+  tasks: msg("Tasks"),
 };
 
 export function isPlanViewMode(value: string): value is PlanViewMode {

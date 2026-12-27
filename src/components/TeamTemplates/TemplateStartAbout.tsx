@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { t, tp } from "../../i18n";
 import type { ProviderDescriptor } from "../../lib/types";
 import { TemplateAboutDialog } from "./TemplateAboutDialog";
 import { TemplateAsks } from "./TemplateAsks";
@@ -21,10 +22,12 @@ export function TemplateStartAbout({ choice, preview, providers, onInstallProvid
     setPlacementOpen(true);
   };
   return <>
-    <TemplateAsks asks={(preview.asks ?? []).filter((ask) => ask.kind === "secret")} secrets={{ bindings: choice.secrets, vault: choice.vault, onBind: choice.setSecret, onAddSecret: () => choice.openSettings("secrets") }} title="Secrets" />
+    <TemplateAsks asks={(preview.asks ?? []).filter((ask) => ask.kind === "secret")} secrets={{ bindings: choice.secrets, vault: choice.vault, onBind: choice.setSecret, onAddSecret: () => choice.openSettings("secrets") }} title={t("Secrets")} />
     <TemplateWhereIssues choice={choice} preview={preview} providers={providers} onInstallProvider={onInstallProvider} onRunElsewhere={revealPlacement} />
     <button type="button" className="self-start text-[12px] text-[var(--ct-muted-fg)] hover:text-[var(--ct-fg)]" onClick={() => setAboutOpen(true)}>
-      About this team{workers > 0 ? ` · ${workers} ${workers === 1 ? "worker" : "workers"}` : ""}
+      {workers > 0
+        ? t("About this team · {workers}", { workers: tp("{count} worker", "{count} workers", workers) })
+        : t("About this team")}
     </button>
     <TemplateWhere choice={choice} preview={preview} open={placementOpen} onOpen={revealPlacement} showLink={choice.remotePeer !== null || !(preview.where_needed?.needs.length)} />
     {aboutOpen && <TemplateAboutDialog choice={choice} preview={preview} providers={providers} onClose={() => setAboutOpen(false)} />}

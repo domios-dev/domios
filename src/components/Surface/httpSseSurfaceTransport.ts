@@ -18,6 +18,7 @@ import {
   type StreamOutcome,
 } from "./surfaceHttpProtocol";
 import type { Disconnect, StreamHandlers, SurfaceNotice, SurfaceStreamTransport } from "./surfaceStreamTransport";
+import { t } from "../../i18n";
 
 export type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
 export type RetrySignal = (onSignal: () => void) => () => void;
@@ -160,7 +161,7 @@ class StreamSession {
         },
         onEnd: (end) => resolve(end.reason === "http"
           ? streamOutcomeForStatus(end.status ?? 500, errorMessage(end.error ?? "stream refused"))
-          : { kind: "dropped", delivered, message: "the stream ended" }),
+          : { kind: "dropped", delivered, message: t("the stream ended") }),
       });
     });
   }
@@ -177,13 +178,13 @@ class StreamSession {
         signal: controller.signal,
       });
       if (!response.ok) return streamOutcomeForStatus(response.status, await response.text().catch(() => ""));
-      if (!response.body) return { kind: "dropped", delivered: false, message: "the stream has no body" };
+      if (!response.body) return { kind: "dropped", delivered: false, message: t("the stream has no body") };
       const opened = streamOpened(this.reconnect);
       this.reconnect = opened.state;
       if (!this.closed) this.handlers.open();
       this.notify(opened.notice);
       const delivered = await readStream(response.body, this.handlers, () => this.closed);
-      return { kind: "dropped", delivered, message: "the stream ended" };
+      return { kind: "dropped", delivered, message: t("the stream ended") };
     } catch (error) {
       return { kind: "dropped", delivered: false, message: errorMessage(error) };
     } finally {

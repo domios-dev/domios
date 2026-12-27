@@ -1,3 +1,4 @@
+import { msg } from "../../i18n";
 
 export type PlanLifecycleKind = import("../../../gen/PlanLifecycleKind").PlanLifecycleKind;
 export type PlanPauseRole = import("../../../gen/PlanPauseRole").PlanPauseRole;
@@ -18,14 +19,14 @@ export type PlanLifecyclePreviewLoader = (
 export type PlanLifecycleConfirm = (planId: string, kind: PlanLifecycleKind) => Promise<void>;
 
 export const PLAN_PAUSE_ROLE_LABEL: Record<PlanPauseRole, string> = {
-  orchestrator: "Orchestrator",
-  planner: "Planner",
-  worker: "Worker",
+  orchestrator: msg("Orchestrator"),
+  planner: msg("Planner"),
+  worker: msg("Worker"),
 };
 
 export const PLAN_PAUSE_EFFECT_LABEL: Record<PlanPauseEffect, string> = {
-  plan_reminders: "Plan reminders",
-  heartbeat_nudges: "Heartbeat nudges",
-  system_notifications: "Plan notices",
-  team_schedules: "Team schedules",
+  plan_reminders: msg("Plan reminders"),
+  heartbeat_nudges: msg("Heartbeat nudges"),
+  system_notifications: msg("Plan notices"),
+  team_schedules: msg("Team schedules"),
 };

@@ -12,7 +12,11 @@ fn window(name: &str, reset: Option<u64>) -> RuntimeRateLimit {
         window: name.into(),
         used_percent: 42.0,
         resets_at: reset,
-        window_minutes: Some(300),
+        window_minutes: match name {
+            "primary" => Some(300),
+            "secondary" => Some(10_080),
+            _ => None,
+        },
     }
 }
 
@@ -107,4 +111,52 @@ fn many_model_limits_leave_room_for_the_account_windows() {
         300,
     );
     assert_eq!(held.value.len(), 8);
+}
+
+#[test]
+fn live_merge_replaces_same_length_class_when_weekly_moves_between_slots() {
+    let old_primary_weekly = RuntimeRateLimit {
+        window: "primary".into(),
+        used_percent: 10.0,
+        resets_at: Some(900),
+        window_minutes: Some(10_080),
+    };
+    let new_secondary_weekly = RuntimeRateLimit {
+        window: "secondary".into(),
+        used_percent: 14.0,
+        resets_at: Some(1000),
+        window_minutes: Some(10_080),
+    };
+    let first = merge(None, vec![old_primary_weekly], 100);
+    let updated = merge(Some(first), vec![new_secondary_weekly], 200);
+    assert_eq!(updated.value.len(), 1);
+    assert_eq!(updated.value[0].window, "secondary");
+    assert_eq!(updated.value[0].used_percent, 14.0);
+    let refs: Vec<&RuntimeRateLimit> = updated.value.iter().collect();
+    let (session, weekly) = select_session_and_weekly(&refs);
+    assert!(session.is_none());
+    assert_eq!(weekly.map(|w| w.used_percent), Some(14.0));
+}
+
+#[test]
+fn live_merge_keeps_both_for_single_window_session_then_weekly_events() {
+    let session_only = RuntimeRateLimit {
+        window: "primary".into(),
+        used_percent: 22.0,
+        resets_at: Some(500),
+        window_minutes: Some(300),
+    };
+    let weekly_only = RuntimeRateLimit {
+        window: "secondary".into(),
+        used_percent: 48.0,
+        resets_at: Some(900),
+        window_minutes: Some(10_080),
+    };
+    let first = merge(None, vec![session_only], 100);
+    let both = merge(Some(first), vec![weekly_only], 200);
+    assert_eq!(both.value.len(), 2);
+    let refs: Vec<&RuntimeRateLimit> = both.value.iter().collect();
+    let (session, weekly) = select_session_and_weekly(&refs);
+    assert_eq!(session.map(|w| w.used_percent), Some(22.0));
+    assert_eq!(weekly.map(|w| w.used_percent), Some(48.0));
 }

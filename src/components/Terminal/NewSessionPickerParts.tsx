@@ -4,6 +4,7 @@ import type { NewSessionMode } from "../../lib/newSessionChoice";
 import { useShellProfiles } from "../../hooks/useShellProfiles";
 import { DropdownSelect, type DropdownSelectOption } from "../shared/DropdownMenu";
 import { Button } from "../shared/Button";
+import { t } from "../../i18n";
 
 interface ModeCardProps {
   selected: boolean;
@@ -39,7 +40,7 @@ export function ModeCards({
   mode,
   allowedModes,
   onSelect,
-  teamDescription = "Agents that work together",
+  teamDescription = t("Agents that work together"),
 }: {
   mode: NewSessionMode;
   allowedModes: readonly NewSessionMode[];
@@ -51,8 +52,8 @@ export function ModeCards({
     <div className="picker-mode-cards">
       <ModeCard
         selected={mode === "single"}
-        label="Single agent"
-        description="One chat, one agent"
+        label={t("Single agent")}
+        description={t("One chat, one agent")}
         onSelect={() => onSelect("single")}
         data-testid="picker-mode-single"
         glyphs={
@@ -63,7 +64,7 @@ export function ModeCards({
       />
       {allowedModes.includes("pair") && <ModeCard
         selected={mode === "pair"}
-        label="Team"
+        label={t("Team")}
         description={teamDescription}
         onSelect={() => onSelect("pair")}
         data-testid="picker-mode-orchestration"
@@ -75,8 +76,8 @@ export function ModeCards({
       />}
       {allowedModes.includes("terminal") && <ModeCard
         selected={mode === "terminal"}
-        label="Terminal"
-        description="Bare shell, start any tool"
+        label={t("Terminal")}
+        description={t("Bare shell, start any tool")}
         onSelect={() => onSelect("terminal")}
         data-testid="picker-mode-terminal"
         glyphs={
@@ -103,7 +104,7 @@ export function TerminalModePanel({
   const { profiles: rawProfiles, loading, error, refresh } = useShellProfiles(peerId);
   const profiles = Array.isArray(rawProfiles) ? rawProfiles : [];
   const options: DropdownSelectOption[] = [
-    { value: "", label: "Default shell" },
+    { value: "", label: t("Default shell") },
     ...profiles.map((profile) => ({ value: profile.id, label: profile.name })),
   ];
   return (
@@ -120,11 +121,11 @@ export function TerminalModePanel({
             disabled={disabled || loading}
             onClick={() => { void refresh(); }}
           >
-            {error ? "Retry shell detection" : "Refresh shells"}
+            {error ? t("Retry shell detection") : t("Refresh shells")}
           </Button>
         </div>
         <DropdownSelect
-          aria-label="Shell profile"
+          aria-label={t("Shell profile")}
           data-testid="picker-shell-profile"
           disabled={disabled}
           options={options}

@@ -93,7 +93,7 @@ describe("cloudStorageModel", () => {
     expect(coldRow.diskFullLocal).toBe(false);
     expect(coldRow.canUpgradeVolume).toBe(false);
     expect(coldRow.retentionDeadlineLabel).toBe("Timed purge");
-    expect(coldRow.residualSnapshotNotice).toContain("2 provider snapshot(s)");
+    expect(coldRow.residualSnapshotNotice).toContain("2 provider snapshots");
   });
 
   it("requires explicit owner confirmation and grow-only bounds for volume upgrades", () => {

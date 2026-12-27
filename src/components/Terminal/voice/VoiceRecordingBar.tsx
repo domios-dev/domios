@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronLeft } from "lucide-react";
+import { t } from "../../../i18n";
 
 function formatPrecise(ms: number): string {
   const totalCenti = Math.floor(ms / 10);
@@ -32,8 +33,8 @@ export function VoiceRecordingBar({
 
   useEffect(() => {
     startRef.current = performance.now();
-    const t = window.setInterval(() => setMs(performance.now() - startRef.current), 50);
-    return () => window.clearInterval(t);
+    const timer = window.setInterval(() => setMs(performance.now() - startRef.current), 50);
+    return () => window.clearInterval(timer);
   }, []);
 
   return (
@@ -43,7 +44,7 @@ export function VoiceRecordingBar({
       } flex w-full items-center gap-2`}
     >
       <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">
-        {mode === "locked" ? "Recording locked" : "Recording voice note"}
+        {mode === "locked" ? t("Recording locked") : t("Recording voice note")}
       </span>
       <span
         className="ct-voice-rec-dot h-2.5 w-2.5 shrink-0 rounded-full"
@@ -106,7 +107,7 @@ export function VoiceRecordingBar({
           }`}
         >
           <ChevronLeft size={14} />
-          <span>{armed ? "Release to cancel" : "Slide to cancel"}</span>
+          <span>{armed ? t("Release to cancel") : t("Slide to cancel")}</span>
         </div>
       ) : (
         <button

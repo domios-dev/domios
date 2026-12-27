@@ -1,19 +1,20 @@
+import { msg } from "../../i18n";
 import { invoke } from "../../lib/bridge";
 import type { ProviderDescriptor, Tab } from "../../lib/types";
 import { reattachTabChat } from "./chatReattach";
 
 export const TAB_SESSION_LABELS = {
-  reconnect: "Reconnect",
-  reconnecting: "Reconnecting…",
-  restart: "Restart",
-  sleep: "Sleep",
-  compact: "Compact",
-  restarting: "Restarting…",
-  stop: "Stop agent",
-  copy: "Copy session ID",
-  autoConfirm: "Auto-confirm",
+  reconnect: msg("Reconnect"),
+  reconnecting: msg("Reconnecting…"),
+  restart: msg("Restart"),
+  sleep: msg("Sleep"),
+  compact: msg("Compact"),
+  restarting: msg("Restarting…"),
+  stop: msg("Stop agent"),
+  copy: msg("Copy session ID"),
+  autoConfirm: msg("Auto-confirm"),
   autoConfirmHint:
-    "Answers Yes once to tool permission prompts the harness recognizes. Questions, trust dialogs and anything unrecognized stay for you.",
+    msg("Answers Yes once to tool permission prompts the harness recognizes. Questions, trust dialogs and anything unrecognized stay for you."),
 } as const;
 
 /** The tab's persisted opt-in, or `null` when its provider cannot recognize permission prompts. */

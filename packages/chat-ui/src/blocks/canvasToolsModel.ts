@@ -1,4 +1,4 @@
-import type { DsCanvasEdit } from "@codeterm/chat-core";
+import { t, tp, type DsCanvasEdit } from "@codeterm/chat-core";
 import type { ViewportBox } from "@codeterm/canvas-camera";
 import type { PlacedCanvasItem } from "./canvasBlockModel";
 
@@ -45,13 +45,13 @@ export function canvasToolTooltips(mac: boolean = isMacPlatform()): CanvasToolTo
   const mod = mac ? "⌘" : "Ctrl+";
   const shift = mac ? "⇧" : "Shift+";
   return {
-    select: "Select · V",
-    hand: "Hand · H, or hold Space",
-    note: "Add note · N",
-    zoomOut: `Zoom out · ${mod}−`,
-    zoomReset: `Reset to 100% · ${shift}0`,
-    zoomIn: `Zoom in · ${mod}=`,
-    fit: `Fit all · ${shift}1`,
+    select: t("Select · V"),
+    hand: t("Hand · H, or hold Space"),
+    note: t("Add note · N"),
+    zoomOut: t("Zoom out · {mod}−", { mod }),
+    zoomReset: t("Reset to 100% · {shift}0", { shift }),
+    zoomIn: t("Zoom in · {mod}=", { mod }),
+    fit: t("Fit all · {shift}1", { shift }),
   };
 }
 
@@ -143,7 +143,7 @@ export function selectionUnionBox(items: readonly PlacedCanvasItem[], selectedId
 
 export function selectionLiveMessage(count: number): string {
   if (count <= 0) return "";
-  return count === 1 ? "1 item selected" : `${count} items selected`;
+  return tp("{count} item selected", "{count} items selected", count, { count });
 }
 
 export interface OwnerFrameUndoStep {

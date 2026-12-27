@@ -18,6 +18,7 @@ import {
   normalizeWorkspaceInitials,
   persistWorkspaceInitials,
 } from "./workspaceCardMetadata";
+import { t } from "../../i18n";
 
 interface WorkspaceCardGridProps {
   workspaces: Workspace[];
@@ -93,7 +94,7 @@ export function WorkspaceCardGrid({ workspaces, selectedWorkspaceId, statuses, w
   const setExpanded = onExpandedChange ?? setInternalExpanded;
   const machineIdentity = useMeshMachineIdentity(machinePeerId, showMachineHeader);
   const resolvedMachineName = machinePeerId
-    ? cleanMachineName(machineName, machinePeerId) ?? "Machine"
+    ? cleanMachineName(machineName, machinePeerId) ?? t("Machine")
     : cleanMachineName(machineName) ?? localInstanceLabel();
   const status = machinePeerId ? machineStatus : "online";
   const allIds = workspaces.map((workspace) => workspace.id);
@@ -204,7 +205,7 @@ export function WorkspaceCardGrid({ workspaces, selectedWorkspaceId, statuses, w
                   <button
                     type="button"
                     className="sidebar-workspace-card-select"
-                    aria-label={`Select workspace ${workspace.name}`}
+                    aria-label={t("Select workspace {name}", { name: workspace.name })}
                     aria-pressed={selected}
                     aria-current={selected ? "true" : undefined}
                     title={workspace.name}
@@ -220,7 +221,7 @@ export function WorkspaceCardGrid({ workspaces, selectedWorkspaceId, statuses, w
                     <button
                       type="button"
                       className="sidebar-workspace-card-edit"
-                      aria-label={`Edit initials for ${workspace.name}`}
+                      aria-label={t("Edit initials for {name}", { name: workspace.name })}
                       title="Edit initials"
                       onPointerDown={(event) => event.stopPropagation()}
                       onClick={(event) => beginEditing(workspace, event.currentTarget)}
@@ -229,7 +230,7 @@ export function WorkspaceCardGrid({ workspaces, selectedWorkspaceId, statuses, w
                     </button>
                   )}
                   {workingByWorkspace[workspace.id] && (
-                    <span className="sidebar-workspace-card-working" role="status" aria-label={`${workspace.name} has working tabs`}>
+                    <span className="sidebar-workspace-card-working" role="status" aria-label={t("{name} has working tabs", { name: workspace.name })}>
                       <ActivityDots size="micro" tone="on-accent" variant="workspace-badge" active />
                     </span>
                   )}
@@ -242,7 +243,7 @@ export function WorkspaceCardGrid({ workspaces, selectedWorkspaceId, statuses, w
               type="button"
               data-testid="workspace-card-more"
               className="sidebar-workspace-card-create sidebar-workspace-card-more"
-              aria-label={`Show all workspaces, ${hidden} more`}
+              aria-label={t("Show all workspaces, {count} more", { count: hidden })}
               aria-expanded={false}
               title="Show all workspaces"
               onClick={() => setExpanded(true)}
@@ -255,8 +256,8 @@ export function WorkspaceCardGrid({ workspaces, selectedWorkspaceId, statuses, w
               data-testid="workspace-card-create"
               className="sidebar-workspace-card-create"
               disabled={createDisabled}
-              aria-label={createDisabled && createDisabledReason ? `Create workspace (${createDisabledReason})` : "Create workspace"}
-              title={createDisabled && createDisabledReason ? `Create workspace unavailable: ${createDisabledReason}` : "New workspace"}
+              aria-label={createDisabled && createDisabledReason ? t("Create workspace ({reason})", { reason: createDisabledReason }) : t("Create workspace")}
+              title={createDisabled && createDisabledReason ? t("Create workspace unavailable: {reason}", { reason: createDisabledReason }) : t("New workspace")}
               onClick={createDisabled ? undefined : onCreate}
             >
               <Plus size={17} strokeWidth={1.5} />
@@ -313,7 +314,7 @@ export function WorkspaceCardGrid({ workspaces, selectedWorkspaceId, statuses, w
           className="flex items-center gap-1.5 px-2 pb-1 text-xs text-[var(--ct-muted-fg)]"
         >
           <ActivityDots size="micro" active />
-          <span className="truncate">Reconnecting to {resolvedMachineName}…</span>
+          <span className="truncate">{t("Reconnecting to {machine}…", { machine: resolvedMachineName })}</span>
         </div>
       )}
       {isGroupExpanded && grid}
@@ -322,15 +323,15 @@ export function WorkspaceCardGrid({ workspaces, selectedWorkspaceId, statuses, w
       <div
         ref={editorRef}
         role="dialog"
-        aria-label={`Edit ${editingWorkspace.name} workspace card`}
+        aria-label={t("Edit {name} workspace card", { name: editingWorkspace.name })}
         className="sidebar-workspace-card-popover ct-float"
         style={{ left: editorPosition.left, top: editorPosition.top }}
       >
         <label className="sidebar-workspace-card-popover-label">
-          Initials
+          <span>Initials</span>
           <input
             autoFocus
-            aria-label={`Initials for ${editingWorkspace.name}`}
+            aria-label={t("Initials for {name}", { name: editingWorkspace.name })}
             className="sidebar-workspace-card-popover-input"
             value={draft}
             maxLength={2}

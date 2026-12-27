@@ -16,6 +16,7 @@ import { supportsPluginBubble } from "../../lib/pluginBubbleModel";
 import { watchRepository, type RepoWatchState } from "../../lib/repoWatch";
 
 import { usePluginTabMenu } from "../../lib/pluginTabMenu";
+import { t } from "../../i18n";
 
 interface BubblePlugin {
   id: string;
@@ -149,10 +150,10 @@ export function PluginBubbles({
         const base = b.tooltip || p.display_name || p.id;
         const c = TONE[b.tone ?? "default"];
         const tooltip = watchReason
-          ? `${base} — repository watch unavailable (${watchReason})`
+          ? t("{base} — repository watch unavailable ({watchReason})", { base, watchReason })
           : watchState === "watching"
             ? base
-            : `${base} — repository watch ${watchState}`;
+            : t("{base} — repository watch {watchState}", { base, watchState });
         return (
           <button
             key={p.id}

@@ -6,6 +6,7 @@ import { invoke } from "../../lib/bridge";
 import { useConfig } from "../../hooks/useConfig";
 import { webRequestContext, assertWebRequestContext } from "../../lib/webApi";
 import { AnchoredPopover } from "../shared/AnchoredPopover";
+import { t, tp } from "../../i18n";
 
 type Presence = "online" | "offline";
 
@@ -54,10 +55,12 @@ export function MeshPresenceTray() {
         : { background: "var(--ct-muted, #888)", opacity: 0.4 };
 
   const title = state === "online"
-    ? `Mesh: online — peers see this machine${connecting > 0 ? `; ${connecting} peer${connecting === 1 ? "" : "s"} connecting` : ""}`
+    ? (connecting > 0
+      ? tp("Mesh: online — peers see this machine; {count} peer connecting", "Mesh: online — peers see this machine; {count} peers connecting", connecting)
+      : t("Mesh: online — peers see this machine"))
     : state === "offline"
-      ? "Mesh: offline — invisible to peers, Tailscale untouched"
-      : "Mesh status…";
+      ? t("Mesh: offline — invisible to peers, Tailscale untouched")
+      : t("Mesh status…");
 
   return (
     <>
@@ -79,17 +82,17 @@ export function MeshPresenceTray() {
           className="ct-portal-menu ct-menu w-[220px]"
         >
           <div className="ct-menu-caption">Mesh presence</div>
-          {connecting > 0 && <div role="status" className="px-3 py-2"><BusyState inline label={`${connecting} peer${connecting === 1 ? "" : "s"} connecting`} phase="work" /></div>}
+          {connecting > 0 && <div role="status" className="px-3 py-2"><BusyState inline label={tp("{count} peer connecting", "{count} peers connecting", connecting)} phase="work" /></div>}
           <PresenceItem
-            label="Online"
-            sub="Visible to peers"
+            label={t("Online")}
+            sub={t("Visible to peers")}
             active={state === "online"}
             dotStyle={{ background: "var(--ct-green)", boxShadow: "0 0 6px color-mix(in srgb, var(--ct-green) 55%, transparent)" }}
             onClick={() => choose("online")}
           />
           <PresenceItem
-            label="Offline"
-            sub="Invisible — peers won't see this machine"
+            label={t("Offline")}
+            sub={t("Invisible — peers won't see this machine")}
             active={state === "offline"}
             dotStyle={{ background: "transparent", border: "1.5px solid var(--ct-muted, #888)" }}
             onClick={() => choose("offline")}

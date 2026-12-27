@@ -2,19 +2,21 @@ import type {
   ChatOrigin,
   NormalizedChatMessage as ChatMessage,
 } from "@codeterm/chat-core";
-import { automationOrigin, shortTabRef } from "@codeterm/chat-core";
+import { automationOrigin, shortTabRef, msg } from "@codeterm/chat-core";
+import { t } from "@codeterm/chat-core";
 type StructuredInboundKind = NonNullable<ChatMessage["inboundKind"]>;
 
 export const INBOUND_KIND_LABELS: Record<StructuredInboundKind, string> = {
-  tab: "tab",
-  report: "report",
-  reminder: "reminder",
-  system: "system",
-  mesh: "mesh",
+  tab: msg("tab"),
+  report: msg("report"),
+  reminder: msg("reminder"),
+  system: msg("system"),
+  mesh: msg("mesh"),
+  // i18n-ignore: proper messaging service brand name
   telegram: "telegram",
-  pebble: "pebble",
-  plugin: "plugin",
-  app: "app",
+  pebble: msg("pebble"),
+  plugin: msg("plugin"),
+  app: msg("app"),
 };
 
 export interface StructuredInbound {
@@ -59,7 +61,7 @@ export function structuredInboundFromMessage(message: ChatMessage): StructuredIn
     return { kind: "pebble", origin: { kind: "pebble" } };
   }
   if (message.inboundKind === "app") {
-    const title = fromLabel || "App";
+    const title = fromLabel || t("App");
     return {
       kind: "app",
       origin: {

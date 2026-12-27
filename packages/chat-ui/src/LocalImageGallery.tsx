@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { attachmentPathName, type LocalArtifactDirective } from "@codeterm/chat-core";
+import { attachmentPathName, t, tp, type LocalArtifactDirective } from "@codeterm/chat-core";
 import { ImageFullscreen } from "./ImageFullscreen";
 import { localArtifactOpeningAvailable, type LocalPreviewFile } from "./localArtifactLoader";
 import { useLocalArtifactTabId } from "./LocalArtifactScope";
@@ -22,12 +22,12 @@ export function LocalImageGallery({ directive, fullscreenRequest = 0, bare = fal
     <section
       ref={anchor}
       data-testid="chat-ds-image"
-      aria-label={single ? `image preview: ${attachmentPathName(directive.path)}` : "Image gallery preview"}
+      aria-label={single ? t("image preview: {name}", { name: attachmentPathName(directive.path) }) : t("Image gallery preview")}
       className={bare ? "" : "my-2"}
     >
       {omitted > 0 && (
         <p role="alert" className="mb-1.5 text-[11px]" style={{ color: "var(--ct-muted-fg)" }}>
-          Showing the first 32 images. {omitted} additional images were omitted.
+          {tp("Showing the first 32 images. {count} additional image was omitted.", "Showing the first 32 images. {count} additional images were omitted.", omitted)}
         </p>
       )}
       <div className="flex flex-wrap items-start gap-2">

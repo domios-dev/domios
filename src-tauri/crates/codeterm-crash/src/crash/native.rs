@@ -85,7 +85,11 @@ fn write_minidump(ctx: &crash_handler::CrashContext, path: &std::path::Path) -> 
         task: ctx.task,
         thread: ctx.thread,
         handler_thread: ctx.handler_thread,
-        exception: ctx.exception,
+        exception: ctx.exception.map(|e| crash_context::ExceptionInfo {
+            kind: e.kind,
+            code: e.code,
+            subcode: e.subcode,
+        }),
     };
     MinidumpWriter::with_crash_context(owned)
         .dump(&mut file)
@@ -101,7 +105,8 @@ fn write_minidump(ctx: &crash_handler::CrashContext, path: &std::path::Path) -> 
     // `dump_local_context` captures the handler's own thread and zeroes the exception
     // record, so the faulting context has to be threaded through explicitly.
     let crash_context = crash_context::CrashContext {
-        exception_pointers: ctx.exception_pointers,
+        // Both crash-context 0.6 and 0.8 bind the Win32 #[repr(C)] EXCEPTION_POINTERS layout.
+        exception_pointers: ctx.exception_pointers.cast(),
         exception_code: ctx.exception_code,
         process_id: ctx.process_id,
         thread_id: ctx.thread_id,

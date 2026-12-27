@@ -176,6 +176,16 @@ describe("each client keeps its own selection", () => {
     expect(b.selection()).toEqual(before);
   });
 
+  it("a tab listed under another workspace opens in the workspace that holds it", async () => {
+    const daemon = createDaemon({ chatty: false });
+    const { a } = await mountClients(daemon);
+
+    await act(async () => { a.actions().setActiveTab("ws-a", "b1"); });
+    await settle();
+
+    expect(a.selection()).toEqual(["ws-b", "b1", "b1"]);
+  });
+
   it("a focus request highlights its tab in every client and moves none, even when replayed late", async () => {
     const daemon = createDaemon({ chatty: false });
     const { a, b } = await mountClients(daemon);

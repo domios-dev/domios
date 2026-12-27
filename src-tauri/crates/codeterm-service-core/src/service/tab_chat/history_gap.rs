@@ -79,7 +79,9 @@ pub fn bounded(
 }
 
 enum Owner {
-    Current,
+    Current {
+        cwd: String,
+    },
     Archived {
         provider: String,
         cwd: String,
@@ -130,8 +132,12 @@ fn owner(
                 .visit
                 .as_ref()
                 .ok_or("History visit has no provenance")?;
-            if tab.agent_type.as_deref() != Some(archive.provider.as_str())
-                || tab.agent_session_id.as_deref() != Some(session)
+            let (effective_provider, effective_session) =
+                super::snapshot_source::effective_tab_provider_session(tab)
+                    .map(|(provider, session)| (Some(provider), Some(session)))
+                    .unwrap_or((None, None));
+            if effective_provider.as_deref() != Some(archive.provider.as_str())
+                || effective_session.as_deref() != Some(session)
                 || tab.cwd.as_deref().unwrap_or_default() != archive.cwd.as_str()
                 || tab
                     .restorable_launch
@@ -177,7 +183,12 @@ fn owner(
     } = &tab.backing
     {
         if source == ChatHistorySource::ChatBackend && current == session_id {
-            return Ok((Owner::Current, plugin_id.clone()));
+            return Ok((
+                Owner::Current {
+                    cwd: tab.cwd.clone().unwrap_or_default(),
+                },
+                plugin_id.clone(),
+            ));
         }
     }
     let transport = match source {
@@ -216,7 +227,8 @@ pub fn page(
     before_offset: u64,
 ) -> Result<Vec<ChatMsg>, String> {
     let (owner, provider_id) = owner(svc, tab_id, source, session_id)?;
-    let current_log = matches!(owner, Owner::Current) && source == ChatHistorySource::ChatBackend;
+    let current_log =
+        matches!(owner, Owner::Current { .. }) && source == ChatHistorySource::ChatBackend;
     let mut rows = page_for_owner(svc, owner, provider_id, source, session_id, before_offset)?;
     if current_log {
         let pages = svc.chatbackend_pages_history(tab_id, session_id);
@@ -311,6 +323,36 @@ fn page_scoped(
                     Some(before_offset),
                 )?;
                 (start, messages)
+            } else if let Owner::Current { cwd } = &owner {
+                if svc
+                    .agent_registry
+                    .with_provider(&provider_id, |provider| {
+                        provider
+                            .agent_runtime()
+                            .is_some_and(|capability| capability.stored_history)
+                    })
+                    .unwrap_or(false)
+                {
+                    let (messages, start, _) = super::runtime_stored::visit_window(
+                        svc,
+                        &provider_id,
+                        cwd,
+                        native_session,
+                        Some(before_offset),
+                    )?;
+                    (start, messages)
+                } else {
+                    let path =
+                        super::chatbackend_history::session_path(&provider_id, native_session);
+                    let window = super::chatbackend_history::read_window(
+                        &path,
+                        before_offset,
+                        super::chatbackend_history::PAGE_BYTES,
+                    )
+                    .map_err(|error| error.to_string())?
+                    .keep_last(super::snapshot_rows::SNAPSHOT_ROW_LIMIT);
+                    (window.start_offset, window.messages)
+                }
             } else {
                 let path = super::chatbackend_history::session_path(&provider_id, native_session);
                 let window = super::chatbackend_history::read_window(
@@ -332,7 +374,9 @@ fn page_scoped(
                 Owner::Visit(archive) | Owner::CurrentVisit(archive, _) => {
                     (&archive.provider, &archive.cwd)
                 }
-                Owner::Current => return Err("Provider sessions page through chat backfill".into()),
+                Owner::Current { .. } => {
+                    return Err("Provider sessions page through chat backfill".into())
+                }
             };
             let path = svc
                 .agent_registry

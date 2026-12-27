@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { AnalyticsGroupBy } from "@codeterm/plugin-sdk";
+import { t } from "@codeterm/chat-core";
 import { BoardPanel, BoardPanelSection } from "../../../../src/components/Canvas/missionControl/BoardPanel";
 import { DeferredLoader } from "../../../../packages/chat-ui/src/DeferredLoader";
 import { closeView } from "./bridge";
@@ -69,12 +70,12 @@ export function Dashboard() {
 
   const retry = (
     <button type="button" className="mc-board-chip" onClick={data.refresh}>
-      Try again
+      {t("Try again")}
     </button>
   );
   const clear = (
     <button type="button" data-testid="analytics-clear-filters" className="mc-board-more" onClick={() => setFilters(NO_FILTERS)}>
-      Clear filters
+      {t("Clear filters")}
     </button>
   );
   const allowance = snapshot && <AllowanceCard snapshot={snapshot} catalog={data.catalog} filters={filters} />;
@@ -115,7 +116,7 @@ export function Dashboard() {
       ) : (
         <>
           {view.kind === "loading" && (
-            <DeferredLoader state="present" role="status" aria-label="Loading analytics" className="analytics-loading">
+            <DeferredLoader state="present" role="status" aria-label={t("Loading analytics")} className="analytics-loading">
               <div className="analytics-skeleton" />
               <div className="analytics-skeleton" />
               <div className="analytics-skeleton analytics-skeleton-tall" />
@@ -123,21 +124,21 @@ export function Dashboard() {
           )}
 
           {view.kind === "host_unavailable" && (
-            <Banner testId="analytics-host-unavailable" tone="error" title="Analytics didn't answer" action={retry}>
-              The host couldn't read this machine's analytics. Figures are hidden rather than shown as zero.
+            <Banner testId="analytics-host-unavailable" tone="error" title={t("Analytics didn't answer")} action={retry}>
+              {t("The host couldn't read this machine's analytics. Figures are hidden rather than shown as zero.")}
             </Banner>
           )}
 
           {view.kind === "refused" && (
-            <Banner testId="analytics-refused" tone="error" title="This query was refused" action={filterCount > 0 ? clear : retry}>
+            <Banner testId="analytics-refused" tone="error" title={t("This query was refused")} action={filterCount > 0 ? clear : retry}>
               {view.message}
             </Banner>
           )}
 
           {view.kind === "ledger_unavailable" && (
             <>
-              <Banner testId="analytics-ledger-unavailable" tone="error" title="Can't read the KPI ledger" action={retry}>
-                {view.reason ?? "The host gave no reason"}. Figures are hidden rather than shown as zero.
+              <Banner testId="analytics-ledger-unavailable" tone="error" title={t("Can't read the KPI ledger")} action={retry}>
+                {t("{reason}. Figures are hidden rather than shown as zero.", { reason: view.reason ?? t("The host gave no reason") })}
               </Banner>
               <TotalsTiles snapshot={view.snapshot} unavailable />
               {allowance}
@@ -146,10 +147,10 @@ export function Dashboard() {
 
           {view.kind === "nothing_recorded" && (
             <>
-              <BoardPanel testId="analytics-nothing-recorded" title="Nothing recorded yet">
+              <BoardPanel testId="analytics-nothing-recorded" title={t("Nothing recorded yet")}>
                 <BoardPanelSection>
                   <p className="mc-board-note">
-                    No turns are recorded on this machine yet. Recording is on; totals start with the first agent turn that reports token counts.
+                    {t("No turns are recorded on this machine yet. Recording is on; totals start with the first agent turn that reports token counts.")}
                   </p>
                 </BoardPanelSection>
               </BoardPanel>
@@ -159,9 +160,9 @@ export function Dashboard() {
 
           {view.kind === "no_match" && (
             <>
-              <BoardPanel testId="analytics-no-match" title="No matches">
+              <BoardPanel testId="analytics-no-match" title={t("No matches")}>
                 <BoardPanelSection>
-                  <p className="mc-board-note">No turns match these filters in this range, and recording is on. Widen the range or clear the filters.</p>
+                  <p className="mc-board-note">{t("No turns match these filters in this range, and recording is on. Widen the range or clear the filters.")}</p>
                   {clear}
                 </BoardPanelSection>
               </BoardPanel>
@@ -172,15 +173,16 @@ export function Dashboard() {
           {view.kind === "data" && (
             <>
               {view.recordingOff && (
-                <Banner testId="analytics-recording-off" tone="warn" title="Recording is off">
-                  Turns and tabs aren't recorded while {view.snapshot.recording.enable_setting ?? "KPI recording"} is off, so every bucket reads
-                  as not recorded. Turn it on in Settings.
+                <Banner testId="analytics-recording-off" tone="warn" title={t("Recording is off")}>
+                  {t("Turns and tabs aren't recorded while {setting} is off, so every bucket reads as not recorded. Turn it on in Settings.", {
+                    setting: view.snapshot.recording.enable_setting ?? t("KPI recording"),
+                  })}
                 </Banner>
               )}
               <TotalsTiles snapshot={view.snapshot} unavailable={false} />
               {view.snapshot.money.state === "not_recorded" && (
                 <p className="mc-board-note">
-                  <b>Tokens, not money.</b> Domios records token counts per turn and applies no prices.
+                  <b>{t("Tokens, not money.")}</b> {t("Domios records token counts per turn and applies no prices.")}
                 </p>
               )}
               <ChartCard
@@ -209,7 +211,7 @@ export function Dashboard() {
       )}
 
       <p className="mc-board-caption analytics-footer">
-        Analytics adds up what was recorded. Plan decisions and events stay on each team's Board.
+        {t("Analytics adds up what was recorded. Plan decisions and events stay on each team's Board.")}
       </p>
     </main>
   );

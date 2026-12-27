@@ -10,6 +10,7 @@ import { timeAgo } from "../../lib/formatters";
 import { isAnswerUndeliverable, isAnswerUndelivered } from "../../lib/notificationAnswer";
 import { notificationLevel, notificationTone } from "../../lib/notifyLevels";
 import { Skeleton, SkeletonBlock } from "../shared/Skeleton";
+import { t } from "../../i18n";
 
 const NOTIFICATION_SKELETON_ROWS = [78, 64, 70];
 
@@ -165,7 +166,7 @@ export function NotificationPanel({
                   <>
                     <button
                       type="button"
-                      aria-label={`${expandedIds.has(notif.id) ? "Hide" : "Show"} complete message for ${notif.title}`}
+                      aria-label={expandedIds.has(notif.id) ? t("Hide complete message for {title}", { title: notif.title }) : t("Show complete message for {title}", { title: notif.title })}
                       aria-expanded={expandedIds.has(notif.id)}
                       className="mt-1 inline-flex items-center gap-1 text-[11px] text-[var(--ct-muted-fg)] hover:text-[var(--ct-fg)]"
                       onClick={(event) => {
@@ -183,14 +184,14 @@ export function NotificationPanel({
                         aria-hidden
                         className={expandedIds.has(notif.id) ? "rotate-180" : ""}
                       />
-                      {expandedIds.has(notif.id) ? "Hide message" : "Show message"}
+                      {expandedIds.has(notif.id) ? t("Hide message") : t("Show message")}
                     </button>
                     {expandedIds.has(notif.id) && (
                       <div
                         data-testid="notification-expanded-body"
                         role="region"
                         tabIndex={0}
-                        aria-label={`Message from ${notif.title}`}
+                        aria-label={t("Message from {title}", { title: notif.title })}
                         className="mt-1.5 break-words rounded border border-[var(--ct-border)] px-2 py-1.5 text-[12px] leading-5 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--ct-accent)]"
                         style={{
                           color: "var(--ct-fg)",
@@ -220,7 +221,7 @@ export function NotificationPanel({
                 )}
                 {notif.local_actions?.map((action) => <button key={action.label} type="button" className="mt-1.5 mr-2 text-xs text-[var(--ct-accent)]" onClick={(event) => { event.stopPropagation(); void action.run(); }}>{action.label}</button>)}
                 {notif.answer_pending && <div role="status">Sending answer…</div>}
-                {notif.answer_error && <InlineErrorNotice error={notif.answer_error} operation="answering this notification" blocking />}
+                {notif.answer_error && <InlineErrorNotice error={notif.answer_error} operation={t("answering this notification")} blocking />}
                 {notif.answer_unconfirmed ? (
                   <div role="status">Answer delivery unconfirmed.</div>
                 ) : notif.answer?.answered && !notif.answer_error && !notif.answer_pending ? (
@@ -229,7 +230,7 @@ export function NotificationPanel({
                       data-testid="notification-answer-undelivered"
                       className="mt-2 text-[11px] text-[var(--ct-yellow)]"
                     >
-                      Delivery unconfirmed for “{notif.answer.answered}”.
+                      {t("Delivery unconfirmed for “{answer}”.", { answer: notif.answer.answered })}
                     </div>
                   ) : (
                     <div
@@ -237,7 +238,7 @@ export function NotificationPanel({
                       className="mt-2 inline-flex items-center gap-1 text-[11px] text-[var(--ct-green)]"
                     >
                       <Check size={12} aria-hidden />
-                      <span>You answered: {notif.answer.answered}</span>
+                      <span>{t("You answered: {answer}", { answer: notif.answer.answered })}</span>
                     </div>
                   )
                 ) : notif.resolved ? (
@@ -245,7 +246,7 @@ export function NotificationPanel({
                     data-testid="notification-resolved"
                     className="mt-2 text-[11px] text-[var(--ct-muted-fg)]"
                   >
-                    {notif.condition === "provider_turn_error" || notif.condition === "provider_access_lost" || notif.condition === "agent_exited" ? "Resolved" : "Answered"}
+                    {notif.condition === "provider_turn_error" || notif.condition === "provider_access_lost" || notif.condition === "agent_exited" ? t("Resolved") : t("Answered")}
                   </div>
                 ) : notif.answer && isAnswerUndeliverable(notif.answer) ? (
                   <div
@@ -284,7 +285,7 @@ export function NotificationPanel({
               </div>
               <button
                 type="button"
-                aria-label={`Delete ${notif.title}`}
+                aria-label={t("Delete {title}", { title: notif.title })}
                 title="Delete"
                 className="mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-[var(--ct-muted)] opacity-0 hover:bg-[var(--ct-hover)] hover:text-[var(--ct-red)] group-hover:opacity-100 focus:opacity-100"
                 onClick={(event) => {

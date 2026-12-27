@@ -17,6 +17,7 @@ import {
   unavailableFailure,
   type MeshResourceActionAdapter,
 } from "./meshResourceActions";
+import { t } from "../../i18n";
 
 interface Props {
   service: Service;
@@ -90,7 +91,7 @@ export function CronDrawerSection({ service, machineName, onUpdate, actionAdapte
     setBusy(true);
     try {
       await action();
-      const message = `${label} succeeded on target machine ${target.name}.`;
+      const message = t("{label} succeeded on target machine {name}.", { label, name: target.name });
       setAnnouncement(message);
       onAnnouncement?.(message);
       onUpdate();

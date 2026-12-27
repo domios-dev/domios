@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from "react";
+import { msg, t } from "@codeterm/chat-core";
 import type * as ThreeTypes from "three";
 import { Pause, Play, X } from "lucide-react";
 import { mediaCoordinator } from "./mediaCoordinator";
@@ -11,6 +12,16 @@ export type ShadingMode = "PBR" | "Clay" | "Wire";
 
 const LIGHTING_PRESETS: readonly LightingPreset[] = ["Studio", "Bright", "Deakins"];
 const SHADING_MODES: readonly ShadingMode[] = ["PBR", "Clay", "Wire"];
+const LIGHTING_LABELS: Record<LightingPreset, string> = {
+  Studio: msg("Studio"),
+  Bright: msg("Bright"),
+  Deakins: msg("Deakins"),
+};
+const SHADING_LABELS: Record<ShadingMode, string> = {
+  PBR: msg("PBR"),
+  Clay: msg("Clay"),
+  Wire: msg("Wire"),
+};
 
 interface LightingRig {
   key: ThreeTypes.DirectionalLight;
@@ -365,7 +376,7 @@ export default function Model3dViewport({ url, clip, title, onSuspend }: Model3d
           clips = gltf.animations ?? [];
           if (clips.length > 0) {
             mixer = new THREE.AnimationMixer(loadedRoot);
-            const names = clips.map((entry, idx) => entry.name || `Clip ${idx + 1}`);
+            const names = clips.map((entry, idx) => entry.name || t("Clip {index}", { index: idx + 1 }));
             const initial = resolveDefaultClipIndex(names, clip);
             setClipNames(names);
             setActiveClip(initial);
@@ -381,13 +392,13 @@ export default function Model3dViewport({ url, clip, title, onSuspend }: Model3d
         undefined,
         (loadError: unknown) => {
           if (cancelInit || disposed) return;
-          setError(loadError instanceof Error ? loadError.message : "Failed to load 3D model.");
+          setError(loadError instanceof Error ? loadError.message : t("Failed to load 3D model."));
           setStatus("error");
         },
       );
     }).catch((initError: unknown) => {
       if (cancelInit || disposed) return;
-      setError(initError instanceof Error ? initError.message : "Failed to initialize 3D viewer.");
+      setError(initError instanceof Error ? initError.message : t("Failed to initialize 3D viewer."));
       setStatus("error");
     });
 
@@ -436,7 +447,7 @@ export default function Model3dViewport({ url, clip, title, onSuspend }: Model3d
   };
 
   return (
-    <div className="ct-media-3d__stage" data-testid="model3d-viewport" aria-label={`Interactive 3D viewer: ${title}`}>
+    <div className="ct-media-3d__stage" data-testid="model3d-viewport" aria-label={t("Interactive 3D viewer: {title}", { title })}>
       <div ref={hostRef} className="ct-media-3d__canvas-host" />
       {status === "loading" && (
         <div role="status" className="relative z-[1] rounded-full border border-[var(--ct-border)] bg-[var(--ct-surface)] px-3 py-1.5 text-xs text-[var(--ct-muted-fg)]">
@@ -462,7 +473,7 @@ export default function Model3dViewport({ url, clip, title, onSuspend }: Model3d
               aria-pressed={lighting === preset}
               onClick={() => handleLighting(preset)}
             >
-              {preset}
+              {t(LIGHTING_LABELS[preset])}
             </button>
           ))}
         </div>
@@ -475,7 +486,7 @@ export default function Model3dViewport({ url, clip, title, onSuspend }: Model3d
               aria-pressed={shading === mode}
               onClick={() => handleShading(mode)}
             >
-              {mode}
+              {t(SHADING_LABELS[mode])}
             </button>
           ))}
         </div>
@@ -494,7 +505,7 @@ export default function Model3dViewport({ url, clip, title, onSuspend }: Model3d
             <button
               type="button"
               className="ct-media-btn"
-              aria-label={animPlaying ? "Pause animation" : "Play animation"}
+              aria-label={animPlaying ? t("Pause animation") : t("Play animation")}
               aria-pressed={animPlaying}
               onClick={toggleAnim}
             >
@@ -505,7 +516,7 @@ export default function Model3dViewport({ url, clip, title, onSuspend }: Model3d
         <button
           type="button"
           className="ct-media-btn ml-auto"
-          aria-label={`Close 3D viewer for ${title}`}
+          aria-label={t("Close 3D viewer for {title}", { title })}
           onClick={handleCloseViewer}
         >
           <X size={12} aria-hidden />

@@ -1,3 +1,4 @@
+// i18n-ignore-file: programmatic Cloud API error class messages
 import { localFetch } from "../webApi";
 import type {
   CloudPackCheckoutReply,

@@ -7,6 +7,7 @@ import { uid } from "../lib/uid";
 import { AnchoredPopover } from "../components/shared/AnchoredPopover";
 import { Button } from "../components/shared/Button";
 import type { TransientChatMount, TransientChatRequest } from "../components/Terminal/transientTabChat";
+import { t } from "../i18n";
 
 export interface GuideChatTarget {
   tabId: string;
@@ -38,7 +39,9 @@ export function AskButton({ label, question }: { label: string; question: string
   const [request, setRequest] = useState<TransientChatRequest | null>(null);
   const open = context?.expandedId === id;
   const chat = context?.chat;
-  const suggestion = label.replace(/^Ask the General Agent:\s*/, "");
+  const rawSuggestion = label.replace(/^Ask the General Agent:\s*/, "");
+  const displayLabel = t(label);
+  const displaySuggestion = t(rawSuggestion);
   const mount = chat?.mount;
   const mountChat = useCallback((host: HTMLDivElement | null) => {
     mount?.(host && request ? { host, request } : null);
@@ -52,14 +55,15 @@ export function AskButton({ label, question }: { label: string; question: string
         ref={trigger}
         type="button"
         data-testid="help-ask"
-        aria-label={label}
+        aria-label={displayLabel}
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={open ? id : undefined}
         onClick={() => {
           if (!open && chat) {
             if (getCurrentTabUiMode(chat.tabId) !== "chat") setClientTabUiMode(chat.tabId, "chat");
-            setRequest({ id: uid(), prompt: composeGuideQuestion(question, suggestion, navigator.language) });
+            // Sent payload stays raw English; only the displayed label/suggestion translates.
+            setRequest({ id: uid(), prompt: composeGuideQuestion(question, rawSuggestion, navigator.language) });
           }
           context?.onToggle(id);
         }}
@@ -70,7 +74,7 @@ export function AskButton({ label, question }: { label: string; question: string
         </span>
         <span className="min-w-0 flex-1">
           <span className="block font-medium text-[var(--ct-fg)]">Ask General</span>
-          <span className="block text-xs text-[var(--ct-muted-fg)]">{suggestion}</span>
+          <span className="block text-xs text-[var(--ct-muted-fg)]">{displaySuggestion}</span>
         </span>
         <ArrowUpRight aria-hidden size={15} className="shrink-0 text-[var(--ct-muted-fg)]" />
       </button>

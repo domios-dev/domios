@@ -1,3 +1,4 @@
+import { msg } from "../../i18n";
 import { formatUntil } from "../../lib/timeLabels";
 import { invoke } from "../../lib/bridge";
 
@@ -108,11 +109,11 @@ export const QUICK_PRESETS: QuickPreset[] = [
   { label: "1h", resolve: (now) => now + 60 * 60_000 },
   { label: "3h", resolve: (now) => now + 3 * 60 * 60_000 },
   {
-    label: "Tonight",
+    label: msg("Tonight"),
     resolve: (now) => {
       const at = atHour(now, 20, 0);
       return at > now ? at : atHour(now, 20, 1);
     },
   },
-  { label: "Tomorrow", resolve: (now) => atHour(now, 9, 1) },
+  { label: msg("Tomorrow"), resolve: (now) => atHour(now, 9, 1) },
 ];

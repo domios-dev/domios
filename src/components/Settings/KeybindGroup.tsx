@@ -3,6 +3,7 @@ import { AlertCircle, X } from "lucide-react";
 import { appShortcutBinding, type AppShortcutAction, type AppShortcutBindings } from "../../lib/appShortcuts";
 import type { AppConfig } from "../../lib/types";
 import { Group, renderKbd } from "./shared";
+import { t } from "../../i18n";
 
 export interface KeybindNotice {
   tone: "warning" | "muted";
@@ -11,6 +12,7 @@ export interface KeybindNotice {
 
 export function KeybindGroup({
   title,
+  groupKey,
   bindings,
   config,
   onUpdate,
@@ -20,6 +22,7 @@ export function KeybindGroup({
   extras,
 }: {
   title: string;
+  groupKey?: string;
   bindings: [string, string][];
   config: AppConfig;
   onUpdate: (config: AppConfig) => void;
@@ -32,7 +35,7 @@ export function KeybindGroup({
   const rawBindings = config.keybindings as unknown as AppShortcutBindings;
 
   return (
-    <Group title={title}>
+    <Group title={title} groupKey={groupKey}>
       <div className="space-y-1">
         {bindings.map(([key, label]) => {
           const isRemovable = removable?.has(key) ?? false;
@@ -59,7 +62,7 @@ export function KeybindGroup({
                       data-testid="settings-keybinding-input"
                       data-keybinding-key={key}
                       autoFocus
-                      placeholder={isRemovable ? "Empty to disable" : undefined}
+                      placeholder={isRemovable ? t("Empty to disable") : undefined}
                       value={value}
                       onChange={(e) => {
                         const next = { ...config, keybindings: { ...config.keybindings, [key]: e.target.value } };
@@ -91,7 +94,7 @@ export function KeybindGroup({
                       type="button"
                       data-testid="settings-keybinding-clear"
                       data-keybinding-key={key}
-                      aria-label={`Remove ${label} shortcut`}
+                      aria-label={t("Remove {label} shortcut", { label })}
                       title="Remove shortcut"
                       onClick={() => {
                         setEditingKey(null);

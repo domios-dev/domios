@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { t } from "../../../i18n";
 import { AppWindow, Folder } from "lucide-react";
 import {
   parseAppAlreadyRunningError,
@@ -175,7 +176,7 @@ export function TeamAppsView({ teamId, workspaceId = "", onOpenApp }: TeamAppsVi
     const actions: SheetAction[] = [];
     if (selectedCard.runningInstance) {
       actions.push({
-        label: "Stop",
+        label: t("Stop"),
         testId: "team-app-sheet-stop",
         disabled: busyKey !== null,
         onClick: () => void handleStop(selectedCard),
@@ -183,7 +184,7 @@ export function TeamAppsView({ teamId, workspaceId = "", onOpenApp }: TeamAppsVi
     }
     if (selectedCard.slug && selectedCard.runningInstance) {
       actions.push({
-        label: "New instance",
+        label: t("New instance"),
         testId: "team-app-new-instance",
         disabled: busyKey !== null,
         onClick: () => void handleLaunch(selectedCard.slug!, selectedCard.key),
@@ -216,7 +217,7 @@ export function TeamAppsView({ teamId, workspaceId = "", onOpenApp }: TeamAppsVi
           )}
 
           {loading && !loaded ? (
-            <Loader variant="region" label="Loading team apps" />
+            <Loader variant="region" label={t("Loading team apps")} />
           ) : cards.length === 0 ? (
             <div data-testid="team-apps-empty" className="team-apps-empty">
               <AppWindow size={28} strokeWidth={1.5} aria-hidden="true" />
@@ -250,14 +251,14 @@ export function TeamAppsView({ teamId, workspaceId = "", onOpenApp }: TeamAppsVi
                     }}
                     meta={
                       <span className="store-meta-text" data-testid="team-app-meta">
-                        {card.bundled ? "Bundled with team" : "Saved by team"}
+                        {card.bundled ? t("Bundled with team") : t("Saved by team")}
                       </span>
                     }
                     stopAction={
                       isRunning && card.runningInstance
                         ? {
-                            ariaLabel: `Stop ${card.title}`,
-                            title: "Stop app",
+                            ariaLabel: t("Stop {title}", { title: card.title }),
+                            title: t("Stop app"),
                             testId: "team-app-stop",
                             busy: isStopBusy,
                             disabled: busyKey !== null,
@@ -268,14 +269,14 @@ export function TeamAppsView({ teamId, workspaceId = "", onOpenApp }: TeamAppsVi
                     action={
                       isRunning && card.runningInstance
                         ? {
-                            label: "Open",
+                            label: t("Open"),
                             testId: "team-app-open",
                             disabled: isStopBusy,
                             onClick: () => openInstance(card.runningInstance!.workspace_id, card.runningInstance!.app_id),
                           }
                         : card.slug
                           ? {
-                              label: "Launch",
+                              label: t("Launch"),
                               testId: "team-app-launch",
                               disabled: isLaunchBusy,
                               onClick: () => void handleLaunch(card.slug!, card.key),
@@ -297,7 +298,7 @@ export function TeamAppsView({ teamId, workspaceId = "", onOpenApp }: TeamAppsVi
           subtitle={
             selectedCard ? (
               <span className="store-meta-line">
-                {selectedCard.bundled ? "Bundled with team" : "Saved by team"}
+                {selectedCard.bundled ? t("Bundled with team") : t("Saved by team")}
               </span>
             ) : null
           }
@@ -306,14 +307,14 @@ export function TeamAppsView({ teamId, workspaceId = "", onOpenApp }: TeamAppsVi
           primaryAction={
             selectedCard?.runningInstance
               ? {
-                  label: "Open",
+                  label: t("Open"),
                   testId: "team-app-sheet-open",
                   disabled: busyKey !== null,
                   onClick: () => openInstance(selectedCard.runningInstance!.workspace_id, selectedCard.runningInstance!.app_id),
                 }
               : selectedCard?.slug
                 ? {
-                    label: "Launch",
+                    label: t("Launch"),
                     testId: "team-app-sheet-launch",
                     disabled: busyKey !== null,
                     onClick: () => void handleLaunch(selectedCard.slug!, selectedCard.key),
@@ -327,13 +328,13 @@ export function TeamAppsView({ teamId, workspaceId = "", onOpenApp }: TeamAppsVi
               ? [
                   {
                     key: "files",
-                    label: "Uses its own files and the folder you share with it",
+                    label: t("Uses its own files and the folder you share with it"),
                     icon: <Folder size={16} strokeWidth={1.75} className="store-sheet-row-icon" aria-hidden="true" />,
                   },
                 ]
               : []
           }
-          versionSummary={selectedCard?.slug ? `Slug: ${selectedCard.slug}` : null}
+          versionSummary={selectedCard?.slug ? t("Slug: {slug}", { slug: selectedCard.slug }) : null}
         />
       </StoreSheetHostContext.Provider>
       <div ref={setSheetHost} />

@@ -1,3 +1,4 @@
+// i18n-ignore-file: dev-only agent state indicator gallery
 import { tabActivity } from "../../lib/tabActivity";
 import { AgentStateIndicator, type AgentState } from "./AgentStateIndicator";
 

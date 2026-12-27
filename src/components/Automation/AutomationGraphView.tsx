@@ -9,6 +9,7 @@ import { AUTOMATION_ROW, stateTone } from "./styles";
 import type { AutomationAttachment, AutomationGraphAdapter } from "./types";
 import { useAutomationGraph } from "./useAutomationGraph";
 import type { AutomationSnapshot } from "./resource";
+import { t } from "../../i18n";
 
 export interface AutomationGraphViewProps {
   adapter: AutomationGraphAdapter;
@@ -17,14 +18,14 @@ export interface AutomationGraphViewProps {
 
 export function AutomationNotices({ state, noun }: { state: AutomationSnapshot; noun: string }) {
   return <>
-    {state.loading && <BusyState inline label={`Reading ${noun}…`} phase="work" className="px-4 py-3 text-[var(--ct-muted-fg)]" />}
-    {state.failed && !state.graph && <p role="status" className="px-4 py-3 text-[var(--ct-muted-fg)]">{noun} are unavailable.</p>}
+    {state.loading && <BusyState inline label={t("Reading {noun}…", { noun })} phase="work" className="px-4 py-3 text-[var(--ct-muted-fg)]" />}
+    {state.failed && !state.graph && <p role="status" className="px-4 py-3 text-[var(--ct-muted-fg)]">{t("{noun} are unavailable.", { noun })}</p>}
     {state.graph?.truncated && <InlineErrorNotice error={{ code: "automation_incomplete", raw: "" }} />}
     {state.graph?.quarantined?.length ? (
       <ul role="status" aria-label="Quarantined Blueprints" className="px-4 py-3 text-[var(--ct-muted-fg)]">
         {state.graph.quarantined.map((entry) => (
           <li key={entry.id}>
-            Quarantined {entry.name ?? entry.id}: {entry.code}: {entry.reason}
+            {t("Quarantined {name}: {code}: {reason}", { name: entry.name ?? entry.id, code: entry.code, reason: entry.reason })}
           </li>
         ))}
       </ul>
@@ -48,11 +49,11 @@ function AutomationGraphSurface({ adapter, attachment }: AutomationGraphViewProp
   }, [scenario, missing]);
   return <section aria-label="Automations" className="min-w-0 text-[length:var(--ct-font-size-sm)] text-[var(--ct-fg)]">
     {scenario && state.graph ? <>
-      <AutomationNotices state={state} noun="automations" />
-      <HostBlueprintView graph={state.graph} attachment={attachment} adapter={adapter} refresh={state.refresh} blueprintId={scenario.root.id} backLabel="All Blueprints" onBack={() => { returnTo.current = scenario.id; setScenarioId(null); }} />
+      <AutomationNotices state={state} noun={t("automations")} />
+      <HostBlueprintView graph={state.graph} attachment={attachment} adapter={adapter} refresh={state.refresh} blueprintId={scenario.root.id} backLabel={t("All Blueprints")} onBack={() => { returnTo.current = scenario.id; setScenarioId(null); }} />
     </> : <>
       <div className="ct-jobs-header px-4 py-3"><h2 className="text-[length:var(--ct-font-size-md)] font-semibold">Blueprints</h2></div>
-      <AutomationNotices state={state} noun="automations" />
+      <AutomationNotices state={state} noun={t("automations")} />
       {missing && <div ref={removed} tabIndex={-1}  className="px-4 py-3 outline-none"><InlineErrorNotice error={{ code: "blueprint_unavailable", raw: "" }} /></div>}
       {state.graph && <>
         {state.graph.scenarios.length === 0 && <p className="px-4 py-3 text-[var(--ct-muted-fg)]">No Blueprints recorded in this scope.</p>}

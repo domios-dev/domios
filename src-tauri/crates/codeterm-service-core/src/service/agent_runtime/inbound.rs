@@ -256,6 +256,7 @@ impl ServiceContext {
         if context.binding_nonce != nonce
             || !turn_requests::holds_new_submit(&session)
             || turn_requests::boundary::accepts_mid_turn_input(&session)
+            || session.login.lock().temporary_subscription_scope.is_some()
             || session.prompts_cancelled.load(Ordering::Acquire)
             || session.compaction.lock().held(context.epoch)
             || self.require_managed_delivery_allowed(tab, None).is_err()

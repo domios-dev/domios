@@ -35,7 +35,7 @@ pub(super) mod recovery;
 mod retirement;
 pub(crate) use retirement::stop_removed_provider;
 use retirement::stop_session;
-pub use retirement::stop_switch_source_blocking;
+pub use retirement::{stop_switch_source_blocking, SwitchRetirementOutcome};
 mod session;
 pub use session::{OutstandingRequest, Session};
 
@@ -405,66 +405,17 @@ async fn ensure_scoped(
             .or_insert_with(|| {
                 let state =
                     retirement::initial_state(tab, &nonce, thread.clone(), saved_state.as_ref());
-                Arc::new(Session {
-                    capacity_retry: Mutex::new(Default::default()),
-                    recovery: Default::default(),
-                    update_generation: std::sync::atomic::AtomicU64::new(0),
-                    update_recovery_available: std::sync::atomic::AtomicBool::new(false),
-                    provider: provider.clone(),
-                    account: TimedMutex::new("session.account", account.clone()),
-                    invocation: Mutex::new(invocation.clone()),
-                    adapter: Mutex::new(None),
-                    controls_confirmation: Mutex::new(None),
-                    control_changes: tokio::sync::watch::channel(()).0,
-                    reverted_thread: Mutex::new(None),
-                    completions: Mutex::new(Default::default()),
-                    context: TimedMutex::new(
-                        "session.context",
-                        RuntimeContext {
-                            restored_row_ordinal: None,
-                            stream_window: None,
-                            host_mcp: None,
-                            client_bridges: None,
-                            restricted_cli: None,
-                            epoch: 0,
-                            tab_id: tab.into(),
-                            binding_nonce: nonce.clone(),
-                            host_owned: crate::agent::DOMIOS_HOST_OWNED_CAPABILITIES,
-                            thread_id: thread.clone(),
-                            active_turn_id: None,
-                            settings: super::model::settings_from_config(&config),
-                            provider_settings: super::model::public_provider_settings(&config),
-                            cwd: cwd.clone(),
-                            host_version: codeterm_build_info::version().into(),
-                            claimed_sends: Vec::new(),
-                            active_turns: Vec::new(),
-                            thread_parents: Vec::new(),
-                            pending_request: None,
-                        },
-                    ),
-                    state: TimedMutex::new("session.state", state),
-                    cache: Mutex::new(ItemCache::default()),
-                    auth: Mutex::new(RuntimeAuthState::Unknown),
-                    login: TimedMutex::new("session.login", Default::default()),
-                    credential_stamp: Mutex::new(None),
-                    thread_loaded: std::sync::atomic::AtomicBool::new(false),
-                    stream_progress: tokio::sync::watch::channel(0).0,
-                    turn_requests: Mutex::new(HashMap::new()),
-                    hook_state: Mutex::new(Value::Null),
-                    maps: Mutex::new(super::events::RuntimeMaps::default()),
-                    bookkeeping: Default::default(),
-                    transcript_io: Default::default(),
-                    prompts: Mutex::new(HashMap::new()),
-                    prompts_cancelled: std::sync::atomic::AtomicBool::new(false),
-                    process: ProcessSlot::new(None),
-                    gate: tokio::sync::Semaphore::new(1),
-                    initialization: super::initialize::Initialization::default(),
-                    compaction: Mutex::new(Default::default()),
-                    abort_note: Mutex::new(None),
-                    history_retry: Mutex::new(None),
-                    older_history: Default::default(),
-                    pending_store_binding: Mutex::new(None),
-                })
+                Session::new(
+                    tab,
+                    provider.clone(),
+                    account.clone(),
+                    invocation.clone(),
+                    nonce.clone(),
+                    thread.clone(),
+                    cwd.clone(),
+                    &config,
+                    state,
+                )
             })
             .clone();
         (session, config)
@@ -1186,7 +1137,7 @@ pub(super) use status::snapshot;
 
 mod publication;
 pub use publication::publish;
-pub(super) use publication::{publish_controls, publish_degraded};
+pub(super) use publication::{publish_controls, publish_degraded, publish_questions};
 
 #[cfg(test)]
 #[path = "engine/tests.rs"]

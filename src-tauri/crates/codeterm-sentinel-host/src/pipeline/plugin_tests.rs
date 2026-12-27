@@ -104,7 +104,7 @@ impl BlueprintStep for Adapter {
                 )
                 .unwrap();
             assert_eq!(grant.size, BYTES.len() as u64);
-            assert_eq!(grant.sha256, format!("{:x}", Sha256::digest(BYTES)));
+            assert_eq!(grant.sha256, crate::hex_bytes(&Sha256::digest(BYTES)));
             let mut wrong = context.clone();
             wrong.request.context.owner = "foreign".into();
             assert!(host

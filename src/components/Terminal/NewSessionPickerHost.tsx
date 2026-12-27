@@ -6,6 +6,7 @@ import { nativeBridge, type NativeBridge } from "../../lib/nativeBridge";
 import { openTemplateFileReview } from "../../lib/teamTemplates/pendingPreview";
 import { publishNotice } from "../../lib/notices";
 import { NewSessionPicker } from "./NewSessionPicker";
+import { t } from "../../i18n";
 
 type Workspace = { id: string; cwd: string | null; protected?: boolean };
 
@@ -52,7 +53,7 @@ export function NewSessionPickerHost({ firstRunActive, agentsConfig, openedTeamF
       const current = latest.current;
       const workspace = teamWorkspace(current.workspaces as Workspace[], current.active_workspace_id);
       if (workspace) openTemplateFileReview(workspace, path);
-      else publishNotice({ kind: "toast", title: `Open a workspace to preview ${fileName(path)}`, severity: "Warning" });
+      else publishNotice({ kind: "toast", title: t("Open a workspace to preview {fileName}", { fileName: fileName(path) }), severity: "Warning" });
     };
     openedTeamFiles.subscribe(review).then(
       (stop) => { if (live) unsubscribe = stop; else stop(); },

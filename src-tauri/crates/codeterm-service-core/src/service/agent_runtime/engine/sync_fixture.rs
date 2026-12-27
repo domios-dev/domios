@@ -84,13 +84,14 @@ pub struct FixtureCapabilities {
     pub async_compaction: bool,
     pub compact_method: Option<&'static str>,
     pub no_before_first_turn: bool,
+    pub notifications: &'static [&'static str],
 }
 
 pub fn runtime_fixture_with_capabilities(
     source: &str,
     caps: FixtureCapabilities,
 ) -> (ServiceFixture, String, tokio::io::DuplexStream, Cleanup) {
-    runtime_fixture_with_manifest_caps(source, &[], false, true, false, caps)
+    runtime_fixture_with_manifest_caps(source, caps.notifications, false, true, false, caps)
 }
 
 fn runtime_fixture_options(
@@ -237,6 +238,8 @@ pub fn attach_runtime_peer(
         recovery: Default::default(),
         update_generation: std::sync::atomic::AtomicU64::new(0),
         update_recovery_available: std::sync::atomic::AtomicBool::new(false),
+        publication_seq: std::sync::atomic::AtomicU64::new(0),
+        publish_commit: TimedMutex::new("publish_commit", (0, 0)),
         provider,
         adapter: Mutex::new(Some(adapter)),
         context: TimedMutex::new(

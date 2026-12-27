@@ -1,6 +1,7 @@
 import { AttachmentCapsule } from "@codeterm/chat-ui";
 import { attachmentKindForPath } from "@codeterm/chat-core";
 import { Image as ImageIcon, Paperclip, X } from "lucide-react";
+import { t } from "../../i18n";
 
 export function AttachmentChip({ path, label, thumbnail, onRemove }: { path: string; label?: string; thumbnail?: string | null; onRemove: () => void }) {
   const name = label || path.split(/[\\/]/).pop() || path;
@@ -25,7 +26,7 @@ export function AttachmentChip({ path, label, thumbnail, onRemove }: { path: str
         className="shrink-0 rounded-full opacity-60 hover:opacity-100 focus-visible:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ct-accent)]"
         style={{ background: "transparent", border: "none", padding: 0, cursor: "pointer", color: "inherit" }}
         title="Remove"
-        aria-label={`Remove ${name}`}
+        aria-label={t("Remove {name}", { name })}
       >
         <X size={12} aria-hidden="true" />
       </button>
@@ -53,7 +54,7 @@ export function ComposerBubbleRow({
           {attachmentKindForPath(p) === "image"
             ? <AttachmentCapsule attachment={{ path: p, kind: "image" }} />
             : <AttachmentChip path={p} onRemove={() => onRemove(p)} />}
-          {attachmentKindForPath(p) === "image" && <button type="button" aria-label={`Remove ${p.split(/[\\/]/).pop()}`} onClick={() => onRemove(p)}><X size={12} aria-hidden /></button>}
+          {attachmentKindForPath(p) === "image" && <button type="button" aria-label={t("Remove {name}", { name: p.split(/[\\/]/).pop() ?? p })} onClick={() => onRemove(p)}><X size={12} aria-hidden /></button>}
         </span>
       ))}
       {overflow > 0 && (
@@ -66,7 +67,7 @@ export function ComposerBubbleRow({
             color: "var(--ct-muted-fg)",
           }}
         >
-          and {overflow} more
+          {t("and {count} more", { count: overflow })}
         </span>
       )}
     </div>

@@ -2,6 +2,7 @@ import type { PlanTaskView as Task } from "./planProjection";
 import type { Tab } from "../../lib/types";
 import { isActiveTaskStatus } from "./tabCurrentTask";
 import type { Milestone, TaskExecutionAttempt } from "./types";
+import { t } from "../../i18n";
 
 export interface HistoricalExecutorView {
   label: string;
@@ -60,7 +61,7 @@ function normalizeStoredAttempt(
 
 function attemptLabel(attempt: TaskExecutionAttempt, tabs: Record<string, Tab>): string {
   const tabId = attemptTabId(attempt);
-  return attemptTabTitle(attempt) ?? (tabId ? tabLabel(tabId, tabs) : "unknown");
+  return attemptTabTitle(attempt) ?? (tabId ? tabLabel(tabId, tabs) : t("unknown"));
 }
 
 function inferReportStatus(task: Task): string | null {

@@ -1,4 +1,5 @@
 import "./promptSuggestion.css";
+import { t } from "../../i18n";
 
 interface PromptSuggestionOverlayProps {
   turnKey: string;
@@ -20,7 +21,7 @@ export function PromptSuggestionOverlay({
   return (
     <>
       <span id={descriptionId} className="sr-only">
-        {`Suggested: ${fullText}. Press Tab to use it.`}
+        {t("Suggested: {text}. Press Tab to use it.", { text: fullText })}
       </span>
       <div
         key={turnKey}
@@ -47,7 +48,8 @@ export function PromptSuggestionOverlay({
           onClick={onAccept}
         >
           <span className="ct-prompt-suggestion__chip">
-            {coarsePointer ? "Use" : "Tab"}
+            {/* i18n-ignore: keyboard key name */}
+            {coarsePointer ? t("Use") : "Tab"}
           </span>
         </button>
       </div>

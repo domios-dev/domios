@@ -3,6 +3,7 @@ import { neighborFetch } from "./neighborFetch";
 import { recordProductEvent } from "../../lib/productAnalytics";
 import { nativeBridge, type NativeBridge } from "../../lib/nativeBridge";
 import { receipt, type NeighborReceipt } from "./neighborRuntimeClient";
+import { t } from "../../i18n";
 
 export type NeighborFileState = "saved" | "failed" | "expired" | "downloading";
 
@@ -46,7 +47,7 @@ async function call(command: Record<string, unknown>, signal?: AbortSignal): Pro
   if (!response.ok) {
     const failure: unknown = await response.json().catch(() => null);
     const reason = record(failure) && typeof failure.reason === "string" ? failure.reason : record(failure) && typeof failure.code === "string" ? failure.code : "unavailable";
-    const message = record(failure) && typeof failure.message === "string" ? failure.message : `Files request failed (${response.status})`;
+    const message = record(failure) && typeof failure.message === "string" ? failure.message : t("Files request failed ({status})", { status: response.status });
     throw new NeighborFilesFailure(reason, message, record(failure) && count(failure.limit_bytes) ? failure.limit_bytes : null);
   }
   return response.json();

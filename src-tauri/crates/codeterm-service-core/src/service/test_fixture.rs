@@ -943,7 +943,8 @@ impl Drop for ServiceFixture {
             .plan_store
             .release_database_files_for_test()
             .map_err(|error| error.to_string())
-            .and_then(|()| self.service.usage_store.release_file());
+            .and_then(|()| self.service.usage_store.release_file())
+            .and_then(|()| self.service.kpi.shutdown_for_test());
         if !std::thread::panicking() {
             released.expect("fixture sqlite handles close");
         }
@@ -983,9 +984,13 @@ mod tests {
 
     #[test]
     fn fixture_removes_its_dir_while_a_spawned_service_clone_outlives_it() {
-        let fixture = ServiceFixture::new(MultiplexerState::new().0);
+        let mut fixture = ServiceFixture::new(MultiplexerState::new().0);
         let path = fixture.temp.path().to_path_buf();
+        let ledger =
+            Arc::new(crate::agent::kpi_ledger::KpiLedger::open_at(&path.join("kpi.db")).unwrap());
+        fixture.service.kpi = crate::agent::kpi::KpiRecorder::with_ledger(ledger);
         let storage = fixture.install_seeded_storage_desk();
+        assert!(path.join("kpi.db").is_file());
         assert!(path.join("usage").join("usage.db").is_file());
         assert!(path.join(".domios").join("plans.db").is_file());
         let (release, released) = std::sync::mpsc::channel::<()>();

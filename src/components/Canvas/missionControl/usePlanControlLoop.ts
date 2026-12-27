@@ -3,6 +3,7 @@ import { publishNotice } from "../../../lib/notices";
 import type { ApiConfig } from "../../../lib/types";
 import { fetchPlanControlLoop, setPlanControlLoop, runPlanControlLoop } from "../plansApi";
 import type { ControlLoopUpdate, PlanControlLoop } from "../planControlLoop";
+import { t } from "@codeterm/chat-core";
 
 export function usePlanControlLoop(api: ApiConfig | undefined, planId: string, revision: number, initial?: PlanControlLoop, fromSnapshot = false) {
   const [reading, setReading] = useState<{ identity: string; value: PlanControlLoop } | null>(null);
@@ -49,7 +50,7 @@ export function usePlanControlLoop(api: ApiConfig | undefined, planId: string, r
       } catch (reason) {
         if (showError && active.current === identity) setActionError(reason instanceof Error ? reason.message : String(reason));
         publishNotice({ kind: "toast", severity: "Error", id: "plan-settings:" + planId,
-          title: "Plan settings update failed", detail: reason instanceof Error ? reason.message : String(reason) });
+          title: t("Plan settings update failed"), detail: reason instanceof Error ? reason.message : String(reason) });
       } finally {
         queued.current--;
         if (queued.current === 0) setBusy(false);

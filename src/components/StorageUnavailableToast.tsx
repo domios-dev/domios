@@ -1,6 +1,7 @@
 import { createNoticePublisher } from "../lib/notices";
 import { useEffect, useRef } from "react";
 import { useMultiplexer } from "../store/multiplexer/hooks";
+import { t } from "../i18n";
 
 const TOAST_ID = "storage-unavailable";
 
@@ -16,8 +17,8 @@ export function StorageUnavailableToast({ active }: { active: boolean }) {
     }
     wasActive.current = true;
     createNoticePublisher({ upsertToast })({ kind: "toast", id: TOAST_ID,
-      title: "Storage is unavailable",
-      detail: "Your data is preserved. See the incident.",
+      title: t("Storage is unavailable"),
+      detail: t("Your data is preserved. See the incident."),
       severity: "Error",
       tabId: null,
       workspaceId: null });

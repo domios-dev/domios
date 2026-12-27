@@ -1,4 +1,5 @@
 import type { PlanView as Plan } from "../planProjection";
+import { t } from "../../../i18n";
 import { BoardCardReading } from "./BoardCardSkeleton";
 import { InlineErrorNotice } from "../../shared/ErrorNotice";
 import type { ApiConfig } from "../../../lib/types";
@@ -91,30 +92,30 @@ export function MissionControlBoard({
       className="mc-board"
     >
       <ConnectedPlanSettings key={plan.id} plan={plan} api={api} initial={state?.control_loop ?? ("control_loop" in plan ? plan.control_loop : undefined)} fromSnapshot={Boolean(api)} now={now} />
-      {spendError && <InlineErrorNotice role="alert" error={spendError} operation="loading team spend" />}
+      {spendError && <InlineErrorNotice role="alert" error={spendError} operation={t("loading team spend")} />}
       {error && (
-        <div data-testid="mc-board-error"><InlineErrorNotice error={error} operation="loading plans" /></div>
+        <div data-testid="mc-board-error"><InlineErrorNotice error={error} operation={t("loading plans")} /></div>
       )}
       {!mc && !error && (
         <p data-testid="mc-board-pending" className="mc-board-note">
-          {loading ? "Reading the plan record…" : "No stored Mission Control reading for this plan."}
+          {loading ? t("Reading the plan record…") : t("No stored Mission Control reading for this plan.")}
         </p>
       )}
       <div data-testid="mc-board-row" className="mc-board-row" style={{ gridTemplateColumns: BOARD_ROW_COLUMNS[layout] }}>
-        <BoardCardReading title="Spend" testId="mc-board-spend" ready={!spendLoading || Boolean(teamSpend)} error={spendError}>
+        <BoardCardReading title={t("Spend")} testId="mc-board-spend" ready={!spendLoading || Boolean(teamSpend)} error={spendError}>
           <SpendCard teamSpend={teamSpend} />
         </BoardCardReading>
-        <BoardCardReading title="Models" testId="mc-board-models" ready={Boolean(teamSpend) || !spendLoading && Boolean(mc)} error={error || spendError}>
+        <BoardCardReading title={t("Models")} testId="mc-board-models" ready={Boolean(teamSpend) || !spendLoading && Boolean(mc)} error={error || spendError}>
           <ModelsCard spend={mc?.spend} teamSpend={teamSpend} />
         </BoardCardReading>
-        <BoardCardReading title="Plan" testId="mc-board-plan" ready={Boolean(boardState && mc)} error={error}>
+        <BoardCardReading title={t("Plan")} testId="mc-board-plan" ready={Boolean(boardState && mc)} error={error}>
           {boardState && mc && <PlanCard plan={plan} api={api} counts={boardState.task_counts} bounces={mc.bounces}
             previousPlans={previousPlans} onOpenPlan={onOpenPlan} onOpenPlanView={onOpenView && (() => onOpenView("plan"))} />}
         </BoardCardReading>
       </div>
       <NeedsYouPanel refs={refs} deepLinks={deepLinks} />
       {activityTeamId && <UnderwayBoardRow api={api} teamId={activityTeamId} plans={plans ?? ("tasks" in plan ? [plan] : [])} refs={refs} deepLinks={deepLinks} />}
-      <BoardCardReading title="Event log" testId="mc-board-event-log" ready={Boolean(mc || eventPager)} error={error}>
+      <BoardCardReading title={t("Event log")} testId="mc-board-event-log" ready={Boolean(mc || eventPager)} error={error}>
         <BoardEventLog
           log={mc?.event_log ?? { recorded_events: 0, truncated: false, entries: [] }}
           milestoneKinds={("milestone_kinds" in plan ? plan.milestone_kinds : undefined) ?? plans?.find((candidate) => candidate.id === plan.id)?.milestone_kinds ?? []}

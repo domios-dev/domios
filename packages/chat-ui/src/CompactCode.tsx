@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Check, Copy } from "lucide-react";
 import { copyCodeText } from "./copyCodeText";
+import { t } from "@codeterm/chat-core";
 
 export function CompactCode({ text, block, children }: { text: string; block: boolean; children: React.ReactNode }) {
   const [touched, setTouched] = useState(false);
@@ -22,7 +23,7 @@ export function CompactCode({ text, block, children }: { text: string; block: bo
       <button
         type="button"
         aria-label="Copy code"
-        title={copied ? "Copied" : "Copy code"}
+        title={copied ? t("Copied") : t("Copy code")}
         className={`absolute right-0 top-0 z-10 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs opacity-0 group-hover/code:opacity-100 group-focus-within/code:opacity-100 ${touched ? "opacity-100" : ""}`}
         style={{ color: "var(--ct-muted-fg)", background: "var(--ct-bg)", userSelect: "none" }}
         onClick={async (event) => {

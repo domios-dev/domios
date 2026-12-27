@@ -181,7 +181,7 @@ pub(super) fn authority(
     }
     let idle = matches!(stall.kind, Kind::IdleWithoutReport);
     let prompted = !session.prompts.lock().is_empty();
-    let (plan, task, tab_id, parent, title, profile, background, waiting) = {
+    let (plan, task, tab_id, parent, title, profile, background, waiting, has_checklist) = {
         let mux = svc.mux.read();
         let tab = mux.get_tab(&context.tab_id)?;
         let waiting = tab.pending_prompt.is_some()
@@ -207,8 +207,11 @@ pub(super) fn authority(
             !context.active_turns.is_empty()
                 || crate::service::background_work::has_active_for_tab(tab),
             waiting,
+            tab.has_checklist,
         )
     };
+    let declared_wait =
+        idle && has_checklist && svc.tab_todo_declared_wait_blocking(&tab_id).is_some();
     let messaged_parent = !stall.sent_to.is_empty() && {
         let owner = match plan_owner_target(svc, Some(&plan)) {
             Ok(owner) => owner,
@@ -227,6 +230,7 @@ pub(super) fn authority(
         provider_alive: true,
         ended_normally: idle,
         background_work: background,
+        declared_wait,
         messaged_parent,
         question_pending: prompted || waiting,
         stop: match stall.kind {

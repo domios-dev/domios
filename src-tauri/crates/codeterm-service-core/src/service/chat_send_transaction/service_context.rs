@@ -16,6 +16,28 @@ impl crate::service::ServiceContext {
             client_token,
             None,
             origin,
+            None,
+        )
+    }
+
+    pub fn start_composer_chat_send(
+        &self,
+        tab_id: &str,
+        original: &str,
+        input: crate::service::messenger::HumanInput,
+        submit_claim: Option<crate::service::pty_io::submit_transaction::SubmitCycleClaim>,
+        client_token: Option<String>,
+        run_stages: bool,
+    ) -> Result<ChatSendStatus, String> {
+        let origin = input.origin();
+        self.start_chat_send_with_capture(
+            tab_id,
+            input.into_string(),
+            submit_claim,
+            client_token,
+            None,
+            origin,
+            Some((original, run_stages)),
         )
     }
 
@@ -33,9 +55,11 @@ impl crate::service::ServiceContext {
             Some(client_token),
             Some(capture),
             crate::service::messenger::WorkOrigin::Owner,
+            None,
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn start_chat_send_with_capture(
         &self,
         tab_id: &str,
@@ -44,6 +68,7 @@ impl crate::service::ServiceContext {
         client_token: Option<String>,
         capture: Option<super::super::local_recording::chat::CapturedChat>,
         origin: crate::service::messenger::WorkOrigin,
+        composer: Option<(&str, bool)>,
     ) -> Result<ChatSendStatus, String> {
         self.require_tab_input_allowed(tab_id, None)?;
         self.require_closed_chat_input_ready(tab_id)?;
@@ -86,9 +111,18 @@ impl crate::service::ServiceContext {
                 return Err("recording_recipient_changed".into());
             }
             drop(submit_claim);
-            let reservation = self.reserve_user_send(tab_id, client_token)?;
+            let mut reservation = self.reserve_user_send(tab_id, client_token)?;
+            let original = match composer {
+                Some((original, run_stages))
+                    if capture.is_none() && reservation.client_token.is_some() =>
+                {
+                    reservation.composer_pipeline = Some(run_stages);
+                    original
+                }
+                _ => text.as_str(),
+            };
             return self
-                .admit_prepared_user_send(reservation, &text, &text, None, origin)
+                .admit_prepared_user_send(reservation, original, &text, None, origin)
                 .map(|(status, _)| status);
         }
         let evidence = self.chat_send_anchor(tab_id);

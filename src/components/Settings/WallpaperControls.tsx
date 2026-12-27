@@ -6,6 +6,7 @@ import type { WallpaperFillPreset } from "../../../gen/WallpaperFillPreset";
 import type { WallpaperPalette } from "../../../gen/WallpaperPalette";
 import { FILLS, PALETTES, wallpaperDefaultOpacity, wallpaperDefaultScale, wallpaperFill, wallpaperPalette } from "../../lib/chatWallpaper";
 import { UI_BUTTON } from "../shared/design";
+import { t } from "../../i18n";
 
 interface Props {
   wallpaper: ChatWallpaper;
@@ -17,7 +18,8 @@ interface Props {
   resetLabel?: string;
 }
 
-export function WallpaperControls({ wallpaper, light, disabled, onDraft, onChange, onReset, resetLabel = "Reset" }: Props) {
+export function WallpaperControls({ wallpaper, light, disabled, onDraft, onChange, onReset, resetLabel }: Props) {
+  const effectiveResetLabel = resetLabel ?? t("Reset");
   const id = useId();
   const { background, fill, palette } = wallpaper;
   const pattern = background.pattern;
@@ -63,7 +65,7 @@ export function WallpaperControls({ wallpaper, light, disabled, onDraft, onChang
           <input type="radio" data-appearance-field="chat_wallpaper.palette" name={id + "-palette"} className="sr-only" checked={key === palette}
             onChange={() => onChange({ ...wallpaper, palette: key, background: { ...background, color: undefined, colors: undefined } })} />
           <span className="ct-wallpaper-swatch__mark" style={{ background: wallpaperPalette(key, light) }} />
-          {key ? PALETTES[key].label : "Theme ink"}
+          {key ? t(PALETTES[key].label) : t("Theme ink")}
         </label>)}
       </div>
     </div>}
@@ -73,7 +75,7 @@ export function WallpaperControls({ wallpaper, light, disabled, onDraft, onChang
         <span>Gradient stops</span>
         <div className="ct-wallpaper-swatches">
           {lineStops.map((color, index) => <input key={index} type="color" data-appearance-field="chat_wallpaper.background.colors"
-            aria-label={`Line colour ${index + 1}`} value={color} onChange={event => {
+            aria-label={t("Line colour {index}", { index: index + 1 })} value={color} onChange={event => {
               const next = [...lineStops];
               next[index] = event.target.value;
               editStops(next);
@@ -83,16 +85,16 @@ export function WallpaperControls({ wallpaper, light, disabled, onDraft, onChang
         </div>
       </div>
     </details>}
-    {pattern !== "none" && slider("opacity", "Intensity", intensity, 0, photo ? 30 : 24, "%")}
-    {pattern === "dots" && slider("scale", "Scale", Math.min(64, Math.max(8, background.scale ?? 20)), 8, 64, " px")}
-    {lines && slider("scale", "Scale", Math.min(480, Math.max(240, background.scale ?? wallpaperDefaultScale(pattern))), 240, 480, " px")}
-    {lines && slider("rotation", "Rotation", background.rotation ?? 0, -180, 180, "°")}
+    {pattern !== "none" && slider("opacity", t("Intensity"), intensity, 0, photo ? 30 : 24, "%")}
+    {pattern === "dots" && slider("scale", t("Scale"), Math.min(64, Math.max(8, background.scale ?? 20)), 8, 64, " px")}
+    {lines && slider("scale", t("Scale"), Math.min(480, Math.max(240, background.scale ?? wallpaperDefaultScale(pattern))), 240, 480, " px")}
+    {lines && slider("rotation", t("Rotation"), background.rotation ?? 0, -180, 180, "°")}
     {!photo && pattern !== "dots" && <div className="ct-wallpaper-property ct-wallpaper-property--swatches">
       <span>Background</span>
       <div className="ct-wallpaper-fills">
         <div className="ct-wallpaper-segments" role="group" aria-label="Background fill mode">
           {(["none", "solid", "gradient"] as const).map(mode => <button key={mode} type="button" data-appearance-field="chat_wallpaper.fill.mode"
-            aria-pressed={!background.gradient && mode === fillMode} onClick={() => selectFill(mode)}>{mode[0].toUpperCase() + mode.slice(1)}</button>)}
+            aria-pressed={!background.gradient && mode === fillMode} onClick={() => selectFill(mode)}>{mode === "none" ? t("None") : mode === "solid" ? t("Solid") : t("Gradient")}</button>)}
         </div>
         <div className="ct-wallpaper-swatches ct-wallpaper-swatches--fill" role="radiogroup" aria-label="Background preset">
           {[undefined, ...presets].map(preset => <label key={preset ?? "none"} className="ct-wallpaper-swatch">
@@ -101,20 +103,20 @@ export function WallpaperControls({ wallpaper, light, disabled, onDraft, onChang
             <span className="ct-wallpaper-swatch__mark" data-empty={preset === undefined || undefined} style={{
               background: preset ? wallpaperFill({ preset, mode: fill?.mode ?? "gradient" }, light) : undefined,
             } as CSSProperties} />
-            {preset ? FILLS[preset].label : "None"}
+            {preset ? t(FILLS[preset].label) : t("None")}
           </label>)}
         </div>
         <details>
           <summary>Custom background gradient</summary>
-          <label>Shape <select data-appearance-field="chat_wallpaper.background.gradient.kind" value={fillGradient.kind} onChange={event =>
+          <label><span>Shape</span> <select data-appearance-field="chat_wallpaper.background.gradient.kind" value={fillGradient.kind} onChange={event =>
             editGradient({ ...fillGradient, kind: event.target.value === "radial" ? "radial" : "linear" })}>
             <option value="linear">Linear</option><option value="radial">Radial</option>
           </select></label>
-          <label>Angle <input type="range" data-appearance-field="chat_wallpaper.background.gradient.angle" min={-180} max={180} value={fillGradient.angle ?? 135}
+          <label><span>Angle</span> <input type="range" data-appearance-field="chat_wallpaper.background.gradient.angle" min={-180} max={180} value={fillGradient.angle ?? 135}
             onChange={event => editGradient({ ...fillGradient, angle: event.target.valueAsNumber })} /></label>
           <div className="ct-wallpaper-swatches">
             {fillGradient.stops.map((color, index) => <input key={index} type="color"
-              data-appearance-field="chat_wallpaper.background.gradient.stops" aria-label={`Background colour ${index + 1}`} value={color} onChange={event => {
+              data-appearance-field="chat_wallpaper.background.gradient.stops" aria-label={t("Background colour {index}", { index: index + 1 })} value={color} onChange={event => {
                 const stops = [...fillGradient.stops];
                 stops[index] = event.target.value;
                 editGradient({ ...fillGradient, stops });
@@ -137,8 +139,8 @@ export function WallpaperControls({ wallpaper, light, disabled, onDraft, onChang
           }} />
         <output aria-hidden="true">{fillStrength}%</output>
       </label>
-      <small id={id + "-fill-strength"}>{hasFill ? "0% is the plain theme background." : "Choose a solid or gradient background to use this."}</small>
+      <small id={id + "-fill-strength"}>{hasFill ? t("0% is the plain theme background.") : t("Choose a solid or gradient background to use this.")}</small>
     </div>}
-    {onReset && <button type="button" className={UI_BUTTON.ghost + " ct-wallpaper-reset"} onClick={onReset}>{resetLabel}</button>}
+    {onReset && <button type="button" className={UI_BUTTON.ghost + " ct-wallpaper-reset"} onClick={onReset}>{effectiveResetLabel}</button>}
   </fieldset>;
 }

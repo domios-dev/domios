@@ -11,6 +11,7 @@ import { relocateTabFolder } from "./TabLaunchFailure";
 import { useTabRecovery } from "./useTabRecovery";
 import { RecoveryNotice, type RecoveryAction } from "./recovery/RecoveryNotice";
 import { restartRecovery } from "./recovery/restartRecovery";
+import { t } from "../../i18n";
 
 /** A launched session's recovery. */
 export function TabFailureNotice({ tab, failure, detail, workspaceId }: {
@@ -27,7 +28,7 @@ export function TabFailureNotice({ tab, failure, detail, workspaceId }: {
   const neighborRefusal = describeNeighborWakeRefusal(detail);
   const view = restartRecovery("Restart", {
     title: (neighborRefusal ? neighborRefusal.title : description?.cause.split(". ")[0] ?? described.title).replace(/\.$/, ""),
-    detail: neighborRefusal ? neighborRefusal.cause : "Your conversation is saved.",
+    detail: neighborRefusal ? neighborRefusal.cause : t("Your conversation is saved."),
     details: detail,
   }, restart, fresh);
   const actions: { primary?: RecoveryAction; secondary?: RecoveryAction } = readOnly || !failure.recovery ? {}
@@ -37,7 +38,7 @@ export function TabFailureNotice({ tab, failure, detail, workspaceId }: {
   if (missingFolder) {
     return <FolderRecoveryNotice tab={tab} workspace={workspace} detail={[restart.error, fresh.actionError, detail].filter(Boolean).join("\n\n")}
       missingPath={missingFolder.path} readOnly={readOnly} fresh={failure.recovery === "start_new_session"}
-      restart={actions.primary ? { ...actions.primary, label: "Try again" } : undefined} />;
+      restart={actions.primary ? { ...actions.primary, label: t("Try again") } : undefined} />;
   }
   if (neighborRefusal && tab.neighbor_authority) {
     const friendship = tab.neighbor_authority.friendship_id;
@@ -47,7 +48,7 @@ export function TabFailureNotice({ tab, failure, detail, workspaceId }: {
       details={view.details}
       busy={view.busy}
       primary={{ label: neighborRefusal.primaryLabel, ariaLabel: neighborRefusal.primaryAriaLabel, run: () => openNeighborPage(friendship, neighborRefusal.section) }}
-      secondary={actions.primary ? { ...actions.primary, label: "Try again", ariaLabel: "Try again" } : undefined} />;
+      secondary={actions.primary ? { ...actions.primary, label: t("Try again"), ariaLabel: t("Try again") } : undefined} />;
   }
   return <RecoveryNotice cause="runtime" severity="red" rank={2} testId="runtime-chat-notice" {...view}
     primary={actions.primary} secondary={actions.secondary} />;
@@ -70,15 +71,15 @@ export function FolderRecoveryNotice({ tab, workspace, detail, missingPath, rest
     onAfterRelocate?.();
   });
   const folderPath = missingPath ?? parseMissingFolderFailure(detail, tab.cwd)?.path ?? tab.cwd ?? workspace?.cwd ?? null;
-  const title = folderPath ? `The folder of this chat is gone: ${folderPath}` : "The folder of this chat is gone";
-  const secondary = !readOnly && restart ? { ...restart, label: "Try again" } : undefined;
+  const title = folderPath ? t("The folder of this chat is gone: {folderPath}", { folderPath }) : t("The folder of this chat is gone");
+  const secondary = !readOnly && restart ? { ...restart, label: t("Try again") } : undefined;
   return <>
     <RecoveryNotice cause="runtime" severity="red" rank={rank} testId="folder-recovery-notice" title={title}
-      detail={recovery.error != null ? "That folder couldn't be used. Choose another." : null}
+      detail={recovery.error != null ? t("That folder couldn't be used. Choose another.") : null}
       details={[detail, recovery.error != null ? String(recovery.error) : ""].filter(Boolean).join("\n\n")}
       busy={recovery.busy || Boolean(secondary?.loading)}
-      primary={readOnly ? undefined : { label: "Choose folder", disabled: recovery.busy, run: () => { void recovery.chooseFolder(); } }}
+      primary={readOnly ? undefined : { label: t("Choose folder"), disabled: recovery.busy, run: () => { void recovery.chooseFolder(); } }}
       secondary={secondary} />
-    {recovery.remotePicker && <RemoteFolderPicker title={`Choose folder for ${target.name}`} onCancel={recovery.cancel} onSelect={path => { void recovery.relocate(path); }} />}
+    {recovery.remotePicker && <RemoteFolderPicker title={t("Choose folder for {name}", { name: target.name })} onCancel={recovery.cancel} onSelect={path => { void recovery.relocate(path); }} />}
   </>;
 }

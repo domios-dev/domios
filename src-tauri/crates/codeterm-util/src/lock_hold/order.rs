@@ -1,8 +1,9 @@
 //! Debug-build lock-order witness for named hot locks.
 //! Each thread records the timed guards it holds; a blocking acquisition that
 //! re-enters a held lock or inverts the canonical
-//! `mux -> output_buf -> screen_state -> agent_tracker -> pty` order is reported
-//! as `[LOCK-ORDER]` and counted, so load tests can prove ordering under stress.
+//! `publish_commit -> mux -> output_buf -> screen_state -> agent_tracker -> pty`
+//! order is reported as `[LOCK-ORDER]` and counted, so load tests can prove
+//! ordering under stress.
 
 use std::cell::RefCell;
 use std::panic::Location;
@@ -11,12 +12,13 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use parking_lot::Mutex;
 
 const RECORDED_LIMIT: usize = 4096;
-/// Agent session locks are taken under `mux`, so only waiting for `mux` with one held is an inversion.
+/// Agent session locks are taken under `mux` (and `publish_commit`), so waiting for either with one held is an inversion.
 const SESSION_LOCK_PREFIX: &str = "session.";
 
 /// Canonical rank of a named lock; unnamed or subsystem-local locks are unranked.
 pub fn rank(name: &str) -> Option<u8> {
     match name {
+        "publish_commit" => Some(5),
         "mux" => Some(10),
         "output_buf" => Some(20),
         "screen_state_map" => Some(30),
@@ -87,7 +89,7 @@ fn conflict(
         ));
     }
     let inverted = if held.name.starts_with(SESSION_LOCK_PREFIX) {
-        name == "mux"
+        matches!(name, "publish_commit" | "mux")
     } else {
         rank(held.name)? >= rank(name)?
     };

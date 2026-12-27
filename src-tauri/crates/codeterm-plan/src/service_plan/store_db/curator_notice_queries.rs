@@ -95,13 +95,21 @@ pub(super) fn bounded_reminder(
         orphaned_active: header.orphaned_active,
     };
     let groups = action_groups(connection, id)?;
-    let (parked, pending, _) = decision_counts(connection, id)?;
+    let (parked, pending, _, waiting_count, waiting_oldest_ms) = decision_counts(connection, id)?;
     let mut ready = render.append(&composition::render_action_groups(groups))?;
     if ready {
         ready = render.append(directive)?;
     }
     if ready && parked > 0 {
         ready = render.append(&format!("{parked} tasks parked for later groups."))?;
+    }
+    if ready && waiting_count > 0 {
+        let oldest_min = waiting_oldest_ms
+            .map(|oldest| now.saturating_sub(oldest) / 60_000)
+            .unwrap_or(0);
+        ready = render.append(&format!(
+            "waiting for you: {waiting_count}, oldest {oldest_min} min"
+        ))?;
     }
     if ready && !plain && !matches!(header.mode, PlanMode::Paused | PlanMode::Complete) {
         let counts = task_counts(connection, id)?;
@@ -191,10 +199,45 @@ fn action_groups(connection: &Connection, id: &str) -> Result<[ActionGroup; 3], 
     Ok(groups)
 }
 
-fn decision_counts(connection: &Connection, id: &str) -> Result<(usize, usize, usize), PlanError> {
+fn decision_counts(
+    connection: &Connection,
+    id: &str,
+) -> Result<(usize, usize, usize, usize, Option<u64>), PlanError> {
     record_query();
-    connection.query_row(&format!("{} SELECT coalesce(sum(json_extract(decision,'$.parked')),0),coalesce(sum(json_extract(decision,'$.pending')),0),coalesce(sum(json_extract(decision,'$.blocked')),0) FROM facts",facts::task_facts()),
-        params![id,super::status_queries::WHITESPACE],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?))).map_err(db_error)
+    connection
+        .query_row(
+            &format!(
+                "{} SELECT coalesce(sum(json_extract(decision,'$.parked')),0),
+                    coalesce(sum(json_extract(decision,'$.pending')),0),
+                    coalesce(sum(json_extract(decision,'$.blocked')),0),
+                    (SELECT count(*) FROM plan_tasks WHERE plan_id=?1 AND status='in_progress'
+                        AND CAST(json_extract(row_json,'$.waiting_for_orchestrator_since') AS INTEGER) > 0
+                        AND CAST(json_extract(row_json,'$.waiting_for_orchestrator_since') AS INTEGER)
+                            >= coalesce(CAST(json_extract(row_json,'$.status_changed_at') AS INTEGER),0)),
+                    (SELECT min(CAST(json_extract(row_json,'$.waiting_for_orchestrator_since') AS INTEGER))
+                        FROM plan_tasks WHERE plan_id=?1 AND status='in_progress'
+                        AND CAST(json_extract(row_json,'$.waiting_for_orchestrator_since') AS INTEGER) > 0
+                        AND CAST(json_extract(row_json,'$.waiting_for_orchestrator_since') AS INTEGER)
+                            >= coalesce(CAST(json_extract(row_json,'$.status_changed_at') AS INTEGER),0))
+                 FROM facts",
+                facts::task_facts()
+            ),
+            params![id, super::status_queries::WHITESPACE],
+            |row| {
+                let oldest = row
+                    .get::<_, Option<i64>>(4)?
+                    .filter(|value| *value > 0)
+                    .map(|value| value as u64);
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    oldest,
+                ))
+            },
+        )
+        .map_err(db_error)
 }
 
 fn task_counts(connection: &Connection, id: &str) -> Result<TaskCounts, PlanError> {
@@ -406,7 +449,7 @@ fn heartbeat_snapshot_inner(
     if !display && (complete || matches!(scope.mode, PlanMode::Paused | PlanMode::Complete)) {
         return Ok(HeartbeatRead::Suppressed);
     }
-    let (_, pending_actionable, blocked_or_gated_count) = decision_counts(connection, id)?;
+    let (_, pending_actionable, blocked_or_gated_count, _, _) = decision_counts(connection, id)?;
     let mut render = Render {
         connection,
         id,

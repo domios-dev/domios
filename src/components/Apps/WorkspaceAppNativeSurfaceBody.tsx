@@ -10,6 +10,7 @@ import { surfaceRenderPlan, type SurfaceDeclLookup } from "../Surface/surfaceRen
 import { useSurfaceDecl } from "../Surface/useSurfaceDecl";
 import { openInSystemBrowser, type SurfaceTransportFactory } from "../Terminal/SurfaceTabView";
 import { resolveSurfaceStreamOwner, stripSurfaceAskChrome } from "./workspaceAppHostModel";
+import { t } from "../../i18n";
 
 export interface SurfaceHostTestHooks {
   declOverride?: SurfaceDeclLookup;
@@ -166,8 +167,8 @@ export function WorkspaceAppNativeSurfaceBody({
           >
             <p>
               {plan.error
-                ? `${app.title}: could not reach the surface registry`
-                : `${app.title}: no surface is registered`}
+                ? t("{title}: could not reach the surface registry", { title: app.title })
+                : t("{title}: no surface is registered", { title: app.title })}
             </p>
             <button
               type="button"

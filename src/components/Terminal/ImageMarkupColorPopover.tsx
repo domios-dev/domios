@@ -7,6 +7,7 @@ import {
   MARKUP_PALETTE_ITEMS,
   normalizeHexColor,
 } from "./imageMarkupModel";
+import { t } from "../../i18n";
 
 export function ImageMarkupColorPopover({
   open,
@@ -96,7 +97,7 @@ export function ImageMarkupColorPopover({
                 key={hex}
                 type="button"
                 className="ct-markup-recent-swatch"
-                aria-label={`Recent colour ${hex}`}
+                aria-label={t("Recent colour {hex}", { hex })}
                 title={hex.toUpperCase()}
                 aria-pressed={color.toLowerCase() === hex}
                 style={{ background: hex }}

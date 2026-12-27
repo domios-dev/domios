@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 
 export const PINNED_SDK_PACKAGE = "@anthropic-ai/claude-agent-sdk";
-export const PINNED_SDK_VERSION = "0.3.346";
+export const PINNED_SDK_VERSION = "0.3.347";
 export const MIN_NODE_VERSION = "18.14.0";
 
 const DISALLOWED_SHELLS = new Set([

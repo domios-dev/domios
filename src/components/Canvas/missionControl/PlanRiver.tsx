@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { t } from "../../../i18n";
 import { CrewStrip } from "./CrewStrip";
 import { FlowCurves } from "./FlowCurves";
 import { AgentAvatar } from "./AgentAvatar";
@@ -48,7 +49,7 @@ function GateRow({ gate }: { gate: GateView }) {
   return (
     <div className={`mc-flow-gate${gate.escalated ? " mc-flow-gate-esc" : ""}`} data-testid={`flow-gate-${gate.id}`}>
       <span className="mc-flow-gate-q">{gate.question}</span>
-      <span className="mc-flow-gate-wait">waits on {gate.waitsOn}</span>
+      <span className="mc-flow-gate-wait">{t("waits on {name}", { name: gate.waitsOn })}</span>
     </div>
   );
 }
@@ -173,7 +174,7 @@ export function PlanRiver({
             "frontier",
             false,
             false,
-            `Frontier · ${frontier.count}`,
+            t("Frontier · {count}", { count: frontier.count }),
             frontier.chips.map((c) => <ChipView key={c.taskId} chip={c} onTaskClick={onTaskClick} />),
           )}
 
@@ -184,10 +185,12 @@ export function PlanRiver({
             !milestone.active,
             milestone.active ? (
               <>
-                <b>Milestone · {milestone.label}</b> — {milestone.remaining} of {milestone.total} left
+                <b>{t("Milestone · {label}", { label: milestone.label })}</b>
+                {" — "}
+                {t("{remaining} of {total} left", { remaining: milestone.remaining, total: milestone.total })}
               </>
             ) : (
-              "Milestone — none active"
+              t("Milestone — none active")
             ),
             milestone.chips.map((c) => <ChipView key={c.taskId} chip={c} onTaskClick={onTaskClick} />),
           )}
@@ -197,7 +200,7 @@ export function PlanRiver({
             "verify",
             false,
             false,
-            "Verify · review + gates",
+            t("Verify · review + gates"),
             <>
               {verify.inReview.map((c) => (
                 <ChipView key={c.taskId} chip={c} onTaskClick={onTaskClick} />
@@ -213,10 +216,10 @@ export function PlanRiver({
             "done",
             false,
             false,
-            "Done",
+            t("Done"),
             <>
               <div className="mc-flow-count">{done.count}</div>
-              <div className="mc-flow-sub">+{done.todayDelta} today</div>
+              <div className="mc-flow-sub">{t("+{count} today", { count: done.todayDelta })}</div>
               {done.lastStride && !compact && (
                 <div className="mc-flow-stride" title={done.lastStride}>
                   ↳ {done.lastStride}
@@ -239,11 +242,11 @@ export function PlanRiver({
 
       {!compact && (
         <div className="mc-river-hud" data-testid={`river-hud-${model.planId}`}>
-          <span><b>{model.hud.lanesLive}</b>lanes live</span>
-          <span><b>{model.hud.qaQueue}</b>qa queue</span>
-          <span><b>{model.hud.loops}</b>loops</span>
-          <span><b>{model.hud.cleanup}</b>cleanup</span>
-          {model.hud.next && <span className="mc-river-next">next: {model.hud.next}</span>}
+          <span><b>{model.hud.lanesLive}</b>{t("lanes live")}</span>
+          <span><b>{model.hud.qaQueue}</b>{t("qa queue")}</span>
+          <span><b>{model.hud.loops}</b>{t("loops")}</span>
+          <span><b>{model.hud.cleanup}</b>{t("cleanup")}</span>
+          {model.hud.next && <span className="mc-river-next">{t("next: {value}", { value: model.hud.next })}</span>}
         </div>
       )}
     </section>

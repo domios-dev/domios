@@ -1,4 +1,4 @@
-import { createTranscriptState, expandTranscriptGap, reduceTranscript, transcriptRows } from "./transcript";
+import { createTranscriptState, expandTranscriptGap, projectTranscript, reduceTranscript, transcriptRows } from "./transcript";
 import type { NormalizedChatMessage } from "./types";
 import assert from "node:assert/strict";
 const SESSION = { sourceSessionId: "sid-1", sessionBindingNonce: "nonce-1" };
@@ -70,4 +70,124 @@ const gap = (id: string, before: number): NormalizedChatMessage => ({
   "a fully paged archive is never evicted by current-session growth");
 }
 
-console.log("9 passed, 0 failed");
+{
+  const archivedGap = (id: string, sessionId: string): NormalizedChatMessage => ({
+    id, type: "system", content: "gap",
+    timelineMarker: {
+      kind: "history_gap", source: "provider_session", session_id: sessionId, before_offset: 0, cursor: "archived_visit",
+    },
+  });
+  const materialized = reduceTranscript(createTranscriptState(), {
+    kind: "snapshot", authority: SESSION, range: null, placement: "oldest",
+    rows: [archivedGap("gap-older", "0:older"), row("prev-1"), row("boundary")],
+  }).state;
+  const afterGrowthReconnect = reduceTranscript(materialized, {
+    kind: "snapshot", authority: SESSION, range: null, placement: "oldest",
+    rows: [archivedGap("gap-prev-bare", "1:prev")],
+  }).state;
+  eq(transcriptRows(afterGrowthReconnect).map((message) => message.id),
+    ["gap-older", "prev-1", "boundary"],
+    "a later bare archived_visit gap never appends after already-loaded archived rows");
+
+  const bareFirst = reduceTranscript(createTranscriptState(), {
+    kind: "snapshot", authority: SESSION, range: null, placement: "oldest",
+    rows: [archivedGap("gap-prev-bare", "1:prev")],
+  }).state;
+  const upgraded = reduceTranscript(bareFirst, {
+    kind: "snapshot", authority: SESSION, range: null, placement: "oldest",
+    rows: [archivedGap("gap-older", "0:older"), row("prev-1"), row("boundary")],
+  }).state;
+  eq(transcriptRows(upgraded).map((message) => message.id),
+    ["gap-older", "prev-1", "boundary"],
+    "materialized archived rows cleanly replace a bare archived_visit placeholder");
+
+  const realEndingColon: NormalizedChatMessage = {
+    id: "session-boundary:1:prev:opaque:",
+    type: "system",
+    systemSubtype: "provider_handoff",
+    content: "Provider handoff.",
+  };
+  const longerBoundary: NormalizedChatMessage = {
+    id: "session-boundary:1:prev:opaque:next",
+    type: "system",
+    systemSubtype: "provider_handoff",
+    content: "Provider handoff.",
+  };
+  const keptColon = reduceTranscript(
+    reduceTranscript(createTranscriptState(), {
+      kind: "snapshot", authority: SESSION, range: null, placement: "oldest",
+      rows: [row("prev-1"), realEndingColon],
+    }).state,
+    {
+      kind: "snapshot", authority: SESSION, range: null, placement: "oldest",
+      rows: [row("prev-1"), longerBoundary],
+    },
+  ).state;
+  eq(transcriptRows(keptColon).map((message) => message.id),
+    ["prev-1", realEndingColon.id, longerBoundary.id],
+    "a real boundary whose id ends with ':' is never dropped");
+
+  const pendingBoundary: NormalizedChatMessage = {
+    id: "session-boundary:1:prev:",
+    type: "system",
+    systemSubtype: "provider_handoff",
+    content: "Provider handoff.",
+    pendingBoundaryReplacementId: "session-boundary:1:prev:sid-1",
+  };
+  const carriedPending = reduceTranscript(createTranscriptState(), {
+    kind: "snapshot", authority: SESSION, range: null, placement: "oldest",
+    rows: [row("prev-1"), pendingBoundary],
+  }).state;
+  const wrongTarget = reduceTranscript(carriedPending, {
+    kind: "snapshot", authority: SESSION, range: null, placement: "oldest",
+    rows: [row("prev-1"), { ...pendingBoundary, id: "session-boundary:1:prev:other", pendingBoundaryReplacementId: undefined }],
+  }).state;
+  eq(transcriptRows(wrongTarget).map((message) => message.id),
+    ["prev-1", pendingBoundary.id, "session-boundary:1:prev:other"],
+    "a carried pending boundary is not replaced by a different boundary id");
+
+  const exactTarget = reduceTranscript(carriedPending, {
+    kind: "snapshot", authority: SESSION, range: null, placement: "oldest",
+    rows: [row("prev-1"), { ...pendingBoundary, id: "session-boundary:1:prev:sid-1", pendingBoundaryReplacementId: undefined }],
+  }).state;
+  eq(transcriptRows(exactTarget).map((message) => message.id),
+    ["prev-1", "session-boundary:1:prev:sid-1"],
+    "a carried pending boundary is replaced only by its exact bound twin");
+
+  // Archived cut-off rows without timestamps (even if synthetic rows carry seq=0) must stay
+  // after the last visit row and before the switch divider and new session rows in both orders.
+  const archivedWithCutoff: NormalizedChatMessage[] = [
+    { id: "arch:u1", type: "user", content: "first prompt", timestamp: "2026-12-25T10:00:00.000Z", seq: 0, archivedSourceItemId: "u1" },
+    { id: "arch:a1", type: "assistant", content: "first answer", timestamp: "2026-12-25T10:00:01.000Z", seq: 1, archivedSourceItemId: "a1" },
+    { id: "arch:u2", type: "user", content: "second prompt", timestamp: "2026-12-25T10:00:02.000Z", seq: 2, archivedSourceItemId: "u2" },
+    { id: "arch:cutoff-user", type: "user", systemSubtype: "archived_visit_cutoff_user", content: "unstored prompt", seq: 0, archivedSourceItemId: "cu" },
+    { id: "arch:cutoff-answer", type: "assistant", systemSubtype: "archived_visit_cutoff_answer", content: "partial answer", seq: 0, archivedSourceItemId: "ca" },
+    { id: "arch:cutoff-notice", type: "system", systemSubtype: "archived_visit_cutoff", content: "The answer was cut off by the provider switch.", seq: 0, archivedSourceItemId: "cn" },
+    { id: "session-boundary:0:prev:sid-1", type: "system", systemSubtype: "provider_handoff", content: "Provider handoff.", seq: 0 },
+  ];
+  const afterArchivedCutoff = reduceTranscript(createTranscriptState(), {
+    kind: "snapshot", authority: SESSION, range: null, placement: "oldest",
+    rows: archivedWithCutoff,
+  }).state;
+  const withTargetTurn = reduceTranscript(afterArchivedCutoff, {
+    kind: "snapshot", authority: SESSION, range: { start: 0, end: 2 },
+    rows: [
+      { id: "target-u", type: "user", content: "held follow-up", timestamp: "2026-12-25T10:00:05.000Z", seq: 0, sourceSessionId: "sid-1" },
+      { id: "target-a", type: "assistant", content: "target reply", timestamp: "2026-12-25T10:00:06.000Z", seq: 1, sourceSessionId: "sid-1" },
+    ],
+  }).state;
+  const expectedCutoffOrder = [
+    "arch:u1", "arch:a1", "arch:u2",
+    "arch:cutoff-user", "arch:cutoff-answer", "arch:cutoff-notice",
+    "session-boundary:0:prev:sid-1",
+    "target-u", "target-a",
+  ];
+  eq(projectTranscript(withTargetTurn, [], "source").rows.map((message) => message.id),
+    expectedCutoffOrder,
+    "archived cut-off rows stay after visit rows and before divider in source order even with seq=0");
+  eq(projectTranscript(withTargetTurn, [], "timestamp").rows.map((message) => message.id),
+    expectedCutoffOrder,
+    "archived cut-off rows stay after visit rows and before divider in timestamp order even with seq=0");
+}
+
+console.log("16 passed, 0 failed");

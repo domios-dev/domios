@@ -38,7 +38,7 @@ pub(crate) fn operation(run: &str, node: &str) -> String {
     hash.update((run.len() as u64).to_le_bytes());
     hash.update(run.as_bytes());
     hash.update(node.as_bytes());
-    format!("{:x}", hash.finalize())
+    crate::hex_bytes(&hash.finalize())
 }
 
 pub(super) fn run(

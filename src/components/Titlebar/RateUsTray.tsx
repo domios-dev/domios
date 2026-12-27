@@ -28,7 +28,7 @@ export function RateUsInvite({ id, titleId, onAnswer }: { id: string; titleId: s
           </p>
         </div>
       </div>
-      <div className="mt-3 flex items-center gap-2">
+      <div className="mt-3 flex flex-wrap items-center gap-2">
         <Button size="compact" variant="primary" className="gap-1.5 whitespace-nowrap" onClick={() => onAnswer("star")}>
           <Star size={12} strokeWidth={2.25} fill="currentColor" aria-hidden="true" />Star on GitHub
         </Button>

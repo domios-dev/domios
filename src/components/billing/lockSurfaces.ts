@@ -1,3 +1,4 @@
+import { msg } from "../../i18n";
 import type { MultiplexerState, Tab } from "../../lib/types";
 import { lockedView, tabLockedView } from "./freeLimitModel";
 import type { LockBadgeView } from "./LockBadge";
@@ -19,7 +20,7 @@ export function lockedSurfaces(state: Pick<MultiplexerState, "workspaces" | "tab
   };
 }
 
-const MESH_LOCKED: LockBadgeView = { locked: true, label: "Machine over your plan's Mesh machine limit" };
+const MESH_LOCKED: LockBadgeView = { locked: true, label: msg("Machine over your plan's Mesh machine limit") };
 const NOT_LOCKED: LockBadgeView = { locked: false };
 
 /** A Mesh machine row is locked exactly when the account Mesh model marked it over the plan limit. */

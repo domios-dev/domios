@@ -11,7 +11,7 @@ import {
   type RefObject,
 } from "react";
 import { Hand, MousePointer2, StickyNote, X } from "lucide-react";
-import type { DsCanvas } from "@codeterm/chat-core";
+import { t, type DsCanvas } from "@codeterm/chat-core";
 import type { ViewportBox, ViewportTransform } from "@codeterm/canvas-camera";
 import { CanvasGlyph } from "../CanvasGlyph";
 import { CanvasHeader } from "../CanvasHeader";
@@ -235,7 +235,7 @@ export function CanvasBoardSurface({
   const surfaceRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const layout = useMemo(() => providedLayout ?? layoutCanvas(canvas), [providedLayout, canvas]);
-  const title = providedTitle ?? canvas.title ?? "Canvas";
+  const title = providedTitle ?? canvas.title ?? t("Canvas");
   const defaultTheme = useMemo(() => readThemeVars(), []);
   const theme = providedTheme ?? defaultTheme;
   const targets = useMemo(() => canvasPagerTargets(canvas, layout), [canvas, layout]);
@@ -435,7 +435,7 @@ export function CanvasBoardSurface({
     }
     if (editing.escape()) return;
     setRawSelectedIds([]);
-    surfaceRef.current?.querySelector<HTMLElement>('[aria-label="Zoomable canvas"]')?.focus({ preventScroll: true });
+    surfaceRef.current?.querySelector<HTMLElement>("[data-zoomable-canvas]")?.focus({ preventScroll: true });
   };
 
   const handleItemSelect = (id: string, modifiers: { shift: boolean; toggle: boolean }) => {
@@ -455,7 +455,10 @@ export function CanvasBoardSurface({
   };
 
   const unit = canvas.views.length ? "views" : canvas.regions.length ? "regions" : "items";
-  const singularUnit = unit === "views" ? "view" : unit === "regions" ? "region" : "item";
+  const navLabel = unit === "views" ? t("Canvas views") : unit === "regions" ? t("Canvas regions") : t("Canvas items");
+  const prevUnitLabel = unit === "views" ? t("Previous view") : unit === "regions" ? t("Previous region") : t("Previous item");
+  const nextUnitLabel = unit === "views" ? t("Next view") : unit === "regions" ? t("Next region") : t("Next item");
+  const allUnitsLabel = unit === "views" ? t("All views") : unit === "regions" ? t("All regions") : t("All items");
   const showClose = mode === "modal" && Boolean(onClose);
   const resolvedTestId = testId ?? (mode === "modal" ? "chat-canvas-viewer" : "canvas-board-surface");
   const tooltips = canvasToolTooltips(mac);
@@ -483,7 +486,7 @@ export function CanvasBoardSurface({
         onNavigate={targets.length > 1 ? navigate : undefined}
         onSelect={selectByIndex}
         toolbar="bottom"
-        toolbarLabel="Board tools"
+        toolbarLabel={t("Board tools")}
         toolbarAgentId="board-tools"
         tool={tool}
         mac={mac}
@@ -504,18 +507,18 @@ export function CanvasBoardSurface({
               }
               navigator={
                 targets.length > 1 && (
-                  <nav aria-label={`Canvas ${unit}`} className="flex shrink-0 items-center gap-0.5 @max-[560px]:gap-0">
+                  <nav aria-label={navLabel} className="flex shrink-0 items-center gap-0.5 @max-[560px]:gap-0">
                     <button
                       type="button"
                       className={CANVAS_GHOST_BUTTON}
-                      aria-label={`Previous ${singularUnit}`}
+                      aria-label={prevUnitLabel}
                       onClick={() => navigate(-1)}
                     >
                       ‹
                     </button>
                     <span
                       aria-live="polite"
-                      title={active === null ? `All ${unit}` : targets[active].label}
+                      title={active === null ? allUnitsLabel : targets[active].label}
                       className="flex min-w-0 max-w-[24ch] items-baseline gap-1.5 @max-[560px]:max-w-[12ch]"
                     >
                       {active === null ? (
@@ -530,7 +533,7 @@ export function CanvasBoardSurface({
                     <button
                       type="button"
                       className={CANVAS_GHOST_BUTTON}
-                      aria-label={`Next ${singularUnit}`}
+                      aria-label={nextUnitLabel}
                       onClick={() => navigate(1)}
                     >
                       ›
@@ -550,7 +553,7 @@ export function CanvasBoardSurface({
             {editor?.failure ? (
               <HeaderStrip
                 kind="save-failure"
-                text="Couldn't save this canvas."
+                text={t("Couldn't save this canvas.")}
                 reason={editor.failure}
                 action={
                   <button type="button" className={CANVAS_GHOST_BUTTON} onClick={editor.retry}>

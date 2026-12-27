@@ -25,6 +25,7 @@ import { NumericInput } from "../shared/NumericInput";
 import { tierName } from "./desktopBilling";
 import { usePlanCatalog } from "./planCatalogContext";
 import { usePurchasesEnabled } from "./purchaseSwitch";
+import { t, tp } from "../../i18n";
 import "../MeshPanel/cloudMachines.css";
 
 export interface PendingCloudTopUpCheckout {
@@ -160,37 +161,37 @@ function CloudTopUpDialogContent({
       if (err instanceof CloudApiError) {
         switch (err.code) {
           case "spend_cap_exceeded":
-            setSubmitError("This purchase would exceed your monthly cloud spend limit.");
+            setSubmitError(t("This purchase would exceed your monthly cloud spend limit."));
             break;
           case "below_min":
           case "above_max":
             setSubmitError(err.message);
             break;
           case "territory":
-            setSubmitError("Cloud hour purchases are not available in your region.");
+            setSubmitError(t("Cloud hour purchases are not available in your region."));
             break;
           case "rate_limited":
             setSubmitError(
               err.retryAfterSeconds
-                ? `Too many checkout attempts. Try again in ${err.retryAfterSeconds}s.`
-                : "Too many checkout attempts. Try again in a moment.",
+                ? t("Too many checkout attempts. Try again in {seconds}s.", { seconds: err.retryAfterSeconds })
+                : t("Too many checkout attempts. Try again in a moment."),
             );
             break;
           case "local_owner_only":
-            setSubmitError("Open Domios directly on this computer to buy cloud hours.");
+            setSubmitError(t("Open Domios directly on this computer to buy cloud hours."));
             break;
           case "unavailable":
-            setSubmitError("Checkout is temporarily unavailable. Try again in a moment.");
+            setSubmitError(t("Checkout is temporarily unavailable. Try again in a moment."));
             break;
           case "plan_required":
-            setSubmitError("Upgrade your plan to buy cloud hours.");
+            setSubmitError(t("Upgrade your plan to buy cloud hours."));
             break;
           default:
             setSubmitError(err.message);
             break;
         }
       } else {
-        setSubmitError("Couldn't start checkout. Try again.");
+        setSubmitError(t("Couldn't start checkout. Try again."));
       }
     } finally {
       setSubmitting(false);
@@ -199,25 +200,25 @@ function CloudTopUpDialogContent({
 
   const title =
     mode === "wake"
-      ? `Top up to wake ${machineName || "machine"}`
+      ? t("Top up to wake {machine}", { machine: machineName || t("machine") })
       : mode === "free"
-        ? "Start your cloud machine"
-        : "Top up cloud hours";
+        ? t("Start your cloud machine")
+        : t("Top up cloud hours");
 
   const subtitle =
     mode === "wake"
-      ? `Your files and held message are waiting. ${machineName || "Your machine"} wakes as soon as hours arrive.`
+      ? t("Your files and held message are waiting. {machine} wakes as soon as hours arrive.", { machine: machineName || t("Your machine") })
       : mode === "free"
-        ? "Billed only while active. Sleeps automatically when idle and keeps your files."
-        : "Keeps your machines running while your computers sleep — billed only while active.";
+        ? t("Billed only while active. Sleeps automatically when idle and keeps your files.")
+        : t("Keeps your machines running while your computers sleep — billed only while active.");
 
   const trustItems = useMemo(() => {
-    const list: string[] = [mode === "free" ? "One-time, no subscription" : "One-time payment"];
+    const list: string[] = [mode === "free" ? t("One-time, no subscription") : t("One-time payment")];
     if (catalog.rolloverChip) list.push(catalog.rolloverChip);
     if (mode === "topup" && currentPlan && currentPlan !== "free") {
-      list.push(`${tierName(currentPlan)} hours spend first`);
+      list.push(t("{tier} hours spend first", { tier: tierName(currentPlan) }));
     } else {
-      list.push("No surprise overages");
+      list.push(t("No surprise overages"));
     }
     return list;
   }, [catalog.rolloverChip, currentPlan, mode]);
@@ -354,7 +355,7 @@ function CloudTopUpDialogContent({
                         {currencySymbol}
                       </span>
                       <NumericInput
-                        aria-label="Custom amount in whole dollars"
+                        aria-label={t("Custom amount in whole dollars")}
                         aria-invalid={evaluation.error ? "true" : undefined}
                         aria-describedby={evaluation.error ? customErrorId : undefined}
                         integer
@@ -376,7 +377,7 @@ function CloudTopUpDialogContent({
                       {evaluation.valid && evaluation.hours !== null ? (
                         <>
                           <div className="text-[12.5px] font-semibold tabular-nums text-[var(--ct-fg)]">
-                            {Number.isInteger(evaluation.hours) ? evaluation.hours : evaluation.hours.toFixed(1)} hours
+                            {Number.isInteger(evaluation.hours) ? tp("{count} hour", "{count} hours", evaluation.hours) : t("{hours} hours", { hours: evaluation.hours.toFixed(1) })}
                           </div>
                           {evaluation.realEstimate && (
                             <div className="text-[11px] text-[var(--ct-muted-fg)]">{evaluation.realEstimate}</div>
@@ -412,7 +413,7 @@ function CloudTopUpDialogContent({
               <>
                 <div className="flex items-center justify-between gap-2.5">
                   <span className="text-xs text-[var(--ct-muted-fg)]">
-                    {evaluation.afterBalanceLabel ? "Balance after top-up" : "Current balance"}
+                    {evaluation.afterBalanceLabel ? t("Balance after top-up") : t("Current balance")}
                   </span>
                   <span className="inline-flex items-center gap-1.5 text-[12.5px] tabular-nums" data-testid="topup-balance-preview">
                     {evaluation.afterBalanceLabel ? (

@@ -1,4 +1,5 @@
 import type { PlanView as Plan } from "../planProjection";
+import { t } from "../../../i18n";
 import { InlineErrorNotice } from "../../shared/ErrorNotice";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
@@ -301,7 +302,7 @@ export function MissionControlPlanSurface({
             data-testid="mission-control-action-error"
             className="mx-4 mt-3 flex items-start justify-between gap-3 rounded-md border border-[var(--ct-border)] bg-[var(--ct-surface)] px-3 py-2 text-xs text-[var(--ct-fg)]"
           >
-            <InlineErrorNotice error={actionError} operation="updating this plan" />
+            <InlineErrorNotice error={actionError} operation={t("updating this plan")} />
             <button
               type="button"
               aria-label="Dismiss"
@@ -330,10 +331,17 @@ export function MissionControlPlanSurface({
             </p>
             <p className="max-w-md text-xs text-[var(--ct-muted-fg)]">
               {liveTeamLinks.length === 1
-                ? `Team ${closedTeamId} is no longer active. Open ${liveTeamLinks[0]!.name || liveTeamLinks[0]!.id} to view current work.`
+                ? t("Team {teamId} is no longer active. Open {name} to view current work.", {
+                    teamId: closedTeamId ?? "",
+                    name: liveTeamLinks[0]!.name || liveTeamLinks[0]!.id,
+                  })
                 : liveTeamLinks.length > 1
-                  ? `Team ${closedTeamId} is no longer active. Choose an active Team below to view current work.`
-                  : `Team ${closedTeamId} is no longer active in this workspace.`}
+                  ? t("Team {teamId} is no longer active. Choose an active Team below to view current work.", {
+                      teamId: closedTeamId ?? "",
+                    })
+                  : t("Team {teamId} is no longer active in this workspace.", {
+                      teamId: closedTeamId ?? "",
+                    })}
             </p>
             {((liveTeamLinks.length > 0 && onOpenLiveTeam) || onClose) && (
               <div className="flex flex-wrap items-center justify-center gap-2">
@@ -345,7 +353,7 @@ export function MissionControlPlanSurface({
                     className="ct-btn-secondary px-3 py-1.5 text-xs"
                     onClick={() => onOpenLiveTeam(liveTeam)}
                   >
-                    Open {liveTeam.name || liveTeam.id}
+                    {t("Open {name}", { name: liveTeam.name || liveTeam.id })}
                   </button>
                 ))}
                 {onClose && (

@@ -4,6 +4,7 @@ import { Eye } from "lucide-react";
 import type { WatcherSpec } from "../../lib/types";
 import { charterPreview } from "../../lib/watcherUi";
 import { WatcherStatusBadge } from "./WatcherStatusBadge";
+import { t } from "../../i18n";
 
 interface WatcherReadOnlyBarProps {
   watcher: WatcherSpec;
@@ -56,7 +57,7 @@ export function WatcherReadOnlyBar({ watcher, modelBubble }: WatcherReadOnlyBarP
                 className="mt-1 text-[10px] font-mono uppercase tracking-wide hover:brightness-125"
                 style={{ color: "var(--ct-accent, #58a6ff)", background: "transparent", border: "none", padding: 0 }}
               >
-                {charterExpanded ? "Show less" : "Show charter"}
+                {charterExpanded ? t("Show less") : t("Show charter")}
               </button>
             )}
           </div>

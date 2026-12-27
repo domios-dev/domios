@@ -24,6 +24,7 @@ import { buildRunningAppMenuItems, stopSidebarMenuEvent } from "./sidebarAppMenu
 import { workspaceAppWindowStore, useWorkspaceAppWindowMode, useWorkspaceAppWindowState } from "./workspaceAppWindowStore";
 import { appSurface, surfaceKey, type SurfaceWindowState } from "./surfaceWindowModel";
 import { splitKeys } from "./splitTreeModel";
+import { t } from "../../i18n";
 import "./appWindowMotion.css";
 import "./workspaceApps.css";
 import "./scopedAppsSidebar.css";
@@ -100,7 +101,7 @@ export function WorkspaceAppAttachmentRow({
       data-detached={isDetached ? "true" : undefined}
       data-menu-open={menuOpen ? "true" : undefined}
       data-pane-hidden={paneHidden ?? undefined}
-      aria-description={isDetached ? "Open in its own window" : undefined}
+      aria-description={isDetached ? t("Open in its own window") : undefined}
       style={{ paddingLeft: insetPx }}
       className={`sidebar-tab sidebar-tab--attachment workspace-app-attachment-row group flex items-center justify-between cursor-pointer transition-colors relative ${
         touchMode ? "sidebar-tab-touch is-touch min-h-9 pr-2 py-1" : "min-h-7 pr-4 py-0.5"
@@ -111,9 +112,9 @@ export function WorkspaceAppAttachmentRow({
         type="button"
         aria-current={isActive ? "page" : undefined}
         aria-pressed={onScreen}
-        aria-label={stopping ? `${app.title}, stopping` : app.title}
+        aria-label={stopping ? t("{title}, stopping", { title: app.title }) : app.title}
         aria-busy={stopping ? "true" : undefined}
-        aria-description={isDetached ? "Open in its own window" : paneHint}
+        aria-description={isDetached ? t("Open in its own window") : paneHint}
         title={isDetached ? undefined : paneHint ? `${app.title} (${paneHint})` : app.title}
         onClick={() => {
           if (stopping) return;
@@ -194,13 +195,13 @@ export function WorkspaceAppAttachmentRow({
         )}
         <DropdownMenu
           items={menuItems}
-          menuLabel={`App actions for ${app.title}`}
+          menuLabel={t("App actions for {title}", { title: app.title })}
           placement="bottom-end"
           contextMenuTargetRef={rowRef}
           onOpenChange={setMenuOpen}
           trigger={
             <RowMenuButton
-              label={`App actions for ${app.title}`}
+              label={t("App actions for {title}", { title: app.title })}
               title="App actions"
               touchMode={touchMode}
             />

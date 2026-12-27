@@ -406,11 +406,56 @@ impl super::ServiceContext {
         let receipt = receipt.map_err(|error| error.to_string())?;
         if class == DeliveryClass::AgentTraffic {
             self.gateway.note_turn_send(&sender, target);
+            if !sender.is_empty() {
+                self.clear_waiting_on_orchestrator_reply(&sender, target);
+            }
         }
         let delivery = receipt
             .delivery
             .ok_or_else(|| "message gateway returned no delivery outcome".to_string())?;
         Ok((delivery, receipt.pad_file))
+    }
+
+    /// Clears a Worker task's waiting-for-Orchestrator mark when its parent or Plan owner
+    /// delivers a reply through any transport (socket, HTTP, or mesh).
+    fn clear_waiting_on_orchestrator_reply(&self, source_tab_id: &str, target_tab_id: &str) {
+        let binding = {
+            let mux = self.mux.read();
+            mux.get_tab(target_tab_id).and_then(|tab| {
+                let binding = tab.task_binding.as_ref()?;
+                Some((
+                    binding.plan_id.clone()?,
+                    binding.task_id.clone()?,
+                    tab.parent_tab_id.clone(),
+                ))
+            })
+        };
+        let Some((plan_id, task_id, parent_tab_id)) = binding else {
+            return;
+        };
+        let is_parent = parent_tab_id.as_deref() == Some(source_tab_id);
+        let is_owner = is_parent
+            || self
+                .plan_store
+                .owner_of(&plan_id)
+                .and_then(|owner| owner.tab_id)
+                .as_deref()
+                == Some(source_tab_id);
+        if !is_owner {
+            return;
+        }
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64;
+        if let Ok(true) = self.plan_store.clear_task_waiting_for_orchestrator(
+            &plan_id,
+            &task_id,
+            target_tab_id,
+            now_ms,
+        ) {
+            self.emit_plan_changed(&plan_id);
+        }
     }
 }
 

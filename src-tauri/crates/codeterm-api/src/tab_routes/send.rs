@@ -193,18 +193,15 @@ pub async fn chat_send_text(
                 run_stages,
             )
         } else {
-            let (text, pad_file) =
-                svc.prepare_chat_send_text(&send_tab, body.text.unwrap_or_default(), run_stages)?;
-            svc.check_message_limit(
+            preparation::prepare_and_start_chat_send(
+                &svc,
                 &send_tab,
-                text.len(),
-                codeterm_service_core::service::message_limit::MessageLimitAdvice::AttachAsFile,
-            )?;
-            let status =
-                svc.start_human_chat_send(&send_tab, human_input(text), None, body.client_token)?;
-            Ok(codeterm_service_core::service::agent_pad::chat_send_result(
-                status, pad_file,
-            ))
+                body.text.unwrap_or_default(),
+                origin,
+                body.client_token,
+                run_stages,
+                typed_here,
+            )
         }
     })
     .await

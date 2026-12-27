@@ -1,5 +1,5 @@
 import { useContext, useRef, type RefObject } from "react";
-import type { DsCanvas } from "@codeterm/chat-core";
+import { t, type DsCanvas } from "@codeterm/chat-core";
 import { FullscreenOverlay } from "../FullscreenOverlay";
 import { useChatRowUiScope } from "../chatRowUiState";
 import { CanvasSourceContext } from "./canvasItems";
@@ -21,7 +21,7 @@ export function CanvasViewer({ canvas, layout, title, view, notice, anchorRef, o
   const row = useChatRowUiScope();
   const src = useContext(CanvasSourceContext);
   return (
-    <FullscreenOverlay panelRef={panelRef} closeButton={false} label={`Canvas ${title}`} onClose={onClose} returnFocusRef={anchorRef}>
+    <FullscreenOverlay panelRef={panelRef} closeButton={false} label={t("Canvas {title}", { title })} onClose={onClose} returnFocusRef={anchorRef}>
       <CanvasBoardSurface
         canvas={canvas}
         layout={layout}

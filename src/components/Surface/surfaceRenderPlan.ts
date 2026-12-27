@@ -1,5 +1,6 @@
 import { BROWSER_SURFACE_CHROME } from "./browserChrome";
 import type { SurfaceChromeSpec, ToolbarInvoke, ToolbarItemSpec } from "./surfaceChromeModel";
+import { t } from "../../i18n";
 
 export interface DeclaredSurface {
   pluginId: string;
@@ -103,7 +104,7 @@ export function surfaceRenderPlan(lookup: SurfaceDeclLookup, visible: boolean): 
   if (!lookup.declared) return { kind: "unavailable" };
   const { renderer, runtime, chrome } = lookup.declared;
   if (renderer === "view") return { kind: "view" };
-  if (renderer !== "stream") return { kind: "unsupported", message: `This surface uses the "${renderer}" renderer, which this Domios cannot show.` };
-  if (!runtime) return { kind: "unsupported", message: "This stream surface declares no runtime." };
+  if (renderer !== "stream") return { kind: "unsupported", message: t("This surface uses the \"{renderer}\" renderer, which this Domios cannot show.", { renderer }) };
+  if (!runtime) return { kind: "unsupported", message: t("This stream surface declares no runtime.") };
   return { kind: "stream", runtime, chrome: parseChromeSpec(chrome) ?? BROWSER_SURFACE_CHROME, live: visible };
 }

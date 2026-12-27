@@ -1,4 +1,5 @@
 import { DEV_BUILD } from "./lib/devBuild";
+import { initI18n } from "./i18n";
 import { releaseBootCover } from "./lib/bootCover";
 import { appVersion, buildHash } from "./lib/buildStamp";
 import { frontendDiagnosticStamp } from "./lib/frontendDiagnosticStamp";
@@ -75,43 +76,45 @@ if (!missionControlPrototype && !isGalleryRoute && !isChatShowcaseRoute && !snak
 // The app releases the boot cover once restored; this bounds a gate or failure that never reports ready.
 setTimeout(releaseBootCover, 10_000);
 
-if (detachedAppId) {
-  import("./components/Apps/DetachedAppWindow").then(({ DetachedAppWindow }) => {
+void initI18n().catch(() => undefined).then(() => {
+  if (detachedAppId) {
+    import("./components/Apps/DetachedAppWindow").then(({ DetachedAppWindow }) => {
+      ReactDOM.createRoot(root).render(
+        <FrontendCrashBoundary>
+          <DetachedAppWindow appId={detachedAppId} workspaceId={detachedWorkspaceId} />
+        </FrontendCrashBoundary>,
+      );
+      document.documentElement.dataset.codetermMounted = "true";
+      releaseBootCover();
+    });
+  } else if (isGalleryRoute) {
+    import("./components/Gallery/ComponentGallery").then(({ ComponentGallery }) => {
+      ReactDOM.createRoot(root).render(<ComponentGallery />);
+      document.documentElement.dataset.codetermMounted = "true";
+      releaseBootCover();
+    });
+  } else if (isChatShowcaseRoute) {
+    import("./components/Gallery/ChatShowcase").then(({ ChatShowcase }) => {
+      ReactDOM.createRoot(root).render(<ChatShowcase />);
+      document.documentElement.dataset.codetermMounted = "true";
+      releaseBootCover();
+    });
+  } else if (snakePrototype) {
+    ReactDOM.createRoot(root).render(<SnakeGame />);
+    document.documentElement.dataset.codetermMounted = "true";
+    releaseBootCover();
+  } else {
     ReactDOM.createRoot(root).render(
       <FrontendCrashBoundary>
-        <DetachedAppWindow appId={detachedAppId} workspaceId={detachedWorkspaceId} />
+        {missionControlPrototype ? (
+          <MissionControlPrototype />
+        ) : (
+          <WebGate>
+            <DaemonFrontendBootstrap><App /></DaemonFrontendBootstrap>
+          </WebGate>
+        )}
       </FrontendCrashBoundary>,
     );
     document.documentElement.dataset.codetermMounted = "true";
-    releaseBootCover();
-  });
-} else if (isGalleryRoute) {
-  import("./components/Gallery/ComponentGallery").then(({ ComponentGallery }) => {
-    ReactDOM.createRoot(root).render(<ComponentGallery />);
-    document.documentElement.dataset.codetermMounted = "true";
-    releaseBootCover();
-  });
-} else if (isChatShowcaseRoute) {
-  import("./components/Gallery/ChatShowcase").then(({ ChatShowcase }) => {
-    ReactDOM.createRoot(root).render(<ChatShowcase />);
-    document.documentElement.dataset.codetermMounted = "true";
-    releaseBootCover();
-  });
-} else if (snakePrototype) {
-  ReactDOM.createRoot(root).render(<SnakeGame />);
-  document.documentElement.dataset.codetermMounted = "true";
-  releaseBootCover();
-} else {
-  ReactDOM.createRoot(root).render(
-    <FrontendCrashBoundary>
-      {missionControlPrototype ? (
-        <MissionControlPrototype />
-      ) : (
-        <WebGate>
-          <DaemonFrontendBootstrap><App /></DaemonFrontendBootstrap>
-        </WebGate>
-      )}
-    </FrontendCrashBoundary>,
-  );
-  document.documentElement.dataset.codetermMounted = "true";
-}
+  }
+});

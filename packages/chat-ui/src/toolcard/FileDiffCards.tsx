@@ -1,6 +1,6 @@
 import { ExpandableReader } from "../ExpandableReader";
 import { isLiveToolEvent, LiveLine } from "./LivePreview";
-import { type FileDiff, type FileDiffHunk, type ToolEvent } from "@codeterm/chat-core";
+import { t, type FileDiff, type FileDiffHunk, type ToolEvent } from "@codeterm/chat-core";
 import { Copy, FileDiff as FileDiffIcon, FileText, SquareTerminal } from "lucide-react";
 import { CardChevron } from "../CompactCard";
 import { RowMenuIsolate } from "../messageMenu";
@@ -41,7 +41,7 @@ function lineTone(line: string): LineTone {
 export function changedLines(hunk: FileDiffHunk): string {
   const start = hunk.newLines > 0 ? hunk.newStart : hunk.oldStart;
   const count = hunk.newLines > 0 ? hunk.newLines : hunk.oldLines;
-  return count > 1 ? `Lines ${start}–${start + count - 1}` : `Line ${start}`;
+  return count > 1 ? t("Lines {start}–{end}", { start, end: start + count - 1 }) : t("Line {start}", { start });
 }
 
 interface HighlightNode { type: string; value?: string | number; children?: HighlightNode[] }
@@ -163,7 +163,7 @@ export function useFileChangeRaw(events: readonly ToolEvent[], enabled = true) {
   const available = enabled && events.some((event) => hasInput(event)
     || event.message.toolArgs?.trim() || event.detail?.trim() || event.result?.trim());
   const item: ChatCardMenuItem | undefined = available ? {
-    label: "View raw", kind: "details", icon: <SquareTerminal size={14} aria-hidden />, checked: open,
+    label: t("View raw"), kind: "details", icon: <SquareTerminal size={14} aria-hidden />, checked: open,
     onSelect: () => setOpen((value) => !value),
   } : undefined;
   const texts = available && open ? events.flatMap((event) => {
@@ -191,19 +191,21 @@ function FileEditCard({ event, diff, initiallyExpanded, renderHunkActions, rawCo
   const Glyph = visual.glyph;
   const name = diff.movePath ? `${diff.path} → ${diff.movePath}` : diff.path;
   const basename = (diff.movePath ?? diff.path).replace(/\\/g, "/").split("/").filter(Boolean).pop() ?? diff.path;
-  const heading = diff.kind === "add" ? `Created ${basename} +${diff.additions}` : `Edited ${name} +${diff.additions} −${diff.deletions}`;
+  const heading = diff.kind === "add"
+    ? t("Created {name} +{additions}", { name: basename, additions: diff.additions })
+    : t("Edited {name} +{additions} −{deletions}", { name, additions: diff.additions, deletions: diff.deletions });
   const cardLabel = heading;
   const language = knownLanguageFromPath(diff.movePath ?? diff.path);
   const outcome = toolOutcomeVisual[event.status];
   const OutcomeGlyph = outcome.glyph;
   const path = diff.movePath ?? diff.path;
   const menu: ChatCardMenuItem[] = [
-    { label: "Copy path", icon: <Copy size={14} aria-hidden />, onSelect: () => copyPlainText(path) },
+    { label: t("Copy path"), icon: <Copy size={14} aria-hidden />, onSelect: () => copyPlainText(path) },
   ];
   if (host.openFileChange) {
     const open = host.openFileChange;
-    menu.push({ label: "View changes", icon: <FileDiffIcon size={14} aria-hidden />, onSelect: () => open(path, "diff") });
-    if (diff.kind !== "delete") menu.push({ label: "View file", icon: <FileText size={14} aria-hidden />, onSelect: () => open(path, "file") });
+    menu.push({ label: t("View changes"), icon: <FileDiffIcon size={14} aria-hidden />, onSelect: () => open(path, "diff") });
+    if (diff.kind !== "delete") menu.push({ label: t("View file"), icon: <FileText size={14} aria-hidden />, onSelect: () => open(path, "file") });
   }
   if (raw.item) menu.push(raw.item);
   return (
@@ -222,29 +224,29 @@ function FileEditCard({ event, diff, initiallyExpanded, renderHunkActions, rawCo
         data-testid="file-diff-toggle"
         aria-expanded={expanded}
         aria-controls={regionId}
-        aria-label={`${expanded ? "Hide" : "Show"} diff for ${heading}`}
+        aria-label={expanded ? t("Hide diff for {heading}", { heading }) : t("Show diff for {heading}", { heading })}
         onClick={() => setExpanded(!expanded)}
         className="flex min-w-0 flex-1 items-center gap-2 text-left font-mono focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ct-accent)]"
       >
         <Glyph aria-hidden size={16} className="shrink-0" style={{ color: visual.color }} />
-        <span data-testid="file-diff-label" className="sr-only">{visual.label}</span>
+        <span data-testid="file-diff-label" className="sr-only">{t(visual.label)}</span>
         <span data-testid="file-diff-header" className="flex min-w-0 flex-1 items-baseline gap-2">
           <FloatingTooltip content={name} focusable={false} className="min-w-0 truncate" tooltipStyle={{ maxWidth: "min(28rem, calc(100vw - 24px))" }}>
-            <span className="truncate" style={{ color: "var(--ct-fg)" }}>{diff.kind !== "add" && <span style={{ color: "var(--ct-muted-fg)" }}>Edited </span>}{diff.kind === "add" && <span style={{ color: "var(--ct-muted-fg)" }}>Created </span>}<FilePathLabel path={diff.path} />{diff.movePath && <> → <FilePathLabel path={diff.movePath} /></>}</span>
+            <span className="truncate" style={{ color: "var(--ct-fg)" }}>{diff.kind !== "add" && <span style={{ color: "var(--ct-muted-fg)" }}>{t("Edited")} </span>}{diff.kind === "add" && <span style={{ color: "var(--ct-muted-fg)" }}>{t("Created")} </span>}<FilePathLabel path={diff.path} />{diff.movePath && <> → <FilePathLabel path={diff.movePath} /></>}</span>
           </FloatingTooltip>{" "}<span className="shrink-0" style={{ color: "var(--ct-green)" }}>+{diff.additions}</span>
           {diff.kind !== "add" && <><span> </span><span className="shrink-0" style={{ color: "var(--ct-red)" }}>−{diff.deletions}</span></>}
           {!expanded && !fullscreen && <LiveLine event={{ ...event, edits: undefined, fileDiffs: [diff] }} />}
         </span>
       </button>
       {opener}
-      {event.durationMs !== undefined && <span data-testid="file-diff-duration" aria-label={`Duration ${event.durationMs} milliseconds`} title={`${event.durationMs}ms`} className="shrink-0 font-mono text-[10.5px]" style={{ color: "var(--ct-muted-fg)" }}>{toolDurationLabel(event.durationMs)}</span>}
+      {event.durationMs !== undefined && <span data-testid="file-diff-duration" aria-label={t("Duration {ms} milliseconds", { ms: event.durationMs })} title={t("{durationMs}ms", { durationMs: event.durationMs })} className="shrink-0 font-mono text-[10.5px]" style={{ color: "var(--ct-muted-fg)" }}>{toolDurationLabel(event.durationMs)}</span>}
       <span className="ct-tool-status-slot">
-        <span data-testid="file-diff-status" role="status" aria-label={outcome.label} className="ct-tool-status-icon flex size-4 shrink-0 items-center justify-center" style={{ color: outcome.color }}><OutcomeGlyph aria-hidden size={14} /></span>
-        <ChatCardMenu label={`Actions for ${name}`} items={[...readerItems, ...menu]} joinRow />
+        <span data-testid="file-diff-status" role="status" aria-label={t(outcome.label)} className="ct-tool-status-icon flex size-4 shrink-0 items-center justify-center" style={{ color: outcome.color }}><OutcomeGlyph aria-hidden size={14} /></span>
+        <ChatCardMenu label={t("Actions for {name}", { name })} items={[...readerItems, ...menu]} joinRow />
       </span>
-      <CardChevron expanded={expanded} label={`${expanded ? "Collapse" : "Expand"} diff for ${name}`} onToggle={() => setExpanded(!expanded)} />
+      <CardChevron expanded={expanded} label={expanded ? t("Collapse diff for {name}", { name }) : t("Expand diff for {name}", { name })} onToggle={() => setExpanded(!expanded)} />
       </div>
-      <div id={regionId} role="region" aria-label={`Diff for ${name}`} hidden={!expanded && !fullscreen} className="overflow-x-auto pb-1.5">
+      <div id={regionId} role="region" aria-label={t("Diff for {name}", { name })} hidden={!expanded && !fullscreen} className="overflow-x-auto pb-1.5">
         {(expanded || fullscreen) && diff.hunks.length === 0 && (
           <div className="px-3 font-mono text-[11px]" style={{ color: "var(--ct-muted-fg)" }}>Empty file</div>
         )}

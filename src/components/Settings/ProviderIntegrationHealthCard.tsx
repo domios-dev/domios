@@ -12,6 +12,7 @@ import type { ProviderDescriptor } from "../../lib/types";
 import { Button } from "../shared/Button";
 import { RemoteLocalOnlyNotice, SettingsCard, SettingsPill } from "./shared";
 import { useSettingsRemoteTarget } from "./useSettingsTarget";
+import { t } from "../../i18n";
 
 export type ProviderIntegrationState =
   | "checking"
@@ -133,9 +134,9 @@ export function ProviderIntegrationHealthCard({
   return (
     <SettingsCard
       icon={<Cable size={16} />}
-      title="Harness integration"
+      title={t("Harness integration")}
       headerRight={<IntegrationStatePill state={phase} />}
-      description={`${provider.display_name} hooks tell Domios when a session starts and stops, so each tab binds to its own session.`}
+      description={t("{provider} hooks tell Domios when a session starts and stops, so each tab binds to its own session.", { provider: provider.display_name })}
     >
       <div
         aria-live="polite"
@@ -150,17 +151,17 @@ export function ProviderIntegrationHealthCard({
             data-provider-integration-action-required={health?.repair_requires_consent === true ? "explicit-consent" : undefined}
             className="text-xs text-[var(--ct-fg)]"
           >
-            <InlineErrorNotice description={{ title: "The harness integration needs attention", cause: phase === "absent"
-              ? "The integration is absent. Install it before starting a new agent session."
+            <InlineErrorNotice description={{ title: t("The harness integration needs attention"), cause: phase === "absent"
+              ? t("The integration is absent. Install it before starting a new agent session.")
               : phase === "stale-version"
-                ? "The integration is from an older release. Refresh it before starting a new agent session."
+                ? t("The integration is from an older release. Refresh it before starting a new agent session.")
                 : phase === "untrusted-hash"
-                  ? "Codex does not trust this hook content. Grant trust before starting a new agent session."
+                  ? t("Codex does not trust this hook content. Grant trust before starting a new agent session.")
                   : staleSessionStart
-              ? "The session-start hook is missing or stale. Repair the integration before starting a new agent session."
+              ? t("The session-start hook is missing or stale. Repair the integration before starting a new agent session.")
               : staleStopHook
-                ? "The stop hook is missing or stale. Repair the integration to restore agent stop callbacks."
-                : "The harness hook integration is incomplete and needs repair.", raw: "", actions: [] }} />
+                ? t("The stop hook is missing or stale. Repair the integration to restore agent stop callbacks.")
+                : t("The harness hook integration is incomplete and needs repair."), raw: "", actions: [] }} />
           </div>
         )}
 
@@ -170,7 +171,7 @@ export function ProviderIntegrationHealthCard({
             data-provider-integration-binding-fallback={health.codeterm_binding_fallback_source}
             className="text-xs text-[var(--ct-fg)]"
           >
-            The last session bound through {health.codeterm_binding_fallback_source}; its session hook may not have run.
+            {t("The last session bound through {source}; its session hook may not have run.", { source: health.codeterm_binding_fallback_source })}
           </div>
         )}
 
@@ -182,13 +183,13 @@ export function ProviderIntegrationHealthCard({
         )}
 
         {error && (
-          <InlineErrorNotice error={error} operation="checking provider access" blocking />
+          <InlineErrorNotice error={error} operation={t("checking provider access")} blocking />
         )}
 
         {remoteTarget && (
           <RemoteLocalOnlyNotice
             machineName={remoteTarget.name}
-            subject="Installing or uninstalling harness hooks"
+            subject={t("Installing or uninstalling harness hooks")}
           />
         )}
 
@@ -197,7 +198,7 @@ export function ProviderIntegrationHealthCard({
             size="compact"
             onClick={() => void refresh()}
             disabled={busy}
-            aria-label={`Re-check ${provider.display_name} integration`}
+            aria-label={t("Re-check {provider} integration", { provider: provider.display_name })}
             data-provider-integration-action="refresh"
             className="text-[10px]"
           >
@@ -210,7 +211,7 @@ export function ProviderIntegrationHealthCard({
               onClick={() => void uninstall()}
               loading={action === "uninstall"}
               disabled={busy || Boolean(remoteTarget)}
-              aria-label={`Uninstall ${provider.display_name} integration`}
+              aria-label={t("Uninstall {provider} integration", { provider: provider.display_name })}
               data-provider-integration-action="uninstall"
               className="text-[10px]"
             >
@@ -224,12 +225,12 @@ export function ProviderIntegrationHealthCard({
               onClick={() => void repair()}
               loading={action === "repair"}
               disabled={busy || Boolean(remoteTarget)}
-              aria-label={`Repair ${provider.display_name} integration`}
+              aria-label={t("Repair {provider} integration", { provider: provider.display_name })}
               data-provider-integration-action="repair"
               data-provider-integration-consent="explicit"
               className="text-[10px]"
             >
-              {phase === "absent" ? "Install" : phase === "stale-version" ? "Refresh" : phase === "untrusted-hash" ? "Grant trust" : "Repair"}
+              {phase === "absent" ? t("Install") : phase === "stale-version" ? t("Refresh") : phase === "untrusted-hash" ? t("Grant trust") : t("Repair")}
             </Button>
           )}
         </div>

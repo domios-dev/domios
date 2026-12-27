@@ -1,3 +1,4 @@
+import { t } from "../../../i18n";
 export type EmbedderIdentity = import("../../../../gen/EmbedderIdentity").EmbedderIdentity;
 
 export type ReembedProgress = Pick<import("../../../../gen/ReembedProgress").ReembedProgress, "state" | "target" | "total" | "done" | "failed"> & Partial<import("../../../../gen/ReembedProgress").ReembedProgress>;
@@ -10,13 +11,13 @@ export function normalizeRefusal(reason: unknown): Refusal {
   if (typeof reason === "string") return { message: reason, hints: [] };
   if (reason !== null && typeof reason === "object") {
     return {
-      message: "message" in reason && typeof reason.message === "string" ? reason.message : "The embedder request failed.",
+      message: "message" in reason && typeof reason.message === "string" ? reason.message : t("The embedder request failed."),
       hints: "hints" in reason && Array.isArray(reason.hints)
         ? reason.hints.filter((hint): hint is string => typeof hint === "string")
         : [],
     };
   }
-  return { message: "The embedder request failed.", hints: [] };
+  return { message: t("The embedder request failed."), hints: [] };
 }
 
 export type ProviderModel = import("../../../../gen/EmbedderModelDescriptor").EmbedderModelDescriptor;
@@ -72,7 +73,7 @@ export function embedderOptions(listing: EmbedderListing): EmbedderOption[] {
       value: optionValue(provider.id, model.model),
       provider: provider.id,
       model: model.model,
-      label: `${provider.label} · ${model.model} (${model.dimension} dims)`,
+      label: t("{label} · {model} ({dimension} dims)", { label: provider.label, model: model.model, dimension: model.dimension }),
       disabled: provider.refusal !== null,
       reason: provider.refusal?.message ?? null,
     })),
@@ -96,13 +97,15 @@ export function progressLabel(status: EmbedderStatus): string {
     const chunks = current_item && current_item.total > 1
       ? `; current item ${current_item.done} of ${current_item.total} chunks`
       : "";
-    return `Re-embedding ${done} of ${total} (${percent}%)${to}${chunks}`;
+    return t("Re-embedding {done} of {total} ({percent}%){to}{chunks}", { done, total, percent, to, chunks });
   }
-  if (state === "completed") return failed > 0 ? `Re-embedded ${done - failed} of ${total}; ${failed} failed` : `Re-embedded ${total} items`;
+  if (state === "completed") return failed > 0 ? t("Re-embedded {failed} of {total}; {failed2} failed", { failed: done - failed, total, failed2: failed }) : t("Re-embedded {total} items", { total });
   if (state === "failed" || state === "cancelled") {
-    return `Re-embed ${state} at ${done} of ${total}: ${last_error ?? "no reason recorded"}`;
+    return state === "failed"
+      ? t("Re-embed failed at {done} of {total}: {reason}", { done, total, reason: last_error ?? t("no reason recorded") })
+      : t("Re-embed cancelled at {done} of {total}: {reason}", { done, total, reason: last_error ?? t("no reason recorded") });
   }
-  return status.index_matches ? "Index up to date" : "Index belongs to another model";
+  return status.index_matches ? t("Index up to date") : t("Index belongs to another model");
 }
 
 export function isReembedding(status: EmbedderStatus): boolean {
@@ -111,7 +114,7 @@ export function isReembedding(status: EmbedderStatus): boolean {
 
 export function switchSummary(preview: SwitchPreview): string {
   const { items, entities, docs } = preview.plan;
-  return `Switching re-embeds ${preview.total} items (${items} memories, ${entities} entities, ${docs} doc sections) in the background.`;
+  return t("Switching re-embeds {total} items ({items} memories, {entities} entities, {docs} doc sections) in the background.", { total: preview.total, items, entities, docs });
 }
 
 /** The status an event payload carries, or null when it is not one. */

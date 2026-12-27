@@ -1,4 +1,5 @@
 import { useId, useRef, useState } from "react";
+import { t } from "@codeterm/chat-core";
 import { KeyRound, MessageCircle, Unplug } from "lucide-react";
 import { BlockNotice } from "./BlockNotice";
 import { BLOCK_INPUT, ChatBlockFrame, type ChatBlockAction } from "./ChatBlockFrame";
@@ -11,14 +12,14 @@ const LOADING: ConnectBlockState = { kind: "loading" };
 export function ConnectBlock({ bridgeId, source }: { bridgeId: string; source: string }) {
   const host = useChatBlockHost().connect;
   const state = useLiveBinding(host?.binding, bridgeId, LOADING);
-  if (!host) return <ConnectNotice source={source} bridgeId={bridgeId} text="Messenger connections are unavailable in this view." />;
+  if (!host) return <ConnectNotice source={source} bridgeId={bridgeId} text={t("Messenger connections are unavailable in this view.")} />;
   switch (state.kind) {
     case "loading":
-      return <ConnectNotice source={source} bridgeId={bridgeId} text="Checking the connection…" />;
+      return <ConnectNotice source={source} bridgeId={bridgeId} text={t("Checking the connection…")} />;
     case "unavailable":
-      return <ConnectNotice source={source} bridgeId={bridgeId} text={`Connection status unavailable: ${state.message}`} />;
+      return <ConnectNotice source={source} bridgeId={bridgeId} text={t("Connection status unavailable: {message}", { message: state.message })} />;
     case "unsupported":
-      return <ConnectNotice source={source} bridgeId={bridgeId} text={`Domios has no “${bridgeId}” messenger to connect.`} unsupported />;
+      return <ConnectNotice source={source} bridgeId={bridgeId} text={t("Domios has no “{bridgeId}” messenger to connect.", { bridgeId })} unsupported />;
     case "ready":
       return <ConnectCard bridge={state.bridge} host={host} source={source} />;
   }
@@ -36,14 +37,14 @@ function ConnectCard({ bridge, host, source }: { bridge: BridgeConnectInfo; host
   if (bridge.phase === "disconnected") {
     actions.push({
       id: "connect",
-      label: "Connect",
-      busyLabel: "Connecting…",
+      label: t("Connect"),
+      busyLabel: t("Connecting…"),
       primary: true,
       disabled: entering && !hasDraft,
-      reason: entering && !hasDraft ? `Paste the ${bridge.method.label.toLowerCase()} first` : undefined,
+      reason: entering && !hasDraft ? t("Paste the {label} first", { label: bridge.method.label.toLowerCase() }) : undefined,
       run: async () => {
         const token = entering ? tokenRef.current?.value.trim() : undefined;
-        if (entering && !token) throw new Error(`the ${bridge.method.label.toLowerCase()} is empty`);
+        if (entering && !token) throw new Error(t("the {label} is empty", { label: bridge.method.label.toLowerCase() }));
         await host.connect(bridge.id, token);
         if (tokenRef.current) tokenRef.current.value = "";
         setHasDraft(false);
@@ -55,7 +56,7 @@ function ConnectCard({ bridge, host, source }: { bridge: BridgeConnectInfo; host
   if (bridge.phase !== "connected" && bridge.tokenStored) {
     actions.push({
       id: "replace-token",
-      label: replacing ? "Keep saved token" : "Use a different token",
+      label: replacing ? t("Keep saved token") : t("Use a different token"),
       run: () => {
         setReplacing((open) => !open);
         setHasDraft(false);
@@ -65,21 +66,21 @@ function ConnectCard({ bridge, host, source }: { bridge: BridgeConnectInfo; host
   if (bridge.phase !== "disconnected") {
     actions.push({
       id: "disconnect",
-      label: "Disconnect",
-      busyLabel: "Disconnecting…",
+      label: t("Disconnect"),
+      busyLabel: t("Disconnecting…"),
       confirm: {
-        message: `Disconnect ${bridge.name}? Your General Agent stops answering there. The token stays saved.`,
-        confirmLabel: "Disconnect",
+        message: t("Disconnect {name}? Your General Agent stops answering there. The token stays saved.", { name: bridge.name }),
+        confirmLabel: t("Disconnect"),
       },
       run: async () => {
         await host.disconnect(bridge.id);
-        return `Disconnected from ${bridge.name}.`;
+        return t("Disconnected from {name}.", { name: bridge.name });
       },
     });
   }
 
   const summary = bridge.phase === "connected"
-    ? (bridge.identity ? `Connected as ${bridge.identity}.` : "Connected.")
+    ? (bridge.identity ? t("Connected as {identity}.", { identity: bridge.identity }) : t("Connected."))
     : bridge.phase === "failing" && bridge.error ? bridge.error : bridge.description;
 
   return (
@@ -115,17 +116,17 @@ function ConnectCard({ bridge, host, source }: { bridge: BridgeConnectInfo; host
         <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
           <dt>Bridge</dt><dd className="m-0 font-mono">{bridge.id}</dd>
           {bridge.identity && <><dt>Acts as</dt><dd className="m-0">{bridge.identity}</dd></>}
-          <dt>Token</dt><dd className="m-0">{bridge.tokenStored ? "Saved on this machine" : "Not saved yet"}</dd>
+          <dt>Token</dt><dd className="m-0">{bridge.tokenStored ? t("Saved on this machine") : t("Not saved yet")}</dd>
           {bridge.error && <><dt>Last error</dt><dd className="m-0">{bridge.error}</dd></>}
         </dl>
       )}
       actions={actions}
-      fullPage={{ label: "Open Messengers settings", open: () => host.openSettings(bridge.id) }}
+      fullPage={{ label: t("Open Messengers settings"), open: () => host.openSettings(bridge.id) }}
       askText={`About the ${bridge.name} connection (\`${source}\`): `}
     />
   );
 }
 
 function ConnectNotice({ source, bridgeId, text, unsupported = false }: { source: string; bridgeId: string; text: string; unsupported?: boolean }) {
-  return <BlockNotice name="connect" source={source} label={`Connect ${bridgeId}`} text={text} icon={MessageCircle} missing={unsupported} missingIcon={Unplug} />;
+  return <BlockNotice name="connect" source={source} label={t("Connect {bridgeId}", { bridgeId })} text={text} icon={MessageCircle} missing={unsupported} missingIcon={Unplug} />;
 }

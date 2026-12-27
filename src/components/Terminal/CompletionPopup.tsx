@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
 import type { CompletionItem } from "../../lib/completions/types";
 import { AnchoredPopover } from "../shared/AnchoredPopover";
+import { t } from "../../i18n";
 
 interface CompletionPopupProps {
   items: CompletionItem[];
@@ -103,7 +104,7 @@ export function CompletionPopup({
       ))}
       {items.length > maxVisible && (
         <div className="px-2.5 py-0.5 text-[10px] text-[var(--ct-muted)] text-center border-t border-[var(--ct-border)]">
-          +{items.length - maxVisible} more
+          {t("+{count} more", { count: items.length - maxVisible })}
         </div>
       )}
     </div>

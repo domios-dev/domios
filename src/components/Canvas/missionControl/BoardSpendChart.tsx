@@ -1,7 +1,8 @@
 import { spendChartToneAttr, type SpendChartData, type SpendChartDay } from "./spendChart";
+import { t } from "../../../i18n";
 
 function dayReading(day: SpendChartDay, format: (value: number) => string): string {
-  return day.coverage === "not_recorded" ? `${day.label} not recorded` : `${day.label} ${format(day.total)}`;
+  return day.coverage === "not_recorded" ? t("{label} not recorded", { label: day.label }) : `${day.label} ${format(day.total)}`;
 }
 
 /** A bar per day, split into tone segments when the data carries a legend, which then sits under the bars. */
@@ -28,7 +29,7 @@ export function SpendChart({
     <div data-testid="mc-board-spend-chart" className="mc-board-chart">
       <div
         role={onSelectDay ? "group" : "img"}
-        aria-label={`${label} by ${unit}: ${summary}`}
+        aria-label={t("{label} by {unit}: {summary}", { label, unit: unit === "day" ? t("day") : unit, summary })}
         className="mc-board-chart-bars"
       >
         {data.days.map((day) => {

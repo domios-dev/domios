@@ -1,5 +1,6 @@
 import { Loader } from "../shared/Loader";
 import { BusyState } from "../shared/BusyState";
+import { t } from "../../i18n";
 import { DeferredPresence } from "../shared/DeferredPresence";
 import { isInputBlockedTab } from "../../lib/tabInputPolicy";
 import { LockedOverlay } from "../billing/LockBadge";
@@ -488,17 +489,17 @@ export const TerminalTab = memo(function TerminalTab({
     ...(contextMenuLink
       ? [
           {
-            label: "Open link",
+            label: t("Open link"),
             onClick: () => void openTerminalLink(contextMenuLink, { isRemoteTab: viewerLocalGeometry }),
           },
           {
-            label: "Copy link",
+            label: t("Copy link"),
             onClick: () => void writeViewerClipboardText(contextMenuLink),
           },
         ]
       : []),
-    { label: "Copy", shortcut: "Ctrl+Shift+C", onClick: copySelection, separator: Boolean(contextMenuLink) },
-    ...(!readOnly ? [{ label: "Paste", shortcut: "Ctrl+Shift+V", onClick: pasteFromClipboard }] : []),
+    { label: t("Copy"), shortcut: "Ctrl+Shift+C", onClick: copySelection, separator: Boolean(contextMenuLink) },
+    ...(!readOnly ? [{ label: t("Paste"), shortcut: "Ctrl+Shift+V", onClick: pasteFromClipboard }] : []),
   ];
 
   const topAccent = bellFlash
@@ -583,11 +584,11 @@ export const TerminalTab = memo(function TerminalTab({
       {!isChatBackend && isVisible && uiMode === "terminal" && framePtyId === null && (!terminalIoReady || !frameReady) && !lock.locked && (
         readinessFailed
           ? <TerminalStartFailure onRetry={retryConnection} />
-          : <Loader label="Starting terminal…" variant="overlay" className="z-20" />
+          : <Loader label={t("Starting terminal…")} variant="overlay" className="z-20" />
       )}
       <DeferredPresence present={!isChatBackend && isVisible && uiMode === "terminal" && framePtyId !== null && (!terminalIoReady || !frameReady) && !lock.locked}
         className="pointer-events-none absolute inset-x-0 top-2 z-30 flex justify-center">
-        <BusyState inline indicator="brand" label="Restoring…" phase="work" className="ct-bar-pill" />
+        <BusyState inline indicator="brand" label={t("Restoring…")} phase="work" className="ct-bar-pill" />
       </DeferredPresence>
       {/* Search bar */}
       {searchOpen && (
@@ -802,7 +803,7 @@ export const TerminalTab = memo(function TerminalTab({
             />
             <span className="flex items-center gap-1.5 text-xs font-mono pt-1.5" style={{ color: "var(--ct-fg, #c9d1d9)" }}>
               <span className="h-1.5 w-1.5 rounded-full" style={{ background: "var(--ct-green, #3fb950)" }} />
-              terminal
+              <span>terminal</span>
             </span>
             <button
               type="button"

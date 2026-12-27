@@ -34,6 +34,7 @@ import {
 } from "./workspaceAppNativeWindows";
 import { detachedAppOwnerPeer } from "./detachedAppPeer";
 import { workspaceAppWindowStore } from "./workspaceAppWindowStore";
+import { t } from "../../i18n";
 
 export function stopSidebarMenuEvent(event: SyntheticEvent): void {
   event.stopPropagation();
@@ -149,7 +150,7 @@ function rawErrorDetail(err: unknown): string {
 }
 
 export function formatSidebarStopErrorTitle(title: string | undefined): string {
-  return `Couldn't stop ${title?.trim() || "app"}.`;
+  return t("Couldn't stop {name}.", { name: title?.trim() || t("app") });
 }
 
 export function formatStopAppError(title: string | undefined, err: unknown): string {
@@ -222,7 +223,7 @@ export async function removeSidebarAppFromScope(
       kind: "toast",
       severity: "Error",
       id: `workspace-app-remove:${slug}`,
-      title: `Couldn't remove ${title?.trim() || "app"}.`,
+      title: t("Couldn't remove {name}.", { name: title?.trim() || t("app") }),
       detail: rawErrorDetail(err),
     });
     return false;
@@ -313,7 +314,7 @@ export function buildRunningAppMenuItems({
   const isDetached = !normalizedPeerId && workspaceAppWindowStore.isDetached(app.app_id);
   const items: DropdownMenuEntry[] = [
     {
-      label: "Dock right",
+      label: t("Dock right"),
       icon: <PanelRight size={12} strokeWidth={1.8} aria-hidden="true" />,
       "data-testid": "app-menu-split",
       onClick: () => dockWorkspaceAppRight(app, targetWorkspaceId, normalizedPeerId),
@@ -322,7 +323,7 @@ export function buildRunningAppMenuItems({
 
   if (workspaceAppWindowStore.get().entries[app.app_id]?.mode === "docked") {
     items.push({
-      label: "Open as tab",
+      label: t("Open as tab"),
       icon: <Maximize2 size={12} strokeWidth={1.8} aria-hidden="true" />,
       "data-testid": "app-menu-open-tab",
       onClick: () => openDockedAppAsTab(app, targetWorkspaceId, normalizedPeerId),
@@ -332,13 +333,13 @@ export function buildRunningAppMenuItems({
   if (isDetached) {
     items.push(
       {
-        label: "Show window",
+        label: t("Show window"),
         icon: <ExternalLink size={12} strokeWidth={1.8} aria-hidden="true" />,
         "data-testid": "app-menu-show-window",
         onClick: () => showDetachedWorkspaceApp(app, targetWorkspaceId),
       },
       {
-        label: "Return to Domios",
+        label: t("Return to Domios"),
         icon: <ArrowDownLeft size={12} strokeWidth={1.8} aria-hidden="true" />,
         "data-testid": "app-menu-return-domios",
         onClick: () => returnDetachedAppToDomios(app, targetWorkspaceId),
@@ -346,7 +347,7 @@ export function buildRunningAppMenuItems({
     );
   } else if (!normalizedPeerId && isNativeDesktopAppWindowsSupported()) {
     items.push({
-      label: "Pop out to window",
+      label: t("Pop out to window"),
       icon: <ExternalLink size={12} strokeWidth={1.8} aria-hidden="true" />,
       "data-testid": "app-menu-popout",
       onClick: () => popOutWorkspaceApp(app, targetWorkspaceId, normalizedPeerId),
@@ -355,7 +356,7 @@ export function buildRunningAppMenuItems({
 
   if (!isSurface) {
     items.push({
-      label: "Reload app",
+      label: t("Reload app"),
       icon: <RotateCw size={12} strokeWidth={1.8} aria-hidden="true" />,
       "data-testid": "app-menu-reload",
       onClick: () => {
@@ -366,7 +367,7 @@ export function buildRunningAppMenuItems({
 
   items.push(
     {
-      label: "Copy link",
+      label: t("Copy link"),
       icon: <Copy size={12} strokeWidth={1.8} aria-hidden="true" />,
       "data-testid": "app-menu-copy-url",
       onClick: () => {
@@ -382,7 +383,7 @@ export function buildRunningAppMenuItems({
   items.push(
     { separator: true, key: "app-danger-sep" },
     {
-      label: "Stop app",
+      label: t("Stop app"),
       icon: <Square size={12} strokeWidth={1.8} aria-hidden="true" />,
       danger: true,
       disabled: stopping,
@@ -425,7 +426,7 @@ export function buildSavedAppMenuItems({
   const normalizedPeerId = normalizeAppPeerId(peerId);
   const items: DropdownMenuEntry[] = [
     {
-      label: isSurface ? "Open" : "Launch app",
+      label: isSurface ? t("Open") : t("Launch app"),
       icon: <Play size={12} strokeWidth={1.8} aria-hidden="true" />,
       disabled: launching,
       "data-testid": "app-menu-launch",

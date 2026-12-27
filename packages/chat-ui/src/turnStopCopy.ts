@@ -1,3 +1,5 @@
+import { msg, t } from "@codeterm/chat-core";
+
 /** Human copy for why an agent turn stopped. Raw runtime reasons (from any provider or chat-backend plugin)
  *  map to a short title and what the person can do next; unknown reasons keep their own text. */
 export interface TurnStopCopy {
@@ -8,18 +10,18 @@ export interface TurnStopCopy {
   continuable: boolean;
 }
 
-export const NO_REASON_TURN_FAILED = "Turn failed — runtime gave no reason";
-export const NO_REASON_RESPONSE_INTERRUPTED = "Response interrupted — runtime gave no reason";
+export const NO_REASON_TURN_FAILED = msg("Turn failed — runtime gave no reason");
+export const NO_REASON_RESPONSE_INTERRUPTED = msg("Response interrupted — runtime gave no reason");
 
 const RESPONSE_INTERRUPTED = /^response (?:was )?interrupted(?:\s*[:—\-]\s*(.+)|\s*\(([^)]+)\))?\.?$/i;
 
 const KNOWN: { test: RegExp; title: string; hint: string; continuable: boolean }[] = [
-  { test: /token budget exhausted/i, title: "Token budget for this turn used up", hint: "Continue to give it a fresh budget, or start a new message. The per-turn budget is in the agent's profile under Settings › Plugins.", continuable: true },
-  { test: /turn budget exhausted|max_turn_requests/i, title: "Step limit for this turn reached", hint: "Continue to let it keep going, or send a new message.", continuable: true },
-  { test: /deadline budget exhausted|deadline exceeded/i, title: "Time limit for this turn reached", hint: "Continue to resume, or send a new message.", continuable: true },
-  { test: /context window|context length|context_length_exceeded/i, title: "Conversation is too long for the model", hint: "Run /compact to shorten it, or start a new session.", continuable: false },
-  { test: /compaction/i, title: "Couldn't shorten the conversation", hint: "Try /compact again, or start a new session.", continuable: false },
-  { test: /^max_tokens$/i, title: "Stopped at output limit", hint: "Continue to let it finish.", continuable: true },
+  { test: /token budget exhausted/i, title: msg("Token budget for this turn used up"), hint: msg("Continue to give it a fresh budget, or start a new message. The per-turn budget is in the agent's profile under Settings › Plugins."), continuable: true },
+  { test: /turn budget exhausted|max_turn_requests/i, title: msg("Step limit for this turn reached"), hint: msg("Continue to let it keep going, or send a new message."), continuable: true },
+  { test: /deadline budget exhausted|deadline exceeded/i, title: msg("Time limit for this turn reached"), hint: msg("Continue to resume, or send a new message."), continuable: true },
+  { test: /context window|context length|context_length_exceeded/i, title: msg("Conversation is too long for the model"), hint: msg("Run /compact to shorten it, or start a new session."), continuable: false },
+  { test: /compaction/i, title: msg("Couldn't shorten the conversation"), hint: msg("Try /compact again, or start a new session."), continuable: false },
+  { test: /^max_tokens$/i, title: msg("Stopped at output limit"), hint: msg("Continue to let it finish."), continuable: true },
 ];
 
 const HOST_WRAPPER_PREFIX = /^(?:Turn completion (?:reply|stream) failed:\s*|Provider refused:\s*|Provider operation failed:\s*|Error:\s*)+/i;
@@ -80,7 +82,7 @@ export function normalizeRuntimeFailureReason(
   const interrupted = matchResponseInterrupted(withoutRetry);
   if (interrupted) {
     return interrupted.trailing
-      ? `response interrupted: ${interrupted.trailing.toLowerCase()}`
+      ? t("response interrupted: {lowerCase}", { lowerCase: interrupted.trailing.toLowerCase() })
       : "__no_reason__:interrupted";
   }
   return withoutRetry.toLowerCase();
@@ -95,22 +97,22 @@ export function describeTurnStop(
   const text = extractRuntimeFailureReason(raw, stopReason, structuredReason);
   if (stopReason === "refusal") {
     const detail = text && text !== "refusal" && text !== "Agent refused this request" ? text : undefined;
-    return { title: "Agent refused this request", ...(detail ? { detail } : {}), continuable: false };
+    return { title: t("Agent refused this request"), ...(detail ? { detail } : {}), continuable: false };
   }
   for (const source of [text, rawTrimmed]) {
     if (!source) continue;
     const interrupted = matchResponseInterrupted(source);
     if (interrupted) {
       return interrupted.trailing
-        ? { title: "Response was interrupted", hint: "Continue to try again.", detail: interrupted.trailing, continuable: true }
-        : { title: NO_REASON_RESPONSE_INTERRUPTED, hint: "Continue to try again.", continuable: true };
+        ? { title: t("Response was interrupted"), hint: t("Continue to try again."), detail: interrupted.trailing, continuable: true }
+        : { title: t(NO_REASON_RESPONSE_INTERRUPTED), hint: t("Continue to try again."), continuable: true };
     }
   }
   for (const source of [stopReason ?? "", text, rawTrimmed]) {
     const known = source && KNOWN.find((entry) => entry.test.test(source));
     if (known) {
       const detail = rawTrimmed && rawTrimmed !== known.title ? rawTrimmed : undefined;
-      return { title: known.title, hint: known.hint, detail, continuable: known.continuable };
+      return { title: t(known.title), hint: t(known.hint), detail, continuable: known.continuable };
     }
   }
   if (text) {
@@ -118,9 +120,9 @@ export function describeTurnStop(
     return { title: text, ...(detail ? { detail } : {}), continuable: false };
   }
   if (stopReason === "interrupted") {
-    return { title: NO_REASON_RESPONSE_INTERRUPTED, hint: "Continue to try again.", continuable: true };
+    return { title: t(NO_REASON_RESPONSE_INTERRUPTED), hint: t("Continue to try again."), continuable: true };
   }
-  return { title: NO_REASON_TURN_FAILED, continuable: false };
+  return { title: t(NO_REASON_TURN_FAILED), continuable: false };
 }
 
 const OWNER_STOP = /\b(?:cancell?ed|stopped|interrupted) by (?:the )?(?:owner|user)\b|^(?:user|owner)[_ ](?:cancell?ed|interrupt(?:ed)?|stop(?:ped)?)$/i;
@@ -136,7 +138,8 @@ export function isInterruptedTurnStop(raw: string | undefined, stopReason?: stri
   const text = (raw ?? "").replace(/^Error:\s*/i, "").trim();
   const matched = text ? matchResponseInterrupted(text) : null;
   if (matched) return !matched.trailing;
-  return describeTurnStop(raw, stopReason).title === NO_REASON_RESPONSE_INTERRUPTED;
+  const extracted = extractRuntimeFailureReason(raw, stopReason);
+  return !extracted && stopReason === "interrupted";
 }
 
 /** True when an assistant row is only a runtime stop reason (older plugins wrote "Error: …" as prose). */

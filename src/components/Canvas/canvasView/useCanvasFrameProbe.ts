@@ -110,6 +110,7 @@ export function useCanvasFrameProbe(transform: ViewportTransform): void {
     if (!isDevBuild()) return;
     const w = window as unknown as { __ctCanvasProbe?: unknown };
     w.__ctCanvasProbe = {
+      // i18n-ignore: dev-only frame sampler label
       start: (label = "manual") => canvasFrameSampler.start(label),
       stop: () => canvasFrameSampler.stop(),
     };

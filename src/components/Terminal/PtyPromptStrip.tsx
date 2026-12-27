@@ -2,6 +2,7 @@ import {
   ptyTerminalStripText,
   type PtyTerminalStripKind,
 } from "../../lib/ptyStartupPromptState";
+import { t } from "../../i18n";
 
 export interface PtyPromptStripProps {
   kind: PtyTerminalStripKind;
@@ -72,7 +73,7 @@ export function PtyPromptStrip({
               className="inline-flex items-center justify-center rounded-[8px] border border-[var(--ct-border)] bg-[var(--ct-bg)] px-2.5 text-[12.5px] font-medium text-[var(--ct-fg)] transition hover:bg-[var(--ct-hover)] disabled:opacity-60 cursor-pointer"
               style={{ height: 26 }}
             >
-              {retrying ? "Retrying…" : "Retry"}
+              {retrying ? t("Retrying…") : t("Retry")}
             </button>
           )}
           {onUseAnotherProvider && (

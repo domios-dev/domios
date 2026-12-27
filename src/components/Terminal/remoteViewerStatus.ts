@@ -2,6 +2,7 @@ import type { TabStatus } from "../../lib/types";
 import { REMOTE_CHAT_COPY, type RemoteChatState } from "../../lib/remoteChatState";
 import type { RemoteTransportAvailability } from "../../lib/remoteTabTransportState";
 import type { BrowsedWorkspace, GeneralAvailability, PairedGeneral } from "../../store/multiplexer/pairedWorkspaceProjection";
+import { t } from "../../i18n";
 
 export type RemoteViewerConnectionState = RemoteChatState | "reconnecting";
 
@@ -48,7 +49,12 @@ export function remoteViewerConnectionState(
 }
 
 export function remoteViewerSendUnavailableReason(state: RemoteViewerConnectionState | null, machine: string): string | null {
-  if (state === "generic") return null;
-  if (state === "reconnecting") return `${machine} is reconnecting`;
-  return state ? REMOTE_CHAT_COPY[state].sendReason(machine) : null;
+  if (!state || state === "generic" || state === "reconnecting" || state === "unreachable" || state === "offline") return null;
+  return REMOTE_CHAT_COPY[state].sendReason(machine);
+}
+
+export function remoteViewerOfflineNotice(state: RemoteViewerConnectionState | null, machine: string): string | null {
+  return state === "offline"
+    ? t("{machine} is offline. Your message stays here until it is back.", { machine })
+    : null;
 }

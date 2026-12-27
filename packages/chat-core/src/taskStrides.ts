@@ -1,3 +1,4 @@
+import { tp } from "./i18n";
 export interface TaskStridesBlockData {
   taskId?: string;
   count: number;
@@ -31,7 +32,7 @@ export function countTaskStrideLines(body: string): number {
 }
 
 export function taskStridesLabel(count: number): string {
-  return count === 1 ? "1 task stride" : `${count} task strides`;
+  return tp("{count} task stride", "{count} task strides", count);
 }
 
 export function hasTaskStrides(text: string): boolean {

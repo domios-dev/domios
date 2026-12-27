@@ -22,10 +22,13 @@ import {
   type KeySource,
   type ModelEndpoint,
 } from "./modelEndpointsModel";
+import { t, msg } from "../../../i18n";
 
 const KIND_OPTIONS: { value: EndpointKind; label: string; title: string }[] = [
-  { value: "openai-compatible", label: "OpenAI", title: "OpenAI-compatible API" },
-  { value: "anthropic", label: "Anthropic", title: "Anthropic Messages API" },
+  // i18n-ignore: proper API provider brand name
+  { value: "openai-compatible", label: "OpenAI", title: msg("OpenAI-compatible API") },
+  // i18n-ignore: proper API provider brand name
+  { value: "anthropic", label: "Anthropic", title: msg("Anthropic Messages API") },
 ];
 
 const FIELD_LABEL = "text-[11px] font-medium uppercase tracking-wide text-[var(--ct-muted-fg)]";
@@ -73,7 +76,7 @@ export function ModelEndpointForm({
     try {
       const models = plan.kind === "stored" ? await api.test(plan.id) : await api.discover(plan.request);
       setDraft((current) => applyDiscovered(current, models));
-      if (models.length === 0) setDiscoverNote("The endpoint lists no models.");
+      if (models.length === 0) setDiscoverNote(t("The endpoint lists no models."));
     } catch (nextError) {
       setError(errorLine(nextError));
     } finally {
@@ -103,20 +106,22 @@ export function ModelEndpointForm({
   };
 
   const keyOptions: { value: KeySource; label: string }[] = original
-    ? original.secretName ? [{ value: "keep", label: "Keep saved key" }, { value: "new", label: "Replace key" }] : [{ value: "none", label: "No authentication" }]
-    : [{ value: "none", label: "No authentication" }, { value: "new", label: "New key" }, { value: "saved", label: "Saved secret" }];
+    ? original.secretName ? [{ value: "keep", label: t("Keep saved key") }, { value: "new", label: t("Replace key") }] : [{ value: "none", label: t("No authentication") }]
+    : [{ value: "none", label: t("No authentication") }, { value: "new", label: t("New key") }, { value: "saved", label: t("Saved secret") }];
   const secretLabel = original?.secretName ?? managedSecretName(draft.id || "<name>");
+  const [usingBefore, usingAfter] = t("Using {secret} from Secrets.").split("{secret}");
+  const [storedBefore, storedAfter] = t("Stored in Secrets as {secret}; never written to the config file.").split("{secret}");
 
   return (
     <form
-      aria-label={original ? `Edit endpoint ${original.id}` : "Add model endpoint"}
+      aria-label={original ? t("Edit endpoint {id}", { id: original.id }) : t("Add model endpoint")}
       aria-busy={busy !== null}
       onSubmit={(event) => void submit(event)}
       className="ct-panel-card flex flex-col gap-3.5 p-3.5"
       noValidate
     >
       <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-[minmax(0,1fr)_auto]">
-        <FormRow label="Name" htmlFor={ids.name} hint={original ? undefined : "Lowercase, e.g. lm-studio. Shown in the model picker."}>
+        <FormRow label={t("Name")} htmlFor={ids.name} hint={original ? undefined : t("Lowercase, e.g. lm-studio. Shown in the model picker.")}>
           {original ? (
             <code id={ids.name} className="ct-text-mono py-1 text-xs text-[var(--ct-fg)]">{original.id}</code>
           ) : (
@@ -131,18 +136,18 @@ export function ModelEndpointForm({
             />
           )}
         </FormRow>
-        <FormRow label="API format">
+        <FormRow label={t("API format")}>
           <Segmented<EndpointKind>
-            aria-label="API format"
+            aria-label={t("API format")}
             value={draft.kind}
-            options={KIND_OPTIONS}
+            options={KIND_OPTIONS.map((option) => ({ ...option, title: t(option.title) }))}
             height={28}
             onChange={(kind) => patch({ kind })}
           />
         </FormRow>
       </div>
 
-      <FormRow label="Base URL" htmlFor={ids.url} hint="The API root that serves /models, often ending in /v1.">
+      <FormRow label={t("Base URL")} htmlFor={ids.url} hint={t("The API root that serves /models, often ending in /v1.")}>
         <input
           id={ids.url}
           className={UI_INPUT.fullMono}
@@ -163,7 +168,7 @@ export function ModelEndpointForm({
             <label htmlFor={draft.keySource === "saved" ? ids.secret : ids.key} className={FIELD_LABEL}>API key</label>
           )}
           <Segmented<KeySource>
-            aria-label="Key source"
+            aria-label={t("Key source")}
             value={draft.keySource}
             options={keyOptions}
             height={24}
@@ -177,7 +182,7 @@ export function ModelEndpointForm({
             type="password"
             autoComplete="new-password"
             spellCheck={false}
-            placeholder={original ? "Paste the new key" : "Paste the key"}
+            placeholder={original ? t("Paste the new key") : t("Paste the key")}
             onChange={(event) => patch({ keyValue: event.currentTarget.value })}
           />
         )}
@@ -188,16 +193,16 @@ export function ModelEndpointForm({
             value={draft.savedSecret}
             onChange={(event) => patch({ savedSecret: event.currentTarget.value })}
           >
-            <option value="">{secrets === null ? "Loading saved secrets…" : secrets.length ? "Choose a saved secret" : "No saved secrets"}</option>
+            <option value="">{secrets === null ? t("Loading saved secrets…") : secrets.length ? t("Choose a saved secret") : t("No saved secrets")}</option>
             {(secrets ?? []).map((name) => <option key={name} value={name}>{name}</option>)}
           </select>
         )}
         <span className="text-[10px] text-[var(--ct-muted)]">
           {draft.keySource === "none"
-            ? <>No API key is sent to this endpoint.</>
+            ? <>{t("No API key is sent to this endpoint.")}</>
             : draft.keySource === "keep"
-            ? <>Using <span className="ct-text-mono">{secretLabel}</span> from Secrets.</>
-            : <>Stored in Secrets as <span className="ct-text-mono">{secretLabel}</span>; never written to the config file.</>}
+            ? <>{usingBefore}<span className="ct-text-mono">{secretLabel}</span>{usingAfter}</>
+            : <>{storedBefore}<span className="ct-text-mono">{secretLabel}</span>{storedAfter}</>}
         </span>
       </div>
 
@@ -226,16 +231,16 @@ export function ModelEndpointForm({
           </ul>
         )}
         <span id={ids.models} className="text-[10px] text-[var(--ct-muted)]">
-          {discoverNote || "Leave everything unchecked to use every model the endpoint lists."}
+          {discoverNote || t("Leave everything unchecked to use every model the endpoint lists.")}
         </span>
       </div>
 
-      {error && <InlineErrorNotice error={error} operation="saving this model endpoint" blocking />}
+      {error && <InlineErrorNotice error={error} operation={t("saving this model endpoint")} blocking />}
 
       <div className="flex items-center justify-end gap-2">
         <Button size="sm" variant="ghost" onClick={onCancel} disabled={busy === "save"}>Cancel</Button>
         <Button size="sm" variant="primary" type="submit" loading={busy === "save"} disabled={busy === "discover"}>
-          {original ? "Save endpoint" : "Add endpoint"}
+          {original ? t("Save endpoint") : t("Add endpoint")}
         </Button>
       </div>
     </form>

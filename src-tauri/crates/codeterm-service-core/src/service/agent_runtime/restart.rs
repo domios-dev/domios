@@ -639,7 +639,7 @@ async fn restart_inner(
             state.phase = RuntimePhase::Unloaded { reason: None };
             if fresh {
                 state.thread_id = None;
-                state.active_turn_started_at_ms = None;
+                state.clear_active_turn();
             }
         }
         session.thread_loaded.store(false, Ordering::Release);
@@ -667,9 +667,12 @@ async fn restart_inner(
             if let Some(session) = &session {
                 state.epoch = state.epoch.max(session.state.lock().epoch);
             }
-            state.active_turn_started_at_ms = None;
+            state.clear_active_turn();
             state.last_turn_duration_ms = None;
-            target.agent_runtime_state = serde_json::to_value(state.snapshot()).ok();
+            target.agent_runtime_state = crate::service::kpi_hooks::with_preserved_kpi_work_unit(
+                target.agent_runtime_state.as_ref(),
+                serde_json::to_value(state.snapshot()).ok(),
+            );
         }
         if fresh {
             if let Some(thread) = &old_thread {
@@ -840,7 +843,10 @@ fn publish_failure(
             let mut state = RuntimeState::unloaded(target.agent_session_id.clone());
             state.restore_timing(target.agent_runtime_state.as_ref());
             state.degrade(state.epoch, reason);
-            target.agent_runtime_state = serde_json::to_value(state.snapshot()).ok();
+            target.agent_runtime_state = crate::service::kpi_hooks::with_preserved_kpi_work_unit(
+                target.agent_runtime_state.as_ref(),
+                serde_json::to_value(state.snapshot()).ok(),
+            );
             target.agent_booting = false;
         }
     }

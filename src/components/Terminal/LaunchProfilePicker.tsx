@@ -11,16 +11,17 @@ import {Button} from "../shared/Button";
 import {BusySpinner} from "../shared/BusyState";
 import {UI_INPUT} from "../shared/design";
 import {DropdownSelect, type DropdownSelectOption} from "../shared/DropdownMenu";
+import {t} from "../../i18n";
 
 /** A profile's state in a word or two; the row stays quiet and the detail lives in its tooltip. */
 export function profileStateLabel(profile: LaunchProfileState | undefined, job: ProfileSetupJob | undefined): string {
-  if (job?.state === "accepted" || job?.state === "installing") return "Installing…";
-  if (job?.state === "failed") return "Setup failed";
+  if (job?.state === "accepted" || job?.state === "installing") return t("Installing…");
+  if (job?.state === "failed") return t("Setup failed");
   if (!profile) return "";
   if (profile.install === "installed" || profile.install === "detected") {
-    return profile.auth === "needs_auth" ? "Sign in needed" : profile.auth === "authenticated" ? "Ready" : "Installed";
+    return profile.auth === "needs_auth" ? t("Sign in needed") : profile.auth === "authenticated" ? t("Ready") : t("Installed");
   }
-  if (profile.install === "not_installed") return profile.canInstall ? "Not installed" : profile.ownerConfigured ? "Not set up" : "Unavailable";
+  if (profile.install === "not_installed") return profile.canInstall ? t("Not installed") : profile.ownerConfigured ? t("Not set up") : t("Unavailable");
   return "";
 }
 
@@ -44,7 +45,7 @@ export function LaunchProfileSelect({provider, profiles, selected, onSelect, tes
     </span>};
   });
   return <DropdownSelect aria-label="Agent profile" data-testid={testId} options={options} value={selected} onChange={onSelect}
-    placeholder={ids.length ? "Choose a profile" : "No profiles"} disabled={!ids.length || working(profiles.find(entry => entry.id === selected)?.setup)}
+    placeholder={ids.length ? t("Choose a profile") : t("No profiles")} disabled={!ids.length || working(profiles.find(entry => entry.id === selected)?.setup)}
     leading={selected ? <AgentIcon providerId={provider.id} profileId={selected} className="shrink-0 text-[12px]" /> : undefined} />;
 }
 
@@ -60,7 +61,7 @@ export function LaunchProfileModelRow({profile, model, effort, onModel, onEffort
   // Nothing declared yet (or ever): no pills; the agent runs on its own default.
   if (!declared.model && !declared.effort) return null;
   const options = (option: typeof declared.model): DropdownSelectOption[] =>
-    [{value: "", label: "Default"}, ...(option?.options ?? []).map(entry => ({value: entry.value, label: entry.name}))];
+    [{value: "", label: t("Default")}, ...(option?.options ?? []).map(entry => ({value: entry.value, label: entry.name}))];
   return <div className="mt-2 flex items-center gap-2" data-testid="launch-profile-model-row">
     {declared.model && <div className="min-w-0 flex-1">
       <DropdownSelect aria-label="Agent model" data-testid="picker-profile-model" options={options(declared.model)} value={model} onChange={onModel} prefix="Model" />
@@ -132,7 +133,7 @@ export function LaunchProfilePicker({provider, profiles, selected, onSelect, onR
         const current = id === selected;
         const label = profileStateLabel(state, current ? job : state?.setup);
         return <button key={id} type="button" role="radio" aria-checked={current} disabled={busy && !current} onClick={() => choose(id)}
-          title={state ? `Installation: ${state.install}. Authentication: ${state.auth}.` : undefined}
+          title={state ? t("Installation: {install}. Authentication: {auth}.", { install: state.install, auth: state.auth }) : undefined}
           className={`flex min-h-9 w-full items-center gap-2.5 border-b border-[var(--ct-border)] px-3 py-1.5 text-left text-[13px] last:border-b-0 ${current ? "bg-[color-mix(in_srgb,var(--ct-accent)_10%,transparent)]" : "hover:bg-[var(--ct-hover)]"}`}>
           <AgentIcon providerId={provider.id} profileId={id} title={id} className="shrink-0 text-[14px]" />
           <span className="min-w-0 flex-1 truncate text-[var(--ct-fg)]">{id}</span>
@@ -142,7 +143,7 @@ export function LaunchProfilePicker({provider, profiles, selected, onSelect, onR
       })}
     </div>}
     {busy && <p role="status" aria-label="Profile installation" className="m-0 flex items-center gap-1.5 text-[12px] text-[var(--ct-muted-fg)]">
-      <BusySpinner icon={Loader2} size={12} />{localCommand ? "Configuring command…" : `Installing ${selected}…`}
+      <BusySpinner icon={Loader2} size={12} />{localCommand ? t("Configuring command…") : t("Installing {profile}…", { profile: selected })}
     </p>}
     {busy && error && <p role="status" className="m-0 text-[12px] text-[var(--ct-muted-fg)]">{error}</p>}
     {!busy && (error || setupFailure) && <p role="alert" className="m-0 text-[12px] text-[var(--ct-err)]">{setupFailure ?? error}</p>}
@@ -150,9 +151,9 @@ export function LaunchProfilePicker({provider, profiles, selected, onSelect, onR
       {localCommand ? <>
         <input aria-label="Agent executable" placeholder="Agent executable" className={UI_INPUT.fullCompact} value={binary} onChange={event => {setBinary(event.target.value); setConfirmed(false);}} />
         <input aria-label="Agent arguments" placeholder='Arguments, as a JSON array: ["--acp"]' className={UI_INPUT.fullMono} value={args} onChange={event => {setArgs(event.target.value); setConfirmed(false);}} />
-      </> : <p className="m-0 text-[var(--ct-muted-fg)]">Installs <span className="ct-text-mono text-[var(--ct-fg)]">{declaration?.install?.package}</span> into Domios user data.</p>}
+      </> : <p className="m-0 text-[var(--ct-muted-fg)]">{t("Installs {pkg} into Domios user data.", { pkg: declaration?.install?.package ?? "" })}</p>}
       <label className="flex items-center gap-2 text-[var(--ct-fg)]"><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />
-        {localCommand ? "I trust this executable and these arguments" : "I confirm this exact package installation"}
+        {localCommand ? t("I trust this executable and these arguments") : t("I confirm this exact package installation")}
       </label>
       <div className="flex justify-end gap-2">
         <Button size="compact" variant="ghost" onClick={() => {setConfirming(false); setConfirmed(false);}}>Cancel setup</Button>
@@ -163,11 +164,11 @@ export function LaunchProfilePicker({provider, profiles, selected, onSelect, onR
     <div className="flex min-h-7 flex-wrap items-center justify-between gap-2 text-[12px]">
       <span className="flex items-center gap-1.5">
         {profile && !busy && (profile.canInstall || profile.ownerConfigured) && !confirming && (!ready(profile) || localCommand) && (!localCommand || localCommandForm) &&
-          <Button size="compact" variant={ready(profile) ? "ghost" : "outline"} onClick={() => setConfirming(true)}>{localCommand ? "Configure local command" : "Install profile"}</Button>}
+          <Button size="compact" variant={ready(profile) ? "ghost" : "outline"} onClick={() => setConfirming(true)}>{localCommand ? t("Configure local command") : t("Install profile")}</Button>}
         {onRemove && profile?.ownerConfigured && !busy && !confirming && (removing === null
           ? <Button size="compact" variant="ghost" onClick={() => setRemoving("ask")}>Remove</Button>
           : <>
-            <span className="text-[var(--ct-muted-fg)]">Remove {profile.id}?</span>
+            <span className="text-[var(--ct-muted-fg)]">{t("Remove {profile}?", { profile: profile.id })}</span>
             <Button size="compact" variant="danger" loading={removing === "busy"} onClick={() => {
               setRemoving("busy"); setFailure(null);
               onRemove(profile.id).then(() => setRemoving(null), (error: unknown) => {setRemoving(null); setFailure(error instanceof Error ? error.message : String(error));});
@@ -177,7 +178,7 @@ export function LaunchProfilePicker({provider, profiles, selected, onSelect, onR
       </span>
       <button type="button" className="text-[var(--ct-accent)] hover:underline disabled:opacity-60" disabled={helper.launching}
         onClick={() => helper.launch(() => startAcpSetup(noneReady ? undefined : selected || undefined))}>
-        {helper.launching ? "Opening…" : noneReady ? "Ask the General agent" : "Set up with the General agent"}
+        {helper.launching ? t("Opening…") : noneReady ? t("Ask the General agent") : t("Set up with the General agent")}
       </button>
     </div>
   </div>;

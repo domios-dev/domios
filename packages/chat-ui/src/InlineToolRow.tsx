@@ -1,6 +1,6 @@
 import React from "react";
 import { ChevronDown } from "lucide-react";
-import { buildToolPreview } from "@codeterm/chat-core";
+import { buildToolPreview, t } from "@codeterm/chat-core";
 import { shortPath } from "./MarkdownBody";
 import { MotionSpinner } from "./motion/MotionSpinner";
 
@@ -14,7 +14,7 @@ function statusGlyph(status: InlineToolStatus): React.ReactNode {
         size={11}
         className="opacity-60"
         style={{ color: "var(--ct-muted-fg)" }}
-        title="running"
+        title={t("running")}
       />
     );
   }

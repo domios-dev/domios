@@ -6,6 +6,7 @@ use wait_timeout::ChildExt;
 use codeterm_plugin::provider::WorkerLaneSetting;
 
 mod language_server_settings;
+pub use language_server_settings::{repair_legacy_gitignore, LegacyGitignoreRepair};
 
 pub fn is_worker_spawn(role: Option<&str>, _role_profile: Option<&str>) -> bool {
     role == Some("Worker")
@@ -637,6 +638,11 @@ pub fn verify_worker_lane(
     }
     if !protection.is_waived() && worktree == repository && canonical != repository {
         return Err("worker lane is the owning repository's primary checkout".into());
+    }
+    if worktree != repository {
+        if let Err(error) = language_server_settings::repair_legacy_gitignore(worktree_path, &[]) {
+            log::warn!("[worker-lane] legacy .gitignore check failed for {worktree_path}: {error}");
+        }
     }
     let repository_cwd = repository
         .to_str()

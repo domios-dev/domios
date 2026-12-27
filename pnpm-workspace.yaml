@@ -4,9 +4,9 @@ packages:
   - 'packages/*'
 
 overrides:
-  minimatch: '11.0.4'
+  minimatch: '^11.0.8'
   filelist: '2.0.2'
-  glob: '14.0.3'
+  glob: '^14.0.6'
   # Installed claude CLI is supplied explicitly; never fetch or ship optional SDK native binaries.
   '@anthropic-ai/claude-agent-sdk>@anthropic-ai/claude-agent-sdk-darwin-arm64': '-'
   '@anthropic-ai/claude-agent-sdk>@anthropic-ai/claude-agent-sdk-darwin-x64': '-'

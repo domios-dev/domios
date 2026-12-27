@@ -14,6 +14,7 @@ import type { NormalizedChatMessage } from "@codeterm/chat-core";
 import { runtimeBackgroundProcesses } from "../../lib/tabActivity";
 import type { BackgroundProcessAuthority, BackgroundStopRequestStatus, BackgroundStopResult } from "../../lib/backgroundProcesses";
 import type { LocalPreviewFile } from "../../../gen/LocalPreviewFile";
+import { t } from "../../i18n";
 
 function useBackgroundProcessState(tabId: string) {
   return useMuxSelector(
@@ -60,8 +61,8 @@ export function useComposerBackgroundWork(tabId: string, subagentsVisible: boole
         });
         if (result.status === "degraded") {
           const message = result.reason === "attributionUnavailable"
-            ? `Could not identify the OS processes for ${item.name}.`
-            : `Could not confirm that the OS processes for ${item.name} exited.`;
+            ? t("Could not identify the OS processes for {name}.", { name: item.name })
+            : t("Could not confirm that the OS processes for {name} exited.", { name: item.name });
           setWarning({ tabId, authority, message });
         }
       }

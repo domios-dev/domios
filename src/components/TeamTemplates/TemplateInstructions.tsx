@@ -6,6 +6,7 @@ import { DropdownSelect } from "../shared/DropdownMenu";
 import { ModelCapsule } from "./TemplateRoleModel";
 import { reviewRoles, roleHeading } from "./templateRoles";
 import { TemplatePackageText } from "./TemplatePackageText";
+import { t } from "../../i18n";
 
 export function TemplateInstructions({ preview, document, providers }: { preview: TemplatePreview; document?: TeamDocument; providers: readonly ProviderDescriptor[] }) {
   const roles = reviewRoles(preview.form.roles);
@@ -16,13 +17,13 @@ export function TemplateInstructions({ preview, document, providers }: { preview
   const declared = document?.roles[role.role];
   return <div className="flex flex-col gap-4" data-testid="template-instructions">
     <DropdownSelect aria-label="Team role" value={role.role} onChange={setSelected} focusOnPointerOpen options={roles.map((candidate) => ({
-      value: candidate.role, label: `${roleHeading(candidate).name} · ${candidate.kind === "manager" ? "Manager" : "Worker"}`,
+      value: candidate.role, label: `${roleHeading(candidate).name} · ${candidate.kind === "manager" ? t("Manager") : t("Worker")}`,
     }))} />
     <div className="flex flex-wrap items-center gap-3"><h3 className="text-base font-medium">{heading.name}{heading.slot && ` · ${heading.slot}`}</h3><ModelCapsule preview={preview} role={role} providers={providers} /></div>
     {declared && <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-[12px]">
-      <dt className="text-[var(--ct-muted-fg)]">Files</dt><dd className="break-words">{declared.files?.join(", ") || "None"}</dd>
-      <dt className="text-[var(--ct-muted-fg)]">Skills</dt><dd className="break-words">{declared.skills?.join(", ") || "None"}</dd>
+      <dt className="text-[var(--ct-muted-fg)]">Files</dt><dd className="break-words">{declared.files?.join(", ") || t("None")}</dd>
+      <dt className="text-[var(--ct-muted-fg)]">Skills</dt><dd className="break-words">{declared.skills?.join(", ") || t("None")}</dd>
     </dl>}
-    <div aria-label={`${heading.name} instructions`}><TemplatePackageText key={role.role} template={preview.form.template} target={{ role: role.role }} /></div>
+    <div aria-label={t("{name} instructions", { name: heading.name })}><TemplatePackageText key={role.role} template={preview.form.template} target={{ role: role.role }} /></div>
   </div>;
 }

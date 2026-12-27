@@ -8,6 +8,7 @@ import { findCatalogueModel } from "../../lib/agentModelName";
 import { useMuxSelector } from "../../store/multiplexer/hooks";
 import { getTabModelApi, type ModelSwitchResult } from "../Sidebar/tabModelApi";
 import { AnchoredPopover } from "../shared/AnchoredPopover";
+import { t } from "../../i18n";
 
 export function PtyModelChip({ tabId, provider, onError }: {
   tabId: string;
@@ -36,7 +37,7 @@ export function PtyModelChip({ tabId, provider, onError }: {
   return <div className="relative inline-flex text-xs">
     <button ref={triggerRef} type="button" aria-label="Model and traits" aria-expanded={open} aria-haspopup="dialog"
       className="rounded-full border px-3 py-1" onClick={toggle}>
-      {findCatalogueModel(models, model)?.display_name ?? model ?? "Model unknown"}{effort ? ` · ${effort}` : ""}
+      {findCatalogueModel(models, model)?.display_name ?? model ?? t("Model unknown")}{effort ? ` · ${effort}` : ""}
     </button>
     <AnchoredPopover open={open} anchor={triggerRef} placement="top-start" onClose={close}>
     <div ref={popoverRef} role="dialog" aria-label="Model and traits" className="ct-menu"
@@ -57,12 +58,16 @@ export function PtyModelChip({ tabId, provider, onError }: {
       <span>{modelSwitchLabel(provider.model_switch)}</span>
       {!picker.modelEnabled && <p>This tab does not declare model switching.</p>}
       <button type="button" disabled={!picker.fastEnabled} title="This tab does not declare fast control">Fast unavailable</button>
-      <button type="button" disabled title={picker.runtimeMode === "launch_flag" ? "Permissions are a launch flag for this tab" : "This tab does not declare runtime mode control"}>
-        {picker.runtimeMode === "launch_flag" ? `Permissions bypass: ${tab.auto_approve === undefined ? "unknown" : tab.auto_approve ? "on" : "off"} (launch flag)` : "Runtime mode unavailable"}
+      <button type="button" disabled title={picker.runtimeMode === "launch_flag" ? t("Permissions are a launch flag for this tab") : t("This tab does not declare runtime mode control")}>
+        {picker.runtimeMode === "launch_flag"
+          ? t("Permissions bypass: {state} (launch flag)", {
+              state: tab.auto_approve === undefined ? t("unknown") : tab.auto_approve ? t("on") : t("off"),
+            })
+          : t("Runtime mode unavailable")}
       </button>
       <button type="button" onClick={close}>Close</button>
     </div>
     </AnchoredPopover>
-    {result && <span role="status">{modelSwitchLabel(result.mode_used)}{result.model_confirmation === "pending" ? " · awaiting confirmation" : ""}</span>}
+    {result && <span role="status">{modelSwitchLabel(result.mode_used)}{result.model_confirmation === "pending" ? ` · ${t("awaiting confirmation")}` : ""}</span>}
   </div>;
 }

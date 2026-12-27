@@ -3,6 +3,7 @@ import { useCallback, useMemo, useState } from "react";
 import type { ApiConfig } from "../../../lib/types";
 import { archivePlan, renamePlan, unarchivePlan } from "../plansApi";
 import type { PlanKebabAction, PlanSwitcherOption } from "./PlanSwitcher";
+import { t } from "../../../i18n";
 
 function activePlansFrom(
   plans: readonly Plan[],
@@ -30,7 +31,7 @@ export function usePlanSwitcherActions(plans: readonly Plan[], api?: ApiConfig |
     () =>
       plans.map((p) => ({
         id: p.id,
-        title: localTitleOverrides.get(p.id) ?? (p.title.trim() || "Untitled plan"),
+        title: localTitleOverrides.get(p.id) ?? (p.title.trim() || t("Untitled plan")),
         archived: localArchivedIds.has(p.id)
           ? true
           : localUnarchivedIds.has(p.id)

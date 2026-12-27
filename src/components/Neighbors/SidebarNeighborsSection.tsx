@@ -36,6 +36,7 @@ import { useNeighborPeer } from "./neighborProjection";
 import { RemoteNeighborSection } from "./RemoteNeighborSection";
 import { FriendRow } from "./FriendRow";
 import { neighborSidebarLine } from "./neighborSidebarLine";
+import { t } from "../../i18n";
 
 const ROW = "sidebar-tab sidebar-tab-dimmed group flex items-center";
 
@@ -108,13 +109,13 @@ function LocalNeighborsSection({ uiFontScale, touchMode, onNavigateToTab, enable
 
   if (friends.length === 0 && !listError && !reserved) return null;
   const togglePaused = (friend: CachedFriend, paused: boolean) => setFriendPaused(conciergeClient, friend.friendship_id, !paused, paused,
-    detail => publishNotice({ kind: "toast", severity: "Error", id: `neighbor-pause:${friend.friendship_id}`, title: paused ? "Could not enable" : "Could not disable", detail }));
+    detail => publishNotice({ kind: "toast", severity: "Error", id: `neighbor-pause:${friend.friendship_id}`, title: paused ? t("Could not enable") : t("Could not disable"), detail }));
   const text = touchMode ? pickUiFontScaleValue(uiFontScale, ["text-[13px]", "text-[14px]", "text-[15px]", "text-base"])
     : pickUiFontScaleValue(uiFontScale, ["text-[11px]", "text-xs", "text-sm", "text-base"]);
   const editWithGeneral = (friend: CachedFriend) => {
     void askGeneralAgent({ workspaces, tabs }, permissionInterviewTask({ name: neighborName(friend), friendshipId: friend.friendship_id }))
       .catch((failure: unknown) => publishNotice({ kind: "toast", severity: "Error", id: `neighbor-general:${friend.friendship_id}`,
-        title: "General Agent unavailable", detail: failure instanceof Error ? failure.message : "Open General and try again." }));
+        title: t("General Agent unavailable"), detail: failure instanceof Error ? failure.message : t("Open General and try again.") }));
   };
 
   return <section aria-label="Neighbors" className="sidebar-neighbors-section">
@@ -145,17 +146,17 @@ function LocalNeighborsSection({ uiFontScale, touchMode, onNavigateToTab, enable
       const activity = concierge ? tabActivity(concierge, tabStatuses[concierge.id]) : null;
       const stateLine = neighborSidebarLine(displayedReceiver ?? null, localKnown, lifecycle, activity, paused, paid);
       const stale = status?.status_stale || observation?.stale || (!receiver && localKnown);
-      const line = loading ? "refreshing" : !enabled ? "off" : `${stateLine}${stale ? " · stale" : ""}`;
-      const pauseItem = { label: `${paused ? "Enable" : "Disable"} ${name}`, onClick: () => togglePaused(friend, paused) };
+      const line = loading ? t("refreshing") : !enabled ? t("off", undefined, "toggle") : stale ? t("{state} · stale", { state: stateLine }) : stateLine;
+      const pauseItem = { label: paused ? t("Enable {name}", { name }) : t("Disable {name}", { name }), onClick: () => togglePaused(friend, paused) };
       const receiveItems = friendReceiveItems(receiver, operation => receive.open(friend.friendship_id, operation));
       return <li key={friend.friendship_id}>
         <SurfaceOwnerBlock ownerId={`neighbor:${friend.friendship_id}`} attachments={concierge && !elsewhere ? [concierge] : []} compact={false}
           renderOwner={() => <FriendRow friendshipId={friend.friendship_id} name={name} photoURL={friend.photoURL}
             uiFontScale={uiFontScale} touchMode={touchMode} active={activeChat === friend.friendship_id} paused={paused} line={line}
             tone={!paused && receiver && !elsewhere && !loading && enabled && paid && lifecycle?.state === "ready" ? "ok" : "muted"}
-            items={[...receiveItems, { label: `${name}'s settings`, onClick: () => openNeighborPage(friend.friendship_id) }, pauseItem]} />}
+            items={[...receiveItems, { label: t("{name}'s settings", { name }), onClick: () => openNeighborPage(friend.friendship_id) }, pauseItem]} />}
           renderAttachment={tab => <ConciergeRow tab={tab} friendName={name} text={text} touchMode={touchMode} paused={paused} pauseItem={pauseItem} active={tab.id === activeTabId}
-            subline={paused ? "disabled" : needsAttention ? conciergeStatusLine(lifecycle) : undefined} working={!paused && !needsAttention && tabActivity(tab, tabStatuses[tab.id]).active}
+            subline={paused ? t("disabled") : needsAttention ? conciergeStatusLine(lifecycle) : undefined} working={!paused && !needsAttention && tabActivity(tab, tabStatuses[tab.id]).active}
             onOpen={() => { focusTab(tab.id, workspaceOfTab({ workspaces, tabs }, tab.id)); onNavigateToTab?.(); }}
             onChangeAgent={() => openNeighborPage(friend.friendship_id, "concierge")}
             onViewPermissions={() => openNeighborPage(friend.friendship_id, "permissions")}
@@ -177,7 +178,7 @@ export function conciergeModelLine(tab: Tab, descriptor?: Pick<ProviderDescripto
     requestedModel: tab.agent_requested_model,
   });
   const effort = tab.reasoning_effort_identity?.actual ?? tab.reasoning_effort_identity?.resolved ?? tab.reasoning_effort_identity?.requested;
-  const name = findCatalogueModel(descriptor?.available_models, model)?.display_name ?? model ?? tab.agent_type ?? "Concierge";
+  const name = findCatalogueModel(descriptor?.available_models, model)?.display_name ?? model ?? tab.agent_type ?? t("Concierge");
   return effort ? `${name} · ${effort}` : name;
 }
 
@@ -185,7 +186,7 @@ export function ConciergeRow({ tab, friendName, text, touchMode, subline, workin
   tab: Tab; friendName: string; text: string; touchMode: boolean; subline?: string; working: boolean; paused?: boolean; pauseItem?: { label: string; onClick: () => void };
   receiveItems?: DropdownMenuItem[]; active: boolean; onOpen: () => void; onChangeAgent?: () => void; onViewPermissions?: () => void; onEditWithGeneral?: () => void;
 }) {
-  const label = `${friendName}'s concierge`;
+  const label = t("{name}'s concierge", { name: friendName });
   const descriptor = useAgentDescriptor(tab.agent_type);
   const row = useRef<HTMLDivElement>(null);
   // An open concierge chat highlights like any open tab: the same pill, full-strength text, aria-current.
@@ -193,26 +194,26 @@ export function ConciergeRow({ tab, friendName, text, touchMode, subline, workin
     data-paused={paused || undefined} data-tab-active={active || undefined}>
     {active && <ActiveTabPill />}
     <button type="button" className="sidebar-tab-activation relative z-[1] flex flex-1 items-center min-w-0 gap-2 border-0 bg-transparent p-0 text-left text-inherit cursor-pointer"
-      aria-label={`Open ${label}`} aria-current={active ? "page" : undefined} title={tab.title} onClick={onOpen}>
+      aria-label={t("Open {label}", { label })} aria-current={active ? "page" : undefined} title={tab.title} onClick={onOpen}>
       <span className="sidebar-tab-body flex-1 min-w-0 gap-x-2">
         <span data-testid="tab-tab-icon" className="sidebar-tab-body__icon text-[var(--ct-muted-fg)]">{tab.agent_type
           ? <AgentIcon providerId={tab.agent_type} className="text-[12px]" title={tab.agent_type} />
           : <Bot size={12} aria-hidden="true" />}</span>
         <span className="sidebar-tab-body__title flex min-w-0 items-center gap-1.5">
           <span className={`${text} block truncate min-w-0 ${active ? "font-semibold text-[var(--ct-fg)]" : "text-[var(--ct-muted-fg)]"}`}>{label}</span>
-          <WorkingIndicator active={working} label={`${label} working`} testId="concierge-working" />
+          <WorkingIndicator active={working} label={t("{label} working", { label })} testId="concierge-working" />
         </span>
         <span className="sidebar-tab-body__sub block truncate text-[10px] leading-3 text-[var(--ct-muted-fg)]">{subline ?? conciergeModelLine(tab, descriptor)}</span>
       </span>
     </button>
-    {onChangeAgent && onViewPermissions && onEditWithGeneral && pauseItem && <DropdownMenu className={touchMode ? "sr-only" : "sidebar-tab-kebab"} contextMenuTargetRef={row} menuLabel={`${label} actions`}
+    {onChangeAgent && onViewPermissions && onEditWithGeneral && pauseItem && <DropdownMenu className={touchMode ? "sr-only" : "sidebar-tab-kebab"} contextMenuTargetRef={row} menuLabel={t("{label} actions", { label })}
       items={[
-        { label: "Change agent", onClick: onChangeAgent },
-        { label: "View permissions", onClick: onViewPermissions },
-        { label: "Edit with General", onClick: onEditWithGeneral },
+        { label: t("Change agent"), onClick: onChangeAgent },
+        { label: t("View permissions"), onClick: onViewPermissions },
+        { label: t("Edit with General"), onClick: onEditWithGeneral },
         ...receiveItems,
         pauseItem,
       ]}
-      trigger={<RowMenuButton label={`Actions for ${label}`} title="Concierge actions" touchMode={touchMode} />} />}
+      trigger={<RowMenuButton label={t("Actions for {label}", { label })} title="Concierge actions" touchMode={touchMode} />} />}
   </div>;
 }

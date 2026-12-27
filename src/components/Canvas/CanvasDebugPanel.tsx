@@ -1,4 +1,5 @@
 import { useCallback, useState, type CSSProperties } from "react";
+import { t } from "../../i18n";
 import {
   CANVAS_LAYOUT_SETTING_KEYS,
   DEFAULT_CANVAS_SETTINGS,
@@ -177,7 +178,7 @@ export function CanvasDebugPanel({ forceVisible = false }: CanvasDebugPanelProps
                 />
                 {value !== defaultValue && (
                   <span style={{ opacity: "var(--ct-text-secondary-opacity)" }}>
-                    default: {defaultValue}
+                    {t("default: {value}", { value: defaultValue })}
                   </span>
                 )}
               </div>

@@ -20,6 +20,7 @@ import {
 } from "../../lib/workspaceApps";
 import { rememberAppPlacement } from "../../lib/workspaceAppsDeepLink";
 import { Loader } from "../shared/Loader";
+import { t } from "../../i18n";
 import { WorkspaceAppDockSlots } from "./WorkspaceAppDockSlots";
 import { traceDockEvent, useMountMembershipTrace } from "./dockZoneTrace";
 import {
@@ -1065,7 +1066,7 @@ export function WorkspaceAppHostLayer({
                   (windowState.entries[selection.activeAppId]?.mode ?? "full") === "full" &&
                   !fullSelectedApp && (
                     <div className="absolute inset-0" style={{ zIndex: 26 }}>
-                      <Loader variant="region" label="Loading app" />
+                      <Loader variant="region" label={t("Loading app")} />
                     </div>
                   )}
               </div>

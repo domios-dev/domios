@@ -1,3 +1,4 @@
+// i18n-ignore-file: programmatic deep-link bridge error payloads returned to app iframes
 import {
   resolveAppPeerKey,
   upsertActiveWorkspaceApp,

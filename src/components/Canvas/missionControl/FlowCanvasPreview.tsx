@@ -1,3 +1,4 @@
+// i18n-ignore-file: dev-only flow canvas preview
 import { useState } from "react";
 import { PlanRiver } from "./PlanRiver";
 import type { FlowRiverModel } from "./flowModel";

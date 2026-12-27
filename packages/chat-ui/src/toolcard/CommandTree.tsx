@@ -1,4 +1,4 @@
-import type { ToolEvent } from "@codeterm/chat-core";
+import { t, tp, type ToolEvent } from "@codeterm/chat-core";
 import { FileCode, Terminal } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
 import { type CommandRow } from "../codeterm/commandShape";
@@ -43,7 +43,7 @@ export function rememberOpenSegment(callKey: string, index: number | null): void
 }
 
 function lineLabel(count: number): string {
-  return `${count} ${count === 1 ? "line" : "lines"}`;
+  return tp("{count} line", "{count} lines", count);
 }
 
 function segmentBranch(row: CommandRow, resolvePlugin: PluginNameResolver | undefined, firstOfMember: boolean): Branch {
@@ -104,7 +104,7 @@ export function BranchList({ branches, cap, openIndex, onBranch, renderDetail, l
             <button
               type="button"
               aria-expanded={renderDetail ? open : undefined}
-              aria-label={`${open ? "Hide" : "Show"} ${name}`}
+              aria-label={open ? t("Hide {name}", { name }) : t("Show {name}", { name })}
               onClick={() => onBranch(index)}
               className={LINE_CLASS}
             >
@@ -126,7 +126,7 @@ export function BranchList({ branches, cap, openIndex, onBranch, renderDetail, l
               {statusOutcome && StatusIcon && (
                 <span
                   data-testid="chat-command-tree-status"
-                  aria-label={statusOutcome.label}
+                  aria-label={t(statusOutcome.label)}
                   className="ml-auto flex shrink-0 items-center"
                 >
                   {branch.status === "pending" ? (
@@ -151,13 +151,13 @@ export function BranchList({ branches, cap, openIndex, onBranch, renderDetail, l
           <button
             type="button"
             data-testid="chat-command-tree-more"
-            aria-label={`Show all ${hidden} remaining ${hidden === 1 ? "step" : "steps"}`}
+            aria-label={tp("Show all {count} remaining step", "Show all {count} remaining steps", hidden)}
             onClick={() => onExpand ? onExpand() : setShowAll(true)}
             className={LINE_CLASS}
             style={{ color: QUIET }}
           >
             <span aria-hidden="true" style={branchColor}>└</span>
-            <span>{`Show all ${hidden} remaining ${hidden === 1 ? "step" : "steps"}`}</span>
+            <span>{tp("Show all {count} remaining step", "Show all {count} remaining steps", hidden)}</span>
           </button>
         </li>
       )}
@@ -166,7 +166,7 @@ export function BranchList({ branches, cap, openIndex, onBranch, renderDetail, l
 }
 
 /** One compact tree line per shell segment of a chained call. */
-export function CommandTree({ rows, cap, openIndex, onLine, renderDetail, label = "Commands", quiet = false, onExpand }: {
+export function CommandTree({ rows, cap, openIndex, onLine, renderDetail, label, quiet = false, onExpand }: {
   rows: CommandRow[];
   cap?: number;
   openIndex: number | null;
@@ -185,5 +185,5 @@ export function CommandTree({ rows, cap, openIndex, onLine, renderDetail, label 
       return segmentBranch(row, resolvePlugin, firstOfMember);
     });
   }, [rows, resolvePlugin]);
-  return <BranchList branches={branches} cap={cap} openIndex={openIndex} onBranch={onLine} renderDetail={renderDetail} label={label} quiet={quiet} onExpand={onExpand} />;
+  return <BranchList branches={branches} cap={cap} openIndex={openIndex} onBranch={onLine} renderDetail={renderDetail} label={label ?? t("Commands")} quiet={quiet} onExpand={onExpand} />;
 }

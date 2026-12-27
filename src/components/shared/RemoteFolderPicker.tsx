@@ -5,6 +5,7 @@ import { ChevronLeft, Folder, FolderPlus, Home, RefreshCw, X } from "lucide-reac
 import { invoke } from "../../lib/bridge";
 import { BusyState } from "./BusyState";
 import { useBackDismissal } from "../../lib/backDismissal";
+import { t } from "../../i18n";
 
 interface DirEntry {
   name: string;
@@ -99,7 +100,7 @@ export function RemoteFolderPicker({
   const rootItems = useMemo(() => {
     const items = listing?.roots ?? [];
     if (listing?.home && !items.some((item) => item.path === listing.home)) {
-      return [{ name: "Home", path: listing.home }, ...items];
+      return [{ name: t("Home"), path: listing.home }, ...items];
     }
     return items;
   }, [listing]);
@@ -213,13 +214,13 @@ export function RemoteFolderPicker({
               disabled={creating || !newFolderName.trim()}
               className="rounded border border-[var(--ct-accent,#58a6ff)] px-3 text-xs text-[var(--ct-accent,#58a6ff)] hover:bg-[var(--ct-hover)] disabled:opacity-40"
             >
-              {creating ? "Creating…" : "Create"}
+              {creating ? t("Creating…") : t("Create")}
             </button>
           </form>
         )}
         {newFolderName !== null && createError && (
           <div className="shrink-0 px-3 pb-2">
-            <InlineErrorNotice error={createError} operation="creating this folder" />
+            <InlineErrorNotice error={createError} operation={t("creating this folder")} />
           </div>
         )}
 
@@ -234,7 +235,7 @@ export function RemoteFolderPicker({
             value={manualPath}
             onChange={(e) => setManualPath(e.target.value)}
             className="min-w-0 flex-1 rounded border border-[var(--ct-border)] bg-[var(--ct-bg)] px-2 py-1.5 text-xs outline-none"
-            placeholder={machineName ? `Path on ${machineName}` : "Path on target machine"}
+            placeholder={machineName ? t("Path on {machine}", { machine: machineName }) : t("Path on target machine")}
           />
           <button
             type="submit"
@@ -267,11 +268,11 @@ export function RemoteFolderPicker({
         <div className="min-h-0 flex-1 overflow-y-auto p-2">
           {loading && (
             <div className="flex items-center justify-center py-8 text-sm text-[var(--ct-muted-fg)]">
-              <BusyState labelKey="pickerPending" label="Loading folders" inline />
+              <BusyState labelKey="pickerPending" label={t("Loading folders")} inline />
             </div>
           )}
           {!loading && error && (
-            <InlineErrorNotice error={error} operation="reading this folder" />
+            <InlineErrorNotice error={error} operation={t("reading this folder")} />
           )}
           {!loading && !error && listing?.entries.length === 0 && (
             <div className="py-8 text-center text-sm text-[var(--ct-muted-fg)]">No folders here.</div>

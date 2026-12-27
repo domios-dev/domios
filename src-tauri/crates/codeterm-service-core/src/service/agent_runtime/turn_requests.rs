@@ -311,6 +311,9 @@ pub(super) async fn publish_written_inputs(
                     &mut item,
                 );
                 super::model::omit_user_image_data(&mut item);
+                if pending.settled.load(Ordering::Acquire) {
+                    return Ok(());
+                }
                 let (item, cursor) = {
                     let mut cache = session.cache.lock();
                     let item = cache.reconcile_live(item, pending.started_at);
@@ -752,7 +755,7 @@ async fn await_reply(
         .into_iter()
         .filter(|event| super::model::accepts_response_event(&pending.context, &current, event))
         .collect();
-    let settles = !completes_with_events(session);
+    let settles = !completes_with_events(session) && !pending.input_only;
     if settles && pending.settled.swap(true, Ordering::AcqRel) {
         return Ok(result);
     }

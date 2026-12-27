@@ -1,4 +1,5 @@
 import { PLAN_LIST_STATUS_FILTERS, type PlanListStatusFilter } from "./planListModel";
+import { t } from "../../../i18n";
 
 export interface PlanListFilterBarProps {
   statusFilter: PlanListStatusFilter;
@@ -39,7 +40,7 @@ export function PlanListFilterBar({
               }}
               onClick={() => onStatusFilter(key)}
             >
-              {label}
+              {t(label)}
             </button>
           );
         })}
@@ -56,7 +57,7 @@ export function PlanListFilterBar({
             }}
             onClick={() => onStatusFilter("cancelled")}
           >
-            Cancelled ({cancelledCount})
+            {t("Cancelled ({count})", { count: cancelledCount })}
           </button>
         )}
       </div>

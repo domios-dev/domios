@@ -5,22 +5,44 @@ use codeterm_service_core::service::message_gateway::{
 use codeterm_service_core::service::messenger::MessageEnvelope;
 use codeterm_service_core::service::ServiceContext;
 
+#[cfg(test)]
 pub(crate) fn deliver_refused_report_diagnostic(
     mux: &MuxState,
     reporter_tab_id: &str,
     message: &str,
     deliver: impl FnOnce(&str, MessageEnvelope, &str) -> Result<(), String>,
 ) -> Result<String, String> {
-    let (recipient, reporter_label) = mux
-        .read()
-        .get_tab(reporter_tab_id)
-        .and_then(|tab| {
-            tab.parent_tab_id
-                .as_deref()
-                .filter(|parent| !parent.trim().is_empty() && *parent != reporter_tab_id)
-                .map(|parent| (parent.to_string(), tab.title.clone()))
-        })
-        .ok_or_else(|| "refused report diagnostic has no live parent tab".to_string())?;
+    deliver_refused_report_diagnostic_with_fallback(mux, reporter_tab_id, None, message, deliver)
+}
+
+fn deliver_refused_report_diagnostic_with_fallback(
+    mux: &MuxState,
+    reporter_tab_id: &str,
+    fallback_owner: Option<&str>,
+    message: &str,
+    deliver: impl FnOnce(&str, MessageEnvelope, &str) -> Result<(), String>,
+) -> Result<String, String> {
+    let (recipient, reporter_label) = {
+        let guard = mux.read();
+        let valid_target = |candidate: Option<&str>| {
+            candidate
+                .map(str::trim)
+                .filter(|id| {
+                    !id.is_empty() && *id != reporter_tab_id && guard.get_tab(id).is_some()
+                })
+                .map(str::to_string)
+        };
+        guard
+            .get_tab(reporter_tab_id)
+            .and_then(|tab| {
+                let recipient = valid_target(tab.parent_tab_id.as_deref())
+                    .or_else(|| valid_target(fallback_owner))
+                    .or_else(|| valid_target(tab.report_target_tab_id.as_deref()))
+                    .or_else(|| valid_target(tab.spawned_by_tab_id.as_deref()))?;
+                Some((recipient, tab.title.clone()))
+            })
+            .ok_or_else(|| "refused report diagnostic has no live parent tab".to_string())?
+    };
     let mut envelope = MessageEnvelope::report(reporter_label, reporter_tab_id);
     envelope.context = Some("report_refused".into());
     let body = format!("REFUSED REPORT DIAGNOSTIC\n{message}");
@@ -34,9 +56,34 @@ impl HierarchyReportDiagnosticsExt for ServiceContext {
         reporter_tab_id: &str,
         message: &str,
     ) -> Result<String, String> {
-        deliver_refused_report_diagnostic(
+        let binding = self
+            .mux
+            .read()
+            .get_tab(reporter_tab_id)
+            .and_then(|tab| tab.task_binding.as_ref())
+            .and_then(|binding| Some((binding.plan_id.clone()?, binding.task_id.clone())));
+        let plan_owner = binding
+            .as_ref()
+            .and_then(|(plan_id, _)| self.plan_store.owner_of(plan_id))
+            .and_then(|owner| owner.tab_id);
+        if let Some((plan_id, Some(task_id))) = binding.as_ref() {
+            let now_ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as u64;
+            if let Ok(true) = self.plan_store.mark_task_waiting_for_orchestrator(
+                plan_id,
+                task_id,
+                reporter_tab_id,
+                now_ms,
+            ) {
+                self.emit_plan_changed(plan_id);
+            }
+        }
+        deliver_refused_report_diagnostic_with_fallback(
             &self.mux,
             reporter_tab_id,
+            plan_owner.as_deref(),
             message,
             |recipient, envelope, body| {
                 self.gateway

@@ -1,9 +1,10 @@
 import type { AnalyticsGroup, AnalyticsSnapshot, AnalyticsTotals } from "@codeterm/plugin-sdk";
+import { getLocale, msg, t, tp } from "@codeterm/chat-core";
 import type { SpendChartTone } from "../../../../../src/components/Canvas/missionControl/spendChart";
 import { formatCount } from "./format";
 import { keyId, keyLabel, toneFor } from "./keys";
 import { isUnknownEffort, type CohortLabel, type VerdictExplanation } from "../../../src/cohort/cohort";
-import { labelValueRows, valueLabelRank } from "./value";
+import { cohortLabelText, labelValueRows, valueLabelRank } from "./value";
 
 /** Host Overview per-task fold; absent when the ledger has no task-grain rows. */
 export interface TaskMetrics {
@@ -63,13 +64,13 @@ export interface Breakdown {
 export const BREAKDOWN_PREVIEW = 8;
 
 export const TABLE_MODE_OPTIONS: Array<{ value: BreakdownTableMode; label: string }> = [
-  { value: "totals", label: "Totals" },
-  { value: "normalized", label: "Per task" },
+  { value: "totals", label: msg("Totals") },
+  { value: "normalized", label: msg("Per task") },
 ];
 
 /** Time column heading (was avg time / avg). Same label in both modes. */
 export function timeHeading(_mode: BreakdownTableMode): string {
-  return "Time";
+  return t("Time");
 }
 
 function share(value: number, total: number): number {
@@ -266,7 +267,8 @@ export function formatAccuracy(value: number | null | undefined): string {
 export function formatPerTask(value: number | null | undefined, digits = 1): string {
   if (value == null || !Number.isFinite(value)) return "—";
   const fractionDigits = Number.isInteger(value) ? 0 : digits;
-  return value.toLocaleString("en-US", {
+  const locale = getLocale() === "en" ? "en-US" : getLocale();
+  return value.toLocaleString(locale, {
     minimumFractionDigits: fractionDigits,
     maximumFractionDigits: fractionDigits,
   });
@@ -276,52 +278,55 @@ export function formatPerTask(value: number | null | undefined, digits = 1): str
 export function formatTaskTime(minutes: number | null | undefined): string {
   if (minutes == null || !Number.isFinite(minutes)) return "—";
   const seconds = Math.round(Math.max(0, minutes) * 60);
-  if (seconds < 60) return `${seconds}s`;
+  if (seconds < 60) return t("{value}s", { value: seconds });
   const mins = seconds / 60;
-  if (mins < 59.95) return `${formatPerTask(Math.round(mins * 10) / 10)}m`;
-  return `${formatPerTask(Math.round((mins / 60) * 10) / 10)}h`;
+  if (mins < 59.95) return t("{value}m", { value: formatPerTask(Math.round(mins * 10) / 10) });
+  return t("{value}h", { value: formatPerTask(Math.round((mins / 60) * 10) / 10) });
 }
 
 export function formatQuotaPerTask(value: number | null | undefined, coverage?: number | null): string {
   if (coverage === 0 || value == null || !Number.isFinite(value)) return "—";
-  const text = `${value.toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`;
+  const locale = getLocale() === "en" ? "en-US" : getLocale();
+  const text = `${value.toLocaleString(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`;
   return coverage != null && coverage < 1 ? `≈${text}` : text;
 }
 
 /** Hover text for a quota cell: the share, and how much of the row was stamped. */
 export function quotaCellTitle(display: string, coverage: number | null | undefined, mode: BreakdownTableMode): string {
-  const basis = mode === "totals" ? "sum" : "median per task";
-  if (coverage == null || coverage <= 0 || display === "—") return "No stamped quota in this row.";
+  const basis = mode === "totals" ? t("sum") : t("median per task");
+  if (coverage == null || coverage <= 0 || display === "—") return t("No stamped quota in this row.");
   if (coverage < 1) {
     const pct = Math.round(coverage * 1000) / 10;
-    return `${display} (${basis}) from stamped turns only; ${pct}% of turns have a stamp.`;
+    return t("{display} ({basis}) from stamped turns only; {pct}% of turns have a stamp.", { display, basis, pct });
   }
-  return `${display} (${basis}).`;
+  return t("{display} ({basis}).", { display, basis });
 }
 
 /** Column meaning (English). Header `title` only — row cells use row-specific copy. */
 export const BREAKDOWN_COLUMN_HELP: Record<BreakdownColumnKey, string> = {
-  n: "Work units in this row: tasks when task-linked, otherwise turns.",
-  rounds: "Agent rounds for this row. Totals = sum over its tasks; Per task = median per task.",
-  tokensIn: "Input tokens (new + cache read). Totals = sum; Per task = median per task.",
-  tokensOut: "Generated output tokens. Totals = sum; Per task = median per task.",
-  quota: "Share of the provider weekly quota (percent). Totals = sum over its tasks; Per task = median per task.",
-  time: "Active time (seconds, minutes or hours). Totals = sum over its tasks; Per task = mean per task.",
-  accuracy:
+  n: msg("Work units in this row: tasks when task-linked, otherwise turns."),
+  rounds: msg("Agent rounds for this row. Totals = sum over its tasks; Per task = median per task."),
+  tokensIn: msg("Input tokens (new + cache read). Totals = sum; Per task = median per task."),
+  tokensOut: msg("Generated output tokens. Totals = sum; Per task = median per task."),
+  quota: msg("Share of the provider weekly quota (percent). Totals = sum over its tasks; Per task = median per task."),
+  time: msg("Active time (seconds, minutes or hours). Totals = sum over its tasks; Per task = mean per task."),
+  accuracy: msg(
     "Accuracy = first-pass rate: tasks with no review bounce and no executor self-minus, over all tasks.",
-  value:
+  ),
+  value: msg(
     "Label from first-pass reliability first (Wilson interval), then cost and time, compared only inside one slice. Cells with too few tasks are not ranked.",
+  ),
 };
 
 /** Row hover for Value: the rule that produced the label. */
 export function valueCellTitle(row: BreakdownRow): string {
-  if (!row.taskMetrics) return "No task metrics, so there is no label.";
-  return row.valueReason ?? "No label: parent rows are not labelled; open a model/effort row.";
+  if (!row.taskMetrics) return t("No task metrics, so there is no label.");
+  return row.valueReason ?? t("No label: parent rows are not labelled; open a model/effort row.");
 }
 
 /** Accessible name for the Value chip. */
 export function valueLabelAriaLabel(label: CohortLabel | null): string {
-  return label ? `Value ${label}` : "Value not labelled";
+  return label ? t("Value {label}", { label: cohortLabelText(label) }) : t("Value not labelled");
 }
 
 /** Row hover for one figure: why this cell is down — never the header generic help. */
@@ -335,29 +340,30 @@ export function breakdownCellTitle(
   const metrics = row.taskMetrics;
   switch (key) {
     case "n":
-      return metrics
-        ? `${display} task${metrics.tasks === 1 ? "" : "s"}${
-            metrics.tasks < 3 ? " (unranked, n<3)" : ""
-          }.`
-        : `${display} turn(s) (no task fold).`;
+      if (!metrics) return t("{display} turn(s) (no task fold).", { display });
+      return metrics.tasks < 3
+        ? tp("{display} task (unranked, n<3).", "{display} tasks (unranked, n<3).", metrics.tasks, { display })
+        : tp("{display} task.", "{display} tasks.", metrics.tasks, { display });
     case "rounds":
-      return metrics
-        ? `${display}${mode === "totals" ? " total rounds" : " rounds/task"}.`
-        : "No task metrics.";
+      if (!metrics) return t("No task metrics.");
+      return mode === "totals"
+        ? t("{display} total rounds.", { display })
+        : t("{display} rounds/task.", { display });
     case "tokensIn":
-      return `${display} (${mode === "totals" ? "sum" : "per task"}).`;
+      return mode === "totals" ? t("{display} (sum).", { display }) : t("{display} (per task).", { display });
     case "tokensOut":
-      return `${display} (${mode === "totals" ? "sum" : "per task"}).`;
+      return mode === "totals" ? t("{display} (sum).", { display }) : t("{display} (per task).", { display });
     case "quota":
-      return metrics ? quotaCellTitle(display, metrics.quota_coverage, mode) : "No task metrics.";
+      return metrics ? quotaCellTitle(display, metrics.quota_coverage, mode) : t("No task metrics.");
     case "time":
-      return metrics
-        ? `${display} active time${mode === "totals" ? " total" : " per task"}.`
-        : "No task metrics.";
+      if (!metrics) return t("No task metrics.");
+      return mode === "totals"
+        ? t("{display} active time total.", { display })
+        : t("{display} active time per task.", { display });
     case "accuracy": {
-      if (!metrics) return "No task metrics.";
+      if (!metrics) return t("No task metrics.");
       const miss = Math.max(0, 100 - accuracyPct(metrics));
-      return `${display}; miss count rate ${miss.toFixed(0)}%.`;
+      return t("{display}; miss count rate {miss}%.", { display, miss: miss.toFixed(0) });
     }
     default:
       return display;

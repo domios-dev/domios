@@ -29,6 +29,7 @@ export const UI_INPUT = {
 } as const;
 
 export const UI_TEXT = {
+  // i18n-ignore: CSS utility class name
   meta: "ct-meta",
   metaMuted: "ct-meta-muted",
   sectionLabel: "text-[10px] opacity-60 mb-[3px]",

@@ -1,3 +1,4 @@
+// i18n-ignore-file: dev-only chat showcase gallery
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { ArrowDown, ArrowLeft, CheckCircle2, Image as ImageIcon, MessageSquarePlus, Moon, Plus, Radio, RotateCcw, Sun, X, Zap } from "lucide-react";
 import type { NormalizedChatMessage } from "@codeterm/chat-core";

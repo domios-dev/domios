@@ -8,6 +8,7 @@ import { AgentIcon } from "../AgentIcon";
 import { Chip } from "../shared/Chip";
 import { Button } from "../shared/Button";
 import { MachineProvenance } from "../shared/MachineProvenance";
+import { t } from "../../i18n";
 
 export function ComposerMentionPicker({ active = true, listboxId = "composer-mentions", optionId = (row) => `${listboxId}-${encodeURIComponent(row.id)}`, query = "", mentions, loading = false, error = false, highlighted, onHighlight, onPick, onClose, triggerRef, anchorPoint }: {
   active?: boolean;
@@ -51,10 +52,10 @@ export function ComposerMentionPicker({ active = true, listboxId = "composer-men
           {groupIndex > 0 && <div className="ct-menu-separator" role="presentation" />}
           <div className="ct-menu-caption composer-mention-heading">
             <span id={`${listboxId}-group-${groupIndex}`}>
-              {group.machine ? <MachineProvenance peerId={group.machine.id} name={group.machine.name} /> : group.name === "Tabs · Team" ? "Tabs in this Team" : group.name}
+              {group.machine ? <MachineProvenance peerId={group.machine.id} name={group.machine.name} /> : group.name === "Tabs · Team" ? t("Tabs in this Team") : group.name}
             </span>
             {groupIndex === 0 && <>
-              <span className="composer-mention-busy" role={loading ? "status" : undefined} aria-label={loading ? "Updating suggestions" : undefined}>
+              <span className="composer-mention-busy" role={loading ? "status" : undefined} aria-label={loading ? t("Updating suggestions") : undefined}>
                 {loading && <DeferredLoader state="present"><ActivityDots size="small" tone="muted" /></DeferredLoader>}
               </span>
               <Button variant="ghost" className="composer-mention-close" aria-label="Close mentions" tabIndex={-1} onPointerDown={(event) => event.preventDefault()} onMouseDown={(event) => event.preventDefault()} onClick={onClose}><X size={14} /></Button>
@@ -79,8 +80,8 @@ export function ComposerMentionPicker({ active = true, listboxId = "composer-men
           })}
         </div>)}
         {!mentions.length && <div className="composer-mention-empty" role="status">
-          <span>{loading ? "Searching suggestions" : error ? "Suggestions unavailable" : `No matches${query ? ` for “${query}”` : ""}`}</span>
-          <span>{loading ? "Keep typing to refine the search." : "Try another name or keep writing."}</span>
+          <span>{loading ? t("Searching suggestions") : error ? t("Suggestions unavailable") : query ? t("No matches for “{query}”", { query }) : t("No matches")}</span>
+          <span>{loading ? t("Keep typing to refine the search.") : t("Try another name or keep writing.")}</span>
         </div>}
       </div>
     </div>

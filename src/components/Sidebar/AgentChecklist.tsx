@@ -11,6 +11,7 @@ import {
   type AgentChecklistItem,
   type AgentChecklistState,
 } from "./agentChecklistModel";
+import { t } from "../../i18n";
 
 export interface ChecklistToggle {
   expanded: boolean;
@@ -53,10 +54,10 @@ function AgentChecklistRegion({ id, tabId, title, plans }: { id: string; tabId: 
   const view = useAgentChecklist(tabId);
   const items = view.status === "ready" ? view.checklist?.items ?? [] : [];
   return (
-    <section id={id} role="region" aria-label={`Checklist of ${title}`} className="sidebar-agent-checklist">
+    <section id={id} role="region" aria-label={t("Checklist of {title}", { title })} className="sidebar-agent-checklist">
       {view.status === "ready" && view.checklist?.proposal?.state === "proposed" && <p role="status" className="sidebar-agent-checklist__note">Not reviewed yet</p>}
       {view.status === "loading" ? (
-        <BusyState inline label="Loading checklist" phase="work" className="sidebar-agent-checklist__note" />
+        <BusyState inline label={t("Loading checklist")} phase="work" className="sidebar-agent-checklist__note" />
       ) : view.status === "error" ? (
         <ChecklistReadFailure error={view.error} onRetry={view.retry} />
       ) : items.length === 0 ? (
@@ -87,7 +88,7 @@ export function AgentChecklistDisclosure({ tabId, title, children, plans = [] }:
 }
 
 export function ChecklistToggleButton({ toggle, title }: { toggle: ChecklistToggle; title: string }) {
-  const label = `Checklist for ${title}`;
+  const label = t("Checklist for {title}", { title });
   return (
     <button
       type="button"

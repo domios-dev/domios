@@ -1,4 +1,5 @@
 import type { PlanView as Plan, PlanTaskView as Task } from "../planProjection";
+import { t } from "../../../i18n";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { usePlanListWindow } from "../usePlanListWindow";
@@ -402,8 +403,8 @@ export function PlanListView({
               );
             })}
             {api && projection.plan && <div className="flex items-center gap-3 px-4 py-3 text-xs">
-              <span>{projection.plan.tasks.length} of {projection.plan.task_window.total} tasks</span>
-              {projection.plan.task_window.next_cursor && <button type="button" className="rounded border px-3 py-1" disabled={projection.loadingMore} onClick={() => void projection.loadMore()}>{projection.loadingMore ? "Loading…" : "Load more tasks"}</button>}
+              <span>{t("{shown} of {total} tasks", { shown: projection.plan.tasks.length, total: projection.plan.task_window.total })}</span>
+              {projection.plan.task_window.next_cursor && <button type="button" className="rounded border px-3 py-1" disabled={projection.loadingMore} onClick={() => void projection.loadMore()}>{projection.loadingMore ? t("Loading…") : t("Load more tasks")}</button>}
               {projection.moreError && <p role="alert">{projection.moreError}</p>}
             </div>}
           </div>

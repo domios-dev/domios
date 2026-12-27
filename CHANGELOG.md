@@ -7,6 +7,34 @@ Changelog](https://keepachangelog.com/), versioning is
 This file starts at the v1.0.1 → v1.1.0 cutover; pre-v1.0.1 history
 lives in `git log` with no aggregated narrative.
 
+## [1.25.1]
+
+### Highlights
+
+- Domios is available in Russian. Choose the language in **Settings > General**; on a Russian system it is on by default, everywhere else Domios starts in English. Only the interface is translated, instructions to the models stay in English.
+- Losing the connection to another computer no longer empties the screen. Its workspaces, tabs and the open chat stay visible, only the computer that is really away is marked, and you can keep writing.
+- While an agent works, the end of the chat says what it is doing: thinking, reading, editing, running a command or waiting for its sub-agents, and for how long. When you scroll up, the button that takes you back down says the same.
+- Press **Up** in an empty message field to take back your last message while it still waits in the queue, with its pictures and quote, change it and send it again. Once the agent has it, Up does nothing. Cancelling and adding text in the queue now also work in agent chats.
+
+### Fixed
+
+- Switching a chat to another provider keeps the conversation on screen without a blink, including messages from earlier providers.
+- Switching while an agent is answering stops it like **Stop** does and keeps what it had already written, in its place in the conversation.
+- A chat that visited OpenCode can return to its earlier provider with what was said in between. If it cannot return, it says why.
+- An agent that could not restart after a provider update no longer stays on "loading"; it shows the reason and **Retry**.
+- An agent that crashes shows it at once, and the last message stays in the chat.
+- Agents that finished their turn no longer stay marked as working. They can sleep when idle and no longer wake at every start.
+- A message sent while an agent is working no longer risks ending its turn early.
+- An agent that turns down a message because it is just asking for permission is no longer shown as stopped.
+- Selecting a tab in the sidebar always opens it, also when it lives in another workspace. Single members can no longer be moved out of their Team's workspace.
+- Codex usage no longer shows the weekly limit a second time as a session limit. Where a provider has no session limit, none is shown.
+- Analytics counts the rounds of chat agents.
+- The board shows **Waiting for Orchestrator** when a finished agent waits for a decision, and a refused report tells the agent what to correct.
+- Messages to an agent whose provider is temporarily unavailable are held and delivered later.
+- Domios no longer changes your project's `.gitignore`.
+- The first tab you click after a page reload stays selected.
+- Updated third-party components, including security fixes.
+
 ## [1.25.0]
 
 ### Highlights

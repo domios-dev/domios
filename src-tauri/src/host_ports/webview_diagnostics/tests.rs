@@ -20,8 +20,8 @@ fn main_target_requires_exact_document_and_view_navigation_pair() {
     );
     assert_eq!(root_generation_from_url(&main), Some(generation));
     assert_eq!(
-        without_root_generation(&main),
-        without_root_generation(&same_document)
+        without_client_state(&main),
+        without_client_state(&same_document)
     );
     assert_ne!(
         root_generation_from_url(&stale_navigation),
@@ -30,6 +30,19 @@ fn main_target_requires_exact_document_and_view_navigation_pair() {
     assert!(target_matches(
         "page",
         main.as_str(),
+        "ws://127.0.0.1:9222/devtools/page/main",
+        9222,
+        generation,
+        &main,
+    ));
+    let mut with_selection = main.clone();
+    with_selection
+        .query_pairs_mut()
+        .append_pair("ws", "opaque-workspace")
+        .append_pair("tab", "opaque-tab");
+    assert!(target_matches(
+        "page",
+        with_selection.as_str(),
         "ws://127.0.0.1:9222/devtools/page/main",
         9222,
         generation,

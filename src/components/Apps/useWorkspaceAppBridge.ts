@@ -2,6 +2,7 @@ import { type RefObject, useCallback, useEffect, useRef, useState } from "react"
 import { invoke, listen, type UnlistenFn } from "../../lib/bridge";
 import { daemonRelay } from "../../lib/daemonRelay";
 import { nativeBridge } from "../../lib/nativeBridge";
+import { t } from "../../i18n";
 import { peerEventRail, type PeerEvent } from "../../lib/peerEventRail";
 import { relayTarget } from "../../lib/webApi";
 import {
@@ -664,19 +665,19 @@ export function useWorkspaceAppBridge(
         const text = formatAppOutboundMessage(current, data);
         if (!text) return;
         if (!current.controller_tab_id) {
-          showNotice({ kind: "warn", text: "Bind an agent to send actions" });
+          showNotice({ kind: "warn", text: t("Bind an agent to send actions") });
           return;
         }
         const rawTabId = current.controller_tab_id;
         const targetPeer = peerIdRef.current;
         const tabId = targetPeer && !rawTabId.startsWith("mesh:") ? `mesh:${targetPeer}/${rawTabId}` : rawTabId;
-        const label = controllerLabelRef.current ?? "agent";
+        const label = controllerLabelRef.current ?? t("agent");
         void invoke("chat_send_text", { tabId, text })
           .then(() => {
-            showNotice({ kind: "info", text: `Sent to ${label}` });
+            showNotice({ kind: "info", text: t("Sent to {label}", { label }) });
           })
           .catch(() => {
-            showNotice({ kind: "warn", text: `Could not reach ${label}` });
+            showNotice({ kind: "warn", text: t("Could not reach {label}", { label }) });
           });
       }
     };
@@ -818,6 +819,7 @@ export function useWorkspaceAppBridge(
               {
                 ok: false,
                 error: "drop_local_only",
+                // i18n-ignore: programmatic bridge API error payload returned to app iframe
                 message: "OS file drops onto remote mesh apps are not supported",
               },
               point,

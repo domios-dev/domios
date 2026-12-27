@@ -4,6 +4,7 @@ import { resolveWorkspaceAppsClient } from "../../lib/workspaceAppsClient";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { canDeleteStoreApp } from "./storeAppOriginModel";
 import type { StoreAppItem } from "./storeModel";
+import { t, tp } from "../../i18n";
 
 /** A saved app is one server call (it stops the instances itself); an unsaved one is its instances. */
 async function deleteStoreApp(item: StoreAppItem, peerId: string | null): Promise<void> {
@@ -56,14 +57,19 @@ export function useStoreAppDelete({
   const running = pending?.instances.length ?? 0;
   const dialog = pending ? (
     <ConfirmDialog
-      title={`Delete ${pending.title}?`}
+      title={t("Delete {title}?", { title: pending.title })}
       message={
         running > 0
-          ? `This permanently deletes the app and all of its saved data. ${running === 1 ? "Its running instance" : `All ${running} running instances`} will also be stopped.`
-          : "This permanently deletes the app and all of its saved data."
+          ? tp(
+              "This permanently deletes the app and all of its saved data. Its running instance will also be stopped.",
+              "This permanently deletes the app and all of its saved data. All {count} running instances will also be stopped.",
+              running,
+              { count: running },
+            )
+          : t("This permanently deletes the app and all of its saved data.")
       }
-      confirmLabel="Delete"
-      cancelLabel="Cancel"
+      confirmLabel={t("Delete")}
+      cancelLabel={t("Cancel")}
       destructive
       testId="store-app-delete-confirm"
       onConfirm={() => void confirmDelete(pending)}

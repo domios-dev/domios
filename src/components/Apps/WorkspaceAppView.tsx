@@ -92,6 +92,7 @@ import {
   type WorkspaceAppWindowMode,
 } from "./workspaceAppWindowModel";
 import { workspaceAppWindowStore } from "./workspaceAppWindowStore";
+import { t } from "../../i18n";
 import "./workspaceApps.css";
 import "./scopedAppsSidebar.css";
 import "./appFrameSwap.css";
@@ -496,7 +497,7 @@ export function WorkspaceAppView({
       const updated = await saveWorkspaceApp(app.app_id, { title, slug }, explicitPeerId);
       onAppUpdated?.(updated);
       setSaveOpen(false);
-      showLocalNotice("Saved to workspace");
+      showLocalNotice(t("Saved to workspace"));
     } catch (err) {
       setActionError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -511,18 +512,18 @@ export function WorkspaceAppView({
         ? app.frame_url
         : (resolvedUrls?.iframeUrl ?? app.frame_url);
     if (!urlToCopy) {
-      showLocalNotice("No page URL yet");
+      showLocalNotice(t("No page URL yet"));
       return;
     }
     try {
       if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(urlToCopy);
-        showLocalNotice("Link copied");
+        showLocalNotice(t("Link copied"));
       } else {
         showLocalNotice(urlToCopy);
       }
     } catch {
-      setActionError("Could not copy link");
+      setActionError(t("Could not copy link"));
     }
   };
 
@@ -537,7 +538,7 @@ export function WorkspaceAppView({
       const updated = await setWorkspaceAppHandles(app.app_id, parsed, explicitPeerId);
       onAppUpdated?.(updated);
       setHandlesOpen(false);
-      showLocalNotice("Handles updated");
+      showLocalNotice(t("Handles updated"));
     } catch (err) {
       setActionError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -669,7 +670,7 @@ export function WorkspaceAppView({
                 <span
                   data-testid="workspace-app-connected-agent"
                   className="workspace-app-owner-btn"
-                  title={`Owned by ${headerAgentPart.label}`}
+                  title={t("Owned by {label}", { label: headerAgentPart.label })}
                   {...dragRegionProps}
                 >
                   <span className="workspace-app-live-dot is-bound" aria-hidden="true" />
@@ -780,7 +781,7 @@ export function WorkspaceAppView({
               type="button"
               data-testid="workspace-app-refresh-btn"
               className="workspace-app-ico-btn"
-              aria-label={`Refresh ${app.title}`}
+              aria-label={t("Refresh {title}", { title: app.title })}
               title="Refresh"
               disabled={busyAction === "reload"}
               data-busy={busyAction === "reload" || undefined}
@@ -941,7 +942,7 @@ export function WorkspaceAppView({
             <DropdownMenu
               items={moreMenuItems}
               placement="bottom-end"
-              menuLabel="App more actions"
+              menuLabel={t("App more actions")}
               menuTestId={isDocked ? `dock-header-menu-${app.app_id}` : "workspace-app-more-menu"}
               onOpenChange={(open) => {
                 if (open) closeAllMenus();
@@ -1048,7 +1049,7 @@ export function WorkspaceAppView({
           />
         ) : resolvedUrls && native.backend === "pending" ? null : remoteFrame.error || originError ? (
           <div role="alert" data-testid="workspace-app-load-error" className="workspace-app-stopped">
-            <span>Could not load {app.title}</span>
+            <span>{t("Could not load {title}", { title: app.title })}</span>
             {(remoteFrame.error || originError) && (
               <span className="workspace-app-load-detail">{remoteFrame.error ?? originError}</span>
             )}
@@ -1105,7 +1106,7 @@ export function WorkspaceAppView({
           })
         ) : (
           <div role="status" className="workspace-app-notice">
-            {useRemoteFrame ? `Loading ${app.title}…` : "Connecting to isolated app proxy…"}
+            {useRemoteFrame ? t("Loading {title}…", { title: app.title }) : t("Connecting to isolated app proxy…")}
           </div>
         )}
         {canAreaAsk && (
@@ -1113,7 +1114,7 @@ export function WorkspaceAppView({
         )}
         {frameTarget && failedActiveFrameKey === frameTarget.frameKey && !appStopped && (
           <div role="alert" data-testid="workspace-app-load-error" className="workspace-app-stopped">
-            <span>Could not load {app.title}</span>
+            <span>{t("Could not load {title}", { title: app.title })}</span>
             <span className="workspace-app-load-detail">The app frame failed to load.</span>
             <button
               type="button"
@@ -1128,7 +1129,7 @@ export function WorkspaceAppView({
         )}
         {appStopped && (
           <div role="alert" data-testid="workspace-app-stopped" className="workspace-app-stopped">
-            <span>{app.title} stopped</span>
+            <span>{t("{title} stopped", { title: app.title })}</span>
             <button type="button" onClick={() => setReloadNonce((count) => count + 1)}>
               Reload
             </button>

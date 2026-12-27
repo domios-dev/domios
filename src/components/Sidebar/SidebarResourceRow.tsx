@@ -5,11 +5,12 @@ import { invoke } from "../../lib/bridge";
 import { daemonTransportForPeer } from "../../lib/daemonBootstrap";
 import { cronSelectionStore } from "../Cron/cronSelectionStore";
 import { cronMeta } from "../Jobs/jobRowModel";
-import { cronState, jobStateLabel } from "../Jobs/jobsModel";
+import { cronStateCode, jobStateLabel } from "../Jobs/jobsModel";
 import { DropdownMenu } from "../shared/DropdownMenu";
 import { RowMenuButton } from "../shared/RowMenuButton";
 import { cronRowMenu } from "./cronRowMenu";
 import { cronReportTitle } from "./teamRowLabels";
+import { t } from "../../i18n";
 
 export function SidebarResourceRow({ name, state, meta, icon, title, accessibleName, onOpen, actions }: {
   name: string; state: string; meta?: string; icon: ReactNode; title?: string; accessibleName?: string;
@@ -86,9 +87,9 @@ export function SidebarCronRow({
     }));
   const row = <SidebarResourceRow
     name={job.name}
-    state={jobStateLabel(cronState(job))}
+    state={jobStateLabel(cronStateCode(job))}
     meta={meta}
-    accessibleName={`Open job ${job.name}`}
+    accessibleName={t("Open job {name}", { name: job.name })}
     icon={<Clock3 size={11} aria-hidden="true" />}
     title={tooltip}
     onOpen={() => {
@@ -101,7 +102,7 @@ export function SidebarCronRow({
     }}
     actions={menuItems.length > 0 ? <DropdownMenu className="sidebar-team-cron-menu" menuLabel="Cron actions"
       items={menuItems}
-      trigger={<RowMenuButton label={`Cron actions for ${job.name}`} title="Cron actions" />} /> : undefined}
+      trigger={<RowMenuButton label={t("Cron actions for {name}", { name: job.name })} title="Cron actions" />} /> : undefined}
   />;
   if (!runningTab) return row;
   return <>
@@ -111,12 +112,12 @@ export function SidebarCronRow({
         type="button"
         className="sidebar-team-cron-main"
         onClick={runningTab.onOpen}
-        aria-label={`Open running cron tab ${runningTab.title}`}
-        title={`Open running cron tab ${runningTab.title}`}
+        aria-label={t("Open running cron tab {title}", { title: runningTab.title })}
+        title={t("Open running cron tab {title}", { title: runningTab.title })}
       >
         <Bot size={11} aria-hidden="true" />
         <span className="sidebar-team-cron-name">{runningTab.title}</span>
-        <span className="sidebar-team-cron-state">{runningTab.status === "Waiting" ? "waiting" : "live"}</span>
+        <span className="sidebar-team-cron-state">{runningTab.status === "Waiting" ? t("waiting") : t("live")}</span>
       </button>
     </div>
   </>;

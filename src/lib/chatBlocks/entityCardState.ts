@@ -9,6 +9,7 @@ import { cleanMachineName } from "../machineIdentity";
 import { matchingPeers, peerMentionTabs, type MentionPeerInventory } from "../mentionSources/peerTabs";
 import { parseCompositeTabId } from "../remoteTabTransport";
 import { agentBlockInfo } from "./agentBlockState";
+import { t } from "../../i18n";
 
 /** Everything an entity card reads; plain snapshots so the decisions stay pure. */
 export interface EntitySnapshot {
@@ -76,8 +77,10 @@ function workspaceName(id: string | null | undefined, snapshot: EntitySnapshot):
   return snapshot.workspaces.find((workspace) => workspace.id === id)?.name.trim() || null;
 }
 
-function teamTitle(team: Team, plan: PlanFacts | null): string {
-  return plan?.title || team.name?.trim() || "Team";
+function teamTitle(team: Team, plan: PlanFacts | null): { title: string; askTitle?: string } {
+  const named = plan?.title || team.name?.trim();
+  // i18n-ignore: askTitle is sent to an agent and must stay English
+  return named ? { title: named } : { title: t("Team"), askTitle: "Team" };
 }
 
 function facts(...rows: Array<[string, string | null | undefined]>): EntityFact[] {
@@ -108,7 +111,7 @@ function teamState(ref: EntityRef, snapshot: EntitySnapshot): EntityCardState {
   }
   const plan = teamPlan(team.id, snapshot);
   return ready({
-    title: teamTitle(team, plan),
+    ...teamTitle(team, plan),
     goal: plan?.goal ?? null,
     state: team.lifecycle,
     members: teamMembers(team.id, snapshot),
@@ -127,7 +130,7 @@ function planState(ref: EntityRef, snapshot: EntitySnapshot): EntityCardState {
     goal: plan.goal,
     state: plan.status === "archived" ? "archived" : "active",
     members: [],
-    progress: { label: "Tasks", done: plan.done, total: plan.total },
+    progress: { label: t("Tasks"), done: plan.done, total: plan.total },
     facts: facts(["Team", team ? team.name?.trim() || "Team" : null], ["Workspace", workspaceName(team?.workspace_id, snapshot)]),
     board: true,
   });
@@ -137,8 +140,11 @@ function workspaceState(ref: EntityRef, snapshot: EntitySnapshot): EntityCardSta
   const workspace = snapshot.workspaces.find((candidate) => candidate.id === ref.id);
   if (!workspace) return missing;
   const teams = snapshot.teams.filter((team) => team.workspace_id === workspace.id).length;
+  const named = workspace.name.trim();
   return ready({
-    title: workspace.name.trim() || "Workspace",
+    title: named || t("Workspace"),
+    // i18n-ignore: askTitle is sent to an agent and must stay English
+    ...(named ? {} : { askTitle: "Workspace" }),
     goal: null,
     state: "open",
     members: [],
@@ -275,7 +281,7 @@ export function peerEntityCardState(
   const found = resolveEntityPeer(inventory, ref.peer ?? "");
   if ("reason" in found) return { kind: "unavailable", reason: found.reason };
   const { peer, name } = found;
-  const label = ref.kind === "app" ? "app" : ref.kind === "team" ? "Team" : ref.kind;
+  const label = ref.kind === "app" ? t("app") : ref.kind === "team" ? t("Team") : ref.kind;
   if (peer.availability === "reconnecting") return loading;
   if (peer.availability !== "online" || peer.cached) {
     const away = peer.availability === "online" ? "not connected yet" : AWAY[peer.availability];

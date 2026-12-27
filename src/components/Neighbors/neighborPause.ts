@@ -1,5 +1,6 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import type { NeighborConciergeClient } from "./neighborConciergeClient";
+import { t } from "../../i18n";
 
 // Every surface reads one record, so pausing in the friend window dims the sidebar row and the node at once.
 const changed = new Map<string, boolean>();
@@ -92,13 +93,13 @@ export function setFriendPaused(client: NeighborConciergeClient, friendship: str
     if (latest.get(friendship) !== change) return;
     inFlight.delete(friendship);
     publish(friendship, current);
-    onError(failure instanceof Error ? failure.message : paused ? "The friend could not be disabled." : "The friend could not be enabled.");
+    onError(failure instanceof Error ? failure.message : paused ? t("The friend could not be disabled.") : t("The friend could not be enabled."));
   });
 }
 
 /** Disabling (the runtime's pause) is one way: it stops their messages to you and leaves yours to them. */
-export const pausedLine = (name: string) => `You disabled ${name}. They can't write to you until you enable them again; you can still write to them.`;
-export const theyPausedLine = (name: string) => `${name} disabled messages from you.`;
+export const pausedLine = (name: string) => t("You disabled {name}. They can't write to you until you enable them again; you can still write to them.", { name });
+export const theyPausedLine = (name: string) => t("{name} disabled messages from you.", { name });
 
 /** Forget local pause changes; they belong to the account they were made in. */
 export function resetPausedFriends() {

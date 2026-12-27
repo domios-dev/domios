@@ -64,6 +64,7 @@ import {
 export type { TeamTabMember } from "./workspaceTeamModel";
 
 import type { TeamPlanCountMeta } from "./teamTaskStatus";
+import { t } from "../../i18n";
 
 const EMPTY_APPS: readonly ActiveAppInstance[] = [];
 
@@ -524,7 +525,7 @@ export function SidebarWorkspaceTabs({
     const teamCrons = workspaceCrons.filter((job) => job.team_id === teamId);
     const teamApps = filterAppsByScope(activeApps, savedApps, { kind: "team", team_id: teamId });
     const teamAgentTabIds = members.map((member) => member.tab.id);
-    const teamAppsLabel = `${plan?.title.trim() || team.name?.trim() || "Team"} apps`;
+    const teamAppsLabel = t("{name} apps", { name: plan?.title.trim() || team.name?.trim() || t("Team") });
 
     rows.push(
       <SortableRow
@@ -640,13 +641,13 @@ export function SidebarWorkspaceTabs({
         <div className="mx-2 mt-1 mb-0.5 flex min-w-0 items-center gap-1">
           <CursorTooltip
             active={newSessionDisabled}
-            content={newSessionDisabledReason ?? "Finish Get started first"}
+            content={newSessionDisabledReason ?? t("Finish Get started first")}
             className="flex min-w-0 flex-1"
           >
             <button
               type="button"
               data-testid="sidebar-new-session"
-              aria-label={newSessionLabel ?? `New session in ${ws.name}`}
+              aria-label={newSessionLabel ?? t("New session in {name}", { name: ws.name })}
               onClick={onNewSession}
               disabled={newSessionDisabled}
               aria-disabled={newSessionDisabled}
@@ -658,8 +659,8 @@ export function SidebarWorkspaceTabs({
               title={
                 newSessionTitle ?? (
                   newSessionDisabled
-                    ? "Finish Get started before creating another session"
-                    : "New session in this workspace"
+                    ? t("Finish Get started before creating another session")
+                    : t("New session in this workspace")
                 )
               }
             >

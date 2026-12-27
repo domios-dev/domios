@@ -20,22 +20,22 @@ fn marker() {}
 fn supplied_context(
     address: usize,
     thread_id: u32,
-    test: impl FnOnce(&crash_context::CrashContext),
+    test: impl FnOnce(&crash_handler::CrashContext),
 ) {
     // SAFETY: these Windows records consist of integers/pointers and accept zero initialization.
-    let mut record: crash_context::EXCEPTION_RECORD = unsafe { std::mem::zeroed() };
+    let mut record: crash_context_08::EXCEPTION_RECORD = unsafe { std::mem::zeroed() };
     let mut cpu = std::mem::MaybeUninit::zeroed();
     // SAFETY: capture_context initializes the correctly sized, aligned destination.
-    unsafe { crash_context::capture_context(cpu.as_mut_ptr()) };
+    unsafe { crash_context_08::capture_context(cpu.as_mut_ptr()) };
     // SAFETY: capture_context has initialized the CPU record.
     let mut cpu = unsafe { cpu.assume_init() };
     record.ExceptionCode = ILLEGAL;
     record.ExceptionAddress = address as *mut _;
-    let pointers = crash_context::EXCEPTION_POINTERS {
+    let pointers = crash_context_08::EXCEPTION_POINTERS {
         ExceptionRecord: &mut record,
         ContextRecord: &mut cpu,
     };
-    test(&crash_context::CrashContext {
+    test(&crash_handler::CrashContext {
         exception_pointers: &pointers,
         exception_code: ILLEGAL,
         process_id: std::process::id(),
@@ -134,7 +134,7 @@ fn unmapped_exception_address_keeps_supplied_thread_and_unknown_module() {
 #[test]
 fn unreadable_or_missing_exception_records_are_unknown() {
     for pointer in [std::ptr::null(), std::ptr::dangling()] {
-        let ctx = crash_context::CrashContext {
+        let ctx = crash_handler::CrashContext {
             exception_pointers: pointer,
             exception_code: ILLEGAL,
             process_id: std::process::id(),
@@ -145,11 +145,11 @@ fn unreadable_or_missing_exception_records_are_unknown() {
         assert_eq!(number(&description, "thread_id"), 77);
         assert_eq!(field(&description, "module"), "unknown");
     }
-    let pointers = crash_context::EXCEPTION_POINTERS {
+    let pointers = crash_context_08::EXCEPTION_POINTERS {
         ExceptionRecord: std::ptr::null_mut(),
         ContextRecord: std::ptr::null_mut(),
     };
-    let ctx = crash_context::CrashContext {
+    let ctx = crash_handler::CrashContext {
         exception_pointers: &pointers,
         exception_code: ILLEGAL,
         process_id: std::process::id(),

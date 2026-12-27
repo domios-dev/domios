@@ -4,6 +4,7 @@ import type {
   ClaudeStreamEvent,
 } from "./streamParser";
 import { stringifyToolPayload, ToolOutputCard } from "./ToolOutputCard";
+import { t } from "../../i18n";
 
 interface Props {
   event: ClaudeStreamEvent;
@@ -82,10 +83,10 @@ function ResultRow({
       style={{ color }}
     >
       <span>{event.is_error ? "✗" : "✓"}</span>
-      <span>{event.is_error ? "failed" : event.subtype ?? "done"}</span>
+      <span>{event.is_error ? t("failed") : event.subtype ?? t("done")}</span>
       {event.duration_ms !== undefined && (
         <span className="opacity-70">
-          · {(event.duration_ms / 1000).toFixed(1)}s
+          {`· ${t("{seconds}s", { seconds: (event.duration_ms / 1000).toFixed(1) })}`}
         </span>
       )}
       {event.total_cost_usd !== undefined && (
@@ -131,7 +132,7 @@ function ContentBlockView({
 
   return (
     <div className="text-[10px] text-[var(--ct-muted-fg)] opacity-60">
-      · unknown {role} content
+      {t("· unknown {role} content", { role })}
     </div>
   );
 }
@@ -147,7 +148,7 @@ function Thinking({ text }: { text: string }) {
         onClick={() => setOpen((v) => !v)}
         className="bg-transparent border-0 text-left text-[var(--ct-muted-fg)] cursor-pointer hover:text-[var(--ct-fg)] p-0 leading-snug"
       >
-        <span>{open ? "▾" : "▸"} thinking</span>
+        <span>{open ? "▾" : "▸"} {t("thinking")}</span>
         {!open && (
           <span className="opacity-80 ml-1">
             {preview}

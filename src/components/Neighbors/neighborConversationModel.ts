@@ -1,5 +1,6 @@
 import { formatUntil } from "../../lib/timeLabels";
 import type { HandlingState, HistoryEntry } from "./neighborConciergeClient";
+import { t } from "../../i18n";
 
 /** Pages arrive newest first; the conversation reads oldest first, one copy per message id. */
 export function mergeHistory(current: readonly HistoryEntry[], page: readonly HistoryEntry[]): HistoryEntry[] {
@@ -9,7 +10,7 @@ export function mergeHistory(current: readonly HistoryEntry[], page: readonly Hi
 }
 
 export function speaker(entry: HistoryEntry, friendName: string): string {
-  if (entry.author === "me") return "You";
+  if (entry.author === "me") return t("You");
   if (entry.author === "friend") return friendName;
   return typeof entry.author === "object" ? entry.author.name : entry.author;
 }
@@ -64,19 +65,26 @@ export function conversationMessages(sends: readonly OutgoingSend[], entries: re
 
 /** Why a message of yours did not reach them, in plain words, with when to try again when that is known. */
 export function refusalLine(entry: HistoryEntry, friendName: string, now: number): string | null {
-  const retry = entry.retry_after_seconds !== undefined ? ` Try again ${formatUntil(now + entry.retry_after_seconds * 1000, now)}.` : "";
+  const retry = entry.retry_after_seconds !== undefined ? ` ${t("Try again {until}.", { until: formatUntil(now + entry.retry_after_seconds * 1000, now) })}` : "";
   switch (entry.reason) {
-    case "neighbor_daily_limit":
-      return `Limit reached: ${friendName} allows ${entry.limit ?? "a few"} messages a day; ask them to raise it.${entry.resets_at ? ` Resets ${formatUntil(entry.resets_at, now)}.` : ""}`;
-    case "rate_limited": return `Not delivered: ${friendName} is getting too many messages right now.${retry}`;
-    case "aggregate_limited": return `Not delivered: you have sent too many Neighbor messages for now.${retry}`;
-    case "aggregate_daily_limited":
-      return `You reached today's sending limit${entry.limit !== undefined ? ` (${entry.limit})` : ""}.${entry.resets_at ? ` It resets ${formatUntil(entry.resets_at, now)}.` : ""}`;
-    case "friends_locked": return "Not delivered: your plan pauses Neighbor messages.";
-    case "recipient_locked": return `Not delivered: ${friendName}'s plan pauses their Neighbor messages.`;
-    case "recipient_not_receiving": return `Not delivered: ${friendName} is not receiving right now.`;
-    case "receiver_moved": return `Not delivered: ${friendName}'s receiving machine changed.`;
-    case "recipient_paused": return `Not delivered: ${friendName} disabled messages from you.`;
+    case "neighbor_daily_limit": {
+      const limitText = entry.limit ?? t("a few");
+      const base = t("Limit reached: {friendName} allows {limit} messages a day; ask them to raise it.", { friendName, limit: limitText });
+      return entry.resets_at ? `${base} ${t("Resets {until}.", { until: formatUntil(entry.resets_at, now) })}` : base;
+    }
+    case "rate_limited": return t("Not delivered: {friendName} is getting too many messages right now.{retry}", { friendName, retry });
+    case "aggregate_limited": return t("Not delivered: you have sent too many Neighbor messages for now.{retry}", { retry });
+    case "aggregate_daily_limited": {
+      const base = entry.limit !== undefined
+        ? t("You reached today's sending limit ({limit}).", { limit: entry.limit })
+        : t("You reached today's sending limit.");
+      return entry.resets_at ? `${base} ${t("It resets {until}.", { until: formatUntil(entry.resets_at, now) })}` : base;
+    }
+    case "friends_locked": return t("Not delivered: your plan pauses Neighbor messages.");
+    case "recipient_locked": return t("Not delivered: {friendName}'s plan pauses their Neighbor messages.", { friendName });
+    case "recipient_not_receiving": return t("Not delivered: {friendName} is not receiving right now.", { friendName });
+    case "receiver_moved": return t("Not delivered: {friendName}'s receiving machine changed.", { friendName });
+    case "recipient_paused": return t("Not delivered: {friendName} disabled messages from you.", { friendName });
     default: return null;
   }
 }

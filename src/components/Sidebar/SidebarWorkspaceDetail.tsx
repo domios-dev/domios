@@ -11,6 +11,7 @@ import type { TabAttention } from "./tabAttention";
 import { tabsInWorkspace } from "./workspaceTabs";
 import { useAppearingTabs } from "./useAppearingTabs";
 import { SidebarWholeWorkspace } from "./sidebarMachineFilter";
+import { t } from "../../i18n";
 
 /** Sidebar-wide data every workspace detail reads; built once per sidebar render. */
 export interface SidebarWorkspaceDetailData {
@@ -101,7 +102,7 @@ export function SidebarWorkspaceDetail({ workspace, status, data, actions, obser
   const openWorkspaceAutomation = useCallback(() => openAutomation?.(workspaceId), [openAutomation, workspaceId]);
 
   return (
-    <div className="sidebar-workspace-detail" data-testid="workspace-detail" data-workspace-id={workspaceId} role="region" aria-label={`${workspace.name} workspace contents`}>
+    <div className="sidebar-workspace-detail" data-testid="workspace-detail" data-workspace-id={workspaceId} role="region" aria-label={t("{name} workspace contents", { name: workspace.name })}>
       <WorkspaceItem
         workspace={workspace}
         isActive={isActiveVisual}

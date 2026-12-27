@@ -3,6 +3,7 @@ import { ImageFullscreen } from "@codeterm/chat-ui";
 import type { ApiConfig } from "../../../lib/types";
 import { baseUrl } from "../../MemoryPanel/memoryApi";
 import type { PlanAttachment } from "../types";
+import { t } from "../../../i18n";
 
 export function planAttachmentUrl(api: ApiConfig | undefined, planId: string | undefined, attachment: PlanAttachment): string {
   if (!planId || api?.peerId) return "";
@@ -36,7 +37,7 @@ export function AttachmentGallery({ api, planId, attachments }: { api?: ApiConfi
             key={attachment.id}
             type="button"
             title={attachment.name}
-            aria-label={`Open image ${attachment.name}`}
+            aria-label={t("Open image {name}", { name: attachment.name })}
             onClick={(event) => { event.currentTarget.focus(); setOpen({ name: attachment.name, url }); }}
             style={{ width: 92, height: 68, padding: 0, border: "1px solid var(--ct-border-subtle)", borderRadius: 6, overflow: "hidden", background: "var(--ct-bg)", cursor: "zoom-in" }}
           >

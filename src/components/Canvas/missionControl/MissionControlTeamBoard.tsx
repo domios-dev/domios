@@ -1,4 +1,5 @@
 import type { PlanView as Plan } from "../planProjection";
+import { t } from "../../../i18n";
 import { InlineErrorNotice } from "../../shared/ErrorNotice";
 import type { ApiConfig } from "../../../lib/types";
 import { boardRefs } from "./BoardRefText";
@@ -56,26 +57,26 @@ export function MissionControlTeamBoard({
       data-board-scope="team"
       className="mc-board"
     >
-      {error && <InlineErrorNotice role="alert" error={error} operation="loading team board" />}
-      {spendError && <InlineErrorNotice role="alert" error={spendError} operation="loading team spend" />}
+      {error && <InlineErrorNotice role="alert" error={error} operation={t("loading team board")} />}
+      {spendError && <InlineErrorNotice role="alert" error={spendError} operation={t("loading team spend")} />}
       <div
         data-testid="mc-board-row"
         className="mc-board-row"
         style={{ gridTemplateColumns: BOARD_ROW_COLUMNS[layout] }}
       >
-        <BoardCardReading title="Spend" testId="mc-board-spend" ready={!spendLoading || Boolean(teamSpend)} error={spendError}>
+        <BoardCardReading title={t("Spend")} testId="mc-board-spend" ready={!spendLoading || Boolean(teamSpend)} error={spendError}>
           <SpendCard teamSpend={teamSpend} />
         </BoardCardReading>
-        <BoardCardReading title="Models" testId="mc-board-models" ready={!spendLoading || Boolean(teamSpend)} error={spendError}>
+        <BoardCardReading title={t("Models")} testId="mc-board-models" ready={!spendLoading || Boolean(teamSpend)} error={spendError}>
           <ModelsCard teamSpend={teamSpend} />
         </BoardCardReading>
-        <BoardCardReading title="Plan" testId="mc-board-plan" ready={Boolean(team)} error={error}>
+        <BoardCardReading title={t("Plan")} testId="mc-board-plan" ready={Boolean(team)} error={error}>
           {team && <NoActivePlanCard previousPlans={team.archivedPlans} onOpenPlan={onOpenPlan} />}
         </BoardCardReading>
       </div>
       <NeedsYouPanel refs={refs} deepLinks={deepLinks} />
       {teamId && <UnderwayBoardRow api={api} teamId={teamId} plans={plans} refs={refs} deepLinks={deepLinks} />}
-      <BoardCardReading title="Event log" testId="mc-board-event-log" ready={Boolean(team)} error={error}>
+      <BoardCardReading title={t("Event log")} testId="mc-board-event-log" ready={Boolean(team)} error={error}>
         {team && <BoardEventLog log={NO_PLAN_LOG} milestoneKinds={[]} refs={refs} pager={team.events} onOpenTask={onOpenTask} />}
       </BoardCardReading>
     </div>

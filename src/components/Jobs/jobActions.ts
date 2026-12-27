@@ -3,6 +3,7 @@ import type { CronJob } from "../../lib/types";
 import type { AutomationGraphAdapter } from "../Automation/types";
 import { jobWorkspace, type MergedJob } from "./jobsModel";
 import type { WorkspaceGraph } from "./useWorkspaceGraphs";
+import { t } from "../../i18n";
 
 export interface JobsActionAdapter {
   stopCron(job: CronJob): Promise<unknown>;
@@ -43,9 +44,9 @@ export async function stopMergedJob(job: MergedJob, context: JobActionContext): 
 
 export function deleteJobConfirmation(job: MergedJob) {
   return {
-    title: `Delete ${job.title}?`,
-    description: `Delete ${job.title} and its history? This cannot be undone.`,
-    confirmLabel: "Delete",
-    error: `Could not delete ${job.title}.`,
+    title: t("Delete {title}?", { title: job.title }),
+    description: t("Delete {title} and its history? This cannot be undone.", { title: job.title }),
+    confirmLabel: t("Delete"),
+    error: t("Could not delete {title}.", { title: job.title }),
   };
 }

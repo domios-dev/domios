@@ -2,6 +2,7 @@ import { ExpandableReader } from "../ExpandableReader";
 import { BoundedMessageContent } from "../BoundedMessageContent";
 import React from "react";
 import { ChevronRight } from "lucide-react";
+import { t } from "@codeterm/chat-core";
 
 interface Props {
   raw: string;
@@ -12,12 +13,13 @@ interface Props {
   initiallyExpanded?: boolean;
 }
 
-export function RawCommandDisclosure({ raw, children, details, initiallyExpanded = false, label = "Raw command" }: Props) {
+export function RawCommandDisclosure({ raw, children, details, initiallyExpanded = false, label }: Props) {
+  const resolvedLabel = label ?? t("Raw command");
   const [open, setOpen] = React.useState(initiallyExpanded);
   const detailsId = React.useId();
 
   return (
-    <ExpandableReader label={label}>{(fullscreen) => (
+    <ExpandableReader label={resolvedLabel}>{(fullscreen) => (
     <div data-testid="raw-command-disclosure" className="grid gap-0.5">
       <button
         type="button"
@@ -28,7 +30,7 @@ export function RawCommandDisclosure({ raw, children, details, initiallyExpanded
         style={{ color: "var(--ct-muted-fg)", background: "transparent" }}
       >
         <ChevronRight aria-hidden="true" size={12} strokeWidth={1.8} className={open ? "rotate-90" : ""} />
-        {label}
+        {resolvedLabel}
       </button>
       <div id={detailsId} hidden={!open && !fullscreen}>
         {(open || fullscreen) && (

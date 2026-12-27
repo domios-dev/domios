@@ -1,5 +1,6 @@
 import type { DsCanvas, DsCanvasItem, DsCanvasItemKind, DsCanvasRegion } from "@codeterm/chat-core";
 import type { ViewportBox } from "@codeterm/canvas-camera";
+import { t } from "@codeterm/chat-core";
 
 /** Live sandboxed frames one canvas keeps at once. */
 export const CANVAS_LIVE_FRAME_BUDGET = 4;
@@ -31,7 +32,7 @@ const NOTE_LABEL_CHARS = 40;
 /** A note is named by its first line of text, without Markdown marks. */
 export function noteLabel(markdown: string): string {
   const line = markdown.split("\n").map((text) => text.replace(/^\s*(?:#{1,6}\s+|[-*+>]\s+|\d+[.)]\s+)*/, "").replace(/[*_`~]/g, "").trim()).find(Boolean);
-  if (!line) return "Note";
+  if (!line) return t("Note");
   return line.length > NOTE_LABEL_CHARS ? `${line.slice(0, NOTE_LABEL_CHARS - 1).trimEnd()}…` : line;
 }
 
@@ -39,8 +40,8 @@ export const canvasItemLabel = (item: DsCanvasItem) => {
   if (item.title) return item.title;
   if ("label" in item && item.label) return item.label;
   if ("src" in item) return item.src.split(/[\\/]/).pop() || item.src;
-  if (item.kind === "compare") return item.after.split(/[\\/]/).pop() || "Compare";
-  if (item.kind === "html") return "HTML";
+  if (item.kind === "compare") return item.after.split(/[\\/]/).pop() || t("Compare");
+  if (item.kind === "html") return t("HTML");
   return noteLabel(item.markdown);
 };
 
@@ -150,7 +151,7 @@ export function stepCanvasPager(active: number | null, count: number, direction:
 }
 
 export function canvasPagerLabel(active: number | null, count: number): string {
-  return active === null ? "All" : `${active + 1} / ${count}`;
+  return active === null ? t("All") : `${active + 1} / ${count}`;
 }
 
 /** The selected frame stays live first, then visible frames in item order, up to the budget. */

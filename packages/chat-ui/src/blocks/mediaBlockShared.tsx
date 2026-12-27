@@ -1,5 +1,5 @@
 import { useRef, type ReactNode, type RefObject } from "react";
-import { attachmentPathName, type DsKind } from "@codeterm/chat-core";
+import { attachmentPathName, t, type DsKind } from "@codeterm/chat-core";
 import { FolderOpen, Link2, Maximize2, PanelRightOpen, RefreshCw, X } from "lucide-react";
 import { ChatCardMenu, copyPlainText } from "../ChatCardMenu";
 import { FullscreenOverlay } from "../FullscreenOverlay";
@@ -55,25 +55,25 @@ export function buildMediaMenuItems({
   const items: ChatCardMenuItem[] = [];
   if (path) {
     items.push({
-      label: "Reveal in file manager",
-      ariaLabel: `Reveal ${label}`,
+      label: t("Reveal in file manager"),
+      ariaLabel: t("Reveal {label}", { label }),
       icon: <FolderOpen size={14} aria-hidden />,
       disabled: !canReveal,
-      title: canReveal ? "Reveal in file manager" : REVEAL_UNAVAILABLE,
+      title: canReveal ? t("Reveal in file manager") : t(REVEAL_UNAVAILABLE),
       onSelect: () => revealLocalFile(path),
     });
   }
   if (onRefresh) {
     items.push({
-      label: "Refresh",
-      ariaLabel: `Reload ${label}`,
+      label: t("Refresh"),
+      ariaLabel: t("Reload {label}", { label }),
       icon: <RefreshCw size={14} aria-hidden />,
       onSelect: onRefresh,
     });
   }
   if (path) {
     items.push({
-      label: "Copy path",
+      label: t("Copy path"),
       icon: <Link2 size={14} aria-hidden />,
       onSelect: () => copyPlainText(path),
     });
@@ -107,7 +107,7 @@ export function MediaHeaderActions({
         <button
           type="button"
           className="ct-media-btn"
-          aria-label={`Inspect ${label}`}
+          aria-label={t("Inspect {label}", { label })}
           title="Open in side inspector"
           onClick={onInspect}
         >
@@ -119,7 +119,7 @@ export function MediaHeaderActions({
         <button
           type="button"
           className="ct-media-icon-btn"
-          aria-label={`Fullscreen ${label}`}
+          aria-label={t("Fullscreen {label}", { label })}
           title="Fullscreen"
           onClick={onFullscreen}
         >
@@ -127,7 +127,7 @@ export function MediaHeaderActions({
         </button>
       )}
       {menuItems.length > 0 && (
-        <ChatCardMenu label={`Actions for ${label}`} items={menuItems} fallback />
+        <ChatCardMenu label={t("Actions for {label}", { label })} items={menuItems} fallback />
       )}
     </div>
   );
@@ -164,7 +164,7 @@ export function MediaFullscreenLightbox({
       variant="lightbox"
       closeButton={false}
       open={open}
-      label={`Fullscreen ${label}`}
+      label={t("Fullscreen {label}", { label })}
       onClose={onClose}
       returnFocusRef={returnFocusRef}
       header={open && (
@@ -177,7 +177,7 @@ export function MediaFullscreenLightbox({
           <div className="ct-lightbox-cluster">
             {menuItems.length > 0 && (
               <div className="ct-glass-menu-circle">
-                <ChatCardMenu label={`Actions for ${label}`} items={menuItems} fallback />
+                <ChatCardMenu label={t("Actions for {label}", { label })} items={menuItems} fallback />
               </div>
             )}
             <button

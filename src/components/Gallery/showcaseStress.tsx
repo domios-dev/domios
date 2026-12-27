@@ -1,3 +1,4 @@
+// i18n-ignore-file: dev-only component gallery stress harness
 import { memo, useEffect, useRef, useState } from "react";
 import { Activity, ChevronDown, ChevronUp, Layers } from "lucide-react";
 import type { NormalizedChatMessage } from "@codeterm/chat-core";

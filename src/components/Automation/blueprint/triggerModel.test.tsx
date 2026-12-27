@@ -9,6 +9,7 @@ import { layoutBlueprint } from "./layout";
 import { BlueprintNodeCard } from "./NodeCard";
 import { BlueprintNodeDetails } from "./NodeDetails";
 import { nodeTrigger, singleCadence, triggerRuntime } from "./triggerModel";
+import { getLocale } from "../../../i18n";
 
 const document: BlueprintDocument = {
   schema_version: 2, kind: "watch", name: "PR reply",
@@ -74,9 +75,9 @@ describe("Blueprint trigger projection", () => {
     const facts = [...section.querySelectorAll("dt")].map((term) => [term.textContent, term.nextElementSibling?.textContent]);
     expect(facts).toEqual([
       ["Cadence", "every 2m"], ["Timeout", "24h"],
-      ["Expires", new Date(1792825434720).toLocaleString()],
-      ["Next scheduled run", new Date(1792823634720).toLocaleString()],
-      ["Last probe", new Date(1792821836666).toLocaleString()],
+      ["Expires", new Date(1792825434720).toLocaleString(getLocale())],
+      ["Next scheduled run", new Date(1792823634720).toLocaleString(getLocale())],
+      ["Last probe", new Date(1792821836666).toLocaleString(getLocale())],
     ]);
   });
 });

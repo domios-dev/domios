@@ -1,4 +1,5 @@
 import type { PlanView as Plan, PlanTaskView as Task } from "../planProjection";
+import { t } from "../../../i18n";
 import type { Milestone } from "../types";
 
 const LATEST_NOTE_MAX = 120;
@@ -6,9 +7,9 @@ const LATEST_NOTE_MAX = 120;
 export function canonicalTaskStatusLabel(task: Task, plan?: Plan): string {
   if ((task.status === "pending" || task.status === "in_progress")
     && plan?.tasks.some((child) => child.parent_task_id === task.id && child.status !== "done" && child.status !== "cancelled")) {
-    return "blocked on subtasks";
+    return t("blocked on subtasks");
   }
-  return task.status.replace(/_/g, " ");
+  return t(task.status.replace(/_/g, " "));
 }
 
 export function latestMilestoneForTask(task: Task): Milestone | null {

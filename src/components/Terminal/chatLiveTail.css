@@ -1,0 +1,117 @@
+/* Single live turn status line at the end of the transcript (or above the queue divider).
+   Fixed 28px slot + 4px top gap so appearing, changing, and disappearing never shift layout. */
+.ct-chat-live-tail-slot {
+  max-width: var(--ct-chat-readable-width);
+  margin-inline: auto;
+  margin-top: 4px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.ct-chat-live-tail {
+  max-width: var(--ct-chat-readable-width);
+  width: 100%;
+  margin-inline: auto;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  font-family: var(--ct-font-ui);
+  font-size: 13.5px;
+  line-height: 20px;
+}
+
+.ct-chat-live-tail--inline {
+  margin-top: 4px;
+}
+
+.ct-chat-live-tail__inner {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.ct-chat-live-tail__button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  border-radius: calc(6px * var(--ct-roundness, 1));
+  color: inherit;
+}
+
+.ct-chat-live-tail__button:hover .ct-chat-live-tail__arrow {
+  color: var(--ct-fg);
+}
+
+.ct-chat-live-tail__text {
+  --ct-live-shimmer-color: color-mix(in srgb, var(--ct-fg) 30%, white);
+  --ct-live-shimmer-mask: var(--ct-motion-shimmer-dark);
+  flex: 0 1 auto;
+  min-width: 0;
+  padding-block: 1px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ct-muted-fg);
+}
+
+:root[data-ct-theme="light"] .ct-chat-live-tail__text,
+[data-ct-theme="light"] .ct-chat-live-tail__text {
+  --ct-live-shimmer-color: var(--ct-fg);
+  --ct-live-shimmer-mask: var(--ct-motion-shimmer-light);
+}
+
+/* 12 fps APNG alpha mask (zero CSS keyframes or continuous WebView2 commits).
+   Covers only the text box so ellipsis, descenders, elapsed time, and reveal arrow stay intact. */
+.ct-chat-live-tail__text[data-shimmer="active"] {
+  color: var(--ct-live-shimmer-color);
+  -webkit-mask-image: var(--ct-live-shimmer-mask);
+  mask-image: var(--ct-live-shimmer-mask);
+  -webkit-mask-size: 100% 100%;
+  mask-size: 100% 100%;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: 0 0;
+  mask-position: 0 0;
+}
+
+[data-motion="paused"] .ct-chat-live-tail__text[data-shimmer="active"],
+.ct-chat-live-tail__text[data-shimmer="paused"] {
+  -webkit-mask-image: none;
+  mask-image: none;
+  color: var(--ct-fg);
+}
+
+.ct-chat-live-tail__text[data-tone="warning"] {
+  -webkit-mask-image: none;
+  mask-image: none;
+  color: var(--ct-yellow);
+}
+
+.ct-chat-live-tail__time {
+  flex: none;
+  font-size: 12px;
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ct-muted-fg);
+  white-space: nowrap;
+}
+
+.ct-chat-live-tail__arrow {
+  flex: none;
+  color: var(--ct-muted-fg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ct-chat-live-tail__text[data-shimmer="active"] {
+    -webkit-mask-image: none;
+    mask-image: none;
+    color: var(--ct-fg);
+  }
+}

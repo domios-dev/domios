@@ -43,7 +43,7 @@ it("shares a link, resumes its cursor and reconciles once after each replay", ()
   receive("mux-state-changed", {}, "boot-b", 4);
   receive("peer-replay-complete", null, "boot-b", 5);
   receive("peer-replay-complete", null, "boot-b", 5);
-  expect(events.slice(8)).toEqual([{ type: "invalidate" }, { type: "reconcile" }]);
+  expect(events.slice(8)).toEqual([{ type: "reconcile" }]);
   calls[1][2]?.onEnd?.({ reason: "eof" });
   expect(new URL(calls[2][0], "http://local").searchParams.get("since")).toBe("boot-b:5");
   const stopNew = rail.subscribe("peer", "key-two", () => {});
@@ -121,12 +121,16 @@ it("backs off exponentially with jitter on 401 refusal, refreshes credentials be
   expect(refreshes).toBe(1);
   expect(calls.length).toBe(2);
 
-  // Second 401 doubles backoff to 2000ms and respects refresh cooldown.
+  // Second 401 doubles backoff to 2000ms, respects refresh cooldown, and survives an early timer wakeup.
   calls[1][2]?.onEnd?.({ reason: "http", status: 401 });
   rail.resume("ubunta");
-  await advance(1_999);
+  const earlyTimer = [...timers.entries()][0];
+  timers.delete(earlyTimer[0]);
+  clock += 1_990;
+  earlyTimer[1].callback();
+  await Promise.resolve();
   expect(calls.length).toBe(2);
-  await advance(1);
+  await advance(10);
   expect(refreshes).toBe(1);
   expect(calls.length).toBe(3);
 

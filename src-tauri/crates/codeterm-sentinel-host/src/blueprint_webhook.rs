@@ -10,7 +10,7 @@ use codeterm_plugin::graph_events::EventEnvelope;
 use codeterm_service_core::secrets::{SaveRequest, SecretError, SecretString};
 use codeterm_service_core::service::{ServiceContext, ServiceState};
 use codeterm_storage::BlueprintJournalWrite;
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 

@@ -1,3 +1,4 @@
+import { msg } from "@codeterm/chat-core";
 import type { ToolEventKind } from "@codeterm/chat-core";
 import { toolGlyphs, type ToolGlyph } from "./toolGlyphs";
 
@@ -16,15 +17,15 @@ export const toolTones = {
 } as const;
 
 export const toolKindVisual: Record<ToolEventKind, ToolKindVisual> = {
-  command: { glyph: toolGlyphs.command, color: toolTones.info, label: "command" },
-  edit: { glyph: toolGlyphs.edit, color: toolTones.success, label: "edit" },
-  read: { glyph: toolGlyphs.read, color: toolTones.info, label: "read" },
-  search: { glyph: toolGlyphs.search, color: toolTones.warning, label: "search" },
-  task: { glyph: toolGlyphs.task, color: toolTones.info, label: "task" },
-  fetch: { glyph: toolGlyphs.fetch, color: toolTones.info, label: "fetch" },
-  codeterm: { glyph: toolGlyphs.codeterm, color: toolTones.info, label: "codeterm" },
-  web: { glyph: toolGlyphs.web, color: toolTones.info, label: "web" },
-  image: { glyph: toolGlyphs.image, color: toolTones.info, label: "image" },
-  agent: { glyph: toolGlyphs.task, color: toolTones.info, label: "agent" },
-  generic: { glyph: toolGlyphs.generic, color: toolTones.muted, label: "tool" },
+  command: { glyph: toolGlyphs.command, color: toolTones.info, label: msg("command") },
+  edit: { glyph: toolGlyphs.edit, color: toolTones.success, label: msg("edit") },
+  read: { glyph: toolGlyphs.read, color: toolTones.info, label: msg("read") },
+  search: { glyph: toolGlyphs.search, color: toolTones.warning, label: msg("search") },
+  task: { glyph: toolGlyphs.task, color: toolTones.info, label: msg("task") },
+  fetch: { glyph: toolGlyphs.fetch, color: toolTones.info, label: msg("fetch") },
+  codeterm: { glyph: toolGlyphs.codeterm, color: toolTones.info, label: msg("codeterm") },
+  web: { glyph: toolGlyphs.web, color: toolTones.info, label: msg("web") },
+  image: { glyph: toolGlyphs.image, color: toolTones.info, label: msg("image") },
+  agent: { glyph: toolGlyphs.task, color: toolTones.info, label: msg("agent") },
+  generic: { glyph: toolGlyphs.generic, color: toolTones.muted, label: msg("tool") },
 };

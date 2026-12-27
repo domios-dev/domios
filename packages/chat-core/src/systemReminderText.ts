@@ -1,4 +1,5 @@
 import { countTaskStrideLines, taskStridesLabel, type TaskStridesBlockData } from "./taskStrides";
+import { t } from "./i18n";
 
 export interface SystemReminderSection {
   /** Marker name without the `codeterm-` prefix; empty for text outside any marker. */
@@ -77,7 +78,7 @@ export function readableSystemReminder(text: string): ReadableSystemReminder | n
   sections.push(...plainSection(text.slice(cursor)));
   const titled = sections.find((section) => section.title);
   return {
-    title: titled?.title ?? "Reminder",
+    title: titled?.title ?? t("Reminder"),
     sections,
     text: sections.map((section) => section.body).filter(Boolean).join("\n\n"),
   };

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { DsCanvas } from "@codeterm/chat-core";
+import { t, tp, type DsCanvas } from "@codeterm/chat-core";
 import { readThemeVars } from "../HtmlPreviewBlock";
 import { CanvasRegionsLayer } from "./CanvasRegionsLayer";
 import { CanvasItemView } from "./canvasItems";
@@ -55,11 +55,11 @@ export function CanvasPreview({ canvas, view, fullscreenRequest = 0, notice, onO
       {layout.items.map((placed) => <CanvasItemView key={placed.item.id} placed={placed} live={live.has(placed.item.id)} interactive={false} theme={theme} />)}
     </>
   );
-  const title = canvas.title || "Canvas";
-  const count = `${layout.items.length} ${layout.items.length === 1 ? "item" : "items"}`;
+  const title = canvas.title || t("Canvas");
+  const count = tp("{count} item", "{count} items", layout.items.length, { count: layout.items.length });
   return (
     <figure data-testid="chat-ds-canvas" className="my-2 min-w-0 max-w-full">
-      <div ref={previewRef} role="button" tabIndex={0} aria-label={`Open canvas ${title}, ${count}`} aria-haspopup="dialog"
+      <div ref={previewRef} role="button" tabIndex={0} aria-label={t("Open canvas {title}, {count}", { title, count })} aria-haspopup="dialog"
         className="relative w-full cursor-zoom-in overflow-hidden focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--ct-accent)]"
         style={{ height: CANVAS_INLINE_HEIGHT, border: "1px solid var(--ct-border)", borderRadius: 8, boxSizing: "border-box", ...DOTTED_GROUND }}
         onClick={(event) => {

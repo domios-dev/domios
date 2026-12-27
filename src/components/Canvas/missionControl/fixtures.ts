@@ -1,3 +1,4 @@
+// i18n-ignore-file: dev-only Mission Control fixture
 import { TaskStatus } from "../types";
 import type { MissionControlSnapshot, MissionLane, MissionTask } from "./types";
 

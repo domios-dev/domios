@@ -10,6 +10,7 @@ import "../Terminal/tabWindow.css";
 import { appSidebarDragOutStore, useAppSidebarDragOut } from "./appSidebarDragOut";
 import { APP_PREFIX, STOPPED_APP_PREFIX, TAB_PREFIX, type SortableGroupData } from "./sidebarReorderModel";
 import { tabSidebarDragOutStore, useTabSidebarDragOut } from "./tabSidebarDragOut";
+import { t } from "../../i18n";
 
 /** A carried row or chip rides centred on the pointer, wherever it was grabbed. In the sidebar list it keeps its
  *  column (only its height follows the pointer); out of the sidebar it follows the pointer freely. */
@@ -64,7 +65,7 @@ export function SidebarDragPreview() {
           <span className="app-card-drag-preview-icon">
             <AppIcon icon={sortData?.appIcon ?? null} size={20} />
           </span>
-          <span>{sortData?.appTitle ?? "App"}</span>
+          <span>{sortData?.appTitle ?? t("App")}</span>
         </div>
       ) : isTabDrag && activeId ? (
         // A surface chip drags through the app drag-out, so its lift follows that store.

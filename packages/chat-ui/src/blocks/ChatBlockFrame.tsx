@@ -1,5 +1,6 @@
 import { ExpandableReader } from "../ExpandableReader";
 import React, { useId, useRef, useState } from "react";
+import { t } from "@codeterm/chat-core";
 import { ChevronRight, MessageSquarePlus, Pin } from "lucide-react";
 import { ChatCardMenu } from "../ChatCardMenu";
 import { MotionSpinner } from "../motion/MotionSpinner";
@@ -39,6 +40,7 @@ export interface ChatBlockFrameProps {
   details?: React.ReactNode;
   actions?: readonly ChatBlockAction[];
   fullPage?: { label: string; open(): void };
+  askTitle?: string;
   askText?: string;
   muted?: boolean;
   /** False for one-shot blocks whose state belongs to their message, such as a choice. */
@@ -61,7 +63,7 @@ export const BLOCK_INPUT = "ct-field";
 
 /** The shared chrome every chat block renders in: header, inline body, expandable details, actions and extras. */
 export function ChatBlockFrame({
-  name, source, title, icon, accent, status, summary, body, details, actions = [], fullPage, askText, muted = false, pinnable = true,
+  name, source, title, icon, accent, status, summary, body, details, actions = [], fullPage, askTitle, askText, muted = false, pinnable = true,
 }: ChatBlockFrameProps) {
   const host = useChatBlockHost();
   const pinned = useLiveBinding(host.pinned, source, false);
@@ -82,7 +84,7 @@ export function ChatBlockFrame({
       observeBlockInteraction(host, name, action.id === "open" ? "open" : "submit");
       setOutcome(message ? { kind: "done", message } : { kind: "idle" });
     } catch (error) {
-      setOutcome({ kind: "failed", message: `${action.label} failed: ${error instanceof Error ? error.message : String(error)}` });
+      setOutcome({ kind: "failed", message: t("{label} failed: {error}", { label: action.label, error: error instanceof Error ? error.message : String(error) }) });
     } finally {
       running.current = false;
     }
@@ -112,12 +114,12 @@ export function ChatBlockFrame({
                 {status.label}
               </span>
             )}
-            {pinned && <Pin size={11} aria-label="Pinned to the side panel" className="shrink-0" style={{ color: "var(--ct-muted-fg)" }} />}
+            {pinned && <Pin size={11} aria-label={t("Pinned to the side panel")} className="shrink-0" style={{ color: "var(--ct-muted-fg)" }} />}
           </div>
           {summary && <div className="ct-card__meta mt-0.5 leading-relaxed">{summary}</div>}
         </div>
         {opener}
-        <BlockMenu source={source} title={title} askText={askText} pinned={pinned} pinnable={pinnable} leading={readerItems} />
+        <BlockMenu source={source} title={title} askTitle={askTitle} askText={askText} pinned={pinned} pinnable={pinnable} leading={readerItems} />
       </header>
 
       {body && <div data-testid="chat-block-body" className="ct-card__body" style={hasFooter ? { paddingBottom: 0 } : undefined}>{body}</div>}
@@ -130,7 +132,7 @@ export function ChatBlockFrame({
 
       {hasFooter && <div className="ct-card__body flex flex-wrap items-center gap-2" style={{ paddingTop: 10 }}>
         {confirming ? (
-          <div role="group" aria-label={`Confirm ${confirming.label}`} className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+          <div role="group" aria-label={t("Confirm {label}", { label: confirming.label })} className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
             <span className="min-w-0 flex-1">{confirming.confirm?.message}</span>
             <BlockButton primary onClick={() => void execute(confirming)}>{confirming.confirm?.confirmLabel}</BlockButton>
             <BlockButton onClick={() => setConfirming(null)}>Cancel</BlockButton>
@@ -194,27 +196,28 @@ export function BlockButton({ primary = false, children, className = "", ...prop
   );
 }
 
-function BlockMenu({ source, title, askText, pinned, pinnable, leading }: { source: string; title: string; askText?: string; pinned: boolean; pinnable: boolean; leading: readonly ChatCardMenuItem[] }) {
+function BlockMenu({ source, title, askTitle, askText, pinned, pinnable, leading }: { source: string; title: string; askTitle?: string; askText?: string; pinned: boolean; pinnable: boolean; leading: readonly ChatCardMenuItem[] }) {
   const host = useChatBlockHost();
   const items: ChatCardMenuItem[] = [...leading];
   if (host.askAbout) {
     const askAbout = host.askAbout;
+    const outboundTitle = askTitle ?? title;
     items.push({
-      label: "Ask about this",
+      label: t("Ask about this"),
       icon: <MessageSquarePlus size={14} aria-hidden="true" />,
       testId: "chat-block-ask",
-      onSelect: () => askAbout({ title, text: askText ?? `About ${title} (\`${source}\`)` }),
+      onSelect: () => askAbout({ title: outboundTitle, text: askText ?? `About ${outboundTitle} (\`${source}\`)` }),
     });
   }
   if (host.pin && pinnable) {
     const pin = host.pin;
     items.push({
-      label: "Pin to side panel",
+      label: t("Pin to side panel"),
       icon: <Pin size={14} aria-hidden="true" />,
       checked: pinned,
       testId: "chat-block-pin",
       onSelect: () => pin(source),
     });
   }
-  return <ChatCardMenu label={`Actions for ${title}`} items={items} />;
+  return <ChatCardMenu label={t("Actions for {title}", { title })} items={items} />;
 }

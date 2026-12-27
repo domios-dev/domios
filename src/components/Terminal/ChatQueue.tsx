@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ChatDaySeparator } from "@codeterm/chat-ui";
 import type { NormalizedChatMessage } from "@codeterm/chat-core";
 import { deliveryPresentation, deliverySendForRow, waitsOnHost, type DeliverySend, type HostSendLedger } from "./chatDeliveryModel";
+import { t, tp } from "../../i18n";
 
 /** The tail of messages still waiting for the agent: the next one to go shows, the rest fold under "N more". */
 export interface ChatQueueHead {
@@ -59,10 +60,11 @@ function RollingCount({ value }: { value: number }) {
 
 /** The line over the queue; the same separator the transcript uses between days. */
 export function ChatQueueDivider({ count }: { count: number }) {
+  const label = count > 1 ? t("Queued · {count}", { count }) : t("Queued");
   return (
     <div data-testid="chat-queue-divider" className="ct-chat-queue-divider">
-      <ChatDaySeparator label={count > 1 ? `Queued · ${count}` : "Queued"}>
-        Queued{count > 1 && <> · <RollingCount value={count} /></>}
+      <ChatDaySeparator label={label}>
+        {t("Queued")}{count > 1 && <> · <RollingCount value={count} /></>}
       </ChatDaySeparator>
     </div>
   );
@@ -79,7 +81,9 @@ export function ChatQueueMore({ hidden, open, onToggle }: { hidden: number; open
       onClick={onToggle}
       className="ct-chat-queue-more"
     >
-      {open ? <>Fold {hidden} queued</> : <><RollingCount value={hidden} /> more queued</>}
+      {open
+        ? tp("Fold {count} queued", "Fold {count} queued", hidden)
+        : tp("{count} more queued", "{count} more queued", hidden)}
     </button>
   );
 }

@@ -1,5 +1,6 @@
 import type { AppChannelCatalogStatus, AvailableChannelApp } from "../../lib/workspaceAppsTypes";
 import type { AppsFilter } from "./storeModel";
+import { t } from "../../i18n";
 
 export interface ChannelCatalogNotice {
   state: "offline" | "stale" | "missing";
@@ -65,18 +66,18 @@ export function resolveChannelCatalogNotice(
     return {
       state: "offline",
       message: hasCachedApps
-        ? "Offline — showing cached official apps."
-        : "Offline — official app catalog is not cached yet. Refresh channels when online.",
+        ? t("Offline — showing cached official apps.")
+        : t("Offline — official app catalog is not cached yet. Refresh channels when online."),
     };
   }
   if (status.state === "stale") {
     return {
       state: "stale",
-      message: "Showing cached official apps. Refresh channels for the latest catalog.",
+      message: t("Showing cached official apps. Refresh channels for the latest catalog."),
     };
   }
   return {
     state: "missing",
-    message: "Official app catalog is not cached yet. Refresh channels to discover official apps.",
+    message: t("Official app catalog is not cached yet. Refresh channels to discover official apps."),
   };
 }

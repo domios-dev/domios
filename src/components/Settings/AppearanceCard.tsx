@@ -10,11 +10,23 @@ import { effectiveWallpaper, WALLPAPER_PATTERNS, wallpaperDefaultOpacity, wallpa
 import { isLightColor } from "../../lib/themeCss";
 import { relayTarget } from "../../lib/webApi";
 import { Button } from "../shared/Button";
+import { getLocale, t } from "../../i18n";
 import "./appearance.css";
 
 const percent = (value: number) => `${Number((value * 100).toFixed(2))}%`;
 
-function changes(proposal: AppearanceProposal, wallpaperLabel: string | null): string[] {
+const CONTRAST_NAMES: Record<string, string> = {
+  Text: "Text",
+  Muted: "Muted",
+  Accent: "Accent",
+  Error: "Error",
+};
+
+function contrastNameLabel(name: string): string {
+  return name in CONTRAST_NAMES ? t(CONTRAST_NAMES[name]) : name;
+}
+
+function changes(proposal: AppearanceProposal, wallpaperLabel: string | null): Array<{ kind: string; label: string }> {
   const before = proposal.previous.tuning ?? DEFAULT_APPEARANCE;
   const after = proposal.look.tuning ?? DEFAULT_APPEARANCE;
   const { chat_background: _wallpaper, ...theme } = proposal.look.theme;
@@ -22,14 +34,14 @@ function changes(proposal: AppearanceProposal, wallpaperLabel: string | null): s
   const previousStrength = proposal.previous.wallpaper?.fill_strength ?? 1;
   const strength = proposal.look.wallpaper?.fill_strength ?? 1;
   return [
-    JSON.stringify(theme) !== JSON.stringify(previousTheme) ? "Theme" : null,
-    wallpaperLabel,
-    after.roundness !== before.roundness ? `Roundness ${after.roundness}` : null,
-    after.shadow_strength !== before.shadow_strength ? `Shadow ${after.shadow_strength}` : null,
-    after.border_strength !== before.border_strength ? `Border brightness ${percent(after.border_strength)}` : null,
-    strength !== previousStrength ? `Background ${Math.round(strength * 100)}%` : null,
-    after.font_size !== before.font_size ? `Interface text ${after.font_size > 0 ? "+" : ""}${after.font_size}px` : null,
-  ].filter((value): value is string => value !== null);
+    JSON.stringify(theme) !== JSON.stringify(previousTheme) ? { kind: "theme", label: t("Theme") } : null,
+    wallpaperLabel ? { kind: "wallpaper", label: wallpaperLabel } : null,
+    after.roundness !== before.roundness ? { kind: "roundness", label: t("Roundness {value}", { value: after.roundness }) } : null,
+    after.shadow_strength !== before.shadow_strength ? { kind: "shadow", label: t("Shadow {value}", { value: after.shadow_strength }) } : null,
+    after.border_strength !== before.border_strength ? { kind: "border", label: t("Border brightness {percent}", { percent: percent(after.border_strength) }) } : null,
+    strength !== previousStrength ? { kind: "background", label: t("Background {percent}%", { percent: Math.round(strength * 100) }) } : null,
+    after.font_size !== before.font_size ? { kind: "font_size", label: t("Interface text {delta}", { delta: `${after.font_size > 0 ? "+" : ""}${after.font_size}px` }) } : null,
+  ].filter((value): value is { kind: string; label: string } => value !== null);
 }
 
 function tweakChanges({ previous, look }: AppearanceProposal): string[] {
@@ -42,12 +54,12 @@ function tweakChanges({ previous, look }: AppearanceProposal): string[] {
   };
   const pixels = (value: number) => `${value > 0 ? "+" : ""}${value}px`;
   const controls = [
-    ["Wallpaper", percent(intensity(previous)), percent(intensity(look))],
-    ["Background", percent(previous.wallpaper?.fill_strength ?? 1), percent(look.wallpaper?.fill_strength ?? 1)],
-    ["Roundness", percent(before.roundness), percent(after.roundness)],
-    ["Shadow", percent(before.shadow_strength), percent(after.shadow_strength)],
-    ["Border brightness", percent(before.border_strength), percent(after.border_strength)],
-    ["Interface text", pixels(before.font_size), pixels(after.font_size)],
+    [t("Wallpaper"), percent(intensity(previous)), percent(intensity(look))],
+    [t("Background"), percent(previous.wallpaper?.fill_strength ?? 1), percent(look.wallpaper?.fill_strength ?? 1)],
+    [t("Roundness"), percent(before.roundness), percent(after.roundness)],
+    [t("Shadow"), percent(before.shadow_strength), percent(after.shadow_strength)],
+    [t("Border brightness"), percent(before.border_strength), percent(after.border_strength)],
+    [t("Interface text"), pixels(before.font_size), pixels(after.font_size)],
   ];
   return controls.flatMap(([label, from, to]) => from === to ? [] : [`${label} ${from} → ${to}`]);
 }
@@ -71,7 +83,7 @@ function AppearanceCard({ id, machine }: { id: string; machine: string }) {
     let release: (() => void) | undefined;
     const refresh = () => readAppearanceProposal({ machine, peer }, liveId).then(
       value => { if (active) { setRecord(value); setError(""); } },
-      () => { if (active) setError("Appearance proposal is unavailable."); },
+      () => { if (active) setError(t("Appearance proposal is unavailable.")); },
     );
     void refresh();
     void listenAppearanceCommit(commit => {
@@ -87,35 +99,45 @@ function AppearanceCard({ id, machine }: { id: string; machine: string }) {
     return () => { active = false; release?.(); window.removeEventListener(APPEARANCE_CHANGED, onChange); };
   }, [liveId, machine, peer, recordMachine]);
 
-  if (!record) return <p role="status">{error || "Reading appearance proposal…"}</p>;
+  if (!record) return <p role="status">{error || t("Reading appearance proposal…")}</p>;
   const { state, look } = record;
   const name = (peer ? peerName : accountNames.local ?? machines.local_instance_name)
-    ?? cleanMachineName(record.machine.name, record.machine.id) ?? "Machine";
+    ?? cleanMachineName(record.machine.name, record.machine.id) ?? t("Machine");
   const theme = look.theme;
   const themeWallpaper = theme.chat_background;
   const hasThemeWallpaper = Boolean(themeWallpaper && (themeWallpaper.pattern !== "none" || themeWallpaper.gradient));
   const hidesThemeWallpaper = hasThemeWallpaper && look.wallpaper !== null;
   const exposesThemeWallpaper = hasThemeWallpaper && look.wallpaper === null && record.previous.wallpaper !== null;
-  const appliedTime = record.applied_at === null ? "" : new Date(record.applied_at * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const appliedTime = record.applied_at === null ? "" : new Date(record.applied_at * 1000).toLocaleTimeString(getLocale(), { hour: "2-digit", minute: "2-digit" });
   // A local proposal needs no label: the Apply button already says what it is.
-  const stateText = state === "proposed" ? (peer ? `For ${name}` : "")
+  const stateText = state === "proposed" ? (peer ? t("For {name}", { name }) : "")
     // A plain status, not an action, and only what is certain: the look may have changed since this was undone.
-    : state === "undone" ? "Undone"
-    : record.can_undo ? `✓ Applied${peer ? ` to ${name}` : ""}${appliedTime ? ` · ${appliedTime}` : ""}` : "Replaced by a newer look";
+    : state === "undone" ? t("Undone")
+    : record.can_undo
+      ? (peer && appliedTime
+        ? t("✓ Applied to {name} · {time}", { name, time: appliedTime })
+        : peer
+          ? t("✓ Applied to {name}", { name })
+          : appliedTime
+            ? t("✓ Applied · {time}", { time: appliedTime })
+            : t("✓ Applied"))
+      : t("Replaced by a newer look");
+  const themeWallpaperPattern = WALLPAPER_PATTERNS.find(pattern => pattern.id === themeWallpaper?.pattern);
   const themeWallpaperName = themeWallpaper?.pattern === "none" ? undefined
-    : WALLPAPER_PATTERNS.find(pattern => pattern.id === themeWallpaper?.pattern)?.label
-      ?? (themeWallpaper?.pattern === "svg" ? "SVG" : themeWallpaper?.pattern);
+    : themeWallpaperPattern ? t(themeWallpaperPattern.label)
+      : (themeWallpaper?.pattern === "svg" ? "SVG" : themeWallpaper?.pattern);
   const wallpaper = effectiveWallpaper(theme, look.wallpaper ?? undefined);
   const previousWallpaper = effectiveWallpaper(record.previous.theme, record.previous.wallpaper ?? undefined);
   const overrideWallpaper = look.wallpaper ? wallpaperSummary(theme, look.wallpaper) : "";
-  const wallpaperLabel = hidesThemeWallpaper ? `Theme wallpaper${themeWallpaperName ? `: ${themeWallpaperName}` : ""}`
+  const wallpaperLabel = hidesThemeWallpaper
+    ? (themeWallpaperName ? t("Theme wallpaper: {name}", { name: themeWallpaperName }) : t("Theme wallpaper"))
     : wallpaper.background.pattern !== "none" || JSON.stringify(wallpaper) !== JSON.stringify(previousWallpaper)
       ? wallpaperSummary(theme, look.wallpaper ?? undefined).replaceAll(" · ", " ") : null;
-  const applyLabel = exposesThemeWallpaper ? "Use theme wallpaper"
-    : state === "undone" ? "Apply again" : peer ? `Apply to ${name}` : "Apply";
+  const applyLabel = exposesThemeWallpaper ? t("Use theme wallpaper")
+    : state === "undone" ? t("Apply again") : peer ? t("Apply to {name}", { name }) : t("Apply");
   const swatches = [
-    ["Base", theme.background], ["Surface", deriveColor(theme.background, 10)], ["Ink", theme.foreground],
-    ["Accent", theme.blue], ["Success", theme.green], ["Warning", theme.yellow], ["Error", theme.red],
+    [t("Base"), theme.background], [t("Surface"), deriveColor(theme.background, 10)], [t("Ink"), theme.foreground],
+    [t("Accent"), theme.blue], [t("Success"), theme.green], [t("Warning"), theme.yellow], [t("Error"), theme.red],
   ];
   const ratios = ["Text", "Muted", "Accent", "Error"].flatMap(name =>
     record.contrast.filter(value => value.name === name).sort((a, b) => a.ratio - b.ratio).slice(0, 1));
@@ -153,8 +175,10 @@ function AppearanceCard({ id, machine }: { id: string; machine: string }) {
   const lookStyle = record.tweak ? undefined : (appearanceLookStyle(look) as CSSProperties);
   const stageWallpaper = wallpaperRenderStyle(theme, look.wallpaper ?? undefined, light) as CSSProperties;
   const readable = record.contrast.every(check => check.ratio >= check.floor);
+  const stateLabel = state === "proposed" ? t("proposed") : state === "undone" ? t("undone") : t("applied");
+  const [previewBeforeCode, previewAfterCode] = t("Messages, {code} and status read like this.").split("{code}");
   return (
-    <section role="group" aria-label={`Appearance ${state}: ${theme.name}`} className="ct-appearance-card" data-state={state} data-appearance-proposal={id}
+    <section role="group" aria-label={t("Appearance {state}: {name}", { state: stateLabel, name: theme.name })} className="ct-appearance-card" data-state={state} data-appearance-proposal={id}
       data-look-preview={record.tweak ? undefined : ""} style={lookStyle}>
       {!record.tweak && <div className="ct-appearance-stage">
         <div className="ct-chat-wallpaper" style={stageWallpaper} aria-hidden="true" />
@@ -167,11 +191,11 @@ function AppearanceCard({ id, machine }: { id: string; machine: string }) {
           <div className="ct-appearance-stage__bar"><i /><i /><i /></div>
           <div className="ct-appearance-stage__chat">
             <span className="ct-appearance-stage__me">How does it look?</span>
-            <p>Messages, <code>code</code> and status read like this.</p>
+            <p>{previewBeforeCode}<code>{t("code")}</code>{previewAfterCode}</p>
             <div className="ct-appearance-stage__status">
-              <span><i style={{ background: theme.green }} />Done</span>
-              <span><i style={{ background: theme.yellow }} />Waiting</span>
-              <span><i style={{ background: theme.red }} />Failed</span>
+              <span><i style={{ background: theme.green }} /><span>Done</span></span>
+              <span><i style={{ background: theme.yellow }} /><span>Waiting</span></span>
+              <span><i style={{ background: theme.red }} /><span>Failed</span></span>
             </div>
             <div className="ct-appearance-stage__composer"><b /><i /></div>
           </div>
@@ -181,22 +205,25 @@ function AppearanceCard({ id, machine }: { id: string; machine: string }) {
       </div>}
       {/* Below the preview only what it cannot show: a readability failure, the text size, the wallpaper note. */}
       {!record.tweak && (() => {
-        const unseen = changes(record, wallpaperLabel).filter(change => change.startsWith("Interface text"));
+        const unseen = changes(record, wallpaperLabel).filter(change => change.kind === "font_size");
         const failing = ratios.length > 0 && !readable;
         if (!exposesThemeWallpaper && !failing && unseen.length === 0) return null;
         return <div className="ct-appearance-card__body">
           <div className="ct-appearance-card__detail">
             {exposesThemeWallpaper && <p>This look uses the theme wallpaper and clears the machine override.</p>}
             {failing && <div className="ct-appearance-card__ratios">
-              {ratios.map(check => <span key={check.name}>{check.name} <b>{check.ratio.toFixed(1)}:1</b></span>)}
+              {ratios.map(check => <span key={check.name}>{contrastNameLabel(check.name)} <b>{check.ratio.toFixed(1)}:1</b></span>)}
             </div>}
-            {unseen.length > 0 && <div className="ct-appearance-card__changes">{unseen.map(change => <span key={change}>{change}</span>)}</div>}
+            {unseen.length > 0 && <div className="ct-appearance-card__changes">{unseen.map(change => <span key={change.kind}>{change.label}</span>)}</div>}
           </div>
         </div>;
       })()}
       {!record.tweak && hidesThemeWallpaper && <div className="ct-appearance-card__wallpaper">
         <Info size={13} aria-hidden="true" />
-        <p>This look includes {themeWallpaperName ? `${themeWallpaperName} wallpaper` : "a theme wallpaper"}, but the machine’s wallpaper ({overrideWallpaper}) stays on top.{" "}
+        <p>
+          {themeWallpaperName
+            ? t("This look includes {name} wallpaper, but the machine’s wallpaper ({override}) stays on top.", { name: themeWallpaperName, override: overrideWallpaper })
+            : t("This look includes a theme wallpaper, but the machine’s wallpaper ({override}) stays on top.", { override: overrideWallpaper })}{" "}
           <button type="button" className="ct-appearance-card__wallpaper-link" disabled={busy || (state === "applied" && !record.can_undo)}
             onClick={event => void run("use-theme-wallpaper", event.currentTarget)}>Use theme wallpaper</button>
         </p>
@@ -206,11 +233,11 @@ function AppearanceCard({ id, machine }: { id: string; machine: string }) {
         {record.tweak && <div className="ct-appearance-card__changes">
           {tweakChanges(record).map(change => <span key={change}>{change}</span>)}
         </div>}
-        {state === "applied" && record.can_undo && <Button variant="outline" aria-label={`Undo · back to ${record.previous.theme.name}`}
+        {state === "applied" && record.can_undo && <Button variant="outline" aria-label={t("Undo · back to {name}", { name: record.previous.theme.name })}
           disabled={busy} onClick={event => void run("undo", event.currentTarget)}>Undo</Button>}
         {state !== "applied" && !record.tweak && <Button variant={state === "undone" ? "outline" : "primary"}
           disabled={busy} onClick={event => void run("apply", event.currentTarget)}>{applyLabel}</Button>}
-        <Button variant="ghost" onClick={openLab}><FlaskConical size={13} aria-hidden="true" /> Open in Lab</Button>
+        <Button variant="ghost" onClick={openLab}><FlaskConical size={13} aria-hidden="true" /><span>Open in Lab</span></Button>
         {stateText && <small className="ct-appearance-card__state" role="status">{stateText}</small>}
       </footer>
     </section>

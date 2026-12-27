@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { IS_WEB, selfHost, tokenFor } from "../lib/webApi";
 import { registerServiceWorker } from "../lib/serviceWorkerRegistration";
 import { setPwaInstallOffer } from "../lib/pwaInstallOffer";
+import { t } from "../i18n";
 
 const HINT_DISMISSED_KEY = "codeterm-pwa-hint-dismissed";
 const INSTALL_DISMISSED_KEY = "codeterm-pwa-install-dismissed";
@@ -56,7 +57,7 @@ export function usePwaSetup() {
     if (isIos() && !isStandalone() && !localStorage.getItem(HINT_DISMISSED_KEY)) {
       setPwaInstallOffer({
         kind: "ios",
-        description: "In Safari, tap Share, then Add to Home Screen for fullscreen access.",
+        description: t("In Safari, tap Share, then Add to Home Screen for fullscreen access."),
         dismiss: () => { localStorage.setItem(HINT_DISMISSED_KEY, "1"); setPwaInstallOffer(null); },
       });
     }
@@ -70,7 +71,7 @@ export function usePwaSetup() {
       const prompt = event as BeforeInstallPromptEvent;
       setPwaInstallOffer({
         kind: "prompt",
-        description: "Add Domios to your home screen or app dock.",
+        description: t("Add Domios to your home screen or app dock."),
         install: async () => { await prompt.prompt(); await prompt.userChoice; setPwaInstallOffer(null); },
         dismiss: () => { localStorage.setItem(INSTALL_DISMISSED_KEY, "1"); setPwaInstallOffer(null); },
       });

@@ -54,3 +54,32 @@ assert.equal(borrowed?.session_pct,9,"the account shows the same stored meter as
 const apiOnly={...reading,billing_mode:"api" as const};
 assert.equal(accountUsageSnapshot({...accountRow,runtime_usage:[apiOnly]})?.session_pct,9,"another tab's API-billed tokens never stand in for account limits");
 assert.equal(accountUsageSnapshot({...accountRow,parsed_ok:false,runtime_usage:[apiOnly]}),null);
+
+const primaryWeeklyOnly = runtimeLimitsSnapshot(snapshot, {...reading, rate_limits:{captured_at:100,value:[{window:"primary",usedPercent:10,resetsAt:3000,windowMinutes:10080}]}});
+assert.equal(primaryWeeklyOnly.session_pct, null);
+assert.equal(primaryWeeklyOnly.session_resets_at, null);
+assert.equal(primaryWeeklyOnly.weekly_pct, 10);
+assert.equal(primaryWeeklyOnly.weekly_resets_at, 3000);
+
+const normalPair = runtimeLimitsSnapshot(snapshot, {...reading, rate_limits:{captured_at:100,value:[
+  {window:"primary",usedPercent:18,resetsAt:1500,windowMinutes:300},
+  {window:"secondary",usedPercent:42,resetsAt:3000,windowMinutes:10080},
+]}});
+assert.equal(normalPair.session_pct, 18);
+assert.equal(normalPair.weekly_pct, 42);
+
+const swappedPair = runtimeLimitsSnapshot(snapshot, {...reading, rate_limits:{captured_at:100,value:[
+  {window:"primary",usedPercent:42,resetsAt:3000,windowMinutes:10080},
+  {window:"secondary",usedPercent:18,resetsAt:1500,windowMinutes:300},
+]}});
+assert.equal(swappedPair.session_pct, 18);
+assert.equal(swappedPair.session_resets_at, 1500);
+assert.equal(swappedPair.weekly_pct, 42);
+assert.equal(swappedPair.weekly_resets_at, 3000);
+
+const acpUnnamed = runtimeLimitsSnapshot(snapshot, {...reading, rate_limits:{captured_at:100,value:[
+  {window:"5h-quota",usedPercent:12,resetsAt:1100},
+  {window:"7d-quota",usedPercent:34,resetsAt:2200},
+]}});
+assert.equal(acpUnnamed.session_pct, 12);
+assert.equal(acpUnnamed.weekly_pct, 34);

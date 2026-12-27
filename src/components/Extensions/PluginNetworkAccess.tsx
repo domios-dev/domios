@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { CatalogEntry } from "./pluginCatalog";
 import { GroupLabel } from "./shared";
 import { Button } from "../shared/Button";
+import { t } from "../../i18n";
 
 function normalizeNetworkHost(value: string): string | null {
   const candidate = value.trim();
@@ -101,11 +102,11 @@ export function PluginNetworkAccess({
 
   const add = () => {
     if (!normalizedDraft) {
-      setError("Enter an exact hostname or IP, with an optional port. Schemes and wildcards are not allowed.");
+      setError(t("Enter an exact hostname or IP, with an optional port. Schemes and wildcards are not allowed."));
       return;
     }
     if (allowed.some((host) => hostMatches(host, normalizedDraft) && hostMatches(normalizedDraft, host))) {
-      setError(`${normalizedDraft} is already allowed.`);
+      setError(t("{host} is already allowed.", { host: normalizedDraft }));
       return;
     }
     setError(null);
@@ -142,9 +143,9 @@ export function PluginNetworkAccess({
         </div>
         {missingBaseHost && (
           <div role="status" className="flex flex-wrap items-center gap-2 text-xs text-[var(--ct-fg)]">
-            <span>Configured base URL host {missingBaseHost} is not allowed.</span>
-            <Button variant="accent" size="sm" aria-label={`Allow ${missingBaseHost}`} onClick={() => onChange(missingBaseHost, true)} disabled={busy}>
-              Allow {missingBaseHost}
+            <span>{t("Configured base URL host {host} is not allowed.", { host: missingBaseHost })}</span>
+            <Button variant="accent" size="sm" aria-label={t("Allow {host}", { host: missingBaseHost })} onClick={() => onChange(missingBaseHost, true)} disabled={busy}>
+              {t("Allow {host}", { host: missingBaseHost })}
             </Button>
           </div>
         )}
@@ -152,7 +153,7 @@ export function PluginNetworkAccess({
           {allowed.map((host) => (
             <li key={host} className="flex items-center justify-between gap-2 text-xs">
               <code className="ct-text-mono text-[var(--ct-fg)]">{host}</code>
-              <Button variant="ghost" size="sm" aria-label={`Remove ${host}`} onClick={() => onChange(host, false)} disabled={busy}>
+              <Button variant="ghost" size="sm" aria-label={t("Remove {host}", { host })} onClick={() => onChange(host, false)} disabled={busy}>
                 Remove
               </Button>
             </li>
@@ -168,7 +169,7 @@ export function PluginNetworkAccess({
             value={draft}
             onChange={(event) => { setDraft(event.currentTarget.value); setError(null); }}
             onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); add(); } }}
-            placeholder="api.example.com:8443"
+            placeholder={t("api.example.com:8443")}
             autoComplete="off"
             disabled={busy}
           />

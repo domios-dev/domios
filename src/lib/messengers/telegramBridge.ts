@@ -1,5 +1,6 @@
 import type { BridgeConnectInfo, BridgePhase } from "@codeterm/chat-ui";
 import { daemonFetch, type DaemonApiConfig } from "../webApi";
+import { t } from "../../i18n";
 
 /** `GET /api/bridge/state` for Telegram. Token values never travel here, only their presence. */
 export interface TelegramBridgeRaw {
@@ -41,15 +42,15 @@ export function telegramConnectInfo(raw: TelegramBridgeRaw): BridgeConnectInfo {
   return {
     id: "telegram",
     name: "Telegram",
-    description: "Message your General Agent from Telegram and get answers there.",
+    description: t("Message your General Agent from Telegram and get answers there."),
     phase: telegramPhase(raw),
     identity: raw.bot_id ? `bot ${raw.bot_id}` : null,
     tokenStored: raw.token_present || raw.has_secret_in_vault,
     error: raw.last_poll_error ?? null,
     method: {
       kind: "token",
-      label: "Bot token",
-      placeholder: "123456789:AA…",
+      label: t("Bot token"),
+      placeholder: t("123456789:AA…"),
       help: "Create a bot with @BotFather in Telegram and paste its token. It is saved in this machine's local user-only .secrets file so Telegram works offline.",
     },
   };

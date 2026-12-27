@@ -49,6 +49,8 @@ enum KpiCommand {
     },
     RebuildUsage(RebuildReply),
     Drain(SyncSender<()>),
+    #[cfg(any(test, feature = "test-support"))]
+    Shutdown,
 }
 
 struct MaintenanceTask {
@@ -196,7 +198,7 @@ pub type CommitListener = Box<dyn Fn(Vec<String>) + Send + Sync>;
 
 struct RecorderInner {
     tx: Option<Sender<KpiCommand>>,
-    worker: Option<std::thread::JoinHandle<()>>,
+    worker: parking_lot::Mutex<Option<std::thread::JoinHandle<()>>>,
     on_commit: Arc<OnceLock<CommitListener>>,
     /// Read side for callers that project ledger aggregates; writes stay on the thread.
     ledger: Arc<KpiLedger>,
@@ -216,7 +218,7 @@ impl Drop for RecorderInner {
     fn drop(&mut self) {
         drop(self.maintenance.get_mut().take());
         drop(self.tx.take());
-        if let Some(worker) = self.worker.take() {
+        if let Some(worker) = self.worker.get_mut().take() {
             if worker.join().is_err() {
                 log::warn!("[kpi] ledger worker panicked during shutdown");
             }
@@ -453,6 +455,12 @@ impl KpiRecorder {
                                 committed.notify(&listener);
                                 let _ = ack.send(());
                             }
+                            #[cfg(any(test, feature = "test-support"))]
+                            KpiCommand::Shutdown => {
+                                flush(&ledger, &mut pending, &mut committed);
+                                committed.notify(&listener);
+                                return;
+                            }
                         }
                     }
                     flush(&ledger, &mut pending, &mut committed);
@@ -463,7 +471,7 @@ impl KpiRecorder {
         Self {
             inner: Some(Arc::new(RecorderInner {
                 tx: Some(tx),
-                worker: Some(worker),
+                worker: parking_lot::Mutex::new(Some(worker)),
                 on_commit,
                 ledger: reader,
                 providers,
@@ -493,6 +501,23 @@ impl KpiRecorder {
     /// instead of falling back to any other source.
     pub fn ledger(&self) -> Option<Arc<KpiLedger>> {
         self.inner.as_ref().map(|inner| Arc::clone(&inner.ledger))
+    }
+
+    /// Stops background threads and closes `kpi.db` so Windows test fixtures can remove
+    /// their temp dir even while detached service clones outlive the fixture.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn shutdown_for_test(&self) -> Result<(), String> {
+        let Some(inner) = &self.inner else {
+            return Ok(());
+        };
+        drop(inner.maintenance.lock().take());
+        let _ = inner.tx().send(KpiCommand::Shutdown);
+        if let Some(worker) = inner.worker.lock().take() {
+            if worker.join().is_err() {
+                return Err("kpi ledger worker panicked during fixture shutdown".into());
+            }
+        }
+        inner.ledger.release_file()
     }
 
     /// Choke points must gate attribution work on this — when off, nothing is resolved.

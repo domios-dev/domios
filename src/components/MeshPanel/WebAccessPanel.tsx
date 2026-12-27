@@ -12,6 +12,7 @@ import { Button } from "../shared/Button";
 import { UI_TEXT } from "../shared/design";
 import { buildWebUiTarget, canShareWebUiRoute, classifyWebUiRoute, displayedWebUrl, shouldShowWebSetupHelper, webRouteLabel, webUiListenerReady, type NetworkInfo } from "./webUiTarget";
 import { deriveWebUiView } from "./meshWebUi";
+import { t } from "../../i18n";
 
 export type WebUiAction = "setup" | "repair" | "disable";
 
@@ -110,7 +111,7 @@ export function WebAccessPanel({ config, network, serve, loading, actions, onAct
         ref={panelRef}
         role={embedded ? "region" : "dialog"}
         aria-modal={embedded ? undefined : true}
-        aria-label={embedded ? "Mesh UI" : undefined}
+        aria-label={embedded ? t("Mesh UI") : undefined}
         aria-labelledby={embedded ? undefined : "web-access-heading"}
         data-testid="web-access-panel"
         data-web-ui-state={view.state}
@@ -125,7 +126,7 @@ export function WebAccessPanel({ config, network, serve, loading, actions, onAct
         <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">
           <h2 id={embedded ? undefined : "web-access-heading"} ref={headingRef} tabIndex={embedded ? undefined : -1} className="text-sm font-semibold">Mesh UI</h2>
-          {(loading || busy) && <BusyState inline hideLabel label="Loading" phase="work" />}
+          {(loading || busy) && <BusyState inline hideLabel label={t("Loading")} phase="work" />}
           </div>
           {embedded && onExpand && <Button type="button" aria-label="Expand Mesh UI" title="Expand Mesh UI" variant="icon" size="sm" onClick={onExpand}><Maximize2 size={16} /></Button>}
           {!embedded && <Button type="button" aria-label="Collapse Mesh UI" onClick={onClose} variant="icon" size="sm"><Minimize2 size={16} /></Button>}
@@ -140,7 +141,7 @@ export function WebAccessPanel({ config, network, serve, loading, actions, onAct
           <div className="rounded-2xl p-[3px] shadow-[0_10px_30px_rgba(31,111,235,0.25)]" style={{ background: "linear-gradient(135deg, var(--ct-accent, #58a6ff) 0%, var(--ct-magenta, #bc8cff) 100%)" }}>
             <div className="relative rounded-[15px] bg-white p-3">
               {qr?.link === target.link ? <>
-                <img src={qr.image} alt={`Open Domios Web on ${host}`} width={qrSize} height={qrSize} className="block" style={{ width: embedded ? qrSize : `min(${qrSize}px, calc(100vw - 112px), max(80px, calc(100dvh - 380px)))`, height: embedded ? qrSize : "auto" }} />
+                <img src={qr.image} alt={t("Open Domios Web on {host}", { host })} width={qrSize} height={qrSize} className="block" style={{ width: embedded ? qrSize : `min(${qrSize}px, calc(100vw - 112px), max(80px, calc(100dvh - 380px)))`, height: embedded ? qrSize : "auto" }} />
                 <div aria-hidden="true" className="pointer-events-none absolute inset-0 flex items-center justify-center">
                   <div className="rounded-[11px] bg-white p-1.5 shadow-[0_2px_8px_rgba(0,0,0,0.18)]"><img src={logoUrl} alt="" className="h-9 w-9 rounded-lg" /></div>
                 </div>
@@ -154,17 +155,17 @@ export function WebAccessPanel({ config, network, serve, loading, actions, onAct
         {!embedded && <input readOnly aria-label="Web address" value={displayUrl} onFocus={(event) => event.currentTarget.select()} className="w-full min-w-0 rounded border border-[var(--ct-border)] bg-transparent p-2 text-xs" />}
         <p className="flex items-start gap-1.5 text-xs text-[var(--ct-muted-fg)]" data-testid="web-access-route"><ShieldCheck size={14} className="shrink-0" />{webRouteLabel(route.kind)}</p>
         <div className={`${embedded ? "my-1" : "my-3"} grid grid-cols-2 gap-2`}>
-          <Button type="button" variant="accent" className="whitespace-normal" onClick={() => actions.open(target.link)}><ExternalLink size={15} aria-hidden="true" />{shareable ? "Open" : "Open on this machine"}</Button>
-          {shareable && <Button type="button" disabled={busy} variant="ghost" className="whitespace-normal" onClick={() => void run(async () => { await actions.copy(target.link); return "Link copied."; })}><Copy size={15} aria-hidden="true" />Copy link</Button>}
+          <Button type="button" variant="accent" className="whitespace-normal" onClick={() => actions.open(target.link)}><ExternalLink size={15} aria-hidden="true" /><span>{shareable ? t("Open") : t("Open on this machine")}</span></Button>
+          {shareable && <Button type="button" disabled={busy} variant="ghost" className="whitespace-normal" onClick={() => void run(async () => { await actions.copy(target.link); return t("Link copied."); })}><Copy size={15} aria-hidden="true" /><span>Copy link</span></Button>}
         </div>
         </>}
         <div className="flex flex-col gap-2">
-          {view.canSetup && <Button type="button" disabled={busy} variant="accent" className="whitespace-normal" onClick={() => void run(() => onAction("setup"))}>{view.operatorBootstrap ? "Set up Tailscale operator" : "Enable HTTPS (Tailscale Serve)"}</Button>}
+          {view.canSetup && <Button type="button" disabled={busy} variant="accent" className="whitespace-normal" onClick={() => void run(() => onAction("setup"))}>{view.operatorBootstrap ? t("Set up Tailscale operator") : t("Enable HTTPS (Tailscale Serve)")}</Button>}
           {view.canRepair && <Button type="button" disabled={busy} variant="ghost" className="whitespace-normal" onClick={() => void run(() => onAction("repair"))}>Repair route</Button>}
           {shouldShowWebSetupHelper(route.kind, ready) && <Button type="button" disabled={busy} variant="ghost" className="whitespace-normal" onClick={() => void run(onSetup)}>Set up Tailscale with AI</Button>}
         </div>
         {message && <p role="status">{message}</p>}
-        {error != null && !embedded && <InlineErrorNotice error={error} operation="setting up web access" blocking />}
+        {error != null && !embedded && <InlineErrorNotice error={error} operation={t("setting up web access")} blocking />}
       </div>
     </div>
   );

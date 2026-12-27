@@ -67,6 +67,29 @@ pub fn archived_history_gap(tab_id: &str, archives: &[ContextEpochArchive]) -> O
     Some(row)
 }
 
+pub fn initial_archived_page(
+    svc: &ServiceContext,
+    tab_id: &str,
+    archives: &[ContextEpochArchive],
+) -> Vec<ChatMsg> {
+    let Some(gap) = archived_history_gap(tab_id, archives) else {
+        return Vec::new();
+    };
+    let page = {
+        let Some(ChatTimelineMarker::HistoryGap {
+            source,
+            session_id,
+            before_offset,
+            ..
+        }) = gap.timeline_marker.as_ref()
+        else {
+            return vec![gap];
+        };
+        archived_history_page(svc, tab_id, *source, session_id, *before_offset)
+    };
+    page.unwrap_or_else(|_| vec![gap])
+}
+
 fn is_cursor_error(error: &str) -> bool {
     matches!(
         error,
@@ -105,6 +128,9 @@ pub fn archived_history_page(
                     Err(error)
                 }
             })?;
+        if before == 0 {
+            super::append_cut_off_rows(&mut rows, archive);
+        }
         for row in &mut rows {
             scope_archived(row, session_key, &archive.session_id);
         }
@@ -144,6 +170,9 @@ pub fn archived_history_page(
         return Err("History archive changed while reading".into());
     }
     continue_archive_page(&mut rows, session_key, tab_id, &archives[..index]);
+    for (index, row) in rows.iter_mut().enumerate() {
+        row.seq = super::sequence(index);
+    }
     Ok(rows)
 }
 
@@ -165,8 +194,11 @@ fn read_legacy_backend_page(
         chatbackend_history::runtime_path(provider, session),
         chatbackend_history::archive_path(provider, session),
     ];
+    let fallback_path = [chatbackend_history::runtime_fallback_path(
+        provider, session,
+    )];
     let backend_path = [chatbackend_history::session_path(provider, session)];
-    for paths in [&runtime_paths[..], &backend_path[..]] {
+    for paths in [&runtime_paths[..], &fallback_path[..], &backend_path[..]] {
         let page = retained::page_before(
             paths,
             &LoadedRows::default(),

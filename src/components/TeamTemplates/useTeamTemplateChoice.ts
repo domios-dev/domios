@@ -1,3 +1,4 @@
+import { msg } from "../../i18n";
 import { useTemplateCatalogRefusals } from "./useTemplateCatalogRefusals";
 import { useCallback, useEffect, useState } from "react";
 import { teamTemplatesTransport } from "../../lib/transport/orchestrationRuntime";
@@ -34,8 +35,9 @@ export interface BlockedTemplate { name: string; version: string | null; title: 
 export interface TemplateCatalog { templates: TemplateSummary[]; recall: TemplateRecall | null; error: string | null }
 
 const DEFAULT_SUMMARY: TemplateSummary = {
-  name: "dev.domios/default", version: "", title: "Default team", provenance: "builtin", verified: true, workers: 4,
-  description: "Orchestrator and Planner; every built-in worker available on demand.",
+  // i18n-ignore: built-in template id and provenance enum
+  name: "dev.domios/default", version: "", title: msg("Default team"), provenance: "builtin", verified: true, workers: 4,
+  description: msg("Orchestrator and Planner; every built-in worker available on demand."),
 };
 
 function basename(path: string): string {

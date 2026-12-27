@@ -56,6 +56,14 @@ impl ServiceContext {
             .collect()
     }
 
+    pub fn repair_legacy_lane_gitignore(&self, worktree_path: &str) {
+        if let Err(error) = repair_legacy_gitignore(worktree_path, &self.worker_lane_settings()) {
+            log::warn!(
+                "[worker-lane] legacy .gitignore repair failed for {worktree_path}: {error}"
+            );
+        }
+    }
+
     pub(crate) fn worker_spawn_workspace_cwd(&self, params: &SpawnAgentParams) -> Option<String> {
         self.resolve_worker_spawn_workspace_cwd(params)
     }

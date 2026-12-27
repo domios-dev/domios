@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { Lock } from "lucide-react";
+import { t } from "../../i18n";
 import { listen } from "../../lib/bridge";
 import { selectedDaemonTransport } from "../../lib/daemonRuntime";
 import { EVENT_STREAM_READY } from "../../lib/eventStreamReady";
@@ -321,7 +322,7 @@ export function useTabSecureInput(
             style={{ color: "var(--ct-muted-fg)" }}
           >
             <Lock size={13} aria-hidden="true" className="shrink-0" />
-            <span>{PLAIN_CHAT_CODE_HINT}</span>
+            <span>{t(PLAIN_CHAT_CODE_HINT)}</span>
           </p>
         )}
         {tabRequests.map((req) => (

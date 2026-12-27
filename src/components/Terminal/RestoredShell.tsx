@@ -2,6 +2,7 @@ import { InlineErrorNotice } from "../shared/ErrorNotice";
 import { useRef, useState } from "react";
 import { invoke } from "../../lib/bridge";
 import type { Tab } from "../../lib/types";
+import { t } from "../../i18n";
 
 export function RestoredShell({ tab }: { tab: Tab }) {
   const pending = useRef(false);
@@ -18,7 +19,7 @@ export function RestoredShell({ tab }: { tab: Tab }) {
     <p>Shell restored and stopped.</p>
     {tab.close_restore?.command && <pre className="max-w-full whitespace-pre-wrap break-words">{tab.close_restore.command}</pre>}
     <button type="button" disabled={busy} onClick={() => { void rerun(); }}>
-      {tab.close_restore?.command ? "Rerun command" : "Start shell"}
+      {tab.close_restore?.command ? t("Rerun command") : t("Start shell")}
     </button>
     {error && <InlineErrorNotice error={error} operation="starting this shell" blocking />}
   </section>;

@@ -21,7 +21,7 @@ export function TemplateHeader({ summary, onChange }: {
           <p className="truncate text-[12px] leading-snug text-[var(--ct-muted-fg)]" title={summary.description}>{templatePurpose(summary.description)}</p>
         </div>
         <Button variant="outline" className="shrink-0 text-xs" onClick={onChange} data-testid="template-change">
-          Change team<ChevronRight size={14} aria-hidden="true" />
+          <span>Change team</span><ChevronRight size={14} aria-hidden="true" />
         </Button>
       </div>
     </div>

@@ -21,6 +21,7 @@ import {
 } from "./storeModel";
 import type { StoreAppsData } from "./StoreAppsTab";
 import { useOptionalMuxActions, useOptionalMuxSnapshot } from "./useOptionalMux";
+import { t } from "../../i18n";
 
 type TeamSelection =
   | { kind: "live"; team: LiveTeamCardModel }
@@ -175,9 +176,9 @@ export function StoreTeamsTab({
         <div className="store-notice-slot" data-testid="store-teams-error">
           <InlineErrorNotice
             error={error}
-            operation="loading team templates"
+            operation={t("loading team templates")}
             role="alert"
-            actions={[{ label: "Retry", onClick: () => { void loadTemplates(); } }]}
+            actions={[{ label: t("Retry"), onClick: () => { void loadTemplates(); } }]}
           />
         </div>
       )}
@@ -185,7 +186,7 @@ export function StoreTeamsTab({
       {!hasAnyVisible ? (
         q ? (
           <div className="store-empty-search" data-testid="store-empty-search">
-            <span>No teams match &quot;{query.trim()}&quot;.</span>
+            <span>{t('No teams match "{query}".', { query: query.trim() })}</span>
             <button type="button" className="store-btn-sec" onClick={onClearSearch}>
               Clear search
             </button>
@@ -216,7 +217,7 @@ export function StoreTeamsTab({
                       icon={<Users size={22} strokeWidth={1.75} aria-hidden="true" />}
                       iconAccent="#60a5fa"
                       status={team.status}
-                      statusLabel={team.status === "idle" ? "not running" : undefined}
+                      statusLabel={team.status === "idle" ? t("not running") : undefined}
                       selected={selectedId === key}
                       onSelect={() => onSelectId(selectedId === key ? null : key)}
                       dataAttributes={{
@@ -230,7 +231,7 @@ export function StoreTeamsTab({
                         </>
                       }
                       action={{
-                        label: "Open",
+                        label: t("Open", undefined, "action"),
                         testId: "store-team-open-btn",
                         onClick: () => handleOpenLiveTeam(team),
                       }}
@@ -267,7 +268,7 @@ export function StoreTeamsTab({
                       }}
                       meta={<span className="store-meta-text">{templateCardMeta(template)}</span>}
                       action={{
-                        label: "Use template",
+                        label: t("Use template"),
                         testId: "store-template-use-btn",
                         onClick: () => handleUseTemplate(template),
                       }}
@@ -312,24 +313,24 @@ export function StoreTeamsTab({
           ) : null
         }
         status={selection?.kind === "live" ? selection.team.status : null}
-        statusLabel={selection?.kind === "live" && selection.team.status === "idle" ? "not running" : undefined}
+        statusLabel={selection?.kind === "live" && selection.team.status === "idle" ? t("not running") : undefined}
         onClose={() => onSelectId(null)}
         primaryAction={
           selection?.kind === "live"
             ? {
-                label: "Open team",
+                label: t("Open team"),
                 testId: "store-sheet-team-open",
                 onClick: () => handleOpenLiveTeam(selection.team),
               }
             : selection?.kind === "template"
               ? {
-                  label: "Use template",
+                  label: t("Use template"),
                   testId: "store-sheet-template-use",
                   onClick: () => handleUseTemplate(selection.template),
                 }
               : null
         }
-        aboutTitle="Mission"
+        aboutTitle={t("Mission")}
         description={
           selection?.kind === "live"
             ? selection.team.description
@@ -348,7 +349,7 @@ export function StoreTeamsTab({
                 ...(selection.template.skill_names ?? []).map((skill) => ({
                   key: `skill:${skill}`,
                   label: skill,
-                  meta: "Skill",
+                  meta: t("Skill"),
                   icon: <Sparkles size={16} strokeWidth={1.75} className="store-sheet-row-icon" aria-hidden="true" />,
                 })),
               ]
@@ -434,7 +435,7 @@ export function StoreTeamsTab({
           selection?.kind === "template"
             ? `${selection.template.name} · v${selection.template.version}${selection.template.channel ? ` · ${selection.template.channel}` : ""}`
             : selection?.kind === "live"
-              ? `Team ${selection.team.id} · ${selection.team.workspaceName}`
+              ? t("Team {id} · {workspace}", { id: selection.team.id, workspace: selection.team.workspaceName })
               : null
         }
       />

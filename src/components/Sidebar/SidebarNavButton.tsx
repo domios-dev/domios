@@ -32,7 +32,7 @@ export function SidebarNavButton({ testId, label, title, icon, current, onClick,
       title={title ?? label}
     >
       {icon}
-      {!compact && <span className={labelClassName}>{label}</span>}
+      {!compact && <span className={`min-w-0 text-left leading-tight ${labelClassName}`}>{label}</span>}
     </button>
   );
 }

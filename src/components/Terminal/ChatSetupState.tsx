@@ -23,6 +23,7 @@ import { useAgentDescriptor } from "../../lib/useAgentDescriptor";
 import { chatLaunchFailureDescription } from "./chatSetupModel";
 import { LaunchProviderQuestion } from "./LaunchProviderQuestion";
 import { openNeighborPage } from "../Neighbors/neighborFocus";
+import { t, tp, msg } from "../../i18n";
 import { ModelUnavailableCard } from "./ModelUnavailableCard";
 import {
   PtyStartupTimeoutCard,
@@ -35,8 +36,8 @@ import { usePtyPromptScreenSnapshot } from "./usePtyStartupPrompt";
 export { chatSetupView } from "./chatSetupModel";
 
 const UNAVAILABLE_COPY: Record<ChatUnavailableReason, string> = {
-  no_transcript_source: "This agent has no readable chat transcript for the current session.",
-  authority_mismatch: "The chat transcript does not belong to this tab's current session.",
+  no_transcript_source: msg("This agent has no readable chat transcript for the current session."),
+  authority_mismatch: msg("The chat transcript does not belong to this tab's current session."),
 };
 
 interface ChatSetupStateProps {
@@ -106,8 +107,8 @@ export const ChatSetupState = memo(function ChatSetupState({
   if (restore?.kind === "recovering") return null;
   if (restore?.kind === "store_mismatch" && !legacyChat) {
     const title = restore.missingModel
-      ? `Model ${restore.missingModel} unavailable in current store`
-      : "Session store unavailable";
+      ? t("Model {missingModel} unavailable in current store", { missingModel: restore.missingModel })
+      : t("Session store unavailable");
     const readOnly = isReadOnlyTab(tab);
     return (
       <RecoveryNotice
@@ -116,10 +117,10 @@ export const ChatSetupState = memo(function ChatSetupState({
         rank={4}
         testId="chat-launch-failed"
         busy={recovery.restarting || fresh.startingNewSession}
-        title={recovery.restarting ? "Retrying session restore…" : title}
-        detail={fresh.actionError ? "A new session didn't start. Try again." : recovery.error ? "Retry didn't work" : null}
+        title={recovery.restarting ? t("Retrying session restore…") : title}
+        detail={fresh.actionError ? t("A new session didn't start. Try again.") : recovery.error ? t("Retry didn't work") : null}
         details={[fresh.actionError, recovery.error, formatStoreMismatchDetails(restore)].filter(Boolean).join("\n\n")}
-        primary={readOnly ? undefined : { label: "Retry", ariaLabel: "Retry session restore", loading: recovery.restarting, run: () => { void recovery.restart(); } }}
+        primary={readOnly ? undefined : { label: t("Retry"), ariaLabel: t("Retry session restore"), loading: recovery.restarting, run: () => { void recovery.restart(); } }}
         secondary={readOnly ? undefined : freshSessionAction(fresh)}
       />
     );
@@ -133,17 +134,17 @@ export const ChatSetupState = memo(function ChatSetupState({
         rank={4}
         testId="chat-launch-failed"
         busy={recovery.restarting || fresh.startingNewSession}
-        title={recovery.restarting ? "Retrying session restore…" : "Session recovery failed"}
-        detail={fresh.actionError ? "A new session didn't start. Try again." : recovery.error ? "Retry didn't work" : null}
+        title={recovery.restarting ? t("Retrying session restore…") : t("Session recovery failed")}
+        detail={fresh.actionError ? t("A new session didn't start. Try again.") : recovery.error ? t("Retry didn't work") : null}
         details={[fresh.actionError, recovery.error, `Recovery stopped after ${restore.attempts} of ${restore.limit} attempts.`, restore.reason].filter(Boolean).join("\n\n")}
-        primary={readOnly ? undefined : { label: "Retry", ariaLabel: "Retry session restore", loading: recovery.restarting, run: () => { void recovery.restart(); } }}
+        primary={readOnly ? undefined : { label: t("Retry"), ariaLabel: t("Retry session restore"), loading: recovery.restarting, run: () => { void recovery.restart(); } }}
         secondary={readOnly ? undefined : freshSessionAction(fresh)}
       />
     );
   }
   if (view.kind === "exited") {
     const unavailable = isReadOnlyTab(tab) || legacyChat;
-    const exited = restartRecovery("Restart", { title: "The agent exited", detail: unavailable ? "Same-session recovery is unavailable for this chat backend." : "Restart to continue this session." }, recovery, fresh);
+    const exited = restartRecovery("Restart", { title: t("The agent exited"), detail: unavailable ? t("Same-session recovery is unavailable for this chat backend.") : t("Restart to continue this session.") }, recovery, fresh);
     return <RecoveryNotice cause="runtime" severity="red" rank={3} testId="chat-agent-exited" {...exited}
       primary={unavailable ? undefined : exited.primary} secondary={unavailable ? undefined : exited.secondary} />;
   }
@@ -204,9 +205,9 @@ export const ChatSetupState = memo(function ChatSetupState({
   if (tab?.neighbor_authority && (accessReason || runtimeAccessRequired)) {
     const friendship = tab.neighbor_authority.friendship_id;
     return <RecoveryNotice cause="access" severity="yellow" testId="chat-neighbor-access-required"
-      title="Review this concierge's access to continue" detail="Domios can't confirm what it's allowed to do."
+      title={t("Review this concierge's access to continue")} detail={t("Domios can't confirm what it's allowed to do.")}
       details={accessReason ?? tab.agent_runtime_state?.reason}
-      primary={{ label: "Review access", ariaLabel: "Review concierge access", run: () => openNeighborPage(friendship, "permissions") }} />;
+      primary={{ label: t("Review access"), ariaLabel: t("Review concierge access"), run: () => openNeighborPage(friendship, "permissions") }} />;
   }
   const startUnbound = tab?.agent_runtime_state?.state === "degraded"
     && tab.agent_runtime_state.failureCode === "runtime_start_unbound";
@@ -215,10 +216,10 @@ export const ChatSetupState = memo(function ChatSetupState({
   if (!legacyChat && (runtimeSessionUnavailable(tab?.agent_runtime_state) || startUnbound || attachConversationMissing)) {
     const detail = (attachConversationMissing ? view.reason : restore?.kind === "gone" ? restore.reason : tab?.agent_runtime_state?.reason) ?? "";
     const conversationMissing = attachConversationMissing || restore?.kind === "gone" || tab?.agent_runtime_state?.failureCode === "thread_not_found";
-    const title = startUnbound ? "The agent could not start a session" : conversationMissing ? MISSING_CONVERSATION_TITLE : "The agent no longer has this session";
+    const title = startUnbound ? t("The agent could not start a session") : conversationMissing ? t(MISSING_CONVERSATION_TITLE) : t("The agent no longer has this session");
     // A failed start is the same problem, so it folds into this card: pressing the action again is the retry.
     return <RecoveryNotice cause="runtime" severity="red" rank={4} testId="chat-launch-failed" busy={fresh.startingNewSession}
-      title={title.replace(/\.$/, "")} detail={fresh.actionError ? "A new session didn't start. Try again." : null}
+      title={title.replace(/\.$/, "")} detail={fresh.actionError ? t("A new session didn't start. Try again.") : null}
       details={[fresh.actionError, detail].filter(Boolean).join("\n\n")}
       primary={isReadOnlyTab(tab) ? undefined : freshSessionAction(fresh)} />;
   }
@@ -234,8 +235,8 @@ export const ChatSetupState = memo(function ChatSetupState({
       }).recovery;
       const startFresh = failureKind === "start_new_session";
       const tryAgain = {
-        label: "Try again",
-        ariaLabel: "Try again",
+        label: t("Try again"),
+        ariaLabel: t("Try again"),
         loading: recovery.restarting || recovery.retryInSeconds !== null,
         run: () => {
           void recovery.restart(startFresh ? { fresh: true } : undefined).then((ok) => {
@@ -249,11 +250,11 @@ export const ChatSetupState = memo(function ChatSetupState({
         onAfterRelocate={onRetry} restart={tryAgain} />;
     }
     const failure = describeRuntimeConnectionError(view.reason);
-    return <RecoveryNotice cause="runtime" severity="red" testId="chat-recovery-error" title="Chat didn't connect" detail={failure.title}
-      details={failure.raw} primary={onRetry ? { label: "Try again", testId: "chat-retry", run: onRetry } : undefined} />;
+    return <RecoveryNotice cause="runtime" severity="red" testId="chat-recovery-error" title={t("Chat didn't connect")} detail={failure.title}
+      details={failure.raw} primary={onRetry ? { label: t("Try again"), testId: "chat-retry", run: onRetry } : undefined} />;
   }
   if (view.kind === "launch_failed") {
-    const waiting = waitingMessages > 0 ? `${waitingMessages} ${waitingMessages === 1 ? "message is" : "messages are"} waiting for this tab to start.` : null;
+    const waiting = waitingMessages > 0 ? tp("{count} message is waiting for this tab to start.", "{count} messages are waiting for this tab to start.", waitingMessages) : null;
     const notInstalled = parseProviderNotInstalled(view.reason);
     if (notInstalled) return <ProviderNotInstalledNotice key={tab?.id} tabId={tab?.id} info={notInstalled} rawReason={view.reason ?? ""} inline
       onRetry={isReadOnlyTab(tab) || legacyChat ? undefined : () => { void recovery.restart(); }} />;
@@ -273,7 +274,7 @@ export const ChatSetupState = memo(function ChatSetupState({
         missingPath={missingFolder.path} rank={5} readOnly={isReadOnlyTab(tab)} fresh={startFresh}
         onAfterRelocate={onRetry} restart={recoveryAction} />;
     }
-    const terminal = onOpenTerminal && tab?.backing?.kind !== "chat_backend" ? { label: "Open terminal", ariaLabel: "Open terminal", run: onOpenTerminal } : undefined;
+    const terminal = onOpenTerminal && tab?.backing?.kind !== "chat_backend" ? { label: t("Open terminal"), ariaLabel: t("Open terminal"), run: onOpenTerminal } : undefined;
     const openTerminalFirst = Boolean(terminal && !launch.busy && awaitsTerminal);
     const primary = openTerminalFirst ? terminal : recoveryAction;
     const secondary = openTerminalFirst ? recoveryAction : (terminal ?? (kind === "restart" ? launch.secondary : undefined));
@@ -281,7 +282,7 @@ export const ChatSetupState = memo(function ChatSetupState({
       primary={primary} secondary={secondary} />;
   }
   if (view.kind === "failed") {
-    return <RecoveryNotice cause="transcript" severity="red" testId="chat-transcript-unavailable" title="Chat transcript unavailable" detail={UNAVAILABLE_COPY[view.reason]} primary={onRetry ? { label: "Try again", testId: "chat-retry", run: onRetry } : undefined} />;
+    return <RecoveryNotice cause="transcript" severity="red" testId="chat-transcript-unavailable" title={t("Chat transcript unavailable")} detail={t(UNAVAILABLE_COPY[view.reason])} primary={onRetry ? { label: t("Try again"), testId: "chat-retry", run: onRetry } : undefined} />;
   }
 
   return (
@@ -289,7 +290,7 @@ export const ChatSetupState = memo(function ChatSetupState({
     <div className="h-full" data-testid="chat-setup-state" onKeyDown={handleKeyDown}>
       <RestoreStatePanel deferred view={frozenRestore ?? (view.kind === "starting" ? transcriptLoadingStageView(tab ?? {}) : restoreStageView(tab ?? {}))} />
       {tab?.boot_stage === "launch_binding_unconfirmed" && !tab.agent_booting && <RecoveryNotice cause="runtime" severity="red" testId="chat-binding-unconfirmed"
-        {...restartRecovery("Restart", { title: "The agent hasn't connected yet", detail: "Restart it to continue.", details: activeBootFailureReason(tab) }, recovery, fresh)} />}
+        {...restartRecovery("Restart", { title: t("The agent hasn't connected yet"), detail: t("Restart it to continue."), details: activeBootFailureReason(tab) }, recovery, fresh)} />}
     </div>
     </DeferredPresence>
   );

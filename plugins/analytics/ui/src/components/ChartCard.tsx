@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import type { AnalyticsSnapshot } from "@codeterm/plugin-sdk";
+import { t } from "@codeterm/chat-core";
 import { BoardPanel, BoardPanelSection, Facts } from "../../../../../src/components/Canvas/missionControl/BoardPanel";
 import { SpendChart } from "../../../../../src/components/Canvas/missionControl/BoardSpendChart";
 import type { SpendChartTone } from "../../../../../src/components/Canvas/missionControl/spendChart";
@@ -33,18 +34,22 @@ export function ChartCard({
   const unit = snapshot.bucket === "week" ? "week" : "day";
   const format = measure === "turns" ? formatCount : formatCompact;
   const reading = selected === null ? null : bucketReading(data, snapshot, selected, measure);
+  const measureOptions = MEASURE_OPTIONS.map((opt) => ({ ...opt, label: t(opt.label) }));
+  const chartTitle = unit === "week"
+    ? t("{measure} by week", { measure: measureLabel(measure) })
+    : t("{measure} by day", { measure: measureLabel(measure) });
 
   return (
     <BoardPanel
       testId="analytics-chart"
-      title={`${measureLabel(measure)} by ${unit}`}
+      title={chartTitle}
       className="analytics-chart-panel"
       meta={
         <Segmented
           value={measure}
-          options={MEASURE_OPTIONS}
+          options={measureOptions}
           onChange={onMeasure}
-          aria-label="Measure"
+          aria-label={t("Measure")}
           data-testid="analytics-measure"
           className="analytics-seg"
           height={narrow ? 36 : 24}
@@ -62,16 +67,16 @@ export function ChartCard({
         />
         <div data-testid="analytics-chart-reading" aria-live="polite" className="analytics-readout">
           {!reading ? (
-            <p className="mc-board-caption">Select a bar for its figures.</p>
+            <p className="mc-board-caption">{t("Select a bar for its figures.")}</p>
           ) : reading.value === null ? (
-            <p className="mc-board-caption">{reading.label}: not recorded, no figure exists.</p>
+            <p className="mc-board-caption">{t("{label}: not recorded, no figure exists.", { label: reading.label })}</p>
           ) : (
             <Facts
               items={[
                 { key: "label", node: <b>{reading.label}</b> },
                 { key: "value", node: `${measureLabel(measure)} ${format(reading.value)}` },
                 ...reading.segments.map((segment) => ({ key: segment.key, node: `${segment.label} ${format(segment.value)}` })),
-                ...(measure === "turns" || reading.turns === null ? [] : [{ key: "turns", node: `Turns ${formatCount(reading.turns)}` }]),
+                ...(measure === "turns" || reading.turns === null ? [] : [{ key: "turns", node: t("Turns {count}", { count: formatCount(reading.turns) }) }]),
               ]}
             />
           )}

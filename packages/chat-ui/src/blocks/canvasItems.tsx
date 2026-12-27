@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import type { DsCanvasItem } from "@codeterm/chat-core";
+import { msg, t, type DsCanvasItem } from "@codeterm/chat-core";
 import { buildHtmlPreviewDocument, HTML_PREVIEW_MESSAGE_SOURCE, sanitizeLocalHtml, SandboxedHtmlFrame, type HtmlPreviewDocumentAttrs, type ThemeVars } from "../HtmlPreviewBlock";
 import { CameraRestContext, sharpFrameZoom } from "../canvasRest";
 import { loadLocalArtifact } from "../localArtifactLoader";
@@ -25,15 +25,15 @@ type FileState = { status: "loading" } | { status: "ready"; content: FileContent
 const isMarkdownPath = (path: string) => /\.(md|markdown)$/i.test(path);
 const isMediaCanvasItem = (kind: DsCanvasItem["kind"]) => kind === "audio" || kind === "video" || kind === "model3d" || kind === "compare";
 const FAILURE_TEXT: Record<DsCanvasItem["kind"], string> = {
-  image: "This image is not available.",
-  page: "This page is not available.",
-  document: "This document is not available.",
-  html: "This HTML is not available.",
-  note: "This note is not available.",
-  audio: "This audio is not available.",
-  video: "This video is not available.",
-  model3d: "This 3D model is not available.",
-  compare: "This comparison is not available.",
+  image: msg("This image is not available."),
+  page: msg("This page is not available."),
+  document: msg("This document is not available."),
+  html: msg("This HTML is not available."),
+  note: msg("This note is not available."),
+  audio: msg("This audio is not available."),
+  video: msg("This video is not available."),
+  model3d: msg("This 3D model is not available."),
+  compare: msg("This comparison is not available."),
 };
 
 async function readItemFile(kind: DsCanvasItem["kind"], src: string, tabId: string | undefined, canvas: string | undefined, signal: AbortSignal): Promise<FileContent> {
@@ -104,7 +104,7 @@ export function CanvasItemFailure({ text, reason, retry, label }: { text: string
     <div role="note" data-canvas-failure="" className="flex h-full w-full flex-col items-center justify-center gap-1 border border-[var(--ct-border)] p-4 text-center text-xs" style={{ color: "var(--ct-muted-fg)", background: "var(--ct-bg)" }}>
       <p className="m-0">{text}</p>
       {reason && <details className="relative z-[1] max-w-full text-[11px] opacity-80"><summary className="cursor-pointer select-none">Details</summary><p className="m-0 mt-1 break-words">{reason}</p></details>}
-      {retry && <button type="button" aria-label={`Retry ${label}`} className="relative z-[1] cursor-pointer rounded border border-[var(--ct-border)] px-2 py-1" onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); retry(); }}>Retry</button>}
+      {retry && <button type="button" aria-label={t("Retry {label}", { label: label ?? "" })} className="relative z-[1] cursor-pointer rounded border border-[var(--ct-border)] px-2 py-1" onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); retry(); }}>Retry</button>}
     </div>
   );
 }
@@ -190,19 +190,19 @@ function ItemContent({ item, live, active, interactive, theme }: { item: DsCanva
   if (item.kind === "video") return <MediaCanvasSurface active={active} className="h-full w-full overflow-hidden"><VideoBlock src={item.src} poster={item.poster} label={item.label} meta={item.meta} bare /></MediaCanvasSurface>;
   if (item.kind === "model3d") return <MediaCanvasSurface active={active} className="h-full w-full overflow-hidden"><Model3dBlock src={item.src} poster={item.poster} clip={item.clip} label={item.label} meta={item.meta} bare /></MediaCanvasSurface>;
   if (item.kind === "compare") return <MediaCanvasSurface active={active} className="h-full w-full overflow-hidden"><CompareBlock before={item.before} after={item.after} label={item.label} meta={item.meta} bare /></MediaCanvasSurface>;
-  if (file?.status === "error") return <CanvasItemFailure text={FAILURE_TEXT[item.kind]} reason={file.reason} retry={interactive ? file.retry : undefined} label={label} />;
-  if (file?.status === "loading") return <div role="status" aria-label={`Loading ${label}`} className="h-full w-full" />;
+  if (file?.status === "error") return <CanvasItemFailure text={t(FAILURE_TEXT[item.kind])} reason={file.reason} retry={interactive ? file.retry : undefined} label={label} />;
+  if (file?.status === "loading") return <div role="status" aria-label={t("Loading {label}", { label })} className="h-full w-full" />;
   const doc = inlineDoc ?? pageDoc;
   if (doc !== null) return live ? <CanvasFrame doc={doc} label={label} active={active} /> : <FramePlaceholder label={label} />;
   const content = file?.status === "ready" ? file.content : null;
   if (content?.kind === "image") return <ImageContent src={content.src} label={label} />;
   if (content?.kind === "text") return <TextBox scrolls={active} fill={false}>{content.markdown ? <Markdown text={content.text} /> : <pre className="m-0 whitespace-pre-wrap break-words">{content.text}</pre>}</TextBox>;
-  return <CanvasItemFailure text={FAILURE_TEXT[item.kind]} />;
+  return <CanvasItemFailure text={t(FAILURE_TEXT[item.kind])} />;
 }
 
 function ImageContent({ src, label }: { src: string; label: string }) {
   const [failed, setFailed] = useState(false);
-  if (failed) return <CanvasItemFailure text={FAILURE_TEXT.image} reason="The image data could not be decoded." />;
+  if (failed) return <CanvasItemFailure text={t(FAILURE_TEXT.image)} reason={t("The image data could not be decoded.")} />;
   return <img src={src} alt={label} draggable={false} onError={() => setFailed(true)} className="block h-full w-full object-contain" />;
 }
 
@@ -362,7 +362,7 @@ export function CanvasItemView({
       {interactive && !handMode && !selected && !directMediaInput && (
         <button
           type="button"
-          aria-label={`Select ${label}`}
+          aria-label={t("Select {label}", { label })}
           data-canvas-select=""
           className="absolute inset-0 border-0 bg-transparent p-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[2px] focus-visible:outline-[var(--ct-accent)]"
           style={{ cursor: "inherit", borderRadius: itemRadius }}

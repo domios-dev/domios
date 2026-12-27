@@ -7,6 +7,7 @@ import type { HelpBlock, HelpSettingsTarget } from "./types";
 import { HelpFigure } from "./figures";
 import { AskButton } from "./AskButton";
 import { HelpDetails, HelpMeasurement, SettingsLinkButton } from "./HelpExtraBlocks";
+import { t } from "../i18n";
 
 export type OpenSettingsTarget = (target: HelpSettingsTarget) => void;
 
@@ -56,7 +57,7 @@ export function HelpBlockView({ block, config, onOpenSettings }: HelpBlockViewPr
           className="rounded-lg border border-[var(--ct-accent)]/30 bg-[color-mix(in_srgb,var(--ct-accent)_10%,transparent)] px-3 py-2.5 text-sm text-[var(--ct-fg)]"
           data-testid="help-tip"
         >
-          <span className="font-medium text-[var(--ct-accent)]">Tip: </span>
+          <span className="font-medium text-[var(--ct-accent)]">{t("Tip:")} </span>
           {block.text}
         </div>
       );

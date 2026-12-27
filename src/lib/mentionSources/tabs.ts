@@ -5,6 +5,7 @@ import type { Tab, Workspace } from "../types";
 import { remoteViewerIdentity } from "../remoteTabPortal";
 import type { BrowsedWorkspace } from "../../store/multiplexer/pairedWorkspaceProjection";
 import { mentionScopeForTab } from "./scope";
+import { t } from "../../i18n";
 
 export function tabMentionSource(read: () => { tabs: Record<string, Tab>; workspaces: readonly Workspace[]; peerWorkspaces?: readonly BrowsedWorkspace[] }): MentionSource {
   return {
@@ -35,7 +36,7 @@ export function tabMentionSource(read: () => { tabs: Record<string, Tab>; worksp
           kind: "tab" as const, id: `tabs:${tab.id}`, label: tab.title, group, providerId: tab.agent_type,
           crossMachine,
           machine: identity && crossMachine && machineName ? { id: identity.peerId, name: machineName } : undefined,
-          description: [tab.role ?? (tab.agent_type ? "Agent" : "Shell"), tab.description, machineName ?? workspaceName].filter(Boolean).join(" · "),
+          description: [tab.role ?? (tab.agent_type ? t("Agent") : t("Shell")), tab.description, machineName ?? workspaceName].filter(Boolean).join(" · "),
           insertText: canonicalMentionText("tab", tab.title, tab.id),
           match: mentionMatch(query, [...ids, tab.title, (tab.description ?? "").replace(/\bagent\b/gi, ""), (tab.role ?? "").replace(/\bagent\b/gi, "")]),
           titlePrefix: !!query && tab.title.toLowerCase().startsWith(query.toLowerCase()),

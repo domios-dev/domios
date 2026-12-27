@@ -6,7 +6,7 @@ import type {
   NormalizedChatMessage as ChatMessage,
   TimelineItem,
 } from "@codeterm/chat-core";
-import { guideQuestionLabel, hasYoutubeMarkers, isTabMarkerPlaceholderLabel, materializeToolEvent, parseEmbedActionMessage, parseEmbedActionSegments, parseProviderErrorRemediation, readableSystemReminder, sentAnswerText, shortTabRef, systemOriginLabel, userMessageAttachments } from "@codeterm/chat-core";
+import { CONTEXT_EPOCH_BOUNDARY_TEXT, guideQuestionLabel, hasYoutubeMarkers, isTabMarkerPlaceholderLabel, materializeToolEvent, msg, parseEmbedActionMessage, parseEmbedActionSegments, parseProviderErrorRemediation, readableSystemReminder, sentAnswerText, shortTabRef, systemOriginLabel, t, tp, userMessageAttachments } from "@codeterm/chat-core";
 import {
   Send,            // generic chat (telegram / service)
   Settings,        // plugin_config (Configure card)
@@ -134,13 +134,13 @@ interface MessageBubbleProps {
   onRunCommand?: (command: string) => void;
 }
 
-const ARCHIVED_SESSION_UNAVAILABLE_TEXT = "Earlier messages in this tab aren't available.";
+const ARCHIVED_SESSION_UNAVAILABLE_TEXT = msg("Earlier messages in this tab aren't available.");
 
 function tabOriginTitle(origin: Extract<ChatOrigin, { kind: "tab" }>, resolveTabName?: TabNameResolver): string {
   const tabRef = shortTabRef(origin.tabIdShort);
   const resolved = tabRef ? resolveTabName?.(tabRef) : undefined;
-  if (isTabMarkerPlaceholderLabel(origin.title)) return resolved ?? (tabRef || "tab");
-  return origin.title.trim() || resolved || tabRef || "tab";
+  if (isTabMarkerPlaceholderLabel(origin.title)) return resolved ?? (tabRef || t("tab"));
+  return origin.title.trim() || resolved || tabRef || t("tab");
 }
 
 function LiveInboundReportCard({ origin, resolveTabName, ...props }: Omit<React.ComponentProps<typeof InboundReportCard>, "sender"> & {
@@ -334,7 +334,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
     if (effectiveOrigin?.kind === "system" && effectiveOrigin.context === "provider-handoff") {
       const provider = message.routing?.label ?? message.fromLabel;
       const model = message.routing?.model ?? message.fromModel;
-      const title = provider ? `Continued on ${[provider, model].filter(Boolean).join(" · ")}` : "Continued on another provider";
+      const title = provider ? t("Continued on {target}", { target: [provider, model].filter(Boolean).join(" · ") }) : t("Continued on another provider");
       return (
         <div className="mb-3 w-full min-w-0 text-xs text-[var(--ct-muted-fg)]">
           <div role="separator" aria-label={title} className="flex min-w-0 items-center gap-3">
@@ -356,8 +356,8 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
           testId="chat-system-prompt-card"
           tone="var(--ct-green)"
           icon={<Info size={14} strokeWidth={2} aria-hidden="true" />}
-          title="System prompt"
-          subtitle="This is the shell system prompt."
+          title={t("System prompt")}
+          subtitle={t("This is the shell system prompt.")}
           expanded={expanded}
           onToggle={() => setExpandedPersistent(!expanded)}
           bodyClassName={`${userText} ${TEXT_WRAP_CLASS}`}
@@ -373,7 +373,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
       const reminder = readableSystemReminder(message.content);
       return (
         <SystemInboundRow
-          title={curatorStarted ? `Curator round ${curatorStarted[1]} started` : systemOriginLabel(effectiveOrigin.context)}
+          title={curatorStarted ? t("Curator round {round} started", { round: curatorStarted[1] }) : systemOriginLabel(effectiveOrigin.context)}
           subtitle={reminder?.title}
           expanded={expanded}
           onToggle={() => setExpandedPersistent(!expanded)}
@@ -521,10 +521,11 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
         effectiveOrigin.kind === "plugin"       ? Puzzle :
         Send;
       const label =
+        // i18n-ignore: proper messaging service brand name
         effectiveOrigin.kind === "telegram"     ? `Telegram · ${effectiveOrigin.userId.slice(0, 12)}` :
-        effectiveOrigin.kind === "pebble"       ? "Pebble" :
+        effectiveOrigin.kind === "pebble"       ? t("Pebble") :
         effectiveOrigin.kind === "plugin"       ? effectiveOrigin.name || effectiveOrigin.pluginId :
-        effectiveOrigin.kind === "plugin_config"? `Configure · ${effectiveOrigin.name}` :
+        effectiveOrigin.kind === "plugin_config"? t("Configure · {name}", { name: effectiveOrigin.name }) :
         `${effectiveOrigin.service} · ${effectiveOrigin.userId.slice(0, 12)}`;
       return (
         <button
@@ -539,7 +540,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
             border: "none",
             padding: 0,
           }}
-          title={onOriginClick ? "Click to focus source Tab" : undefined}
+          title={onOriginClick ? t("Click to focus source Tab") : undefined}
         >
           {effectiveOrigin.kind === "plugin" ? (originAvatar ?? <Puzzle size={12} aria-hidden="true" />) : <OriginIcon size={12} aria-hidden="true" />}
           <span>{label}</span>
@@ -590,7 +591,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
       <>
         {reply && (
           <ReplyQuote
-            label={reply.label ?? "Quote"}
+            label={reply.label ?? t("Quote")}
             excerpt={reply.excerpt ?? ""}
             onOpen={onJumpToMessage && quotedId ? () => onJumpToMessage(quotedId) : undefined}
           />
@@ -608,13 +609,13 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
           <div className="group flex w-full min-w-0">
             <div className="relative min-w-0 w-full">
               {originHeader}
-              {appearanceContext && <div className="ct-appearance-origin">from Appearance Lab · for {appearanceContext[1]}</div>}
+              {appearanceContext && <div className="ct-appearance-origin">{t("from Appearance Lab · for {target}", { target: appearanceContext[1] })}</div>}
               <div data-testid="user-bubble-row" className="ct-user-bubble-row relative ml-auto w-fit max-w-full min-w-0">
                 <BoundedMessageContent
                   collapsedHeight={`${LONG_ARTIFACT_PREVIEW_MAX_HEIGHT}px`}
                   stateKey={`user:${sourceIdentity}`}
                   role="group"
-                  aria-label="User message"
+                  aria-label={t("User message")}
                   className={`ct-user-bubble${effectiveOrigin ? " ct-user-bubble--relayed" : ""} min-w-0 ${userText} select-text cursor-text ${TEXT_WRAP_CLASS}`}
                 >
                   <DsRenderContext.Provider value={{ authority: sourceIdentity, trusted: dsScope.trusted && effectiveOrigin?.kind !== "neighbor", streaming: streaming ?? dsScope.streaming, cancelled: dsScope.cancelled }}>{userBubbleInner}</DsRenderContext.Provider>
@@ -660,7 +661,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
       return (
         <div role="alert" aria-label="Provider API error" data-repeat-count={message.repeatCount && message.repeatCount > 1 ? message.repeatCount : undefined} className="mb-2 flex w-full items-start gap-2 rounded-md border p-3 text-sm" style={{ color: "var(--ct-red)", borderColor: "var(--ct-red)" }}>
           <div className="min-w-0 flex-1"><BoundedNoticeText text={message.content} /></div>
-          {message.repeatCount && message.repeatCount > 1 && <span className="ct-turn-stop__count" data-testid="chat-turn-stop-count" aria-label={`Occurred ${message.repeatCount} times`}>×{message.repeatCount}</span>}
+          {message.repeatCount && message.repeatCount > 1 && <span className="ct-turn-stop__count" data-testid="chat-turn-stop-count" aria-label={tp("Occurred {count} time", "Occurred {count} times", message.repeatCount)}>×{message.repeatCount}</span>}
         </div>
       );
     }
@@ -703,7 +704,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
           />
           <span className="min-w-0 flex-1 break-words">{message.content}{nextStep && ` ${nextStep}`}</span>
           {message.repeatCount && message.repeatCount > 1 && (
-            <span className="ct-turn-stop__count" data-testid="chat-turn-stop-count" aria-label={`Occurred ${message.repeatCount} times`}>×{message.repeatCount}</span>
+            <span className="ct-turn-stop__count" data-testid="chat-turn-stop-count" aria-label={tp("Occurred {count} time", "Occurred {count} times", message.repeatCount)}>×{message.repeatCount}</span>
           )}
           {onContinueTurn && (
             <button type="button" className="ct-btn ct-btn-ghost ct-btn-compact" onClick={onContinueTurn}>
@@ -716,9 +717,9 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
     if (message.systemSubtype === "archived_session_unavailable") {
       // The owner reads one calm line; the daemon's code and error chain stay in Details for diagnosis.
       return (
-        <div role="status" aria-label={ARCHIVED_SESSION_UNAVAILABLE_TEXT} data-testid="chat-archived-unavailable"
+        <div role="status" aria-label={t(ARCHIVED_SESSION_UNAVAILABLE_TEXT)} data-testid="chat-archived-unavailable"
           className="mb-2 w-full min-w-0 text-xs" style={{ color: "var(--ct-muted-fg)" }}>
-          <p>{ARCHIVED_SESSION_UNAVAILABLE_TEXT}</p>
+          <p>{t(ARCHIVED_SESSION_UNAVAILABLE_TEXT)}</p>
           <details className="mt-1">
             <summary className="cursor-pointer">Details</summary>
             <pre className="mt-1 max-h-48 select-text overflow-auto whitespace-pre-wrap break-words font-mono [overflow-wrap:anywhere]">{message.content}</pre>
@@ -726,18 +727,53 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
         </div>
       );
     }
-    if (message.systemSubtype === "context_epoch_boundary") {
+    if (message.systemSubtype === "archived_visit_truncated") {
+      const label = t("Earlier messages from this session were not kept in the local archive.");
       return (
         <div
           role="separator"
-          aria-label={message.content}
+          aria-label={label}
+          data-testid="chat-archived-truncated"
+          className="mb-3 flex w-full min-w-0 items-center gap-3"
+          style={{ color: "var(--ct-muted-fg)" }}
+        >
+          <span className="h-px flex-1" style={{ background: "var(--ct-border)" }} />
+          <span className="max-w-[70%] text-center text-[11px]">{label}</span>
+          <span className="h-px flex-1" style={{ background: "var(--ct-border)" }} />
+        </div>
+      );
+    }
+    if (message.systemSubtype === "archived_visit_cutoff") {
+      const label = t("The answer was cut off by the provider switch.");
+      return (
+        <div
+          role="separator"
+          aria-label={label}
+          data-testid="chat-archived-cutoff"
+          className="mb-3 flex w-full min-w-0 items-center gap-3"
+          style={{ color: "var(--ct-muted-fg)" }}
+        >
+          <span className="h-px flex-1" style={{ background: "var(--ct-border)" }} />
+          <span className="max-w-[70%] text-center text-[11px]">{label}</span>
+          <span className="h-px flex-1" style={{ background: "var(--ct-border)" }} />
+        </div>
+      );
+    }
+    if (message.systemSubtype === "context_epoch_boundary") {
+      const boundaryLabel = !message.content || message.content === CONTEXT_EPOCH_BOUNDARY_TEXT
+        ? t("Context cleared. The messages above stay here, but the agent no longer sees them.")
+        : message.content;
+      return (
+        <div
+          role="separator"
+          aria-label={boundaryLabel}
           data-testid="chat-context-epoch-divider"
           data-context-epoch={message.contextEpoch}
           className="mb-3 flex w-full min-w-0 items-center gap-3"
           style={{ color: "var(--ct-muted-fg)" }}
         >
           <span className="h-px flex-1" style={{ background: "var(--ct-border)" }} />
-          <span className="max-w-[70%] text-center text-[11px]">{message.content}</span>
+          <span className="max-w-[70%] text-center text-[11px]">{boundaryLabel}</span>
           <span className="h-px flex-1" style={{ background: "var(--ct-border)" }} />
         </div>
       );
@@ -779,7 +815,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
     if (message.content && (message.tagName === COMMAND_OUTPUT_TAG || message.systemSubtype === "compact_boundary")) {
       return <CommandOutput text={message.content} fontScale={fontScale} sourceIdentity={sourceIdentity} />;
     }
-    const label = message.tagName || message.toolTitle || message.systemSubtype || "system";
+    const label = message.tagName || message.toolTitle || message.systemSubtype || t("system");
     const isCaveat = message.tagName === "local-command-caveat";
     const isSkillContext = message.systemSubtype === "skill_context";
     const isCompactSummary = message.systemSubtype === "compact_summary" || message.isCompactSummary === true;
@@ -788,7 +824,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
     if (isCompactSummary) {
       return (
         <LongArtifact
-          label="Session continued from summary"
+          label={t("Session continued from summary")}
           text={message.content}
           expanded={expanded}
           onToggle={() => setExpandedPersistent(!expanded)}
@@ -799,7 +835,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
     if (isAgentInstructions || isEnvironmentContext) {
       return (
         <LongArtifact
-          label={isEnvironmentContext ? "Environment context" : "System context"}
+          label={isEnvironmentContext ? t("Environment context") : t("System context")}
           text={message.content}
           expanded={expanded}
           onToggle={() => setExpandedPersistent(!expanded)}
@@ -810,7 +846,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
     if (isSkillContext || isLargeArtifact(message.content)) {
       return (
         <LongArtifact
-          label={isSkillContext ? "skill context" : label}
+          label={isSkillContext ? t("skill context") : label}
           text={message.content}
           expanded={expanded}
           onToggle={() => setExpandedPersistent(!expanded)}
@@ -908,7 +944,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
     if (isLargeArtifact(message.content)) {
       return (
         <LongArtifact
-          label="tool result"
+          label={t("tool result")}
           text={message.content}
           expanded={expanded}
           onToggle={() => setExpandedPersistent(!expanded)}
@@ -936,7 +972,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
             <button
               type="button"
               aria-expanded={expanded}
-              aria-label={expanded ? "Collapse tool result" : "Expand tool result"}
+              aria-label={expanded ? t("Collapse tool result") : t("Expand tool result")}
               onClick={() => setExpandedPersistent(!expanded)}
               className="opacity-40 flex-shrink-0 mt-0.5 text-[10px]"
             >
@@ -1024,7 +1060,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
           }}
         />
         {message.repeatCount && message.repeatCount > 1 && (
-          <span className="ct-turn-stop__count" data-testid="chat-turn-stop-count" aria-label={`Occurred ${message.repeatCount} times`}>×{message.repeatCount}</span>
+          <span className="ct-turn-stop__count" data-testid="chat-turn-stop-count" aria-label={tp("Occurred {count} time", "Occurred {count} times", message.repeatCount)}>×{message.repeatCount}</span>
         )}
       </div>
     );
@@ -1075,7 +1111,11 @@ export function TurnStopNotice({ reason, structuredReason, content, repeatCount,
       {sentQueued > 0
         ? <StepForward size={11} strokeWidth={2} aria-hidden="true" />
         : <Square size={8} fill="currentColor" strokeWidth={0} aria-hidden="true" />}
-      <span>{sentQueued > 0 ? `Stopped by you, sent ${sentQueued === 1 ? "the queued message" : `${sentQueued} queued messages`}` : "Stopped by you"}</span>
+      <span>{sentQueued > 0
+        ? (sentQueued === 1
+          ? t("Stopped by you, sent the queued message")
+          : tp("Stopped by you, sent {count} queued message", "Stopped by you, sent {count} queued messages", sentQueued))
+        : t("Stopped by you")}</span>
     </div>;
   }
   const copy = describeTurnStop(content, reason, structuredReason);
@@ -1087,7 +1127,7 @@ export function TurnStopNotice({ reason, structuredReason, content, repeatCount,
       <div className="ct-turn-stop__body">
         <div className="ct-turn-stop__header">
           <div className="ct-turn-stop__title">{copy.title}</div>
-          {count && <span className="ct-turn-stop__count" data-testid="chat-turn-stop-count" aria-label={`Occurred ${count} times`}>×{count}</span>}
+          {count && <span className="ct-turn-stop__count" data-testid="chat-turn-stop-count" aria-label={tp("Occurred {count} time", "Occurred {count} times", count)}>×{count}</span>}
         </div>
         {copy.hint && <div className="ct-turn-stop__hint">{copy.hint}</div>}
         {copy.detail && <details className="ct-turn-stop__details"><summary>Details</summary><code>{copy.detail}</code></details>}

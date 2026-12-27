@@ -43,6 +43,7 @@ import { ImageMarkupToolbar } from "./ImageMarkupToolbar";
 import { useImageMarkupStage } from "./useImageMarkupStage";
 import { storeBlob } from "./voice/audio";
 import "./imageMarkupEditor.css";
+import { t } from "../../i18n";
 
 const PHONE_QUERY = "(max-width: 640px)";
 
@@ -138,7 +139,7 @@ export default function ImageMarkupEditor({
       return;
     }
     if (!path) {
-      setLoadError("No image source was provided.");
+      setLoadError(t("No image source was provided."));
       return;
     }
     let current = true;
@@ -476,7 +477,7 @@ export default function ImageMarkupEditor({
       panelRef={panelRef}
       variant="lightbox"
       closeButton={false}
-      label={`Draw on ${label}`}
+      label={t("Draw on {label}", { label })}
       onClose={requestClose}
     >
       <div className="ct-markup-root" data-testid="image-markup">
@@ -491,7 +492,7 @@ export default function ImageMarkupEditor({
               </div>
             </header>
             <div className="grid flex-1 place-items-center">
-              <BusyState inline label="Loading image" />
+              <BusyState inline label={t("Loading image")} />
             </div>
           </>
         )}
@@ -557,9 +558,9 @@ export default function ImageMarkupEditor({
                 className="block h-full w-full select-none"
                 onLoad={({ currentTarget: { naturalWidth: width, naturalHeight: height } }) => {
                   if (width && height) setImageSize({ width, height });
-                  else setLoadError("This image has no pixel size to draw on.");
+                  else setLoadError(t("This image has no pixel size to draw on."));
                 }}
-                onError={() => setLoadError("This image format cannot be drawn on.")}
+                onError={() => setLoadError(t("This image format cannot be drawn on."))}
               />
               {imageSize && (
                 <>
@@ -575,7 +576,7 @@ export default function ImageMarkupEditor({
                     height={imageSize.height}
                     tabIndex={0}
                     data-fullscreen-autofocus=""
-                    aria-label={`Drawing area for ${label}`}
+                    aria-label={t("Drawing area for {label}", { label })}
                     className="ct-markup-canvas"
                     style={{ opacity: tool === "marker" && !stage.eraserTipActive ? MARKER_OPACITY : 1 }}
                     onClick={(event) => {
@@ -726,10 +727,10 @@ export default function ImageMarkupEditor({
 
         {confirmDiscard && (
           <CloseConfirmDialog
-            title="Discard drawing?"
-            consequence="Your unsaved strokes will be lost."
-            cancelLabel="Keep drawing"
-            confirmLabel="Discard"
+            title={t("Discard drawing?")}
+            consequence={t("Your unsaved strokes will be lost.")}
+            cancelLabel={t("Keep drawing")}
+            confirmLabel={t("Discard")}
             confirmVariant="dangerSolid"
             onCancel={() => setConfirmDiscard(false)}
             onConfirm={() => {

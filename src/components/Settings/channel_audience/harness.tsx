@@ -1,3 +1,4 @@
+// i18n-ignore-file: dev-only channel audience harness
 import { act, type ReactElement } from "react";
 import { createRoot } from "react-dom/client";
 import { Window } from "happy-dom";

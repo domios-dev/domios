@@ -1,5 +1,6 @@
 import type { Team } from "../../lib/types";
 import { NO_JOBS_FILTER, type JobsFilter } from "./jobsModel";
+import { t } from "../../i18n";
 
 export interface JobsWorkspace {
   id: string;
@@ -53,7 +54,7 @@ export function jobsEntryFilter(entry: JobsEntry): JobsFilter {
 }
 
 export function teamLabel(team: Team | null): string {
-  return team ? team.name?.trim() || team.id : "Unavailable Team";
+  return team ? team.name?.trim() || team.id : t("Unavailable Team");
 }
 
 function localTeams(teams: readonly Team[]): Team[] {

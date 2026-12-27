@@ -1,3 +1,4 @@
+// i18n-ignore-file: dev-only component gallery
 import React from "react";
 import { Button, type ButtonVariant, type ButtonSize } from "../shared/Button";
 import { Chip, type ChipVariant } from "../shared/Chip";

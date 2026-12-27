@@ -21,6 +21,7 @@ import { useEmbedder } from "./useEmbedder";
 import { useSettingsRemoteTarget } from "../useSettingsTarget";
 import type { AppConfig } from "../../../lib/types";
 import { daemonAuthToken, daemonHttpBase } from "../../../lib/webApi";
+import { t } from "../../../i18n";
 
 export function EmbedderCard({ config }: { config: AppConfig }) {
   const remoteTarget = useSettingsRemoteTarget();
@@ -37,10 +38,10 @@ export function EmbedderCard({ config }: { config: AppConfig }) {
 
   if (!listing || !status) {
     return (
-      <SettingsCard icon={<Cpu size={16} />} title="Memory embedder">
+      <SettingsCard icon={<Cpu size={16} />} title={t("Memory embedder")}>
         {error
-          ? <InlineErrorNotice error={error} operation="loading the memory embedder" blocking />
-          : <BusyState label="Loading memory embedder" inline />}
+          ? <InlineErrorNotice error={error} operation={t("loading the memory embedder")} blocking />
+          : <BusyState label={t("Loading memory embedder")} inline />}
       </SettingsCard>
     );
   }
@@ -91,13 +92,13 @@ export function EmbedderCard({ config }: { config: AppConfig }) {
   return (
     <SettingsCard
       icon={<Cpu size={16} />}
-      title="Memory embedder"
-      headerRight={<SettingsPill tone={status.available ? "green" : "muted"}>{status.available ? "active" : "unavailable"}</SettingsPill>}
-      description="One embedder turns every memory into vectors for semantic search. Switching re-embeds everything in the background; keyword search keeps working throughout."
+      title={t("Memory embedder")}
+      headerRight={<SettingsPill tone={status.available ? "green" : "muted"}>{status.available ? t("active") : t("unavailable")}</SettingsPill>}
+      description={t("One embedder turns every memory into vectors for semantic search. Switching re-embeds everything in the background; keyword search keeps working throughout.")}
     >
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs" aria-label="Embedder status">
         <dt>Provider</dt>
-        <dd data-testid="embedder-provider">{status.provider}{status.remote ? " (remote)" : ""}</dd>
+        <dd data-testid="embedder-provider">{status.remote ? t("{provider} (remote)", { provider: status.provider }) : status.provider}</dd>
         <dt>Model</dt>
         <dd data-testid="embedder-model">{status.model}</dd>
         <dt>Dimension</dt>
@@ -119,7 +120,7 @@ export function EmbedderCard({ config }: { config: AppConfig }) {
         <span>Embedder</span>
         <select
           aria-label="Embedder"
-          className="ct-field w-72"
+          className="ct-field w-72 max-w-full"
           value={selected}
           disabled={busy}
           onChange={(event) => void choose(event.target.value)}

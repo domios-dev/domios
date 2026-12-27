@@ -1,5 +1,6 @@
 import type { CSSProperties } from "react";
 import { PRESENCE_INK, agentInitials, type PresenceAgent } from "./identity";
+import { t } from "../../../i18n";
 
 export interface AgentCircleProps {
   agent: PresenceAgent;
@@ -11,7 +12,7 @@ export interface AgentCircleProps {
 }
 
 function tokenTitle(agent: PresenceAgent): string {
-  return [agent.label, agent.role ? `· ${agent.role}` : null, agent.isPeer ? "(peer)" : null]
+  return [agent.label, agent.role ? `· ${agent.role}` : null, agent.isPeer ? t("(peer)") : null]
     .filter(Boolean)
     .join(" ");
 }

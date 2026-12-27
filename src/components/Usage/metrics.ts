@@ -1,8 +1,9 @@
 import type { UsageSnapshot } from "../../types/usage";
+import { t } from "../../i18n";
 
 export interface VisibleUsageMetric {
   key: "session" | "weekly";
-  label: "Session" | "Weekly";
+  label: string;
   pct: number;
   resetsAt: number | null;
 }
@@ -14,7 +15,7 @@ export function visibleUsageMetrics(
   if (snapshot.session_pct != null) {
     metrics.push({
       key: "session",
-      label: "Session",
+      label: t("Session"),
       pct: snapshot.session_pct,
       resetsAt: snapshot.session_resets_at,
     });
@@ -22,7 +23,7 @@ export function visibleUsageMetrics(
   if (snapshot.weekly_pct != null) {
     metrics.push({
       key: "weekly",
-      label: "Weekly",
+      label: t("Weekly"),
       pct: snapshot.weekly_pct,
       resetsAt: snapshot.weekly_resets_at,
     });
@@ -31,13 +32,15 @@ export function visibleUsageMetrics(
 }
 
 export function usageMetricsAriaLabel(metrics: VisibleUsageMetric[]): string {
-  return `usage ${metrics.map((metric) => `${metric.key} ${Math.round(metric.pct)}%`).join(" ")}`.trim();
+  if (metrics.length === 0) return t("usage");
+  const parts = metrics.map((metric) => `${metric.label.toLowerCase()} ${Math.round(metric.pct)}%`).join(" ");
+  return t("usage {parts}", { parts });
 }
 
 export function unreportedBillingLabel(snapshot: Pick<UsageSnapshot, "billing_mode" | "limits_reported" | "session_pct" | "weekly_pct" | "spend_cents">): string | null {
   return snapshot.billing_mode === "subscription" && !snapshot.limits_reported
     && snapshot.session_pct == null && snapshot.weekly_pct == null && snapshot.spend_cents == null
-    ? "subscription · limits not reported" : null;
+    ? t("subscription · limits not reported") : null;
 }
 
 export function usagePillText(snapshot: Pick<UsageSnapshot, "session_pct" | "weekly_pct">): string {

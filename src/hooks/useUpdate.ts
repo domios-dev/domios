@@ -14,6 +14,7 @@ import { updatePresentation, updateStatusForPhase } from "../lib/updatePresentat
 import { listen } from "../lib/bridge";
 import { useConfig } from "./useConfig";
 import { checkForUpdate, getUpdateStatus, installAppUpdate, requestUpdateChannel } from "./updateTransport";
+import { t } from "../i18n";
 
 export type UpdateStatus =
   | "idle"
@@ -383,7 +384,7 @@ export function UpdateProvider({ children }: { children: ReactNode }) {
       }
 
       if (next.phase === "error") {
-        const message = next.last_error || "Update failed";
+        const message = next.last_error || t("Update failed");
         if (next.error_revision === null || next.error_revision !== previousNativeRevision || !installFailureRef.current) {
           installErrorRevisionRef.current += 1;
         }

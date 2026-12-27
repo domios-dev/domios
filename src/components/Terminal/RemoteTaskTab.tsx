@@ -3,9 +3,10 @@ import type {RemoteTaskCapability} from "../../../packages/plugin-sdk/src/remote
 import {InlineErrorNotice} from "../shared/ErrorNotice";
 import {Button} from "../shared/Button";
 import {remoteTaskCall, useRemoteTask, type RemoteTaskCall} from "./useRemoteTask";
+import { t } from "../../i18n";
 
 export function RemoteTaskUnavailable() {
-  const reason = "This action is only available on the owning machine.";
+  const reason = t("This action is only available on the owning machine.");
   return <section aria-label="Remote task" className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-4">
     <div className="flex gap-2">
       <Button variant="ghost" className="opacity-50" aria-disabled="true" title={reason} aria-description={reason}>Run remote task</Button>
@@ -25,7 +26,7 @@ export function RemoteTaskTab({tabId, pluginId, sessionId, capability, call: inj
   const uncertain = binding !== null && binding.phase !== "bound";
   const snapshot = binding?.snapshot;
   return <section aria-label="Remote task" className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-4">
-    <div role="status" aria-live="polite">{busy ? "Loading remote task…" : uncertain ? "Creation unconfirmed" : snapshot?.status ?? "New remote task"}</div>
+    <div role="status" aria-live="polite">{busy ? t("Loading remote task…") : uncertain ? t("Creation unconfirmed") : snapshot?.status ?? t("New remote task")}</div>
     {readUnavailable && !binding && <p role="status">Remote task details are unavailable. Refresh before running this task.</p>}
     {capability.availability.status === "unavailable" && <p>{capability.availability.reason}</p>}
     {error != null && <InlineErrorNotice error={error} operation="reading the remote task" />}

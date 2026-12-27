@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useId, useMemo, useState } from "react";
+import { t } from "../../../i18n";
 import { BusyState } from "../../shared/BusyState";
 import { BoardPanel, BoardPanelSection } from "./BoardPanel";
 import { RefLabel, RefText, type BoardRefs } from "./BoardRefText";
@@ -98,10 +99,10 @@ function LogRow({ event, expanded, refs, onToggle }: LogRowProps) {
             className="mc-board-log-more"
             aria-expanded={open}
             aria-controls={bodyId}
-            aria-label={open ? EVENT_REVEAL_HIDE_LABEL : EVENT_REVEAL_SHOW_LABEL}
+            aria-label={t(open ? EVENT_REVEAL_HIDE_LABEL : EVENT_REVEAL_SHOW_LABEL)}
             onClick={() => onToggle(event.key)}
           >
-            {open ? "Hide" : "Show full"}
+            {open ? t("Hide") : t("Show full")}
           </button>
         )}
       </span>
@@ -138,7 +139,7 @@ export function BoardEventLog({ log, milestoneKinds, refs = NO_REFS, pager, now,
   }, []);
 
   return (
-    <BoardPanel testId="mc-board-event-log" title="What happened" meta={entries?.length === 0 ? undefined : source.caption}>
+    <BoardPanel testId="mc-board-event-log" title={t("What happened")} meta={entries?.length === 0 ? undefined : source.caption}>
       <BoardPanelSection>
         {entries === null && source.error ? <div role="alert">{source.error}<button type="button" onClick={() => source.load?.(index)}>Retry event page</button></div> : entries === null ? (
           <p className="mc-board-note">

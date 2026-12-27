@@ -12,6 +12,7 @@ import { BusyState } from "../shared/BusyState";
 import { CredentialOwnerRecovery } from "./CredentialOwnerRecovery";
 import { openNeighborPage } from "../Neighbors/neighborFocus";
 import { RecoveryNotice, type RecoveryAction } from "./recovery/RecoveryNotice";
+import { t } from "../../i18n";
 
 function runtimeSignedIn(state: AgentRuntimeState): boolean {
   return state.auth === "signedIn" || (state.auth !== "signedOut" && state.authentication?.state === "authenticated");
@@ -92,10 +93,10 @@ function RuntimeAuthenticatedAuthorityCard({ tabId, providerId, state, isGeneral
   const choices = change || !authority ? []
     : authority.billingConfirmationRequired
       ? [(authority.signInBillingMode ?? "subscription") === "subscription"
-        ? { id: "subscription", label: "Use subscription" } : { id: "account", label: "Use my sign-in" },
-      { id: "console", label: "Use API key" }]
+        ? { id: "subscription", label: t("Use subscription") } : { id: "account", label: t("Use my sign-in") },
+      { id: "console", label: t("Use API key") }]
       : changedTo
-        ? [{ id: changedTo === "api" ? "console" : changedTo, label: `Use ${mode}` }]
+        ? [{ id: changedTo === "api" ? "console" : changedTo, label: t("Use {mode}", { mode: mode ?? "" }) }]
         : [];
   const decision = Boolean(change) || choices.length > 0;
   const conciergeSubscription = isConcierge && !decision && authority?.billingMode === "subscription";
@@ -121,13 +122,13 @@ function RuntimeAuthenticatedAuthorityCard({ tabId, providerId, state, isGeneral
       mode && !authority?.billingConfirmationRequired ? `Paid with: ${mode}` : null,
     ].filter(Boolean).join(" · ") : "";
     const fallbackSecondary: RecoveryAction | undefined = canOpenAccountSettings
-      ? { label: "Account settings", disabled: busy, run: openAccountSettings }
-      : canRecheck ? { label: busy ? "Checking…" : "Check again", disabled: busy, run: recheck } : undefined;
+      ? { label: t("Account settings"), disabled: busy, run: openAccountSettings }
+      : canRecheck ? { label: busy ? t("Checking…") : t("Check again"), disabled: busy, run: recheck } : undefined;
     let dockPrimary: RecoveryAction | undefined;
     let dockSecondary: RecoveryAction | undefined;
     if (change) {
       dockPrimary = !remote
-        ? { label: `Continue with ${change.to}`, loading: busy, run: () => { void operate({ action: "accept_account", account: change.id, ownerConfirmed: true }); } }
+        ? { label: t("Continue with {to}", { to: change.to }), loading: busy, run: () => { void operate({ action: "accept_account", account: change.id, ownerConfirmed: true }); } }
         : undefined;
       dockSecondary = fallbackSecondary;
     } else if (choices.length >= 2) {
@@ -137,18 +138,18 @@ function RuntimeAuthenticatedAuthorityCard({ tabId, providerId, state, isGeneral
       dockPrimary = { label: choices[0].label, loading: busy, run: () => { void operate({ action: "confirm_billing", account: choices[0].id, ownerConfirmed: true }); } };
       dockSecondary = fallbackSecondary;
     } else if (conciergeSubscription) {
-      dockPrimary = !remote ? { label: "Change agent", disabled: busy, run: openConciergeAgent } : undefined;
+      dockPrimary = !remote ? { label: t("Change agent"), disabled: busy, run: openConciergeAgent } : undefined;
       dockSecondary = fallbackSecondary;
     } else if (canOpenAccountSettings) {
-      dockPrimary = { label: "Account settings", disabled: busy, run: openAccountSettings };
+      dockPrimary = { label: t("Account settings"), disabled: busy, run: openAccountSettings };
       dockSecondary = !remote && isGeneralAgent
-        ? { label: "Agent settings", disabled: busy, run: () => openPanel("settings:agents") }
-        : canRecheck ? { label: busy ? "Checking…" : "Check again", disabled: busy, run: recheck } : undefined;
+        ? { label: t("Agent settings"), disabled: busy, run: () => openPanel("settings:agents") }
+        : canRecheck ? { label: busy ? t("Checking…") : t("Check again"), disabled: busy, run: recheck } : undefined;
     } else if (!remote && isGeneralAgent) {
-      dockPrimary = { label: "Agent settings", disabled: busy, run: () => openPanel("settings:agents") };
-      dockSecondary = canRecheck ? { label: busy ? "Checking…" : "Check again", disabled: busy, run: recheck } : undefined;
+      dockPrimary = { label: t("Agent settings"), disabled: busy, run: () => openPanel("settings:agents") };
+      dockSecondary = canRecheck ? { label: busy ? t("Checking…") : t("Check again"), disabled: busy, run: recheck } : undefined;
     } else if (canRecheck) {
-      dockPrimary = { label: busy ? "Checking…" : "Check again", loading: busy, run: recheck };
+      dockPrimary = { label: busy ? t("Checking…") : t("Check again"), loading: busy, run: recheck };
     }
     return (
       <RecoveryNotice
@@ -172,23 +173,23 @@ function RuntimeAuthenticatedAuthorityCard({ tabId, providerId, state, isGeneral
   return (
     <section
       role="status"
-      aria-label={`${provider} account`}
+      aria-label={t("{provider} account", { provider })}
       className="mx-auto mb-2 flex w-full max-w-4xl flex-col gap-1.5 rounded-xl border border-[var(--ct-border)] bg-[color-mix(in_srgb,var(--ct-surface)_70%,transparent)] px-4 py-3 text-[12px] text-[var(--ct-muted-fg)]"
     >
       <div className="font-semibold text-[var(--ct-fg)]">{summary.title}</div>
       <p className="m-0 text-[var(--ct-fg)]">{summary.detail}</p>
       {!change && (authority?.accountLabel || profile || mode) && (
         <div className="flex flex-wrap gap-x-3 gap-y-1">
-          {authority?.accountLabel && <span>Account: {authority.accountLabel}</span>}
-          {authority?.organization && <span>Organization: {authority.organization}</span>}
-          {profile && <span>Profile: {profile}</span>}
-          {mode && !authority?.billingConfirmationRequired && <span>Paid with: {mode}</span>}
+          {authority?.accountLabel && <span>{t("Account: {account}", { account: authority.accountLabel })}</span>}
+          {authority?.organization && <span>{t("Organization: {organization}", { organization: authority.organization })}</span>}
+          {profile && <span>{t("Profile: {profile}", { profile })}</span>}
+          {mode && !authority?.billingConfirmationRequired && <span>{t("Paid with: {mode}", { mode })}</span>}
         </div>
       )}
       <div className="mt-1 flex flex-wrap items-center gap-2">
         {change && !remote && <button type="button" className={primary} disabled={busy}
           onClick={() => { void operate({ action: "accept_account", account: change.id, ownerConfirmed: true }); }}>
-          Continue with {change.to}
+          {t("Continue with {account}", { account: change.to })}
         </button>}
         {choices.map(choice => <button key={choice.id} type="button" className={primary} disabled={busy}
           onClick={() => { void operate({ action: "confirm_billing", account: choice.id, ownerConfirmed: true }); }}>
@@ -200,7 +201,7 @@ function RuntimeAuthenticatedAuthorityCard({ tabId, providerId, state, isGeneral
           onClick={openAccountSettings}>Account settings</button>}
         {!remote && isGeneralAgent && !decision && !conciergeSubscription && <button type="button" className={method} disabled={busy}
           onClick={() => openPanel("settings:agents")}>Agent settings</button>}
-        {canRecheck && <button type="button" className={method} disabled={busy} onClick={recheck}>{busy ? "Checking…" : "Check again"}</button>}
+        {canRecheck && <button type="button" className={method} disabled={busy} onClick={recheck}>{busy ? t("Checking…") : t("Check again")}</button>}
       </div>
       {error && <div className="w-full text-left">
         <InlineErrorNotice error={error} operation={decision ? "choosing the account" : "checking the account"} blocking />
@@ -235,12 +236,12 @@ function RuntimeLoginContext({ tabId, state, iconSvg, onCheck, providerId, varia
     : pending ? "pending"
     : login?.status === "failed" || activeCodeStatus === "failed" || error ? "failed"
     : null;
-  const statusLabel = cardStatus === "completed" ? "Completed"
-    : cardStatus === "uncertain" ? "Uncertain"
-    : cardStatus === "accepted" ? "Accepted"
-    : cardStatus === "submitted" ? "Submitted"
-    : cardStatus === "pending" ? "Pending"
-    : cardStatus === "failed" ? "Failed"
+  const statusLabel = cardStatus === "completed" ? t("Completed")
+    : cardStatus === "uncertain" ? t("Uncertain")
+    : cardStatus === "accepted" ? t("Accepted")
+    : cardStatus === "submitted" ? t("Submitted")
+    : cardStatus === "pending" ? t("Pending")
+    : cardStatus === "failed" ? t("Failed")
     : null;
   const provider = state.loginProviderName ?? state.agentName ?? "the agent";
   const methods = state.loginMethods ?? [];
@@ -266,12 +267,13 @@ function RuntimeLoginContext({ tabId, state, iconSvg, onCheck, providerId, varia
     event.preventDefault();
     void nativeBridge.openUrl(url);
   };
-  const title = customTitle ?? (pending ? login.userCode ? "Enter this code to sign in" : "Finish signing in in your browser" : `Sign in to ${provider}`);
-  const hint = customHint ?? (pending ? login.instructions ?? (login.userCode ? "Open the sign-in page and enter the code. This tab continues on its own."
-    : "This tab continues on its own once you are signed in."
+  const title = customTitle ?? (pending ? login.userCode ? t("Enter this code to sign in") : t("Finish signing in in your browser") : t("Sign in to {provider}", { provider }));
+  const hint = customHint ?? (pending ? login.instructions ?? (login.userCode ? t("Open the sign-in page and enter the code. This tab continues on its own.")
+    : t("This tab continues on its own once you are signed in.")
     )
-    : state.requiredSecrets?.length ? `Add ${state.requiredSecrets.join(", ")} in Settings › Secrets, then check again.`
-    : "Choose how to sign in. The conversation starts once you are signed in.");
+    : state.requiredSecrets?.length ? t("Add {join} in Settings › Secrets, then check again.", { join: state.requiredSecrets.join(", ") })
+    : t("Choose how to sign in. The conversation starts once you are signed in."));
+  // i18n-ignore: helper tab title and description sent to daemon/agent
   const askGeneral = () => helper.launch(() => spawnAiHelper({ title: "SignIn", description: `Sign in to ${provider}`,
     task: withAiHelperContext(`Help me sign in to ${provider} for a Domios agent tab that is waiting for it. Check what it needs, guide me through it here, then confirm the tab can start. Reply in my language.`) }));
 
@@ -280,9 +282,9 @@ function RuntimeLoginContext({ tabId, state, iconSvg, onCheck, providerId, varia
       {/* In the dock the sign-in page is already its one filled button; the row does not repeat it. */}
       {login.url && variant !== "dock" && <a href={login.url} target="_blank" rel="noopener noreferrer" aria-label="Open sign-in page"
         className={primary} onClick={openLink(login.url)}>Open sign-in page</a>}
-      {!login.url && <BusyState inline label="Waiting for sign-in" className="px-1 text-[13px] text-[var(--ct-muted-fg)]" />}
+      {!login.url && <BusyState inline label={t("Waiting for sign-in")} className="px-1 text-[13px] text-[var(--ct-muted-fg)]" />}
       {login.url && <button className={method} type="button" disabled={busy || sentLogin === login.loginId}
-        onClick={() => { void operate({ action: "notify" }).then(sent => { if (sent) setSentLogin(login.loginId); }); }}>{sentLogin === login.loginId ? "Notification requested" : "Send to my phone"}</button>}
+        onClick={() => { void operate({ action: "notify" }).then(sent => { if (sent) setSentLogin(login.loginId); }); }}>{sentLogin === login.loginId ? t("Notification requested") : t("Send to my phone")}</button>}
       <button className={quiet} type="button" disabled={!login.loginId} onClick={() => { if(onCancel)onCancel();else void operate({ action: "cancel" }); }}>Cancel</button>
     </> : !credentialRecovery && <>
       {login?.loginId && login.error && <button className={quiet} type="button" disabled={busy} onClick={() => { void operate({action:"cancel"}); }}>Cancel expired sign-in</button>}
@@ -317,10 +319,10 @@ function RuntimeLoginContext({ tabId, state, iconSvg, onCheck, providerId, varia
     : !declared && methods.includes("browser") ? { method: "browser" as const }
     : !declared && methods.includes("device") ? { method: "device" as const } : null;
   const primaryAction: RecoveryAction | undefined = pending
-    ? login.url ? { label: "Open sign-in page", run: () => { void nativeBridge.openUrl(login.url!); } } : undefined
-    : start && !customActions && !keyEntry ? { label: "Sign in", loading: busy, run: () => { void operate(start); } } : undefined;
+    ? login.url ? { label: t("Open sign-in page"), run: () => { void nativeBridge.openUrl(login.url!); } } : undefined
+    : start && !customActions && !keyEntry ? { label: t("Sign in"), loading: busy, run: () => { void operate(start); } } : undefined;
 
-  const card = <section role="group" aria-label={`Sign in to ${provider}`} data-variant={variant}
+  const card = <section role="group" aria-label={t("Sign in to {provider}", { provider })} data-variant={variant}
     className={center
       ? "pointer-events-auto mx-auto flex w-full max-w-[26rem] flex-col items-center gap-3 rounded-2xl border border-[var(--ct-border)] bg-[color-mix(in_srgb,var(--ct-surface)_70%,transparent)] px-6 py-7 text-center"
       : dock ? "flex w-full flex-col gap-2.5"
@@ -332,7 +334,7 @@ function RuntimeLoginContext({ tabId, state, iconSvg, onCheck, providerId, varia
       <div className="min-w-0">
         <h3 className={`m-0 font-semibold text-[var(--ct-fg)] ${center ? "text-[15px]" : "text-[13px]"}`}>{title}</h3>
         <p className={`m-0 text-[var(--ct-muted-fg)] ${center ? "mt-1 text-[13px]" : "text-[12px]"}`}
-          {...(!pending && state.requiredSecrets?.length ? { role: "status", "aria-label": "Required credentials" } : {})}>{hint}</p>
+          {...(!pending && state.requiredSecrets?.length ? { role: "status", "aria-label": t("Required credentials") } : {})}>{hint}</p>
       </div>
     </div>}
 
@@ -340,7 +342,7 @@ function RuntimeLoginContext({ tabId, state, iconSvg, onCheck, providerId, varia
       <output aria-label="Device code" className="select-all rounded-lg border border-[var(--ct-border)] bg-[var(--ct-bg)] px-3 py-1.5 font-mono text-xl font-semibold tracking-[0.18em] text-[var(--ct-fg)]">{login.userCode}</output>
       <button type="button" className={quiet} aria-label="Copy device code"
         onClick={() => { void navigator.clipboard.writeText(login.userCode!); setCopied(true); }}>
-        {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}{copied ? "Copied" : "Copy"}
+        {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}{copied ? t("Copied") : t("Copy")}
       </button>
     </div>}
 
@@ -372,7 +374,7 @@ function RuntimeLoginContext({ tabId, state, iconSvg, onCheck, providerId, varia
 
     {/* A plain "Pending" repeats the title and its waiting dot, so it stays for assistive technology only. */}
     {statusLabel && <output aria-label="Sign-in status" data-login-status={cardStatus} className={cardStatus === "pending" ? "sr-only" : "text-[12px] text-[var(--ct-muted-fg)]"}>
-      {statusLabel}{uncertainReason ? `: ${uncertainReason}` : activeCodeStatus === "accepted" ? " — finishing verification…" : activeCodeStatus === "submitted" ? " — delivering code…" : ""}
+      {statusLabel}{uncertainReason ? `: ${uncertainReason}` : activeCodeStatus === "accepted" ? ` — ${t("finishing verification…")}` : activeCodeStatus === "submitted" ? ` — ${t("delivering code…")}` : ""}
     </output>}
 
     {failure && <div className="w-full text-left"><InlineErrorNotice error={failure} operation="signing in" blocking /></div>}
@@ -381,7 +383,7 @@ function RuntimeLoginContext({ tabId, state, iconSvg, onCheck, providerId, varia
 
     {!pending && !credentialRecovery && <div className={`flex flex-wrap items-center gap-1 ${center ? "justify-center" : ""}`}>
       {onCheck && <button className={quiet} type="button" disabled={busy} onClick={state.loginChoices?.length ? () => { void operate({ action: "check" }); } : onCheck}>I already signed in</button>}
-      <button className={quiet} type="button" disabled={helper.launching} onClick={askGeneral}>{helper.launching ? "Opening…" : "Ask the General agent"}</button>
+      <button className={quiet} type="button" disabled={helper.launching} onClick={askGeneral}>{helper.launching ? t("Opening…") : t("Ask the General agent")}</button>
     </div>}
   </section>;
   if (!dock) return card;

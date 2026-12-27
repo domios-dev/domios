@@ -3,6 +3,7 @@ import { ArrowUp } from "lucide-react";
 import { sendTrackedChatMessage } from "../Terminal/chatSendStatus";
 import { AnchoredPopover } from "./AnchoredPopover";
 import { BusyState } from "./BusyState";
+import { t } from "../../i18n";
 
 export interface SelectionAskOwner {
   tabId: string;
@@ -120,20 +121,24 @@ export function SelectionAsk({ subject, owner, onJump, children, className }: {
       {owner && anchor && point && (
         <AnchoredPopover open anchor={point} gap={0}>
         {open ? (
-          <div ref={popRef} role="dialog" aria-label={`Ask ${owner.name}`} className="ct-menu ct-sel-ask__pop" style={{ width: POPOVER_WIDTH }}>
+          <div ref={popRef} role="dialog" aria-label={t("Ask {name}", { name: owner.name })} className="ct-menu ct-sel-ask__pop" style={{ width: POPOVER_WIDTH }}>
             <blockquote className="ct-sel-ask__quote">{anchor.quote}</blockquote>
             <div className="ct-sel-ask__field">
-              <textarea autoFocus rows={2} value={question} placeholder={`Ask ${owner.name} about this…`} aria-label={`Question for ${owner.name}`} onChange={(e) => setQuestion(e.target.value)} onKeyDown={onKey} />
-              <button type="button" className="ct-sel-ask__send" aria-label={`Send to ${owner.name}`} disabled={!question.trim() || sending} onClick={() => void send()}>
-                {sending ? <BusyState inline hideLabel label="Sending" phase="work" dotSize="micro" /> : <ArrowUp size={14} aria-hidden="true" />}
+              <textarea autoFocus rows={2} value={question} placeholder={t("Ask {name} about this…", { name: owner.name })} aria-label={t("Question for {name}", { name: owner.name })} onChange={(e) => setQuestion(e.target.value)} onKeyDown={onKey} />
+              <button type="button" className="ct-sel-ask__send" aria-label={t("Send to {name}", { name: owner.name })} disabled={!question.trim() || sending} onClick={() => void send()}>
+                {sending ? <BusyState inline hideLabel label={t("Sending")} phase="work" dotSize="micro" /> : <ArrowUp size={14} aria-hidden="true" />}
               </button>
             </div>
-            <p className="ct-sel-ask__hint">{failed ? `${owner.name} is not reachable right now.` : `Sends to ${owner.name} and opens the chat`}</p>
+            <p className="ct-sel-ask__hint">
+              {failed
+                ? t("{name} is not reachable right now.", { name: owner.name })
+                : t("Sends to {name} and opens the chat", { name: owner.name })}
+            </p>
           </div>
         ) : (
-          <button type="button" className="ct-sel-ask" onMouseDown={(e) => e.preventDefault()} onClick={() => setOpen(true)} aria-label={`Ask ${owner.name} about the selection`}>
+          <button type="button" className="ct-sel-ask" onMouseDown={(e) => e.preventDefault()} onClick={() => setOpen(true)} aria-label={t("Ask {name} about the selection", { name: owner.name })}>
             <span className="ct-sel-ask__dot" aria-hidden="true" />
-            <span className="ct-sel-ask__label">Ask {owner.name}</span>
+            <span className="ct-sel-ask__label">{t("Ask {name}", { name: owner.name })}</span>
           </button>
         )}
         </AnchoredPopover>
