@@ -145,7 +145,7 @@ export function AnalyticsNote() {
     window.dispatchEvent(new CustomEvent("codeterm:open-panel", { detail: { panel: "settings:general" } }));
   };
   const [before, after = ""] = t("Product analytics is on. Turn off in {settings}.").split("{settings}");
-  return <p className="inline-flex items-center gap-1.5 text-[11px] text-[color-mix(in_srgb,var(--ct-muted-fg)_70%,transparent)]"><ChartColumn size={12} aria-hidden="true" /><span>{before}<a className="underline" href="#settings/general" onClick={openSettings}>{t("Settings", undefined, "analytics-note-link")}</a>{after}</span></p>;
+  return <p className="inline-flex items-center gap-1.5 text-[13px] leading-[18px] text-[var(--ct-muted-fg)]"><ChartColumn size={12} aria-hidden="true" /><span>{before}<a className="underline" href="#settings/general" onClick={openSettings}>{t("Settings", undefined, "analytics-note-link")}</a>{after}</span></p>;
 }
 
 /** A failed first start or install: the reason, any missing prerequisite and the manual command, framed as one

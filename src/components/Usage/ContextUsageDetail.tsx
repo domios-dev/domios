@@ -1,8 +1,9 @@
 import { ArrowRight } from "lucide-react";
 import type { Ref } from "react";
 import { formatRelative } from "./format";
+import { UsageDetailsDisclosure } from "./UsageDetailsDisclosure";
 import { UsageGauge } from "./UsageGauge";
-import { formatCompactTokens, formatCostMicros, formatTokensPerSecond, type ContextTokenDetails, type ContextUsage, type SessionUsageSummary } from "./contextUsage";
+import { contextObservationLabel, formatCompactTokens, formatCostMicros, formatTokensPerSecond, type ContextTokenDetails, type ContextUsage, type SessionUsageSummary } from "./contextUsage";
 import { t } from "../../i18n";
 
 interface BreakdownRow {
@@ -21,7 +22,7 @@ function breakdownRows(details: ContextTokenDetails): BreakdownRow[] {
   return rows;
 }
 
-function SessionUsageSection({ session }: { session: SessionUsageSummary }) {
+export function SessionUsageSection({ session }: { session: SessionUsageSummary }) {
   if (session.tokens == null && session.costMicros == null && session.tokensPerSecond == null) return null;
   const breakdown = session.details ? breakdownRows(session.details) : null;
   const isApiEquivalent = session.costKind === "api_equivalent";
@@ -68,7 +69,7 @@ function SessionUsageSection({ session }: { session: SessionUsageSummary }) {
   );
 }
 
-export function ContextUsageSection({ usage, now }: { usage: ContextUsage; now: number }) {
+export function ContextUsageSection({ usage, now, includeSession = true }: { usage: ContextUsage; now: number; includeSession?: boolean }) {
   return (
     <div className="ct-usage-context-section">
       <section aria-label="Chat context">
@@ -77,14 +78,17 @@ export function ContextUsageSection({ usage, now }: { usage: ContextUsage; now: 
           variant="session"
           pct={usage.windowPercent ?? usage.usedPercent}
           thresholdPct={usage.compactionMarkPercent}
-          valueText={usage.detailValue}
+          valueText={usage.kind === "unknown" ? t("No data") : usage.detailValue}
+          valueNote={contextObservationLabel(usage)}
           resetsAt={null}
           state={usage.state}
           now={now}
           note={usage.detailNote}
         />
       </section>
-      <SessionUsageSection session={usage.session} />
+      {includeSession && (usage.session.tokens != null || usage.session.costMicros != null || usage.session.tokensPerSecond != null) && <UsageDetailsDisclosure>
+        <SessionUsageSection session={usage.session} />
+      </UsageDetailsDisclosure>}
     </div>
   );
 }
@@ -93,19 +97,20 @@ export function ContextUsageDetail({ title, usage, capturedAt, now, reason, clos
   title: string; usage: ContextUsage; capturedAt: number | null; now: number; reason?: string;
   closeButton?: Ref<HTMLButtonElement>; onClose: () => void; onOpenHistory?: () => void;
 }) {
+  const readingAt = usage.lastKnown ? usage.capturedAt ?? null : usage.capturedAt ?? capturedAt;
+  const reading = !usage.lastKnown && readingAt !== null && now - readingAt > 20 * 60 * 1000
+    ? { ...usage, lastKnown: true, capturedAt: readingAt } : usage;
   return (
     <div className="ct-usage-popover" role="dialog" aria-label="usage details">
       <div className="head"><span className="title">{title}</span></div>
-      <ContextUsageSection usage={usage} now={now} />
+      <ContextUsageSection usage={reading} now={now} />
       {reason && <p className="ct-usage-detail ct-usage-detail--note">{reason}</p>}
       <div className="ct-usage-foot">
-        <span className="live">
-          {!usage.lastKnown && <span className="pulse ct-live-pulse" />}
-          <span>{usage.lastKnown
-            ? usage.capturedAt ? t("Last known at {time}", { time: new Date(usage.capturedAt).toLocaleString() }) : usage.label
-            : capturedAt ? t("last updated {time}", { time: formatRelative(now, capturedAt) }) : t("reported by the agent")}</span>
-        </span>
-        {onOpenHistory ? <button type="button" className="link" onClick={onOpenHistory}><span>Full view</span><ArrowRight size={11} /></button>
+        {!reading.lastKnown && <span className="live">
+          <span aria-hidden="true" className="ct-usage-reading-dot" />
+          <span>{readingAt ? t("last updated {time}", { time: formatRelative(now, readingAt) }) : t("reported by the agent")}</span>
+        </span>}
+        {onOpenHistory ? <button type="button" className="link" onClick={onOpenHistory}><span>History</span><ArrowRight size={11} /></button>
           : <button ref={closeButton} type="button" className="link" onClick={onClose}>Close</button>}
       </div>
     </div>

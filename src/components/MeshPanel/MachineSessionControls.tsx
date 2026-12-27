@@ -44,7 +44,7 @@ export function MachineSessionControls({ name, busy, online = false, onSignOut, 
       setActing(false);
     }
   };
-  if (confirm) return <div role="group" aria-label={confirm === "remove" ? t("Remove {name}", { name }) : t("Sign out {name}", { name })} className="flex flex-col gap-2 px-3.5 py-2.5">
+  if (confirm) return <div role="group" aria-label={confirm === "remove" ? t("Remove {name}", { name }) : t("Sign out {name}", { name })} className="col-span-full flex min-w-0 flex-col gap-2 py-2.5">
     <p className={UI_TEXT.meta}>{confirm === "remove"
       ? (online ? t("Remove {name} from mesh? It will be signed out first.", { name }) : t("Remove {name} from mesh?", { name }))
       : t("Sign out {name}? It will need to sign in again to use your account.", { name })}</p>
@@ -63,7 +63,7 @@ export function MachineSessionControls({ name, busy, online = false, onSignOut, 
     trigger={<button ref={anchor} type="button" disabled={disabled} aria-label={t("More for {name}", { name })} className="flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded text-[18px] text-[var(--ct-muted-fg)] hover:bg-[var(--ct-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ct-accent)]">⋯</button>}
     items={[
       ...(identityPeer !== undefined ? [{ label: t("Change icon"), onClick: () => setEditingIdentity("appearance") }] : []),
-      ...(sameNameOthers ? [{ label: t("Rename…"), description: sameMachineNameDescription(sameNameOthers),
+      ...((rename || sameNameOthers) ? [{ label: t("Rename…"), description: sameNameOthers ? sameMachineNameDescription(sameNameOthers) : undefined,
         disabled: !rename, onClick: () => setEditingIdentity("name") }] : []),
       ...(onSignOut ? [{ label: t("Sign out this machine"), onClick: () => setConfirm("sign_out") }] : []),
       ...(onRemove ? [{ label: t("Remove from mesh"), danger: true, onClick: () => setConfirm("remove") }] : []),

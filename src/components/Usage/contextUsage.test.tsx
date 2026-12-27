@@ -8,7 +8,7 @@ import { UnavailableLimitsBubble } from "./ProfileLimitsBubble";
 import { UsageBubble } from "./UsageBubble";
 import { sessionProjectionMarkers, weeklyProjectionMarkers } from "./UsageDetail";
 import { UsageGauge } from "./UsageGauge";
-import { contextUsage, hasQuota, summarizeSessionTokens } from "./contextUsage";
+import { contextObservationLabel, contextUsage, hasQuota, summarizeSessionTokens } from "./contextUsage";
 
 const bridge = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn() }));
 vi.mock("../../lib/bridge", async (original) => ({ ...(await original<typeof import("../../lib/bridge")>()), invoke: bridge.invoke, listen: bridge.listen }));
@@ -26,12 +26,13 @@ describe("the shared context projection model", () => {
     expect(saved.capturedAt).toBe(1_798_000_000_000);
     expect(saved.chipText).toContain("last known");
     expect(saved.ariaLabel).toContain("last known");
-    expect(saved.detailNote).toContain("Last known at");
+    expect(contextObservationLabel(saved)).toContain("Last known at");
     const undated = contextUsage({ ...raw, observation: { last_known: true, captured_at_ms: 0 } }, null)!;
     expect(undated.lastKnown).toBe(true);
     expect(undated.capturedAt).toBeNull();
     expect(undated.chipText).toContain("last known");
     expect(undated.detailNote).not.toContain("Last known at");
+    expect(contextObservationLabel(undated)).toBe("Last known");
     expect(fresh.lastKnown).toBeUndefined();
     expect(fresh.chipText).not.toContain("last known");
     expect(fresh.usedPercent).toBe(saved.usedPercent);
@@ -256,6 +257,20 @@ async function mount(context: unknown, snapshot: UsageSnapshot | null = null) {
 }
 
 describe("the usage bubble for a harness without quota", () => {
+  it.each([0, 1_798_000_000_000])("keeps one last-known reading beside the percentage outside Details (age %s)", async (at) => {
+    await mount({ ...fill, cost_usd: 0.42, observation: { last_known: true, captured_at_ms: at } });
+    const bubble = host.querySelector<HTMLButtonElement>('[data-testid="usage-context-bubble"] button')!;
+    await act(async () => bubble.click());
+    const popover = document.body.querySelector('[role="dialog"][aria-label="usage details"]')!;
+    expect(popover.textContent?.match(/last known/gi)).toHaveLength(1);
+    const details = popover.querySelector("details")!;
+    expect(details).not.toBeNull();
+    expect(details.open).toBe(false);
+    expect(details.textContent?.toLowerCase()).not.toContain("last known");
+    expect(popover.textContent).not.toContain("Data is out of date");
+    expect(popover.textContent).not.toContain("reported by the agent");
+    expect(popover.textContent).toContain(at ? "Last known at" : "Last known");
+  });
   it("opens the reported compaction usage while the full window is unknown", async () => {
     await mount({ used_tokens: 45_500, window_tokens: 0, compaction_threshold_tokens: 650_000 });
     const bubble = host.querySelector<HTMLButtonElement>('[data-testid="usage-context-bubble"] button')!;
@@ -283,6 +298,11 @@ describe("the usage bubble for a harness without quota", () => {
     expect(popover.textContent).toContain("84K of 200K used · 116K left");
     const sessionSection = popover.querySelector('section[aria-label="Session usage"]')!;
     expect(sessionSection).not.toBeNull();
+    const disclosure = sessionSection.closest("details")!;
+    expect(disclosure.open).toBe(false);
+    expect(disclosure.querySelector("summary")?.textContent).toBe("Details");
+    await act(async () => disclosure.querySelector("summary")!.click());
+    expect(disclosure.open).toBe(true);
     expect(sessionSection.textContent).toContain("Session cost$0.42");
     expect(sessionSection.textContent).not.toContain("Session tokens");
   });
@@ -433,6 +453,8 @@ describe("the usage bubble for a harness without quota", () => {
     await act(async () => bubble.click());
     const dialog = document.body.querySelector('[role="dialog"][aria-label="usage details"]')!;
     expect(dialog.textContent).toContain("Limit unknown");
+    expect(dialog.querySelector('[aria-label="Chat context"]')?.textContent).toContain("No data");
+    expect(dialog.querySelector('[aria-label="Chat context"] .bar-wrap')).toBeNull();
     const sessionSection = dialog.querySelector('section[aria-label="Session usage"]')!;
     expect(sessionSection.textContent).toContain("Session tokens313");
     const breakdown = sessionSection.querySelector('[aria-label="Token breakdown"]');
@@ -525,7 +547,7 @@ it("keeps context remaining, reported session and weekly values in one trigger a
   expect(details.textContent).toContain("84K of 200K used · 116K left");
   expect(details.textContent).toContain("Session");
   expect(details.textContent).toContain("Weekly");
-  expect(details.textContent).toContain("Full view");
+  expect(details.textContent).toContain("History");
   expect(bridge.invoke.mock.calls.some(([command]) => command === "usage_history")).toBe(true);
 });
 

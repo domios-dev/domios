@@ -32,6 +32,7 @@ interface UsageGaugeProps {
   note?: string;
   /** Overrides the right-aligned primary value text (defaults to rounded percentage or "—"). */
   valueText?: string;
+  valueNote?: string;
   pct: number | null;
   /** Optional vertical tick mark on the gauge bar (0..100%), e.g. compaction point within a larger window. */
   thresholdPct?: number | null;
@@ -54,14 +55,17 @@ export function UsageGauge({
   showIntroHint = false,
   note,
   valueText,
+  valueNote,
 }: UsageGaugeProps) {
   const width = pct == null ? 0 : Math.max(0, Math.min(100, pct));
   const projectionLabels = markers.some((marker) => marker.posPct <= 100) || (showIntroHint && markers.length > 0);
   return (
     <div className={`ct-usage-gauge ${variant} ${state}`}>
       <span className="label">{label}</span>
-      <span className="pct">{valueText ?? (pct == null ? "—" : `${Math.round(pct)}%`)}</span>
-      <div className="bar-wrap" data-projection-labels={projectionLabels || undefined}>
+      <span className="pct">{valueText ?? (pct == null ? t("No data") : `${Math.round(pct)}%`)}
+        {valueNote && <small className="ct-usage-value-note">{valueNote}</small>}
+      </span>
+      {pct != null && <div className="bar-wrap" data-projection-labels={projectionLabels || undefined}>
         <div className="bar">
           <div className="fill" style={{ width: `${width}%` }} />
         </div>
@@ -86,7 +90,7 @@ export function UsageGauge({
             />
           ));
         })()}
-      </div>
+      </div>}
       <span className="reset">{note ?? (resetsAt ? formatResetsAt(resetsAt, now) : "—")}</span>
     </div>
   );

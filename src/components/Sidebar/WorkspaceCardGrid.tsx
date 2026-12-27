@@ -14,6 +14,7 @@ import { useSidebarVisible } from "./SidebarDrawer";
 import { SortableContext, SortableRow, WS_PREFIX, rectSortingStrategy } from "./sortable";
 import {
   defaultWorkspaceInitials,
+  workspaceDisplayInitials,
   loadWorkspaceInitials,
   normalizeWorkspaceInitials,
   persistWorkspaceInitials,
@@ -21,6 +22,8 @@ import {
 import { t } from "../../i18n";
 
 interface WorkspaceCardGridProps {
+  displayInitials?: ReadonlyMap<string, string>;
+  onInitialsChange?: (key: string, value: string) => void;
   workspaces: Workspace[];
   selectedWorkspaceId: string | null;
   statuses: Record<string, TabStatus | null>;
@@ -77,7 +80,7 @@ export function mergeVisibleOrder(all: readonly string[], visibleOrdered: readon
   return all.map((id) => (visibleSet.has(id) ? visibleOrdered[next++] : id));
 }
 
-export function WorkspaceCardGrid({ workspaces, selectedWorkspaceId, statuses, workingByWorkspace, sortIds, fullWorkspaceOrder, localWorkspaceIds,
+export function WorkspaceCardGrid({ displayInitials, onInitialsChange, workspaces, selectedWorkspaceId, statuses, workingByWorkspace, sortIds, fullWorkspaceOrder, localWorkspaceIds,
   machinePeerId = null, machineName, machineStatus = "offline", showMachineHeader = false, groupExpanded = true,
   onGroupToggle, touchMode = false, showCreate = true,
   createDisabled = false, createDisabledReason = null, expanded: expandedProp,
@@ -97,6 +100,10 @@ export function WorkspaceCardGrid({ workspaces, selectedWorkspaceId, statuses, w
     ? cleanMachineName(machineName, machinePeerId) ?? t("Machine")
     : cleanMachineName(machineName) ?? localInstanceLabel();
   const status = machinePeerId ? machineStatus : "online";
+  const initials = displayInitials ?? workspaceDisplayInitials(workspaces, Object.fromEntries(workspaces.flatMap(workspace => {
+    const value = customInitials[localWorkspaceIds?.get(workspace.id) ?? workspace.id];
+    return value ? [[workspace.id, value]] : [];
+  })));
   const allIds = workspaces.map((workspace) => workspace.id);
   const { visible, hidden } = visibleWorkspaceIds(allIds, selectedWorkspaceId, columns, expanded, showCreate);
   const visibleSet = new Set(visible);
@@ -113,15 +120,16 @@ export function WorkspaceCardGrid({ workspaces, selectedWorkspaceId, statuses, w
       ? right
       : Math.max(8, rect.left - EDITOR_WIDTH - 6);
     const top = Math.max(8, Math.min(rect.top, window.innerHeight - EDITOR_HEIGHT - 8));
-    setDraft(customInitials[localWorkspaceIds?.get(workspace.id) ?? workspace.id] ?? defaultWorkspaceInitials(workspace.name));
+    setDraft(displayInitials?.get(workspace.id) ?? customInitials[localWorkspaceIds?.get(workspace.id) ?? workspace.id] ?? defaultWorkspaceInitials(workspace.name));
     setEditorPosition({ left, top });
     setEditingId(workspace.id);
-  }, [customInitials, localWorkspaceIds]);
+  }, [customInitials, localWorkspaceIds, displayInitials]);
 
   const closeEditor = useCallback((save: boolean) => {
     if (save && editingId) {
       const initials = normalizeWorkspaceInitials(draft);
-      if (initials) {
+      if (initials && onInitialsChange) onInitialsChange(editingId, initials);
+      else if (initials) {
         setCustomInitials((current) => {
           const next = { ...current, [localWorkspaceIds?.get(editingId) ?? editingId]: initials };
           persistWorkspaceInitials(next);
@@ -130,7 +138,7 @@ export function WorkspaceCardGrid({ workspaces, selectedWorkspaceId, statuses, w
       }
     }
     setEditingId(null);
-  }, [draft, editingId, localWorkspaceIds]);
+  }, [draft, editingId, localWorkspaceIds, onInitialsChange]);
 
   useEffect(() => {
     if (!editingId) return;
@@ -213,7 +221,7 @@ export function WorkspaceCardGrid({ workspaces, selectedWorkspaceId, statuses, w
                     onDoubleClick={(event) => beginEditing(workspace, event.currentTarget)}
                   >
                     <span className={`sidebar-workspace-card-initials ${lockedDimClass(lock)}`.trim()}>
-                      {customInitials[localWorkspaceIds?.get(workspace.id) ?? workspace.id] ?? defaultWorkspaceInitials(workspace.name)}
+                      {initials.get(workspace.id)}
                     </span>
                   </button>
                   {lock.locked && <LockBadge view={lock} className="sidebar-workspace-card-lock" />}

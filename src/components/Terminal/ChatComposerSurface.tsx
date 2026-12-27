@@ -21,7 +21,7 @@ export function ChatComposerSurface({ view, children, above, providerId, tabId, 
   </div></div>;
   if (lock.locked) return <LockedComposer view={lock} />;
   return composerVisible(view) ? <div data-composer-height-surface className="shrink-0">
-    {providerId && <div className="ct-provider-update-slot"><ProviderUpdateBubble providerId={providerId} callerTabId={tabId} turnInProgress={turnInProgress} singleInstance active={active} /></div>}
+    {providerId && <div className="ct-provider-update-slot"><ProviderUpdateBubble providerId={providerId} callerTabId={tabId} turnInProgress={turnInProgress} singleInstance active={active} offerInHeader /></div>}
     <div role="group" aria-label="Message composer" className="ct-chat-bottom-bar">{above}{children}</div>
   </div> : null;
 }
