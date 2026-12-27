@@ -69,7 +69,6 @@ pub(super) fn send(
         crate::async_runtime::block_on(super::engine::ensure(svc, tab))
             .map_err(|reason| super::transport::before_write(tab, reason).ledger_message())?;
     }
-    crate::delayed_send::runtime_before_admission(svc, observer.as_ref())?;
     let reservation = svc.reserve_user_send(tab, Some(token))?;
     if reservation.wait_existing()? {
         crate::delayed_send::runtime_admitted(svc, observer.as_ref(), &reservation.send_id)?;
@@ -92,6 +91,7 @@ pub(super) fn send(
         &crate::service::messenger::AgentInput::Framed(frame.clone()),
         false,
     )?;
+    crate::delayed_send::runtime_before_admission(svc, observer.as_ref())?;
     let record =
         store.admit_runtime_envelope(&reservation, input, observer.clone(), frame.provenance())?;
     crate::delayed_send::runtime_admitted(svc, observer.as_ref(), &record.send_id)?;
