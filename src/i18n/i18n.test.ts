@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { describeError } from "../lib/describeError";
 import { contextUsage } from "../components/Usage/contextUsage";
 import { scopedUsageLabel, usageLimits } from "../components/Usage/usageDetailsModel";
+import { extraUsageLabel } from "../components/Usage/extraUsageModel";
 import { formatAge, formatDuration, formatSpan, formatUntil } from "../lib/timeLabels";
 import { formatCompact, formatExact } from "../lib/formatCompact";
 import { formatCount } from "../components/Canvas/missionControl/missionControlBoardModel";
@@ -78,6 +79,22 @@ function createManualClock(): { clock: TimeoutClock; advanceBy: (ms: number) => 
 }
 
 describe("i18n runtime, fallback, context, plurals, and lazy loading", () => {
+  it("translates each context limit note and credit summary as complete units", () => {
+    setLocaleRuntime("ru", ruDict);
+    const cases = [
+      [{ used_tokens: 84_000, window_tokens: 200_000 }, "Использовано 84K из 200K · Осталось 116K"],
+      [{ used_tokens: 45_500, window_tokens: 131_072, compaction_threshold_tokens: 114_688 }, "Использовано 45.5K из 131.1K · Сжатие контекста примерно при 114.7K"],
+      [{ used_tokens: 45_500, compaction_threshold_tokens: 114_688 }, "Использовано 45.5K · Сжатие контекста примерно при 114.7K"],
+    ] as const;
+    for (const [context, expected] of cases) {
+      expect(contextUsage(context, null)?.detailNote).toBe(expected);
+    }
+    const extra = { enabled: true, effective_enabled: true, spend_limit_reached: false, used: 1234, limit: 10000, currency: "USD", settings_url: "opaque" };
+    expect(extraUsageLabel(extra)).toBe("Дополнительные средства включены · Использовано $12.34 · Лимит $100.00/мес.");
+    expect(extraUsageLabel({ ...extra, spend_limit_reached: true })).toContain("лимит достигнут");
+    expect(extraUsageLabel({ ...extra, enabled: false, disabled_reason: "out_of_credits" })).toBe("Дополнительные средства выключены · средства закончились");
+  });
+
   it("localizes usage wording while preserving provider model labels and readings", () => {
     setLocaleRuntime("ru", ruDict);
     const context = { used_tokens: 12_400, window_tokens: 0 };

@@ -5,9 +5,9 @@ import { t } from "../../i18n";
 
 function shortDesc(title: string): string {
   switch (title) {
-    case "End of cycle":
+    case t("End of cycle"):
       return t("by end of cycle");
-    case "Projection at reset":
+    case t("Projection at reset"):
       return t("by session reset");
     default:
       return "";
@@ -95,9 +95,9 @@ export function UsageGauge({
 
 function introFor(m: GaugeMarker): string {
   if (m.posPct > 100) {
-    return "at this pace, will overspend by cycle end";
+    return t("at this pace, will overspend by cycle end");
   }
-  return `projected ${Math.round(m.valuePct)}% ${shortDesc(m.title)}`;
+  return t("projected {pct}% {when}", { pct: Math.round(m.valuePct), when: shortDesc(m.title) });
 }
 
 // Hide labels that would collide with earlier markers.

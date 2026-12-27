@@ -200,17 +200,17 @@ export function contextUsage(
       const remaining = Math.max(0, limit - used);
       const usedPercent = Math.min(100, (used * 100) / limit);
       const remainingPercent = Math.max(0, Math.min(100, (remaining * 100) / limit));
-      const remainingText = `${formatCompactTokens(remaining)} left`;
+      const remainingText = t("{remaining} left", { remaining: formatCompactTokens(remaining) });
       const chipText = `${Math.round(usedPercent)}%`;
       const label = t("Context");
       const windowPercent = window != null ? Math.min(100, (used * 100) / window) : null;
       const hasCompactionMark = limitKind === "compaction" && window != null && window > limit;
       const compactionMarkPercent = hasCompactionMark && window != null ? (limit * 100) / window : null;
       const detailNote = window == null
-        ? `${formatCompactTokens(used)} used · Summarizes at about ${formatCompactTokens(limit)}`
+        ? t("{used} used · Summarizes at about {limit}", { used: formatCompactTokens(used), limit: formatCompactTokens(limit) })
         : hasCompactionMark
-          ? `${formatCompactTokens(used)} of ${formatCompactTokens(window)} used · Summarizes at about ${formatCompactTokens(limit)}`
-          : `${formatCompactTokens(used)} of ${formatCompactTokens(window)} used · ${remainingText}`;
+          ? t("{used} of {window} used · Summarizes at about {limit}", { used: formatCompactTokens(used), window: formatCompactTokens(window), limit: formatCompactTokens(limit) })
+          : t("{used} of {window} used · {remainingText}", { used: formatCompactTokens(used), window: formatCompactTokens(window), remainingText });
       const tooltip = t("{label} · {chipText} used ({compactTokens} / {compactTokens2})", { label, chipText, compactTokens: formatCompactTokens(used), compactTokens2: formatCompactTokens(limit) });
       const ariaLabel = t("context {chipText} used ({compactTokens} of {compactTokens2})", { chipText, compactTokens: formatCompactTokens(used), compactTokens2: formatCompactTokens(limit) });
       return {
