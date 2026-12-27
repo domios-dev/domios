@@ -1,5 +1,3 @@
-import { groupCommunications } from "@codeterm/chat-ui/communicationGroups";
-import { deliverySendForRow, deliveryState } from "./chatDeliveryModel";
 import { isDeferredHistoryGap, useChatHistoryGaps, type ArchivedGapSlice } from "./useChatHistoryGaps";
 import { mergeAccountNoticeRows } from "./accountNoticeRows";
 import { useContextCompaction } from "./useContextCompaction";
@@ -84,16 +82,6 @@ import { chatScrollDiagnostic } from "./chatScrollDiagnostic";
 import { releaseTranscriptReading, setTranscriptAnchor, trimTranscriptReading } from "./transcriptStore";
 import { CHAT_HISTORY_PAGE_BYTES, INITIAL_FILL_BYTES, INITIAL_FILL_PAGES, NEWER_STEP_PAGES, readChatHistoryPage, readOlderChatStep, type OlderChatPage } from "./chatHistorySearch";
 import { useVisibleChatTools } from "./useVisibleChatTools";
-
-const communicationDeliveryCache = new WeakMap<NormalizedChatMessage, { sends: readonly DeliverySend[]; blocked: boolean }>();
-function communicationDeliveryBlocked(message: NormalizedChatMessage, sends: readonly DeliverySend[]): boolean {
-  const previous = communicationDeliveryCache.get(message);
-  if (previous?.sends === sends) return previous.blocked;
-  const send = deliverySendForRow(sends, message);
-  const blocked = Boolean(send && deliveryState(send) !== "delivered");
-  communicationDeliveryCache.set(message, { sends, blocked });
-  return blocked;
-}
 
 type ViewOverflowState = "overflows" | "short" | "unknown";
 
@@ -438,8 +426,7 @@ export function useChatWindowView({
           deliveryMemory.current,
           sliceOutside,
         );
-        const compact = groupCommunications(base, ({ msg }) => communicationDeliveryBlocked(msg, liveSends));
-        const withGaps = gaps.project(compact, hiddenArchivedIds, placeArchivedPending);
+        const withGaps = gaps.project(base, hiddenArchivedIds, placeArchivedPending);
         const gap = includesLeadingGap && withGaps[0]?.msg.timelineMarker?.kind === "history_gap"
           ? withGaps[0].msg
           : null;

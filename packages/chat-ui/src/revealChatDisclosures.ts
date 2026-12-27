@@ -12,9 +12,6 @@ export function revealChatDisclosures(element: HTMLElement): void {
     if (ancestor.tagName === "DETAILS" && ancestor.hasAttribute("data-chat-disclosure")) open(ancestor as HTMLDetailsElement);
     ancestor = ancestor.parentElement;
   }
-  let own = element.querySelector<HTMLDetailsElement>("details[data-chat-disclosure]");
-  while (own) {
-    open(own);
-    own = own.querySelector<HTMLDetailsElement>("details[data-chat-disclosure]");
-  }
+  const own = element.querySelector<HTMLDetailsElement>("details[data-chat-disclosure]");
+  if (own) open(own);
 }

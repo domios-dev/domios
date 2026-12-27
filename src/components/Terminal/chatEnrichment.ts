@@ -17,7 +17,6 @@ function liftHostFrames(segments: readonly MessageSegment[]): MessageSegment[] {
 }
 
 export interface EnrichedChatEntry {
-  communicationGroup?: readonly EnrichedChatEntry[];
   msg: ChatMessage;
   item: TimelineItem;
   origin: ChatOrigin | undefined;

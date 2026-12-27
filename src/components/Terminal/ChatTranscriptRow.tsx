@@ -1,17 +1,14 @@
-import { placeChatRails } from "./chatBodyVisibility";
-import { chatEntryTimeMs, normalizeEpochMs } from "./outboundReportPlacement";
 import { memo, useCallback, useMemo, type ReactNode } from "react";
 import { guideQuestionLabel, t } from "@codeterm/chat-core";
 import type { InteractiveAnswerHandler, OutboundReportDescriptor } from "@codeterm/chat-ui";
-import { ChatDaySeparator, ChatHighlightRow, MessageBubble, MessageTimeFrame, OutboundReportCard, messageRowTime, CommunicationRow, CommunicationGroupName, communicationPreview } from "@codeterm/chat-ui";
+import { ChatDaySeparator, ChatHighlightRow, MessageBubble, MessageTimeFrame, OutboundReportCard, messageRowTime } from "@codeterm/chat-ui";
 import type { Notification } from "../../lib/types";
 import type { ChatOrigin } from "../../lib/chatPrefixes";
 import { ChatAskCard } from "../Notifications/ChatAskCard";
-import { NestedChatRows, ChatWindowRow } from "./ChatWindowRow";
+import { ChatWindowRow } from "./ChatWindowRow";
 import { AccountContinuationNoticeCard } from "./AccountContinuationNoticeCard";
 import { DeniedActionNotice, deniedAction } from "./DeniedActionNotice";
 import { ChatMessageRow, type MessageRowHandlers } from "./ChatMessageRow";
-import { OutboundReportGroups } from "./OutboundReportGroups";
 import { ChatDeliveryState, UnreadMessageNotice } from "./ChatDeliveryState";
 import { DroppedUploadNotice } from "./DroppedUploadNotice";
 import { ChatQueueDivider, ChatQueueMore, type ChatQueueHead } from "./ChatQueue";
@@ -74,9 +71,6 @@ export interface ChatTranscriptRowContext {
 
 export interface ChatTranscriptRowProps {
   entry: EnrichedChatEntry;
-  groupDeliveryBlocked?: boolean;
-  groupRevealedIds?: ReadonlySet<string>;
-  groupCursorId?: string | null;
   daySeparator?: string;
   originProps?: OriginRowProps;
   reports: readonly OutboundReportEntry[];
@@ -162,9 +156,9 @@ function sameRowProps(left: ChatTranscriptRowProps, right: ChatTranscriptRowProp
 }
 
 /** One transcript row; it renders again only when its own message, rails, delivery or selection change. */
-export const ChatTranscriptRow = memo(function ChatTranscriptRowView({ entry, groupDeliveryBlocked, groupRevealedIds, groupCursorId, daySeparator, originProps, reports, asks, liveActivityLabel,
+export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySeparator, originProps, reports, asks, liveActivityLabel,
   deliverySend, deliveryView, deliveryBehindTurn, waitsForLargeChat, waitsForStoppedAgent, queueHead, queueTail, queueFolded, queueFresh, queuePending, sourceOrdinal, selected, joinNext, selecting, cursor, streaming, latestFailedToolCall,
-  canContinueTurn, forkable, revertible, ariaLabel, context }: ChatTranscriptRowProps): ReactNode {
+  canContinueTurn, forkable, revertible, ariaLabel, context }: ChatTranscriptRowProps) {
   const { msg, item, origin } = entry;
   const guideQuestion = msg.type === "user" && !origin && !originProps?.origin && !msg.inboundKind && !msg.attachments?.length
     ? guideQuestionLabel(msg.content) : null;
@@ -194,29 +188,6 @@ export const ChatTranscriptRow = memo(function ChatTranscriptRowView({ entry, gr
   const canForkRow = !streaming && forkable && Boolean(forkCursor);
   const fork = useCallback(() => { if (canForkRow && forkCursor) forkFrom(forkCursor); }, [canForkRow, forkFrom, forkCursor]);
   const revert = useCallback(() => { if (turnId) revertTo(turnId); }, [revertTo, turnId]);
-  if (entry.communicationGroup) {
-    const members = entry.communicationGroup;
-    const names = members.map(member => ({ label: member.origin?.kind === "tab" ? member.origin.title : member.msg.fromLabel ?? member.msg.routing?.label ?? t("Agents"), tabRef: member.origin?.kind === "tab" && !member.origin.mesh ? member.origin.tabIdShort : undefined }));
-    const forced = groupDeliveryBlocked || reports.length > 0 || asks.length > 0 || members.some((member) => groupRevealedIds?.has(member.msg.id) || member.msg.id === groupCursorId);
-    const sourceMessageIds = members.map(({ msg }) => msg.sourceMessageId ?? msg.id);
-    const rails = placeChatRails({ visible: true, hiddenBefore: false, hiddenAfter: false, messages: [...members], messageTimeMs: chatEntryTimeMs,
-      reportTimes: reports.map(report => report.at), reportPositions: { sourceMessageIds, messageId: ({ msg }) => msg.sourceMessageId ?? msg.id, reportMessageIds: reports.map(report => report.position?.message_id ?? null) },
-      askTimes: asks.map(ask => normalizeEpochMs(ask.timestamp)), askPositions: { sourceMessageIds, messageId: ({ msg }) => msg.sourceMessageId ?? msg.id, reportMessageIds: asks.map(ask => ask.chat_message_id ?? null) },
-    });
-    const rows = <NestedChatRows.Provider value={true}>
-      {(rails.reports.afterIndex.get(-1) ?? []).map(index => <OutboundReportRow key={reports[index]!.descriptor.reportId} entry={reports[index]!} context={context} />)}
-      {(rails.asks.afterIndex.get(-1) ?? []).map(index => <AskRow key={asks[index]!.id} ask={asks[index]!} context={context} />)}{members.map((member, index) => <ChatTranscriptRow
-      key={member.msg.id} entry={member} reports={[...(rails.reports.afterIndex.get(index) ?? []), ...(index === members.length - 1 ? rails.reports.trailing : [])].map(reportIndex => reports[reportIndex]!)} asks={[...(rails.asks.afterIndex.get(index) ?? []), ...(index === members.length - 1 ? rails.asks.trailing : [])].map(askIndex => asks[askIndex]!)}
-      selected={Boolean(groupRevealedIds?.has(member.msg.id))} joinNext={false} selecting={selecting} cursor={member.msg.id === groupCursorId} streaming={false} latestFailedToolCall={false}
-      forkable={false} revertible={false} context={context} originProps={member.origin?.kind === "tab" ? { origin: member.origin, onOriginClick: () => { const memberOrigin = member.origin; if (memberOrigin?.kind === "tab") context.onFocusTab(memberOrigin.tabIdShort); } } : undefined}
-    />)}</NestedChatRows.Provider>;
-    return <ChatWindowRow message={msg}><ChatDaySeparator label={daySeparator} />{forced ? rows : <CommunicationRow
-      name={<CommunicationGroupName names={names} count={members.length} />}
-      label={t("Agent exchange")}
-      preview={communicationPreview(members[members.length - 1]!.msg.content, t("Message"))}
-      expanded={false} onToggle={() => {}} keepMounted
-    >{rows}</CommunicationRow>}</ChatWindowRow>;
-  }
   if(msg.systemSubtype==="account_transition")return <ChatWindowRow message={msg}><ChatDaySeparator label={daySeparator}/><AccountContinuationNoticeCard message={msg}/></ChatWindowRow>;
   const denied = deniedAction(msg);
   if (denied) return <ChatWindowRow message={msg}><ChatDaySeparator label={daySeparator} /><DeniedActionNotice message={msg} denied={denied} tabId={tabId} canApprove={context.promptAnswers && Boolean(context.onAnswerInteractive)} onSendText={context.onSendText} /></ChatWindowRow>;
@@ -300,7 +271,7 @@ export const ChatTranscriptRow = memo(function ChatTranscriptRowView({ entry, gr
       </ChatHighlightRow>
       </div>
       {queueTail && <ChatQueueMore hidden={queueTail.count - 1} open={queueTail.open} onToggle={queueTail.onToggle} />}
-      <OutboundReportGroups entries={reports} render={(report) => <OutboundReportRow key={report.descriptor.reportId} entry={report} context={context} />} />
+      {reports.map((report) => <OutboundReportRow key={report.descriptor.reportId} entry={report} context={context} />)}
       {asks.map((ask) => <AskRow key={ask.id} ask={ask} context={context} />)}
     </ChatWindowRow>
   );

@@ -68,7 +68,8 @@ export function AgentActivityCard({ event, expanded, onToggle, renderAction }: {
     tree.agents.length > 0 ? tp("{count} agent", "{count} agents", tree.agents.length, { count: tree.agents.length }) : "",
     tree.messages.length > 0 ? tp("{count} message", "{count} messages", tree.messages.length, { count: tree.messages.length }) : "",
   ].filter(Boolean).join(" · ");
-  const described = tree.agents.length === 1 && tree.messages.length === 0 && tree.agents[0].description ? tree.agents[0] : undefined;
+  const singleAgent = tree.agents.length === 1 ? tree.agents[0] : undefined;
+  const described = singleAgent?.description && tree.messages.length === 0 ? singleAgent : undefined;
   const toggleStream = (key: string, open: boolean) => setCollapsedStreams((previous) => {
     const next = new Set(previous);
     if (open) next.delete(key);
@@ -78,7 +79,7 @@ export function AgentActivityCard({ event, expanded, onToggle, renderAction }: {
 
   return (
     <RowMenuIsolate><ExpandableReader label={t("Agent activity")} openerPlacement="header">{(fullscreen, opener) => (
-    <CommunicationRow testId="chat-agent-activity" name={described?.name ?? t("Agents")} label={t("Agent activity, {counts}", { counts })}
+    <CommunicationRow testId="chat-agent-activity" name={singleAgent?.name ?? t("Agents")} label={t("Agent activity, {counts}", { counts })}
       preview={communicationPreview(described?.description ?? described?.result ?? "", counts)}
       expanded={expanded || fullscreen} onToggle={() => onToggle(!expanded)}
       forceOpen={tree.agents.some(agent => agent.state === "failed" || agent.state === "interrupted" || agent.state === "unknown")}

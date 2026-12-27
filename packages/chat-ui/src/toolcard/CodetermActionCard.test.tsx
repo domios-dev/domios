@@ -260,8 +260,10 @@ const descriptorCases: Array<[string, string]> = [
 for (const [command, lead] of descriptorCases) {
   const descriptorHost = await render(<CodetermActionCard event={event(command)} expanded={false} onToggle={() => {}} />);
   const text = descriptorHost.host.textContent ?? "";
-  const rawDetails = descriptorHost.host.querySelector<HTMLDetailsElement>('[data-testid="raw-command-disclosure"]');
-  if (!text.includes(lead) || (text.includes(command) && !(rawDetails && !rawDetails.open))) throw new Error(`descriptor regression: ${lead}`);
+  const rawDetails = descriptorHost.host.querySelector<HTMLDetailsElement>('[data-testid="raw-command-disclosure"]')
+    ?? [...descriptorHost.host.querySelectorAll<HTMLDetailsElement>("details")].find(details => details.querySelector("pre")?.closest("details") === details && details.querySelector("pre")?.textContent === command);
+  const descriptor = lead === "Sent to" ? descriptorHost.host.querySelector('[role="group"]')?.getAttribute("aria-label") ?? "" : text;
+  if (!descriptor.includes(lead) || (text.includes(command) && !(rawDetails && !rawDetails.open))) throw new Error(`descriptor regression: ${lead}`);
 }
 const collapsedHost = await render(<CodetermActionCard event={event("codeterm plan task add pl_d17yp2 --name Implement")} expanded={false} onToggle={() => {}} />);
 if (collapsedHost.host.querySelector('[data-testid="toolcard-command"]')) throw new Error("raw command leaked while collapsed");

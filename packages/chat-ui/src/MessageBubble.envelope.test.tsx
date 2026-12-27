@@ -180,13 +180,19 @@ test("agent sender fixture renders its model and message-specific controls", asy
   const root = createRoot(host);
   try {
     await act(async () => root.render(<MessageBubble message={entry.msg} origin={entry.origin} onOriginClick={() => {}} />));
-    expect(host.querySelector('[role="group"][aria-label="Received from AGENT"]')?.textContent).toContain("gpt-6.1-sol");
+    const card = host.querySelector<HTMLElement>('[role="group"][aria-label="Received from AGENT"]');
+    expect(card).not.toBeNull();
+    expect(card?.querySelector("summary")?.textContent).not.toContain("gpt-6.1-sol");
+    const toggle = card!.querySelector<HTMLElement>('summary[aria-expanded]')!;
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(card!.querySelectorAll('summary[aria-controls]')).toHaveLength(1);
+    await act(async () => toggle.click());
+    expect(card?.textContent).toContain("gpt-6.1-sol");
     expect(host.querySelector('button[aria-label="Show tab AGENT"]')).not.toBeNull();
-    const collapseControls = [...host.querySelectorAll<HTMLButtonElement>('button[aria-label="Collapse message"]')];
-    expect(collapseControls).toHaveLength(2);
-    expect(collapseControls.filter((button) => button.tabIndex >= 0)).toHaveLength(1);
-    await act(async () => collapseControls.find((button) => button.tabIndex >= 0)?.click());
-    expect(host.querySelector('button[aria-label="Expand message"]')).not.toBeNull();
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    await act(async () => toggle.click());
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+
   } finally {
     await act(async () => root.unmount());
     host.remove();
@@ -316,7 +322,10 @@ test("routed frames with peer/mesh attributes and from=mesh render as inbound ca
       await act(async () => root.render(<MessageBubble key={item.id} message={entry.msg} origin={entry.origin} />));
       const card = host.querySelector<HTMLElement>('[data-testid="chat-inbound-message"]');
       expect(card).not.toBeNull();
-      expect(card?.textContent).toContain(`Received from ${item.expectedSender}`);
+      expect(card?.getAttribute("role")).toBe("group");
+      expect(card?.getAttribute("aria-label")).toBe(`Received from ${item.expectedSender}`);
+      const disclosure = card!.querySelector<HTMLElement>('summary[aria-expanded="false"]');
+      if (disclosure) await act(async () => disclosure.click());
       expect(host.querySelector('[data-testid="user-bubble-row"]')).toBeNull();
       expect(host.querySelector("strong")).not.toBeNull();
       expect(host.textContent).not.toContain("<domios");

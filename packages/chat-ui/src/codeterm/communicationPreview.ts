@@ -23,7 +23,7 @@ function richSegments(segments: readonly MessageSegment[]): boolean {
 export function communicationNeedsAttention(message: NormalizedChatMessage, structured = false): boolean {
   return Boolean(message.interactive?.length || message.attachments?.length
     || richSegments(message.segments ?? [])
-    || /<ds-|<domios\s+type=|!\[|\[[^\]]+\]\((?:file:|[A-Za-z]:|\/)/i.test(message.content)
-    || /[?？]/.test(message.content)
-    || (!structured && /(?:^|\n)\s*[\[{]/.test(message.content)));
+    || (!structured && (/<ds-|<domios\s+type=|!\[|\[[^\]]+\]\((?:file:|[A-Za-z]:|\/)/i.test(message.content)
+      || /[?？]/.test(message.content)
+      || /(?:^|\n)\s*[\[{]/.test(message.content))));
 }

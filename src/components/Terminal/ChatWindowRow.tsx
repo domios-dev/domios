@@ -1,6 +1,5 @@
 import type { NormalizedChatMessage } from "@codeterm/chat-core";
-import { createContext, useContext, type ReactNode } from "react";
-export const NestedChatRows = createContext(false);
+import type { ReactNode } from "react";
 import { hasChatWindowRow } from "./chatWindowRowsModel";
 
 export function ChatWindowRow({ message, children, liveActivityLabel }: {
@@ -8,10 +7,9 @@ export function ChatWindowRow({ message, children, liveActivityLabel }: {
   children: ReactNode;
   liveActivityLabel?: string;
 }) {
-  const nested = useContext(NestedChatRows);
   if (!hasChatWindowRow(message)) return null;
   return <div
-    data-chat-window-row={nested ? undefined : message.id}
+    data-chat-window-row={message.id}
     data-testid={liveActivityLabel ? "chat-live-operation" : undefined}
     role={liveActivityLabel ? "status" : undefined}
     aria-live={liveActivityLabel ? "polite" : undefined}

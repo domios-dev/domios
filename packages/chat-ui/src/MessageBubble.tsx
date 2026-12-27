@@ -370,7 +370,12 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
     }
 
     if (effectiveOrigin?.kind === "system" && effectiveOrigin.context === "inbound-digest") {
-      return <InboundActivityCard message={message} peerName={t("Agent exchange")} testId="chat-inbound-digest" title={t("Agent exchange")} summary="" visual={{ glyph: MessageSquareReply, color: "var(--ct-muted-fg)", label: t("inbound") }} expanded={expanded} onToggle={() => setExpandedPersistent(!expanded)} statusSlot={noticeStatus} primaryContent={noticeFooter}>
+      return <InboundActivityCard
+        message={message} peerName={t("Agent exchange")} testId="chat-inbound-digest"
+        title={t("Agent exchange")} askTitle="Agent exchange" askKind="inbound digest" askSummary="" summary=""
+        visual={{ glyph: MessageSquareReply, color: "var(--ct-muted-fg)", label: t("inbound") }}
+        expanded={expanded} onToggle={() => setExpandedPersistent(!expanded)} statusSlot={noticeStatus} primaryContent={noticeFooter}
+      >
         <CompactMessageContent segments={message.segments} text={message.content} fontScale={fontScale} onOpenPlan={onOpenPlan} resolvePlanRef={resolvePlanRef} collapseAfter={Number.POSITIVE_INFINITY} />
       </InboundActivityCard>;
     }
@@ -969,7 +974,8 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
         {linkedPreview ? (
           <div
             onClick={(event) => {
-              if (event.target instanceof Element && !event.target.closest("button, a")) {
+              const target = event.target as Element;
+              if (typeof target.closest === "function" && !target.closest("button, a")) {
                 setExpandedPersistent(!expanded);
               }
             }}

@@ -559,7 +559,11 @@ test("chatBackend structured inbound renders an expanded typed message card", as
     },
   ]);
   try {
-    assertIncludes(host, "from Worker A", "structured inbound sender");
+    const card = host.querySelector<HTMLElement>('[role="group"][aria-label="Received from Worker A"]');
+    assert(card, "structured inbound sender retains its accessible direction and name");
+    const disclosure = card.querySelector<HTMLElement>('summary[aria-expanded="false"]');
+    assert(disclosure, "ordinary inbound row starts collapsed");
+    await act(async () => disclosure.click());
     assertIncludes(host, "gpt-5", "structured inbound model");
     assertIncludes(host, "Please inspect the last run.", "expanded inbound body");
     assert(host.querySelector('[data-testid="chat-inbound-message"]'), "expected typed inbound message card");
