@@ -620,7 +620,7 @@ for (const cancel of ["Escape", "Cancel"] as const) {
       await act(async () => view.option("Fast").click());
       await act(async () => view.option("Deep").click());
       assert.equal(button("Apply").disabled, true);
-      await act(async () => button("Low").click());
+      await chooseSetting("Reasoning", "Low");
       assert.equal(button("Apply").disabled, false);
       assert.deepEqual(calls, []);
       await act(async () => {
@@ -631,7 +631,7 @@ for (const cancel of ["Escape", "Cancel"] as const) {
       assert.deepEqual(calls, []);
       await act(async () => view.trigger()!.click());
       assert.equal(view.option("Deep").getAttribute("aria-selected"), "true");
-      assert.equal(button("High").getAttribute("aria-selected"), "true");
+      assert.ok(document.body.querySelector('button[aria-label="Reasoning: High"]'));
       assert.equal(button("Apply").disabled, true);
     } finally {
       await view.unmount();
@@ -645,7 +645,7 @@ test("Enter commits the staged effort once and shows it in the status line", asy
   const view = await mount(descriptor("next_turn"));
   try {
     await act(async () => view.trigger()!.click());
-    await act(async () => button("Low").click());
+    await chooseSetting("Reasoning", "Low");
     assert.deepEqual(calls, []);
     await act(async () => view.option("Deep").dispatchEvent(new KeyboardEvent("keydown", { code: "Enter", bubbles: true })));
     assert.deepEqual(calls, [["tab", "deep", "low"]]);
@@ -653,7 +653,7 @@ test("Enter commits the staged effort once and shows it in the status line", asy
     assert.equal(view.trigger()!.textContent, "Deep · low");
     await act(async () => view.trigger()!.click());
     assert.equal(button("Apply").disabled, true);
-    assert.equal(button("Low").getAttribute("aria-selected"), "true");
+    assert.ok(document.body.querySelector('button[aria-label="Reasoning: Low"]'));
   } finally {
     await view.unmount();
     __setTabModelApiForTest(null);
@@ -672,7 +672,7 @@ for (const fails of [false, true]) {
       await act(async () => view.trigger()!.click());
       await act(async () => view.option("Fast").click());
       await act(async () => view.option("Deep").click());
-      await act(async () => button("Low").click());
+      await chooseSetting("Reasoning", "Low");
       await act(async () => button("Apply").click());
       assert.equal(view.trigger()!.textContent, "Deep · low");
       assert.equal(view.picker(), null);
