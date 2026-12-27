@@ -322,3 +322,19 @@ fn shutdown_deadlines_enforce_strict_nesting_order() {
     );
     assert!(crate::app_quit::QUIT_FAILURE_DEADLINE >= CLIENT_SHUTDOWN_DEADLINE);
 }
+
+#[test]
+fn bound_shutdown_leftovers_caps_count_and_entry_length() {
+    use super::{bound_shutdown_leftovers, MAX_SHUTDOWN_LEFTOVERS, MAX_SHUTDOWN_LEFTOVER_CHARS};
+
+    let long = "x".repeat(MAX_SHUTDOWN_LEFTOVER_CHARS + 50);
+    let mut raw = vec![long];
+    for idx in 1..=(MAX_SHUTDOWN_LEFTOVERS + 3) {
+        raw.push(format!("leftover-{idx}"));
+    }
+    let bounded = bound_shutdown_leftovers(&raw);
+    assert_eq!(bounded.len(), MAX_SHUTDOWN_LEFTOVERS + 1);
+    assert_eq!(bounded[0].chars().count(), MAX_SHUTDOWN_LEFTOVER_CHARS + 3);
+    assert!(bounded[0].ends_with("..."));
+    assert_eq!(bounded.last().map(String::as_str), Some("... (+4 more)"));
+}

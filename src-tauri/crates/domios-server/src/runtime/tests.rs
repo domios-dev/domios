@@ -117,7 +117,7 @@ fn process_split_contract_readiness_ack_failure_still_runs_cleanup_once() {
         control,
         || {
             cleanups.set(cleanups.get() + 1);
-            Ok(())
+            Vec::new()
         },
         |_, _| panic!("No shutdown was admitted"),
     );
@@ -136,4 +136,86 @@ fn process_split_contract_launcher_disconnect_keeps_service_control_independent(
     .unwrap();
     assert_eq!(result, 42);
     assert_eq!(controls.get(), 1);
+}
+
+#[test]
+fn parallel_pty_reapers_run_concurrently_under_one_shared_deadline() {
+    use std::sync::Barrier;
+    use std::time::{Duration, Instant};
+
+    let barrier = Arc::new(Barrier::new(6));
+    let items: Vec<_> = (0..6)
+        .map(|idx| (format!("pty-{idx}"), Arc::clone(&barrier)))
+        .collect();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let errors = run_parallel_bounded(items, deadline, |gate, timeout| {
+        assert!(timeout > Duration::ZERO);
+        gate.wait();
+        Ok(())
+    });
+    assert!(errors.is_empty());
+}
+
+#[test]
+fn parallel_pty_reapers_collect_errors_without_stopping_other_reapers() {
+    use std::time::{Duration, Instant};
+
+    let items: Vec<(String, Result<(), &'static str>)> = vec![
+        ("fast".into(), Ok(())),
+        ("failed".into(), Err("PTY failed reap failed: synthetic")),
+    ];
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let errors = run_parallel_bounded(items, deadline, |outcome, _timeout| {
+        outcome.map_err(str::to_string)
+    });
+    assert_eq!(errors, vec!["PTY failed reap failed: synthetic"]);
+}
+
+#[test]
+fn parallel_pty_reapers_bound_hanging_reaper_at_shared_deadline() {
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    let (release_tx, release_rx) = mpsc::channel::<()>();
+    let release_rx = Arc::new(parking_lot::Mutex::new(release_rx));
+    let rx_for_hang = Arc::clone(&release_rx);
+    let items: Vec<(String, ())> = vec![("hung-a".into(), ()), ("hung-b".into(), ())];
+    let deadline = Instant::now();
+    let errors = run_parallel_bounded(items, deadline, move |(), _timeout| {
+        let _ = rx_for_hang.lock().recv_timeout(Duration::from_secs(5));
+        Ok(())
+    });
+    let _ = release_tx.send(());
+    assert_eq!(errors.len(), 2);
+    assert!(errors
+        .iter()
+        .any(|error| error.contains("PTY hung-a reap timed out")));
+    assert!(errors
+        .iter()
+        .any(|error| error.contains("PTY hung-b reap timed out")));
+}
+
+#[test]
+fn cleanup_budget_reserves_durability_tail_for_earlier_steps() {
+    use std::time::{Duration, Instant};
+
+    let now = Instant::now();
+    let total = Duration::from_secs(60);
+    let tail = Duration::from_secs(13);
+    let deadline = now + total;
+
+    assert_eq!(
+        step_budget_at(now, deadline, Duration::from_secs(15), tail),
+        Duration::from_secs(15)
+    );
+    let late = now + Duration::from_secs(42);
+    assert_eq!(
+        step_budget_at(late, deadline, Duration::from_secs(15), tail),
+        Duration::from_secs(5)
+    );
+    let at_tail = now + Duration::from_secs(50);
+    assert_eq!(
+        step_budget_at(at_tail, deadline, Duration::from_secs(15), tail),
+        Duration::ZERO
+    );
 }

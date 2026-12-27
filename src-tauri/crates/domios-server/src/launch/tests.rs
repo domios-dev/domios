@@ -199,6 +199,7 @@ fn process_split_contract_headless_output_contains_readiness_without_credentials
     let reply = AttachReply {
         challenge: "private-challenge-sentinel".into(),
         api_token: Some("private-token-sentinel".into()),
+        shutdown_leftovers: Vec::new(),
         ready: ServerReady {
             protocol: BOOTSTRAP_PROTOCOL,
             api_version: codeterm_types::server_bootstrap::API_VERSION,

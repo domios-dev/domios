@@ -108,9 +108,10 @@ pub struct ShutdownCompletion {
 }
 
 impl ShutdownCompletion {
-    pub async fn complete(self, cleanup: io::Result<()>) -> io::Result<()> {
-        after_successful_cleanup(cleanup, || async move {
+    pub async fn complete(mut self, leftovers: Vec<String>) -> io::Result<()> {
+        reply_after_cleanup(leftovers, |bounded| async move {
             self.peer.ensure_alive()?;
+            self.reply.shutdown_leftovers = bounded;
             let mut stream = self.stream;
             tokio::time::timeout(
                 shutdown_deadlines::HELPER_REPLY_MARGIN,
@@ -123,16 +124,16 @@ impl ShutdownCompletion {
     }
 }
 
-pub(crate) async fn after_successful_cleanup<T, F, Fut>(
-    cleanup: io::Result<()>,
-    send: F,
-) -> io::Result<T>
+pub(crate) async fn reply_after_cleanup<T, F, Fut>(leftovers: Vec<String>, send: F) -> io::Result<T>
 where
-    F: FnOnce() -> Fut,
+    F: FnOnce(Vec<String>) -> Fut,
     Fut: std::future::Future<Output = io::Result<T>>,
 {
-    cleanup?;
-    send().await
+    for leftover in &leftovers {
+        log::warn!("[shutdown] cleanup leftover: {leftover}");
+    }
+    let bounded = codeterm_types::server_bootstrap::bound_shutdown_leftovers(&leftovers);
+    send(bounded).await
 }
 
 pub async fn serve(
@@ -198,6 +199,7 @@ async fn reply(
         } else {
             None
         },
+        shutdown_leftovers: Vec::new(),
     };
     if request.operation == BootstrapOperation::Shutdown {
         return Ok(Some(ShutdownCompletion {
@@ -229,7 +231,16 @@ pub async fn attach(
         let peer = pin_peer(&stream)?;
         let provenance = verify_peer(&peer, executable)?;
         write_frame(&mut stream, request).await?;
-        let reply = read_frame(&mut stream).await?;
+        let reply = read_frame(&mut stream).await.map_err(|error| {
+            if request.operation == BootstrapOperation::Shutdown {
+                io::Error::new(
+                    error.kind(),
+                    format!("Server closed bootstrap channel before shutdown reply: {error}"),
+                )
+            } else {
+                error
+            }
+        })?;
         validate_reply(request, &reply, &provenance)?;
         if request.operation == BootstrapOperation::Inspect {
             peer.ensure_alive()?;

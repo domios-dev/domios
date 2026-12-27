@@ -192,12 +192,40 @@ pub struct AttachRequest {
     pub expected: Option<ServerExpectation>,
 }
 
+pub const MAX_SHUTDOWN_LEFTOVERS: usize = 16;
+pub const MAX_SHUTDOWN_LEFTOVER_CHARS: usize = 240;
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AttachReply {
     pub challenge: String,
     pub ready: ServerReady,
     pub api_token: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shutdown_leftovers: Vec<String>,
+}
+
+/// Bounds cleanup leftovers so a shutdown `AttachReply` always fits inside the bootstrap frame cap.
+pub fn bound_shutdown_leftovers(leftovers: &[String]) -> Vec<String> {
+    let mut bounded: Vec<String> = leftovers
+        .iter()
+        .take(MAX_SHUTDOWN_LEFTOVERS)
+        .map(|entry| {
+            let trimmed = entry.trim();
+            if trimmed.chars().count() <= MAX_SHUTDOWN_LEFTOVER_CHARS {
+                trimmed.to_string()
+            } else {
+                let mut out: String = trimmed.chars().take(MAX_SHUTDOWN_LEFTOVER_CHARS).collect();
+                out.push_str("...");
+                out
+            }
+        })
+        .collect();
+    if leftovers.len() > MAX_SHUTDOWN_LEFTOVERS {
+        let extra = leftovers.len() - MAX_SHUTDOWN_LEFTOVERS;
+        bounded.push(format!("... (+{extra} more)"));
+    }
+    bounded
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
