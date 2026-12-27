@@ -37,7 +37,7 @@ fn deliver_refused_report_diagnostic_with_fallback(
             .and_then(|tab| {
                 let explicit_target = tab.report_target_mesh_peer.as_deref()
                     .filter(|peer| !peer.trim().is_empty()).is_none()
-                    .then(|| valid_target(tab.report_target_tab_id.as_deref())).flatten();
+                    .then(|| valid_target(tab.restorable_launch.explicit_report_target.as_deref())).flatten();
                 let recipient = explicit_target
                     .or_else(|| valid_target(tab.parent_tab_id.as_deref()))
                     .or_else(|| valid_target(fallback_owner))

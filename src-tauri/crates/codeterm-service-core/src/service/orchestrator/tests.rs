@@ -314,6 +314,7 @@ fn make_params(agent: &str, task: Option<&str>) -> SpawnAgentParams {
         force_tab: None,
         existing_tab_id: None,
         skip_orchestrator_onboarding: None,
+        explicit_report_target: None,
         report_target_tab_id: None,
         report_target_mesh_peer: None,
         skip_permissions: None,

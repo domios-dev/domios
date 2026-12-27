@@ -340,6 +340,7 @@ impl ServiceContext {
                 if let Some(ref rtid) = params.report_target_tab_id {
                     if let Some(tab) = mux.get_tab_mut(&result) {
                         tab.report_target_tab_id = Some(rtid.clone());
+                        tab.restorable_launch.explicit_report_target = params.explicit_report_target.clone();
                     }
                 }
                 // Record the spawning agent for report routing fallback, independent of explicit --parent / role hierarchy.

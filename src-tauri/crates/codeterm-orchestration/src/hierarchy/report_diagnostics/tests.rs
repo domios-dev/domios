@@ -129,6 +129,7 @@ fn refused_report_diagnostic_uses_explicit_target_then_the_parent() {
     let target = mux.create_tab(&workspace).unwrap();
     mux.set_tab_role(&worker, AgentRole::Worker, Some(&parent)).unwrap();
     mux.get_tab_mut(&worker).unwrap().report_target_tab_id = Some(target.clone());
+    mux.get_tab_mut(&worker).unwrap().restorable_launch.explicit_report_target = Some(target.clone());
     let fixture = ServiceFixture::new(mux);
     let receive = |expected: &str| {
         let recipient = deliver_refused_report_diagnostic(&fixture.service.mux, &worker,

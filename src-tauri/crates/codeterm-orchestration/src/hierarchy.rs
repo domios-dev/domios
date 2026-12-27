@@ -400,7 +400,7 @@ impl HierarchyExt for ServiceContext {
 
     /// Send report to the resolved target. Routing priority:
     /// remote mesh target (`report_target_mesh_peer` + tab/alias) →
-    /// `report_target_tab_id` → `parent_tab_id` → `spawned_by_tab_id`.
+    /// explicit report intent → parent → legacy target → spawner.
     /// NEVER routes back to the reporter's own tab; errors when none resolve.
     ///
     /// Plan/task resolution order:

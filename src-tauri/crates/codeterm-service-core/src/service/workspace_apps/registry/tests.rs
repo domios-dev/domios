@@ -275,7 +275,7 @@ fn close_team_apps_closes_instances_prunes_scopes_and_releases_bundled_apps() {
 }
 
 #[test]
-fn unbundled_team_only_app_survives_close_and_old_manifest_heals_on_launch() {
+fn missing_team_app_is_projected_without_writes_and_does_not_deadlock_deletion() {
     use crate::service::workspace_apps::types::LaunchWorkspaceAppRequest;
     let (fixture, _, team_id, _) = setup_team_fixture();
     let svc = &fixture.service;
@@ -298,13 +298,21 @@ fn unbundled_team_only_app_survives_close_and_old_manifest_heals_on_launch() {
     assert_eq!(closed.installed_scopes, vec![AppScope::General]);
     store::write_manifest(&stale_dir, &stale).unwrap();
     svc.mux.write().remove_team(&team_id).unwrap();
+    let before = fs::read(stale_dir.join(store::MANIFEST_FILE)).unwrap();
+    registry.delete_saved(svc, None, None, "closed-user-app").unwrap();
+    assert_eq!(fs::read(stale_dir.join(store::MANIFEST_FILE)).unwrap(), before);
+    let listing = registry.list(svc, &ListAppsFilter::default()).unwrap();
+    assert_eq!(listing.saved.iter().find(|app| app.slug == "stale-user-app").unwrap().scope, AppScope::General);
     let launched = registry.launch(svc, None, LaunchWorkspaceAppRequest {
         slug: "stale-user-app".into(), ..Default::default()
     }, 7686).unwrap();
     assert_eq!(launched.scope, AppScope::General);
-    let healed = store::load_saved_app_by_slug(paths.root(), "stale-user-app", None).unwrap();
-    assert_eq!(healed.scope, AppScope::General);
-    assert_eq!(healed.installed_scopes, vec![AppScope::General]);
+    assert_eq!(fs::read(stale_dir.join(store::MANIFEST_FILE)).unwrap(), before);
+    let error = registry.launch(svc, None, LaunchWorkspaceAppRequest {
+        slug: "stale-user-app".into(), scope: Some(AppScope::Team { team_id: team_id.clone() }), ..Default::default()
+    }, 7686).unwrap_err();
+    assert!(error.to_string().contains(&team_id));
+    assert_eq!(fs::read(stale_dir.join(store::MANIFEST_FILE)).unwrap(), before);
     assert_eq!(fs::read_to_string(stale_dir.join("index.html")).unwrap(), "owner-app-data");
 }
 

@@ -48,8 +48,8 @@ pub fn is_explicit_plan_foreign(explicit_plan_id: Option<&str>, eff_plan_id: Opt
 /// 1. `report_target_mesh_peer` (+ tab/alias) — explicit remote target set by
 ///    `agent spawn --mesh PEER --report-to ...`; wins so a remote worker reports
 ///    across the mesh, not into a stale local field.
-/// 2. `report_target_tab_id` — explicit local recipient
-/// 3. `parent_tab_id` — direct parent in the role hierarchy
+/// 2. `restorable_launch.explicit_report_target` — explicit local recipient
+/// 3. `parent_tab_id`, then legacy `report_target_tab_id`
 /// 4. `spawned_by_tab_id` — agent that ran `agent spawn`, even when no
 ///    role parent (top-level Orchestrator spawned by another agent)
 ///
@@ -82,24 +82,20 @@ pub fn resolve_report_target(
         ));
     }
 
+    if let Some(target) = tab.restorable_launch.explicit_report_target.as_deref()
+        .and_then(|id| mux.resolve_tab_id(id.trim()))
+        .filter(|id| id != tab_id && mux.get_tab(id).is_some())
+    {
+        return Ok((title, Some(ReportTarget::Local(target))));
+    }
     let local = [
-        tab.report_target_tab_id.as_deref(),
         tab.parent_tab_id.as_deref(),
+        tab.report_target_tab_id.as_deref(),
         tab.spawned_by_tab_id.as_deref(),
-    ]
-    .into_iter()
-    .flatten()
-    .map(str::trim)
-    .filter_map(|candidate| mux.resolve_tab_id(candidate))
-    .find(|candidate| candidate != tab_id && mux.get_tab(candidate).is_some())
-    .map(ReportTarget::Local)
-    .or_else(|| {
-        [tab.parent_tab_id.as_deref(), tab.spawned_by_tab_id.as_deref(), tab.report_target_tab_id.as_deref()]
-            .into_iter().flatten().map(str::trim)
-            .filter(|candidate| mux.resolve_tab_id(candidate).as_deref() != Some(tab_id))
-            .find(|candidate| !candidate.is_empty() && *candidate != tab_id)
-            .map(|id| ReportTarget::Local(id.to_string()))
-    });
+    ].into_iter().flatten()
+        .filter(|id| mux.resolve_tab_id(id).as_deref() != Some(tab_id))
+        .find(|id| !id.is_empty() && *id != tab_id)
+        .map(|id| ReportTarget::Local(id.to_string()));
     Ok((title, local))
 }
 
@@ -111,7 +107,7 @@ pub fn select_report_delivery_target(
 ) -> Option<ReportTarget> {
     let explicit_local = mux.get_tab(tab_id).is_some_and(|tab| {
         tab.report_target_mesh_peer.as_deref().map_or(true, |peer| peer.trim().is_empty())
-            && tab.report_target_tab_id.as_deref().is_some_and(|id| !id.trim().is_empty())
+            && tab.restorable_launch.explicit_report_target.as_deref().is_some_and(|id| !id.trim().is_empty())
     });
     if explicit_local { resolved.or(plan_owner) } else { plan_owner.or(resolved) }
 }

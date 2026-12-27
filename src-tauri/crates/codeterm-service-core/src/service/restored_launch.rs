@@ -69,6 +69,7 @@ pub(crate) fn capture_tab_launch_parameters(
     let tab = mux.get_tab_mut(tab_id);
     let previous = tab.as_deref().map(|tab| &tab.restorable_launch);
     let launch = RestorableLaunchParameters {
+        explicit_report_target: previous.and_then(|launch| launch.explicit_report_target.clone()),
         account_notices: previous
             .map(|launch| launch.account_notices.clone())
             .unwrap_or_default(),
@@ -275,6 +276,7 @@ pub fn restored_fresh_launch_input(
     mut launch_parameters: crate::multiplexer::types::RestorableLaunchParameters,
 ) -> RestoredFreshLaunchInput {
     let legacy_snapshot = !launch_parameters.captured;
+    params.explicit_report_target = launch_parameters.explicit_report_target.clone();
     if let Some(policy) = &launch_parameters.execution_sandbox {
         params.sandbox =
             Some(crate::service::execution_sandbox::requested_label(&policy.intent).into());

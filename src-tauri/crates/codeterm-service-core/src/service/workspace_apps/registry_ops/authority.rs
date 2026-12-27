@@ -8,7 +8,7 @@ use super::super::store;
 use super::super::types::{ActiveAppInstance, SavedWorkspaceApp, WorkspaceAppError};
 use crate::service::ServiceContext;
 
-pub(in super::super) fn commit_saved_scope_change(
+pub(super) fn commit_saved_scope_change(
     svc: &ServiceContext,
     caller_tab_id: Option<&str>,
     slug: &str,
@@ -66,6 +66,7 @@ pub(in super::super) fn validate_upgrade_authority(
     } else {
         store::load_saved_app_by_slug(root, &expected.slug, Some(&expected.workspace_id))?
     };
+    let current = super::super::scope_visibility::project_saved_scopes(svc, &current);
     if current.id != expected.id
         || current.revision != expected.revision
         || current.scope != expected.scope

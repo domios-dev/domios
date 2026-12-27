@@ -21,6 +21,7 @@ fn provider_handoff_resets_source_launch_identity_and_permission_state() {
     let (mut mux, tab_id) = crate::multiplexer::state::MultiplexerState::new();
     let tab = mux.get_tab_mut(&tab_id).unwrap();
     tab.restorable_launch = crate::multiplexer::types::RestorableLaunchParameters {
+        explicit_report_target: Some("report-recipient".into()),
         captured: true,
         model: Some("source-model".into()),
         args: Some(vec!["--source-flag".into()]),
@@ -51,7 +52,10 @@ fn provider_handoff_resets_source_launch_identity_and_permission_state() {
 
     super::reset_tab_identity_for_provider_change(tab, false);
 
-    assert!(tab.restorable_launch.is_empty());
+    assert_eq!(tab.restorable_launch.explicit_report_target.as_deref(), Some("report-recipient"));
+    let mut provider_launch = tab.restorable_launch.clone();
+    provider_launch.explicit_report_target = None;
+    assert!(provider_launch.is_empty());
     assert_eq!(tab.agent_planned_model, None);
     assert_eq!(tab.agent_requested_model, None);
     assert_eq!(tab.agent_provider_resolved_model, None);

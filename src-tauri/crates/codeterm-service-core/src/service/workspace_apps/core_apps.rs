@@ -577,10 +577,7 @@ pub fn collect_all_saved_apps(svc: &ServiceContext) -> Vec<SavedWorkspaceApp> {
         .collect();
     let mut apps = merge_catalog(shipped, local);
     for app in &mut apps {
-        match super::scope_visibility::heal_saved_app(svc, app) {
-            Ok(healed) => *app = healed,
-            Err(error) => log::warn!("[workspace-apps] saved Team scope cleanup failed: {error}"),
-        }
+        *app = super::scope_visibility::project_saved_scopes(svc, app);
         super::source_override::apply(apps_paths.root(), app);
     }
     apps

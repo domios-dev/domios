@@ -278,11 +278,7 @@ pub fn load_service_overrides(svc: &ServiceContext) -> BTreeMap<String, Vec<AppS
     let paths = AppsPaths::from_service(svc);
     let _guard = VISIBILITY_IO_LOCK.lock();
     let mut doc = read_doc_unlocked(paths.root());
-    if prune_team_scopes(&mut doc.scopes, |id| !teams.contains(id)) {
-        if let Err(error) = write_doc_unlocked(paths.root(), &doc) {
-            log::warn!("[workspace-apps] stale Team visibility cleanup failed: {error}");
-        }
-    }
+    prune_team_scopes(&mut doc.scopes, |id| !teams.contains(id));
     doc.scopes
 }
 
@@ -309,32 +305,23 @@ pub(super) fn remove_team_scopes(data_dir: &Path, team_id: &str) -> Result<(), W
     Ok(())
 }
 
-pub(super) fn heal_saved_app(svc: &ServiceContext, saved: &SavedWorkspaceApp) -> Result<SavedWorkspaceApp, WorkspaceAppError> {
-    if is_scope_visibility_managed(saved) || saved.bundled_by_team.is_some() {
-        return Ok(saved.clone());
+pub(super) fn project_saved_scopes(svc: &ServiceContext, saved: &SavedWorkspaceApp) -> SavedWorkspaceApp {
+    let mut projected = saved.clone();
+    if is_scope_visibility_managed(saved) {
+        return projected;
     }
-    let missing: std::collections::HashSet<_> = {
-        let mux = svc.mux.read();
-        std::iter::once(&saved.scope).chain(&saved.installed_scopes).filter_map(|scope| {
-            match scope {
-                AppScope::Team { team_id } if mux.get_team(team_id).is_none() => Some(team_id.clone()),
-                _ => None,
-            }
-        }).collect()
-    };
-    if missing.is_empty() {
-        return Ok(saved.clone());
+    let mux = svc.mux.read();
+    projected.bundled_by_team = saved.bundled_by_team.as_ref()
+        .filter(|id| mux.get_team(id).is_some()).cloned();
+    let missing = |scope: &AppScope| matches!(scope, AppScope::Team { team_id } if mux.get_team(team_id).is_none());
+    projected.installed_scopes.retain(|scope| !missing(scope));
+    if missing(&projected.scope) {
+        projected.scope = projected.installed_scopes.first().cloned().unwrap_or(AppScope::General);
+        if projected.installed_scopes.is_empty() {
+            projected.installed_scopes.push(AppScope::General);
+        }
     }
-    super::registry_ops::commit_saved_scope_change(svc, None, &saved.slug, &AppScope::General, |current| {
-        current.installed_scopes.retain(|scope| !matches!(scope, AppScope::Team { team_id } if missing.contains(team_id)));
-        if matches!(&current.scope, AppScope::Team { team_id } if missing.contains(team_id)) {
-            current.scope = current.installed_scopes.first().cloned().unwrap_or(AppScope::General);
-        }
-        if current.installed_scopes.is_empty() {
-            current.installed_scopes.push(current.scope.clone());
-        }
-        Ok(())
-    })
+    projected
 }
 
 pub fn add_scope_for_slug(
