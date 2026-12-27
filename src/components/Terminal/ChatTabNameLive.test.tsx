@@ -167,13 +167,13 @@ it("updates displayed tab names across SDK inbound messages, reports, nested age
     await act(async () => root.render(<Harness names={new Map([["other123", "OldTitle"]])} />));
     // Expand the subagent group and nested action so the nested codeterm card renders.
     const agentGroupEl = host.querySelector('[data-message-id="agent-group"]')!;
-    const buttons = Array.from(agentGroupEl.querySelectorAll<HTMLButtonElement>("button"));
+    const buttons = Array.from(agentGroupEl.querySelectorAll<HTMLElement>('button[aria-expanded], summary[aria-expanded]'));
     for (const button of buttons) {
       if (button.getAttribute("aria-expanded") === "false") {
         await act(async () => button.click());
       }
     }
-    const nestedButtons = Array.from(agentGroupEl.querySelectorAll<HTMLButtonElement>("button"));
+    const nestedButtons = Array.from(agentGroupEl.querySelectorAll<HTMLElement>('button[aria-expanded], summary[aria-expanded]'));
     for (const button of nestedButtons) {
       if (button.getAttribute("aria-expanded") === "false") {
         await act(async () => button.click());

@@ -3,7 +3,7 @@ import path from "node:path";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ChatBlockHostProvider, ChatBlockMessageProvider } from "@codeterm/chat-ui";
+import { ChatBlockHostProvider, ChatBlockMessageProvider, MessageBubble } from "@codeterm/chat-ui";
 import { messagesReplyLabel, parseDsCanvasFile, reduceToolEvents, type NormalizedChatMessage, type ToolEvent } from "@codeterm/chat-core";
 import { GuideDirective } from "../../packages/chat-ui/src/GuideDirective";
 import { ChecklistBlock } from "../../packages/chat-ui/src/blocks/ChecklistBlock";
@@ -17,6 +17,7 @@ import { SentMessageBubble } from "../../packages/chat-ui/src/codeterm/SentMessa
 import { recognize } from "../../packages/chat-ui/src/codeterm/recognize";
 import { describeAction } from "../../packages/chat-ui/src/codeterm/templates";
 import { AgentActivityCard } from "../../packages/chat-ui/src/toolcard/AgentActivityCard";
+import { CodetermActionCard } from "../../packages/chat-ui/src/toolcard/CodetermActionCard";
 import { TaskCard } from "../../packages/chat-ui/src/toolcard/TaskCard";
 import { ToolActivityStream } from "../../packages/chat-ui/src/toolcard/ToolActivityStream";
 import { ToolCardFrame } from "../../packages/chat-ui/src/toolcard/ToolCardFrame";
@@ -394,14 +395,25 @@ describe("Property 2 & 3: shown UI translates in Russian while user data and sen
     });
     const sendInv = recognize('domios send "hello" --tab worker-1')!;
     const askLabel = t("Ask about this");
+    const digestBody = "Opaque digest payload gamma-57";
 
     const cases: Array<{ name: string; node: ReactNode; expectRussianUi: boolean }> = [
+      {
+        name: "Inbound digest MessageBubble",
+        node: <MessageBubble message={{ ...msg("m-inbound-digest", digestBody), inboundKind: "system", fromContext: "inbound-digest" }} origin={{ kind: "system", context: "inbound-digest" }} />,
+        expectRussianUi: true,
+      },
+      {
+        name: "Report command CodetermActionCard",
+        node: <CodetermActionCard event={toolEvent("command", "Opaque report", 'domios agent report --text "Opaque report payload lambda-91"')} expanded={false} onToggle={() => {}} />,
+        expectRussianUi: true,
+      },
       { name: "GuideDirective", node: <GuideDirective sectionId="phone" />, expectRussianUi: true },
       { name: "ChoiceBlock", node: <ChatBlockMessageProvider messageId="m-choice"><ChoiceBlock options={["Yes"]} source="<ds-choice />" /></ChatBlockMessageProvider>, expectRussianUi: true },
       { name: "ChecklistBlock", node: <ChecklistBlock checklistId="getting-started" source='<ds-checklist id="getting-started" />' renderBlock={() => null} />, expectRussianUi: true },
       {
         name: "CoordinationReportCard",
-        node: <CoordinationReportCard descriptor={{ event: "task_failed", state: "blocked", task: "task_1", diagnostics: "trace" }} message={msg("m-coord", "diag body")} sender="Worker" expanded={false} onToggle={() => {}} />,
+        node: <CoordinationReportCard descriptor={{ kind: "dispatch_startup_failed", event: "task_failed", state: "blocked", task: "task_1", diagnostics: "trace" }} message={msg("m-coord", "diag body")} sender="Worker" expanded={false} onToggle={() => {}} />,
         expectRussianUi: true,
       },
       {
@@ -461,6 +473,13 @@ describe("Property 2 & 3: shown UI translates in Russian while user data and sen
       act(() => {
         root.render(<ChatBlockHostProvider value={hostValue}>{entry.node}</ChatBlockHostProvider>);
       });
+      if (entry.name === "InboundReportCard") {
+        const row = container.querySelector('[data-testid="chat-inbound-report"]');
+        expect(row?.getAttribute("role")).toBe("group");
+        expect(/[А-Яа-яЁё]/.test(row?.getAttribute("aria-label") ?? "")).toBe(true);
+      }
+      const disclosure = container.querySelector<HTMLElement>('summary[aria-expanded="false"]');
+      if (disclosure) act(() => disclosure.click());
       if (entry.expectRussianUi) {
         expect(/[А-Яа-яЁё]/.test(container.textContent ?? ""), `${entry.name} should render Russian UI`).toBe(true);
       }
@@ -468,6 +487,7 @@ describe("Property 2 & 3: shown UI translates in Russian while user data and sen
       expect(askBtn, `${entry.name} should expose Ask about this`).not.toBeNull();
       act(() => { askBtn!.click(); });
       expect(sent, `${entry.name} should call askAbout`).toHaveLength(1);
+      if (entry.name === "Inbound digest MessageBubble") expect(sent[0].text).toContain(digestBody);
       expect(/[А-Яа-яЁё]/.test(sent[0].title), `${entry.name} askAbout title leaked Russian: ${sent[0].title}`).toBe(false);
       expect(/[А-Яа-яЁё]/.test(sent[0].text), `${entry.name} askAbout text leaked Russian: ${sent[0].text}`).toBe(false);
     }
@@ -496,7 +516,7 @@ describe("Property 2 & 3: shown UI translates in Russian while user data and sen
         <AgentActivityCard event={agentItem.event} expanded={false} onToggle={() => {}} renderAction={() => null} />,
       );
     });
-    expect(container.textContent).toContain("Агенты");
+    expect(/[А-Яа-яЁё]/.test(container.querySelector('[data-testid="chat-agent-activity"]')?.getAttribute("aria-label") ?? "")).toBe(true);
 
     const agentClip = rowClip({ msg: agentMsg, item: agentItem }, names);
     expect(agentClip.source).toContain("task: Agents");

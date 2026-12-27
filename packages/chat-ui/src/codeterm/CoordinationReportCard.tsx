@@ -24,7 +24,7 @@ interface Props {
 
 export function CoordinationReportCard({ descriptor, message, sender, expanded, onToggle, onFocusTab, onOpenPlan, resolvePlanRef, statusSlot, waitingNotice }: Props) {
   const [copied, setCopied] = useState(false);
-  const failed = /failed|overdue|incident/i.test(descriptor.event);
+  const failed = descriptor.kind !== "dispatch_ready" && descriptor.kind !== "worker_ack";
   const task = descriptor.task ?? "Unassigned task";
   const worker = sender.length <= 80 ? sender : `${sender.slice(0, 79)}…`;
 
@@ -35,8 +35,12 @@ export function CoordinationReportCard({ descriptor, message, sender, expanded, 
 
   return (
     <InboundActivityCard
+      kind="report"
+      kindLabel={t("report")}
       testId="chat-coordination-report"
       message={message}
+      peerName={sender}
+      previewText={t(descriptor.event)}
       status={failed ? "error" : "success"}
       statusSlot={statusSlot}
       primaryContent={waitingNotice}

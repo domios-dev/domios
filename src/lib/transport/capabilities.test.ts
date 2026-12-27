@@ -20,6 +20,22 @@ function fixture(result: unknown = {}) {
 }
 
 describe("capabilities HTTP transport", () => {
+  it("passes preview cancellation as request options and omits the argument when absent", async () => {
+    const calls: unknown[][] = [];
+    const request: CapabilitiesClient["json"] = async <T,>(...args: Parameters<CapabilitiesClient["json"]>) => {
+      calls.push(args);
+      return {} as T;
+    };
+    const transport = createCapabilitiesTransport({ ...fixture().client, json: request });
+    const args = { tabId: "tab", path: "/report.pdf", kind: "document" };
+    await transport.read_local_preview_file(args);
+    const signal = new AbortController().signal;
+    await transport.read_local_preview_file({ ...args, signal });
+    const body = { path: args.path, kind: args.kind };
+    expect(calls[0]).toEqual(["POST", "/api/tabs/tab/preview/read", body]);
+    expect(calls[1]).toEqual(["POST", "/api/tabs/tab/preview/read", body, { signal }]);
+  });
+
   it("only explicit provider Re-check adds the refresh request flag", async () => {
     const { transport, calls } = fixture();
     await transport.provider_cli_status({ providerId: "fixture" });

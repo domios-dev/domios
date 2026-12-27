@@ -76,7 +76,10 @@ describe("declared model controls of a runtime agent", () => {
     expect(row().querySelector('button[aria-label^="Mode:"]')).toBeNull();
     const option = [...document.body.querySelectorAll<HTMLElement>('[role="option"]')].find((node) => node.textContent?.startsWith("Gemini Flash"))!;
     await act(async () => option.click());
-    const high = document.body.querySelector<HTMLElement>('[aria-label="Reasoning"] [role="tab"][data-value="high"]')!;
+    const reasoning = document.body.querySelector<HTMLButtonElement>('button[aria-label^="Reasoning:"]')!;
+    await act(async () => reasoning.dispatchEvent(new Event("pointerdown", { bubbles: true, cancelable: true })));
+    const high = [...document.body.querySelectorAll<HTMLElement>('[role="menu"][aria-label="Reasoning"] [role="menuitemradio"]')].find(item => item.textContent?.trim() === "High")!;
+    expect(high).not.toBeUndefined();
     await act(async () => high.click());
     const apply = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "Apply")!;
     await act(async () => apply.click());

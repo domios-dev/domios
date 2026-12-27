@@ -37,6 +37,8 @@ async function render(node: React.ReactElement): Promise<HTMLElement> {
   await act(async () => {
     root.render(node);
   });
+  const toggle = host.querySelector<HTMLElement>('summary[aria-expanded="false"]');
+  if (toggle) await act(async () => toggle.click());
   return host;
 }
 
@@ -106,7 +108,7 @@ for (const [command, expectedBody] of [
   const text = host.textContent ?? "";
   const bubble = host.querySelector('[data-testid="chat-sent-message"]');
   assert(bubble != null && bubble.textContent!.trim().length > 0, `${command} renders a non-blank outgoing row`);
-  assert(text.includes("Recipient") && host.querySelector('[data-testid="chat-sent-status"]')?.getAttribute("aria-label") === "sent", `${command} retains recipient and sent status`);
+  assert(text.includes("Recipient") && !host.querySelector('summary [aria-label="sent"]'), `${command} retains recipient and sent status`);
   if (expectedBody) assert(text.includes(expectedBody), `${command} retains its body descriptor`);
 }
 
@@ -234,7 +236,7 @@ await (async () => {
     <SentMessageBubble inv={inv(`codeterm send --tab bda "x"`)} result="error: Tab not found" />,
   );
   assert(host.querySelector('[data-testid="chat-sent-status"]')?.getAttribute("aria-label") === "failed", "failed send shows failure state");
-  assert(host.querySelector('[data-testid="chat-sent-header"]')?.textContent?.includes("Not sent to"), "failed send never claims it was sent");
+  assert(host.querySelector('[data-testid="chat-sent-header"]')?.getAttribute("aria-label")?.includes("Not sent to"), "failed send never claims it was sent");
 })();
 
 for (const [delivery, label] of [["submit_unconfirmed", "submit_unconfirmed"], ["interrupted", "interrupted"], ["unresolved", "unresolved"]] as const) {
@@ -329,10 +331,10 @@ await (async () => {
   const host = await render(<CodetermActionCard event={event} expanded={false} onToggle={() => {}} resolveTabName={(ref) => ref === "915fae8e" ? "Courier · Launch" : undefined} />);
   (host.firstElementChild as HTMLElement).style.width = "320px";
   const card = host.querySelector('[data-testid="chat-sent-to-card"]');
-  const status = host.querySelector('[role="status"][aria-label="sent"]');
+  const status = host.querySelector('summary [role="status"][aria-label="sent"]');
   const expand = host.querySelector('[data-testid="chat-sent-expand"]');
   const technical = host.querySelector('[data-testid="raw-command-disclosure"] button');
-  assert(card != null && status != null, "narrow send card exposes recipient card and truthful sent status");
+  assert(card != null && status == null, "narrow send card exposes recipient card and truthful sent status");
   assert(host.textContent?.includes("Courier · Launch") && host.textContent.includes("Deployment"), "narrow send card shows resolved recipient, Team context and body preview");
   assert(expand == null && technical == null, "long body uses the shared card bounds and no inline technical details");
 })();

@@ -1,3 +1,4 @@
+import { ReportPresentationScope } from "@codeterm/chat-ui";
 import { switchHandoffForTab } from "./useProviderSwitchHold";
 import { tabProviderPlainName } from "../../lib/tabProvider";
 import { getLocale, t } from "../../i18n";
@@ -115,7 +116,7 @@ import { useMountedChatWindow } from "./useMountedChatWindow";
 import { useChatScroll } from "./useChatScroll";
 import { resolveTabNavigationTarget } from "./tabNavigation";
 import { useMeshPeerNameResolver } from "./useMeshPeerNameResolver";
-import { useOutboundReportRows } from "./useOutboundReportRows";
+import { useOutboundReportRows, useOutboundReportOwnership } from "./useOutboundReportRows";
 import { flushTranscriptWindow, readTranscriptWindow, transcriptWindowKey } from "./transcriptStore";
 import { CHAT_BODY_NONE, chatBodyView, chatChannelLoadingRow, chatRailsVisible, chatRowsPartial, chatRowVisible, placeChatRails, preSnapshotDeliverySends, setupFlowsInLog } from "./chatBodyVisibility";
 import { chatSessionId, lazyFirstTurnComposerIsLive } from "../../lib/tabActivity";
@@ -697,6 +698,7 @@ function TabSessionChatBody({
     [agentSessionId, allMessages, asks, canBackfillOlder, evictedOlder, hasHiddenOlder, hasNewerMessages, outboundReports, railsVisible,
       renderedEnrichedMessages],
   );
+  const ownedReportCallIds = useOutboundReportOwnership(reportRows, reportPlacement);
   // Record the visible tail after paint with one coalesced probe so streamed
   // chunks do not cancel and re-request double rAF frames on every delta.
   const paintTail = paintTailSignature(renderedEnrichedMessages[renderedEnrichedMessages.length - 1]?.msg);
@@ -1096,6 +1098,7 @@ function TabSessionChatBody({
         {isActive && railsVisible && <BlueprintChatCards tabId={tabId} workspaceId={workspaceId} />}
         <div ref={mountedWindow.topSpacerRef} aria-hidden="true" />
         <div ref={mountedWindow.rowsRef}>
+        <ReportPresentationScope ownedCallIds={ownedReportCallIds}>
         <MountedChatRows
           visible={transcriptMounted}
           rows={renderedEnrichedMessages}
@@ -1129,6 +1132,7 @@ function TabSessionChatBody({
           rowContext={rowContext}
           revealElement={revealElement}
         />
+        </ReportPresentationScope>
         </div>
         <div ref={mountedWindow.bottomSpacerRef} aria-hidden="true" />
         {!closedChatReadOnly && runtime.questions.map((item) => <RuntimeQuestionCard key={JSON.stringify([tab?.session_binding_nonce, item.threadId, item.itemId])} tabId={tabId} item={item} onReceipt={observeChatSendStatus} />)}

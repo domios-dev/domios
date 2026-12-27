@@ -25,6 +25,8 @@ const RECEIPT_LINE = /^ {2}([a-z_]+) +(.*)$/;
 const RECEIPT_ID = /^ {2}report_id +(\S+)\s*$/gm;
 const CALLS = new WeakMap<ToolEvent, readonly OutboundReportCall[]>();
 const NO_CALLS: readonly OutboundReportCall[] = [];
+export interface OutboundReportCallEntry { call: OutboundReportCall; callId: string; command: string; output: string }
+const ENTRIES = new WeakMap<ToolEvent, readonly OutboundReportCallEntry[]>();
 
 type Receipt = Record<string, unknown>;
 
@@ -91,14 +93,16 @@ function taskOf(receipt: Receipt, invocation: CodetermInvocation): string | null
   return plan && task ? `${plan}/${task}` : task ?? plan;
 }
 
-function reportInvocations(event: ToolEvent): Array<{ invocation: CodetermInvocation; result: string }> {
+function reportInvocations(event: ToolEvent): Array<{ invocation: CodetermInvocation; result: string; callId: string; status: ToolEvent["status"] }> {
+  const members = event.toolRun?.members ?? event.stream?.members;
+  if (members) return members.flatMap(reportInvocations);
   const shape = toolCommandShape(event);
   const rows = shape.kind === "codeterm" ? [{ invocation: shape.invocation, member: event }]
     : shape.kind === "group" ? shape.rows.flatMap((row) => row.role === "codeterm" ? [{ invocation: row.invocation, member: row.event ?? event }] : [])
       : [];
   return rows
     .filter(({ invocation }) => invocation.path[0] === "agent" && invocation.path[1] === "report")
-    .map(({ invocation, member }) => ({ invocation, result: member.result ?? "" }));
+    .map(({ invocation, member }) => ({ invocation, result: member.result ?? "", callId: member.id, status: member.status }));
 }
 
 /** Reports one finished tool call delivered, each keyed by the daemon's report id. */
@@ -106,15 +110,17 @@ export function outboundReportCalls(event: ToolEvent): readonly OutboundReportCa
   const cached = CALLS.get(event);
   if (cached) return cached;
   const calls: OutboundReportCall[] = [];
-  if (event.status === "success") {
+  const entries: OutboundReportCallEntry[] = [];
+  {
     const seen = new Set<string>();
-    for (const { invocation, result } of reportInvocations(event)) {
+    for (const { invocation, result, callId, status } of reportInvocations(event)) {
+      if (status !== "success") continue;
       const message = resolvedReportText(result) ?? flag(invocation, "text") ?? invocation.positionals[0] ?? "";
       for (const receipt of receipts(result)) {
         const reportId = text(receipt.report_id)!;
         if (seen.has(reportId)) continue;
         seen.add(reportId);
-        calls.push({
+        const call: OutboundReportCall = {
           reportId,
           targetTabId: text(receipt.target_tab_id),
           task: taskOf(receipt, invocation),
@@ -122,13 +128,21 @@ export function outboundReportCalls(event: ToolEvent): readonly OutboundReportCa
           sha: flag(invocation, "sha"),
           message,
           taskOutcome: taskOutcome(receipt),
-        });
+        };
+        calls.push(call);
+        entries.push({ call, callId, command: invocation.raw, output: result });
       }
     }
   }
   const result = calls.length ? calls : NO_CALLS;
   CALLS.set(event, result);
+  ENTRIES.set(event, entries);
   return result;
+}
+
+export function outboundReportCallEntries(event: ToolEvent): readonly OutboundReportCallEntry[] {
+  outboundReportCalls(event);
+  return ENTRIES.get(event) ?? [];
 }
 
 /** Report ids a tool's printed output names, for rows not yet reduced to tool events. */

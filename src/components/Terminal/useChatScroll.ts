@@ -1,3 +1,5 @@
+import type { ChatRevealCancelReason, ChatRevealObserver } from "../../lib/chatMessageReveal";
+import { revealChatDisclosures } from "@codeterm/chat-ui";
 import { flushSync } from "react-dom";
 import {
   useCallback,
@@ -98,9 +100,9 @@ export interface UseChatScrollResult {
   detach: () => void;
   handleScroll: (event: React.UIEvent<HTMLDivElement>) => void;
   handleContentLayout: () => void;
-  /** Scrolls to the row whose `data-source-message-id` equals this id exactly; false when no such row is rendered. */
-  revealMessage: (messageId: string, alignment?: "start" | "center") => boolean;
-  revealElement: (element: HTMLElement, alignment: ChatRevealAlignment) => void;
+  /** Finds the exact source row; onSettled acknowledges its committed reveal, false means no rendered row. */
+  revealMessage: (messageId: string, alignment?: "start" | "center", observer?: ChatRevealObserver) => boolean;
+  revealElement: (element: HTMLElement, alignment: ChatRevealAlignment, observer?: ChatRevealObserver) => () => void;
   revealNeighborMessage: (messageId: string) => void;
 }
 
@@ -162,6 +164,15 @@ export function useChatScroll({
     resume: olderHistory?.resume,
     load: olderHistory?.load,
   };
+  const pendingReveals = useRef(new Set<(reason: ChatRevealCancelReason) => void>());
+  const latestReveal = useRef(0);
+  const cancelReveals = useCallback((reason: ChatRevealCancelReason) => {
+    for (const cancel of pendingReveals.current) cancel(reason);
+  }, []);
+  useLayoutEffect(() => {
+    if (!active) cancelReveals("inactive");
+    return () => cancelReveals(activeRef.current ? "cleanup" : "inactive");
+  }, [active, sessionKey, cancelReveals]);
   const seekingStartRef = useRef(false);
   const seekingFocusRef = useRef(false);
   const preparingStartSeekRef = useRef(false);
@@ -349,6 +360,7 @@ export function useChatScroll({
   }, [followTailRef, overflowAnchor, persist, readMountedAnchor, userScrollingRef]);
 
   gestureStartRef.current = (detail) => {
+    cancelReveals("gesture");
     const el = scrollRef.current;
     clearPendingChatDisclosure(el);
     const previousNativeTop = lastNativeTopRef.current;
@@ -526,28 +538,60 @@ export function useChatScroll({
     updateScrollDown(el);
   }, [active, cancelStartSeek, loading, holdContentAnchor, persist, readMountedAnchor, recordGestureScroll, setMode, updateScrollDown, userScrollingRef, moveViewport]);
 
-  const revealElement = useCallback((element: HTMLElement, alignment: ChatRevealAlignment) => {
+  const revealElement = useCallback((element: HTMLElement, alignment: ChatRevealAlignment, observer?: ChatRevealObserver) => {
     const el = scrollRef.current;
-    if (!el?.contains(element)) return;
-    const before = el.scrollTop;
+    if (!el?.contains(element)) { observer?.onSettled?.(false); return () => {}; }
+    cancelReveals("replaced");
+    const scope = sessionKeyRef.current;
+    const revealId = ++latestReveal.current;
     cancelStartSeek();
     resetGesture();
-    moveViewport(el, { kind: "reveal", element, alignment });
-    if (alignment === "nearest" && before === lastViewportRef.current.scrollTop) return;
-    setMode("detached", el, "reveal");
-    contentAnchorRef.current = readMountedAnchor ? readMountedAnchor() : captureChatContentAnchor(el);
-    persist(el);
-    updateScrollDown(el);
-  }, [cancelStartSeek, moveViewport, persist, readMountedAnchor, resetGesture, scrollRef, setMode, updateScrollDown]);
+    let completed = false;
+    let cancelPending: ((reason: ChatRevealCancelReason) => void) | undefined;
+    const finish = (available: boolean) => {
+      if (completed) return;
+      completed = true;
+      if (cancelPending) pendingReveals.current.delete(cancelPending);
+      if (!available || latestReveal.current !== revealId || scrollRef.current !== el || sessionKeyRef.current !== scope || !el.contains(element)) { observer?.onSettled?.(false); return; }
+      const before = el.scrollTop;
+      moveViewport(el, { kind: "reveal", element, alignment });
+      if (alignment !== "nearest" || before !== lastViewportRef.current.scrollTop) {
+        setMode("detached", el, "reveal");
+        contentAnchorRef.current = readMountedAnchor ? readMountedAnchor() : captureChatContentAnchor(el);
+        persist(el);
+        updateScrollDown(el);
+      }
+      observer?.onSettled?.(true);
+    };
+    if (alignment === "nearest") { finish(true); return () => {}; }
+    const cancel = revealChatDisclosures(element, finish);
+    if (!completed) {
+      cancelPending = (reason) => {
+        if (completed) return;
+        completed = true;
+        cancel();
+        pendingReveals.current.delete(cancelPending!);
+        observer?.onCancelled?.(reason);
+      };
+      pendingReveals.current.add(cancelPending);
+    }
+    const cancelRequest = () => cancelPending?.("cleanup");
+    if (!completed) observer?.onPending?.(cancelRequest);
+    return cancelRequest;
+  }, [cancelReveals, cancelStartSeek, moveViewport, persist, readMountedAnchor, resetGesture, scrollRef, setMode, updateScrollDown]);
 
-  const revealMessage = useCallback((messageId: string, alignment: "start" | "center" = "start") => {
+  const revealMessage = useCallback((messageId: string, alignment: "start" | "center" = "start", observer?: ChatRevealObserver) => {
     const el = scrollRef.current;
     if (!el) return false;
+    const owners = Array.from(el.querySelectorAll<HTMLElement>("[data-report-call-id]"));
+    const directOwner = owners.find(owner => owner.dataset.reportCallId === messageId);
+    if (directOwner) { revealElement(directOwner, alignment, observer); return true; }
     const rows = Array.from(el.querySelectorAll<HTMLElement>("[data-message-id]"));
     const index = chatRevealIndex(rows.map((row) => ({ id: row.dataset.messageId ?? "", sourceMessageId: row.dataset.sourceMessageId })), messageId);
     const row = rows[index];
     if (!row) return false;
-    revealElement(row, alignment);
+    const target = owners.find(owner => owner.dataset.reportCallId === row.dataset.messageId) ?? row;
+    revealElement(target, alignment, observer);
     return true;
   }, [revealElement, scrollRef]);
 

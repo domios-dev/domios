@@ -31,7 +31,7 @@ reply. The tag starts at a Markdown block boundary:
 
 `ds-page` supports `.html` and `.htm`; `ds-image` supports PNG, JPEG, GIF,
 WebP, BMP, and AVIF; `ds-document` renders Markdown and safely displays UTF-8
-text, logs, JSON, YAML, TOML, and CSV. Domios validates the absolute path,
+text, logs, JSON, YAML, TOML, and CSV; PDF opens on click up to 32 MiB with a built-in viewer. Domios validates the absolute path,
 extension, and size before exposing the bounded file to the renderer. SVG is
 excluded from image previews because it can contain active or external content.
 Windows paths may use either backslashes or forward slashes; both forms are
@@ -155,4 +155,4 @@ The rendered document carries a visible `Local untrusted HTML` banner. Use
 ct.file.renderHtml({ target: '#canvas', maxBytes: 2 * 1024 * 1024 })
 ```
 
-<!-- revision: 17 -->
+<!-- revision: 18 -->

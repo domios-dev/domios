@@ -29,12 +29,16 @@ import { ShellCommandItem } from "./ShellCommandItem";
 import { ReminderCard } from "./codeterm/ReminderCard";
 import { AutomationCard } from "./codeterm/AutomationCard";
 import { AppAreaQuestionCard } from "./codeterm/AppAreaQuestionCard";
-import { InboundReportCard, parseInboundReport } from "./codeterm/InboundReportCard";
+import { InboundReportCard } from "./codeterm/InboundReportCard";
 import { InboundMessageCard } from "./codeterm/InboundMessageCard";
 import { NeighborOriginHeader } from "./codeterm/NeighborOriginHeader";
 import { CompactMessageContent } from "./codeterm/CompactMessageContent";
 import { TaskStridesBlock } from "./TaskStridesBlock";
 import { ChatNoticeCard } from "./ChatNoticeCard";
+import { InboundActivityCard } from "./codeterm/InboundActivityCard";
+import { parseCoordinationReport } from "./codeterm/coordinationReport";
+import { communicationNeedsAttention } from "./codeterm/communicationPreview";
+import { MessageSquareReply } from "lucide-react";
 import { SystemInboundRow } from "./SystemInboundRow";
 import { BoundedMessageContent } from "./BoundedMessageContent";
 import { BoundedNoticeText } from "./BoundedNoticeText";
@@ -44,7 +48,7 @@ import { COMMAND_OUTPUT_TAG, CommandOutput, commandOutputText } from "./CommandO
 import { ProviderErrorNotice } from "./ProviderErrorNotice";
 import { MessageTimeFrame } from "./MessageTimeFrame";
 import { messageRowTime } from "./messageRowTime";
-import type { PeerNameResolver, TabNameResolver } from "./codeterm/templates";
+import { formatCommunicationEndpoint, type PeerNameResolver, type TabNameResolver } from "./codeterm/templates";
 import { useLiveTabName } from "./codeterm/TabNames";
 import { ChevronIcon, PRE_WRAP_CLASS } from "./CodeBlock";
 import {
@@ -68,7 +72,6 @@ import { hasCanonicalMentions } from "./codeterm/canonicalMentions";
 import { LinkedText, PlanRefCards, type ResolvedChatPlanRef } from "./codeterm/LinkedText";
 import { hasPlanRefs } from "./codeterm/planRefs";
 import { hasEntityMarkers } from "./codeterm/entityMarkers";
-import { parseCoordinationReport } from "./codeterm/coordinationReport";
 import { useDsSegments } from "./blocks/useDsSegments";
 import { DsRenderContext } from "./blocks/DsRenderContext";
 import { EmbedActionChip } from "./blocks/EmbedActionChip";
@@ -148,7 +151,8 @@ function LiveInboundReportCard({ origin, resolveTabName, ...props }: Omit<React.
   resolveTabName?: TabNameResolver;
 }) {
   const liveName = useLiveTabName(shortTabRef(origin.tabIdShort), resolveTabName);
-  const sender = tabOriginTitle(origin, liveName !== undefined ? () => liveName : resolveTabName);
+  const name = tabOriginTitle(origin, liveName !== undefined ? () => liveName : resolveTabName);
+  const sender = formatCommunicationEndpoint(origin.mesh ? `${name} @ ${origin.mesh}` : name);
   return <InboundReportCard {...props} sender={sender} />;
 }
 
@@ -157,7 +161,8 @@ function LiveInboundMessageCard({ origin, resolveTabName, ...props }: Omit<React
   resolveTabName?: TabNameResolver;
 }) {
   const liveName = useLiveTabName(shortTabRef(origin.tabIdShort), resolveTabName);
-  const sender = tabOriginTitle(origin, liveName !== undefined ? () => liveName : resolveTabName);
+  const name = tabOriginTitle(origin, liveName !== undefined ? () => liveName : resolveTabName);
+  const sender = formatCommunicationEndpoint(origin.mesh ? `${name} @ ${origin.mesh}` : name);
   return <InboundMessageCard {...props} sender={sender} />;
 }
 
@@ -177,14 +182,13 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
   const referenceSegments = useDsSegments(message.type === "assistant" ? renderedText : "", { id: `references:${sourceIdentity}`, trusted: dsScope.trusted && origin?.kind !== "neighbor" }, streaming ?? dsScope.streaming, dsScope.cancelled);
   recordBubbleRender(message.id);
   const isInboundCommunication = origin?.kind === "tab" || origin?.kind === "mesh" || origin?.kind === "pebble" || origin?.kind === "plugin" || message.inboundKind === "tab" || message.inboundKind === "report" || message.inboundKind === "mesh" || message.inboundKind === "pebble" || message.inboundKind === "plugin";
-  const isCoordinationReport = message.inboundKind === "report" && parseCoordinationReport(message.content) != null;
-  const isCompactStatusReport = message.inboundKind === "report" && /^(?:partial|in[ _-]?review)$/i.test(parseInboundReport(message.content).status ?? "");
   const [startedPendingCommand] = useState(() => {
     const event = item?.kind === "tool" ? item.event : materializeToolEvent(message);
     return event ? retainStreamedCommandShell(event) : false;
   });
   const isToolOperation = item?.kind === "tool" || message.type === "tool_call" || message.type === "tool_result";
-  const shouldAutoExpand = !isToolOperation && !startedPendingCommand && isInboundCommunication && !isCoordinationReport && !isCompactStatusReport;
+  const quietAgent = origin?.kind === "tab" || origin?.kind === "mesh" || message.inboundKind === "tab" || message.inboundKind === "report" || message.inboundKind === "mesh";
+  const shouldAutoExpand = !isToolOperation && !startedPendingCommand && isInboundCommunication && (!quietAgent || communicationNeedsAttention(message, Boolean(quietAgent && parseCoordinationReport(message.content))));
   const persistKey = `tool:${toolPresentationKey(message, item)}`;
   const [expanded, setExpanded] = useState(() => {
     const persisted = readChatRowUiValue<boolean>(persistKey);
@@ -367,6 +371,16 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
       );
     }
 
+    if (effectiveOrigin?.kind === "system" && effectiveOrigin.context === "inbound-digest") {
+      return <InboundActivityCard
+        message={message} peerName={t("Agent exchange")} testId="chat-inbound-digest"
+        title={t("Agent exchange")} askTitle="Agent exchange" askKind="inbound digest" askSummary="" summary=""
+        visual={{ glyph: MessageSquareReply, color: "var(--ct-muted-fg)", label: t("inbound") }}
+        expanded={expanded} onToggle={() => setExpandedPersistent(!expanded)} statusSlot={noticeStatus} primaryContent={noticeFooter}
+      >
+        <CompactMessageContent segments={message.segments} text={message.content} fontScale={fontScale} onOpenPlan={onOpenPlan} resolvePlanRef={resolvePlanRef} collapseAfter={Number.POSITIVE_INFINITY} />
+      </InboundActivityCard>;
+    }
     if (effectiveOrigin?.kind === "system") {
       const curatorStarted = effectiveOrigin.context
         ? /^curator:round_started:(\d+)$/.exec(effectiveOrigin.context) : null;
@@ -462,7 +476,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
           resolvePlanRef={resolvePlanRef}
           fontScale={fontScale}
           queued={queued}
-          statusSlot={noticeStatus}
+          statusSlot={noticeStatus ?? (queued ? <span>{t("Queued")}</span> : undefined)}
           waitingNotice={noticeFooter}
         />
       );
@@ -482,7 +496,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
           onOpenPlan={onOpenPlan}
           resolvePlanRef={resolvePlanRef}
           fontScale={fontScale}
-          statusSlot={noticeStatus}
+          statusSlot={noticeStatus ?? (queued ? <span>{t("Queued")}</span> : undefined)}
           waitingNotice={noticeFooter}
         />
       );
@@ -490,7 +504,8 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
 
     if (effectiveOrigin?.kind === "mesh") {
       const peerName = resolvePeerName?.(effectiveOrigin.peerId) ?? effectiveOrigin.peerId;
-      const sender = effectiveOrigin.label?.trim() || peerName;
+      const label = effectiveOrigin.label?.trim();
+      const sender = label ? `${label} @ ${peerName}` : peerName;
       return (
         <InboundMessageCard
           message={message}
@@ -503,7 +518,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
           onOpenPlan={onOpenPlan}
           resolvePlanRef={resolvePlanRef}
           fontScale={fontScale}
-          statusSlot={noticeStatus}
+          statusSlot={noticeStatus ?? (queued ? <span>{t("Queued")}</span> : undefined)}
           waitingNotice={noticeFooter}
         />
       );
@@ -962,7 +977,8 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
         {linkedPreview ? (
           <div
             onClick={(event) => {
-              if (event.target instanceof Element && !event.target.closest("button, a")) {
+              const target = event.target as Element;
+              if (typeof target.closest === "function" && !target.closest("button, a")) {
                 setExpandedPersistent(!expanded);
               }
             }}

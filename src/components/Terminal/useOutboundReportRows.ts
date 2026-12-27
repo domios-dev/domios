@@ -8,7 +8,8 @@ import {
 } from "./agentReportProjection";
 import type { EnrichedChatEntry } from "./chatEnrichment";
 import type { OutboundReportEntry } from "./ChatTranscriptRow";
-import { outboundReportRows, type LiveOutboundReport, type OutboundReportRows } from "./outboundReportRows";
+import { outboundReportRows, placedReportCallIds, type LiveOutboundReport, type OutboundReportRows } from "./outboundReportRows";
+import type { OutboundReportPlacement } from "./outboundReportPlacement";
 import { assertWebRequestContext, localFetch } from "../../lib/webApi";
 
 /** Outbound report cards for the drawn rows, enriched by this client's live accepted-report events. */
@@ -73,4 +74,13 @@ export function useOutboundReportRows(tabId: string, rows: readonly EnrichedChat
     stable.current = placed.stable;
     return placed;
   }, [rows, transcript, live, recipient]);
+}
+
+export function useOutboundReportOwnership(rows: OutboundReportRows, placement: OutboundReportPlacement): ReadonlySet<string> {
+  const ownership = useRef<ReadonlySet<string>>(new Set());
+  return useMemo(() => {
+    const next = placedReportCallIds(rows, placement);
+    if (ownership.current.size !== next.size || [...next].some(id => !ownership.current.has(id))) ownership.current = next;
+    return ownership.current;
+  }, [rows, placement]);
 }

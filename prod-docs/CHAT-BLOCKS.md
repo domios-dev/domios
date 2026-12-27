@@ -318,6 +318,7 @@ and committed ops stream immediately to open Canvas App views over SSE.
 
 Use `<ds-image src="ABSOLUTE_PATH" />`, `<ds-page src="ABSOLUTE_PATH" />` or
 `<ds-document src="ABSOLUTE_PATH" />` at a block boundary. `<ds-document>` renders Markdown,
+PDF (on click, up to 32 MiB when a built-in viewer is available),
 syntax-highlighted code, and interactive tables for `.csv`, `.tsv`, and JSON arrays of objects
 (sticky headers, click-to-sort columns, instant row filter, right-aligned numeric columns,
 bounded row pagination, and a Raw toggle). Binary `.xlsx`/`.xls` files are grouped under Tables
@@ -489,4 +490,4 @@ collapsed "Embed action" chip in the owner bubble) or `window.domios.openApp(...
 an app is stopped or unavailable, the block shows a calm fallback card with a **Launch & load** or
 **Open** action rather than auto-launching app backends while scrolling.
 
-<!-- revision: 37 -->
+<!-- revision: 38 -->

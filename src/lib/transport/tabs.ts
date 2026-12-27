@@ -343,12 +343,15 @@ export function createTabsTransport(client: TabsTransportClient, cursors: PtyCur
             const relayOpts = readChatSuffix
                 ? { timeoutMs: REST_READ_TIMEOUT_MS, ...(signal ? { signal } : {}) }
                 : signal ? { signal } : undefined;
-            const response = await clientFor(a).json("POST", "/api/mesh/relay-to", {
+            const request = {
                 target_instance_id: peer,
                 method: s(a, "method"),
                 path,
                 body: a.body ?? null,
-            }, relayOpts);
+            };
+            const response = relayOpts
+                ? await clientFor(a).json("POST", "/api/mesh/relay-to", request, relayOpts)
+                : await clientFor(a).json("POST", "/api/mesh/relay-to", request);
             const relay = response as {
                 ok?: boolean;
                 status?: number;

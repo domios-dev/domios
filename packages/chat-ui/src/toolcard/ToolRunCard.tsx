@@ -1,3 +1,4 @@
+import { ReportCommandMember } from "../codeterm/ReportPresentationScope";
 import { t, toolCallDisplaySummaryLine, type ToolEvent } from "@codeterm/chat-core";
 import { ChevronRight, CircleMinus } from "lucide-react";
 import { useId, useState } from "react";
@@ -89,7 +90,7 @@ export function ToolRunCard({ event, expanded, onToggle, renderAction }: {
         className="min-w-0"
       >
         {isOpen
-          ? renderAction(member, true, (next) => setMemberOpen(key, next))
+          ? <ReportCommandMember>{renderAction(member, true, (next) => setMemberOpen(key, next))}</ReportCommandMember>
           : (
             <button
               type="button"
