@@ -283,15 +283,29 @@ fn missing_team_app_is_projected_without_writes_and_does_not_deadlock_deletion()
     let src = tempfile::tempdir().unwrap();
     fs::write(src.path().join("index.html"), "owner-app-data").unwrap();
     for slug in ["closed-user-app", "stale-user-app"] {
-        registry.open(svc, None, OpenWorkspaceAppRequest {
-            scope: Some(AppScope::Team { team_id: team_id.clone() }),
-            title: Some("User app".into()), description: Some("Preserve user files".into()),
-            icon: Some("box".into()), dir: Some(src.path().display().to_string()),
-            save: true, slug: Some(slug.into()), ..Default::default()
-        }, 7686).unwrap();
+        registry
+            .open(
+                svc,
+                None,
+                OpenWorkspaceAppRequest {
+                    scope: Some(AppScope::Team {
+                        team_id: team_id.clone(),
+                    }),
+                    title: Some("User app".into()),
+                    description: Some("Preserve user files".into()),
+                    icon: Some("box".into()),
+                    dir: Some(src.path().display().to_string()),
+                    save: true,
+                    slug: Some(slug.into()),
+                    ..Default::default()
+                },
+                7686,
+            )
+            .unwrap();
     }
     let paths = super::super::paths::AppsPaths::from_service(svc);
-    let (stale_dir, stale) = store::load_saved_app_with_dir(paths.root(), "stale-user-app", None).unwrap();
+    let (stale_dir, stale) =
+        store::load_saved_app_with_dir(paths.root(), "stale-user-app", None).unwrap();
     registry.close_team_apps(svc, &team_id);
     let closed = store::load_saved_app_by_slug(paths.root(), "closed-user-app", None).unwrap();
     assert_eq!(closed.scope, AppScope::General);
@@ -299,21 +313,62 @@ fn missing_team_app_is_projected_without_writes_and_does_not_deadlock_deletion()
     store::write_manifest(&stale_dir, &stale).unwrap();
     svc.mux.write().remove_team(&team_id).unwrap();
     let before = fs::read(stale_dir.join(store::MANIFEST_FILE)).unwrap();
-    registry.delete_saved(svc, None, None, "closed-user-app").unwrap();
-    assert_eq!(fs::read(stale_dir.join(store::MANIFEST_FILE)).unwrap(), before);
+    registry
+        .delete_saved(svc, None, None, "closed-user-app")
+        .unwrap();
+    assert_eq!(
+        fs::read(stale_dir.join(store::MANIFEST_FILE)).unwrap(),
+        before
+    );
     let listing = registry.list(svc, &ListAppsFilter::default()).unwrap();
-    assert_eq!(listing.saved.iter().find(|app| app.slug == "stale-user-app").unwrap().scope, AppScope::General);
-    let launched = registry.launch(svc, None, LaunchWorkspaceAppRequest {
-        slug: "stale-user-app".into(), ..Default::default()
-    }, 7686).unwrap();
+    assert_eq!(
+        listing
+            .saved
+            .iter()
+            .find(|app| app.slug == "stale-user-app")
+            .unwrap()
+            .scope,
+        AppScope::General
+    );
+    let launched = registry
+        .launch(
+            svc,
+            None,
+            LaunchWorkspaceAppRequest {
+                slug: "stale-user-app".into(),
+                ..Default::default()
+            },
+            7686,
+        )
+        .unwrap();
     assert_eq!(launched.scope, AppScope::General);
-    assert_eq!(fs::read(stale_dir.join(store::MANIFEST_FILE)).unwrap(), before);
-    let error = registry.launch(svc, None, LaunchWorkspaceAppRequest {
-        slug: "stale-user-app".into(), scope: Some(AppScope::Team { team_id: team_id.clone() }), ..Default::default()
-    }, 7686).unwrap_err();
+    assert_eq!(
+        fs::read(stale_dir.join(store::MANIFEST_FILE)).unwrap(),
+        before
+    );
+    let error = registry
+        .launch(
+            svc,
+            None,
+            LaunchWorkspaceAppRequest {
+                slug: "stale-user-app".into(),
+                scope: Some(AppScope::Team {
+                    team_id: team_id.clone(),
+                }),
+                ..Default::default()
+            },
+            7686,
+        )
+        .unwrap_err();
     assert!(error.to_string().contains(&team_id));
-    assert_eq!(fs::read(stale_dir.join(store::MANIFEST_FILE)).unwrap(), before);
-    assert_eq!(fs::read_to_string(stale_dir.join("index.html")).unwrap(), "owner-app-data");
+    assert_eq!(
+        fs::read(stale_dir.join(store::MANIFEST_FILE)).unwrap(),
+        before
+    );
+    assert_eq!(
+        fs::read_to_string(stale_dir.join("index.html")).unwrap(),
+        "owner-app-data"
+    );
 }
 
 fn detect_script_runtime() -> Option<(&'static str, &'static str)> {

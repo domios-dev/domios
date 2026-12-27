@@ -52,7 +52,9 @@ fn lifecycle_override_inventory_rejects_corruption_and_missing_root() {
 fn scope_reads_preserve_files_and_a_team_created_after_the_reader_snapshot() {
     let (fixture, _, _, live_team) = setup_fixture();
     let paths = AppsPaths::from_service(&fixture.service);
-    let dead = AppScope::Team { team_id: "team_closed".into() };
+    let dead = AppScope::Team {
+        team_id: "team_closed".into(),
+    };
     let live = AppScope::Team { team_id: live_team };
     for slug in ["canvas", "video-studio"] {
         add_scope_for_slug(paths.root(), slug, dead.clone()).unwrap();
@@ -65,18 +67,29 @@ fn scope_reads_preserve_files_and_a_team_created_after_the_reader_snapshot() {
     let healed = load_service_overrides(&fixture.service);
     assert!(!healed["canvas"].contains(&dead));
     assert!(healed["canvas"].contains(&live));
-    assert_eq!(resolve_scopes_for_slug(&healed, "video-studio"), vec![AppScope::General]);
+    assert_eq!(
+        resolve_scopes_for_slug(&healed, "video-studio"),
+        vec![AppScope::General]
+    );
     assert!(healed["hidden"].is_empty());
-    assert_eq!(std::fs::read(visibility_file_path(paths.root())).unwrap(), before);
+    assert_eq!(
+        std::fs::read(visibility_file_path(paths.root())).unwrap(),
+        before
+    );
     let mut stale_snapshot = load_overrides(paths.root());
     let workspace_id = fixture.service.mux.read().list_workspaces()[0].id.clone();
     let mut forming = Team::new(workspace_id, 2);
     forming.id = "team_closed".into();
     fixture.service.mux.write().upsert_team(forming);
     prune_team_scopes(&mut stale_snapshot, |id| id == "team_closed");
-    assert_eq!(std::fs::read(visibility_file_path(paths.root())).unwrap(), before);
+    assert_eq!(
+        std::fs::read(visibility_file_path(paths.root())).unwrap(),
+        before
+    );
     assert!(load_service_overrides(&fixture.service)["canvas"].contains(&dead));
-    let AppScope::Team { team_id } = live else { unreachable!() };
+    let AppScope::Team { team_id } = live else {
+        unreachable!()
+    };
     remove_team_scopes(paths.root(), &team_id).unwrap();
     let persisted = load_overrides(paths.root());
     assert!(!persisted["canvas"].contains(&AppScope::Team { team_id }));

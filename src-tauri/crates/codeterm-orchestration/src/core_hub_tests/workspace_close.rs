@@ -32,7 +32,8 @@ async fn human_force_close_of_team_workspace_tears_down_team_via_close_team() {
 
     let side_workspace = mux.create_workspace("Guest workspace".into(), None).id;
     let bystander = mux.create_tab(&side_workspace).unwrap();
-    mux.move_tab_allowing_empty_source(&worker, &workspace_id, &side_workspace).unwrap();
+    mux.move_tab_allowing_empty_source(&worker, &workspace_id, &side_workspace)
+        .unwrap();
 
     let fixture = ServiceFixture::new(mux);
     let plan_store = &fixture.service.plan_store;

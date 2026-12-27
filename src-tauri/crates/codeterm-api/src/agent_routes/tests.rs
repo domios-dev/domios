@@ -7,8 +7,14 @@ use axum::http::HeaderMap;
 #[test]
 fn report_to_records_explicit_intent_and_legacy_targets_do_not() {
     for (input, explicit) in [
-        (serde_json::json!({"report_to":"recipient"}), Some("recipient")),
-        (serde_json::json!({"report_target_tab_id":"legacy-parent"}), None),
+        (
+            serde_json::json!({"report_to":"recipient"}),
+            Some("recipient"),
+        ),
+        (
+            serde_json::json!({"report_target_tab_id":"legacy-parent"}),
+            None,
+        ),
         (serde_json::json!({}), None),
     ] {
         let body: SpawnAgentBody = serde_json::from_value(input).unwrap();
@@ -16,7 +22,9 @@ fn report_to_records_explicit_intent_and_legacy_targets_do_not() {
         assert_eq!(params.explicit_report_target.as_deref(), explicit);
     }
     let direct = codeterm_service_core::service::SpawnAgentParams::from_json(
-        &serde_json::json!({"report_to":"recipient"})).unwrap();
+        &serde_json::json!({"report_to":"recipient"}),
+    )
+    .unwrap();
     assert_eq!(direct.explicit_report_target.as_deref(), Some("recipient"));
 }
 

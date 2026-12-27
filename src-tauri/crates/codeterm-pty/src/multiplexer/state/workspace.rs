@@ -267,11 +267,16 @@ impl MultiplexerState {
     }
 
     pub fn workspace_close_tab_ids(&self, workspace_id: &str) -> Vec<String> {
-        let mut ids = self.get_workspace(workspace_id).map_or_else(Vec::new, |workspace| {
-            workspace.tabs.iter()
-                .filter(|id| self.workspace_guest_home(workspace_id, id).is_none())
-                .cloned().collect::<Vec<_>>()
-        });
+        let mut ids = self
+            .get_workspace(workspace_id)
+            .map_or_else(Vec::new, |workspace| {
+                workspace
+                    .tabs
+                    .iter()
+                    .filter(|id| self.workspace_guest_home(workspace_id, id).is_none())
+                    .cloned()
+                    .collect::<Vec<_>>()
+            });
         for team in self.teams_for_workspace(workspace_id) {
             ids.extend(self.team_member_tab_ids(&team.id));
         }

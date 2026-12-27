@@ -274,7 +274,13 @@ pub fn inventory_overrides(data_dir: &Path) -> Result<BTreeMap<String, Vec<AppSc
 }
 
 pub fn load_service_overrides(svc: &ServiceContext) -> BTreeMap<String, Vec<AppScope>> {
-    let teams: std::collections::HashSet<_> = svc.mux.read().list_teams().into_iter().map(|team| team.id).collect();
+    let teams: std::collections::HashSet<_> = svc
+        .mux
+        .read()
+        .list_teams()
+        .into_iter()
+        .map(|team| team.id)
+        .collect();
     let paths = AppsPaths::from_service(svc);
     let _guard = VISIBILITY_IO_LOCK.lock();
     let mut doc = read_doc_unlocked(paths.root());
@@ -282,7 +288,10 @@ pub fn load_service_overrides(svc: &ServiceContext) -> BTreeMap<String, Vec<AppS
     doc.scopes
 }
 
-fn prune_team_scopes(overrides: &mut BTreeMap<String, Vec<AppScope>>, remove: impl Fn(&str) -> bool) -> bool {
+fn prune_team_scopes(
+    overrides: &mut BTreeMap<String, Vec<AppScope>>,
+    remove: impl Fn(&str) -> bool,
+) -> bool {
     let mut changed = false;
     overrides.retain(|_, scopes| {
         let before = scopes.len();
@@ -305,18 +314,28 @@ pub(super) fn remove_team_scopes(data_dir: &Path, team_id: &str) -> Result<(), W
     Ok(())
 }
 
-pub(super) fn project_saved_scopes(svc: &ServiceContext, saved: &SavedWorkspaceApp) -> SavedWorkspaceApp {
+pub(super) fn project_saved_scopes(
+    svc: &ServiceContext,
+    saved: &SavedWorkspaceApp,
+) -> SavedWorkspaceApp {
     let mut projected = saved.clone();
     if is_scope_visibility_managed(saved) {
         return projected;
     }
     let mux = svc.mux.read();
-    projected.bundled_by_team = saved.bundled_by_team.as_ref()
-        .filter(|id| mux.get_team(id).is_some()).cloned();
+    projected.bundled_by_team = saved
+        .bundled_by_team
+        .as_ref()
+        .filter(|id| mux.get_team(id).is_some())
+        .cloned();
     let missing = |scope: &AppScope| matches!(scope, AppScope::Team { team_id } if mux.get_team(team_id).is_none());
     projected.installed_scopes.retain(|scope| !missing(scope));
     if missing(&projected.scope) {
-        projected.scope = projected.installed_scopes.first().cloned().unwrap_or(AppScope::General);
+        projected.scope = projected
+            .installed_scopes
+            .first()
+            .cloned()
+            .unwrap_or(AppScope::General);
         if projected.installed_scopes.is_empty() {
             projected.installed_scopes.push(AppScope::General);
         }

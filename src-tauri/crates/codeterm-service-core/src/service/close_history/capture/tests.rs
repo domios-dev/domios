@@ -98,10 +98,28 @@ async fn completed_workspace_and_team_history_do_not_block_later_capture() {
     mux.upsert_team(team);
     let fixture = crate::service::test_fixture::ServiceFixture::new(mux);
     for scope in [None, Some(team_id.as_str())] {
-        let first = fixture.service.capture_close_inventory(&workspace, scope).await.unwrap().unwrap();
-        fixture.service.mux.read().finish_structure_close(&first).unwrap();
-        let second = fixture.service.capture_close_inventory(&workspace, scope).await.unwrap().unwrap();
-        fixture.service.settle_close_inventory(Some(&second)).unwrap();
+        let first = fixture
+            .service
+            .capture_close_inventory(&workspace, scope)
+            .await
+            .unwrap()
+            .unwrap();
+        fixture
+            .service
+            .mux
+            .read()
+            .finish_structure_close(&first)
+            .unwrap();
+        let second = fixture
+            .service
+            .capture_close_inventory(&workspace, scope)
+            .await
+            .unwrap()
+            .unwrap();
+        fixture
+            .service
+            .settle_close_inventory(Some(&second))
+            .unwrap();
     }
 }
 
@@ -113,12 +131,35 @@ async fn refused_inventory_releases_next_attempt_and_home_team_uses_workspace_in
     let team_id = team.id.clone();
     mux.upsert_team(team);
     let fixture = crate::service::test_fixture::ServiceFixture::new(mux);
-    let first = fixture.service.capture_close_inventory(&workspace, None).await.unwrap();
-    assert!(fixture.service.capture_close_inventory(&workspace, None).await.is_err());
-    fixture.service.settle_close_inventory(first.as_deref()).unwrap();
-    let second = fixture.service.capture_close_inventory(&workspace, None).await.unwrap();
+    let first = fixture
+        .service
+        .capture_close_inventory(&workspace, None)
+        .await
+        .unwrap();
+    assert!(fixture
+        .service
+        .capture_close_inventory(&workspace, None)
+        .await
+        .is_err());
+    fixture
+        .service
+        .settle_close_inventory(first.as_deref())
+        .unwrap();
+    let second = fixture
+        .service
+        .capture_close_inventory(&workspace, None)
+        .await
+        .unwrap();
     let guard = crate::service::close_history::WorkspaceCloseGuard::begin(&workspace).unwrap();
-    assert!(fixture.service.capture_close_inventory(&workspace, Some(&team_id)).await.unwrap().is_none());
+    assert!(fixture
+        .service
+        .capture_close_inventory(&workspace, Some(&team_id))
+        .await
+        .unwrap()
+        .is_none());
     drop(guard);
-    fixture.service.settle_close_inventory(second.as_deref()).unwrap();
+    fixture
+        .service
+        .settle_close_inventory(second.as_deref())
+        .unwrap();
 }

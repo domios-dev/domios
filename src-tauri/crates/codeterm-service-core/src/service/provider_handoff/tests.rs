@@ -52,7 +52,10 @@ fn provider_handoff_resets_source_launch_identity_and_permission_state() {
 
     super::reset_tab_identity_for_provider_change(tab, false);
 
-    assert_eq!(tab.restorable_launch.explicit_report_target.as_deref(), Some("report-recipient"));
+    assert_eq!(
+        tab.restorable_launch.explicit_report_target.as_deref(),
+        Some("report-recipient")
+    );
     let mut provider_launch = tab.restorable_launch.clone();
     provider_launch.explicit_report_target = None;
     assert!(provider_launch.is_empty());

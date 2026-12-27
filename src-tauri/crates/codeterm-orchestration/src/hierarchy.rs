@@ -607,7 +607,10 @@ impl HierarchyExt for ServiceContext {
             .filter(|target| !target.is_empty() && target != tab_id)
             .map(ReportTarget::Local);
         let target = codeterm_service_core::service::report_target::select_report_delivery_target(
-            &self.mux.read(), tab_id, plan_owner_target, default_target_opt,
+            &self.mux.read(),
+            tab_id,
+            plan_owner_target,
+            default_target_opt,
         );
         // A Team-root plan owner has nobody above it; its report is plan evidence only.
         let record_only = matches!(

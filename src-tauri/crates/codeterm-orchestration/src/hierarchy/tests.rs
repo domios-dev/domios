@@ -564,23 +564,53 @@ fn explicit_report_target_wins_and_a_closed_target_falls_back_to_parent() {
         Some(ReportTarget::Local(other.clone())),
         "explicit report target wins over the hierarchy parent"
     );
-    assert_eq!(mux.get_tab(&worker).unwrap().parent_tab_id.as_deref(), Some(orch.as_str()));
+    assert_eq!(
+        mux.get_tab(&worker).unwrap().parent_tab_id.as_deref(),
+        Some(orch.as_str())
+    );
     mux.register_alias("report-desk", &other);
     mux.get_tab_mut(&worker).unwrap().report_target_tab_id = Some("report-desk".into());
-    mux.get_tab_mut(&worker).unwrap().restorable_launch.explicit_report_target = Some("report-desk".into());
+    mux.get_tab_mut(&worker)
+        .unwrap()
+        .restorable_launch
+        .explicit_report_target = Some("report-desk".into());
     assert_eq!(resolve_report_target(&mux, &worker).unwrap().1, target);
     let plan_owner = Some(ReportTarget::Local(spawner.clone()));
-    assert_eq!(codeterm_service_core::service::report_target::select_report_delivery_target(
-        &mux, &worker, plan_owner.clone(), target.clone()), target);
+    assert_eq!(
+        codeterm_service_core::service::report_target::select_report_delivery_target(
+            &mux,
+            &worker,
+            plan_owner.clone(),
+            target.clone()
+        ),
+        target
+    );
     mux.close_tab(&other).unwrap();
     let fallback = resolve_report_target(&mux, &worker).unwrap().1;
     assert_eq!(fallback, Some(ReportTarget::Local(orch.clone())));
-    assert_eq!(codeterm_service_core::service::report_target::select_report_delivery_target(
-        &mux, &worker, plan_owner, fallback.clone()), fallback);
+    assert_eq!(
+        codeterm_service_core::service::report_target::select_report_delivery_target(
+            &mux,
+            &worker,
+            plan_owner,
+            fallback.clone()
+        ),
+        fallback
+    );
     mux.get_tab_mut(&worker).unwrap().report_target_tab_id = None;
-    mux.get_tab_mut(&worker).unwrap().restorable_launch.explicit_report_target = None;
-    assert_eq!(codeterm_service_core::service::report_target::select_report_delivery_target(
-        &mux, &worker, Some(ReportTarget::Local(spawner.clone())), fallback), Some(ReportTarget::Local(spawner)));
+    mux.get_tab_mut(&worker)
+        .unwrap()
+        .restorable_launch
+        .explicit_report_target = None;
+    assert_eq!(
+        codeterm_service_core::service::report_target::select_report_delivery_target(
+            &mux,
+            &worker,
+            Some(ReportTarget::Local(spawner.clone())),
+            fallback
+        ),
+        Some(ReportTarget::Local(spawner))
+    );
 }
 
 #[test]
@@ -595,11 +625,24 @@ fn restored_legacy_targets_do_not_override_plan_owner_or_a_new_parent() {
     let mut restored = MultiplexerState::from_session_snapshot(&snapshot);
     let route = resolve_report_target(&restored, &worker).unwrap().1;
     assert_eq!(route, Some(ReportTarget::Local(planner.clone())));
-    assert_eq!(codeterm_service_core::service::report_target::select_report_delivery_target(
-        &restored, &worker, Some(ReportTarget::Local(owner.clone())), route), Some(ReportTarget::Local(owner)));
+    assert_eq!(
+        codeterm_service_core::service::report_target::select_report_delivery_target(
+            &restored,
+            &worker,
+            Some(ReportTarget::Local(owner.clone())),
+            route
+        ),
+        Some(ReportTarget::Local(owner))
+    );
     restored.get_tab_mut(&worker).unwrap().parent_tab_id = Some(new_parent.clone());
-    assert_eq!(resolve_report_target(&restored, &worker).unwrap().1, Some(ReportTarget::Local(new_parent)));
-    assert_eq!(restored.get_tab(&worker).unwrap().report_target_tab_id, Some(planner));
+    assert_eq!(
+        resolve_report_target(&restored, &worker).unwrap().1,
+        Some(ReportTarget::Local(new_parent))
+    );
+    assert_eq!(
+        restored.get_tab(&worker).unwrap().report_target_tab_id,
+        Some(planner)
+    );
 }
 
 #[test]

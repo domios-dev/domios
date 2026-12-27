@@ -451,9 +451,15 @@ impl ServiceContext {
                 let caller_workspace = { self.mux.read().find_workspace_for_tab(caller) };
                 match caller_workspace {
                     Some(caller_workspace) => {
-                        let caller_closes = self.mux.read().workspace_close_tab_ids(workspace_id)
-                            .iter().any(|id| id == caller);
-                        caller_workspace == workspace_id && caller_closes && self.is_self_close_protected(caller)?
+                        let caller_closes = self
+                            .mux
+                            .read()
+                            .workspace_close_tab_ids(workspace_id)
+                            .iter()
+                            .any(|id| id == caller);
+                        caller_workspace == workspace_id
+                            && caller_closes
+                            && self.is_self_close_protected(caller)?
                     }
                     None => self.workspace_has_protected_tab(workspace_id)?,
                 }
@@ -592,10 +598,12 @@ impl ServiceContext {
 
     fn workspace_team_ids(&self, workspace_id: &str) -> Vec<String> {
         let mux = self.mux.read();
-        let mut team_ids = mux.list_teams()
-                .into_iter()
-                .filter(|team| team.workspace_id == workspace_id)
-                .map(|team| team.id).collect::<Vec<_>>();
+        let mut team_ids = mux
+            .list_teams()
+            .into_iter()
+            .filter(|team| team.workspace_id == workspace_id)
+            .map(|team| team.id)
+            .collect::<Vec<_>>();
         team_ids.retain(|team_id| !super::team_core::is_remote_team(&mux, team_id));
         team_ids.sort();
         team_ids
@@ -622,13 +630,22 @@ impl ServiceContext {
         let (pre_focus, prepared, provider_ids) = {
             let mut mux = self.mux.write();
             let pre_focus = mux.get_focused_tab_id().map(str::to_string);
-            if mux.get_workspace(id).is_some_and(|workspace| workspace.protected) {
+            if mux
+                .get_workspace(id)
+                .is_some_and(|workspace| workspace.protected)
+            {
                 return Err("Cannot close protected workspace".into());
             }
-            let guests = mux.get_workspace(id).ok_or_else(|| format!("Workspace not found: {id}"))?
-                .tabs.iter().filter_map(|tab_id| {
-                    mux.workspace_guest_home(id, tab_id).map(|home| (tab_id.clone(), home.to_string()))
-                }).collect::<Vec<_>>();
+            let guests = mux
+                .get_workspace(id)
+                .ok_or_else(|| format!("Workspace not found: {id}"))?
+                .tabs
+                .iter()
+                .filter_map(|tab_id| {
+                    mux.workspace_guest_home(id, tab_id)
+                        .map(|home| (tab_id.clone(), home.to_string()))
+                })
+                .collect::<Vec<_>>();
             for (tab_id, home) in guests {
                 mux.move_tab_allowing_empty_source(&tab_id, id, &home)?;
             }

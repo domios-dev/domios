@@ -82,7 +82,10 @@ pub fn resolve_report_target(
         ));
     }
 
-    if let Some(target) = tab.restorable_launch.explicit_report_target.as_deref()
+    if let Some(target) = tab
+        .restorable_launch
+        .explicit_report_target
+        .as_deref()
         .and_then(|id| mux.resolve_tab_id(id.trim()))
         .filter(|id| id != tab_id && mux.get_tab(id).is_some())
     {
@@ -92,10 +95,12 @@ pub fn resolve_report_target(
         tab.parent_tab_id.as_deref(),
         tab.report_target_tab_id.as_deref(),
         tab.spawned_by_tab_id.as_deref(),
-    ].into_iter().flatten()
-        .filter(|id| mux.resolve_tab_id(id).as_deref() != Some(tab_id))
-        .find(|id| !id.is_empty() && *id != tab_id)
-        .map(|id| ReportTarget::Local(id.to_string()));
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|id| mux.resolve_tab_id(id).as_deref() != Some(tab_id))
+    .find(|id| !id.is_empty() && *id != tab_id)
+    .map(|id| ReportTarget::Local(id.to_string()));
     Ok((title, local))
 }
 
@@ -106,10 +111,20 @@ pub fn select_report_delivery_target(
     resolved: Option<ReportTarget>,
 ) -> Option<ReportTarget> {
     let explicit_local = mux.get_tab(tab_id).is_some_and(|tab| {
-        tab.report_target_mesh_peer.as_deref().map_or(true, |peer| peer.trim().is_empty())
-            && tab.restorable_launch.explicit_report_target.as_deref().is_some_and(|id| !id.trim().is_empty())
+        tab.report_target_mesh_peer
+            .as_deref()
+            .map_or(true, |peer| peer.trim().is_empty())
+            && tab
+                .restorable_launch
+                .explicit_report_target
+                .as_deref()
+                .is_some_and(|id| !id.trim().is_empty())
     });
-    if explicit_local { resolved.or(plan_owner) } else { plan_owner.or(resolved) }
+    if explicit_local {
+        resolved.or(plan_owner)
+    } else {
+        plan_owner.or(resolved)
+    }
 }
 
 /// Resolve a paired peer by instance name (case-insensitive) or instance id and

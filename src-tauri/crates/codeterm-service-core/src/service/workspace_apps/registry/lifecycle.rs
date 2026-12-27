@@ -677,7 +677,11 @@ impl WorkspaceAppsRegistry {
                 }
             } else {
                 if manifest.scope == target_scope {
-                    manifest.scope = manifest.installed_scopes.first().cloned().unwrap_or(AppScope::General);
+                    manifest.scope = manifest
+                        .installed_scopes
+                        .first()
+                        .cloned()
+                        .unwrap_or(AppScope::General);
                 }
                 if manifest.installed_scopes.is_empty() {
                     manifest.installed_scopes.push(manifest.scope.clone());

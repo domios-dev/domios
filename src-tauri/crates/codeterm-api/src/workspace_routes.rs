@@ -501,7 +501,13 @@ fn build_workspace_close_preview(
             }
         }
         let guests = close_preview::guest_previews(&mux, workspace_id, scope, &mut budget)?;
-        (workspace.name.clone(), tabs, teams, missing_team_metadata, guests)
+        (
+            workspace.name.clone(),
+            tabs,
+            teams,
+            missing_team_metadata,
+            guests,
+        )
     };
     budget.add(teams.len())?;
     budget.add(teams.values().map(|team| team.members.len()).sum::<usize>())?;
@@ -547,7 +553,13 @@ fn build_workspace_close_preview(
             .iter()
             .filter(|job| {
                 scope.team_id.as_ref().map_or_else(
-                    || job.team_id.as_ref().map_or(job.workspace_id == workspace_id, |id| teams.contains_key(id)),
+                    || {
+                        job.team_id
+                            .as_ref()
+                            .map_or(job.workspace_id == workspace_id, |id| {
+                                teams.contains_key(id)
+                            })
+                    },
                     |team_id| job.team_id.as_ref() == Some(team_id),
                 )
             })
@@ -596,7 +608,13 @@ fn build_workspace_close_preview(
         .iter()
         .filter(|bp| format!("{:?}", bp.state) == "Running")
     {
-        if scope.team_id.is_none() && blueprint.owner.team_id.as_ref().is_some_and(|id| !teams.contains_key(id)) {
+        if scope.team_id.is_none()
+            && blueprint
+                .owner
+                .team_id
+                .as_ref()
+                .is_some_and(|id| !teams.contains_key(id))
+        {
             continue;
         }
         if let Some(team_id) = scope.team_id.as_deref() {

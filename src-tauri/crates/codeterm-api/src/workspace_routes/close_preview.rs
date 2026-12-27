@@ -9,7 +9,9 @@ use codeterm_types::workspace_close_preview::{
 };
 use serde::Deserialize;
 
-use super::{build_workspace_close_preview, empty_preview_team, PreviewBudget, WorkspaceClosePreviewError};
+use super::{
+    build_workspace_close_preview, empty_preview_team, PreviewBudget, WorkspaceClosePreviewError,
+};
 use crate::routes::AppState;
 
 #[derive(Default, Deserialize)]
@@ -29,16 +31,27 @@ pub(super) fn guest_previews(
     if scope.team_id.is_some() {
         return Ok(Vec::new());
     }
-    let workspace = mux.get_workspace(workspace_id).ok_or(WorkspaceClosePreviewError::NotFound)?;
+    let workspace = mux
+        .get_workspace(workspace_id)
+        .ok_or(WorkspaceClosePreviewError::NotFound)?;
     for id in &workspace.tabs {
         if mux.workspace_guest_home(workspace_id, id).is_none() {
             continue;
         }
-        let tab = mux.get_tab(id).ok_or(WorkspaceClosePreviewError::NotFound)?;
-        let team = tab.team_id.as_deref().and_then(|id| mux.get_team(id))
+        let tab = mux
+            .get_tab(id)
+            .ok_or(WorkspaceClosePreviewError::NotFound)?;
+        let team = tab
+            .team_id
+            .as_deref()
+            .and_then(|id| mux.get_team(id))
             .ok_or(WorkspaceClosePreviewError::NotFound)?;
         let guest = guests.entry(team.id.clone()).or_insert_with(|| {
-            empty_preview_team(team.id.clone(), team.name.clone().unwrap_or_else(|| "Team".into()), false)
+            empty_preview_team(
+                team.id.clone(),
+                team.name.clone().unwrap_or_else(|| "Team".into()),
+                false,
+            )
         });
         guest.members.push(WorkspaceClosePreviewMember {
             tab_id: tab.id.clone(),

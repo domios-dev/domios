@@ -53,10 +53,7 @@ impl MultiplexerState {
             .list_teams()
             .into_iter()
             .filter(|team| {
-                team_id.map_or_else(
-                    || team.workspace_id == workspace_id,
-                    |id| team.id == id,
-                )
+                team_id.map_or_else(|| team.workspace_id == workspace_id, |id| team.id == id)
             })
             .collect();
         if team_id.is_some() && teams.is_empty() {
@@ -73,7 +70,8 @@ impl MultiplexerState {
                 tab.team_id
                     .as_deref()
                     .is_some_and(|id| team_ids.contains(id))
-                    || (team_id.is_none() && workspace.tabs.contains(&tab.id)
+                    || (team_id.is_none()
+                        && workspace.tabs.contains(&tab.id)
                         && self.workspace_guest_home(workspace_id, &tab.id).is_none())
             })
             .map(|tab| ArchivedTab {
@@ -83,8 +81,14 @@ impl MultiplexerState {
             })
             .collect();
         if team_id.is_none() {
-            workspace.tabs.retain(|id| self.workspace_guest_home(workspace_id, id).is_none());
-            if workspace.active_tab_id.as_ref().is_some_and(|id| !workspace.tabs.contains(id)) {
+            workspace
+                .tabs
+                .retain(|id| self.workspace_guest_home(workspace_id, id).is_none());
+            if workspace
+                .active_tab_id
+                .as_ref()
+                .is_some_and(|id| !workspace.tabs.contains(id))
+            {
                 workspace.active_tab_id = workspace.tabs.first().cloned();
             }
         }
@@ -98,7 +102,13 @@ impl MultiplexerState {
                         .iter()
                         .any(|id| tabs.iter().any(|item| &item.tab.id == id))
             })
-            .map(|candidate| if candidate.id == workspace_id { workspace.clone() } else { candidate.clone() })
+            .map(|candidate| {
+                if candidate.id == workspace_id {
+                    workspace.clone()
+                } else {
+                    candidate.clone()
+                }
+            })
             .collect();
         let label = team_id
             .and_then(|id| teams.iter().find(|team| team.id == id))
