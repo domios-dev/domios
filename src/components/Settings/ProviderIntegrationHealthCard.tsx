@@ -183,7 +183,7 @@ export function ProviderIntegrationHealthCard({
         )}
 
         {error && (
-          <InlineErrorNotice error={error} operation={t("checking provider access")} blocking />
+          <InlineErrorNotice error={error} operation="checking provider access" blocking />
         )}
 
         {remoteTarget && (

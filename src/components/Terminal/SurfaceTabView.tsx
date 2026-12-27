@@ -87,7 +87,7 @@ function SurfaceUnavailable({ title, error, onRetry }: { title: string; error?: 
           : t("{title}: no surface is registered", { title })}
       </p>
       {onRetry && <button type="button" onClick={onRetry}>Retry surface lookup</button>}
-      {error && <InlineErrorNotice error={error} operation={t("looking up this surface")} />}
+      {error && <InlineErrorNotice error={error} operation="looking up this surface" />}
     </div>
   );
 }
@@ -178,7 +178,7 @@ export function SurfaceTabView({
         ))}
         {plan.kind === "unavailable" && <SurfaceUnavailable title={tab.title || backing.surface_id} error={plan.error} onRetry={onRetry} />}
         {plan.kind === "unsupported" && (
-          <InlineErrorNotice error={plan.message} operation={t("opening this surface")} blocking />
+          <InlineErrorNotice error={plan.message} operation="opening this surface" blocking />
         )}
       </div>
     </section>

@@ -45,7 +45,7 @@ export function ConfigureWithAiButton({ entry }: { entry: CatalogEntry }) {
         <Sparkles size={13} aria-hidden="true" />
         {busy ? t("Starting…") : t("Configure with AI")}
       </Button>
-      {error && <InlineErrorNotice error={error} operation={t("opening plugin setup")} blocking />}
+      {error && <InlineErrorNotice error={error} operation="opening plugin setup" blocking />}
     </div>
   );
 }

@@ -55,7 +55,7 @@ export function AgentsOverview({
   return (
     <div className="flex flex-col gap-3" data-testid="settings-agents-overview">
       <SettingsCard icon={<Server size={16} />} title={t("Harnesses")} description={t("Installed as plugins from Extensions.")}>
-        {error && providers.length === 0 && <InlineErrorNotice error={error} operation={t("loading harnesses")} />}
+        {error && providers.length === 0 && <InlineErrorNotice error={error} operation="loading harnesses" />}
         {loading && providers.length === 0 && <Loader label={t("Loading harnesses")} />}
         <div className="ct-rows !p-0">
           {providers.map((p) => (
@@ -188,7 +188,7 @@ export function AgentProviderScreen({
   );
 
   if (error && !provider) {
-    return <InlineErrorNotice error={error} operation={t("loading harnesses")} />;
+    return <InlineErrorNotice error={error} operation="loading harnesses" />;
   }
   if (loading && !provider) {
     return <Loader label={t("Loading harness")} />;

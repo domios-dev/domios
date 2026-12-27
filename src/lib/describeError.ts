@@ -1,7 +1,8 @@
+import { errorOperationTitle, type ErrorOperation } from "./errorOperations";
 import { parseAccountRefusal } from "./accountRefusal";
 import { formatTime } from "./formatters";
 import { parseProviderNotInstalled } from "./providerNotInstalled";
-import { t, msg } from "../i18n";
+import { t, msg, type TranslationParams } from "../i18n";
 
 export type ErrorAction = "choose-folder" | "retry" | "sign-in" | "check-access" | "choose-smaller-file" | "check-executable" | "start-new-conversation" | "open-terminal";
 export interface ErrorDescription {
@@ -13,7 +14,7 @@ export interface ErrorDescription {
   retryAfterSeconds?: number;
   genericFallback?: true;
 }
-export interface ErrorContext { operation?: string; cwd?: string | null; providerName?: string }
+export interface ErrorContext { operation?: ErrorOperation; operationParams?: TranslationParams; cwd?: string | null; providerName?: string }
 
 const AUTHORED_CAUSE = "authored_cause";
 
@@ -122,77 +123,6 @@ export function describeNeighborWakeRefusal(input: unknown): NeighborWakeRefusal
 const NODE_NOT_DOWNLOADED = /(?:^|: )([^:]+) needs Node\.js, and Domios could not download its own copy\./;
 /** A downloaded copy that did not start, see `blocked_host_runtime_diagnostic`. */
 const NODE_BLOCKED = /(?:^|: )([^:]+) needs Node\.js, and the copy Domios downloaded did not start\./;
-const KNOWN_OPERATIONS: Record<string, string> = {
-  "adding a Team member": msg("Could not add a Team member."),
-  "answering the agent": msg("Could not answer the agent."),
-  "backing up saved sign-in": msg("Could not back up saved sign-in."),
-  "changing the agent model": msg("Could not change the agent model."),
-  "changing the recipient": msg("Could not change the recipient."),
-  "choosing a workspace account": msg("Could not choose a workspace account."),
-  "choosing a workspace folder": msg("Could not choose a workspace folder."),
-  "connecting Telegram": msg("Could not connect Telegram."),
-  "connecting to the agent runtime": msg("Could not connect to the agent runtime."),
-  "compacting this conversation": msg("Could not compact this conversation."),
-  "creating the project map": msg("Could not create the project map."),
-  "exporting this Blueprint": msg("Could not export this Blueprint."),
-  "inspecting this media": msg("Could not inspect this media."),
-  "installing this provider": msg("Could not install this provider."),
-  "loading agent providers": msg("Could not load agent providers."),
-  "loading logs": msg("Could not load logs."),
-  "loading older messages": msg("Could not load older messages."),
-  "loading plan settings": msg("Could not load plan settings."),
-  "loading plugins": msg("Could not load plugins."),
-  "loading task details": msg("Could not load task details."),
-  "loading this plan": msg("Could not load this plan."),
-  "looking up this surface": msg("Could not look up this surface."),
-  "managing plugins": msg("Could not manage plugins."),
-  "opening the plugin interface": msg("Could not open the plugin interface."),
-  "opening this file": msg("Could not open this file."),
-  "opening this surface": msg("Could not open this surface."),
-  "previewing this file": msg("Could not preview this file."),
-  "putting this tab to sleep": msg("Could not put this tab to sleep."),
-  "reading the agent conversation": msg("Could not read the agent conversation."),
-  "reading the agent log": msg("Could not read the agent log."),
-  "reading the remote task": msg("Could not read the remote task."),
-  "reading this change": msg("Could not read this change."),
-  "reading this document": msg("Could not read this document."),
-  "recording this voice note": msg("Could not record this voice note."),
-  "refreshing agent capabilities": msg("Could not refresh agent capabilities."),
-  "reloading the interface": msg("Could not reload the interface."),
-  "restoring this session": msg("Could not restore this session."),
-  "resuming this session": msg("Could not resume this session."),
-  "running the remote task": msg("Could not run the remote task."),
-  "sending the sign-in code": msg("Could not send the sign-in code."),
-  "sending this message": msg("Could not send this message."),
-  "setting up the General agent": msg("Could not set up the General agent."),
-  "setting up voice recording": msg("Could not set up voice recording."),
-  "signing in": msg("Could not sign in."),
-  "starting a new session": msg("Could not start a new session."),
-  "starting the installer": msg("Could not start the installer."),
-  "starting this plan": msg("Could not start this plan."),
-  "starting this shell": msg("Could not start this shell."),
-  "starting this tab": msg("Could not start this tab."),
-  "switching accounts": msg("Could not switch accounts."),
-  "switching providers": msg("Could not switch providers."),
-  "switching the memory embedder": msg("Could not switch the memory embedder."),
-  "updating account sign-in": msg("Could not update account sign-in."),
-  "updating components": msg("Could not update components."),
-  "updating the composer context": msg("Could not update the composer context."),
-  "updating this job": msg("Could not update this job."),
-  "updating this plan": msg("Could not update this plan."),
-  "updating this setting": msg("Could not update this setting."),
-  "updating this tab": msg("Could not update this tab."),
-  "updating this Team": msg("Could not update this Team."),
-  "using web gate": msg("Could not use web gate."),
-  "closing this workspace": msg("Could not close this workspace."),
-  "managing your plan": msg("Could not manage your plan."),
-};
-
-function operationFailureTitle(operation?: string): string {
-  const known = operation && Object.prototype.hasOwnProperty.call(KNOWN_OPERATIONS, operation) ? KNOWN_OPERATIONS[operation] : undefined;
-  return known ? t(known) : t("Could not complete this operation.");
-}
-
 const NODE_BLOCKED_NEXT = msg("A virus scanner may still be checking it. Wait a moment, then try again.");
 /** A system without a Node.js build for it,see `unsupported_host_runtime_diagnostic`. */
 const NODE_UNSUPPORTED = /(?:^|: )([^:]+ needs Node\.js \S+ or newer), and Domios has no copy that runs on this system\./;
@@ -630,7 +560,7 @@ export function describeError(input: unknown, context: ErrorContext = {}): Error
     return result(t("This harness accepts plain text only"), t("Remove attachments before sending, or update the harness to support attachments."), []);
   }
   return {
-    ...result(operationFailureTitle(context.operation),
+    ...result(errorOperationTitle(context.operation, context.operationParams),
       t("The operation could not finish. Review the details before trying again."), ["retry"]),
     genericFallback: true,
   };

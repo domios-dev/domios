@@ -148,7 +148,7 @@ export function CartographerMapDialog(props: CartographerMapDialogProps) {
     </div>
     {form.transcribing && <p role="status" className="text-xs text-[var(--ct-muted-fg)]">Transcribing description…</p>}
     {form.transcriptionError && <TranscriberSetupAction reason={form.transcriptionError} />}
-    {form.error && <InlineErrorNotice error={form.error} operation={t("starting the Cartographer")} blocking />}
+    {form.error && <InlineErrorNotice error={form.error} operation="starting the Cartographer" blocking />}
     <div className="flex justify-end gap-2">
       <button type="button" className={UI_BUTTON.ghost} disabled={form.submitting} onClick={props.onCancel}>Cancel</button>
       <button type="submit" className={UI_BUTTON.primary} disabled={!canStart}>{form.submitting ? t("Starting…") : t("Start")}</button>

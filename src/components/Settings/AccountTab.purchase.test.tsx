@@ -7,6 +7,8 @@ import { NotificationToastContainer } from "../Notifications/NotificationToast";
 import { desktopCatalogFixture } from "../billing/desktopBilling.testdata";
 import { PURCHASES_DEFAULT } from "../billing/purchaseSwitch";
 import { __resetWebEventsForTest } from "../../lib/webEvents";
+import { setLocaleRuntime, t } from "../../i18n";
+import ruDict from "../../i18n/locales/ru.json";
 
 const daemon = vi.hoisted(() => {
   const state = {
@@ -120,6 +122,7 @@ afterEach(async () => {
   vi.useRealTimers();
   // The event stream's reconnect timer must not outlive the test environment.
   __resetWebEventsForTest();
+  setLocaleRuntime("en", null);
 });
 
 /** Purchase flows mount with purchase on, so they keep working for when it returns; the shipped default has its own tests. */
@@ -246,6 +249,17 @@ it("a failed sign-in returns the card to idle and its toast Retry resumes the sa
   expect(daemon.state.upgrades).toEqual([]);
   await finishLogin("ok");
   expect(daemon.state.upgrades).toEqual(["sponsor_yearly"]);
+});
+
+it("keeps the subscription operation in a Russian failure through the Account tab caller", async () => {
+  setLocaleRuntime("ru", ruDict);
+  daemon.state.identity = { uid: "ru-user", display_name: "Ada", email: "ada@example.test", provider: "fake" };
+  daemon.state.upgradeFails = true;
+  await mount();
+  await click(host, t("Choose {name}", { name: "Pro" }));
+  expect(toast()?.textContent).toContain("Не удалось изменить вашу подписку.");
+  expect(toast()?.textContent).not.toContain("Не удалось выполнить эту операцию");
+  expect(daemon.state.upgrades).toEqual(["pro_yearly"]);
 });
 
 it("a checkout failure is a toast whose Retry checks out again", async () => {

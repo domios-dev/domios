@@ -203,7 +203,7 @@ function SummaryBoardColumn({
             {loading ? t("Loading tasks…") : t("Load more ({loaded} of {total})", { loaded: items.length, total: count })}
           </button>
         )}
-        {error && <div className="px-2 py-1"><InlineErrorNotice error={error} operation={t("loading more tasks")} /><button type="button" onClick={onLoadMore}>Retry</button></div>}
+        {error && <div className="px-2 py-1"><InlineErrorNotice error={error} operation="loading more tasks" /><button type="button" onClick={onLoadMore}>Retry</button></div>}
       </div>
     </div>
   );
@@ -538,7 +538,7 @@ export function PlanBoardView({
         )}
         {error && !hasIndexPlans && !loading && (
           <div data-testid="plan-board-error" className="plan-fetch-state plan-fetch-error flex flex-col items-center gap-2 px-4 text-center text-sm">
-            <InlineErrorNotice error={error} operation={t("loading plans")} />
+            <InlineErrorNotice error={error} operation="loading plans" />
             <button type="button" data-testid="plan-board-retry" onClick={retryIndex}>Retry</button>
           </div>
         )}
@@ -547,7 +547,7 @@ export function PlanBoardView({
         )}
         {taskBoard.error && !taskBoard.data && selectedIndexPlan && !taskBoard.loading && (
           <div data-testid="plan-board-error" className="plan-fetch-state plan-fetch-error flex flex-col items-center gap-2 px-4 text-center text-sm">
-            <InlineErrorNotice error={taskBoard.error} operation={t("loading tasks")} />
+            <InlineErrorNotice error={taskBoard.error} operation="loading tasks" />
             <button type="button" data-testid="plan-board-retry" onClick={() => void taskBoard.refetch()}>Retry</button>
           </div>
         )}
@@ -612,7 +612,7 @@ export function PlanBoardView({
                       {taskBoard.loadingStatus("cancelled") && <Loader variant="compact" label={t("Loading cancelled tasks")} />}
                       {taskBoard.errorForStatus("cancelled") && (
                         <div className="flex flex-col items-center gap-2 px-2 py-1">
-                          <InlineErrorNotice error={taskBoard.errorForStatus("cancelled")} operation={t("loading cancelled tasks")} />
+                          <InlineErrorNotice error={taskBoard.errorForStatus("cancelled")} operation="loading cancelled tasks" />
                           <button type="button" onClick={() => void taskBoard.loadNextPage("cancelled")}>Retry</button>
                         </div>
                       )}

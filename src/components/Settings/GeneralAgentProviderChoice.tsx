@@ -41,7 +41,7 @@ export function GeneralAgentProviderChoice({ current, enabled, onSwitch, onOpenG
       {generalAgentProviders(providers).map((provider) => <ProviderCard key={provider.id} provider={provider} selected={provider.id === current}
         onSelect={() => { if (!busy && provider.id !== current) { setError(null); setPending(provider.id); } }} />)}
     </div>
-    {error != null && <InlineErrorNotice error={error} operation={t("changing the General Agent")} />}
+    {error != null && <InlineErrorNotice error={error} operation="changing the General Agent" />}
     {pending && <ConfirmDialog title={t("Change General Agent?")}
       message={enabled ? t("Your General Agent will restart with the selected harness.") : t("The selected harness will be used when you enable the General Agent.")}
       confirmLabel={busy ? t("Applying…") : enabled ? t("Change and restart") : t("Change harness")}

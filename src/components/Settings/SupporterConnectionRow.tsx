@@ -156,7 +156,7 @@ export function SupporterConnectionRow({ row, controls, stale, unavailableReason
         </div>
       </div>
       {failureReason && (
-        <InlineErrorNotice error={stale && !failure ? { code: "supporter_status_unavailable", raw: "" } : failureReason} operation={t("connecting the Supporter")} />
+        <InlineErrorNotice error={stale && !failure ? { code: "supporter_status_unavailable", raw: "" } : failureReason} operation="connecting the Supporter" />
       )}
       {!row.active && (controls.saved[row.adapter] || row.token.present) && (
         <p role="status" className="text-xs text-[var(--ct-muted-fg)]">

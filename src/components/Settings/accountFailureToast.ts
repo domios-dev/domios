@@ -1,3 +1,4 @@
+import type { ErrorOperation } from "../../lib/errorOperations";
 import type { Notice } from "../../lib/notices";
 import { describeError } from "../../lib/describeError";
 import type { SignInFailure } from "./accountModel";
@@ -33,7 +34,7 @@ export function signInFailureToast(failure: SignInFailure, retry: () => void | P
 
 export function billingFailureToast(
   error: unknown,
-  operation: string,
+  operation: ErrorOperation,
   planStatus: string | undefined,
   retry: () => void | Promise<void>,
 ): Notice {

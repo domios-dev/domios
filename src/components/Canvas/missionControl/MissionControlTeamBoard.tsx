@@ -57,8 +57,8 @@ export function MissionControlTeamBoard({
       data-board-scope="team"
       className="mc-board"
     >
-      {error && <InlineErrorNotice role="alert" error={error} operation={t("loading team board")} />}
-      {spendError && <InlineErrorNotice role="alert" error={spendError} operation={t("loading team spend")} />}
+      {error && <InlineErrorNotice role="alert" error={error} operation="loading team board" />}
+      {spendError && <InlineErrorNotice role="alert" error={spendError} operation="loading team spend" />}
       <div
         data-testid="mc-board-row"
         className="mc-board-row"
