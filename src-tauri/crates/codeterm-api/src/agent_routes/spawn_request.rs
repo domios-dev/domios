@@ -45,6 +45,7 @@ pub(super) fn into_params(
         force_tab: body.force_tab,
         existing_tab_id: None,
         skip_orchestrator_onboarding: None,
+        explicit_report_target: body.report_to.clone(),
         report_target_tab_id: body.report_to.or(body.report_target_tab_id),
         report_target_mesh_peer: body.origin_peer,
         skip_permissions: None,

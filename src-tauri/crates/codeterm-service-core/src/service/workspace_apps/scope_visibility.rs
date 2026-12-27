@@ -274,7 +274,73 @@ pub fn inventory_overrides(data_dir: &Path) -> Result<BTreeMap<String, Vec<AppSc
 }
 
 pub fn load_service_overrides(svc: &ServiceContext) -> BTreeMap<String, Vec<AppScope>> {
-    load_overrides(AppsPaths::from_service(svc).root())
+    let teams: std::collections::HashSet<_> = svc
+        .mux
+        .read()
+        .list_teams()
+        .into_iter()
+        .map(|team| team.id)
+        .collect();
+    let paths = AppsPaths::from_service(svc);
+    let _guard = VISIBILITY_IO_LOCK.lock();
+    let mut doc = read_doc_unlocked(paths.root());
+    prune_team_scopes(&mut doc.scopes, |id| !teams.contains(id));
+    doc.scopes
+}
+
+fn prune_team_scopes(
+    overrides: &mut BTreeMap<String, Vec<AppScope>>,
+    remove: impl Fn(&str) -> bool,
+) -> bool {
+    let mut changed = false;
+    overrides.retain(|_, scopes| {
+        let before = scopes.len();
+        scopes.retain(|scope| !matches!(scope, AppScope::Team { team_id } if remove(team_id)));
+        if scopes.len() == before {
+            return true;
+        }
+        changed = true;
+        !scopes.is_empty() && !is_default_catalog_scopes(scopes)
+    });
+    changed
+}
+
+pub(super) fn remove_team_scopes(data_dir: &Path, team_id: &str) -> Result<(), WorkspaceAppError> {
+    let _guard = VISIBILITY_IO_LOCK.lock();
+    let mut doc = read_doc_for_update(data_dir)?;
+    if prune_team_scopes(&mut doc.scopes, |id| id == team_id) {
+        write_doc_unlocked(data_dir, &doc)?;
+    }
+    Ok(())
+}
+
+pub(super) fn project_saved_scopes(
+    svc: &ServiceContext,
+    saved: &SavedWorkspaceApp,
+) -> SavedWorkspaceApp {
+    let mut projected = saved.clone();
+    if is_scope_visibility_managed(saved) {
+        return projected;
+    }
+    let mux = svc.mux.read();
+    projected.bundled_by_team = saved
+        .bundled_by_team
+        .as_ref()
+        .filter(|id| mux.get_team(id).is_some())
+        .cloned();
+    let missing = |scope: &AppScope| matches!(scope, AppScope::Team { team_id } if mux.get_team(team_id).is_none());
+    projected.installed_scopes.retain(|scope| !missing(scope));
+    if missing(&projected.scope) {
+        projected.scope = projected
+            .installed_scopes
+            .first()
+            .cloned()
+            .unwrap_or(AppScope::General);
+        if projected.installed_scopes.is_empty() {
+            projected.installed_scopes.push(AppScope::General);
+        }
+    }
+    projected
 }
 
 pub fn add_scope_for_slug(

@@ -686,6 +686,7 @@ fn worker_without_parent_defaults_to_caller_and_reports_to_parent() {
     apply_worker_hierarchy_defaults(&mut p);
     assert_eq!(p.parent_tab_id.as_deref(), Some("caller-tab"));
     assert_eq!(p.report_target_tab_id.as_deref(), Some("caller-tab"));
+    assert_eq!(p.explicit_report_target, None);
 }
 
 #[test]

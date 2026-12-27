@@ -163,7 +163,7 @@ impl ServiceContext {
         let plans = close_inventory_plans(&self.plan_store, &team_ids)?;
         let in_scope = |workspace_id: &str, team_id: Option<&str>| {
             team.map_or_else(
-                || workspace_id == workspace || team_id.is_some_and(|id| team_ids.contains(id)),
+                || team_id.map_or(workspace_id == workspace, |id| team_ids.contains(id)),
                 |id| team_id == Some(id),
             )
         };

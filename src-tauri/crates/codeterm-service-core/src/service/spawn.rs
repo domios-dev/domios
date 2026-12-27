@@ -409,10 +409,8 @@ impl ServiceContext {
                     spec.parent_tab_id.as_deref(),
                 ],
             );
-            if let Some(ref rtid) = agent.report_target_tab_id {
-                if let Some(tab) = mux.get_tab_mut(&result) {
-                    tab.report_target_tab_id = Some(rtid.clone());
-                }
+            if let Some(tab) = mux.get_tab_mut(&result) {
+                agent.apply_report_target(tab);
             }
             if let Some(ref sb) = agent.spawned_by_tab_id {
                 if !sb.is_empty() {
@@ -897,9 +895,7 @@ impl ServiceContext {
                     agent.planned_reasoning_effort.as_deref(),
                     agent.reasoning_effort.as_deref(),
                 );
-                if let Some(ref rtid) = agent.report_target_tab_id {
-                    tab.report_target_tab_id = Some(rtid.clone());
-                }
+                agent.apply_report_target(tab);
                 if let Some(ref sb) = agent.spawned_by_tab_id {
                     if !sb.is_empty() {
                         tab.spawned_by_tab_id = Some(sb.clone());

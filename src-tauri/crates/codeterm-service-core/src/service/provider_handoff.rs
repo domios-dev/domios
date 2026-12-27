@@ -25,7 +25,9 @@ pub fn reset_tab_identity_for_provider_change(
     tab: &mut crate::multiplexer::types::Tab,
     auto_approve: bool,
 ) {
+    let explicit_report_target = tab.restorable_launch.explicit_report_target.take();
     tab.restorable_launch = Default::default();
+    tab.restorable_launch.explicit_report_target = explicit_report_target;
     tab.agent_planned_model = None;
     tab.agent_requested_model = None;
     tab.agent_provider_resolved_model = None;
