@@ -155,10 +155,15 @@ async function mountProvider(options: {
   const { peerEventRail } = await import("../../lib/peerEventRail");
   const { MultiplexerProvider, STORAGE_UNAVAILABLE_MESSAGE, useMuxState, useMultiplexer, usePairedWorkspaceInventory } = await import("./index");
   const originalSubscribe = peerEventRail.subscribe;
+  const originalResume = peerEventRail.resume;
   const peerListeners = new Map<string, (event: PeerEvent) => void>();
+  const resumedPeers: Array<{ peerId: string; wake?: boolean }> = [];
   peerEventRail.subscribe = (peerId, _link, receive) => {
     peerListeners.set(peerId, receive);
     return () => { peerListeners.delete(peerId); };
+  };
+  peerEventRail.resume = (peerId, resumeOptions) => {
+    resumedPeers.push({ peerId, wake: resumeOptions?.wake });
   };
 
   let actions!: ReturnType<typeof useMultiplexer>;
@@ -299,6 +304,7 @@ async function mountProvider(options: {
     get tabStatuses() { return latestState.tabStatuses; },
     get tabs() { return latestState.tabs; },
     peerListeners,
+    resumedPeers,
     get actions() { return actions; },
     get muxGetStateCalls() {
       return muxGetStateCalls;
@@ -325,6 +331,7 @@ async function mountProvider(options: {
       __setInvokeForTest(null);
       __setListenForTest(null);
       peerEventRail.subscribe = originalSubscribe;
+      peerEventRail.resume = originalResume;
     },
   };
 }
@@ -946,6 +953,47 @@ test("single inventory miss retries once while reconnecting, two misses mark unr
     assert(attempts() === 1, "daemon offline cancels without starting a retry");
     assert(availability() === "offline", "daemon offline shows offline");
     assert(browseNames() === "AlphaRetry", "offline keeps last known workspaces");
+  } finally {
+    await harness.act(async () => setWorkspaceBrowseTarget(null));
+    await harness.unmount();
+  }
+});
+
+test("phone wake via EVENT_STREAM_READY and onResync resumes parked peer rails and refreshes peer roster", async () => {
+  let peer = { ...onlinePeer, instance_id: "wake-peer", instance_name: "Green", relay_protocol_version: RELAY_PROTOCOL_VERSION };
+  let workspaceName = "BeforeSleep";
+  const { EVENT_STREAM_READY } = await import("../../lib/eventStreamReady");
+  const { fireResync } = await import("../../lib/resync");
+  const { setWorkspaceBrowseTarget } = await import("../../lib/workspaceBrowseTarget");
+  const harness = await mountProvider({
+    roster: () => [peer],
+    peerMux: async id => peerSnapshot(id, workspaceName),
+    peerTabs: id => ({ peer_id: id, peer_name: "Green", tabs: [peerMain(id)] }),
+  });
+  const availability = () => harness.inventory.generals[0]?.availability;
+  const browseNames = () => (harness.inventory.browse?.workspaces ?? []).map(w => w.workspace.name).join(",");
+  try {
+    await harness.act(async () => setWorkspaceBrowseTarget({ id: peer.instance_id, name: "Green" }));
+    assert(availability() === "online" && browseNames() === "BeforeSleep", "peer starts online");
+
+    // While hidden, peer went offline and no mesh-state-changed reached the phone.
+    peer = { ...peer, online: false };
+    harness.resumedPeers.length = 0;
+    await harness.act(async () => { window.dispatchEvent(new Event(EVENT_STREAM_READY)); });
+    assert(
+      harness.resumedPeers.some(entry => entry.peerId === peer.instance_id && entry.wake === true),
+      "EVENT_STREAM_READY immediately wakes active peer rails",
+    );
+    assert(availability() === "offline", "EVENT_STREAM_READY refreshes roster so offline peer is shown immediately");
+    assert(browseNames() === "BeforeSleep", "last known workspaces remain visible while offline");
+
+    // Peer returns online while hidden; overflow resync wakes rails and refreshes roster + inventory.
+    peer = { ...peer, online: true };
+    workspaceName = "AfterWake";
+    harness.resumedPeers.length = 0;
+    await harness.act(async () => { fireResync("overflow"); });
+    assert(availability() === "online", "onResync brings returned peer back online without reload");
+    assert(browseNames() === "AfterWake", "onResync refreshes workspaces without reload");
   } finally {
     await harness.act(async () => setWorkspaceBrowseTarget(null));
     await harness.unmount();

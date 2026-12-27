@@ -6,6 +6,7 @@ import { useCloudMachinesEnabled } from "../../lib/cloudMachines/availability";
 import { useCloudMachinesUiEnabled } from "../../lib/cloudMachines/featureFlag";
 import type { CloudReceipt, EnrichedMeshPeersResponse, EnrichedPairedPeer } from "../../lib/cloudMachines/types";
 import { listen } from "../../lib/bridge";
+import { EVENT_STREAM_READY } from "../../lib/eventStreamReady";
 import { effectiveWallpaper, wallpaperRenderStyle } from "../../lib/chatWallpaper";
 import type { MachineAppearance } from "../../lib/chatWallpaperClient";
 import { deriveColor } from "../../lib/colors";
@@ -20,6 +21,7 @@ import { useMachineChromeAppearance } from "../../lib/useMachineChromeAppearance
 import { useAccountMachineNames } from "../../lib/useMeshMachineIdentities";
 import { localJson } from "../../lib/webApi";
 import { isMeshDisabledError } from "../../lib/remoteChatState";
+import { onResync } from "../../lib/resync";
 import { useWorkspaceBrowseTarget } from "../../lib/workspaceBrowseTarget";
 import { MuxStateStoreContext, usePairedWorkspaceInventory } from "../../store/multiplexer/context";
 import { setSidebarMachineFilter, useSidebarMachineFilter } from "../Sidebar/sidebarMachineFilter";
@@ -118,6 +120,9 @@ export function WebPeerPicker({ compact = false }: { compact?: boolean }) {
     let unlisten: (() => void) | undefined;
     let stopIdentity: (() => void) | undefined;
     const stopPeersLoaded = onMeshPeersLoaded(() => void refresh());
+    const onWake = () => void refresh();
+    window.addEventListener(EVENT_STREAM_READY, onWake);
+    const stopResync = onResync(onWake);
     void refresh();
     void listen("mesh-state-changed", () => void refresh()).then((registered) => {
       if (active) {
@@ -133,6 +138,8 @@ export function WebPeerPicker({ compact = false }: { compact?: boolean }) {
     }).catch(() => undefined);
     return () => {
       active = false;
+      window.removeEventListener(EVENT_STREAM_READY, onWake);
+      stopResync();
       stopPeersLoaded();
       unlisten?.();
       stopIdentity?.();

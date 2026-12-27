@@ -56,8 +56,17 @@ const defaultRetryScheduler: SilenceDeadlineScheduler = {
   },
 };
 
-function isBackoffStreamEnd(end: { reason: string; status?: number }): boolean {
-  return end.reason === "http" && ((end.status ?? 0) >= 400 && (end.status ?? 0) < 500 || end.status === 503);
+export type PeerRailBackoffMode = "none" | "refusal" | "transport";
+
+export function peerRailBackoffMode(end: { reason: string; status?: number }): PeerRailBackoffMode {
+  if (end.reason === "http") {
+    const status = end.status ?? 0;
+    if ((status >= 400 && status < 500) || status === 503) return "refusal";
+    if (status === 504) return "transport";
+    return "none";
+  }
+  if (end.reason === "error") return "transport";
+  return "none";
 }
 
 function openPeerLink(
@@ -77,6 +86,7 @@ function openPeerLink(
   let controller: AbortController | undefined;
   let retryTimer: unknown | null = null;
   let refreshInFlight = false;
+  let blockedByRefusal = false;
   let closed = false;
 
   const clearRetryTimer = () => {
@@ -119,12 +129,19 @@ function openPeerLink(
     const active = new AbortController();
     controller = active;
     const generation = recovery.beginConnection();
-    const deadline = createSilenceDeadline(recovery, generation, active, undefined, scheduler);
     const params = new URLSearchParams({ peer: peerId, path: "/api/events/stream", scope: "peer", link });
     const cursor = recovery.currentCursor();
     if (cursor) params.set("since", `${cursor.boot}:${cursor.seq}`);
     let replaying = true;
     let admitted = false;
+    const deadline = createSilenceDeadline(recovery, generation, active, undefined, scheduler, () => {
+      if (closed) return;
+      if (admitted || !replaying) publish({ type: "invalidate" });
+      else onStreamClosed?.();
+      blockedByRefusal = false;
+      const step = backoff.recordRefusal();
+      scheduleRetry(step.delayMs, false);
+    });
 
     deadline.arm();
     transport().subscribe(`/api/mesh/relay-stream?${params}`, (_name, raw) => {
@@ -142,6 +159,7 @@ function openPeerLink(
           recovery.noteProgress(generation, { boot: frame.boot, seq: frame.seq });
         }
         backoff.reset();
+        blockedByRefusal = false;
         replaying = false;
         const streamId =
           typeof frame.stream_id === "string" && frame.stream_id ? frame.stream_id : undefined;
@@ -154,12 +172,14 @@ function openPeerLink(
           recovery.noteProgress(generation, { boot: reset.boot, seq: reset.next_seq - 1 });
         }
         backoff.reset();
+        blockedByRefusal = false;
         if (!replaying) publish({ type: "reconcile" });
         return;
       }
       if (typeof frame.boot !== "string" || typeof frame.seq !== "number"
         || !recovery.noteProgress(generation, { boot: frame.boot, seq: frame.seq })) return;
       backoff.reset();
+      blockedByRefusal = false;
       if (replaying) return;
       if (frame.event_type === "mux-state-changed") {
         const generation = (frame.data as { generation?: unknown } | null)?.generation;
@@ -337,17 +357,33 @@ function openPeerLink(
         }
         if (admitted || !replaying) publish({ type: "invalidate" });
         else onStreamClosed?.();
-        if (decision === "wait" && isBackoffStreamEnd(end)) {
-          const step = backoff.recordRefusal(end.retryAfterMs);
-          scheduleRetry(step.delayMs, step.shouldRefresh);
+        if (decision === "wait") {
+          const mode = peerRailBackoffMode(end);
+          if (mode === "refusal") {
+            blockedByRefusal = true;
+            const step = backoff.recordRefusal(end.retryAfterMs);
+            scheduleRetry(step.delayMs, step.shouldRefresh);
+          } else if (mode === "transport") {
+            blockedByRefusal = false;
+            const step = backoff.recordRefusal(end.retryAfterMs);
+            scheduleRetry(step.delayMs, false);
+          } else {
+            blockedByRefusal = false;
+          }
         }
       },
     });
   };
   return {
     connect,
-    resume() {
+    resume(resumeOptions?: { wake?: boolean }) {
       if (closed || !recovery.isAwaitingSignal()) return;
+      if (resumeOptions?.wake && !blockedByRefusal) {
+        backoff.reset();
+        clearRetryTimer();
+        connect();
+        return;
+      }
       const remaining = backoff.remainingMs();
       if (remaining > 0) {
         scheduleRetry(remaining, false);
@@ -414,7 +450,7 @@ export function createPeerEventRail(transport = baseDaemonTransport, options: Pe
     currentStreamId(peerId: string): string | null {
       return streamIds.get(peerId) ?? null;
     },
-    resume(peerId: string) { links.get(peerId)?.stream.resume(); },
+    resume(peerId: string, resumeOptions?: { wake?: boolean }) { links.get(peerId)?.stream.resume(resumeOptions); },
   };
 }
 

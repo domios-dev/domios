@@ -1,5 +1,7 @@
 import { useEffect, useRef } from "react";
+import { EVENT_STREAM_READY } from "../../lib/eventStreamReady";
 import { peerEventRail, type PeerEvent } from "../../lib/peerEventRail";
+import { onResync } from "../../lib/resync";
 import { pairedAvailability } from "./pairedWorkspaceProjection";
 import type { PairedRoster } from "./useMeshPeerProjection";
 
@@ -22,14 +24,19 @@ export function usePeerStatusRail(roster: PairedRoster | null, wake: (peerId: st
   }, [roster, wake]);
   useEffect(() => {
     const active = subscriptions.current;
+    const resumeAll = () => {
+      for (const peerId of active.keys()) peerEventRail.resume(peerId, { wake: true });
+    };
     const gateway = (event: Event) => {
-      if ((event as CustomEvent<{ available?: boolean }>).detail?.available) {
-        for (const peerId of active.keys()) peerEventRail.resume(peerId);
-      }
+      if ((event as CustomEvent<{ available?: boolean }>).detail?.available) resumeAll();
     };
     window.addEventListener("codeterm-gateway-state", gateway);
+    window.addEventListener(EVENT_STREAM_READY, resumeAll);
+    const stopResync = onResync(resumeAll);
     return () => {
       window.removeEventListener("codeterm-gateway-state", gateway);
+      window.removeEventListener(EVENT_STREAM_READY, resumeAll);
+      stopResync();
       for (const { stop } of active.values()) stop();
       active.clear();
     };
