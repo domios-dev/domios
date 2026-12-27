@@ -6,7 +6,7 @@ import { CardChevron } from "../CompactCard";
 import { RowMenuIsolate } from "../messageMenu";
 import { ThoughtLine } from "./ThoughtLine";
 import { StatusGlyph, statusName, type RenderStreamAction } from "./ToolActivityStream";
-import { ToolOutcomeFacts } from "./ToolOutcomeFacts";
+import { effectiveToolStatus, ToolOutcomeFacts } from "./ToolOutcomeFacts";
 import { isLiveToolEvent } from "./LivePreview";
 import { toolEventVisual } from "./toolVisualModel";
 
@@ -114,8 +114,13 @@ export function ToolRunCard({ event, expanded, onToggle, renderAction }: {
   // The call running now (newest first), shown under a collapsed group's header so the group says what it does.
   const liveMember = [...toolRun.members].reverse().find(isLiveToolEvent);
   const liveOrdinal = liveMember ? ordinalById.get(liveMember.id) ?? 1 : 0;
-  const failed = toolRun.failedCount > 0;
-  const status = failed && event.status === "success" ? "error" : event.status;
+  const memberStatuses = toolRun.members.map(effectiveToolStatus);
+  const failedCount = memberStatuses.filter(status => status === "error").length;
+  const failed = failedCount > 0;
+  const status = memberStatuses.includes("pending") ? "pending"
+    : failed ? "error"
+      : memberStatuses.includes("interrupted") ? "interrupted"
+        : memberStatuses.includes("unresolved") ? "unresolved" : "success";
   return (
     <RowMenuIsolate>
       <section
@@ -125,7 +130,7 @@ export function ToolRunCard({ event, expanded, onToggle, renderAction }: {
         data-tool-kind={toolRun.kind}
         data-expanded={expanded}
         aria-label={heading}
-        className={`ct-card ct-command-inline mx-auto mb-1.5 w-full max-w-4xl min-w-0 overflow-hidden rounded-md${event.status === "error" ? " ct-card--error" : ""}`}
+        className={`ct-card ct-command-inline mx-auto mb-1.5 w-full max-w-4xl min-w-0 overflow-hidden rounded-md${status === "error" ? " ct-card--error" : ""}`}
       >
         <div className="ct-command-inline__head flex w-full min-w-0 items-center gap-2 text-xs">
           <button
@@ -150,13 +155,13 @@ export function ToolRunCard({ event, expanded, onToggle, renderAction }: {
               {!expanded && liveMember && (
                 <span data-testid="chat-tool-run-now" aria-hidden="true" className="ct-live-line">{`#${liveOrdinal} ${memberLabel(liveMember, liveOrdinal)}`}</span>
               )}
-              {toolRun.failedCount > 0 && (
+              {failed && (
                 <span
                   data-testid="chat-tool-run-failures"
                   className="shrink-0 font-mono text-[11px]"
                   style={{ color: "var(--ct-red)" }}
                 >
-                  {`· ${t("{count} failed", { count: toolRun.failedCount })}`}
+                  {`· ${t("{count} failed", { count: failedCount })}`}
                 </span>
               )}
             </span>
@@ -164,9 +169,9 @@ export function ToolRunCard({ event, expanded, onToggle, renderAction }: {
           <span
             data-testid="chat-tool-run-status"
             role="status"
-            aria-label={failed ? event.status === "success" || event.status === "error"
-              ? t("Done, {count} failed", { count: toolRun.failedCount })
-              : `${statusName(status)}, ${t("{count} failed", { count: toolRun.failedCount })}` : statusName(status)}
+            aria-label={failed ? status === "error"
+              ? t("Done, {count} failed", { count: failedCount })
+              : `${statusName(status)}, ${t("{count} failed", { count: failedCount })}` : statusName(status)}
             className={status === "success" ? "sr-only" : "ct-tool-status-icon flex w-4 shrink-0 items-center justify-center"}
           >
             <StatusGlyph status={status} />

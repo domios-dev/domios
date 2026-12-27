@@ -15,7 +15,7 @@ function computerStep(
   session: string,
   index: number,
   actionSummary: string,
-  options: { error?: boolean; running?: boolean; interactive?: NormalizedChatMessage["interactive"] } = {},
+  options: { error?: boolean; interrupted?: boolean; running?: boolean; interactive?: NormalizedChatMessage["interactive"] } = {},
 ): NormalizedChatMessage[] {
   const toolId = `tu_${session}_${index}`;
   const call: NormalizedChatMessage = {
@@ -42,6 +42,7 @@ function computerStep(
       toolId,
       toolResult: options.error ? `Error in step ${index}: element not found` : `OK step ${index}`,
       toolError: options.error ?? false,
+      toolInterrupted: options.interrupted,
     },
   ];
 }
@@ -207,6 +208,25 @@ describe("ToolRunCard UI behaviour", () => {
     expect(view.querySelector('[data-testid="chat-tool-run-title"]')?.textContent).toBe("mcp__claude-in-chrome__computer × 2");
     expect(view.querySelectorAll('[data-testid="chat-tool-call"]')).toHaveLength(1);
   });
+
+  for (const earlier of ["interrupted", "unresolved"] as const) {
+    it(`keeps an earlier ${earlier} result visible after a later success`, async () => {
+      const session = `earlier-${earlier}`;
+      const first = earlier === "interrupted"
+        ? computerStep(session, 1, "Earlier action", { interrupted: true })
+        : computerStep(session, 1, "Earlier action", { running: true });
+      const view = await renderTimeline([
+        ...first,
+        ...computerStep(session, 2, "Later success"),
+        { id: `${session}-next-turn`, type: "user", sourceSessionId: session, content: "Next turn" },
+      ]);
+      const run = view.querySelector<HTMLElement>('[data-testid="chat-tool-run"]');
+      expect(run?.dataset.toolStatus).toBe(earlier);
+      const status = run?.querySelector('[data-testid="chat-tool-run-status"]');
+      expect(status?.getAttribute("aria-label")).toBe(earlier === "unresolved" ? "no result" : "interrupted");
+      expect(status?.querySelector("svg")).not.toBeNull();
+    });
+  }
 
   it("preserves readable theme tokens across dark and light themes", () => {
     const readTheme = (name: string): ThemeConfig => Object.fromEntries(
