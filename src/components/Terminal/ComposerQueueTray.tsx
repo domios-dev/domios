@@ -4,6 +4,7 @@ import { AnchoredPopover } from "../shared/AnchoredPopover";
 import { changeComposerSendQueue } from "./chatSendStatus";
 import type { QueuedSendAction, QueuedSendItem } from "./composerQueueModel";
 import { t } from "../../i18n";
+import { useChatBlockActivity } from "../../../packages/chat-ui/src/blocks/liveBinding";
 import { QueueLabel } from "./ChatQueue";
 
 function sendKey({ sendId, correlationId, version }: QueuedSendItem) {
@@ -17,12 +18,15 @@ export function ComposerQueueTray({ tabId, items, editable, inline = false, targ
   inline?: boolean;
   target?: HTMLElement | null;
 }) {
+  const active = useChatBlockActivity();
+  const activity = useRef(active);
+  activity.current = active;
   const button = useRef<HTMLButtonElement | null>(null);
   const anchorFocused = useRef(false);
   const setButton = useCallback((element: HTMLButtonElement | null) => {
     if (!element) anchorFocused.current = document.activeElement === button.current;
     button.current = element;
-    if (element && anchorFocused.current) { element.focus({ preventScroll: true }); anchorFocused.current = false; }
+    if (element && activity.current && anchorFocused.current) { element.focus({ preventScroll: true }); anchorFocused.current = false; }
   }, []);
   const panel = useRef<HTMLDivElement>(null);
   const editor = useRef<HTMLTextAreaElement>(null);
@@ -32,7 +36,8 @@ export function ComposerQueueTray({ tabId, items, editable, inline = false, targ
   const [text, setText] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const open = show && editable && items.length > 0;
+  const available = editable && items.length > 0;
+  const open = active && show && available;
   const close = () => {
     setShow(false);
     setTarget(null);
@@ -45,15 +50,15 @@ export function ComposerQueueTray({ tabId, items, editable, inline = false, targ
     if (open && target) editor.current?.focus({ preventScroll: true });
   }, [open, target]);
   useEffect(() => {
-    if (!open) {
+    if (!available) {
       setShow(false);
       setTarget(null);
       setText("");
     }
-  }, [open]);
+  }, [available]);
 
   const submit = async (action: QueuedSendAction) => {
-    if (pending) return;
+    if (!activity.current || !editable || pending) return;
     setPending(true);
     setError(null);
     try {
@@ -63,7 +68,7 @@ export function ComposerQueueTray({ tabId, items, editable, inline = false, targ
       } else {
         setTarget(null);
         setText("");
-        panel.current?.focus({ preventScroll: true });
+        if (activity.current) panel.current?.focus({ preventScroll: true });
       }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : t("The queue change could not be confirmed."));
@@ -74,17 +79,17 @@ export function ComposerQueueTray({ tabId, items, editable, inline = false, targ
   const queueLabel = t("Queued · {count}", { count: items.length });
   const targetCurrent = target && items.some(item => item.sendId === target.sendId && item.version === target.version);
   const controls = <>
-    {items.length > 0 && inline && <span>
+    {items.length > 0 && inline && <span data-queue-controls>
       <button type="button" ref={setButton} className="ct-chat-queue-toggle" aria-label={queueLabel}
         aria-haspopup={editable ? "dialog" : undefined} aria-expanded={editable ? open : undefined}
-        aria-controls={open ? dialogId : undefined} disabled={!editable}
+        aria-controls={open ? dialogId : undefined} disabled={!editable || !active}
         onMouseDown={event => event.preventDefault()}
         onClick={() => { if (open) close(); else setShow(true); }}>
         <QueueLabel count={items.length} />
       </button>
     </span>}
     {items.length > 0 && !inline && (editable ? <button type="button" ref={setButton} className="ct-chat-queue-toggle" aria-label={queueLabel}
-      aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? dialogId : undefined}
+      data-queue-controls disabled={!active} aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? dialogId : undefined}
       onClick={() => { if (open) close(); else setShow(true); }}><QueueLabel count={items.length} /></button> : <span role="status" aria-label={queueLabel} className="ct-chat-queue-toggle"><QueueLabel count={items.length} /></span>)}
     {error && <span role="alert" className="ct-queue-tray-error">{error}</span>}
   </>;
@@ -101,9 +106,9 @@ export function ComposerQueueTray({ tabId, items, editable, inline = false, targ
             <span className="ct-queue-tray-preview" title={item.preview}>{item.preview || t("Queued message")}</span>
             <span className="ct-queue-tray-actions">
             <button type="button" className="ct-queue-tray-action" aria-label={t("Append to queued message {index}", { index: index + 1 })}
-              disabled={pending} onClick={() => { setTarget(item); setText(""); setError(null); }}>Append</button>
+              disabled={pending || !active} onClick={() => { if (!activity.current) return; setTarget(item); setText(""); setError(null); }}>Append</button>
             <button type="button" className="ct-queue-tray-action" aria-label={t("Cancel queued message {index}", { index: index + 1 })}
-              disabled={pending} onClick={() => void submit({ ...sendKey(item), action: "cancel" })}>Cancel</button>
+              disabled={pending || !active} onClick={() => void submit({ ...sendKey(item), action: "cancel" })}>Cancel</button>
             </span>
           </li>)}
         </ul>
@@ -122,8 +127,10 @@ export function ComposerQueueTray({ tabId, items, editable, inline = false, targ
   </div>;
 }
 
-export function useQueuePresentation() {
+export function useQueuePresentation(count: number) {
   const [target, setTarget] = useState<HTMLDivElement | null>(null);
-  const slot = useMemo(() => <div ref={setTarget} className="flex min-w-0 flex-wrap items-center" />, []);
+  const slot = useMemo(() => <div ref={setTarget} className="ct-chat-queue-slot flex min-w-0 flex-wrap items-center">
+    <span role="status" className="ct-chat-queue-fallback ct-chat-queue-toggle"><QueueLabel count={count} /></span>
+  </div>, [count]);
   return { slot, target };
 }

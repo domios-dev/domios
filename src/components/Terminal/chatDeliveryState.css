@@ -201,3 +201,5 @@ button.ct-chat-queue-toggle:hover, .ct-chat-queue-fold:hover, .ct-queue-tray-act
 @media (prefers-reduced-motion: reduce) {
   .ct-chat-queued[data-fresh], .ct-chat-queue-count { animation: none; }
 }
+
+.ct-chat-queue-slot:has(> [data-queue-controls]) > .ct-chat-queue-fallback { display: none; }

@@ -1,7 +1,8 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, test, vi } from "vitest";
-import { ComposerQueueTray } from "./ComposerQueueTray";
+import { ChatBlockActivityProvider } from "../../../packages/chat-ui/src/blocks/liveBinding";
+import { ComposerQueueTray, useQueuePresentation } from "./ComposerQueueTray";
 import { applyQueuedSendEdit, composerSendFeedback, type QueuedSendItem } from "./composerQueueModel";
 import type { ChatSendStatus } from "./chatSendStatus";
 
@@ -72,5 +73,56 @@ test("the tray submits the observed version and surfaces a refused claim race", 
     await act(async () => root.unmount());
     host.remove();
     queueHeader.remove();
+  }
+});
+
+
+test("switching chats removes queue actions and restores the unsaved addition on return", async () => {
+  change.mockClear();
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const view = (active: boolean) => <ChatBlockActivityProvider active={active}>
+    <ComposerQueueTray tabId="chat-a" items={[item]} editable />
+  </ChatBlockActivityProvider>;
+  try {
+    await act(async () => root.render(view(true)));
+    await act(async () => host.querySelector<HTMLButtonElement>("button")!.click());
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Append to queued message 1"]')!.click());
+    const editor = document.querySelector("textarea")!;
+    const value = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")!.set!;
+    await act(async () => {
+      value.call(editor, "unsaved addition");
+      editor.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => root.render(view(false)));
+    expect(document.querySelector('[aria-label="Queued messages"]')).toBeNull();
+    expect(document.querySelector('[aria-label="Cancel queued message 1"]')).toBeNull();
+    expect(host.querySelector<HTMLButtonElement>("button")!.disabled).toBe(true);
+    await act(async () => host.querySelector<HTMLButtonElement>("button")!.click());
+    expect(change).not.toHaveBeenCalled();
+    await act(async () => root.render(view(true)));
+    expect(document.querySelector<HTMLTextAreaElement>("textarea")?.value).toBe("unsaved addition");
+    expect(document.activeElement).toBe(document.querySelector("textarea"));
+    expect(change).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
+
+test("the queue slot keeps a read-only count when no composer controls mount", async () => {
+  function LockedComposerQueue() {
+    const presentation = useQueuePresentation(3);
+    return presentation.slot;
+  }
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<LockedComposerQueue />));
+    expect(host.querySelector('[role="status"]')?.textContent).toBe("Queued · 3");
+    expect(host.querySelector("button")).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
   }
 });
