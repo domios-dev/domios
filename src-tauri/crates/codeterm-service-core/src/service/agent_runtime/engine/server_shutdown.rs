@@ -102,14 +102,10 @@ async fn polite_stop_one(
     let Some(live_process) = process.as_ref().filter(|process| !process.terminated()) else {
         return;
     };
-    let (thread_id, active_turn_id, context_active) = {
+    let (thread_id, context_active) = {
         let context = session.context.lock();
         let active = context.active_turn_id.is_some() || !context.active_turns.is_empty();
-        (
-            context.thread_id.clone(),
-            context.active_turn_id.clone(),
-            active,
-        )
+        (context.thread_id.clone(), active)
     };
     let (turn_active, supports_close) = {
         let state = session.state.lock();
@@ -120,32 +116,8 @@ async fn polite_stop_one(
             .is_some_and(|caps| caps.close);
         (active, close)
     };
-    let supports_interrupt = {
-        let adapter = session.adapter.lock();
-        let cap = adapter.as_ref().and_then(|adapter| adapter.agent_runtime());
-        cap.as_ref().is_some_and(|cap| {
-            cap.request_methods
-                .get("interrupt")
-                .is_some_and(|methods| !methods.is_empty())
-        })
-    };
-    if turn_active && supports_interrupt {
-        if let Some(thread_id) = thread_id.clone() {
-            let _ = tokio::time::timeout_at(
-                rpc_deadline,
-                run(
-                    svc,
-                    &session.provider,
-                    session,
-                    live_process,
-                    RuntimeOperation::Interrupt {
-                        thread_id,
-                        active_turn_id,
-                    },
-                ),
-            )
-            .await;
-        }
+    if turn_active {
+        super::retirement::interrupt_active_turn(svc, session, live_process, rpc_deadline).await;
     }
     if supports_close {
         if let Some(thread_id) = thread_id {
@@ -289,8 +261,13 @@ impl PendingAgentShutdown {
                 Err(_) => finish(),
             }
         };
+        let mut leftovers = leftovers;
         for (tab, _) in revokes {
-            let _ = cli_exception::revoke(&tab);
+            if let Err(error) = cli_exception::revoke(&tab) {
+                leftovers.push(format!(
+                    "CLI policy cleanup for tab {tab} failed during shutdown: {error}"
+                ));
+            }
         }
         leftovers
     }
@@ -628,5 +605,138 @@ mod tests {
             Some("streamed-tail-younger-than-5s"),
             "restored chat must hold streamed rows younger than the 5 s archive tick"
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn due_delayed_and_parked_sends_remain_pending_during_shutdown_and_no_turn_starts() {
+        use crate::delayed_send::{DelayedMessageState, DelayedSendQueue, ReminderCreator};
+        use crate::service::parked_user_delivery::{UserDrain, UserWake};
+        use crate::service::pending_delivery_payloads::user_sends::{
+            UserSendAuthority, UserSendState,
+        };
+
+        let (mut mux, tab_id) = MultiplexerState::new();
+        let provider = format!("host-transcript-fixture-{}", uuid::Uuid::new_v4());
+        let thread = format!("thread-pending-{}", uuid::Uuid::new_v4());
+        let nonce = "nonce-pending".to_string();
+        {
+            let tab = mux.get_tab_mut(&tab_id).unwrap();
+            tab.agent_type = Some(provider.clone());
+            tab.agent_session_id = Some(thread.clone());
+            tab.session_binding_nonce = Some(nonce.clone());
+        }
+        let fixture = ServiceFixture::new(mux);
+        fixture
+            .service
+            .mux
+            .write()
+            .get_tab_mut(&tab_id)
+            .unwrap()
+            .cwd = Some(fixture.temp.path().to_string_lossy().into_owned());
+        fixture
+            .service
+            .agent_registry
+            .register_provider(Box::new(HostTranscriptFixtureProvider {
+                id: provider.clone(),
+            }));
+        authority::record_spawn(&fixture.service, &tab_id, &provider, &nonce).unwrap();
+
+        let delayed = fixture
+            .service
+            .ext::<DelayedSendQueue>()
+            .enqueue(
+                tab_id.clone(),
+                None,
+                Some(thread.clone()),
+                "deliver after restart".into(),
+                Some(100),
+                ReminderCreator::default(),
+            )
+            .unwrap();
+        let reservation = fixture
+            .service
+            .pending_delivery_payloads
+            .user_sends
+            .reserve_with_replay_only(
+                UserSendAuthority {
+                    tab_id: tab_id.clone(),
+                    pty_id: None,
+                    binding_nonce: nonce,
+                    pty_session_generation: None,
+                    provider_id: provider.clone(),
+                    session_id: Some(thread.clone()),
+                    observed_session_id: Some(thread.clone()),
+                    prelaunch: false,
+                },
+                Some("parked-token".into()),
+                false,
+                || fixture.service.chat_send_ledger.reserve_identity(),
+            )
+            .unwrap();
+        let parked = fixture
+            .service
+            .pending_delivery_payloads
+            .user_sends
+            .admit(
+                &reservation,
+                "parked during stop",
+                "parked during stop",
+                None,
+            )
+            .unwrap();
+
+        {
+            let _shutdown = crate::crash::arm_shutdown_for_test();
+            assert!(
+                crate::delayed_send::claim_due_if_running(&fixture.service, 200)
+                    .unwrap()
+                    .is_empty()
+            );
+            assert!(crate::delayed_send::send_message_now(
+                fixture.service.clone(),
+                delayed.id.clone()
+            )
+            .await
+            .is_err());
+            fixture
+                .service
+                .wake_user_owner(&tab_id, UserWake::Readiness);
+            assert!(matches!(
+                fixture.service.drain_user_owner(&tab_id),
+                Ok(UserDrain::Idle)
+            ));
+            assert!(fixture.service.admit_update_input(&tab_id).is_err());
+            assert!(matches!(
+                ensure(&fixture.service, &tab_id).await,
+                Err(RuntimeFailure::Refused(ref reason)) if reason.contains("shutting down")
+            ));
+            assert!(for_tab(&tab_id).is_none());
+
+            let still_delayed = fixture
+                .service
+                .ext::<DelayedSendQueue>()
+                .list(Some(&tab_id));
+            assert_eq!(still_delayed.len(), 1);
+            assert_eq!(still_delayed[0].id, delayed.id);
+            assert_eq!(still_delayed[0].state, DelayedMessageState::Queued);
+            assert!(still_delayed[0].error.is_none());
+            assert_eq!(still_delayed[0].tick_index, 0);
+
+            let still_parked = fixture
+                .service
+                .pending_delivery_payloads
+                .user_sends
+                .queued(&tab_id)
+                .unwrap();
+            assert_eq!(still_parked.len(), 1);
+            assert_eq!(still_parked[0].send_id, parked.send_id);
+            assert_eq!(still_parked[0].state, UserSendState::Queued);
+        }
+
+        // Once shutdown is not armed (equivalent to after restart), the due delayed message is claimable.
+        let claimed = crate::delayed_send::claim_due_if_running(&fixture.service, 200).unwrap();
+        assert_eq!(claimed.len(), 1);
+        assert_eq!(claimed[0].id, delayed.id);
+        authority::revoke(&tab_id);
     }
 }

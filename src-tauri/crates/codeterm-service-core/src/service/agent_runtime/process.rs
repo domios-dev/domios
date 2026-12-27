@@ -431,6 +431,9 @@ pub(super) fn spawn_with_env_removals(
     _tab: &str,
     lower_priority: bool,
 ) -> Result<Process, RuntimeFailure> {
+    if crate::crash::is_shutting_down() {
+        return Err(RuntimeFailure::Refused("Server is shutting down".into()));
+    }
     for key in env_removals {
         env.retain(|existing, _| {
             !(existing == key || (cfg!(windows) && existing.eq_ignore_ascii_case(key)))

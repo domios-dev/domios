@@ -243,3 +243,22 @@ fn kill_phase_runs_for_every_item_even_when_wait_deadline_is_already_expired() {
     assert_eq!(killed.load(Ordering::SeqCst), 4);
     assert_eq!(errors.len(), 4);
 }
+
+#[test]
+fn separate_durability_phase_credit_preserves_step5_budget_without_exceeding_total_bound() {
+    use codeterm_types::server_bootstrap::shutdown_deadlines;
+    use std::time::{Duration, Instant};
+
+    let start = Instant::now();
+    let mut budget = CleanupBudget {
+        deadline: start + shutdown_deadlines::SERVER_TEARDOWN_BOUND,
+    };
+    budget.credit_separate_phase(
+        Duration::from_secs(20),
+        shutdown_deadlines::SERVER_DURABILITY_BOUND,
+    );
+    assert_eq!(
+        budget.deadline.duration_since(start),
+        shutdown_deadlines::SERVER_CLEANUP_BOUND
+    );
+}

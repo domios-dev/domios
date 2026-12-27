@@ -202,7 +202,7 @@ async fn stop_session_scoped_with_deadline(
         .map(|outcome| outcome.fallback_mirror)
 }
 
-async fn interrupt_active_turn_for_switch(
+pub(super) async fn interrupt_active_turn(
     svc: &ServiceContext,
     session: &Arc<Session>,
     process: &Arc<Process>,
@@ -570,7 +570,7 @@ async fn stop_session_scoped_with_deadlines(
             let deadline = interrupt_deadline.unwrap_or_else(|| {
                 stop_deadline.min(tokio::time::Instant::now() + SWITCH_INTERRUPT_CAP)
             });
-            interrupt_active_turn_for_switch(svc, &session, live_process, deadline).await;
+            interrupt_active_turn(svc, &session, live_process, deadline).await;
         }
     }
     if retirement.is_some() {

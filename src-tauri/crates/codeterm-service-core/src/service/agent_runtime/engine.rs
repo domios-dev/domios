@@ -386,6 +386,9 @@ async fn ensure_scoped(
             return Err(RuntimeFailure::Superseded);
         }
         let mut sessions = SESSIONS.lock();
+        if crate::crash::is_shutting_down() {
+            return Err(RuntimeFailure::Refused("Server is shutting down".into()));
+        }
         super::authority::mark_acquisition(svc, target);
         if let Some(acquisition) = &acquisition {
             acquisition.mark_acquired();

@@ -629,6 +629,10 @@ impl CleanupBudget {
     fn step_budget(&self, cap: std::time::Duration) -> std::time::Duration {
         step_budget_at(std::time::Instant::now(), self.deadline, cap)
     }
+
+    fn credit_separate_phase(&mut self, elapsed: std::time::Duration, cap: std::time::Duration) {
+        self.deadline += elapsed.min(cap);
+    }
 }
 
 fn step_budget_at(
@@ -737,13 +741,24 @@ fn shutdown(
     // Step 1: arm shutdown gate so external mutations get 503 while hooks get 200 and quit finishes.
     crash::shutdown::mark_shutting_down_for(crash::shutdown::ShutdownReason::Signal);
     codeterm_service_core::service::restore_admission::notify_changed();
-    let teardown_budget = CleanupBudget::new(shutdown_deadlines::SERVER_TEARDOWN_BOUND);
+    let mut teardown_budget = CleanupBudget::new(shutdown_deadlines::SERVER_TEARDOWN_BOUND);
     let spawn_gate = running.states.pty.lock().spawn_gate();
     spawn_gate.quiesce();
     running.service.mem.begin_shutdown();
     let surfaces =
         codeterm_service_core::service::surface::begin_surface_shutdown(&running.service);
     let mut leftovers = Vec::new();
+    if let Some(curator) = running
+        .service
+        .try_ext::<codeterm_service_core::service::curator_runtime::CuratorEventShutdown>(
+    ) {
+        let curator_wait = teardown_budget.step_budget(std::time::Duration::from_secs(2));
+        if !curator.stop(curator_wait) {
+            let message = "Curator event loop did not stop before shutdown deadline".to_string();
+            log::warn!("[shutdown] {message}");
+            leftovers.push(message);
+        }
+    }
     let spawn_wait = teardown_budget.step_budget(shutdown_deadlines::SPAWN_GATE_WAIT);
     if let Err(error) = spawn_gate.wait_for_idle(std::time::Instant::now() + spawn_wait) {
         log::warn!("[shutdown] spawn gate wait failed: {error}");
@@ -816,7 +831,9 @@ fn shutdown(
             leftovers.push(error);
         }
     }
-    // Dedicated durability budgets: earlier teardown overruns cannot starve storage or WAL checkpoint.
+    // Dedicated durability budgets: earlier teardown overruns cannot starve storage or WAL checkpoint,
+    // and durability elapsed time (capped at SERVER_DURABILITY_BOUND) does not starve Step 5 kill waits.
+    let durability_started = std::time::Instant::now();
     if let Err(error) = startup::shutdown_bounded_with_timeout(
         &running.states.storage,
         shutdown_deadlines::STORAGE_SHUTDOWN,
@@ -833,6 +850,10 @@ fn shutdown(
         log::warn!("[shutdown] memory checkpoint failed: {error}");
         leftovers.push(error);
     }
+    teardown_budget.credit_separate_phase(
+        durability_started.elapsed(),
+        shutdown_deadlines::SERVER_DURABILITY_BOUND,
+    );
 
     // Step 5: wait bounded for kills, clean up policies/surfaces/children, return leftovers.
     for error in pending_agents
