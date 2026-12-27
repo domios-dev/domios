@@ -6,6 +6,7 @@ use std::io::Read;
 use std::path::PathBuf;
 
 mod admission;
+mod unallocated;
 
 pub(super) const MAX_OWNERS: usize = 64;
 pub(super) const MAX_SUMMARY: usize = 16 * 1024;
@@ -53,6 +54,8 @@ pub(super) struct Record {
     pub(super) delivery: Option<String>,
     input_bytes: Option<u64>,
     projection_digest: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    unstarted: Option<unallocated::Unstarted>,
 }
 
 impl Phase {
@@ -734,6 +737,7 @@ impl super::super::RunWatcherRegistry {
                 delivery: None,
                 input_bytes: Some(0),
                 projection_digest: String::new(),
+                unstarted: None,
             },
         );
         recovery.save(next)
