@@ -10,6 +10,7 @@ import {
   isProviderUpdateNoticeDismissed,
   providerUpdateNoticeOwner,
   providerUpdateNoticeSnapshot,
+  releaseProviderUpdateNotice,
   subscribeProviderUpdateNotice,
 } from "../../lib/providerUpdateNoticeStore";
 import { Button } from "../shared/Button";
@@ -61,14 +62,20 @@ export function ProviderUpdateBubble({
   const eligible = !turnInProgress && Boolean(model) && !(model?.state === "succeeded" && !model.warning);
   const noticeKey = model ? `${targetKey}:${model.key}` : null;
   const ownerId = callerTabId ?? instanceId;
+  const isDismissed = noticeKey ? isProviderUpdateNoticeDismissed(noticeKey) : false;
+  const currentOwner = noticeKey ? providerUpdateNoticeOwner(noticeKey) : undefined;
   useEffect(() => {
-    if (singleInstance && active && eligible && noticeKey) {
+    if (singleInstance && active && eligible && noticeKey && !isDismissed && currentOwner === undefined) {
       claimProviderUpdateNotice(noticeKey, ownerId);
     }
-  }, [singleInstance, active, eligible, noticeKey, ownerId]);
+  }, [singleInstance, active, eligible, noticeKey, ownerId, isDismissed, currentOwner]);
+  useEffect(() => {
+    if (!singleInstance || !noticeKey) return;
+    return () => releaseProviderUpdateNotice(noticeKey, ownerId);
+  }, [singleInstance, noticeKey, ownerId]);
   if (!eligible || !model || !noticeKey) return null;
-  if (isProviderUpdateNoticeDismissed(noticeKey)) return null;
-  if (singleInstance && providerUpdateNoticeOwner(noticeKey) !== ownerId) return null;
+  if (isDismissed) return null;
+  if (singleInstance && currentOwner !== ownerId) return null;
   const update = async () => {
     if (launching) return;
     const launchedFor = targetKey;

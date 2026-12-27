@@ -41,6 +41,12 @@ export function claimProviderUpdateNotice(noticeKey: string, ownerId: string): b
   return true;
 }
 
+export function releaseProviderUpdateNotice(noticeKey: string, ownerId: string): void {
+  if (owners.get(noticeKey) !== ownerId) return;
+  owners.delete(noticeKey);
+  emit();
+}
+
 export function resetProviderUpdateNoticeStoreForTest(): void {
   dismissed.clear();
   owners.clear();

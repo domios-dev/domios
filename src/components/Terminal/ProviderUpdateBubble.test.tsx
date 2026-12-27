@@ -145,7 +145,19 @@ it("shows the strip once across chats of the same provider and hides it everywhe
   expect(host.querySelector('[data-chat="one"] [role="group"][aria-label="Provider CLI update"]')).toBeNull();
   expect(host.querySelector('[data-chat="two"] [role="group"][aria-label="Provider CLI update"]')).not.toBeNull();
 
-  // Dismissing in the owning chat hides it everywhere.
+  // Closing (unmounting) the owning chat lets the remaining active chat take over.
+  await act(async () => root.render(
+    <div>
+      <div data-chat="one">
+        <ChatComposerSurface view={{ kind: "none" }} providerId="fixture" tabId="tab-1" active>
+          <textarea aria-label="Draft 1" />
+        </ChatComposerSurface>
+      </div>
+    </div>,
+  ));
+  expect(host.querySelector('[data-chat="one"] [role="group"][aria-label="Provider CLI update"]')).not.toBeNull();
+
+  // Dismissing in the owning chat hides it everywhere, even after that chat closes.
   await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Dismiss provider update"]')?.click());
   await renderPair(true, true);
   expect(host.querySelectorAll('[role="group"][aria-label="Provider CLI update"]')).toHaveLength(0);
@@ -174,11 +186,12 @@ it("hides a failed strip once installed version is current and keeps raw output 
   expect(failed?.textContent).not.toContain("os error 5");
   expect(failed?.textContent).not.toContain("exit code 1");
 
-  // Once the installed version is current, the strip disappears by itself.
+  // Once the installed version is current (backend drops stale failed job & clears latest_version), strip disappears by itself.
   mocked.status = {
     ...mocked.status,
     detected_version: "0.180.0",
     latest_version: null,
+    update_job: null,
   };
   await act(async () => root.render(
     <ChatComposerSurface view={{ kind: "none" }} providerId="fixture" tabId="tab-1" active>

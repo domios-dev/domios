@@ -72,9 +72,11 @@ fn resolve_recorded_job(
     match recorded.job.state.as_str() {
         "running" => Some(recorded.job.clone()),
         "failed" => {
-            if recorded.target_version.as_deref().is_some_and(|target| {
-                version_at_least(detected_version, Some(target)) || latest_version.is_none()
-            }) {
+            if recorded
+                .target_version
+                .as_deref()
+                .is_some_and(|target| version_at_least(detected_version, Some(target)))
+            {
                 return None;
             }
             if recorded
@@ -139,45 +141,44 @@ pub fn evaluate_update_outcome(
     expected_version: Option<&str>,
     new_version: Option<&str>,
 ) -> UpdateOutcome {
-    if !completed || installed == Some(false) {
+    if installed != Some(true) || new_version.is_none() {
         return UpdateOutcome::Failed;
     }
+    let unchanged = old_version.is_some() && version_matches(new_version, old_version);
+    let newer_than_before = version_is_newer(old_version, new_version);
+    let at_target = expected_version.is_some()
+        && (version_matches(new_version, expected_version)
+            || version_at_least(new_version, expected_version));
+
     if explicit_update {
-        let target_reached = expected_version.is_some()
-            && (version_matches(new_version, expected_version)
-                || (version_is_newer(old_version, new_version)
-                    && version_at_least(new_version, expected_version)));
-        if !target_reached {
+        if !at_target || unchanged {
             return UpdateOutcome::Failed;
         }
-        if exit_code == Some(0) {
-            return UpdateOutcome::Succeeded;
-        }
-        let advanced = match old_version {
-            Some(_) => version_is_newer(old_version, new_version),
-            None => new_version.is_some(),
-        };
-        return if exit_code.is_some() && advanced {
-            UpdateOutcome::SucceededWithWarning
-        } else {
-            UpdateOutcome::Failed
-        };
-    }
-    if installed != Some(true) {
-        return UpdateOutcome::Failed;
-    }
-    if version_is_newer(old_version, new_version) {
-        return if exit_code == Some(0) {
+        return if completed && exit_code == Some(0) {
             UpdateOutcome::Succeeded
         } else {
             UpdateOutcome::SucceededWithWarning
         };
     }
-    if exit_code == Some(0) {
-        UpdateOutcome::Succeeded
-    } else {
-        UpdateOutcome::Failed
+
+    let updated = newer_than_before || (at_target && !unchanged);
+    if updated {
+        return if completed && exit_code == Some(0) {
+            UpdateOutcome::Succeeded
+        } else {
+            UpdateOutcome::SucceededWithWarning
+        };
     }
+
+    if completed
+        && exit_code == Some(0)
+        && expected_version.is_none()
+        && (old_version.is_none() || unchanged)
+    {
+        return UpdateOutcome::Succeeded;
+    }
+
+    UpdateOutcome::Failed
 }
 
 /// After a verified update, standalone installs keep only the current and previous releases.
@@ -260,140 +261,227 @@ mod tests {
     }
 
     #[test]
-    fn outcome_judges_by_installed_version_even_when_exit_code_is_nonzero() {
+    fn outcome_judges_by_fresh_installed_version_table() {
         use super::{evaluate_update_outcome, UpdateOutcome};
 
-        // Generic updater: exit 1 after installing a newer version is a partial success, not a failure.
-        assert_eq!(
-            evaluate_update_outcome(
-                false,
-                true,
-                Some(1),
-                Some(true),
-                Some("0.179.0"),
-                Some("0.180.0"),
-                Some("0.180.0"),
-            ),
-            UpdateOutcome::SucceededWithWarning
-        );
-        // Generic updater: exit 0 with newer version is a clean success.
-        assert_eq!(
-            evaluate_update_outcome(
-                false,
-                true,
-                Some(0),
-                Some(true),
-                Some("0.179.0"),
-                Some("0.180.0"),
-                Some("0.180.0"),
-            ),
-            UpdateOutcome::Succeeded
-        );
-        // Generic updater: exit 1 when version did NOT advance stays a failure.
-        assert_eq!(
-            evaluate_update_outcome(
-                false,
-                true,
-                Some(1),
-                Some(true),
-                Some("0.179.0"),
-                Some("0.180.0"),
-                Some("0.179.0"),
-            ),
-            UpdateOutcome::Failed
-        );
-        // Generic updater: timeout (completed = false) or missing CLI stays a failure.
-        assert_eq!(
-            evaluate_update_outcome(
-                false,
-                false,
-                None,
-                Some(true),
-                Some("0.179.0"),
-                Some("0.180.0"),
-                Some("0.180.0"),
-            ),
-            UpdateOutcome::Failed
-        );
-        assert_eq!(
-            evaluate_update_outcome(
-                false,
-                true,
-                Some(0),
-                Some(false),
-                Some("0.179.0"),
-                Some("0.180.0"),
-                Some("0.180.0"),
-            ),
-            UpdateOutcome::Failed
-        );
-        // Explicit updater: clean exit 0 at target version succeeds.
-        assert_eq!(
-            evaluate_update_outcome(
-                true,
-                true,
-                Some(0),
-                Some(true),
-                Some("1.2.2"),
-                Some("1.2.3"),
-                Some("1.2.3"),
-            ),
-            UpdateOutcome::Succeeded
-        );
-        // Explicit updater: exit 1 when version advanced to target succeeds with warning.
-        assert_eq!(
-            evaluate_update_outcome(
-                true,
-                true,
-                Some(1),
-                Some(true),
-                Some("1.2.2"),
-                Some("1.2.3"),
-                Some("1.2.3"),
-            ),
-            UpdateOutcome::SucceededWithWarning
-        );
-        // Explicit updater: exit 1 without advancing version, or without exit code, or wrong version fails.
-        assert_eq!(
-            evaluate_update_outcome(
-                true,
-                true,
-                Some(1),
-                Some(true),
-                Some("1.2.3"),
-                Some("1.2.3"),
-                Some("1.2.3"),
-            ),
-            UpdateOutcome::Failed
-        );
-        assert_eq!(
-            evaluate_update_outcome(
-                true,
-                true,
-                None,
-                Some(true),
-                Some("1.2.2"),
-                Some("1.2.3"),
-                Some("1.2.3"),
-            ),
-            UpdateOutcome::Failed
-        );
-        assert_eq!(
-            evaluate_update_outcome(
-                true,
-                true,
-                Some(0),
-                Some(true),
-                Some("1.2.1"),
-                Some("1.2.3"),
-                Some("1.2.2"),
-            ),
-            UpdateOutcome::Failed
-        );
-        assert_eq!(
-            evaluate_update_outcome(true, true, Some(0), Some(true), None, None, None),
-            UpdateOutcome::Failed
-        );
+        struct Case {
+            name: &'static str,
+            explicit: bool,
+            completed: bool,
+            exit_code: Option<i32>,
+            installed: Option<bool>,
+            old: Option<&'static str>,
+            expected: Option<&'static str>,
+            new: Option<&'static str>,
+            want: UpdateOutcome,
+        }
+
+        let cases = [
+            Case {
+                name: "generic exit 0 with newer version -> clean succeeded",
+                explicit: false,
+                completed: true,
+                exit_code: Some(0),
+                installed: Some(true),
+                old: Some("0.179.0"),
+                expected: Some("0.180.0"),
+                new: Some("0.180.0"),
+                want: UpdateOutcome::Succeeded,
+            },
+            Case {
+                name: "generic exit 1 with newer version -> succeeded with warning",
+                explicit: false,
+                completed: true,
+                exit_code: Some(1),
+                installed: Some(true),
+                old: Some("0.179.0"),
+                expected: Some("0.180.0"),
+                new: Some("0.180.0"),
+                want: UpdateOutcome::SucceededWithWarning,
+            },
+            Case {
+                name: "generic killed after newer version installed -> succeeded with warning",
+                explicit: false,
+                completed: true,
+                exit_code: None,
+                installed: Some(true),
+                old: Some("0.179.0"),
+                expected: Some("0.180.0"),
+                new: Some("0.180.0"),
+                want: UpdateOutcome::SucceededWithWarning,
+            },
+            Case {
+                name: "generic exit 0 unchanged with no newer version known -> nothing to install",
+                explicit: false,
+                completed: true,
+                exit_code: Some(0),
+                installed: Some(true),
+                old: Some("2.3.0"),
+                expected: None,
+                new: Some("2.3.0"),
+                want: UpdateOutcome::Succeeded,
+            },
+            Case {
+                name: "generic exit 0 unchanged while newer target known (shadowed PATH) -> failed",
+                explicit: false,
+                completed: true,
+                exit_code: Some(0),
+                installed: Some(true),
+                old: Some("0.179.0"),
+                expected: Some("0.180.0"),
+                new: Some("0.179.0"),
+                want: UpdateOutcome::Failed,
+            },
+            Case {
+                name: "generic exit 1 unchanged -> failed",
+                explicit: false,
+                completed: true,
+                exit_code: Some(1),
+                installed: Some(true),
+                old: Some("0.179.0"),
+                expected: Some("0.180.0"),
+                new: Some("0.179.0"),
+                want: UpdateOutcome::Failed,
+            },
+            Case {
+                name: "generic killed without newer version -> failed",
+                explicit: false,
+                completed: true,
+                exit_code: None,
+                installed: Some(true),
+                old: Some("0.179.0"),
+                expected: None,
+                new: Some("0.179.0"),
+                want: UpdateOutcome::Failed,
+            },
+            Case {
+                name: "generic timed out without newer version -> failed",
+                explicit: false,
+                completed: false,
+                exit_code: None,
+                installed: Some(true),
+                old: Some("0.179.0"),
+                expected: Some("0.180.0"),
+                new: Some("0.179.0"),
+                want: UpdateOutcome::Failed,
+            },
+            Case {
+                name: "generic unreadable post-update version on exit 0 -> failed",
+                explicit: false,
+                completed: true,
+                exit_code: Some(0),
+                installed: Some(true),
+                old: Some("0.179.0"),
+                expected: None,
+                new: None,
+                want: UpdateOutcome::Failed,
+            },
+            Case {
+                name: "generic downgraded version on exit 0 -> failed",
+                explicit: false,
+                completed: true,
+                exit_code: Some(0),
+                installed: Some(true),
+                old: Some("0.180.0"),
+                expected: None,
+                new: Some("0.179.0"),
+                want: UpdateOutcome::Failed,
+            },
+            Case {
+                name: "generic missing CLI -> failed",
+                explicit: false,
+                completed: true,
+                exit_code: Some(0),
+                installed: Some(false),
+                old: Some("0.179.0"),
+                expected: Some("0.180.0"),
+                new: Some("0.180.0"),
+                want: UpdateOutcome::Failed,
+            },
+            Case {
+                name: "explicit exit 0 at target -> succeeded",
+                explicit: true,
+                completed: true,
+                exit_code: Some(0),
+                installed: Some(true),
+                old: Some("1.2.2"),
+                expected: Some("1.2.3"),
+                new: Some("1.2.3"),
+                want: UpdateOutcome::Succeeded,
+            },
+            Case {
+                name: "explicit exit 1 at target -> succeeded with warning",
+                explicit: true,
+                completed: true,
+                exit_code: Some(1),
+                installed: Some(true),
+                old: Some("1.2.2"),
+                expected: Some("1.2.3"),
+                new: Some("1.2.3"),
+                want: UpdateOutcome::SucceededWithWarning,
+            },
+            Case {
+                name: "explicit unchanged at target -> failed",
+                explicit: true,
+                completed: true,
+                exit_code: Some(1),
+                installed: Some(true),
+                old: Some("1.2.3"),
+                expected: Some("1.2.3"),
+                new: Some("1.2.3"),
+                want: UpdateOutcome::Failed,
+            },
+            Case {
+                name: "explicit below target -> failed",
+                explicit: true,
+                completed: true,
+                exit_code: Some(0),
+                installed: Some(true),
+                old: Some("1.2.1"),
+                expected: Some("1.2.3"),
+                new: Some("1.2.2"),
+                want: UpdateOutcome::Failed,
+            },
+            Case {
+                name: "explicit unknown install status -> failed",
+                explicit: true,
+                completed: true,
+                exit_code: Some(0),
+                installed: None,
+                old: Some("1.2.2"),
+                expected: Some("1.2.3"),
+                new: Some("1.2.3"),
+                want: UpdateOutcome::Failed,
+            },
+            Case {
+                name: "explicit missing target and version -> failed",
+                explicit: true,
+                completed: true,
+                exit_code: Some(0),
+                installed: Some(true),
+                old: None,
+                expected: None,
+                new: None,
+                want: UpdateOutcome::Failed,
+            },
+        ];
+
+        for case in cases {
+            assert_eq!(
+                evaluate_update_outcome(
+                    case.explicit,
+                    case.completed,
+                    case.exit_code,
+                    case.installed,
+                    case.old,
+                    case.expected,
+                    case.new,
+                ),
+                case.want,
+                "case: {}",
+                case.name
+            );
+        }
     }
 
     #[test]
@@ -411,6 +499,10 @@ mod tests {
             target_version: Some("0.180.0".into()),
         };
         assert!(resolve_recorded_job(&failed, Some("0.179.0"), Some("0.180.0")).is_some());
+        // Offline / absent latest_version or unreadable version must NOT drop a failed job prematurely.
+        assert!(resolve_recorded_job(&failed, Some("0.179.0"), None).is_some());
+        assert!(resolve_recorded_job(&failed, None, None).is_some());
+        // Once detected_version proves the CLI caught up, the stale failure clears.
         assert!(resolve_recorded_job(&failed, Some("0.180.0"), None).is_none());
         assert!(resolve_recorded_job(&failed, Some("0.180.0"), Some("0.180.0")).is_none());
         assert!(resolve_recorded_job(&failed, Some("0.181.0"), None).is_none());

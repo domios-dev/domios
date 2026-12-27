@@ -19,15 +19,24 @@ assert.equal(running?.state, "running");
 assert.equal(running?.message, "Updating Fixture CLI…");
 assert.equal(running?.canUpdate, false);
 
-// Stale failed job disappears automatically once installed version is current.
+// Stale failed job disappears automatically once installed version is confirmed current.
 assert.equal(providerUpdateModel("Fixture", {
-  ...status, detected_version: "1.2.3", latest_version: null,
+  ...status, detected_version: "1.2.3", latest_version: null, update_check_answered: true,
   update_job: { tab_id: "utility", state: "failed", summary: "fixture CLI update: command failed with exit code 1\nError: raw stderr" },
 }), null);
 assert.equal(providerUpdateModel("Fixture", {
   ...status, detected_version: "1.2.3", latest_version: "1.2.3",
   update_job: { tab_id: "utility", state: "failed", summary: "fixture CLI update: command failed with exit code 1\nError: raw stderr" },
 }), null);
+
+// Offline / unanswered update check must not prematurely hide a real failed job.
+const offlineFailed = providerUpdateModel("Fixture", {
+  ...status, detected_version: "1.2.2", latest_version: null, update_check_answered: false,
+  update_job: { tab_id: "utility", state: "failed", summary: "fixture CLI update: command failed\nError: offline" },
+});
+assert.equal(offlineFailed?.state, "failed");
+assert.equal(offlineFailed?.message, "Full output is in the update tab.");
+assert.equal(offlineFailed?.canUpdate, false);
 
 // Genuine failure never leaks raw command output into the strip.
 const failed = providerUpdateModel("Fixture Harness", {

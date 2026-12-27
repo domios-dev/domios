@@ -260,7 +260,6 @@ pub fn launch_with_dispatch(
         }
     };
     let service = svc.clone();
-    let version_path = status.resolved_path.clone();
     let initial_version = status.detected_version.clone();
     let monitor_tab = tab_id.clone();
     let monitor_pty = svc.resolve_pty_id(&tab_id).ok();
@@ -303,18 +302,18 @@ pub fn launch_with_dispatch(
                 true,
             )
             .ok();
-            // An update may install a copy that now wins on PATH; verify the binary resolved after it, not before.
-            let verified_path = status.as_ref().and_then(|s| s.resolved_path.clone()).or(version_path);
+            // An update may install a copy that now wins on PATH; verify only the binary resolved after it.
+            // Never fall back to pre-update paths or cached/alternate-path versions.
+            let verified_path = status.as_ref().and_then(|s| s.resolved_path.clone());
             let new_version = if is_update {
                 verified_path
                     .as_deref()
                     .and_then(|path| codeterm_plugin::provider_version::refresh(path).version)
-                    .or_else(|| status.as_ref().and_then(|s| s.detected_version.clone()))
             } else {
                 None
             };
-            if let (Some(s), Some(version)) = (status.as_mut(), new_version.as_deref()) {
-                s.detected_version = Some(version.to_owned());
+            if let Some(s) = status.as_mut().filter(|_| is_update) {
+                s.detected_version = new_version.clone();
             }
             let exit_code = completion.and_then(ExecCompletion::exit_code);
             let outcome = if is_update {
@@ -379,7 +378,12 @@ pub fn launch_with_dispatch(
             } else if success {
                 completion_summary(&provider, operation, completion, status.as_ref())
             } else if is_update {
-                completion_summary(&provider, operation, completion, status.as_ref())
+                let base = completion_summary(&provider, operation, completion, status.as_ref());
+                if exit_code == Some(0) && status.as_ref().and_then(|s| s.installed) == Some(true) {
+                    format!("{base}; installed version did not update")
+                } else {
+                    base
+                }
             } else {
                 completion_summary_with_output(
                     &provider,

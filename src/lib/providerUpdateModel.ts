@@ -88,12 +88,16 @@ export function providerUpdateModel(provider: string, status: ProviderCliStatus 
       };
     }
     if (job.state === "failed") {
-      if (!newerAvailable) return null;
+      const confirmedCurrent = Boolean(status.detected_version) && (
+        (Boolean(status.latest_version) && !newerAvailable)
+        || (status.update_check_answered === true && !status.latest_version)
+      );
+      if (confirmedCurrent) return null;
       return {
         key: `${job.tab_id}:failed`,
         state: "failed",
         message: t("Full output is in the update tab."),
-        canUpdate: !!status.updater && status.update_action_supported !== false,
+        canUpdate: !!status.updater && status.update_action_supported !== false && (newerAvailable || status.update_action_supported === true),
       };
     }
   }
