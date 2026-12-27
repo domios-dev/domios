@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
-import { reduceToolEvents, type NormalizedChatMessage } from "@codeterm/chat-core";
+import { reduceToolEvents, setLocaleRuntime, type LocaleDictionary, type NormalizedChatMessage } from "@codeterm/chat-core";
 import { MessageBubble } from "../MessageBubble";
 import { ChatBlockHostProvider } from "../blocks/ChatBlockHost";
 import { contrastRatio, DEFAULT_THEME, themeToCSS } from "../../../../src/lib/themeCss";
@@ -81,6 +81,7 @@ let root: Root | null = null;
 let host: HTMLElement | null = null;
 
 afterEach(async () => {
+  setLocaleRuntime("en");
   if (root) await act(async () => root?.unmount());
   host?.remove();
   root = null;
@@ -248,6 +249,40 @@ describe("ToolRunCard UI behaviour", () => {
     expect(member?.querySelector('[role="img"]')?.getAttribute("aria-label")).toContain("error");
     expect(member?.textContent).not.toContain("completed");
   });
+
+  for (const [locale, count, heading, description] of [
+    ["en", 4, "4 commands", undefined],
+    ["ru", 2, "2 команды", "Check the worktree"],
+    ["ru", 4, "4 команды", undefined],
+    ["ru", 5, "5 команд", undefined],
+    ["ru", 21, "21 команда", undefined],
+  ] as const) {
+    it(`names ${count} command calls in ${locale} and previews the first subject without hiding failure`, async () => {
+      setLocaleRuntime(locale, locale === "ru"
+        ? JSON.parse(readFileSync(resolve(process.cwd(), "src/i18n/locales/ru.json"), "utf8")) as LocaleDictionary : null);
+      const messages = Array.from({ length: count }, (_, index) => computerStep(`commands-${locale}-${count}`, index + 1, "", { error: index === 1 }))
+        .flat().map((message): NormalizedChatMessage => message.type !== "tool_call" ? message : {
+          ...message, toolName: "Bash", toolKind: "command", toolSummary: "git status --short", toolDetail: "git status --short",
+          toolInput: { command: "git status --short" }, toolDescription: description,
+        });
+      const view = await renderTimeline(messages);
+      const run = view.querySelector<HTMLElement>('[data-testid="chat-tool-run"]')!;
+      expect(run.getAttribute("aria-label")).toBe(heading);
+      expect(run.querySelector('[data-testid="chat-tool-run-title"]')?.textContent).toBe(heading);
+      expect(run.querySelector('[data-testid="chat-tool-run-subject"]')?.textContent).toBe(description ?? "git status --short");
+      expect(run.querySelector('[data-testid="chat-tool-run-failures"]')?.textContent).toContain("1");
+      expect(run.dataset.toolStatus).toBe("error");
+      const toggle = run.querySelector<HTMLButtonElement>('[data-testid="chat-tool-run-toggle"]')!;
+      expect(toggle.getAttribute("aria-label")).toContain(heading);
+      await click(toggle);
+      expect(toggle.getAttribute("aria-expanded")).toBe("true");
+      expect(run.querySelector('[data-testid="chat-tool-run-subject"]')).toBeNull();
+      expect(run.querySelectorAll('[data-testid="chat-tool-run-member"]')).toHaveLength(count);
+      await click(toggle);
+      expect(toggle.getAttribute("aria-expanded")).toBe("false");
+      expect(run.querySelector('[data-testid="chat-tool-run-subject"]')?.textContent).toBe(description ?? "git status --short");
+    });
+  }
 
   it("preserves readable theme tokens across dark and light themes", () => {
     const readTheme = (name: string): ThemeConfig => Object.fromEntries(

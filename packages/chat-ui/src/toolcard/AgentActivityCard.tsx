@@ -97,12 +97,12 @@ export function AgentActivityCard({ event, expanded, onToggle, renderAction }: {
                   <li
                     data-testid="chat-agent-row"
                     data-agent-state={agent.state}
-                    className="flex min-w-0 items-center gap-2 py-0.5 font-mono text-[11.5px]"
+                    className="flex min-w-0 items-center gap-2 py-0.5 text-[11.5px]"
                     style={{ paddingLeft: `${agent.depth * 12}px` }}
                   >
                     {inspect && agent.id ? <button type="button" aria-label={t("Inspect {name}", { name: agent.name })} onClick={() => inspect(agent.id!)} className="shrink-0 underline" style={{color:"var(--ct-accent)"}}>{agent.name}</button>
                       : <span data-testid="chat-agent-name" className="shrink-0" style={{ color: "var(--ct-fg)" }}>{agent.name}</span>}
-                    <span data-testid="chat-agent-path" className="min-w-0 flex-1 truncate text-[10.5px]" style={{ color: "var(--ct-muted-fg)" }}>
+                    <span data-testid="chat-agent-path" className="min-w-0 flex-1 truncate font-mono text-[10.5px]" style={{ color: "var(--ct-muted-fg)" }}>
                       {agent.path ?? agent.id}
                     </span>
                     {facts.length > 0 && (
@@ -143,7 +143,7 @@ export function AgentActivityCard({ event, expanded, onToggle, renderAction }: {
               <li
                 key={JSON.stringify([edge.from, edge.to])}
                 data-testid="chat-agent-message"
-                className="flex min-w-0 items-center gap-1.5 py-0.5 font-mono text-[11px]"
+                className="flex min-w-0 items-center gap-1.5 py-0.5 text-[11px]"
                 style={{ color: "var(--ct-muted-fg)" }}
               >
                 <span data-testid="chat-agent-message-from" className="min-w-0 truncate" style={{ color: "var(--ct-fg)" }}>{edge.fromLabel}</span>
