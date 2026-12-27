@@ -21,8 +21,8 @@ const atSequence = (ctx: RuntimeContext, sequence: number): RuntimeContext => ({
   streamWindow: { frameSequences: [sequence], turnRequests: [{ sendId: "first", turnId, written: true, afterSequence: 0 }] },
 } as RuntimeContext);
 
-function started(tabId: string) {
-  const base = { epoch: 1, bindingNonce: "limit-nonce", tabId, cwd: "/work", hostVersion: "1.25.2",
+function started(tabId: string, epoch = 1) {
+  const base = { epoch, bindingNonce: `limit-nonce-${epoch}`, tabId, cwd: "/work", hostVersion: "1.25.3",
     settings: {}, providerSettings: profile, claimedSends: [], activeTurns: [], threadParents: [] } as unknown as RuntimeContext;
   const init: Operation = { kind: "initialize" };
   runtimeResponse(base, init, runtimePlan(base, init).state, { kind: "success", value: {
@@ -43,10 +43,16 @@ function started(tabId: string) {
 const originalNow = Date.now;
 try {
   Date.now = () => now;
-  for (const [index, message] of [
-    "Individual quota reached. Please upgrade your subscription. Resets in 1h43m49s.",
-    "5-hour third-party usage limit reached. Resets in 1h43m49s.",
-  ].entries()) {
+  const forms = [
+    ["⚠ 5-hour third-party usage limit reached. Switch to Gemini models or wait for your limit to reset. Resets in ", "1h43m49s", 6229],
+    ["⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in ", "21h42m18s", 78138],
+    ["⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in ", "19h46m11s", 71171],
+    ["⚠ 5-hour third-party usage limit reached. Switch to Gemini models or wait for your limit to reset. Resets in ", "43m49s", 2629],
+    ["⚠ 5-hour third-party usage limit reached. Switch to Gemini models or wait for your limit to reset. Resets in ", "49s", 49],
+  ] as const;
+  for (const [index, [prefix, duration, seconds]] of forms.entries()) {
+    Date.now = () => now;
+    const message = `${prefix}${duration}.`;
     const f = started(`terminal-${index}`);
     let state: JsonValue = null;
     for (const [index, piece] of [message.slice(0, 27), message.slice(27)].entries()) {
@@ -55,17 +61,20 @@ try {
       assert.equal(reduced.events.some(event => event.kind === "turnState" && event.state === "idle"), false);
       assert.equal(reduced.events.some(event => event.kind === "chatItem" && event.item.systemSubtype === "api_error"), false);
     }
-    state = runtimeReduce(atSequence(f.active, 3), state, [text("opaque late text", "later")]).state;
     assert.equal(runtimeReplyEndsTurn(f.active, f.joined, f.joinedPlan.state, ended, 2), false);
     assert.equal(runtimeReplyEndsTurn(f.active, f.first, f.firstPlan.state, cancelled, 2), false);
     assert.equal(runtimeReplyEndsTurn(f.active, f.first, f.firstPlan.state, ended, 2), true);
+    Date.now = () => now + 60_000;
+    for (let sequence = 3; sequence < 20; sequence++) {
+      state = runtimeReduce(atSequence(f.active, sequence), state, [text(`opaque late ${sequence}`, `later-${sequence}`)]).state;
+    }
     const settled = runtimeResponse(f.active, f.first, f.firstPlan.state, ended);
     assert.equal(settled.kind, "complete");
     if (settled.kind !== "complete") throw new Error("terminal prompt must settle");
     const error = settled.events?.find(event => event.kind === "chatItem" && event.item.systemSubtype === "api_error");
     assert.ok(error && error.kind === "chatItem");
     assert.deepEqual(error.item.toolInput, {
-      retryable: false, retryableKind: "rate_limited_until", retryAtMs: now + (3600 + 43 * 60 + 49) * 1000,
+      retryable: false, retryableKind: "rate_limited_until", retryAtMs: now + seconds * 1000,
     });
     assert.ok(settled.events?.some(event => event.kind === "turnState" && event.state === "idle" && event.detail === "failed"));
     const late = runtimeResponse(f.active, f.joined, f.joinedPlan.state, ended);
@@ -77,16 +86,31 @@ try {
   }
 
   {
-    const f = started("later-limit-is-not-the-original-answer");
-    const first = runtimeReduce(atSequence(f.active, 1), null, [text("opaque answer", "original")]);
-    runtimeReduce(atSequence(f.active, 2), first.state, [text("5-hour third-party usage limit reached. Resets in 1h43m49s.", "later")]);
-    assert.equal(runtimeReplyEndsTurn(f.active, f.first, f.firstPlan.state, ended, 1), false);
+    Date.now = () => now;
+    const before = started("restart-drops-old-terminal-text");
+    const message = "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 49s.";
+    runtimeReduce(before.active, null, [text(message)]);
+    assert.equal(runtimeReplyEndsTurn(before.active, before.first, before.firstPlan.state, ended), true);
+    const after = started("restart-drops-old-terminal-text", 2);
+    assert.equal(runtimeReplyEndsTurn(before.active, before.first, before.firstPlan.state, ended), false);
+    assert.equal(runtimeResponse(before.active, before.first, before.firstPlan.state, ended).kind, "refused");
+    assert.deepEqual(runtimeReduce(before.active, null, [text("opaque old A"), text("opaque old B")]).events, []);
+    runtimeReduce(after.active, null, [text("opaque fresh answer")]);
+    assert.equal(runtimeReplyEndsTurn(after.active, after.first, after.firstPlan.state, ended), false);
+    const settled = runtimeResponse(after.active, after.first, after.firstPlan.state, ended);
+    assert.equal(settled.kind, "complete");
+    if (settled.kind === "complete") assert.equal(settled.events?.some(event => event.kind === "chatItem" && event.item.systemSubtype === "api_error"), false);
   }
 
   for (const [index, message] of [
-    'The agent said "5-hour third-party usage limit reached. Resets in 1h43m49s."',
+    'The agent said "⚠ 5-hour third-party usage limit reached. Switch to Gemini models or wait for your limit to reset. Resets in 1h43m49s."',
+    "⚠ 5-hour third-party usage limit reached. This is an example from the log. Resets in 1h.",
+    "⚠ 5-hour third-party usage limit reached. Switch to Gemini models or wait for your limit to reset. This is an example from the log. Resets in 1h.",
+    "⚠ 5-hour third-party usage limit reached. Switch to Gemini models or wait for your limit to reset. Resets in 1h. This sentence is quoted from a log.",
+    "⚠ Individual quota reached. This is an example from the log. Resets in 1h.",
+    "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 1h. This sentence is quoted from a log.",
     "An unknown quota has ended. Resets in 1h43m49s.",
-    "5-hour third-party usage limit reached. Resets in an unknown time.",
+    "⚠ 5-hour third-party usage limit reached. Switch to Gemini models or wait for your limit to reset. Resets in an unknown time.",
   ].entries()) {
     const f = started(`ordinary-${index}`);
     runtimeReduce(f.active, null, [text(message)]);

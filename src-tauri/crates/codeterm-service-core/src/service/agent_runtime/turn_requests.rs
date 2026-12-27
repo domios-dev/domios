@@ -623,6 +623,11 @@ async fn await_reply(
     let mut changes = session.control_changes.subscribe();
     let mut ended = process.ended.clone();
     let mut cancelled = pending.cancelled.subscribe();
+    let reply_ingress = if !pending.input_only && joined::replies_with_turn(session) {
+        process.client.hold_turn_reply(&pending.witness)
+    } else {
+        None
+    };
     let reply = process
         .client
         .request_turn(call, guard, pending.witness.clone());
@@ -671,6 +676,7 @@ async fn await_reply(
     pending.witness.wait().await?;
     let terminal =
         terminal_reply::ends_turn(svc, session, process, pending, operation, plan, &reply).await?;
+    drop(reply_ingress);
     let _terminal_gate = terminal_reply::guard(session, pending, terminal).await?;
     let (reply, last_prompt) = if terminal {
         (reply, None)

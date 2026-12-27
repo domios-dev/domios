@@ -97,19 +97,6 @@ pub struct RuntimeLimitMessage {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional)]
     pub alternate_prefixes: Vec<String>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present_reset_prefix"
-    )]
-    #[ts(optional)]
-    pub reset_prefix: Option<String>,
-}
-
-fn present_reset_prefix<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<String>, D::Error> {
-    String::deserialize(deserializer).map(Some)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
@@ -166,8 +153,6 @@ impl RuntimeLimitMessage {
                 .alternate_prefixes
                 .iter()
                 .all(|prefix| valid_prefix(prefix))
-            && self.reset_prefix.as_deref().is_none_or(valid_prefix)
-            && (self.alternate_prefixes.is_empty() || self.reset_prefix.is_some())
     }
 }
 

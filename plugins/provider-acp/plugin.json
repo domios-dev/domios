@@ -1,7 +1,7 @@
 {
   "id": "acp",
-  "version": "0.1.22",
-  "minCodeterm": "1.25.2",
+  "version": "0.1.23",
+  "minCodeterm": "1.25.3",
   "hostApi": 2,
   "displayName": "ACP",
   "description": "Agent Client Protocol v1 runtime with host-owned launch profiles. See domios docs ACP for profiles, setup, registry and authentication.",
@@ -94,11 +94,8 @@
           "limitMessage": {
             "prefix": "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in ",
             "alternatePrefixes": [
-              "Individual quota reached",
-              "5-hour third-party usage limit reached",
-              "⚠ 5-hour third-party usage limit reached"
+              "⚠ 5-hour third-party usage limit reached. Switch to Gemini models or wait for your limit to reset. Resets in "
             ],
-            "resetPrefix": "Resets in ",
             "suffix": ".",
             "reset": "duration"
           },

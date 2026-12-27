@@ -18,8 +18,8 @@ in 1.19; their separate migration precedes removal.
 For `midTurnReply: "turn"`, the optional pure `runtimeReplyEndsTurn` hook may
 recognize a terminal refusal only after the owning request replies. Match a
 profile's declared limit form at the start of its final assistant message;
-never search quoted text. `limitMessage.alternatePrefixes` are bounded literal
-starts paired with `resetPrefix` before the exact reset duration or timestamp.
+never search quoted text. `limitMessage.alternatePrefixes` are bounded complete
+literal message prefixes immediately followed by the exact reset duration or timestamp.
 Keep native/SDK manifest validation on the shared fixtures. See the SDK's
 turn-scoped request contract for settlement and transport retirement.
 

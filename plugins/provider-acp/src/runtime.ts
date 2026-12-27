@@ -39,8 +39,7 @@ interface Negotiation {
   mcpUnavailable?:string;
   projection?:JsonValue;
   promptSend?:{sendId:string};
-  replyText?:{prompt:number;entries:{sequence:number;text?:string}[]};
-  terminalText?:{prompt:number;sendId:string;text:string};
+  terminalText?:{prompt:number;sendId:string;text:string;atMs:number};
 }
 const epochs = new Map<string, Negotiation>();
 const object = (value:unknown):Record<string,JsonValue> =>
@@ -442,7 +441,6 @@ export function runtimePlan(ctx:RuntimeContext, op:Operation):RuntimePlan {
         return plan;
       }
       state.promptSteering?.reads.clear();
-      delete state.replyText;
       delete state.terminalText;
       const prompt:JsonValue[] = [];
       if (state.instructions) prompt.push({type:"text", text:state.instructions});
@@ -523,7 +521,7 @@ function steeringResponse(ctx:RuntimeContext, op:Extract<Operation,{kind:"submit
   return {kind:"complete",result:{kind:"turnAccepted",threadId:sessionId,sendId:op.sendId,turnId}};
 }
 
-export function runtimeReplyEndsTurn(ctx:RuntimeContext, op:Operation, raw:JsonValue, reply:RpcReply, throughSequence?:number):boolean {
+export function runtimeReplyEndsTurn(ctx:RuntimeContext, op:Operation, raw:JsonValue, reply:RpcReply, _throughSequence?:number):boolean {
   binding(ctx,op);
   if (op.kind !== "submitTurn" || object(raw).method !== methods.prompt
     || reply.kind !== "success" || object(reply.value).stopReason !== "end_turn") return false;
@@ -533,11 +531,10 @@ export function runtimeReplyEndsTurn(ctx:RuntimeContext, op:Operation, raw:JsonV
     || object(raw).prompt !== state.cursor.prompt || projection.settled === true
     || projection.epoch !== ctx.epoch || projection.nonce !== ctx.bindingNonce
     || projection.sessionId !== ctx.threadId) return false;
-  const finalAssistant=throughSequence === undefined ? projection.finalAssistant
-    : state.replyText?.prompt === state.cursor.prompt
-      ? state.replyText.entries.filter(entry=>entry.sequence <= throughSequence).at(-1)?.text : undefined;
-  if (typeof finalAssistant !== "string" || !classifyLimitMessage(finalAssistant,object(ctx.providerSettings).limitMessage as unknown as LimitMessageContract | undefined)) return false;
-  state.terminalText={prompt:state.cursor.prompt,sendId:op.sendId,text:finalAssistant};
+  const finalAssistant=projection.finalAssistant;
+  const atMs=Date.now();
+  if (typeof finalAssistant !== "string" || !classifyLimitMessage(finalAssistant,object(ctx.providerSettings).limitMessage as unknown as LimitMessageContract | undefined,atMs)) return false;
+  state.terminalText={prompt:state.cursor.prompt,sendId:op.sendId,text:finalAssistant,atMs};
   return true;
 }
 
@@ -752,11 +749,12 @@ export function runtimeResponse(ctx:RuntimeContext, op:Operation, raw:JsonValue,
     state.instructions = undefined;
     const terminal=state.terminalText;
     delete state.terminalText;
-    const projection=terminal?.prompt === turn && terminal.sendId === op.sendId
+    const terminalAt=terminal?.prompt === turn && terminal.sendId === op.sendId ? terminal.atMs : undefined;
+    const projection=terminalAt !== undefined && terminal
       ? {...object(state.projection),finalAssistant:terminal.text} : state.projection ?? null;
     const projected=reduceStream(ctx,projection,[],state.cursor,{sendId:op.sendId,input:op.input},true);
     const streamed=streamTurnUsage(projected.state);
-    const settled=settleStream(ctx,projected.state,value.stopReason,undefined,undefined,stopDetail);
+    const settled=settleStream(ctx,projected.state,value.stopReason,undefined,terminalAt,stopDetail);
     state.projection=settled.state;
     const mapped=usageFromReply(value) ?? streamed;
     const events:import("@codeterm/plugin-sdk").AgentEvent[]=[...sessionAuthentication(state),...(mapped ? [{kind:"usage" as const,threadId:sessionId,usage:accountedUsage(mapped,op.sendId)}] : []),...projected.events,...settled.events];
@@ -811,13 +809,6 @@ export function runtimeReduce(ctx:RuntimeContext, raw:JsonValue, frames:readonly
     const claim=frameContext.claimedSends.find(claim=>claim.threadId === ctx.threadId && claim.sendId === state.promptSend?.sendId);
     const reduced=reduceStream(frameContext,projection,[frame],cursor,state.inFlight && attributable && claim ? {sendId:claim.sendId,input:claim.input} : undefined,false,admitImage);
     projection=reduced.state;events.push(...reduced.events);
-    if (state.promptSteering && state.inFlight && sequence !== undefined) {
-      const history=state.replyText?.prompt === state.cursor.prompt ? state.replyText
-        : (state.replyText={prompt:state.cursor.prompt,entries:[]});
-      const finalAssistant=object(projection).finalAssistant;
-      history.entries.push({sequence,...(typeof finalAssistant === "string" ? {text:finalAssistant} : {})});
-      if (history.entries.length > 8) history.entries.shift();
-    }
     if (state.promptSteering && state.inFlight && attributable)
       events.push(...readEvidence(ctx,state.promptSteering,update,sequence,`${ctx.threadId}:turn:${state.cursor.prompt}`));
   }

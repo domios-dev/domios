@@ -8,6 +8,8 @@ use crate::service::pending_delivery_payloads::user_sends::continuity::ReceiptSt
 use codeterm_plugin::agent_runtime::RuntimeMidTurnReply;
 use futures_util::FutureExt;
 
+mod terminal_reply;
+
 fn source() -> String {
     SOURCE.replace(
         "state:'idle'}",
@@ -122,44 +124,6 @@ fn prove(svc: &ServiceContext, session: &Arc<Session>, record: &UserSendRecord) 
         now(),
     ))
     .unwrap();
-}
-
-#[test]
-fn a_terminal_owner_reply_settles_joined_input_without_replay_and_fences_its_transport() {
-    let source = source()
-        .replace(
-            "module.exports = {",
-            "module.exports = { runtimeReplyEndsTurn(ctx,op,state,reply) { return reply.kind === 'success' && reply.value.stopReason === 'fixture_limit'; },",
-        )
-        .replace(
-            "state:'idle',",
-            "state:'idle',...(reply.value.stopReason === 'fixture_limit' ? {detail:'failed'} : {}),",
-        );
-    let (fixture, tab, peer, _cleanup) = runtime_fixture_turn_scoped(&source);
-    mock_turn::track_turn_tasks(&fixture);
-    let svc = &fixture.service;
-    let (session, mut agent, busy) = busy_prompt_turn(svc, &tab, peer);
-    let process = session.process.lock().clone().unwrap();
-    let unread = join(svc, &tab, "opaque unread");
-    let joined = agent.read();
-    assert_eq!(joined["params"]["sendId"], unread.send_id);
-    agent.write_raw(&format!(
-        "{}\n{}",
-        json!({"id":busy["id"],"result":{"stopReason":"fixture_limit"}}),
-        json!({"id":joined["id"],"result":{"stopReason":"end_turn"}}),
-    ));
-    mock_turn::settle_turn_tasks(&fixture, &tab, &session);
-    assert!(session.context.lock().active_turn_id.is_none());
-    assert!(!session.thread_loaded.load(Ordering::Acquire));
-    assert!(process.client.ended().borrow().is_some());
-    assert!(process.stop_requested());
-    assert_eq!(state(svc, &unread), ChatSendState::Unknown);
-    assert!(queued(svc, &tab).is_empty());
-    match Pin::new(&mut agent.0).poll_fill_buf(&mut Context::from_waker(Waker::noop())) {
-        Poll::Pending => {}
-        Poll::Ready(Ok(bytes)) => assert!(bytes.is_empty(), "the payload never replays"),
-        Poll::Ready(Err(error)) => panic!("unexpected transport error: {error}"),
-    }
 }
 
 #[test]

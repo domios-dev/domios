@@ -34,8 +34,7 @@
         },
         "limitMessage": {
           "prefix": "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in ",
-          "alternatePrefixes": ["Individual quota reached", "5-hour third-party usage limit reached", "⚠ 5-hour third-party usage limit reached"],
-          "resetPrefix": "Resets in ",
+          "alternatePrefixes": ["⚠ 5-hour third-party usage limit reached. Switch to Gemini models or wait for your limit to reset. Resets in "],
           "suffix": ".",
           "reset": "duration"
         },

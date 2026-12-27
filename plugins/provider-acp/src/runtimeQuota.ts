@@ -500,7 +500,6 @@ export interface LimitMessageContract {
   suffix: string;
   reset: "duration" | "time";
   alternatePrefixes?:readonly string[];
-  resetPrefix?:string;
 }
 
 export function classifyLimitMessage(
@@ -513,13 +512,7 @@ export function classifyLimitMessage(
   const prefix=[contract.prefix,...(contract.alternatePrefixes ?? [])].find(prefix=>value.startsWith(prefix));
   if (!prefix || !value.endsWith(contract.suffix)
       || value.length < prefix.length + contract.suffix.length) return null;
-  let captured = value.slice(prefix.length, value.length - contract.suffix.length);
-  if (prefix !== contract.prefix) {
-    if (!/^[\s.!:]/.test(captured) || !contract.resetPrefix) return null;
-    const reset=captured.lastIndexOf(contract.resetPrefix);
-    if (reset < 0) return null;
-    captured=captured.slice(reset+contract.resetPrefix.length);
-  }
+  const captured = value.slice(prefix.length, value.length - contract.suffix.length);
   const duration = contract.reset === "duration" ? parseExactDurationMs(captured) : null;
   const retryAtMs = duration !== null ? validFutureTimestamp(nowMs + duration, nowMs)
     : contract.reset === "time" ? parseEpochOrIsoMs(captured, nowMs) : null;

@@ -426,7 +426,10 @@ with that `turnId` when a later turn's output proves the model read it.
 An optional pure `runtimeReplyEndsTurn(ctx, op, state, reply, throughSequence)` may identify a terminal
 reply from the request that opened the turn. The host calls it after applying that
 reply's preceding stream frames, before following joined replies. `throughSequence`
-is the last stream sequence before that reply: never classify newer text as its answer.
+is the last stream sequence before that reply. The stdio reader pauses at the reply
+until this hook finishes, so newer frames cannot replace its evidence. A true result
+must pin that request's terminal state for `runtimeResponse`; ingress resumes after
+the hook, before the host waits for any other control operation.
 Return true only
 for a terminal condition owned by that request; `runtimeResponse` must then publish
 its final state. The host settles unproven joined input as uncertain and retires the
