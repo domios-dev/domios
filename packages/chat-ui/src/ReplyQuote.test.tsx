@@ -67,6 +67,14 @@ it("keeps a readable stored quote when its referenced source is unavailable", as
   expect(quote?.textContent).toContain("The build is green now.");
 });
 
+it.each(["[QA] · 14:05", "[Проверка]", "[draft]/src/app.ts"])("keeps the ordinary stored name %s", async label => {
+  const marker = formatAttachmentMarker("/tmp/q.md", "quote", label, { ref: "missing", excerpt: "[draft]/src/app.ts\nNext line" });
+  const view = await render(marker, undefined, () => undefined);
+  const quote = view.querySelector('[data-testid="reply-quote"]');
+  expect(quote?.getAttribute("aria-label")).toBe(`In reply to ${label}`);
+  expect(quote?.textContent).toContain("[draft]/src/app.ts");
+});
+
 it("uses a generic stored title only for technical labels and suppresses raw JSON", async () => {
   const marker = formatAttachmentMarker("/tmp/q.md", "quote", "agent_activity · 14:05", { ref: "missing", excerpt: 'agent_activity: Agents {"opaque":1}' });
   const view = await render(marker, undefined, () => undefined);

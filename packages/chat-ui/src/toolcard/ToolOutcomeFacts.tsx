@@ -21,7 +21,7 @@ export function intentionalStopKind(event: ToolEvent): IntentionalStopKind | nul
 export function effectiveToolStatus(event: ToolEvent): ToolEvent["status"] {
   if (intentionalStopKind(event)) return "interrupted";
   if (event.status === "pending") return "pending";
-  return event.error || (event.exitCode !== undefined && event.exitCode !== 0) ? "error" : event.status;
+  return event.error || event.message.toolError === true || (event.exitCode !== undefined && event.exitCode !== 0) ? "error" : event.status;
 }
 
 export function hasLiveProgressFact(event: ToolEvent): boolean {
@@ -83,7 +83,7 @@ function outcomeFacts(event: ToolEvent, brief: boolean): ReactElement[] {
     if (hasLiveProgressFact(event)) {
       facts.push(<ToolCallProgress key="progress" message={event.message} />);
     }
-  } else if (rawStatus && !groupedFailureExit && !(status === "success" && rawStatus === "completed")) {
+  } else if (rawStatus && !groupedFailureExit && rawStatus !== "completed") {
     facts.push(<ToolCallProgress key="progress" message={event.message} />);
   }
 

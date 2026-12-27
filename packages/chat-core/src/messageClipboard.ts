@@ -162,11 +162,21 @@ export function messagesReplyLabel(messages: readonly ClipMessage[]): string {
 
 const EXCERPT_MAX = 160;
 
+export function isStructuredQuoteText(value: string): boolean {
+  const text = value.trim();
+  if (!/^[{\[]/.test(text)) return false;
+  if (text.length <= 4096) {
+    try { const parsed: unknown = JSON.parse(text); return parsed !== null && typeof parsed === "object"; } catch { /* Partial objects still have a recognizable key. */ }
+  }
+  return /^\{\s*"[^"]+"\s*:|^\[\s*(?:[{"\]]|true\b|false\b|null\b|-?\d)/.test(text);
+}
+
 export function firstQuoteLine(text: string): string {
+  if (isStructuredQuoteText(text)) return "";
   for (const match of text.matchAll(/[^\r\n]+/g)) {
     const line = match[0].trim();
     if (!line || /^(?:```|~~~)/.test(line)) continue;
-    if (/^[{\[}\]]|^"[^"]+"\s*:|^\w+:.*\{\s*"/.test(line)) return "";
+    if (isStructuredQuoteText(line) || /^[{}\[\]]\s*,?$|^"[^"]+"\s*:|^\w+:.*\{\s*"/.test(line)) return "";
     return line.length > EXCERPT_MAX ? `${line.slice(0, EXCERPT_MAX - 1).replace(/[\uD800-\uDBFF]$/, "").trimEnd()}…` : line;
   }
   return "";

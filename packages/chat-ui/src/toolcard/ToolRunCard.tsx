@@ -80,12 +80,13 @@ export function ToolRunCard({ event, expanded, onToggle, renderAction }: {
     const ordinal = ordinalById.get(member.id) ?? 1;
     const summary = memberLabel(member, ordinal);
     const isOpen = openMembers.has(key);
+    const memberStatus = effectiveToolStatus(member);
     return (
       <li
         key={member.id}
         data-testid={testId}
         data-member-id={member.id}
-        data-member-status={member.status}
+        data-member-status={memberStatus}
         className="min-w-0"
       >
         {isOpen
@@ -96,11 +97,12 @@ export function ToolRunCard({ event, expanded, onToggle, renderAction }: {
               data-testid="chat-tool-run-member-toggle"
               aria-expanded={false}
               aria-label={t("Show {summary}", { summary })}
+              aria-description={statusName(memberStatus)}
               onClick={() => setMemberOpen(key, true)}
               className="flex w-full min-w-0 items-center gap-2 rounded px-2 py-1 text-left font-mono text-[11.5px] transition-colors hover:bg-[var(--ct-surface)] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ct-accent)]"
               style={{ color: "var(--ct-fg)" }}
             >
-              <StatusGlyph status={member.status} />
+              <StatusGlyph status={memberStatus} event={member} />
               <span className="shrink-0 text-[10.5px]" style={{ color: "var(--ct-muted-fg)" }}>{`#${ordinal}`}</span>
               <span data-testid="chat-tool-run-member-summary" className="min-w-0 flex-1 truncate">{summary}</span>
               <ToolOutcomeFacts event={member} />

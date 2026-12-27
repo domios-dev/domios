@@ -8,6 +8,7 @@ import { MessageBubble } from "../MessageBubble";
 import { ChatBlockHostProvider } from "../blocks/ChatBlockHost";
 import { contrastRatio, DEFAULT_THEME, themeToCSS } from "../../../../src/lib/themeCss";
 import type { ThemeConfig } from "../../../../src/lib/types";
+import { ToolRunCard } from "./ToolRunCard";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -227,6 +228,26 @@ describe("ToolRunCard UI behaviour", () => {
       expect(status?.querySelector("svg")).not.toBeNull();
     });
   }
+
+  it("keeps a completed member with an explicit error marked as failed", async () => {
+    const [item] = reduceToolEvents([
+      ...computerStep("contradictory", 1, "Failed action", { error: true }),
+      ...computerStep("contradictory", 2, "Later success"),
+    ]);
+    if (item.kind !== "tool" || !item.event.toolRun) throw new Error("expected a run");
+    const event = { ...item.event, toolRun: { ...item.event.toolRun, members: item.event.toolRun.members.map((member, index) => index > 0 ? member : {
+      ...member, status: "success" as const, error: undefined, message: { ...member.message, toolError: true, toolStatus: "completed" as const },
+    }) } };
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    await act(async () => root?.render(<ToolRunCard event={event} expanded onToggle={() => {}} renderAction={() => null} />));
+    const member = host.querySelector('[data-testid="chat-tool-run-member"]');
+    expect(member?.getAttribute("data-member-status")).toBe("error");
+    expect(member?.querySelector("button")?.getAttribute("aria-description")).toBe("error");
+    expect(member?.querySelector('[role="img"]')?.getAttribute("aria-label")).toContain("error");
+    expect(member?.textContent).not.toContain("completed");
+  });
 
   it("preserves readable theme tokens across dark and light themes", () => {
     const readTheme = (name: string): ThemeConfig => Object.fromEntries(

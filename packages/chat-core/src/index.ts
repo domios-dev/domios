@@ -125,6 +125,7 @@ export {
   type ClipMessage,
   type QuotePreview,
   firstQuoteLine,
+  isStructuredQuoteText,
   messagesQuotePreview,
   toolQuotePreview,
   quoteTitlePreview,
