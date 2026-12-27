@@ -151,6 +151,9 @@ function sameRowProps(left: ChatTranscriptRowProps, right: ChatTranscriptRowProp
     if (key === "reports" || key === "asks") continue;
     if (left[key] !== right[key]) return false;
   }
+  for (const key of Object.keys(left) as Array<keyof ChatTranscriptRowProps>) {
+    if (!(key in right) && left[key] !== undefined) return false;
+  }
   return sameItems(left.reports, right.reports) && sameItems(left.asks, right.asks);
 }
 
