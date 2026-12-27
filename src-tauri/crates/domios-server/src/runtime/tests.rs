@@ -196,26 +196,24 @@ fn parallel_pty_reapers_bound_hanging_reaper_at_shared_deadline() {
 }
 
 #[test]
-fn cleanup_budget_reserves_durability_tail_for_earlier_steps() {
+fn cleanup_budget_clamps_steps_to_remaining_teardown_window() {
     use std::time::{Duration, Instant};
 
     let now = Instant::now();
-    let total = Duration::from_secs(60);
-    let tail = Duration::from_secs(13);
-    let deadline = now + total;
+    let deadline = now + Duration::from_secs(50);
 
     assert_eq!(
-        step_budget_at(now, deadline, Duration::from_secs(15), tail),
+        step_budget_at(now, deadline, Duration::from_secs(15)),
         Duration::from_secs(15)
     );
-    let late = now + Duration::from_secs(42);
+    let late = now + Duration::from_secs(45);
     assert_eq!(
-        step_budget_at(late, deadline, Duration::from_secs(15), tail),
+        step_budget_at(late, deadline, Duration::from_secs(15)),
         Duration::from_secs(5)
     );
-    let at_tail = now + Duration::from_secs(50);
+    let past = now + Duration::from_secs(55);
     assert_eq!(
-        step_budget_at(at_tail, deadline, Duration::from_secs(15), tail),
+        step_budget_at(past, deadline, Duration::from_secs(15)),
         Duration::ZERO
     );
 }

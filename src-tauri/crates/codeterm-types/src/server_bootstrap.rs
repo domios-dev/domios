@@ -15,15 +15,16 @@ pub const CLI_RESOURCE_HINT_FILE: &str = "cli-resources.json";
 pub mod shutdown_deadlines {
     use std::time::Duration;
 
+    pub const REST_API_SHUTDOWN: Duration = Duration::from_secs(4);
     pub const SPAWN_GATE_WAIT: Duration = Duration::from_secs(4);
     pub const SESSION_PERSIST_STOP: Duration = Duration::from_secs(6);
     pub const AGENT_RUNTIME_SHUTDOWN: Duration = Duration::from_secs(15);
     pub const PROCESS_TREE_TERMINATE: Duration = Duration::from_secs(6);
     pub const PTY_REAP_TOTAL: Duration = Duration::from_secs(6);
     pub const SURFACES_WAIT: Duration = Duration::from_secs(5);
+    pub const SERVER_CLEANUP_MISC_BUDGET: Duration = Duration::from_secs(4);
     pub const STORAGE_SHUTDOWN: Duration = Duration::from_secs(8);
     pub const MEM_CHECKPOINT: Duration = Duration::from_secs(5);
-    pub const SERVER_CLEANUP_MISC_BUDGET: Duration = Duration::from_secs(5);
 
     const fn sum_durations(parts: &[Duration]) -> Duration {
         let mut secs = 0u64;
@@ -37,21 +38,25 @@ pub mod shutdown_deadlines {
         Duration::new(secs + nanos / 1_000_000_000, (nanos % 1_000_000_000) as u32)
     }
 
-    /// Reserved durability tail inside `SERVER_CLEANUP_BOUND` so earlier waits cannot starve flush/WAL.
-    pub const SERVER_DURABILITY_TAIL: Duration = sum_durations(&[STORAGE_SHUTDOWN, MEM_CHECKPOINT]);
-
-    /// Upper limit for the server's entire `shutdown()` cleanup before replying.
-    pub const SERVER_CLEANUP_BOUND: Duration = sum_durations(&[
+    /// Upper limit for server teardown before the dedicated durability phase.
+    pub const SERVER_TEARDOWN_BOUND: Duration = sum_durations(&[
+        REST_API_SHUTDOWN,
         SPAWN_GATE_WAIT,
         SESSION_PERSIST_STOP,
         AGENT_RUNTIME_SHUTDOWN,
         PROCESS_TREE_TERMINATE,
         PTY_REAP_TOTAL,
         SURFACES_WAIT,
-        STORAGE_SHUTDOWN,
-        MEM_CHECKPOINT,
         SERVER_CLEANUP_MISC_BUDGET,
     ]);
+
+    /// Dedicated durability budget (`STORAGE_SHUTDOWN` + `MEM_CHECKPOINT`); teardown cannot eat into it.
+    pub const SERVER_DURABILITY_BOUND: Duration =
+        sum_durations(&[STORAGE_SHUTDOWN, MEM_CHECKPOINT]);
+
+    /// Upper limit for the server's entire `shutdown()` cleanup before replying.
+    pub const SERVER_CLEANUP_BOUND: Duration =
+        sum_durations(&[SERVER_TEARDOWN_BOUND, SERVER_DURABILITY_BOUND]);
 
     /// Margin for writing and reading the shutdown `AttachReply` frame on the local channel.
     pub const HELPER_REPLY_MARGIN: Duration = Duration::from_secs(15);
@@ -69,7 +74,7 @@ pub mod shutdown_deadlines {
     /// Client margin for helper process overhead and OS server-exit observation (`wait_exit`).
     pub const CLIENT_EXIT_MARGIN: Duration = Duration::from_secs(15);
 
-    /// Native client deadline for `request_exact_server_shutdown`.
+    /// Native client deadline for an update's `request_exact_server_shutdown`.
     pub const CLIENT_SHUTDOWN_DEADLINE: Duration = sum_durations(&[
         CLIENT_ARTIFACT_VERIFY_BOUND,
         HELPER_SHUTDOWN_DEADLINE,

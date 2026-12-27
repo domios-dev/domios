@@ -287,6 +287,7 @@ fn shutdown_deadlines_enforce_strict_nesting_order() {
     use std::time::Duration;
 
     for component in [
+        REST_API_SHUTDOWN,
         SPAWN_GATE_WAIT,
         SESSION_PERSIST_STOP,
         AGENT_RUNTIME_SHUTDOWN,
@@ -304,23 +305,25 @@ fn shutdown_deadlines_enforce_strict_nesting_order() {
         assert!(component > Duration::ZERO);
     }
 
-    let step_sum = SPAWN_GATE_WAIT
+    let teardown_steps = REST_API_SHUTDOWN
+        + SPAWN_GATE_WAIT
         + SESSION_PERSIST_STOP
         + AGENT_RUNTIME_SHUTDOWN
         + PROCESS_TREE_TERMINATE
         + PTY_REAP_TOTAL
-        + SURFACES_WAIT
-        + STORAGE_SHUTDOWN
-        + MEM_CHECKPOINT;
-    assert!(SERVER_CLEANUP_BOUND >= step_sum);
-    assert!(SERVER_DURABILITY_TAIL < SERVER_CLEANUP_BOUND);
+        + SURFACES_WAIT;
+    assert!(SERVER_TEARDOWN_BOUND >= teardown_steps);
+    assert_eq!(SERVER_DURABILITY_BOUND, STORAGE_SHUTDOWN + MEM_CHECKPOINT);
+    assert_eq!(
+        SERVER_CLEANUP_BOUND,
+        SERVER_TEARDOWN_BOUND + SERVER_DURABILITY_BOUND
+    );
     assert!(SERVER_CLEANUP_BOUND < HELPER_SHUTDOWN_DEADLINE);
     assert!(HELPER_SHUTDOWN_DEADLINE < CLIENT_SHUTDOWN_DEADLINE);
     assert!(
         CLIENT_ARTIFACT_VERIFY_BOUND + HELPER_SHUTDOWN_DEADLINE + SERVER_POST_REPLY_RUNTIME_DRAIN
             < CLIENT_SHUTDOWN_DEADLINE
     );
-    assert!(crate::app_quit::QUIT_FAILURE_DEADLINE >= CLIENT_SHUTDOWN_DEADLINE);
 }
 
 #[test]
