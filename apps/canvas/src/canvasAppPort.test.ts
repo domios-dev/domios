@@ -37,9 +37,13 @@ describe("canvasAppPort", () => {
 
   it("wires chat-ui artifact, HTML, and media lease loaders to relative ./api/boards/<id>/... ports", async () => {
     const requests: string[] = [];
-    const fakeFetch = vi.fn(async (input: RequestInfo | URL) => {
+    const fakeFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       requests.push(url);
+      if (url.includes("kind=pdf-info")) {
+        expect(init?.signal).toBe(controller.signal);
+        return Response.json({ data: JSON.stringify({ size: 12, limit: 32 * 1024 * 1024 }), media_type: "application/json" });
+      }
       if (url.includes("/artifact?")) {
         return new Response(JSON.stringify({ data: "data:image/png;base64,AA==", media_type: "image/png" }), {
           status: 200,
@@ -52,10 +56,13 @@ describe("canvasAppPort", () => {
       return new Response("Not found", { status: 404 });
     }) as unknown as typeof fetch;
 
+    const controller = new AbortController();
     uninstall = installCanvasAppPorts(() => "main", fakeFetch);
 
     const img = await loadLocalArtifact("/work/shot.png", "image");
     expect(img).toEqual({ data: "data:image/png;base64,AA==", media_type: "image/png" });
+    const pdf = await loadLocalArtifact("/work/report.pdf", "pdf-info", undefined, undefined, controller.signal);
+    expect(JSON.parse(pdf.data)).toEqual({ size: 12, limit: 32 * 1024 * 1024 });
 
     const html = await loadHtmlFile("/work/index.html");
     expect(html).toBe("<h1>Hello</h1>");
@@ -64,6 +71,7 @@ describe("canvasAppPort", () => {
     expect(mediaUrl).toBe("./api/boards/main/media?path=%2Fwork%2Fmesh.glb");
     expect(requests).toEqual([
       "./api/boards/main/artifact?path=%2Fwork%2Fshot.png&kind=image",
+      "./api/boards/main/artifact?path=%2Fwork%2Freport.pdf&kind=pdf-info",
       "./api/boards/main/html?path=%2Fwork%2Findex.html",
     ]);
   });
