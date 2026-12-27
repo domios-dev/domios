@@ -1,6 +1,6 @@
 import { useLatestCallback } from "../../hooks/useLatestCallback";
 import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useReducer, useRef, type KeyboardEvent, type MouseEvent, type RefObject } from "react";
-import { clipMessage,
+import { clipMessage, toolEventMembers,
   DOMIOS_TEXT_MIME,
   messagesClipboard,
   messagesExcerpt,
@@ -13,6 +13,7 @@ import { clipMessage,
   type ClipNames,
   type NormalizedChatMessage,
   type TimelineItem } from "@codeterm/chat-core";
+import type { ToolEvent } from "@codeterm/chat-core";
 import { formatMessageTime, writeClipboardFlavours } from "@codeterm/chat-ui";
 import { matchesBinding } from "../../lib/keybindings";
 import type { MessageRowHandlers } from "./ChatMessageRow";
@@ -24,6 +25,18 @@ import { EMPTY_SELECTION, orderedSelection, reduceMessageSelection, selectionAct
 export interface SelectableRow {
   msg: NormalizedChatMessage;
   item: TimelineItem;
+}
+
+const MEMBER_ROWS = new WeakMap<ToolEvent, SelectableRow>();
+export function selectableRowMembers(row: SelectableRow): readonly SelectableRow[] {
+  if (row.item.kind !== "tool") return [row];
+  const members = toolEventMembers(row.item.event);
+  if (members.length <= 1) return [row];
+  return members.map(event => {
+    let member = MEMBER_ROWS.get(event);
+    if (!member) { member = { msg: event.message, item: { kind: "tool", event } }; MEMBER_ROWS.set(event, member); }
+    return member;
+  });
 }
 
 const INTERACTIVE = "a, button, input, textarea, select, summary, label, [role='button'], [role='checkbox'], [contenteditable='true']";
@@ -108,7 +121,7 @@ export function useChatMessageSelection({ tabId, rows, agent, surfaceRef, stream
       const clip = rowClip(row, names);
       cache.set(row.msg, { item: row.item, agent, clip });
       return clip;
-    }, renderingStreamId);
+    }, renderingStreamId, selectableRowMembers);
   }, [rows, agent, renderingStreamId]);
   const live = useRef({ index, state });
   live.current = { index, state };
@@ -126,6 +139,7 @@ export function useChatMessageSelection({ tabId, rows, agent, surfaceRef, stream
     return clipsForParts(live.current.index, ids);
   }, []);
   const clipFor = useLatestCallback((id: string): ClipMessage | null => live.current.index.clipFor(id) ?? null, []);
+  const previewClipFor = useLatestCallback((id: string): ClipMessage | null => live.current.index.previewClipFor(id) ?? null, []);
   const selectedClips = useLatestCallback(() => clipsOf(orderedSelection(live.current.state, live.current.index.order)), [clipsOf]);
 
   const clear = useLatestCallback(() => dispatch({ type: "clear" }), []);
@@ -294,6 +308,7 @@ export function useChatMessageSelection({ tabId, rows, agent, surfaceRef, stream
   }), [clipFor, rowMouseDown, select, tabId, state.selected, state.cursor]);
   return {
     rowHandlers,
+    previewClipFor,
     selected,
     active,
     partial,

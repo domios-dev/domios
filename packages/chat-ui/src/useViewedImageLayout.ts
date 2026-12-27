@@ -13,8 +13,8 @@ export function useViewedImageLayout(anchor: RefObject<HTMLElement | null>, enab
     return () => observer?.disconnect();
   }, [anchor, enabled]);
   const narrow = width > 0 && width <= 480;
-  const columns = width > 0 ? Math.max(1, Math.floor((width + 8) / (narrow ? 160 : 200))) : 4;
-  return { narrow, capacity: columns * (narrow ? 2 : 1) };
+  const capacity = narrow || width === 0 ? 4 : Math.max(1, Math.floor((width + 8) / 200));
+  return { narrow, capacity };
 }
 
 export function useViewedImageReveal(anchor: RefObject<HTMLElement | null>, enabled: boolean, open: (index: number) => void) {

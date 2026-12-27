@@ -107,6 +107,46 @@ it("counts partial selections as parts and restores a whole message when all its
   expect(clipsForParts(index, ["missing"])).toEqual([]);
 }, 20_000);
 
+it("selects and copies individual folded members while keeping whole-run copy complete", async () => {
+  const { indexLazyMessageParts, clipsForParts } = await import("./messagePartSelection");
+  const { rowClip, selectableRowMembers, chatClipNames } = await import("./useChatMessageSelection");
+  const members = ["a", "b", "c"].map(id => ({ id, phase: "call" as const, status: "success" as const, kind: "command" as const,
+    summary: `opaque-${id}`, result: `output-${id}`, message: { id, sourceMessageId: `source-${id}`, type: "tool_call" as const, content: "", toolName: "Bash" } }));
+  const row = { msg: members[0].message, item: { kind: "tool" as const, event: { ...members[0], toolRun: { toolName: "Bash", kind: "command" as const, members,
+    entries: members.map(event => ({ kind: "action" as const, event })), runningCount: 0, failedCount: 0, latestStatus: "success" as const, errors: [] } } } };
+  const index = indexLazyMessageParts<import("./useChatMessageSelection").SelectableRow>([row], entry => rowClip(entry, chatClipNames("Opaque agent")), undefined, selectableRowMembers);
+  expect(index.order).toEqual(["a", "b", "c"]);
+  expect(index.partsFor("a").map(part => part.id)).toEqual(["a", "b", "c"]);
+  expect(index.clipFor("source-b")?.id).toBe("b");
+  expect(index.previewClipFor("source-b")?.id).toBe("b");
+  const state = reduceMessageSelection(EMPTY_SELECTION, { type: "toggle", id: "b" });
+  const copied = clipsForParts(index, orderedSelection(state, index.order));
+  expect(copied.map(clip => clip.id)).toEqual(["b"]);
+  expect(copied[0].source).toContain("output-b");
+  expect(copied[0].source).not.toContain("output-a");
+  for (const id of ["a", "b", "c"]) expect(index.clipFor("a")?.source).toContain(`output-${id}`);
+});
+
+it("quote previews clip zero rows on a miss and only one owner for an assistant part", async () => {
+  const { indexLazyMessageParts, indexMessageParts } = await import("./messagePartSelection");
+  const { messageParts } = await import("@codeterm/chat-ui");
+  const source = "Opaque first paragraph.\n\nOpaque second paragraph.";
+  const rows = ["owner", "untouched"].map(id => ({ msg: { id }, source }));
+  const clipped: string[] = [];
+  const clip = (row: typeof rows[number]) => ({ id: row.msg.id, role: "assistant" as const, author: "Opaque agent", source: row.source });
+  const index = indexLazyMessageParts(rows, row => { clipped.push(row.msg.id); return clip(row); });
+  expect(index.previewClipFor("missing")).toBeUndefined();
+  expect(index.previewClipFor("missing:1-3")).toBeUndefined();
+  expect(clipped).toEqual([]);
+  const part = messageParts("owner", source)[1];
+  const expected = source.slice(part.start, part.end);
+  expect(index.previewClipFor(part.id)?.source).toBe(expected);
+  expect(clipped).toEqual(["owner"]);
+  const eager = indexMessageParts(rows.map(clip));
+  expect(eager.previewClipFor(part.id)?.source).toBe(expected);
+  expect(eager.previewClipFor("missing")).toBeUndefined();
+});
+
 it("splits a message into parts only when a row, a selection or a lookup asks for it", async () => {
   vi.resetModules();
   const parsed: string[] = [];

@@ -55,11 +55,12 @@ export function resultImageBox(size: MediaSize | null): MediaBox {
   return fittedBox(size, RESULT_MAX_HEIGHT, 0);
 }
 
-export function viewedImageBox(size: MediaSize | null): MediaBox {
-  const natural = size ?? { width: 256, height: 160 };
-  const scale = Math.min(1, 280 / natural.width, 160 / natural.height);
+export function viewedImageBox(size: MediaSize | null, single = true): MediaBox {
+  if (!single) return { width: 192, ratio: null, height: 144, minHeight: null };
+  const natural = size ?? { width: 192, height: 144 };
+  const scale = Math.min(1, 280 / natural.width, 144 / natural.height);
   const width = natural.width * scale;
-  return { width, ratio: natural.width / natural.height, height: null, minHeight: null };
+  return { width, ratio: null, height: 144, minHeight: null };
 }
 
 /** A gallery tile: one row height, the width follows the picture. */

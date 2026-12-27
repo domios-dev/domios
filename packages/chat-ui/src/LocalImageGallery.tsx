@@ -36,7 +36,7 @@ export function LocalImageGallery({ directive, fullscreenRequest = 0, bare = fal
       className={`${bare ? "" : "my-2"}${viewed ? " ct-viewed-gallery" : ""}`}
       data-series={viewed && !single || undefined}
       data-narrow={viewed && narrow || undefined}
-      style={viewed ? { "--ct-viewed-columns": narrow ? capacity / 2 : capacity } as CSSProperties : undefined}
+      style={viewed ? { "--ct-viewed-columns": capacity } as CSSProperties : undefined}
     >
       {omitted > 0 && (
         <p role="alert" className="mb-1.5 text-[11px]" style={{ color: "var(--ct-muted-fg)" }}>
@@ -44,7 +44,7 @@ export function LocalImageGallery({ directive, fullscreenRequest = 0, bare = fal
         </p>
       )}
       <div className="ct-gallery-tiles flex flex-wrap items-start gap-2">
-        {images.slice(0, visibleCount).map((image, index) => imageStates && single && image.error ? null : (
+        {images.slice(0, visibleCount).map((image, index) => imageStates && single && image.error && !viewed ? null : (
           <div className="min-w-0 max-w-full" key={imageStates?.[index]?.id ?? index} data-message-id={imageStates?.[index]?.id} data-source-message-id={imageStates?.[index]?.sourceMessageId} data-chat-image-index={viewed ? index : undefined}>
           <LocalImageGalleryTile
             image={image}

@@ -37,7 +37,7 @@ export function LocalImageGalleryTile({ image, readPath, single, reveal, onOpen,
   const [broken, setBroken] = useState<string | null>(null);
   const undecodable = Boolean(image.src) && broken === image.src;
   const error = image.error ?? (undecodable ? t("This image could not be shown. It may be damaged or in an unsupported format.") : undefined);
-  const box = viewed ? single ? viewedImageBox(size) : { width: 192, ratio: null, height: 120, minHeight: null } : single ? singleImageBox(size) : rowImageBox(size);
+  const box = viewed ? viewedImageBox(size, single) : single ? singleImageBox(size) : rowImageBox(size);
 
   const canOverpaint = isImageEditorAvailable() && !error && Boolean(image.path || image.src);
   const triggerOverpaint = canOverpaint
@@ -86,6 +86,7 @@ export function LocalImageGalleryTile({ image, readPath, single, reveal, onOpen,
         <button
           type="button"
           aria-label={t("Fullscreen {label}", { label: image.name })}
+          title={viewed ? image.path ?? image.name : undefined}
           onClick={onOpen}
           className="relative block w-full cursor-zoom-in focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--ct-accent)]"
           style={{ aspectRatio: box.ratio ?? undefined, height: box.height ?? undefined, minHeight: box.minHeight ?? (viewed && single ? 0 : 44) }}
@@ -123,7 +124,7 @@ export function LocalImageGalleryTile({ image, readPath, single, reveal, onOpen,
           />
         )}
       </div>
-      {(!viewed || !single) && <figcaption className={`${FIT_TILE} truncate px-0.5 text-[11px] leading-4`} style={{ color: "var(--ct-muted-fg)" }} title={image.path}>
+      {!viewed && <figcaption className={`${FIT_TILE} truncate px-0.5 text-[11px] leading-4`} style={{ color: "var(--ct-muted-fg)" }} title={image.path}>
         {image.name}
       </figcaption>}
       {error && renderError && <div className={FIT_TILE}>{renderError(error)}</div>}
