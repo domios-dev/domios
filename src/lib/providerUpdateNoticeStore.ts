@@ -8,6 +8,9 @@ export interface ProviderUpdateOffer {
   ownerId: string;
   providerId: string;
   peerId?: string;
+  name: string;
+  currentVersion: string | null;
+  targetVersion: string | null;
   model: ProviderUpdateModel;
   update: () => void;
   dismiss: () => void;

@@ -100,6 +100,7 @@ it("moves optional availability into the header after settlement and preserves d
   await render(false);
   expect(host.querySelector('[aria-label="Provider CLI update"]')).toBeNull();
   expect(providerUpdateOffers()).toHaveLength(1);
+  expect(providerUpdateOffers()[0]).toMatchObject({ name: "fixture CLI", currentVersion: "1.2.2", targetVersion: "1.2.3" });
   await act(async () => providerUpdateOffers()[0].dismiss());
   await render(true);
   await render(false);
