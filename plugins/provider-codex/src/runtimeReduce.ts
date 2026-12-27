@@ -526,10 +526,16 @@ export function runtimeReduce(ctx: RuntimeContext, raw: JsonValue, frames: reado
           else if (state.review?.turnId === turnId && !missingFindings(state,saidStart(rawItem))) delete state.review;
         }
         const compactionId = rawItem.type === "contextCompaction" ? text(rawItem.id) : undefined;
-        if (compactionId && frame.method === "item/started" && state.activeTurnId && (!turnId || turnId === state.activeTurnId)) {
+        if (compactionId && frame.method === "item/started") {
           if (state.compacting === compactionId || state.compacted.includes(compactionId)) continue;
           state.compacting = compactionId;
-          events.push({kind:"turnState",threadId,state:"working",detail:"compacting",...(turnId ? {turnId} : {})});
+          events.push({kind:"chatItem",threadId,item:stamp(state,{
+            id:`${compactionId}:compaction-start`,seq:state.seq+1,type:"system",content:"",
+            systemSubtype:"compaction_started",toolInput:{nativeId:compactionId},
+          },params)});
+          if (state.activeTurnId && (!turnId || turnId === state.activeTurnId)) {
+            events.push({kind:"turnState",threadId,state:"working",detail:"compacting",...(turnId ? {turnId} : {})});
+          }
           continue;
         }
         if (compactionId && frame.method === "item/completed" && state.compacting === compactionId) {

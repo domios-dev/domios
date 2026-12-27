@@ -183,9 +183,9 @@ function ContextCompactionMarkerRow({ message }: { message: ChatMessage }): Reac
   const running = compaction?.state === "running";
   const failed = compaction?.state === "failed";
   const now = useVisibleSecondClock(running);
-  const { label, detail } = compactionCopy(compaction, now);
+  const { label } = compactionCopy(compaction, now);
   const duration = running || compaction?.state === "unknown" || compaction?.endedAt == null ? null : Math.max(0, compaction.endedAt - compaction.startedAt);
-  const summary = !running && !failed && message.isCompactSummary && message.content.trim()
+  const summary = (!compaction || compaction.state === "completed") && message.isCompactSummary && message.content.trim()
     ? message.content.trim()
     : null;
 
@@ -200,7 +200,7 @@ function ContextCompactionMarkerRow({ message }: { message: ChatMessage }): Reac
   if (!summary) {
     return (
       <div
-        role={running || failed || detail ? "status" : "separator"}
+        role={running || failed || compaction?.state === "unknown" || compaction?.state === "interrupted" ? "status" : "separator"}
         aria-label={label}
         aria-busy={running || undefined}
         data-testid="chat-context-compacted-divider"
@@ -210,7 +210,6 @@ function ContextCompactionMarkerRow({ message }: { message: ChatMessage }): Reac
         <span className="h-px flex-1" style={{ background: "var(--ct-border)" }} />
         <span className="inline-flex max-w-[70%] items-center gap-2 text-center text-[11px]">
           {centerContent}
-          {detail && <span>{detail}</span>}
         </span>
         <span className="h-px flex-1" style={{ background: "var(--ct-border)" }} />
       </div>

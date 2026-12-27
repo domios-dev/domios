@@ -8,10 +8,8 @@ export function compactionCopy(compaction: NormalizedChatMessage["contextCompact
     label: running ? minutes > 0
       ? t("Compacting the conversation, {minutes} min", { minutes })
       : t("Compacting the conversation…")
-      : unknown ? t("Compaction has not been confirmed")
+      : unknown ? t("Not confirmed that the conversation was compacted")
+      : compaction?.state === "interrupted" ? t("Compaction stopped")
       : compaction?.state === "failed" ? t("Context compaction failed") : t("Context compacted"),
-    detail: unknown ? compaction?.waiting
-      ? t("Messages are waiting for the running turn. You can press Stop to interrupt it and send them. The compaction request was not repeated.")
-      : t("It may have finished, but Domios has no confirmation. The compaction request was not repeated.") : null,
   };
 }

@@ -4,12 +4,11 @@ export function runtimeCompactionStatus(message: NormalizedChatMessage): Normali
   if (message.type !== "system" || message.systemSubtype !== "compaction_status") return undefined;
   const data = message.toolInput;
   const state = data?.state;
-  if (!data || (state !== "running" && state !== "unknown" && state !== "completed")
+  if (!data || (state !== "running" && state !== "unknown" && state !== "completed" && state !== "failed" && state !== "interrupted")
     || typeof data.startedAt !== "number" || !Number.isSafeInteger(data.startedAt) || data.startedAt < 0) return undefined;
   return {
     state,
     startedAt: data.startedAt,
     ...(typeof data.endedAt === "number" && Number.isSafeInteger(data.endedAt) && data.endedAt >= data.startedAt ? { endedAt: data.endedAt } : {}),
-    ...(data.state === "unknown" && data.waiting === true ? { waiting: true } : {}),
   };
 }

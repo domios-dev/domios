@@ -585,22 +585,6 @@ impl UserSendStore {
             .is_some_and(|tab| tab.unsettled.load(Ordering::Acquire) > 0)
     }
 
-    pub(crate) fn has_queued_in_memory(&self, tab_id: &str) -> bool {
-        let Some(tab) = self.tabs.lock().get(tab_id).cloned() else {
-            return false;
-        };
-        let Some(data) = tab.data.try_lock() else {
-            return false;
-        };
-        data.as_ref().is_some_and(|loaded| {
-            loaded
-                .index
-                .records
-                .iter()
-                .any(|record| record.state == UserSendState::Queued)
-        })
-    }
-
     pub(crate) fn bind_pty_session_generation(
         &self,
         record: &UserSendRecord,

@@ -166,21 +166,18 @@ test("interrupted compaction maps to cancelled and removes the running divider i
   assert.deepEqual(projectCompactionRows(rows, cancelled).map((row) => row.id), ["a", "b"]);
   assert.equal(observeCompaction(cancelled, { ...start, phase: "cancelled", at: start.at + 500 }), cancelled);
 });
-test("an injected clock keeps long live compaction quiet in English and Russian, with Stop only for waiting messages", () => {
+test("an injected clock keeps live and unknown compaction quiet in English and Russian", () => {
   const startedAt = 1_800_000_000_000;
   const clock = () => startedAt + 196_000;
   const running = { state: "running" as const, startedAt };
+  const unknown = { ...running, state: "unknown" as const };
   try {
     setLocaleRuntime("en", null);
     assert.equal(compactionCopy(running, clock()).label, "Compacting the conversation, 3 min");
-    assert.equal(compactionCopy(running, clock()).detail, null);
-    const unknown = { ...running, state: "unknown" as const };
-    assert.doesNotMatch(compactionCopy(unknown, clock()).detail!, /Stop/);
-    assert.match(compactionCopy({ ...unknown, waiting: true }, clock()).detail!, /Stop/);
+    assert.equal(compactionCopy(unknown, clock()).label, "Not confirmed that the conversation was compacted");
     setLocaleRuntime("ru", ruDict);
     assert.equal(compactionCopy(running, clock()).label, "Сжимаю разговор, 3 мин");
-    assert.doesNotMatch(compactionCopy(unknown, clock()).detail!, /Stop|Остановить/);
-    assert.match(compactionCopy({ ...unknown, waiting: true }, clock()).detail!, /Остановить/);
+    assert.equal(compactionCopy(unknown, clock()).label, "Не удалось подтвердить, что разговор сжат");
   } finally { setLocaleRuntime("en", null); }
 });
 
@@ -199,7 +196,6 @@ test("a runtime status replaces its unknown outcome and exact provider echo with
   assert.equal(completed.length, 3);
   assert.equal(completed[2].id, live[2].id);
   assert.equal(runtimeCompactionStatus(completed[2])?.state, "completed");
-  assert.equal(runtimeCompactionStatus(completed[2])?.waiting, undefined);
   assert.equal(completed[2].content, "opaque original summary");
   assert.equal(completed[2].isCompactSummary, true);
   assert.equal(completed[2].sourceMessageId, "native-boundary");

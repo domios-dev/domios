@@ -302,7 +302,7 @@ it("updates the same runtime compaction row from live to unknown to late complet
     expect(host.firstElementChild).toBe(row);
     expect(host.textContent).not.toContain("Stop");
     await render("unknown", true);
-    expect(host.textContent).toContain("Stop");
+    expect(host.textContent).toBe("Not confirmed that the conversation was compacted");
     await render("completed");
     expect(host.firstElementChild).toBe(row);
     expect(host.textContent).toBe("Context compacted");

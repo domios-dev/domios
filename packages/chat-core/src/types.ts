@@ -163,10 +163,9 @@ export interface NormalizedChatMessage extends Omit<Partial<ChatMsg>, "pluginIco
   pendingBoundaryReplacementId?: string;
   timelineMarker?: ChatTimelineMarker;
   contextCompaction?: {
-    state: "running" | "completed" | "failed" | "unknown";
+    state: "running" | "completed" | "failed" | "unknown" | "interrupted";
     startedAt: number;
     endedAt?: number;
-    waiting?: boolean;
   };
   sessionIntent?: ChatSessionIntent;
   toolLocations?: ToolLocation[];

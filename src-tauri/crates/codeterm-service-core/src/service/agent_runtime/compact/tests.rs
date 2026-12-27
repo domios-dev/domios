@@ -701,6 +701,7 @@ module.exports = {
 
     // 2. Sync compaction RPC error clears Working/compacting to Idle/failed.
     let op2 = request(&tab);
+    let failed_operation_id = op2.operation_id.clone();
     let task2 = {
         let svc = svc.clone();
         let tab = tab.clone();
@@ -729,6 +730,20 @@ module.exports = {
         .unwrap()
         .unwrap_err();
     assert_eq!(refusal.code, Some("compact_refused"));
+    let rows = session.cache.lock().snapshot();
+    let failed = rows
+        .iter()
+        .find(|row| {
+            row.tool_input.as_ref().is_some_and(|input| {
+                input["operationId"].as_str() == Some(failed_operation_id.as_str())
+            })
+        })
+        .unwrap();
+    assert_eq!(failed.tool_input.as_ref().unwrap()["state"], "failed");
+    assert!(!rows.iter().any(
+        |row| row.system_subtype.as_deref() == Some("compaction_status")
+            && row.tool_input.as_ref().unwrap()["state"] == "running"
+    ));
     assert!(!session.compaction.lock().is_compacting(epoch));
     {
         let mux = svc.mux.read();

@@ -7,6 +7,9 @@ use codeterm_types::pty::TimelineState;
 use serde_json::Value;
 use std::{collections::HashSet, sync::Arc, time::Duration};
 
+#[path = "compaction_book.rs"]
+mod book;
+
 #[path = "compaction_status.rs"]
 mod status;
 
@@ -34,7 +37,7 @@ pub(crate) struct CompactionState {
     compacting_deadline_armed: bool,
     stopping_generation: Option<(u64, u64)>,
     last_outcome: Option<(u64, CompactionOutcome)>,
-    presentation: Option<status::Presentation>,
+    presentation: status::Owner,
     pub(in crate::service::agent_runtime) idle: super::super::idle_compaction::IdleState,
 }
 
@@ -85,22 +88,13 @@ impl CompactionState {
     pub(crate) fn begin_compacting(&mut self, epoch: u64, turn_id: Option<String>) -> Option<u64> {
         if self.compacting_epoch == Some(epoch) {
             if self.compacting_turn_id.is_none() && turn_id.is_some() {
-                self.compacting_turn_id = turn_id.clone();
-                if let Some(status) = &mut self.presentation {
-                    status.turn = turn_id;
-                }
+                self.compacting_turn_id = turn_id;
             }
             return None;
         }
         self.compacting_epoch = Some(epoch);
         self.compacting_turn_id = turn_id;
         self.compacting_generation = self.compacting_generation.wrapping_add(1).max(1);
-        self.presentation = Some(status::Presentation::new(
-            epoch,
-            self.compacting_generation,
-            self.compacting_turn_id.clone(),
-            status::now(),
-        ));
         self.compacting_deadline_armed = false;
         self.stopping_generation = None;
         self.last_outcome = None;
@@ -281,14 +275,39 @@ pub(in crate::service::agent_runtime) fn begin_compacting_live(
     turn_id: Option<String>,
     deadline: Option<Duration>,
 ) -> Option<u64> {
+    begin_compacting_live_owned(svc, session, epoch, turn_id, deadline, None)
+}
+
+pub(in crate::service::agent_runtime) fn begin_requested_compacting_live(
+    svc: &ServiceContext,
+    session: &Arc<Session>,
+    epoch: u64,
+    turn_id: Option<String>,
+    deadline: Option<Duration>,
+    operation_id: &str,
+) -> Option<u64> {
+    begin_compacting_live_owned(svc, session, epoch, turn_id, deadline, Some(operation_id))
+}
+
+fn begin_compacting_live_owned(
+    svc: &ServiceContext,
+    session: &Arc<Session>,
+    epoch: u64,
+    turn_id: Option<String>,
+    deadline: Option<Duration>,
+    operation_id: Option<&str>,
+) -> Option<u64> {
+    let display_turn = turn_id.clone();
     let generation = match deadline {
-        Some(limit) => begin_compacting_with_deadline(svc, session, epoch, turn_id, limit),
+        Some(limit) => {
+            begin_compacting_with_deadline_owned(svc, session, epoch, turn_id, limit, operation_id)
+        }
         None => session.compaction.lock().begin_compacting(epoch, turn_id),
     };
     if let Some(generation) = generation {
         publish_compacting_live(svc, session, epoch);
         if deadline.is_none() {
-            status::start(svc, session, epoch, generation);
+            status::start(svc, session, epoch, generation, display_turn, operation_id);
         }
     }
     generation
@@ -314,6 +333,20 @@ pub(in crate::service::agent_runtime) fn finish_compacting_generation(
         .compaction
         .lock()
         .end_compacting_generation(epoch, expected_generation);
+    if expected_generation.is_some()
+        && matches!(
+            detail,
+            Some(RuntimeTurnDetail::Failed | RuntimeTurnDetail::Interrupted)
+        )
+    {
+        status::settle(
+            svc,
+            session,
+            epoch,
+            expected_generation,
+            book::Phase::Unknown,
+        );
+    }
     if !ended {
         return false;
     }
@@ -323,15 +356,6 @@ pub(in crate::service::agent_runtime) fn finish_compacting_generation(
         detail
     };
     clear_compacting_live(svc, session, epoch, effective);
-    if effective.is_none() {
-        status::settle(
-            svc,
-            session,
-            epoch,
-            expected_generation,
-            status::Phase::Completed,
-        );
-    }
     session.control_changes.send_replace(());
     true
 }
@@ -341,7 +365,7 @@ pub(in crate::service::agent_runtime) fn clear_on_session_end(
     session: &Session,
 ) {
     let epoch = session.context.lock().epoch;
-    status::settle(svc, session, epoch, None, status::Phase::Unknown);
+    status::settle(svc, session, epoch, None, book::Phase::Unknown);
     let cleared = session.compaction.lock().clear_compacting();
     let context = session.context.lock().clone();
     if let Some(thread) = context.thread_id.as_deref() {
@@ -388,13 +412,25 @@ pub(in crate::service::agent_runtime) fn begin_compacting_with_deadline(
     turn_id: Option<String>,
     deadline: Duration,
 ) -> Option<u64> {
+    begin_compacting_with_deadline_owned(svc, session, epoch, turn_id, deadline, None)
+}
+
+fn begin_compacting_with_deadline_owned(
+    svc: &ServiceContext,
+    session: &Arc<Session>,
+    epoch: u64,
+    turn_id: Option<String>,
+    deadline: Duration,
+    operation_id: Option<&str>,
+) -> Option<u64> {
+    let display_turn = turn_id.clone();
     let generation = {
         let mut compaction = session.compaction.lock();
         let generation = compaction.begin_compacting(epoch, turn_id)?;
         compaction.compacting_deadline_armed = true;
         generation
     };
-    status::start(svc, session, epoch, generation);
+    status::start(svc, session, epoch, generation, display_turn, operation_id);
     let svc = svc.clone();
     let session = Arc::clone(session);
     let process = session.process.lock().clone();
@@ -493,17 +529,7 @@ pub(super) fn observe_error_item(
         return;
     }
     let item_turn = item.tool_flow_id.as_deref().filter(|id| !id.is_empty());
-    let attributed = session
-        .compaction
-        .lock()
-        .presentation
-        .as_ref()
-        .is_some_and(|s| {
-            s.epoch == epoch && item_turn.is_none_or(|turn| s.turn.as_deref() == Some(turn))
-        });
-    if attributed {
-        status::settle(svc, session, epoch, None, status::Phase::Unknown);
-    }
+    status::ended(svc, session, epoch, item_turn, book::Phase::Unknown);
     let cleared = {
         let mut compaction = session.compaction.lock();
         if !compaction.is_compacting(epoch) {
@@ -545,7 +571,80 @@ pub(in crate::service::agent_runtime) fn observe_turn_ended(
     epoch: u64,
     generation: Option<u64>,
 ) {
-    status::settle(svc, session, epoch, generation, status::Phase::Unknown);
+    status::settle(svc, session, epoch, generation, book::Phase::Interrupted);
+}
+
+pub(in crate::service::agent_runtime) fn request_failed(
+    svc: &ServiceContext,
+    session: &Session,
+    epoch: u64,
+    operation_id: &str,
+    definite: bool,
+) {
+    status::settle_operation(
+        svc,
+        session,
+        epoch,
+        operation_id,
+        if definite {
+            book::Phase::Failed
+        } else {
+            book::Phase::Unknown
+        },
+    );
+}
+
+pub(in crate::service::agent_runtime) fn request_completed(
+    svc: &ServiceContext,
+    session: &Session,
+    epoch: u64,
+    operation_id: &str,
+) {
+    status::settle_operation(svc, session, epoch, operation_id, book::Phase::Completed);
+}
+
+pub(in crate::service::agent_runtime) fn observe_turn_finished(
+    svc: &ServiceContext,
+    session: &Session,
+    epoch: u64,
+    turn: Option<&str>,
+    interrupted: bool,
+) {
+    status::ended(
+        svc,
+        session,
+        epoch,
+        turn,
+        if interrupted {
+            book::Phase::Interrupted
+        } else {
+            book::Phase::Unknown
+        },
+    );
+}
+
+pub(in crate::service::agent_runtime) fn observe_native_start(
+    svc: &ServiceContext,
+    session: &Arc<Session>,
+    epoch: u64,
+    item: &codeterm_types::agent::chat_types::ChatMsg,
+) -> bool {
+    status::native_started(svc, session, epoch, item)
+}
+
+pub(in crate::service::agent_runtime) fn settle_restored_status(
+    row: &mut codeterm_types::agent::chat_types::ChatMsg,
+    at: u64,
+) -> bool {
+    book::settle_restored(row, at)
+}
+
+pub(in crate::service::agent_runtime) fn live_status_row(
+    session: &Session,
+    id: &str,
+    epoch: u64,
+) -> Option<codeterm_types::agent::chat_types::ChatMsg> {
+    status::live_row(session, id, epoch)
 }
 
 pub(super) fn schedule(
