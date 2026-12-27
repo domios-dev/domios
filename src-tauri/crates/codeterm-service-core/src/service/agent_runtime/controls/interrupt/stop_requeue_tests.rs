@@ -918,7 +918,7 @@ fn held_report_precedes_fresh_owner_input_and_a_second_stop_holds_only_proven_un
     );
 
     // The person's new message resumes with the held report in the same input.
-    let _p2 = admit_send(&fixture.service, &tab, 3, "r5-p2", "person next");
+    let p2 = admit_send(&fixture.service, &tab, 3, "r5-p2", "person next");
     fixture.service.wake_user_owner_on_state_change(&tab);
     crate::async_runtime::block_on(wait_5s("p2 Working", p2_working_rx)).unwrap();
     let env2 = admit_send(
@@ -963,6 +963,15 @@ fn held_report_precedes_fresh_owner_input_and_a_second_stop_holds_only_proven_un
             .service
             .chat_send_ledger
             .status(&env1.send_id)
+            .unwrap()
+            .state,
+        ChatSendState::Unknown
+    );
+    assert_eq!(
+        fixture
+            .service
+            .chat_send_ledger
+            .status(&p2.send_id)
             .unwrap()
             .state,
         ChatSendState::Unknown

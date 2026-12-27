@@ -26,6 +26,7 @@ use task_spawn::spawn_turn_task;
 #[cfg(test)]
 pub(super) use task_spawn::TestTurnTasks;
 mod unread;
+pub(super) use unread::settle_stopped_reply;
 
 pub(super) use handoff_wait::await_handoff_evidence;
 pub(super) use own_turns::{no_provider_turn, opens_own_turn};

@@ -54,6 +54,12 @@ fn terminal_reply(restart: bool, control_in_flight: bool) {
     let svc = &fixture.service;
     let (session, mut agent, busy) = busy_prompt_turn(svc, &tab, peer);
     let process = session.process.lock().clone().unwrap();
+    let subscriber = subscriber::start(
+        svc.clone(),
+        session.provider.clone(),
+        session.clone(),
+        process.clone(),
+    );
     let unread = join(svc, &tab, "opaque unread");
     let joined = agent.read();
     assert_eq!(joined["params"]["sendId"], unread.send_id);
@@ -152,6 +158,13 @@ fn terminal_reply(restart: bool, control_in_flight: bool) {
     assert!(process.stop_requested());
     assert_eq!(state(svc, &unread), ChatSendState::Unknown);
     assert!(queued(svc, &tab).is_empty());
+
+    crate::async_runtime::block_on(async {
+        tokio::time::timeout(Duration::from_secs(5), subscriber)
+            .await
+            .unwrap()
+            .unwrap();
+    });
 
     if restart {
         crate::async_runtime::block_on(async {
