@@ -436,6 +436,7 @@ impl ProviderSwitchExt for ServiceContext {
             &self.agent_registry,
             params,
             RestorableLaunchParameters {
+                explicit_report_target: tab.restorable_launch.explicit_report_target.clone(),
                 account_id: target_account.clone(),
                 account_namespace: target_namespace.clone(),
                 identity_instructions,

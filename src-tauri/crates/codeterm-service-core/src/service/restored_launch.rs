@@ -276,6 +276,9 @@ pub fn restored_fresh_launch_input(
     mut launch_parameters: crate::multiplexer::types::RestorableLaunchParameters,
 ) -> RestoredFreshLaunchInput {
     let legacy_snapshot = !launch_parameters.captured;
+    launch_parameters.explicit_report_target = launch_parameters
+        .explicit_report_target
+        .or_else(|| params.explicit_report_target.clone());
     params.explicit_report_target = launch_parameters.explicit_report_target.clone();
     if let Some(policy) = &launch_parameters.execution_sandbox {
         params.sandbox =
