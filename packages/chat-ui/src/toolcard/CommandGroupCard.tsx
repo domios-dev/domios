@@ -133,7 +133,7 @@ function CommandBatchOutcomeFacts({ event, members }: { event: ToolEvent; member
 
   if (facts.length === 0) return null;
   return (
-    <span data-testid="toolcard-outcome-facts" className="inline-flex shrink-0 items-center gap-1.5 font-mono text-[10.5px]" style={{ color: "var(--ct-muted-fg)" }}>
+    <span data-testid="toolcard-outcome-facts" className="inline-flex shrink-0 items-center gap-1.5 text-[10.5px]" style={{ color: "var(--ct-muted-fg)" }}>
       {facts.map((fact, index) => (
         <span key={index} className="rounded px-1 py-0.5" style={{ background: "color-mix(in srgb, var(--ct-muted-fg) 10%, transparent)" }}>
           {fact}
@@ -169,7 +169,7 @@ export function CommandGroupCard({ event, rows, expanded, onToggle, ...navigatio
       data-live={live || undefined}
       data-expanded={expanded || fullscreen}
       aria-label={isCommandBatch ? (groupDescription ? `${groupDescription}, ${countLabel}` : countLabel) : t("Command, {countLabel}", { countLabel })}
-      className="ct-card ct-command-inline mx-auto mb-1.5 w-full max-w-4xl min-w-0 overflow-hidden rounded-md"
+      className="ct-card ct-command-inline ct-command-group mx-auto mb-1.5 w-full max-w-4xl min-w-0 overflow-hidden rounded-md"
     >
       <div className="ct-reader-row ct-command-inline__head flex w-full min-w-0 items-center gap-2 text-xs">
       <button
@@ -182,13 +182,13 @@ export function CommandGroupCard({ event, rows, expanded, onToggle, ...navigatio
         className="flex min-w-0 flex-1 items-center gap-2 text-left"
       >
         <SquareTerminal aria-hidden size={16} className="shrink-0" style={{ color: "var(--ct-muted-fg)" }} />
-        <span data-testid="chat-command-group-title" title={title} className="min-w-0 flex-1 truncate font-mono text-[12px]" style={{ color: "var(--ct-fg)" }}>
+        <span data-testid="chat-command-group-title" title={title} className={`min-w-0 flex-1 truncate text-[12px]${!isCommandBatch && !summaryEvent.description ? " font-mono" : ""}`} style={{ color: "var(--ct-fg)" }}>
           {title}
         </span>
         {members ? <CommandBatchOutcomeFacts event={summaryEvent} members={members} /> : <ToolOutcomeFacts event={summaryEvent} />}
         {!expanded && !fullscreen && <LiveLine event={summaryEvent} testId="chat-live-command-output" />}
         {showSeparateCount && (
-          <span data-testid="chat-command-group-count" className="shrink-0 font-mono text-[10.5px]" style={{ color: "var(--ct-muted-fg)" }}>{countLabel}</span>
+          <span data-testid="chat-command-group-count" className="shrink-0 text-[10.5px]" style={{ color: "var(--ct-muted-fg)" }}>{countLabel}</span>
         )}
       </button>
       {opener}

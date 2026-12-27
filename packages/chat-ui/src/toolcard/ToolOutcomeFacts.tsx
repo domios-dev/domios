@@ -55,7 +55,7 @@ export function ToolOutcomeFacts({ event, details = false }: { event: ToolEvent;
     : visible;
   if (facts.length === 0) return null;
   return (
-    <span data-testid="toolcard-outcome-facts" className="inline-flex shrink-0 items-center gap-1.5 font-mono text-[10.5px]" style={{ color: "var(--ct-muted-fg)" }}>
+    <span data-testid="toolcard-outcome-facts" className="inline-flex shrink-0 items-center gap-1.5 text-[10.5px]" style={{ color: "var(--ct-muted-fg)" }}>
       {facts.map((fact, index) => (
         <span key={index} className="rounded px-1 py-0.5" style={{ background: "color-mix(in srgb, var(--ct-muted-fg) 10%, transparent)" }}>
           {fact}

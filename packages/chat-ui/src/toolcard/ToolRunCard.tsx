@@ -1,5 +1,5 @@
 import { ReportCommandMember } from "../codeterm/ReportPresentationScope";
-import { t, toolCallDisplaySummaryLine, type ToolEvent } from "@codeterm/chat-core";
+import { t, tp, toolCallDisplaySummaryLine, type ToolEvent } from "@codeterm/chat-core";
 import { ChevronRight } from "lucide-react";
 import { useId, useState } from "react";
 import { CardChevron } from "../CompactCard";
@@ -66,8 +66,10 @@ export function ToolRunCard({ event, expanded, onToggle, renderAction }: {
 
   const count = toolRun.members.length;
   const visual = toolEventVisual(toolRun.members[0]);
-  const displayName = toolRun.kind === "command" ? t(visual.label) : toolRun.toolName;
-  const heading = `${displayName} × ${count}`;
+  const commandRun = toolRun.kind === "command";
+  const displayName = commandRun ? t(visual.label) : toolRun.toolName;
+  const heading = commandRun ? tp("{count} command", "{count} commands", count) : `${displayName} × ${count}`;
+  const subject = commandRun ? toolCallDisplaySummaryLine(toolRun.members[0]) : undefined;
   const Glyph = visual.glyph;
   const quietIcon = toolRun.kind === "read" || toolRun.kind === "search" || toolRun.kind === "generic" || toolRun.kind === "fetch";
   const iconColor = event.status === "error" || quietIcon ? "var(--ct-muted-fg)" : visual.color;
@@ -99,12 +101,12 @@ export function ToolRunCard({ event, expanded, onToggle, renderAction }: {
               aria-label={t("Show {summary}", { summary })}
               aria-description={statusName(memberStatus)}
               onClick={() => setMemberOpen(key, true)}
-              className="flex w-full min-w-0 items-center gap-2 rounded px-2 py-1 text-left font-mono text-[11.5px] transition-colors hover:bg-[var(--ct-surface)] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ct-accent)]"
+              className="flex w-full min-w-0 items-center gap-2 rounded px-2 py-1 text-left text-[11.5px] transition-colors hover:bg-[var(--ct-surface)] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ct-accent)]"
               style={{ color: "var(--ct-fg)" }}
             >
               <StatusGlyph status={memberStatus} event={member} />
               <span className="shrink-0 text-[10.5px]" style={{ color: "var(--ct-muted-fg)" }}>{`#${ordinal}`}</span>
-              <span data-testid="chat-tool-run-member-summary" className="min-w-0 flex-1 truncate">{summary}</span>
+              <span data-testid="chat-tool-run-member-summary" className={`min-w-0 flex-1 truncate${!member.description && (member.kind === "command" || member.kind === "read") ? " font-mono" : ""}`}>{summary}</span>
               <ToolOutcomeFacts event={member} />
               <ChevronRight aria-hidden="true" size={12} className="shrink-0" style={{ color: "var(--ct-muted-fg)" }} />
             </button>
@@ -132,7 +134,7 @@ export function ToolRunCard({ event, expanded, onToggle, renderAction }: {
         data-tool-kind={toolRun.kind}
         data-expanded={expanded}
         aria-label={heading}
-        className={`ct-card ct-command-inline mx-auto mb-1.5 w-full max-w-4xl min-w-0 overflow-hidden rounded-md${status === "error" ? " ct-card--error" : ""}`}
+        className={`ct-card ct-command-inline mx-auto mb-1.5 w-full max-w-4xl min-w-0 overflow-hidden rounded-md${commandRun ? " ct-command-group" : ""}${status === "error" ? " ct-card--error" : ""}`}
       >
         <div className="ct-command-inline__head flex w-full min-w-0 items-center gap-2 text-xs">
           <button
@@ -147,20 +149,21 @@ export function ToolRunCard({ event, expanded, onToggle, renderAction }: {
             <span className="ct-card__icon" style={{ color: iconColor }}>
               <Glyph aria-hidden="true" size={14} strokeWidth={2} style={{ color: iconColor }} />
             </span>
-            <span className="flex min-w-0 flex-1 items-baseline gap-1.5 overflow-hidden font-mono text-[12.5px]">
-              <span data-testid="chat-tool-run-title" className="flex min-w-0 items-baseline font-medium" style={{ color: "var(--ct-fg)" }}>
-                <span className="min-w-0 truncate">{displayName}</span>
-                <span className="shrink-0 whitespace-pre" style={{ color: "var(--ct-muted-fg)" }}>{` × ${count}`}</span>
+            <span className="flex min-w-0 flex-1 items-baseline gap-1.5 overflow-hidden text-[12.5px]" style={{ fontFamily: "var(--ct-font-ui)" }}>
+              <span data-testid="chat-tool-run-title" className={`flex items-baseline font-medium ${commandRun ? "shrink-0" : "min-w-0"}`} style={{ color: "var(--ct-fg)" }}>
+                <span className="min-w-0 truncate">{commandRun ? heading : displayName}</span>
+                {!commandRun && <span className="shrink-0 whitespace-pre" style={{ color: "var(--ct-muted-fg)" }}>{` × ${count}`}</span>}
               </span>
-              {/* No "N running" word: the count is in "× N", and the spinner, the flow line and the current call
-                  below already say it is running. */}
+              {!expanded && !liveMember && subject && (
+                <span data-testid="chat-tool-run-subject" title={subject} className={`min-w-0 flex-1 truncate${!toolRun.members[0].description ? " font-mono" : ""}`} style={{ color: "var(--ct-muted-fg)" }}>{subject}</span>
+              )}
               {!expanded && liveMember && (
                 <span data-testid="chat-tool-run-now" aria-hidden="true" className="ct-live-line">{`#${liveOrdinal} ${memberLabel(liveMember, liveOrdinal)}`}</span>
               )}
               {failed && (
                 <span
                   data-testid="chat-tool-run-failures"
-                  className="shrink-0 font-mono text-[11px]"
+                  className="shrink-0 text-[11px]"
                   style={{ color: "var(--ct-red)" }}
                 >
                   {`· ${t("{count} failed", { count: failedCount })}`}

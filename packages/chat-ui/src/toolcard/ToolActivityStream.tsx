@@ -91,11 +91,11 @@ export function ToolActivityStream({ event, expanded, onToggle, renderAction }: 
                 aria-expanded={false}
                 aria-label={t("Show {label}", { label: actionLabel(member) })}
                 onClick={() => selectMember(memberKey(member))}
-                className="flex w-full min-w-0 items-center gap-2 rounded px-2 py-1 text-left font-mono text-[11.5px] hover:bg-[var(--ct-surface)] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ct-accent)]"
+                className="flex w-full min-w-0 items-center gap-2 rounded px-2 py-1 text-left text-[11.5px] hover:bg-[var(--ct-surface)] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ct-accent)]"
                 style={{ color: "var(--ct-fg)" }}
               >
                 <StatusGlyph status={member.status} event={member} />
-                <span className="min-w-0 truncate">{actionLabel(member)}</span>
+                <span className={`min-w-0 truncate${!member.description && (member.kind === "command" || member.kind === "read") ? " font-mono" : ""}`}>{actionLabel(member)}</span>
                 <ToolOutcomeFacts event={member} />
               </button>
               {shellFileOperationPreview(member)}
@@ -145,15 +145,15 @@ export function ToolActivityStream({ event, expanded, onToggle, renderAction }: 
         <span
           data-testid="chat-tool-stream-title"
           aria-live="polite"
-          className="min-w-0 flex-1 truncate font-mono text-[12px] motion-safe:transition-opacity motion-reduce:transition-none"
+          className={`min-w-0 flex-1 truncate text-[12px] motion-safe:transition-opacity motion-reduce:transition-none${latest && !latest.description && (latest.kind === "command" || latest.kind === "read") ? " font-mono" : ""}`}
           style={{ color: "var(--ct-fg)" }}
         >
           {headSummary}
         </span>
         {running > 0 && (
-          <span data-testid="chat-tool-stream-running" className="shrink-0 font-mono text-[10.5px]" style={{ color: "var(--ct-yellow)" }}>{t("{count} running", { count: running })}</span>
+          <span data-testid="chat-tool-stream-running" className="shrink-0 text-[10.5px]" style={{ color: "var(--ct-yellow)" }}>{t("{count} running", { count: running })}</span>
         )}
-        <span className="shrink-0 font-mono text-[10.5px]" style={{ color: "var(--ct-muted-fg)" }}>{countLabel}</span>
+        <span className="shrink-0 text-[10.5px]" style={{ color: "var(--ct-muted-fg)" }}>{countLabel}</span>
       </button>
       {opener}
       <CardChevron expanded={expanded} label={expanded ? t("Collapse tool activity") : t("Expand tool activity")} controls={regionId} onToggle={() => onToggle(!expanded)} />
@@ -161,9 +161,9 @@ export function ToolActivityStream({ event, expanded, onToggle, renderAction }: 
       {miniView && !fullscreen && (
         <ol data-testid="chat-tool-stream-mini" aria-label="Recent actions" className="m-0 list-none px-3 pb-1.5 pl-8">
           {stream.members.slice(-MINI_VIEW_ROWS).map((member) => (
-            <li key={member.id} className="flex min-w-0 items-center gap-1.5 font-mono text-[11px]" style={{ color: "var(--ct-muted-fg)" }}>
+            <li key={member.id} className="flex min-w-0 items-center gap-1.5 text-[11px]" style={{ color: "var(--ct-muted-fg)" }}>
               <StatusGlyph status={member.status} event={member} />
-              <span className="min-w-0 truncate">{actionLabel(member)}</span>
+              <span className={`min-w-0 truncate${!member.description && (member.kind === "command" || member.kind === "read") ? " font-mono" : ""}`}>{actionLabel(member)}</span>
               <ToolOutcomeFacts event={member} />
             </li>
           ))}
