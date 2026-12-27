@@ -905,6 +905,21 @@ var QUOTED_FRAGMENT = `(?:'(?:[^']|'')*'|"[^"$\`]*")`;
 var REPLACE = new RegExp(`^\\$([A-Za-z_]\\w*)\\.Replace\\(\\s*(${QUOTED_FRAGMENT})\\s*,\\s*(${QUOTED_FRAGMENT})\\s*\\)$`, "i");
 var READ = new RegExp(`^Get-Content\\s+((?:-LiteralPath|-Path)\\s+)?(${QUOTED_FRAGMENT}|\\$[A-Za-z_]\\w*|[^\\s'"$;()]+)\\s+-Raw$`, "i");
 
+// packages/chat-core/src/messageClipboard.ts
+var QUOTE_LABELS = {
+  command: msg("Command"),
+  codeterm: msg("Command"),
+  edit: msg("File change"),
+  read: msg("Read"),
+  search: msg("Search"),
+  fetch: msg("Fetch"),
+  web: msg("Web search"),
+  image: msg("Image"),
+  agent: msg("Agents' work"),
+  task: msg("Task"),
+  generic: msg("Tool activity")
+};
+
 // packages/chat-core/src/sendOrder.ts
 var CLIENT_HOST_CLOCK_SKEW_BOUND_MS = 24 * 60 * 60 * 1e3;
 
