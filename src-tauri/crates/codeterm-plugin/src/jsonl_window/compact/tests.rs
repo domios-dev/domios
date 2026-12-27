@@ -85,7 +85,7 @@ fn compacts_large_data_uri_and_structural_payload_fields_while_preserving_text_t
 }
 
 #[test]
-fn preserves_4_to_32kb_tool_images_for_claude_stored_history() {
+fn preserves_4_to_32kb_tool_images_for_stored_history() {
     let b64_16k = synthetic_png_base64(16 * 1024);
     let b64_24k = synthetic_png_base64(24 * 1024);
     let data_uri_16k = format!("data:image/png;base64,{b64_16k}");

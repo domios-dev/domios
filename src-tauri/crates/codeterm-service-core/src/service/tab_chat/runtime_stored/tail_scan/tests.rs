@@ -14,16 +14,45 @@ fn stored_item(id: &str, bytes: usize) -> String {
     )
 }
 
-fn bundled_provider(dir_name: &str) -> codeterm_plugin::js_runtime::JsProvider {
-    let path = crate::test_support::fixture_manifest_dir()
-        .join("../../../plugins")
-        .join(dir_name)
-        .join("plugin.json");
+fn discover_stored_history_provider(
+    label: &str,
+    predicate: impl Fn(&codeterm_plugin::jsonl_window::records::RecordSource) -> bool,
+) -> codeterm_plugin::js_runtime::JsProvider {
+    let plugins = crate::test_support::fixture_manifest_dir().join("../../../plugins");
+    let mut matches = std::fs::read_dir(plugins).unwrap().filter_map(|entry| {
+        let path = entry.ok()?.path().join("plugin.json");
+        let manifest = codeterm_plugin::js_runtime::PluginManifest::load(&path).ok()?;
+        let source = manifest.capabilities.record_sources.get("storedHistory")?;
+        predicate(source).then_some(path)
+    });
+    let path = matches
+        .next()
+        .unwrap_or_else(|| panic!("bundled {label} history provider"));
+    assert!(matches.next().is_none(), "ambiguous {label} fixture");
     codeterm_plugin::js_runtime::load_one(&path).unwrap()
 }
 
+fn event_msg_history_provider() -> codeterm_plugin::js_runtime::JsProvider {
+    discover_stored_history_provider("event_msg", |source| {
+        source.filter.record_type.as_ref().is_some_and(|filter| {
+            filter.path == ["type"] && filter.values.iter().any(|value| value == "event_msg")
+        })
+    })
+}
+
+fn message_block_history_provider() -> codeterm_plugin::js_runtime::JsProvider {
+    discover_stored_history_provider("message_block", |source| {
+        source.filter.record_type.is_none()
+            && source
+                .oversized
+                .keep
+                .iter()
+                .any(|path| path.len() == 1 && path[0] == "message")
+    })
+}
+
 fn stored_item_provider() -> codeterm_plugin::js_runtime::JsProvider {
-    bundled_provider("provider-codex")
+    event_msg_history_provider()
 }
 
 fn synthetic_png_base64(len: usize) -> String {
@@ -243,9 +272,9 @@ fn folded_command_run_alone_does_not_satisfy_initial_min_rows() {
 }
 
 #[test]
-fn pty_session_transcript_preserves_claude_user_assistant_and_tool_images_uncompacted() {
+fn pty_session_transcript_preserves_message_block_user_assistant_and_tool_images_uncompacted() {
     use codeterm_plugin::provider::AgentProvider;
-    let provider = bundled_provider("provider-claude");
+    let provider = message_block_history_provider();
     let b64 = synthetic_png_base64(48 * 1024);
     let user_img = serde_json::json!({
         "type": "user",
@@ -331,9 +360,9 @@ fn pty_session_transcript_preserves_claude_user_assistant_and_tool_images_uncomp
 }
 
 #[test]
-fn pty_session_transcript_preserves_codex_input_image_uncompacted() {
+fn pty_session_transcript_preserves_event_msg_input_image_uncompacted() {
     use codeterm_plugin::provider::AgentProvider;
-    let provider = bundled_provider("provider-codex");
+    let provider = event_msg_history_provider();
     let b64 = synthetic_png_base64(48 * 1024);
     let data_url = format!("data:image/png;base64,{b64}");
     let record = serde_json::json!({
@@ -354,7 +383,7 @@ fn pty_session_transcript_preserves_codex_input_image_uncompacted() {
 
     let delta = jsonl_kernel::try_delta(&provider, file.path(), 0, raw.len() as u64)
         .unwrap()
-        .expect("codex sessionTranscript delta");
+        .expect("event_msg sessionTranscript delta");
     let uncompacted = provider
         .parse_session_delta_bounded(file.path(), 0, raw.len() as u64)
         .expect("uncompacted parse");
@@ -366,7 +395,7 @@ fn pty_session_transcript_preserves_codex_input_image_uncompacted() {
     let user_row = rows
         .iter()
         .find(|r| r.kind == "user")
-        .expect("codex user row");
+        .expect("event_msg user row");
     assert_eq!(
         user_row
             .attachments
@@ -378,9 +407,9 @@ fn pty_session_transcript_preserves_codex_input_image_uncompacted() {
 }
 
 #[test]
-fn claude_stored_history_preserves_4_to_32kb_tool_output_picture_equal_to_uncompacted() {
+fn stored_history_preserves_4_to_32kb_tool_output_picture_equal_to_uncompacted() {
     use codeterm_plugin::provider::AgentProvider;
-    let provider = bundled_provider("provider-claude");
+    let provider = message_block_history_provider();
     let b64_16k = synthetic_png_base64(16 * 1024);
     let data_uri_16k = format!("data:image/png;base64,{b64_16k}");
     let call_rec = serde_json::json!({

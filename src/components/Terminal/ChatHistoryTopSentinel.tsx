@@ -106,10 +106,15 @@ function useChatHistorySentinel({
   }, [scrollRef]);
 
   const handleSentinelLoad = useLatestCallback((source?: "scroll") => {
-    const started = latestOnLoad(source ?? "sentinel") !== false;
-    if (shortRef.current) setShortIdle(!started);
+    const scroller = scrollRef.current;
+    const isShort = scroller && scroller.clientHeight > 0
+      ? scroller.scrollHeight <= scroller.clientHeight + 1
+      : shortRef.current;
+    const loadSource: ChatHistoryLoadSource = source ?? (isShort ? "short_fill" : "sentinel");
+    const started = latestOnLoad(loadSource) !== false;
+    if (isShort) setShortIdle(!started);
     return started;
-  }, []);
+  }, [scrollRef]);
 
   useEffect(() => {
     if (!mounted) return;

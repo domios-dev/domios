@@ -18,7 +18,7 @@ use super::{RecordPage, MAX_RECORD_BYTES, SCAN_BUF_BYTES};
 /// Lines at or below this size skip scanning completely (preserves <= 32 KiB tool images).
 const MIN_COMPACT_LINE_BYTES: usize = 32 * 1024;
 /// Minimum payload length (in JSON string bytes) for an encoded blob to be compacted.
-/// Kept above Claude's 32 KiB `MAX_TOOL_RESULT_CHARS` so rendered tool-output images stay intact.
+/// Kept above 32 KiB (`MAX_TOOL_RESULT_CHARS`) so rendered tool-output images stay intact.
 pub(crate) const MIN_ENCODED_BLOB_BYTES: usize = 32 * 1024;
 /// Sample size used by oversized (`> 1 MiB`) container shortening in `projection.rs`.
 const PROJECTION_ENCODED_SAMPLE_BYTES: usize = 4 * 1024;
