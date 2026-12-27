@@ -20,6 +20,7 @@ pub mod storage;
 mod tabs;
 #[cfg(test)]
 mod tests;
+mod unallocated;
 
 use std::collections::HashMap;
 #[cfg(any(test, feature = "test-support"))]
