@@ -35,6 +35,7 @@ mod deep_links;
 #[cfg(windows)]
 mod native_resize;
 mod screenshot;
+mod system_locale;
 mod team_files;
 mod webview_visibility;
 mod webview_watchdog;

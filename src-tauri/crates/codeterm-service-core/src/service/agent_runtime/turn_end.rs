@@ -11,6 +11,7 @@ pub(super) struct TurnEndFacts {
     pub provider_alive: bool,
     pub ended_normally: bool,
     pub background_work: bool,
+    pub declared_wait: bool,
     pub messaged_parent: bool,
     pub question_pending: bool,
     pub stop: Option<ProviderStop>,
@@ -31,6 +32,7 @@ pub(super) fn decide(facts: TurnEndFacts) -> TurnEndNotice {
     let truly_idle = facts.provider_alive
         && facts.ended_normally
         && !facts.background_work
+        && !facts.declared_wait
         && !facts.messaged_parent
         && !facts.question_pending;
     if truly_idle {

@@ -17,6 +17,7 @@
 @import "../components/Terminal/chatDeliveryState.css";
 @import "../components/Terminal/tabTopBar.css";
 @import "../components/Terminal/scrollToLatest.css";
+@import "../components/Terminal/chatLiveTail.css";
 @import "../components/Terminal/composerContext.css";
 @import "../components/Terminal/childTranscript.css";
 @import "../components/Terminal/chatLayout.css";
@@ -1259,6 +1260,15 @@ button {
 .plan-view-modes::-webkit-scrollbar {
   display: none;
 }
+@media (max-width: 640px) {
+  .plan-view-modes {
+    flex-wrap: wrap;
+    height: auto;
+    row-gap: 6px;
+    overflow-x: visible;
+    overflow-y: visible;
+  }
+}
 .plan-view-modes__group-slot {
   display: inline-flex;
   flex-shrink: 0;
@@ -1658,7 +1668,9 @@ button {
 
 .ct-liquid-flip {
   position: relative;
-  display: inline-flex;
+  display: inline-grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: center;
   overflow: hidden;
   padding: 3px;
   border: 0;
@@ -1699,6 +1711,8 @@ button {
   z-index: 1;
   padding: 0.2rem 0.55rem;
   color: var(--ct-muted);
+  text-align: center;
+  white-space: nowrap;
   transition: color var(--ct-duration-liquid-hover) var(--ct-ease-liquid-settle);
 }
 .ct-liquid-flip__word[data-active="true"] { color: var(--ct-fg); }
@@ -5174,6 +5188,18 @@ button.plan-peer-chip:focus-visible {
 .plan-board-task-status-paused {
   color: var(--ct-fg);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ct-muted-fg) 35%, transparent);
+}
+.plan-board-task-waiting-orchestrator {
+  align-self: flex-start;
+  font-size: 0.56rem;
+  font-weight: 600;
+  line-height: 1.5;
+  padding: 0 0.45em;
+  border-radius: 999px;
+  color: var(--ct-warning, #d29922);
+  background: color-mix(in srgb, var(--ct-warning, #d29922) 14%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ct-warning, #d29922) 38%, transparent);
+  white-space: nowrap;
 }
 /* Locator: the task's "what and where" — group (colored dot + label) › stage
    (plan section). Quieter than the status chip; the group dot is the only hue. */

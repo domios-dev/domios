@@ -757,7 +757,7 @@ describe("WorkspaceTabLayer floating and edge-snapping", () => {
         </WorkspaceAppHostLayer>,
       );
     });
-    const emptyPane = () => container.querySelector<HTMLElement>('section[aria-label="Empty pane"]');
+    const emptyPane = () => container.querySelector<HTMLElement>('section[aria-label="No tab open"]');
     expect(emptyPane()).toBeNull();
 
     await act(async () => {

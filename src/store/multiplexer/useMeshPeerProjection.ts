@@ -7,10 +7,39 @@ import { resumeRemoteTabEvents } from "../../lib/remoteTabEvents";
 import type { MeshPeersResponse } from "../../lib/types";
 import type { AccountMeshSnapshot } from "../../components/MeshPanel/accountMeshClient";
 import { rememberAccountMachineNames, rememberMachineIdentities } from "../../lib/useMeshMachineIdentities";
+import { pairedAvailability } from "./pairedWorkspaceProjection";
 
 export interface PairedRoster {
   peers: MeshPeersResponse;
   revision: number;
+}
+
+export function peersWithChannelStateChange(
+  previous: MeshPeersResponse | null,
+  next: MeshPeersResponse,
+): string[] {
+  if (!previous) return [];
+  const prevById = new Map(previous.paired.map(peer => [peer.instance_id, peer]));
+  const nextById = new Map(next.paired.map(peer => [peer.instance_id, peer]));
+  const changed: string[] = [];
+  for (const prev of previous.paired) {
+    const current = nextById.get(prev.instance_id);
+    if (!current) {
+      changed.push(prev.instance_id);
+      continue;
+    }
+    const prevAvailability = pairedAvailability(prev, previous.installations);
+    const nextAvailability = pairedAvailability(current, next.installations);
+    if (prevAvailability !== nextAvailability
+      || prev.public_key !== current.public_key
+      || prev.paired_at !== current.paired_at) {
+      changed.push(prev.instance_id);
+    }
+  }
+  for (const current of next.paired) {
+    if (!prevById.has(current.instance_id)) changed.push(current.instance_id);
+  }
+  return changed;
 }
 
 function offlineMeshPeers(previous: MeshPeersResponse): MeshPeersResponse {
@@ -24,7 +53,7 @@ function offlineMeshPeers(previous: MeshPeersResponse): MeshPeersResponse {
 export function useMeshPeerProjection(
   remoteProjectionActiveRef: RefObject<boolean>,
   hasPairedPeersRef: RefObject<boolean | null>,
-  markRemoteChannelsReconnecting: () => void,
+  markRemoteChannelsReconnecting: (peerId?: string) => void,
   requestRemoteRefresh: () => void,
   acceptPairedPeers: (roster: PairedRoster) => void,
   settleInitialRoster: () => void,
@@ -65,9 +94,13 @@ export function useMeshPeerProjection(
       try {
         const peers = await invoke<MeshPeersResponse>("mesh_list_peers");
         if (active && generation === peerReadGeneration && Array.isArray(peers?.paired)) {
+          const previousPeers = lastPeers;
           lastPeers = peers;
           if (identityGeneration === identityReadGeneration) rememberMachineIdentities(peers);
           if (!identityOnly) {
+            for (const peerId of peersWithChannelStateChange(previousPeers, peers)) {
+              markRemoteChannelsReconnecting(peerId);
+            }
             hasPairedPeersRef.current = peers.paired.length > 0;
             updateRemoteChatPeers(peers);
             acceptPairedPeers({ peers, revision: generation });
@@ -82,8 +115,12 @@ export function useMeshPeerProjection(
         if (active && !identityOnly && generation === peerReadGeneration && isMeshDisabledError(error)) {
           meshDisabled = true;
           if (lastPeers) {
+            const previousPeers = lastPeers;
             const offline = offlineMeshPeers(lastPeers);
             lastPeers = offline;
+            for (const peerId of peersWithChannelStateChange(previousPeers, offline)) {
+              markRemoteChannelsReconnecting(peerId);
+            }
             hasPairedPeersRef.current = offline.paired.length > 0;
             updateRemoteChatPeers(offline);
             acceptPairedPeers({ peers: offline, revision: generation });
@@ -96,7 +133,6 @@ export function useMeshPeerProjection(
       }
     };
     const onMeshStateChanged = () => {
-      markRemoteChannelsReconnecting();
       void refreshPeers();
     };
     void listen("mesh-state-changed", onMeshStateChanged).then((fn) => {

@@ -6,6 +6,7 @@ import { groupOptionsByLabel } from "../../lib/optionGroups";
 import { useBackDismissal } from "../../lib/backDismissal";
 import { DROPDOWN_OPEN_EVENT } from "./dropdownBus";
 import { KebabGlyph } from "./RowMenuButton";
+import { t } from "../../i18n";
 
 const MENU_ITEM_SELECTOR =
   '[role="menuitem"]:not(:disabled), [role="menuitemradio"]:not(:disabled), [role="menuitemcheckbox"]:not(:disabled)';
@@ -162,7 +163,7 @@ export function DropdownMenu({
   className,
   header,
   contextMenuTargetRef,
-  menuLabel = "Actions",
+  menuLabel,
   opaque = false,
   menuTestId,
   disabled,
@@ -170,6 +171,7 @@ export function DropdownMenu({
   onOpenChange,
   focusOnPointerOpen = false,
 }: DropdownMenuProps) {
+  menuLabel = menuLabel ?? t("Actions");
   const [open, setOpen] = useState(false);
   const [collapsedGroups, setCollapsedGroups] = useState<ReadonlySet<string>>(() => new Set<string>());
   const focusOnOpenRef = useRef<"first" | "last" | false>(false);
@@ -594,7 +596,7 @@ function DropdownMenuRow({
     <div role="none" className="flex items-center gap-0.5">
       {row}
       <button type="button" role="menuitem" className="ct-row-kebab shrink-0"
-        aria-label={`Actions for ${item.label}`} aria-haspopup="menu" aria-expanded={false}
+        aria-label={t("Actions for {label}", { label: item.label })} aria-haspopup="menu" aria-expanded={false}
         data-menu-key={itemKey(item)} disabled={item.disabled || item.unavailable}
         onClick={(event) => { event.stopPropagation(); onOpenSubmenu(); }}>
         <KebabGlyph />

@@ -1,4 +1,5 @@
 import type { BlueprintProjectionInput } from "../../lib/blueprintProjectionView";
+import { t } from "../../i18n";
 
 type OptionalFields<T, K extends keyof T> = Omit<T, K> & Partial<Pick<T, K>>;
 type UnionKeys<T> = T extends unknown ? keyof T : never;
@@ -101,5 +102,5 @@ export function sameScope(a: AutomationScope, b: AutomationScope): boolean {
 }
 
 export function automationKindLabel(kind: string): string {
-  return kind === "blueprint" ? "node" : kind;
+  return kind === "blueprint" ? t("node") : kind;
 }

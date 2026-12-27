@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import { t } from "../../i18n";
 import { ChevronRight, Compass, ListChecks, Map as MapIcon, UserCog, Workflow } from "lucide-react";
 import type { ProviderDescriptor } from "../../lib/types";
 import { resolveEffort } from "../../lib/newSessionChoice";
@@ -80,10 +81,10 @@ function DecisionActionView({ action, harnessName, onAction }: { action: Decisio
   const hint = "text-[var(--ct-muted-fg)]";
   switch (action.kind) {
     case "wait": return <span className={hint}>or wait for its quota</span>;
-    case "sign_in": return <span className={hint}>Sign in to {harnessName(action.harness)}, or</span>;
-    case "connect_tool": return <span className={hint}>Connect {action.tool}, or</span>;
-    case "install": return <button type="button" className={ACTION} onClick={() => onAction(action)}>Install {harnessName(action.harness)}</button>;
-    case "substitute": return <button type="button" className={ACTION} onClick={() => onAction(action)}>Use {action.model}</button>;
+    case "sign_in": return <span className={hint}>{t("Sign in to {harness}, or", { harness: harnessName(action.harness) })}</span>;
+    case "connect_tool": return <span className={hint}>{t("Connect {tool}, or", { tool: action.tool })}</span>;
+    case "install": return <button type="button" className={ACTION} onClick={() => onAction(action)}>{t("Install {harness}", { harness: harnessName(action.harness) })}</button>;
+    case "substitute": return <button type="button" className={ACTION} onClick={() => onAction(action)}>{t("Use {model}", { model: action.model })}</button>;
   }
 }
 
@@ -149,9 +150,9 @@ function ManagerSeatRow({ role, context }: { role: TemplateRoleSummary; context:
       <TeamRosterMember role={slot} icon={managerIcon(slot)}>
         <div className="orchestration-role-row flex flex-col gap-1.5" data-testid={`orchestration-role-${label.toLowerCase()}`}>
           <div className="text-[11px] font-medium text-[var(--ct-muted-fg)]">{label}</div>
-          <DropdownSelect aria-label={`${label} model`} value={SAME_AS}
+          <DropdownSelect aria-label={t("{label} model", { label })} value={SAME_AS}
             leading={followed.providerId ? <AgentIcon providerId={followed.providerId} className="text-[12px] shrink-0" /> : undefined}
-            options={[{ value: SAME_AS, label: `Same as ${kindDisplayName(followsPair)} · ${followedText}` }, { value: CHOOSE, label: "Choose a model…" }]}
+            options={[{ value: SAME_AS, label: t("Same as {role} · {model}", { role: kindDisplayName(followsPair), model: followedText }) }, { value: CHOOSE, label: t("Choose a model…") }]}
             onChange={(value) => { if (value === CHOOSE) onSeatChange(slot, followed); }} />
         </div>
         {decision && <DecisionLines decision={decision} providerId={followed.providerId} harnessName={harnessName} onAction={(action) => {
@@ -185,7 +186,7 @@ function ManagerSeatRow({ role, context }: { role: TemplateRoleSummary; context:
       {timing && <div className={MUTED_LINE}>{timing}</div>}
       <RoleNotes role={role} />
       {followsPair && picked && <button type="button" className="self-start text-[10px] text-[var(--ct-accent)] hover:underline" onClick={() => onSeatClear(slot)}>
-        Use the {kindDisplayName(followsPair)}'s model
+        {t("Use the {role}'s model", { role: kindDisplayName(followsPair) })}
       </button>}
     </TeamRosterMember>
   );
@@ -201,7 +202,7 @@ export function JoinsLaterGroup({ roles, context }: { roles: TemplateRoleSummary
       <div className="team-roster-body">
         <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}
           className="self-start text-left text-[11px] font-medium text-[var(--ct-muted-fg)] hover:text-[var(--ct-fg)]">
-          Joins later ({roles.length})
+          {t("Joins later ({count})", { count: roles.length })}
         </button>
       </div>
     </div>

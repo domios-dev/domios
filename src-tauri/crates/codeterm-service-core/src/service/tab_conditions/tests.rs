@@ -386,14 +386,17 @@ fn non_user_facing_tab_routes_prompt_to_parent() {
     let asked = prompt("opaque-a");
     set_pending_prompt(&fixture, &child, asked.clone());
 
-    let first = fixture
+    // A real delivery to the fixture's empty tab fails later and rightly asks the person instead.
+    let (target, _, report_thread) = fixture
         .service
-        .route_pending_prompt(&child, &asked, PromptKind::Provider);
+        .route_pending_prompt_with(&child, &asked, PromptKind::Provider, |_, _, _, _| Ok(()))
+        .expect("route to the owner");
+    report_thread.join().expect("prompt routing thread");
     let again = fixture
         .service
         .route_pending_prompt(&child, &asked, PromptKind::Provider);
 
-    assert_eq!(first, Some(owner.clone()));
+    assert_eq!(target, owner);
     assert_eq!(again, None, "reobserving the prompt stays quiet");
     assert!(
         records_for(&fixture, &child).is_empty(),

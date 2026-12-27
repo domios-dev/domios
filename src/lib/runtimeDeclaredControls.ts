@@ -2,6 +2,7 @@ import type { RuntimeConfigOption, RuntimeSettings } from "@codeterm/plugin-sdk"
 import { invoke } from "./bridge";
 import type { SlashCommandSuggestion } from "./slashCommands";
 import type { Tab, ProviderDescriptor } from "./types";
+import { t } from "../i18n";
 
 export type PickerControl = "model" | "effort";
 
@@ -111,12 +112,12 @@ export function runtimeSlashCommands(
   base: SlashCommandSuggestion[],
 ): SlashCommandSuggestion[] {
   if (tab && supportsRuntimeClear(tab, descriptor) && !base.some((entry) => entry.name.toLowerCase() === "/clear")) {
-    base = [...base, { name: "/clear", description: "Start a fresh conversation" }];
+    base = [...base, { name: "/clear", description: t("Start a fresh conversation") }];
   }
   if (!tab || tab.backing?.kind !== "chat_backend" || !compactTarget(tab, descriptor)) return base;
   const command = runtimeCompactCommand(tab, descriptor);
   if (!command || base.some((entry) => entry.name.toLowerCase() === command.toLowerCase())) return base;
-  return [...base, { name: command, description: "Compact the conversation context" }];
+  return [...base, { name: command, description: t("Compact the conversation context") }];
 }
 
 export type ComposerCompactResolution =

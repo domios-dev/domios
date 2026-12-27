@@ -1,10 +1,12 @@
 import type { CloudReceipt } from "../../lib/cloudMachines/types";
 import type { MachineRowView, MachineStatus } from "./accountMachines";
+import { msg, t, tp } from "../../i18n";
 
 export const SECONDS_PER_DAY = 86_400;
 export const DEFAULT_STALE_UNREACHABLE_DAYS = 7;
-export const CLOUD_EXCLUSION_NOTE =
-  "Cloud machines are never removed here; delete them from the cloud drawer.";
+export const CLOUD_EXCLUSION_NOTE = msg(
+  "Cloud machines are never removed here; delete them from the cloud drawer.",
+);
 
 export type StaleCleanupReason = "signed_out" | "membership_expired" | "unreachable";
 
@@ -189,7 +191,7 @@ export function selectStaleMachineRows(
 }
 
 export function staleCleanupActionLabel(count: number): string {
-  return `Clean up ${count} stale machine${count === 1 ? "" : "s"}`;
+  return tp("Clean up {count} stale machine", "Clean up {count} stale machines", count);
 }
 
 export function formatStaleMachineNames(
@@ -214,12 +216,15 @@ export function staleCleanupConfirmationView(
   maxVisible = 8,
 ): StaleCleanupConfirmationView {
   const count = machines.length;
-  const noun = count === 1 ? "machine" : "machines";
   const { visible, overflow } = formatStaleMachineNames(machines, maxVisible);
   return {
-    summary: `Remove ${count} stale ${noun} from your mesh? This machine and online machines are never affected.`,
+    summary: tp(
+      "Remove {count} stale machine from your mesh? This machine and online machines are never affected.",
+      "Remove {count} stale machines from your mesh? This machine and online machines are never affected.",
+      count,
+    ),
     removalNames: visible,
     overflow,
-    cloudExclusionNote: excludedCloudCount > 0 ? CLOUD_EXCLUSION_NOTE : null,
+    cloudExclusionNote: excludedCloudCount > 0 ? t(CLOUD_EXCLUSION_NOTE) : null,
   };
 }

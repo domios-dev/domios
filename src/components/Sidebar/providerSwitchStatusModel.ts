@@ -1,4 +1,5 @@
 import type { ProviderSwitchStatus } from "./tabProviderMenu";
+import { t } from "../../i18n";
 
 export interface ProviderSwitchStatusPhase {
   phase: string;
@@ -38,10 +39,10 @@ export function providerSwitchStatusView(
 ): ProviderSwitchStatusView | null {
   if (!status) return null;
   switch (status.phase) {
-    case "pending": return { kind: "busy", label: `Starting ${targetName}…` };
-    case "running": return { kind: "busy", label: `Switching to ${targetName}…` };
-    case "completed": return { kind: "complete", label: `${tabName} now continues on ${[targetName, modelName].filter(Boolean).join(" · ")}.` };
-    case "failed": return { kind: "failed", reason: status.error ?? "The provider switch failed." };
-    default: return { kind: "busy", label: `Switching to ${targetName}…` };
+    case "pending": return { kind: "busy", label: t("Starting {target}…", { target: targetName }) };
+    case "running": return { kind: "busy", label: t("Switching to {target}…", { target: targetName }) };
+    case "completed": return { kind: "complete", label: t("{tab} now continues on {target}.", { tab: tabName, target: [targetName, modelName].filter(Boolean).join(" · ") }) };
+    case "failed": return { kind: "failed", reason: status.error ?? t("The provider switch failed.") };
+    default: return { kind: "busy", label: t("Switching to {target}…", { target: targetName }) };
   }
 }

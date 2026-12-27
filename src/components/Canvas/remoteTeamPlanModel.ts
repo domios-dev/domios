@@ -3,6 +3,7 @@ import type { ApiConfig } from "../../lib/types";
 import { uid } from "../../lib/uid";
 import type { PeerEvent } from "../../lib/peerEventRail";
 import { fetchTeamMissionControlState, type TeamMissionControlState } from "./missionControl/missionControlState";
+import { t } from "../../i18n";
 
 export interface RemoteTeamPlanTarget {
   peerId: string;
@@ -34,7 +35,7 @@ type RemoteGrant = TeamMissionControlState["remote_plan_actions"];
 export function remotePlanGrantReason(grant: RemoteGrant): string | null {
   if (grant?.unavailable_reason === null && grant.protocol_version !== null
     && grant.protocol_version > 0 && Number.isSafeInteger(grant.protocol_version)) return null;
-  return grant?.unavailable_reason || "The owning machine has not confirmed permission to review or dispatch.";
+  return grant?.unavailable_reason || t("The owning machine has not confirmed permission to review or dispatch.");
 }
 
 export async function runRemotePlanAction(

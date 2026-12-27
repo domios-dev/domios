@@ -1,4 +1,4 @@
-import { attachmentPathName as fileName, inlineArtifactBlockBoundary, presentedAttachmentSegments } from "@codeterm/chat-core";
+import { attachmentPathName as fileName, inlineArtifactBlockBoundary, msg, presentedAttachmentSegments, t } from "@codeterm/chat-core";
 import { Fragment, useCallback, useContext, useId, useLayoutEffect, useRef, useState, type ClipboardEvent, type CSSProperties, type HTMLAttributes, type ReactNode } from "react";
 import { Button } from "./Button";
 import { AnchoredPopover } from "./AnchoredPopover";
@@ -34,7 +34,7 @@ export const CAPSULE_ICONS: Record<AttachmentKind, LucideIcon> = {
 };
 
 const KIND_NAMES: Record<AttachmentKind, string> = {
-  voice: "Voice", image: "Image", video: "Video", text: "Pasted text", file: "File", folder: "Folder", quote: "Quote", message: "Messages", diff: "Diff", document: "Document",
+  voice: msg("Voice"), image: msg("Image"), video: msg("Video"), text: msg("Pasted text"), file: msg("File"), folder: msg("Folder"), quote: msg("Quote"), message: msg("Messages"), diff: msg("Diff"), document: msg("Document"),
 };
 /** Kinds whose file is stored context, so the card names the capsule, not its temp file. */
 const STORED_CONTEXT: ReadonlySet<AttachmentKind> = new Set(["quote", "message", "diff"]);
@@ -66,7 +66,7 @@ export function attachmentAccessibleName(kind: AttachmentKind, path: string, lab
 }
 
 /** The card a hovered capsule shows: the image itself, the head of its text, or what the capsule points at. */
-export function CapsulePreview({ kind, path, label, actions, onClose, closeLabel = "Close attachment preview", image: suppliedImage }: { kind: AttachmentKind; path: string; label: string; actions?: ReactNode; onClose?: () => void; closeLabel?: string; image?: LocalImage }) {
+export function CapsulePreview({ kind, path, label, actions, onClose, closeLabel = t("Close attachment preview"), image: suppliedImage }: { kind: AttachmentKind; path: string; label: string; actions?: ReactNode; onClose?: () => void; closeLabel?: string; image?: LocalImage }) {
   const localImage = useLocalImage(kind === "image" && !suppliedImage ? path : undefined);
   const image = suppliedImage ?? localImage;
   const name = attachmentAccessibleName(kind, path, label);
@@ -75,7 +75,7 @@ export function CapsulePreview({ kind, path, label, actions, onClose, closeLabel
   const touchClose = onClose && typeof window !== "undefined" && window.matchMedia?.("(hover: none)").matches ? onClose : undefined;
   const imageActions = kind === "image" ? actions : undefined;
   return (
-    <div role="region" aria-label={`Preview ${name}`} data-copy-skip
+    <div role="region" aria-label={t("Preview {name}", { name })} data-copy-skip
       className="select-none flex w-max max-w-[min(24rem,80vw)] flex-col gap-1.5 overflow-hidden rounded-xl border p-1.5 text-xs shadow-lg backdrop-blur-md"
       style={{
         background: "color-mix(in srgb, var(--ct-surface, #161b22) 92%, transparent)",
@@ -88,12 +88,12 @@ export function CapsulePreview({ kind, path, label, actions, onClose, closeLabel
         <div className="flex min-h-16 min-w-24 items-center justify-center overflow-hidden rounded-lg" style={{ background: "color-mix(in srgb, var(--ct-bg, #0d1117) 75%, transparent)" }}>
           {image.src
             ? <img src={image.src} alt={name} onError={image.markFailed} className="block max-h-40 max-w-72 object-contain" draggable={false} />
-            : image.failed ? <span role="alert">Image unavailable <button type="button" aria-label={`Retry image ${name}`} onClick={image.retry}>Retry</button></span> : <ImageIcon size={18} aria-hidden className="opacity-40" />}
+            : image.failed ? <span role="alert"><span>{t("Image unavailable")}</span>{" "}<button type="button" aria-label={t("Retry image {name}", { name })} onClick={image.retry}>{t("Retry")}</button></span> : <ImageIcon size={18} aria-hidden className="opacity-40" />}
         </div>
       )}
       {kind !== "image" && <div className="flex min-w-0 flex-nowrap items-center gap-1.5 whitespace-nowrap px-1">
         <Icon size={12} aria-hidden className="shrink-0 opacity-70" />
-        <span className="shrink-0 font-medium">{KIND_NAMES[kind]}</span>
+        <span className="shrink-0 font-medium">{t(KIND_NAMES[kind])}</span>
         <span className="min-w-0 truncate font-mono text-[11px]" style={CAPSULE_DETAIL_STYLE} title={path}>{STORED_CONTEXT.has(kind) ? label : fileName(path)}</span>
         {actions && <div role="group" aria-label="Preview actions" className="-my-1.5 ml-auto flex shrink-0 items-center gap-1">{actions}</div>}
       </div>}
@@ -128,7 +128,7 @@ function CapsuleContent({ attachment, labelContent, decoration, spanProps }: Att
   const displayName = ["file", "folder", "image", "document"].includes(attachment.kind) ? truncateChipTitle(name, 24) : name;
   const accessibleName = attachmentAccessibleName(attachment.kind, attachment.path, label);
   const tailAt = Math.max(0, name.length - 12);
-  return <span title={attachment.path} aria-label={`${KIND_NAMES[attachment.kind]}: ${accessibleName}`} {...spanProps} className={labelContent ? "ct-capsule" : "ct-capsule ct-capsule--padded"}>
+  return <span title={attachment.path} aria-label={t("{kind}: {name}", { kind: t(KIND_NAMES[attachment.kind]), name: accessibleName })} {...spanProps} className={labelContent ? "ct-capsule" : "ct-capsule ct-capsule--padded"}>
     {decoration ?? <CapsuleDecor kind={attachment.kind} />}
     {labelContent ?? <><span className="ct-capsule__name">{tailAt > 0 && <span>{displayName.slice(0, Math.max(0, displayName.length - 12))}</span>}<span>{displayName.slice(-12)}</span></span>{detail && <span className="ct-capsule__detail">{detail}</span>}</>}
   </span>;
@@ -195,7 +195,7 @@ function InteractiveAttachmentCapsule({ attachment, image: nativeImage, labelCon
         data-attachment-kind={kind}
         data-attachment-path={path}
         data-attachment-label={label}
-        aria-label={isTextFile ? `${accessibleName}, file` : kind === "image" ? `Open image ${accessibleName}` : kind === "video" ? `Play video ${accessibleName}` : `${canReveal ? "Reveal" : "Preview"} ${KIND_NAMES[kind].toLowerCase()} ${accessibleName}`}
+        aria-label={isTextFile ? t("{name}, file", { name: accessibleName }) : kind === "image" ? t("Open image {name}", { name: accessibleName }) : kind === "video" ? t("Play video {name}", { name: accessibleName }) : canReveal ? t("Reveal {kind} {name}", { kind: t(KIND_NAMES[kind]).toLowerCase(), name: accessibleName }) : t("Preview {kind} {name}", { kind: t(KIND_NAMES[kind]).toLowerCase(), name: accessibleName })}
         title={path}
         onFocus={() => { if (skipPreviewFocus.current) { skipPreviewFocus.current = false; return; } if (!restoringFocus.current && !(kind === "image" && image.failed)) setPreviewing(true); }}
         onBlur={(event) => { if (!previewRef.current?.contains(event.relatedTarget)) setPreviewing(false); }}
@@ -230,10 +230,10 @@ function InteractiveAttachmentCapsule({ attachment, image: nativeImage, labelCon
         <CapsuleContent attachment={attachment} labelContent={labelContent} decoration={decoration} spanProps={spanProps} />
       </button>
       <AnchoredPopover open={previewing && !open && !playing && !(kind === "image" && image.failed)} anchor={triggerRef} floatingRef={previewRef} placement="top-start" gap={0} onClose={closePreview} style={{ overflow: "auto" }} onPointerEnter={() => setPreviewing(true)} onPointerLeave={(event) => { if (event.pointerType === "mouse") setPreviewing(false); }}>
-          <CapsulePreview kind={kind} path={path} label={label} image={image} onClose={closePreview} closeLabel={`Close preview ${accessibleName}`} actions={(actions || showReveal || showExpand || showOverpaint) && <>{actions}
-            {showOverpaint && <Button size="compact" aria-label={`Overpaint ${accessibleName}`} title="Overpaint" onClick={() => { setPreviewing(false); openChatImageEditor({ path, src: image.src, label: accessibleName, tabId }); }}><OverpaintGlyph size={13} />Overpaint</Button>}
-            {showReveal && <button ref={revealRef} type="button" className={CANVAS_GHOST_BUTTON} aria-label={`Reveal ${accessibleName}`} title="Reveal in file manager" onClick={() => { closePreview(); revealLocalFile(path); }} style={{ minWidth: 44, minHeight: 44 }}><FolderOpen size={13} aria-hidden /><span className="@max-[560px]:hidden">Reveal</span></button>}
-            {showExpand && <Button variant="icon" aria-label={`Expand ${kind} ${accessibleName}`} title="Expand" onClick={() => { triggerRef.current?.focus(); skipPreviewFocus.current = true; setPreviewing(false); if (kind === "video") setPlaying(true); else if (image.src) setOpen({ name: accessibleName, src: image.src, path }); }} style={{ minWidth: 44, minHeight: 44 }}><Maximize2 size={16} aria-hidden /></Button>}
+          <CapsulePreview kind={kind} path={path} label={label} image={image} onClose={closePreview} closeLabel={t("Close preview {name}", { name: accessibleName })} actions={(actions || showReveal || showExpand || showOverpaint) && <>{actions}
+            {showOverpaint && <Button size="compact" aria-label={t("Overpaint {name}", { name: accessibleName })} title={t("Overpaint")} onClick={() => { setPreviewing(false); openChatImageEditor({ path, src: image.src, label: accessibleName, tabId }); }}><OverpaintGlyph size={13} /><span>{t("Overpaint")}</span></Button>}
+            {showReveal && <button ref={revealRef} type="button" className={CANVAS_GHOST_BUTTON} aria-label={t("Reveal {name}", { name: accessibleName })} title="Reveal in file manager" onClick={() => { closePreview(); revealLocalFile(path); }} style={{ minWidth: 44, minHeight: 44 }}><FolderOpen size={13} aria-hidden /><span className="@max-[560px]:hidden">Reveal</span></button>}
+            {showExpand && <Button variant="icon" aria-label={t("Expand {kind} {name}", { kind: t(KIND_NAMES[kind]).toLowerCase(), name: accessibleName })} title={t("Expand")} onClick={() => { triggerRef.current?.focus(); skipPreviewFocus.current = true; setPreviewing(false); if (kind === "video") setPlaying(true); else if (image.src) setOpen({ name: accessibleName, src: image.src, path }); }} style={{ minWidth: 44, minHeight: 44 }}><Maximize2 size={16} aria-hidden /></Button>}
           </>} />
       </AnchoredPopover>
       {open && <ImageFullscreen image={open} anchorRef={anchorRef} onClose={close} onImageError={() => { image.markFailed(); close(); }} />}

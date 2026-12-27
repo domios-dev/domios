@@ -26,6 +26,7 @@ import { useSidebarSelectionCue } from "../components/Sidebar/useSidebarSelectio
 import type { EnrichedChatEntry } from "../components/Terminal/chatEnrichment";
 import type { ChatTranscriptRowContext } from "../components/Terminal/ChatTranscriptRow";
 import { MountedChatRows } from "../components/Terminal/MountedChatRows";
+import { ChatTurnTailViewProvider } from "../components/Terminal/useChatTurnTail";
 import { TabContent } from "../components/Terminal/TabContent";
 import { clearTranscriptWindows } from "../components/Terminal/transcriptStore";
 import { installRegistrationLedger, ledgerGrowth, type RegistrationLedger } from "./registrationLedger";
@@ -404,8 +405,16 @@ describe("chat surfaces release everything they register per mount cycle", () =>
       const msg: NormalizedChatMessage = { id: `row-${index}`, type: "assistant", content: `opaque ${index}` };
       return { msg, item: { kind: "message", message: msg }, origin: undefined };
     });
-    const buriedTool: NormalizedChatMessage = { id: "tool", type: "tool_call", content: "", toolId: "tool", toolKind: "command",
-      toolInput: { cmd: "opaque" }, toolStatus: "running", toolStartedAtMs: Date.now() - 1000 };
+    const liveTailView = {
+      kind: "tool" as const,
+      text: "Running: opaque",
+      fullText: "Running: opaque",
+      shimmer: true,
+      tone: "muted" as const,
+      startedAtMs: Date.now() - 5_000,
+      revealMessageId: "tool",
+      srText: "Running: opaque",
+    };
     const empty = new Map();
     const none = new Set<string>();
     const handlers = { clipFor: () => null, partsFor: () => [], selectedFor: () => false, cursorFor: () => false, joinNextFor: () => false,
@@ -414,12 +423,16 @@ describe("chat surfaces release everything they register per mount cycle", () =>
       resolveTabName: () => undefined, resolvePeerName: () => undefined, onOpenPlan: () => {}, resolvePlanRef: () => null,
       onRerunShellCommand: () => {}, onStopReminder: () => {}, onOpenJobs: () => {}, onFocusTab: () => {}, onJumpToMessage: () => {},
       onAnswerAsk: () => {}, deleteSend: () => {}, retrySend: () => {}, forkFrom: () => {}, revertTo: () => {} } as unknown as ChatTranscriptRowContext;
-    const view = (visible: boolean) => <MountedChatRows visible={visible} rows={rows} start={0} end={rows.length}
-      identities={rows.map(({ msg }) => ({ id: msg.id, key: msg.id, ordinal: 0 }))} liveToolId={null} buriedTool={buriedTool}
-      daySeparators={empty} originPropsById={empty} reportRowsByRow={empty} reportAfterIndex={empty} outboundReports={[]}
-      askAfterIndex={empty} asks={[]} deliverySends={[]} claimedSendIds={[]} agentActivityKind="working" agentActive selected={none}
-      selecting={false} cursor={null} streamingId={null} latestFailedToolCallId={null} latestStopNoticeId={null} readOnly={false}
-      forkableMessages={none} canRevertTurns={false} rowContext={rowContext} />;
+    const view = (visible: boolean) => (
+      <ChatTurnTailViewProvider view={liveTailView}>
+        <MountedChatRows visible={visible} rows={rows} start={0} end={rows.length}
+          identities={rows.map(({ msg }) => ({ id: msg.id, key: msg.id, ordinal: 0 }))} liveToolId={null}
+          daySeparators={empty} originPropsById={empty} reportRowsByRow={empty} reportAfterIndex={empty} outboundReports={[]}
+          askAfterIndex={empty} asks={[]} deliverySends={[]} claimedSendIds={[]} agentActivityKind="working" agentActive selected={none}
+          selecting={false} cursor={null} streamingId={null} latestFailedToolCallId={null} latestStopNoticeId={null} readOnly={false}
+          forkableMessages={none} canRevertTurns={false} rowContext={rowContext} />
+      </ChatTurnTailViewProvider>
+    );
     const tickers = () => [...ledger.live()].filter(([key]) =>
       key.startsWith("interval @ packages/chat-ui/src/visibleClock")
       || key.startsWith("interval @ src/components/Terminal/ChatLiveTail"))

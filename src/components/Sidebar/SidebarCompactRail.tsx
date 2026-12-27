@@ -13,6 +13,7 @@ import { isFirstRunGeneralTab } from "../AgentPicker/constants";
 import { RemoteTabIcon, useRemoteTabPresentation, type ObservedTabMachine } from "./RemoteTabPresentation";
 import { matchesSidebarMachine, useSidebarMachineFilter } from "./sidebarMachineFilter";
 import { effectiveTeamId } from "./workspaceTeamModel";
+import { t } from "../../i18n";
 import { SidebarSelectedRowContext, useSidebarSelectedRow } from "./sidebarSelectedRow";
 
 export interface CompactRailGroup {
@@ -75,7 +76,7 @@ function RailTab({ tab, observed, status, attention, active, touchMode, hidden, 
     data-background-work={backgroundActive ? "true" : undefined}
     data-touch-mode={touchMode || undefined}
     aria-current={active ? "page" : undefined}
-    aria-label={`Open tab ${title}${machine ? `, ${machine.label}` : ""}${backgroundLabel ? `, Idle, ${backgroundLabel}` : ""}`}
+    aria-label={[t("Open tab {title}", { title }), machine?.label, backgroundLabel ? t("Idle, {label}", { label: backgroundLabel }) : null].filter(Boolean).join(", ")}
     onClick={observed?.cached ? undefined : onActivate}
     onMouseEnter={machine ? undefined : onPeek}
     onMouseLeave={machine ? undefined : onLeave}

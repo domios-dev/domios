@@ -1,4 +1,5 @@
 import type { Tab } from "../../lib/types";
+import { msg, t } from "../../i18n";
 
 export const TAB_TODO_CHANGED_EVENT = "tab-todo-changed";
 export const MAX_AGENT_CHECKLIST_ITEMS = 16;
@@ -31,15 +32,16 @@ export interface TabTodoChanged {
 }
 
 const STATE_LABELS: Record<AgentChecklistState, string> = {
-  open: "Open",
-  in_progress: "In progress",
-  done: "Done",
-  blocked: "Blocked",
-  skipped: "Skipped",
+  open: msg("Open"),
+  in_progress: msg("In progress"),
+  done: msg("Done"),
+  blocked: msg("Blocked"),
+  skipped: msg("Skipped"),
 };
 
 export function checklistStateLabel(state: AgentChecklistState): string {
-  return STATE_LABELS[state];
+  if (state === "open") return t("Open", undefined, "status");
+  return t(STATE_LABELS[state]);
 }
 
 /** Any agent row, whatever its role, carries the disclosure once its tab reports a checklist. */

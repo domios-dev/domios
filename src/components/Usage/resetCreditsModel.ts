@@ -1,6 +1,7 @@
 import type {ResetCredits, ResetCreditOutcome, ResetCredit} from "@codeterm/plugin-sdk";
 import type {ProviderDescriptor} from "../../lib/types";
 import type {RuntimeUsageProjection} from "../../types/usage";
+import { msg, t, tp } from "../../i18n";
 
 export interface ResetResponse {outcome: ResetCreditOutcome; remainingCount?: number|null}
 export interface ResetCreditsTarget {
@@ -111,7 +112,10 @@ export class ResetCreditsModel {
 }
 
 export function resetBalanceLabel(before: number|null, after: number|null): string {
-  return `Resets: ${before ?? "unknown"} before · ${after ?? "unconfirmed"} after`;
+  return t("Resets: {before} before · {after} after", {
+    before: before ?? t("unknown"),
+    after: after ?? t("unconfirmed"),
+  });
 }
 
 export function availableResetCredits(resets: ResetCredits | null | undefined): ResetCredit[] {
@@ -124,7 +128,7 @@ export function availableResetCredits(resets: ResetCredits | null | undefined): 
 }
 
 export function resetCreditLabel(credit: ResetCredit): string {
-  return credit.title || "Session reset";
+  return credit.title || t("Session reset");
 }
 
 export function resetCreditsState(resets: ResetCredits | null | undefined, selectedId: string | null = null) {
@@ -133,13 +137,17 @@ export function resetCreditsState(resets: ResetCredits | null | undefined, selec
 }
 
 export const resetOutcomeLabels: Record<ResetCreditOutcome, string> = {
-  reset: "Reset done", nothingToReset: "Nothing to reset", noCredit: "No credit available", alreadyRedeemed: "Already redeemed",
+  reset: msg("Reset done"), nothingToReset: msg("Nothing to reset"), noCredit: msg("No credit available"), alreadyRedeemed: msg("Already redeemed"),
 };
 
 const tabResets = new Map<string, ResetCreditsModel>();
 
 export function resetCountSummary(count: number): string {
-  return `${count} ${count === 1 ? "reset" : "resets"} available · the provider picks which one is used`;
+  return tp(
+    "{count} reset available · the provider picks which one is used",
+    "{count} resets available · the provider picks which one is used",
+    count,
+  );
 }
 
 export function providerSupportsResetCredits(descriptor: Pick<ProviderDescriptor, "agent_runtime"> | undefined): boolean {

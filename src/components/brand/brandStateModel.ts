@@ -1,3 +1,5 @@
+import { t } from "../../i18n";
+
 export const RECONNECT_GRACE_MS = 10_000;
 export const RECONNECTED_NOTICE_MS = 2_000;
 
@@ -74,7 +76,7 @@ export function brandStateModel(input: {
   if (input.loading) {
     return {
       kind: "loading",
-      label: input.label ?? "Loading",
+      label: input.label ?? t("Loading"),
       ...(input.detail ? { detail: input.detail } : {}),
       animate: input.animate ?? true,
     };

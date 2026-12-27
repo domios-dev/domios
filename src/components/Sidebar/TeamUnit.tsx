@@ -23,6 +23,7 @@ import { groupOptionsByLabel } from "../../lib/optionGroups";
 import { SidebarDisclosure } from "./SidebarDisclosure";
 import { SidebarSectionHeader } from "./SidebarSectionHeader";
 import { mergeGroupAttention, type GroupAttention } from "./tabAttention";
+import { t, tp } from "../../i18n";
 import { AnchoredPopover } from "../shared/AnchoredPopover";
 import { WorkingIndicator } from "../shared/WorkingIndicator";
 import { KebabGlyph } from "../shared/RowMenuButton";
@@ -207,7 +208,7 @@ function TeamMenu({
         tabId: null,
         workspaceId: null,
         actions: [
-          ...(description.raw ? [{ label: "Copy details", run: async () => {
+          ...(description.raw ? [{ label: t("Copy details"), run: async () => {
                 try {
                   await navigator.clipboard.writeText(description.raw);
                 }
@@ -215,7 +216,7 @@ function TeamMenu({
                   return;
                 }
               } }] : []),
-          { label: "Retry", run: () => addMember(role, providerId, model) },
+          { label: t("Retry"), run: () => addMember(role, providerId, model) },
         ] });
     } finally {
       addingMemberRef.current = false;
@@ -273,7 +274,7 @@ function TeamMenu({
                 pendingProviderFocus.current = selectedProvider.id;
                 setSelectedProviderId(null);
               }}>
-                <span className="ct-menu-row__icon"><ChevronLeft size={14} /></span> Back
+                <span className="ct-menu-row__icon"><ChevronLeft size={14} /></span> <span>Back</span>
               </button>
               <div className="ct-menu-caption">Choose model</div>
               {selectedProvider.available_models?.length ? (() => {
@@ -305,7 +306,7 @@ function TeamMenu({
                         <span
                           data-testid={`team-picker-model-${model.id}-usage`}
                           className="ml-auto shrink-0 text-[9px] tabular-nums text-[var(--ct-muted-fg)]"
-                          title={`${usage.messages} messages`}
+                          title={tp("{count} message", "{count} messages", usage.messages)}
                         >
                           {formatModelUsage(usage)}
                         </span>
@@ -350,7 +351,7 @@ function TeamMenu({
           ) : providerRole ? (
             <>
               <button type="button" role="menuitem" className="ct-menu-row ct-menu-back" onClick={() => setProviderRole(null)}>
-                <span className="ct-menu-row__icon"><ChevronLeft size={14} /></span> Back
+                <span className="ct-menu-row__icon"><ChevronLeft size={14} /></span> <span>Back</span>
               </button>
               <div className="ct-menu-caption">Choose agent</div>
               {providersLoading ? <div data-testid="team-picker-loading" role="status">Loading available harnesses…</div> : null}
@@ -380,7 +381,7 @@ function TeamMenu({
             </>
           ) : (
             <>
-              {onOpenPlan && <button className="ct-menu-row" type="button" role="menuitem" onClick={() => run(onOpenPlan)}><span className="ct-menu-row__icon"><ClipboardList size={14} /></span> Open Plan</button>}
+              {onOpenPlan && <button className="ct-menu-row" type="button" role="menuitem" onClick={() => run(onOpenPlan)}><span className="ct-menu-row__icon"><ClipboardList size={14} /></span> <span>Open Plan</span></button>}
               {(onRename || renameDisabledReason) && (
                 <button
                   className="ct-menu-row"
@@ -400,10 +401,12 @@ function TeamMenu({
                   </span>
                 </button>
               )}
-              {canSaveTemplate && teamName && <button className="ct-menu-row" type="button" role="menuitem" onClick={() => run(() => setSavingTemplate(true))}><span className="ct-menu-row__icon"><PackagePlus size={14} /></span> Save as template…</button>}
+              {canSaveTemplate && teamName && <button className="ct-menu-row" type="button" role="menuitem" onClick={() => run(() => setSavingTemplate(true))}><span className="ct-menu-row__icon"><PackagePlus size={14} /></span> <span>Save as template…</span></button>}
               {onAddMember && (addableRoles ?? (["orchestrator", "planner", "worker"] as const)).map((role) => (
                 <button className="ct-menu-row" type="button" role="menuitem" aria-haspopup="menu" key={role} onClick={() => setProviderRole(role)}>
-                  <span className="ct-menu-row__icon"><UserPlus size={14} /></span> Add {role} <ChevronRight size={14} className="ct-menu-row__chevron ml-auto" />
+                  <span className="ct-menu-row__icon"><UserPlus size={14} /></span>{" "}
+                  <span>{role === "orchestrator" ? t("Add orchestrator") : role === "planner" ? t("Add planner") : role === "cartographer" ? t("Add cartographer") : t("Add worker")}</span>{" "}
+                  <ChevronRight size={14} className="ct-menu-row__chevron ml-auto" />
                 </button>
               ))}
               {(onCloseTeam || closeTeamDisabledReason) && <>
@@ -433,8 +436,8 @@ function TeamMenu({
       </AnchoredPopover>
       {canSaveTemplate && savingTemplate && teamName && <SaveTemplateDialog teamId={teamId} teamName={teamName} onClose={() => setSavingTemplate(false)}
         onSaved={(saved) => actions && createNoticePublisher(actions)({ kind: "toast", id: `team-template-saved-${teamId}`,
-          title: `Saved ${templateTitle(saved)} to My templates`, severity: "Info", tabId: null, workspaceId: null,
-          actions: [{ label: "Export…", run: () => setExportingTemplate(saved) }] })} />}
+          title: t("Saved {templateTitle} to My templates", { templateTitle: templateTitle(saved) }), severity: "Info", tabId: null, workspaceId: null,
+          actions: [{ label: t("Export…"), run: () => setExportingTemplate(saved) }] })} />}
       {exportingTemplate && <TemplateExportDialog summary={exportingTemplate} onClose={() => setExportingTemplate(null)} />}
     </div>
   );
@@ -543,7 +546,8 @@ export function TeamUnit({
   const [cronsExpanded, setCronsExpanded] = useState(initialDisclosure.cronsExpanded);
   const [menuDismissed, setMenuDismissed] = useState(false);
   const [editing, setEditing] = useState(false);
-  const [name, setName] = useState(team.name?.trim() || "Team");
+  const defaultTeamTitle = t("Team");
+  const [name, setName] = useState(team.name?.trim() || defaultTeamTitle);
   const [renameError, setRenameError] = useState<string | null>(null);
   const [renaming, setRenaming] = useState(false);
   const teamTabCount = managerCount + workerCount + agentCount + terminalCount;
@@ -551,8 +555,8 @@ export function TeamUnit({
     : mergeGroupAttention([attention.managers, attention.workers, attention.agents, attention.utilities]);
   const hiddenSleepingAttention = sleepingWorkersExpanded ? null : attention.sleepingWorkers ?? null;
   const displayTitle = team.remote_peer_id
-    ? remoteTeamName(team.id, team.name, plan?.title, workspaceName) ?? "Remote workspace"
-    : plan?.title.trim() || team.name?.trim() || "Team";
+    ? remoteTeamName(team.id, team.name, plan?.title, workspaceName) ?? t("Remote workspace")
+    : plan?.title.trim() || team.name?.trim() || defaultTeamTitle;
   const machine = useTeamMachine(team.remote_peer_id, team.remote_peer_name);
   const machineId = useId();
   const planStatus = useMemo(
@@ -562,7 +566,7 @@ export function TeamUnit({
   const buckets = planStatus.state === "unavailable" ? EMPTY_BUCKETS : planStatus.buckets;
   const planMotion = useTeamPlanMotion(buckets, planStatus.state === "verified");
 
-  useEffect(() => setName(team.name?.trim() || "Team"), [team.name]);
+  useEffect(() => setName(team.name?.trim() || defaultTeamTitle), [team.name, defaultTeamTitle]);
 
   const headerRef = useRef<HTMLDivElement>(null);
   const appDrop = useAppScopeDrop(
@@ -634,8 +638,8 @@ export function TeamUnit({
 
   const commitRename = async () => {
     const trimmed = name.trim();
-    if (!trimmed || trimmed === displayTitle || !onRenameTeam) {
-      setName(team.name?.trim() || "Team");
+    if (!trimmed || trimmed === displayTitle || (!team.name?.trim() && trimmed === defaultTeamTitle) || !onRenameTeam) {
+      setName(team.name?.trim() || defaultTeamTitle);
       setEditing(false);
       return;
     }
@@ -645,7 +649,7 @@ export function TeamUnit({
       await onRenameTeam(team.id, trimmed);
       setEditing(false);
     } catch (error) {
-      setRenameError(refusalText(error, "Could not rename team."));
+      setRenameError(refusalText(error, t("Could not rename team.")));
     } finally {
       setRenaming(false);
     }
@@ -667,7 +671,7 @@ export function TeamUnit({
               event.currentTarget.blur();
             }
             if (event.key === "Escape") {
-              setName(team.name?.trim() || "Team");
+              setName(team.name?.trim() || defaultTeamTitle);
               setEditing(false);
             }
           }}
@@ -677,11 +681,11 @@ export function TeamUnit({
           <span data-testid="team-name" className={`sidebar-team-name ${lockedDimClass(lock)}`.trim()}>{displayTitle}</span>
           {machine.identity && <TeamMachinePill id={machineId} {...machine} />}
           <LockBadge view={lock} />
-          {closing && <span role="status" aria-label={`Closing ${displayTitle}`} aria-busy="true">Closing…</span>}
+          {closing && <span role="status" aria-label={t("Closing {displayTitle}", { displayTitle })} aria-busy="true">Closing…</span>}
           <WorkingIndicator
             active={workingWorkerCount > 0}
             role="status"
-            label={`${displayTitle} has working members`}
+            label={t("{displayTitle} has working members", { displayTitle })}
             testId="team-working-indicator"
             className="sidebar-team-working-indicator"
           />
@@ -697,10 +701,12 @@ export function TeamUnit({
           className="sidebar-team-readout sidebar-team-readout-unavailable"
         >
           {planStatus.totalTasks !== null && planStatus.totalTasks > 0
-            ? `${planStatus.totalTasks} ${planStatus.totalTasks === 1 ? "task" : "tasks"} · ${planStatus.loading ? "loading counts…" : "counts unavailable"}`
+            ? (planStatus.loading
+              ? tp("{count} task · loading counts…", "{count} tasks · loading counts…", planStatus.totalTasks)
+              : tp("{count} task · counts unavailable", "{count} tasks · counts unavailable", planStatus.totalTasks))
             : planStatus.loading
-              ? "Loading plan…"
-              : "Plan counts unavailable"}
+              ? t("Loading plan…")
+              : t("Plan counts unavailable")}
         </span>
       ) : (
         <TeamStatusTally
@@ -723,19 +729,21 @@ export function TeamUnit({
   const sleepingSection = (
                     <div
                       role="group"
-                      aria-label={`${displayTitle} sleeping workers`}
+                      aria-label={t("{displayTitle} sleeping workers", { displayTitle })}
                       data-testid="sleeping-workers-section"
                       className="sidebar-team-sleeping-workers"
                     >
                       <SidebarDisclosure
                         data-testid="sleeping-workers-collapse-toggle"
                         expanded={sleepingWorkersExpanded}
-                        aria-label={`Sleeping (${sleepingWorkerCount})${hiddenSleepingAttention ? `, ${hiddenSleepingAttention.count} needs attention` : ""}`}
+                        aria-label={hiddenSleepingAttention
+                          ? t("Sleeping ({count}), {attention} needs attention", { count: sleepingWorkerCount, attention: hiddenSleepingAttention.count })
+                          : t("Sleeping ({count})", { count: sleepingWorkerCount })}
                         className="sidebar-team-workers-toggle sidebar-team-sleeping-toggle"
                         onClick={toggleSleepingWorkersExpanded}
                       >
                         <Moon size={11} strokeWidth={1.7} aria-hidden="true" className="shrink-0 opacity-75" />
-                        <span>{`Sleeping (${sleepingWorkerCount})`}</span>
+                        <span>{t("Sleeping ({count})", { count: sleepingWorkerCount })}</span>
                         {hiddenSleepingAttention && (
                           <span
                             data-testid="sleeping-workers-attention-mark"
@@ -767,7 +775,7 @@ export function TeamUnit({
           data-testid="team-card-activation"
           data-team-card-hit-target="team-card-activation"
           className="sidebar-team-card-activation"
-          aria-label={`Open ${displayTitle}`}
+          aria-label={t("Open {displayTitle}", { displayTitle })}
           aria-describedby={machine.identity ? machineId : undefined}
           onClick={() => onOpenEffort({ teamId: team.id, managerTabId: null, planId: plan.id })}
         />
@@ -794,7 +802,7 @@ export function TeamUnit({
               type="button"
               className="sidebar-team-status-trigger"
               disabled={!openEffort}
-              aria-label={`Open task status for ${displayTitle}`}
+              aria-label={t("Open task status for {displayTitle}", { displayTitle })}
               onClick={() => onOpenEffort({ teamId: team.id, managerTabId: null, planId: plan?.id })}
             >
               <SegmentedDonut
@@ -820,7 +828,7 @@ export function TeamUnit({
               type="button"
               data-testid="team-board-action"
               className="sidebar-team-board-action"
-              aria-label={`Open the board for ${displayTitle}`}
+              aria-label={t("Open the board for {title}", { title: displayTitle })}
               title="Open board"
               onClick={() => onOpenEffort({ teamId: team.id, managerTabId: null, planId: plan?.id, jump: { view: "board" } })}
             >
@@ -857,7 +865,7 @@ export function TeamUnit({
           {managerCount > 0 && (
             <div
               role="group"
-              aria-label={`${displayTitle} managers`}
+              aria-label={t("{displayTitle} managers", { displayTitle })}
               data-testid="managers-section"
               className="sidebar-team-section"
             >
@@ -867,14 +875,14 @@ export function TeamUnit({
           )}
           {/* Only sleeping workers: no WORKERS header around them, just the quiet Sleeping row. */}
           {workerCount > 0 && workerCount <= sleepingWorkerCount && (
-            <div role="group" aria-label={`${displayTitle} workers`} data-testid="workers-section" className="sidebar-team-section sidebar-team-section--sleeping-only">
+            <div role="group" aria-label={t("{displayTitle} workers", { displayTitle })} data-testid="workers-section" className="sidebar-team-section sidebar-team-section--sleeping-only">
               {sleepingSection}
             </div>
           )}
           {workerCount > sleepingWorkerCount && (
             <div
               role="group"
-              aria-label={`${displayTitle} workers`}
+              aria-label={t("{displayTitle} workers", { displayTitle })}
               data-testid="workers-section"
               className="sidebar-team-section"
             >
@@ -886,13 +894,13 @@ export function TeamUnit({
                 </div>
               ) : closing ? (
                 <div data-testid="workers-collapse-summary" className="sidebar-team-workers-summary">
-                  {closing && <span role="status" aria-label={`Closing ${displayTitle}`} aria-busy="true">Closing…</span>}
+                  {closing && <span role="status" aria-label={t("Closing {displayTitle}", { displayTitle })} aria-busy="true">Closing…</span>}
                 </div>
               ) : null}
             </div>
           )}
           {agentCount > 0 && (
-            <div role="group" aria-label={`${displayTitle} agents`} className="sidebar-team-section">
+            <div role="group" aria-label={t("{displayTitle} agents", { displayTitle })} className="sidebar-team-section">
               <SidebarSectionHeader kind="agents" count={agentCount} working={workingAgentCount} expanded={agentsExpanded} attention={attention.agents} onClick={() => { const next = !agentsExpanded; setAgentsExpanded(next); persistTeamDisclosureState(team.id, { agentsExpanded: next }); }} />
               {agentsExpanded && <div className="sidebar-team-member-list">{agents}</div>}
             </div>
@@ -900,11 +908,11 @@ export function TeamUnit({
           {/* A team's utilities and jobs fold into the same row of small icon tiles as the General agent's; each
               opens its rows in place. */}
           {(terminalCount > 0 || cronCount > 0 || jobsUnavailable) && (
-            <div className="sidebar-general-tiles sidebar-team-tiles" role="group" aria-label={`${displayTitle} utilities and jobs`}>
+            <div className="sidebar-general-tiles sidebar-team-tiles" role="group" aria-label={t("{displayTitle} utilities and jobs", { displayTitle })}>
               {terminalCount > 0 && (
                 <button type="button" data-testid="terminals-collapse-toggle" className="sidebar-general-tile"
                   aria-expanded={terminalsExpanded} data-working={workingTerminalCount > 0 || undefined}
-                  title={`Utilities: ${terminalCount}`} aria-label={`Utilities, ${terminalCount}`} onClick={toggleTerminalsExpanded}>
+                  title={t("Utilities: {terminalCount}", { terminalCount })} aria-label={t("Utilities, {count}", { count: terminalCount })} onClick={toggleTerminalsExpanded}>
                   <SquareTerminal size={12} aria-hidden="true" /><span className="sidebar-general-tile__count">{terminalCount}</span>
                   {attention.utilities && <span className="tab-attention-mark" data-kind={attention.utilities.level} aria-hidden />}
                 </button>
@@ -912,19 +920,19 @@ export function TeamUnit({
               {(cronCount > 0 || jobsUnavailable) && (
                 <button type="button" data-testid="crons-collapse-toggle" className="sidebar-general-tile"
                   aria-expanded={cronsExpanded} data-working={workingCronCount > 0 || undefined}
-                  title={`Jobs: ${cronCount}`} aria-label={`Jobs, ${cronCount}`} onClick={toggleCronsExpanded}>
+                  title={t("Jobs: {cronCount}", { cronCount })} aria-label={t("Jobs, {count}", { count: cronCount })} onClick={toggleCronsExpanded}>
                   <Clock3 size={12} aria-hidden="true" /><span className="sidebar-general-tile__count">{cronCount}</span>
                 </button>
               )}
             </div>
           )}
           {terminalCount > 0 && (
-            <div role="group" aria-label={`${displayTitle} utility shells`} data-testid="terminals-section" className="sidebar-team-section" hidden={!terminalsExpanded}>
+            <div role="group" aria-label={t("{displayTitle} utility shells", { displayTitle })} data-testid="terminals-section" className="sidebar-team-section" hidden={!terminalsExpanded}>
               {terminalsExpanded && <div className="sidebar-team-member-list">{terminals}</div>}
             </div>
           )}
           {(cronCount > 0 || jobsUnavailable) && (
-            <div role="group" aria-label={`${displayTitle} jobs`} data-testid="crons-section" className="sidebar-team-section" hidden={!cronsExpanded}>
+            <div role="group" aria-label={t("{title} jobs", { title: displayTitle })} data-testid="crons-section" className="sidebar-team-section" hidden={!cronsExpanded}>
               {cronsExpanded && <div className="sidebar-team-member-list">{crons}</div>}
             </div>
           )}
@@ -935,8 +943,15 @@ export function TeamUnit({
         data-testid="team-collapse-toggle"
         className="sidebar-team-disclosure-bar"
         aria-label={expanded
-          ? "Hide Team tabs"
-          : `Show Team tabs, ${teamTabCount} ${teamTabCount === 1 ? "tab" : "tabs"}${teamAttention ? `, ${teamAttention.count} needs attention` : ""}`}
+          ? t("Hide Team tabs")
+          : teamAttention
+            ? tp(
+              "Show Team tabs, {count} tab, {attention} needs attention",
+              "Show Team tabs, {count} tabs, {attention} needs attention",
+              teamTabCount,
+              { count: teamTabCount, attention: teamAttention.count },
+            )
+            : tp("Show Team tabs, {count} tab", "Show Team tabs, {count} tabs", teamTabCount, { count: teamTabCount })}
         aria-expanded={expanded}
         onClick={toggleExpanded}
       >
@@ -945,7 +960,7 @@ export function TeamUnit({
           <path d="M1 4 L13 4 L25 4" />
         </svg>
         <span className="sidebar-team-disclosure-label" aria-hidden="true">
-          {expanded ? "Hide" : "Show"}
+          {expanded ? t("Hide") : t("Show")}
         </span>
       </button>
     </section>

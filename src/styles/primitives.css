@@ -76,7 +76,9 @@
   --seg-inset: 3px;
   box-sizing: border-box;
   position: relative;
-  display: inline-flex;
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
   overflow: hidden;
   padding: var(--seg-inset);
   border: 1px solid var(--ct-border);
@@ -88,6 +90,7 @@
 .ct-liquid-segmented--icon-only {
   --seg-inset: 1px;
   --seg-cell: calc(var(--seg-height, 24px) - 2px - var(--seg-inset) * 2);
+  grid-auto-columns: var(--seg-cell);
   width: calc(var(--seg-count) * var(--seg-cell) + 2px + var(--seg-inset) * 2);
   flex-shrink: 0;
 }
@@ -112,7 +115,6 @@
   z-index: 1;
   display: flex;
   min-width: 0;
-  flex: 1 0 0;
   align-items: center;
   justify-content: center;
   gap: 0.375rem;
@@ -129,7 +131,6 @@
 .ct-liquid-segmented--icon-only .ct-liquid-segmented__option {
   width: var(--seg-cell);
   min-width: var(--seg-cell);
-  flex: 1 0 var(--seg-cell);
   padding: 0;
 }
 .ct-liquid-segmented__option[aria-selected="true"] {

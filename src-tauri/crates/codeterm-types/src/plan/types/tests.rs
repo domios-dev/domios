@@ -322,6 +322,7 @@ fn review_evidence_and_policy_roundtrip() {
         milestones: vec![],
         execution_attempts: vec![],
         pause_reason: None,
+        waiting_for_orchestrator_since: None,
         interruption: Default::default(),
         attachments: vec![],
     };

@@ -16,6 +16,7 @@ import { pluginViewSurface, surfaceDisplayLabel } from "../../lib/surfaceTab";
 import type { ApiConfig, SurfaceTabBacking, Tab } from "../../lib/types";
 import { useTabProvider } from "../../lib/useTabProvider";
 import { daemonAuthToken, daemonHttpBase, relayTarget } from "../../lib/webApi";
+import { t } from "../../i18n";
 
 export type SurfaceTransportFactory = (options: HttpSseSurfaceTransportOptions) => SurfaceStreamTransport;
 
@@ -71,7 +72,7 @@ function SurfaceActorTag({ surfaceTabId }: { surfaceTabId: string }) {
   const actor = useSurfaceActor(surfaceTabId);
   if (!actor) return null;
   return (
-    <span data-testid="surface-actor" title={`${actor} is using this surface`} className="min-w-0 shrink truncate text-[var(--ct-muted-fg)]">
+    <span data-testid="surface-actor" title={t("{actor} is using this surface", { actor })} className="min-w-0 shrink truncate text-[var(--ct-muted-fg)]">
       · {actor}
     </span>
   );
@@ -80,9 +81,13 @@ function SurfaceActorTag({ surfaceTabId }: { surfaceTabId: string }) {
 function SurfaceUnavailable({ title, error, onRetry }: { title: string; error?: string; onRetry?: () => void }) {
   return (
     <div role="status" data-testid="surface-unavailable" className="flex h-full flex-col items-center justify-center gap-2 p-4 text-center text-sm text-[var(--ct-muted-fg)]">
-      <p>{error ? `${title}: could not reach the surface registry` : `${title}: no surface is registered`}</p>
+      <p>
+        {error
+          ? t("{title}: could not reach the surface registry", { title })
+          : t("{title}: no surface is registered", { title })}
+      </p>
       {onRetry && <button type="button" onClick={onRetry}>Retry surface lookup</button>}
-      {error && <InlineErrorNotice error={error} operation="looking up this surface" />}
+      {error && <InlineErrorNotice error={error} operation={t("looking up this surface")} />}
     </div>
   );
 }
@@ -111,7 +116,7 @@ function OwnerChip({ ownerName, ownerTab, onFocusOwner }: { ownerName: string; o
       type="button"
       data-testid="surface-owner-chip"
       onClick={onFocusOwner}
-      aria-label={`Open owner tab ${ownerName}`}
+      aria-label={t("Open owner tab {owner}", { owner: ownerName })}
       className="ct-surface-owner-chip ct-surface-owner-chip--link"
     >
       {content}
@@ -133,7 +138,7 @@ export function SurfaceTabView({
 }: SurfaceTabViewProps) {
   const label = surfaceDisplayLabel(tab.title, backing, ownerName);
   const plan = surfaceRenderPlan(decl, isVisible);
-  const streamOwner = ownerName?.trim() || (tab.parent_tab_id == null ? "User" : null);
+  const streamOwner = ownerName?.trim() || (tab.parent_tab_id == null ? t("User") : null);
   const headerOwner = plan.kind === "stream" ? streamOwner : ownerName;
   const SurfaceGlyph = surfaceIconComponent(decl.status === "ready" ? decl.declared : null, { pluginId: backing.plugin_id, surfaceId: backing.surface_id });
   return (
@@ -173,7 +178,7 @@ export function SurfaceTabView({
         ))}
         {plan.kind === "unavailable" && <SurfaceUnavailable title={tab.title || backing.surface_id} error={plan.error} onRetry={onRetry} />}
         {plan.kind === "unsupported" && (
-          <InlineErrorNotice error={plan.message} operation="opening this surface" blocking />
+          <InlineErrorNotice error={plan.message} operation={t("opening this surface")} blocking />
         )}
       </div>
     </section>

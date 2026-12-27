@@ -66,6 +66,7 @@ function openPeerLink(
   publish: Listener,
   transport: () => TransportClient,
   options: PeerEventRailOptions = {},
+  onStreamClosed?: () => void,
 ) {
   const recovery = createRemoteChannelRecovery<Cursor>({
     channel: "control",
@@ -89,17 +90,26 @@ function openPeerLink(
     retryTimer = scheduler.schedule(() => {
       retryTimer = null;
       if (closed || !recovery.isAwaitingSignal()) return;
+      const remaining = backoff.remainingMs();
+      if (remaining > 0) {
+        scheduleRetry(remaining, shouldRefresh);
+        return;
+      }
       if (shouldRefresh && options.refreshCredentials && !refreshInFlight) {
         refreshInFlight = true;
         void Promise.resolve(options.refreshCredentials(peerId))
           .catch(() => {})
           .finally(() => {
             refreshInFlight = false;
-            if (!closed && recovery.isAwaitingSignal() && !backoff.isBlocked()) connect();
+            if (!closed && recovery.isAwaitingSignal()) {
+              const postRemaining = backoff.remainingMs();
+              if (postRemaining > 0) scheduleRetry(postRemaining, false);
+              else connect();
+            }
           });
         return;
       }
-      if (!backoff.isBlocked()) connect();
+      connect();
     }, Math.max(0, delayMs));
   };
 
@@ -319,12 +329,14 @@ function openPeerLink(
         if (!recovery.isCurrent(generation) || active.signal.aborted) return;
         const reason = end.reason === "http" ? streamResponseFailureReason(end.status ?? 500)
           : end.reason === "eof" ? "eof" : "error";
-        if (admitted || !replaying) publish({ type: "invalidate" });
         const decision = recovery.handleStreamEnd(generation, reason);
         if (decision === "reconnect") {
+          onStreamClosed?.();
           connect();
           return;
         }
+        if (admitted || !replaying) publish({ type: "invalidate" });
+        else onStreamClosed?.();
         if (decision === "wait" && isBackoffStreamEnd(end)) {
           const step = backoff.recordRefusal(end.retryAfterMs);
           scheduleRetry(step.delayMs, step.shouldRefresh);
@@ -375,7 +387,7 @@ export function createPeerEventRail(transport = baseDaemonTransport, options: Pe
           }
           for (const receive of listeners) receive(event);
           for (const receive of observers.get(peerId) ?? []) receive(event);
-        }, transport, options);
+        }, transport, options, () => { streamIds.delete(peerId); });
         current = { link, listeners, stream };
         links.set(peerId, current);
         stream.connect();

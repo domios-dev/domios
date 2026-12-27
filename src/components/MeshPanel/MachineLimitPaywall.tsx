@@ -8,6 +8,7 @@ import type { MyMachines } from "./useMyMachines";
 import { failureMessage } from "./accountMachines";
 import { usePurchasesEnabled } from "../billing/purchaseSwitch";
 import { CommunityKeysNotice } from "../shared/CommunityLinks";
+import { t, tp } from "../../i18n";
 
 export function MachineLimitPaywall({ machines }: { machines: MyMachines }) {
   const [managing, setManaging] = useState(false);
@@ -22,7 +23,9 @@ export function MachineLimitPaywall({ machines }: { machines: MyMachines }) {
     <div className="flex items-start gap-2">
       <LockBadge view={meshMachineLockedView({ status: "over_limit" })} />
       <p role="status" className={`m-0 ${UI_TEXT.meta}`}>
-        Your {limit === 2 ? "Free " : ""}plan includes {limit} machines. This one is not in your mesh yet.
+        {limit === 2
+          ? tp("Your Free plan includes {count} machine. This one is not in your mesh yet.", "Your Free plan includes {count} machines. This one is not in your mesh yet.", limit)
+          : tp("Your plan includes {count} machine. This one is not in your mesh yet.", "Your plan includes {count} machines. This one is not in your mesh yet.", limit)}
       </p>
     </div>
     {!purchases && <CommunityKeysNotice compact />}
@@ -31,7 +34,7 @@ export function MachineLimitPaywall({ machines }: { machines: MyMachines }) {
       <button type="button" onClick={() => setManaging(!managing)} aria-expanded={managing} className={`${UI_BUTTON.ghost} ${UI_BUTTON.compact}`}>Manage machines</button>
       {canJoin && <button type="button" onClick={() => void machines.retryEnrollment()} disabled={busy !== null} aria-busy={busy === "enrollment"} className={`${UI_BUTTON.accent} ${UI_BUTTON.compact}`}>Join mesh</button>}
     </div>
-    {failure && <InlineErrorNotice description={{ title: "The machine action could not be completed", cause: failureMessage(failure), raw: JSON.stringify(failure), actions: [] }} />}
+    {failure && <InlineErrorNotice description={{ title: t("The machine action could not be completed"), cause: failureMessage(failure), raw: JSON.stringify(failure), actions: [] }} />}
     {managing && <MachineManagement machines={machines} />}
   </div>;
 }

@@ -39,12 +39,14 @@ export async function createCanvasPlan({
   const tabId = workspaceTarget?.managerTabId;
   if (!teamId || !tabId) throw new Error("Plan creation requires a Team manager context");
   const created = await createPlan(api, {
+    // i18n-ignore: stored default plan title sent to daemon
     title: "New plan",
     project_path: projectPath ?? undefined,
     owner: tabId
       ? {
         tab_id: tabId,
         session_id: null,
+        // i18n-ignore: stored default owner tab title sent to daemon
         title: "Team Manager",
       }
       : undefined,

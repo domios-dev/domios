@@ -1,4 +1,5 @@
 import type { AnalyticsGroupBy, AnalyticsModelKey, AnalyticsQuery } from "@codeterm/plugin-sdk";
+import { msg } from "@codeterm/chat-core";
 import type { LocalRange } from "./range";
 
 export interface FilterState {
@@ -24,21 +25,21 @@ export const NO_FILTERS: FilterState = {
 
 /** Stable Overview Role chips; empty selection = all roles. */
 export const ROLE_FILTER_OPTIONS: Array<{ value: string | null; label: string }> = [
-  { value: "general_agent", label: "Main" },
-  { value: "orchestrator", label: "Orchestrator" },
-  { value: "planner", label: "Planner" },
-  { value: "worker", label: "Worker" },
-  { value: "curator", label: "Curator" },
-  { value: null, label: "No role" },
+  { value: "general_agent", label: msg("Main") },
+  { value: "orchestrator", label: msg("Orchestrator") },
+  { value: "planner", label: msg("Planner") },
+  { value: "worker", label: msg("Worker") },
+  { value: "curator", label: msg("Curator") },
+  { value: null, label: msg("No role") },
 ];
 
 export const GROUP_BY_OPTIONS: Array<{ value: AnalyticsGroupBy; label: string }> = [
-  { value: "provider_model", label: "Model" },
-  { value: "role", label: "Role" },
-  { value: "workspace", label: "Workspace" },
-  { value: "team", label: "Team" },
-  { value: "plan", label: "Plan" },
-  { value: "task_kind", label: "Task kind" },
+  { value: "provider_model", label: msg("Model") },
+  { value: "role", label: msg("Role") },
+  { value: "workspace", label: msg("Workspace") },
+  { value: "team", label: msg("Team") },
+  { value: "plan", label: msg("Plan") },
+  { value: "task_kind", label: msg("Task kind") },
 ];
 
 /** Overview Breakdown default: model tab (provider → model; effort on expand). */

@@ -1,21 +1,32 @@
 import type { CSSProperties } from "react";
 import { History } from "lucide-react";
-import { formatTime, UI_LOCALE } from "../../../lib/formatters";
+import { formatTime } from "../../../lib/formatters";
 import type { CronRunInfo } from "../../../lib/types";
 import { CronCard, formatRunDuration, missedOccurrence, runOutcomeLabel, runTone, Unavailable } from "./parts";
+import { getLocale, t } from "../../../i18n";
 
-const historyTime = new Intl.DateTimeFormat(UI_LOCALE, {
-  month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit",
-});
+let historyTimeLocale: string | null = null;
+let historyTimeFormat: Intl.DateTimeFormat | null = null;
+
+function formatHistoryTime(at: number): string {
+  const locale = getLocale();
+  if (!historyTimeFormat || historyTimeLocale !== locale) {
+    historyTimeLocale = locale;
+    historyTimeFormat = new Intl.DateTimeFormat(locale, {
+      month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit",
+    });
+  }
+  return historyTimeFormat.format(at);
+}
 
 function RunTime({ label, at }: { label: string; at: number }) {
   const iso = new Date(at).toISOString();
-  return <time className="block" dateTime={iso} title={iso}>{label} {historyTime.format(at)}</time>;
+  return <time className="block" dateTime={iso} title={iso}>{label} {formatHistoryTime(at)}</time>;
 }
 
 export function CronRunHistory({ runs, allowed, reason, onOpen, runLabel }: { runs: readonly CronRunInfo[]; allowed: boolean; reason?: string; onOpen: (run: CronRunInfo) => void; runLabel?: string }) {
   const listed = allowed && runs.length > 0;
-  return <CronCard label="Run history" icon={<History size={14} />} bodyless={listed} aside={listed ? <span className="ct-card__meta shrink-0">{runs.length} recent</span> : undefined}>
+  return <CronCard label={t("Run history")} icon={<History size={14} />} bodyless={listed} aside={listed ? <span className="ct-card__meta shrink-0">{t("{count} recent", { count: runs.length })}</span> : undefined}>
     {!allowed ? <Unavailable operation="history" reason={reason} />
       : runs.length === 0 ? <p className="ct-job-note">No runs yet</p>
       : <ol aria-label="Run history" className="ct-rows">{runs.map((run) => {
@@ -25,7 +36,7 @@ export function CronRunHistory({ runs, allowed, reason, onOpen, runLabel }: { ru
         const preview = summary && summary.length > 160 ? `${summary.slice(0, 160).trimEnd()}…` : summary;
         const summaryIsOutcome = Boolean(runLabel && preview && !missed);
         const outcome = summaryIsOutcome ? preview : runOutcomeLabel(run);
-        const late = run.late_by_ms == null ? "" : ` · Late by ${formatRunDuration(run.late_by_ms)}`;
+        const late = run.late_by_ms == null ? "" : ` · ${t("Late by {duration}", { duration: formatRunDuration(run.late_by_ms) })}`;
         const label = `${runLabel ? `${runLabel} · ` : ""}${outcome}${late}`;
         const live = run.status === "Running" || run.status === "AwaitingOwnerPrompt";
         const content = <>
@@ -34,12 +45,12 @@ export function CronRunHistory({ runs, allowed, reason, onOpen, runLabel }: { ru
             <span className="block truncate" title={summaryIsOutcome ? summary : undefined}>{label}</span>
             {preview && !summaryIsOutcome && <span className="block truncate text-[var(--ct-muted-fg)]" title={summary}>{preview}</span>}
             <span className="ct-run-row__time block">
-              {run.scheduled_occurrence_at != null && <RunTime label="Scheduled" at={run.scheduled_occurrence_at} />}
+              {run.scheduled_occurrence_at != null && <RunTime label={t("Scheduled")} at={run.scheduled_occurrence_at} />}
               {run.fired_at == null
-                ? <RunTime label={missed ? "Recorded" : "Started"} at={run.started_at} />
+                ? <RunTime label={missed ? t("Recorded") : t("Started")} at={run.started_at} />
                 : <>
-                    <RunTime label={run.fired_at === run.started_at ? "Fired and admitted" : "Fired"} at={run.fired_at} />
-                    {run.fired_at !== run.started_at && <RunTime label="Admitted" at={run.started_at} />}
+                    <RunTime label={run.fired_at === run.started_at ? t("Fired and admitted") : t("Fired")} at={run.fired_at} />
+                    {run.fired_at !== run.started_at && <RunTime label={t("Admitted")} at={run.started_at} />}
                   </>}
             </span>
           </span>
@@ -47,7 +58,7 @@ export function CronRunHistory({ runs, allowed, reason, onOpen, runLabel }: { ru
         </>;
         return <li key={run.run_id} data-run-status={run.status}>
           {run.session_id
-            ? <button type="button" className="ct-row ct-run-row" aria-label={`View transcript: ${label} run, ${started}`} aria-description={summary || undefined} title="View transcript" onClick={() => onOpen(run)}>{content}</button>
+            ? <button type="button" className="ct-row ct-run-row" aria-label={t("View transcript: {label} run, {started}", { label, started })} aria-description={summary || undefined} title="View transcript" onClick={() => onOpen(run)}>{content}</button>
             : <div className="ct-row ct-run-row">{content}</div>}
         </li>;
       })}</ol>}

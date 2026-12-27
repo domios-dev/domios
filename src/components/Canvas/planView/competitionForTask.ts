@@ -2,6 +2,7 @@ import type { PlanTaskView as Task } from "../planProjection";
 import type { Tab } from "../../../lib/types";
 import type { TaskExecutionAttempt } from "../types";
 import { attemptTabId, attemptTabTitle } from "../taskExecutorHistory";
+import { t } from "../../../i18n";
 
 export interface CompetitionForTaskResult {
   count: number;
@@ -34,7 +35,7 @@ export function liveCompetitionAttemptCount(task: Task): number {
 
 function attemptLabel(attempt: TaskExecutionAttempt, tabs: Record<string, Tab>): string {
   const tabId = attemptTabId(attempt);
-  return attemptTabTitle(attempt) ?? (tabId ? clean(tabs[tabId]?.title) ?? tabId.slice(0, 8) : "unknown");
+  return attemptTabTitle(attempt) ?? (tabId ? clean(tabs[tabId]?.title) ?? tabId.slice(0, 8) : t("unknown"));
 }
 
 export function competitionForTask(

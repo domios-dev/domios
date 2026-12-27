@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from "react";
+import { t } from "@codeterm/chat-core";
 import { Pause, Play, Volume2 } from "lucide-react";
 import { useLocalArtifactTabId } from "../LocalArtifactScope";
 import { mediaCoordinator } from "./mediaCoordinator";
@@ -74,7 +75,7 @@ export function AudioBlock({ src, label, meta, bare = false, onOpen }: AudioBloc
   return (
     <section
       data-testid="chat-ds-audio"
-      aria-label={`Audio: ${title}`}
+      aria-label={t("Audio: {title}", { title })}
       className={`ct-media-card ct-media-audio${bare ? " ct-media-card--bare" : ""}`}
     >
       <audio
@@ -90,14 +91,14 @@ export function AudioBlock({ src, label, meta, bare = false, onOpen }: AudioBloc
         onLoadedMetadata={(event) => setDuration(event.currentTarget.duration || 0)}
         onDurationChange={(event) => setDuration(event.currentTarget.duration || 0)}
         onTimeUpdate={(event) => setCurrentTime(event.currentTarget.currentTime || 0)}
-        onError={() => { if (!lease.renew()) setPlaybackError("Audio playback failed."); }}
+        onError={() => { if (!lease.renew()) setPlaybackError(t("Audio playback failed.")); }}
       />
       <div className="ct-media-audio__body">
         <button
           type="button"
           className="ct-media-audio__play"
           disabled={lease.status !== "ready"}
-          aria-label={playing ? `Pause ${title}` : `Play ${title}`}
+          aria-label={playing ? t("Pause {title}", { title }) : t("Play {title}", { title })}
           aria-pressed={playing}
           onClick={togglePlayback}
         >
@@ -116,7 +117,7 @@ export function AudioBlock({ src, label, meta, bare = false, onOpen }: AudioBloc
           <input
             type="range"
             className="ct-media-audio__scrub"
-            aria-label={`Seek ${title}`}
+            aria-label={t("Seek {title}", { title })}
             min={0}
             max={duration > 0 ? duration : 0}
             step={0.1}

@@ -1,3 +1,4 @@
+import { t } from "@codeterm/chat-core";
 import { ChatCardMenu } from "./ChatCardMenu";
 import type { ChatCardMenuItem } from "./blocks/ChatBlockHost";
 
@@ -33,7 +34,7 @@ export function OverpaintTileActions({
           <button
             type="button"
             className="ct-overpaint-pill__btn ct-overpaint-pill__desktop"
-            aria-label={`Overpaint ${label}`}
+            aria-label={t("Overpaint {name}", { name: label })}
             title="Overpaint"
             onClick={onOverpaint}
           >
@@ -44,7 +45,7 @@ export function OverpaintTileActions({
         </>
       )}
       {menuItems.length > 0 && (
-        <ChatCardMenu label={`Actions for ${label}`} items={menuItems} fallback />
+        <ChatCardMenu label={t("Actions for {label}", { label })} items={menuItems} fallback />
       )}
     </div>
   );

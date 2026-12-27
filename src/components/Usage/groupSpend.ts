@@ -1,5 +1,6 @@
 import type { ModelGroup, ModelGroupUsage } from "../../lib/types";
 import type { UsageSnapshot } from "../../types/usage";
+import { t } from "../../i18n";
 
 /** A known balance can be displayed before the provider reports any spend. */
 export function hasGroupSpend(usage: ModelGroupUsage | null | undefined): usage is ModelGroupUsage {
@@ -9,7 +10,7 @@ export function hasGroupSpend(usage: ModelGroupUsage | null | undefined): usage 
 export function groupBalance(usage: ModelGroupUsage, groups?: ModelGroup[]) {
   if (usage.spend_remaining_cents == null) return null;
   const label = groups?.find(group => group.id === usage.group)?.label ?? usage.group;
-  return { title: `${label} balance`, amount: `$${(usage.spend_remaining_cents / 100).toFixed(2)}` };
+  return { title: t("{label} balance", { label }), amount: `$${(usage.spend_remaining_cents / 100).toFixed(2)}` };
 }
 
 /**

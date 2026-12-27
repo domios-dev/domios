@@ -509,7 +509,7 @@
       "sdkRuntime": {
         "bundleScript": "sdk-host/index.mjs",
         "sdkPackage": "@anthropic-ai/claude-agent-sdk",
-        "sdkVersion": "0.3.346",
+        "sdkVersion": "0.3.347",
         "minHostRuntimeVersion": "18.14.0",
         "executableEnv": "DOMIOS_CLAUDE_EXECUTABLE",
         "requiredCliBinary": "claude",

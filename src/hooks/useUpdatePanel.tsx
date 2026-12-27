@@ -10,6 +10,7 @@ import { useProviderUpdateRows } from "./useProviderUpdateRows";
 import { launchProviderUpdate } from "../lib/providerUpdate";
 import { DEV_BUILD } from "../lib/devBuild";
 import { installNotice } from "../lib/installFailure";
+import { t } from "../i18n";
 
 function savedIntent(): UpdateIntent | null {
   return readUpdateIntent(localStorage.getItem(UPDATE_INTENT_KEY));
@@ -76,7 +77,7 @@ function useUpdatePanelController() {
     && restoredAppIntentInterrupted(intent, hostVersion, {
       observed: app.nativeStatusObserved, phase: app.phase, installing: app.installing,
     }) ? {
-      message: "The previous app update is no longer active. Check again before applying it.",
+      message: t("The previous app update is no longer active. Check again before applying it."),
       details: "A saved app update target remains uninstalled, but the native updater reports idle.",
       channelUnavailable: false,
     } : null;

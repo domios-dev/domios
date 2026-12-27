@@ -61,6 +61,7 @@ import { daemonTransportForPeer } from "../../lib/daemonBootstrap";
 import { createOrchestrationTransport } from "../../lib/transport/orchestration";
 import { remoteWorkspaceManagementPort } from "../Sidebar/remoteWorkspaceManagement";
 import type { OrchestrationPairResult } from "../../lib/types";
+import { t, tp } from "../../i18n";
 
 const EMPTY_DISABLED_PROVIDERS: ReadonlySet<string> = new Set();
 
@@ -116,7 +117,7 @@ export function NewSessionPicker({
   const selectedMachine = machineInventory.choices?.find((machine) => machine.id === machineId);
   const remoteMachineId = machineId === LOCAL_MACHINE_ID ? undefined : machineId;
   const targetRemoteWorkspaceId = remoteMachineId && remoteMachineId === remotePeerId ? remoteWorkspaceId : undefined;
-  const targetMachineName = selectedMachine?.name ?? (remoteMachineId === remotePeerId ? remoteMachineName : undefined) ?? "the selected machine";
+  const targetMachineName = selectedMachine?.name ?? (remoteMachineId === remotePeerId ? remoteMachineName : undefined) ?? t("the selected machine");
   const machineAvailable = !remoteMachineId || (selectedMachine ? selectedMachine.unavailableReason === null : Boolean(remotePeerId));
   const { providers, loading: providersLoading, refetch: refreshProviders } = useAgentProviders(remoteMachineId);
   const { presets, loading: presetsLoading, error: presetsError } = useModelPresets();
@@ -331,7 +332,7 @@ export function NewSessionPicker({
       } catch (e) {
         createNoticePublisher({ upsertToast })({ kind: "toast", tabId: null,
           workspaceId: workspaceId,
-          title: "Install failed to start",
+          title: t("Install failed to start"),
           detail: e instanceof Error ? e.message : String(e),
           severity: "Error" });
       }
@@ -351,7 +352,7 @@ export function NewSessionPicker({
       if (isFreeLimitRefusal(e)) return;
       createNoticePublisher({ upsertToast })({ kind: "toast", tabId: null,
         workspaceId: workspaceId,
-        title: "Session could not start",
+        title: t("Session could not start"),
         detail: accountRefusalDetail(e) ?? (e instanceof Error ? e.message : String(e)),
         severity: "Error" });
     } finally {
@@ -485,8 +486,8 @@ export function NewSessionPicker({
         }
         if (!accepted.outcome) {
           createNoticePublisher({ upsertToast })({ kind: "toast", tabId: null, workspaceId,
-            title: `${accepted.peer_name}'s owner decides on this package there`,
-            detail: "Its managers appear here once the team starts on that machine.",
+            title: t("{peer}'s owner decides on this package there", { peer: accepted.peer_name }),
+            detail: t("Its managers appear here once the team starts on that machine."),
             severity: "Info" });
         }
         onClose();
@@ -594,18 +595,27 @@ export function NewSessionPicker({
   const teamForm = choice.mode === "pair" && !templateStep;
   const chosenTemplate = templates.view.kind === "review" ? templates.view.preview.form.template : templates.chosen?.form.template;
   const teamDescription = chosenTemplate
-    ? [templateTitle(chosenTemplate), chosenTemplate.workers > 0 ? `${chosenTemplate.workers} ${chosenTemplate.workers === 1 ? "worker" : "workers"}` : null].filter(Boolean).join(" · ")
+    ? [
+        templateTitle(chosenTemplate),
+        chosenTemplate.workers > 0
+          ? tp("{count} worker", "{count} workers", chosenTemplate.workers, { count: chosenTemplate.workers })
+          : null,
+      ].filter(Boolean).join(" · ")
     : undefined;
   const blocker = templates.blocker
     ? blockerView(templates.blocker, (id) => visibleProviders.find((provider) => provider.id === id)?.display_name ?? id)
     : null;
   const confirmLabel = choice.mode === "terminal"
-    ? remoteMachineId ? `Open terminal on ${targetMachineName}` : "Open terminal"
+    ? remoteMachineId ? t("Open terminal on {machine}", { machine: targetMachineName }) : t("Open terminal")
     : choice.mode === "pair"
-      ? templates.remotePeer ? `Start Team on ${templates.remotePeer.name}` : remoteMachineId ? `Start team on ${targetMachineName}` : "Start team"
+      ? templates.remotePeer
+        ? t("Start Team on {machine}", { machine: templates.remotePeer.name })
+        : remoteMachineId
+          ? t("Start team on {machine}", { machine: targetMachineName })
+          : t("Start team")
       : remoteMachineId
-        ? `Start agent on ${targetMachineName}`
-        : "Start session";
+        ? t("Start agent on {machine}", { machine: targetMachineName })
+        : t("Start session");
 
   return createPortal(
     <div
@@ -655,7 +665,7 @@ export function NewSessionPicker({
           <div ref={modeContentRef} className={teamForm ? "pb-4" : undefined}>
             <div key={choice.mode} className="picker-mode-panel">
               {choice.mode === "single" && !remoteMachineId && location === "local" && presets.some((preset) => preset.provider === choice.providerId) && <label>
-                Preset<select aria-label="Preset" disabled={presetsLoading} value={choice.preset ?? ""} onChange={(event) => {
+                <span>Preset</span><select aria-label="Preset" disabled={presetsLoading} value={choice.preset ?? ""} onChange={(event) => {
                   const preset = presets.find((preset) => preset.provider === choice.providerId && preset.name === event.target.value);
                   setChoice({ ...choice, preset: preset?.name, modelId: preset?.model ?? choice.modelId,
                     effortId: resolveEffort(visibleProviders.find((provider) => provider.id === choice.providerId), preset?.model ?? choice.modelId, choice.effortId) });
@@ -670,7 +680,7 @@ export function NewSessionPicker({
                 onRefresh={() => { void refreshRemoteProviders(); }} />}
               {choice.mode === "single" ? (
                 <><OrchestrationRoleRow
-                  label="Agent"
+                  label={t("Agent")}
                   harnessDefault
                   modelControls={location === "local" && !selectedProvider?.agent_runtime?.launchProfiles}
                   providers={visibleProviders}
@@ -700,7 +710,7 @@ export function NewSessionPicker({
                   accountSlot={accountProviderId ? spawnAccountSlot(accounts, selectedProvider?.display_name ?? "", busy) : undefined}
                   unavailableModels={accounts.unavailableModels}
                 />
-                {accountProviderId && accounts.error && <InlineErrorNotice error={accounts.error} operation="choosing an account" />}
+                {accountProviderId && accounts.error && <InlineErrorNotice error={accounts.error} operation={t("choosing an account")} />}
                 {singleProfile.details}</>
               ) : choice.mode === "terminal" ? (
                 <TerminalModePanel

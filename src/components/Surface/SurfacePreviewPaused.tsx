@@ -1,7 +1,8 @@
 import { useId, useState } from "react";
 import type { SurfaceNotice } from "./surfaceStreamTransport";
+import { msg, t } from "../../i18n";
 
-export const PREVIEW_PAUSED_TEXT = "Preview paused while the window is hidden";
+export const PREVIEW_PAUSED_TEXT = msg("Preview paused while the window is hidden");
 
 export function SurfacePreviewPaused({ notice }: { notice: SurfaceNotice }) {
   const [open, setOpen] = useState(false);
@@ -9,7 +10,7 @@ export function SurfacePreviewPaused({ notice }: { notice: SurfaceNotice }) {
   const { detail } = notice;
   return (
     <div role="status" data-testid="surface-preview-paused" className="ct-surface-paused">
-      <span className="ct-surface-paused__text">{PREVIEW_PAUSED_TEXT}</span>
+      <span className="ct-surface-paused__text">{t(PREVIEW_PAUSED_TEXT)}</span>
       {detail && (
         <>
           <button

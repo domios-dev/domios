@@ -1,4 +1,5 @@
 import { InlineErrorNotice } from "../shared/ErrorNotice";
+import { t } from "../../i18n";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { invoke, listen } from "../../lib/bridge";
 import { KeyRound, LogIn, FlaskConical, Settings2, Clock, RefreshCw } from "lucide-react";
@@ -52,15 +53,10 @@ export function SecretsTab(props: {
       <div className="flex flex-col gap-5" data-testid="settings-secrets-tab">
         <SettingsCard
           icon={<KeyRound size={16} />}
-          title="Secret store"
-          description={
-            <>
-              Pluggable backend for the <code className="font-mono">codeterm mem secret</code> command family.
-              Secrets do not cross the mesh — only the local machine's vault is reachable.
-            </>
-          }
+          title={t("Secret store")}
+          description={t("Pluggable backend for the codeterm mem secret command family. Secrets do not cross the mesh — only the local machine's vault is reachable.")}
         >
-          <RemoteLocalOnlyNotice machineName={remoteTarget.name} subject="The secret store" />
+          <RemoteLocalOnlyNotice machineName={remoteTarget.name} subject={t("The secret store")} />
         </SettingsCard>
       </div>
     );
@@ -185,7 +181,7 @@ function LocalSecretsTab({
         );
         if (!r.ok) {
           const d = await r.json().catch(() => ({}));
-          setError(d?.error?.message || `Could not update agent access (HTTP ${r.status})`);
+          setError(d?.error?.message || t("Could not update agent access (HTTP {status})", { status: r.status }));
           return;
         }
         const d = await r.json();
@@ -319,7 +315,7 @@ function LocalSecretsTab({
         });
         if (!r.ok) {
           const d = await r.json().catch(() => ({}));
-          setError(d?.error?.message || `switch failed (HTTP ${r.status})`);
+          setError(d?.error?.message || t("switch failed (HTTP {status})", { status: r.status }));
           return;
         }
         const d = await r.json();
@@ -341,7 +337,7 @@ function LocalSecretsTab({
     setError(null);
     const url = serverUrlInput.trim();
     if (!/^https?:\/\/[^\s/$.?#].[^\s]*$/i.test(url)) {
-      setError("Server URL must start with http:// or https://");
+      setError(t("Server URL must start with http:// or https://"));
       return;
     }
     patchSecrets({
@@ -355,7 +351,7 @@ function LocalSecretsTab({
       });
       if (!r.ok) {
         const d = await r.json().catch(() => ({}));
-        setError(d?.error?.message || `apply failed (HTTP ${r.status})`);
+        setError(d?.error?.message || t("apply failed (HTTP {status})", { status: r.status }));
         return;
       }
       const d = await r.json();
@@ -403,7 +399,7 @@ function LocalSecretsTab({
         });
         if (!r.ok) {
           const d = await r.json().catch(() => ({}));
-          setError(d?.error?.message || `unlock failed (HTTP ${r.status})`);
+          setError(d?.error?.message || t("unlock failed (HTTP {status})", { status: r.status }));
           return;
         }
         // Wipe form state — password lifetime ends here.
@@ -444,7 +440,7 @@ function LocalSecretsTab({
         });
         if (!r.ok) {
           const d = await r.json().catch(() => ({}));
-          setError(d?.error?.message || `unlock failed (HTTP ${r.status})`);
+          setError(d?.error?.message || t("unlock failed (HTTP {status})", { status: r.status }));
           return;
         }
         setMasterPassword("");
@@ -458,7 +454,7 @@ function LocalSecretsTab({
   );
 
   const logout = useCallback(async () => {
-    if (!confirm("Sign out? This deletes the saved master password and session token.")) return;
+    if (!confirm(t("Sign out? This deletes the saved master password and session token."))) return;
     setError(null);
     await localFetch(`/api/secrets/logout`, { method: "POST", headers: jsonHeaders, body: "{}" });
     await refreshStatus();
@@ -474,7 +470,7 @@ function LocalSecretsTab({
   const statusBadge = useMemo(() => {
     if (!status) return null;
     if (fallbackActive) {
-      return <SettingsPill tone="amber">{activeBackend} active (fallback)</SettingsPill>;
+      return <SettingsPill tone="amber">{t("{backend} active (fallback)", { backend: activeBackend })}</SettingsPill>;
     }
     const s = status.status;
     if (s.status === "unavailable") return <SettingsPill tone="red">unavailable</SettingsPill>;
@@ -482,7 +478,7 @@ function LocalSecretsTab({
     // Locked + Unlocked are both "signed in" — daemon JIT-unlocks transparently.
     return (
       <SettingsPill tone="green">
-        logged in{s.user ? ` as ${s.user}` : ""}
+        {s.user ? t("logged in as {user}", { user: s.user }) : t("logged in")}
       </SettingsPill>
     );
   }, [status, fallbackActive, activeBackend]);
@@ -498,7 +494,7 @@ function LocalSecretsTab({
     <div className="flex flex-col gap-5" data-testid="settings-secrets-tab">
       <SettingsCard
         icon={<KeyRound size={16} />}
-        title="Secret store"
+        title={t("Secret store")}
         headerRight={
           <div className="flex items-center gap-2">
             {statusBadge}
@@ -509,16 +505,11 @@ function LocalSecretsTab({
               className={`${statusBtnClass} gap-1 disabled:opacity-50`}
             >
               <BusySpinner icon={RefreshCw} size={11} spinning={statusBusy} />
-              Refresh
+              <span>Refresh</span>
             </button>
           </div>
         }
-        description={
-          <>
-            Pluggable backend for the <code className="font-mono">codeterm mem secret</code> command family.
-            Secrets do not cross the mesh — only the local machine's vault is reachable.
-          </>
-        }
+        description={t("Pluggable backend for the codeterm mem secret command family. Secrets do not cross the mesh — only the local machine's vault is reachable.")}
       >
         <div className="space-y-1">
           <div className={sectionLabelClass}>Backend</div>
@@ -535,10 +526,10 @@ function LocalSecretsTab({
           </select>
           <div className="text-[10px] text-[var(--ct-muted-fg)]">
             {backend === "local"
-              ? "Stored in the local .secrets file with owner-only access. Plaintext, not encrypted. Offline, no external service."
+              ? t("Stored in the local .secrets file with owner-only access. Plaintext, not encrypted. Offline, no external service.")
               : backend === "bitwarden"
-                ? "Vault accessed via the bw CLI. Supports vault.bitwarden.com and self-hosted Vaultwarden."
-                : "In-memory only. Data is wiped on daemon restart — for tests and local dev."}
+                ? t("Vault accessed via the bw CLI. Supports vault.bitwarden.com and self-hosted Vaultwarden.")
+                : t("In-memory only. Data is wiped on daemon restart — for tests and local dev.")}
           </div>
           {fallbackActive && (
             <div
@@ -547,11 +538,11 @@ function LocalSecretsTab({
               className="mt-2 text-[11px] rounded border border-[var(--ct-yellow)]/40 bg-[var(--ct-surface)] p-3 text-[var(--ct-fg)] space-y-1"
             >
               <div className="font-medium text-[var(--ct-yellow)]">
-                Local secret storage is active ({configuredBackend} unavailable)
+                {t("Local secret storage is active ({backend} unavailable)", { backend: configuredBackend })}
               </div>
               <div className="text-[var(--ct-muted-fg)]">
                 {status?.fallback_reason ||
-                  `Configured backend "${configuredBackend}" is not loaded. Install or update a compatible plugin to activate it automatically.`}
+                  t('Configured backend "{backend}" is not loaded. Install or update a compatible plugin to activate it automatically.', { backend: configuredBackend })}
               </div>
             </div>
           )}
@@ -582,8 +573,7 @@ function LocalSecretsTab({
               </button>
             </div>
             <div className="text-[10px] text-[var(--ct-muted-fg)]">
-              Self-hosted Vaultwarden? Point to{" "}
-              <code className="font-mono">https://your-host.example</code>. Changing the URL forces a re-login.
+              {t("Self-hosted Vaultwarden? Point to https://your-host.example. Changing the URL forces a re-login.")}
             </div>
           </div>
         )}
@@ -646,7 +636,7 @@ function LocalSecretsTab({
           <div className="text-[11px] rounded border border-[var(--ct-border)] bg-[var(--ct-surface)] p-3 text-[var(--ct-red)] space-y-2">
             <div>
               <div className="font-medium mb-1">Backend unavailable</div>
-              <InlineErrorNotice error={status.status.reason} operation="opening the secret store" />
+              <InlineErrorNotice error={status.status.reason} operation={t("opening the secret store")} />
             </div>
             {backend === "bitwarden" && (
               <div className="flex items-center gap-2 pt-1">
@@ -666,12 +656,12 @@ function LocalSecretsTab({
         )}
 
         {error && (
-          <div data-testid="settings-secrets-error"><InlineErrorNotice error={error} operation="opening the secret store" blocking /></div>
+          <div data-testid="settings-secrets-error"><InlineErrorNotice error={error} operation={t("opening the secret store")} blocking /></div>
         )}
       </SettingsCard>
 
       {status?.status?.status === "logged_out" && activeBackend === "bitwarden" && (
-        <SettingsCard icon={<LogIn size={16} />} title="Sign in to Bitwarden">
+        <SettingsCard icon={<LogIn size={16} />} title={t("Sign in to Bitwarden")}>
           <div className="flex gap-1 text-[11px]">
             <button
               data-testid="settings-secrets-login-password-tab"
@@ -778,13 +768,8 @@ function LocalSecretsTab({
       {backend === "mock" && status?.status?.status !== "unlocked" && (
         <SettingsCard
           icon={<FlaskConical size={16} />}
-          title="Mock backend (testing only)"
-          description={
-            <>
-              In-memory store, no auth. Anything you "save" lives until the daemon restarts. Use{" "}
-              <strong>Local secret storage</strong> for real secrets.
-            </>
-          }
+          title={t("Mock backend (testing only)")}
+          description={t('In-memory store, no auth. Anything you "save" lives until the daemon restarts. Use Local secret storage for real secrets.')}
         >
           <button
             data-testid="settings-secrets-activate-mock"
@@ -803,7 +788,7 @@ function LocalSecretsTab({
         <>
           <SettingsCard
             icon={<Settings2 size={16} />}
-            title={activeBackend === "bitwarden" ? "Default scope" : "Connected"}
+            title={activeBackend === "bitwarden" ? t("Default scope") : t("Connected")}
             headerRight={
               status.status.endpoint ? (
                 <span className="text-[10px] font-mono text-[var(--ct-muted-fg)]">
@@ -812,12 +797,9 @@ function LocalSecretsTab({
               ) : undefined
             }
             description={
-              activeBackend === "bitwarden" ? (
-                <>
-                  Where new secrets land when no <code className="font-mono">--org</code> /{" "}
-                  <code className="font-mono">--collection</code> is given.
-                </>
-              ) : undefined
+              activeBackend === "bitwarden"
+                ? t("Where new secrets land when no --org / --collection is given.")
+                : undefined
             }
           >
             {activeBackend === "bitwarden" && (
@@ -870,7 +852,7 @@ function LocalSecretsTab({
 
           <SettingsCard
             icon={<Clock size={16} />}
-            title="Recently saved"
+            title={t("Recently saved")}
             headerRight={
               <button
                 data-testid="settings-secrets-refresh-items"
@@ -878,15 +860,13 @@ function LocalSecretsTab({
                 className={`${statusBtnClass} gap-1`}
               >
                 <RefreshCw size={11} />
-                Refresh
+                <span>Refresh</span>
               </button>
             }
           >
             {items.length === 0 ? (
               <div className="text-[11px] text-[var(--ct-muted-fg)]">
-                No secrets saved yet. Use{" "}
-                <code className="font-mono text-[var(--ct-fg)]">codeterm mem secret save --name X</code>{" "}
-                from any tab.
+                {t("No secrets saved yet. Use codeterm mem secret save --name X from any tab.")}
               </div>
             ) : (
               <div className="space-y-2">
@@ -925,7 +905,7 @@ function LocalSecretsTab({
                           <input
                             type="checkbox"
                             role="switch"
-                            aria-label={`Agents on this computer can use ${it.name}`}
+                            aria-label={t("Agents on this computer can use {name}", { name: it.name })}
                             data-testid={`settings-secrets-agent-access-${it.name}`}
                             checked={agentUsable}
                             disabled={busy}

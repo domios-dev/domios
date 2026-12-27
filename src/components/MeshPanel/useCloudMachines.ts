@@ -21,6 +21,7 @@ import type {
   CloudReceipt,
   CloudUsagePayload,
 } from "../../lib/cloudMachines/types";
+import { t } from "../../i18n";
 
 export interface PendingCloudCreate {
   size: string;
@@ -174,7 +175,7 @@ export function useCloudMachines(enabled: boolean, commerceEnabled: boolean, onM
       void usageState.refresh();
       return { ok: true as const, receipt };
     } catch (err) {
-      const message = err instanceof CloudApiError ? err.message : "Couldn't put this machine to sleep.";
+      const message = err instanceof CloudApiError ? err.message : t("Couldn't put this machine to sleep.");
       setActionError(message);
       return { ok: false as const, message };
     } finally {
@@ -192,7 +193,7 @@ export function useCloudMachines(enabled: boolean, commerceEnabled: boolean, onM
       void usageState.refresh();
       return { ok: true as const, receipt };
     } catch (err) {
-      const message = err instanceof CloudApiError ? err.message : "Couldn't archive this machine.";
+      const message = err instanceof CloudApiError ? err.message : t("Couldn't archive this machine.");
       setActionError(message);
       return { ok: false as const, message };
     } finally {
@@ -217,7 +218,7 @@ export function useCloudMachines(enabled: boolean, commerceEnabled: boolean, onM
       } else {
         void refreshMachines();
       }
-      const message = err instanceof CloudApiError ? err.message : "Couldn't wake this machine.";
+      const message = err instanceof CloudApiError ? err.message : t("Couldn't wake this machine.");
       setActionError(message);
       return { ok: false as const, code, message };
     } finally {
@@ -235,7 +236,7 @@ export function useCloudMachines(enabled: boolean, commerceEnabled: boolean, onM
       void usageState.refresh();
       return { ok: true as const };
     } catch (err) {
-      const message = err instanceof CloudApiError ? err.message : "Couldn't delete this machine.";
+      const message = err instanceof CloudApiError ? err.message : t("Couldn't delete this machine.");
       setActionError(message);
       return { ok: false as const, message };
     } finally {

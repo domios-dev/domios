@@ -1,4 +1,5 @@
 import type { NormalizedChatMessage } from "@codeterm/chat-core";
+import { t } from "@codeterm/chat-core";
 
 export interface TurnInterruptedMarker {
   kind: "inline_marker";
@@ -28,7 +29,7 @@ export function resolveTurnInterruptedMarker(
   return {
     kind: "inline_marker",
     accessibleName: "Turn interrupted",
-    label: reason ? `Interrupted · ${reason}` : "Interrupted",
+    label: reason ? t("Interrupted · {reason}", { reason }) : t("Interrupted"),
     ...(reason ? { reason } : {}),
   };
 }

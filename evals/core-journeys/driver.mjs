@@ -101,10 +101,11 @@ export async function setup(ctx) {
   await Promise.all([
     selectedJourney("J1") ? journeyOne(ctx, selected) : selectedJourney("J4") && restoreFixtures(ctx, selected),
     selectedJourney("J2") && (async () => {
-      if (!pty) return ctx.check("J2", "api_no_context", "none", async () => { throw new JourneyFailure("no installed PTY provider"); });
-      await apiNoContext(ctx, pty.id);
+      const provider = pty ?? runtime;
+      if (!provider) return ctx.check("J2", "api_no_context", "none", async () => { throw new JourneyFailure("no installed provider for a Team pair"); });
+      await apiNoContext(ctx, provider.id);
       const manager = ctx.state.teams.find((team) => team.leg === "api_no_context")?.orchestrator;
-      await ui(() => uiContext(ctx, { leg: "ui_manager_context", contextTab: manager, provider: pty.id }));
+      await ui(() => uiContext(ctx, { leg: "ui_manager_context", contextTab: manager, provider: provider.id }));
     })(),
     selectedJourney("J3") && (async () => {
       const bounced = await journeyThree(ctx, runtime);

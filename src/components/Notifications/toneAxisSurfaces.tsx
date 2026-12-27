@@ -1,3 +1,4 @@
+// i18n-ignore-file: dev-only notification tone surface gallery
 // The readers avoid importing the tone helper so they can detect divergence in any implementation.
 import { renderToStaticMarkup } from "react-dom/server";
 import type { Notification } from "../../lib/types";

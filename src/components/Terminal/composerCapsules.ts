@@ -180,7 +180,7 @@ export function capsulesForPaths(
   return { registry: next, text: tokens.join(" ") };
 }
 
-/** Turns attachment tags (a copied draft, a recalled message) into capsule tokens. */
+/** Turns attachment tags (a copied or stashed draft) into capsule tokens. */
 export function absorbAttachmentTags(text: string, registry: CapsuleRegistry): { text: string; registry: CapsuleRegistry } {
   if (!hasAttachmentMarkers(text)) return { text, registry };
   let next = registry;
@@ -191,6 +191,72 @@ export function absorbAttachmentTags(text: string, registry: CapsuleRegistry): {
       continue;
     }
     const { kind, path, label } = segment.attachment;
+    const added = addCapsule(next, { kind, path, label, displayName: kind === "file" ? label : undefined,
+      lines: Number(/· (\d+) lines?$/.exec(label ?? "")?.[1]) || undefined });
+    next = added.registry;
+    out += capsuleToken(added.capsule.label);
+  }
+  return { text: out, registry: next };
+}
+
+/** Restores capsule tokens from a saved registry without touching raw @file mention tags. */
+export function adoptRestoredCapsules(
+  text: string,
+  source: CapsuleRegistry,
+  current: CapsuleRegistry,
+): { text: string; registry: CapsuleRegistry } {
+  if (!hasCapsuleTokens(text)) return { text, registry: current };
+  let registry = current;
+  let out = "";
+  let cursor = 0;
+  const remapped = new Map<string, string>();
+  for (const span of capsuleSpans(text)) {
+    out += text.slice(cursor, span.start);
+    const capsule = source[span.label];
+    if (!capsule) {
+      out += text.slice(span.start, span.end);
+      cursor = span.end;
+      continue;
+    }
+    const existing = registry[span.label];
+    if (!existing || (existing.uploadId === undefined && existing.kind === capsule.kind && samePath(existing.path, capsule.path))) {
+      if (!existing) registry = { ...registry, [span.label]: capsule };
+      out += text.slice(span.start, span.end);
+    } else {
+      let targetLabel = remapped.get(span.label);
+      if (!targetLabel) {
+        const added = addCapsule(registry, {
+          kind: capsule.kind,
+          path: capsule.path,
+          label: capsule.label,
+          displayName: capsule.displayName,
+        });
+        registry = added.registry;
+        targetLabel = added.capsule.label;
+        remapped.set(span.label, targetLabel);
+      }
+      out += capsuleToken(targetLabel);
+    }
+    cursor = span.end;
+  }
+  return { text: out + text.slice(cursor), registry };
+}
+
+/** Absorbs labeled capsules and media attachment tags from sent content while keeping unlabeled file/folder @mentions raw. */
+export function absorbContentCapsules(text: string, registry: CapsuleRegistry): { text: string; registry: CapsuleRegistry } {
+  if (!hasAttachmentMarkers(text)) return { text, registry };
+  let next = registry;
+  let out = "";
+  for (const segment of attachmentMarkerSegments(text)) {
+    if ("text" in segment) {
+      out += segment.text;
+      continue;
+    }
+    const { kind, path, label } = segment.attachment;
+    if (!label && (kind === "file" || kind === "folder")) {
+      out += formatAttachmentMarker(path, kind);
+      continue;
+    }
     const added = addCapsule(next, { kind, path, label, displayName: kind === "file" ? label : undefined,
       lines: Number(/· (\d+) lines?$/.exec(label ?? "")?.[1]) || undefined });
     next = added.registry;

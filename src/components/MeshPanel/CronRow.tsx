@@ -1,6 +1,7 @@
 import { MachineProvenance } from "../shared/MachineProvenance";
 import type { Service } from "./types";
 import { formatFuture } from "../../lib/formatters";
+import { t } from "../../i18n";
 
 const GRID_COLS = "14px 2fr 1fr 110px 70px 24px";
 
@@ -11,11 +12,11 @@ interface Props {
 }
 
 function statusInfo(svc: Service): { label: string; color: string } {
-  if (!svc.enabled) return { label: "disabled", color: "var(--ct-muted)" };
-  if (svc.last_run_status === "running") return { label: "running", color: "var(--ct-yellow)" };
-  if (svc.last_run_status === "failed") return { label: "failed", color: "var(--ct-red)" };
+  if (!svc.enabled) return { label: t("disabled"), color: "var(--ct-muted)" };
+  if (svc.last_run_status === "running") return { label: t("running"), color: "var(--ct-yellow)" };
+  if (svc.last_run_status === "failed") return { label: t("failed"), color: "var(--ct-red)" };
   if (svc.next_run) return { label: formatFuture(svc.next_run), color: "var(--ct-fg)" };
-  return { label: "idle", color: "var(--ct-muted)" };
+  return { label: t("idle"), color: "var(--ct-muted)" };
 }
 
 export function CronRow({ service, host, onClick }: Props) {
@@ -38,7 +39,7 @@ export function CronRow({ service, host, onClick }: Props) {
           <span
             data-testid="cron-stale-badge"
             className="ml-1.5 text-[9px] uppercase text-[var(--ct-yellow)]"
-            title={service.peer_online === false ? "Last known cron — peer is offline" : "Last known cron — peer unreachable"}
+            title={service.peer_online === false ? t("Last known cron — peer is offline") : t("Last known cron — peer unreachable")}
           >
             cached
           </span>

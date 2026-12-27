@@ -3,8 +3,10 @@ import { InlineErrorNotice } from "../shared/ErrorNotice";
 import { useState, type CSSProperties, type ReactNode } from "react";
 import { useTouchOptimizedUi } from "../../hooks/useTouchOptimizedUi";
 import { AUTOMATION_ROW, AUTOMATION_TONE, stateTone } from "../Automation/styles";
+import { jobStateToneCode } from "./jobsModel";
 import { DropdownMenu } from "../shared/DropdownMenu";
 import { RowMenuButton } from "../shared/RowMenuButton";
+import { t } from "../../i18n";
 
 // The stretched ::after makes the whole card open the job while the menu sits above it.
 const JOB_OPEN = "flex min-w-0 flex-1 items-center gap-3 text-left outline-none after:absolute after:inset-0 after:rounded-[14px] focus-visible:after:outline-2 focus-visible:after:outline-offset-2 focus-visible:after:outline-[var(--ct-accent)]";
@@ -17,7 +19,7 @@ export interface JobAction {
   onClick: () => void;
 }
 
-export function JobRow({ jobKey: key, icon, name, meta, idHint, type, tone, state, actionItems, onOpen, onTriggerRef, error, heldReason, teamName }: {
+export function JobRow({ jobKey: key, icon, name, meta, idHint, type, tone, state, stateCode, actionItems, onOpen, onTriggerRef, error, heldReason, teamName }: {
   heldReason?: string | null;
   teamName?: string;
   jobKey: string;
@@ -28,25 +30,31 @@ export function JobRow({ jobKey: key, icon, name, meta, idHint, type, tone, stat
   type: string;
   tone: keyof typeof AUTOMATION_TONE;
   state: string;
+  /** Raw language-neutral state code used for dot colouring; falls back to `state` when omitted. */
+  stateCode?: string;
   actionItems: JobAction[];
   onOpen: () => void;
   onTriggerRef: (element: HTMLButtonElement | null) => void;
   error: string | null;
 }) {
-  const actionsLabel = `Actions for ${name}`;
+  const actionsLabel = t("Actions for {name}", { name });
   const touchMode = useTouchOptimizedUi();
   const [menuOpen, setMenuOpen] = useState(false);
   const reveal = touchMode || menuOpen ? "" : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100";
   return <li className="min-w-0">
     <div className={`${AUTOMATION_ROW} relative`} style={{ "--ct-card-tone": AUTOMATION_TONE[tone] } as CSSProperties}>
       <button type="button" data-job-key={key} aria-label={`${name}, ${type}, ${state}`} title={idHint} className={JOB_OPEN} onClick={onOpen}>
-        <span className="ct-card__icon" title={type}>{icon}</span>
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-[length:var(--ct-font-size-sm)] font-medium">{name}</span>
-          <span className="block truncate text-xs text-[var(--ct-muted-fg)]">{meta}</span>
+        <span className="ct-card__icon max-[479px]:mt-0.5 max-[479px]:self-start" title={type}>{icon}</span>
+        <span className="flex min-w-0 flex-1 flex-col gap-1 min-[480px]:flex-row min-[480px]:items-center min-[480px]:gap-3">
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-[length:var(--ct-font-size-sm)] font-medium">{name}</span>
+            <span className="block text-xs text-[var(--ct-muted-fg)] max-[479px]:line-clamp-2 min-[480px]:truncate">{meta}</span>
+          </span>
+          <span className="flex shrink-0 flex-wrap items-center gap-2 min-[480px]:gap-3">
+            {teamName && <span className="rounded-full border border-[var(--ct-border)] px-2 py-0.5 text-xs text-[var(--ct-muted-fg)]">{teamName}</span>}
+            <span className="flex shrink-0 items-center gap-1.5 text-xs text-[var(--ct-muted-fg)]"><BlueprintPlanLock reason={heldReason} /><span className={`h-1.5 w-1.5 rounded-full ${stateTone(jobStateToneCode(stateCode ?? state))}`} aria-hidden="true" />{state}</span>
+          </span>
         </span>
-        {teamName && <span className="rounded-full border border-[var(--ct-border)] px-2 py-0.5 text-xs text-[var(--ct-muted-fg)]">{teamName}</span>}
-        <span className="flex shrink-0 items-center gap-1.5 text-xs text-[var(--ct-muted-fg)]"><BlueprintPlanLock reason={heldReason} /><span className={`h-1.5 w-1.5 rounded-full ${stateTone(state)}`} aria-hidden="true" />{state}</span>
       </button>
       {actionItems.length > 0 ? <DropdownMenu
         menuLabel={actionsLabel}

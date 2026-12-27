@@ -1,3 +1,4 @@
+import { t } from "../../i18n";
 export interface NodeFile {
   name: string;
   path: string;
@@ -6,9 +7,9 @@ export interface NodeFile {
 }
 
 export function revealFileLabel(platform: string) {
-  if (/mac/i.test(platform)) return "Show in Finder";
-  if (/win/i.test(platform)) return "Show in Explorer";
-  return "Show in File Manager";
+  if (/mac/i.test(platform)) return t("Show in Finder");
+  if (/win/i.test(platform)) return t("Show in Explorer");
+  return t("Show in File Manager");
 }
 
 export function filePreviewKind(path: string): "document" | "image" | "page" | null {

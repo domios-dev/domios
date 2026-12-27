@@ -2,6 +2,7 @@ import { Users } from "lucide-react";
 import type { ProviderDescriptor } from "../../lib/types";
 import type { TemplatePreview } from "../../lib/transport/teamTemplates";
 import { lacksAuthority, roleTiming } from "../../lib/teamTemplates/startModel";
+import { t } from "../../i18n";
 import { managerIcon } from "./TemplateManagers";
 import { ModelCapsule } from "./TemplateRoleModel";
 import { roleHeading } from "./templateRoles";
@@ -15,7 +16,7 @@ export function TemplateRoleList({ title, roles, preview, providers }: { title: 
       <div className="text-[11px] font-medium text-[var(--ct-muted-fg)]">{title}</div>
       {roles.map((role) => {
         const heading = roleHeading(role);
-        const start = [role.description?.trim(), roleTiming(role.start) ?? "Starts with the team"].filter(Boolean).join(" · ");
+        const start = [role.description?.trim(), roleTiming(role.start) ?? t("Starts with the team")].filter(Boolean).join(" · ");
         return (
           <div key={`${role.kind}:${role.role}`} className="flex flex-wrap items-center gap-2.5 py-1 text-[12px]" data-role-kind={role.kind}>
             <span aria-hidden="true" className="grid h-[22px] w-[22px] shrink-0 place-items-center rounded-[7px] bg-[color-mix(in_srgb,var(--ct-accent)_12%,transparent)] text-[var(--ct-accent)]">

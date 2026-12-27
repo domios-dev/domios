@@ -4,6 +4,7 @@ import { flatSections, flattenSections, sectionRows, type SectionRowGlyph } from
 import { facetColorMap, resolveTags } from "../tagModel";
 import type { TagFacet } from "../types";
 import type { TaskPresence } from "../taskPresence";
+import { t } from "../../../i18n";
 
 export type CardLevel = "far" | "near";
 
@@ -177,12 +178,12 @@ export const GLYPH_ACCENT: Record<SectionRowGlyph, string> = {
 function executorField(m: TaskModel): CardField {
   const lead = m.presence?.agents?.[0];
   if (lead) {
-    return { label: "executor", value: lead.label, color: lead.color };
+    return { label: t("executor"), value: lead.label, color: lead.color };
   }
   if (m.historicalExecutor) {
-    return { label: "last executor", value: m.historicalExecutor.summary, color: null };
+    return { label: t("last executor"), value: m.historicalExecutor.summary, color: null };
   }
-  return { label: "assignee", value: "—", color: null };
+  return { label: t("assignee"), value: "—", color: null };
 }
 
 function taskContent(m: TaskModel): CardContent {
@@ -190,18 +191,18 @@ function taskContent(m: TaskModel): CardContent {
   const resolved = resolveTags(task.tags, m.tagFacets);
   const tags: CardTag[] = [
     ...resolved.facets.map((f) => ({ text: f.label, color: f.color })),
-    ...resolved.topics.map((t) => ({ text: t, color: null })),
+    ...resolved.topics.map((topic) => ({ text: topic, color: null })),
   ].slice(0, 5);
   const fields: CardField[] = [
-    { label: "status", value: (task.status === "pending" || task.status === "in_progress") && m.childCount != null && m.childCount > (m.childDone ?? 0) ? "blocked on subtasks" : task.status_label?.trim() || task.status.replace(/_/g, " "), color: TASK_STATUS_COLORS[task.status] ?? null },
-    { label: "priority", value: (task.priority ?? "p2").toUpperCase(), color: null },
+    { label: t("status"), value: (task.status === "pending" || task.status === "in_progress") && m.childCount != null && m.childCount > (m.childDone ?? 0) ? t("blocked on subtasks") : task.status_label?.trim() || task.status.replace(/_/g, " "), color: TASK_STATUS_COLORS[task.status] ?? null },
+    { label: t("priority"), value: (task.priority ?? "p2").toUpperCase(), color: null },
     executorField(m),
   ];
   if (m.presence?.focus) {
-    fields.push({ label: "focus", value: m.presence.focus, color: null });
+    fields.push({ label: t("focus"), value: m.presence.focus, color: null });
   }
   if (m.childCount && m.childCount > 0) {
-    fields.push({ label: "subtasks", value: `${m.childDone ?? 0}/${m.childCount}`, color: null });
+    fields.push({ label: t("subtasks"), value: `${m.childDone ?? 0}/${m.childCount}`, color: null });
   }
   return {
     kind: "task",
@@ -233,11 +234,11 @@ interface HandoffData {
 // fields). Migrated to a painter so it stays VISIBLE under the canvas renderer.
 function handoffContent(model: unknown): CardContent {
   const c = ((model as { content?: HandoffData }).content ?? {}) as HandoffData;
-  const title = c.goal?.trim() || (c.seq != null ? `Handoff #${c.seq}` : "Handoff");
+  const title = c.goal?.trim() || (c.seq != null ? t("Handoff #{seq}", { seq: c.seq }) : t("Handoff"));
   const tags: CardTag[] = c.mode ? [{ text: c.mode, color: null }] : [];
   const fields: CardField[] = [];
-  if (c.plan_snapshot?.coverage_pct != null) fields.push({ label: "coverage", value: `${c.plan_snapshot.coverage_pct}%`, color: null });
-  if (c.next_actions?.length) fields.push({ label: "next", value: `${c.next_actions.length} action${c.next_actions.length > 1 ? "s" : ""}`, color: null });
+  if (c.plan_snapshot?.coverage_pct != null) fields.push({ label: t("coverage"), value: `${c.plan_snapshot.coverage_pct}%`, color: null });
+  if (c.next_actions?.length) fields.push({ label: t("next"), value: `${c.next_actions.length} action${c.next_actions.length > 1 ? "s" : ""}`, color: null });
   return { kind: "handoff", kicker: "HANDOFF", title, accent: "rgba(56,189,248,0.92)", tags, sections: [], fields, hash: sig(["handoff", title, c.seq ?? 0, c.ts ?? 0, fields.map((f) => f.value)]) };
 }
 
@@ -247,7 +248,7 @@ function ghostContent(model: unknown): CardContent {
   const tags: CardTag[] = [];
   if (g.taskCount) tags.push({ text: `${g.taskCount} tasks`, color: null });
   if (g.sectionCount) tags.push({ text: `${g.sectionCount} sections`, color: null });
-  return { kind: "plan-ghost", kicker: "ARCHIVED", title: g.title || "Plan", accent: "rgba(148,163,184,0.65)", tags, sections: [], fields: [], hash: sig(["ghost", g.title, g.status, g.taskCount, g.sectionCount]) };
+  return { kind: "plan-ghost", kicker: "ARCHIVED", title: g.title || t("Plan"), accent: "rgba(148,163,184,0.65)", tags, sections: [], fields: [], hash: sig(["ghost", g.title, g.status, g.taskCount, g.sectionCount]) };
 }
 
 export function buildCardContent(kind: string, model: unknown): CardContent | null {

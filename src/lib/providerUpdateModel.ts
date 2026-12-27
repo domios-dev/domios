@@ -1,4 +1,5 @@
 import type { ProviderCliStatus } from "./providerCli";
+import { t } from "../i18n";
 
 export type ProviderUpdateModel = {
   key: string;
@@ -20,8 +21,12 @@ export function providerUpdateModel(provider: string, status: ProviderCliStatus 
     key: status.latest_version,
     state: status.updater ? "available" : "unsupported",
     message: status.updater
-      ? `New ${provider} version ${status.latest_version} is out — update?`
-      : `${provider} ${status.latest_version} is available. ${status.update_refusal ?? "Update using the original installer."}`,
+      ? t("New {provider} version {version} is out — update?", { provider, version: status.latest_version })
+      : t("{provider} {version} is available. {guidance}", {
+        provider,
+        version: status.latest_version,
+        guidance: status.update_refusal ?? t("Update using the original installer."),
+      }),
     canUpdate: !!status.updater,
   };
 }

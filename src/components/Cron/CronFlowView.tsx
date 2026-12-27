@@ -8,6 +8,7 @@ import { CronRunHistory } from "../MeshPanel/CronDrawerSection/CronRunHistory";
 import { runOutcomeLabel, runTone } from "../MeshPanel/CronDrawerSection/parts";
 import { createMeshResourceActionAdapter, type MeshResourceActionAdapter } from "../MeshPanel/meshResourceActions";
 import type { Service } from "../MeshPanel/types";
+import { t } from "../../i18n";
 
 const defaultAdapter = createMeshResourceActionAdapter();
 
@@ -46,20 +47,20 @@ export function CronFlowView({ job, service, target, actionAdapter = defaultAdap
   }, [actionAdapter, service, lastRunKey]);
   const last = job.last_run ?? null;
   const curator = job.role === "curator";
-  const agent = curator ? "Curator" : job.model ? `${job.agent} · ${job.model}` : job.agent;
+  const agent = curator ? t("Curator") : job.model ? `${job.agent} · ${job.model}` : job.agent;
   const schedule = useMemo(() => describeSchedule(job.schedule), [job.schedule]);
   return <section aria-label="Cron flow" className="bp-scope cron-flow mx-auto w-full max-w-4xl px-4 py-5 sm:px-6 sm:py-6">
     <ol className="cron-flow__chain" aria-label="What this cron does">
-      <li className="cron-flow__step"><FlowNode type="trigger" icon={<Clock3 size={14} />} title="Schedule" subtitle={schedule}
-        status={!job.enabled ? "Paused" : job.next_run ? `Next ${formatFuture(job.next_run)}` : "No upcoming run"} tone={job.enabled ? "var(--ct-accent)" : "var(--ct-yellow)"}
+      <li className="cron-flow__step"><FlowNode type="trigger" icon={<Clock3 size={14} />} title={t("Schedule")} subtitle={schedule}
+        status={!job.enabled ? t("Paused") : job.next_run ? t("Next {when}", { when: formatFuture(job.next_run) }) : t("No upcoming run")} tone={job.enabled ? "var(--ct-accent)" : "var(--ct-yellow)"}
         state={job.enabled ? undefined : "paused"} /></li>
       <li className="cron-flow__step"><FlowNode type="agent" icon={!curator && job.agent ? <AgentIcon providerId={job.agent} className="text-[14px]" /> : <Bot size={14} />}
-        title={curator ? "Curator round" : "Agent task"} subtitle={agent} body={curator ? undefined : job.task}
-        status={last ? `${runOutcomeLabel(last)} · ${formatTime(last.started_at)}` : "No runs yet"} tone={last ? runTone(last.status) : "var(--ct-muted-fg)"} state={nodeState(last?.status)} /></li>
-      <li className="cron-flow__step"><FlowNode type="result" icon={<Send size={14} />} title="Report" subtitle={target}
-        status={job.report_target_tab_id ? "Delivered to that tab" : "Kept with the run"} tone="var(--ct-muted-fg)" /></li>
+        title={curator ? t("Curator round") : t("Agent task")} subtitle={agent} body={curator ? undefined : job.task}
+        status={last ? `${runOutcomeLabel(last)} · ${formatTime(last.started_at)}` : t("No runs yet")} tone={last ? runTone(last.status) : "var(--ct-muted-fg)"} state={nodeState(last?.status)} /></li>
+      <li className="cron-flow__step"><FlowNode type="result" icon={<Send size={14} />} title={t("Report")} subtitle={target}
+        status={job.report_target_tab_id ? t("Delivered to that tab") : t("Kept with the run")} tone="var(--ct-muted-fg)" /></li>
     </ol>
-    <div className="mt-5"><CronRunHistory runs={runs} allowed onOpen={setOpenRun} runLabel={curator ? "Curator round" : undefined} /></div>
+    <div className="mt-5"><CronRunHistory runs={runs} allowed onOpen={setOpenRun} runLabel={curator ? t("Curator round") : undefined} /></div>
     {openRun && openRun.session_id && <RunChatPopup cronId={job.id} runId={openRun.run_id} ownerInstanceId={service.source_peer_id ? openRun.owner_instance_id ?? service.source_peer_id : undefined} tabId={openRun.tab_id} title={`cron:${job.name}`} subtitle={formatTime(openRun.started_at)} status={openRun.status} provider={openRun.provider ?? ""}
       cwd={openRun.cwd ?? ""} sessionId={openRun.session_id} live={openRun.status === "Running" || openRun.status === "AwaitingOwnerPrompt"} onClose={() => setOpenRun(null)} />}
   </section>;

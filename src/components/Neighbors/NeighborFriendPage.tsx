@@ -33,15 +33,16 @@ import { NeighborReceiveHere } from "./NeighborReceiveHere";
 import { grantSummary, useReceiverGrants } from "./neighborReceiverGrants";
 import { agentModelForBadge } from "../../lib/agentLabel";
 import { findCatalogueModel } from "../../lib/agentModelName";
+import { getLocale, t } from "../../i18n";
 
 function conciergeState(status: ConciergeStatus | null, bound: boolean): { label: string; tone: "green" | "amber" | "muted" | "accent" } {
   if (conciergeNeedsAttention(status)) return { label: conciergeStatusLine(status), tone: "amber" };
-  if (status?.state === "concierge_missing" || (!status && !bound)) return { label: "missing", tone: "amber" };
-  if (status?.state === "concierge_starting") return { label: "starting", tone: "accent" };
-  if (status?.state === "receiving_elsewhere") return { label: "idle", tone: "muted" };
-  if (status?.state === "not_receiving") return { label: "not receiving", tone: "muted" };
-  if (status?.state === "paused") return { label: "disabled", tone: "muted" };
-  return status?.state === "ready" ? { label: "ready", tone: "green" } : { label: "checking concierge", tone: "muted" };
+  if (status?.state === "concierge_missing" || (!status && !bound)) return { label: t("missing"), tone: "amber" };
+  if (status?.state === "concierge_starting") return { label: t("starting"), tone: "accent" };
+  if (status?.state === "receiving_elsewhere") return { label: t("idle"), tone: "muted" };
+  if (status?.state === "not_receiving") return { label: t("not receiving"), tone: "muted" };
+  if (status?.state === "paused") return { label: t("disabled"), tone: "muted" };
+  return status?.state === "ready" ? { label: t("ready"), tone: "green" } : { label: t("checking concierge"), tone: "muted" };
 }
 
 /** One Neighbor's settings: the conversation, their concierge, what they may ask, notifications, and removal. */
@@ -128,7 +129,9 @@ export function NeighborFriendPage({ friend, locked, enabled, pending, section, 
     else setClosing(true);
   };
   useBackDismissal(true, close);
-  const status = !enabled ? "Neighbors is off" : locked ? "paused by plan" : conciergeStatusLine(concierge);
+  const status = !enabled ? t("Neighbors is off") : locked ? t("paused by plan") : conciergeStatusLine(concierge);
+  const receiverMachine = receiver ? (receiver.receiver_machine_label ?? (receiver.receiving_here ? runtimeStatus?.machine_label ?? t("this machine") : t("receiver"))) : "";
+  const notifyOptions = NOTIFY_CHOICES.map(choice => ({ ...choice, label: t(choice.label) }));
 
   return <div ref={layer} className="neighbor-window-layer" data-closing={closing || undefined}
     onMouseDown={event => { if (event.target === event.currentTarget) close(); }}>
@@ -147,34 +150,34 @@ export function NeighborFriendPage({ friend, locked, enabled, pending, section, 
           <h2 id={titleId} className="neighbor-friend__name">{name}</h2>
           {friend.email && <p className="neighbor-note">{friend.email}</p>}
           {!needsRecovery && <p className="neighbor-status"><span className="neighbor-dot" data-tone={enabled && !locked ? "ok" : "muted"} aria-hidden="true" />
-            <span>{status}<span className="neighbor-note">, since {new Date(friend.since * 1000).toLocaleDateString()}</span></span></p>}
-          {receiver && <p className="neighbor-note">{receivingLine(receiver)} · Effective access on {receiver.receiver_machine_label ?? (receiver.receiving_here ? runtimeStatus?.machine_label ?? "this machine" : "receiver")}: {effectiveGrant ? grantSummary(effectiveGrant) : "unavailable"}</p>}
+            <span>{status}<span className="neighbor-note">{t(", since {date}", { date: new Date(friend.since * 1000).toLocaleDateString(getLocale()) })}</span></span></p>}
+          {receiver && <p className="neighbor-note">{t("{receiving} · Effective access on {machine}: {access}", { receiving: receivingLine(receiver), machine: receiverMachine, access: effectiveGrant ? grantSummary(effectiveGrant) : t("unavailable") })}</p>}
           {paused && <p className="neighbor-note">{pausedLine(name)}</p>}
           {friend.their_paused && <p className="neighbor-note">{theyPausedLine(name)}</p>}
           <FriendStats friend={friend} quota={quota} page={recent} />
         </div>
         <div className="neighbor-window__actions">
-          {locked ? <Button size="sm" variant="accent" onClick={onPlans}>{plansAction("View plans")}</Button>
-            : <Button size="sm" variant="primary" onClick={() => openNeighbor(friendship)}><MessagesSquare size={14} aria-hidden="true" />Open conversation</Button>}
-          <Button size="sm" onClick={onTalkAbout}><Sparkles size={14} aria-hidden="true" />Talk about {name}</Button>
+          {locked ? <Button size="sm" variant="accent" onClick={onPlans}>{plansAction(t("View plans"))}</Button>
+            : <Button size="sm" variant="primary" onClick={() => openNeighbor(friendship)}><MessagesSquare size={14} aria-hidden="true" /><span>Open conversation</span></Button>}
+          <Button size="sm" onClick={onTalkAbout}><Sparkles size={14} aria-hidden="true" /><span>{t("Talk about {name}", { name })}</span></Button>
           {/* On means they can write to you and the concierge works; off is the runtime's pause. */}
           <label className="neighbor-window__pause" data-paused={paused || undefined}>
-            <LiquidToggle aria-label={`Enabled for ${name}`} checked={!paused} disabled={pending}
+            <LiquidToggle aria-label={t("Enabled for {name}", { name })} checked={!paused} disabled={pending}
               onCheckedChange={next => setFriendPaused(conciergeClient, friendship, !next, paused, setError)} />
             <span aria-hidden="true">Enabled</span>
           </label>
-          <button type="button" className="neighbor-window__close ct-liquid-interactive" aria-label={`Close ${name}`} onClick={close}><X size={15} aria-hidden="true" /></button>
+          <button type="button" className="neighbor-window__close ct-liquid-interactive" aria-label={t("Close {name}", { name })} onClick={close}><X size={15} aria-hidden="true" /></button>
         </div>
       </header>
       <div className="neighbor-window__body">
       <SettingsPage title={name}>
-        {error && <InlineErrorNotice error={error} operation={`managing ${name}`} role="alert" />}
+        {error && <InlineErrorNotice error={error} operation={t("managing {name}", { name })} role="alert" />}
         {needsRecovery && concierge && <ConciergeRecoveryNotice status={concierge} friendName={name} onSetUpWithGeneral={onInterview}
           onOpenConcierge={tabId => focusTab(tabId, workspaceOfTab({ workspaces, tabs }, tabId))}
           onReviewAccess={() => permissions.current?.scrollIntoView({ block: "start", behavior: "smooth" })} />}
 
         <div ref={conciergeCard}>
-        <FriendSection icon={<Bot size={16} />} title="Concierge" description={`The agent that answers ${name} within the permissions below.`}
+        <FriendSection icon={<Bot size={16} />} title={t("Concierge")} description={t("The agent that answers {name} within the permissions below.", { name })}
           headerRight={!needsRecovery && concierge?.state !== "ready" && <SettingsPill tone={state.tone}>{state.label}</SettingsPill>}>
           {concierge?.concierge_dormant && <p className="neighbor-note">Starts fresh when you receive this friend's messages here.</p>}
           {enabled && !locked && receiver && !receiver.receiving_here && <NeighborReceiveHere key={`${friendship}:set`}
@@ -182,11 +185,11 @@ export function NeighborFriendPage({ friend, locked, enabled, pending, section, 
             onReceive={(revision, decision) => runtimeClient.receiveFriend(friendship, revision, "set", decision)} />}
           <div className="neighbor-friend__row pl-[calc(2rem+var(--neighbor-space-2))]">
             <span className="min-w-0">
-              <span className="neighbor-friend__label">{gateway ? `${provider?.display_name ?? gateway.agent_type ?? "Agent"}${modelName ? ` · ${modelName}` : ""}` : "No concierge on this machine"}</span>
+              <span className="neighbor-friend__label">{gateway ? `${provider?.display_name ?? gateway.agent_type ?? t("Agent")}${modelName ? ` · ${modelName}` : ""}` : t("No concierge on this machine")}</span>
             </span>
             {!needsRecovery && <span className="neighbor-confirm__actions">
               {gateway && gatewayId && <Button size="sm" onClick={() => focusTab(gatewayId, workspaceOfTab({ workspaces, tabs }, gatewayId))}>Open its chat</Button>}
-              <Button size="sm" variant={gateway ? "ghost" : "accent"} onClick={() => setChanging(true)}>{gateway ? "Change agent" : "Set up concierge"}</Button>
+              <Button size="sm" variant={gateway ? "ghost" : "accent"} onClick={() => setChanging(true)}>{gateway ? t("Change agent") : t("Set up concierge")}</Button>
             </span>}
           </div>
           {enabled && !locked && receiver?.receiving_here && <NeighborReceiveHere key={`${friendship}:reset`}
@@ -196,7 +199,7 @@ export function NeighborFriendPage({ friend, locked, enabled, pending, section, 
         </div>
 
         <div ref={permissions}>
-          <FriendSection icon={<ShieldCheck size={16} />} title="Permissions" description={`Permissions stored on ${runtimeStatus?.machine_label ?? "this machine"} for ${name}, and how often they may ask.`}>
+          <FriendSection icon={<ShieldCheck size={16} />} title={t("Permissions")} description={t("Permissions stored on {machine} for {name}, and how often they may ask.", { machine: runtimeStatus?.machine_label ?? t("this machine"), name })}>
             <NeighborPermissionsEditor neighbor={friend} name={name} permission={permission} pending={pending}
               onSave={(permission: NeighborPermissionDraft) => conciergeClient.setPermission(friendship, permission)}
               onSaveDailyLimit={dailyLimit => conciergeClient.setDailyLimit(friendship, dailyLimit)}
@@ -205,23 +208,23 @@ export function NeighborFriendPage({ friend, locked, enabled, pending, section, 
           </FriendSection>
         </div>
 
-        <FriendSection icon={<FolderOpen size={16} />} title="Files" description={`New files from ${name} save on their receiving machine. Files already saved here stay in this friend's folder.`}
-          headerRight={<Button size="sm" onClick={() => { void filesClient.openFolder(friendship).catch((failure: unknown) => fail(failure, "Their folder could not be opened.")); }}>Open folder</Button>}>
-          {quota && <p className="neighbor-note">Today you sent {formatBytes(quota.friend.used_bytes)} of the {formatBytes(quota.friend.limit_bytes)} {name} accepts, resets {formatUntil(quota.friend.resets_at, Date.now())}.</p>}
+        <FriendSection icon={<FolderOpen size={16} />} title={t("Files")} description={t("New files from {name} save on their receiving machine. Files already saved here stay in this friend's folder.", { name })}
+          headerRight={<Button size="sm" onClick={() => { void filesClient.openFolder(friendship).catch((failure: unknown) => fail(failure, t("Their folder could not be opened."))); }}>Open folder</Button>}>
+          {quota && <p className="neighbor-note">{t("Today you sent {used} of the {limit} {name} accepts, resets {until}.", { used: formatBytes(quota.friend.used_bytes), limit: formatBytes(quota.friend.limit_bytes), name, until: formatUntil(quota.friend.resets_at, Date.now()) })}</p>}
         </FriendSection>
 
-        <FriendSection icon={<Bell size={16} />} title="Notifications" description={`Where ${name}'s messages reach you. Previews show only a first line.`}
-          headerRight={<DropdownSelect aria-label="Notifications" value={notify} options={NOTIFY_CHOICES}
+        <FriendSection icon={<Bell size={16} />} title={t("Notifications")} description={t("Where {name}'s messages reach you. Previews show only a first line.", { name })}
+          headerRight={<DropdownSelect aria-label="Notifications" value={notify} options={notifyOptions}
             onChange={value => changeNotify(value as NeighborNotify)} />} />
 
-        <FriendSection icon={<UserX size={16} />} title="Remove friend" className="neighbor-friend__danger"
-          description={`${name}'s agents lose access to yours, and you would need a new request to reconnect.`}
+        <FriendSection icon={<UserX size={16} />} title={t("Remove friend")} className="neighbor-friend__danger"
+          description={t("{name}'s agents lose access to yours, and you would need a new request to reconnect.", { name })}
           headerRight={!confirmRemove && <Button size="sm" variant="danger" disabled={pending} onClick={() => setConfirmRemove(true)}>Remove friend</Button>}>
           {confirmRemove && <div role="group" aria-label="Confirm removal" className="neighbor-confirm">
-            <p>Remove {name}? Their concierge stops answering them.</p>
+            <p>{t("Remove {name}? Their concierge stops answering them.", { name })}</p>
             <div className="neighbor-confirm__actions">
               <Button size="sm" variant="danger" disabled={pending} onClick={() => { void onRemove().then(removed => { if (removed) onBack(); }); }}>Confirm remove</Button>
-              <Button size="sm" disabled={pending} onClick={() => setConfirmRemove(false)}>Keep {name}</Button>
+              <Button size="sm" disabled={pending} onClick={() => setConfirmRemove(false)}>{t("Keep {name}", { name })}</Button>
             </div>
           </div>}
         </FriendSection>
@@ -268,10 +271,10 @@ function FriendStats({ friend, quota, page }: { friend: Neighbor; quota: Neighbo
   const last = history && history.length > 0 ? Math.max(...history.map(entry => entry.at)) : null;
   const chips = [
     typeof friend.sent_today === "number" ? (typeof friend.their_daily_limit === "number"
-      ? `${friend.sent_today} of ${friend.their_daily_limit} sent today` : `${friend.sent_today} sent today`) : null,
-    received !== undefined ? `${received}${partial ? "+" : ""} received today` : null,
-    quota ? `${formatBytes(quota.friend.used_bytes)} of ${formatBytes(quota.friend.limit_bytes)} files today` : null,
-    last !== null ? `last message ${formatAge(last, now)}` : null,
+      ? t("{sent} of {limit} sent today", { sent: friend.sent_today, limit: friend.their_daily_limit }) : t("{sent} sent today", { sent: friend.sent_today })) : null,
+    received !== undefined ? t("{count} received today", { count: `${received}${partial ? "+" : ""}` }) : null,
+    quota ? t("{used} of {limit} files today", { used: formatBytes(quota.friend.used_bytes), limit: formatBytes(quota.friend.limit_bytes) }) : null,
+    last !== null ? t("last message {age}", { age: formatAge(last, now) }) : null,
   ].filter((chip): chip is string => chip !== null);
   if (chips.length === 0) return null;
   return <p className="neighbor-friend__stats" aria-label="Today with this friend">{chips.map(chip => <Chip key={chip} variant="muted">{chip}</Chip>)}</p>;

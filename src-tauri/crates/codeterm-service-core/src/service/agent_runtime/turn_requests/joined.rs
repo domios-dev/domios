@@ -95,9 +95,30 @@ pub(super) fn guard(
     })
 }
 
-/// The agent refused the prompt itself, so it never replaced the running one.
-fn declined(reply: &rpc::TurnReply) -> bool {
-    matches!(&reply.result, Err(error) if [-32600, -32601, -32602].contains(&error.code))
+/// An explicit error reply from the agent itself (never a host-synthesized unreadable reply).
+fn explicit_error(reply: &rpc::TurnReply) -> bool {
+    matches!(&reply.result, Err(error) if !rpc::unreadable(error))
+}
+
+/// A joined prompt whose explicit error arrived before the running prompt's reply never replaced
+/// that running prompt.
+fn refused_before(joined: &rpc::TurnReply, running: &rpc::TurnReply) -> bool {
+    explicit_error(joined) && joined.received < running.received
+}
+
+/// True when an earlier non-refused prompt in the same turn was still unanswered at `received`,
+/// proving this error arrived while that prompt still owned the turn.
+fn has_earlier_unanswered(session: &Session, pending: &PendingTurn, received: u64) -> bool {
+    session.turn_requests.lock().values().any(|other| {
+        other.order < pending.order
+            && shares_turn(other, pending)
+            && !other.refused.load(Ordering::Acquire)
+            && (!other.input_only || other.witness.written() || other.witness.handed_off())
+            && other
+                .witness
+                .reply_order()
+                .is_none_or(|order| received < order)
+    })
 }
 
 /// Follows the prompts that replaced this turn's own, and returns the reply that ends the turn
@@ -134,18 +155,25 @@ pub(super) async fn final_reply(
         if !next.witness.written() && !next.witness.handed_off() {
             continue;
         }
-        next.link
-            .accepted
-            .store(reply.through + 1, Ordering::Release);
-        session.control_changes.send_replace(());
-        log::debug!(
-            "[delivery-stage] tab={} send_id={} stage=joined_prompt_accepted turn={}",
-            owner.context.tab_id,
-            next.send_id,
-            owner.turn
-        );
+        let already_earlier = next.refused.load(Ordering::Acquire)
+            || next
+                .witness
+                .reply_order()
+                .is_some_and(|order| order < reply.received);
+        if !already_earlier {
+            next.link
+                .accepted
+                .store(reply.through + 1, Ordering::Release);
+            session.control_changes.send_replace(());
+            log::debug!(
+                "[delivery-stage] tab={} send_id={} stage=joined_prompt_accepted turn={}",
+                owner.context.tab_id,
+                next.send_id,
+                owner.turn
+            );
+        }
         let answered = next_reply(owner, &next).await?;
-        if declined(&answered) {
+        if refused_before(&answered, &reply) {
             next.link.accepted.store(0, Ordering::Release);
             continue;
         }
@@ -259,15 +287,27 @@ pub(super) async fn drive(
             pending.outcome.send_replace(Some(Err(reason.clone())));
         }
     }
-    if matches!(&reply, Ok(reply) if declined(reply)) {
-        log::warn!(
-            "[runtime-send] send_id={} the agent refused input for its running turn; not resent",
-            pending.send_id
-        );
-        let ledger = &svc.chat_send_ledger;
-        emit(&svc, ledger.mark_rpc_uncertain(&pending.send_id));
-        emit(&svc, ledger.note_rpc_refused_while_busy(&pending.send_id));
-    }
+    let refused = if departed
+        && !pending.observed.load(Ordering::Acquire)
+        && !*pending.cancelled.borrow()
+        && !turn_completed(&session, &pending)
+    {
+        match &reply {
+            Ok(answered)
+                if explicit_error(answered)
+                    && has_earlier_unanswered(&session, &pending, answered.received) =>
+            {
+                let reason = match &answered.result {
+                    Err(error) if !error.message.trim().is_empty() => error.message.as_str(),
+                    _ => "The agent refused this message while busy",
+                };
+                refuse_joined(&svc, &session, &process, &pending, answered.through, reason).await
+            }
+            _ => false,
+        }
+    } else {
+        false
+    };
     let disconnected = matches!(
         &reply,
         Err(RuntimeFailure::PipeEof
@@ -275,10 +315,74 @@ pub(super) async fn drive(
             | RuntimeFailure::ProcessExited { .. })
     );
     pending.link.reply.send_replace(Some(reply));
-    if departed {
+    if departed && !refused {
         settle_at_turn_end(&svc, &session, &process, &pending, disconnected).await;
     }
     release(&svc, &session, &pending);
+}
+
+/// Waits until stream events through `through` are applied, rechecks own-session evidence, and
+/// settles a refused joined prompt (and any folded digest members) as honestly not delivered
+/// without ending or failing the running turn and without resending.
+async fn refuse_joined(
+    svc: &ServiceContext,
+    session: &Arc<Session>,
+    process: &Process,
+    pending: &PendingTurn,
+    through: u64,
+    reason: &str,
+) -> bool {
+    if wait_for_updates(svc, session, process, pending, through)
+        .await
+        .is_err()
+    {
+        return false;
+    }
+    let delivered = |svc: &ServiceContext, pending: &PendingTurn| {
+        pending.observed.load(Ordering::Acquire)
+            || svc
+                .chat_send_ledger
+                .status(&pending.send_id)
+                .is_some_and(|status| status.state == ChatSendState::Sent)
+    };
+    if delivered(svc, pending) || validate(svc, session, &pending.context).is_err() {
+        return false;
+    }
+    let Some(thread) = pending.context.thread_id.as_deref() else {
+        return false;
+    };
+    let Some(status) = svc
+        .chat_send_ledger
+        .fail_rpc_unwritten(&pending.send_id, reason)
+    else {
+        if delivered(svc, pending) {
+            return false;
+        }
+        pending.refused.store(true, Ordering::Release);
+        pending.settled.store(true, Ordering::Release);
+        return true;
+    };
+    pending.refused.store(true, Ordering::Release);
+    pending.settled.store(true, Ordering::Release);
+    session
+        .context
+        .lock()
+        .claimed_sends
+        .retain(|claim| claim.send_id != pending.send_id);
+    session.maps.lock().forget_input_claim(&pending.send_id);
+    let written_id = super::super::events::RuntimeMaps::written_input_id(thread, &pending.send_id);
+    super::super::transcript::withdraw(session, &written_id);
+    emit(svc, Some(status));
+    persist(svc, &pending.send_id).await;
+    super::super::inbound::confirm_digest_members(svc, session, &pending.context, &pending.send_id)
+        .await;
+    log::warn!(
+        "[runtime-send] tab={} send_id={} turn={} joined prompt refused before replacing running turn; marked not delivered",
+        pending.context.tab_id,
+        pending.send_id,
+        pending.turn
+    );
+    true
 }
 
 async fn await_prompt_reply(

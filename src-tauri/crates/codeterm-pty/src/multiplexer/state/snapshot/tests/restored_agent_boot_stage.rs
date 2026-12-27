@@ -169,3 +169,166 @@ fn restored_provider_activity_requires_fresh_own_session_evidence() {
         }
     }
 }
+
+#[test]
+fn restore_strips_stale_active_turn_mark_but_keeps_real_interrupted_turns() {
+    use crate::multiplexer::types::observe_turn;
+    use codeterm_types::pty::{TabVerdict, TimelineState};
+    use serde_json::json;
+
+    let (mut state, stale_idle) = MultiplexerState::new();
+    let ws = state.list_workspaces()[0].id.clone();
+    let stale_kpi_stamped = state.create_tab(&ws).unwrap();
+    let interrupted_working = state.create_tab(&ws).unwrap();
+    let interrupted_question = state.create_tab(&ws).unwrap();
+    let interrupted_resume_only = state.create_tab(&ws).unwrap();
+
+    for id in [
+        &stale_idle,
+        &stale_kpi_stamped,
+        &interrupted_working,
+        &interrupted_question,
+        &interrupted_resume_only,
+    ] {
+        let tab = state.get_tab_mut(id).unwrap();
+        tab.agent_type = Some("fixture-provider".into());
+        tab.agent_session_id = Some(format!("sess-{id}"));
+    }
+
+    // Old 1.25.0 stale row: authoritative Idle with bogus active_turn_started_at_ms.
+    {
+        let tab = state.get_tab_mut(&stale_idle).unwrap();
+        tab.agent_state = Some(
+            TabVerdict {
+                state: TimelineState::Idle,
+                subtype: None,
+            }
+            .into(),
+        );
+        tab.agent_runtime_state = Some(json!({
+            "state": "loaded",
+            "epoch": 2,
+            "active_turn_started_at_ms": 1_700_000_001_000u64,
+            "last_turn_duration_ms": 950u64,
+            "kpi_work_unit_id": "unit:stale-idle",
+            "kpi_work_unit_plan": "no_plan",
+            "kpi_work_unit_started_at_ms": 1_700_000_001_000u64,
+            "kpi_work_unit_rounds": 3
+        }));
+    }
+
+    // Old 1.25.0 stale row saved after a prior restart (agent_state cleared to None),
+    // carrying the exact KPI unit stamp in active_turn_started_at_ms.
+    {
+        let tab = state.get_tab_mut(&stale_kpi_stamped).unwrap();
+        tab.agent_state = None;
+        tab.agent_runtime_state = Some(json!({
+            "kpi_work_unit_id": "unit:stale-kpi",
+            "kpi_work_unit_plan": "no_plan",
+            "kpi_work_unit_started_at_ms": 1_700_000_002_000u64,
+            "active_turn_started_at_ms": 1_700_000_002_000u64
+        }));
+    }
+
+    // Real interrupted turn: Working (even without turn_resume, e.g. role-policy tab).
+    {
+        let tab = state.get_tab_mut(&interrupted_working).unwrap();
+        tab.agent_state = Some(
+            TabVerdict {
+                state: TimelineState::Working,
+                subtype: None,
+            }
+            .into(),
+        );
+        tab.agent_runtime_state = Some(json!({
+            "state": "loaded",
+            "active_turn_started_at_ms": 1_700_000_003_000u64,
+            "kpi_work_unit_started_at_ms": 1_700_000_003_000u64
+        }));
+    }
+
+    // Real interrupted turn waiting on a question.
+    {
+        let tab = state.get_tab_mut(&interrupted_question).unwrap();
+        tab.agent_state = Some(
+            TabVerdict {
+                state: TimelineState::Question,
+                subtype: None,
+            }
+            .into(),
+        );
+        tab.agent_runtime_state = Some(json!({
+            "state": "loaded",
+            "active_turn_started_at_ms": 1_700_000_004_000u64
+        }));
+    }
+
+    // Real interrupted turn across a second restart before recovery settled.
+    {
+        let tab = state.get_tab_mut(&interrupted_resume_only).unwrap();
+        tab.agent_state = None;
+        observe_turn(
+            &mut tab.turn_resume,
+            Some(&format!("sess-{interrupted_resume_only}")),
+            "prior-start",
+        );
+        tab.agent_runtime_state = Some(json!({
+            "state": "loaded",
+            "active_turn_started_at_ms": 1_700_000_005_000u64,
+            "kpi_work_unit_started_at_ms": 1_700_000_005_000u64
+        }));
+    }
+
+    let restored = MultiplexerState::from_session_snapshot(&state.to_session_snapshot());
+
+    let idle_state = restored
+        .get_tab(&stale_idle)
+        .unwrap()
+        .agent_runtime_state
+        .as_ref()
+        .unwrap();
+    assert!(idle_state.get("active_turn_started_at_ms").is_none());
+    assert_eq!(idle_state["last_turn_duration_ms"], 950);
+    assert_eq!(idle_state["kpi_work_unit_id"], "unit:stale-idle");
+    assert_eq!(
+        idle_state["kpi_work_unit_started_at_ms"],
+        1_700_000_001_000u64
+    );
+
+    let kpi_state = restored
+        .get_tab(&stale_kpi_stamped)
+        .unwrap()
+        .agent_runtime_state
+        .as_ref()
+        .unwrap();
+    assert!(kpi_state.get("active_turn_started_at_ms").is_none());
+    assert_eq!(kpi_state["kpi_work_unit_id"], "unit:stale-kpi");
+
+    assert_eq!(
+        restored
+            .get_tab(&interrupted_working)
+            .unwrap()
+            .agent_runtime_state
+            .as_ref()
+            .unwrap()["active_turn_started_at_ms"],
+        1_700_000_003_000u64
+    );
+    assert_eq!(
+        restored
+            .get_tab(&interrupted_question)
+            .unwrap()
+            .agent_runtime_state
+            .as_ref()
+            .unwrap()["active_turn_started_at_ms"],
+        1_700_000_004_000u64
+    );
+    let resume_tab = restored.get_tab(&interrupted_resume_only).unwrap();
+    assert_eq!(
+        resume_tab.agent_runtime_state.as_ref().unwrap()["active_turn_started_at_ms"],
+        1_700_000_005_000u64
+    );
+    assert!(resume_tab
+        .turn_resume
+        .as_ref()
+        .is_some_and(|mark| mark.settled.is_none()));
+}

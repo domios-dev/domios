@@ -1,3 +1,4 @@
+import { msg } from "../../i18n";
 import {
   DOCKED_STACK_DIVIDER_HEIGHT,
   equalDockedRatios,
@@ -59,10 +60,10 @@ export const ZONE_AXIS: Readonly<Record<DockZone, DockZoneAxis>> = {
 };
 
 export const ZONE_LABELS: Readonly<Record<DockZone, string>> = {
-  top: "Top",
-  right: "Right",
-  bottom: "Bottom",
-  "bottom-right": "Bottom-right",
+  top: msg("Top"),
+  right: msg("Right"),
+  bottom: msg("Bottom"),
+  "bottom-right": msg("Bottom-right"),
 };
 
 export const DOCK_DIVIDER_SIZE = SPLIT_DIVIDER_WIDTH;

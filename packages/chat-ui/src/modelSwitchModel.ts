@@ -1,4 +1,5 @@
 import type { NormalizedChatMessage } from "@codeterm/chat-core";
+import { t } from "@codeterm/chat-core";
 
 export type ModelSwitchAction = "switched" | "kept";
 
@@ -27,8 +28,8 @@ export function resolveModelSwitchMarker(
   const action: ModelSwitchAction = cleanToken(input?.action) === "kept" ? "kept" : "switched";
   const model = cleanToken(input?.model);
   const label = action === "kept"
-    ? (model ? `Model kept: ${model}` : "Model kept")
-    : (model ? `Model → ${model}` : "Model switched");
+    ? (model ? t("Model kept: {model}", { model }) : t("Model kept"))
+    : (model ? t("Model → {model}", { model }) : t("Model switched"));
   return {
     kind: "inline_marker",
     accessibleName: label,

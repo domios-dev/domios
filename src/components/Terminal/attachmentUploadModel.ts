@@ -1,6 +1,7 @@
 import { TransportError } from "../../lib/transportClient";
 import { OutcomeUnknown, RetryableMuxError } from "../../lib/streamMux";
 import { MAX_TEMP_FILE_DECODED_BYTES } from "../../../generated/config/attachmentLimits";
+import { t } from "../../i18n";
 
 export interface UploadFailure {
   message: string;
@@ -19,16 +20,16 @@ export function classifyUploadFailure(error: unknown): UploadFailure {
       const detail = typeof envelope.error === "object" && envelope.error !== null ? envelope.error as Record<string, unknown> : {};
       message = typeof detail.message === "string" ? detail.message
         : typeof envelope.error === "string" ? envelope.error
-        : typeof envelope.message === "string" ? envelope.message : "The attachment could not be uploaded.";
-    } catch { message = "The attachment could not be uploaded."; }
+        : typeof envelope.message === "string" ? envelope.message : t("The attachment could not be uploaded.");
+    } catch { message = t("The attachment could not be uploaded."); }
   }
   const status = typeof error === "object" && error !== null && "status" in error ? error.status : undefined;
   const interrupted = muxTransient || error instanceof TypeError
     || (error instanceof Error && ["AbortError", "NotReadableError", "TimeoutError"].includes(error.name));
   if (muxTransient || error instanceof TypeError || (error instanceof Error && error.name === "AbortError")) {
-    message = "The connection was interrupted while uploading. Try again.";
+    message = t("The connection was interrupted while uploading. Try again.");
   } else if (error instanceof Error && error.name === "NotReadableError") {
-    message = "The browser could not read this file. Try attaching it again.";
+    message = t("The browser could not read this file. Try attaching it again.");
   }
   const multipart = status === 400 && /multipart\/form-data/i.test(raw);
   return { message, status: typeof status === "number" ? status : undefined, retryable: interrupted || multipart || status === 408 || status === 429 || (typeof status === "number" && status >= 500) };
@@ -60,7 +61,7 @@ export function uploadTimeLimitMs(bytes: number): number {
 // A promised file (iOS) or a stalled request may never settle; the capsule must still end.
 function bounded<T>(task: Promise<T>, limitMs: number): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(Object.assign(new Error("Upload timed out"), { name: "TimeoutError" })), limitMs);
+    const timer = setTimeout(() => reject(Object.assign(new Error(t("Upload timed out")), { name: "TimeoutError" })), limitMs);
     task.then(resolve, reject).finally(() => clearTimeout(timer));
   });
 }
@@ -79,10 +80,10 @@ export function createAttachmentUploads(dependencies: {
   const publish = () => { if (active) dependencies.publish(uploads.filter(item => !detached.has(item.id))); };
   async function run(upload: AttachmentUpload, attach = true) {
     try {
-      if (upload.blob.size > MAX_TEMP_FILE_DECODED_BYTES) throw Object.assign(new Error("Attachment exceeds the upload size limit"), { status: 413 });
+      if (upload.blob.size > MAX_TEMP_FILE_DECODED_BYTES) throw Object.assign(new Error(t("Attachment exceeds the upload size limit")), { status: 413 });
       const path = await bounded(dependencies.store(upload.blob, upload.name), uploadTimeLimitMs(upload.blob.size));
       if ((!active && !detached.has(upload.id)) || !uploads.some((item) => item.id === upload.id)) return;
-      if (!path.trim()) throw new Error("Upload returned no attachment path");
+      if (!path.trim()) throw new Error(t("Upload returned no attachment path"));
       if (attach && !detached.has(upload.id)) await dependencies.attach([path], upload);
       uploads = uploads.filter((item) => item.id !== upload.id);
       publish();

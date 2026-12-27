@@ -25,6 +25,7 @@ import {
 } from "./closeConfirmModel";
 import { FormDialog } from "./FormDialog";
 import { MachineGlyph } from "./MachineGlyph";
+import { t } from "../../i18n";
 
 const TARGET_ICONS: Record<CloseConfirmTargetKind, typeof Folder> = {
   Workspace: Folder,
@@ -56,7 +57,7 @@ function RowIcon({ icon, providerId }: { icon: CloseConfirmRowIcon; providerId?:
 
 function CloseConfirmRowView({ row }: { row: CloseConfirmRow }) {
   return (
-    <div data-kind={row.kind ?? DEFAULT_DATA_KIND[row.icon]} className="flex h-7 min-w-0 items-center gap-2">
+    <div data-kind={row.dataKind ?? row.kind ?? DEFAULT_DATA_KIND[row.icon]} className="flex h-7 min-w-0 items-center gap-2">
       <RowIcon icon={row.icon} providerId={row.providerId} />
       <span className="min-w-0 flex-1 truncate text-[13px] text-[var(--ct-fg)]">{row.name}</span>
       {row.kind !== undefined && <span className="shrink-0 text-[12px] text-[var(--ct-muted-fg)]">{row.kind}</span>}
@@ -133,13 +134,13 @@ export function CloseConfirmDialog({
   consequenceTestId,
   consequencePreWrap = false,
   warnings = [],
-  warningsAriaLabel = "Workspace close warnings",
+  warningsAriaLabel = t("Workspace close warnings"),
   groups = [],
   loadingLabel,
   error,
-  errorSummary = "Couldn't check this Team's jobs and lanes.",
+  errorSummary = t("Couldn't check this Team's jobs and lanes."),
   onRetry,
-  cancelLabel = "Cancel",
+  cancelLabel = t("Cancel"),
   confirmLabel,
   confirmVariant = "dangerSolid",
   confirmDisabled = false,
@@ -191,7 +192,7 @@ export function CloseConfirmDialog({
         {subtitleKind && (
           <div className="mt-1 flex min-w-0 items-center gap-1.5 text-[12px] text-[var(--ct-muted-fg)]">
             {TargetIcon && <TargetIcon size={12} aria-hidden="true" className="shrink-0" />}
-            <span className="shrink-0">{subtitleKind}</span>
+            <span className="shrink-0">{t(subtitleKind)}</span>
             {machineName && (
               <>
                 <span aria-hidden="true">·</span>
@@ -255,7 +256,7 @@ export function CloseConfirmDialog({
                         onClick={() => expandGroup(group.id)}
                         className="flex h-7 w-full items-center rounded px-1 text-left text-[13px] text-[var(--ct-muted-fg)] transition-colors hover:bg-[var(--ct-hover)] hover:text-[var(--ct-fg)]"
                       >
-                        + {remainingAgents} more
+                        {t("+ {count} more", { count: remainingAgents })}
                       </button>
                     )}
                     {/* Other rows (jobs, lanes…) show the first three; the rest stay one tap away. */}
@@ -266,7 +267,7 @@ export function CloseConfirmDialog({
                         onClick={() => expandGroup(group.id)}
                         className="flex h-7 w-full items-center rounded px-1 text-left text-[13px] text-[var(--ct-muted-fg)] transition-colors hover:bg-[var(--ct-hover)] hover:text-[var(--ct-fg)]"
                       >
-                        and {nonAgentRows.length - 3} more
+                        {t("and {count} more", { count: nonAgentRows.length - 3 })}
                       </button>
                     )}
                   </div>
@@ -300,7 +301,7 @@ export function CloseConfirmDialog({
                     <span>Details</span>
                   </summary>
                   <pre className="mt-1 whitespace-pre-wrap break-words font-mono text-[11px] text-[var(--ct-muted-fg)]">
-                    {error.trim() || "Close inventory unavailable."}
+                    {error.trim() || t("Close inventory unavailable.")}
                   </pre>
                 </details>
               </div>

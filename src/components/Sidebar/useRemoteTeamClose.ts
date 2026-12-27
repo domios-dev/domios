@@ -12,6 +12,7 @@ import type { OrchestrationGroupMember } from "./orchestrationGroupClose";
 import { remotePeerActionEligibility } from "./remoteSidebarActionsModel";
 import { startBackgroundClose, teamCloseOutcome } from "./teamCloseOutcome";
 import type { TeamCloseResource } from "./teamCloseResources";
+import { t } from "../../i18n";
 
 export interface RemoteTeamCloseTarget {
   peerId: string;
@@ -153,13 +154,17 @@ export function useRemoteTeamClose(
     const eligibility = remotePeerActionEligibility(availabilityForPeer(target.peerId));
     if (target.availability !== "online" || !eligibility.allowed) {
       const reason = target.availability !== "online" ? remotePeerActionEligibility(target.availability).reason : eligibility.reason;
-      const summary = `${target.teamName} on ${target.machineName} cannot be closed while the machine is ${reason ?? "offline"}.`;
+      const summary = t("{team} on {machine} cannot be closed while the machine is {reason}.", {
+        team: target.teamName,
+        machine: target.machineName,
+        reason: reason ?? t("offline"),
+      });
       notify({
         kind: "toast",
         id: `remote-team-close-unavailable:${target.peerId}:${target.teamId}`,
         tabId: null,
         workspaceId: target.workspaceId,
-        title: "Team close unavailable",
+        title: t("Team close unavailable"),
         detail: teamCloseRefusalDetail(summary, `${target.teamName} on ${target.machineName} stays open.`, summary),
         severity: "Error",
         persistent: true,
@@ -210,13 +215,17 @@ export function useRemoteTeamClose(
     const eligibility = remotePeerActionEligibility(availabilityForPeer(target.peerId));
     if (!eligibility.allowed) {
       cancel();
-      const summary = `${target.teamName} on ${target.machineName} is ${eligibility.reason ?? "offline"}.`;
+      const summary = t("{team} on {machine} is {reason}.", {
+        team: target.teamName,
+        machine: target.machineName,
+        reason: eligibility.reason ?? t("offline"),
+      });
       notify({
         kind: "toast",
         id: `remote-team-close:${target.peerId}:${target.teamId}`,
         tabId: null,
         workspaceId: target.workspaceId,
-        title: "Team close not sent",
+        title: t("Team close not sent"),
         detail: teamCloseRefusalDetail(summary, `${target.teamName} on ${target.machineName} stays open.`, summary),
         severity: "Error",
         persistent: true,
@@ -252,19 +261,19 @@ export function useRemoteTeamClose(
     }
     const outcome = teamCloseOutcome(inventory, survivors);
     if (outcome.kind === "closed" && !verificationUnavailable && !closeFailed) return;
-    const targetLabel = `${target.teamName} on ${target.machineName}`;
+    const targetLabel = t("{team} on {machine}", { team: target.teamName, machine: target.machineName });
     const title = outcome.kind === "partial"
-      ? "Team remains open"
+      ? t("Team remains open")
       : verificationUnavailable
-        ? "Team close status unavailable"
+        ? t("Team close status unavailable")
         : closeFailed
-          ? "Team close refused"
-          : "Lanes preserved";
+          ? t("Team close refused")
+          : t("Lanes preserved");
     const failureText = closeFailure != null ? errorMessage(closeFailure) : "";
     const rawDetail = [
       targetLabel,
       verificationUnavailable && outcome.kind !== "partial"
-        ? "The close could not be verified on the remote machine."
+        ? t("The close could not be verified on the remote machine.")
         : (outcome.kind === "partial" ? outcome.survivors : outcome.preserved).join("\n"),
       failureText,
     ].filter(Boolean).join("\n");
@@ -274,10 +283,10 @@ export function useRemoteTeamClose(
         failureText
           ? peerRefusalReason(failureText)
           : verificationUnavailable
-            ? "The close could not be verified on the remote machine."
-            : `${targetLabel} stays open.`,
+            ? t("The close could not be verified on the remote machine.")
+            : t("{target} stays open.", { target: targetLabel }),
         outcome.kind === "partial"
-          ? `${targetLabel} stays open.`
+          ? t("{target} stays open.", { target: targetLabel })
           : verificationUnavailable
             ? `Refresh ${target.machineName} before retrying.`
             : `${targetLabel} reported an error during close.`,

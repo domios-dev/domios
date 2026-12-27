@@ -1,4 +1,5 @@
 import type { ToolEvent } from "./toolEvents";
+import { t } from "./i18n";
 
 export interface PlanStep {
   text: string;
@@ -32,5 +33,11 @@ export function planProgress(steps: readonly PlanStep[]): string {
 
 export function planLabel(event: ToolEvent): string | undefined {
   const steps = planSteps(event);
+  // i18n-ignore: raw ToolEvent summary read by clipboard, Ask, and Quote sent to agents
   return steps ? `Plan: ${planProgress(steps)}` : undefined;
+}
+
+export function planDisplayLabel(event: ToolEvent): string | undefined {
+  const steps = planSteps(event);
+  return steps ? t("Plan: {planProgress}", { planProgress: planProgress(steps) }) : undefined;
 }

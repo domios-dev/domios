@@ -1,3 +1,4 @@
+import { t } from "../../i18n";
 export interface Size {
   width: number;
   height: number;
@@ -251,7 +252,7 @@ const FORWARDED_SHORTCUT_KEYS: Readonly<Record<string, string>> = {
 function shortcutCode(event: KeyLike): string | null {
   if (event.code) return event.code;
   const lower = event.key.toLowerCase();
-  return /^[a-z]$/.test(lower) ? `Key${lower.toUpperCase()}` : null;
+  return /^[a-z]$/.test(lower) ? t("Key{upperCase}", { upperCase: lower.toUpperCase() }) : null;
 }
 
 export function keyInput(event: KeyLike): StreamInput | null {

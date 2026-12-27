@@ -22,6 +22,7 @@ import {
 } from "../../lib/pushChannels";
 import { DestinationPicker, type DestinationOption } from "./DestinationPicker";
 import { SettingsSection, SwitchTile } from "./shared";
+import { t } from "../../i18n";
 
 /**
  * One destination, moved. Opening a channel is the whole of whether that level
@@ -95,7 +96,7 @@ export function NotificationDestinations({
   const push = pushDestinations(columns);
 
   return (
-    <SettingsSection title="What each level may interrupt">
+    <SettingsSection title={t("What each level may interrupt")}>
       <div
         className="flex flex-col gap-2.5"
         data-testid="settings-notification-destinations"
@@ -159,7 +160,7 @@ export function NotificationDestinations({
                 ))}
                 <SwitchTile
                   dense
-                  label={destinationCellLabel(label, SOUND_CHOICE_LABEL)}
+                  label={destinationCellLabel(label, t(SOUND_CHOICE_LABEL))}
                   checked={levelSounds(choice, choice.level)}
                   onChange={(value) =>
                     onUpdate("notifications", {
@@ -171,7 +172,7 @@ export function NotificationDestinations({
               {push.length > 0 && (
                 <DestinationPicker
                   name={pushPickerLabel(label)}
-                  label={PUSH_DESTINATION_LABEL}
+                  label={t(PUSH_DESTINATION_LABEL)}
                   summary={destinationSummary(push.filter((d) => isRouted(choice, d.id)))}
                   options={options}
                 />

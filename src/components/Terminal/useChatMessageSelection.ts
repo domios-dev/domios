@@ -1,7 +1,6 @@
 import { useLatestCallback } from "../../hooks/useLatestCallback";
 import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useReducer, useRef, type KeyboardEvent, type MouseEvent, type RefObject } from "react";
-import {
-  clipMessage,
+import { clipMessage,
   DOMIOS_TEXT_MIME,
   messagesClipboard,
   messagesExcerpt,
@@ -13,8 +12,7 @@ import {
   type ClipMessage,
   type ClipNames,
   type NormalizedChatMessage,
-  type TimelineItem,
-} from "@codeterm/chat-core";
+  type TimelineItem } from "@codeterm/chat-core";
 import { formatMessageTime, writeClipboardFlavours } from "@codeterm/chat-ui";
 import { matchesBinding } from "../../lib/keybindings";
 import type { MessageRowHandlers } from "./ChatMessageRow";
@@ -57,6 +55,7 @@ export function quoteMessages(tabId: string, clips: readonly ClipMessage[]) {
 export function askAboutMessages(tabId: string, clips: readonly ClipMessage[]) {
   if (!clips.length) return;
   const reference = messagesReference(clips);
+  // i18n-ignore: capsule label sent to agent in attachment marker
   insertIntoComposer(tabId, { kind: "message", label: clips.length === 1 ? `msg · ${reference}` : reference, content: messagesMarkdown(clips) });
 }
 

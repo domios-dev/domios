@@ -1,3 +1,4 @@
+import { msg } from "../i18n";
 export interface SlashCommandSuggestion {
   name: string;
   description: string;
@@ -5,18 +6,18 @@ export interface SlashCommandSuggestion {
 }
 
 export const CLAUDE_SLASH_COMMANDS: SlashCommandSuggestion[] = [
-  { name: "/model",   description: "Switch model for this session" },
-  { name: "/compact", description: "Compact the conversation context" },
-  { name: "/clear",   description: "Clear conversation" },
-  { name: "/agents",  description: "Manage agents" },
-  { name: "/skills",  description: "Browse skills" },
-  { name: "/config",  description: "Open config" },
-  { name: "/help",    description: "Show help" },
-  { name: "/add-dir", description: "Add a working directory" },
-  { name: "/exit",    description: "Exit claude" },
-  { name: "/login",   description: "Log in / refresh credentials" },
-  { name: "/cost",    description: "Show token cost so far" },
-  { name: "/status",  description: "Show status" },
+  { name: "/model",   description: msg("Switch model for this session") },
+  { name: "/compact", description: msg("Compact the conversation context") },
+  { name: "/clear",   description: msg("Clear conversation") },
+  { name: "/agents",  description: msg("Manage agents") },
+  { name: "/skills",  description: msg("Browse skills") },
+  { name: "/config",  description: msg("Open config") },
+  { name: "/help",    description: msg("Show help") },
+  { name: "/add-dir", description: msg("Add a working directory") },
+  { name: "/exit",    description: msg("Exit claude") },
+  { name: "/login",   description: msg("Log in / refresh credentials") },
+  { name: "/cost",    description: msg("Show token cost so far") },
+  { name: "/status",  description: msg("Show status") },
 ];
 
 export function filterSlashCommands(prefix: string, commands: SlashCommandSuggestion[] = CLAUDE_SLASH_COMMANDS): SlashCommandSuggestion[] {

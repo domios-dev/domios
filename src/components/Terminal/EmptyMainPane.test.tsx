@@ -43,7 +43,7 @@ describe("EmptyMainPane", () => {
     );
 
     const region = container.querySelector("section")!;
-    expect(accessibleName(region)).toBe("Empty pane");
+    expect(accessibleName(region)).toBe("No tab open");
 
     act(() => getByRole(container, "button", "Open a tab here").click());
     expect(onOpenTab).toHaveBeenCalledTimes(1);

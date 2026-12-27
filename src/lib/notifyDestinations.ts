@@ -1,4 +1,5 @@
 import type { AgentLevelChoice } from "./types";
+import { msg, t } from "../i18n";
 
 /** The locally drawn surfaces a level can be routed AWAY from. The panel is not
  *  one of them: it is the complete log and takes every record, so there was
@@ -7,7 +8,7 @@ import type { AgentLevelChoice } from "./types";
  *  indicator is drawn at all is `show_bell`, a presentation switch of its own.
  *  Push channels are deliberately absent: there is no closed set to restate. */
 export const LOCAL_DESTINATIONS = [
-  { id: "desktop", label: "System notification" },
+  { id: "desktop", label: msg("System notification") },
 ] as const;
 
 export type LocalDestinationId = (typeof LOCAL_DESTINATIONS)[number]["id"];
@@ -46,7 +47,7 @@ export function destinationColumns(
   channels: readonly PushChannelDescriptor[],
 ): DestinationColumn[] {
   return [
-    ...LOCAL_DESTINATIONS.map(({ id, label }) => ({ id, label, kind: "local" as const })),
+    ...LOCAL_DESTINATIONS.map(({ id, label }) => ({ id, label: t(label), kind: "local" as const })),
     ...offerableChannels(channels).map(({ id, label }) => ({
       id,
       label,
@@ -85,20 +86,20 @@ export function destinationCellLabel(levelLabel: string, destinationLabel: strin
 }
 
 /** The visible caption of the push row, and the tail of the picker's own name. */
-export const PUSH_DESTINATION_LABEL = "Push channels";
+export const PUSH_DESTINATION_LABEL = msg("Push channels");
 
 /** The accessible name of one level's push picker: it is a second control on a
  *  row that already has one, so it names the level it belongs to. */
 export function pushPickerLabel(levelLabel: string): string {
-  return destinationCellLabel(levelLabel, PUSH_DESTINATION_LABEL);
+  return destinationCellLabel(levelLabel, t(PUSH_DESTINATION_LABEL));
 }
 
 /** What the closed picker reads. Selecting nothing is a configuration, so it
  *  says so rather than reading like an unanswered control. */
-export const NO_CHANNEL_SUMMARY = "No channel";
+export const NO_CHANNEL_SUMMARY = msg("No channel");
 
 export function destinationSummary(selected: readonly DestinationColumn[]): string {
-  if (selected.length === 0) return NO_CHANNEL_SUMMARY;
+  if (selected.length === 0) return t(NO_CHANNEL_SUMMARY);
   return selected.map((destination) => destination.label).join(", ");
 }
 

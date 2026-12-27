@@ -6,6 +6,7 @@ import { invoke } from "../../lib/bridge";
 import type { DaemonApiConfig } from "../../lib/webApi";
 import { Button } from "../shared/Button";
 import type { CatalogEntry } from "./pluginCatalog";
+import { t } from "../../i18n";
 
 export function ConfigureWithAiButton({ entry }: { entry: CatalogEntry }) {
   const help = entry.configHelp;
@@ -20,7 +21,7 @@ export function ConfigureWithAiButton({ entry }: { entry: CatalogEntry }) {
         size="sm"
         data-testid="extensions-configure-ai"
         data-plugin-id={entry.id}
-        aria-label={`Configure ${entry.displayName} with AI`}
+        aria-label={t("Configure {name} with AI", { name: entry.displayName })}
         disabled={busy}
         onClick={() => {
           setBusy(true);
@@ -39,12 +40,12 @@ export function ConfigureWithAiButton({ entry }: { entry: CatalogEntry }) {
           })();
         }}
         className="store-ai-ghost-btn inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap px-2.5 text-xs"
-        title={`Start an AI agent that walks you through setting up ${entry.displayName}`}
+        title={t("Start an AI agent that walks you through setting up {name}", { name: entry.displayName })}
       >
         <Sparkles size={13} aria-hidden="true" />
-        {busy ? "Starting…" : "Configure with AI"}
+        {busy ? t("Starting…") : t("Configure with AI")}
       </Button>
-      {error && <InlineErrorNotice error={error} operation="opening plugin setup" blocking />}
+      {error && <InlineErrorNotice error={error} operation={t("opening plugin setup")} blocking />}
     </div>
   );
 }

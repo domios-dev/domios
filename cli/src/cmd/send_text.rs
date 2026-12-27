@@ -8,6 +8,8 @@ use crate::cmd::resolved_text::resolved_text_echo;
 use crate::cmd::tab::remote_target::parse_remote_tab_id;
 use crate::resolve_tab;
 
+mod partial_report_tip;
+
 /// Detect content that's almost certainly the result of bash command-substitution
 /// eating the agent's intended text — e.g. unquoted `mesh peers` inside a
 /// double-quoted argv string causes bash to execute `mesh peers` and splice the
@@ -420,18 +422,7 @@ fn probe_tab_kind(
     client: &mut impl crate::client::RpcClient,
     tab_id: &str,
 ) -> Result<TabKind, crate::cmd::print::CliError> {
-    let params = serde_json::json!({ "focused_workspace": false });
-    match client.call_detailed("tab.list", Some(params)) {
-        Ok(value) => Ok(value
-            .as_array()
-            .and_then(|tabs| find_target_record(tabs, tab_id))
-            .map(classify_tab_kind)
-            .unwrap_or(TabKind::Unknown)),
-        Err(error) => {
-            let error = crate::cmd::print::CliError::from(error);
-            Err(error.neighbor_refusal().unwrap_or(error))
-        }
-    }
+    partial_report_tip::probe_tab_target(client, tab_id, None).map(|(kind, _)| kind)
 }
 
 /// The daemon resolves `main`/`general` to the General Agent tab, so the probe must too.
@@ -751,9 +742,13 @@ pub fn handle_send_text(
         return;
     }
     let tab_id = resolve_tab(client, tab);
+    let my_tab = crate::nonempty_env("CODETERM_TAB_ID");
+    let mut target_is_orchestrator = false;
     if !resolved_text.trim().is_empty() || !pad_attachments.0.is_empty() {
-        let kind = probe_tab_kind(client, &tab_id)
-            .unwrap_or_else(|error| crate::cmd::print::exit_with_cli_error(json, &error));
+        let (kind, is_orch) =
+            partial_report_tip::probe_tab_target(client, &tab_id, my_tab.as_deref())
+                .unwrap_or_else(|error| crate::cmd::print::exit_with_cli_error(json, &error));
+        target_is_orchestrator = is_orch;
         if let SendEligibility::Refuse(msg) =
             decide_send_eligibility(kind, &resolved_text, require_agent, to_shell)
         {
@@ -770,15 +765,28 @@ pub fn handle_send_text(
         "text": resolved_text,
     });
 
-    if let Some(my_tab) = crate::nonempty_env("CODETERM_TAB_ID") {
-        if !my_tab.is_empty() {
-            params["source_tab"] = serde_json::json!(my_tab);
-        }
+    if let Some(my_tab) = my_tab.filter(|tab| !tab.is_empty()) {
+        params["source_tab"] = serde_json::json!(my_tab);
     }
+    let partial_tip = partial_report_tip::partial_report_tip_for_send(
+        &resolved_text,
+        system_context.as_deref(),
+        target_is_orchestrator,
+    );
     params["system_context"] = serde_json::json!(system_context);
     add_pad_attachments(&mut params, &pad_attachments);
-    let result = client.call("tab.send_text", Some(params));
+    let result = client.call("tab.send_text", Some(params)).map(|mut value| {
+        if let Some(ref tip) = partial_tip {
+            crate::cmd::hints::push_hints(&mut value, vec![format!("hint: {tip}")]);
+        }
+        value
+    });
     handle_send_text_result(json, result, Some(&resolved_text));
+    if !json {
+        if let Some(tip) = partial_tip {
+            eprintln!("hint: {tip}");
+        }
+    }
 }
 
 fn add_pad_attachments(params: &mut serde_json::Value, options: &(Vec<String>, bool)) {

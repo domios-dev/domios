@@ -1,3 +1,4 @@
+import { t } from "../../i18n";
 export type ForkCursorMode = "turn" | "assistant-cursor";
 
 export type ForkRow = {
@@ -109,16 +110,16 @@ export function validateMessageForkRequest(
     readOnly?: boolean;
   },
 ): string | null {
-  if (options.readOnly) return "Forking is unavailable for this tab";
+  if (options.readOnly) return t("Forking is unavailable for this tab");
   if (options.mode !== "assistant-cursor") return null;
-  if (options.turnActive) return "Wait for the current response to finish before branching";
+  if (options.turnActive) return t("Wait for the current response to finish before branching");
   if (typeof options.expectedSessionId !== "string" || !options.expectedSessionId.trim()) {
-    return "Session identity is unavailable for branching";
+    return t("Session identity is unavailable for branching");
   }
-  if (!isValidOpaqueForkCursor(turnId)) return "Cannot branch without a verified assistant message cursor";
+  if (!isValidOpaqueForkCursor(turnId)) return t("Cannot branch without a verified assistant message cursor");
   const matches = rows.filter((row) => messageForkCursor(row, "assistant-cursor", options.expectedSessionId) === turnId);
   if (matches.length !== 1 || !forkableMessages.has(matches[0].id)) {
-    return "Selected message cursor is no longer eligible to branch";
+    return t("Selected message cursor is no longer eligible to branch");
   }
   return null;
 }

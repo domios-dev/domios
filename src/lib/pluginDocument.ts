@@ -2,6 +2,7 @@ import { PluginViewChannel } from "./pluginViewChannel";
 import { PLUGIN_UI_MONITOR } from "./pluginUiMonitor";
 import { parse } from "es-module-lexer/js";
 import type { TransportClient } from "./transportClient";
+import { getLocale, getLocaleDictionary } from "../i18n";
 
 export const MAX_PLUGIN_DOCUMENT_BYTES = 8 * 1024 * 1024;
 
@@ -123,11 +124,24 @@ export async function materializePluginDocument(
   for (const style of document.querySelectorAll("style")) {
     style.textContent = await cssAssets(style.textContent ?? "", path);
   }
+  const locale = getLocale();
+  const localeDict = getLocaleDictionary();
+  const safeJson = (value: unknown) =>
+    JSON.stringify(value)
+      .replace(/<!--/g, "\\x3c!--")
+      .replace(/<\/script/gi, (closing) => `<\\/${closing.slice(2)}`);
+  if (locale !== "en" && localeDict) {
+    const localeEl = document.createElement("script");
+    localeEl.setAttribute("nonce", nonce);
+    localeEl.setAttribute("data-plugin-ui-locale", "");
+    localeEl.textContent = `window.__ctLocaleDict=${safeJson(localeDict)};`;
+    document.head.prepend(localeEl);
+  }
   const monitor = document.createElement("script");
   monitor.setAttribute("nonce", nonce);
   monitor.setAttribute("data-plugin-ui-monitor", "");
   const isDesktop = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
-  monitor.textContent = `window.__ctDesktopHost=${isDesktop ? "true" : "false"};${PLUGIN_UI_MONITOR}`;
+  monitor.textContent = `window.__ctDesktopHost=${isDesktop ? "true" : "false"};window.__ctLocale=${safeJson(locale)};${PLUGIN_UI_MONITOR}`;
   document.head.prepend(monitor);
   const meta = document.createElement("meta");
   meta.httpEquiv = "Content-Security-Policy";

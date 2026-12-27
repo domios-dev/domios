@@ -25,7 +25,10 @@ use frame::{read_frame, Inbound, Origin, INBOUND_FRAME_LIMIT};
 pub(super) const REPLY_LIMIT: Duration = Duration::from_secs(30);
 
 pub type Reply = Result<Value, RpcFailure>;
-type Pending = oneshot::Sender<Result<TurnReply, RuntimeFailure>>;
+struct Pending {
+    reply: oneshot::Sender<Result<TurnReply, RuntimeFailure>>,
+    witness: Option<Arc<WriteWitness>>,
+}
 type PendingResponse = oneshot::Receiver<Result<TurnReply, RuntimeFailure>>;
 type WriteReceipt = oneshot::Receiver<Result<(), RuntimeFailure>>;
 
@@ -33,16 +36,19 @@ type WriteReceipt = oneshot::Receiver<Result<(), RuntimeFailure>>;
 pub(super) struct TurnReply {
     pub result: Reply,
     pub through: u64,
+    pub received: u64,
 }
 
 pub(super) struct WriteWitness {
     boundary: AtomicU64,
+    replied: AtomicU64,
     admission: watch::Sender<Admission>,
 }
 impl Default for WriteWitness {
     fn default() -> Self {
         Self {
             boundary: AtomicU64::new(0),
+            replied: AtomicU64::new(0),
             admission: watch::channel(Admission::Pending).0,
         }
     }
@@ -50,6 +56,17 @@ impl Default for WriteWitness {
 impl WriteWitness {
     pub(super) fn after_sequence(&self) -> Option<u64> {
         self.boundary.load(Ordering::Acquire).checked_sub(1)
+    }
+    pub(super) fn reply_order(&self) -> Option<u64> {
+        let order = self.replied.load(Ordering::Acquire);
+        (order > 0).then_some(order)
+    }
+    fn record_reply(&self, order: u64) {
+        self.replied.store(order, Ordering::Release);
+    }
+    #[cfg(test)]
+    pub(super) fn record_reply_for_test(&self, order: u64) {
+        self.record_reply(order);
     }
     pub(super) fn written(&self) -> bool {
         matches!(&*self.admission.borrow(), Admission::Written)
@@ -185,6 +202,7 @@ enum WireFrame {
 struct State {
     closed: Option<RuntimeFailure>,
     pending: HashMap<RpcId, Pending>,
+    reply_sequence: u64,
 }
 struct Inner {
     scoped_thread: Mutex<Option<String>>,
@@ -197,6 +215,8 @@ struct Inner {
     event_sequence: AtomicU64,
     initial_events: Mutex<Option<broadcast::Receiver<Ingress>>>,
     ended: watch::Sender<Option<RuntimeFailure>>,
+    is_stdio: bool,
+    reader_done: watch::Sender<Option<bool>>,
     admitted_turn: AtomicBool,
 }
 
@@ -236,7 +256,7 @@ impl Client {
         R: AsyncRead + Unpin + Send + 'static,
         W: AsyncWrite + Unpin + Send + 'static,
     {
-        let (client, mut messages) = Self::channel(envelope, 64, EVENT_BUFFER);
+        let (client, mut messages) = Self::channel_with_transport(envelope, 64, EVENT_BUFFER, true);
         let sender = client.clone();
         let mut ended = client.ended();
         crate::async_runtime::spawn(async move {
@@ -279,10 +299,19 @@ impl Client {
         });
         let receiver = client.clone();
         let mut ended = client.ended();
+        struct ReaderDoneGuard(Client);
+        impl Drop for ReaderDoneGuard {
+            fn drop(&mut self) {
+                self.0.mark_reader_done(false);
+            }
+        }
+        let done_guard = ReaderDoneGuard(receiver.clone());
         crate::async_runtime::spawn(async move {
+            let _done_guard = done_guard;
             let mut reader = BufReader::new(reader);
             loop {
                 let inbound = tokio::select! { _ = ended.changed() => break, frame = read_frame(&mut reader) => frame };
+                let eof = matches!(inbound, Ok(None));
                 let frame = match inbound.and_then(|frame| frame.ok_or(RuntimeFailure::PipeEof)) {
                     Ok(Inbound::Text(text)) => {
                         match decode_redacted(&text, &credential) {
@@ -320,6 +349,7 @@ impl Client {
                 match frame {
                     Ok(frame) => receiver.ingest(frame),
                     Err(error) => {
+                        receiver.mark_reader_done(eof);
                         receiver.close(error);
                         break;
                     }
@@ -334,9 +364,19 @@ impl Client {
         queue: usize,
         capacity: usize,
     ) -> (Self, mpsc::Receiver<Write>) {
+        Self::channel_with_transport(envelope, queue, capacity, false)
+    }
+
+    fn channel_with_transport(
+        envelope: Option<AgentRuntimeEnvelope>,
+        queue: usize,
+        capacity: usize,
+        is_stdio: bool,
+    ) -> (Self, mpsc::Receiver<Write>) {
         let (outgoing, messages) = mpsc::channel(queue);
         let (events, initial_events) = broadcast::channel(capacity);
         let (ended, _) = watch::channel(None);
+        let (reader_done, _) = watch::channel(None);
         let client = Self(Arc::new(Inner {
             scoped_thread: Mutex::new(None),
             envelope,
@@ -344,6 +384,7 @@ impl Client {
             state: Mutex::new(State {
                 closed: None,
                 pending: HashMap::new(),
+                reply_sequence: 0,
             }),
             next_id: AtomicI64::new(1),
             outgoing,
@@ -351,6 +392,8 @@ impl Client {
             events,
             initial_events: Mutex::new(Some(initial_events)),
             ended,
+            is_stdio,
+            reader_done,
             admitted_turn: AtomicBool::new(false),
         }));
         (client, messages)
@@ -359,10 +402,22 @@ impl Client {
     fn ingest(&self, frame: WireFrame) {
         match frame {
             WireFrame::Response { id, result } => {
-                if let Some(reply) = self.0.state.lock().pending.remove(&id) {
+                let entry = {
+                    let mut state = self.0.state.lock();
+                    state.pending.remove(&id).map(|pending| {
+                        state.reply_sequence += 1;
+                        let received = state.reply_sequence;
+                        if let Some(witness) = &pending.witness {
+                            witness.record_reply(received);
+                        }
+                        (pending.reply, received)
+                    })
+                };
+                if let Some((reply, received)) = entry {
                     let _ = reply.send(Ok(TurnReply {
                         result,
                         through: self.0.event_sequence.load(Ordering::Acquire),
+                        received,
                     }));
                 }
             }
@@ -426,6 +481,39 @@ impl Client {
     pub fn ended(&self) -> watch::Receiver<Option<RuntimeFailure>> {
         self.0.ended.subscribe()
     }
+
+    fn mark_reader_done(&self, clean: bool) {
+        self.0.reader_done.send_if_modified(|current| {
+            if current.is_some() {
+                return false;
+            }
+            *current = Some(clean);
+            true
+        });
+    }
+
+    /// Wait for the stdio reader to reach clean EOF up to `deadline`; non-stdio transports return `false`.
+    pub(super) async fn wait_stdio_eof(&self, deadline: tokio::time::Instant) -> bool {
+        if !self.0.is_stdio {
+            return false;
+        }
+        let mut done = self.0.reader_done.subscribe();
+        if let Some(clean) = *done.borrow_and_update() {
+            return clean;
+        }
+        let outcome = tokio::time::timeout_at(deadline, async {
+            while done.borrow_and_update().is_none() {
+                done.changed().await.ok()?;
+            }
+            *done.borrow()
+        })
+        .await;
+        outcome.ok().flatten().unwrap_or(false)
+    }
+
+    pub(in crate::service::agent_runtime) fn stdio_eof_clean(&self) -> bool {
+        self.0.is_stdio && *self.0.reader_done.borrow() == Some(true)
+    }
     #[cfg(any(test, feature = "test-support"))]
     pub async fn wait_for_subscriber_exit_for_test(&self) {
         self.0.events.closed().await;
@@ -446,8 +534,8 @@ impl Client {
             state.closed = Some(reason.clone());
             std::mem::take(&mut state.pending)
         };
-        for (_, reply) in pending {
-            let _ = reply.send(Err(reason.clone()));
+        for (_, pending) in pending {
+            let _ = pending.reply.send(Err(reason.clone()));
         }
         if self.0.trace_bound.swap(false, Ordering::Relaxed) {
             super::model::responsiveness::dispose();
@@ -561,7 +649,13 @@ impl Client {
             if let Some(reason) = &state.closed {
                 return Err(reason.clone());
             }
-            state.pending.insert(id.clone(), reply);
+            state.pending.insert(
+                id.clone(),
+                Pending {
+                    reply,
+                    witness: turn_write.clone(),
+                },
+            );
         }
         let pending = PendingRequest {
             client: self.clone(),

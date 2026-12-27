@@ -38,6 +38,7 @@ export function PlanRecentActivityRail({
           <ActivityLogRow
             key={`${taskId}:${milestone.id}`}
             kind={milestoneKindLabel(milestone.kind)}
+            rawKind={milestone.kind}
             color={colors.get(milestone.kind)}
             age={milestoneAgeLabel(milestone.ts, now)}
             stampTitle={milestoneAbsoluteTitle(milestone.ts)}

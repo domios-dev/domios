@@ -4,6 +4,7 @@ import { runtimeResponseDeadlinePending } from "../../lib/agentRuntimeState";
 import type { ExpectedChatRecipient, Tab } from "../../lib/types";
 import type { ChatBodyView } from "./chatBodyVisibility";
 import { describeError, type ErrorDescription } from "../../lib/describeError";
+import { t } from "../../i18n";
 
 export function composerSendPolicy(tab: Partial<Tab> | null | undefined) {
   const exited = hasExitedChatRecipient(tab) ? tab?.exited_chat_recipient : undefined;
@@ -33,7 +34,7 @@ export function chatSetupView(tab: Partial<Tab> | null | undefined, chatSessionA
   if (tab?.boot_stage !== "spawn_failed" && tab?.boot_stage !== "awaiting_owner_prompt"
     && tab?.backing?.kind === "pty" && tab.pty_id && !tab.frozen && !currentLaunchBound
     && isTerminalStartupPromptKind(tab.pending_prompt_kind) && tab.pending_prompt) return { kind: "terminal_prompt" };
-  if (tab?.boot_stage !== "spawn_failed" && !chatSessionAttached && runtimeResponseDeadlinePending(tab?.agent_runtime_state, activeBootFailureReason(tab))) return { kind: "starting", label: "Starting…" };
+  if (tab?.boot_stage !== "spawn_failed" && !chatSessionAttached && runtimeResponseDeadlinePending(tab?.agent_runtime_state, activeBootFailureReason(tab))) return { kind: "starting", label: t("Starting…") };
   if (chatSessionAttached) return { kind: "none" };
   const activity = tabActivity(tab);
   // A launched session's failure docks in the status row; the body stays its transcript.
@@ -57,10 +58,10 @@ export function chatLaunchFailureDescription(tab: Partial<Tab> | null | undefine
       ? description.actions
       : (["open-terminal", ...description.actions] as ErrorDescription["actions"]);
     const title = authQuestion
-      ? "Sign-in needed in the terminal"
+      ? t("Sign-in needed in the terminal")
       : description.actions.includes("open-terminal")
         ? description.title
-        : "Waiting for an answer in the terminal";
+        : t("Waiting for an answer in the terminal");
     const cause = prompt
       || (description.actions.includes("open-terminal")
         ? description.cause
@@ -69,7 +70,7 @@ export function chatLaunchFailureDescription(tab: Partial<Tab> | null | undefine
           : "The agent is waiting for an answer in its terminal. Open the terminal to answer it.");
     return { ...description, pending: false, title, cause, actions };
   }
-  return { ...description, pending: false, title: "Launch failed",
+  return { ...description, pending: false, title: t("Launch failed"),
     cause: description.pending ? "The agent could not finish starting. Open its terminal to check for a prompt or more details." : description.cause };
 }
 

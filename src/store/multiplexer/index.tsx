@@ -30,6 +30,7 @@ import { mountWebLifecycle } from "../../lib/lifecycle";
 import { uid } from "../../lib/uid";
 import { reorderFailureToast } from "./reorderFailure";
 import { commitTabRename } from "./tabRename";
+import { workspaceIdOfTab } from "../../lib/surfaceTab";
 import { freeLimitGate, precheckFreeLimit, raiseFreeLimit } from "../../components/billing/freeLimitGate";
 import { isFreeLimitRefusal, limitCounts, reusesWorkspace } from "../../components/billing/freeLimitModel";
 import { requestOrchestrationPair } from "./orchestrationPair";
@@ -55,6 +56,7 @@ import { buildInitialState, HYDRATED_GENERATION } from "./initialState";
 import { applyPendingTabGuard, type TabGuards } from "./pendingTabGuard";
 import { mountMuxPerfTestHook } from "./muxPerfTestHook";
 import { isCodeTermFrontendTestMode } from "../../components/Terminal/useChatSession";
+import { reconcilePeerChatSends } from "../../components/Terminal/chatSendStatus";
 import { MultiplexerActionsContext, MuxStateStoreContext, PairedWorkspaceInventoryContext, type MultiplexerActionsContextType, type SpawnedTab } from "./context";
 import { createMuxStateStore } from "./selectorStore";
 import { createRefreshCoalescer } from "./refreshCoalescer";
@@ -90,6 +92,7 @@ import { useSurfaceAppSync } from "./useSurfaceAppSync";
 import { parseCompositeTabId } from "../../lib/remoteTabTransport";
 
 import { isSnapshotRefusal, isStorageUnavailableError, muxStateEventAction, tabBootStageEventAction } from "./stateEvents";
+import { t } from "../../i18n";
 export { STORAGE_UNAVAILABLE_MESSAGE, isStorageUnavailableError, isSnapshotRefusal, muxStateEventAction, tabBootStageEventAction } from "./stateEvents";
 
 export { useMultiplexer, usePairedWorkspaceInventory } from "./context";
@@ -147,6 +150,11 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
 
   useEffect(() => {
     if (!IS_WEB) return;
+    if (stateRef.current.generation === HYDRATED_GENERATION) {
+      writeGateRef.current.lock();
+      window.dispatchEvent(new Event("codeterm-cache-hydrated"));
+      return;
+    }
     let active = true;
     void loadCachedStateAsync().then((cached) => {
       if (!active) return;
@@ -155,9 +163,11 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
         return;
       }
       if (reconciledRef.current) return;
+      writeGateRef.current.lock();
       const displayState = { ...cached, generation: HYDRATED_GENERATION };
       dispatch({ type: "SET_STATE", state: displayState, pageOwnedSelection: true,
         initialSelection: initialPageSelection(displayState, loadClientPageSelection()) });
+      window.dispatchEvent(new Event("codeterm-cache-hydrated"));
     });
     return () => { active = false; };
   }, []);
@@ -245,7 +255,13 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
       return !tab.remote_team_member && tab.remote_peer_id && presence && presence !== "online" && !remote[tab.id];
     });
     const attached = attachedRemoteTabsRef.current;
-    const starting = { ...Object.fromEntries(retained.map(tab => [tab.id, tab])), ...attached };
+    const attachedLive = Object.fromEntries(
+      Object.entries(attached).map(([id, tab]) => {
+        const liveChannels = stateRef.current.tabs[id]?.remote_channels;
+        return [id, liveChannels ? { ...tab, remote_channels: liveChannels } : tab];
+      }),
+    );
+    const starting = { ...Object.fromEntries(retained.map(tab => [tab.id, tab])), ...attachedLive };
     const projection = await refreshAttachedRemoteAgentStates(
       reconcileAttachedRemoteTabs(remote, starting),
       remote,
@@ -370,6 +386,8 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
     remoteProjectionGeneration.current++;
     for (const tab of Object.values(stateRef.current.tabs)) {
       if (!tab.remote_peer_id || (peerId && tab.remote_peer_id !== peerId)) continue;
+      const attached = attachedRemoteTabsRef.current[tab.id];
+      if (attached) attachedRemoteTabsRef.current = { ...attachedRemoteTabsRef.current, [tab.id]: { ...attached, remote_channels: { control: "reconnecting", output: "reconnecting", chat: "reconnecting" } } };
       for (const channel of ["control", "output", "chat"] as const) {
         dispatch({ type: "UPDATE_REMOTE_CHANNEL", tabId: tab.id, channel, availability: "reconnecting" });
       }
@@ -400,7 +418,7 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
   usePeerStatusRail(pairedRoster, useCallback((peerId: string, event: PeerEvent) => {
     if (event.type === "chat-send-status" || event.type === "plan-changed" || event.type === "plans-loaded" || event.type === "cron-run-finished") return;
     if (event.type === "invalidate") { invalidatePeerInventory(peerId); markRemoteChannelsReconnecting(peerId); return; }
-    if (event.type === "reconcile") { clearPeerRemoteChatFailures(peerId); resumeRemoteOutputStreams(); resumeRemoteTabEvents(peerId); }
+    if (event.type === "reconcile") { clearPeerRemoteChatFailures(peerId); resumeRemoteOutputStreams(); resumeRemoteTabEvents(peerId); reconcilePeerChatSends(peerId); }
     refreshPeerInventory(peerId);
     if (Object.values(stateRef.current.tabs).some(tab => tab.remote_peer_id === peerId)) void requestRemoteRefresh();
   }, [invalidatePeerInventory, markRemoteChannelsReconnecting, refreshPeerInventory, requestRemoteRefresh]));
@@ -410,6 +428,10 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
   });
 
   useEffect(() => onRemoteTransportState(({ ordinaryTabId, channel, availability }) => {
+    const attached = attachedRemoteTabsRef.current[ordinaryTabId];
+    if (attached && attached.remote_channels?.[channel] !== availability) {
+      attachedRemoteTabsRef.current = { ...attachedRemoteTabsRef.current, [ordinaryTabId]: { ...attached, remote_channels: { ...attached.remote_channels, [channel]: availability } } };
+    }
     dispatch({ type: "UPDATE_REMOTE_CHANNEL", tabId: ordinaryTabId, channel, availability });
   }), []);
 
@@ -421,7 +443,7 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
       publishNotice({ kind: "debug", id: uid(),
         tabId: null,
         workspaceId: payload.workspace_id,
-        title: "Lanes preserved",
+        title: t("Lanes preserved"),
         detail: payload.paths.join("\n"),
         severity: "Info" });
     }).then(unlisten => unlisteners.push(unlisten));
@@ -622,19 +644,6 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
   // The mux-state-changed listener above owns the first authoritative read and
   // every read after a refusal, so no timer or caller-side retry is needed.
   useEffect(() => {
-    const hydratedAtBoot = IS_WEB && stateRef.current.generation === HYDRATED_GENERATION;
-    if (hydratedAtBoot) {
-      writeGateRef.current.lock();
-      window.dispatchEvent(new Event("codeterm-cache-hydrated"));
-    } else if (IS_WEB) {
-      loadCachedStateAsync().then((cached) => {
-        if (!cached || reconciledRef.current) return;
-        writeGateRef.current.lock();
-        dispatch({ type: "SET_STATE", state: { ...cached, generation: HYDRATED_GENERATION } });
-        window.dispatchEvent(new Event("codeterm-cache-hydrated"));
-      });
-    }
-
     return mountNotificationHistory(
       () => invoke<Notification[]>("list_notifications", { unreadOnly: false }),
       (notifications) =>
@@ -785,10 +794,10 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
           publishNotice({ kind: "toast", id: uid(),
             tabId: null,
             workspaceId: id,
-            title: "Workspace close failed",
+            title: t("Workspace close failed"),
             detail: survivors.length ? survivors.join("\n") : remaining.name,
             severity: "Error",
-            actions: [{ label: "Retry", run: () => closeWorkspace(id, true) }] });
+            actions: [{ label: t("Retry"), run: () => closeWorkspace(id, true) }] });
           void restoreFromBackend();
         });
     },
@@ -842,7 +851,7 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
     if (result.warnings.length > 0) publishNotice({ kind: "toast", id: uid(),
       tabId: null,
       workspaceId: workspaceId,
-      title: "Workspace folder updated",
+      title: t("Workspace folder updated"),
       detail: result.warnings.join("\n"),
       severity: "Warning" });
     return result;
@@ -928,7 +937,7 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
       publishNotice({ kind: "toast", id: uid(),
         tabId: null,
         workspaceId: workspaceId,
-        title: "Session start failed",
+        title: t("Session start failed"),
         detail: spawnErrorMessage(error),
         severity: "Error" });
     });
@@ -1001,6 +1010,8 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
         return;
       }
     } else if (tabId.startsWith("mesh:") || remote?.remote_peer_id) return;
+    // A Team card can list a member that lives in another workspace: open the tab where it is.
+    else workspaceId = workspaceIdOfTab(stateRef.current.workspaces, tabId) ?? workspaceId;
     const selected = stateRef.current.activeTabIds[workspaceId];
     const event = agentTabSelection(stateRef.current.active_workspace_id !== workspaceId || selected !== tabId, remote?.agent_type);
     const recordSelection = () => { if (event) void recordProductEvent(event); };

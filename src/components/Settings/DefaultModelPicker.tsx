@@ -6,6 +6,7 @@ import { useAgentDescriptor } from "../../lib/useAgentDescriptor";
 import { ModelPickerPopover } from "../Terminal/StatusLineModelPicker";
 import { withHarnessDefault } from "../../lib/newSessionChoice";
 import { currentModelId } from "../Terminal/statusLinePickerModel";
+import { t } from "../../i18n";
 
 export function DefaultModelPicker({ providerId, descriptor: providedDescriptor, value, serviceTier, onChange }: {
   providerId: string;
@@ -28,11 +29,11 @@ export function DefaultModelPicker({ providerId, descriptor: providedDescriptor,
   return <div className="min-w-0">
     <button ref={trigger} type="button" className="ct-bar-pill max-w-full" aria-label="Choose default model"
       aria-haspopup="dialog" aria-expanded={open} disabled={!descriptor} onClick={() => setOpen((previous) => !previous)}>
-      <span className="min-w-0 truncate">{label || (descriptor ? "Harness default" : "Loading models…")}</span>
+      <span className="min-w-0 truncate">{label || (descriptor ? t("Harness default") : t("Loading models…"))}</span>
       <ChevronDown size={13} aria-hidden="true" />
     </button>
     {open && descriptor && <ModelPickerPopover key={descriptor.id} descriptor={descriptor}
-      gate={{ interactive: true, timing: "live", confirmRestart: false, note: "Used for new sessions" }}
+      gate={{ interactive: true, timing: "live", confirmRestart: false, note: t("Used for new sessions") }}
       triggerRef={trigger} currentModel={current} currentEffort={undefined} currentServiceTier={serviceTier} showReasoning={false} busy={false} failure={null}
       onCommit={(selection) => { onChange(selection.model, selection.serviceTier); close(); }} onClose={close} />}
   </div>;

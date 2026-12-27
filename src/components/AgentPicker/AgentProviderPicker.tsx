@@ -13,6 +13,7 @@ import { useProviderAvailability } from "./useProviderAvailability";
 import { listen } from "../../lib/bridge";
 import { PROVIDER_AVAILABILITY_CHANGED, type ProviderAvailabilityChange } from "../../lib/providerAvailability";
 import { Button } from "../shared/Button";
+import { t } from "../../i18n";
 import { shouldReturnToPicker, type PickerNavigation, type TabRef } from "./pickerNavigation";
 import { useFirstRunAuthentication } from "./useFirstRunAuthentication";
 import { classifyTabTarget } from "../../lib/remoteTabTransport";
@@ -43,7 +44,7 @@ export function AgentProviderPicker({
   subhead,
   providers,
   providersLoading = false,
-  confirmLabel = "Confirm",
+  confirmLabel,
   busy,
   installing = false,
   retry,
@@ -55,6 +56,7 @@ export function AgentProviderPicker({
   navigation,
   home,
 }: AgentProviderPickerProps) {
+  const resolvedConfirmLabel = confirmLabel ?? t("Confirm");
   const welcome = presentation === "welcome";
   const headlineId = useId();
   const { observed, state, refresh, silentRefresh } = useProviderAvailability(providers);
@@ -195,7 +197,7 @@ export function AgentProviderPicker({
               }}
             >
               {welcome ? <span className="grid">
-                <span aria-hidden="true" data-label={confirmLabel} className="invisible col-start-1 row-start-1 before:content-[attr(data-label)]" />
+                <span aria-hidden="true" data-label={resolvedConfirmLabel} className="invisible col-start-1 row-start-1 before:content-[attr(data-label)]" />
                 <span aria-hidden="true" data-label={selected ? `Install ${selected.display_name}` : ""} className="invisible col-start-1 row-start-1 before:content-[attr(data-label)]" />
                 <span className="col-start-1 row-start-1">{working ? busyText : confirmText}</span>
               </span> : confirmText}
@@ -217,7 +219,7 @@ export function AgentProviderPicker({
                 onClick={() => void authentication.refreshAfter(refresh)}
                 disabled={!needsInstall || state === "checking" || welcome && working}
               >
-                {state === "checking" ? "Checking…" : "Re-check"}
+                {state === "checking" ? t("Checking…") : t("Re-check")}
               </Button>
             </div>
           </div>

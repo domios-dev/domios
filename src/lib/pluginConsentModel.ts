@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 export type SensitivePermission = Omit<import("../../gen/SensitivePermission").SensitivePermission, "decided"> & Partial<Pick<import("../../gen/SensitivePermission").SensitivePermission, "decided">>;
 
 export interface ConsentPlugin {
@@ -30,7 +31,7 @@ export function requiredGrant(error: unknown, plugin: ConsentPlugin): GrantReque
   const deniedHost = /(?:fetch(?:\.async|\.stream)? denied:|network_grant_required:)\s*([a-zA-Z0-9.[\]:-]+)/.exec(text)?.[1];
   if (plugin.network_requested && deniedHost && validConsentHost(deniedHost)) {
     return { pluginId: plugin.id, pluginName: plugin.display_name ?? plugin.id,
-      permission: `network:${deniedHost}`, label: `Connect to ${deniedHost}` };
+      permission: `network:${deniedHost}`, label: t("Connect to {deniedHost}", { deniedHost }) };
   }
   return permissionRequests(plugin, () => true).find((permission) =>
     new RegExp(`\\b${permission.permission}_grant_required\\b`).test(text),

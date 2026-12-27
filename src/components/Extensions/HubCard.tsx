@@ -8,6 +8,7 @@ import { BusyState } from "../shared/BusyState";
 import { DropdownMenu, type DropdownMenuEntry } from "../shared/DropdownMenu";
 import type { CardStatusKind, LiveTeamMember } from "./storeModel";
 import { monogramFor } from "./storeModel";
+import { msg, t, tp } from "../../i18n";
 
 export interface CardAction {
   label: string;
@@ -28,11 +29,11 @@ export interface CardStopAction {
 }
 
 const DEFAULT_STATUS_LABELS: Record<CardStatusKind, string> = {
-  running: "running",
-  stopped: "stopped",
-  needs_setup: "needs setup",
-  idle: "idle",
-  error: "error",
+  running: msg("running"),
+  stopped: msg("stopped"),
+  needs_setup: msg("needs setup"),
+  idle: msg("idle"),
+  error: msg("error"),
 };
 
 export function iconTileStyle(accent?: string | null): CSSProperties | undefined {
@@ -50,7 +51,7 @@ export function StopAppButton({
   busy = false,
   disabled = false,
   ariaLabel,
-  title = "Stop app",
+  title = t("Stop app"),
   testId = "store-app-stop-btn",
 }: CardStopAction) {
   return (
@@ -93,7 +94,7 @@ export function StatusInline({
   const statusRef = useRef<HTMLSpanElement | null>(null);
   const [tipOpen, setTipOpen] = useState(false);
   if (!status) return null;
-  const text = label ?? DEFAULT_STATUS_LABELS[status];
+  const text = label ?? t(DEFAULT_STATUS_LABELS[status]);
   const dotClass =
     status === "idle" || status === "stopped"
       ? "store-status-dot is-idle"
@@ -176,7 +177,9 @@ export function TeamMemberStack({
     <span
       className={`store-member-stack${surface === "sheet" ? " is-sheet" : ""}`}
       data-testid="store-team-member-stack"
-      aria-label={`${harnessMembers.length} team ${harnessMembers.length === 1 ? "agent" : "agents"}`}
+      aria-label={tp("{count} team agent", "{count} team agents", harnessMembers.length, {
+        count: harnessMembers.length,
+      })}
     >
       {shown.map((member) => (
         <span key={member.tabId} className="store-member-avatar" title={`${member.title} (${member.role})`}>
@@ -318,7 +321,7 @@ export function HubCard({
             {menuItems && menuItems.length > 0 && (
               <DropdownMenu
                 items={menuItems}
-                menuLabel={menuLabel ?? `Actions for ${title}`}
+                menuLabel={menuLabel ?? t("Actions for {title}", { title })}
                 menuTestId={menuTestId}
                 placement="bottom-end"
                 trigger={
@@ -326,7 +329,7 @@ export function HubCard({
                     type="button"
                     className="store-card-menu-btn"
                     data-testid={menuButtonTestId ?? "store-card-menu-btn"}
-                    aria-label={menuLabel ?? `More actions for ${title}`}
+                    aria-label={menuLabel ?? t("More actions for {title}", { title })}
                     title="More actions"
                   >
                     <KebabGlyph />

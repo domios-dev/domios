@@ -10,6 +10,7 @@ import { paneStateModel } from "../shared/paneStateModel";
 import { PaneState } from "../shared/PaneState";
 import { parseProviderNotInstalled } from "../../lib/providerNotInstalled";
 import { ProviderNotInstalledNotice } from "./ProviderNotInstalledNotice";
+import { t } from "../../i18n";
 
 export function relocateTabFolder(tabId: string, path: string, fresh = false) {
   return recoverTabFolder(tabId, path, {
@@ -45,5 +46,5 @@ export function TabLaunchFailure({ tabId, workspace, cwd, reason, actions = [], 
   return workspace && paneStateModel(reason).actions.includes("choose-folder")
     ? <FolderPaneState workspace={workspace} error={reason} cwd={cwd} actions={actions} onClose={close}
       onRelocate={tabId ? path => relocateTabFolder(tabId, path) : undefined} />
-    : <PaneState error={reason} context={{ scope: "tab", operation: "starting this tab", cwd, description }} actions={actions} secondaryActions={close ? [{ label: "Close tab", onClick: close }] : []} />;
+    : <PaneState error={reason} context={{ scope: "tab", operation: "starting this tab", cwd, description }} actions={actions} secondaryActions={close ? [{ label: t("Close tab"), onClick: close }] : []} />;
 }

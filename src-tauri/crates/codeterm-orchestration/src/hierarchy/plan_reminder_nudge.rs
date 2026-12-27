@@ -66,6 +66,7 @@ pub(crate) fn start_plan_reminder_scheduler(svc: ServiceState) {
             if let Err(e) = codeterm_service_core::async_runtime::spawn_blocking(move || {
                 svc_for_scan.send_due_plan_time_reminders();
                 svc_for_scan.run_lane_watchdog();
+                svc_for_scan.notify_long_declared_waits();
             })
             .await
             {

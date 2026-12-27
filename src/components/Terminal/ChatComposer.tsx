@@ -22,7 +22,8 @@ import { ComposerActions } from "./ComposerActions";
 import { ComposerStopRefContext } from "./composerToolbar";
 import { isDuplicateSend } from "./chatSendGuard";
 import { listen } from "../../lib/bridge";
-import { useComposerRecall } from "./useComposerRecall";
+import { useComposerStash } from "./useComposerStash";
+import { useComposerQueueTakeBack } from "./useComposerQueueTakeBack";
 import { usePersistentDraft } from "../../lib/usePersistentDraft";
 import { useChatDeliveryComposer } from "./chatDeliveryComposer";
 import { useTouchOptimizedUi } from "../../hooks/useTouchOptimizedUi";
@@ -89,13 +90,14 @@ import { useTabUnloadPin } from "../../hooks/terminal/tabUnloadPins";
 import { isComposerDraftOverLimit } from "./composerMessageLimit";
 import { useComposerMessageLimit } from "./useComposerMessageLimit";
 import { recordComposerBeforeInput, recordComposerIgnoredKey, recordComposerPaint, recordComposerRender } from "./composerPerf";
+import { t } from "../../i18n";
 const VOICE_TRANSCRIBE_ERROR = "Voice transcription failed";
 
 const NO_SUGGESTIONS: SlashCommandSuggestion[] = [];
 
 export function composerHint(hasCommands: boolean, phone: boolean): string {
-  if (phone) return hasCommands ? "Ask anything, @ mention, / actions" : "Ask anything, @ mention";
-  return hasCommands ? "Ask anything, @ to mention, / for actions" : "Ask anything, @ to mention";
+  if (phone) return hasCommands ? t("Ask anything, @ mention, / actions") : t("Ask anything, @ mention");
+  return hasCommands ? t("Ask anything, @ to mention, / for actions") : t("Ask anything, @ to mention");
 }
 
 function ChatComposerImpl({
@@ -121,7 +123,7 @@ function ChatComposerImpl({
   sessionIntent,
   contextSlot = null,
   isActive = true,
-  sendUnavailableReason,
+  sendUnavailableReason, remoteOfflineNotice,
   queueItems,
   queueEditable = false,
 }: {
@@ -131,7 +133,7 @@ function ChatComposerImpl({
    *  When false, refocusComposer is a no-op — prevents background tabs
    *  from stealing focus after an async send completes. */
   isActive?: boolean;
-  sendUnavailableReason?: string | null;
+  sendUnavailableReason?: string | null; remoteOfflineNotice?: string | null;
   pendingPrompt: PendingPrompt | null;
   attachments: string[];
   addAttachments: (paths: string[]) => void;
@@ -177,7 +179,7 @@ function ChatComposerImpl({
 
   const [persisted, persist, textDraftStatus] = usePersistentDraft(`tab-session-chat:${tabId}`);
   const [expandedEditor, setExpandedEditor] = useState(false);
-  const recall = useComposerRecall(tabId);
+  const stash = useComposerStash(tabId);
   const workspaceId = useMuxSelector(useLatestCallback((state) => state.workspaces.find((workspace) => workspace.tabs.includes(tabId))?.id ?? state.tabs[tabId]?.workspace_id ?? null, [tabId]), Object.is, { tabId });
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerHighlight, setPickerHighlight] = useState(0);
@@ -386,7 +388,7 @@ function ChatComposerImpl({
   }, []);
   const heldComposerExtras = useLatestCallback(() => ({ attachments, reply: reply.replyRef.current }), []);
   const prewriteRefusal = useComposerPrewriteRefusal({ tabId, input, restoreDraft: restoreRefusedDraft, accountRecheckKey, onRefusal: flagComposerError, held: heldComposerExtras });
-  const openQuestion = useComposerQuestion({ input, commands, textareaRef, restore: restoreText, prepend: setInput, holdsMore: () => attachments.length > 0 || reply.replyRef.current !== null, remember: recall.remember, resend: (text) => void send([], text) });
+  const openQuestion = useComposerQuestion({ input, commands, textareaRef, restore: restoreText, prepend: setInput, holdsMore: () => attachments.length > 0 || reply.replyRef.current !== null, resend: (text) => void send([], text) });
   useComposerInsertions(tabId, capsules.insertContext);
   const reply = useComposerReply(tabId, flagComposerError, refocusComposer, keepReplyInline);
   const messageLimit = useComposerMessageLimit({
@@ -440,10 +442,16 @@ function ChatComposerImpl({
     if (!text) return;
     pendingSuggestionCaretRef.current = text.length;
     setComposerInvalid(false);
-    recall.reset();
     setInput(text);
     textareaRef.current?.focus({ preventScroll: true });
   }, []);
+  const queueTakeBack = useComposerQueueTakeBack({
+    tabId, isActive, queueItems, queueEditable, remoteOffline: Boolean(remoteOfflineNotice), pickerOpen, mentionPickerOpen,
+    isComposing: () => compositionGate.active, empty: !hasDraftContent && displayInput.length === 0 && reply.replyRef.current === null,
+    displayInput, textareaRef, readLiveText: () => dictationDraft.current(), setInput, adoptCapsules: capsules.adopt,
+    adoptContentCapsules: capsules.adoptFromContent, addAttachments, returnedVoiceRef, replyRef: reply.replyRef, setReply: reply.set,
+    lastSendRef, onRestored: () => { setComposerInvalid(false); promptSuggestion.consumeOnInput(); refocusComposer(); },
+  });
   const mentionPicker = useRef<ComposerMentionsHandle>(null);
   const mentionActionOptions = useComposerMentionActionOptions(config.keybindings);
   function pickMention(mention: ComposerMention, query: MentionQuery) {
@@ -587,7 +595,7 @@ function ChatComposerImpl({
   }
 
   async function send(extraAttachments: string[] = [], canonical?: string) {
-    if (!sendPolicy.allowed) return;
+    if (!sendPolicy.allowed || remoteOfflineNotice) return;
     const draft = buildDraft(extraAttachments, canonical);
     if (sendUnavailableReason) { if (draft) flagComposerError(sendUnavailableReason); return; }
     if (!draft) { openQuestion.submit(); return; }
@@ -614,7 +622,7 @@ function ChatComposerImpl({
     if (command.kind === "refused") { flagComposerError(command.code ? JSON.stringify({ ok: false, error: { code: command.code, message: command.reason } }) : authoredCause(command.reason)); return; }
     if (command.kind === "run") {
       await runComposerCommand({ tabId, text, running: pendingDraftsRef.current, textareaRef, run: command.run,
-        accepted: () => recall.remember(capsules.toPortable(text)), fail: flagComposerError, refocus: refocusComposer,
+        fail: flagComposerError, refocus: refocusComposer,
         clear: () => {
           setExpandedEditor(false); setInput(""); if (textareaRef.current) textareaRef.current.value = "";
           clearAttachments(); capsules.detach(); reply.clearIfSent(quoted); setComposerInvalid(false);
@@ -652,6 +660,7 @@ function ChatComposerImpl({
         : portable || allAttachments.join(" ") || replyPreview;
     const optimisticId = addOptimistic(initialOptimistic);
     prewriteRefusal.trackSend(optimisticId, portable, { attachments: allAttachments, voice: recordedVoiceAttachments, reply: quoted });
+    queueTakeBack.trackSend(optimisticId, { text, capsules: registry, attachments: allAttachments, voice: recordedVoiceAttachments, reply: quoted });
     const releaseAdmission = holdChatSendAdmission(tabId, optimisticId);
     const deliveryDraft = { text, attachments: allAttachments, recordedVoiceAttachments,
       ...(recordedVoiceAttachments.length ? { voiceTranscribing: true } : {}),
@@ -674,6 +683,7 @@ function ChatComposerImpl({
       const readyDraft = { ...deliveryDraft, ...resolved, voiceTranscribing: false };
       setChatSendDraft(tabId, optimisticId, readyDraft);
       prewriteRefusal.trackReady(optimisticId, serializeCapsuleDraft(resolved.text, resolved.capsules));
+      queueTakeBack.trackReady(optimisticId, resolved.text, resolved.capsules);
       composed = await prepareChatDelivery(tabId, { ...send, draft: readyDraft }, expandDsTasks);
       if (!composed.trim()) {
         releaseAdmission();
@@ -703,7 +713,6 @@ function ChatComposerImpl({
       if (status.send_id) prewriteRefusal.bindSendId(optimisticId, status.send_id);
       observeChatSendStatus(status);
       if (status.state !== "failed") { onSendAccepted?.(); openQuestion.passedBy(); }
-      recall.remember(portable);
     } catch (e) {
       if (!prewriteRefusal.handleRequestError(optimisticId, e)) {
         console.warn("[chat-send] optimistic delivery failed", { tabId, messageId: optimisticId, error: e instanceof Error ? e.message : String(e) });
@@ -800,7 +809,7 @@ function ChatComposerImpl({
     if (isActiveRef.current) void send([], dictationDraft.current());
   }, []);
   function sendFromComposer() {
-    if (!sendPolicy.allowed) return;
+    if (!sendPolicy.allowed || remoteOfflineNotice) return;
     if (sendUnavailableReason) {
       if (hasDraftContent) flagComposerError(sendUnavailableReason);
       return;
@@ -872,7 +881,8 @@ function ChatComposerImpl({
         {reply.reply && <ReplyQuote label={reply.reply.label} excerpt={reply.reply.excerpt} onRemove={() => { reply.clear(); refocusComposer(); }} />}
         {attachments.length > 0 && <ComposerBubbleRow attachments={attachments} onRemove={removeAttachment} />}
       </>}
-      cardFooter={(draftSaveHint || paste.notice) ? <>
+      cardFooter={(draftSaveHint || paste.notice || remoteOfflineNotice) ? <>
+        {remoteOfflineNotice && <span role="status" className="text-[11px] text-[var(--ct-muted-fg)]">{remoteOfflineNotice}</span>}
         {paste.notice && <span role="status" className="text-[11px] text-[var(--ct-muted-fg)]">{paste.notice}</span>}
         {draftSaveHint && <span role="note" data-testid="draft-save-hint" className="text-[11px] text-[var(--ct-muted-fg)]">
           Draft kept in memory — local save unavailable
@@ -910,7 +920,7 @@ function ChatComposerImpl({
           data-testid="chat-composer"
           data-tab-id={tabId}
           data-dictating={dictation.phase === "listening" ? "true" : undefined}
-          aria-label="Message composer"
+          aria-label={t("Message composer")}
           aria-describedby={promptSuggestion.offered ? suggestionDescId : undefined}
           readOnly={liveLocked}
           aria-invalid={composerInvalid}
@@ -919,7 +929,6 @@ function ChatComposerImpl({
           onChange={(e) => {
             if (e.target.value.length > 0) promptSuggestion.consumeOnInput();
             setComposerInvalid(false);
-            recall.reset();
             mentionTokens.change(e.target.value, (e.nativeEvent as InputEvent).inputType);
             mentionPicker.current?.syncSelection(e.currentTarget);
           }}
@@ -971,17 +980,9 @@ function ChatComposerImpl({
               }
             }
             if (capsules.handleKeyDown(e)) return;
-            const shortcutContext = { composerFocus: isActive, composing: compositionGate.active,
-              pickerOpen, atStart: e.currentTarget.selectionStart === 0 };
-            if ((e.code === "ArrowUp" || e.code === "ArrowDown") && evaluateWhen("composerFocus && !composing && !pickerOpen && atStart", shortcutContext)) {
-              const previous = recall.move(capsules.toPortable(input), e.code === "ArrowUp" ? -1 : 1);
-              if (previous !== undefined) { e.preventDefault(); setInput(capsules.fromPortable(previous)); }
-              return;
-            }
-            if (e.code === "KeyS" && (e.ctrlKey || e.metaKey) && e.shiftKey && evaluateWhen("composerFocus && !composing && !pickerOpen", shortcutContext)) {
-              e.preventDefault();
-              setInput(capsules.fromPortable(recall.stash(capsules.toPortable(input))));
-              return;
+            if ((e.code === "ArrowUp" || (!e.code && e.key === "ArrowUp")) && queueTakeBack.handleArrowUp(e)) return;
+            if (e.code === "KeyS" && (e.ctrlKey || e.metaKey) && e.shiftKey && evaluateWhen("composerFocus && !composing && !pickerOpen", { composerFocus: isActive, composing: compositionGate.active, pickerOpen })) {
+              e.preventDefault(); setInput(capsules.fromPortable(stash.swap(capsules.toPortable(input)))); return;
             }
             if (pickerOpen) {
               if (e.key === "ArrowDown") {
@@ -1077,7 +1078,7 @@ function ChatComposerImpl({
             ?? (promptSuggestion.offered
               ? ""
               : pendingPrompt
-                ? openQuestion.placeholder ?? "Answer the request above to continue."
+                ? openQuestion.placeholder ?? t("Answer the request above to continue.")
                 : idlePlaceholder ?? composerHint(commands.length > 0, composerDevice === "phone"))}
           enterKeyHint={composerDevice === "phone" ? "enter" : "send"}
           style={{
@@ -1193,5 +1194,5 @@ export const ChatComposer = memo(ChatComposerImpl, (a, b) =>
   && a.queueItems === b.queueItems
   && a.queueEditable === b.queueEditable
   && a.isActive === b.isActive
-  && a.sendUnavailableReason === b.sendUnavailableReason
+  && a.sendUnavailableReason === b.sendUnavailableReason && a.remoteOfflineNotice === b.remoteOfflineNotice
 );

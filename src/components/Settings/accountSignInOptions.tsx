@@ -1,3 +1,4 @@
+import { msg } from "../../i18n";
 import type { ReactNode } from "react";
 import { LogIn, Mail, UserPlus } from "lucide-react";
 import type { LoginHint } from "./accountModel";
@@ -16,12 +17,12 @@ export interface SignInOption {
 }
 
 export const ACCOUNT_ENTRY_OPTIONS: SignInOption[] = [
-  { label: "Sign in", icon: <LogIn size={16} />, hint: { mode: "signin" } },
-  { label: "Create account", icon: <UserPlus size={16} />, hint: { mode: "signup" } },
+  { label: msg("Sign in"), icon: <LogIn size={16} />, hint: { mode: "signin" } },
+  { label: msg("Create account"), icon: <UserPlus size={16} />, hint: { mode: "signup" } },
 ];
 
 export const SIGN_IN_PROVIDER_OPTIONS: SignInOption[] = [
-  { label: "Continue with Google", icon: <BrandIcon source={googleIcon} />, hint: { provider: "google", mode: "signin" } },
-  { label: "Continue with Facebook", icon: <BrandIcon source={facebookIcon} />, hint: { provider: "facebook", mode: "signin" } },
-  { label: "Continue with email", icon: <Mail size={16} />, hint: { provider: "email", mode: "signin" } },
+  { label: msg("Continue with Google"), icon: <BrandIcon source={googleIcon} />, hint: { provider: "google", mode: "signin" } },
+  { label: msg("Continue with Facebook"), icon: <BrandIcon source={facebookIcon} />, hint: { provider: "facebook", mode: "signin" } },
+  { label: msg("Continue with email"), icon: <Mail size={16} />, hint: { provider: "email", mode: "signin" } },
 ];

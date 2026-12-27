@@ -540,6 +540,9 @@ pub struct Task {
     pub execution_attempts: Vec<TaskExecutionAttempt>,
     #[serde(default)]
     pub pause_reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub waiting_for_orchestrator_since: Option<u64>,
     #[serde(default)]
     pub interruption: TaskInterruptionState,
     #[serde(default)]

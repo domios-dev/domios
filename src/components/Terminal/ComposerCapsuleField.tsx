@@ -23,6 +23,7 @@ import { canRetryUpload, uploadCardPresence } from "./attachmentUploadModel";
 import { useComposerMirror } from "./composerMirror";
 import { handleCapsuleBeforeInput } from "./useComposerCapsules";
 import type { ComposerUpload } from "./composerUploadModel";
+import { t } from "../../i18n";
 
 interface Hover {
   span: CapsuleSpan;
@@ -42,7 +43,7 @@ function PaintedCapsule({ span, capsule, hovered, upload }: { span: CapsuleSpan;
         style: { fontSize: "inherit", lineHeight: "inherit" },
       }}
       decoration={upload ? <><span className="ct-capsule__plate" />{upload.state === "uploading"
-        ? <span className="ct-capsule__icon"><BusyState inline hideLabel dotSize="small" label="Uploading" /></span>
+        ? <span className="ct-capsule__icon"><BusyState inline hideLabel dotSize="small" label={t("Uploading")} /></span>
         : <TriangleAlert aria-hidden className="ct-capsule__icon" style={{ color: "var(--ct-error, #f85149)" }} />}</> : undefined}
       labelContent={<>
         {CAPSULE_LEAD}
@@ -58,11 +59,16 @@ function PaintedCapsule({ span, capsule, hovered, upload }: { span: CapsuleSpan;
 
 function UploadCard({ upload, span, onRemove, onRetry }: { upload: ComposerUpload; span: CapsuleSpan; onRemove: (span: CapsuleSpan) => void; onRetry: (id: number) => void }) {
   return (
-    <div role="status" aria-label={`${upload.state === "uploading" ? "Uploading" : "Failed attachment"} ${upload.name}`} className="ct-capsule-button inline-flex items-center gap-1" title={upload.failure?.message}>
-      {upload.state === "uploading" ? <BusyState inline hideLabel dotSize="small" label={`Uploading ${upload.name}`} /> : <TriangleAlert size={12} aria-hidden />}
-      <span>{upload.state === "uploading" ? `Uploading ${upload.name}` : upload.failure?.message}</span>
-      {canRetryUpload(upload) && <button type="button" aria-label={`Retry attachment ${upload.name}`} onClick={() => onRetry(upload.id)}><RotateCw size={12} aria-hidden /></button>}
-      <button type="button" aria-label={`Remove attachment ${upload.name}`} onClick={() => onRemove(span)}><X size={12} aria-hidden /></button>
+    <div
+      role="status"
+      aria-label={upload.state === "uploading" ? t("Uploading {name}", { name: upload.name }) : t("Failed attachment {name}", { name: upload.name })}
+      className="ct-capsule-button inline-flex items-center gap-1"
+      title={upload.failure?.message}
+    >
+      {upload.state === "uploading" ? <BusyState inline hideLabel dotSize="small" label={t("Uploading {name}", { name: upload.name })} /> : <TriangleAlert size={12} aria-hidden />}
+      <span>{upload.state === "uploading" ? t("Uploading {name}", { name: upload.name }) : upload.failure?.message}</span>
+      {canRetryUpload(upload) && <button type="button" aria-label={t("Retry attachment {name}", { name: upload.name })} onClick={() => onRetry(upload.id)}><RotateCw size={12} aria-hidden /></button>}
+      <button type="button" aria-label={t("Remove attachment {name}", { name: upload.name })} onClick={() => onRemove(span)}><X size={12} aria-hidden /></button>
     </div>
   );
 }
@@ -183,13 +189,13 @@ export function ComposerCapsuleField({ tabId, value, registry, active, tabActive
               onClose={() => setHover(null)}
               actions={(<>
                 {onReplacePath && hoverCapsule.kind === "image" && (
-                  <Button size="compact" aria-label={`Draw on ${hover.span.label}`} onClick={() => { setDrawing(hoverCapsule); setHover(null); }}>
+                  <Button size="compact" aria-label={t("Draw on {label}", { label: hover.span.label })} onClick={() => { setDrawing(hoverCapsule); setHover(null); }}>
                     <Pencil size={12} aria-hidden />Draw
                   </Button>
                 )}
                 <button
                   type="button"
-                  aria-label={`Remove ${hover.span.label}`}
+                  aria-label={t("Remove {label}", { label: hover.span.label })}
                   title="Remove"
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => { onRemove(hover.span); setHover(null); }}

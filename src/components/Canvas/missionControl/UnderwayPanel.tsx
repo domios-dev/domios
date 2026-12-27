@@ -1,4 +1,5 @@
 import type { PlanView as Plan } from "../planProjection";
+import { t, tp } from "../../../i18n";
 import { Skeleton, SkeletonBlock } from "../../shared/Skeleton";
 import { useId, useRef, useState } from "react";
 import type { Tab, ApiConfig } from "../../../lib/types";
@@ -23,7 +24,12 @@ function Segment({ item, index, total, plans, tabId }: { item: AgentChecklistIte
   const id = useId();
   return <li>
     <button ref={anchor} type="button" className="mc-underway-segment" data-state={item.state}
-      aria-label={`${index + 1} of ${total}: ${item.title}, ${checklistStateLabel(item.state)}`}
+      aria-label={t("{index} of {total}: {title}, {state}", {
+        index: index + 1,
+        total,
+        title: item.title,
+        state: checklistStateLabel(item.state),
+      })}
       aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen((value) => !value)}
       onKeyDown={(event) => {
         if (event.code !== "ArrowLeft" && event.code !== "ArrowRight") return;
@@ -47,7 +53,7 @@ function UnderwayRow({ tab, task, view, plans, refs, deepLinks }: {
   return <li className="mc-underway-row">
     <span className="mc-underway-name"><button type="button" title={tab.title} disabled={!workspaceId || !deepLinks}
       onClick={() => { if (workspaceId) void deepLinks?.onSelectTab(workspaceId, tab.id); }}>{tab.title}</button>
-      <WorkingIndicator active={tab.agent_state?.state === "working"} label={`${tab.title} working`} /></span>
+      <WorkingIndicator active={tab.agent_state?.state === "working"} label={t("{title} working", { title: tab.title })} /></span>
     <span className="mc-underway-kind" data-plain={roleKind(tab) === "worker"}>{roleKindLabel(tab)}</span>
     <button type="button" className="mc-underway-task" title={task?.name} disabled={!task || !refs.get(task.id)?.open}
       onClick={() => { if (task) refs.get(task.id)?.open?.(); }}>{task?.key ?? "–"}</button>
@@ -55,7 +61,7 @@ function UnderwayRow({ tab, task, view, plans, refs, deepLinks }: {
       {view?.status === "ready" && view.checklist?.proposal?.state === "proposed" && <span role="status">Not reviewed yet</span>}
       {view?.status !== "ready" ? view?.status === "error" ? <ChecklistReadFailure error={view.error} onRetry={view.retry} /> : <span role="status"><span className="sr-only">Loading checklist</span><Skeleton inline><SkeletonBlock width={160} height={12} /></Skeleton></span>
         : items.length === 0 ? <span>No checklist</span>
-        : <ol aria-label={`Checklist of ${tab.title}`}>{items.map((item, index) => <Segment key={item.id} item={item} index={index} total={items.length} plans={plans} tabId={tab.id} />)}</ol>}
+        : <ol aria-label={t("Checklist of {title}", { title: tab.title })}>{items.map((item, index) => <Segment key={item.id} item={item} index={index} total={items.length} plans={plans} tabId={tab.id} />)}</ol>}
     </div>
     <span className="mc-underway-count">{view?.status === "ready" ? <><b>{progress.done}</b> / {progress.total}</> : "–"}</span>
   </li>;
@@ -69,16 +75,16 @@ export function UnderwayBoardRow({ api, teamId, plans, refs, deepLinks }: {
   const { size, handle } = useUnderwayResize();
   return <div className="mc-board-live-row">
     {api && <div className="mc-reflexes-frame" style={{ height: size ? `${size.height}px` : undefined }}>
-      <BoardPanel testId="mc-board-reflexes" title="Spinal-cord activity" className="mc-board-reflexes"><div className="mc-board-sub mc-reflexes-list"><ActivityFeed api={api} teamId={teamId} embedded /></div></BoardPanel>
-      <CornerResizeGrip className="mc-underway-resize" aria-label="Resize activity and Underway; use arrow keys" {...handle} />
+      <BoardPanel testId="mc-board-reflexes" title={t("Spinal-cord activity")} className="mc-board-reflexes"><div className="mc-board-sub mc-reflexes-list"><ActivityFeed api={api} teamId={teamId} embedded /></div></BoardPanel>
+      <CornerResizeGrip className="mc-underway-resize" aria-label={t("Resize activity and Underway; use arrow keys")} {...handle} />
     </div>}
     <div className="mc-underway-frame" style={{ flexBasis: size ? `${size.width}px` : undefined, height: size ? `${size.height}px` : undefined }}>
-      <BoardPanel testId="mc-board-underway" title="Underway" meta={<span className="inline-flex items-center gap-1.5">{rows.length ? `${rows.length} with checklists` : null}<WorkingIndicator active={rows.some(({ tab }) => tab.agent_state?.state === "working")} /></span>}>
+      <BoardPanel testId="mc-board-underway" title={t("Underway")} meta={<span className="inline-flex items-center gap-1.5">{rows.length ? tp("{count} with checklist", "{count} with checklists", rows.length) : null}<WorkingIndicator active={rows.some(({ tab }) => tab.agent_state?.state === "working")} /></span>}>
         <div className="mc-underway-list">
           {rows.length ? <ol aria-label="Working agents">{rows.map(({ tab, task }) => <UnderwayRow key={tab.id} tab={tab} task={task} view={views.get(tab.id)} plans={plans} refs={refs} deepLinks={deepLinks} />)}</ol>
             : <div className="mc-underway-empty"><p>No agent in this team has a checklist yet.</p><p>Agents appear here as soon as they keep one.</p></div>}
         </div>
-        <CornerResizeGrip side="left" className="mc-underway-resize" aria-label="Resize Underway; use arrow keys to change width and height" {...handle} />
+        <CornerResizeGrip side="left" className="mc-underway-resize" aria-label={t("Resize Underway; use arrow keys to change width and height")} {...handle} />
       </BoardPanel>
     </div>
   </div>;

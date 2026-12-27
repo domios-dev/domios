@@ -14,5 +14,6 @@ export function acpSetupRequest(subject?: string): string {
 }
 
 export function startAcpSetup(subject?: string): Promise<AiHelperSpawned> {
+  // i18n-ignore: helper tab title and description sent to daemon/agent
   return spawnAiHelper({ title: "ACP", description: "Connect an ACP agent", task: withAiHelperContext(acpSetupRequest(subject)) });
 }

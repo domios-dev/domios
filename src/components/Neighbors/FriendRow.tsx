@@ -6,6 +6,7 @@ import { DropdownMenu, type DropdownMenuItem } from "../shared/DropdownMenu";
 import { RowMenuButton } from "../shared/RowMenuButton";
 import { pickUiFontScaleValue } from "../../lib/uiFontScale";
 import { openNeighbor } from "./neighborFocus";
+import { t } from "../../i18n";
 
 const ROW = "sidebar-tab sidebar-tab-dimmed group flex items-center hover:bg-[var(--ct-hover)]";
 
@@ -19,7 +20,7 @@ export function FriendRow({ friendshipId, name, photoURL, uiFontScale, touchMode
   const rowPadding = touchMode ? "min-h-11 pl-5 pr-2 py-2" : "pl-4 pr-4 py-1.5";
   return <div ref={row} className={`${ROW} ${rowPadding}`} data-active={active || undefined} data-paused={paused || undefined}>
     <button type="button" className={`sidebar-tab-activation flex flex-1 items-center min-w-0 border-0 bg-transparent p-0 text-left text-inherit cursor-pointer ${touchMode ? "gap-2.5" : "gap-2"}`}
-      aria-label={`Open ${name}`} aria-current={active ? "page" : undefined}
+      aria-label={t("Open {name}", { name })} aria-current={active ? "page" : undefined}
       onClick={() => openNeighbor(friendshipId)}>
       <span className={`sidebar-tab-body flex-1 min-w-0 ${touchMode ? "gap-x-2.5" : "gap-x-2"}`}>
         <span data-testid="tab-tab-icon" className="sidebar-tab-body__icon sidebar-neighbor-avatar" data-paused={paused || undefined}>
@@ -34,8 +35,8 @@ export function FriendRow({ friendshipId, name, photoURL, uiFontScale, touchMode
         </span>}
       </span>
     </button>
-    <DropdownMenu className={touchMode ? "sr-only" : "sidebar-tab-kebab"} contextMenuTargetRef={row} menuLabel={`${name} actions`}
+    <DropdownMenu className={touchMode ? "sr-only" : "sidebar-tab-kebab"} contextMenuTargetRef={row} menuLabel={t("{name} actions", { name })}
       items={items}
-      trigger={<RowMenuButton label={`Actions for ${name}`} title="Friend actions" touchMode={touchMode} />} />
+      trigger={<RowMenuButton label={t("Actions for {name}", { name })} title="Friend actions" touchMode={touchMode} />} />
   </div>;
 }

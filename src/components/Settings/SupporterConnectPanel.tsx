@@ -3,6 +3,7 @@ import { Button } from "../shared/Button";
 import { UI_INPUT } from "../shared/design";
 import type { SupporterAdapter } from "./supporterTypes";
 import type { SupporterConnectionOutcome } from "./useDecisionToken";
+import { t } from "../../i18n";
 
 interface Props {
   adapters: SupporterAdapter[];
@@ -88,7 +89,7 @@ export function SupporterConnectPanel({ adapters, busy, connect, finish }: Props
           {adapter.token_mode !== "none" && (
             <>
               <label className="text-xs text-[var(--ct-muted-fg)]" htmlFor="supporter-connect-token">
-                {adapter.token_mode === "required" ? "API token" : "API token (optional)"}
+                {adapter.token_mode === "required" ? t("API token") : t("API token (optional)")}
               </label>
               <input
                 id="supporter-connect-token"

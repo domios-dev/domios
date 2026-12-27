@@ -3,7 +3,7 @@ import React from "react";
 import { useFullscreenViewer } from "../FullscreenOverlay";
 import { useParentMessageBounds } from "../BoundedMessageContent";
 import { usePersistedRowUiState } from "../chatRowUiState";
-import { hasTaskStrides, splitTaskStrides, userMessageAttachments } from "@codeterm/chat-core";
+import { hasTaskStrides, splitTaskStrides, userMessageAttachments, t, tp } from "@codeterm/chat-core";
 import type { MessageSegment } from "@codeterm/chat-core";
 import { LinkedText, type OpenPlan, type ResolvedChatPlanRef } from "./LinkedText";
 import { hasPlanRefs } from "./planRefs";
@@ -97,10 +97,10 @@ export function CompactMessageContent({ text, markdown = false, segments, fontSc
   };
 
   return (
-    <ExpandableReader label={"Message content"} enabled={!readerHost && collapsible}>{(fullscreen) => (
+    <ExpandableReader label={t("Message content")} enabled={!readerHost && collapsible}>{(fullscreen) => (
 
     <div data-testid="codeterm-message-content" className={`min-w-0 ${textSize}`}>
-      {parts.reply && <ReplyQuote label={parts.reply.label ?? "Quote"} excerpt={parts.reply.excerpt ?? ""} />}
+      {parts.reply && <ReplyQuote label={parts.reply.label ?? t("Quote")} excerpt={parts.reply.excerpt ?? ""} />}
       {segments ? <EnvelopeContent segments={segments} renderText={(text) => renderText(text, fullscreen)} renderInlineText={(text) => renderText(text, fullscreen, true)} /> : <OrderedAttachmentContent content={text} renderText={(text) => renderText(text, fullscreen)} renderInlineText={(text) => renderText(text, fullscreen, true)} />}
       {collapsible && !fullscreen && !outerFullscreen && !parts.inline && (
         <button
@@ -110,7 +110,7 @@ export function CompactMessageContent({ text, markdown = false, segments, fontSc
           className="mt-1 text-[11px] underline"
           style={{ color: "var(--ct-accent)" }}
         >
-          {expanded ? "Show less" : `Show ${proseLines - collapseAfter} more lines`}
+          {expanded ? t("Show less") : tp("Show {count} more line", "Show {count} more lines", proseLines - collapseAfter)}
         </button>
       )}
     </div>

@@ -1,4 +1,5 @@
 import { AgentAvatar } from "./AgentAvatar";
+import { t } from "../../../i18n";
 import { TaskCard } from "./TaskCard";
 import type { MissionLane } from "./types";
 import type { MissionControlLodLevel } from "./missionControlLod";
@@ -64,7 +65,7 @@ export function DispatchRail({ title, tasks, lod, onTaskClick, stressed }: Dispa
       data-stressed={stressed ? "true" : undefined}
     >
       <div className="mc-panel-title">
-        {title}
+        {t(title)}
         <span className="mc-overview-only"> ({tasks.length})</span>
       </div>
       <div className="mc-queue" data-canvas-scroll-body>
@@ -78,12 +79,13 @@ export function DispatchRail({ title, tasks, lod, onTaskClick, stressed }: Dispa
 
 interface SideRailProps extends StationProps {
   title: string;
+  testId?: string;
   tasks: Parameters<typeof TaskCard>[0]["task"][];
   tone?: "warn" | "muted";
   onTaskClick?: (taskId: string) => void;
 }
 
-export function SideRail({ title, tasks, lod, tone, onTaskClick }: SideRailProps) {
+export function SideRail({ title, testId, tasks, lod, tone, onTaskClick }: SideRailProps) {
   return (
     <section
       className="mc-panel"
@@ -93,10 +95,10 @@ export function SideRail({ title, tasks, lod, tone, onTaskClick }: SideRailProps
         minHeight: 0,
         borderColor: tone === "warn" ? "color-mix(in srgb, var(--mc-danger) 35%, var(--mc-border))" : undefined,
       }}
-      data-testid={`side-rail-${title.toLowerCase().replace(/\s+/g, "-")}`}
+      data-testid={testId ?? `side-rail-${title.toLowerCase().replace(/\s+/g, "-")}`}
     >
       <div className="mc-panel-title">
-        {title}
+        {t(title)}
         <span className="mc-overview-only"> ({tasks.length})</span>
       </div>
       <div className="mc-queue" data-canvas-scroll-body>
@@ -126,7 +128,9 @@ export function DoneShelf({ count, recent, lod, onTaskClick }: DoneShelfProps) {
           <TaskCard key={t.id} task={t} dense lod={lod} onClick={onTaskClick} />
         ))}
       </div>
-      <div className="mc-overview-only" style={{ fontSize: 10, color: "var(--mc-muted)" }}>+{Math.max(0, count - 2)} more</div>
+      <div className="mc-overview-only" style={{ fontSize: 10, color: "var(--mc-muted)" }}>
+        {t("+{count} more", { count: Math.max(0, count - 2) })}
+      </div>
     </section>
   );
 }
@@ -147,7 +151,7 @@ export function QaBay({ queue, running, lod, onTaskClick, bottleneck }: QaBayPro
       data-bottleneck={bottleneck ? "true" : undefined}
     >
       <div className="mc-panel-title">
-        QA bay
+        <span>QA bay</span>
         <span className="mc-overview-only"> ({queue.length + (running ? 1 : 0)})</span>
       </div>
       <div style={{ padding: 8, display: "flex", flexDirection: "column", gap: 8, minHeight: 0, flex: 1 }}>
@@ -161,7 +165,7 @@ export function QaBay({ queue, running, lod, onTaskClick, bottleneck }: QaBayPro
         </div>
         <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
           <div className="mc-zone-subtitle">
-            Queue <span className="mc-overview-only">({queue.length})</span>
+            <span>Queue</span> <span className="mc-overview-only">({queue.length})</span>
           </div>
           <div className="mc-queue" style={{ padding: 0 }}>
             {queue.map((t) => (
@@ -183,7 +187,7 @@ export function GateDesk({ tasks, lod, onTaskClick }: GateDeskProps) {
   return (
     <section className="mc-panel mc-gate-desk" style={{ display: "flex", flexDirection: "column", minHeight: 0 }} data-testid="gate-desk">
       <div className="mc-panel-title">
-        Gate desk
+        <span>Gate desk</span>
         <span className="mc-overview-only"> ({tasks.length})</span>
       </div>
       <div className="mc-queue" data-canvas-scroll-body>

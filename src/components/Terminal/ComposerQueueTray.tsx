@@ -3,6 +3,7 @@ import { ListOrdered } from "lucide-react";
 import { AnchoredPopover } from "../shared/AnchoredPopover";
 import { changeComposerSendQueue } from "./chatSendStatus";
 import type { QueuedSendAction, QueuedSendItem } from "./composerQueueModel";
+import { t } from "../../i18n";
 
 function sendKey({ sendId, correlationId, version }: QueuedSendItem) {
   return { sendId, correlationId, version };
@@ -50,19 +51,19 @@ export function ComposerQueueTray({ tabId, items, editable, inline = false }: {
     try {
       const receipt = await changeComposerSendQueue(tabId, action);
       if (receipt.outcome === "unavailable") {
-        setError("This message left the editable queue or changed. Check its current status.");
+        setError(t("This message left the editable queue or changed. Check its current status."));
       } else {
         setTarget(null);
         setText("");
         panel.current?.focus({ preventScroll: true });
       }
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "The queue change could not be confirmed.");
+      setError(cause instanceof Error ? cause.message : t("The queue change could not be confirmed."));
     } finally {
       setPending(false);
     }
   };
-  const queueLabel = `Queued: ${items.length}`;
+  const queueLabel = t("Queued: {count}", { count: items.length });
   const targetCurrent = target && items.some(item => item.sendId === target.sendId && item.version === target.version);
   return <div className={inline
     ? "inline-flex min-w-0 items-center gap-x-2 text-xs text-[var(--ct-muted-fg)] empty:hidden"
@@ -87,10 +88,10 @@ export function ComposerQueueTray({ tabId, items, editable, inline = false }: {
         className="ct-menu max-h-[min(55dvh,22rem)] overflow-y-auto p-2">
         <ul className="m-0 grid list-none gap-1 p-0">
           {items.map((item, index) => <li key={item.sendId} className="flex flex-wrap items-center gap-1">
-            <span className="min-w-0 flex-1 truncate px-1" title={item.preview}>{item.preview || "Queued message"}</span>
-            <button type="button" className="ct-bar-pill" aria-label={`Append to queued message ${index + 1}`}
+            <span className="min-w-0 flex-1 truncate px-1" title={item.preview}>{item.preview || t("Queued message")}</span>
+            <button type="button" className="ct-bar-pill" aria-label={t("Append to queued message {index}", { index: index + 1 })}
               disabled={pending} onClick={() => { setTarget(item); setText(""); setError(null); }}>Append</button>
-            <button type="button" className="ct-bar-pill" aria-label={`Cancel queued message ${index + 1}`}
+            <button type="button" className="ct-bar-pill" aria-label={t("Cancel queued message {index}", { index: index + 1 })}
               disabled={pending} onClick={() => void submit({ ...sendKey(item), action: "cancel" })}>Cancel</button>
           </li>)}
         </ul>

@@ -43,6 +43,7 @@ import { DropdownMenu, type DropdownMenuEntry } from "../shared/DropdownMenu";
 import { AccountAvatar } from "../shared/AccountAvatar";
 import { PluginIcon } from "../Extensions/PluginIcon";
 import { TAB_SESSION_LABELS } from "./tabSessionActions";
+import { t } from "../../i18n";
 import {
   TAB_MENU_LABELS,
   tabAccountSubmenu,
@@ -160,15 +161,15 @@ function TabMenuSession({ entry, onAction }: { entry: TabMenuHeaderEntry; onActi
   const { sessionId, copyAction } = entry;
   return (
     <div className="ct-menu-session">
-      <span className="ct-menu-session__id" title={sessionId ?? "Session ID is not available yet"}>
-        {sessionId ?? "ID not available yet"}
+      <span className="ct-menu-session__id" title={sessionId ?? t("Session ID is not available yet")}>
+        {sessionId ?? t("ID not available yet")}
       </span>
       <button
         type="button"
         role="menuitem"
         data-testid={entry.testId}
-        aria-label={TAB_SESSION_LABELS.copy}
-        title={TAB_SESSION_LABELS.copy}
+        aria-label={t(TAB_SESSION_LABELS.copy)}
+        title={t(TAB_SESSION_LABELS.copy)}
         disabled={!copyAction}
         onClick={(event) => {
           event.stopPropagation();
@@ -200,7 +201,7 @@ function TabMenuHead({ session, onAction }: { session?: TabMenuHeaderEntry; onAc
 
 interface TabMenuProps {
   tab?: Tab;
-  accounts?: ReturnType<typeof useTabAccounts>;
+  accounts?: ReturnType<typeof useTabAccounts> | null;
   entries: TabMenuEntry[];
   onAction: ActionHandler;
   trigger: ReactNode;
@@ -218,7 +219,11 @@ export function TabMenu(props: TabMenuProps) {
 function TabMenuWithAccounts(props: TabMenuProps & { tab: Tab }) {
   const descriptor = useAgentDescriptor(props.tab.agent_type);
   if (!descriptor?.accounts) return <PlainTabMenu {...props} />;
-  if (props.accounts) return <AccountTabMenu {...props} accounts={props.accounts} providerName={descriptor.display_name} />;
+  if (props.accounts !== undefined) {
+    return props.accounts
+      ? <AccountTabMenu {...props} accounts={props.accounts} providerName={descriptor.display_name} />
+      : <PlainTabMenu {...props} />;
+  }
   return <SubscribedTabMenu {...props} providerName={descriptor.display_name} />;
 }
 
@@ -261,7 +266,7 @@ function PlainTabMenu({ entries, onAction, provenance, tab: _tab, accounts: _acc
     <DropdownMenu
       {...menu}
       items={items}
-      menuLabel={TAB_MENU_LABELS.menu}
+      menuLabel={t(TAB_MENU_LABELS.menu)}
       opaque={Boolean(provenance)}
       header={<>{provenance && <div className="ct-menu-head px-2 py-1.5 text-[length:var(--ct-font-size-meta)] text-[var(--ct-muted-fg)]">{provenance}</div>}<TabMenuHead session={header} onAction={onAction} />
         {accountError && <InlineErrorNotice error={accountError} operation="switching accounts" />}</>}

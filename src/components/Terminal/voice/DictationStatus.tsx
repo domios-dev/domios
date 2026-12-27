@@ -8,6 +8,7 @@ import {
   QUIET_DICTATION_SAMPLE,
 } from "./dictationLevelModel";
 import type { LiveDictation } from "./useLiveDictation";
+import { t } from "../../../i18n";
 
 const NOOP_SUBSCRIBE = () => () => {};
 const READ_QUIET = () => QUIET_DICTATION_SAMPLE;
@@ -46,10 +47,10 @@ export function DictationPresence({ dictation }: { dictation: LiveDictation }) {
   if (dictation.phase === "idle") return null;
   const phase = dictation.phase;
   const label = phase === "starting"
-    ? "Starting dictation"
+    ? t("Starting dictation")
     : phase === "finishing"
-      ? "Finishing dictation"
-      : "Listening";
+      ? t("Finishing dictation")
+      : t("Listening");
   return (
     <div className="ct-dictation-presence" data-testid="dictation-presence" data-phase={phase}>
       <span role="status" className="sr-only">{label}</span>
@@ -106,7 +107,7 @@ export function DictationStatus({
 /** Calm dot + word header status shown in the expanded composer's top bar while dictation is active. */
 export function ExpandedDictationStatus({ phase }: { phase: LiveDictation["phase"] }) {
   if (phase === "idle") return null;
-  const label = phase === "starting" ? "Starting" : phase === "finishing" ? "Finishing" : "Listening";
+  const label = phase === "starting" ? t("Starting") : phase === "finishing" ? t("Finishing") : t("Listening");
   return (
     <span className="ct-expanded-dictation-status" data-testid="expanded-dictation-status" data-phase={phase}>
       <span className="ct-expanded-dictation-dot" aria-hidden="true" />

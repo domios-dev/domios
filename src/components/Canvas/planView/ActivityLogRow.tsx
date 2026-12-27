@@ -5,6 +5,8 @@ import { reportActivityBody, reportActivitySummary } from "./reportActivity";
 
 export interface ActivityLogRowProps {
   kind: string;
+  /** Raw language-neutral milestone kind (e.g. "worker_report") for behavior checks; falls back to `kind` when omitted. */
+  rawKind?: string;
   color?: string;
   age: string;
   stamp?: string;
@@ -19,9 +21,9 @@ export interface ActivityLogRowProps {
 }
 
 /** One activity event as a calm log row; expands to the full text unless it opens something. */
-export function ActivityLogRow({ kind, color, age, stamp, stampTitle, author, lead, text, onOpen, children, testIds = {}, data = {} }: ActivityLogRowProps) {
+export function ActivityLogRow({ kind, rawKind, color, age, stamp, stampTitle, author, lead, text, onOpen, children, testIds = {}, data = {} }: ActivityLogRowProps) {
   const [expanded, setExpanded] = useState(false);
-  const isReport = kind === "worker report";
+  const isReport = rawKind !== undefined ? rawKind === "worker_report" : kind === "worker report";
   const body = isReport ? reportActivityBody(text) : text;
   const flat = isReport ? reportActivitySummary(text) : text.replace(/\s+/g, " ").trim();
   return (

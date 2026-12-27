@@ -1,4 +1,5 @@
 import type { PlanView as Plan } from "../planProjection";
+import { t } from "../../../i18n";
 import { InlineErrorNotice } from "../../shared/ErrorNotice";
 import { useEffect, useState } from "react";
 import { DEV_BUILD } from "../../../lib/devBuild";
@@ -118,7 +119,7 @@ function SkillDetailPanel({
         <strong>{title}</strong>
         <span className="plan-skill-detail-slug">{slug}</span>
       </div>
-      {error && <InlineErrorNotice error={error} operation="loading plan skills" />}
+      {error && <InlineErrorNotice error={error} operation={t("loading plan skills")} />}
       {body && (
         <div data-testid="plan-skill-markdown" className="plan-skill-markdown">
           <RichMarkdown text={body} />
@@ -175,7 +176,7 @@ export function PlanSkillsSection({
     return (
       <PlanFetchErrorState
         loading={false}
-        error="Couldn't load plan skills."
+        error={t("Couldn't load plan skills.")}
         itemCount={0}
         onRetry={() => setReloadNonce((n) => n + 1)}
         testId="plan-skills-error"

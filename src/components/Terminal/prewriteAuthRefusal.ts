@@ -1,3 +1,4 @@
+import { msg } from "../../i18n";
 import type { AgentRuntimeState } from "../../lib/agentRuntimeState";
 import type { Tab } from "../../lib/types";
 
@@ -7,8 +8,8 @@ export type AccountAccessKind = typeof ACCESS_CODES[keyof typeof ACCESS_CODES];
 export type AccountAccessIssue = { kind: AccountAccessKind; key: string; startedAt: number };
 export type AccountAccessResult = AccountAccessKind | "ready" | "stopped";
 const AUTH_AUTHORITY_BLOCKED = "auth_authority_blocked";
-const DEFAULT_AUTH_BLOCKED_MESSAGE =
-  "Your message wasn't sent because Domios couldn't use the account. It's still here; check the account, then send it again.";
+export const DEFAULT_AUTH_BLOCKED_MESSAGE =
+  msg("Your message wasn't sent because Domios couldn't use the account. It's still here; check the account, then send it again.");
 
 export function accountRecheckBinding(tabId: string, tab: Tab | null | undefined, state: AgentRuntimeState | null | undefined) {
   const binding = state?.loginBinding;
@@ -55,6 +56,7 @@ export function formatPrewriteAuthRefusal(reason: unknown): string {
   let detail = prewriteAuthDetail(extractErrorText(reason).trim()).split(/["{}\\]/, 1)[0];
   if (accountAccessKind(reason)) detail = detail.slice(detail.indexOf(":") + 1);
   detail = detail.trim();
+  // i18n-ignore: neutral refusal key translated at render
   return !detail || /^\w*_\w*$/.test(detail) ? DEFAULT_AUTH_BLOCKED_MESSAGE : detail;
 }
 

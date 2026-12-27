@@ -16,6 +16,7 @@ import {
   type OversightTone,
   type PlanOversight,
 } from "./planSettingsModel";
+import { msg, t } from "../../../i18n";
 
 const COLLAPSED_KEY = "codeterm.mc.plan-settings.collapsed";
 
@@ -28,9 +29,9 @@ function writeCollapsed(collapsed: boolean) {
 }
 
 const MODE_HINT: Record<OversightMode, string> = {
-  curator: "An agent reviews the plan each round and nudges the Orchestrator when work drifts.",
-  heartbeat: "A plain reminder reaches the Orchestrator on a fixed interval.",
-  off: "Curator rounds and system reminders are off for this Team. Only you can change this setting.",
+  curator: msg("An agent reviews the plan each round and nudges the Orchestrator when work drifts."),
+  heartbeat: msg("A plain reminder reaches the Orchestrator on a fixed interval."),
+  off: msg("Curator rounds and system reminders are off for this Team. Only you can change this setting."),
 };
 
 /** One setting: its name and control on one line, the hint and any live lines across the full width beneath. */
@@ -59,16 +60,16 @@ const WORKER_LIMITS = [1, 2, 3, 4, 6];
 
 /** Proposed setting, passed in by the caller until the owner adopts it. */
 export function ParallelWorkersRow({ value, onChange }: { value: number; onChange: (value: number) => void }) {
-  return <PlanSettingRow testId="mc-plan-settings-workers" label="Parallel Workers" badge={suggestionBadge}
-    hint="How many Workers the Orchestrator may run at once."
-    control={<DropdownSelect aria-label="Parallel Workers" className="w-auto" prefix="Up to" value={String(value)}
+  return <PlanSettingRow testId="mc-plan-settings-workers" label={t("Parallel Workers")} badge={suggestionBadge}
+    hint={t("How many Workers the Orchestrator may run at once.")}
+    control={<DropdownSelect aria-label="Parallel Workers" className="w-auto" prefix={t("Up to")} value={String(value)}
       onChange={next => onChange(Number(next))} options={WORKER_LIMITS.map(limit => ({ value: String(limit), label: String(limit) }))} />} />;
 }
 
 /** Proposed setting, passed in by the caller until the owner adopts it. */
 export function QuietHoursRow({ enabled, window, onChange }: { enabled: boolean; window: string; onChange: (enabled: boolean) => void }) {
-  return <PlanSettingRow testId="mc-plan-settings-quiet" label="Quiet hours" badge={suggestionBadge}
-    hint={`No rounds or dispatch ${window}.`}
+  return <PlanSettingRow testId="mc-plan-settings-quiet" label={t("Quiet hours")} badge={suggestionBadge}
+    hint={t("No rounds or dispatch {window}.", { window })}
     control={<LiquidToggle aria-label="Quiet hours" checked={enabled} onCheckedChange={onChange} />} />;
 }
 
@@ -96,14 +97,14 @@ export function PlanSettingsPanel({ plan, api, oversight, now, onModeChange, onI
   return (
     <BoardPanel
       testId="mc-plan-settings"
-      title="Plan settings"
+      title={t("Plan settings")}
       className={collapsed ? "mc-plan-settings mc-plan-settings--folded" : "mc-plan-settings"}
       meta={<span className="mc-plan-settings-meta">
         {collapsed && <span data-testid="mc-plan-settings-summary" className="mc-plan-settings-summary">{oversightSummary(oversight, now)}</span>}
         {/* Pausing the plan is the panel's main action, so it sits in the header and names what it pauses. */}
         <PlanModeControls plan={plan} api={api} reason="Paused from Mission Control" noun="plan" />
         <button type="button" className="mc-plan-settings-fold" aria-expanded={!collapsed}
-          aria-label={collapsed ? "Expand plan settings" : "Collapse plan settings"} onClick={toggle}>
+          aria-label={collapsed ? t("Expand plan settings") : t("Collapse plan settings")} onClick={toggle}>
           <ChevronDown size={14} aria-hidden="true" />
         </button>
       </span>}
@@ -111,18 +112,18 @@ export function PlanSettingsPanel({ plan, api, oversight, now, onModeChange, onI
       {!collapsed && <div className="mc-plan-settings-grid">
         <PlanSettingRow
           testId="mc-plan-settings-oversight"
-          label="Team oversight"
+          label={t("Team oversight")}
           // The guide is part of the explanation, so it ends the hint as a link rather than standing on its own line.
-          hint={<>{MODE_HINT[oversight.mode]}{onOpenGuide && <>{" "}<button type="button" className="mc-setting-inline-link" onClick={onOpenGuide}>
+          hint={<>{t(MODE_HINT[oversight.mode])}{onOpenGuide && <>{" "}<button type="button" className="mc-setting-inline-link" onClick={onOpenGuide}>
             <BookOpen size={12} aria-hidden="true" />How the Curator works</button></>}</>}
           // Actions live on the title line with the mode, not inside the text.
-          control={<DropdownSelect aria-label="Team oversight" prefix="Mode" className="w-auto" value={oversight.mode} onChange={value => onModeChange(value as OversightMode)} disabled={disabled}
-            options={[{ value: "curator", label: "Curator · Auto" }, { value: "heartbeat", label: "Heartbeat" }, { value: "off", label: "Off" }]} />}
+          control={<DropdownSelect aria-label="Team oversight" prefix={t("Mode")} className="w-auto" value={oversight.mode} onChange={value => onModeChange(value as OversightMode)} disabled={disabled}
+            options={[{ value: "curator", label: t("Curator · Auto") }, { value: "heartbeat", label: t("Heartbeat") }, { value: "off", label: t("Off") }]} />}
         >
           <div className="mc-setting-live-group">
-            {heartbeatPicker && <DropdownSelect aria-label="Heartbeat interval" className="w-auto" prefix="Every" disabled={disabled}
+            {heartbeatPicker && <DropdownSelect aria-label="Heartbeat interval" className="w-auto" prefix={t("Every")} disabled={disabled}
               value={oversight.heartbeat_interval_ms === null ? "default" : String(oversight.heartbeat_interval_ms)} onChange={value => onIntervalChange(value === "default" ? null : Number(value))}
-              options={[{ value: "default", label: "Machine default" }, ...HEARTBEAT_INTERVALS.map(option => ({ value: String(option.ms), label: option.label }))]} />}
+              options={[{ value: "default", label: t("Machine default") }, ...HEARTBEAT_INTERVALS.map(option => ({ value: String(option.ms), label: option.label }))]} />}
             {oversightLines(oversight, now).map(line => (
               <p key={line.text} className="mc-setting-live" data-tone={line.tone}>
                 <StatusDot tone={line.tone} />{line.text}

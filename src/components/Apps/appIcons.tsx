@@ -32,6 +32,7 @@ import {
 } from "lucide-react";
 import { CanvasGlyph } from "@codeterm/chat-ui";
 import type { ActiveAppInstance } from "../../lib/workspaceApps";
+import { t } from "../../i18n";
 
 interface AppIconProps {
   icon?: string | null;
@@ -152,5 +153,5 @@ export function controllerTabLabel(
   if (fromApp) return fromApp;
   const fromMap = tabTitles?.[app.controller_tab_id]?.trim();
   if (fromMap) return fromMap;
-  return "Agent";
+  return t("Agent");
 }

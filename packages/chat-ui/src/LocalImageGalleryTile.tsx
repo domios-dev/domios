@@ -1,4 +1,5 @@
 import { useState, type CSSProperties, type ReactNode } from "react";
+import { t } from "@codeterm/chat-core";
 import { FolderOpen, Link2, RefreshCw } from "lucide-react";
 import { copyPlainText } from "./ChatCardMenu";
 import { isImageEditorAvailable, openChatImageEditor } from "./imageEditor";
@@ -34,7 +35,7 @@ export function LocalImageGalleryTile({ image, readPath, single, reveal, onOpen,
   const size = useShownSize(sized.size, shown.revealed);
   const [broken, setBroken] = useState<string | null>(null);
   const undecodable = Boolean(image.src) && broken === image.src;
-  const error = image.error ?? (undecodable ? "This image could not be shown. It may be damaged or in an unsupported format." : undefined);
+  const error = image.error ?? (undecodable ? t("This image could not be shown. It may be damaged or in an unsupported format.") : undefined);
   const box = single ? singleImageBox(size) : rowImageBox(size);
 
   const canOverpaint = isImageEditorAvailable() && !error && Boolean(image.path || image.src);
@@ -44,26 +45,26 @@ export function LocalImageGalleryTile({ image, readPath, single, reveal, onOpen,
   const menuItems: ChatCardMenuItem[] = [];
   if (triggerOverpaint) {
     menuItems.push({
-      label: "Overpaint",
-      ariaLabel: `Overpaint ${image.name}`,
+      label: t("Overpaint"),
+      ariaLabel: t("Overpaint {name}", { name: image.name }),
       icon: <OverpaintGlyph size={14} />,
       onSelect: triggerOverpaint,
     });
   }
   menuItems.push(
     {
-      label: "Reveal in file manager",
-      ariaLabel: `Reveal ${image.name}`,
+      label: t("Reveal in file manager"),
+      ariaLabel: t("Reveal {name}", { name: image.name }),
       icon: <FolderOpen size={14} aria-hidden />,
       disabled: !reveal || Boolean(error),
-      title: reveal ? "Reveal in file manager" : REVEAL_UNAVAILABLE,
+      title: reveal ? t("Reveal in file manager") : t(REVEAL_UNAVAILABLE),
       onSelect: () => {
         if (image.path) revealLocalFile(image.path);
       },
     },
     {
-      label: error ? "Try again" : "Refresh",
-      ariaLabel: `Reload ${image.name}`,
+      label: error ? t("Try again") : t("Refresh"),
+      ariaLabel: t("Reload {name}", { name: image.name }),
       icon: <RefreshCw size={14} aria-hidden />,
       onSelect: () => { setBroken(null); onRetry(); },
     },
@@ -71,7 +72,7 @@ export function LocalImageGalleryTile({ image, readPath, single, reveal, onOpen,
   if (image.path) {
     const path = image.path;
     menuItems.push({
-      label: "Copy path",
+      label: t("Copy path"),
       icon: <Link2 size={14} aria-hidden />,
       onSelect: () => copyPlainText(path),
     });
@@ -83,7 +84,7 @@ export function LocalImageGalleryTile({ image, readPath, single, reveal, onOpen,
       <div className={`relative overflow-hidden rounded-lg border${sized.unsized && !error && !shown.revealed ? " ct-media-frame--unsized" : ""}`} style={FRAME_STYLE}>
         <button
           type="button"
-          aria-label={`Fullscreen ${image.name}`}
+          aria-label={t("Fullscreen {label}", { label: image.name })}
           onClick={onOpen}
           className="relative block w-full cursor-zoom-in focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--ct-accent)]"
           style={{ aspectRatio: box.ratio ?? undefined, height: box.height ?? undefined, minHeight: box.minHeight ?? 44 }}

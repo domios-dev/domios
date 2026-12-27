@@ -2,6 +2,7 @@ import type { Box, Point } from "../../Canvas/layout";
 import { computeFitTransform, type ViewportTransform } from "@codeterm/canvas-camera";
 import type { BlueprintGraphModel, BlueprintGraphNode, BlueprintGraphWire, BlueprintPin } from "./graphModel";
 import { blueprintNodeKinds } from "./kinds";
+import { t } from "../../../i18n";
 
 export const HEADER_HEIGHT = 44;
 export const STATUS_HEIGHT = 24;
@@ -170,7 +171,7 @@ export function layoutBlueprint(model: BlueprintGraphModel, pinned: CanvasNote |
     return [{ node, box: { x: PADDING + point.x, y: graphTop + point.y, width: size.width, height: size.height }, bodyHeight: size.bodyHeight, bodyLines: size.bodyLines, statusHeight: size.statusHeight, rows: size.rows }];
   });
   const scopes = new Map(model.scopes.map((scope) => [scope.key, scope]));
-  const frames: LaidOutFrame[] = root.frames.map((frame) => ({ scope: frame.scope, title: scopes.get(frame.scope)?.title ?? "Callee", purpose: scopes.get(frame.scope)?.detail ?? null, box: { ...frame.box, x: PADDING + frame.box.x, y: graphTop + frame.box.y } }));
+  const frames: LaidOutFrame[] = root.frames.map((frame) => ({ scope: frame.scope, title: scopes.get(frame.scope)?.title ?? t("Callee"), purpose: scopes.get(frame.scope)?.detail ?? null, box: { ...frame.box, x: PADDING + frame.box.x, y: graphTop + frame.box.y } }));
   const byKey = new Map(nodes.map((entry) => [entry.node.key, entry]));
   const anchor = (key: string, pin: string, side: "in" | "out"): Point | null => {
     const entry = byKey.get(key);

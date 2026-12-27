@@ -1,11 +1,19 @@
 import type { Notification } from "./types";
+import { msg, t } from "../i18n";
 
 /** The three-way axis a notification sits on. Mirrors `NotifyLevel` in
  *  `codeterm-types`: a level outside this set never parses on any transport. */
 export type NotifyLevelName = "verbose" | "action_needed" | "failure";
 
+const LEVEL_LABELS: Record<string, string> = {
+  verbose: msg("Verbose"),
+  action_needed: msg("Action needed"),
+  failure: msg("Failure"),
+};
+
 /** Derived from the wire value, so no surface restates the level set. */
 export function levelLabel(level: string): string {
+  if (level in LEVEL_LABELS) return t(LEVEL_LABELS[level]);
   const spaced = level.replace(/_/g, " ");
   return spaced.charAt(0).toUpperCase() + spaced.slice(1);
 }
@@ -30,13 +38,13 @@ export function levelTone(level: string): string {
  *  the set gains has nothing to claim here until someone writes it, so it gets
  *  no line rather than a guessed one. */
 const LEVEL_MEANING: Record<string, string> = {
-  verbose: "Progress, nothing waiting",
-  action_needed: "The agent is waiting on you",
-  failure: "It broke and the agent stopped",
+  verbose: msg("Progress, nothing waiting"),
+  action_needed: msg("The agent is waiting on you"),
+  failure: msg("It broke and the agent stopped"),
 };
 
 export function levelMeaning(level: string): string | null {
-  return LEVEL_MEANING[level] ?? null;
+  return level in LEVEL_MEANING ? t(LEVEL_MEANING[level]) : null;
 }
 
 /** The record's own level, or `null` when it carries none. `severity` is a

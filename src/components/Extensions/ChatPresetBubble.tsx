@@ -8,6 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronUp } from "lucide-react";
 import { getPresetManagerApi, type Preset, type PresetState } from "./presetManagerApi";
 import { AnchoredPopover } from "../shared/AnchoredPopover";
+import { t } from "../../i18n";
 
 export function ChatPresetBubble({
   pluginId,
@@ -79,7 +80,7 @@ export function ChatPresetBubble({
         }}
         title="Preset (read-only)"
       >
-        <span>{label ?? "Preset"}</span>
+        <span>{label ?? t("Preset")}</span>
       </span>
     );
   }
@@ -94,7 +95,7 @@ export function ChatPresetBubble({
         onMouseDown={(e) => e.preventDefault()}
         onClick={() => setOpen((v) => !v)}
         disabled={busy}
-        title={sessionId ? "Apply a preset to this session" : "Choose the active preset"}
+        title={sessionId ? t("Apply a preset to this session") : t("Choose the active preset")}
         style={{
           background: "color-mix(in srgb, var(--ct-accent, #58a6ff) 12%, transparent)",
           borderColor: "color-mix(in srgb, var(--ct-accent, #58a6ff) 30%, transparent)",
@@ -102,7 +103,7 @@ export function ChatPresetBubble({
           opacity: busy ? 0.6 : 1,
         }}
       >
-        <span>{label ?? "Preset"}</span>
+        <span>{label ?? t("Preset")}</span>
         <ChevronUp size={11} className="opacity-70" />
       </button>
       <AnchoredPopover open={open} anchor={triggerRef} placement="top-start" onClose={() => setOpen(false)}>
@@ -138,7 +139,7 @@ export function ChatPresetBubble({
               >
                 <span className="text-center font-mono">{selected ? ">" : ""}</span>
                 <span className="min-w-0">
-                  <span className="block truncate font-medium">{preset.name || "Untitled"}</span>
+                  <span className="block truncate font-medium">{preset.name || t("Untitled")}</span>
                   {preset.model && (
                     <span className="block truncate opacity-60 font-mono">{preset.model}</span>
                   )}

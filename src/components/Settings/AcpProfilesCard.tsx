@@ -9,6 +9,7 @@ import { Button } from "../shared/Button";
 import { BusySpinner } from "../shared/BusyState";
 import { UI_INPUT } from "../shared/design";
 import { SettingsCard } from "./shared";
+import { t } from "../../i18n";
 
 export interface RegistryAgent { id: string; name: string; version: string; description: string; iconUrl: string | null }
 
@@ -46,7 +47,7 @@ export function AcpProfilesCard({ provider }: { provider: ProviderDescriptor }) 
     invalidateAgentProviders();
   };
   return (
-    <SettingsCard icon={<Boxes size={16} />} title="Agents" description="The ACP agents Domios can start. Pick one to install or set it up.">
+    <SettingsCard icon={<Boxes size={16} />} title={t("Agents")} description={t("The ACP agents Domios can start. Pick one to install or set it up.")}>
       <div data-testid="settings-acp-profiles" className="flex flex-col gap-3">
         <LaunchProfilePicker provider={provider} profiles={catalog.profiles} selected={selected}
           onSelect={setSelected} onRefresh={catalog.refresh} error={catalog.error} onRemove={remove} localCommandForm={false} />
@@ -60,10 +61,10 @@ export function AcpProfilesCard({ provider }: { provider: ProviderDescriptor }) 
 
 function RegistryAttempt({ attempt }: { attempt: LaunchProfileState }) {
   const job = attempt.setup!;
-  if (job.state === "failed") return <p role="alert" className="m-0 text-[12px] text-[var(--ct-err)]">Could not add {attempt.id}: {job.error ?? "the install failed"}</p>;
+  if (job.state === "failed") return <p role="alert" className="m-0 text-[12px] text-[var(--ct-err)]">{t("Could not add {id}: {error}", { id: attempt.id, error: job.error ?? t("the install failed") })}</p>;
   if (job.state === "installed") return null;
-  return <p role="status" aria-label={`Adding ${attempt.id}`} className="m-0 flex items-center gap-1.5 text-[12px] text-[var(--ct-muted-fg)]">
-    <BusySpinner icon={Loader2} size={12} />Adding {attempt.id}…
+  return <p role="status" aria-label={t("Adding {id}", { id: attempt.id })} className="m-0 flex items-center gap-1.5 text-[12px] text-[var(--ct-muted-fg)]">
+    <BusySpinner icon={Loader2} size={12} /><span>{t("Adding {id}…", { id: attempt.id })}</span>
   </p>;
 }
 
@@ -107,8 +108,8 @@ function RegistrySearch({ providerId, installed, onAccepted }: { providerId: str
       <input type="search" aria-label="Search the ACP registry" placeholder="Search agents" value={query}
         onChange={(event) => setQuery(event.target.value)} className={`${UI_INPUT.fullCompact} !pl-8`} />
     </label>
-    {searching && <p role="status" className="m-0 flex items-center gap-1.5 text-[12px] text-[var(--ct-muted-fg)]"><BusySpinner icon={Loader2} size={12} />Searching…</p>}
-    {!searching && results?.length === 0 && <p className="m-0 text-[12px] text-[var(--ct-muted-fg)]">No agents match “{query.trim()}”.</p>}
+    {searching && <p role="status" className="m-0 flex items-center gap-1.5 text-[12px] text-[var(--ct-muted-fg)]"><BusySpinner icon={Loader2} size={12} /><span>Searching…</span></p>}
+    {!searching && results?.length === 0 && <p className="m-0 text-[12px] text-[var(--ct-muted-fg)]">{t("No agents match “{query}”.", { query: query.trim() })}</p>}
     {!searching && results && results.length > 0 && <ul role="list" aria-label="Registry agents" className="m-0 flex list-none flex-col overflow-hidden rounded-lg border border-[var(--ct-border)] p-0">
       {results.map((agent) => <li key={agent.id} className="flex min-h-9 items-center gap-2.5 border-b border-[var(--ct-border)] px-3 py-1.5 text-[13px] last:border-b-0">
         <span className="min-w-0 flex-1">
@@ -117,7 +118,7 @@ function RegistrySearch({ providerId, installed, onAccepted }: { providerId: str
         </span>
         {installed.has(agent.id)
           ? <span className="shrink-0 text-[11px] text-[var(--ct-muted-fg)]">Added</span>
-          : <Button size="compact" variant="outline" aria-label={`Install ${agent.name}`} loading={installing === agent.id} disabled={installing !== null}
+          : <Button size="compact" variant="outline" aria-label={t("Install {name}", { name: agent.name })} loading={installing === agent.id} disabled={installing !== null}
             onClick={() => { void install(agent); }}>Install</Button>}
       </li>)}
     </ul>}

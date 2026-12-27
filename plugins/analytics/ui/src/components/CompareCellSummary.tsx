@@ -1,3 +1,4 @@
+import { t } from "@codeterm/chat-core";
 import { BoardPanel, BoardPanelSection } from "../../../../../src/components/Canvas/missionControl/BoardPanel";
 import {
   formatCellLabel,
@@ -23,35 +24,35 @@ function asQuotaMetric(summary: CellSummary): QuotaShareMetric | null {
 
 export function CompareCellSummary({ summaries }: { summaries: CellSummary[] }) {
   return (
-    <BoardPanel testId="analytics-compare-cell-summary" title="Cell summaries" meta="median · p75 · n">
+    <BoardPanel testId="analytics-compare-cell-summary" title={t("Cell summaries")} meta={t("median · p75 · n")}>
       <BoardPanelSection>
         {summaries.length === 0 ? (
-          <p className="mc-board-note">No cell summaries in this range.</p>
+          <p className="mc-board-note">{t("No cell summaries in this range.")}</p>
         ) : (
           <div className="analytics-compare-table-wrap">
             <table className="mc-board-models-table analytics-compare-table">
-              <caption className="analytics-sr">Per-cell median, p75 and sample size</caption>
+              <caption className="analytics-sr">{t("Per-cell median, p75 and sample size")}</caption>
               <thead>
                 <tr>
-                  <th scope="col">Cell</th>
+                  <th scope="col">{t("Cell")}</th>
                   <th scope="col" className="mc-board-models-num">
                     n
                   </th>
-                  <th scope="col">Rank</th>
+                  <th scope="col">{t("Rank")}</th>
                   <th scope="col" className="mc-board-models-num">
-                    Med rounds
+                    {t("Med rounds")}
                   </th>
                   <th scope="col" className="mc-board-models-num">
-                    Med tokens in
+                    {t("Med tokens in")}
                   </th>
                   <th scope="col" className="mc-board-models-num">
-                    Med tokens out
+                    {t("Med tokens out")}
                   </th>
                   <th scope="col" className="mc-board-models-num">
-                    Med minutes
+                    {t("Med minutes")}
                   </th>
                   <th scope="col" className="mc-board-models-num">
-                    Quota %
+                    {t("Quota %")}
                   </th>
                   <th scope="col" className="mc-board-models-num">
                     $

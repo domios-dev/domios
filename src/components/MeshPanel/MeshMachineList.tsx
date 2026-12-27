@@ -26,6 +26,7 @@ import {
 import type { MeshCollapsedGroupOverrides } from "./meshViewModeModel";
 import type { CanvasTailscale } from "./TailscaleNodes";
 import type { PeerStatus } from "./useMeshData";
+import { t } from "../../i18n";
 import "./meshMachineList.css";
 
 const LIST_QR_SIZE = 160;
@@ -73,7 +74,7 @@ export function MeshMachineList({
   toolbarView,
   webCard,
   webSelected = false,
-  webStatus = "Unavailable",
+  webStatus,
   onWebClick,
   thisMachine,
   peers,
@@ -94,6 +95,7 @@ export function MeshMachineList({
   webUiBaseUrl = null,
   webUiToken = null,
 }: MeshMachineListProps) {
+  const effectiveWebStatus = webStatus ?? t("Unavailable");
   const cloudUiEnabled = useCloudMachinesUiEnabled();
   const effectiveCloud = cloudUiEnabled ? cloud : undefined;
   const visiblePeers = useMemo(
@@ -133,7 +135,7 @@ export function MeshMachineList({
     const result = await onRemoveStale(staleMachines.map((machine) => machine.installationId));
     setCleanupBusy(false);
     if (result) setCleanupOpen(false);
-    else setCleanupError("Some machines could not be removed. Try again.");
+    else setCleanupError(t("Some machines could not be removed. Try again."));
   }, [onRemoveStale, staleMachines]);
   const rowElementsRef = useRef<Map<string, HTMLElement>>(new Map());
   const now = account?.now ?? Date.now();
@@ -211,7 +213,7 @@ export function MeshMachineList({
 
   const cloudHoursLabel =
     effectiveCloud?.usage && Number.isFinite(effectiveCloud.usage.remaining)
-      ? `${formatCreditHours(effectiveCloud.usage.remaining)} left this month`
+      ? t("{hours} left this month", { hours: formatCreditHours(effectiveCloud.usage.remaining) })
       : null;
 
   const filterControl = showFilter ? (
@@ -238,7 +240,7 @@ export function MeshMachineList({
       <div className="ct-mesh-dock shrink-0">
         <CanvasToolbar
           floating={false}
-          label="Mesh inventory controls"
+          label={t("Mesh inventory controls")}
           view={toolbarView}
           extras={filterControl}
           onRefresh={onRefresh}
@@ -263,7 +265,7 @@ export function MeshMachineList({
               <CloudMachineCard
                 machine={{
                   machine_id: "pending",
-                  name: "Cloud machine",
+                  name: t("Cloud machine"),
                   size: effectiveCloud.pendingCreate.size,
                   state: effectiveCloud.pendingCreate.status === "failed" ? "failed" : "creating",
                 }}
@@ -449,7 +451,7 @@ export function MeshMachineList({
               >
                 <Globe size={24} aria-hidden="true" />
                 <strong>Web</strong>
-                <span>{webStatus}</span>
+                <span>{effectiveWebStatus}</span>
               </button>
             )}
           </div>

@@ -5,6 +5,7 @@ pub(super) struct Completions {
     sequence: u64,
     turns: VecDeque<(String, String)>,
     natural_turns: VecDeque<(String, String)>,
+    applied_turns: VecDeque<(String, String)>,
     transcript_turns: Option<(String, HashSet<String>)>,
 }
 impl Completions {
@@ -66,6 +67,23 @@ impl Completions {
             self.turns.pop_front();
         }
     }
+    /// Claims the single live `apply()` completion for `(thread, turn)` under one guard,
+    /// independent of earlier `record_completed_turn` observations in `controls::observe_event`.
+    pub fn claim_applied_completion(&mut self, thread: &str, turn: &str, natural: bool) -> bool {
+        self.record_with_detail(thread, turn, natural);
+        if self
+            .applied_turns
+            .iter()
+            .any(|(known_thread, known_turn)| known_thread == thread && known_turn == turn)
+        {
+            return false;
+        }
+        self.applied_turns.push_back((thread.into(), turn.into()));
+        if self.applied_turns.len() > 128 {
+            self.applied_turns.pop_front();
+        }
+        true
+    }
     pub fn permits_receipt(
         &self,
         thread: &str,
@@ -105,9 +123,11 @@ mod tests {
         let mut completions = Completions::default();
         completions.record("thread", "old");
         let before = completions.sequence();
-        completions.record("thread", "old");
+        assert!(completions.claim_applied_completion("thread", "old", true));
+        assert!(!completions.claim_applied_completion("thread", "old", true));
         assert!(completions.permits_receipt("thread", "new", None, None, before));
-        completions.record("thread", "other");
+        assert!(completions.claim_applied_completion("thread", "other", false));
+        assert!(!completions.claim_applied_completion("thread", "other", true));
         assert!(!completions.permits_receipt("thread", "new", None, None, before));
     }
     #[test]

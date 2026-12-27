@@ -1,4 +1,5 @@
 import {extraUsage} from "./usageDetailsModel";
+import { t } from "../../i18n";
 
 type ExtraUsage = NonNullable<ReturnType<typeof extraUsage>>;
 
@@ -15,7 +16,7 @@ function formatMinorAmount(amount: number, extra: ExtraUsage): string {
 
 export function extraUsageLabel(value: unknown): string {
   const extra = extraUsage(value);
-  if (!extra) return "Usage credits unavailable";
+  if (!extra) return t("Usage credits unavailable");
   const parts = [`Usage credits ${extra.enabled ? "on" : "off"}`];
   if (extra.spend_limit_reached) parts.push("limit reached");
   else if (extra.disabled_reason) {

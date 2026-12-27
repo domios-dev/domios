@@ -915,3 +915,145 @@ fn restored_curator_tab_is_refused_for_automatic_restore_and_wake() {
     assert!(!wake_eligible(restored, false));
     assert!(!wake_eligible(restored, true));
 }
+
+#[test]
+fn restart_cleans_stale_idle_turn_mark_while_keeping_real_interrupted_turns_awake() {
+    use crate::multiplexer::types::{observe_turn, AgentRole};
+    use codeterm_types::pty::{TabVerdict, TimelineState};
+    use serde_json::json;
+
+    let (mut mux, stale_idle) = MultiplexerState::new();
+    let ws = mux.list_workspaces()[0].id.clone();
+    let real_interrupted = mux.create_tab(&ws).unwrap();
+    let worker_interrupted = mux.create_tab(&ws).unwrap();
+
+    for id in [&stale_idle, &real_interrupted, &worker_interrupted] {
+        let tab = mux.get_tab_mut(id).unwrap();
+        tab.protected = false;
+        tab.agent_type = Some("fixture".into());
+        tab.agent_session_id = Some(format!("sess-{id}"));
+        tab.session_binding_nonce = Some(format!("nonce-{id}"));
+        tab.reported_session_binding_nonce = Some(format!("nonce-{id}"));
+        tab.boot_stage = Some(BootStage::AgentReady);
+    }
+
+    // Legacy 1.25.0 stale row: idle tab carrying KPI-stamped active_turn_started_at_ms.
+    {
+        let tab = mux.get_tab_mut(&stale_idle).unwrap();
+        tab.agent_state = Some(
+            TabVerdict {
+                state: TimelineState::Idle,
+                subtype: None,
+            }
+            .into(),
+        );
+        tab.agent_runtime_state = Some(json!({
+            "state": "loaded",
+            "epoch": 4,
+            "active_turn_started_at_ms": 1_700_000_010_000u64,
+            "kpi_work_unit_id": "unit:legacy-stale",
+            "kpi_work_unit_plan": "no_plan",
+            "kpi_work_unit_started_at_ms": 1_700_000_010_000u64,
+            "kpi_work_unit_rounds": 2
+        }));
+    }
+
+    // Real interrupted chat turn: Working + unsettled turn_resume mark.
+    {
+        let tab = mux.get_tab_mut(&real_interrupted).unwrap();
+        tab.agent_state = Some(
+            TabVerdict {
+                state: TimelineState::Working,
+                subtype: None,
+            }
+            .into(),
+        );
+        observe_turn(
+            &mut tab.turn_resume,
+            Some(&format!("sess-{real_interrupted}")),
+            "before-restart",
+        );
+        tab.agent_runtime_state = Some(json!({
+            "state": "loaded",
+            "epoch": 5,
+            "active_turn_started_at_ms": 1_700_000_020_000u64
+        }));
+    }
+
+    // Real interrupted role-policy tab (no turn_resume mark, relies on active_turn_started_at_ms).
+    {
+        let tab = mux.get_tab_mut(&worker_interrupted).unwrap();
+        tab.role = Some(AgentRole::Worker);
+        tab.role_profile = Some("worker".into());
+        tab.agent_state = Some(
+            TabVerdict {
+                state: TimelineState::Working,
+                subtype: None,
+            }
+            .into(),
+        );
+        tab.agent_runtime_state = Some(json!({
+            "state": "loaded",
+            "epoch": 6,
+            "active_turn_started_at_ms": 1_700_000_030_000u64
+        }));
+    }
+
+    let restored_mux = MultiplexerState::from_session_snapshot(&mux.to_session_snapshot());
+    let fixture = ServiceFixture::new(restored_mux);
+    initialize(&fixture.service, 48);
+
+    {
+        let mux = fixture.service.mux.read();
+        let stale = mux.get_tab(&stale_idle).unwrap();
+        assert!(stale.frozen, "stale idle row must not falsely auto-wake");
+        assert!(stale
+            .agent_runtime_state
+            .as_ref()
+            .and_then(|state| state.get("active_turn_started_at_ms"))
+            .is_none());
+        assert_eq!(
+            stale.agent_runtime_state.as_ref().unwrap()["kpi_work_unit_id"],
+            "unit:legacy-stale"
+        );
+
+        let interrupted = mux.get_tab(&real_interrupted).unwrap();
+        assert!(
+            !interrupted.frozen,
+            "real interrupted turn must auto-wake on restart"
+        );
+        assert_eq!(
+            interrupted.agent_runtime_state.as_ref().unwrap()["active_turn_started_at_ms"],
+            1_700_000_020_000u64
+        );
+
+        let worker = mux.get_tab(&worker_interrupted).unwrap();
+        assert!(
+            !worker.frozen,
+            "real interrupted role-policy turn must auto-wake on restart"
+        );
+        assert_eq!(
+            worker.agent_runtime_state.as_ref().unwrap()["active_turn_started_at_ms"],
+            1_700_000_030_000u64
+        );
+    }
+
+    // Recovery notice remains owed for the real interrupted turn and absent for the stale idle row.
+    let owed = crate::service::turn_resume::owed_tab_ids(&fixture.service.mux, "after-restart");
+    assert!(owed.contains(&real_interrupted));
+    assert!(!owed.contains(&stale_idle));
+
+    // Once unfrozen/ready without a new turn, the cleaned legacy row can sleep immediately.
+    {
+        let mut mux = fixture.service.mux.write();
+        let tab = mux.get_tab_mut(&stale_idle).unwrap();
+        tab.frozen = false;
+        tab.boot_stage = Some(BootStage::AgentReady);
+        tab.cwd = Some(fixture.temp.path().display().to_string());
+    }
+    let slept = fixture
+        .service
+        .sleep_tab(&stale_idle)
+        .expect("cleaned stale row must allow sleep");
+    assert!(slept.frozen);
+}

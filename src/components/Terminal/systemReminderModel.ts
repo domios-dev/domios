@@ -1,4 +1,4 @@
-import { readableSystemReminder, SYSTEM_ORIGIN_LABEL, type SystemReminderSection } from "@codeterm/chat-core";
+import { readableSystemReminder, SYSTEM_ORIGIN_LABEL, type SystemReminderSection, t } from "@codeterm/chat-core";
 import type { DelayedMessage, DeliveryTickView } from "./delayedSend";
 import { formatCadence, presentTick } from "./systemHeartbeatProjection";
 
@@ -58,7 +58,7 @@ function readableSections(text: string): SystemReminderSection[] {
 export function presentSystemReminder(message: DelayedMessage, nowMs: number, clock: (ms: number) => string): SystemReminderView {
   const { role, planId } = systemReminderScope(message.id);
   const cadence = formatCadence(message.recurrence?.everyMs ?? 0);
-  const title = role === "worker" ? "Worker check-in" : "Plan heartbeat";
+  const title = role === "worker" ? t("Worker check-in") : t("Plan heartbeat");
   const condition = role === "worker"
     ? `Checked ${cadence} while this tab has a task in progress; a reminder with unchanged content waits out a cooldown before it repeats.`
     : `Checked ${cadence} while the plan has open work; the plan gate holds it when the team is healthy or nothing changed.`;

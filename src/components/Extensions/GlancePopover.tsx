@@ -20,6 +20,7 @@ import { GearIcon } from "../Icons";
 import { ensurePluginSnapshot } from "../../lib/pluginSnapshotStore";
 import { buildGlanceView, pluginHasGlance } from "./glanceModel";
 import { GlanceBody, type GlanceView } from "./ViewNodeRenderer";
+import { t } from "../../i18n";
 
 export function GlancePopover({
   pluginId,
@@ -194,14 +195,14 @@ export function GlancePopover({
   const hostState: PluginUiHostState = error ? { status: "error", reason: error }
     : !view ? { status: "loading" }
     : view.nodes.length ? { status: "ready" }
-    : { status: "empty", reason: "This plugin has no status to show." };
+    : { status: "empty", reason: t("This plugin has no status to show.") };
 
   return (
     <AnchoredPopover open anchor={anchor} placement="bottom-end" gap={6}>
     <div
       ref={menuRef}
       role="dialog"
-      aria-label={`${displayName} receiver status`}
+      aria-label={t("{name} receiver status", { name: displayName })}
       style={{
         width: 280,
         background: "color-mix(in srgb, var(--ct-bg-elev, #1e1e2e) 92%, transparent)",
@@ -228,9 +229,9 @@ export function GlancePopover({
       </PluginUiHost>
       {localDesktop && view && recording?.pluginId === pluginId && (!recording.granted || !recording.enabled) && (
         <div className="mt-3 flex flex-col items-start gap-2">
-          {!recording.granted && <p className="text-xs">Allow {displayName} to start and stop recording from your selected microphone.</p>}
+          {!recording.granted && <p className="text-xs">{t("Allow {name} to start and stop recording from your selected microphone.", { name: displayName })}</p>}
           <Button size="sm" loading={connecting} onClick={() => void connectRecording()}>
-            {recording.granted ? "Connect" : "Grant & Connect"}
+            {recording.granted ? t("Connect") : t("Grant & Connect")}
           </Button>
           {connectError && <p role="alert" className="text-xs">{connectError}</p>}
         </div>

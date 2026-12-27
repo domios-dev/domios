@@ -18,6 +18,7 @@ import {
   type DrawingTool,
   type MarkupTool,
 } from "./imageMarkupModel";
+import { msg, t } from "../../i18n";
 
 interface ToolSpec {
   id: DrawingTool;
@@ -26,16 +27,16 @@ interface ToolSpec {
 }
 
 const BRUSH_TOOLS: readonly ToolSpec[] = [
-  { id: "pen", name: "Pen", shortcut: "1" },
-  { id: "marker", name: "Marker", shortcut: "2" },
-  { id: "brush", name: "Brush", shortcut: "3" },
+  { id: "pen", name: msg("Pen"), shortcut: "1" },
+  { id: "marker", name: msg("Marker"), shortcut: "2" },
+  { id: "brush", name: msg("Brush"), shortcut: "3" },
 ];
 
 const UTILITY_TOOLS: readonly ToolSpec[] = [
-  { id: "eraser", name: "Eraser", shortcut: "E" },
-  { id: "arrow", name: "Arrow", shortcut: "A" },
-  { id: "rectangle", name: "Rectangle", shortcut: "R" },
-  { id: "text", name: "Text", shortcut: "T" },
+  { id: "eraser", name: msg("Eraser"), shortcut: "E" },
+  { id: "arrow", name: msg("Arrow"), shortcut: "A" },
+  { id: "rectangle", name: msg("Rectangle"), shortcut: "R" },
+  { id: "text", name: msg("Text"), shortcut: "T" },
 ];
 
 function ToolTip({ name, shortcut, disabled, children }: { name: string; shortcut?: string; disabled?: boolean; children: ReactNode }) {
@@ -170,18 +171,19 @@ export function ImageMarkupToolbar(props: ImageMarkupToolbarProps) {
   }, [sliderDragging, props.onSizeDragEnd]);
 
   const quickColors = dockQuickColors(color, recentColors);
-  const zoomText = zoomMode === "fit" ? "Fit" : `${Math.round(scale * 100)}%`;
+  const zoomText = zoomMode === "fit" ? t("Fit") : `${Math.round(scale * 100)}%`;
   const showBubble = sizeBubbleVisible || sliderDragging;
 
   const renderToolButton = (spec: ToolSpec) => {
     const active = tool === spec.id;
     const isEraserTip = spec.id === "eraser" && eraserTipActive;
+    const toolName = t(spec.name);
     const btn = (
       <button
         key={spec.id}
         type="button"
         className="ct-markup-tool-btn"
-        aria-label={spec.name}
+        aria-label={toolName}
         aria-pressed={active}
         data-tool={spec.id}
         data-eraser-tip={isEraserTip ? "true" : undefined}
@@ -195,7 +197,7 @@ export function ImageMarkupToolbar(props: ImageMarkupToolbarProps) {
       </button>
     );
     return phone ? btn : (
-      <ToolTip key={spec.id} name={spec.name} shortcut={spec.shortcut} disabled={drawingChromeHidden}>
+      <ToolTip key={spec.id} name={toolName} shortcut={spec.shortcut} disabled={drawingChromeHidden}>
         {btn}
       </ToolTip>
     );
@@ -247,7 +249,7 @@ export function ImageMarkupToolbar(props: ImageMarkupToolbarProps) {
                 disabled={!canAttach || saving}
                 onClick={props.onAttach}
               >
-                {saving ? "Saving…" : "Attach"}
+                {saving ? t("Saving…") : t("Attach")}
               </button>
             </div>
           </>
@@ -259,18 +261,18 @@ export function ImageMarkupToolbar(props: ImageMarkupToolbarProps) {
               data-drawing={drawingChromeHidden ? "true" : undefined}
               data-near-cursor={nearTopLeft ? "true" : undefined}
             >
-              <ToolTip name="Undo" shortcut="Ctrl+Z" disabled={drawingChromeHidden}>
+              <ToolTip name={t("Undo")} shortcut="Ctrl+Z" disabled={drawingChromeHidden}>
                 <button type="button" className="ct-glass-btn" aria-label="Undo" disabled={!canUndo || saving} onClick={props.onUndo}>
                   <Undo2 size={15} aria-hidden="true" />
                 </button>
               </ToolTip>
-              <ToolTip name="Redo" shortcut="Ctrl+Shift+Z" disabled={drawingChromeHidden}>
+              <ToolTip name={t("Redo")} shortcut="Ctrl+Shift+Z" disabled={drawingChromeHidden}>
                 <button type="button" className="ct-glass-btn" aria-label="Redo" disabled={!canRedo || saving} onClick={props.onRedo}>
                   <Redo2 size={15} aria-hidden="true" />
                 </button>
               </ToolTip>
               <span className="ct-glass-sep" aria-hidden="true" />
-              <ToolTip name="Clear" disabled={drawingChromeHidden}>
+              <ToolTip name={t("Clear")} disabled={drawingChromeHidden}>
                 <button
                   type="button"
                   className="ct-glass-btn ct-markup-clear-btn"
@@ -290,12 +292,12 @@ export function ImageMarkupToolbar(props: ImageMarkupToolbarProps) {
               data-near-cursor={nearTopRight ? "true" : undefined}
             >
               <div className="ct-glass-pill">
-                <ToolTip name="Zoom out" shortcut="-" disabled={drawingChromeHidden}>
+                <ToolTip name={t("Zoom out")} shortcut="-" disabled={drawingChromeHidden}>
                   <button type="button" className="ct-glass-btn" aria-label="Zoom out" onClick={props.onZoomOut}>
                     <Minus size={14} aria-hidden="true" />
                   </button>
                 </ToolTip>
-                <ToolTip name="Fit / 100%" shortcut="0" disabled={drawingChromeHidden}>
+                <ToolTip name={t("Fit / 100%")} shortcut="0" disabled={drawingChromeHidden}>
                   <button
                     type="button"
                     className="ct-glass-btn tabular-nums"
@@ -306,7 +308,7 @@ export function ImageMarkupToolbar(props: ImageMarkupToolbarProps) {
                     {zoomText}
                   </button>
                 </ToolTip>
-                <ToolTip name="Zoom in" shortcut="+" disabled={drawingChromeHidden}>
+                <ToolTip name={t("Zoom in")} shortcut="+" disabled={drawingChromeHidden}>
                   <button type="button" className="ct-glass-btn" aria-label="Zoom in" onClick={props.onZoomIn}>
                     <Plus size={14} aria-hidden="true" />
                   </button>
@@ -314,11 +316,11 @@ export function ImageMarkupToolbar(props: ImageMarkupToolbarProps) {
                 {fullscreenSupported && (
                   <>
                     <span className="ct-glass-sep" aria-hidden="true" />
-                    <ToolTip name={isFullscreen ? "Exit full screen" : "Full screen"} shortcut="F" disabled={drawingChromeHidden}>
+                    <ToolTip name={isFullscreen ? t("Exit full screen") : t("Full screen")} shortcut="F" disabled={drawingChromeHidden}>
                       <button
                         type="button"
                         className="ct-glass-btn"
-                        aria-label={isFullscreen ? "Exit full screen" : "Full screen"}
+                        aria-label={isFullscreen ? t("Exit full screen") : t("Full screen")}
                         aria-pressed={isFullscreen}
                         onClick={props.onToggleFullscreen}
                       >
@@ -339,7 +341,7 @@ export function ImageMarkupToolbar(props: ImageMarkupToolbarProps) {
                   disabled={!canAttach || saving}
                   onClick={props.onAttach}
                 >
-                  {saving ? "Saving…" : "Attach"}
+                  {saving ? t("Saving…") : t("Attach")}
                 </button>
               </div>
             </div>
@@ -416,7 +418,7 @@ export function ImageMarkupToolbar(props: ImageMarkupToolbarProps) {
                   </button>
                 </ToolTip>
               ))}
-              <ToolTip name="More colours" shortcut="C" disabled={drawingChromeHidden}>
+              <ToolTip name={t("More colours")} shortcut="C" disabled={drawingChromeHidden}>
                 <button
                   ref={swatchRef}
                   type="button"
@@ -448,10 +450,10 @@ export function ImageMarkupToolbar(props: ImageMarkupToolbarProps) {
               >
                 <div className="ct-markup-size-bubble" aria-hidden="true">
                   <BrushPreviewDab tool={activeDrawingTool} color={color} size={size} maxDiameter={28} />
-                  <span className="ct-markup-size-bubble__value">{size} px</span>
+                  <span className="ct-markup-size-bubble__value">{t("{value} px", { value: size })}</span>
                 </div>
               </AnchoredPopover>
-              <ToolTip name="Size" shortcut="[ ]" disabled={drawingChromeHidden || sliderDragging}>
+              <ToolTip name={t("Size")} shortcut="[ ]" disabled={drawingChromeHidden || sliderDragging}>
                 <input
                   type="range"
                   className="ct-markup-slider"

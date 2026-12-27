@@ -550,6 +550,10 @@ impl UserSendStore {
         if tab.revoked.load(Ordering::Acquire) {
             return Err("admission_unknown: user admission persisted across owner revocation; held uncertainty".into());
         }
+        drop(data);
+        if record.composer_pipeline.is_some() {
+            self.emit_queue_change(&record.authority.tab_id);
+        }
         Ok(record)
     }
 

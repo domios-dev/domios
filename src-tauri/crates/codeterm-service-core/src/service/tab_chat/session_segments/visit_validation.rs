@@ -1,6 +1,61 @@
-use crate::multiplexer::types::ContextEpochArchive;
+use crate::multiplexer::types::{ContextEpochArchive, ContextEpochTransport};
 use crate::service::ServiceContext;
 use codeterm_types::agent::delivery::SourceRecord;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::service::tab_chat) enum RetainedVisitKind {
+    Complete,
+    Truncated,
+}
+
+pub(in crate::service::tab_chat) fn retained_visit_kind(
+    archive: &ContextEpochArchive,
+) -> Option<RetainedVisitKind> {
+    if archive.transport != ContextEpochTransport::ChatBackend {
+        return None;
+    }
+    let identity = archive.visit.as_ref()?.source_identity.as_deref()?;
+    if let Some(thread) = identity.strip_prefix("retained:") {
+        (thread == archive.session_id.as_str()).then_some(RetainedVisitKind::Complete)
+    } else if let Some(thread) = identity.strip_prefix("retained-truncated:") {
+        (thread == archive.session_id.as_str()).then_some(RetainedVisitKind::Truncated)
+    } else {
+        None
+    }
+}
+
+pub(in crate::service::tab_chat) fn is_retained_visit(archive: &ContextEpochArchive) -> bool {
+    retained_visit_kind(archive).is_some()
+}
+
+pub(in crate::service::tab_chat) fn is_truncated_retained_visit(
+    archive: &ContextEpochArchive,
+) -> bool {
+    retained_visit_kind(archive) == Some(RetainedVisitKind::Truncated)
+}
+
+pub fn retained_visit_identity(session_id: &str, truncated: bool) -> String {
+    if truncated {
+        format!("retained-truncated:{session_id}")
+    } else {
+        format!("retained:{session_id}")
+    }
+}
+
+pub fn uses_fallback_mirror_visit(
+    svc: &ServiceContext,
+    provider: &str,
+    transport: ContextEpochTransport,
+) -> bool {
+    transport == ContextEpochTransport::ChatBackend
+        && svc
+            .agent_registry
+            .with_provider(provider, |adapter| adapter.agent_runtime())
+            .flatten()
+            .is_some_and(|capability| {
+                crate::service::agent_runtime::transcript::uses_fallback_mirror(&capability)
+            })
+}
 
 fn is_sha256_hex(value: &str) -> bool {
     value.len() == 64
@@ -49,6 +104,20 @@ pub(in crate::service::tab_chat) fn validate_visit_records(
                 Some(SourceRecord::Structured { thread_id, .. }) if thread_id.as_str() == thread
             )
             || matches!(visit.start_after.as_ref(), Some(SourceRecord::Jsonl { .. }))
+        {
+            return Err("History visit session identity changed".into());
+        }
+        return Ok(archive.clone());
+    }
+    if let Some(thread) = expected_identity
+        .strip_prefix("retained:")
+        .or_else(|| expected_identity.strip_prefix("retained-truncated:"))
+    {
+        if thread != archive.session_id.as_str()
+            || archive.transport != ContextEpochTransport::ChatBackend
+            || visit.end_at.is_some()
+            || visit.start_after.is_some()
+            || visit.end_offset.is_some()
         {
             return Err("History visit session identity changed".into());
         }

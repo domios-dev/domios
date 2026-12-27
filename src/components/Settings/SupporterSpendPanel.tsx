@@ -1,6 +1,7 @@
 import { InlineErrorNotice } from "../shared/ErrorNotice";
 import { formatCompact, formatExact } from "../../lib/formatCompact";
 import type { SupporterSpend, SupporterSpendTotals, SupporterStatus } from "./useDecisionToken";
+import { t } from "../../i18n";
 
 export function supporterIsPriced(price: SupporterStatus["pricing"]): boolean {
   return Boolean(
@@ -15,23 +16,26 @@ export function supporterIsPriced(price: SupporterStatus["pricing"]): boolean {
 
 function usd(value: SupporterSpendTotals) {
   return value.estimated_usd === null || !Number.isFinite(value.estimated_usd)
-    ? "price not reported"
+    ? t("price not reported")
     : `$${value.estimated_usd.toFixed(4)}`;
 }
 
 export function supporterActivity(callsLastHour: number, callsLastDay: number): { text: string; title: string } {
   return {
-    text: `${formatCompact(callsLastHour)} req/hr · ${formatCompact(callsLastDay)} req/day`,
-    title: `${formatExact(callsLastHour)} requests in the last hour, ${formatExact(callsLastDay)} in the last day`,
+    text: t("{hour} req/hr · {day} req/day", { hour: formatCompact(callsLastHour), day: formatCompact(callsLastDay) }),
+    title: t("{hour} requests in the last hour, {day} in the last day", { hour: formatExact(callsLastHour), day: formatExact(callsLastDay) }),
   };
 }
 
 export function SupporterSpendLine({ spend }: { spend: SupporterSpend }) {
+  const [todayBefore, todayAfter] = t("{amount} today").split("{amount}");
+  const [monthBefore, monthAfter] = t("{amount} this month").split("{amount}");
   return (
     <div role="status" aria-label="Spinal Cord spend" className="flex flex-col gap-0.5">
       <span>
-        <span className="text-[var(--ct-fg)]">{usd(spend.today)}</span> today ·{" "}
-        <span className="text-[var(--ct-fg)]">{usd(spend.month)}</span> this month
+        {todayBefore}<span className="text-[var(--ct-fg)]">{usd(spend.today)}</span>{todayAfter}
+        {" · "}
+        {monthBefore}<span className="text-[var(--ct-fg)]">{usd(spend.month)}</span>{monthAfter}
       </span>
       {spend.exhausted && (
         <InlineErrorNotice error={{ code: "supporter_credit_unavailable", raw: "" }} />
@@ -44,7 +48,7 @@ export function SupporterSpendLine({ spend }: { spend: SupporterSpend }) {
 export function SupporterSpendSummary({ spend }: { spend: SupporterSpend }) {
   return (
     <span aria-label="Spinal Cord cost">
-      {usd(spend.today)} today · {usd(spend.month)} month
+      {t("{today} today · {month} month", { today: usd(spend.today), month: usd(spend.month) })}
     </span>
   );
 }

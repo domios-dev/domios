@@ -1,5 +1,6 @@
 import { Mic } from "lucide-react";
 import { COMPOSER_BUTTON_BASE } from "./composerButton";
+import { t } from "../../i18n";
 
 /** Dictation stays one tap away while the main button is Send: a ghost mic beside it, like the clock. */
 export function ComposerDictateButton({ onDictate, unavailableReason }: { onDictate: () => void; unavailableReason?: string | null }) {
@@ -7,7 +8,7 @@ export function ComposerDictateButton({ onDictate, unavailableReason }: { onDict
     <button
       type="button"
       data-testid="composer-dictate-button"
-      title={unavailableReason ?? "Dictate"}
+      title={unavailableReason ?? t("Dictate")}
       aria-label="Dictate"
       aria-disabled={unavailableReason ? "true" : undefined}
       onMouseDown={(e) => e.preventDefault()}

@@ -1,12 +1,14 @@
+import { msg } from "../../i18n";
 import { WebApiError } from "../../lib/webApi";
 import type { TabBootStageEvent } from "../../lib/types";
 import type { Action } from "./reducer";
 
 export const STORAGE_UNAVAILABLE_MESSAGE =
-  "Storage unavailable, your data is preserved, see the incident.";
+  msg("Storage unavailable, your data is preserved, see the incident.");
 
 export function isStorageUnavailableError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
+  // i18n-ignore: wire daemon error match
   return message.includes(STORAGE_UNAVAILABLE_MESSAGE);
 }
 

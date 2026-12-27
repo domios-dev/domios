@@ -1,12 +1,13 @@
 import { Arrow, ArrowMarker, Box, Caption } from "./primitives";
+import { t } from "../../i18n";
 
 const RECALL_MARKER = "help-arrow-recall";
 
 export function SupporterRecallFigure() {
   const sources = [
-    { y: 8, label: "Memory", sub: "saved facts" },
-    { y: 72, label: "Graph", sub: "linked facts" },
-    { y: 136, label: "Docs", sub: "built-in guide" },
+    { y: 8, label: t("Memory"), sub: "saved facts" },
+    { y: 72, label: t("Graph"), sub: "linked facts" },
+    { y: 136, label: t("Docs"), sub: "built-in guide" },
   ];
   return (
     <svg

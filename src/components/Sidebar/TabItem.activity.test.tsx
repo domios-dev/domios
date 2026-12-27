@@ -1,7 +1,8 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, it } from "vitest";
-import { __setInvokeForTest } from "../../lib/bridge";
+import { expect, it, vi } from "vitest";
+import { __setInvokeForTest, __setListenForTest } from "../../lib/bridge";
+import { setAgentDescriptors } from "../../lib/agentDescriptorCache";
 import { AgentStateIndicator } from "../Terminal/AgentStateIndicator";
 import { RestoredShell } from "../Terminal/RestoredShell";
 import { ChatTabRecovery } from "../Terminal/ChatTabRecovery";
@@ -355,5 +356,75 @@ it("shows and clears the unified working indicator on TeamUnit and ConciergeRow"
   } finally {
     await act(async () => root.unmount());
     host.remove();
+  }
+});
+
+it("keeps the activation button mounted when an account-capable provider descriptor arrives", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const onClick = vi.fn();
+  const tab: Tab = {
+    id: "codex-startup", title: "Codex", tab_type: "Terminal", pty_id: null, cwd: null,
+    agent_type: "fixture-accounts", agent_session_id: "sess-accounts",
+  };
+  const descriptor: ProviderDescriptor = {
+    schema_version: 1,
+    id: "fixture-accounts",
+    display_name: "Fixture Accounts",
+    transport: "pty",
+    system_prompt_delivery: "external",
+    settings_schema: [],
+    notifications_schema: [],
+    supports_lazy_skills: false,
+    has_hooks: false,
+    available_models: [],
+    reasoning_efforts: [],
+    accounts: {
+      homeEnvironment: "FIXTURE_HOME",
+      defaultHome: "~/.fixture",
+      secretEnvironment: [],
+      isolatedPaths: [],
+      sharedPaths: [],
+      continuation: "proven",
+    },
+  };
+  setAgentDescriptors([]);
+  __setInvokeForTest(async <T,>() => [] as T);
+  __setListenForTest(async () => () => {});
+  try {
+    await act(async () => root.render(
+      <TabItem
+        tab={tab}
+        hasAgent
+        status="Idle"
+        index={0}
+        isActive={false}
+        onClick={onClick}
+        onClose={() => undefined}
+        canClose
+        workspaceId="fixture"
+      />,
+    ));
+    const buttonBefore = host.querySelector<HTMLButtonElement>("button.sidebar-tab-activation");
+    expect(buttonBefore).not.toBeNull();
+
+    await act(async () => {
+      setAgentDescriptors([descriptor], false);
+    });
+
+    const buttonAfter = host.querySelector<HTMLButtonElement>("button.sidebar-tab-activation");
+    expect(buttonAfter).toBe(buttonBefore);
+
+    await act(async () => {
+      buttonBefore!.click();
+    });
+    expect(onClick).toHaveBeenCalledTimes(1);
+  } finally {
+    setAgentDescriptors([]);
+    await act(async () => root.unmount());
+    host.remove();
+    __setInvokeForTest(null);
+    __setListenForTest(null);
   }
 });

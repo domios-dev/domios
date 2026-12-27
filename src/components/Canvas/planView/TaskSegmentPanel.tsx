@@ -12,6 +12,7 @@ import { loopForTask } from "./loopForTask";
 import { TaskExecutionBadges } from "./TaskExecutionBadges";
 import { SelectionAsk } from "../../shared/SelectionAsk";
 import { askOwner, askSubject } from "./PlanSidePanel";
+import { t } from "../../../i18n";
 
 export interface TaskSegmentPanelProps {
   panelId: string;
@@ -99,7 +100,7 @@ export function TaskSegmentPanel({
         </>
       ) : (
         <p data-testid="plan-task-segment-missing" className="plan-task-segment__note">
-          {loading ? `Loading task ${key}…` : `Task ${key} is not in this team's plans.`}
+          {loading ? t("Loading task {key}…", { key }) : t("Task {key} is not in this team's plans.", { key })}
         </p>
       )}
     </section>

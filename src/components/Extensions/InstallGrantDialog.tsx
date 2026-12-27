@@ -6,6 +6,7 @@
  */
 import { useMemo, useState } from "react";
 import { CapabilityChip, capabilityLabel } from "./CapabilityChip";
+import { t, tp } from "../../i18n";
 
 export interface GrantRequest {
   pluginId: string;
@@ -83,7 +84,7 @@ export function InstallGrantDialog({
             🧩
           </div>
           <div style={{ flex: 1 }}>
-            <div style={{ fontSize: 16, fontWeight: 620 }}>Install {request.displayName}?</div>
+            <div style={{ fontSize: 16, fontWeight: 620 }}>{t("Install {name}?", { name: request.displayName })}</div>
             <div
               style={{
                 fontFamily: '"JetBrains Mono", ui-monospace, monospace',
@@ -185,7 +186,7 @@ export function InstallGrantDialog({
               opacity: grantedCount === 0 ? 0.5 : 1,
             }}
           >
-            Install with {grantedCount} permission{grantedCount === 1 ? "" : "s"}
+            {tp("Install with {count} permission", "Install with {count} permissions", grantedCount)}
           </button>
         </div>
       </div>
@@ -194,7 +195,7 @@ export function InstallGrantDialog({
 }
 
 function channelLabel(channel: string): string {
-  if (channel === "codeterm-core") return "Core";
-  if (channel === "codeterm-plugins") return "Domios Plugins";
+  if (channel === "codeterm-core") return t("Core");
+  if (channel === "codeterm-plugins") return t("Domios Plugins");
   return channel;
 }

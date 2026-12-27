@@ -3,6 +3,7 @@ import type { RestoreStageView } from "../../lib/restoreStageView";
 import { BrandState } from "../brand/BrandState";
 import { brandStateModel } from "../brand/brandStateModel";
 import { Loader } from "../shared/Loader";
+import { t } from "../../i18n";
 
 /** A tab or the app restoring: the shared Loader with the restore steps under its caption, or the failure in its place.
  *  Pass `deferred` when opening or reconnecting a chat so a fast load never flashes a loader. */
@@ -17,8 +18,8 @@ export function RestoreStatePanel({ view, pulse = false, deferred = false }: {
     {view.detail && <p>{view.detail}</p>}
   </section>;
   if (view.phase === "failed") {
-    return <BrandState model={brandStateModel({ error: { title: view.label, sentence: view.hint ?? "The session could not be restored." } })} className="ct-loading-material">
-      {view.detail && <InlineErrorNotice error={view.detail} operation="restoring this session" />}
+    return <BrandState model={brandStateModel({ error: { title: view.label, sentence: view.hint ?? t("The session could not be restored.") } })} className="ct-loading-material">
+      {view.detail && <InlineErrorNotice error={view.detail} operation={t("restoring this session")} />}
     </BrandState>;
   }
   return (

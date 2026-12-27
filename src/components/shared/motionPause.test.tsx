@@ -5,6 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { MotionSpinner } from "@codeterm/chat-ui/MotionSpinner";
 import { ThoughtLine } from "../../../packages/chat-ui/src/toolcard/ThoughtLine";
+import { ChatLiveTail } from "../Terminal/ChatLiveTail";
 import { ActivityDots } from "./ActivityDots";
 import { BusyBrand } from "./BusyBrand";
 import { SidebarDrawer } from "../Sidebar/SidebarDrawer";
@@ -183,7 +184,7 @@ describe("motion pauses off-screen, covered, and minimized without freezing on b
     act(() => { root.unmount(); });
   });
 
-  it("shares the viewport observer with MotionSpinner and ThoughtLine streaming dots", () => {
+  it("shares the viewport observer with MotionSpinner and ChatLiveTail shimmer, and removes streaming dots from ThoughtLine", () => {
     const host = document.createElement("div");
     document.body.append(host);
     const root: Root = createRoot(host);
@@ -194,6 +195,18 @@ describe("motion pauses off-screen, covered, and minimized without freezing on b
           <ActivityDots active data-testid="shared-dots" />
           <MotionSpinner size={12} data-testid="shared-spinner" />
           <ThoughtLine text="Checking files" streaming />
+          <ChatLiveTail
+            view={{
+              kind: "thinking",
+              text: "Thinking",
+              fullText: "Thinking",
+              shimmer: true,
+              tone: "muted",
+              startedAtMs: null,
+              revealMessageId: null,
+              srText: "Thinking",
+            }}
+          />
         </div>,
       );
     });
@@ -202,22 +215,25 @@ describe("motion pauses off-screen, covered, and minimized without freezing on b
     expect(observers[0].observed.size).toBe(3);
 
     const spinner = host.querySelector<HTMLElement>('[data-testid="shared-spinner"]')!;
-    const thoughtDots = host.querySelector<HTMLElement>(".ct-thought-caption .activity-dots")!;
+    const thoughtLabel = host.querySelector<HTMLElement>(".ct-thought-label")!;
+    const shimmerText = host.querySelector<HTMLElement>(".ct-chat-live-tail__text")!;
     expect(spinner.classList.contains("ct-motion-spinner")).toBe(true);
     expect(spinner.dataset.motion).toBeUndefined();
-    expect(thoughtDots.dataset.motion).toBeUndefined();
+    expect(thoughtLabel.textContent).toBe("Thoughts");
+    expect(host.querySelector(".ct-thought-caption .activity-dots")).toBeNull();
+    expect(shimmerText.dataset.shimmer).toBe("active");
 
     act(() => {
       observers[0].callback(
         [
           { target: spinner, isIntersecting: false },
-          { target: thoughtDots, isIntersecting: false },
+          { target: shimmerText, isIntersecting: false },
         ] as unknown as IntersectionObserverEntry[],
         observers[0] as unknown as IntersectionObserver,
       );
     });
     expect(spinner.dataset.motion).toBe("paused");
-    expect(thoughtDots.dataset.motion).toBe("paused");
+    expect(shimmerText.dataset.shimmer).toBe("paused");
 
     act(() => { root.unmount(); });
     expect(observers[0].disconnected).toBe(true);
@@ -225,7 +241,7 @@ describe("motion pauses off-screen, covered, and minimized without freezing on b
 
   it("locks all shared APNG sprites to the 83ms tick with static still-frame companions and zero infinite CSS animations in Part 1 sheets", () => {
     const assetsDir = path.resolve(process.cwd(), "packages/chat-ui/src/motion/assets");
-    for (const base of ["dots-3", "dots-2", "dots-1", "spinner", "brand-breathe"]) {
+    for (const base of ["dots-3", "dots-2", "dots-1", "spinner", "brand-breathe", "shimmer-dark", "shimmer-light"]) {
       const anim = fs.readFileSync(path.join(assetsDir, `${base}.png`));
       const still = fs.readFileSync(path.join(assetsDir, `${base}-still.png`));
       expect(anim.subarray(0, 8)).toEqual(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
@@ -254,6 +270,7 @@ describe("motion pauses off-screen, covered, and minimized without freezing on b
     for (const rel of [
       "src/styles/agent-state.css",
       "src/components/Sidebar/sidebarPanel.css",
+      "src/components/Terminal/chatLiveTail.css",
       "packages/chat-ui/src/toolcard/thoughtLine.css",
       "packages/chat-ui/src/motion/motionSprites.css",
     ]) {

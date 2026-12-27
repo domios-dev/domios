@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { t } from "../../../i18n";
 import { Check, Pause, Play, Trash2 } from "lucide-react";
 import { DropdownMenu, type DropdownMenuItem } from "../../shared/DropdownMenu";
 import { KebabGlyph } from "../../shared/RowMenuButton";
@@ -53,42 +54,42 @@ export function MissionControlControls({
 
   const boardItems = (): DropdownMenuItem[] => [
     {
-      label: "Approve plan",
+      label: t("Approve plan"),
       icon: <Check size={11} strokeWidth={2} />,
       "data-testid": itemTestId("approve"),
       onClick: () =>
         setRequest({
           key: "approve-plan",
-          title: "Approve plan",
-          message: `Approve plan "${planId}"?`,
-          confirmLabel: "Approve",
+          title: t("Approve plan"),
+          message: t('Approve plan "{planId}"?', { planId }),
+          confirmLabel: t("Approve"),
           run: () => onApprovePlan?.(planId),
         }),
     },
     planPaused
       ? {
-          label: "Resume plan",
+          label: t("Resume plan"),
           icon: <Play size={11} strokeWidth={2} />,
           "data-testid": itemTestId("resume"),
           onClick: () => setLifecycle("resume"),
         }
       : {
-          label: "Pause plan",
+          label: t("Pause plan"),
           icon: <Pause size={11} strokeWidth={2} />,
           "data-testid": itemTestId("pause"),
           onClick: () => setLifecycle("pause"),
         },
     {
-      label: "Clear everything",
+      label: t("Clear everything"),
       icon: <Trash2 size={11} strokeWidth={2} />,
       danger: true,
       "data-testid": itemTestId("clear"),
       onClick: () =>
         setRequest({
           key: "clear-everything",
-          title: "Clear everything",
-          message: `Clear everything in plan "${planId}"? This cannot be undone.`,
-          confirmLabel: "Clear everything",
+          title: t("Clear everything"),
+          message: t('Clear everything in plan "{planId}"? This cannot be undone.', { planId }),
+          confirmLabel: t("Clear everything"),
           destructive: true,
           run: () => onClearEverything?.(planId),
         }),
@@ -99,16 +100,16 @@ export function MissionControlControls({
     const items: DropdownMenuItem[] = [];
     if (onDeleteTask) {
       items.push({
-        label: "Delete",
+        label: t("Delete"),
         icon: <Trash2 size={11} strokeWidth={2} />,
         danger: true,
         "data-testid": itemTestId("delete"),
         onClick: () =>
           setRequest({
             key: "delete-task",
-            title: "Delete task",
-            message: `Delete "${taskLabel}" from this plan? This cannot be undone.`,
-            confirmLabel: "Delete",
+            title: t("Delete task"),
+            message: t('Delete "{task}" from this plan? This cannot be undone.', { task: taskLabel ?? id }),
+            confirmLabel: t("Delete"),
             destructive: true,
             run: () => onDeleteTask?.(planId, id),
           }),
@@ -121,7 +122,7 @@ export function MissionControlControls({
   if (items.length === 0 && !lifecycle && !request) return null;
 
   const restoreTriggerFocus = () => triggerRef.current?.focus();
-  const triggerLabel = scope === "board" ? "Board actions" : `Actions for task ${taskLabel}`;
+  const triggerLabel = scope === "board" ? t("Board actions") : t("Actions for task {task}", { task: taskLabel ?? "" });
 
   return (
     <div
@@ -136,7 +137,7 @@ export function MissionControlControls({
       {items.length > 0 && (
         <DropdownMenu
           items={items}
-          menuLabel={scope === "board" ? "Board actions" : `Task actions for ${taskLabel}`}
+          menuLabel={scope === "board" ? t("Board actions") : t("Task actions for {task}", { task: taskLabel ?? "" })}
           menuTestId={`mission-control-${scope}-menu`}
           className="flex items-center"
           trigger={

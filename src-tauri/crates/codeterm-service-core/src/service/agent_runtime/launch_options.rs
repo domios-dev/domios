@@ -295,7 +295,12 @@ fn publish_failure(svc: &ServiceContext, tab_id: &str, scope: &(String, String),
             state.epoch,
             &super::model::RuntimeFailure::Refused(reason.into()),
         );
-        let snapshot = serde_json::to_value(state.snapshot()).unwrap_or(serde_json::Value::Null);
+        let mut snapshot =
+            serde_json::to_value(state.snapshot()).unwrap_or(serde_json::Value::Null);
+        crate::service::kpi_hooks::preserve_kpi_work_unit(
+            tab.agent_runtime_state.as_ref(),
+            &mut snapshot,
+        );
         tab.agent_runtime_state = Some(snapshot.clone());
         tab.agent_booting = false;
         serde_json::json!({"tab_id":tab_id, "session_binding_nonce":tab.session_binding_nonce, "state":snapshot})

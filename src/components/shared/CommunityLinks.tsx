@@ -5,6 +5,7 @@ import type { DropdownMenuGroup } from "./DropdownMenu";
 import { useId, type ReactNode } from "react";
 import { Gift } from "lucide-react";
 import { Button } from "./Button";
+import { t } from "../../i18n";
 
 const community = [
   {name:"Telegram",url:siteLinks.telegram,icon:new URL("../../assets/community/telegram.svg",import.meta.url).href},
@@ -17,7 +18,7 @@ function CommunityIcon({source}:{source:string}) {
   }} />;
 }
 export function communityMenu(): DropdownMenuGroup {
-  return {label:"Community",items:community.map(link => ({
+  return {label: t("Community"),items:community.map(link => ({
     label:link.name,icon:<CommunityIcon source={link.icon} />,onClick:() => {void nativeBridge.openUrl(link.url);},
   }))};
 }
@@ -48,7 +49,7 @@ export function CommunityKeysNotice({ compact = false }: { compact?: boolean }) 
   </section>;
 }
 export function CommunityLinks({ icon }: { icon?: ReactNode }) {
-  return <SettingsCard icon={icon} title="Community">
+  return <SettingsCard icon={icon} title={t("Community")}>
     <div className="flex items-center gap-3">{community.map(link =>
       <AboutLink key={link.name} href={link.url} label={link.name} icon={<CommunityIcon source={link.icon} />}
         onOpen={url => {void nativeBridge.openUrl(url);}} />

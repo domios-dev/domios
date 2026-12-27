@@ -1,4 +1,5 @@
 import type { GeneralAvailability } from "../../store/multiplexer/pairedWorkspaceProjection";
+import { t } from "../../i18n";
 
 export interface RemoteActionDecision {
   visible: boolean;
@@ -22,18 +23,18 @@ export interface RemoteWorkspaceMenuDecision {
 export function remotePeerStatusLabel(availability: GeneralAvailability | undefined): string {
   switch (availability) {
     case "online":
-      return "online";
+      return t("online");
     case "signed-out":
-      return "signed out";
+      return t("signed out");
     case "update-required":
-      return "update required";
+      return t("update required");
     case "reconnecting":
-      return "reconnecting";
+      return t("reconnecting");
     case "unreachable":
-      return "unreachable";
+      return t("unreachable");
     case "offline":
     case undefined:
-      return "offline";
+      return t("offline");
   }
 }
 
@@ -136,5 +137,5 @@ export function remoteTabCloseAction({
 
 export function workspaceNameFromPath(path: string): string {
   const trimmed = path.replace(/[\\/]+$/, "");
-  return trimmed.split(/[\\/]/).pop() || "Workspace";
+  return trimmed.split(/[\\/]/).pop() || t("Workspace");
 }

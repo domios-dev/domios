@@ -35,7 +35,7 @@ pub(super) fn current() -> codeterm_analytics::Context {
     let (manufacturer, model) = super::hardware::device();
     codeterm_analytics::Context::new(
         codeterm_build_info::version(),
-        sysinfo::System::os_version(),
+        sysinfo::System::os_version().ok(),
         locale.as_deref(),
     )
     .with_device(manufacturer, model)

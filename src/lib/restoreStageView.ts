@@ -3,6 +3,7 @@ import { effectiveRestoreState, runtimeResponseDeadlinePending } from "./agentRu
 import { lazyFirstTurnComposerIsLive, tabActivity } from "./tabActivity";
 import { activeBootFailureReason, tabLaunched, type TabFailure } from "./tabFailure";
 import { tabWakeRequiresRetry } from "./wakeOnOpen";
+import { t } from "../i18n";
 
 export interface WakeRequestView {
   requested: boolean;
@@ -52,9 +53,9 @@ export function restoreActivityVisible(tab: Partial<Tab>, wake: Partial<WakeRequ
 
 export function transcriptLoadingStageView(tab: Partial<Tab>): RestoreStageView {
   const view = restoreStageView(tab);
-  if (view.phase !== "ready") return view.phase === "restoring" ? { ...view, label: view.waiting ? view.label : tab.frozen ? "Restoring…" : "Starting…" } : view;
+  if (view.phase !== "ready") return view.phase === "restoring" ? { ...view, label: view.waiting ? view.label : tab.frozen ? t("Restoring…") : t("Starting…") } : view;
   const current = Math.max(0, view.steps.length - 2);
-  return { ...view, phase: "restoring", label: "Connecting…", current,
+  return { ...view, phase: "restoring", label: t("Connecting…"), current,
     steps: view.steps.map((step, index) => ({ ...step, state: index < current ? "complete" : index === current ? "current" : "pending" })) };
 }
 
@@ -74,11 +75,11 @@ export function restoreStageView(tab: Partial<Tab>, wake?: Partial<WakeRequestVi
   const chat = tab.backing?.kind === "chat_backend";
   const agent = Boolean(tab.agent_type) || chat;
   const definitions = agent ? [
-    { id: "backend", label: chat ? "Starting runtime" : "Starting terminal" },
-    { id: "session", label: tab.agent_session_id || (tab.backing?.kind === "chat_backend" && tab.backing.session_id) ? "Resuming session" : "Opening session" },
-    { id: "connection", label: "Connecting" },
-    { id: "ready", label: "Ready" },
-  ] : [{ id: "backend", label: "Starting terminal" }, { id: "ready", label: "Ready" }];
+    { id: "backend", label: chat ? t("Starting runtime") : t("Starting terminal") },
+    { id: "session", label: tab.agent_session_id || (tab.backing?.kind === "chat_backend" && tab.backing.session_id) ? t("Resuming session") : t("Opening session") },
+    { id: "connection", label: t("Connecting") },
+    { id: "ready", label: t("Ready") },
+  ] : [{ id: "backend", label: t("Starting terminal") }, { id: "ready", label: t("Ready") }];
   const stage = tab.boot_stage;
   const runtime = tab.agent_runtime_state;
   const recoveringSilently = effectiveRestoreState(runtime)?.kind === "recovering";
@@ -130,10 +131,10 @@ export function restoreStageView(tab: Partial<Tab>, wake?: Partial<WakeRequestVi
   return {
     phase,
     waiting,
-    label: waiting ? "Waiting to start…" : phase === "sleeping" ? "Sleeping" : phase === "failed" ? "Could not restore" : phase === "ready" ? "Ready"
-      : phase === "attention" ? "Needs your input" : "Restoring…",
+    label: waiting ? t("Waiting to start…") : phase === "sleeping" ? t("Sleeping") : phase === "failed" ? t("Could not restore") : phase === "ready" ? t("Ready")
+      : phase === "attention" ? t("Needs your input") : t("Restoring…"),
     detail,
-    hint: deadlinePending ? "Taking longer than usual; the current runtime response is still pending."
+    hint: deadlinePending ? t("Taking longer than usual; the current runtime response is still pending.")
       : phase === "restoring" ? runtime?.startupNote ?? null : null,
     current,
     steps: definitions.map((step, index) => ({ ...step,

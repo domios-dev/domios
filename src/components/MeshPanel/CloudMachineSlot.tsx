@@ -11,6 +11,7 @@ import { LockBadge } from "../billing/LockBadge";
 import { Button } from "../shared/Button";
 import { Segmented } from "../shared/Segmented";
 import { MACHINE_CARD_WIDTH } from "./webGraphLayout";
+import { t } from "../../i18n";
 import "./cloudMachines.css";
 
 export interface CloudMachineSlotProps {
@@ -40,16 +41,16 @@ export function CloudMachineSlot({
   const freeLocked = isFree && remaining <= 0;
 
   const cloudSubline = freeLocked && smallOption?.rateLabel
-    ? `${smallOption.rateLabel} ${smallOption.label} · runs while your computers sleep`
-    : "Keeps working while your computers sleep";
+    ? t("{rate} {label} · runs while your computers sleep", { rate: smallOption.rateLabel, label: smallOption.label })
+    : t("Keeps working while your computers sleep");
 
   const sizeHint = activeSize ? sizeMultiplierHint(activeSize, sizes, freeLocked) : null;
   const footerStatus =
     freeLocked || (usage !== null && remaining <= 0)
-      ? "No cloud hours yet"
+      ? t("No cloud hours yet")
       : usage !== null
-        ? `${formatCreditHours(remaining)} of cloud time left`
-        : "Managed cloud machine";
+        ? t("{hours} of cloud time left", { hours: formatCreditHours(remaining) })
+        : t("Managed cloud machine");
 
   const handlePrimary = () => {
     if (!cloudSelected || !effectiveOnCreateCloud) {
@@ -102,7 +103,7 @@ export function CloudMachineSlot({
           <span className="ct-machine-option__copy">
             <span className="ct-machine-option__name">
               <span>Cloud machine</span>
-              {freeLocked && <LockBadge view={{ locked: true, label: "Cloud machines require hours or a paid plan" }} />}
+              {freeLocked && <LockBadge view={{ locked: true, label: t("Cloud machines require hours or a paid plan") }} />}
             </span>
             <span className="ct-machine-option__status">{cloudSubline}</span>
           </span>
@@ -129,14 +130,14 @@ export function CloudMachineSlot({
         <div className="flex flex-wrap items-center gap-2.5 px-3.5 pb-3 pt-1">
           {sizes.length > 1 ? (
             <Segmented
-              aria-label="Cloud machine size"
+              aria-label={t("Cloud machine size")}
               value={activeSize?.id ?? "small"}
               options={sizes.map((option) => ({ value: option.id, label: option.label }))}
               onChange={setSelectedSize}
             />
           ) : (
             <span className="inline-flex h-6 items-center rounded-md bg-[color-mix(in_srgb,var(--ct-fg)_6%,transparent)] px-2.5 text-xs font-medium text-[var(--ct-fg)]">
-              {activeSize?.label ?? "Small"}
+              {activeSize?.label ?? t("Small")}
             </span>
           )}
           {sizeHint && (
@@ -155,7 +156,7 @@ export function CloudMachineSlot({
             Cancel
           </Button>
           <Button type="button" size="sm" variant="primary" onClick={handlePrimary}>
-            {cloudSelected ? "Create machine" : "Continue"}
+            {cloudSelected ? t("Create machine") : t("Continue")}
           </Button>
         </div>
       </div>

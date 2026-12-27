@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { CronRow, CRON_GRID_COLS } from "./CronRow";
 import type { Service } from "./types";
 import type { PeerStatus } from "./useMeshData";
+import { t } from "../../i18n";
 
 interface Props {
   services: Service[];
@@ -54,7 +55,7 @@ export function CronsTable({
     <div className="bg-[var(--ct-bg)] flex-1 min-w-0">
       <div className="ct-jobs-header flex items-center gap-3 px-4 py-2 text-[10px] uppercase text-[var(--ct-muted)]">
         <span className="flex-1">
-          Crons ({filtered.length})
+          {t("Crons ({count})", { count: filtered.length })}
         </span>
         <select
           value={hostFilter}
@@ -96,7 +97,7 @@ export function CronsTable({
             role="status"
             className="px-2 py-2 text-[11px] text-[var(--ct-yellow)]"
           >
-            {p.name}: cron services {p.services_loaded ? "cached / stale" : "unavailable"}
+            {p.services_loaded ? t("{name}: cron services cached / stale", { name: p.name }) : t("{name}: cron services unavailable", { name: p.name })}
           </div>
         ))}
       </div>

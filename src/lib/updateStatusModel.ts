@@ -1,12 +1,13 @@
 import type { UpdateAvailabilitySnapshot } from "./updateAvailability";
 import { CORE_PLUGIN_CHANNEL, updateSourceLabel, updateSourceMessage, type UpdateRow } from "./updatePanelModel";
+import { t, msg } from "../i18n";
 
 /** "Restart required" is reserved for a newer version staged and waiting for its restart. */
 export function updateRestartDescription(row: Pick<UpdateRow, "group" | "state" | "targetVersion" | "channelError">, appStaged: boolean): string | null {
   if (row.targetVersion === null || row.channelError || row.state === "completed" || row.state === "failed") return null;
-  if (row.group === "Interface") return "No restart required";
+  if (row.group === "Interface") return t("No restart required");
   if (row.group !== "App") return null;
-  return appStaged ? "Restart required" : "Update restarts Domios";
+  return appStaged ? t("Restart required") : t("Update restarts Domios");
 }
 
 /** A failed check is not an updater state: the indicator only knows offers and update runs. */
@@ -19,18 +20,18 @@ export function updateIndicator(rows: readonly UpdateRow[], options: { busy: boo
   const restart = rows.some(row => !row.channelError && row.group === "App" && row.state !== "completed");
   const activeRow = rows.find(row => row.state === "active");
   const state = failed ? "failed" : active ? "active" : offers ? "available" : "idle";
-  const description = failed ? "Update failed. Open updates for details."
-    : options.appStaged ? "Restart required."
-      : options.checking ? "Checking for updates."
-        : active ? activeRow ? `Updating ${activeRow.name}.` : "Updating components."
+  const description = failed ? t("Update failed. Open updates for details.")
+    : options.appStaged ? t("Restart required.")
+      : options.checking ? t("Checking for updates.")
+        : active ? activeRow ? t("Updating {name}.", { name: activeRow.name }) : t("Updating components.")
           : offers ? `Updates available. ${restart ? "App update restarts Domios." : rows.some(row => row.group === "Interface" && row.state === "available") ? "Interface update needs no restart." : ""}`.trim()
-            : "Open updates.";
+            : t("Open updates.");
   return { state, description, active, offers, visible };
 }
 
 const CHANNEL_UNAVAILABLE_PREFIX = "Plugin channel unavailable: ";
 
-const PATH_LABEL: Readonly<Record<string, string>> = { direct: "direct download", github_api: "GitHub API fallback" };
+const PATH_LABEL: Readonly<Record<string, string>> = { direct: msg("direct download"), github_api: msg("GitHub API fallback") };
 
 export interface CheckDetail { source: string; line: string }
 
@@ -39,7 +40,10 @@ export function updateCheckDetails(snapshot: UpdateAvailabilitySnapshot): CheckD
   const errors = classifyUpdateStatus(snapshot).errors;
   const details = Object.entries(snapshot.served_by ?? {})
     .filter(([source]) => !errors[source])
-    .map(([source, path]) => ({ source, line: `${updateSourceLabel(source)}: served by ${PATH_LABEL[path] ?? path}` }));
+    .map(([source, path]) => {
+      const pathLabel = PATH_LABEL[path];
+      return { source, line: t("{source}: served by {path}", { source: updateSourceLabel(source), path: pathLabel ? t(pathLabel) : path }) };
+    });
   return [...details, ...Object.entries(errors).map(([source, message]) => ({
     source, line: `${updateSourceLabel(source)}: ${updateSourceMessage(message)}`,
   }))];
@@ -108,7 +112,7 @@ export function classifyUpdateFailure(detail: unknown): UpdateFailure {
   } catch {}
   if (/server attachment is unavailable|native host(?: attachment)? is unavailable|native updater attachment is unavailable|attached server process identity changed|NotAttached/i.test(raw)) {
     return {
-      message: "The native host attachment to the Domios server is unavailable; the installer handoff was refused.",
+      message: t("The native host attachment to the Domios server is unavailable; the installer handoff was refused."),
       details: raw,
       channelUnavailable: false,
       recovery: RELAUNCH_RECOVERY,
@@ -116,7 +120,7 @@ export function classifyUpdateFailure(detail: unknown): UpdateFailure {
   }
   if (/native_capability_unavailable/i.test(raw)) {
     return {
-      message: "Automatic installation requires a native application host attached to this server.",
+      message: t("Automatic installation requires a native application host attached to this server."),
       details: raw,
       channelUnavailable: false,
       recovery: RELAUNCH_RECOVERY,
@@ -125,9 +129,9 @@ export function classifyUpdateFailure(detail: unknown): UpdateFailure {
   const channel = raw.indexOf(CHANNEL_UNAVAILABLE_PREFIX);
   if (channel >= 0) return { message: raw.slice(channel), details: raw, channelUnavailable: true };
   const httpStatus = raw.match(/\bHTTP (?:status )?(\d{3})\b/i)?.[1];
-  if (httpStatus) return { message: `Update request failed (HTTP ${httpStatus}).`, details: raw, channelUnavailable: false };
+  if (httpStatus) return { message: t("Update request failed (HTTP {httpStatus}).", { httpStatus }), details: raw, channelUnavailable: false };
   return {
-    message: "Couldn't update. Try again later.",
+    message: t("Couldn't update. Try again later."),
     details: raw,
     channelUnavailable: false,
   };

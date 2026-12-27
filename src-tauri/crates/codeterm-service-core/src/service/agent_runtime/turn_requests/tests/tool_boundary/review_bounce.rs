@@ -765,13 +765,14 @@ fn compaction_without_terminal_event_releases_on_turnless_error_on_turnless_runt
         let mut peer = BufReader::new(peer);
         let ctx = session.context.lock().clone();
 
-        // Arm an epoch-scoped compaction hold with a short test deadline (no sleeps in test body).
+        // The deadline must outlast admission and the drain below: once it fires, the owner's
+        // submit waits for the peer, which only starts to answer afterwards.
         subscriber::compaction::begin_compacting_with_deadline(
             svc,
             &session,
             ctx.epoch,
             None,
-            Duration::from_millis(30),
+            Duration::from_secs(3),
         );
         let _m1 = admit_person(svc, &tab, "DEADLINE_CMP_1");
         let _m2 = admit_person(svc, &tab, "DEADLINE_CMP_2");

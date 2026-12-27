@@ -1,5 +1,6 @@
 import { Scan } from "lucide-react";
 import { ScrollToLatestButton } from "./ScrollToLatestButton";
+import { t } from "../../i18n";
 
 interface Props {
   /** Touch layout: smaller targets so the cluster does not cover terminal text. */
@@ -37,7 +38,7 @@ export function TerminalViewControls({ compact, showFit, showScrollToBottom, onF
           compact={compact}
           testId="terminal-scroll-bottom"
           onClick={onScrollToBottom}
-          title="Scroll to latest output"
+          title={t("Scroll to latest output")}
           className="absolute bottom-2 right-2 z-30"
         />
       )}

@@ -6,7 +6,7 @@ import { BoundedMessageContent } from "./BoundedMessageContent";
 import { stableContentHash, usePersistedRowUiState } from "./chatRowUiState";
 import React, { useMemo, useContext, useRef, useState, useId } from "react";
 import type { SlashCommand, EditPair, DsFenceSpan } from "@codeterm/chat-core";
-import { attachmentPathName, hasTaskStrides, parseMarker, splitTaskStrides } from "@codeterm/chat-core";
+import { attachmentPathName, hasTaskStrides, parseMarker, splitTaskStrides, t, tp } from "@codeterm/chat-core";
 import { File, Image, Info, Mic, Play, Settings } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import { LinkifiedText, MarkdownLink, markdownUrlTransform } from "./MarkdownLink";
@@ -435,7 +435,7 @@ function MarkdownProse({
           <li className="my-1 pl-0.5" {...props}>{children}</li>
         ),
         table: ({ node: _node, ...props }) => (
-          <ExpandableReader label="Table">{() => <div className="overflow-x-auto my-2">
+          <ExpandableReader label={t("Table")}>{() => <div className="overflow-x-auto my-2">
             <table
               className="text-xs border-collapse"
               style={{ borderColor: "color-mix(in srgb, var(--ct-muted-fg) 30%, transparent)" }}
@@ -790,7 +790,7 @@ export function LongArtifact({
             {label}
           </span>
           <span className="min-w-0 flex-1 truncate opacity-70">{artifactPreview(text)}</span>
-          <span className="shrink-0 font-mono text-[10px] opacity-50">{lines} lines</span>
+          <span className="shrink-0 font-mono text-[10px] opacity-50">{tp("{count} line", "{count} lines", lines)}</span>
           <ChevronIcon expanded={expanded} className="shrink-0 opacity-50" />
         </button>
         {(expanded || fullscreen) && (
@@ -798,7 +798,7 @@ export function LongArtifact({
             <div
               data-testid="long-artifact-content"
               role={showAll ? "region" : undefined}
-              aria-label={showAll ? `${label} full content` : undefined}
+              aria-label={showAll ? t("{label} full content", { label }) : undefined}
               tabIndex={showAll ? 0 : undefined}
               className="px-3 py-2 text-xs"
               style={{
@@ -824,7 +824,7 @@ export function LongArtifact({
                   style={{ color: "var(--ct-accent)", background: "var(--ct-hover)" }}
                   onClick={() => setShowAll((current) => !current)}
                 >
-                  {showAll ? "Show preview" : "Show all"}
+                  {showAll ? t("Show preview") : t("Show all")}
                 </button>
               </div>
             )}
@@ -916,7 +916,7 @@ export function VoiceCard({ v, renderText }: { v: ParsedVoice; renderText?: (tex
         <pre className={`${PRE_WRAP_CLASS} font-[inherit] m-0 select-text`}>{renderText ? renderText(v.transcript) : v.transcript}</pre>
       ) : (
         <span className="text-[11px] italic" style={{ color: "var(--ct-muted-fg)" }}>
-          {v.note ?? "voice note"}
+          {v.note ?? t("voice note")}
         </span>
       )}
     </div>
@@ -950,7 +950,7 @@ export function PluginConfigCard({ c, renderText }: { c: ParsedPluginConfig; ren
         style={{ color: "var(--ct-muted-fg)" }}
       >
         <Settings size={13} strokeWidth={2} className="shrink-0" />
-        <span className="opacity-80 font-medium shrink-0">Configure {c.name}</span>
+        <span className="opacity-80 font-medium shrink-0">{t("Configure {name}", { name: c.name })}</span>
       </div>
       <pre className={`${PRE_WRAP_CLASS} font-[inherit] m-0 select-text`}>{renderText ? renderText(c.body) : c.body}</pre>
     </div>

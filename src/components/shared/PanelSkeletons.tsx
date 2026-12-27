@@ -3,6 +3,7 @@ import { Skeleton, SkeletonBlock } from "./Skeleton";
 import { UI_PANEL } from "./design";
 import "../MemoryPanel/memoryPanelChrome.css";
 import "../MemoryPanel/dreams.css";
+import { t } from "../../i18n";
 
 // Stand-ins for the big panels while their code or first data loads. Each keeps the real shell (title, toolbar,
 // background) so the swap to the loaded panel moves nothing; only the placeholders turn into content.
@@ -88,14 +89,14 @@ function ToolbarSkeleton({ title, tabs }: { title: string; tabs?: number }) {
 
 export function MeshPanelSkeleton() {
   return <div className={SHELL} role="status" aria-label="Loading Mesh" aria-busy="true" data-testid="mesh-panel-skeleton">
-    <ToolbarSkeleton title="Mesh" tabs={170} />
+    <ToolbarSkeleton title={t("Mesh")} tabs={170} />
     <div className="ct-canvas-background relative min-h-0 flex-1"><div className="h-full" style={LATE}><MeshCanvasSkeleton /></div></div>
   </div>;
 }
 
 export function NeighborsSkeleton() {
   return <div className={SHELL} role="status" aria-label="Loading Neighborhood" aria-busy="true" data-testid="neighbors-skeleton">
-    <ToolbarSkeleton title="Neighborhood" />
+    <ToolbarSkeleton title={t("Neighborhood")} />
     <div className="ct-canvas-background relative flex min-h-0 flex-1 items-center justify-center">
       <div style={LATE}><Skeleton className="relative h-64 w-64">
         <SkeletonBlock shape="circle" width={72} height={72} className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2" />

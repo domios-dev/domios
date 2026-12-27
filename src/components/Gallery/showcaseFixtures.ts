@@ -1,3 +1,4 @@
+// i18n-ignore-file: dev-only component gallery fixture data
 import {
   markVoice,
   reduceToolEvents,

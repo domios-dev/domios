@@ -19,6 +19,7 @@ import { attachmentInset, ownerRowInset, type OwnerRowContext } from "./surfaceA
 import { APP_PREFIX, SortableContext, SortableRow, TAB_PREFIX, verticalListSortingStrategy } from "./sortable";
 import { matchesSidebarMachine, SidebarWholeTeam, SidebarWholeWorkspace, useSidebarMachineFilter } from "./sidebarMachineFilter";
 import { terminalOrigin } from "./teamRowLabels";
+import { t } from "../../i18n";
 
 const EMPTY_BOUND_APPS: readonly ActiveAppInstance[] = [];
 
@@ -206,7 +207,7 @@ export const SidebarShellRow = memo(function SidebarShellRow({ showStartedBy = t
   const origin = terminalOrigin(creatorId, creator?.title, Boolean(creator));
   const startedBy = origin.kind === "tab"
     ? { id: origin.id, label: origin.label, onOpen: () => props.onActivateTab(origin.id) }
-    : { id: origin.kind === "closed" ? origin.id : null, label: origin.kind === "closed" ? "a closed tab" : "an unknown tab" };
+    : { id: origin.kind === "closed" ? origin.id : null, label: origin.kind === "closed" ? t("a closed tab") : t("an unknown tab") };
   if (props.sortable === false) {
     return <div hidden={hidden} className="sidebar-team-member">
       <SidebarOwnerTabRow {...props} context="team" startedBy={showStartedBy ? startedBy : undefined} />

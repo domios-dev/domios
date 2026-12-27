@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Crosshair } from "lucide-react";
 import type { ActiveWorkEntry } from "./planView/activeWork";
 import { displayTaskTitle } from "./planView/activeWork";
+import { t } from "../../i18n";
 
 export interface FlyToActiveControlProps {
   entries: readonly ActiveWorkEntry[];
@@ -15,8 +16,8 @@ export function FlyToActiveControl({ entries, onFly }: FlyToActiveControlProps) 
   const entry = entries[index % entries.length]!;
   const cycle = entries.length > 1;
   const title = cycle
-    ? `Fly to active work (${index % entries.length + 1}/${entries.length}): ${displayTaskTitle(entry.task)}`
-    : `Fly to active: ${displayTaskTitle(entry.task)}`;
+    ? t("Fly to active work ({value}/{length}): {taskTitle}", { value: index % entries.length + 1, length: entries.length, taskTitle: displayTaskTitle(entry.task) })
+    : t("Fly to active: {taskTitle}", { taskTitle: displayTaskTitle(entry.task) });
 
   return (
     <button

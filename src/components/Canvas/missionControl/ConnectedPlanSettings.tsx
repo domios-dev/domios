@@ -8,6 +8,7 @@ import { planOversight } from "./planOversightAdapter";
 import { usePlanControlLoop } from "./usePlanControlLoop";
 import { usePlanSettingsClock } from "./usePlanSettingsClock";
 import { openNotificationCenter } from "../../Notifications/openNotificationCenter";
+import { t } from "@codeterm/chat-core";
 
 export function ConnectedPlanSettings({ plan, api, initial, now, fromSnapshot = false }: {
   plan: MissionControlPlanView;
@@ -30,6 +31,6 @@ export function ConnectedPlanSettings({ plan, api, initial, now, fromSnapshot = 
       onOpenGuide={guide ? () => guide.onOpen("curator") : undefined} />
     {oversight.suspended_reason === "waiting_on_human" && <button type="button" className="mc-board-more" onClick={() => openNotificationCenter()}>Open pending questions</button>}
     {loadError && <InlineErrorNotice role="alert" error={loadError} operation="loading plan settings" />}
-    {actionError && <InlineErrorNotice role="alert" description={{ title: "Curator could not run", cause: actionError, raw: actionError, actions: [] }} />}
+    {actionError && <InlineErrorNotice role="alert" description={{ title: t("Curator could not run"), cause: actionError, raw: actionError, actions: [] }} />}
   </>;
 }

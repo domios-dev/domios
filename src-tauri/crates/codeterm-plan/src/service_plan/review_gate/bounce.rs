@@ -401,6 +401,7 @@ impl PlanStore {
                             .get_or_insert_with(|| "review_bounce_executor_gone".into());
                         task.status = TaskStatus::Pending;
                         task.status_label = Some("review bounced".into());
+                        task.waiting_for_orchestrator_since = None;
                         task.status_changed_at = now_ms;
                         task.updated_at = now_ms;
                         (milestone_id, task.name.clone())
@@ -508,6 +509,7 @@ impl PlanStore {
                     }
                     task.review_stage = ReviewStage::Review;
                     task.qa_state = None;
+                    task.waiting_for_orchestrator_since = None;
                     task.status_changed_at = now_ms;
                     task.updated_at = now_ms;
                     task.milestones.push(review_milestone(

@@ -371,6 +371,31 @@ function renderBrandFrame(base, opacity) {
   return out;
 }
 
+// Horizontal 12 fps shimmer alpha mask (240x4, 29 ticks * 83ms = 2407ms).
+// Band: 0.12 W full-alpha core + 0.30 W linear ramps on both sides (0.72 W total);
+// center travels linearly from -0.5 W to 1.5 W so start/end frames sit at pure rest.
+function renderShimmerAlpha(w, h, center, restAlpha, still = false) {
+  const out = Buffer.alloc(w * h);
+  if (still) {
+    out.fill(255);
+    return out;
+  }
+  const halfPlateau = 0.06;
+  const ramp = 0.30;
+  const row = Buffer.alloc(w);
+  for (let x = 0; x < w; x++) {
+    const u = (x + 0.5) / w;
+    const dist = Math.abs(u - center);
+    let alpha;
+    if (dist <= halfPlateau) alpha = 1;
+    else if (dist >= halfPlateau + ramp) alpha = restAlpha;
+    else alpha = 1 - ((dist - halfPlateau) / ramp) * (1 - restAlpha);
+    row[x] = Math.round(alpha * 255);
+  }
+  for (let y = 0; y < h; y++) row.copy(out, y * w);
+  return out;
+}
+
 fs.mkdirSync(OUT_DIR, { recursive: true });
 const report = [];
 
@@ -437,6 +462,22 @@ function writeSprite(name, w, h, frames) {
   });
   writeSprite("brand-breathe.png", 48, 48, frames);
   writeSprite("brand-breathe-still.png", 48, 48, [{ alpha: renderBrandFrame(base, 1.0), delayMs: 1000 }]);
+}
+
+// 6. shimmer-dark / shimmer-light (240x4 horizontal alpha masks, 29 ticks * 83ms = 2407ms)
+for (const { name, restAlpha } of [
+  { name: "shimmer-dark", restAlpha: 0.56 },
+  { name: "shimmer-light", restAlpha: 0.65 },
+]) {
+  const w = 240;
+  const h = 4;
+  const ticks = 29;
+  const frames = Array.from({ length: ticks }, (_, i) => ({
+    alpha: renderShimmerAlpha(w, h, -0.5 + (i / ticks) * 2.0, restAlpha),
+    delayMs: TICK_MS,
+  }));
+  writeSprite(`${name}.png`, w, h, frames);
+  writeSprite(`${name}-still.png`, w, h, [{ alpha: renderShimmerAlpha(w, h, 0, restAlpha, true), delayMs: 1000 }]);
 }
 
 console.log(JSON.stringify(report, null, 2));

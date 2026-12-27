@@ -3,6 +3,7 @@ import type { Ref } from "react";
 import { formatRelative } from "./format";
 import { UsageGauge } from "./UsageGauge";
 import { formatCompactTokens, formatCostMicros, formatTokensPerSecond, type ContextTokenDetails, type ContextUsage, type SessionUsageSummary } from "./contextUsage";
+import { t } from "../../i18n";
 
 interface BreakdownRow {
   label: string;
@@ -12,11 +13,11 @@ interface BreakdownRow {
 
 function breakdownRows(details: ContextTokenDetails): BreakdownRow[] {
   const rows: BreakdownRow[] = [
-    { label: "Input", value: details.input },
-    { label: "Output", value: details.output },
+    { label: t("Input"), value: details.input },
+    { label: t("Output"), value: details.output },
   ];
-  if (details.cacheWrite > 0) rows.push({ label: "Cache write", value: details.cacheWrite });
-  if (details.cacheRead > 0) rows.push({ label: "Cache read", value: details.cacheRead, separate: true });
+  if (details.cacheWrite > 0) rows.push({ label: t("Cache write"), value: details.cacheWrite });
+  if (details.cacheRead > 0) rows.push({ label: t("Cache read"), value: details.cacheRead, separate: true });
   return rows;
 }
 
@@ -57,8 +58,8 @@ function SessionUsageSection({ session }: { session: SessionUsageSummary }) {
       )}
       {session.costMicros != null && (
         <div className="ct-usage-account-credits">
-          <span className="k" title={isApiEquivalent ? "Estimated API value on a subscription plan" : undefined}>
-            {isApiEquivalent ? "Est. API cost" : "Session cost"}
+          <span className="k" title={isApiEquivalent ? t("Estimated API value on a subscription plan") : undefined}>
+            {isApiEquivalent ? t("Est. API cost") : t("Session cost")}
           </span>
           <span className="v">{formatCostMicros(session.costMicros)}</span>
         </div>
@@ -100,7 +101,7 @@ export function ContextUsageDetail({ title, usage, capturedAt, now, reason, clos
       <div className="ct-usage-foot">
         <span className="live">
           <span className="pulse ct-live-pulse" />
-          <span>{capturedAt ? `last updated ${formatRelative(now, capturedAt)}` : "reported by the agent"}</span>
+          <span>{capturedAt ? t("last updated {time}", { time: formatRelative(now, capturedAt) }) : t("reported by the agent")}</span>
         </span>
         {onOpenHistory ? <button type="button" className="link" onClick={onOpenHistory}><span>Full view</span><ArrowRight size={11} /></button>
           : <button ref={closeButton} type="button" className="link" onClick={onClose}>Close</button>}

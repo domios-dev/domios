@@ -3,6 +3,7 @@ import { nativeBridge } from "../../lib/nativeBridge";
 import { writeViewerClipboardText } from "../../lib/clipboardWrite";
 import type { AccountLoginDetails } from "../Settings/accountModel";
 import { Button } from "../shared/Button";
+import { t } from "../../i18n";
 
 /**
  * The sign-in fallback inside the account menu: the link to open (one truncated line, full address in its title,
@@ -22,13 +23,13 @@ export function AccountSignInCard({ details, submit }: { details: AccountLoginDe
           <a href={details.url} title={details.url} className="min-w-0 flex-1 truncate text-[var(--ct-accent)] underline-offset-2 hover:underline"
             onClick={event => { event.preventDefault(); void nativeBridge.openUrl(details.url!); }}>{details.url}</a>
           <Button type="button" variant="ghost" size="compact" className="shrink-0"
-            onClick={() => { void writeViewerClipboardText(details.url!).then(setCopied); }}>{copied ? "Copied" : "Copy link"}</Button>
+            onClick={() => { void writeViewerClipboardText(details.url!).then(setCopied); }}>{copied ? t("Copied") : t("Copy link")}</Button>
         </div>
       </div>
       <form className="flex flex-col gap-1.5" onSubmit={event => {
         event.preventDefault();
         const value = callback; setCallback(""); setBusy(true); setError(null);
-        void submit(details.attempt_id, value).then(ok => { if (!ok) setError("The address could not be accepted. Check it and try again."); }).finally(() => setBusy(false));
+        void submit(details.attempt_id, value).then(ok => { if (!ok) setError(t("The address could not be accepted. Check it and try again.")); }).finally(() => setBusy(false));
       }}>
         <label className="flex flex-col gap-1.5 text-[var(--ct-muted-fg)]">Signed in on another device? Paste the address you were redirected to
           <input type="text" value={callback} onChange={event => setCallback(event.target.value)} autoComplete="off" spellCheck={false}

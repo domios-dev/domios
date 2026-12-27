@@ -11,6 +11,7 @@ mod session_model_replay;
 mod startup_reservations;
 mod task_attempt_respawn_tests;
 mod unplanned_reports;
+mod waiting_for_orchestrator;
 
 pub(super) fn bound_report_store() -> (tempfile::TempDir, PlanStore, String, String) {
     let dir = tempfile::tempdir().unwrap();

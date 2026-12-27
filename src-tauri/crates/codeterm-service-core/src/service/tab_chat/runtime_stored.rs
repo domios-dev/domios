@@ -72,7 +72,7 @@ const WINDOW_BYTES: u64 = super::session_window::SNAPSHOT_WINDOW_BYTES;
 const INITIAL_WINDOW_BYTES: u64 = 128 * 1024;
 const INITIAL_EXPANDED_BYTES: u64 = 512 * 1024;
 const BACKFILL_WINDOW_BYTES: u64 = 256 * 1024;
-const INITIAL_MIN_ROWS: usize = 24;
+pub const INITIAL_MIN_ROWS: usize = 24;
 const TAIL_FINGERPRINT_BYTES: u64 = 256;
 /// The window's "from the end" offset, `SOURCE_END` in chat-core's `transcript.ts`.
 const SOURCE_END: u64 = (1 << 53) - 1;
@@ -329,7 +329,7 @@ fn store_environment(
         tab.restorable_launch
             .session_store
             .as_ref()
-            .filter(|store| tab.agent_type.as_deref() == Some(store.provider.as_str())),
+            .filter(|store| store.provider == provider_id),
     )
     .or_else(|| session_store::default_overlay_for_provider(svc, provider_id))
 }
@@ -396,18 +396,13 @@ fn read_with_budgets(
     if tab.is_transcript_router() {
         return Err("Attached transcript history requires its exact owner".into());
     }
-    let Some(provider) = tab
-        .agent_type
-        .as_deref()
-        .and_then(|id| svc.agent_registry.provider_arc(id))
-    else {
+    let Some(provider_id) = super::snapshot_source::runtime_backing_provider(svc, &tab) else {
         return Ok(None);
     };
-    let Some(session) = tab
-        .agent_session_id
-        .as_deref()
-        .filter(|session| !session.is_empty())
-    else {
+    let Some(provider) = svc.agent_registry.provider_arc(&provider_id) else {
+        return Ok(None);
+    };
+    let Some(session) = super::snapshot_source::runtime_backing_session(&tab, provider.id()) else {
         return Ok(None);
     };
     let store_env = store_environment(svc, &tab, provider.id());
@@ -416,9 +411,10 @@ fn read_with_budgets(
             read_stored_window_adaptive(
                 provider.as_ref(),
                 tab.cwd.as_deref().unwrap_or_default(),
-                session,
+                &session,
                 before,
-                crate::service::agent_runtime::engine::has_live_bound_session(&tab),
+                crate::service::agent_runtime::engine::has_live_bound_session(&tab)
+                    || tab.agent_booting,
                 budgets,
                 min_rows,
             )
@@ -429,7 +425,7 @@ fn read_with_budgets(
     bootstrap_origin::restore(
         tab_id,
         provider.id(),
-        session,
+        &session,
         tab.cwd.as_deref().unwrap_or_default(),
         &mut stored.messages,
     );
@@ -437,6 +433,7 @@ fn read_with_budgets(
         current.agent_type == tab.agent_type
             && current.agent_session_id == tab.agent_session_id
             && current.session_binding_nonce == tab.session_binding_nonce
+            && current.backing == tab.backing
     });
     if !current {
         return Err("Transcript binding changed during stored read".into());
@@ -451,7 +448,7 @@ fn read_with_budgets(
     );
     Ok(Some(Window {
         messages: stored.messages,
-        session: session.to_owned(),
+        session,
         nonce: tab.session_binding_nonce,
         start: stored.start,
         end: stored.end,
@@ -722,7 +719,8 @@ pub(super) fn archived_messages(
         .with_provider(&archive.provider, |provider| provider.agent_runtime())
         .flatten()
     {
-        if archive.visit.is_some() && !capability.stored_history {
+        let retained_visit = super::session_segments::is_retained_visit(archive);
+        if archive.visit.is_some() && !capability.stored_history && !retained_visit {
             return Err("Recorded runtime visit has no account-scoped stored history".into());
         }
         if let Some(messages) = crate::service::agent_runtime::engine::retained_transcript(
@@ -736,6 +734,20 @@ pub(super) fn archived_messages(
         }
         if crate::service::agent_runtime::transcript::enabled(&capability) {
             return Ok(Some(Vec::new()));
+        }
+        if !capability.stored_history {
+            if let Some(messages) = crate::service::agent_runtime::transcript::fallback_rows(
+                &archive.provider,
+                &archive.session_id,
+            )
+            .map_err(|error| StoredHistoryFailure::Unavailable.error(error))?
+            {
+                return Ok(Some(messages));
+            }
+            if retained_visit {
+                return Err(StoredHistoryFailure::Missing
+                    .error("Recorded runtime visit transcript mirror is unavailable"));
+            }
         }
     }
     Ok(
@@ -812,6 +824,7 @@ fn binding_matches(
         current.agent_type == tab.agent_type
             && current.agent_session_id == tab.agent_session_id
             && current.session_binding_nonce == tab.session_binding_nonce
+            && current.backing == tab.backing
     });
     if !current {
         return Err("Transcript binding changed during stored read".into());
@@ -861,11 +874,10 @@ pub fn start_with_known(
     if tab.is_transcript_router() {
         return Err("Attached transcript history requires its exact owner".into());
     }
-    let Some(provider) = tab
-        .agent_type
-        .as_deref()
-        .and_then(|id| svc.agent_registry.provider_arc(id))
-    else {
+    let Some(provider_id) = super::snapshot_source::runtime_backing_provider(svc, &tab) else {
+        return Ok(None);
+    };
+    let Some(provider) = svc.agent_registry.provider_arc(&provider_id) else {
         return Ok(None);
     };
     if !provider
@@ -874,13 +886,11 @@ pub fn start_with_known(
     {
         return Ok(None);
     }
-    let Some(session) = tab
-        .agent_session_id
-        .as_deref()
-        .filter(|session| !session.is_empty())
+    let Some(session_owned) = super::snapshot_source::runtime_backing_session(&tab, provider.id())
     else {
         return Ok(None);
     };
+    let session = session_owned.as_str();
     let cwd = tab.cwd.as_deref().unwrap_or_default();
     let nonce = tab.session_binding_nonce.clone();
     let epoch = ChatEpoch {
@@ -888,7 +898,8 @@ pub fn start_with_known(
         session_binding_nonce: nonce.clone(),
     };
     let store_env = store_environment(svc, &tab, provider.id());
-    let live_unmaterialized = crate::service::agent_runtime::engine::has_live_bound_session(&tab);
+    let live_unmaterialized =
+        crate::service::agent_runtime::engine::has_live_bound_session(&tab) || tab.agent_booting;
     let known_matches_epoch = known_window.is_some_and(|known| {
         known.source_session_id == epoch.source_session_id
             && known.session_binding_nonce == epoch.session_binding_nonce
@@ -1120,7 +1131,7 @@ pub fn start_with_known(
     if kind != ChatStartKind::Unchanged && !messages.is_empty() {
         super::structured_sink::seed_snapshot(tab_id, Some(session), nonce.as_deref(), &messages);
     }
-    if !tab.frozen {
+    if !tab.frozen && tab.agent_type.is_some() {
         start_runtime(svc, tab_id, nonce.as_deref());
     }
     Ok(Some(ChatStartResult {

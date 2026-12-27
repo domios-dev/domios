@@ -1,4 +1,5 @@
 import type { StoreAppItem } from "./storeModel";
+import { t } from "../../i18n";
 
 export type StoreAppOrigin = "bundled" | "local";
 
@@ -49,8 +50,8 @@ export function canDeleteStoreApp(
 
 export function groupStoreAppsByOrigin(items: readonly StoreAppItem[]): StoreAppOriginSection[] {
   const sections: StoreAppOriginSection[] = [
-    { origin: "bundled", title: "Bundled", items: [] },
-    { origin: "local", title: "Local", items: [] },
+    { origin: "bundled", title: t("Bundled"), items: [] },
+    { origin: "local", title: t("Local"), items: [] },
   ];
   for (const item of items) {
     sections[storeAppOrigin(item) === "bundled" ? 0 : 1].items.push(item);

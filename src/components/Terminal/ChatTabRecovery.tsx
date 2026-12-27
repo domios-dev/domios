@@ -17,6 +17,7 @@ import { RuntimeLoginActions, useReturnToWindow } from "./RuntimeLoginActions";
 import { invoke } from "../../lib/bridge";
 import { useLatestCallback } from "../../hooks/useLatestCallback";
 import { recoverTemporaryAccess, type AccountAccessIssue, type AccountAccessKind, type AccountAccessResult } from "./prewriteAuthRefusal";
+import { t, tp } from "../../i18n";
 
 type AccountRecovery = { providerId: string; state: AgentRuntimeState; active: boolean };
 
@@ -64,7 +65,7 @@ export const ChatTabRecovery = memo(function ChatTabRecovery({ tabId, tab, activ
         body={composerRaw ? <ComposerErrorDetails raw={composerRaw} /> : undefined}
         onDismiss={() => onDismissError()} />}
     {heldElsewhere > 0 && <RecoveryNotice cause="held" severity="yellow" testId="chat-unowned-held"
-      title={`${heldElsewhere} ${heldElsewhere === 1 ? "message" : "messages"} from another window held for this agent`} />}
+      title={tp("{count} message from another window held for this agent", "{count} messages from another window held for this agent", heldElsewhere)} />}
   </>;
 });
 
@@ -158,20 +159,20 @@ function AccountAccessNotice({ tabId, providerName, issue, target, dismiss }: {
   if (!target) return null;
   if (change) return <RuntimeLoginActions tabId={tabId} providerId={target.providerId} variant="dock" state={target.state} />;
   if (phase === "signIn") return <RuntimeLoginActions tabId={tabId} providerId={target.providerId}
-    variant="dock" credentialRecovery hint="Sign in here or in your terminal. This tab continues when you're back, and your message is still here."
+    variant="dock" credentialRecovery hint={t("Sign in here or in your terminal. This tab continues when you're back, and your message is still here.")}
     state={{ ...target.state, state: "loginPending", auth: "signedOut", authAuthority: undefined,
       login: login?.status === "completed" && login.loginId === previousLogin.current ? undefined : login }} />;
   if (phase === "temporary") return checking ? <RecoveryNotice cause="composer" severity="grey"
-    title="Checking your account" detail="Your message is still here." busy primary={{ label: "Cancel", run: finish }} /> : null;
-  if (phase === "waiting") return <RecoveryNotice cause="composer" severity="grey" title="Couldn't check your account"
-    detail="Domios keeps trying. Your message is still here; check the internet connection."
-    primary={{ label: "Try again", run: () => { setStartedAt(performance.now()); setChecking(true); setPhase("temporary"); } }} onDismiss={finish} />;
-  const availableProviderName = providerName.split(" · ")[0].trim() || "The agent";
-  if (phase === "ready") return <RecoveryNotice cause="composer" severity="grey" title={`${availableProviderName} is available again`}
-    detail="Press Enter to send your message." onDismiss={finish} />;
-  return <RecoveryNotice cause="composer" severity="grey" title="This account can't be used here"
-    detail="Your message is still here. Choose another account, then send it again."
-    primary={{ label: "Account settings", run: () => window.dispatchEvent(new CustomEvent("codeterm:open-panel", {
+    title={t("Checking your account")} detail={t("Your message is still here.")} busy primary={{ label: t("Cancel"), run: finish }} /> : null;
+  if (phase === "waiting") return <RecoveryNotice cause="composer" severity="grey" title={t("Couldn't check your account")}
+    detail={t("Domios keeps trying. Your message is still here; check the internet connection.")}
+    primary={{ label: t("Try again"), run: () => { setStartedAt(performance.now()); setChecking(true); setPhase("temporary"); } }} onDismiss={finish} />;
+  const availableProviderName = providerName.split(" · ")[0].trim() || t("The agent");
+  if (phase === "ready") return <RecoveryNotice cause="composer" severity="grey" title={t("{provider} is available again", { provider: availableProviderName })}
+    detail={t("Press Enter to send your message.")} onDismiss={finish} />;
+  return <RecoveryNotice cause="composer" severity="grey" title={t("This account can't be used here")}
+    detail={t("Your message is still here. Choose another account, then send it again.")}
+    primary={{ label: t("Account settings"), run: () => window.dispatchEvent(new CustomEvent("codeterm:open-panel", {
       detail: { panel: `settings:accounts:${target.providerId}` },
     })) }} onDismiss={finish} />;
 }
@@ -179,8 +180,8 @@ function AccountAccessNotice({ tabId, providerName, issue, target, dismiss }: {
 function ComposerErrorDetails({ raw }: { raw: string }) {
   const [copyState, setCopyState] = useState("");
   const copy = async () => {
-    try { await navigator.clipboard.writeText(raw); setCopyState("Copied"); }
-    catch { setCopyState("Copy was unavailable. Select the details and copy them manually."); }
+    try { await navigator.clipboard.writeText(raw); setCopyState(t("Copied")); }
+    catch { setCopyState(t("Copy was unavailable. Select the details and copy them manually.")); }
   };
   return (
     <div className="ct-recovery__details">
@@ -198,5 +199,5 @@ function StripFailureRecovery({ tabId, label }: { tabId: string; label: string }
   const restart = useRestartTab(tabId);
   const fresh = useStartNewSession(tabId);
   return <RecoveryNotice cause="runtime" severity="red" testId="agent-restart-recovery"
-    {...restartRecovery("Restart", { title: label, detail: "Your conversation is saved." }, restart, fresh)} />;
+    {...restartRecovery("Restart", { title: label, detail: t("Your conversation is saved.") }, restart, fresh)} />;
 }

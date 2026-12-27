@@ -1,11 +1,12 @@
 import { useMemo, useRef, useState } from "react";
 import { useLatestCallback } from "../../hooks/useLatestCallback";
 import { readRemoteChatStatus, setRemoteChatFailure, useRemoteChatStatus } from "../../lib/remoteChatStatus";
-import { isRemoteMessageAttachmentRefusal, REMOTE_CHAT_COPY, remoteChatFailure, remoteMachineName } from "../../lib/remoteChatState";
+import { isRemoteMessageAttachmentRefusal, remoteChatFailure, remoteMachineName } from "../../lib/remoteChatState";
 import type { Tab } from "../../lib/types";
 import { parseCompositeTabId } from "../../lib/remoteTabTransport";
 import { reconcileTrackedChatMessages } from "./chatSendStatus";
 import type { DeliverySend } from "./chatDeliveryModel";
+import { remoteViewerSendUnavailableReason } from "./remoteViewerStatus";
 import type { RemoteViewerConnection } from "./useRemoteViewerConnection";
 
 const disclosures = new Map<string, boolean>();
@@ -21,7 +22,6 @@ export function useRemoteChatNotice(tabId: string, tab: Tab | null | undefined, 
   const pending = peerId
     ? sends.filter(send => !send.dismissed && send.remoteFailure && !isRemoteMessageAttachmentRefusal(send.remoteFailure))
     : [];
-  const delivery = pending[0]?.remoteFailure;
   const [, renderDisclosure] = useState(0);
   const expanded = disclosures.has(tabId);
   const [checking, setChecking] = useState(false);
@@ -57,14 +57,13 @@ export function useRemoteChatNotice(tabId: string, tab: Tab | null | undefined, 
   }, [tabId]);
 
   const blocked = peer?.presence != null && peer.presence !== "online";
-  const deliveryState = delivery?.state === "unreachable" ? "generic" : delivery?.state;
-  const effectiveState = state ?? deliveryState ?? null;
-  const connectionState = connection ? connection.connectionState : tab?.remote_channels?.chat === "reconnecting" ? "reconnecting" : null;
-  const sendUnavailableReason = connection ? connection.sendUnavailableReason : state ? REMOTE_CHAT_COPY[state].sendReason(remoteMachineName(peerId ?? "", peer?.name, tab?.remote_peer_name)) : null;
-  const effectiveFailure = failure ?? delivery;
+  const effectiveState = state ?? null;
   const machine = connection ? connection.machine : remoteMachineName(peerId ?? "", peer?.name, tab?.remote_peer_name);
-  const canRetrySend = Boolean(delivery && !(connection ? connection.connectionState : state));
-  const pendingSend = Boolean(delivery);
+  const connectionState = connection ? connection.connectionState : (state ?? (tab?.remote_channels?.chat === "reconnecting" ? "reconnecting" : null));
+  const sendUnavailableReason = connection ? connection.sendUnavailableReason : remoteViewerSendUnavailableReason(connectionState, machine);
+  const effectiveFailure = failure;
+  const canRetrySend = false;
+  const pendingSend = false;
 
   return useMemo(() => ({
     peerId,

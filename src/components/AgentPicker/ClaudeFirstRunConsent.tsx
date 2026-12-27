@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Button } from "../shared/Button";
+import { msg, t } from "../../i18n";
 import {
   applyOnboardingDecision,
   createClaudeOnboardingState,
@@ -14,7 +15,7 @@ import {
   type OnboardingOption,
 } from "../../lib/claudeOnboardingFlow";
 
-const RESTART_QUESTIONS = "That answer could not be used. Press Cancel and start again.";
+const RESTART_QUESTIONS = msg("That answer could not be used. Press Cancel and start again.");
 
 interface StepCopy {
   title: string;
@@ -26,32 +27,32 @@ function stepCopy(step: ClaudeOnboardingStep, providerName: string): StepCopy {
   switch (step) {
     case "security_acknowledgement":
       return {
-        title: `What ${providerName} can do`,
-        body: [`${providerName} can read and change files and run commands on this computer. It can make mistakes, so check what it does.`],
+        title: t("What {provider} can do", { provider: providerName }),
+        body: [t("{provider} can read and change files and run commands on this computer. It can make mistakes, so check what it does.", { provider: providerName })],
         options: [
-          { id: "accept", label: "Continue" },
-          { id: "decline", label: "Not now" },
+          { id: "accept", label: t("Continue") },
+          { id: "decline", label: t("Not now") },
         ],
       };
     case "environment_setup":
       return {
-        title: `Let Domios follow ${providerName} in terminal tabs?`,
+        title: t("Let Domios follow {provider} in terminal tabs?", { provider: providerName }),
         body: [
-          `Domios would add a few small hooks to your ${providerName} settings file. They tell Domios when a session starts, stops or waits for your permission, so a terminal tab shows the right status and can notify you.`,
-          `Your own settings and hooks stay as they are. Chat works either way. You can add or remove the hooks later in Settings, Agents, ${providerName}, Harness integration.`,
+          t("Domios would add a few small hooks to your {provider} settings file. They tell Domios when a session starts, stops or waits for your permission, so a terminal tab shows the right status and can notify you.", { provider: providerName }),
+          t("Your own settings and hooks stay as they are. Chat works either way. You can add or remove the hooks later in Settings, Agents, {provider}, Harness integration.", { provider: providerName }),
         ],
         options: [
-          { id: "not_now", label: "Not now" },
-          { id: "configure", label: "Add the hooks" },
+          { id: "not_now", label: t("Not now") },
+          { id: "configure", label: t("Add the hooks") },
         ],
       };
     case "bypass_warning":
       return {
-        title: `Start ${providerName} without permission questions?`,
-        body: [`${providerName} is set to run commands and change files without asking you first.`],
+        title: t("Start {provider} without permission questions?", { provider: providerName }),
+        body: [t("{provider} is set to run commands and change files without asking you first.", { provider: providerName })],
         options: [
-          { id: "accept", label: "Start without questions" },
-          { id: "decline", label: "Not now" },
+          { id: "accept", label: t("Start without questions") },
+          { id: "decline", label: t("Not now") },
         ],
       };
   }
@@ -96,7 +97,7 @@ export function ClaudeFirstRunConsent({
       presentedOptions: stepCopy(step, providerName).options,
     });
     if (!result.ok) {
-      setError(RESTART_QUESTIONS);
+      setError(t(RESTART_QUESTIONS));
       return;
     }
     setError(null);
@@ -109,7 +110,7 @@ export function ClaudeFirstRunConsent({
   const retry = () => {
     const result = retryDeclinedOnboarding(flowState, binding);
     if (!result.ok) {
-      setError(RESTART_QUESTIONS);
+      setError(t(RESTART_QUESTIONS));
       return;
     }
     setError(null);
@@ -120,12 +121,12 @@ export function ClaudeFirstRunConsent({
     return (
       <section
         role="region"
-        aria-label={`${providerName} not started`}
+        aria-label={t("{provider} not started", { provider: providerName })}
         data-testid="claude-first-run-consent"
         className="flex w-full max-w-lg flex-col gap-3 rounded-xl border border-[var(--ct-border)] bg-[var(--ct-surface)] p-4 text-left"
       >
         <h2 className="m-0 text-sm font-semibold text-[var(--ct-fg)]">
-          {providerName} was not started
+          {t("{provider} was not started", { provider: providerName })}
         </h2>
         <p className="m-0 text-xs text-[var(--ct-muted-fg)]">
           Nothing was changed on this computer. You can go through the questions again or pick another harness.
@@ -149,7 +150,7 @@ export function ClaudeFirstRunConsent({
   return (
     <section
       role="region"
-      aria-label={`${providerName} first-run setup`}
+      aria-label={t("{provider} first-run setup", { provider: providerName })}
       data-testid="claude-first-run-consent"
       data-onboarding-step={step}
       className="flex w-full max-w-lg flex-col gap-3 rounded-xl border border-[var(--ct-border)] bg-[var(--ct-surface)] p-4 text-left"

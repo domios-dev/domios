@@ -5,6 +5,7 @@ import { ShieldAlert } from "lucide-react";
 import { approveDeniedAction } from "../../lib/runtimeDeclaredControls";
 import { useTabActivity } from "../../lib/useTabActivity";
 import { useMuxSelector } from "../../store/multiplexer/hooks";
+import { t } from "../../i18n";
 
 interface DeniedAction {
   title: string;
@@ -76,15 +77,15 @@ export function DeniedActionNotice({ message, denied, tabId, canApprove, onSendT
         <div className="ct-turn-stop__body">
           <div className="ct-turn-stop__title">{denied.title}</div>
           <pre className="my-1 max-h-40 select-text overflow-auto whitespace-pre-wrap break-words font-mono text-xs" style={{ color: "var(--ct-fg)" }}>{denied.subject}</pre>
-          {denied.folder && <div className="ct-turn-stop__hint">Folder: {denied.folder}</div>}
-          {denied.reason && <div className="ct-turn-stop__hint whitespace-pre-wrap">Reason: {denied.reason}</div>}
+          {denied.folder && <div className="ct-turn-stop__hint">{t("Folder: {folder}", { folder: denied.folder })}</div>}
+          {denied.reason && <div className="ct-turn-stop__hint whitespace-pre-wrap">{t("Reason: {reason}", { reason: denied.reason })}</div>}
           {approved && <div className="ct-turn-stop__hint" data-testid="chat-action-approved">{denied.unconfirmed
-            ? "The agent did not confirm your approval. Tell it in a message that it may do this." : "You approved this once."}</div>}
+            ? t("The agent did not confirm your approval. Tell it in a message that it may do this.") : t("You approved this once.")}</div>}
           {failed && !approved && <div role="alert" className="ct-turn-stop__hint" style={{ color: "var(--ct-red)" }}>Could not approve this. Try again, or tell the agent in a message that it may do this.</div>}
           {denied.reason && !denied.approval && <div className="ct-turn-stop__hint">If you want this, tell the agent in a message that it may do it.</div>}
         </div>
         {offered && <Button variant="outline" size="compact" className="ct-turn-stop__action" disabled={busy || !target}
-          title="Allows only this action, one time" onClick={() => void approve()}>{retries ? "Approve and try again" : "Approve anyway"}</Button>}
+          title="Allows only this action, one time" onClick={() => void approve()}>{retries ? t("Approve and try again") : t("Approve anyway")}</Button>}
       </div>
     </MessageTimeFrame>
   );

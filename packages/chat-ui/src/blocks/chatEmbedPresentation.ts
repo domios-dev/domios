@@ -1,3 +1,4 @@
+import { t } from "@codeterm/chat-core";
 import type { EmbedEvictionReason } from "./chatEmbedManager";
 import type { AppEmbedSnapshot, AppEmbedSpec } from "./chatEmbedParams";
 import type { ResolvedChatEmbed } from "./chatEmbedResolver";
@@ -32,34 +33,34 @@ export function resolveEmbedHeaderStatus(input: ResolveEmbedHeaderStatusInput): 
   if (!input.hasHost) return null;
   switch (input.resolvedStatus) {
     case "loading":
-      return { tone: "muted", label: "Loading…" };
+      return { tone: "muted", label: t("Loading…") };
     case "ready":
       if (input.evictionReason === "ready_timeout") {
         return {
           tone: "warn",
-          label: "Couldn't load",
-          action: { kind: "retry", label: "Retry" },
+          label: t("Couldn't load"),
+          action: { kind: "retry", label: t("Retry") },
         };
       }
       if (input.isLive && !input.bridgeReady) {
-        return { tone: "muted", label: "Loading…" };
+        return { tone: "muted", label: t("Loading…") };
       }
       return null;
     case "stopped":
       if (!input.readOnly && input.canLaunch) {
         return {
           tone: "muted",
-          label: "App stopped",
-          action: { kind: "launch", label: "Launch" },
+          label: t("App stopped"),
+          action: { kind: "launch", label: t("Launch") },
         };
       }
-      return { tone: "muted", label: "App stopped" };
+      return { tone: "muted", label: t("App stopped") };
     case "not_installed":
-      return { tone: "muted", label: "Not installed" };
+      return { tone: "muted", label: t("Not installed") };
     case "backend_unavailable":
     case "unknown_view":
     case "invalid_params":
-      return { tone: "warn", label: "Couldn't load" };
+      return { tone: "warn", label: t("Couldn't load") };
   }
 }
 
@@ -86,7 +87,7 @@ export interface EmbedPlaceholderContent {
  * with the view title and optional human summary (never raw params).
  */
 export function resolveEmbedPlaceholderContent(input: ResolveEmbedPlaceholderInput): EmbedPlaceholderContent {
-  const showActionLabel = input.capped ? "Show" : null;
+  const showActionLabel = input.capped ? t("Show") : null;
   const cleanSummary = input.humanSummary.trim() || null;
 
   if (input.snapshot) {

@@ -6,6 +6,7 @@ import { releaseBootCover } from "../lib/bootCover";
 import { nativeBridge } from "../lib/nativeBridge";
 import { clearStateSnapshot } from "../lib/stateCache";
 import { clearRelayTarget } from "../lib/webApi";
+import { t, msg } from "../i18n";
 
 export const SAFE_START_KEY = "codeterm:crash-safe-start";
 
@@ -43,12 +44,12 @@ type Props = {
 };
 type State = { error: Error | null; safeStart: boolean; componentStack?: string };
 
-const FALLBACK_ERROR_MESSAGE = "The interface failed without an error message.";
+const FALLBACK_ERROR_MESSAGE = msg("The interface failed without an error message.");
 const FALLBACK_STACK = "No stack trace was available.";
 
 function crashDetails(error: Error): { message: string; stack: string } {
   const rawMessage = error.message.trim();
-  const message = rawMessage || FALLBACK_ERROR_MESSAGE;
+  const message = rawMessage || t(FALLBACK_ERROR_MESSAGE);
   const stack = error.stack?.trimEnd() ?? "";
   if (!stack.trim()) return { message, stack: FALLBACK_STACK };
 
@@ -129,8 +130,8 @@ export class FrontendCrashBoundary extends Component<Props, State> {
         <CrashWindowChrome />
         <main className="frontend-crash" aria-label="The interface could not render">
           <PaneState error={{ code: "frontend_crash", raw: [details.message, this.state.componentStack && `Components:\n${this.state.componentStack}`, details.stack].filter(Boolean).join("\n") }} actions={[
-            { label: "Reload interface", onClick: () => window.location.reload() },
-            { label: "Leave this location", onClick: this.leaveCrashedLocation },
+            { label: t("Reload interface"), onClick: () => window.location.reload() },
+            { label: t("Leave this location"), onClick: this.leaveCrashedLocation },
           ]} />
         </main>
       </div>

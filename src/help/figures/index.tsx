@@ -2,6 +2,7 @@ import type { ReactElement } from "react";
 import type { HelpFigureId } from "../types";
 import { Arrow, Box, accent, muted } from "./primitives";
 import { SupporterRecallFigure } from "./supporter";
+import { t } from "../../i18n";
 
 function AgentHierarchyFigure() {
   return (
@@ -29,10 +30,10 @@ function AgentHierarchyFigure() {
 
 function PlanPipelineFigure() {
   const boxes = [
-    { x: 8, label: "Goal", sub: "north star" },
-    { x: 98, label: "Spec", sub: "what / why" },
-    { x: 188, label: "Plan", sub: "how / waves" },
-    { x: 278, label: "Tasks", sub: "acceptance" },
+    { x: 8, label: t("Goal"), sub: "north star" },
+    { x: 98, label: t("Spec"), sub: "what / why" },
+    { x: 188, label: t("Plan"), sub: "how / waves" },
+    { x: 278, label: t("Tasks"), sub: "acceptance" },
   ];
   return (
     <svg viewBox="0 0 360 80" className="w-full max-w-lg mx-auto" role="img" aria-label="Plan pipeline diagram">
@@ -63,10 +64,10 @@ function PlanPipelineFigure() {
 
 function TaskStatusFlowFigure() {
   const nodes = [
-    { x: 8, label: "Pending" },
-    { x: 88, label: "In progress" },
-    { x: 178, label: "In review" },
-    { x: 268, label: "Done" },
+    { x: 8, label: t("Pending") },
+    { x: 88, label: t("In progress") },
+    { x: 178, label: t("In review") },
+    { x: 268, label: t("Done") },
   ];
   return (
     <svg viewBox="0 0 360 130" className="w-full max-w-lg mx-auto" role="img" aria-label="Task status flow diagram">

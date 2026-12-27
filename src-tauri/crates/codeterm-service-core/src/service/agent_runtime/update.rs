@@ -140,7 +140,8 @@ async fn monitor(
             );
         match decide(current, busy(&session), failed, restarted, recovered) {
             Decision::Stop => {
-                if session.update_generation.load(Ordering::Acquire) == generation {
+                let cleared = session.update_generation.load(Ordering::Acquire) == generation;
+                if cleared {
                     session
                         .update_recovery_available
                         .store(false, Ordering::Release);
@@ -160,6 +161,8 @@ async fn monitor(
                     });
                     degrade_update_failure(&session, &reason);
                     engine::publish_degraded(&svc, &tab, &session);
+                } else if cleared && engine::person_stopped(&tab) {
+                    engine::publish(&svc, &tab, &session);
                 }
                 return;
             }

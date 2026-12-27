@@ -56,7 +56,7 @@ pub fn chat_start_core(
     subscription_id: String,
     known_window: Option<KnownChatWindow>,
 ) -> Result<ChatStartResult, String> {
-    chat_start_core_with_follow(svc, tab_id, subscription_id, known_window, true, true)
+    chat_start_core_inner(svc, tab_id, subscription_id, known_window, true, true, true)
 }
 
 pub fn chat_start_core_with_follow(
@@ -66,6 +66,43 @@ pub fn chat_start_core_with_follow(
     known_window: Option<KnownChatWindow>,
     follow_tail: bool,
     defer_archived_history: bool,
+) -> Result<ChatStartResult, String> {
+    chat_start_core_inner(
+        svc,
+        tab_id,
+        subscription_id,
+        known_window,
+        follow_tail,
+        defer_archived_history,
+        true,
+    )
+}
+
+pub fn chat_start_core_remote(
+    svc: &ServiceState,
+    tab_id: String,
+    subscription_id: String,
+    known_window: Option<KnownChatWindow>,
+) -> Result<ChatStartResult, String> {
+    chat_start_core_inner(
+        svc,
+        tab_id,
+        subscription_id,
+        known_window,
+        true,
+        true,
+        false,
+    )
+}
+
+fn chat_start_core_inner(
+    svc: &ServiceState,
+    tab_id: String,
+    subscription_id: String,
+    known_window: Option<KnownChatWindow>,
+    follow_tail: bool,
+    defer_archived_history: bool,
+    fill_short_archived: bool,
 ) -> Result<ChatStartResult, String> {
     let started = std::time::Instant::now();
     let mut result = chat_start_inner(
@@ -126,29 +163,48 @@ pub fn chat_start_core_with_follow(
         if !archives.is_empty() {
             let current_tab = { svc.mux.read().get_tab(&tab_id).cloned() };
             if let Some(tab) = current_tab {
-                if archives.iter().any(|archive| {
-                    archive
-                        .visit
-                        .as_ref()
-                        .is_some_and(|visit| visit.tab_id == tab_id)
-                        && Some(&archive.provider) == tab.agent_type.as_ref()
-                        && Some(&archive.session_id) == tab.agent_session_id.as_ref()
-                }) {
-                    let current = result.messages.take().unwrap_or_default();
-                    let scoped = codeterm_service_core::service::tab_chat::session_segments::current_visit_rows(svc, &archives, &tab, current)?;
-                    if scoped.visit_scoped {
-                        // Visit-scoped history pages through its inline gap cursor, never raw whole-session backfill.
-                        result.start_offset = 0;
+                let effective =
+                    codeterm_service_core::service::tab_chat::snapshot_source::effective_tab_provider_session(&tab);
+                if let Some((provider, session)) = effective.as_ref() {
+                    if archives.iter().any(|archive| {
+                        archive
+                            .visit
+                            .as_ref()
+                            .is_some_and(|visit| visit.tab_id == tab_id)
+                            && archive.provider == *provider
+                            && archive.session_id == *session
+                    }) {
+                        let current = result.messages.take().unwrap_or_default();
+                        let scoped = codeterm_service_core::service::tab_chat::session_segments::current_visit_rows(svc, &archives, &tab, current)?;
+                        if scoped.visit_scoped {
+                            // Visit-scoped history pages through its inline gap cursor, never raw whole-session backfill.
+                            result.start_offset = 0;
+                        }
+                        result.messages = Some(scoped.messages);
                     }
-                    result.messages = Some(scoped.messages);
                 }
             }
+            let current_rows = result.messages.as_deref().unwrap_or(&[]);
+            let current_has_gap = current_rows.iter().any(|row| {
+                row.system_subtype.as_deref()
+                    == Some(codeterm_service_core::service::tab_chat::history_gap::SUBTYPE)
+            });
+            let short_current_segment = result.start_offset == 0
+                && !current_has_gap
+                && current_rows.len()
+                    < codeterm_service_core::service::tab_chat::runtime_stored::INITIAL_MIN_ROWS;
             let archived = if defer_archived_history {
-                codeterm_service_core::service::tab_chat::session_segments::archived_history_gap(
-                    &tab_id, &archives,
-                )
-                .into_iter()
-                .collect()
+                if fill_short_archived && short_current_segment {
+                    codeterm_service_core::service::tab_chat::session_segments::initial_archived_page(
+                        svc, &tab_id, &archives,
+                    )
+                } else {
+                    codeterm_service_core::service::tab_chat::session_segments::archived_history_gap(
+                        &tab_id, &archives,
+                    )
+                    .into_iter()
+                    .collect()
+                }
             } else {
                 super::context_epochs::materialize_archived_context_epochs(
                     svc,
@@ -178,11 +234,20 @@ fn chat_start_inner(
     let attached_at = std::time::Instant::now();
     let runtime_requested =
         codeterm_service_core::service::agent_runtime::requested_for_tab(svc, &tab_id);
+    let runtime_backing = {
+        let tab = svc.mux.read().get_tab(&tab_id).cloned();
+        tab.as_ref().and_then(|tab| {
+            codeterm_service_core::service::tab_chat::snapshot_source::runtime_backing_provider(
+                svc, tab,
+            )
+        })
+    };
     log::debug!(
-        "[chat-attach] tab={tab_id} phase=capability elapsed_ms={} runtime={runtime_requested}",
-        attached_at.elapsed().as_millis()
+        "[chat-attach] tab={tab_id} phase=capability elapsed_ms={} runtime={runtime_requested} backing={}",
+        attached_at.elapsed().as_millis(),
+        runtime_backing.is_some()
     );
-    if runtime_requested {
+    if runtime_requested || runtime_backing.is_some() {
         let mut stored_failure = None;
         match codeterm_service_core::service::tab_chat::runtime_stored::start_with_known(
             svc,
@@ -205,6 +270,49 @@ fn chat_start_inner(
                     _ => return Err(error),
                 }
             }
+        }
+        let waking_or_retired = !runtime_requested
+            || {
+                let tab = svc.mux.read().get_tab(&tab_id).cloned();
+                tab.is_some_and(|tab| {
+                tab.agent_booting
+                    && !codeterm_service_core::service::agent_runtime::engine::has_live_bound_session(&tab)
+            })
+            };
+        if waking_or_retired {
+            let (source_session_id, session_binding_nonce) = {
+                let mux = svc.mux.read();
+                let tab = mux.get_tab(&tab_id);
+                let session = tab.and_then(|tab| {
+                    codeterm_service_core::service::tab_chat::snapshot_source::effective_tab_provider_session(tab)
+                        .map(|(_, session)| session)
+                });
+                let nonce = tab.and_then(|tab| tab.session_binding_nonce.clone());
+                (session, nonce)
+            };
+            let messages =
+                codeterm_service_core::service::tab_chat::tab_current_transcript_snapshot(
+                    svc, &tab_id, 0,
+                )
+                .map(|(rows, _)| rows)
+                .unwrap_or_default();
+            let has_rows = !messages.is_empty();
+            return Ok(ChatStartResult {
+                kind: ChatStartKind::Snapshot,
+                file_length: None,
+                text: String::new(),
+                offset_kind: ChatOffsetKind::Bytes,
+                start_offset: 0,
+                offset: 0,
+                pending: !has_rows,
+                source_missing: false,
+                messages: has_rows.then(|| prepend_pending_greeting(svc, &tab_id, messages)),
+                archived_messages: None,
+                cursor: None,
+                source_session_id,
+                session_binding_nonce,
+                subscription_id: Some(subscription_id),
+            });
         }
         let started =
             match codeterm_service_core::service::agent_runtime::transport::transcript_start_page(
@@ -282,6 +390,31 @@ fn chat_start_inner(
     }
     if let Some((plugin_id, _)) = svc.tab_chat_backing(&tab_id) {
         if svc.chatbackend_registry.get(&plugin_id).is_none() {
+            if svc.agent_registry.provider_arc(&plugin_id).is_some() {
+                let messages =
+                    codeterm_service_core::service::tab_chat::tab_current_transcript_snapshot(
+                        svc, &tab_id, 0,
+                    )
+                    .map(|(rows, _)| rows)
+                    .unwrap_or_default();
+                let has_rows = !messages.is_empty();
+                return Ok(ChatStartResult {
+                    kind: Default::default(),
+                    file_length: None,
+                    text: String::new(),
+                    offset_kind: ChatOffsetKind::Bytes,
+                    start_offset: 0,
+                    offset: 0,
+                    pending: !has_rows,
+                    source_missing: false,
+                    messages: has_rows.then(|| prepend_pending_greeting(svc, &tab_id, messages)),
+                    archived_messages: None,
+                    cursor: None,
+                    source_session_id: initial_authority.0,
+                    session_binding_nonce: initial_authority.1,
+                    subscription_id: Some(subscription_id),
+                });
+            }
             return Err(
                 codeterm_service_core::service::tab_transport_chat::removed_chatbackend_error(
                     &plugin_id,
@@ -821,7 +954,7 @@ pub fn chat_backfill_core(
     before_offset: u64,
     offset_kind: Option<ChatOffsetKind>,
 ) -> Result<ChatBackfillResult, String> {
-    if matches!(offset_kind, Some(ChatOffsetKind::Bytes)) {
+    if matches!(offset_kind, Some(ChatOffsetKind::Bytes) | None) {
         if let Some(page) = codeterm_service_core::service::tab_chat::runtime_stored::backfill(
             svc,
             &tab_id,

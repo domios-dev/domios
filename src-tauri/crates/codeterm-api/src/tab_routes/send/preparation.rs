@@ -1,6 +1,8 @@
 use axum::http::StatusCode;
 use codeterm_service_core::service::{
-    messenger::{AgentInput, MessageEnvelope, Messenger},
+    agent_pad::{chat_send_result, ChatSendResult},
+    message_limit::MessageLimitAdvice,
+    messenger::{AgentInput, HumanInput, MessageEnvelope, Messenger, WorkOrigin},
     ServiceState,
 };
 use std::path::PathBuf;
@@ -86,4 +88,24 @@ pub(super) async fn substitute(
         ))
     })?
     .map_err(|detail| pad_write_refusal(tab_id, detail))
+}
+
+pub(super) fn prepare_and_start_chat_send(
+    svc: &ServiceState,
+    tab_id: &str,
+    original: String,
+    origin: WorkOrigin,
+    client_token: Option<String>,
+    run_stages: bool,
+    from_composer: bool,
+) -> Result<ChatSendResult, String> {
+    let (text, pad_file) = svc.prepare_chat_send_text(tab_id, original.clone(), run_stages)?;
+    svc.check_message_limit(tab_id, text.len(), MessageLimitAdvice::AttachAsFile)?;
+    let input = HumanInput::with_origin(text, origin);
+    let status = if from_composer {
+        svc.start_composer_chat_send(tab_id, &original, input, None, client_token, run_stages)?
+    } else {
+        svc.start_human_chat_send(tab_id, input, None, client_token)?
+    };
+    Ok(chat_send_result(status, pad_file))
 }

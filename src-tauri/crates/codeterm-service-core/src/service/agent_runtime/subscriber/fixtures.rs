@@ -311,6 +311,8 @@ pub(super) fn scene() -> Scene {
         recovery: Default::default(),
         update_generation: std::sync::atomic::AtomicU64::new(0),
         update_recovery_available: std::sync::atomic::AtomicBool::new(false),
+        publication_seq: std::sync::atomic::AtomicU64::new(0),
+        publish_commit: TimedMutex::new("publish_commit", (0, 0)),
         provider: "runtime-subscriber-fixture".into(),
         adapter: Mutex::new(Some(adapter)),
         context: TimedMutex::new(

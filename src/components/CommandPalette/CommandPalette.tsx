@@ -7,6 +7,7 @@ import { defaultSpawnProviderId, getAgentDescriptor } from "../../lib/agentDescr
 import { AgentIcon } from "../AgentIcon";
 import { SECTION_ICONS } from "../Settings/sections";
 import type { PaletteTabTarget } from "./paletteTabs";
+import { t } from "../../i18n";
 
 const Bell = SECTION_ICONS.notifications;
 
@@ -31,7 +32,7 @@ export function filterCommands(commands: readonly CommandItem[], query: string):
     : commands;
   const bySection = new Map<string, CommandItem[]>();
   for (const cmd of matches) {
-    const section = cmd.section || "Commands";
+    const section = cmd.section || t("Commands");
     bySection.set(section, [...(bySection.get(section) ?? []), cmd]);
   }
   return [...bySection.values()].flat();
@@ -174,7 +175,7 @@ export function CommandPalette({ commands, disabled = false }: CommandPalettePro
   const sections: { name: string; items: CommandItem[] }[] = [];
   const sectionMap = new Map<string, CommandItem[]>();
   for (const cmd of filtered) {
-    const sec = cmd.section || "Commands";
+    const sec = cmd.section || t("Commands");
     if (!sectionMap.has(sec)) {
       sectionMap.set(sec, []);
       sections.push({ name: sec, items: sectionMap.get(sec)! });
@@ -322,7 +323,7 @@ export function CommandPalette({ commands, disabled = false }: CommandPalettePro
                 color: "var(--ct-fg)",
               }}
             >
-              No commands or Tabs match “{query.trim()}”
+              {t("No commands or Tabs match “{query}”", { query: query.trim() })}
             </div>
           ) : (
             sections.map((section) => (
@@ -472,65 +473,65 @@ export function buildDefaultCommands(actions: CommandActions, context: CommandCo
   const commands: CommandItem[] = [
     {
       id: "new-tab",
-      label: "New Tab",
+      label: t("New Tab"),
       icon: ICONS.tab,
       shortcut: shortcut("new_tab"),
-      section: "Tabs",
+      section: t("Tabs"),
       action: actions.newTab,
     },
     {
       id: "close-tab",
-      label: "Close Tab",
+      label: t("Close Tab"),
       icon: ICONS.close,
       shortcut: shortcut("close_tab"),
-      section: "Tabs",
+      section: t("Tabs"),
       action: actions.closeTab,
     },
     {
       id: "new-workspace",
-      label: "New Workspace",
+      label: t("New Workspace"),
       icon: ICONS.workspace,
       shortcut: shortcut("new_workspace"),
-      section: "Workspace",
+      section: t("Workspace"),
       action: actions.newWorkspace,
     },
     {
       id: "settings",
-      label: "Settings",
+      label: t("Settings"),
       icon: ICONS.settings,
       shortcut: shortcut("open_settings"),
-      section: "App",
+      section: t("App"),
       action: actions.openSettings,
     },
     {
       id: "toggle-sidebar",
-      label: "Toggle Sidebar",
+      label: t("Toggle Sidebar"),
       icon: ICONS.sidebar,
       shortcut: shortcut("toggle_sidebar"),
-      section: "App",
+      section: t("App"),
       action: actions.toggleSidebar,
     },
     {
       id: "theme-switcher",
-      label: "Theme Switcher",
+      label: t("Theme Switcher"),
       icon: ICONS.theme,
-      section: "App",
+      section: t("App"),
       action: actions.openThemeSettings,
     },
     {
       id: "spawn-claude",
-      label: `Spawn ${defaultProvider?.display_name ?? "Agent"}`,
+      label: t("Spawn {agent}", { agent: defaultProvider?.display_name ?? t("Agent") }),
       icon: <AgentIcon providerId={defaultSpawnProviderId()} />,
-      section: "Agents",
+      section: t("Agents"),
       action: actions.spawnClaude,
     },
   ];
   if (actions.openNotifications) {
     commands.push({
       id: "notifications",
-      label: "Notifications",
+      label: t("Notifications"),
       icon: ICONS.bell,
-      section: "App",
+      section: t("App"),
       action: actions.openNotifications,
     });
   }
@@ -542,7 +543,7 @@ export function buildDefaultCommands(actions: CommandActions, context: CommandCo
         label: target.title,
         keywords: target.workspaceName,
         icon: ICONS.goToTab,
-        section: "Go to Tab",
+        section: t("Go to Tab"),
         action: () => goToTab(target.workspaceId, target.tabId),
       });
     }

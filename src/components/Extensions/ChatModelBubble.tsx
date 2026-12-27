@@ -6,6 +6,7 @@ import { useAgentProviders } from "../../hooks/useAgentProviders";
 import { getChatModelBubbleApi } from "./chatModelBubbleApi";
 import { setCachedShellModel } from "../../lib/shellSessionModel";
 import { AnchoredPopover } from "../shared/AnchoredPopover";
+import { t } from "../../i18n";
 
 export function ChatModelBubble({
   pluginId,
@@ -106,7 +107,7 @@ export function ChatModelBubble({
         }}
         title="Model (read-only)"
       >
-        <span>{label ?? "Model"}</span>
+        <span>{label ?? t("Model")}</span>
       </span>
     );
   }
@@ -136,7 +137,7 @@ export function ChatModelBubble({
           opacity: busy ? 0.6 : 1,
         }}
       >
-        <span>{label ?? "Select model"}</span>
+        <span>{label ?? t("Select model")}</span>
         <ChevronUp size={11} className="opacity-70" />
       </button>
       <AnchoredPopover open={open} anchor={triggerRef} placement="top-start" onClose={() => setOpen(false)}>

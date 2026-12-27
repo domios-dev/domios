@@ -1,6 +1,7 @@
 import { useCallback, useContext, useState } from "react";
 import { createNoticePublisher } from "./notices";
 import { MultiplexerActionsContext } from "../store/multiplexer/context";
+import { t } from "../i18n";
 
 /**
  * The one way a "… with the General agent" button opens its helper: it shows Opening… while the helper tab starts
@@ -13,7 +14,7 @@ export function useAiHelperLaunch(failureId: string, onOpened?: () => void) {
     setLaunching(true);
     start().then(() => onOpened?.(), (error: unknown) => {
       if (actions) createNoticePublisher(actions)({ kind: "toast", id: failureId,
-        title: "The General agent could not be opened",
+        title: t("The General agent could not be opened"),
         detail: error instanceof Error ? error.message : String(error),
         severity: "Warning", tabId: null, workspaceId: null });
     }).finally(() => setLaunching(false));

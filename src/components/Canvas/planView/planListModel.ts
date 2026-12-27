@@ -1,3 +1,4 @@
+import { msg } from "../../../i18n";
 import { formatAge } from "../../../lib/timeLabels";
 import type { TaskStatus } from "../types";
 import { DONE_COLUMN_COLLAPSED_LIMIT } from "./boardModel";
@@ -13,10 +14,10 @@ export { DONE_COLUMN_COLLAPSED_LIMIT as DONE_LIST_FILTER_VISIBLE_LIMIT };
 export type PlanListStatusFilter = "all" | "active" | "done" | "blocked" | "cancelled";
 
 export const PLAN_LIST_STATUS_FILTERS: ReadonlyArray<{ key: PlanListStatusFilter; label: string }> = [
-  { key: "all", label: "All" },
-  { key: "active", label: "Active" },
-  { key: "done", label: "Done" },
-  { key: "blocked", label: "Blocked" },
+  { key: "all", label: msg("All") },
+  { key: "active", label: msg("Active") },
+  { key: "done", label: msg("Done") },
+  { key: "blocked", label: msg("Blocked") },
 ];
 
 function textHaystack(row: PlanListRow): string {

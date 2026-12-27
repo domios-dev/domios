@@ -1,4 +1,5 @@
 import { EventStream } from "../EventStream";
+import { t } from "../../../../i18n";
 import { PlanHud } from "../PlanHud";
 import { DispatchRail, DoneShelf, GateDesk, QaBay, SideRail, WorkFloorBay } from "../stations";
 import type { MissionControlSnapshot } from "../types";
@@ -27,7 +28,7 @@ export function VariantControlRoom({ snapshot }: VariantProps) {
         }}
       >
         <div style={{ gridColumn: 1, gridRow: 2 }}>
-          <DispatchRail title="Dispatch" tasks={snapshot.dispatchQueue} />
+          <DispatchRail title={t("Dispatch")} tasks={snapshot.dispatchQueue} />
         </div>
         <section
           className="mc-panel"
@@ -58,8 +59,8 @@ export function VariantControlRoom({ snapshot }: VariantProps) {
           <DoneShelf count={snapshot.doneCount} recent={snapshot.doneRecent} />
         </div>
         <div style={{ gridColumn: 1, gridRow: 3, display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-          <SideRail title="Paused" tasks={snapshot.paused} />
-          <SideRail title="Blocked" tasks={snapshot.blocked} tone="warn" />
+          <SideRail title={t("Paused")} testId="side-rail-paused" tasks={snapshot.paused} />
+          <SideRail title={t("Blocked")} testId="side-rail-blocked" tasks={snapshot.blocked} tone="warn" />
         </div>
       </div>
       <EventStream events={snapshot.events} />

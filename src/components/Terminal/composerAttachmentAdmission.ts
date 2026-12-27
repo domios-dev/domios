@@ -1,4 +1,4 @@
-import { attachmentKindForPath, parseAttachmentMarkers, type AttachmentKind } from "@codeterm/chat-core";
+import { attachmentKindForPath, parseAttachmentMarkers, type AttachmentKind, t } from "@codeterm/chat-core";
 import type { ProviderAttachmentCapabilities } from "../../lib/types";
 import { capsulesInDraft, type CapsuleRegistry } from "./composerCapsules";
 import type { ComposerReply } from "./composerReply";
@@ -35,7 +35,7 @@ export function composerAttachmentError(
           : capabilities.filePaths;
     if (allowed) continue;
     const suggestion = capabilities.inlineText ? " Paste text directly into the message instead." : "";
-    const label = kind === "image" ? "image" : kind === "audio" || kind === "voice" ? "audio" : "file";
+    const label = kind === "image" ? t("image") : kind === "audio" || kind === "voice" ? t("audio") : t("file");
     return `This harness cannot read ${label} attachments. Remove the attachment before sending.${suggestion}`;
   }
   return null;

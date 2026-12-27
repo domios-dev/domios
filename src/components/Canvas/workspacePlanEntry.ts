@@ -4,6 +4,7 @@ import type { PlanIndexEntry } from "./plansApi";
 import { assignedTaskIdsForTab } from "./planOpenFocus";
 import { canvasFocusStore, type CanvasWorkspaceTarget, type PlanTargetJump } from "./canvasFocusStore";
 import type { RemoteTeamPlanTarget } from "./remoteTeamPlanModel";
+import { t, tp } from "../../i18n";
 
 
 export function workspaceTabIds(workspace: Workspace, tabs: Record<string, Tab>): Set<string> {
@@ -75,23 +76,23 @@ export function workspacePlanEntryKind(_entries: PlanIndexEntry[]): string {
 }
 
 export function workspacePlanEntryLabel(_entries: PlanIndexEntry[]): string {
-  return "Plan";
+  return t("Plan");
 }
 
 export function workspacePlanEntryTitle(entries: PlanIndexEntry[]): string {
-  if (entries.length === 0) return "Open workspace plan";
+  if (entries.length === 0) return t("Open workspace plan");
   if (entries.length === 1) {
     const title = entries[0].title.trim();
-    return title ? `Open plan: ${title}` : "Open workspace plan";
+    return title ? t("Open plan: {title}", { title }) : t("Open workspace plan");
   }
-  const lead = entries[0]?.title.trim() || "Untitled plan";
+  const lead = entries[0]?.title.trim() || t("Untitled plan");
   const rest = entries.length - 1;
-  return `Open ${lead} (+${rest} more plan${rest === 1 ? "" : "s"})`;
+  return tp("Open {lead} (+{count} more plan)", "Open {lead} (+{count} more plans)", rest, { lead });
 }
 
 // Freshest plan's name — the row's primary content, not just a tooltip.
 export function workspacePlanEntryPrimaryTitle(entries: PlanIndexEntry[]): string {
-  return entries[0]?.title.trim() || "Untitled plan";
+  return entries[0]?.title.trim() || t("Untitled plan");
 }
 
 export function workspacePlanEntryHint(entries: PlanIndexEntry[]): string | null {

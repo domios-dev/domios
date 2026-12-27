@@ -11,6 +11,7 @@ use codeterm_types::agent::{
 };
 use std::time::{SystemTime, UNIX_EPOCH};
 
+mod declared_wait;
 mod lifecycle;
 mod own_write;
 mod proposal;
@@ -18,6 +19,7 @@ mod recitation;
 mod review;
 mod runtime_plan;
 
+pub use declared_wait::{declared_wait_from_checklist, DeclaredWait, LONG_DECLARED_WAIT_SECS};
 pub use own_write::{restore_checklist_presence, TabTodoWriteOutcome};
 use recitation::{recitation_text, summary};
 

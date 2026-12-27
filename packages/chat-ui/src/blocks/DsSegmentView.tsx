@@ -1,5 +1,5 @@
 import React from "react";
-import { localArtifactFromBlock, type DsSegment } from "@codeterm/chat-core";
+import { localArtifactFromBlock, t, type DsSegment } from "@codeterm/chat-core";
 import { HtmlPreviewBlock } from "../HtmlPreviewBlock";
 import { LocalArtifactBlock } from "../LocalArtifactBlock";
 import { RichMarkdown } from "../MarkdownBody";
@@ -18,6 +18,6 @@ export const DsSegmentView = React.memo(function DsSegmentView({ segment, fontSc
   }
   if (segment.type === "diagram") return <CodeBlock text={segment.text} language="mermaid" maxHeight={MERMAID_BLOCK_MAX_HEIGHT} collapsible collapseAfterLines={LONG_CODE_PREVIEW_LINES} />;
   if (segment.type === "inert") return <pre className="my-2 whitespace-pre-wrap break-words text-xs"><code>{segment.text}</code></pre>;
-  if (segment.type === "pending" || segment.type === "malformed") return <div role="status" data-ds-state={segment.type} className="my-2 text-xs text-[var(--ct-muted-fg)]">{segment.type === "pending" ? "Incomplete block" : "Block unavailable"}</div>;
+  if (segment.type === "pending" || segment.type === "malformed") return <div role="status" data-ds-state={segment.type} className="my-2 text-xs text-[var(--ct-muted-fg)]">{segment.type === "pending" ? t("Incomplete block") : t("Block unavailable")}</div>;
   return null;
 });

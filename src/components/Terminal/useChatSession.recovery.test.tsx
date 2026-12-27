@@ -233,6 +233,145 @@ async function verifyRemoteReconnectRecovery() {
     await act(async () => root.unmount());
     resetRemoteChatStatus();
   }
+
+  // Reconcile while attaching: never replace the running attach; coalesce multiple reconciles into one retry ONLY if it fails.
+  const raceTabId = "mesh:peer-air/remote-race";
+  const raceRailListeners: Array<(event: import("../../lib/peerEventRail").PeerEvent) => void> = [];
+  peerEventRail.observe = (_peerId, listener) => {
+    raceRailListeners.push(listener);
+    return () => {
+      const idx = raceRailListeners.indexOf(listener);
+      if (idx >= 0) raceRailListeners.splice(idx, 1);
+    };
+  };
+  let raceAttempts = 0;
+  const raceAttemptCount = () => raceAttempts;
+  let rejectSlowStart!: (error: Error) => void;
+  __setInvokeForTest((async (cmd: string) => {
+    if (cmd === "chat_start") {
+      raceAttempts++;
+      if (raceAttempts === 1) {
+        return await new Promise((_resolve, reject) => { rejectSlowStart = reject; });
+      }
+      return {
+        text: "",
+        offset: 1,
+        start_offset: 0,
+        pending: false,
+        source_session_id: "remote-session-race",
+        session_binding_nonce: "nonce-race",
+        subscription_id: `remote-race-sub-${raceAttempts}`,
+        messages: [{ id: "m2", type: "assistant", content: "recovered", timestamp: "t2" }],
+      };
+    }
+    if (cmd === "chat_send_status" || cmd === "chat_send_dismissals") return [];
+    return {};
+  }) as never);
+  let raceState: ChatAttachmentState = "idle";
+  const currentRaceState = (): ChatAttachmentState => raceState;
+  function RaceHarness() {
+    const session = useChatSession({ tabId: raceTabId, agentSessionId: "remote-session-race", sessionBindingNonce: "nonce-race" });
+    raceState = session.attachmentState;
+    return null;
+  }
+  const raceHost = document.createElement("div");
+  const raceRoot = createRoot(raceHost);
+  try {
+    updateRemoteChatPeers({
+      paired: [{ instance_id: "peer-air", instance_name: "Air", online: true } as never],
+      local_instance_name: "Local",
+    });
+    await act(async () => raceRoot.render(<RaceHarness />));
+    assert(raceAttemptCount() === 1, "initial slow remote chat_start started");
+    assert(currentRaceState() === "attaching", "remote chat is still attaching when reconcile fires");
+
+    await act(async () => {
+      for (let i = 0; i < 3; i += 1) {
+        for (const listener of [...raceRailListeners]) listener({ type: "reconcile" });
+      }
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    assert(raceAttemptCount() === 1, "reconciles during an active attach do not replace it");
+    assert(currentRaceState() === "attaching", "original attach stays running");
+
+    await act(async () => {
+      rejectSlowStart(new Error("/api/mesh/relay-to → HTTP 502: mesh_transport_nothing_sent: refused"));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    assert(raceAttemptCount() === 2, "failed attach runs exactly one coalesced reconcile retry");
+    assert(currentRaceState() === "attached", "coalesced retry attaches cleanly");
+    assert(readRemoteChatStatus(raceTabId, "peer-air").failure === undefined, "coalesced retry leaves no Couldn't open this chat failure");
+  } finally {
+    peerEventRail.observe = originalObserve;
+    await act(async () => raceRoot.unmount());
+    resetRemoteChatStatus();
+  }
+
+  // If the running attach succeeds after a reconcile arrived, no second attach is started.
+  const okTabId = "mesh:peer-air/remote-ok";
+  const okRailListeners: Array<(event: import("../../lib/peerEventRail").PeerEvent) => void> = [];
+  peerEventRail.observe = (_peerId, listener) => {
+    okRailListeners.push(listener);
+    return () => {
+      const idx = okRailListeners.indexOf(listener);
+      if (idx >= 0) okRailListeners.splice(idx, 1);
+    };
+  };
+  let okAttempts = 0;
+  const okAttemptCount = () => okAttempts;
+  let resolveSlowStart!: (value: unknown) => void;
+  __setInvokeForTest((async (cmd: string) => {
+    if (cmd === "chat_start") {
+      okAttempts++;
+      return await new Promise(resolve => { resolveSlowStart = resolve; });
+    }
+    if (cmd === "chat_send_status" || cmd === "chat_send_dismissals") return [];
+    return {};
+  }) as never);
+  let okState: ChatAttachmentState = "idle";
+  const currentOkState = (): ChatAttachmentState => okState;
+  function OkHarness() {
+    const session = useChatSession({ tabId: okTabId, agentSessionId: "remote-session-ok", sessionBindingNonce: "nonce-ok" });
+    okState = session.attachmentState;
+    return null;
+  }
+  const okHost = document.createElement("div");
+  const okRoot = createRoot(okHost);
+  try {
+    updateRemoteChatPeers({
+      paired: [{ instance_id: "peer-air", instance_name: "Air", online: true } as never],
+      local_instance_name: "Local",
+    });
+    await act(async () => okRoot.render(<OkHarness />));
+    assert(okAttemptCount() === 1 && currentOkState() === "attaching", "running attach in flight");
+    await act(async () => {
+      for (const listener of [...okRailListeners]) listener({ type: "reconcile" });
+      await Promise.resolve();
+    });
+    assert(okAttemptCount() === 1, "reconcile waits for the running attach");
+    await act(async () => {
+      resolveSlowStart({
+        text: "",
+        offset: 1,
+        start_offset: 0,
+        pending: false,
+        source_session_id: "remote-session-ok",
+        session_binding_nonce: "nonce-ok",
+        subscription_id: "remote-ok-sub-1",
+        messages: [{ id: "m3", type: "assistant", content: "ok", timestamp: "t3" }],
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    assert(okAttemptCount() === 1, "succeeding attach discards pending reconcile without a second attach");
+    assert(currentOkState() === "attached", "running attach finishes attached");
+  } finally {
+    peerEventRail.observe = originalObserve;
+    await act(async () => okRoot.unmount());
+    resetRemoteChatStatus();
+  }
 }
 
 void main();

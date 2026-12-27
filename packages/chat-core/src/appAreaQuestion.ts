@@ -1,6 +1,7 @@
 import { formatAttachmentMarker, parseAttachmentMarkers } from "./attachmentMarker";
 import { buildDomiosMessage, parseDomiosMessage } from "./domios";
 import type { MessageSegment } from "./envelope";
+import { t, tp } from "./i18n";
 import type { ChatAttachment, ChatOrigin } from "./types";
 
 export const APP_AREA_QUESTION_CONTEXT = "area-question";
@@ -294,6 +295,7 @@ export function formatAppStateRows(state: unknown): AppAreaQuestionStateRow[] {
   return [
     {
       key: "state",
+      // i18n-ignore: structured app-area question prompt label sent to agent
       label: "State",
       value: formatAppStateValue(filtered),
     },
@@ -557,6 +559,7 @@ export function parseAppAreaQuestionFrame(wire: string): {
 
 export function formatRegionSummary(region: AppAreaQuestionRegion | null, raw: string | null): string | null {
   if (region) {
+    // i18n-ignore: structured coordinate summary sent in app-area question prompt to agent
     return `${region.width}×${region.height} at (${region.x}, ${region.y}) · ${formatPct(region.xPct)}, ${formatPct(region.yPct)}, ${formatPct(region.wPct)}×${formatPct(region.hPct)} of ${region.frameWidth}×${region.frameHeight}`;
   }
   return raw?.trim() || null;
@@ -580,18 +583,18 @@ export function buildAppAreaQuestionCardModel(
     summaryParts.push(`${parsed.region.width}×${parsed.region.height}`);
   }
   if (totalElements > 0) {
-    summaryParts.push(`${totalElements} ${totalElements === 1 ? "element" : "elements"}`);
+    summaryParts.push(tp("{count} element", "{count} elements", totalElements));
   }
   if (stateRows.length > 0) {
-    summaryParts.push(`${stateRows.length} ${stateRows.length === 1 ? "field" : "fields"}`);
+    summaryParts.push(tp("{count} field", "{count} fields", stateRows.length));
   }
 
   return {
     appId: origin.appId,
     appSlug: origin.slug ?? null,
-    appTitle: origin.title.trim() || origin.slug || origin.appId || "App",
+    appTitle: origin.title.trim() || origin.slug || origin.appId || t("App"),
     appIcon: origin.icon ?? null,
-    badge: "Area question",
+    badge: t("Area question"),
     question: parsed.question,
     image:
       parsed.imagePath || parsed.imageAttachment

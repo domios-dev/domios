@@ -34,6 +34,7 @@ import type {
   FrameHealthIndicator,
   WorkspaceAppMoreMenuModel,
 } from "./workspaceAppChromeModel";
+import { t } from "../../i18n";
 
 export interface BuildMoreMenuEntriesInput {
   model: WorkspaceAppMoreMenuModel;
@@ -102,8 +103,8 @@ export function buildMoreMenuEntries({
             label: ZONE_LABELS[zone],
             selected: isCurrent,
             disabled: isCurrent || isFull,
-            description: isFull ? `Holds ${cap} apps` : undefined,
-            title: isFull ? `Holds ${cap} apps` : undefined,
+            description: isFull ? t("Holds {cap} apps", { cap }) : undefined,
+            title: isFull ? t("Holds {cap} apps", { cap }) : undefined,
             "data-testid": `dock-menu-move-${zone}-${appId}`,
             onClick: isCurrent || isFull ? undefined : () => onMoveToZone(zone),
           };
@@ -164,7 +165,7 @@ export function buildMoreMenuEntries({
     for (const edge of ["right", "bottom"] as const) {
       const reason = split[edge];
       entries.push({
-        label: edge === "right" ? "Split right" : "Split down",
+        label: edge === "right" ? t("Split right") : t("Split down"),
         icon: edge === "right" ? <Columns2 size={14} aria-hidden="true" /> : <Rows2 size={14} aria-hidden="true" />,
         disabled: reason !== null,
         description: reason ?? undefined,
@@ -194,14 +195,14 @@ export function buildMoreMenuEntries({
           };
         });
         if (agentItems.length === 0 && !item.canDisconnect) {
-          agentItems.push({ label: "No agents available", disabled: true });
+          agentItems.push({ label: t("No agents available"), disabled: true });
         }
         if (item.canDisconnect) {
           if (agentItems.length > 0) {
             agentItems.push({ separator: true, key: "sep-disconnect" });
           }
           agentItems.push({
-            label: "Disconnect agent",
+            label: t("Disconnect agent"),
             disabled: busyAction === "bind",
             "data-testid": "workspace-app-disconnect-agent-item",
             onClick: () => onBind(null),

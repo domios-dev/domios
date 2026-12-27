@@ -1,6 +1,7 @@
 import { isTabularExtension } from "@codeterm/chat-ui";
 import type { ChatDocument } from "../chatDocuments";
 import { displayPath, pathName } from "./pathTree";
+import { t, msg } from "../../../i18n";
 
 export type DocumentGroupId = "project" | "pad" | "attachments";
 export type DocumentCategory = "images" | "media" | "tables" | "docs" | "canvas";
@@ -28,17 +29,17 @@ export interface DocumentFilterOption {
 }
 
 const GROUP_META: ReadonlyArray<{ id: DocumentGroupId; label: string; defaultCollapsed: boolean }> = [
-  { id: "project", label: "Project", defaultCollapsed: false },
-  { id: "pad", label: "Agent Pad", defaultCollapsed: false },
-  { id: "attachments", label: "Chat Attachments", defaultCollapsed: true },
+  { id: "project", label: msg("Project"), defaultCollapsed: false },
+  { id: "pad", label: msg("Agent Pad"), defaultCollapsed: false },
+  { id: "attachments", label: msg("Chat Attachments"), defaultCollapsed: true },
 ];
 
 const CATEGORY_META: ReadonlyArray<{ id: DocumentCategory; label: string }> = [
-  { id: "images", label: "Images" },
-  { id: "media", label: "Media & 3D" },
-  { id: "tables", label: "Tables" },
-  { id: "docs", label: "Docs" },
-  { id: "canvas", label: "Canvas" },
+  { id: "images", label: msg("Images") },
+  { id: "media", label: msg("Media & 3D") },
+  { id: "tables", label: msg("Tables") },
+  { id: "docs", label: msg("Docs") },
+  { id: "canvas", label: msg("Canvas") },
 ];
 
 const AGENT_PAD_RE = /(?:^|\/)(?:\.(?:domios|codeterm)[^/]*\/runtime\/)?agent-pads\/[^/]+\/(.+)$/i;
@@ -90,7 +91,7 @@ export function availableDocumentFilters(documents: readonly ChatDocument[]): Do
   const active = CATEGORY_META
     .filter(({ id }) => (counts.get(id) ?? 0) > 0)
     .map(({ id, label }) => ({ id: id as DocumentFilter, label, count: counts.get(id) ?? 0 }));
-  return [{ id: "all", label: "All", count: documents.length }, ...active];
+  return [{ id: "all", label: t("All"), count: documents.length }, ...active];
 }
 
 export function groupDocuments(

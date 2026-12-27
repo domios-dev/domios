@@ -2,6 +2,7 @@ import type { CSSProperties } from "react";
 import type { LogLevel, RangeKey } from "./LogsTab";
 import { ALL_LEVELS, LEVEL_COLOR, RANGE_OPTIONS } from "./LogsTab";
 import { Segmented } from "../shared/Segmented";
+import { t } from "../../i18n";
 
 export function LogsFilterBar({
   levels,
@@ -55,11 +56,11 @@ export function LogsFilterBar({
         ))}
       </datalist>
       <Segmented
-        aria-label="Time range"
+        aria-label={t("Time range")}
         data-testid="settings-logs-range-filter"
         value={range}
         height={28}
-        options={RANGE_OPTIONS.map((opt) => ({ value: opt.key, label: opt.label }))}
+        options={RANGE_OPTIONS.map((opt) => ({ value: opt.key, label: t(opt.label) }))}
         onChange={onRangeChange}
       />
     </div>

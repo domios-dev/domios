@@ -1,4 +1,5 @@
 import type { AnalyticsAllowance } from "@codeterm/plugin-sdk";
+import { t } from "@codeterm/chat-core";
 import { classify, type UsageState } from "../../../../../src/types/usage";
 import type { FilterState } from "./query";
 
@@ -21,7 +22,8 @@ export interface AllowanceAccount {
 
 function window(provider: string, label: string, variant: "session" | "weekly", pct: number | null, resetsAt: number | null): AllowanceWindow[] {
   if (pct === null || !Number.isFinite(pct)) return [];
-  return [{ key: `${provider}-${variant}`, label: `${label} ${variant}`, pct, resetsAt, state: classify(pct) }];
+  const translatedLabel = variant === "session" ? t("{provider} session", { provider: label }) : t("{provider} weekly", { provider: label });
+  return [{ key: `${provider}-${variant}`, label: translatedLabel, pct, resetsAt, state: classify(pct) }];
 }
 
 /** Providers report allowance per account; no figure here is ever split by model, effort, workspace, team or plan. */

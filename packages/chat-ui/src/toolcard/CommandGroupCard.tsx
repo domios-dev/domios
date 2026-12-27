@@ -1,6 +1,6 @@
 import { ExpandableReader } from "../ExpandableReader";
 import { BoundedMessageContent } from "../BoundedMessageContent";
-import { aggregateCommandBatch, type ShellScript, type ToolEvent } from "@codeterm/chat-core";
+import { aggregateCommandBatch, t, tp, type ShellScript, type ToolEvent } from "@codeterm/chat-core";
 import { ChatCardMenu } from "../ChatCardMenu";
 import { SquareTerminal } from "lucide-react";
 import { CardChevron } from "../CompactCard";
@@ -120,13 +120,13 @@ function CommandBatchOutcomeFacts({ event, members }: { event: ToolEvent; member
     }
   } else {
     if (failed > 0) {
-      facts.push(<span key="failed" data-testid="toolcard-batch-failed">{failed} failed</span>);
+      facts.push(<span key="failed" data-testid="toolcard-batch-failed">{t("{count} failed", { count: failed })}</span>);
     }
     if (interrupted > 0) {
-      facts.push(<span key="interrupted" data-testid="toolcard-interrupted">{interrupted} interrupted</span>);
+      facts.push(<span key="interrupted" data-testid="toolcard-interrupted">{t("{count} interrupted", { count: interrupted })}</span>);
     }
     if (unresolved > 0) {
-      facts.push(<span key="unresolved" data-testid="toolcard-unresolved">{unresolved} unknown</span>);
+      facts.push(<span key="unresolved" data-testid="toolcard-unresolved">{t("{count} unknown", { count: unresolved })}</span>);
     }
   }
 
@@ -153,7 +153,7 @@ export function CommandGroupCard({ event, rows, expanded, onToggle, ...navigatio
   const live = (members ?? [summaryEvent]).some(isLiveToolEvent);
   const groupDescription = members ? groupLevelDescription(event, members) : undefined;
   const count = members ? members.length : rows.length;
-  const countLabel = `${count} ${count === 1 ? "command" : "commands"}`;
+  const countLabel = tp("{count} command", "{count} commands", count);
   const title = isCommandBatch
     ? (groupDescription || countLabel)
     : (summaryEvent.description || commandGroupSummary(rows));
@@ -167,7 +167,7 @@ export function CommandGroupCard({ event, rows, expanded, onToggle, ...navigatio
       data-tool-status={status}
       data-live={live || undefined}
       data-expanded={expanded || fullscreen}
-      aria-label={isCommandBatch ? (groupDescription ? `${groupDescription}, ${countLabel}` : countLabel) : `Command, ${countLabel}`}
+      aria-label={isCommandBatch ? (groupDescription ? `${groupDescription}, ${countLabel}` : countLabel) : t("Command, {countLabel}", { countLabel })}
       className="ct-card ct-command-inline mx-auto mb-1.5 w-full max-w-4xl min-w-0 overflow-hidden rounded-md"
     >
       <div className="ct-reader-row ct-command-inline__head flex w-full min-w-0 items-center gap-2 text-xs">
@@ -176,7 +176,7 @@ export function CommandGroupCard({ event, rows, expanded, onToggle, ...navigatio
         data-testid="chat-command-group-toggle"
         aria-expanded={expanded || fullscreen}
         aria-controls={regionId}
-        aria-label={`${expanded ? "Hide" : "Show"} commands in ${title}`}
+        aria-label={expanded ? t("Hide commands in {title}", { title }) : t("Show commands in {title}", { title })}
         onClick={() => onToggle(!expanded)}
         className="flex min-w-0 flex-1 items-center gap-2 text-left"
       >
@@ -195,12 +195,12 @@ export function CommandGroupCard({ event, rows, expanded, onToggle, ...navigatio
       <span data-testid="chat-command-group-status" role="status" aria-label={statusName(status)} className="ct-tool-status-icon flex items-center justify-center">
         <StatusGlyph status={status} />
       </span>
-      <ChatCardMenu label={`Actions for ${title}`} items={[...readerItems, {
-        label: "Details", kind: "details", icon: <SquareTerminal size={14} aria-hidden />, checked: technicalOpen,
+      <ChatCardMenu label={t("Actions for {title}", { title })} items={[...readerItems, {
+        label: t("Details"), kind: "details", icon: <SquareTerminal size={14} aria-hidden />, checked: technicalOpen,
         onSelect: () => setTechnicalOpen(value => !value),
       }]} joinRow />
       </span>
-      <CardChevron expanded={expanded} label={`${expanded ? "Collapse" : "Expand"} command group`} onToggle={() => onToggle(!expanded)} />
+      <CardChevron expanded={expanded} label={expanded ? t("Collapse command group") : t("Expand command group")} onToggle={() => onToggle(!expanded)} />
       </div>
       {shellFileOperationPreview(summaryEvent)}
       <div className="pb-1 pr-2">
@@ -228,7 +228,7 @@ export function CommandGroupDetail({ event, rows, expanded = true, onExpand, ...
     setOpenRowState(next);
   };
   const capped = !expanded;
-  return <div role="group" aria-label={`${rows.length} commands`}>
+  return <div role="group" aria-label={tp("{count} command", "{count} commands", rows.length)}>
     <CommandTree
       rows={rows}
       quiet

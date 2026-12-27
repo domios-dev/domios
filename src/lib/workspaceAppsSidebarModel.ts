@@ -6,6 +6,7 @@ import {
   type SavedWorkspaceApp,
   type WorkspaceAppSource,
 } from "./workspaceAppsTypes";
+import { t } from "../i18n";
 
 export type SidebarAppRowState = "running" | "starting" | "stopping" | "stopped";
 
@@ -319,8 +320,8 @@ export function canRemoveAppFromScope({
 }
 
 export function sidebarScopeRemoveLabel(scope: AppScope): string | null {
-  if (scope.kind === "team") return "Remove from Team";
-  if (scope.kind === "general") return "Remove from General";
+  if (scope.kind === "team") return t("Remove from Team");
+  if (scope.kind === "general") return t("Remove from General");
   return null;
 }
 

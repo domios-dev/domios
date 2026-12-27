@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { t } from "../../../i18n";
 import { openMarkdownLink } from "@codeterm/chat-ui/MarkdownLink";
 import { KebabGlyph } from "../../shared/RowMenuButton";
 import { AnchoredPopover } from "../../shared/AnchoredPopover";
@@ -169,7 +170,7 @@ function KebabTrigger({
       data-testid="plan-switcher-kebab"
       data-plan-id={plan.id}
       className="plan-switcher-kebab"
-      title={`Actions for ${plan.title}`}
+      title={t("Actions for {title}", { title: plan.title })}
       aria-haspopup="menu"
       aria-expanded={isOpen}
       onClick={onToggle}
@@ -187,8 +188,8 @@ function inflightBadge(plan: PlanSwitcherOption) {
       data-testid="plan-switcher-badge"
       data-plan-id={plan.id}
       className="plan-switcher-inflight-badge"
-      title={plan.inflightTooltip ?? `${count} in flight`}
-      aria-label={`${count} in flight`}
+      title={plan.inflightTooltip ?? t("{count} in flight", { count })}
+      aria-label={t("{count} in flight", { count })}
     >
       {count}
     </span>
@@ -351,7 +352,7 @@ function ArchivedPlansDropdown({
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
       >
-        {selectedArchivedPlan ? `Archived: ${selectedArchivedPlan.title}` : `${plans.length} archived`}
+        {selectedArchivedPlan ? t("Archived: {title}", { title: selectedArchivedPlan.title }) : t("{count} archived", { count: plans.length })}
         <span className="plan-switcher-combo-caret" aria-hidden>
           {open ? " ▴" : " ▾"}
         </span>
@@ -530,7 +531,7 @@ function OverflowSwitcher({
         aria-expanded={listboxOpen}
         onClick={() => setListboxOpen((v) => !v)}
       >
-        {selectedPlan?.title ?? "Select plan"}
+        {selectedPlan?.title ?? t("Select plan")}
         <span className="plan-switcher-combo-caret" aria-hidden>
           {listboxOpen ? " ▴" : " ▾"}
         </span>
@@ -566,8 +567,9 @@ export function PlanSwitcher({
   selectedId,
   onSelect,
   onAction,
-  label = "Plan",
+  label,
 }: PlanSwitcherProps) {
+  const resolvedLabel = label ?? t("Plan");
   // All hooks must come before any early returns.
   const activePlans = useMemo(() => plans.filter((p) => !p.archived), [plans]);
   const archivedPlans = useMemo(() => plans.filter((p) => p.archived), [plans]);
@@ -593,7 +595,7 @@ export function PlanSwitcher({
       role="group"
       aria-label="Select plan"
     >
-      <span className="plan-board-switcher-label">{label}</span>
+      <span className="plan-board-switcher-label">{resolvedLabel}</span>
       {activePlans.length <= SEGMENTED_MAX ? (
         <SegmentedSwitcher
           activePlans={activePlans}

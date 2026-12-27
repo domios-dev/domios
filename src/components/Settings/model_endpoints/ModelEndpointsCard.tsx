@@ -9,6 +9,7 @@ import { SettingsCard } from "../shared";
 import { ModelEndpointForm } from "./ModelEndpointForm";
 import { modelEndpointsApi, type ModelEndpointsApi } from "./modelEndpointsApi";
 import { endpointHost, errorLine, modelCountLabel, type ModelEndpoint } from "./modelEndpointsModel";
+import { t } from "../../../i18n";
 
 type Editing = { kind: "none" } | { kind: "add" } | { kind: "edit"; id: string };
 type RowNote = { tone: "ok" | "error"; text: string };
@@ -55,7 +56,7 @@ export function ModelEndpointsCard({
     note(id, null);
     try {
       const models = await api.test(id);
-      note(id, { tone: "ok", text: `Connected. The endpoint lists ${modelCountLabel(models.length)}.` });
+      note(id, { tone: "ok", text: t("Connected. The endpoint lists {models}.", { models: modelCountLabel(models.length) }) });
     } catch (error) {
       note(id, { tone: "error", text: errorLine(error) });
     } finally {
@@ -86,11 +87,12 @@ export function ModelEndpointsCard({
   const list = endpoints ?? [];
   const editingEndpoint = editing.kind === "edit" ? list.find((endpoint) => endpoint.id === editing.id) : undefined;
 
+  const [keyBefore, keyAfter] = t("Key {secret}").split("{secret}");
   return (
     <SettingsCard
       icon={<Waypoints size={16} />}
-      title="Custom model endpoints"
-      description={`Add any OpenAI-compatible or Anthropic endpoint; its models appear in ${harnessName}'s model picker.`}
+      title={t("Custom model endpoints")}
+      description={t("Add any OpenAI-compatible or Anthropic endpoint; its models appear in {harness}'s model picker.", { harness: harnessName })}
       headerRight={editing.kind === "none" && list.length > 0 ? (
         <Button size="compact" variant="primary" onClick={() => setEditing({ kind: "add" })}>Add endpoint</Button>
       ) : undefined}
@@ -99,7 +101,7 @@ export function ModelEndpointsCard({
         {endpoints !== null && list.length === 0 && editing.kind === "none" && (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dashed border-[var(--ct-border)] px-3.5 py-3">
             <p className="m-0 min-w-0 flex-1 text-xs text-[var(--ct-muted-fg)]">
-              No endpoints yet. Point {harnessName} at LM Studio, OpenRouter, or any server that speaks the OpenAI or Anthropic API.
+              {t("No endpoints yet. Point {harness} at LM Studio, OpenRouter, or any server that speaks the OpenAI or Anthropic API.", { harness: harnessName })}
             </p>
             <Button size="sm" variant="primary" onClick={() => setEditing({ kind: "add" })}>Add endpoint</Button>
           </div>
@@ -122,34 +124,34 @@ export function ModelEndpointsCard({
                     {confirming ? (
                       <div className="flex items-center gap-1.5">
                         <Button size="compact" variant="ghost" disabled={rowBusy} onClick={() => setConfirmRemove(null)}>Keep</Button>
-                        <Button size="compact" variant="danger" loading={rowBusy} aria-label={`Confirm remove ${endpoint.id}`} onClick={() => void remove(endpoint.id)}>
+                        <Button size="compact" variant="danger" loading={rowBusy} aria-label={t("Confirm remove {id}", { id: endpoint.id })} onClick={() => void remove(endpoint.id)}>
                           Remove
                         </Button>
                       </div>
                     ) : (
                       <div className="flex items-center gap-1.5">
-                        <Button size="compact" variant="ghost" loading={rowBusy} aria-label={`Test connection to ${endpoint.id}`} onClick={() => void test(endpoint.id)}>
+                        <Button size="compact" variant="ghost" loading={rowBusy} aria-label={t("Test connection to {id}", { id: endpoint.id })} onClick={() => void test(endpoint.id)}>
                           Test
                         </Button>
-                        <Button size="compact" variant="ghost" disabled={rowBusy || editing.kind !== "none"} aria-label={`Edit ${endpoint.id}`} onClick={() => setEditing({ kind: "edit", id: endpoint.id })}>
+                        <Button size="compact" variant="ghost" disabled={rowBusy || editing.kind !== "none"} aria-label={t("Edit {id}", { id: endpoint.id })} onClick={() => setEditing({ kind: "edit", id: endpoint.id })}>
                           Edit
                         </Button>
-                        <Button size="compact" variant="ghost" disabled={rowBusy} aria-label={`Remove ${endpoint.id}`} onClick={() => setConfirmRemove(endpoint.id)}>
+                        <Button size="compact" variant="ghost" disabled={rowBusy} aria-label={t("Remove {id}", { id: endpoint.id })} onClick={() => setConfirmRemove(endpoint.id)}>
                           Remove
                         </Button>
                       </div>
                     )}
                   </div>
                   {confirming && (
-                    <p className="m-0 text-[11px] text-[var(--ct-muted-fg)]">Removes the endpoint from {harnessName} and deletes its saved key.</p>
+                    <p className="m-0 text-[11px] text-[var(--ct-muted-fg)]">{t("Removes the endpoint from {harness} and deletes its saved key.", { harness: harnessName })}</p>
                   )}
                   {endpoint.secretName && !confirming && (
                     <p className="m-0 truncate text-[10px] text-[var(--ct-muted)]">
-                      Key <span className="ct-text-mono">{endpoint.secretName}</span>
+                      {keyBefore}<span className="ct-text-mono">{endpoint.secretName}</span>{keyAfter}
                     </p>
                   )}
                   {rowNote && (
-                    rowNote.tone === "error" ? <InlineErrorNotice error={rowNote.text} operation="testing this model endpoint" blocking />
+                    rowNote.tone === "error" ? <InlineErrorNotice error={rowNote.text} operation={t("testing this model endpoint")} blocking />
                       : <p role="status" className="m-0 text-[11px] text-[var(--ct-green)]">{rowNote.text}</p>
                   )}
                 </li>

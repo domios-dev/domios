@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { recoveryQueue, type RecoveryEntry } from "./recoveryQueue";
+import { t } from "../../../i18n";
 
 export type RecoveryMeta = Omit<RecoveryEntry, "id" | "seq">;
 
@@ -59,7 +60,7 @@ export function RecoveryDock({ fallback = false }: { fallback?: boolean }) {
   useEffect(() => element && addSlot ? addSlot(element, fallback) : undefined, [element, addSlot, fallback]);
   const active = Boolean(scope && element && scope.slot === element && scope.active);
   return (
-    <div className="ct-recovery" role={active ? "region" : undefined} aria-label={active ? "Chat status" : undefined} data-agent-id="chat-recovery" data-active={active || undefined}>
+    <div className="ct-recovery" role={active ? "region" : undefined} aria-label={active ? t("Chat status") : undefined} data-agent-id="chat-recovery" data-active={active || undefined}>
       <div className="ct-recovery__lane" ref={setElement} />
     </div>
   );

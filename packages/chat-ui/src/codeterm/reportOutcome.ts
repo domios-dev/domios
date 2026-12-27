@@ -1,4 +1,5 @@
 import type { ReportOutcomeClass } from "../../../chat-core/src/gen/ReportOutcomeClass";
+import { t } from "@codeterm/chat-core";
 
 export type { ReportOutcomeClass } from "../../../chat-core/src/gen/ReportOutcomeClass";
 
@@ -88,10 +89,10 @@ export function reportVerdict(
 export function reportOutcomeLine(outcome: ReportTaskOutcome | null): string | null {
   if (outcome?.reportOutcome === "stale_binding_conflict" || outcome?.transitionRejected) return null;
   if (outcome?.reportOutcome === "block_proposed") {
-    return "Block proposed; task status is unchanged until the Plan owner or Planner acts";
+    return t("Block proposed; task status is unchanged until the Plan owner or Planner acts");
   }
   if (outcome?.reportOutcome === "structurally_not_attachable") return null;
-  if (outcome?.reportOutcome === "delivered_unattached") return "Report delivered, not attached to a task";
+  if (outcome?.reportOutcome === "delivered_unattached") return t("Report delivered, not attached to a task");
   return null;
 }
 

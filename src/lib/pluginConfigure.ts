@@ -29,5 +29,6 @@ export async function configureWithAI(
   help: string,
   api: DaemonApiConfig = {},
 ): Promise<void> {
+  // i18n-ignore: helper tab title and description sent to daemon/agent
   await spawnAiHelper({ title: "Configure", description: `Configure ${name}`, task: buildConfigureTask(id, name, help) }, api);
 }

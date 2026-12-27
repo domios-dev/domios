@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 mod air_start;
 mod provider_visit_restart;
+mod runtime_switch_gap;
 
 #[test]
 fn chat_start_replays_registered_sse_history_without_a_plugin_store() {

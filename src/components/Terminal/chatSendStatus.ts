@@ -1,24 +1,38 @@
 import { useEffect } from "react";
 import { invoke, listen, type UnlistenFn } from "../../lib/bridge";
 import { peerEventRail } from "../../lib/peerEventRail";
+import { onRemoteTabEventSignal } from "../../lib/remoteTabEvents";
 import { parseCompositeTabId } from "../../lib/remoteTabTransport";
+import { onRemoteTransportState } from "../../lib/remoteTabTransportState";
 import {
   isRemoteMessageAttachmentRefusal,
   remoteChatFailure,
   remoteChatState,
   remoteMessageAttachmentError,
 } from "../../lib/remoteChatState";
-import { remoteChatPeer, setRemoteChatFailure } from "../../lib/remoteChatStatus";
+import { onRemotePeerOnline, remoteChatPeer, setRemoteChatFailure } from "../../lib/remoteChatStatus";
 import { beginChatSendDeletion, chatSendTabHydrationState, endChatSendDeletion, ensureChatSendTabHydrated,
   failChatSendRequest, observeChatSendDismissal, observeDeliveryStatus,
   reconcileChatSendAdmission, reconcileDeliveryStatuses, readChatSends, recordChatSendAdmissionFailure, recordRemoteChatSendFailure,
-  persistLocalChatSendDismissal, type ChatSendDismissal } from "./chatSendStore";
-import { authoredCause, describeError, parseMissingFolderFailure } from "../../lib/describeError";
+  persistLocalChatSendDismissal, tabsWithUnsettledChatSendsForPeer, type ChatSendDismissal } from "./chatSendStore";
+import { authoredCause } from "../../lib/describeError";
 import { formatPrewriteAuthRefusal, isProvenPrewriteAuthRefusal } from "./prewriteAuthRefusal";
+import {
+  formatProvenZeroWriteRefusal,
+  isProvenZeroWriteRefusal,
+  isTransientZeroWriteRefusal,
+  rawProvenZeroWriteRefusal,
+} from "./chatZeroWriteRefusal";
+export {
+  formatProvenZeroWriteRefusal,
+  isProvenZeroWriteRefusal,
+  isTransientZeroWriteRefusal,
+  rawProvenZeroWriteRefusal,
+};
 import { needsAdmissionEvidence, type AdmissionEvidence } from "./chatDeliveryModel";
 import { EVENT_STREAM_READY } from "../../lib/eventStreamReady";
 import { onResync } from "../../lib/resync";
-import { observeComposerQueue, observeComposerQueueEdit, readHostChatSendStatuses } from "./chatSendStore";
+import { nextHostReadSeq, observeComposerQueue, observeComposerQueueCancelled, observeComposerQueueEdit, readHostChatSendStatuses } from "./chatSendStore";
 import { EMPTY_QUEUE, type ComposerSendQueue, type QueuedSendAction, type QueuedSendOutcome } from "./composerQueueModel";
 
 const activeAdmissions = new Set<string>();
@@ -70,6 +84,13 @@ export function useChatSendStatusSubscription(
           || (event.type === "chat-send-status"
             && (event.data.tab_id === remote.remoteTabId || event.data.tab_id === tabId))) refresh();
       });
+      const stopTransport = onRemoteTransportState(change => {
+        if (change.ordinaryTabId === tabId && change.channel === "chat" && change.availability === "available") refresh();
+      });
+      const stopSignals = onRemoteTabEventSignal(`tab-chat-msg-${tabId}`, signal => {
+        if (signal === "resync" || signal === "ready") refresh();
+      });
+      const stopPeerOnline = onRemotePeerOnline(remote.peerId, refresh);
       // Home-owned cloud-wake transitions (for example expired_not_delivered) emit directly for the composite tab.
       void listen<ChatSendStatus>("chat-send-status", ({ payload }) => {
         if (!cancelled && payload.tab_id === tabId) void observeStatus(payload);
@@ -83,6 +104,9 @@ export function useChatSendStatusSubscription(
         cancelled = true;
         releaseLocal?.();
         stopRail();
+        stopTransport();
+        stopSignals();
+        stopPeerOnline();
         stopResync();
       };
     }
@@ -143,7 +167,14 @@ export function reconcileTrackedChatMessages(tabId: string): Promise<ChatSendSta
   return task;
 }
 
+export function reconcilePeerChatSends(peerId: string): void {
+  for (const tabId of tabsWithUnsettledChatSendsForPeer(peerId)) {
+    void reconcileTrackedChatMessages(tabId).catch(() => {});
+  }
+}
+
 async function reconcileReadyChatMessages(tabId: string): Promise<ChatSendStatus[]> {
+  const readSeq = nextHostReadSeq();
   const requested = readChatSends(tabId);
   const requestedHost = readHostChatSendStatuses(tabId);
   const statusesRead = invoke<ChatSendStatus[]>("chat_send_status", { tabId });
@@ -154,6 +185,7 @@ async function reconcileReadyChatMessages(tabId: string): Promise<ChatSendStatus
     dismissalsRead,
     queueRead,
   ]);
+  if (parseCompositeTabId(tabId)) setRemoteChatFailure(tabId);
   const statuses = Array.isArray(rawStatuses)
     ? rawStatuses.flatMap((status) => {
         const normalized = normalizeChatSendStatusTab(tabId, status);
@@ -161,8 +193,8 @@ async function reconcileReadyChatMessages(tabId: string): Promise<ChatSendStatus
       })
     : [];
   if (Array.isArray(dismissals)) for (const receipt of dismissals) if (receipt.send?.id) observeChatSendDismissal(tabId, receipt);
-  reconcileDeliveryStatuses(tabId, statuses, requested, requestedHost);
-  observeComposerQueue(tabId, Array.isArray(queue?.items) && Array.isArray(queue?.claimed) && Array.isArray(queue?.edits) ? queue : EMPTY_QUEUE);
+  reconcileDeliveryStatuses(tabId, statuses, requested, requestedHost, readSeq);
+  observeComposerQueue(tabId, Array.isArray(queue?.items) && Array.isArray(queue?.claimed) && Array.isArray(queue?.edits) ? queue : EMPTY_QUEUE, readSeq);
   const unresolved = readChatSends(tabId).filter((send) =>
     needsAdmissionEvidence(send, Boolean(send.correlationId) && ownsAdmission(tabId, send.correlationId!)));
   if (unresolved.length > 0) {
@@ -182,10 +214,21 @@ async function reconcileReadyChatMessages(tabId: string): Promise<ChatSendStatus
   return statuses;
 }
 
+export async function refreshComposerSendQueue(tabId: string): Promise<ComposerSendQueue> {
+  const readSeq = nextHostReadSeq();
+  const queue = await invoke<ComposerSendQueue>("chat_send_queue", { tabId });
+  const normalized = Array.isArray(queue?.items) && Array.isArray(queue?.claimed) && Array.isArray(queue?.edits)
+    ? queue
+    : EMPTY_QUEUE;
+  observeComposerQueue(tabId, normalized, readSeq);
+  return normalized;
+}
+
 export async function changeComposerSendQueue(tabId: string, action: QueuedSendAction): Promise<QueuedSendOutcome> {
   try {
     const outcome = await invoke<QueuedSendOutcome>("chat_send_queue_change", { tabId, action });
     if (outcome.outcome === "appended") observeComposerQueueEdit(tabId, outcome.edit);
+    else if (outcome.outcome === "cancelled" && action.action === "cancel") observeComposerQueueCancelled(tabId, action);
     return outcome;
   } finally {
     void reconcileTrackedChatMessages(tabId).catch(() => {});
@@ -239,13 +282,15 @@ export async function sendTrackedChatMessage(
     } else if (isProvenAdmissionRefusal(error)) {
       failChatSendRequest(tabId, messageId, error);
     } else if (!peer && isProvenZeroWriteRefusal(error)) {
-      failChatSendRequest(tabId, messageId, formatProvenZeroWriteRefusal(error), {
+      failChatSendRequest(tabId, messageId, rawProvenZeroWriteRefusal(error), {
         autoResendable: isTransientZeroWriteRefusal(error),
       });
     } else if (peer) {
       const state = remoteChatState(undefined, parsedFailure)!;
       recordRemoteChatSendFailure(tabId, messageId, { ...parsedFailure, raw: parsedFailure.raw.slice(0, 4096), state });
-      setRemoteChatFailure(tabId, parsedFailure);
+      if (state === "not-paired" || state === "signed-out" || state === "refused" || state === "too-old") {
+        setRemoteChatFailure(tabId, parsedFailure);
+      }
       if (!parsedFailure.neverWritten) void reconcileTrackedChatMessages(tabId).catch(() => {});
       throw error;
     } else {
@@ -269,103 +314,6 @@ function hadDaemonResponse(error: unknown): boolean {
   if (error instanceof TypeError) return false;
   const name = typeof error === "object" && error !== null ? (error as { name?: unknown }).name : undefined;
   return name !== "TimeoutError" && name !== "AbortError";
-}
-
-function refusalBodyText(error: unknown): string {
-  const object = error && typeof error === "object" ? error as { body?: unknown; message?: unknown } : null;
-  if (typeof object?.body === "string") return object.body;
-  if (error instanceof Error) return error.message;
-  return typeof error === "string" ? error : "";
-}
-
-/** Explicit `DeliveryError` / `SendRejection` codes proven to fail before any admission, queue, hold, or write. */
-const PROVEN_ZERO_WRITE_REFUSAL_CODES = new Set([
-  "tab_busy_refused",
-  "concierge_read_only",
-  "reserved_client_token",
-  "plan_limit_locked",
-  "payload_too_large",
-  "pty_unavailable",
-  "tab_not_reachable_on_peer",
-]);
-
-/** Delivery states compatible with a pre-write refusal (`DeliveryError::to_json()` uses `"pending"` or `"refused"`). */
-const ZERO_WRITE_DELIVERY_STATES = new Set(["refused", "pending"]);
-
-/** True only when the server explicitly proved zero bytes were written AND nothing was held, queued, or parked. */
-export function isProvenZeroWriteRefusal(error: unknown): boolean {
-  const raw = refusalBodyText(error);
-  if (!raw || raw.includes("admission_unknown:")) return false;
-  const start = raw.indexOf("{");
-  if (start < 0) return false;
-  try {
-    const parsed = JSON.parse(raw.slice(start)) as {
-      ok?: unknown;
-      admission?: unknown;
-      safe_to_resend?: unknown;
-      held?: unknown;
-      queued?: unknown;
-      send_id?: unknown;
-      outbox_id?: unknown;
-      delivery?: unknown;
-      status?: unknown;
-      error?: {
-        code?: unknown;
-        bytes_written?: unknown;
-        delivery_state?: unknown;
-        detail?: unknown;
-      };
-    };
-    if (parsed.ok !== false) return false;
-    if (parsed.admission === "unknown" || parsed.safe_to_resend === false) return false;
-    if (parsed.held === true || parsed.queued === true) return false;
-    if (parsed.send_id != null || parsed.outbox_id != null) return false;
-    if (parsed.delivery === "pending" || parsed.status === "queued") return false;
-    const err = parsed.error;
-    if (!err || typeof err !== "object" || err.bytes_written !== false) return false;
-    if (typeof err.code !== "string" || !PROVEN_ZERO_WRITE_REFUSAL_CODES.has(err.code)) return false;
-    if (err.delivery_state != null && (typeof err.delivery_state !== "string" || !ZERO_WRITE_DELIVERY_STATES.has(err.delivery_state))) {
-      return false;
-    }
-    if (typeof err.detail === "string" && /duplicate reservation|admission_unknown:/i.test(err.detail)) return false;
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-const TRANSIENT_ZERO_WRITE_REFUSAL_CODES = new Set([
-  "tab_busy_refused",
-  "pty_unavailable",
-]);
-
-/** True only when a proven zero-write refusal has a transient code safe for automatic resend. */
-export function isTransientZeroWriteRefusal(error: unknown): boolean {
-  if (!isProvenZeroWriteRefusal(error)) return false;
-  const raw = refusalBodyText(error);
-  if (isProvenPrewriteAuthRefusal(raw) || parseMissingFolderFailure(error)) return false;
-  if (raw.includes("runtime_rejected_before_write:") || raw.includes("expired_not_delivered:")) return false;
-  const start = raw.indexOf("{");
-  if (start < 0) return false;
-  try {
-    const parsed = JSON.parse(raw.slice(start)) as { error?: { code?: unknown } };
-    return typeof parsed.error?.code === "string" && TRANSIENT_ZERO_WRITE_REFUSAL_CODES.has(parsed.error.code);
-  } catch {
-    return false;
-  }
-}
-
-export function formatProvenZeroWriteRefusal(error: unknown): string {
-  if (parseMissingFolderFailure(error)) return "Not sent — the folder of this chat is gone.";
-  const raw = refusalBodyText(error);
-  for (const marker of ["runtime_rejected_before_write:", "runtime_preflight_before_write:", "expired_not_delivered:"]) {
-    if (raw.includes(marker)) return raw.slice(raw.indexOf(marker));
-  }
-  const described = describeError(error, { operation: "sending this message" });
-  if (described.title && !described.title.startsWith("Something went wrong")) {
-    return `Not sent — ${described.title}`;
-  }
-  return "Not sent.";
 }
 
 export function isProvenAdmissionRefusal(error: unknown): boolean {

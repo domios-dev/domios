@@ -1,4 +1,5 @@
 import type { LaneTurnChangeStats } from "./types";
+import { t } from "../../i18n";
 
 export interface TurnChangeSummary {
   files: number;
@@ -30,5 +31,5 @@ export function summarizeTurnNumstat(...numstats: Array<string | null | undefine
 export function laneTurnStatsLabel(stats: LaneTurnChangeStats): string {
   const summary = summarizeTurnNumstat(stats.numstat, stats.staged_numstat);
   const untracked = stats.untracked_file_count ?? 0;
-  return `Turn ${stats.turn}: ${summary.files} files, +${summary.additions}/−${summary.deletions}, ${untracked} untracked`;
+  return t("Turn {turn}: {files} files, +{additions}/−{deletions}, {untracked} untracked", { turn: stats.turn, files: summary.files, additions: summary.additions, deletions: summary.deletions, untracked });
 }

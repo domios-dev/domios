@@ -2,6 +2,7 @@ import { isBlueprintDocument } from "../../../lib/blueprintProjectionView";
 import type { BlueprintDocument, BlueprintIrNode } from "../../../lib/blueprintApi";
 import type { PipelineView } from "../pipelineModel";
 import type { AutomationGraph, AutomationTransition, BlueprintSnapshot } from "../types";
+import { t } from "../../../i18n";
 
 export interface StepEvidence {
   step: string;
@@ -35,11 +36,11 @@ export function transitionEvidence(document: BlueprintDocument, transition: Auto
   const decision = decisionStep(document, transition.bucket);
   const decidedBy = transition.decided_by === "pattern" ? "matched a pattern" : transition.decided_by === "adapter" ? "classified by a model" : null;
   const evidence: StepEvidence[] = [];
-  if (source) evidence.push({ step: source.id, state: "done", outcome: null, summary: "Reported new evidence", at: transition.accepted_at });
+  if (source) evidence.push({ step: source.id, state: "done", outcome: null, summary: t("Reported new evidence"), at: transition.accepted_at });
   if (decision && decision !== source) evidence.push({ step: decision.id, state: "done", outcome: transition.bucket, summary: decidedBy, at: transition.accepted_at });
   for (const handler of transition.handlers) {
     if (!document.steps.some((step) => step.id === handler.handler_id)) continue;
-    evidence.push({ step: handler.handler_id, state: handlerState(handler.status), outcome: null, summary: handler.command_result?.exit_code != null ? `exit ${handler.command_result.exit_code}` : null, at: handler.accepted_at ?? transition.accepted_at });
+    evidence.push({ step: handler.handler_id, state: handlerState(handler.status), outcome: null, summary: handler.command_result?.exit_code != null ? t("exit {exit_code}", { exit_code: handler.command_result.exit_code }) : null, at: handler.accepted_at ?? transition.accepted_at });
   }
   return evidence;
 }

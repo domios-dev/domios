@@ -8,7 +8,7 @@ impl Boundary {
         others: &[RuntimeBackgroundProcess],
     ) -> Result<Option<BackgroundTree>, RuntimeFailure> {
         let tree = self.capture_tools()?;
-        let system = process_commands(tree.nodes.iter().map(|node| node.pid));
+        let system = process_commands(tree.nodes.iter().map(|node| node.pid))?;
         let mut nodes = Vec::with_capacity(tree.nodes.len());
         let mut candidates = Vec::new();
         let mut protected = HashSet::new();

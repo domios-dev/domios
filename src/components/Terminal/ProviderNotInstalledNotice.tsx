@@ -10,6 +10,7 @@ import { ProviderPrerequisitesNotice } from "../shared/ProviderPrerequisitesNoti
 import { BrandState } from "../brand/BrandState";
 import { brandStateModel } from "../brand/brandStateModel";
 import { RecoveryNotice, type RecoveryAction } from "./recovery/RecoveryNotice";
+import { t } from "../../i18n";
 
 export function ProviderNotInstalledNotice({
   tabId,
@@ -88,15 +89,15 @@ export function ProviderNotInstalledNotice({
   };
 
   const manualMessage = manualCheck && {
-    dispatched: "The installer opened on the remote machine. Retry when it finishes.",
-    missing: "The remote machine still reports the CLI is missing.",
-    unknown: statusError ?? "The remote machine could not confirm whether the CLI is installed.",
-    installed: "The remote machine confirmed the CLI is installed.",
+    dispatched: t("The installer opened on the remote machine. Retry when it finishes."),
+    missing: t("The remote machine still reports the CLI is missing."),
+    unknown: statusError ?? t("The remote machine could not confirm whether the CLI is installed."),
+    installed: t("The remote machine confirmed the CLI is installed."),
   }[manualCheck];
-  const title = manualCheck ? `${info.displayName} installation` : `${info.displayName} isn't installed`;
+  const title = manualCheck ? t("{provider} installation", { provider: info.displayName }) : t("{provider} isn't installed", { provider: info.displayName });
   const sentence = installError
-    ? `${info.displayName} could not be installed automatically. Run the command below manually or retry.`
-    : manualMessage ?? `${info.displayName} (${info.binary}) is not installed on this machine. Install it, then retry.`;
+    ? t("{provider} could not be installed automatically. Run the command below manually or retry.", { provider: info.displayName })
+    : manualMessage ?? t("{provider} ({binary}) is not installed on this machine. Install it, then retry.", { provider: info.displayName, binary: info.binary });
 
   const body = (
     <div
@@ -105,7 +106,7 @@ export function ProviderNotInstalledNotice({
     >
       {installing && (
         <p role="status" aria-live="polite" className="m-0 text-xs text-[var(--ct-muted-fg)]">
-          Installing {info.displayName}…
+          {t("Installing {provider}…", { provider: info.displayName })}
         </p>
       )}
       {installError && (
@@ -132,7 +133,7 @@ export function ProviderNotInstalledNotice({
             data-testid="provider-install-action"
             onClick={() => { void handleInstall(); }}
           >
-            {installError || manualCheck ? "Retry install" : `Install ${info.displayName}`}
+            {installError || manualCheck ? t("Retry install") : t("Install {provider}", { provider: info.displayName })}
           </Button>
         )}
         {(onRetry || prerequisites.length > 0 || (manualCheck && manualCheck !== "installed")) && (
@@ -143,7 +144,7 @@ export function ProviderNotInstalledNotice({
             data-testid="provider-retry-action"
             onClick={() => { void handleRetry(); }}
           >
-            {manualCheck ? "Retry once installed" : "Retry"}
+            {manualCheck ? t("Retry once installed") : t("Retry")}
           </Button>
         )}
         {onClose && (
@@ -163,13 +164,13 @@ export function ProviderNotInstalledNotice({
 
   if (inline) {
     const install: RecoveryAction | undefined = installCommand && manualCheck !== "installed" && manualCheck !== "dispatched"
-      ? { label: installError || manualCheck ? "Retry install" : "Install", ariaLabel: `Install ${info.displayName}`, loading: installing, disabled: busy, testId: "provider-install-action", run: () => { void handleInstall(); } }
+      ? { label: installError || manualCheck ? t("Retry install") : t("Install"), ariaLabel: t("Install {provider}", { provider: info.displayName }), loading: installing, disabled: busy, testId: "provider-install-action", run: () => { void handleInstall(); } }
       : undefined;
     const retry: RecoveryAction | undefined = onRetry || prerequisites.length > 0 || (manualCheck && manualCheck !== "installed")
-      ? { label: "Try again", loading: retrying, disabled: busy, testId: "provider-retry-action", run: () => { void handleRetry(); } }
+      ? { label: t("Try again"), loading: retrying, disabled: busy, testId: "provider-retry-action", run: () => { void handleRetry(); } }
       : undefined;
     return <RecoveryNotice cause="runtime" severity="red" rank={4} testId="provider-not-installed-notice" busy={busy}
-      title={installing ? `Installing ${info.displayName}…` : title} detail={sentence}
+      title={installing ? t("Installing {provider}…", { provider: info.displayName }) : title} detail={sentence}
       details={[installCommand, installError, rawReason].filter(Boolean).join("\n\n")}
       primary={install ?? retry} secondary={install ? retry : undefined}
       body={prerequisites.length > 0 ? <ProviderPrerequisitesNotice prerequisites={prerequisites} /> : undefined} />;

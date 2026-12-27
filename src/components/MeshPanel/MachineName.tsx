@@ -2,6 +2,7 @@ import { Pencil } from "lucide-react";
 import { UI_BUTTON } from "../shared/design";
 import { useMachineName } from "./useMachineName";
 import { UnavailableMachineRename } from "./UnavailableMachineRename";
+import { t } from "../../i18n";
 
 export function MachineName({ name, onRename, renameUnavailable, displayName }: {
   name: string;
@@ -10,9 +11,9 @@ export function MachineName({ name, onRename, renameUnavailable, displayName }: 
   displayName?: string | null;
 }) {
   const { editing, draft, setDraft, saving, failed, begin, cancel, save } = useMachineName(displayName ?? name, onRename);
-  const renameLabel = `Rename ${name}`;
+  const renameLabel = t("Rename {name}", { name });
   return <span className="group/name flex min-w-0 flex-1 items-center gap-1" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
-    {editing ? <><input aria-label={`Name for ${name}`} value={draft} autoFocus disabled={saving} aria-busy={saving}
+    {editing ? <><input aria-label={t("Name for {name}", { name })} value={draft} autoFocus disabled={saving} aria-busy={saving}
       className="min-w-0 w-full rounded border border-[var(--ct-accent)] bg-[var(--ct-bg)] px-1 text-[var(--ct-fg)]"
       onBlur={() => void save()} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => {
         if (event.code === "Escape") { event.preventDefault(); cancel(); }

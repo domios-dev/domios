@@ -6,6 +6,7 @@ import { timelineSourceIds } from "./chatPagingModel";
 import type { MountedEnrichRange } from "./chatViewportEnrichment";
 import { clearTranscriptWindows, commitTranscriptBatch, readTranscriptWindow, useTranscriptWindow } from "./transcriptStore";
 import { useChatWindowView, useOlderRowsReveal } from "./useChatWindowView";
+import { __resetWebEventsForTest } from "../../lib/webEvents";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const MB = 1024 * 1024;
@@ -16,6 +17,7 @@ afterEach(async () => {
   await act(async () => root?.unmount());
   root = undefined;
   clearTranscriptWindows();
+  __resetWebEventsForTest();
 });
 
 /** Every page boundary falls inside a run of the same tool, so an older page always extends a shown row. */

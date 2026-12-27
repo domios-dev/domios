@@ -1,3 +1,4 @@
+import { msg, t } from "@codeterm/chat-core";
 import type { ChatBlockTone } from "./ChatBlockFrame";
 
 export type AgentRunState = "working" | "idle" | "waiting" | "starting" | "offline";
@@ -31,11 +32,11 @@ export function parseTabRef(argument: string): string | null {
 }
 
 export const AGENT_STATE_LABEL: Record<AgentRunState, string> = {
-  working: "Working",
-  idle: "Idle",
-  waiting: "Waiting for you",
-  starting: "Starting",
-  offline: "Not running",
+  working: msg("Working"),
+  idle: msg("Idle"),
+  waiting: msg("Waiting for you"),
+  starting: msg("Starting"),
+  offline: msg("Not running"),
 };
 
 export const AGENT_STATE_TONE: Record<AgentRunState, ChatBlockTone> = {
@@ -48,7 +49,7 @@ export const AGENT_STATE_TONE: Record<AgentRunState, ChatBlockTone> = {
 
 /** Identity line under the name: role, then the model when known, else the provider. */
 export function agentIdentity(agent: AgentBlockInfo): string {
-  return [agent.role, agent.model ?? agent.provider, agent.peer && `on ${agent.peer}`].filter(Boolean).join(" · ");
+  return [agent.role, agent.model ?? agent.provider, agent.peer && t("on {peer}", { peer: agent.peer })].filter(Boolean).join(" · ");
 }
 
 /** The current task when bound to one, else the provider's live status line. */

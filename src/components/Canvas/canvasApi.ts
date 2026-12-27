@@ -2,6 +2,7 @@ import { daemonFetch } from "../../lib/webApi";
 import { jsonHeaders } from "../MemoryPanel/memoryApi";
 import type { ApiConfig, ProviderDescriptor } from "../../lib/types";
 import type { CreatePlanParams } from "./plansApi";
+import { t } from "../../i18n";
 
 export interface SpawnOrchestratorOptions {
   providerId: string;
@@ -28,7 +29,7 @@ export async function spawnOrchestrator(api: ApiConfig, opts: SpawnOrchestratorO
     headers: jsonHeaders(api),
     body: JSON.stringify({
       agent: opts.providerId,
-      title: opts.title ?? "Canvas Orchestrator",
+      title: opts.title ?? t("Canvas Orchestrator"),
       role: "orchestrator",
       workspace_id: opts.workspaceId,
       activate: true,

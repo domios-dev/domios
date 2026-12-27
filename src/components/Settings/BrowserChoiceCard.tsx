@@ -15,6 +15,7 @@ import {
 import { Button } from "../shared/Button";
 import { BusyState } from "../shared/BusyState";
 import { SettingsCard } from "./shared";
+import { t } from "../../i18n";
 
 /**
  * Which browser the Browser surface runs on: Automatic (this computer's Chrome or Edge, else Domios's own copy),
@@ -37,7 +38,7 @@ export function BrowserChoiceCard({ peerId }: { peerId?: string | null }) {
     let live = true;
     const settle = (phase: BrowserInstallPhase, reason?: string | null) => {
       if (phase === "completed") { operation.current = null; setInstalling(false); void readBrowserRuntime(peerId).then((next) => { if (isRuntimeState(next)) setState(next); }).catch(() => undefined); }
-      else if (phase === "failed") { operation.current = null; setInstalling(false); setError(reason?.trim() || "The browser could not be installed."); }
+      else if (phase === "failed") { operation.current = null; setInstalling(false); setError(reason?.trim() || t("The browser could not be installed.")); }
     };
     void onBrowserInstall((event) => {
       seen.current.set(event.operation_id, event.phase);
@@ -91,15 +92,15 @@ export function BrowserChoiceCard({ peerId }: { peerId?: string | null }) {
   };
   const system = state?.detected.find((entry) => entry.kind !== "chrome_for_testing" && entry.kind !== "custom") ?? null;
   const options: Array<{ choice: BrowserChoice; title: string; hint: string; disabled?: boolean }> = state ? [
-    { choice: "auto", title: "Automatic", hint: system ? `Uses ${browserLabel(system)}` : state.bundled.installed ? "Uses the Domios browser" : "Installs the Domios browser when needed" },
-    { choice: "system", title: "This computer's browser", hint: system ? `${browserLabel(system)} · ${system.path}` : "Chrome, Edge or Chromium not found", disabled: !system },
-    { choice: "bundled", title: "Domios browser", hint: state.bundled.installed ? `Private copy · ${state.bundled.version ?? "installed"}` : "A private copy just for Domios, not installed yet" },
-    { choice: "custom", title: "Choose a path", hint: state.custom_path ?? "Any Chromium-based browser" },
+    { choice: "auto", title: t("Automatic"), hint: system ? t("Uses {browser}", { browser: browserLabel(system) }) : state.bundled.installed ? t("Uses the Domios browser") : t("Installs the Domios browser when needed") },
+    { choice: "system", title: t("This computer's browser"), hint: system ? `${browserLabel(system)} · ${system.path}` : t("Chrome, Edge or Chromium not found"), disabled: !system },
+    { choice: "bundled", title: t("Domios browser"), hint: state.bundled.installed ? t("Private copy · {version}", { version: state.bundled.version ?? t("installed") }) : t("A private copy just for Domios, not installed yet") },
+    { choice: "custom", title: t("Choose a path"), hint: state.custom_path ?? t("Any Chromium-based browser") },
   ] : [];
 
   if (unsupported) return null;
-  return <SettingsCard icon={<Globe size={16} />} title="Browser"
-    description="The browser your agents use in the Browser. Automatic picks this computer's Chrome or Edge, or Domios's own private copy.">
+  return <SettingsCard icon={<Globe size={16} />} title={t("Browser")}
+    description={t("The browser your agents use in the Browser. Automatic picks this computer's Chrome or Edge, or Domios's own private copy.")}>
     {error && <p role="alert" className="m-0 text-[12px] text-[var(--ct-red)]">{error}</p>}
     {!state && !error && <p className="m-0 text-[12px] text-[var(--ct-muted-fg)]">Checking this computer…</p>}
     {state && <div role="radiogroup" aria-label="Browser" className="flex flex-col gap-0.5">
@@ -118,7 +119,7 @@ export function BrowserChoiceCard({ peerId }: { peerId?: string | null }) {
           </button>
           {option.choice === "bundled" && canInstall && (installing
             ? <span className="flex shrink-0 items-center gap-2">
-                <BusyState inline label="Installing…" className="text-[12px] text-[var(--ct-muted-fg)]" />
+                <BusyState inline label={t("Installing…")} className="text-[12px] text-[var(--ct-muted-fg)]" />
                 <Button variant="ghost" size="compact" onClick={() => { void cancelBrowserInstall(peerId).catch(() => undefined); }}>Cancel</Button>
               </span>
             : <Button variant="outline" size="compact" className="shrink-0" onClick={install}>Install</Button>)}

@@ -1,4 +1,5 @@
 import type { MachineAccess, NeighborPermissionDraft } from "./neighborRuntimeClient";
+import { msg } from "../../i18n";
 
 export type TrustPreset = "trusted" | "acquaintance" | "collaborator" | "custom";
 type NamedPreset = Exclude<TrustPreset, "custom">;
@@ -21,10 +22,10 @@ const PRESETS: Record<NamedPreset, PresetValues> = {
 };
 
 export const TRUST_OPTIONS: { value: TrustPreset; label: string }[] = [
-  { value: "trusted", label: "Trusted friend" },
-  { value: "acquaintance", label: "Acquaintance" },
-  { value: "collaborator", label: "Project collaborator" },
-  { value: "custom", label: "Custom" },
+  { value: "trusted", label: msg("Trusted friend") },
+  { value: "acquaintance", label: msg("Acquaintance") },
+  { value: "collaborator", label: msg("Project collaborator") },
+  { value: "custom", label: msg("Custom") },
 ];
 
 /** The preset these permissions and this daily limit match exactly; anything else, including server defaults, is Custom. */

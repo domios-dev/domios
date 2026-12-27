@@ -1,5 +1,6 @@
 import type { Service } from "./types";
 import type { MeshData, PeerStatus } from "./useMeshData";
+import { t } from "../../i18n";
 
 /** A failed load with no live or cached data: any graph would be placeholders, never "0 peers". */
 export function meshDataUnavailable(data: Pick<MeshData, "error" | "loaded">): boolean {
@@ -66,8 +67,8 @@ export function webGatewayGraph(peers: PeerStatus[], localOnline = true) {
   return {
     nodes: [WEB_NODE_ID, SELF_PEER_KEY, ...peers.map((peer) => peer.instance_id)],
     edges: [
-      { machineId: SELF_PEER_KEY, online: localOnline, label: "via this machine's gateway" },
-      ...pairedPeers(peers).map((peer) => ({ machineId: peer.instance_id, online: peer.online, label: "via this machine's gateway" })),
+      { machineId: SELF_PEER_KEY, online: localOnline, label: t("via this machine's gateway") },
+      ...pairedPeers(peers).map((peer) => ({ machineId: peer.instance_id, online: peer.online, label: t("via this machine's gateway") })),
     ],
   };
 }

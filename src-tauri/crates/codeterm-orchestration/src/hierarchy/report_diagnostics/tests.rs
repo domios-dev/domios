@@ -89,3 +89,34 @@ fn refused_report_diagnostic_is_never_stored_as_attempt_report() {
     assert!(after.execution_attempts[0].report.is_none());
     assert_eq!(fixture.service.report_store.lock().count(&parent_tab_id), 0);
 }
+
+#[test]
+fn refused_report_diagnostic_falls_back_to_plan_owner_when_parent_tab_was_closed() {
+    let (mut mux, old_parent_tab_id) = MultiplexerState::new();
+    let workspace_id = mux.find_workspace_for_tab(&old_parent_tab_id).unwrap();
+    let owner_tab_id = mux.create_tab(&workspace_id).unwrap();
+    let worker_tab_id = mux.create_tab(&workspace_id).unwrap();
+    mux.set_tab_role(&worker_tab_id, AgentRole::Worker, Some(&old_parent_tab_id))
+        .unwrap();
+    mux.close_tab(&old_parent_tab_id).unwrap();
+    let fixture = ServiceFixture::new(mux);
+    let mut received = None;
+
+    let target = deliver_refused_report_diagnostic_with_fallback(
+        &fixture.service.mux,
+        &worker_tab_id,
+        Some(&owner_tab_id),
+        "Reason: provided --sha does not match HEAD",
+        |recipient, envelope, body| {
+            received = Some((recipient.to_string(), envelope, body.to_string()));
+            Ok(())
+        },
+    )
+    .unwrap();
+
+    let (recipient, envelope, body) = received.unwrap();
+    assert_eq!(target, owner_tab_id);
+    assert_eq!(recipient, owner_tab_id);
+    assert_eq!(envelope.context.as_deref(), Some("report_refused"));
+    assert!(body.contains("REFUSED REPORT DIAGNOSTIC"));
+}

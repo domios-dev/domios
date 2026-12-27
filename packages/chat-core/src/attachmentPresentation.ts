@@ -6,6 +6,7 @@ function hashed(name: string): boolean {
 
 function imageName(path: string): string {
   const name = attachmentPathName(path);
+  // i18n-ignore: synthetic filename display fallback for hashed image path
   return hashed(name) ? `Image.${name.split(".").pop() || "jpg"}` : name;
 }
 
@@ -14,6 +15,7 @@ function storedFileLabel(path: string, label: string | undefined): string | unde
   const stored = path.split(/[\\/]/).pop() ?? "";
   if (!/^[a-f\d]{32}(?:[.-]|$)/i.test(stored) || !stored.startsWith(label.split("…")[0])) return label;
   const name = attachmentPathName(path);
+  // i18n-ignore: synthetic filename display fallback for hashed pasted text file
   return /^[a-f\d]{32}\.txt$/i.test(name) ? "Pasted text.txt" : name;
 }
 

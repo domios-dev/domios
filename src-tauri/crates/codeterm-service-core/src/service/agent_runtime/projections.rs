@@ -543,40 +543,7 @@ fn rate_sample(
             })
         })
         .collect::<Vec<_>>();
-    let highest = limits
-        .iter()
-        .copied()
-        .max_by(|a, b| a.used_percent.total_cmp(&b.used_percent));
-    let longest = limits
-        .iter()
-        .copied()
-        .max_by_key(|window| window.window_minutes);
-    let shortest = limits
-        .iter()
-        .copied()
-        .min_by_key(|window| window.window_minutes);
-    let named = limits.is_empty()
-        || limits
-            .iter()
-            .any(|window| matches!(window.window.as_str(), "primary" | "secondary"));
-    let session = if named {
-        limits
-            .iter()
-            .copied()
-            .find(|window| window.window == "primary")
-    } else if highest == longest {
-        shortest
-    } else {
-        highest
-    };
-    let weekly = if named {
-        limits
-            .iter()
-            .copied()
-            .find(|window| window.window == "secondary")
-    } else {
-        longest.filter(|window| Some(*window) != session)
-    };
+    let (session, weekly) = limits::select_session_and_weekly(&limits);
     codeterm_usage::UsageSample {
         usage_details: (!scoped.is_empty()).then(|| serde_json::json!({ "limits": scoped })),
         provider: provider.into(),

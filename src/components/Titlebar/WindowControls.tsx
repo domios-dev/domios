@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { isMac } from "../../lib/keybindings";
 import { nativeBridge } from "../../lib/nativeBridge";
+import { t } from "../../i18n";
 
 export type WindowPlatform = "windows" | "macos" | "linux";
 export type WindowControlsVariant = "titlebar" | "detached";
@@ -176,7 +177,7 @@ export function MacTrafficLights({
 }: PlatformWindowControlsProps) {
   const [hover, setHover] = useState(false);
   const dim = !focused && !hover;
-  const resolvedCloseLabel = closeLabel ?? "Close window";
+  const resolvedCloseLabel = closeLabel ?? t("Close window");
 
   return (
     <div
@@ -274,8 +275,8 @@ export function WindowsControls({
   onMinimize,
   onToggleMaximize,
 }: PlatformWindowControlsProps) {
-  const maximizeLabel = maximized ? "Restore" : "Maximize";
-  const resolvedCloseLabel = closeLabel ?? "Close window";
+  const maximizeLabel = maximized ? t("Restore") : t("Maximize");
+  const resolvedCloseLabel = closeLabel ?? t("Close window");
 
   // The window's own controls stay usable on the first-run screen.
   return (

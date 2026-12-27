@@ -28,11 +28,13 @@ import {
   canAdoptTranscriptAuthority,
   chatStartBatchKind,
   hasHeldSnapshotBinding,
+  hasMaterializedArchivedRows,
   knownWindowForAuthority,
   attachmentActivity,
   attachmentStateForSnapshot,
   needsTranscriptAttachment,
   rememberedKnownWindow,
+  transcriptAuthorityMatches,
   type TranscriptAuthority,
   type ChatAttachmentState,
   type ChatBackfillResult,
@@ -50,6 +52,7 @@ import {
   type ChatSessionDiagnosticSink,
 } from "./chatSessionDiagnostics";
 import {
+  carryPendingArchivedWindow,
   commitTranscriptBatch,
   commitTranscriptReplay,
   forgetTranscriptWindowCursor,
@@ -58,6 +61,7 @@ import {
   retainedTranscriptMemo,
   rememberTranscriptWindow,
   markTranscriptSnapshotReady,
+  reconcileArchivedWindow,
   reconcileTranscriptWindow,
   resetTranscriptWindow,
   resolveTranscriptAppends,
@@ -75,6 +79,7 @@ import { clearPersistedChatScrollState } from "./chatViewport";
 import { adoptChatStartTiming, beginChatStartTiming, chatStartTimingEdge } from "./chatStartTiming";
 import { isOpenInteractiveRow } from "./chatBodyVisibility";
 import { useChatWindowView } from "./useChatWindowView";
+import { useProviderSwitchHold, type SwitchHandoffState } from "./useProviderSwitchHold";
 import type { MountedEnrichRange } from "./chatViewportEnrichment";
 import { useChatActivationReconcile } from "./useChatActivationReconcile";
 import { remoteChatPeer, setRemoteChatFailure } from "../../lib/remoteChatStatus";
@@ -180,6 +185,7 @@ export function useChatSession({
   showLiveTools = false,
   activityKind,
   mountedRangeKeysRef,
+  switchHandoff,
 }: {
   tabId: string;
   cwd?: string | null;
@@ -207,12 +213,14 @@ export function useChatSession({
   /** The tab's agent activity; a turn ending re-reads held system sends once. */
   activityKind?: TabActivity["kind"];
   mountedRangeKeysRef?: MutableRefObject<MountedEnrichRange | null>;
+  switchHandoff?: SwitchHandoffState | null;
 }) {
   const activatedRef = useRef(false);
   if (active) activatedRef.current = true;
   const retainWindow = active || (retainAttachment && activatedRef.current);
   const attachmentActive = retainWindow && !pauseAttachment;
   const windowKey = transcriptWindowKey(tabId, agentSessionId);
+  carryPendingArchivedWindow(tabId, agentSessionId, sessionBindingNonce);
   const { transcript, anchorKey, snapshotBinding } = useTranscriptWindow(windowKey, live, retainWindow);
   const hasHeldWindow = (key: string, nonce: string | null | undefined) =>
     hasHeldSnapshotBinding(readTranscriptWindow(key).snapshotBinding, key, nonce);
@@ -290,6 +298,7 @@ export function useChatSession({
 
   const attachment = useChatAttachment(tabId, observeSubscription);
   const interruptedStartRecoveryRef = useRef(false);
+  const pendingReconcileAttachRef = useRef(false);
   const liveEventFailedRecoveryRef = useRef(false);
   const abortedListenerRecoveryRef = useRef(false);
   const listenerStartingRef = useRef(false);
@@ -396,14 +405,15 @@ export function useChatSession({
 
   const markAttached = useCallback(() => {
     interruptedStartRecoveryRef.current = false;
+    pendingReconcileAttachRef.current = false;
     liveEventFailedRecoveryRef.current = false;
     markTranscriptSnapshotReady(windowKeyRef.current, sessionBindingNonceRef.current);
     adoptChatStartTiming(tabId);
+    attachmentStateRef.current = "attached";
     if (parseCompositeTabId(tabId)) {
       setRemoteChatFailure(tabId);
       publishRemoteTransportState(tabId, "chat", "available");
     }
-    attachmentStateRef.current = "attached";
     setAttachmentState("attached");
     setError(null);
     setTranscriptUnavailable(null);
@@ -674,9 +684,13 @@ export function useChatSession({
     loadHistoryPage,
   });
   const { committedRows } = view;
+  const switchHold = useProviderSwitchHold({ tabId, agentSessionId, windowKey, sessionBindingNonce, switchHandoff,
+    resetToken: historyRevision, committedRows, allMessages: view.allMessages, enrichedMessages: view.enrichedMessages,
+    snapshotReady, windowAuthority: transcript.authority, attachmentState });
 
   useEffect(() => {
     if (!attachmentActive) {
+      pendingReconcileAttachRef.current = false;
       pendingLiveEventsRef.current = [];
       pendingLiveOverflowRef.current = null;
       adoptedBindingsRef.current.clear();
@@ -702,9 +716,9 @@ export function useChatSession({
       }
     }) : undefined;
     const stopPeerRail = remote ? peerEventRail.observe(remote.peerId, event => {
-      if (event.type === "reconcile" && attachmentStateRef.current === "failed") {
-        requestRecoveryAttach(false, "stream_reconnected");
-      }
+      if (event.type !== "reconcile") return;
+      if (attachmentStateRef.current === "failed") requestRecoveryAttach(false, "stream_reconnected");
+      else if (attachmentStateRef.current === "attaching") pendingReconcileAttachRef.current = true;
     }) : undefined;
     const listenerStartedAt = performance.now();
     listenerStartingRef.current = true;
@@ -821,6 +835,7 @@ export function useChatSession({
     return () => {
       cancelled = true;
       listenerStartingRef.current = false;
+      pendingReconcileAttachRef.current = false;
       stopRemoteSignals?.();
       stopRemoteTransport?.();
       stopPeerRail?.();
@@ -854,7 +869,7 @@ export function useChatSession({
   ]);
 
   useEffect(() => {
-    if (!needsTranscriptAttachment(
+    if (switchHold.deferAttach || !needsTranscriptAttachment(
       requestedAuthorityRef.current, agentSessionId, sessionBindingNonce, attachmentActive, listenerReady,
     )) return;
     const adopted = adoptedAuthorityRef.current;
@@ -863,7 +878,7 @@ export function useChatSession({
       attachmentRef.current.adopt(null);
     }
     requestAttach("authority_changed");
-  }, [attachmentActive, agentSessionId, listenerReady, requestAttach, sessionBindingNonce]);
+  }, [attachmentActive, agentSessionId, listenerReady, requestAttach, sessionBindingNonce, switchHold.deferAttach]);
 
   useEffect(() => {
     if (!attachmentActive || !listenerReady) return;
@@ -923,6 +938,11 @@ export function useChatSession({
             tailSignature: tailSignatureOf(res.messages ?? []),
           });
           if (requestedSessionId == null && !allowUnboundAuthorityRef.current) {
+            if (tabAuthorityUnchanged && res.pending === true && chatStartBatchKind(res.kind) === "snapshot"
+              && transcriptAuthorityMatches(res, requestedSessionId, requestedSessionBindingNonce)
+              && hasMaterializedArchivedRows(res.archived_messages)) {
+              reconcileArchivedWindow(windowKeyRef.current, { sourceSessionId: res.source_session_id, sessionBindingNonce: res.session_binding_nonce }, res.archived_messages);
+            }
             owner.adopt(null);
             attachmentStateRef.current = "awaiting_session";
             setAttachmentState("awaiting_session");
@@ -975,6 +995,9 @@ export function useChatSession({
           // The store has no transcript yet; the first live event completes the
           // attach. Nothing here waits on elapsed time.
           if (res.source_missing === true) setTranscriptUnavailable("no_transcript_source");
+          if (chatStartBatchKind(res.kind) === "snapshot" && hasMaterializedArchivedRows(res.archived_messages)) {
+            reconcileArchivedWindow(windowKeyRef.current, { sourceSessionId: res.source_session_id, sessionBindingNonce: res.session_binding_nonce }, res.archived_messages);
+          }
           snapshotOnNextLiveEventRef.current = true;
           const pending = pendingLiveEventsRef.current.splice(0).filter((event) =>
             event.tab_id === tabId && canAdoptTranscriptAuthority(event, res.source_session_id, res.session_binding_nonce, allowUnboundAuthorityRef.current),
@@ -1007,16 +1030,7 @@ export function useChatSession({
           },
           );
           if (batchKind === "snapshot" && (res.archived_messages?.length ?? 0) > 0) {
-            reconcileTranscriptWindow(windowKeyRef.current, {
-              kind: "snapshot",
-              authority: {
-                sourceSessionId: res.source_session_id,
-                sessionBindingNonce: res.session_binding_nonce,
-              },
-              range: null,
-              placement: "oldest",
-              rows: res.archived_messages!,
-            });
+            reconcileArchivedWindow(windowKeyRef.current, { sourceSessionId: res.source_session_id, sessionBindingNonce: res.session_binding_nonce }, res.archived_messages);
           }
           rememberCursor(res, snapshotOutcome);
           recover ||= needsRecovery(snapshotOutcome);
@@ -1033,26 +1047,18 @@ export function useChatSession({
         if (recover) requestRecoveryAttach(true, "pending_recover_gap");
       } catch (e) {
         if (cancelled || !owner.isCurrent(generationAtRequest)) return;
-        if (isInterruptedChatRead(e)) {
-          if (!interruptedStartRecoveryRef.current) {
-            interruptedStartRecoveryRef.current = true;
-            attachmentStateRef.current = "idle";
-            requestedAuthorityRef.current = null;
-            setAttachmentState("idle");
-            setError(null);
-            setLoading(false);
-            requestAttach("read_interrupted");
-            return;
-          }
-          interruptedStartRecoveryRef.current = false;
-          failedStartRef.current = requestedSubscriptionId;
-          const msg = e instanceof Error ? e.message : String(e);
-          attachmentStateRef.current = "failed";
-          setAttachmentState("failed");
-          setError(msg);
-          setLoading(false);
-          if (parseCompositeTabId(tabId)) setRemoteChatFailure(tabId, remoteChatFailure(e));
-          else onErrorRef.current?.(msg);
+        if (isInterruptedChatRead(e) && !interruptedStartRecoveryRef.current) {
+          interruptedStartRecoveryRef.current = true;
+          pendingReconcileAttachRef.current = false;
+          requestedAuthorityRef.current = null;
+          requestAttach("read_interrupted");
+          return;
+        }
+        interruptedStartRecoveryRef.current = false;
+        if (pendingReconcileAttachRef.current) {
+          pendingReconcileAttachRef.current = false;
+          requestedAuthorityRef.current = null;
+          requestAttach("stream_reconnected");
           return;
         }
         failedStartRef.current = requestedSubscriptionId;
@@ -1068,6 +1074,7 @@ export function useChatSession({
     return () => {
       cancelled = true;
       listenerStartingRef.current = false;
+      pendingReconcileAttachRef.current = false;
       controller.abort();
     };
   }, [
@@ -1153,9 +1160,11 @@ export function useChatSession({
     retry,
     setError,
     committedRows,
-    allMessages: view.allMessages,
+    allMessages: switchHold.allMessages,
     documentAttachmentNames: view.documentAttachmentNames,
-    enrichedMessages: view.enrichedMessages,
+    enrichedMessages: switchHold.enrichedMessages,
+    holdingSwitchWindow: switchHold.holdingSwitchWindow,
+    displaySessionKey: switchHold.displaySessionKey,
     hiddenMessageCount: view.hiddenMessageCount,
     hasHiddenOlder: view.hasHiddenOlder,
     evictedOlder: view.evictedOlder,

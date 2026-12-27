@@ -1,4 +1,5 @@
 import { useCallback, useId, useMemo, useRef, useState, type CSSProperties } from "react";
+import { t } from "@codeterm/chat-core";
 import {
   AppWindow,
   AudioLines,
@@ -107,8 +108,8 @@ function AreaScreenshotThumbnail({
       <button
         type="button"
         data-testid="app-area-question-screenshot"
-        aria-label={`Open area screenshot for ${appTitle}`}
-        title={src ? "Click to view full size" : `${name} (not available)`}
+        aria-label={t("Open area screenshot for {appTitle}", { appTitle })}
+        title={src ? t("Click to view full size") : t("{name} (not available)", { name })}
         disabled={!src}
         onClick={() => {
           if (src) setOpen({ name, src, path: path || undefined });
@@ -301,7 +302,7 @@ export function AppAreaQuestionCard({ message, origin, fontScale }: AppAreaQuest
                         ))}
                         {model.elementsTruncated > 0 && (
                           <li style={{ color: "var(--ct-muted-fg)" }}>
-                            … and {model.elementsTruncated} more
+                            {t("… and {count} more", { count: model.elementsTruncated })}
                           </li>
                         )}
                       </ul>

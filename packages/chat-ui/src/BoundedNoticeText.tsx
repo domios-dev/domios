@@ -1,5 +1,6 @@
 import { useState, type CSSProperties } from "react";
 import { Check, Copy } from "lucide-react";
+import { t } from "@codeterm/chat-core";
 import { boundedNotice } from "./boundedNotice";
 import { writeClipboardFlavours } from "./capsuleClipboard";
 
@@ -28,7 +29,7 @@ export function BoundedNoticeText({ text, className = "", summaryClassName, summ
           onBlur={() => setCopied(false)}
         >
           {copied ? <Check size={12} aria-hidden /> : <Copy size={12} aria-hidden />}
-          <span>{copied ? "Copied" : "Copy details"}</span>
+          <span>{copied ? t("Copied") : t("Copy details")}</span>
         </button>
       )}
     </div>

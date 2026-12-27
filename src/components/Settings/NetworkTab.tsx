@@ -1,4 +1,5 @@
 import { InlineErrorNotice } from "../shared/ErrorNotice";
+import { t } from "../../i18n";
 import { useEffect, useState } from "react";
 import { invoke } from "../../lib/bridge";
 import { currentToken, relayTarget } from "../../lib/webApi";
@@ -18,9 +19,9 @@ export function NetworkTab() {
     <div className="space-y-5">
       <RestApiListenerStatus />
       <WebAccessSection />
-      <Collapsible title="API Endpoints Reference">
+      <Collapsible title={t("API Endpoints Reference")}>
         <div className="space-y-3">
-          <EndpointGroup title="Workspaces" endpoints={[
+          <EndpointGroup title={t("Workspaces")} endpoints={[
             ["GET", "/api/workspaces", "List all"],
             ["POST", "/api/workspaces", "Create {name}"],
             ["POST", "/api/workspaces/:id/focus", "Switch"],
@@ -29,7 +30,7 @@ export function NetworkTab() {
             ["POST", "/api/workspaces/:id/tabs", "Create tab"],
             ["POST", "/api/workspaces/:id/tabs/:tid/move", "Move tab"],
           ]} />
-          <EndpointGroup title="Tabs" endpoints={[
+          <EndpointGroup title={t("Tabs")} endpoints={[
             ["GET", "/api/tabs", "List all"],
             ["POST", "/api/tabs/:id/focus", "Focus"],
             ["POST", "/api/tabs/:id/close", "Close"],
@@ -40,7 +41,7 @@ export function NetworkTab() {
             ["GET", "/api/tabs/:id/output", "Get output {?offset=N}"],
             ["GET", "/api/tabs/:id/output/stream", "SSE real-time stream"],
           ]} />
-          <EndpointGroup title="Integration" endpoints={[
+          <EndpointGroup title={t("Integration")} endpoints={[
             ["POST", "/api/notifications", "Create {title, body, level}"],
             ["GET", "/api/network", "Connection info + IPs"],
             ["GET", "/api/serve-file", "Serve local file {?path=}"],
@@ -76,8 +77,8 @@ function RestApiListenerStatus() {
 
   if (!status || status.phase === "listening") return null;
   return (
-    <InlineErrorNotice error={status.message} operation="starting the REST API listener" blocking
-      actions={[{ label: restarting ? "Restarting…" : "Restart REST API", disabled: restarting, onClick: () => { void restart(); } }]} />
+    <InlineErrorNotice error={status.message} operation={t("starting the REST API listener")} blocking
+      actions={[{ label: restarting ? t("Restarting…") : t("Restart REST API"), disabled: restarting, onClick: () => { void restart(); } }]} />
   );
 }
 
@@ -137,7 +138,7 @@ function WebAccessSection() {
       setConfirming(false);
       if (res.ok) {
         setResultMsg(
-          res.warning ?? `Web Access enabled${res.https_url ? ` — ${res.https_url}/` : ""}`,
+          res.warning ?? (res.https_url ? t("Web Access enabled — {url}/", { url: res.https_url }) : t("Web Access enabled")),
         );
       } else {
         setResultError(res.code);
@@ -156,7 +157,7 @@ function WebAccessSection() {
     setResultError(null);
     try {
       const res = await invoke<ServeResult>("disable_web_access", {});
-      if (res.ok) setResultMsg("Web Access disabled.");
+      if (res.ok) setResultMsg(t("Web Access disabled."));
       else setResultError(res.code);
       await refresh(port);
     } catch (e) {
@@ -205,7 +206,7 @@ function WebAccessSection() {
           className="text-xs text-[var(--ct-muted)] leading-snug flex items-center justify-between gap-2"
         >
           <span className="text-[var(--ct-green)]">
-            Web Access is active{serveStatus?.https_url ? ` — ${serveStatus.https_url}/` : ""}.
+            {serveStatus?.https_url ? t("Web Access is active — {url}/.", { url: serveStatus.https_url }) : t("Web Access is active.")}
           </span>
           <button
             onClick={() => void runDisable()}
@@ -216,7 +217,7 @@ function WebAccessSection() {
           </button>
         </div>
       )}
-      {resultError != null && <div data-testid="web-access-result"><InlineErrorNotice error={resultError} operation="updating web access" blocking /></div>}
+      {resultError != null && <div data-testid="web-access-result"><InlineErrorNotice error={resultError} operation={t("updating web access")} blocking /></div>}
       {resultMsg && (
         <p data-testid="web-access-result" className="text-xs text-[var(--ct-muted)] leading-snug">
           {resultMsg}
@@ -227,13 +228,13 @@ function WebAccessSection() {
           data-testid="web-access-token"
           className="flex-1 text-xs font-mono px-2 py-1.5 rounded bg-[var(--ct-bg)] border border-[var(--ct-border)] truncate"
         >
-          {token ? (show ? token : "•".repeat(Math.min(token.length, 32))) : "no API token configured"}
+          {token ? (show ? token : "•".repeat(Math.min(token.length, 32))) : t("no API token configured")}
         </code>
         <button
           onClick={() => setShow((v) => !v)}
           className="text-xs px-2 py-1.5 rounded border border-[var(--ct-border)] text-[var(--ct-muted-fg)] hover:text-[var(--ct-fg)]"
         >
-          {show ? "Hide" : "Show"}
+          {show ? t("Hide") : t("Show")}
         </button>
         <button
           onClick={() => {
@@ -246,7 +247,7 @@ function WebAccessSection() {
           disabled={!token}
           className="text-xs px-2 py-1.5 rounded border border-[var(--ct-border)] text-[var(--ct-muted-fg)] hover:text-[var(--ct-fg)] disabled:opacity-40"
         >
-          {copied ? "Copied ✓" : "Copy"}
+          {copied ? t("Copied ✓") : t("Copy")}
         </button>
       </div>
     </div>
@@ -288,8 +289,7 @@ function WebAccessSetup({
   if (plan.state === "port-collision") {
     return (
       <p data-testid="web-access-port-collision" className="text-xs text-[var(--ct-yellow)] leading-snug">
-        Can't auto-enable: the public HTTPS port ({plan.httpsPort}) would collide
-        with a Domios API port. Configure Tailscale Serve manually.
+        {t("Can't auto-enable: the public HTTPS port ({port}) would collide with a Domios API port. Configure Tailscale Serve manually.", { port: plan.httpsPort })}
       </p>
     );
   }
@@ -325,7 +325,7 @@ function WebAccessSetup({
       </pre>
       {plan.resultUrl && (
         <p className="text-xs text-[var(--ct-muted)] leading-snug">
-          Result: <span className="font-mono">{plan.resultUrl}</span>
+          {t("Result:")} <span className="font-mono">{plan.resultUrl}</span>
         </p>
       )}
       <div className="flex items-center gap-2">
@@ -335,7 +335,7 @@ function WebAccessSetup({
           disabled={busy}
           className="text-xs px-2.5 py-1.5 rounded border border-[var(--ct-accent)] text-[var(--ct-accent)] hover:bg-[var(--ct-hover)] disabled:opacity-40"
         >
-          {busy ? "Enabling…" : "Confirm & Enable"}
+          {busy ? t("Enabling…") : t("Confirm & Enable")}
         </button>
         <button
           onClick={onCancel}

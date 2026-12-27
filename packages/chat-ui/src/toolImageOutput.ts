@@ -1,3 +1,5 @@
+import { t, tp } from "@codeterm/chat-core";
+
 export interface ExtractedToolImage {
   mimeType: string;
   dataUrl: string;
@@ -94,13 +96,16 @@ export function toolResultPreviewLine(text: string): string {
   const { images, remainder } = parseToolOutputImages(text);
   if (images.length > 0) {
     const ext = images[0].mimeType.replace("image/", "").toUpperCase();
+    const imageSummary = images.length === 1
+      ? t("Image ({ext})", { ext })
+      : tp("{count} image", "{count} images", images.length);
     if (!remainder) {
-      return images.length === 1 ? `Image (${ext})` : `${images.length} images`;
+      return imageSummary;
     }
     const lines = remainder.split("\n").map((line) => line.trim()).filter(Boolean);
     const tail = lines[lines.length - 1];
     if (tail) return tail;
-    return images.length === 1 ? `Image (${ext})` : `${images.length} images`;
+    return imageSummary;
   }
   const lines = text
     .split("\n")

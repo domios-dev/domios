@@ -20,6 +20,7 @@ import { FormRow } from "../shared/FormRow";
 import { LiquidToggle } from "../shared/LiquidToggle";
 import { NumericInput } from "../shared/NumericInput";
 import { mapQueryResultToVariantId, SchemaActionBar, segmentActionRuns } from "./SchemaActions";
+import { t } from "../../i18n";
 
 import type {
   AppConfig,
@@ -380,7 +381,7 @@ function ObjectArrayField({
   value: Record<string, unknown>[];
   onChange: (next: Record<string, unknown>[]) => void;
 }) {
-  const itemLabel = field.item_label ?? "Entry";
+  const itemLabel = field.item_label ?? t("Entry");
   const addNoun = itemLabel.toLowerCase();
   const compactPairFields = isCompactPairArray(field.item.fields) ? field.item.fields : null;
   const add = () => onChange([...value, createDefaultObject(field.item.fields)]);
@@ -405,7 +406,7 @@ function ObjectArrayField({
         >
           <div className="text-xs font-medium text-[var(--ct-fg)]">No entries yet</div>
           <p className="m-0 mt-0.5 text-[11px] text-[var(--ct-muted-fg)]">
-            Add a {addNoun} below to start building this list.
+            {t("Add a {item} below to start building this list.", { item: addNoun })}
           </p>
         </div>
       ) : compactPairFields ? (
@@ -450,8 +451,8 @@ function ObjectArrayField({
                 type="button"
                 data-testid="settings-schema-array-remove"
                 data-settings-field={`${field.key}.${index}`}
-                aria-label={`Remove ${addNoun} ${index + 1}`}
-                title={`Remove ${addNoun}`}
+                aria-label={t("Remove {item} {index}", { item: addNoun, index: index + 1 })}
+                title={t("Remove {item}", { item: addNoun })}
                 onClick={() => remove(index)}
                 className="!h-7 !min-h-7 !w-7 !px-0 text-[var(--ct-muted)] hover:text-[var(--ct-red)]"
               >
@@ -478,12 +479,12 @@ function ObjectArrayField({
                   type="button"
                   data-testid="settings-schema-array-remove"
                   data-settings-field={`${field.key}.${index}`}
-                  aria-label={`Remove ${arrayRowTitle(item, itemLabel, index)}`}
+                  aria-label={t("Remove {title}", { title: arrayRowTitle(item, itemLabel, index) })}
                   onClick={() => remove(index)}
                   className="inline-flex items-center gap-1 text-[11px] text-[var(--ct-muted-fg)] hover:text-[var(--ct-red)]"
                 >
                   <X size={12} aria-hidden="true" />
-                  Remove
+                  <span>Remove</span>
                 </Button>
               </div>
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -518,7 +519,7 @@ function ObjectArrayField({
           className="inline-flex items-center gap-1.5 text-xs text-[var(--ct-muted-fg)] hover:text-[var(--ct-fg)]"
         >
           <Plus size={13} aria-hidden="true" />
-          Add {addNoun}
+          <span>{t("Add {item}", { item: addNoun })}</span>
         </Button>
       </div>
     </div>
@@ -709,13 +710,13 @@ function JsonObjectInput({
           try {
             const parsed = JSON.parse(nextDraft) as unknown;
             if (!isRecord(parsed)) {
-              setError("JSON must be an object");
+              setError(t("JSON must be an object"));
               return;
             }
             setError(null);
             onChange(parsed);
           } catch {
-            setError("Invalid JSON");
+            setError(t("Invalid JSON"));
           }
         }}
         className="ct-input ct-input--mono w-full resize-y py-1.5"

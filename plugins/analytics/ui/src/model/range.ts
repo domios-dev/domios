@@ -1,13 +1,14 @@
 import type { AnalyticsBucket } from "@codeterm/plugin-sdk";
+import { msg, t } from "@codeterm/chat-core";
 import { formatDay } from "./format";
 
 export type RangePreset = "today" | "7d" | "30d" | "90d";
 
 export const RANGE_OPTIONS: Array<{ value: RangePreset; label: string }> = [
-  { value: "today", label: "Today" },
-  { value: "7d", label: "7 days" },
-  { value: "30d", label: "30 days" },
-  { value: "90d", label: "90 days" },
+  { value: "today", label: msg("Today") },
+  { value: "7d", label: msg("7 days") },
+  { value: "30d", label: msg("30 days") },
+  { value: "90d", label: msg("90 days") },
 ];
 
 const RANGE_DAYS: Record<RangePreset, number> = { today: 1, "7d": 7, "30d": 30, "90d": 90 };
@@ -46,6 +47,6 @@ export function localTimeZone(): string {
 
 export function rangeCaption(range: { from: string; to: string }): string {
   const from = formatDay(parseLocalDay(range.from).getTime());
-  if (range.from === range.to) return `${from} · local day`;
-  return `${from} – ${formatDay(parseLocalDay(range.to).getTime())} · local days`;
+  if (range.from === range.to) return t("{from} · local day", { from });
+  return t("{from} – {to} · local days", { from, to: formatDay(parseLocalDay(range.to).getTime()) });
 }

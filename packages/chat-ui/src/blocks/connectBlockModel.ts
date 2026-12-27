@@ -1,3 +1,4 @@
+import { t } from "@codeterm/chat-core";
 import type { ChatBlockStatus } from "./ChatBlockFrame";
 
 export type BridgePhase = "connected" | "connecting" | "failing" | "disconnected";
@@ -39,13 +40,13 @@ export function parseBridgeId(argument: string): string | null {
 export function connectStatus(phase: BridgePhase): ChatBlockStatus {
   switch (phase) {
     case "connected":
-      return { label: "Connected", tone: "ok" };
+      return { label: t("Connected"), tone: "ok" };
     case "connecting":
-      return { label: "Connecting", tone: "accent" };
+      return { label: t("Connecting"), tone: "accent" };
     case "failing":
-      return { label: "Not responding", tone: "warn" };
+      return { label: t("Not responding"), tone: "warn" };
     case "disconnected":
-      return { label: "Not connected", tone: "muted" };
+      return { label: t("Not connected"), tone: "muted" };
   }
 }
 
@@ -56,16 +57,18 @@ export function needsTokenEntry(bridge: BridgeConnectInfo, replacing: boolean): 
 
 /** The in-place result line after Connect, judged against the state the host reports afterwards. */
 export function connectResult(after: ConnectBlockState): string {
-  if (after.kind !== "ready") return "Connect finished, but the bridge state is unknown. Open Messengers settings to check.";
+  if (after.kind !== "ready") return t("Connect finished, but the bridge state is unknown. Open Messengers settings to check.");
   const { bridge } = after;
   switch (bridge.phase) {
     case "connected":
-      return bridge.identity ? `Connected as ${bridge.identity}.` : "Connected.";
+      return bridge.identity ? t("Connected as {identity}.", { identity: bridge.identity }) : t("Connected.");
     case "connecting":
-      return `Started. Waiting for ${bridge.name} to answer.`;
+      return t("Started. Waiting for {name} to answer.", { name: bridge.name });
     case "failing":
-      return `Started, but ${bridge.name} is not answering${bridge.error ? `: ${bridge.error}` : "."}`;
+      return bridge.error
+        ? t("Started, but {name} is not answering: {error}", { name: bridge.name, error: bridge.error })
+        : t("Started, but {name} is not answering.", { name: bridge.name });
     case "disconnected":
-      return `${bridge.name} did not start. Check the token and try again.`;
+      return t("{name} did not start. Check the token and try again.", { name: bridge.name });
   }
 }

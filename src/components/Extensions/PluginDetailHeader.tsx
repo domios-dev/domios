@@ -12,6 +12,7 @@ import { ConfigureWithAiButton } from "./ConfigureWithAiButton";
 import { PluginActivityInline } from "./PluginActivityInline";
 import { resolvePluginActivityDisplay, type PluginActivityDisplayMap } from "../../lib/usePluginActivity";
 import type { PluginActivity } from "../../lib/types";
+import { t } from "../../i18n";
 
 export type HeaderActionKind = "install" | "update" | "remove";
 export type HeaderActionOptions = { removeData?: boolean };
@@ -44,7 +45,7 @@ export function PluginDetailHeader({
   const lifecycle = lifecycleKind ? { ...action, kind: lifecycleKind } : null;
   const overflowItems: DropdownMenuItem[] = removable
     ? [{
-        label: "Uninstall…",
+        label: t("Uninstall…"),
         icon: <Trash2 size={13} aria-hidden="true" />,
         danger: true,
         disabled: anyBusy,
@@ -111,7 +112,7 @@ export function PluginDetailHeader({
           {removable && (
             <DropdownMenu
               items={overflowItems}
-              menuLabel={`${entry.displayName} actions`}
+              menuLabel={t("{name} actions", { name: entry.displayName })}
               menuTestId="extensions-plugin-actions-menu"
               onOpenChange={setMenuOpen}
               trigger={
@@ -119,7 +120,7 @@ export function PluginDetailHeader({
                   variant="icon"
                   data-testid="extensions-plugin-actions"
                   data-plugin-id={entry.id}
-                  aria-label={`More actions for ${entry.displayName}`}
+                  aria-label={t("More actions for {title}", { title: entry.displayName })}
                   aria-haspopup="menu"
                   aria-expanded={menuOpen}
                   title="More actions"
@@ -178,7 +179,7 @@ function UninstallConfirm({
       className="mb-4 rounded-[10px] border border-[color-mix(in_srgb,var(--ct-red)_36%,transparent)] bg-[color-mix(in_srgb,var(--ct-red)_8%,transparent)] p-3"
     >
       <div id={titleId} className="mb-2 text-[12.5px] font-semibold text-[var(--ct-fg)]">
-        Uninstall {entry.displayName}?
+        {t("Uninstall {name}?", { name: entry.displayName })}
       </div>
       <label className="mb-3 flex items-center gap-2 text-xs text-[var(--ct-fg)]">
         <input
@@ -219,13 +220,13 @@ export function pluginMetadata(entry: CatalogEntry): string {
   if (entry.version) {
     parts.push(entry.updateAvailable && entry.remoteVersion ? `v${entry.version} → v${entry.remoteVersion}` : `v${entry.version}`);
   }
-  if (entry.dev) parts.push("workspace source");
+  if (entry.dev) parts.push(t("workspace source"));
   else if (entry.channel) parts.push(channelLabel(entry.channel));
   return parts.join(" · ");
 }
 
 function channelLabel(channel: string): string {
-  if (channel === "codeterm-core") return "Core";
-  if (channel === "codeterm-plugins") return "Domios Plugins";
+  if (channel === "codeterm-core") return t("Core");
+  if (channel === "codeterm-plugins") return t("Domios Plugins");
   return channel;
 }

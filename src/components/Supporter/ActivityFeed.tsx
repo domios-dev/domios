@@ -1,6 +1,7 @@
 import { Skeleton, SkeletonBlock } from "../shared/Skeleton";
 import type { ApiConfig } from "../../lib/types";
 import { UI_TEXT } from "../shared/design";
+import { t } from "../../i18n";
 import type { SupporterActivity } from "./activity";
 import { groupReflexes } from "./reflexFeed";
 import { useSupporterResource } from "./useSupporterResource";
@@ -24,7 +25,7 @@ export function ActivityFeed({ api, teamId, embedded = false, memoryOnly = false
       {!data && !failed && <div role="status" aria-label="Loading activity"><span className="sr-only">Loading activity…</span><Skeleton className="flex flex-col gap-3 py-3"><SkeletonBlock width="90%" height={12} /><SkeletonBlock width="75%" height={12} /><SkeletonBlock width="85%" height={12} /></Skeleton></div>}
       {data && entries.length === 0 && <p className={UI_TEXT.detailMuted}>No recorded decisions.</p>}
       <ol
-        aria-label={teamId ? "Team Spinal Cord decisions" : "Machine Spinal Cord decisions"}
+        aria-label={teamId ? t("Team Spinal Cord decisions") : t("Machine Spinal Cord decisions")}
         className="ct-reflex-feed"
       >
         {rows.map((row, index) => {
@@ -32,7 +33,7 @@ export function ActivityFeed({ api, teamId, embedded = false, memoryOnly = false
           const validTime = Number.isFinite(row.time) && !Number.isNaN(date.getTime());
           const Icon = row.icon;
           const time = validTime ? date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false }) : "—";
-          const chip = row.fallbackHint ? "fallback" : row.tone === "skipped" ? "skipped" : row.confidence === "low" ? "low confidence" : undefined;
+          const chip = row.fallbackHint ? t("fallback") : row.tone === "skipped" ? t("skipped") : row.confidence === "low" ? t("low confidence") : undefined;
           const accessibleName = `${time} · ${row.phrase}${row.count > 1 ? ` · ×${row.count}` : ""}${chip ? ` · ${chip}` : ""}`;
           return (
             <li

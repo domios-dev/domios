@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { t } from "../../i18n";
 import { DsRenderContext } from "@codeterm/chat-ui";
 import type { ApiConfig } from "../../lib/types";
 import { PlanViewShell } from "./PlanViewShell";
@@ -22,12 +23,12 @@ export function RemoteTeamPlanCanvas({ api, target, onClose }: {
   const plan = projection.plan?.team_id === remoteTeam.teamId ? projection.plan : null;
   const grant = remote.plan?.remote_plan_actions;
   const grantReason = remotePlanGrantReason(grant);
-  const error = remote.error ?? projection.error ?? (projection.plan && !plan ? "Plan belongs to a different Team." : null);
+  const error = remote.error ?? projection.error ?? (projection.plan && !plan ? t("Plan belongs to a different Team.") : null);
   const jump = resolveRemotePlanCanvasJump(target.planId, planId, target.jump);
   const workspaceTarget = useMemo(() => ({ ...target, planId: planId ?? undefined, jump }), [target, planId, jump]);
   return <DsRenderContext.Provider value={{ authority: remoteTeam.peerId, trusted: false, proseOnly: true }}>
-    <div className="flex h-full flex-col" aria-label={`Plan for ${remoteTeam.name}`}>
-      {grantReason && remote.plan && <p role="status" className="shrink-0 px-4 py-2 text-xs">Read-only. {grantReason}</p>}
+    <div className="flex h-full flex-col" aria-label={t("Plan for {name}", { name: remoteTeam.name })}>
+      {grantReason && remote.plan && <p role="status" className="shrink-0 px-4 py-2 text-xs">{t("Read-only. {reason}", { reason: grantReason })}</p>}
       {error || !plan ? <>
         <button type="button" className="self-end px-4 py-2" onClick={onClose}>Close Plan</button>
         <PlanFetchErrorState error={error} loading={remote.loading || projection.loading} onRetry={remote.error ? remote.retry : projection.retry} />

@@ -7,6 +7,7 @@ import { ProviderGlyph } from "../ProviderGlyph";
 import { Button } from "../shared/Button";
 import type { EmptyPaneCandidate } from "./emptyMainPaneModel";
 import "./emptyMainPane.css";
+import { t } from "../../i18n";
 
 export interface EmptyMainPaneProps {
   candidates: readonly EmptyPaneCandidate[];
@@ -40,14 +41,14 @@ export function EmptyMainPane({ candidates, tabs, onOpenTab, onPlaceTab }: Empty
     return tab ? [{ candidate, tab }] : [];
   });
   return (
-    <section className="empty-main-pane" aria-label="Empty pane" data-testid="empty-main-pane">
+    <section className="empty-main-pane" aria-label="No tab open" data-testid="empty-main-pane">
       <div className="empty-main-pane-card">
         <header className="empty-main-pane-head">
           <span className="empty-main-pane-mark" aria-hidden="true">
             <SquareDashed size={16} strokeWidth={1.75} />
           </span>
           <div>
-            <h2>This pane is free</h2>
+            <h2>No tab open here</h2>
             <p>Open a new tab here or bring back one you have.</p>
           </div>
         </header>
@@ -62,13 +63,13 @@ export function EmptyMainPane({ candidates, tabs, onOpenTab, onPlaceTab }: Empty
             </p>
             <ul aria-labelledby={listLabelId}>
               {rows.map(({ candidate, tab }) => {
-                const title = tab.title || "Untitled tab";
+                const title = tab.title || t("Untitled tab");
                 return (
                   <li key={candidate.tabId}>
                     <button
                       type="button"
                       className="empty-main-pane-row"
-                      aria-label={`Show ${title} here`}
+                      aria-label={t("Show {title} here", { title })}
                       onClick={() => onPlaceTab(candidate.workspaceId, candidate.tabId)}
                     >
                       <PaneTabIcon tab={tab} />

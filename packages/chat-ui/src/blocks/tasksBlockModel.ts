@@ -1,4 +1,4 @@
-import { serializeDsBlock, type DsTaskStatus } from "@codeterm/chat-core";
+import { serializeDsBlock, t, type DsTaskStatus } from "@codeterm/chat-core";
 import {
   DS_TASK_GROUP_ALIASES,
   type DsTaskGroupKey,
@@ -69,5 +69,5 @@ export function decodeTasksBlockKey(key: string): TasksBlockSpec | null {
 
 export function tasksBlockSummary(state: Extract<TasksBlockState, { kind: "ready" }>): string {
   const counts = state.groups.map((group) => `${group.rows.length} ${group.label.toLowerCase()}`);
-  return counts.length ? counts.join(", ") : "No tasks match";
+  return counts.length ? counts.join(", ") : t("No tasks match");
 }

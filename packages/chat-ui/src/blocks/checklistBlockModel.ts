@@ -1,3 +1,5 @@
+import { t } from "@codeterm/chat-core";
+
 /** One step's one-click help: a nested block shown in place, or a deep link the host opens. */
 export type ChecklistItemAction =
   | { kind: "block"; label: string; source: string }
@@ -45,6 +47,6 @@ export function checklistProgress(items: readonly ChecklistItemInfo[]): Checklis
 }
 
 export function checklistStatusLabel(progress: ChecklistProgress): string {
-  if (progress.total > 0 && progress.done === progress.total) return "All done";
-  return `${progress.done} of ${progress.total} done`;
+  if (progress.total > 0 && progress.done === progress.total) return t("All done");
+  return t("{done} of {total} done", { done: progress.done, total: progress.total });
 }

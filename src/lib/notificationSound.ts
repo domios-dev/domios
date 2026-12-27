@@ -15,6 +15,7 @@
  */
 import type { AgentLevelChoice } from "./types";
 import type { NotifyLevelName } from "./notifyLevels";
+import { msg } from "../i18n";
 
 /**
  * The chime a level makes before anyone answers for it. Exhaustive over the
@@ -52,7 +53,7 @@ export function levelChoice(
 }
 
 /** The caption of one level's chime control, and the tail of its accessible name. */
-export const SOUND_CHOICE_LABEL = "Sound";
+export const SOUND_CHOICE_LABEL = msg("Sound");
 
 /** Move one level's chime answer. Writes the named field and nothing else, so a
  *  chime can never be mistaken for a push channel of the same name. */

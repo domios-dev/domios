@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { MessageBubble } from "@codeterm/chat-ui";
 import { useChatSession } from "../../Terminal/useChatSession";
 import { planAskReplies, type PlanAskReadyOwner } from "./planAskModel";
+import { t } from "../../../i18n";
 
 interface PlanAskExchangeProps {
   owner: PlanAskReadyOwner;
@@ -29,7 +30,11 @@ export function PlanAskExchange({ owner, askId, clientToken }: PlanAskExchangePr
       ))}
       {waiting && (
         <p data-testid="plan-ask-waiting" className="plan-ask-note">
-          {owner.busy ? `${owner.name} is busy. The reply appears here.` : asked ? "Waiting for the reply" : `Waiting for ${owner.name}`}
+          {owner.busy
+            ? t("{name} is busy. The reply appears here.", { name: owner.name })
+            : asked
+              ? t("Waiting for the reply")
+              : t("Waiting for {name}", { name: owner.name })}
         </p>
       )}
     </div>

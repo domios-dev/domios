@@ -2,6 +2,7 @@ import { MarkdownLink } from "@codeterm/chat-ui";
 import type { PlanView as Plan } from "../Canvas/planProjection";
 import { usePlanTargetNavigation } from "../Canvas/teamViewNavigation";
 import { checklistStateLabel, type AgentChecklistItem } from "./agentChecklistModel";
+import { t } from "../../i18n";
 
 function ChecklistTaskLink({ target, label, onOpen }: { target: { planId: string; taskId: string }; label: string; onOpen: () => void }) {
   const navigate = usePlanTargetNavigation();
@@ -18,9 +19,9 @@ export function ChecklistItemDetail({ item, plans, tabId, id, onClose }: { item:
         onClick={(event) => event.stopPropagation()}>
         <p className="font-medium">{item.title}</p>
         {item.description && <p>{item.description}</p>}
-        <p>{checklistStateLabel(item.state)} · {item.locked ? "Task criterion (locked)" : "Agent item"}</p>
+        <p>{`${checklistStateLabel(item.state)} · ${item.locked ? t("Task criterion (locked)") : t("Agent item")}`}</p>
         {item.state === "in_progress" && item.activeForm && <p>{item.activeForm}</p>}
-        {item.reason && <p>Reason: {item.reason}</p>}
+        {item.reason && <p>{t("Reason: {reason}", { reason: item.reason })}</p>}
         {item.link?.kind === "url" && <MarkdownLink className="text-[var(--ct-accent)] underline" href={item.link.url}>{item.link.label} · {item.link.url}</MarkdownLink>}
         {taskTarget && <ChecklistTaskLink target={taskTarget} label={task ? `${task.key ?? task.id} · ${task.name}` : linked?.label ?? ""} onOpen={onClose} />}
       </section>

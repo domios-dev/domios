@@ -1,4 +1,5 @@
 import {usageLimits} from "./usageDetailsModel";
+import { t } from "../../i18n";
 import {UsageAllowanceRows, UsageScopedLimits} from "./UsageAllowanceRows";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { RefreshCw, ArrowRight } from "lucide-react";
@@ -46,7 +47,7 @@ function StaleBanner({ snapshot, now }: { snapshot: UsageSnapshot; now: number }
   const copy = staleBannerCopy(snapshot);
   return (
     <div className="ct-usage-stale-banner" data-usage-stale-cause={copy.cause}>
-      {copy.headline} — last updated {formatRelative(now, snapshot.captured_at)}
+      {t("{headline} — last updated {when}", { headline: copy.headline, when: formatRelative(now, snapshot.captured_at) })}
       {copy.detail && <div className="ct-usage-stale-detail">{copy.detail}</div>}
     </div>
   );
@@ -137,12 +138,12 @@ export function UsageDetail({ snapshot, context, accountCreditsLabel, onRefresh,
   return (
     <div className="ct-usage-popover" role="dialog" aria-label="usage details">
       <div className="head">
-        <span className="title">{snapshot.provider} usage</span>
+        <span className="title">{t("{provider} usage", { provider: snapshot.provider })}</span>
         <button
           type="button"
           className={`ico-btn ${refreshing ? "spin" : ""}`}
           onClick={handleRefresh}
-          title={refreshing ? "Refreshing…" : "Refresh"}
+          title={refreshing ? t("Refreshing…") : t("Refresh")}
           aria-label="Refresh usage"
           aria-busy={refreshing}
           disabled={refreshing}
@@ -157,19 +158,24 @@ export function UsageDetail({ snapshot, context, accountCreditsLabel, onRefresh,
 
       {billingLabel && <div role="status">{billingLabel}</div>}
 
-      {metrics.map((metric) => (
-        <UsageGauge
-          key={metric.key}
-          label={`${metric.label}${usageLimits(snapshot.usage_details).find(limit => limit.kind === (metric.key === "session" ? "session" : "weekly_all"))?.is_active ? " · active" : ""}`}
-          variant={metric.key}
-          pct={metric.pct}
-          resetsAt={metric.resetsAt}
-          state={usageLimits(snapshot.usage_details).find(limit => limit.kind === (metric.key === "session" ? "session" : "weekly_all"))?.critical ? "danger" : metric.key === "session" ? sessionState : weeklyState}
-          markers={metric.key === "session" ? sessionMarkers : weeklyMarkers}
-          now={now}
-          showIntroHint={showIntroHints}
-        />
-      ))}
+      {metrics.map((metric) => {
+        const limit = usageLimits(snapshot.usage_details).find(
+          (item) => item.kind === (metric.key === "session" ? "session" : "weekly_all"),
+        );
+        return (
+          <UsageGauge
+            key={metric.key}
+            label={limit?.is_active ? t("{label} · active", { label: metric.label }) : metric.label}
+            variant={metric.key}
+            pct={metric.pct}
+            resetsAt={metric.resetsAt}
+            state={limit?.critical ? "danger" : metric.key === "session" ? sessionState : weeklyState}
+            markers={metric.key === "session" ? sessionMarkers : weeklyMarkers}
+            now={now}
+            showIntroHint={showIntroHints}
+          />
+        );
+      })}
 
       <UsageScopedLimits details={snapshot.usage_details} now={now} />
       <UsageAllowanceRows details={snapshot.usage_details} now={now} />
@@ -180,7 +186,7 @@ export function UsageDetail({ snapshot, context, accountCreditsLabel, onRefresh,
       <div className="ct-usage-foot">
         <span className="live">
           <span className="pulse ct-live-pulse" />
-          <span>last updated {formatRelative(now, snapshot.captured_at)}</span>
+          <span>{t("last updated {when}", { when: formatRelative(now, snapshot.captured_at) })}</span>
         </span>
         {onOpenHistory && <button type="button" className="link" onClick={onOpenHistory}>
           <span>Full view</span>
@@ -192,8 +198,9 @@ export function UsageDetail({ snapshot, context, accountCreditsLabel, onRefresh,
 }
 
 // the cycle spend and reset instead of the gauge/projection machinery.
-export function UsageSpendDetail({ snapshot, context, accountCreditsLabel, onRefresh, resetSection, balance, spendCaption = "spent this cycle" }:
+export function UsageSpendDetail({ snapshot, context, accountCreditsLabel, onRefresh, resetSection, balance, spendCaption }:
   Omit<UsageDetailProps, "onOpenHistory"> & { balance?: { title: string; amount: string } | null; spendCaption?: string }) {
+  const resolvedSpendCaption = spendCaption ?? t("spent this cycle");
   const [refreshing, setRefreshing] = useState(false);
   const refreshStartRef = useRef<number>(0);
   const now = Date.now();
@@ -224,14 +231,14 @@ export function UsageSpendDetail({ snapshot, context, accountCreditsLabel, onRef
   };
 
   return (
-    <div className="ct-usage-popover" role="dialog" aria-label={balance?.title ?? "usage details"}>
+    <div className="ct-usage-popover" role="dialog" aria-label={balance?.title ?? t("usage details")}>
       <div className="head">
-        <span className="title">{balance?.title ?? `${snapshot.provider} usage`}</span>
+        <span className="title">{balance?.title ?? t("{provider} usage", { provider: snapshot.provider })}</span>
         <button
           type="button"
           className={`ico-btn ${refreshing ? "spin" : ""}`}
           onClick={handleRefresh}
-          title={refreshing ? "Refreshing…" : "Refresh"}
+          title={refreshing ? t("Refreshing…") : t("Refresh")}
           aria-label="Refresh usage"
           aria-busy={refreshing}
           disabled={refreshing}
@@ -247,14 +254,14 @@ export function UsageSpendDetail({ snapshot, context, accountCreditsLabel, onRef
       <div className="ct-usage-spend">
         {balance && <div><span className="amount balance">{balance.amount}</span>{" "}<span className="caption">left</span></div>}
         {snapshot.spend_cents != null && (balance
-          ? <span className="caption">{formatSpend(snapshot.spend_cents)} {spendCaption}</span> : <>
+          ? <span className="caption">{formatSpend(snapshot.spend_cents)} {resolvedSpendCaption}</span> : <>
           <span className="amount">{formatSpend(snapshot.spend_cents)}</span>
-          <span className="caption">{spendCaption}</span>
+          <span className="caption">{resolvedSpendCaption}</span>
         </>)}
         {!balance && hasQuota && (
           <div className="quota">
-            {remainingCents != null && <span>{formatSpend(remainingCents)} left</span>}
-            {limitCents != null && <span>{formatSpend(limitCents)} limit</span>}
+            {remainingCents != null && <span>{t("{amount} left", { amount: formatSpend(remainingCents) })}</span>}
+            {limitCents != null && <span>{t("{amount} limit", { amount: formatSpend(limitCents) })}</span>}
           </div>
         )}
         {(!balance || snapshot.spend_resets_at) && <span className="reset">
@@ -269,7 +276,7 @@ export function UsageSpendDetail({ snapshot, context, accountCreditsLabel, onRef
       <div className="ct-usage-foot">
         <span className="live">
           <span className="pulse ct-live-pulse" />
-          <span>{balance ? "Updated" : "last updated"} {formatRelative(now, snapshot.captured_at)}</span>
+          <span>{balance ? t("Updated {when}", { when: formatRelative(now, snapshot.captured_at) }) : t("last updated {when}", { when: formatRelative(now, snapshot.captured_at) })}</span>
         </span>
       </div>
     </div>
@@ -294,8 +301,8 @@ export function sessionProjectionMarkers(
       posPct: v,
       valuePct: v,
       variant: v >= 100 ? "danger" : v >= 80 ? "warn" : "session",
-      title: "Projection at reset",
-      desc: `If you keep this pace, session usage hits ${Math.round(v)}% before the 5h window resets.`,
+      title: t("Projection at reset"),
+      desc: t("If you keep this pace, session usage hits {pct}% before the 5h window resets.", { pct: Math.round(v) }),
     },
   ];
 }
@@ -314,10 +321,12 @@ export function weeklyProjectionMarkers(
       posPct: eoc,
       valuePct: eoc,
       variant: eocExceeded ? "danger" : eoc >= 80 ? "warn" : "success",
-      title: "End of cycle",
+      title: t("End of cycle"),
       desc: eocExceeded
-        ? `On current trend, you'll exceed the weekly limit by the time the cycle resets.`
-        : `On current trend you'll finish the week at ${Math.round(eoc)}%. ${proj.confidence === "low" ? "Low confidence — not enough history." : ""}`,
+        ? t("On current trend, you'll exceed the weekly limit by the time the cycle resets.")
+        : proj.confidence === "low"
+          ? t("On current trend you'll finish the week at {pct}%. Low confidence — not enough history.", { pct: Math.round(eoc) })
+          : t("On current trend you'll finish the week at {pct}%.", { pct: Math.round(eoc) }),
     },
   ];
 }

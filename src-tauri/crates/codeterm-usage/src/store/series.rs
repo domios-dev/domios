@@ -19,10 +19,26 @@ pub(crate) enum Metric {
     Details,
 }
 
+pub(super) const MAX_SESSION_RESET_HORIZON_MS: i64 = 86_400_000;
+pub(super) const SESSION_RESET_VALID_SQL: &str =
+    "(session_resets_at IS NULL OR session_resets_at <= captured_at + 86400000)";
+
+pub(super) fn valid_session_reset(captured_at: i64, resets_at: Option<i64>) -> bool {
+    resets_at.is_none_or(|reset| reset <= captured_at + MAX_SESSION_RESET_HORIZON_MS)
+}
+
+pub(super) fn reports_complete_limits(source: i64) -> bool {
+    source == UsageSource::Plan as i64
+        || source == UsageSource::Runtime as i64
+        || source == UsageSource::Probe as i64
+}
+
 impl Metric {
     pub(super) fn predicate(self) -> &'static str {
         match self {
-            Self::Session => "session_pct IS NOT NULL",
+            Self::Session => {
+                "session_pct IS NOT NULL AND (session_resets_at IS NULL OR session_resets_at <= captured_at + 86400000)"
+            }
             Self::Weekly => "weekly_pct IS NOT NULL",
             Self::Spend => "spend_cents IS NOT NULL OR spend_limit_cents IS NOT NULL OR spend_remaining_cents IS NOT NULL",
             Self::Details => "usage_details IS NOT NULL",

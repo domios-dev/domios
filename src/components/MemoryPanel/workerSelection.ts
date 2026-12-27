@@ -1,4 +1,5 @@
 import type { ProviderDescriptor } from "../../lib/types";
+import { t } from "../../i18n";
 
 export type WorkerSelection = {
   provider: ProviderDescriptor | undefined;
@@ -9,7 +10,7 @@ export type WorkerSelection = {
 };
 
 function modelLabel(provider: ProviderDescriptor | undefined): string {
-  if (!provider?.default_model) return "default";
+  if (!provider?.default_model) return t("default");
   return provider.available_models.find((model) => model.id === provider.default_model)?.display_name
     ?? provider.default_model;
 }

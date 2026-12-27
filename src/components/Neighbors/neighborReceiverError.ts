@@ -1,5 +1,6 @@
 import type { ErrorDescription } from "../../lib/describeError";
 import { NeighborRuntimeFailure } from "./neighborRuntimeClient";
+import { t } from "../../i18n";
 
 const MAX_DIAGNOSTIC = 256;
 
@@ -19,11 +20,11 @@ export function receiverFailureDescription(failure: unknown): ErrorDescription &
   const retryable = typed && failure.reason === "entitlements_unavailable";
   const message = typed
     ? failure.reason === "key_limit" && failure.limit !== undefined && failure.active !== undefined
-      ? `${failure.active} of ${failure.limit} machines in use. Remove a machine to receive here.`
-      : retryable ? "We couldn't verify your account access. Try again."
-      : failure.reason === "unavailable" ? "The receiving service is unavailable. Try again."
-      : diagnostic(failure.message) || "Receiving could not move here."
-    : "Receiving could not move here. Try again.";
+      ? t("{active} of {limit} machines in use. Remove a machine to receive here.", { active: failure.active, limit: failure.limit })
+      : retryable ? t("We couldn't verify your account access. Try again.")
+      : failure.reason === "unavailable" ? t("The receiving service is unavailable. Try again.")
+      : diagnostic(failure.message) || t("Receiving could not move here.")
+    : t("Receiving could not move here. Try again.");
   const cause = typed ? `${failure.reason}: ${message}` : message;
-  return { title: "Receiving could not move here", cause, raw: cause, actions: [], retryable };
+  return { title: t("Receiving could not move here"), cause, raw: cause, actions: [], retryable };
 }

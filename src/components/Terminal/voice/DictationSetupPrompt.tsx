@@ -8,6 +8,7 @@ import { focusTab } from "../../../lib/generalAgent";
 import type { Tab } from "../../../lib/types";
 import type { ExtendedState } from "../../../store/multiplexer/tree";
 import { useMuxStateStore } from "../../../store/multiplexer/selectorStore";
+import { t, msg } from "../../../i18n";
 
 const DICTATION_SETUP_REQUEST =
   "Install local live dictation automatically now (clicking Set up with General is my explicit consent to download the ~487 MB Parakeet TDT 0.6B v3 model and its local Python runtime — do not ask again or send me to Extensions). Skip `mem search`, `domios docs`, `--help`, `channel list/diff`, and `plugin get`; run only these exact commands (note: plugin verbs do not take `--json`):\n" +
@@ -86,11 +87,11 @@ function sameGeneralAuthority(origin: GeneralAuthority, current: GeneralAuthorit
 }
 
 const UNCONFIRMED_RECEIPT_MESSAGE =
-  "Setup delivery to General could not be confirmed; it may have reached General. Check General before retrying.";
+  msg("Setup delivery to General could not be confirmed; it may have reached General. Check General before retrying.");
 
 function classifySendResult(result: unknown): HandoffOutcome {
   if (!result || typeof result !== "object" || Array.isArray(result)) {
-    return { status: "uncertain", message: UNCONFIRMED_RECEIPT_MESSAGE };
+    return { status: "uncertain", message: t(UNCONFIRMED_RECEIPT_MESSAGE) };
   }
   const receipt = result as Partial<ChatSendResult> & { state?: unknown; error?: unknown };
   const detail = typeof receipt.error === "string" ? receipt.error.trim() : "";
@@ -98,17 +99,17 @@ function classifySendResult(result: unknown): HandoffOutcome {
     return { status: "accepted" };
   }
   if (receipt.state === "failed") {
-    throw new Error(detail || "Could not deliver the setup request to General.");
+    throw new Error(detail || t("Could not deliver the setup request to General."));
   }
   if (receipt.state === "submit_unconfirmed") {
     return {
       status: "uncertain",
       message: detail
-        ? `Setup delivery to General is unconfirmed (${detail}); check General before retrying.`
-        : "Setup delivery to General is unconfirmed; it may have reached General. Check General before retrying.",
+        ? t("Setup delivery to General is unconfirmed ({detail}); check General before retrying.", { detail })
+        : t("Setup delivery to General is unconfirmed; it may have reached General. Check General before retrying."),
     };
   }
-  return { status: "uncertain", message: UNCONFIRMED_RECEIPT_MESSAGE };
+  return { status: "uncertain", message: t(UNCONFIRMED_RECEIPT_MESSAGE) };
 }
 
 function requestGeneralSetup(authority: GeneralAuthority): InFlightHandoff {
@@ -218,7 +219,7 @@ export function DictationSetupPrompt({
             <X size={14} strokeWidth={2.2} aria-hidden="true" />
           </button>
         </div>
-        <p className="ct-dictation-bubble__body">{reason} General will install the plugin and local model automatically.</p>
+        <p className="ct-dictation-bubble__body">{t("{reason} General will install the plugin and local model automatically.", { reason })}</p>
         <div className="ct-dictation-bubble__actions">
           <Button type="button" variant="primary" size="sm" loading={pending} disabled={pending} onClick={() => void install()}>
             Set up with General

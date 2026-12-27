@@ -11,6 +11,7 @@ import {
   type OuterDividerSpec,
   type OuterDividerTrack,
 } from "./surfaceWindowModel";
+import { t } from "../../i18n";
 
 const KEYBOARD_STEP_PX = 16;
 const KEYBOARD_SHIFT_STEP_PX = 64;
@@ -30,9 +31,9 @@ export interface DockDividersProps {
 }
 
 function trackLabel(track: OuterDividerTrack): string {
-  if (track === "top") return "Resize top dock";
-  if (track === "right") return "Resize right dock";
-  return "Resize bottom dock";
+  if (track === "top") return t("Resize top dock");
+  if (track === "right") return t("Resize right dock");
+  return t("Resize bottom dock");
 }
 
 export function DockDividers({
@@ -153,7 +154,11 @@ export function DockDividers({
             key={divider.id}
             role="separator"
             aria-orientation={divider.orientation}
-            aria-label={`Resize ${ZONE_LABELS[divider.zone]} apps ${divider.dividerIndex + 1} and ${divider.dividerIndex + 2}`}
+            aria-label={t("Resize {zone} apps {first} and {second}", {
+              zone: t(ZONE_LABELS[divider.zone]),
+              first: divider.dividerIndex + 1,
+              second: divider.dividerIndex + 2,
+            })}
             aria-valuenow={Math.round(divider.upperRatio * 100)}
             aria-valuemin={Math.round(divider.minRatio * 100)}
             aria-valuemax={Math.round(Math.max(divider.minRatio, divider.pairTotal - divider.minRatio) * 100)}

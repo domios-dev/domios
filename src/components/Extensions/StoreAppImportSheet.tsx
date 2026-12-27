@@ -9,6 +9,7 @@ import { DropdownSelect } from "../shared/DropdownMenu";
 import { InlineErrorNotice } from "../shared/ErrorNotice";
 import { HubDetailSheet } from "./HubDetailSheet";
 import { appIconAccent } from "./storeModel";
+import { t, tp } from "../../i18n";
 
 function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 1024) return `${Math.max(0, Math.round(bytes))} B`;
@@ -77,15 +78,18 @@ export function StoreAppImportSheet({
     ? pluginPreview.display_name
     : preview
       ? preview.title
-      : fileName ?? (isPlugin ? "Import plugin" : "Import app");
+      : fileName ?? (isPlugin ? t("Import plugin") : t("Import app"));
 
+  const fileCountLabel = (count: number) => tp("{count} file", "{count} files", count, { count });
   const subtitle = pluginPreview
-    ? `${pluginPreview.id} · v${pluginPreview.version} · ${pluginPreview.file_count} ${pluginPreview.file_count === 1 ? "file" : "files"} · ${formatBytes(pluginPreview.total_bytes)}${pluginPreview.exported_by && pluginPreview.exported_by !== "unknown" ? ` · Domios ${pluginPreview.exported_by}` : ""}`
+    // i18n-ignore: product name and version
+    ? `${pluginPreview.id} · v${pluginPreview.version} · ${fileCountLabel(pluginPreview.file_count)} · ${formatBytes(pluginPreview.total_bytes)}${pluginPreview.exported_by && pluginPreview.exported_by !== "unknown" ? ` · Domios ${pluginPreview.exported_by}` : ""}`
     : preview
-      ? `${preview.resolved_slug} · ${preview.file_count} ${preview.file_count === 1 ? "file" : "files"} · ${formatBytes(preview.total_bytes)}${preview.exported_by && preview.exported_by !== "unknown" ? ` · Domios ${preview.exported_by}` : ""}`
+      // i18n-ignore: product name and version
+      ? `${preview.resolved_slug} · ${fileCountLabel(preview.file_count)} · ${formatBytes(preview.total_bytes)}${preview.exported_by && preview.exported_by !== "unknown" ? ` · Domios ${preview.exported_by}` : ""}`
       : loading
-        ? "Checking package…"
-        : fileName ?? (isPlugin ? ".dompl package" : ".domapp package");
+        ? t("Checking package…")
+        : fileName ?? (isPlugin ? t(".dompl package") : t(".domapp package"));
 
   const status = pluginPreview
     ? pluginPreview.compatible
@@ -99,12 +103,12 @@ export function StoreAppImportSheet({
 
   const statusLabel = pluginPreview
     ? pluginPreview.compatible
-      ? "unsigned third-party plugin"
-      : "incompatible"
+      ? t("unsigned third-party plugin")
+      : t("incompatible")
     : preview
       ? hasCommands
-        ? "runs host commands"
-        : "static app"
+        ? t("runs host commands")
+        : t("static app")
       : undefined;
 
   const consentBlocked = pluginPreview
@@ -114,21 +118,21 @@ export function StoreAppImportSheet({
 
   const versionParts: string[] = [];
   if (pluginPreview) {
-    versionParts.push(`Format ${pluginPreview.format}`);
+    versionParts.push(t("Format {format}", { format: pluginPreview.format }));
     if (pluginPreview.host_api != null) {
-      versionParts.push(`Host API ${pluginPreview.host_api}`);
+      versionParts.push(t("Host API {version}", { version: pluginPreview.host_api }));
     }
     if (pluginPreview.license) {
       versionParts.push(pluginPreview.license);
     }
-    versionParts.push(`Hash ${pluginPreview.content_hash}`);
+    versionParts.push(t("Hash {hash}", { hash: pluginPreview.content_hash }));
   } else if (preview) {
-    versionParts.push(`Format ${preview.format}`);
-    versionParts.push(`Protocol domios.app/${preview.protocol_version}`);
+    versionParts.push(t("Format {format}", { format: preview.format }));
+    versionParts.push(t("Protocol domios.app/{version}", { version: preview.protocol_version }));
     if (preview.forked_from) {
-      versionParts.push(`Forked from ${preview.forked_from.slug}@r${preview.forked_from.revision}`);
+      versionParts.push(t("Forked from {slug}@r{revision}", { slug: preview.forked_from.slug, revision: preview.forked_from.revision }));
     }
-    versionParts.push(`Hash ${preview.content_hash}`);
+    versionParts.push(t("Hash {hash}", { hash: preview.content_hash }));
   }
 
   const docPreview = pluginPreview ? pluginPreview.doc_preview : preview?.skill_md_preview;
@@ -158,7 +162,7 @@ export function StoreAppImportSheet({
       primaryAction={
         hasPreview
           ? {
-              label: installing ? "Installing…" : "Install",
+              label: installing ? t("Installing…") : t("Install"),
               testId: "store-import-confirm",
               disabled: loading || installing || consentBlocked,
               onClick: onConfirm,
@@ -167,7 +171,7 @@ export function StoreAppImportSheet({
       }
       secondaryActions={[
         {
-          label: "Cancel",
+          label: t("Cancel"),
           testId: "store-import-cancel",
           disabled: installing,
           onClick: onCancel,
@@ -193,16 +197,23 @@ export function StoreAppImportSheet({
 
           {preview?.slug_collision && (
             <p className="store-sheet-warn-text" data-testid="store-import-collision">
-              &ldquo;{preview.slug}&rdquo; is already installed. This package will install as{" "}
-              <code className="store-import-code">{preview.resolved_slug}</code>.
+              {t('"{slug}" is already installed. This package will install as {resolvedSlug}.', {
+                slug: preview.slug,
+                resolvedSlug: preview.resolved_slug,
+              })}
             </p>
           )}
 
           {pluginPreview?.already_installed && (
             <p className="store-sheet-warn-text" data-testid="store-import-replace-warning">
-              &ldquo;{pluginPreview.id}&rdquo; is already installed
-              {pluginPreview.installed_version ? ` (v${pluginPreview.installed_version})` : ""}.
-              Installing replaces the bundle while keeping your config and grants.
+              {pluginPreview.installed_version
+                ? t('"{id}" is already installed (v{version}). Installing replaces the bundle while keeping your config and grants.', {
+                    id: pluginPreview.id,
+                    version: pluginPreview.installed_version,
+                  })
+                : t('"{id}" is already installed. Installing replaces the bundle while keeping your config and grants.', {
+                    id: pluginPreview.id,
+                  })}
             </p>
           )}
 
@@ -216,13 +227,21 @@ export function StoreAppImportSheet({
               {pluginPreview.compatible ? (
                 <p className="store-sheet-desc">
                   {pluginPreview.min_codeterm
-                    ? `Compatible with Domios ${pluginPreview.host_version} (requires ≥ ${pluginPreview.min_codeterm}).`
-                    : `Compatible with Domios ${pluginPreview.host_version} (no minimum version declared).`}
+                    ? t("Compatible with Domios {hostVersion} (requires ≥ {minVersion}).", {
+                        hostVersion: pluginPreview.host_version,
+                        minVersion: pluginPreview.min_codeterm,
+                      })
+                    : t("Compatible with Domios {hostVersion} (no minimum version declared).", {
+                        hostVersion: pluginPreview.host_version,
+                      })}
                 </p>
               ) : (
                 <p className="store-sheet-warn-text" data-testid="store-import-incompatible">
                   {pluginPreview.compatibility_error ??
-                    `Requires Domios ≥ ${pluginPreview.min_codeterm ?? "newer"}, but this is ${pluginPreview.host_version}.`}
+                    t("Requires Domios ≥ {minVersion}, but this is {hostVersion}.", {
+                      minVersion: pluginPreview.min_codeterm ?? t("newer"),
+                      hostVersion: pluginPreview.host_version,
+                    })}
                 </p>
               )}
             </section>
@@ -237,8 +256,8 @@ export function StoreAppImportSheet({
               <h4 className="store-sheet-sec-title">Sensitive permissions</h4>
               <p className="store-sheet-desc">
                 {pluginPerms.length > 0
-                  ? "This unsigned third-party plugin runs inside the plugin sandbox and requests the capabilities below. Review before installing."
-                  : "This unsigned third-party plugin runs inside the plugin sandbox with no sensitive host permissions declared."}
+                  ? t("This unsigned third-party plugin runs inside the plugin sandbox and requests the capabilities below. Review before installing.")
+                  : t("This unsigned third-party plugin runs inside the plugin sandbox with no sensitive host permissions declared.")}
               </p>
               {pluginPerms.length > 0 && (
                 <ul className="store-sheet-list">
@@ -284,7 +303,7 @@ export function StoreAppImportSheet({
                       <strong>{app.title}</strong> (<code className="store-import-code">{app.slug}</code>) — {app.description}
                       {app.backend_command ? (
                         <>
-                          {" · backend: "}
+                          {` · ${t("backend")}: `}
                           <code className="store-import-code">{app.backend_command}</code>
                         </>
                       ) : null}
@@ -320,7 +339,9 @@ export function StoreAppImportSheet({
                     <span className="store-import-cmd-head">
                       <Terminal size={14} strokeWidth={1.75} className="store-sheet-row-icon" aria-hidden="true" />
                       <span className="store-inspector-label">
-                        Backend (runs on launch{preview.backend?.mount ? ` at ${preview.backend.mount}` : ""})
+                        {preview.backend?.mount
+                          ? t("Backend (runs on launch at {mount})", { mount: preview.backend.mount })
+                          : t("Backend (runs on launch)")}
                       </span>
                     </span>
                     <code className="store-import-cmd-code">{preview.backend_command}</code>
@@ -360,7 +381,7 @@ export function StoreAppImportSheet({
               aria-label="Package documentation"
               data-testid="store-import-skill-preview"
             >
-              <h4 className="store-sheet-sec-title">Documentation ({docSource})</h4>
+              <h4 className="store-sheet-sec-title">{t("Documentation ({source})", { source: docSource })}</h4>
               <pre className="store-import-skill-pre">{docPreview}</pre>
             </section>
           )}
@@ -372,7 +393,7 @@ export function StoreAppImportSheet({
                 <div className="store-inspector-select-wrap">
                   <DropdownSelect
                     data-testid="store-import-scope"
-                    aria-label="Install to"
+                    aria-label={t("Install to")}
                     value={selectedScopeKey}
                     disabled={installing}
                     className="store-inspector-select"

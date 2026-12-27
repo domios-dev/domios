@@ -217,6 +217,7 @@ export function formatInspectOutline(response: WorkspaceAppInspectResponse): str
     return [response.message || `No live frame is currently showing app '${response.app_id}'.`];
   }
   const title = response.title?.trim() || response.slug || response.app_id;
+  // i18n-ignore: CLI/agent inspect outline stays English
   const focusLabel = response.client.focused ? "focused" : "unfocused";
   const vp = `${response.viewport.width}x${response.viewport.height}`;
   const scopeSuffix = response.within ? ` [within: ${response.within}]` : "";

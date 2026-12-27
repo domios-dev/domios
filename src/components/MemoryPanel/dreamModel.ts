@@ -2,6 +2,7 @@ import type { GraphWorkerInfo } from "../../lib/types";
 import { isTerminalWorkerStatus } from "../AgentRun/workerEmptyState";
 import { diaryCompleteness } from "./dreamRunStatus";
 import { parseDream } from "./dreamVisuals";
+import { msg, t } from "../../i18n";
 
 export interface DreamDiaryEntry {
   id: string;
@@ -67,16 +68,16 @@ export function nightState(entry?: DreamDiaryEntry, worker?: DreamWorker): Dream
 export function stoppedDreamCopy(worker?: DreamWorker) {
   const duration = worker?.done_at == null ? null : worker.done_at - worker.spawned_at;
   const headline = !worker?.stage || duration === 0
-    ? "This night didn't run."
-    : "This night didn't finish.";
+    ? t("This night didn't run.")
+    : t("This night didn't finish.");
   const rawReason = worker?.finalization && "reason" in worker.finalization
     ? worker.finalization.reason : worker?.report;
   const kind = worker?.execution_end?.kind;
   const reason = kind === "cancelled" || /\bworker cancel(?:led|ed)\b/i.test(rawReason ?? "")
-    ? "Stopped by you"
-    : kind === "timed_out" ? "The run timed out"
-      : kind === "orphaned" ? "The run lost contact"
-        : rawReason?.trim() || "The run stopped";
+    ? t("Stopped by you")
+    : kind === "timed_out" ? t("The run timed out")
+      : kind === "orphaned" ? t("The run lost contact")
+        : rawReason?.trim() || t("The run stopped");
   return { headline, reason };
 }
 
@@ -162,9 +163,9 @@ export function dreamRunData(worker?: DreamWorker) {
 }
 
 export const DREAM_STAGES = [
-  ["read_memories", "Read memories"],
-  ["prune_backlinks", "Prune diary backlinks"],
-  ["bridge_islands", "Bridging islands"],
-  ["check_duplicates", "Check duplicates"],
-  ["write_diary", "Write the diary"],
+  ["read_memories", msg("Read memories")],
+  ["prune_backlinks", msg("Prune diary backlinks")],
+  ["bridge_islands", msg("Bridging islands")],
+  ["check_duplicates", msg("Check duplicates")],
+  ["write_diary", msg("Write the diary")],
 ] as const;

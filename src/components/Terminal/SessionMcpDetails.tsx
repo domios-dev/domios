@@ -9,15 +9,18 @@ import { McpServerRow } from "./McpServerRow";
 import { useMcpConfig } from "./useMcpConfig";
 import { useRestartTab } from "./useRestartTab";
 import { useSessionMcp } from "./useSessionMcp";
+import { t } from "../../i18n";
 
 function pendingAnnouncement(pending: ReturnType<typeof useSessionMcp>["pending"]): string | null {
   if (!pending) return null;
-  if (pending.kind === "load") return "Checking MCP servers...";
-  if (pending.kind === "refresh") return "Refreshing MCP servers...";
-  if (pending.kind === "reload") return "Reloading MCP servers...";
-  if (pending.kind === "signIn") return `Asking ${pending.serverName} for its sign-in page...`;
-  if (pending.kind === "reconnect") return `Reconnecting ${pending.serverName}...`;
-  return `${pending.enabled ? "Enabling" : "Disabling"} ${pending.serverName}...`;
+  if (pending.kind === "load") return t("Checking MCP servers...");
+  if (pending.kind === "refresh") return t("Refreshing MCP servers...");
+  if (pending.kind === "reload") return t("Reloading MCP servers...");
+  if (pending.kind === "signIn") return t("Asking {name} for its sign-in page...", { name: pending.serverName });
+  if (pending.kind === "reconnect") return t("Reconnecting {name}...", { name: pending.serverName });
+  return pending.enabled
+    ? t("Enabling {name}...", { name: pending.serverName })
+    : t("Disabling {name}...", { name: pending.serverName });
 }
 
 export function SessionMcpDetails({
@@ -40,7 +43,7 @@ export function SessionMcpDetails({
   const [signingIn, setSigningIn] = useState<string | null>(null);
   const offered = mcp.snapshot?.servers.find((server) => mcpSignInHost(server.signInUrl) && server.name !== signingIn);
   const statusText = pendingAnnouncement(mcp.pending)
-    ?? (signingIn ? `Finish signing in to ${signingIn} in the browser. The list refreshes when you come back.` : mcp.notice);
+    ?? (signingIn ? t("Finish signing in to {name} in the browser. The list refreshes when you come back.", { name: signingIn }) : mcp.notice);
   const [stale, setStale] = useState(false);
   const refresh = useEffectEvent(() => {
     setStale(false);
@@ -88,21 +91,21 @@ export function SessionMcpDetails({
             variant="ghost"
             size="compact"
             disabled={mcp.busy}
-            aria-label="Refresh MCP servers"
+            aria-label={t("Refresh MCP servers")}
             onClick={() => { mcp.refresh(); config.refresh(); }}
           >
-            {mcp.pending?.kind === "refresh" ? "Refreshing..." : "Refresh"}
+            {mcp.pending?.kind === "refresh" ? t("Refreshing...") : t("Refresh")}
           </Button>
           {mcp.snapshot?.canReload && (
             <Button
               variant="ghost"
               size="compact"
               disabled={!canMutate}
-              aria-label="Reload MCP servers from settings"
-              title="Read the settings file again and restart its servers"
+              aria-label={t("Reload MCP servers from settings")}
+              title={t("Read the settings file again and restart its servers")}
               onClick={mcp.reload}
             >
-              {mcp.pending?.kind === "reload" ? "Reloading..." : "Reload"}
+              {mcp.pending?.kind === "reload" ? t("Reloading...") : t("Reload")}
             </Button>
           )}
           {headerActions}
@@ -116,7 +119,7 @@ export function SessionMcpDetails({
           busy={mcp.busy}
           elicitation={{
             mode: "url",
-            message: `Sign in to ${offered.name} to use its tools.`,
+            message: t("Sign in to {name} to use its tools.", { name: offered.name }),
             url: offered.signInUrl,
             host: mcpSignInHost(offered.signInUrl) ?? "",
           }}
@@ -157,7 +160,7 @@ export function SessionMcpDetails({
             disabled={agent.restarting}
             onClick={() => void agent.restart().then((done) => { if (done) setRestartNeeded(false); })}
           >
-            {agent.restarting ? "Restarting..." : "Restart agent"}
+            {agent.restarting ? t("Restarting...") : t("Restart agent")}
           </Button>
         </div>
       )}

@@ -150,7 +150,7 @@ impl Boundary {
 
     pub(super) fn observe(&self) -> Result<Vec<Member>, RuntimeFailure> {
         let mut members = self.snapshot()?;
-        let system = process_commands(members.iter().map(|member| member.pid));
+        let system = process_commands(members.iter().map(|member| member.pid))?;
         for member in &mut members {
             (member.argv, member.cwd) = process_command(&system, member.pid).unwrap_or_default();
             member.native.validate_identity(self).map_err(failure)?;
@@ -377,9 +377,10 @@ impl Boundary {
     }
 }
 
-fn process_commands(pids: impl Iterator<Item = u32>) -> sysinfo::System {
+fn process_commands(pids: impl Iterator<Item = u32>) -> Result<sysinfo::System, RuntimeFailure> {
     let pids: Vec<_> = pids.map(sysinfo::Pid::from_u32).collect();
-    let mut system = sysinfo::System::new();
+    let mut system = sysinfo::System::new()
+        .map_err(|err| failure(format!("process inspection unavailable: {err}")))?;
     system.refresh_processes_specifics(
         sysinfo::ProcessesToUpdate::Some(&pids),
         true,
@@ -388,7 +389,7 @@ fn process_commands(pids: impl Iterator<Item = u32>) -> sysinfo::System {
             .with_cmd(sysinfo::UpdateKind::Always)
             .with_cwd(sysinfo::UpdateKind::Always),
     );
-    system
+    Ok(system)
 }
 
 fn process_command(system: &sysinfo::System, pid: u32) -> Option<(Vec<String>, Option<PathBuf>)> {
