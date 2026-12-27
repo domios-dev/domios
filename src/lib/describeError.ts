@@ -54,65 +54,65 @@ export function describeNeighborWakeRefusal(input: unknown): NeighborWakeRefusal
   if (matches("neighbor_restore_grant_required")) {
     return {
       title: t("Waiting for neighbor permissions"),
-      cause: "This concierge waits for its neighbor's permission before it can start.",
+      cause: t("This concierge waits for its neighbor's permission before it can start."),
       section: "permissions",
-      primaryLabel: "Review access",
-      primaryAriaLabel: "Review concierge access",
+      primaryLabel: t("Review access"),
+      primaryAriaLabel: t("Review concierge access"),
     };
   }
   if (matches("receiver_status_unknown") || matches("receiver_revision_stale")) {
     return {
       title: t("Waiting for Neighbors status"),
-      cause: "This concierge will resume on its own as soon as Neighbors finishes loading.",
+      cause: t("This concierge will resume on its own as soon as Neighbors finishes loading."),
       section: null,
-      primaryLabel: "Open Neighbors",
-      primaryAriaLabel: "Open Neighbors",
+      primaryLabel: t("Open Neighbors"),
+      primaryAriaLabel: t("Open Neighbors"),
       pending: true,
     };
   }
   if (matches("receiving_elsewhere") || matches("receiver_elsewhere") || matches("not_receiver")) {
     return {
       title: t("Receiving on another machine"),
-      cause: "This friend's concierge is assigned to another machine. Switch receiving to this machine in Neighbors to run it here.",
+      cause: t("This friend's concierge is assigned to another machine. Switch receiving to this machine in Neighbors to run it here."),
       section: "concierge",
-      primaryLabel: "Open Neighbors",
-      primaryAriaLabel: "Open Neighbors",
+      primaryLabel: t("Open Neighbors"),
+      primaryAriaLabel: t("Open Neighbors"),
     };
   }
   if (matches("receiver_not_chosen")) {
     return {
       title: t("No machine is receiving this friend"),
-      cause: "Choose this machine to receive this friend in Neighbors before starting the concierge.",
+      cause: t("Choose this machine to receive this friend in Neighbors before starting the concierge."),
       section: "concierge",
-      primaryLabel: "Open Neighbors",
-      primaryAriaLabel: "Open Neighbors",
+      primaryLabel: t("Open Neighbors"),
+      primaryAriaLabel: t("Open Neighbors"),
     };
   }
   if (matches("neighbors_disabled")) {
     return {
       title: t("Neighbors is turned off"),
-      cause: "Turn Neighbors back on in settings to resume this concierge.",
+      cause: t("Turn Neighbors back on in settings to resume this concierge."),
       section: null,
-      primaryLabel: "Open Neighbors",
-      primaryAriaLabel: "Open Neighbors",
+      primaryLabel: t("Open Neighbors"),
+      primaryAriaLabel: t("Open Neighbors"),
     };
   }
   if (matches("friends_locked")) {
     return {
       title: t("Neighbors channel is unavailable"),
-      cause: "Check your Neighbors plan to resume this concierge.",
+      cause: t("Check your Neighbors plan to resume this concierge."),
       section: null,
-      primaryLabel: "Open Neighbors",
-      primaryAriaLabel: "Open Neighbors",
+      primaryLabel: t("Open Neighbors"),
+      primaryAriaLabel: t("Open Neighbors"),
     };
   }
   if (matches("session_revoked")) {
     return {
       title: t("Signed out of Domios"),
-      cause: "Sign in to your Domios account, then try again to resume this concierge.",
+      cause: t("Sign in to your Domios account, then try again to resume this concierge."),
       section: null,
-      primaryLabel: "Open Neighbors",
-      primaryAriaLabel: "Open Neighbors",
+      primaryLabel: t("Open Neighbors"),
+      primaryAriaLabel: t("Open Neighbors"),
     };
   }
   return null;
@@ -123,73 +123,74 @@ const NODE_NOT_DOWNLOADED = /(?:^|: )([^:]+) needs Node\.js, and Domios could no
 /** A downloaded copy that did not start, see `blocked_host_runtime_diagnostic`. */
 const NODE_BLOCKED = /(?:^|: )([^:]+) needs Node\.js, and the copy Domios downloaded did not start\./;
 const KNOWN_OPERATIONS: Record<string, string> = {
-  "adding a Team member": msg("adding a Team member"),
-  "answering the agent": msg("answering the agent"),
-  "backing up saved sign-in": msg("backing up saved sign-in"),
-  "changing the agent model": msg("changing the agent model"),
-  "changing the recipient": msg("changing the recipient"),
-  "choosing a workspace account": msg("choosing a workspace account"),
-  "choosing a workspace folder": msg("choosing a workspace folder"),
-  "connecting Telegram": msg("connecting Telegram"),
-  "connecting to the agent runtime": msg("connecting to the agent runtime"),
-  "compacting this conversation": msg("compacting this conversation"),
-  "creating the project map": msg("creating the project map"),
-  "exporting this Blueprint": msg("exporting this Blueprint"),
-  "inspecting this media": msg("inspecting this media"),
-  "installing this provider": msg("installing this provider"),
-  "loading agent providers": msg("loading agent providers"),
-  "loading logs": msg("loading logs"),
-  "loading older messages": msg("loading older messages"),
-  "loading plan settings": msg("loading plan settings"),
-  "loading plugins": msg("loading plugins"),
-  "loading task details": msg("loading task details"),
-  "loading this plan": msg("loading this plan"),
-  "looking up this surface": msg("looking up this surface"),
-  "managing plugins": msg("managing plugins"),
-  "opening the plugin interface": msg("opening the plugin interface"),
-  "opening this file": msg("opening this file"),
-  "opening this surface": msg("opening this surface"),
-  "previewing this file": msg("previewing this file"),
-  "putting this tab to sleep": msg("putting this tab to sleep"),
-  "reading the agent conversation": msg("reading the agent conversation"),
-  "reading the agent log": msg("reading the agent log"),
-  "reading the remote task": msg("reading the remote task"),
-  "reading this change": msg("reading this change"),
-  "reading this document": msg("reading this document"),
-  "recording this voice note": msg("recording this voice note"),
-  "refreshing agent capabilities": msg("refreshing agent capabilities"),
-  "reloading the interface": msg("reloading the interface"),
-  "restoring this session": msg("restoring this session"),
-  "resuming this session": msg("resuming this session"),
-  "running the remote task": msg("running the remote task"),
-  "sending the sign-in code": msg("sending the sign-in code"),
-  "sending this message": msg("sending this message"),
-  "setting up the General agent": msg("setting up the General agent"),
-  "setting up voice recording": msg("setting up voice recording"),
-  "signing in": msg("signing in"),
-  "starting a new session": msg("starting a new session"),
-  "starting the installer": msg("starting the installer"),
-  "starting this plan": msg("starting this plan"),
-  "starting this shell": msg("starting this shell"),
-  "starting this tab": msg("starting this tab"),
-  "switching accounts": msg("switching accounts"),
-  "switching providers": msg("switching providers"),
-  "switching the memory embedder": msg("switching the memory embedder"),
-  "updating account sign-in": msg("updating account sign-in"),
-  "updating components": msg("updating components"),
-  "updating the composer context": msg("updating the composer context"),
-  "updating this job": msg("updating this job"),
-  "updating this plan": msg("updating this plan"),
-  "updating this setting": msg("updating this setting"),
-  "updating this tab": msg("updating this tab"),
-  "updating this Team": msg("updating this Team"),
-  "using web gate": msg("using web gate"),
+  "adding a Team member": msg("Could not add a Team member."),
+  "answering the agent": msg("Could not answer the agent."),
+  "backing up saved sign-in": msg("Could not back up saved sign-in."),
+  "changing the agent model": msg("Could not change the agent model."),
+  "changing the recipient": msg("Could not change the recipient."),
+  "choosing a workspace account": msg("Could not choose a workspace account."),
+  "choosing a workspace folder": msg("Could not choose a workspace folder."),
+  "connecting Telegram": msg("Could not connect Telegram."),
+  "connecting to the agent runtime": msg("Could not connect to the agent runtime."),
+  "compacting this conversation": msg("Could not compact this conversation."),
+  "creating the project map": msg("Could not create the project map."),
+  "exporting this Blueprint": msg("Could not export this Blueprint."),
+  "inspecting this media": msg("Could not inspect this media."),
+  "installing this provider": msg("Could not install this provider."),
+  "loading agent providers": msg("Could not load agent providers."),
+  "loading logs": msg("Could not load logs."),
+  "loading older messages": msg("Could not load older messages."),
+  "loading plan settings": msg("Could not load plan settings."),
+  "loading plugins": msg("Could not load plugins."),
+  "loading task details": msg("Could not load task details."),
+  "loading this plan": msg("Could not load this plan."),
+  "looking up this surface": msg("Could not look up this surface."),
+  "managing plugins": msg("Could not manage plugins."),
+  "opening the plugin interface": msg("Could not open the plugin interface."),
+  "opening this file": msg("Could not open this file."),
+  "opening this surface": msg("Could not open this surface."),
+  "previewing this file": msg("Could not preview this file."),
+  "putting this tab to sleep": msg("Could not put this tab to sleep."),
+  "reading the agent conversation": msg("Could not read the agent conversation."),
+  "reading the agent log": msg("Could not read the agent log."),
+  "reading the remote task": msg("Could not read the remote task."),
+  "reading this change": msg("Could not read this change."),
+  "reading this document": msg("Could not read this document."),
+  "recording this voice note": msg("Could not record this voice note."),
+  "refreshing agent capabilities": msg("Could not refresh agent capabilities."),
+  "reloading the interface": msg("Could not reload the interface."),
+  "restoring this session": msg("Could not restore this session."),
+  "resuming this session": msg("Could not resume this session."),
+  "running the remote task": msg("Could not run the remote task."),
+  "sending the sign-in code": msg("Could not send the sign-in code."),
+  "sending this message": msg("Could not send this message."),
+  "setting up the General agent": msg("Could not set up the General agent."),
+  "setting up voice recording": msg("Could not set up voice recording."),
+  "signing in": msg("Could not sign in."),
+  "starting a new session": msg("Could not start a new session."),
+  "starting the installer": msg("Could not start the installer."),
+  "starting this plan": msg("Could not start this plan."),
+  "starting this shell": msg("Could not start this shell."),
+  "starting this tab": msg("Could not start this tab."),
+  "switching accounts": msg("Could not switch accounts."),
+  "switching providers": msg("Could not switch providers."),
+  "switching the memory embedder": msg("Could not switch the memory embedder."),
+  "updating account sign-in": msg("Could not update account sign-in."),
+  "updating components": msg("Could not update components."),
+  "updating the composer context": msg("Could not update the composer context."),
+  "updating this job": msg("Could not update this job."),
+  "updating this plan": msg("Could not update this plan."),
+  "updating this setting": msg("Could not update this setting."),
+  "updating this tab": msg("Could not update this tab."),
+  "updating this Team": msg("Could not update this Team."),
+  "using web gate": msg("Could not use web gate."),
+  "closing this workspace": msg("Could not close this workspace."),
+  "managing your plan": msg("Could not manage your plan."),
 };
 
-function translateOperation(operation?: string): string {
-  if (!operation) return t("completing this operation");
-  const known = KNOWN_OPERATIONS[operation];
-  return known ? t(known) : operation;
+function operationFailureTitle(operation?: string): string {
+  const known = operation && Object.prototype.hasOwnProperty.call(KNOWN_OPERATIONS, operation) ? KNOWN_OPERATIONS[operation] : undefined;
+  return known ? t(known) : t("Could not complete this operation.");
 }
 
 const NODE_BLOCKED_NEXT = msg("A virus scanner may still be checking it. Wait a moment, then try again.");
@@ -199,43 +200,43 @@ const NODE_UNSUPPORTED = /(?:^|: )([^:]+ needs Node\.js \S+ or newer), and Domio
 const RUNTIME_RECOVERY_REQUIRED = /runtime recovery required/i;
 
 const runtimeFailures: readonly (readonly [RegExp, string, string])[] = [
-  [RUNTIME_RECOVERY_REQUIRED, "The agent stopped responding", "Restart it to continue."],
-  [/\bSizeLimit\b|runtime(?: hook state)? size limit/i, "This is too much data for the agent", "Send less at once, or start a new conversation."],
-  [/^(?:SpawnFailed\b|Runtime could not start:)/, "The agent could not start", "Check that its program is installed, then try again."],
-  [/^(?:ProcessExited\b|Runtime (?:exited|stopped)\b)/, "The agent stopped", "Try again to start it."],
-  [/^(?:PipeEof\b|Runtime connection closed)/, "The agent closed its connection", "Try again to reconnect."],
-  [/^(?:PipeFailure\b|Runtime \S+ connection failed:)/, "Domios lost contact with the agent", "Try again to reconnect."],
-  [/^(?:InvalidFrame\b|Runtime sent an invalid response:)/, "Domios could not understand the agent's answer", "Update the agent's program and Domios, then try again."],
-  [/^(?:HookFailed\b|Provider operation failed:)/, "The agent could not finish this", "Try again. The details below say what went wrong."],
-  [/^(?:Refused\b|Provider refused:)/, "The agent did not accept this", "The details below say why. Fix that, then try again."],
-  [/^(?:PrewriteRefused\b|Input was not sent:)/, "Your message was not sent", "Check that the agent is running, then send it again."],
-  [/^(?:Superseded\b|Runtime session changed;)/, "The agent restarted in the meantime", "Nothing more was done. Try again in the current conversation."],
+  [RUNTIME_RECOVERY_REQUIRED, msg("The agent stopped responding"), msg("Restart it to continue.")],
+  [/\bSizeLimit\b|runtime(?: hook state)? size limit/i, msg("This is too much data for the agent"), msg("Send less at once, or start a new conversation.")],
+  [/^(?:SpawnFailed\b|Runtime could not start:)/, msg("The agent could not start"), msg("Check that its program is installed, then try again.")],
+  [/^(?:ProcessExited\b|Runtime (?:exited|stopped)\b)/, msg("The agent stopped"), msg("Try again to start it.")],
+  [/^(?:PipeEof\b|Runtime connection closed)/, msg("The agent closed its connection"), msg("Try again to reconnect.")],
+  [/^(?:PipeFailure\b|Runtime \S+ connection failed:)/, msg("Domios lost contact with the agent"), msg("Try again to reconnect.")],
+  [/^(?:InvalidFrame\b|Runtime sent an invalid response:)/, msg("Domios could not understand the agent's answer"), msg("Update the agent's program and Domios, then try again.")],
+  [/^(?:HookFailed\b|Provider operation failed:)/, msg("The agent could not finish this"), msg("Try again. The details below say what went wrong.")],
+  [/^(?:Refused\b|Provider refused:)/, msg("The agent did not accept this"), msg("The details below say why. Fix that, then try again.")],
+  [/^(?:PrewriteRefused\b|Input was not sent:)/, msg("Your message was not sent"), msg("Check that the agent is running, then send it again.")],
+  [/^(?:Superseded\b|Runtime session changed;)/, msg("The agent restarted in the meantime"), msg("Nothing more was done. Try again in the current conversation.")],
 ];
 
 /** The daemon's refusals of first-start answers that no longer fit, see `first_run_consent.rs`. */
 const FIRST_RUN_ANSWERS_OUTDATED = /\bfirst-run (?:consent|onboarding|picker)\b/i;
 
 const knownNotices: Record<string, readonly [string, string]> = {
-  frontend_version_mismatch: ["The interface needs an update", "The interface and daemon use incompatible API versions. Update Domios, then reload the interface."],
-  frontend_build_drift: ["A newer interface is available", "The daemon was updated, but this page still runs the previous interface. Reload the interface to use the new one."],
-  frontend_build_drift_unreachable: ["The interface reload did not take effect", "A reload was attempted, but the daemon is unreachable and this page still runs the previous interface. Reload once the daemon is back."],
-  memory_run_incomplete: ["The memory run needs attention", "Some results could not be saved. Review the run report before trying again."],
-  terminal_input_failed: ["Terminal input failed", "The terminal could not accept the input. Check the connection before sending again."],
-  automation_unavailable: ["Automations could not be loaded", "Retained records may be stale, so stopping is disabled. Refresh to check the current state."],
-  automation_incomplete: ["The automation snapshot is incomplete", "Some participants or links are unavailable. Refresh before acting on this snapshot."],
-  blueprint_unavailable: ["The Blueprint is unavailable", "It may have been removed. Select another recorded Blueprint to continue."],
-  blueprint_stop_failed: ["The Blueprint could not be stopped", "It may still be running. Check its current state before retrying Stop."],
-  blueprint_root_unavailable: ["The Blueprint root is unavailable", "This graph cannot be shown. Select another Blueprint or refresh its records."],
-  team_unavailable: ["The Team is unavailable", "Its current scope could not be read. Select another Team or refresh to continue."],
-  cron_list_unavailable: ["Scheduled jobs could not be loaded", "The current list could not be checked. Refresh before changing a scheduled job."],
-  file_open_failed: ["The file could not be opened", "The file or its viewer is unavailable. Check that the file still exists and try again."],
-  analytics_settings_unavailable: ["Analytics settings could not be updated", "The saved settings could not be loaded or changed. Refresh and try again."],
-  supporter_status_unavailable: ["Supporter status could not be checked", "Saved rows may be stale. Refresh before changing a connection."],
-  supporter_catalogue_unavailable: ["The model catalogue is unavailable", "Refresh the catalogue before choosing a model."],
-  supporter_connection_unverified: ["The connection could not be verified", "Refresh Supporter status before making changes."],
-  supporter_credit_unavailable: ["Supporter credit is unavailable", "Domios uses deterministic results until credit can be checked again. Check the connected adapter's account."],
-  supporter_storage_unavailable: ["Supporter spend storage needs attention", "Spend records may be incomplete. Check the adapter and refresh its status."],
-  provider_integration_incomplete: ["The harness integration needs repair", "Some integration files are missing or stale. Repair the integration to restore callbacks."],
+  frontend_version_mismatch: [msg("The interface needs an update"), msg("The interface and daemon use incompatible API versions. Update Domios, then reload the interface.")],
+  frontend_build_drift: [msg("A newer interface is available"), msg("The daemon was updated, but this page still runs the previous interface. Reload the interface to use the new one.")],
+  frontend_build_drift_unreachable: [msg("The interface reload did not take effect"), msg("A reload was attempted, but the daemon is unreachable and this page still runs the previous interface. Reload once the daemon is back.")],
+  memory_run_incomplete: [msg("The memory run needs attention"), msg("Some results could not be saved. Review the run report before trying again.")],
+  terminal_input_failed: [msg("Terminal input failed"), msg("The terminal could not accept the input. Check the connection before sending again.")],
+  automation_unavailable: [msg("Automations could not be loaded"), msg("Retained records may be stale, so stopping is disabled. Refresh to check the current state.")],
+  automation_incomplete: [msg("The automation snapshot is incomplete"), msg("Some participants or links are unavailable. Refresh before acting on this snapshot.")],
+  blueprint_unavailable: [msg("The Blueprint is unavailable"), msg("It may have been removed. Select another recorded Blueprint to continue.")],
+  blueprint_stop_failed: [msg("The Blueprint could not be stopped"), msg("It may still be running. Check its current state before retrying Stop.")],
+  blueprint_root_unavailable: [msg("The Blueprint root is unavailable"), msg("This graph cannot be shown. Select another Blueprint or refresh its records.")],
+  team_unavailable: [msg("The Team is unavailable"), msg("Its current scope could not be read. Select another Team or refresh to continue.")],
+  cron_list_unavailable: [msg("Scheduled jobs could not be loaded"), msg("The current list could not be checked. Refresh before changing a scheduled job.")],
+  file_open_failed: [msg("The file could not be opened"), msg("The file or its viewer is unavailable. Check that the file still exists and try again.")],
+  analytics_settings_unavailable: [msg("Analytics settings could not be updated"), msg("The saved settings could not be loaded or changed. Refresh and try again.")],
+  supporter_status_unavailable: [msg("Supporter status could not be checked"), msg("Saved rows may be stale. Refresh before changing a connection.")],
+  supporter_catalogue_unavailable: [msg("The model catalogue is unavailable"), msg("Refresh the catalogue before choosing a model.")],
+  supporter_connection_unverified: [msg("The connection could not be verified"), msg("Refresh Supporter status before making changes.")],
+  supporter_credit_unavailable: [msg("Supporter credit is unavailable"), msg("Domios uses deterministic results until credit can be checked again. Check the connected adapter's account.")],
+  supporter_storage_unavailable: [msg("Supporter spend storage needs attention"), msg("Spend records may be incomplete. Check the adapter and refresh its status.")],
+  provider_integration_incomplete: [msg("The harness integration needs repair"), msg("Some integration files are missing or stale. Repair the integration to restore callbacks.")],
 };
 
 const record = (value: unknown): Record<string, unknown> | null =>
@@ -275,9 +276,9 @@ function parseJsonObject(text: string): Record<string, unknown> | null {
 
 const TERMINAL_PROMPT_TITLE = msg("Waiting for an answer in the terminal");
 const TERMINAL_AUTH_TITLE = msg("Sign-in needed in the terminal");
-const ALIVE_AWAITING_INSPECTION_CAUSE = "The agent did not finish starting; its terminal may be asking a question. Open the terminal to answer it.";
-const GENERIC_TERMINAL_PROMPT_CAUSE = "The agent is waiting for an answer in its terminal. Open the terminal to answer it.";
-const TERMINAL_AUTH_CAUSE = "The agent is waiting for sign-in in its terminal. Open the terminal to continue.";
+const ALIVE_AWAITING_INSPECTION_CAUSE = msg("The agent did not finish starting; its terminal may be asking a question. Open the terminal to answer it.");
+const GENERIC_TERMINAL_PROMPT_CAUSE = msg("The agent is waiting for an answer in its terminal. Open the terminal to answer it.");
+const TERMINAL_AUTH_CAUSE = msg("The agent is waiting for sign-in in its terminal. Open the terminal to continue.");
 const STARTUP_WAIT_KINDS = new Set(["agent_startup_failed", "worker_ack_startup_failed", "agent_startup_overdue"]);
 const STRUCTURED_PROMPT_WAIT_KINDS = new Set(["startup_awaiting_prompt", "interactive_prompt_waiting"]);
 
@@ -293,7 +294,7 @@ function classifyStartupPromptWait(unpacked: UnpackedError): { title: string; ca
   if (promptKind === "rate_limit" || promptKind === "ratelimited") return null;
   const authPrompt = kind === "startup_awaiting_auth" || promptKind === "auth" || promptKind === "waiting_on_auth";
   const title = authPrompt ? t(TERMINAL_AUTH_TITLE) : t(TERMINAL_PROMPT_TITLE);
-  const defaultPromptCause = authPrompt ? TERMINAL_AUTH_CAUSE : GENERIC_TERMINAL_PROMPT_CAUSE;
+  const defaultPromptCause = authPrompt ? t(TERMINAL_AUTH_CAUSE) : t(GENERIC_TERMINAL_PROMPT_CAUSE);
   const aliveAwaitingInspection = unpacked.tabState?.toLowerCase() === "alive_awaiting_inspection";
   if (authPrompt || STRUCTURED_PROMPT_WAIT_KINDS.has(kind)) {
     return { title, cause: unpacked.promptQuestion ?? defaultPromptCause };
@@ -301,12 +302,12 @@ function classifyStartupPromptWait(unpacked: UnpackedError): { title: string; ca
   if (STARTUP_WAIT_KINDS.has(kind)) {
     if (unpacked.promptQuestion) return { title, cause: unpacked.promptQuestion };
     if (aliveAwaitingInspection || unpacked.recoveryCapability === "interactive_child_pty") {
-      return { title, cause: ALIVE_AWAITING_INSPECTION_CAUSE };
+      return { title, cause: t(ALIVE_AWAITING_INSPECTION_CAUSE) };
     }
     return null;
   }
   if (aliveAwaitingInspection) {
-    return { title, cause: unpacked.promptQuestion ?? ALIVE_AWAITING_INSPECTION_CAUSE };
+    return { title, cause: unpacked.promptQuestion ?? t(ALIVE_AWAITING_INSPECTION_CAUSE) };
   }
   return null;
 }
@@ -409,46 +410,46 @@ export function describeError(input: unknown, context: ErrorContext = {}): Error
     ?? describeCommandRefusal((unpacked.reason ?? "").toLowerCase(), context.providerName, message);
   if (commandRefusal) return { title: commandRefusal, cause: "", actions: [], raw: "" };
   if (kind === "client_capacity" || /client_capacity:|Mux client capacity reached before dispatch/.test(raw)) {
-    return result("This action could not be sent yet.", "", ["retry"], true);
+    return result(t("This action could not be sent yet."), "", ["retry"], true);
   }
   const withoutNode = raw.match(NODE_NOT_DOWNLOADED)?.[1];
-  if (withoutNode) return result("Node.js could not be downloaded", `${withoutNode} needs it to run. Check your internet connection, then try again.`, ["retry"]);
+  if (withoutNode) return result(t("Node.js could not be downloaded"), t("{provider} needs it to run. Check your internet connection, then try again.", { provider: withoutNode }), ["retry"]);
   const blocked = raw.match(NODE_BLOCKED)?.[1];
   if (blocked) return result(t("Node.js did not start"), t("{blocked} needs it to run. {next}", { blocked, next: t(NODE_BLOCKED_NEXT) }), ["retry"]);
   const unsupported = raw.match(NODE_UNSUPPORTED)?.[1];
-  if (unsupported) return result("Node.js is not installed", `${unsupported}. Install Node.js, then try again.`, ["retry"]);
+  if (unsupported) return result(t("Node.js is not installed"), t("{unsupported}. Install Node.js, then try again.", { unsupported }), ["retry"]);
   if (FIRST_RUN_ANSWERS_OUTDATED.test(raw)) {
-    return result("The setup changed while it was open", "Nothing was started. Start again to see the current questions.", ["retry"]);
+    return result(t("The setup changed while it was open"), t("Nothing was started. Start again to see the current questions."), ["retry"]);
   }
   const refusal = parseAccountRefusal(input);
   if (refusal) {
     const name = refusal.providerName;
     if (refusal.code === "provider_signed_out") {
-      return result(`${name} is signed out`, `Sign in to ${name}, then start it again.`, ["sign-in", "retry"]);
+      return result(t("{name} is signed out", { name }), t("Sign in to {name}, then start it again.", { name }), ["sign-in", "retry"]);
     }
     if (refusal.code === "provider_at_limit") {
-      return result(`${name} has reached its limit`, refusal.resetsAtMs === null
-        ? "Wait for the limit to reset, or use another account or harness."
-        : `The limit resets at ${formatTime(refusal.resetsAtMs)}. Until then, use another account or harness.`, ["retry"]);
+      return result(t("{name} has reached its limit", { name }), refusal.resetsAtMs === null
+        ? t("Wait for the limit to reset, or use another account or harness.")
+        : t("The limit resets at {time}. Until then, use another account or harness.", { time: formatTime(refusal.resetsAtMs) }), ["retry"]);
     }
-    return result(`This ${name} account is being removed`, "Choose another account, or wait until the removal finishes.", ["retry"]);
+    return result(t("This {name} account is being removed", { name }), t("Choose another account, or wait until the removal finishes."), ["retry"]);
   }
   if (switching) {
     const cooldown = raw.match(/provider_switch_rate_limited:\s*(\d+)|RateLimited\s*\{\s*retry_after_secs:\s*(\d+)/);
     if (cooldown) {
       const seconds = Number(cooldown[1] ?? cooldown[2]);
       if (Number.isSafeInteger(seconds) && seconds > 0) return {
-        ...result("The tab just restarted", `You can switch in ${seconds} s.`, []), raw: `Restart cooldown: ${seconds} seconds`, retryAfterSeconds: seconds,
+        ...result(t("The tab just restarted"), t("You can switch in {seconds} s.", { seconds }), []), raw: `Restart cooldown: ${seconds} seconds`, retryAfterSeconds: seconds,
       };
     }
     if (kind === "provider_switch_in_progress" || /\bprovider_switch_in_progress\b/.test(raw)) {
-      return result("The tab is restarting or switching providers", "Wait for it to finish, then try again.", ["retry"]);
+      return result(t("The tab is restarting or switching providers"), t("Wait for it to finish, then try again."), ["retry"]);
     }
     if (kind === "provider_switch_binding_refused" || /\bprovider_switch_binding_refused\b/i.test(raw)) {
-      return result("The task binding could not be carried", "The current task attempt could not be verified for this switch. Check the details before switching again.", []);
+      return result(t("The task binding could not be carried"), t("The current task attempt could not be verified for this switch. Check the details before switching again."), []);
     }
     if (kind === "provider_switch_binding_missing" || /\bprovider_switch_binding_missing\b/i.test(raw)) {
-      return result("The conversation binding is unavailable", "The switch requires a verified session binding. Check the details before switching again.", []);
+      return result(t("The conversation binding is unavailable"), t("The switch requires a verified session binding. Check the details before switching again."), []);
     }
     const historyUnverified = kind === "provider_switch_history_unverified"
       || kind === "provider_switch_resume_unverified"
@@ -473,45 +474,39 @@ export function describeError(input: unknown, context: ErrorContext = {}): Error
       );
     }
     if (/\bprovider_switch_superseded\b|runtime transcript binding (?:is not current|changed)/i.test(raw)) {
-      return result("The conversation changed before the switch", "Reopen this dialog and try again.", ["retry"]);
+      return result(t("The conversation changed before the switch"), t("Reopen this dialog and try again."), ["retry"]);
     }
     if (/\bprovider_switch_(?:busy|background_work)\b/.test(raw)) {
-      return result("The agent still has work running", "Wait for it to finish, or choose Stop and switch.", []);
+      return result(t("The agent still has work running"), t("Wait for it to finish, or choose Stop and switch."), []);
     }
     if (kind === "provider_switch_auth_timeout" || /\bprovider_switch_auth_timeout\b/.test(raw)) {
-      return result("The provider authentication check timed out", "Try switching again.", ["retry"]);
+      return result(t("The provider authentication check timed out"), t("Try switching again."), ["retry"]);
     }
     if (kind === "provider_switch_auth_required" || /\bprovider_switch_auth_required\b/.test(raw)) {
-      return result("Sign in to the target provider", "Then try switching again.", ["sign-in", "retry"]);
+      return result(t("Sign in to the target provider"), t("Then try switching again."), ["sign-in", "retry"]);
     }
     if (kind === "provider_switch_auth_unknown" || /\bprovider_switch_auth_unknown\b/.test(raw)) {
-      return result("The target authentication could not be verified", "Check the target provider's sign-in status, then retry the switch.", ["retry"]);
+      return result(t("The target authentication could not be verified"), t("Check the target provider's sign-in status, then retry the switch."), ["retry"]);
     }
     if (kind === "provider_switch_unavailable" || /\bprovider_switch_unavailable\b|Provider not installed:/i.test(raw)) {
-      return result(context.providerName ? `${context.providerName} isn't installed on this machine` : "The target provider is unavailable", "Install it, then switch again.", ["check-executable", "retry"]);
+      return result(context.providerName ? t("{provider} isn't installed on this machine", { provider: context.providerName }) : t("The target provider is unavailable"), t("Install it, then switch again."), ["check-executable", "retry"]);
     }
     if (kind === "provider_switch_source_stopping" || /\bprovider_switch_source_stopping\b/.test(raw)) {
-      return result(
-        "The previous agent is still closing",
-        "Wait a moment and try again once it finishes closing.",
+      return result(t("The previous agent is still closing"), t("Wait a moment and try again once it finishes closing."),
         ["retry"],
       );
     }
     if (kind === "provider_switch_handoff_failed" || /\bprovider_switch_handoff_failed\b/.test(raw)) {
       if (/\bsubmit_unconfirmed\b/.test(raw)) {
-        return result(
-          "Switched harness, but handoff confirmation timed out",
-          "The tab is already on the new harness and the handoff was sent — check the tab instead of switching again.",
+        return result(t("Switched harness, but handoff confirmation timed out"), t("The tab is already on the new harness and the handoff was sent — check the tab instead of switching again."),
           [],
         );
       }
-      return result(
-        "Switched harness, but the handoff message was not delivered",
-        "The tab is already on the new harness — send a message in the tab to continue.",
+      return result(t("Switched harness, but the handoff message was not delivered"), t("The tab is already on the new harness — send a message in the tab to continue."),
         [],
       );
     }
-    return result("The provider could not be switched", "Try again, or check the details if it keeps happening.", ["retry"]);
+    return result(t("The provider could not be switched"), t("Try again, or check the details if it keeps happening."), ["retry"]);
   }
   if (kind === "tab_busy") {
     const reason = unpacked.reason?.toLowerCase() ?? "";
@@ -522,26 +517,26 @@ export function describeError(input: unknown, context: ErrorContext = {}): Error
       ? unpacked.errorText
       : undefined;
     const busyCause = reportedBackground ?? ({
-      tab_busy_working: "The agent is working.",
-      tab_busy_background_work: "Background work is running. Stop it or wait for it to finish before sleeping this tab.",
-      tab_busy_sending_message: "A message is being sent.",
-      tab_busy_awaiting_answer: "It is waiting for your answer.",
-    } as Record<string, string>)[reason] ?? "The agent is working.";
+      tab_busy_working: t("The agent is working."),
+      tab_busy_background_work: t("Background work is running. Stop it or wait for it to finish before sleeping this tab."),
+      tab_busy_sending_message: t("A message is being sent."),
+      tab_busy_awaiting_answer: t("It is waiting for your answer."),
+    } as Record<string, string>)[reason] ?? t("The agent is working.");
     return { title: t("This tab can't sleep yet"), cause: busyCause, actions: [], raw: "" };
   }
   if (kind === "protected_tab") return { title: t("Pinned tabs stay awake"), cause: "", actions: [], raw: "" };
   if (kind === "already_asleep") return { title: t("This tab is already asleep"), cause: "", actions: [], raw: "" };
-  if (kind === "not_agent_tab") return { title: t("This tab can't sleep"), cause: "Only agent tabs can sleep.", actions: [], raw: "" };
+  if (kind === "not_agent_tab") return { title: t("This tab can't sleep"), cause: t("Only agent tabs can sleep."), actions: [], raw: "" };
   if (kind === "lifecycle_conflict" && context.operation === "putting this tab to sleep") {
-    return { title: t("This tab can't sleep yet"), cause: "The tab is changing state.", actions: [], raw: "" };
+    return { title: t("This tab can't sleep yet"), cause: t("The tab is changing state."), actions: [], raw: "" };
   }
-  if (kind === "reorder_failed") return result("Could not save the new order", message || "Refresh the workspace and try again.", ["retry"]);
-  if (kind === "tab_rename_failed") return result("Could not rename the tab", message || "The previous name was restored. Try again.", ["retry"]);
-  if (kind === "tab_close_refused") return result(message || "The close was refused.", "The tab stays open.", []);
+  if (kind === "reorder_failed") return result(t("Could not save the new order"), message || t("Refresh the workspace and try again."), ["retry"]);
+  if (kind === "tab_rename_failed") return result(t("Could not rename the tab"), message || t("The previous name was restored. Try again."), ["retry"]);
+  if (kind === "tab_close_refused") return result(message || t("The close was refused."), t("The tab stays open."), []);
   if (kind === "team_close_refused") {
     return {
       title: message || t("The close was refused."),
-      cause: cause || "The Team stays open.",
+      cause: cause || t("The Team stays open."),
       actions: [],
       raw: detailRaw ?? details,
     };
@@ -549,7 +544,7 @@ export function describeError(input: unknown, context: ErrorContext = {}): Error
   if (kind === "workspace_close_refused") {
     return {
       title: message || t("The close was refused."),
-      cause: cause || "The workspace stays open.",
+      cause: cause || t("The workspace stays open."),
       actions: [],
       raw: detailRaw ?? details,
     };
@@ -559,13 +554,13 @@ export function describeError(input: unknown, context: ErrorContext = {}): Error
   const inferred = !code;
   if (kind === "during_turn_switch_incident" || /mid-turn model switch incident/i.test(raw)) {
     const waiting = /unrecognized confirmation is waiting/i.test(raw);
-    return result(waiting ? "An unrecognized confirmation is waiting" : "Model switch did not apply",
-      waiting ? "The harness is waiting on a confirmation Domios could not recognize. Review the tab's terminal." : "The harness did not confirm the model switch. Review the incident details.", []);
+    return result(waiting ? t("An unrecognized confirmation is waiting") : t("Model switch did not apply"),
+      waiting ? t("The harness is waiting on a confirmation Domios could not recognize. Review the tab's terminal.") : t("The harness did not confirm the model switch. Review the incident details."), []);
   }
   const startupPrompt = classifyStartupPromptWait(unpacked);
   if (startupPrompt) return result(startupPrompt.title, startupPrompt.cause, ["open-terminal", "retry"]);
   const known = Object.prototype.hasOwnProperty.call(knownNotices, kind) ? knownNotices[kind] : undefined;
-  if (known) return result(known[0], known[1], ["retry"]);
+  if (known) return result(t(known[0]), t(known[1]), ["retry"]);
   if (kind === "panel_load_failed") return result(t("This panel could not load"), t("Its code did not arrive, and the browser keeps that failure until the interface reloads. The rest of Domios is still running."), []);
   if (kind === "frontend_crash") return result(t("The interface could not render"), t("The daemon and terminals may still be running. Reload the interface, or leave this location to open safely on this machine."), []);
   if (kind === "plugin_load_failed") return result(t("The plugin could not load"), t("This plugin is unavailable. Review the details, then update or reinstall it before trying again."), ["retry"]);
@@ -581,12 +576,12 @@ export function describeError(input: unknown, context: ErrorContext = {}): Error
   if (kind === "workspace_cwd_missing" || unpacked.className?.toLowerCase() === "requires_workspace_repair"
     || inferred && spawn && /os error (?:267|3)\b|enotdir|cwd.*(?:not found|no such|does not exist)/i.test(raw)) {
     const missingPath = unpacked.path ?? context.cwd;
-    return result("The tab's folder no longer exists", missingPath
-      ? `This tab was started in ${missingPath}, which is no longer available. Choose its new location to continue.`
-      : "The tab's starting folder is no longer available. Choose its new location to continue.", ["choose-folder"]);
+    return result(t("The tab's folder no longer exists"), missingPath
+      ? t("This tab was started in {path}, which is no longer available. Choose its new location to continue.", { path: missingPath })
+      : t("The tab's starting folder is no longer available. Choose its new location to continue."), ["choose-folder"]);
   }
   if (["attachment_too_large", "payload_too_large"].includes(kind) || inferred && (status === 413 || /HTTP 413\b/.test(raw))) {
-    return result("The attachment is too large", "This file exceeds the attachment limit and could not be sent. Choose a smaller file.", ["choose-smaller-file"]);
+    return result(t("The attachment is too large"), t("This file exceeds the attachment limit and could not be sent. Choose a smaller file."), ["choose-smaller-file"]);
   }
   const neighborRefusal = describeNeighborWakeRefusal(input);
   if (neighborRefusal) {
@@ -598,46 +593,44 @@ export function describeError(input: unknown, context: ErrorContext = {}): Error
     );
   }
   if (["provider_auth_lost", "auth_required", "unauthorized", "signed_out"].includes(kind) || inferred && (status === 401 || /\b(?:unauthorized|authentication required|signed.?out|token expired)\b/i.test(raw))) {
-    return result("Sign in to continue", "The harness no longer accepts this session's credentials. Sign in again to restore access.", ["sign-in"]);
+    return result(t("Sign in to continue"), t("The harness no longer accepts this session's credentials. Sign in again to restore access."), ["sign-in"]);
   }
   if (["provider_access_lost", "access_denied", "forbidden"].includes(kind) || inferred && (status === 403 || /access denied|permission denied|eacces|eperm|os error (?:5|13)\b/i.test(raw))) {
-    return result("Access was denied", "Domios could not access the requested resource. Check its permissions before trying again.", ["check-access", "retry"]);
+    return result(t("Access was denied"), t("Domios could not access the requested resource. Check its permissions before trying again."), ["check-access", "retry"]);
   }
   if (isPendingRuntimeDeadline(input)) {
-    return result("The agent is taking longer than usual", "It is still working. This message goes away when it answers.", [], true);
+    return result(t("The agent is taking longer than usual"), t("It is still working. This message goes away when it answers."), [], true);
   }
   const notInstalled = parseProviderNotInstalled(raw);
   if (notInstalled) {
     return result(
-      `${notInstalled.displayName} isn't installed`,
+      t("{provider} isn't installed", { provider: notInstalled.displayName }),
       notInstalled.installCommand
-        ? `Install ${notInstalled.displayName} to start this agent, then retry.`
-        : `Install ${notInstalled.displayName} on this machine, then retry.`,
+        ? t("Install {provider} to start this agent, then retry.", { provider: notInstalled.displayName })
+        : t("Install {provider} on this machine, then retry.", { provider: notInstalled.displayName }),
       ["check-executable", "retry"],
     );
   }
   if (kind === "executable_missing" || inferred && spawn && /enoent|os error 2\b|executable.*(?:not found|missing)/i.test(raw)) {
-    return result("The program could not be found", "The shell or agent program is unavailable. Check that it is installed and its path is correct.", ["check-executable", "retry"]);
+    return result(t("The program could not be found"), t("The shell or agent program is unavailable. Check that it is installed and its path is correct."), ["check-executable", "retry"]);
   }
   const runtime = inferred ? runtimeFailures.find(([pattern]) => pattern.test(raw)) : undefined;
   if (isSessionStoreUnavailable(input)) {
-    return result(
-      "The recorded session store is unavailable",
-      "History is shown read-only. Restore the expected store location, then retry to resume this session.",
+    return result(t("The recorded session store is unavailable"), t("History is shown read-only. Restore the expected store location, then retry to resume this session."),
       ["retry"],
     );
   }
   // The start-new-conversation action already says what to do, so no cause repeats it.
   if (isMissingRuntimeConversation(input)) return result(t(MISSING_CONVERSATION_TITLE), "", ["start-new-conversation"]);
-  if (runtime) return result(runtime[1], runtime[2], ["retry"]);
+  if (runtime) return result(t(runtime[1]), t(runtime[2]), ["retry"]);
   if (kind === "spawn_failed" || inferred && spawn) {
-    return result("The tab could not start", "Domios could not start the shell or agent. Check its program and starting folder, then try again.", ["retry"]);
+    return result(t("The tab could not start"), t("Domios could not start the shell or agent. Check its program and starting folder, then try again."), ["retry"]);
   }
   if (kind === "chat_backend_inbound_plain_text_required_before_admission" || /\bchat_backend_inbound_plain_text_required_before_admission\b/.test(raw)) {
-    return result("This harness accepts plain text only", "Remove attachments before sending, or update the harness to support attachments.", []);
+    return result(t("This harness accepts plain text only"), t("Remove attachments before sending, or update the harness to support attachments."), []);
   }
   return {
-    ...result(t("Something went wrong while {operation}", { operation: translateOperation(context.operation) }),
+    ...result(operationFailureTitle(context.operation),
       t("The operation could not finish. Review the details before trying again."), ["retry"]),
     genericFallback: true,
   };

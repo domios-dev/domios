@@ -14,6 +14,9 @@ import { createNeighborsViewFixture } from "./neighborsView.testdata";
 import { channelStatus, conciergeState } from "./neighborRuntime.testdata";
 import { neighborSidebarLine } from "./neighborSidebarLine";
 import type { TabActivity } from "../../lib/tabActivity";
+import { setLocaleRuntime } from "../../i18n";
+import ruDict from "../../i18n/locales/ru.json";
+import { NeighborListFailure, neighborFailureText } from "./neighborListFailure";
 
 const notices = vi.hoisted(() => ({ publishNotice: vi.fn() }));
 const transport = vi.hoisted(() => ({ localFetch: vi.fn(), webJson: vi.fn() }));
@@ -35,6 +38,7 @@ vi.mock("../Settings/useAccount", () => ({ useAccount: () => ({ model: account.m
 vi.mock("../../store/multiplexer/hooks", () => ({ useMuxSelector: (select: (state: typeof mux) => unknown) => select(mux) }));
 
 const { neighbor, mounted, button, hasButton, emit, runtime, renderSection, concierge, pendingClient } = createNeighborsViewFixture({ notices, transport, bridge, account, mux });
+afterEach(() => setLocaleRuntime("en", null));
 
 
 
@@ -403,6 +407,23 @@ it("ends a refused first read without claiming cached friends are connected", as
   expect(document.querySelector('[aria-label="Refreshing Neighbors"]')).toBeNull();
   expect(host.querySelector('[role="status"]')?.textContent).toContain("Sign in with a hosted account to use Neighbors");
   expect(host.textContent).not.toContain("connected");
+});
+
+it("relabels a retained source failure without another read and leaves raw errors unchanged", async () => {
+  setLocaleRuntime("ru", ruDict);
+  const failure = new NeighborListFailure("local");
+  const client: NeighborClient = { list: vi.fn(async () => { throw failure; }), apply: vi.fn() };
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host); mounted.current = { root, host };
+  const runtimeClient = runtime();
+  const render = () => root.render(<SidebarNeighborsSection touchMode={false} client={client} runtimeClient={runtimeClient} />);
+  await act(async () => render());
+  expect(host.querySelector('[role="status"]')?.textContent).toBe("Контакты на этом устройстве пока недоступны.");
+  expect(failure.message).toBe("Neighbors on this device isn’t ready yet.");
+  expect(neighborFailureText(new Error("opaque-server-message"))).toBe("opaque-server-message");
+  await act(async () => { setLocaleRuntime("en", null); render(); });
+  expect(host.querySelector('[role="status"]')?.textContent).toBe(failure.message);
+  expect(client.list).toHaveBeenCalledTimes(1);
 });
 
 it.each([
