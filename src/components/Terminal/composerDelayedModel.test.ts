@@ -13,3 +13,7 @@ assert.equal(composerDelayedModel([base], 100).alert, false);
 assert.equal(composerDelayedModel([base], 101).count, 0);
 assert.equal(list.length, 8);
 console.log("composerDelayedModel: all assertions passed");
+
+const uncertain = { ...base, id: "uncertain", state: "unconfirmed", scheduledAtMs: 0 } as DelayedMessage;
+assert.deepEqual(composerDelayedModel([uncertain], 100).chips, [uncertain]);
+assert.equal(composerDelayedModel([uncertain], 100).alert, true);

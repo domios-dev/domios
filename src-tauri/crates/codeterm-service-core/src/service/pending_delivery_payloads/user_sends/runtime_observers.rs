@@ -87,6 +87,26 @@ impl UserSendStore {
             },
         )
     }
+    pub(crate) fn delayed_terminal_observer(
+        &self,
+        status: &ChatSendStatus,
+    ) -> Result<Option<crate::delayed_send::DelayedClaim>, String> {
+        if !matches!(status.state, ChatSendState::Failed | ChatSendState::Unknown) {
+            return Ok(None);
+        }
+        let tab = self.tab(&status.tab_id);
+        let mut data = tab.data.lock();
+        let loaded = self.load(&tab, &mut data)?;
+        Ok(loaded
+            .index
+            .runtime_observers
+            .0
+            .get(&status.send_id)
+            .and_then(|entry| match &entry.observer {
+                DeliveryWriteObserver::Delayed { claim } => Some(claim.clone()),
+                _ => None,
+            }))
+    }
     pub(crate) fn take_runtime_write_observer(
         &self,
         status: &ChatSendStatus,

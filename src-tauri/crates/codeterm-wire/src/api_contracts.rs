@@ -168,6 +168,7 @@ pub enum DelayedMessageState {
     Queued,
     Stashed,
     Sending,
+    Unconfirmed,
     Failed,
 }
 

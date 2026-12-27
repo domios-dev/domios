@@ -1465,6 +1465,7 @@
     "Delayed": "Отложено",
     "Delayed message": "Отложенное сообщение",
     "Delayed messages": "Отложенные сообщения",
+    "Delivery not confirmed": "Доставка не подтверждена",
     "Delete": "Удалить",
     "Delete \"{task}\" from this plan? This cannot be undone.": "Удалить «{task}» из этого плана? Это действие необратимо.",
     "Delete \"{title}\"?": "Удалить «{title}»?",
