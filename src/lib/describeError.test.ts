@@ -22,7 +22,7 @@ const fixtures: { input: unknown; title: string; actions: ErrorAction[] }[] = [
   {input:{code:"session_store_unavailable",raw:"opaque"},title:"The recorded session store is unavailable",actions:["retry"]},
   {input:"/api/tabs/opaque/chat-raw/start → HTTP 409: ConversationMissing: opaque diagnostic",title:"The agent no longer has this conversation, so it can't continue.",actions:["start-new-conversation"]},
   {input:{kind:"conversationMissing",detail:"opaque diagnostic"},title:"The agent no longer has this conversation, so it can't continue.",actions:["start-new-conversation"]},
-  { input: { code: "constructor", raw: "opaque" }, title: "Something went wrong while opening this file", actions: ["retry"] },
+  { input: { code: "constructor", raw: "opaque" }, title: "Could not open this file.", actions: ["retry"] },
   { input: { code: "memory_run_incomplete", raw: "opaque" }, title: "The memory run needs attention", actions: ["retry"] },
   { input: { code: "frontend_version_mismatch", raw: "opaque" }, title: "The interface needs an update", actions: ["retry"] },
   { input: { code: "frontend_crash", raw: "opaque" }, title: "The interface could not render", actions: [] },
@@ -56,8 +56,8 @@ const fixtures: { input: unknown; title: string; actions: ErrorAction[] }[] = [
   { input: { code: "spawn_failed", raw: "opaque" }, title: "The tab could not start", actions: ["retry"] },
   { input: { code: "provider_auth_lost", raw: "spawn shell: os error 267" }, title: "Sign in to continue", actions: ["sign-in"] },
   { input: { body: 'HTTP 422: {"error":{"code":"workspace_cwd_missing","message":"opaque"}}' }, title: "The tab's folder no longer exists", actions: ["choose-folder"] },
-  { input: new Error("opaque unknown"), title: "Something went wrong while opening this file", actions: ["retry"] },
-  { input: "attachment ENOENT", title: "Something went wrong while opening this file", actions: ["retry"] },
+  { input: new Error("opaque unknown"), title: "Could not open this file.", actions: ["retry"] },
+  { input: "attachment ENOENT", title: "Could not open this file.", actions: ["retry"] },
 ];
 
 for (const [index, fixture] of fixtures.entries()) {

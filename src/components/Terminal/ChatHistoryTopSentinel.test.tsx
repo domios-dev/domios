@@ -84,6 +84,24 @@ async function mount(overrides: Partial<ChatHistoryTopSentinelProps> = {}, rows?
 }
 
 describe("ChatHistoryTopSentinel", () => {
+  it.each(["ArrowUp", "PageUp", "Home"])("%s requests older history at the top without a scroll event, only from the transcript", async code => {
+    const sources: string[] = [];
+    const { host, scrollRef } = await mount({ onLoadOlder: source => { sources.push(source); } },
+      <><textarea aria-label="Message" /><div role="menu"><button>Opaque menu action</button></div></>);
+    const scroller = scrollRef.current!;
+    Object.defineProperties(scroller, { clientHeight: { value: 600 }, scrollHeight: { value: 100 } });
+    await act(async () => {
+      const input = host.querySelector("textarea")!;
+      input.focus(); input.dispatchEvent(new KeyboardEvent("keydown", { code, bubbles: true }));
+      const menu = host.querySelector<HTMLButtonElement>('[role="menu"] button')!;
+      menu.focus(); menu.dispatchEvent(new KeyboardEvent("keydown", { code, bubbles: true }));
+    });
+    expect(sources).toEqual([]);
+    await act(async () => {
+      scroller.focus(); scroller.dispatchEvent(new KeyboardEvent("keydown", { code, bubbles: true }));
+    });
+    expect(sources).toEqual(["scroll"]);
+  });
   it("renders nothing when history is exhausted", async () => {
     const { host, port } = await mount({ hasMore: false });
     expect(host.textContent).toBe("");
