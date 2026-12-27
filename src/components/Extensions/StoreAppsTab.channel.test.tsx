@@ -203,8 +203,9 @@ describe("StoreAppsTab official channel discovery and install", () => {
 
     const banner = host.querySelector('[data-testid="store-apps-error"]');
     expect(banner).not.toBeNull();
-    expect(banner?.textContent).toContain("installing Notes Board");
-    expect(banner?.textContent).not.toContain("loading apps");
+    expect(banner?.textContent).toContain("Could not install Notes Board.");
+    expect(banner?.textContent).not.toContain("Could not load apps.");
+    expect(banner?.textContent).not.toContain("Could not complete this operation.");
     const dismiss = banner?.querySelector<HTMLButtonElement>('button[aria-label="Dismiss"]');
     expect(dismiss).not.toBeNull();
     expect(banner?.querySelector('button[aria-label="Retry"]')).toBeNull();

@@ -20,7 +20,7 @@ function lookupPreviewClip(id: string, direct: (id: string) => ClipMessage | und
   if (clip) return clip;
   let owner = known.get(id);
   if (!owner) {
-    const messageId = /^(.*):\d+-\d+$/.exec(id)?.[1];
+    const messageId = /^(.*):\d+$/.exec(id)?.[1];
     const message = messageId ? direct(messageId) : undefined;
     const part = message && partsOf(message).find(part => part.id === id);
     if (message && part) owner = { clip: message, part };
