@@ -377,4 +377,3 @@ export {
   type TranslationParams,
   type UiLocale,
 } from "./i18n";
-export { runtimeCompactionStatus } from "./compactionStatus";

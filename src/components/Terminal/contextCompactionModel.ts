@@ -1,4 +1,4 @@
-import { runtimeCompactionStatus, timestampMs, type NormalizedChatMessage } from "@codeterm/chat-core";
+import { timestampMs, type NormalizedChatMessage } from "@codeterm/chat-core";
 import type { TabAgentState } from "../../lib/types";
 
 export function compactionPhase(live?: TabAgentState | null, failed = false): "compacting" | "other" | "failed" | "cancelled" | "unknown" {
@@ -63,7 +63,7 @@ export function reconcileCompactionRows(history: CompactionHistory, messages: re
   const claimed = new Set(history.rows.flatMap((row) => row.providerRowId ? [row.providerRowId] : []));
   let changed = false;
   const rows = history.rows.map((row, rowIndex) => {
-    if (row.providerRowId || row.state === "failed") return row;
+    if (row.providerRowId) return row;
     const anchor = row.afterId == null ? -1 : messages.findIndex((message) => message.id === row.afterId);
     const provider = messages.find((message, index) => message.timelineMarker?.kind === "context_compaction"
       && !claimed.has(message.id)
@@ -80,58 +80,22 @@ export function reconcileCompactionRows(history: CompactionHistory, messages: re
 }
 
 export function projectCompactionRows(messages: readonly NormalizedChatMessage[], history: CompactionHistory): NormalizedChatMessage[] {
-  const statuses = messages.flatMap(message => {
-    const status = runtimeCompactionStatus(message);
-    return status ? [{ message, status }] : [];
-  });
-  if (statuses.length) {
-    const byId = new Map<string, NormalizedChatMessage>();
-    for (const message of messages) {
-      byId.set(message.id, message);
-      if (message.sourceMessageId) byId.set(message.sourceMessageId, message);
-    }
-    const completions = new Set(statuses.flatMap(({ message }) => typeof message.toolInput?.completionId === "string" ? [message.toolInput.completionId] : []));
-    const firstStarted = statuses.reduce((first, { status }) => Math.min(first, status.startedAt), Infinity);
-    const priorHistory = { ...history, rows: history.rows.filter(row => row.endedAt != null && row.endedAt < firstStarted) };
-    messages = messages.filter(message => !completions.has(message.id) && !completions.has(message.sourceMessageId ?? ""))
-      .map(message => {
-        const status = runtimeCompactionStatus(message);
-        if (!status) return message;
-        const completionId = message.toolInput?.completionId;
-        const echo = typeof completionId === "string" ? byId.get(completionId) : undefined;
-        return { ...message, timelineMarker: { kind: "context_compaction" as const }, contextCompaction: status,
-          ...(echo ? { sourceMessageId: echo.id } : {}),
-          ...(echo?.isCompactSummary ? { content: echo.content, isCompactSummary: true, collapsed: echo.collapsed } : {}) };
-      });
-    history = priorHistory;
-  }
   if (history.rows.length === 0) return messages as NormalizedChatMessage[];
-  const observedByProvider = new Map(history.rows.flatMap((row) => row.providerRowId ? [[row.providerRowId, row] as const] : []));
-  const result = messages.map((message): NormalizedChatMessage => {
-    const row = observedByProvider.get(message.id);
-    return row ? {
-      ...message,
-      id: row.id,
-      sourceMessageId: message.sourceMessageId ?? message.id,
-      timestamp: message.timestamp ?? String(row.endedAt ?? row.startedAt),
-      contextCompaction: row,
-    } : message;
-  });
+  history = reconcileCompactionRows(history, messages, history.rows.at(-1)?.endedAt ?? history.rows.at(-1)?.startedAt ?? 0);
+  const result = [...messages];
   for (const row of history.rows) {
-    if (row.providerRowId || result.some((message) => message.id === row.id)) continue;
+    if (row.state === "running" || row.providerRowId || result.some((message) => message.id === row.id)) continue;
     const at = row.endedAt ?? row.startedAt;
     let index = result.length;
-    if (row.state !== "running") {
-      const anchor = row.afterId == null ? -1 : result.findIndex((message) => message.id === row.afterId);
-      if (anchor < 0) continue;
-      const anchorAt = timestampMs(result[anchor].timestamp);
-      if (anchorAt == null || anchorAt <= at + OBSERVATION_CLOCK_TOLERANCE_MS) {
-        index = anchor + 1;
-      } else {
-        const firstLater = result.findIndex((message) => (timestampMs(message.timestamp) ?? -Infinity) > at);
-        if (firstLater <= 0 || !result.slice(0, firstLater).some((message) => timestampMs(message.timestamp) != null)) continue;
-        index = firstLater;
-      }
+    const anchor = row.afterId == null ? -1 : result.findIndex((message) => message.id === row.afterId);
+    if (anchor < 0) continue;
+    const anchorAt = timestampMs(result[anchor].timestamp);
+    if (anchorAt == null || anchorAt <= at + OBSERVATION_CLOCK_TOLERANCE_MS) {
+      index = anchor + 1;
+    } else {
+      const firstLater = result.findIndex((message) => (timestampMs(message.timestamp) ?? -Infinity) > at);
+      if (firstLater <= 0 || !result.slice(0, firstLater).some((message) => timestampMs(message.timestamp) != null)) continue;
+      index = firstLater;
     }
     while (index < result.length && result[index].contextCompaction
       && (timestampMs(result[index].timestamp) ?? Infinity) <= at) index += 1;

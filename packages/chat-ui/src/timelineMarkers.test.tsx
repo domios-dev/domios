@@ -11,7 +11,6 @@ import { installTestIo } from "../../../plugins/provider-shared/tests/hostIo";
 import { MessageBubble } from "./MessageBubble";
 import {
   ChatSessionIntentLine,
-  TimelineMarkerRow,
   sessionIntentFromMessages,
 } from "./timelineMarkers";
 
@@ -284,29 +283,4 @@ it("projects goal status and clears a removed goal while retaining the title",()
   expect(sessionIntentFromMessages([title,goal])).toEqual({title:"Fixture",goal:"Opaque",goalStatus:"paused"});
   expect(sessionIntentFromMessages([title,goal,row("clear",{})])).toEqual({title:"Fixture"});
   expect(sessionIntentFromMessages([goal,row("clear",{})])).toBeNull();
-});
-it("updates the same runtime compaction row from live to unknown to late completion", async () => {
-  const host = document.createElement("div"); document.body.append(host);
-  const root = createRoot(host);
-  const startedAt = Date.now() - 196_000;
-  const render = (state: "running" | "unknown" | "completed", waiting = false) => act(async () => {
-    root.render(<TimelineMarkerRow message={{ id: "stable-compaction", type: "system", content: "opaque fallback", systemSubtype: "compaction_status", toolInput: { state, startedAt, waiting } }} />);
-  });
-  try {
-    await render("running");
-    const row = host.firstElementChild;
-    expect(row?.getAttribute("aria-busy")).toBe("true");
-    expect(host.textContent).toContain("Compacting the conversation");
-    expect(host.textContent).not.toContain("Stop");
-    await render("unknown");
-    expect(host.firstElementChild).toBe(row);
-    expect(host.textContent).not.toContain("Stop");
-    await render("unknown", true);
-    expect(host.textContent).toBe("Not confirmed that the conversation was compacted");
-    await render("completed");
-    expect(host.firstElementChild).toBe(row);
-    expect(host.textContent).toBe("Context compacted");
-    expect(host.querySelector('[aria-busy="true"]')).toBeNull();
-    expect(host.textContent).not.toContain("not been confirmed");
-  } finally { unmount(host, root); }
 });

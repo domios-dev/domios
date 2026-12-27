@@ -796,6 +796,14 @@ fn interrupt_pressed(
             }
         }
         let ended = interrupted.is_ok() || (background && process.terminated());
+        if ended {
+            super::super::subscriber::compaction::clear_live_status(
+                svc,
+                &session,
+                target.epoch,
+                None,
+            );
+        }
         let persist_interrupted = had_turn && ended && session.context.lock().epoch == target.epoch;
         if persist_interrupted {
             let root = target
@@ -828,14 +836,6 @@ fn interrupt_pressed(
                 target.epoch,
                 compaction_generation,
                 Some(RuntimeTurnDetail::Interrupted),
-            );
-        }
-        if had_compaction && ended {
-            super::super::subscriber::compaction::observe_turn_ended(
-                svc,
-                &session,
-                target.epoch,
-                compaction_generation,
             );
         }
         drop(permit);

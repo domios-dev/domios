@@ -1,14 +1,11 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   t,
-  runtimeCompactionStatus,
   type ChatSessionIntent,
   type ChatTimelineMarker,
   type NormalizedChatMessage as ChatMessage,
 } from "@codeterm/chat-core";
 import { MotionSpinner } from "./motion/MotionSpinner";
-import { useVisibleSecondClock } from "./visibleClock";
-import { compactionCopy } from "./compactionCopy";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -21,7 +18,6 @@ function cleanIntentText(value: unknown): string | undefined {
 }
 
 export function normalizedTimelineMarker(message: ChatMessage): ChatTimelineMarker | null {
-  if (runtimeCompactionStatus(message)) return { kind: "context_compaction" };
   const marker: unknown = message.timelineMarker;
   if (!isRecord(marker) || typeof marker.kind !== "string") return null;
   if (marker.kind === "queued") return { kind: "queued" };
@@ -179,13 +175,12 @@ export function isSessionIntentOnlyMessage(message: ChatMessage): boolean {
 
 function ContextCompactionMarkerRow({ message }: { message: ChatMessage }): ReactNode {
   const [open, setOpen] = useState(false);
-  const compaction = runtimeCompactionStatus(message) ?? message.contextCompaction;
+  const compaction = message.contextCompaction;
   const running = compaction?.state === "running";
   const failed = compaction?.state === "failed";
-  const now = useVisibleSecondClock(running);
-  const { label } = compactionCopy(compaction, now);
-  const duration = running || compaction?.state === "unknown" || compaction?.endedAt == null ? null : Math.max(0, compaction.endedAt - compaction.startedAt);
-  const summary = (!compaction || compaction.state === "completed") && message.isCompactSummary && message.content.trim()
+  const label = running ? t("Compacting context…") : failed ? t("Context compaction failed") : t("Context compacted");
+  const duration = compaction?.endedAt == null ? null : Math.max(0, compaction.endedAt - compaction.startedAt);
+  const summary = !running && !failed && message.isCompactSummary && message.content.trim()
     ? message.content.trim()
     : null;
 
@@ -200,7 +195,7 @@ function ContextCompactionMarkerRow({ message }: { message: ChatMessage }): Reac
   if (!summary) {
     return (
       <div
-        role={running || failed || compaction?.state === "unknown" || compaction?.state === "interrupted" ? "status" : "separator"}
+        role={running || failed ? "status" : "separator"}
         aria-label={label}
         aria-busy={running || undefined}
         data-testid="chat-context-compacted-divider"

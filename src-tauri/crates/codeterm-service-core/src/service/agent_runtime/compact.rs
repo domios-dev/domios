@@ -250,7 +250,6 @@ struct SyncCompactionGuard {
     tab: String,
     epoch: u64,
     generation: Option<u64>,
-    operation_id: String,
     armed: bool,
 }
 
@@ -262,15 +261,6 @@ impl SyncCompactionGuard {
 
 impl Drop for SyncCompactionGuard {
     fn drop(&mut self) {
-        if self.armed {
-            super::subscriber::compaction::request_failed(
-                &self.svc,
-                &self.session,
-                self.epoch,
-                &self.operation_id,
-                false,
-            );
-        }
         if self.armed
             && super::subscriber::compaction::finish_compacting_generation(
                 &self.svc,
@@ -424,14 +414,13 @@ async fn operate_with_source(
             .map_err(|reason| CompactRefusal::coded("compact_already_running", reason))?;
         compaction.note_request_typed(context.epoch, request.typed);
     }
-    let generation = super::subscriber::compaction::begin_requested_compacting_live(
+    let generation = super::subscriber::compaction::begin_compacting_live(
         svc,
         &session,
         context.epoch,
         context.active_turn_id.clone(),
         // Sync compaction is bounded by its own request deadline (`opening_limit`), never the shorter async hold.
         async_compaction.then_some(super::subscriber::compaction::COMPACTION_HOLD_DEADLINE),
-        &request.operation_id,
     );
     let mut sync_guard = SyncCompactionGuard {
         svc: svc.clone(),
@@ -439,7 +428,6 @@ async fn operate_with_source(
         tab: tab.to_owned(),
         epoch: context.epoch,
         generation,
-        operation_id: request.operation_id.clone(),
         armed: !async_compaction,
     };
     // Admission and compacting state are committed; release gate so Stop can interrupt compaction.
@@ -459,17 +447,6 @@ async fn operate_with_source(
     .await;
     sync_guard.disarm();
     let result = result.map_err(|error| {
-        super::subscriber::compaction::request_failed(
-            svc,
-            &session,
-            context.epoch,
-            &request.operation_id,
-            matches!(
-                &error,
-                super::model::RuntimeFailure::Refused(_)
-                    | super::model::RuntimeFailure::PrewriteRefused(_)
-            ),
-        );
         if super::subscriber::compaction::finish_compacting_generation(
             svc,
             &session,
@@ -492,13 +469,6 @@ async fn operate_with_source(
         }
     })?;
     if !matches!(result, RuntimeResult::Done) {
-        super::subscriber::compaction::request_failed(
-            svc,
-            &session,
-            context.epoch,
-            &request.operation_id,
-            false,
-        );
         if super::subscriber::compaction::finish_compacting_generation(
             svc,
             &session,
@@ -512,14 +482,6 @@ async fn operate_with_source(
             "compact_unconfirmed",
             "Runtime did not acknowledge the compaction request; do not replay",
         ));
-    }
-    if !async_compaction {
-        super::subscriber::compaction::request_completed(
-            svc,
-            &session,
-            context.epoch,
-            &request.operation_id,
-        );
     }
     if !async_compaction
         && super::subscriber::compaction::finish_compacting_generation(

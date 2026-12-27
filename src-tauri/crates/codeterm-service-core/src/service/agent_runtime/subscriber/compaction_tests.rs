@@ -359,3 +359,75 @@ async fn async_compaction_arms_deadline_watchdog_while_sync_does_not() {
         None
     ));
 }
+
+#[tokio::test]
+async fn live_compaction_phase_is_transient_and_provider_boundary_is_independent_of_request() {
+    use crate::service::agent_runtime::engine::sync_fixture;
+    use codeterm_plugin::agent_runtime::AgentRuntimeEvent;
+    use serde_json::json;
+    for requested in [false, true] {
+        let (fixture, tab, _peer, _cleanup) = sync_fixture::runtime_fixture();
+        let session = engine::for_tab(&tab).unwrap();
+        let epoch = session.context.lock().epoch;
+        let published = || {
+            fixture
+                .service
+                .mux
+                .read()
+                .get_tab(&tab)
+                .unwrap()
+                .agent_runtime_state
+                .as_ref()
+                .unwrap()["compaction"]
+                .clone()
+        };
+        if requested {
+            begin_compacting_live(&fixture.service, &session, epoch, None, None).unwrap();
+            assert!(published().is_object());
+            assert!(session.cache.lock().snapshot().is_empty());
+        }
+        for event in [
+            json!({"kind":"turnState","threadId":"own-thread","turnId":"compact-turn","state":"working"}),
+            json!({"kind":"turnState","threadId":"own-thread","turnId":"compact-turn","state":"working","detail":"compacting"}),
+        ] {
+            super::super::publish_events(
+                &fixture.service,
+                &session,
+                epoch,
+                vec![serde_json::from_value::<AgentRuntimeEvent>(event).unwrap()],
+                10,
+            )
+            .await
+            .unwrap();
+        }
+        assert!(published().is_object());
+        assert!(session.cache.lock().snapshot().is_empty());
+        let boundary = json!({"kind":"chatItem","threadId":"own-thread","item":{
+            "id":"native-boundary","type":"system","content":"Opaque provider summary.",
+            "isCompactSummary":true,"timelineMarker":{"kind":"context_compaction"}
+        }});
+        for _ in 0..2 {
+            super::super::publish_events(
+                &fixture.service,
+                &session,
+                epoch,
+                vec![
+                    serde_json::from_value::<AgentRuntimeEvent>(boundary.clone()).unwrap(),
+                    AgentRuntimeEvent::ContextCompacted {
+                        thread_id: "own-thread".into(),
+                        item_id: "native-boundary".into(),
+                    },
+                ],
+                20,
+            )
+            .await
+            .unwrap();
+        }
+        assert!(published().is_null());
+        let transcript = session.cache.lock().snapshot();
+        assert_eq!(transcript.len(), 1);
+        assert_eq!(transcript[0].id, "native-boundary");
+        assert_eq!(transcript[0].content, "Opaque provider summary.");
+        assert_eq!(transcript[0].is_compact_summary, Some(true));
+    }
+}

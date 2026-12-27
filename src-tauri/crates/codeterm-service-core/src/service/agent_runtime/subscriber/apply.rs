@@ -58,17 +58,6 @@ async fn publish_with_origin(
             return Err(RuntimeFailure::Superseded);
         }
         engine::validate_binding(svc, session)?;
-        if let AgentRuntimeEvent::ChatItem { thread_id, item } = &event.event {
-            if context.thread_id.as_ref() == Some(thread_id)
-                && item.kind == "system"
-                && item.system_subtype.as_deref() == Some("compaction_started")
-            {
-                if live {
-                    super::compaction::observe_native_start(svc, session, epoch, item);
-                }
-                continue;
-            }
-        }
         if let AgentRuntimeEvent::SendWithdrawn {
             thread_id,
             send_id,

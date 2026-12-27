@@ -85,6 +85,10 @@ fn capture_snapshot(svc: &ServiceContext, tab: &str, session: &Session) -> Captu
     let account = session.account.lock().clone();
     let mut value = serde_json::to_value(snapshot(session)).unwrap_or(Value::Null);
     if let Some(snapshot) = value.as_object_mut() {
+        snapshot.insert(
+            "compaction".into(),
+            session.compaction.lock().live_snapshot(context.epoch),
+        );
         super::super::declared_controls::project(session, snapshot);
         if let Some(note) = super::super::host_runtime::note(tab) {
             snapshot.insert("state".into(), "loading".into());

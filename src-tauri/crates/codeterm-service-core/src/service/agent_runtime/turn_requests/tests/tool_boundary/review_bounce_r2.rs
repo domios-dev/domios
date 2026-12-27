@@ -3,7 +3,7 @@
 //! 2. Stop continuation release requires exact bound turn completion (missing turn_id is never a wildcard;
 //!    pre-submit crash keeps envelopes parked; unprovable turn falls back to owner's next send).
 //! 3. Retryable or foreign-turn errors never clear an active compaction hold.
-//! 4. Compaction deadline notice reports honestly when an active turn still holds queued messages.
+//! 4. The compaction deadline releases its hold without a transcript notice or queue claim.
 
 use super::*;
 
@@ -415,7 +415,7 @@ fn retryable_or_foreign_turn_errors_do_not_clear_compaction_hold_while_matching_
 }
 
 #[test]
-fn compaction_hold_deadline_keeps_a_quiet_status_and_the_running_turn_still_holds_queue() {
+fn compaction_deadline_keeps_queue_held_without_a_transcript_notice() {
     let caps = FixtureCapabilities {
         holds_busy_sends: true,
         tool_boundary: true,
@@ -453,18 +453,12 @@ fn compaction_hold_deadline_keeps_a_quiet_status_and_the_running_turn_still_hold
         UserDrain::Idle
     ));
 
-    // Await hold expiry and dispatch acknowledgement without treating elapsed time as completion.
+    // Wait via control_changes + dispatch_events (no sleeps) until the deadline clears compacting,
+    // wakes the user-send owner, then drain that owner before teardown.
     crate::async_runtime::block_on(async {
         let mut changes = session.control_changes.subscribe();
         tokio::time::timeout(Duration::from_secs(2), async {
-            while session.compaction.lock().is_compacting(ctx.epoch)
-                || !session
-                    .cache
-                    .lock()
-                    .snapshot()
-                    .iter()
-                    .any(|row| row.system_subtype.as_deref() == Some("compaction_status"))
-            {
+            while session.compaction.lock().is_compacting(ctx.epoch) {
                 changes.changed().await.unwrap();
             }
             while *dispatches.borrow_and_update() <= before_dispatch {
@@ -488,15 +482,8 @@ fn compaction_hold_deadline_keeps_a_quiet_status_and_the_running_turn_still_hold
     assert_no_pending_rpc(&mut peer);
 
     let rows = session.cache.lock().snapshot();
-    let notice = rows
+    assert!(!rows
         .iter()
-        .find(|row| row.system_subtype.as_deref() == Some("compaction_status"))
-        .expect("quiet compaction status must remain");
-    assert!(
-        !notice.content.contains("Queued messages were released"),
-        "false release claim when active turn still holds queue: {}",
-        notice.content
-    );
-    assert_eq!(notice.tool_input.as_ref().unwrap()["state"], "running");
-    assert!(!notice.content.contains("Stop"));
+        .any(|row| row.id.contains("compaction-unknown-")));
+    assert!(!session.compaction.lock().live_snapshot(ctx.epoch).is_null());
 }

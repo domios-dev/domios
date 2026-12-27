@@ -194,7 +194,6 @@ fn now_ms() -> u64 {
 }
 
 pub(super) fn settle_restored_row(mut row: ChatMsg, at: u64) -> (ChatMsg, bool) {
-    let compaction_changed = super::subscriber::compaction::settle_restored_status(&mut row, at);
     // Whether it was already used may not have been saved, so an approval ends with its host run.
     let expired = row.system_subtype.as_deref() == Some("action_denied")
         && row
@@ -203,7 +202,7 @@ pub(super) fn settle_restored_row(mut row: ChatMsg, at: u64) -> (ChatMsg, bool) 
             .and_then(serde_json::Value::as_object_mut)
             .is_some_and(|input| input.remove("approval").is_some());
     if row.tool_status.as_deref() != Some("running") {
-        return (row, expired || compaction_changed);
+        return (row, expired);
     }
     row.tool_status = Some("interrupted".into());
     row.tool_interrupted = Some(true);
@@ -616,10 +615,7 @@ pub(crate) async fn restore(session: &Arc<Session>) -> Result<(), RuntimeFailure
             &worker.cache,
             &worker.maps,
             &context,
-            RestoreOwner {
-                provider: Some(&worker.provider),
-                live: Some(&worker),
-            },
+            Some(&worker.provider),
             rows,
             || {
                 let current = worker.context.lock();
@@ -653,31 +649,18 @@ pub(super) fn apply_restored_rows(
     rows: Vec<ChatMsg>,
     is_current: impl Fn() -> bool,
 ) -> Result<u64, RuntimeFailure> {
-    apply_restored_rows_with_provider(
-        cache,
-        maps,
-        context,
-        RestoreOwner::default(),
-        rows,
-        is_current,
-    )
-}
-
-#[derive(Default)]
-struct RestoreOwner<'a> {
-    provider: Option<&'a str>,
-    live: Option<&'a Session>,
+    apply_restored_rows_with_provider(cache, maps, context, None, rows, is_current)
 }
 
 fn apply_restored_rows_with_provider(
     cache: &Mutex<ItemCache>,
     maps: &Mutex<events::RuntimeMaps>,
     context: &RuntimeContext,
-    owner: RestoreOwner<'_>,
+    provider: Option<&str>,
     rows: Vec<ChatMsg>,
     is_current: impl Fn() -> bool,
 ) -> Result<u64, RuntimeFailure> {
-    apply_restored_rows_at_with_provider(cache, maps, context, owner, rows, now_ms(), is_current)
+    apply_restored_rows_at_with_provider(cache, maps, context, provider, rows, now_ms(), is_current)
 }
 
 #[cfg(test)]
@@ -689,22 +672,14 @@ pub(super) fn apply_restored_rows_at(
     at: u64,
     is_current: impl Fn() -> bool,
 ) -> Result<u64, RuntimeFailure> {
-    apply_restored_rows_at_with_provider(
-        cache,
-        maps,
-        context,
-        RestoreOwner::default(),
-        rows,
-        at,
-        is_current,
-    )
+    apply_restored_rows_at_with_provider(cache, maps, context, None, rows, at, is_current)
 }
 
 fn apply_restored_rows_at_with_provider(
     cache: &Mutex<ItemCache>,
     maps: &Mutex<events::RuntimeMaps>,
     context: &RuntimeContext,
-    owner: RestoreOwner<'_>,
+    provider: Option<&str>,
     rows: Vec<ChatMsg>,
     at: u64,
     is_current: impl Fn() -> bool,
@@ -718,14 +693,9 @@ fn apply_restored_rows_at_with_provider(
     }
     let mut settled = Vec::new();
     let rows: Vec<ChatMsg> =
-        super::inbound::expand_owner_digest_rows_for_session(owner.provider, Some(thread), rows)
+        super::inbound::expand_owner_digest_rows_for_session(provider, Some(thread), rows)
             .into_iter()
             .map(|row| {
-                if let Some(live) = owner.live.and_then(|session| {
-                    super::subscriber::compaction::live_status_row(session, &row.id, context.epoch)
-                }) {
-                    return live;
-                }
                 let (row, changed) = settle_restored_row(row, at);
                 if changed {
                     settled.push(row.clone());

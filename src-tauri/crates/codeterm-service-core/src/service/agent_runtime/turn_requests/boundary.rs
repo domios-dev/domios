@@ -370,13 +370,6 @@ pub(in crate::service::agent_runtime) fn observe_turn_update(
                 .observe_turn(context.epoch, active);
         }
         RuntimeTurnState::Idle => {
-            super::super::subscriber::compaction::observe_turn_finished(
-                svc,
-                session,
-                context.epoch,
-                turn_id.or(context.active_turn_id.as_deref()),
-                detail == Some(RuntimeTurnDetail::Interrupted),
-            );
             if session.compaction.lock().end_compacting(context.epoch) {
                 session.control_changes.send_replace(());
             }

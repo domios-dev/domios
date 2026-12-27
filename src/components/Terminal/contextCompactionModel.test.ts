@@ -4,9 +4,6 @@ import type { NormalizedChatMessage } from "@codeterm/chat-core";
 import { reduceToolEvents } from "@codeterm/chat-core";
 import { compactionPhase, emptyCompactionHistory, observeCompaction, projectCompactionRows, reconcileCompactionRows, type CompactionHistory } from "./contextCompactionModel";
 import { createCompactionStore, type CompactionPersistence } from "./contextCompactionStore";
-import { compactionCopy } from "../../../packages/chat-ui/src/compactionCopy";
-import { runtimeCompactionStatus, setLocaleRuntime } from "@codeterm/chat-core";
-import ruDict from "../../i18n/locales/ru.json";
 
 const start = { phase: "compacting" as const, at: 1_800_000_000_000, id: "compact-1", afterId: "a" };
 const rows: NormalizedChatMessage[] = [
@@ -25,10 +22,10 @@ test("cached completed compactions do not populate an empty transcript", () => {
   assert.deepEqual(projectCompactionRows([], history), []);
 });
 
-test("compaction starts once, remains last while running, and settles at its last anchor", () => {
+test("legacy observation stays out of the transcript while running and settles at its last anchor", () => {
   const started = observeCompaction(emptyCompactionHistory, start);
   assert.equal(observeCompaction(started, { ...start, id: "duplicate" }), started);
-  assert.deepEqual(projectCompactionRows(rows, started).map((row) => row.id), ["a", "b", "compact-1"]);
+  assert.deepEqual(projectCompactionRows(rows, started).map((row) => row.id), ["a", "b"]);
   const advanced = observeCompaction(started, { ...start, afterId: "b" });
   const finished = observeCompaction(advanced, { ...start, phase: "other", at: start.at + 2000, afterId: "b" });
   assert.deepEqual(finished.rows[0], { id: "compact-1", afterId: "b", startedAt: start.at, endedAt: start.at + 2000, state: "completed" });
@@ -44,13 +41,13 @@ test("unknown state does not end compaction, errors do, and repeated failures ar
   assert.equal(reconcileCompactionRows(failed, [{ id: "provider", type: "system", content: "", timelineMarker: { kind: "context_compaction" } }], start.at + 30), failed);
 });
 
-test("provider completion replaces its running row once without moving its identity", () => {
+test("provider completion keeps its own identity without a synthetic duplicate", () => {
   const started = observeCompaction(emptyCompactionHistory, start);
   const messages: NormalizedChatMessage[] = [rows[0], { id: "provider", type: "system", content: "", timelineMarker: { kind: "context_compaction" } }, rows[1]];
   const completed = reconcileCompactionRows(started, messages, start.at + 500);
   assert.equal(completed.rows[0].state, "completed");
   assert.equal(completed.rows[0].providerRowId, "provider");
-  assert.deepEqual(projectCompactionRows(messages, completed).map((row) => row.id), ["a", "compact-1", "b"]);
+  assert.deepEqual(projectCompactionRows(messages, completed).map((row) => row.id), ["a", "provider", "b"]);
   assert.equal(reconcileCompactionRows(completed, messages, start.at + 900), completed);
   assert.equal(observeCompaction(completed, start), completed);
 });
@@ -63,9 +60,10 @@ test("reload deduplicates active and completed rows before accepting phase obser
   };
   const first = createCompactionStore(persistence, () => start.at, () => "stable");
   await first.observe("own-session", "compacting", "a");
+  assert.equal(saved.get("own-session")?.rows.length, 0);
   const restored = createCompactionStore(persistence, () => start.at + 100, () => "duplicate");
   await restored.observe("own-session", "compacting", "a");
-  assert.deepEqual(restored.get("own-session").rows.map((row) => row.id), ["stable"]);
+  assert.deepEqual(restored.get("own-session").rows.map((row) => row.id), ["duplicate"]);
   await restored.observe("own-session", "other", "a");
   const reopened = createCompactionStore(persistence);
   await reopened.hydrate("own-session");
@@ -88,8 +86,8 @@ test("distinct compactions remain distinct even without intervening messages", (
   history = observeCompaction(history, { ...start, phase: "other", at: start.at + 10 });
   history = observeCompaction(history, { ...start, id: "compact-2", at: start.at + 20 });
   const projected = projectCompactionRows([rows[0]], history);
-  assert.deepEqual(projected.map((row) => row.id), ["a", "compact-1", "compact-2"]);
-  assert.equal(reduceToolEvents(projected).length, 3);
+  assert.deepEqual(projected.map((row) => row.id), ["a", "compact-1"]);
+  assert.equal(reduceToolEvents(projected).length, 2);
 });
 
 test("a paged window cannot move a historical marker into an unrelated older or newer page", () => {
@@ -142,7 +140,7 @@ test("reconciled provider compaction keeps /compact before the marker and preser
   ];
   const completed = reconcileCompactionRows(started, messages, start.at + 50);
   const projected = projectCompactionRows(messages, completed);
-  assert.deepEqual(projected.map((row) => row.id), ["a", "compact-cmd", "compact-1"]);
+  assert.deepEqual(projected.map((row) => row.id), ["a", "compact-cmd", "provider-cmp"]);
   assert.equal(projected[2].isCompactSummary, true);
   assert.equal(projected[2].collapsed, true);
   assert.equal(projected[2].content, "Summary carried by provider.");
@@ -165,38 +163,4 @@ test("interrupted compaction maps to cancelled and removes the running divider i
   assert.deepEqual(cancelled.rows, []);
   assert.deepEqual(projectCompactionRows(rows, cancelled).map((row) => row.id), ["a", "b"]);
   assert.equal(observeCompaction(cancelled, { ...start, phase: "cancelled", at: start.at + 500 }), cancelled);
-});
-test("an injected clock keeps live and unknown compaction quiet in English and Russian", () => {
-  const startedAt = 1_800_000_000_000;
-  const clock = () => startedAt + 196_000;
-  const running = { state: "running" as const, startedAt };
-  const unknown = { ...running, state: "unknown" as const };
-  try {
-    setLocaleRuntime("en", null);
-    assert.equal(compactionCopy(running, clock()).label, "Compacting the conversation, 3 min");
-    assert.equal(compactionCopy(unknown, clock()).label, "Not confirmed that the conversation was compacted");
-    setLocaleRuntime("ru", ruDict);
-    assert.equal(compactionCopy(running, clock()).label, "Сжимаю разговор, 3 мин");
-    assert.equal(compactionCopy(unknown, clock()).label, "Не удалось подтвердить, что разговор сжат");
-  } finally { setLocaleRuntime("en", null); }
-});
-
-test("a runtime status replaces its unknown outcome and exact provider echo without losing identity", () => {
-  const status = (state: string): NormalizedChatMessage => ({
-    id: "runtime-compaction", type: "system", content: "opaque source fallback", systemSubtype: "compaction_status",
-    toolInput: { state, startedAt: start.at, endedAt: state === "running" ? null : start.at + 917_000, waiting: state === "unknown", completionId: state === "completed" ? "native-boundary" : null },
-  });
-  const oldObservation = observeCompaction(observeCompaction(emptyCompactionHistory, start), { ...start, phase: "failed", at: start.at + 180_000 });
-  const live = projectCompactionRows([...rows, status("running")], oldObservation);
-  assert.equal(live.length, 3);
-  assert.equal(live[2].contextCompaction?.state, "running");
-  const unknown = projectCompactionRows([...rows, status("unknown")], oldObservation);
-  assert.equal(unknown[2].id, live[2].id);
-  const completed = projectCompactionRows([...rows, status("completed"), { id: "native-boundary", type: "system", content: "opaque original summary", isCompactSummary: true, timelineMarker: { kind: "context_compaction" } }], oldObservation);
-  assert.equal(completed.length, 3);
-  assert.equal(completed[2].id, live[2].id);
-  assert.equal(runtimeCompactionStatus(completed[2])?.state, "completed");
-  assert.equal(completed[2].content, "opaque original summary");
-  assert.equal(completed[2].isCompactSummary, true);
-  assert.equal(completed[2].sourceMessageId, "native-boundary");
 });
