@@ -328,20 +328,27 @@ fn holds_busy_sends_parks_agent_envelopes_on_stop_survives_restart_and_releases_
     let server2 = crate::async_runtime::spawn(async move {
         let r1 = read_rpc(&mut peer).await;
         reply_ok(&mut peer, &r1["id"], json!({ "idle": true })).await;
-        let r2 = read_rpc(&mut peer).await;
-        reply_ok(&mut peer, &r2["id"], json!({ "idle": true })).await;
-        (peer, r1, r2)
+        (peer, r1)
     });
     svc.wake_user_owner_on_state_change(&tab);
-    let (mut peer, r1, r2) = crate::async_runtime::block_on(server2).unwrap();
+    let (mut peer, r1) = crate::async_runtime::block_on(server2).unwrap();
     crate::service::parked_user_delivery::test_support::await_owner_idle(&fixture, &tab);
-    assert!(r1["params"]["text"]
-        .as_str()
+    let text = r1["params"]["text"].as_str().unwrap();
+    assert_eq!(text.matches("OWNER_FOLLOWUP").count(), 1);
+    assert_eq!(text.matches("REPORT_1").count(), 1);
+    assert!(text.find("REPORT_1").unwrap() < text.find("OWNER_FOLLOWUP").unwrap());
+    assert!(svc
+        .pending_delivery_payloads
+        .user_sends
+        .queued(&tab)
         .unwrap()
-        .contains("OWNER_FOLLOWUP"));
-    assert!(r2["params"]["text"].as_str().unwrap().contains("REPORT_1"));
+        .is_empty());
+    for send in [&env_msg.send_id, &next_owner.send_id] {
+        assert!(svc
+            .chat_send_ledger
+            .user_payload_may_have_been_written(send));
+    }
     assert_no_pending_rpc(&mut peer);
-    let _ = next_owner;
 }
 
 #[test]

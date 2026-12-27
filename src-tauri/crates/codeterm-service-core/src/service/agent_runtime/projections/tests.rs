@@ -393,10 +393,18 @@ fn context_reports_and_token_usage_project_only_observed_fill_and_cost() {
     ))
     .unwrap();
     let wire = serde_json::to_value(fixture.service.mux.read().snapshot()).unwrap();
+    let captured_at = wire["tabs"][&tab]["context"]["observation"]["captured_at_ms"]
+        .as_u64()
+        .unwrap();
+    assert!(captured_at > 0);
+    let binding = session.context.lock().clone();
     assert_eq!(
         wire["tabs"][&tab]["context"],
         serde_json::json!({
-            "used_tokens":25,"window_tokens":100,"cost_usd":1.25,"source":"agent-runtime"
+            "used_tokens":25,"window_tokens":100,"cost_usd":1.25,"source":"agent-runtime",
+            "observation": {"captured_at_ms":captured_at,"provider":session.provider,
+                "account":"default","session_id":"own-thread",
+                "cwd":codeterm_paths::strip_verbatim_prefix(&binding.cwd)}
         })
     );
     assert!(

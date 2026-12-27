@@ -277,25 +277,25 @@ fn stop_continuation_never_releases_on_missing_turn_id_or_unsubmitted_claim_and_
             }),
         )
         .unwrap();
-    let _fresh_owner = admit_person(svc, &tab, "FRESH_OWNER_UNBLOCKS");
+    let fresh_owner = admit_person(svc, &tab, "FRESH_OWNER_UNBLOCKS");
     let server = crate::async_runtime::spawn(async move {
         let first = read_rpc(&mut peer).await;
         reply_ok(&mut peer, &first["id"], json!({ "idle": true })).await;
-        let second = read_rpc(&mut peer).await;
-        reply_ok(&mut peer, &second["id"], json!({ "idle": true })).await;
-        (peer, first, second)
+        (peer, first)
     });
     svc.wake_user_owner_on_state_change(&tab);
-    let (mut peer, first, second) = crate::async_runtime::block_on(server).unwrap();
+    let (mut peer, first) = crate::async_runtime::block_on(server).unwrap();
     crate::service::parked_user_delivery::test_support::await_owner_idle(&fixture, &tab);
-    assert_eq!(first["params"]["text"], "FRESH_OWNER_UNBLOCKS");
-    assert!(
-        second["params"]["text"]
-            .as_str()
-            .unwrap()
-            .contains("ENV_NEEDS_PROOF"),
-        "fresh owner send must fall back and release unprovably parked envelopes"
-    );
+    let text = first["params"]["text"].as_str().unwrap();
+    assert_eq!(text.matches("FRESH_OWNER_UNBLOCKS").count(), 1);
+    assert_eq!(text.matches("ENV_NEEDS_PROOF").count(), 1);
+    assert!(text.find("ENV_NEEDS_PROOF").unwrap() < text.find("FRESH_OWNER_UNBLOCKS").unwrap());
+    assert!(store.queued(&tab).unwrap().is_empty());
+    for send in [&env.send_id, &fresh_owner.send_id] {
+        assert!(svc
+            .chat_send_ledger
+            .user_payload_may_have_been_written(send));
+    }
     assert!(store.stop_continuation(&tab).unwrap().is_none());
     assert_no_pending_rpc(&mut peer);
 }
