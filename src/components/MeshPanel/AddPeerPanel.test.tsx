@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import MyMachines, { type MyMachinesProps } from "./AddPeerPanel";
 import { type AccountPresence } from "./accountMachines";
 import { AccountMeshClientProvider } from "./accountMeshClient";
-import { FakeAccountMeshClient, machine, macRow, NOW, pair, selfRow, snapshot, targetOf } from "./accountMachines.testdata";
+import { deferred, FakeAccountMeshClient, machine, macRow, NOW, pair, selfRow, snapshot, targetOf } from "./accountMachines.testdata";
 
 let host: HTMLDivElement;
 let root: Root;
@@ -142,11 +142,12 @@ it("shows a failed machine action with shared error details and its cause", asyn
   expect(details?.querySelector("button")?.textContent).toBe("Copy");
 });
 
-it("folds old sign-ins and removed entries while opening failed actions for the owner", async () => {
+it("keeps a failed removal visible after its group is folded during the request", async () => {
   const stale = machine("stale", "Old laptop", { presence: "signed_out" });
   const removed = machine("removed", "Removed laptop", { active: false, eligibility: "revoked" });
   const client = new FakeAccountMeshClient(snapshot({ registry: { observed_at: NOW, rows: [selfRow, stale, removed] } }));
-  client.revokeOutcomes.push({ ok: false, failure: { reason: "forbidden" } });
+  const result = deferred<Awaited<ReturnType<FakeAccountMeshClient["revoke"]>>>();
+  client.revoke = async target => { client.revokeCalls.push(target); return result.promise; };
   await mount(client, "signed_in");
   const group = account("Old laptop")!.closest("details")!;
   expect(group.open).toBe(false);
@@ -155,7 +156,12 @@ it("folds old sign-ins and removed entries while opening failed actions for the 
   await act(async () => { group.open = true; });
   await choose("Old laptop", "Remove from mesh");
   await click(button("Confirm remove"));
-  expect(group.open).toBe(true);
-  expect(account("Old laptop")?.querySelector('[role="alert"]')?.textContent).toContain("Your account does not allow this action.");
+  await act(async () => { group.open = false; });
+  await act(async () => result.resolve({ ok: false, failure: { reason: "forbidden" } }));
+  expect(group.open).toBe(false);
+  const failure = host.querySelector('[role="alert"]');
+  expect(failure?.textContent).toContain("Your account does not allow this action.");
+  expect(failure?.closest("details")).toBeNull();
+  expect(failure?.parentElement?.textContent).toContain("Old laptop");
   expect(client.revokeCalls).toEqual([targetOf(stale)]);
 });

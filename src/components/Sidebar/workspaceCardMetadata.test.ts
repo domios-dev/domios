@@ -3,6 +3,7 @@ import { Window } from "happy-dom";
 import {
   defaultWorkspaceInitials,
   workspaceDisplayInitials,
+  inventoryWorkspaceInitials,
   loadWorkspaceInitials,
   loadSelectedWorkspaceId,
   normalizeWorkspaceInitials,
@@ -33,3 +34,15 @@ assert.equal(new Set(initials.values()).size, workspaces.length);
 assert.deepEqual(workspaceDisplayInitials([...workspaces].reverse()), initials, "reordering never changes labels");
 assert.equal(workspaceDisplayInitials(workspaces, { b: "XY" }).get("b"), "XY");
 assert.deepEqual(loadWorkspaceInitials(), { ws1: "XY", ws2: "TO" }, "automatic labels never write custom initials");
+
+const localKey = JSON.stringify([null, "same-id"]);
+const remoteKey = JSON.stringify(["peer", "same-id"]);
+const inventory = [{ key: localKey, peerId: null, workspace: { id: "same-id", name: "My App" } },
+  { key: remoteKey, peerId: "peer", workspace: { id: "same-id", name: "My App" } }];
+const qualified = inventoryWorkspaceInitials(inventory, {});
+assert.notEqual(qualified.get(localKey), qualified.get(remoteKey), "same raw IDs on different machines remain distinct");
+const customQualified = inventoryWorkspaceInitials(inventory, { "same-id": "LC", [remoteKey]: "RM" });
+assert.equal(customQualified.get(localKey), "LC", "local custom initials retain their existing storage key");
+assert.equal(customQualified.get(remoteKey), "RM", "remote custom initials use the machine-qualified key");
+assert.equal(inventoryWorkspaceInitials(inventory, { "same-id": "LC" }).get(remoteKey) === "LC", false, "raw local keys never bleed into remote workspaces");
+assert.equal(qualified.get(remoteKey), inventoryWorkspaceInitials([...inventory].reverse(), {}).get(remoteKey), "one whole-inventory mapping survives order and view changes");

@@ -148,7 +148,7 @@ async function main() {
       assert.ok(row, "Curator job is visible");
       assert.ok(row.getAttribute("aria-label")?.includes("Curator"));
       assert.ok(row.textContent?.includes("Curator · Team A"));
-      assert.equal(Array.from(row.querySelectorAll("span")).some((span) => span.textContent === "Team A"), true, "Team chip is visible");
+      assert.ok(row.getAttribute("aria-label")?.includes("Curator · Team A"), "the team name is part of the accessible job title");
       const menu = row.closest("li")?.querySelector<HTMLButtonElement>('[aria-haspopup="menu"]');
       assert.equal(menu, null, "an idle protected job exposes no delete menu");
     } finally {

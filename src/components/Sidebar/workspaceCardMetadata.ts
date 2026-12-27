@@ -46,6 +46,20 @@ export function workspaceDisplayInitials(workspaces: readonly { id: string; name
   return result;
 }
 
+export interface WorkspaceInitialsEntry {
+  key: string;
+  peerId: string | null;
+  workspace: { id: string; name: string };
+}
+
+export function inventoryWorkspaceInitials(entries: readonly WorkspaceInitialsEntry[], custom: WorkspaceInitials): Map<string, string> {
+  const qualifiedCustom = Object.fromEntries(entries.flatMap(entry => {
+    const value = custom[entry.key] ?? (entry.peerId === null ? custom[entry.workspace.id] : undefined);
+    return value ? [[entry.key, value]] : [];
+  }));
+  return workspaceDisplayInitials(entries.map(entry => ({ id: entry.key, name: entry.workspace.name })), qualifiedCustom);
+}
+
 export function loadWorkspaceInitials(): WorkspaceInitials {
   try {
     const value = JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? "{}") as Record<string, unknown>;

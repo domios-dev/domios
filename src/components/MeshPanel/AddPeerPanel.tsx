@@ -39,13 +39,16 @@ export function MachineManagement({ machines }: { machines: MachinesController }
   }
   function renderFold(label: string, rows: MachineRowView[]) {
     if (rows.length === 0) return null;
-    return <li><details open={rows.some(row => machines.failures.has(row.key) || machines.busy === row.key) || undefined}>
+    return <li><details>
       <summary className="cursor-pointer py-3 text-sm text-[var(--ct-fg)]"><span aria-hidden="true" className={`mr-2 inline-block h-1.5 w-1.5 rounded-full ${label === t("Sign-in needed") ? "bg-[var(--ct-yellow)]" : "bg-[var(--ct-muted-fg)]"}`} />{label} · {rows.length}</summary>
       <ul className="flex flex-col" aria-label={label}>{rows.map(renderMachine)}</ul>
     </details></li>;
   }
-  function renderMachine(row: MachineRowView) {
+  function renderFailure(row: MachineRowView) {
     const failure = machines.failures.get(row.key);
+    return failure && <InlineErrorNotice role="alert" description={{ title: t("Could not {operation}", { operation: failure.operation }), cause: failureMessage(failure.failure), raw: JSON.stringify(failure.failure), actions: [] }} />;
+  }
+  function renderMachine(row: MachineRowView) {
     const rename = row.online && row.target && row.pairInstanceId
       ? { displayName: row.displayName, save: (name: string) => machines.rename(row, name) } : undefined;
     return <PeerMachineListRow key={row.key} row={row} menu={<MachineSessionControls name={row.name}
@@ -54,7 +57,7 @@ export function MachineManagement({ machines }: { machines: MachinesController }
       onRemove={row.controls.revoke ? alsoSignOut => machines.revoke(row, row.controls.revoke!, alsoSignOut) : undefined}
       identityPeer={row.online && row.target ? row.pairInstanceId ?? undefined : undefined} rename={rename} />}>
       {row.controls.plans && <button type="button" className={ACTION_BTN} onClick={() => machines.openPlans(row.key)}>{plansAction(t("See plans"))}</button>}
-      {failure && <InlineErrorNotice role="alert" description={{ title: t("Could not {operation}", { operation: failure.operation }), cause: failureMessage(failure.failure), raw: JSON.stringify(failure.failure), actions: [] }} />}
+      {!folded(row) && renderFailure(row)}
     </PeerMachineListRow>;
   }
   const duplicateNames = [...new Set([...(view.self?.sameNameOthers ? [view.self.name] : []), ...view.machines.filter(row => row.sameNameOthers).map(row => row.name)])];
@@ -68,6 +71,10 @@ export function MachineManagement({ machines }: { machines: MachinesController }
       {renderFold(t("Sign-in needed"), view.machines.filter(row => folded(row) === "signin"))}
       {renderFold(t("Removed"), view.machines.filter(row => folded(row) === "removed"))}
     </ul>
+    {view.machines.filter(row => folded(row) && machines.failures.has(row.key)).map(row => <div key={row.key} className="grid gap-1">
+      <span className="text-sm font-medium text-[var(--ct-fg)]">{row.name}</span>
+      {renderFailure(row)}
+    </div>)}
     {duplicateNames.length > 0 && <details className={UI_TEXT.metaMuted}>
       <summary className="cursor-pointer">{t("Duplicate names")} · {duplicateNames.length}</summary>
       <p>{duplicateNames.join(", ")} · {t("Use a computer’s menu to rename it.")}</p>

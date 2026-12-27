@@ -11,14 +11,15 @@ import { TabAttentionMark } from "./TabAttentionMark";
 import { TabItem } from "./TabItem";
 import { isFirstRunGeneralTab } from "../AgentPicker/constants";
 import { RemoteTabIcon, useRemoteTabPresentation, type ObservedTabMachine } from "./RemoteTabPresentation";
-import { matchesSidebarMachine, useSidebarMachineFilter } from "./sidebarMachineFilter";
+import { sidebarWorkspaceKey, matchesSidebarMachine, useSidebarMachineFilter } from "./sidebarMachineFilter";
 import { effectiveTeamId } from "./workspaceTeamModel";
-import { loadWorkspaceInitials, workspaceDisplayInitials } from "./workspaceCardMetadata";
+import { defaultWorkspaceInitials } from "./workspaceCardMetadata";
 import { t } from "../../i18n";
 import { SidebarSelectedRowContext, useSidebarSelectedRow } from "./sidebarSelectedRow";
 
 export interface CompactRailGroup {
   workspaceId: string;
+  workspaceKey?: string;
   label: string;
   tabs: Tab[];
   activeTabId: string | null;
@@ -27,6 +28,7 @@ export interface CompactRailGroup {
 }
 
 interface Props {
+  initials?: ReadonlyMap<string, string>;
   groups: CompactRailGroup[];
   attentionByTab?: Readonly<Record<string, TabAttention>>;
   tabStatuses: Record<string, TabStatus>;
@@ -106,9 +108,7 @@ function CompactRailStatusDot({ working, backgroundActive }: { working: boolean;
   );
 }
 
-export function SidebarCompactRail({ groups, tabStatuses, onActivate, attentionByTab = {}, touchMode = false }: Props) {
-  const [customInitials] = useState(loadWorkspaceInitials);
-  const initials = workspaceDisplayInitials(groups.map(group => ({ id: group.workspaceId, name: group.label })), customInitials);
+export function SidebarCompactRail({ initials, groups, tabStatuses, onActivate, attentionByTab = {}, touchMode = false }: Props) {
   const [peek, setPeek] = useState<Peek | null>(null);
   const releaseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const filter = useSidebarMachineFilter();
@@ -132,9 +132,9 @@ export function SidebarCompactRail({ groups, tabStatuses, onActivate, attentionB
       {groups.filter(group => group.tabs.length).map(group => {
         const matches = (tab: Tab) => group.wholeWorkspace || matchesSidebarMachine(filter, group.observed?.get(tab.id)?.machine.peerId ?? tab.remote_peer_id);
         const visibleTeams = new Set(group.tabs.filter(matches).map(effectiveTeamId).filter(Boolean));
-        return <div key={group.workspaceId} className="ct-compact-rail__group" role="group" aria-label={group.label}
+        return <div key={group.workspaceKey ?? group.workspaceId} className="ct-compact-rail__group" role="group" aria-label={group.label}
           hidden={!group.tabs.some(matches)}>
-          <span className="ct-compact-rail__label" title={group.label} aria-hidden="true">{initials.get(group.workspaceId)}</span>
+          <span className="ct-compact-rail__label" title={group.label} aria-hidden="true">{initials?.get(group.workspaceKey ?? sidebarWorkspaceKey(null, group.workspaceId)) ?? defaultWorkspaceInitials(group.label)}</span>
           {group.tabs.map(tab => {
             const observed = group.observed?.get(tab.id);
             const active = tab.id === group.activeTabId;
