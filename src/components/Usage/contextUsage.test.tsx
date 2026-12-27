@@ -652,5 +652,8 @@ it("uses Russian weekdays and names the forecast exhaustion day without changing
     expect(host.textContent).toContain("Уже использовано");
     expect(host.textContent).toContain("Прогноз");
     expect(host.textContent).toContain("Лимит кончается");
+    // 15% was spent where this computer saw no day samples, so the limit runs out a day earlier.
+    await act(async () => root!.render(<MiniWeekBars buckets={buckets} usedPct={95} />));
+    expect(host.textContent).toContain("При таком темпе лимит кончится во вторник");
   } finally { setLocaleRuntime(DEFAULT_LOCALE, null); }
 });

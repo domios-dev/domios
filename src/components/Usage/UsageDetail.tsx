@@ -181,7 +181,7 @@ export function UsageDetail({ snapshot, providerLabel, context, accountCreditsLa
       <UsageAccountCreditsRow label={accountCreditsLabel} />
       {showHistory && <UsageDetailsDisclosure>
         {context && <SessionUsageSection session={context.session} />}
-        <MiniWeekBars buckets={buckets} />
+        <MiniWeekBars buckets={buckets} usedPct={bucketProj ? snapshot.weekly_pct : null} />
       </UsageDetailsDisclosure>}
 
       {resetSection}

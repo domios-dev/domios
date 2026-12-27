@@ -15,7 +15,7 @@ const EXHAUSTION_COPY = [
   msg("At this pace the limit runs out on Saturday"),
 ];
 
-export function MiniWeekBars({ buckets }: { buckets: Bucket[] }) {
+export function MiniWeekBars({ buckets, usedPct }: { buckets: Bucket[]; usedPct?: number | null }) {
   const [hover, setHover] = useState<BarHover | null>(null);
   const niceMax = Math.max(
     25,
@@ -28,8 +28,8 @@ export function MiniWeekBars({ buckets }: { buckets: Bucket[] }) {
   const LABEL_BAND = 18;
   const innerH = SPARK_H - VALUE_BAND - LABEL_BAND;
   const baseY = VALUE_BAND + innerH;
-  const overspendIdx = findOverspendIndex(buckets);
-  const cum = cumByBucket(buckets);
+  const overspendIdx = findOverspendIndex(buckets, usedPct);
+  const cum = cumByBucket(buckets, usedPct);
   const exhaustion = buckets[overspendIdx];
   const forecastExhaustion = exhaustion && (exhaustion.current || exhaustion.isFuture || exhaustion.projected);
   const hasForecast = buckets.some(b => b.target != null && (b.current || b.projected));

@@ -30,23 +30,15 @@ export function sameReset(a: number, b: number): boolean {
 /** Index of the first bucket whose cumulative end-of-day total crosses 100%.
  * Past day actuals + today/future targets. Returns -1 when the projection
  * stays under 100% through the whole cycle. */
-export function findOverspendIndex(buckets: Bucket[]): number {
-  let cum = 0;
-  for (let i = 0; i < buckets.length; i++) {
-    const b = buckets[i];
-    const day =
-      b.isFuture || b.current
-        ? (b.target ?? b.pct ?? 0)
-        : (b.pct ?? 0);
-    cum += day;
-    if (cum > 100) return i;
-  }
-  return -1;
+export function findOverspendIndex(buckets: Bucket[], usedPct?: number | null): number {
+  return cumByBucket(buckets, usedPct).findIndex((cum) => cum > 100);
 }
 
-/** Cumulative end-of-day total per bucket. */
-export function cumByBucket(buckets: Bucket[]): number[] {
-  let cum = 0;
+/** Cumulative end-of-day total per bucket. `usedPct` is the provider's own reading: spend this
+ * computer did not see day by day (another machine, app closed) still counts against the limit. */
+export function cumByBucket(buckets: Bucket[], usedPct?: number | null): number[] {
+  const seen = buckets.reduce((sum, b) => sum + (b.isFuture ? 0 : (b.pct ?? 0)), 0);
+  let cum = Math.max(0, (usedPct ?? 0) - seen);
   return buckets.map((b) => {
     const day =
       b.isFuture || b.current
