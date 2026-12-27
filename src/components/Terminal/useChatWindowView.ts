@@ -140,6 +140,7 @@ export function useChatWindowView({
   useChatSendDismissals(tabId);
   const [backfillLoading, setBackfillLoading] = useHeldState(false);
   const [initialFillActive, setInitialFillActive] = useHeldState(false);
+  const [initialFillExhausted, setInitialFillExhausted] = useHeldState(false);
   const initialFillActiveRef = useRef(false);
   const [initialFillTick, setInitialFillTick] = useState(0);
   const pagingLifetimeRef = useRef<AbortController | null>(null);
@@ -157,6 +158,7 @@ export function useChatWindowView({
   useLayoutEffect(() => {
     initialFillActiveRef.current = false;
     setInitialFillActive(false);
+    setInitialFillExhausted(false);
     setBackfillLoading(false);
     setBackfillNotice(null);
     setPendingReveal(null);
@@ -651,7 +653,10 @@ export function useChatWindowView({
           setWindowSize(Math.min(CHAT_READING_SIZE, windowSize + CHAT_PAGE_SIZE));
           return Promise.resolve();
         }
-        if (initialFillBudget().exhausted) return false;
+        if (initialFillBudget().exhausted) {
+          setInitialFillExhausted(true);
+          return false;
+        }
       } else if (initialFillRef.current.started || loaded >= CHAT_INITIAL_FILL_SIZE) {
         return false;
       }
@@ -691,7 +696,10 @@ export function useChatWindowView({
           ? firstEntry.message : leadingGap;
         const count = await gaps.load(targetGap, signal);
         if (signal.aborted) return;
-        if (fill) initialFillRef.current.pages += 1;
+        if (fill) {
+          initialFillRef.current.pages += 1;
+          if (initialFillBudget().exhausted) setInitialFillExhausted(true);
+        }
         if (count === 0) setBackfillNotice("limit");
         else if (!fill) setPendingReveal(signal);
         else if (overflow === "short" && !initialFillBudget().exhausted) continueShortFill = true;
@@ -729,6 +737,7 @@ export function useChatWindowView({
       if (fill) {
         initialFillRef.current.pages += stepPages;
         initialFillRef.current.bytes += stepBytes;
+        if (initialFillBudget().exhausted) setInitialFillExhausted(true);
       }
       if (end === "stalled") setBackfillNotice("stalled_cursor");
       else if (end === "dropped") setBackfillNotice("interrupted");
@@ -945,6 +954,7 @@ export function useChatWindowView({
     documentAttachmentNames,
     // A step lasts until its rows are shown, so the next one is decided from where they are.
     backfillLoading: backfillLoading || pendingReveal != null,
+    initialFillExhausted,
     backfillNotice,
     olderResting: backfillNotice === "limit" || backfillNotice === "resting" || backfillNotice === "interrupted" || backfillNotice === "stalled_cursor",
     olderRowsRead: pendingReveal,

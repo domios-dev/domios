@@ -1179,6 +1179,7 @@ export function useChatSession({
     newerMessageLabel: view.newerMessageLabel,
     canBackfillOlder: view.canBackfillOlder || historyLoading,
     backfillLoading: view.backfillLoading || historyLoading,
+    initialFillExhausted: view.initialFillExhausted,
     backfillNotice: view.backfillNotice,
     olderResting: view.olderResting,
     olderRowsRead: view.olderRowsRead,

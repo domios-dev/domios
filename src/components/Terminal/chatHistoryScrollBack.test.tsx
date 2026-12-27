@@ -1,8 +1,8 @@
-import { act, useRef, type MutableRefObject } from "react";
+import { act, useLayoutEffect, useRef, type MutableRefObject } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import type { NormalizedChatMessage, TimelineItem } from "@codeterm/chat-core";
-import { ChatHistoryTopSentinel } from "./ChatHistoryTopSentinel";
+import { ChatHistoryTopSentinel, isAutoFillLoadSource, type ChatHistoryLoadSource } from "./ChatHistoryTopSentinel";
 import { timelineSourceIds } from "./chatPagingModel";
 import { clearTranscriptWindows, commitTranscriptBatch, useTranscriptWindow } from "./transcriptStore";
 import { useChatWindowView, useOlderRowsReveal } from "./useChatWindowView";
@@ -65,7 +65,7 @@ async function open(pages: number, pageAt: PageAt, openPages = 1, viewport?: { c
       <ChatHistoryTopSentinel scrollRef={scrollRef} active railsVisible hasMore={view.hasHiddenOlder || view.canBackfillOlder}
         loading={view.backfillLoading} stalled={view.backfillNotice === "stalled_cursor"} resting={view.olderResting}
         olderMessageLabel={view.olderMessageLabel} sessionKey={KEY} userScrollingRef={userScrolling}
-        onReadUp={view.resumeOlder} onLoadOlder={source => view.loadOlder(source === "sentinel" && followTail.current) !== false}
+        onReadUp={view.resumeOlder} onLoadOlder={source => view.loadOlder(isAutoFillLoadSource(source, followTail.current)) !== false}
         createObserver={callback => ({ observe: () => { observers++; queueMicrotask(() => callback(true)); }, disconnect() {} })} />
       {viewport && view.enrichedMessages.map(entry => <div key={entry.msg.id} data-row="" />)}
     </div>;
@@ -334,7 +334,7 @@ it("derives short-viewport fill and button visibility from scroller/content Resi
             loading={view.backfillLoading} stalled={view.backfillNotice === "stalled_cursor"} resting={view.olderResting}
             olderMessageLabel={view.olderMessageLabel} sessionKey={KEY} userScrollingRef={userScrolling}
             onReadUp={view.resumeOlder}
-            onLoadOlder={source => { loadOlderCalls += 1; return view.loadOlder(source === "sentinel" && followTail.current) !== false; }}
+            onLoadOlder={source => { loadOlderCalls += 1; return view.loadOlder(isAutoFillLoadSource(source, followTail.current)) !== false; }}
             createObserver={realIoFactory} />
           {view.enrichedMessages.map(entry => <div key={entry.msg.id} data-row="" />)}
         </div>
@@ -431,7 +431,7 @@ it("reveals in-memory hidden older rows when a view becomes short and shows the 
           <ChatHistoryTopSentinel scrollRef={scrollRef} active railsVisible hasMore={view.hasHiddenOlder || view.canBackfillOlder}
             loading={view.backfillLoading} stalled={false} resting={view.olderResting}
             olderMessageLabel={view.olderMessageLabel} sessionKey={KEY}
-            onLoadOlder={source => view.loadOlder(source === "sentinel" && followTail.current) !== false}
+            onLoadOlder={source => view.loadOlder(isAutoFillLoadSource(source, followTail.current)) !== false}
             createObserver={cb => ({ observe: () => queueMicrotask(() => cb(true)), disconnect() {} })} />
           {view.enrichedMessages.map(entry => <div key={entry.msg.id} data-row="" />)}
         </div>
@@ -531,7 +531,7 @@ it("keeps one quiet loading state without button flash or label churn during mul
           <ChatHistoryTopSentinel scrollRef={scrollRef} active railsVisible hasMore={view.hasHiddenOlder || view.canBackfillOlder}
             loading={view.backfillLoading} stalled={view.backfillNotice === "stalled_cursor"} resting={view.olderResting}
             olderMessageLabel={view.olderMessageLabel} progressLabel={view.olderProgressLabel} sessionKey={KEY}
-            onLoadOlder={source => view.loadOlder(source === "sentinel" && followTail.current) !== false}
+            onLoadOlder={source => view.loadOlder(isAutoFillLoadSource(source, followTail.current)) !== false}
             createObserver={cb => ({ observe: () => queueMicrotask(() => cb(true)), disconnect() {} })} />
           {view.enrichedMessages.map(entry => <div key={entry.msg.id} data-row="" />)}
         </div>
@@ -642,7 +642,7 @@ it("applies the same quiet multi-page fill for item-based sessions (OpenCode/ACP
           <ChatHistoryTopSentinel scrollRef={scrollRef} active railsVisible hasMore={view.hasHiddenOlder || view.canBackfillOlder}
             loading={view.backfillLoading} stalled={false} resting={view.olderResting}
             olderMessageLabel={view.olderMessageLabel} progressLabel={view.olderProgressLabel} sessionKey={KEY}
-            onLoadOlder={source => view.loadOlder(source === "sentinel" && followTail.current) !== false}
+            onLoadOlder={source => view.loadOlder(isAutoFillLoadSource(source, followTail.current)) !== false}
             createObserver={cb => ({ observe: () => queueMicrotask(() => cb(true)), disconnect() {} })} />
           {view.enrichedMessages.map(entry => <div key={entry.msg.id} data-row="" />)}
         </div>
@@ -658,4 +658,172 @@ it("applies the same quiet multi-page fill for item-based sessions (OpenCode/ACP
   expect(loadingTransitions.filter((state, idx) => idx === 0 || state !== loadingTransitions[idx - 1])).toEqual([false, true, false]);
   expect(view.backfillLoading).toBe(false);
   expect(currentContentHeight()).toBeGreaterThan(clientHeight);
+});
+
+it("keeps detached short chats on the auto-fill budget during streaming and never fires a manual load", async () => {
+  const clientHeight = 900;
+  const rowHeight = 20;
+  let view!: ReturnType<typeof useChatWindowView>;
+  let followTail!: MutableRefObject<boolean>;
+  let contentEl: HTMLDivElement | null = null;
+  const reads: number[] = [];
+  const loadCalls: Array<{ source: ChatHistoryLoadSource; fill: boolean }> = [];
+  const roListeners = new Set<{ targets: Set<Element>; cb: ResizeObserverCallback }>();
+  vi.stubGlobal("ResizeObserver", class {
+    private entry: { targets: Set<Element>; cb: ResizeObserverCallback };
+    constructor(cb: ResizeObserverCallback) {
+      this.entry = { targets: new Set(), cb };
+      roListeners.add(this.entry);
+    }
+    observe(target: Element) { this.entry.targets.add(target); }
+    unobserve(target: Element) { this.entry.targets.delete(target); }
+    disconnect() { this.entry.targets.clear(); roListeners.delete(this.entry); }
+  });
+  const currentContentHeight = () => (contentEl?.querySelectorAll("[data-row]").length ?? 0) * rowHeight;
+  const notifyContent = () => act(async () => {
+    const height = currentContentHeight();
+    for (const listener of Array.from(roListeners)) {
+      if (contentEl && listener.targets.has(contentEl)) {
+        listener.cb([{ target: contentEl, contentRect: { height, width: 390 }, borderBoxSize: [{ blockSize: height, inlineSize: 390 }] } as unknown as ResizeObserverEntry], {} as ResizeObserver);
+      }
+    }
+  });
+
+  // 2 rows at 19..20 MB; each 1 MB backfill adds 1 row, so 8 MB fill ends at 10 rows (200px <= 900px).
+  commitTranscriptBatch(KEY, { kind: "snapshot", authority, range: { start: 19 * MB, end: 20 * MB, unit: "bytes" }, rows: many(2, at => text(`tail-${at}`)) });
+  const loadOlderPage = async (before: number) => {
+    const start = before - MB;
+    reads.push(start / MB);
+    const rows = [text(`old-${start / MB}`)];
+    const outcome = commitTranscriptBatch(KEY, { kind: "backfill", authority, range: { start, end: before, unit: "bytes" }, rows }, false);
+    return outcome === "adopted" ? { cursor: start, consumedBytes: MB, rows: rows.length, messages: rows } : null;
+  };
+
+  function Harness() {
+    const scrollRef = useRef<HTMLDivElement>(null);
+    followTail = useRef(true);
+    const { anchorKey, transcript } = useTranscriptWindow(KEY);
+    view = useChatWindowView({ tabId: "detached-short", windowKey: KEY, transcript, anchorKey, followTailRef: followTail, scrollRef, loadOlderPage });
+    useOlderRowsReveal(view, false);
+    const attachLog = (node: HTMLDivElement | null) => {
+      scrollRef.current = node;
+      if (node) {
+        Object.defineProperty(node, "clientHeight", { configurable: true, get: () => clientHeight });
+        Object.defineProperty(node, "scrollHeight", { configurable: true, get: () => currentContentHeight() });
+      }
+    };
+    return (
+      <div ref={attachLog} role="log">
+        <div ref={(el) => { contentEl = el; }}>
+          <ChatHistoryTopSentinel scrollRef={scrollRef} active railsVisible hasMore={view.hasHiddenOlder || view.canBackfillOlder}
+            loading={view.backfillLoading} fillExhausted={view.initialFillExhausted}
+            stalled={view.backfillNotice === "stalled_cursor"} resting={view.olderResting}
+            olderMessageLabel={view.olderMessageLabel} progressLabel={view.olderProgressLabel} sessionKey={KEY}
+            onLoadOlder={source => {
+              const fill = isAutoFillLoadSource(source, followTail.current);
+              loadCalls.push({ source, fill });
+              return view.loadOlder(fill) !== false;
+            }}
+            createObserver={cb => ({ observe: () => queueMicrotask(() => cb(true)), disconnect() {} })} />
+          {view.enrichedMessages.map(entry => <div key={entry.msg.id} data-row="" />)}
+        </div>
+      </div>
+    );
+  }
+
+  const host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  await act(async () => root!.render(<Harness />));
+  expect(reads).toEqual([18, 17, 16, 15, 14, 13, 12, 11]);
+  expect(view.initialFillExhausted).toBe(true);
+
+  // User detaches on the still-short chat while the agent streams new rows.
+  followTail.current = false;
+  loadCalls.length = 0;
+  for (let chunk = 1; chunk <= 5; chunk++) {
+    await act(async () => {
+      commitTranscriptBatch(KEY, { kind: "delta", authority, range: null, rows: [text(`stream-${chunk}`)] }, false);
+    });
+    await notifyContent();
+  }
+  expect(reads).toEqual([18, 17, 16, 15, 14, 13, 12, 11]);
+  expect(loadCalls.every(call => call.source === "short_fill" && call.fill === true)).toBe(true);
+  expect(view.backfillLoading).toBe(false);
+});
+
+it("switches from loading to the idle button in the same commit with no empty frame when initial fill exhausts on a short view", async () => {
+  const clientHeight = 900;
+  const rowHeight = 20;
+  let view!: ReturnType<typeof useChatWindowView>;
+  let contentEl: HTMLDivElement | null = null;
+  let host!: HTMLDivElement;
+  const pendingPages: Array<() => void> = [];
+  const commits: Array<{ loading: boolean; buttonVisible: boolean }> = [];
+
+  commitTranscriptBatch(KEY, { kind: "snapshot", authority, range: { start: 19 * MB, end: 20 * MB, unit: "bytes" }, rows: many(2, at => text(`tail-${at}`)) });
+  const loadOlderPage = (before: number) => new Promise<{ cursor: number; consumedBytes: number; rows: number; messages: NormalizedChatMessage[] } | null>(resolve => {
+    pendingPages.push(() => {
+      const start = before - MB;
+      const rows = [text(`old-${start / MB}`)];
+      const outcome = commitTranscriptBatch(KEY, { kind: "backfill", authority, range: { start, end: before, unit: "bytes" }, rows }, false);
+      resolve(outcome === "adopted" ? { cursor: start, consumedBytes: MB, rows: rows.length, messages: rows } : null);
+    });
+  });
+
+  function Harness() {
+    const scrollRef = useRef<HTMLDivElement>(null);
+    const followTail = useRef(true);
+    const { anchorKey, transcript } = useTranscriptWindow(KEY);
+    view = useChatWindowView({ tabId: "same-commit-idle", windowKey: KEY, transcript, anchorKey, followTailRef: followTail, scrollRef, loadOlderPage });
+    useOlderRowsReveal(view, false);
+    const attachLog = (node: HTMLDivElement | null) => {
+      scrollRef.current = node;
+      if (node) {
+        Object.defineProperty(node, "clientHeight", { configurable: true, get: () => clientHeight });
+        Object.defineProperty(node, "scrollHeight", { configurable: true, get: () => (contentEl?.querySelectorAll("[data-row]").length ?? 0) * rowHeight });
+      }
+    };
+    // Observe DOM synchronously after every commit (before browser paint).
+    useLayoutEffect(() => {
+      const btn = host.querySelector<HTMLButtonElement>('[data-testid="chat-load-older"]');
+      if (!btn) return;
+      commits.push({
+        loading: view.backfillLoading,
+        buttonVisible: !btn.parentElement?.className.includes("sr-only"),
+      });
+    });
+    return (
+      <div ref={attachLog} role="log">
+        <div ref={(el) => { contentEl = el; }}>
+          <ChatHistoryTopSentinel scrollRef={scrollRef} active railsVisible hasMore={view.hasHiddenOlder || view.canBackfillOlder}
+            loading={view.backfillLoading} fillExhausted={view.initialFillExhausted}
+            stalled={view.backfillNotice === "stalled_cursor"} resting={view.olderResting}
+            olderMessageLabel={view.olderMessageLabel} progressLabel={view.olderProgressLabel} sessionKey={KEY}
+            onLoadOlder={source => view.loadOlder(isAutoFillLoadSource(source, followTail.current)) !== false}
+            createObserver={cb => ({ observe: () => queueMicrotask(() => cb(true)), disconnect() {} })} />
+          {view.enrichedMessages.map(entry => <div key={entry.msg.id} data-row="" />)}
+        </div>
+      </div>
+    );
+  }
+
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  await act(async () => root!.render(<Harness />));
+
+  let steps = 0;
+  while (pendingPages.length > 0 && steps < 10) {
+    steps += 1;
+    const next = pendingPages.shift()!;
+    await act(async () => { next(); });
+  }
+
+  const firstLoading = commits.findIndex(entry => entry.loading);
+  expect(firstLoading).toBeGreaterThanOrEqual(0);
+  const afterStart = commits.slice(firstLoading);
+  // Zero empty frames between loading=true and buttonVisible=true.
+  expect(afterStart.some(entry => !entry.loading && !entry.buttonVisible)).toBe(false);
+  expect(afterStart[afterStart.length - 1]).toEqual({ loading: false, buttonVisible: true });
 });

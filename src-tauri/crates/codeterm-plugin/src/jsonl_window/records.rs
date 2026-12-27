@@ -275,12 +275,11 @@ pub fn parse_records_with_limit(
         let offset = window.meta.new_offset;
         let raw_len = line.len() as u64;
         window.meta.new_offset += raw_len;
-        let compacted = super::compact::compact_encoded_json_line(line);
         if !parse_single_line(
             raw_len,
             offset,
             row,
-            &compacted,
+            line,
             source,
             session,
             limit,

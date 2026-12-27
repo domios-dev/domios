@@ -936,3 +936,256 @@ fn folded_command_run_alone_does_not_satisfy_initial_min_rows() {
     assert!(tail.messages.iter().any(|row| row.id == "asst-29"));
     assert_eq!(tail.messages.last().unwrap().id, "final-asst");
 }
+
+fn bundled_provider(dir_name: &str) -> codeterm_plugin::js_runtime::JsProvider {
+    let path = crate::test_support::fixture_manifest_dir()
+        .join("../../../plugins")
+        .join(dir_name)
+        .join("plugin.json");
+    codeterm_plugin::js_runtime::load_one(&path).unwrap()
+}
+
+#[test]
+fn pty_session_transcript_preserves_claude_user_assistant_and_tool_images_uncompacted() {
+    use codeterm_plugin::provider::AgentProvider;
+    let provider = bundled_provider("provider-claude");
+    let b64 = synthetic_png_base64(48 * 1024);
+    let user_img = serde_json::json!({
+        "type": "user",
+        "uuid": "u-img-1",
+        "sessionId": "own",
+        "message": {
+            "role": "user",
+            "content": [
+                { "type": "text", "text": "Inspect this screenshot" },
+                { "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": b64 } }
+            ]
+        }
+    });
+    let asst_img = serde_json::json!({
+        "type": "assistant",
+        "uuid": "a-img-1",
+        "sessionId": "own",
+        "message": {
+            "id": "msg-img-1",
+            "role": "assistant",
+            "content": [
+                { "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": b64 } }
+            ]
+        }
+    });
+    let tool_img = serde_json::json!({
+        "type": "user",
+        "uuid": "t-img-1",
+        "sessionId": "own",
+        "message": {
+            "role": "user",
+            "content": [
+                {
+                    "type": "tool_result",
+                    "tool_use_id": "call-img-1",
+                    "content": [
+                        { "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": b64 } }
+                    ]
+                }
+            ]
+        }
+    });
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let raw = format!("{user_img}\n{asst_img}\n{tool_img}\n");
+    std::fs::write(file.path(), &raw).unwrap();
+
+    let delta = super::super::jsonl_kernel::try_delta(&provider, file.path(), 0, raw.len() as u64)
+        .unwrap()
+        .expect("sessionTranscript delta");
+    let uncompacted = provider
+        .parse_session_delta_bounded(file.path(), 0, raw.len() as u64)
+        .expect("uncompacted parse");
+    assert_eq!(
+        serde_json::to_value(&delta.messages).unwrap(),
+        serde_json::to_value(&uncompacted.messages).unwrap()
+    );
+    let rows = super::super::rich_rows_to_chat_msgs(&delta.messages, 0);
+    let user_row = rows
+        .iter()
+        .find(|r| r.kind == "user")
+        .expect("user image row");
+    assert_eq!(
+        user_row
+            .attachments
+            .as_ref()
+            .and_then(|files| files.first())
+            .and_then(|file| file.data.as_deref()),
+        Some(b64.as_str())
+    );
+    let asst_img_row = rows
+        .iter()
+        .find(|r| r.kind == "image")
+        .expect("assistant image row");
+    assert_eq!(asst_img_row.image_data.as_deref(), Some(b64.as_str()));
+    let tool_row = rows
+        .iter()
+        .find(|r| r.kind == "tool_result")
+        .expect("tool_result image row");
+    assert!(tool_row
+        .tool_result
+        .as_deref()
+        .is_some_and(|text| text.contains(&b64)));
+}
+
+#[test]
+fn pty_session_transcript_preserves_codex_input_image_uncompacted() {
+    use codeterm_plugin::provider::AgentProvider;
+    let provider = bundled_provider("provider-codex");
+    let b64 = synthetic_png_base64(48 * 1024);
+    let data_url = format!("data:image/png;base64,{b64}");
+    let record = serde_json::json!({
+        "type": "response_item",
+        "timestamp": "2026-01-01T00:00:01Z",
+        "payload": {
+            "type": "message",
+            "role": "user",
+            "content": [
+                { "type": "input_text", "text": "Here is the screenshot" },
+                { "type": "input_image", "image_url": data_url }
+            ]
+        }
+    });
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let raw = format!("{record}\n");
+    std::fs::write(file.path(), &raw).unwrap();
+
+    let delta = super::super::jsonl_kernel::try_delta(&provider, file.path(), 0, raw.len() as u64)
+        .unwrap()
+        .expect("codex sessionTranscript delta");
+    let uncompacted = provider
+        .parse_session_delta_bounded(file.path(), 0, raw.len() as u64)
+        .expect("uncompacted parse");
+    assert_eq!(
+        serde_json::to_value(&delta.messages).unwrap(),
+        serde_json::to_value(&uncompacted.messages).unwrap()
+    );
+    let rows = super::super::rich_rows_to_chat_msgs(&delta.messages, 0);
+    let user_row = rows
+        .iter()
+        .find(|r| r.kind == "user")
+        .expect("codex user row");
+    assert_eq!(
+        user_row
+            .attachments
+            .as_ref()
+            .and_then(|files| files.first())
+            .and_then(|file| file.data.as_deref()),
+        Some(b64.as_str())
+    );
+}
+
+#[test]
+fn claude_stored_history_preserves_4_to_32kb_tool_output_picture_equal_to_uncompacted() {
+    use codeterm_plugin::provider::AgentProvider;
+    let provider = bundled_provider("provider-claude");
+    let b64_16k = synthetic_png_base64(16 * 1024);
+    let data_uri_16k = format!("data:image/png;base64,{b64_16k}");
+    let call_rec = serde_json::json!({
+        "type": "assistant",
+        "uuid": "11111111-1111-4111-8111-111111111111",
+        "sessionId": "own",
+        "timestamp": "2026-01-01T00:00:01Z",
+        "message": {
+            "id": "msg-1",
+            "role": "assistant",
+            "content": [
+                { "type": "tool_use", "id": "tool-pic-1", "name": "capture", "input": {} }
+            ]
+        }
+    });
+    let result_rec = serde_json::json!({
+        "type": "user",
+        "uuid": "22222222-2222-4222-8222-222222222222",
+        "sessionId": "own",
+        "timestamp": "2026-01-01T00:00:02Z",
+        "message": {
+            "role": "user",
+            "content": [
+                {
+                    "type": "tool_result",
+                    "tool_use_id": "tool-pic-1",
+                    "content": [
+                        { "type": "image_url", "image_url": { "url": data_uri_16k } }
+                    ]
+                }
+            ]
+        }
+    });
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let raw = format!("{call_rec}\n{result_rec}\n");
+    std::fs::write(file.path(), &raw).unwrap();
+
+    let tail = read_stored_tail_at_path(
+        &provider,
+        file.path(),
+        "own",
+        &[INITIAL_WINDOW_BYTES, INITIAL_EXPANDED_BYTES, WINDOW_BYTES],
+        None,
+        1,
+    )
+    .unwrap();
+    let uncompacted = provider.runtime_stored_history("own", &raw).unwrap();
+    let tool_row = tail
+        .messages
+        .iter()
+        .find(|row| row.tool_id.as_deref() == Some("tool-pic-1"))
+        .expect("stored tool row");
+    let expected_row = uncompacted
+        .iter()
+        .find(|row| row.tool_id.as_deref() == Some("tool-pic-1"))
+        .expect("uncompacted tool row");
+    assert_eq!(tool_row.tool_result, expected_row.tool_result);
+    assert!(tool_row
+        .tool_result
+        .as_deref()
+        .is_some_and(|text| text.contains(&data_uri_16k)));
+}
+
+#[test]
+fn cold_tail_scan_gate_bounds_concurrency_and_lets_active_tab_bypass_background_queue() {
+    use std::sync::{mpsc, Arc};
+    use tail_scan::{ScanPriority, TailScanGate};
+
+    let gate = Arc::new(TailScanGate::new(4, 3));
+    let p1 = gate.acquire(ScanPriority::Background);
+    let p2 = gate.acquire(ScanPriority::Background);
+    let p3 = gate.acquire(ScanPriority::Background);
+    assert_eq!(gate.in_flight(), 3);
+
+    // A 4th background restore cannot enter while 3 background scans hold the background cap.
+    assert!(gate.try_acquire(ScanPriority::Background).is_none());
+    let (bg_started_tx, bg_started_rx) = mpsc::channel();
+    let (bg_release_tx, bg_release_rx) = mpsc::channel();
+    let gate_bg = Arc::clone(&gate);
+    let bg_handle = std::thread::spawn(move || {
+        let _permit = gate_bg.acquire(ScanPriority::Background);
+        let _ = bg_started_tx.send(());
+        let _ = bg_release_rx.recv();
+    });
+    gate.wait_for_background_waiters(1);
+    assert!(bg_started_rx.try_recv().is_err());
+
+    // The active tab acquires the reserved 4th slot immediately without waiting on background scans.
+    let active_permit = gate.acquire(ScanPriority::Active);
+    assert_eq!(gate.in_flight(), 4);
+    assert!(gate.try_acquire(ScanPriority::Active).is_none());
+    drop(active_permit);
+    assert_eq!(gate.in_flight(), 3);
+
+    // Releasing one background slot wakes the waiting background scan.
+    drop(p1);
+    bg_started_rx
+        .recv()
+        .expect("queued background scan wakes once a background slot frees");
+    let _ = bg_release_tx.send(());
+    bg_handle.join().unwrap();
+    drop(p2);
+    drop(p3);
+    assert_eq!(gate.in_flight(), 0);
+}
