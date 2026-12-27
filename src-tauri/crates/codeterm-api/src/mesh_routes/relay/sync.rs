@@ -53,6 +53,7 @@ pub async fn mesh_sync(
     let our_payload = tokio::task::spawn_blocking(move || {
         let mut mesh = mesh_state.lock();
         if let Some(voucher) = sender_id.as_deref() {
+            mesh.record_peer_liveness(voucher);
             mesh.apply_machine_identity_sync(voucher, &peers);
             for info in sync_input_for_access(full_access, Some(voucher), &peers) {
                 mesh.apply_gossip_peer_info(info);

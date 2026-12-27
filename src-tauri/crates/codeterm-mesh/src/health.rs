@@ -17,6 +17,7 @@ struct HealthProbe {
     account_epoch: u64,
     link_nonce: Option<String>,
     online: bool,
+    consecutive_misses: u8,
     now: u64,
 }
 
@@ -35,6 +36,7 @@ impl HealthProbe {
             token: manager.sign_request_for(peer_id).ok()?,
         };
         let online = peer.online;
+        let consecutive_misses = peer.consecutive_misses;
         let account_id = manager.account_state().signed_in_account()?.to_owned();
         let account_epoch = manager.account_state().account_epoch;
         let link_nonce = manager.link_record(peer_id)?.link_nonce.clone();
@@ -45,13 +47,14 @@ impl HealthProbe {
             account_epoch,
             link_nonce,
             online,
+            consecutive_misses,
             now: manager.now(),
         })
     }
 }
 
 pub async fn check_peer(mesh: &MeshState, peer_id: &str, last_sync: Option<u64>) -> Option<bool> {
-    check_peer_with(
+    check_peer_with_reprobe(
         mesh,
         peer_id,
         last_sync,
@@ -59,6 +62,41 @@ pub async fn check_peer(mesh: &MeshState, peer_id: &str, last_sync: Option<u64>)
         |client, payload| async move { client.send_sync(&payload).await },
     )
     .await
+}
+
+pub(crate) async fn check_peer_with_reprobe<C, P, PF, S, SF>(
+    mesh: &MeshState,
+    peer_id: &str,
+    last_sync: Option<u64>,
+    mut ping: P,
+    mut sync: S,
+) -> Option<bool>
+where
+    P: FnMut(PeerEndpoint) -> PF,
+    PF: Future<Output = Result<C, ()>>,
+    S: FnMut(C, MeshSyncPayload) -> SF,
+    SF: Future<Output = Result<MeshSyncPayload, SyncFailure>>,
+{
+    let first = check_peer_with(mesh, peer_id, last_sync, &mut ping, &mut sync).await;
+    if first == Some(false) {
+        let (reprobe, still_online) = {
+            let manager = mesh.lock();
+            (
+                manager.peer_needs_immediate_reprobe(peer_id),
+                manager
+                    .paired_peers
+                    .get(peer_id)
+                    .is_some_and(|peer| manager.effective_peer_online(peer)),
+            )
+        };
+        if reprobe {
+            return check_peer_with(mesh, peer_id, last_sync, &mut ping, &mut sync).await;
+        }
+        if still_online {
+            return Some(true);
+        }
+    }
+    first
 }
 
 async fn ping(endpoint: PeerEndpoint) -> Result<PeerClient, ()> {
@@ -92,13 +130,15 @@ where
     let probe = HealthProbe::capture(&mut mesh.lock(), peer_id)?;
     let result = match ping(probe.endpoint).await {
         Ok(client) => {
-            if !crate::types::should_proactive_sync(
-                true,
-                probe.online,
-                probe.now,
-                last_sync,
-                crate::discovery::PROACTIVE_SYNC_INTERVAL_SECS,
-            ) {
+            if probe.consecutive_misses == 0
+                && !crate::types::should_proactive_sync(
+                    true,
+                    probe.online,
+                    probe.now,
+                    last_sync,
+                    crate::discovery::PROACTIVE_SYNC_INTERVAL_SECS,
+                )
+            {
                 return None;
             }
             sync(client, probe.payload).await

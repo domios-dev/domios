@@ -207,7 +207,7 @@ impl From<TransportError> for String {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 pub enum SyncFailure {
     Request,
     Refused(u16),

@@ -147,6 +147,10 @@ impl MeshManager {
             peer.addresses = next_addresses;
             peer.api_port = api_port;
             peer.online = ann.online;
+            if ann.online {
+                peer.consecutive_misses = 0;
+                peer.last_seen = Some(chrono::Utc::now().to_rfc3339());
+            }
             peer.web_ui = normalized_web_ui;
             peer.relay_protocol_version = ann.relay_protocol_version;
             if !ann.instance_name.is_empty() {

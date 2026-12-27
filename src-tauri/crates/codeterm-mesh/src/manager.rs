@@ -8,7 +8,7 @@ pub use cloud_liveness::{
     evaluate_inbound_cloud_liveness, InboundCloudEvidence, InboundCloudLiveness,
     CLOUD_RELAY_EVIDENCE_TTL_SECS,
 };
-pub use connection_lifecycle::{ConnectionPhase, PeerConnection};
+pub use connection_lifecycle::{ConnectionPhase, PeerConnection, PEER_OFFLINE_MISS_THRESHOLD};
 pub use machine_identity::set_machine_identity;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -88,6 +88,7 @@ impl MeshManager {
     pub fn record_announce_outcome(&mut self, peer_id: &str, acknowledged: bool) {
         if acknowledged {
             self.unacked_announce.remove(peer_id);
+            self.record_peer_liveness(peer_id);
         } else {
             self.unacked_announce.insert(peer_id.to_string());
         }

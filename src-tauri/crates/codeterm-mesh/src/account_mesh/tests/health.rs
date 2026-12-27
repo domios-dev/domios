@@ -1,8 +1,9 @@
 use super::*;
-use crate::health::check_peer_with;
-use crate::manager::ConnectionPhase;
+use crate::health::{check_peer_with, check_peer_with_reprobe};
+use crate::manager::{ConnectionPhase, PEER_OFFLINE_MISS_THRESHOLD};
 use crate::transport::SyncFailure;
 use crate::types::{MeshSyncPayload, PeerAddress};
+use std::sync::atomic::AtomicUsize;
 
 fn payload() -> MeshSyncPayload {
     MeshSyncPayload {
@@ -53,14 +54,11 @@ async fn health_public_ping_waits_for_authenticated_sync_before_restoring_online
 }
 
 #[tokio::test]
-async fn health_every_failed_protected_sync_clears_usable_state() {
+async fn health_auth_and_version_refusals_clear_usable_state_immediately() {
     for failure in [
-        SyncFailure::Request,
-        SyncFailure::InvalidReply,
         SyncFailure::Refused(401),
         SyncFailure::Refused(403),
         SyncFailure::Refused(426),
-        SyncFailure::Refused(500),
     ] {
         let (a, b) = connected().await;
         let result = check_peer_with(
@@ -82,18 +80,184 @@ async fn health_every_failed_protected_sync_clears_usable_state() {
 }
 
 #[tokio::test]
-async fn health_unreachable_ping_clears_usable_state_without_sync() {
+async fn health_transient_failures_require_two_consecutive_misses_without_relink() {
+    for failure in [
+        SyncFailure::Request,
+        SyncFailure::InvalidReply,
+        SyncFailure::Refused(500),
+    ] {
+        let (a, b) = connected().await;
+        let gate = a.mesh.lock().gate_watch();
+        let first = check_peer_with(
+            &a.mesh,
+            &b.id(),
+            None,
+            |_| async { Ok(()) },
+            move |(), _| async move { Err(failure) },
+        )
+        .await;
+        assert_eq!(first, Some(false));
+        {
+            let manager = a.mesh.lock();
+            assert!(manager.paired_peers[&b.id()].online);
+            assert_eq!(manager.paired_peers[&b.id()].consecutive_misses, 1);
+            assert!(manager.account_mesh_pairs()[0].online);
+            assert!(manager.has_healthy_connection(&b.installation_id));
+            assert_eq!(manager.connection_phases()[0].phase, ConnectionPhase::Ready);
+        }
+        assert!(
+            !gate.has_changed().unwrap(),
+            "single miss must not bump gate or trigger re-link"
+        );
+
+        let second = check_peer_with(
+            &a.mesh,
+            &b.id(),
+            None,
+            |_| async { Ok(()) },
+            move |(), _| async move { Err(failure) },
+        )
+        .await;
+        assert_eq!(second, Some(false));
+        {
+            let manager = a.mesh.lock();
+            assert!(!manager.paired_peers[&b.id()].online);
+            assert_eq!(
+                manager.paired_peers[&b.id()].consecutive_misses,
+                PEER_OFFLINE_MISS_THRESHOLD
+            );
+            assert!(!manager.account_mesh_pairs()[0].online);
+            assert!(!manager.has_healthy_connection(&b.installation_id));
+            assert_eq!(
+                manager.connection_phases()[0].phase,
+                ConnectionPhase::Failed
+            );
+        }
+        assert!(gate.has_changed().unwrap());
+    }
+}
+
+#[tokio::test]
+async fn health_miss_success_miss_resets_counter_and_stays_online() {
     let (a, b) = connected().await;
-    let result = check_peer_with(
+    // Miss 1 -> stays online with consecutive_misses = 1.
+    assert_eq!(
+        check_peer_with(
+            &a.mesh,
+            &b.id(),
+            None,
+            |_| async { Err::<(), _>(()) },
+            |(), _| async { panic!("unreachable ping cannot sync") },
+        )
+        .await,
+        Some(false)
+    );
+    assert!(a.mesh.lock().paired_peers[&b.id()].online);
+    assert_eq!(a.mesh.lock().paired_peers[&b.id()].consecutive_misses, 1);
+
+    // Inbound liveness (or outbound announce ack) resets consecutive_misses to 0.
+    a.mesh.lock().record_peer_liveness(&b.id());
+    assert_eq!(a.mesh.lock().paired_peers[&b.id()].consecutive_misses, 0);
+
+    // Next miss is again miss 1, so the peer remains online.
+    assert_eq!(
+        check_peer_with(
+            &a.mesh,
+            &b.id(),
+            None,
+            |_| async { Err::<(), _>(()) },
+            |(), _| async { panic!("unreachable ping cannot sync") },
+        )
+        .await,
+        Some(false)
+    );
+    assert!(a.mesh.lock().paired_peers[&b.id()].online);
+    assert_eq!(a.mesh.lock().paired_peers[&b.id()].consecutive_misses, 1);
+
+    // Probe success also resets consecutive_misses to 0 even within the 60s sync window.
+    assert_eq!(
+        check_peer_with(
+            &a.mesh,
+            &b.id(),
+            Some(START),
+            |_| async { Ok(()) },
+            |(), _| async { Ok(payload()) },
+        )
+        .await,
+        Some(true)
+    );
+    assert!(a.mesh.lock().paired_peers[&b.id()].online);
+    assert_eq!(a.mesh.lock().paired_peers[&b.id()].consecutive_misses, 0);
+}
+
+#[tokio::test]
+async fn health_reprobe_recovers_single_loss_and_marks_real_loss_offline_in_two_attempts() {
+    // Single transient loss -> immediate re-probe succeeds -> stays online, 2 attempts total.
+    let (a, b) = connected().await;
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let attempts_ping = attempts.clone();
+    let recovered = check_peer_with_reprobe(
         &a.mesh,
         &b.id(),
-        None,
-        |_| async { Err::<(), _>(()) },
+        Some(START),
+        move |_| {
+            let n = attempts_ping.fetch_add(1, Ordering::SeqCst);
+            async move {
+                if n == 0 {
+                    Err(())
+                } else {
+                    Ok(())
+                }
+            }
+        },
+        |(), _| async { Ok(payload()) },
+    )
+    .await;
+    assert_eq!(recovered, Some(true));
+    assert_eq!(attempts.load(Ordering::SeqCst), 2);
+    assert!(a.mesh.lock().account_mesh_pairs()[0].online);
+    assert_eq!(a.mesh.lock().paired_peers[&b.id()].consecutive_misses, 0);
+
+    // Real loss -> immediate re-probe also fails -> offline in 2 attempts without syncing.
+    let fail_attempts = Arc::new(AtomicUsize::new(0));
+    let fail_ping = fail_attempts.clone();
+    let lost = check_peer_with_reprobe(
+        &a.mesh,
+        &b.id(),
+        Some(START),
+        move |_| {
+            fail_ping.fetch_add(1, Ordering::SeqCst);
+            async { Err::<(), _>(()) }
+        },
         |(), _| async { panic!("An unreachable peer cannot be synced") },
     )
     .await;
-    assert_eq!(result, Some(false));
+    assert_eq!(lost, Some(false));
+    assert_eq!(fail_attempts.load(Ordering::SeqCst), 2);
     assert!(!a.mesh.lock().account_mesh_pairs()[0].online);
+
+    // 401 refusal -> immediate offline in 1 attempt, no re-probe.
+    let (c, d) = connected().await;
+    let auth_attempts = Arc::new(AtomicUsize::new(0));
+    let auth_ping = auth_attempts.clone();
+    let refused = check_peer_with_reprobe(
+        &c.mesh,
+        &d.id(),
+        None,
+        move |_| {
+            auth_ping.fetch_add(1, Ordering::SeqCst);
+            async { Ok(()) }
+        },
+        |(), _| async { Err(SyncFailure::Refused(401)) },
+    )
+    .await;
+    assert_eq!(refused, Some(false));
+    assert_eq!(auth_attempts.load(Ordering::SeqCst), 1);
+    assert!(!c.mesh.lock().account_mesh_pairs()[0].online);
+    assert_eq!(
+        c.mesh.lock().connection_phases()[0].phase,
+        ConnectionPhase::AuthRefused
+    );
 }
 
 #[tokio::test]
