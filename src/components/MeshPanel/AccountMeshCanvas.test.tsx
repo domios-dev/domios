@@ -181,7 +181,8 @@ describe("Mesh canvas wiring", () => {
     expect(document.activeElement?.textContent).toBe("Sign out this machine");
     await click(document.activeElement as HTMLElement);
     expect(client.sessionRevokeCalls).toEqual([]);
-    const confirmation = node("MacBook")!.querySelector('[role="group"][aria-label="Sign out MacBook"]');
+    const card = host.querySelector('[role="group"][aria-label^="MacBook,"]')!;
+    const confirmation = card.querySelector('[role="group"][aria-label="Sign out MacBook"]');
     expect(confirmation).not.toBeNull();
     await click([...confirmation!.querySelectorAll<HTMLButtonElement>("button")].find((entry) => entry.textContent === "Confirm sign out") ?? null);
     expect(client.sessionRevokeCalls).toEqual([macRow.installation_id]);
