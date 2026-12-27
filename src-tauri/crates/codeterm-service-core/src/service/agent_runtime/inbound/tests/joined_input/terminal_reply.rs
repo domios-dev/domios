@@ -3,6 +3,7 @@ use crate::service::agent_runtime::engine::{
     sync_fixture::attach_runtime_peer,
     test_support::{runtime_fixture_with_capabilities, FixtureCapabilities},
 };
+use crate::service::agent_runtime::model::RuntimeFailure;
 
 fn terminal_source() -> String {
     source()
