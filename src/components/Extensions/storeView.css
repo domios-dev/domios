@@ -363,7 +363,6 @@
 }
 
 .store-card:focus-visible,
-.store-agent-tile:focus-visible,
 .store-system-row:focus-visible {
   outline: 2px solid var(--ct-accent);
   outline-offset: 1px;
@@ -432,8 +431,7 @@
 
 .store-icon-40.has-accent,
 .store-icon-56.has-accent,
-.store-icon-24.has-accent,
-.store-agent-tile-icon.has-accent {
+.store-icon-24.has-accent {
   background: color-mix(in srgb, var(--tile-accent) 12%, transparent);
   color: var(--tile-accent);
 }
@@ -640,74 +638,6 @@
   font-weight: 500;
   color: var(--ct-muted-fg);
   font-variant-numeric: tabular-nums;
-}
-
-.store-agent-strip {
-  display: flex;
-  align-items: flex-start;
-  gap: 16px;
-  overflow-x: auto;
-  padding: 2px 2px 4px;
-  scrollbar-width: none;
-}
-
-.store-agent-strip::-webkit-scrollbar {
-  display: none;
-}
-
-.store-agent-tile {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-  width: 84px;
-  padding: 4px 2px;
-  border: 0;
-  border-radius: 12px;
-  background: transparent;
-  color: var(--ct-fg);
-  cursor: pointer;
-  flex-shrink: 0;
-  transition: background 120ms ease;
-}
-
-.store-agent-tile-icon {
-  display: grid;
-  place-items: center;
-  width: 56px;
-  height: 56px;
-  border-radius: 14px;
-  background: color-mix(in srgb, var(--ct-fg) 6%, transparent);
-  color: var(--ct-fg);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ct-fg) 7%, transparent);
-  transition: background 120ms ease, box-shadow 120ms ease;
-}
-
-.store-agent-tile:hover .store-agent-tile-icon {
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ct-fg) 14%, transparent);
-}
-
-.store-agent-tile.is-selected .store-agent-tile-icon {
-  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ct-accent) 60%, transparent);
-}
-
-.store-agent-tile-name {
-  max-width: 100%;
-  white-space: nowrap;
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 1.25;
-  color: var(--ct-fg);
-  text-align: center;
-}
-
-.store-agent-tile-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 11px;
-  color: var(--ct-yellow);
-  white-space: nowrap;
 }
 
 .store-system-list {
@@ -965,21 +895,8 @@
     -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent);
   }
 
-  .store-agent-strip {
-    gap: 8px;
-    margin-right: -16px;
-    padding: 2px 16px 4px 2px;
-    mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent);
-    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent);
-  }
 
-  .store-agent-tile {
-    width: 74px;
-  }
 
-  .store-agent-tile-name {
-    white-space: normal;
-  }
 
   .store-featured-grid {
     display: flex;
@@ -1133,3 +1050,64 @@
 .store-card-menu-btn[aria-expanded="true"] { opacity: 1; }
 .store-card-menu-btn:hover:not(:disabled) { border: 0; }
 @media (hover: none) { .store-card-menu-btn { opacity: 1; } }
+
+.store-plugin-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.store-card.is-plugin-row,
+:root:not([data-ct-theme="light"]):not([data-theme="light"]) .store-card.is-plugin-row {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  gap: 2px 8px;
+  min-width: 0;
+  padding: 8px 12px;
+  background: transparent;
+}
+.store-card.is-plugin-row:hover { background: var(--ct-hover); }
+.store-card.is-plugin-row.is-selected { background: var(--ct-bg-selected); }
+.is-plugin-row .store-card-r1 { display: contents; }
+.is-plugin-row .store-icon-40 {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--ct-radius-md);
+  box-shadow: none;
+}
+.is-plugin-row .store-card-title-wrap {
+  grid-column: 2;
+  grid-row: 1;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: 4px 8px;
+}
+.is-plugin-row .store-card-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+}
+.is-plugin-row .store-card-desc {
+  grid-column: 2;
+  grid-row: 2;
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+.is-plugin-row .store-card-r3 {
+  grid-column: 3;
+  grid-row: 1 / span 2;
+  align-self: center;
+}
+.is-plugin-row .store-meta-line:empty { display: none; }
