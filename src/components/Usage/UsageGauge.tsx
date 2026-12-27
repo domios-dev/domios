@@ -154,7 +154,10 @@ function Marker({ marker, variantDefault, introHint, showLabel = true }: MarkerP
     <div
       ref={ref}
       className={`ct-usage-mark ${variant} ${isPinned ? "pinned" : ""} ${edgeClass}`.trim()}
-      style={{ left: `${left}%` }}
+      style={{ left: `clamp(8px, ${left}%, calc(100% - 8px))` }}
+      role="img"
+      aria-label={`${marker.title} · ${Math.round(marker.valuePct)}%. ${marker.desc}`}
+      title={`${marker.title}: ${marker.desc}`}
       onMouseEnter={show}
       onMouseLeave={hide}
       onFocus={show}

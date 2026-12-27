@@ -320,13 +320,16 @@ export function MeshMachineListRow({
     return null;
   })();
 
-  const phoneFact = seenAge ?? (row.isCloud ? row.cloudSizeSpecs : row.version ? `Domios ${row.version}` : row.detailLine);
-
+  const membershipExpired = row.accountRow?.status === "expired" || row.accountRow?.status === "membership_expired";
   const desktopDetail = row.removed
     ? t(REMOVED_COPY)
     : row.needsReauth
       ? t(REAUTH_REQUIRED_COPY)
-      : row.detailLine;
+      : membershipExpired && !row.callout?.transient
+        ? t("Open Domios on {name}", { name: row.name })
+        : row.detailLine;
+  const phoneFact = membershipExpired ? [desktopDetail, seenAge && t("last seen {age}", { age: seenAge })].filter(Boolean).join(" · ") : seenAge ?? (row.isCloud ? row.cloudSizeSpecs : row.version ? `Domios ${row.version}` : row.detailLine);
+  const duplicateNameHelpful = row.sameNameOthers && renameControl && !row.signedOutRow && !membershipExpired && (row.isThisMachine || row.online);
 
   return (
     <div role="listitem" className="ct-mesh-list-item">
@@ -365,7 +368,6 @@ export function MeshMachineListRow({
                 onRename={renameSave}
               />
             </span>
-            {row.isThisMachine && <span className="ct-mesh-you">You</span>}
             {lock && <LockBadge view={lock} />}
             {hoursStatus && <span className="ct-mesh-tag ct-mesh-tone--warning">{hoursStatus}</span>}
           </div>
@@ -374,11 +376,11 @@ export function MeshMachineListRow({
             <div className="ct-mesh-row__sub">
               {statusIndicator}
               <span className="text-[var(--ct-fg)]">{row.statusLabel}</span>
-              {phoneFact && <span className="truncate">{`· ${phoneFact}`}</span>}
+              {phoneFact && <span className="truncate" title={phoneFact}>{`· ${phoneFact}`}</span>}
             </div>
           ) : (
             <div className="ct-mesh-row__sub">
-              {desktopDetail && <span className="truncate">{desktopDetail}</span>}
+              {desktopDetail && <span className="truncate" title={desktopDetail}>{desktopDetail}</span>}
               {row.version && (
                 <>
                   {desktopDetail && <span aria-hidden="true">·</span>}
@@ -409,16 +411,6 @@ export function MeshMachineListRow({
           )}
         </div>
 
-        {!narrow && (
-          <span
-            data-testid="mesh-row-status"
-            className={`ct-mesh-tag ${toneClass}`}
-          >
-            {statusIndicator}
-            <span>{row.statusLabel}</span>
-          </span>
-        )}
-
         <div
           className="ct-mesh-row__actions"
           onClick={(event) => event.stopPropagation()}
@@ -442,8 +434,18 @@ export function MeshMachineListRow({
             </button>
           )}
 
-          {menuItems.length > 0 && (
-            <span className="inline-flex">
+          {!narrow && (
+            <span
+              data-testid="mesh-row-status"
+              className={`ct-mesh-tag ${toneClass}`}
+            >
+              {statusIndicator}
+              <span>{row.statusLabel}</span>
+            </span>
+          )}
+
+          {menuItems.length > 0 ? (
+            <span className="ct-mesh-row__menu">
               <DropdownMenu
                 placement="bottom-end"
                 disabled={busy}
@@ -473,11 +475,11 @@ export function MeshMachineListRow({
                 />
               )}
             </span>
-          )}
+          ) : <span className="ct-mesh-row__menu" aria-hidden="true" />}
         </div>
       </div>
 
-      {row.sameNameOthers ? (
+      {duplicateNameHelpful ? (
         <div className="ct-mesh-row__extra" onClick={(event) => event.stopPropagation()}>
           <DuplicateMachineNameHint
             name={row.name}

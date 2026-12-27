@@ -109,7 +109,15 @@
   line-height: 18px;
   color: var(--ct-muted-fg);
 }
-.ct-usage-details-disclosure > summary { color: var(--ct-accent); }
+.ct-usage-details-disclosure > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  list-style: none;
+  color: var(--ct-accent);
+}
+.ct-usage-details-disclosure > summary::-webkit-details-marker { display: none; }
+.ct-usage-details-disclosure[open] > summary > svg { transform: rotate(90deg); }
 .ct-usage-details-disclosure .ct-usage-session-section {
   margin-top: 0;
   padding-top: 0;

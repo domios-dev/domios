@@ -1,5 +1,16 @@
 {
   "strings": {
+    "Used so far": "Уже использовано",
+    "Forecast": "Прогноз",
+    "Limit runs out": "Лимит кончается",
+    "At this pace the limit runs out on Sunday": "При таком темпе лимит кончится в воскресенье",
+    "At this pace the limit runs out on Monday": "При таком темпе лимит кончится в понедельник",
+    "At this pace the limit runs out on Tuesday": "При таком темпе лимит кончится во вторник",
+    "At this pace the limit runs out on Wednesday": "При таком темпе лимит кончится в среду",
+    "At this pace the limit runs out on Thursday": "При таком темпе лимит кончится в четверг",
+    "At this pace the limit runs out on Friday": "При таком темпе лимит кончится в пятницу",
+    "At this pace the limit runs out on Saturday": "При таком темпе лимит кончится в субботу",
+    "Open Domios on {name}": "Откройте Domios на {name}",
     "Question for you": "Вопрос к вам",
     "Choose one or more options": "Выберите один или несколько вариантов",
     "Choose an option or type an answer": "Выберите вариант или введите ответ",
