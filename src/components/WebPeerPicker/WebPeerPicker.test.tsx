@@ -498,9 +498,16 @@ it("merges an enrolled cloud machine into one online row, persists switching, lo
 });
 
 it("refreshes the peer list once per joined wake burst (PEER_WAKE_EVENT, EVENT_STREAM_READY, onResync)", async () => {
+  const rogPeer = {
+    instance_id: "rog",
+    instance_name: "ROG",
+    addresses: [],
+    api_port: 7685,
+    relay_protocol_version: RELAY_PROTOCOL_VERSION,
+  };
   peersResponse.mockResolvedValue({
     local_instance_name: "BLACKSTAR",
-    paired: [{ instance_id: "rog", instance_name: "ROG", addresses: [], api_port: 7685, online: false }],
+    paired: [{ ...rogPeer, online: false }],
   });
   const chip = await mount();
   await act(async () => chip.host.querySelector<HTMLButtonElement>('[data-testid="peer-picker-button"]')!.click());
@@ -509,7 +516,7 @@ it("refreshes the peer list once per joined wake burst (PEER_WAKE_EVENT, EVENT_S
   peersResponse.mockClear();
   peersResponse.mockResolvedValue({
     local_instance_name: "BLACKSTAR",
-    paired: [{ instance_id: "rog", instance_name: "ROG", addresses: [], api_port: 7685, online: true }],
+    paired: [{ ...rogPeer, online: true }],
   });
   await act(async () => {
     window.dispatchEvent(new Event(PEER_WAKE_EVENT));
@@ -522,7 +529,7 @@ it("refreshes the peer list once per joined wake burst (PEER_WAKE_EVENT, EVENT_S
   peersResponse.mockClear();
   peersResponse.mockResolvedValue({
     local_instance_name: "BLACKSTAR",
-    paired: [{ instance_id: "rog", instance_name: "ROG", addresses: [], api_port: 7685, online: false }],
+    paired: [{ ...rogPeer, online: false }],
   });
   await act(async () => { window.dispatchEvent(new Event(PEER_WAKE_EVENT)); });
   expect(peersResponse).toHaveBeenCalledTimes(1);
