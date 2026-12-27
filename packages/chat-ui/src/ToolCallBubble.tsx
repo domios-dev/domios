@@ -1,3 +1,4 @@
+import { isAgentReport, ReportCallCard } from "./codeterm/ReportCallCard";
 import type { NormalizedChatMessage as ChatMessage, ToolEvent } from "@codeterm/chat-core";
 import { askedQuestions, toolCommand, materializeToolEvent, planSteps, proposedPlan } from "@codeterm/chat-core";
 import { useState } from "react";
@@ -48,6 +49,10 @@ export function ToolCallBubble(props: ToolCallBubbleProps) {
   const [retainCommandShell] = useState(() => event ? retainStreamedCommandShell(event) : false);
   if (!event) return null;
   const communicationShape = toolCommandShape(event);
+  if (communicationShape.kind === "codeterm" && isAgentReport(communicationShape.invocation) && !event.stream && !event.commandBatch && !event.toolRun) {
+    return <ReportCallCard event={event} invocation={communicationShape.invocation} resolveTabName={props.resolveTabName}
+      onFocusTab={props.onFocusTab} onOpenPlan={props.onOpenPlan} resolvePlanRef={props.resolvePlanRef} fontScale={props.fontScale} />;
+  }
   if (communicationShape.kind === "codeterm" && isSend(communicationShape.invocation) && !event.stream && !event.commandBatch && !event.toolRun) {
     return <CodetermSentContent event={event} invocation={communicationShape.invocation} technicalCommand={toolCommand(event).command}
       resolveTabName={props.resolveTabName} resolvePeerName={props.resolvePeerName} onFocusTab={props.onFocusTab}

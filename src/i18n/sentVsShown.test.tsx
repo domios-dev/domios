@@ -17,6 +17,7 @@ import { SentMessageBubble } from "../../packages/chat-ui/src/codeterm/SentMessa
 import { recognize } from "../../packages/chat-ui/src/codeterm/recognize";
 import { describeAction } from "../../packages/chat-ui/src/codeterm/templates";
 import { AgentActivityCard } from "../../packages/chat-ui/src/toolcard/AgentActivityCard";
+import { CodetermActionCard } from "../../packages/chat-ui/src/toolcard/CodetermActionCard";
 import { TaskCard } from "../../packages/chat-ui/src/toolcard/TaskCard";
 import { ToolActivityStream } from "../../packages/chat-ui/src/toolcard/ToolActivityStream";
 import { ToolCardFrame } from "../../packages/chat-ui/src/toolcard/ToolCardFrame";
@@ -400,6 +401,11 @@ describe("Property 2 & 3: shown UI translates in Russian while user data and sen
       {
         name: "Inbound digest MessageBubble",
         node: <MessageBubble message={{ ...msg("m-inbound-digest", digestBody), inboundKind: "system", fromContext: "inbound-digest" }} origin={{ kind: "system", context: "inbound-digest" }} />,
+        expectRussianUi: true,
+      },
+      {
+        name: "Report command CodetermActionCard",
+        node: <CodetermActionCard event={toolEvent("command", "Opaque report", 'domios agent report --text "Opaque report payload lambda-91"')} expanded={false} onToggle={() => {}} />,
         expectRussianUi: true,
       },
       { name: "GuideDirective", node: <GuideDirective sectionId="phone" />, expectRussianUi: true },

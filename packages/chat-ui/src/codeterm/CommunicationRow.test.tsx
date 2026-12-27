@@ -19,7 +19,7 @@ try {
   assert.ok(target, "closed rows retain their original search anchor");
   assert.equal(host.querySelectorAll("details[open]").length, 0);
   assert.equal(host.textContent?.includes("Opaque full body"), false);
-  await act(async () => revealChatDisclosures(target));
+  await act(async () => { revealChatDisclosures(target); });
   assert.equal(host.querySelectorAll("details[open]").length, 1);
   assert.ok(target.textContent?.includes("Opaque full body"));
   assert.equal(host.querySelectorAll('summary[aria-expanded="true"]').length, 1);

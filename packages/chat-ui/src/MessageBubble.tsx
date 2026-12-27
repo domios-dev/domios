@@ -48,7 +48,7 @@ import { COMMAND_OUTPUT_TAG, CommandOutput, commandOutputText } from "./CommandO
 import { ProviderErrorNotice } from "./ProviderErrorNotice";
 import { MessageTimeFrame } from "./MessageTimeFrame";
 import { messageRowTime } from "./messageRowTime";
-import type { PeerNameResolver, TabNameResolver } from "./codeterm/templates";
+import { formatCommunicationEndpoint, type PeerNameResolver, type TabNameResolver } from "./codeterm/templates";
 import { useLiveTabName } from "./codeterm/TabNames";
 import { ChevronIcon, PRE_WRAP_CLASS } from "./CodeBlock";
 import {
@@ -151,7 +151,8 @@ function LiveInboundReportCard({ origin, resolveTabName, ...props }: Omit<React.
   resolveTabName?: TabNameResolver;
 }) {
   const liveName = useLiveTabName(shortTabRef(origin.tabIdShort), resolveTabName);
-  const sender = tabOriginTitle(origin, liveName !== undefined ? () => liveName : resolveTabName);
+  const name = tabOriginTitle(origin, liveName !== undefined ? () => liveName : resolveTabName);
+  const sender = formatCommunicationEndpoint(origin.mesh ? `${name} @ ${origin.mesh}` : name);
   return <InboundReportCard {...props} sender={sender} />;
 }
 
@@ -160,7 +161,8 @@ function LiveInboundMessageCard({ origin, resolveTabName, ...props }: Omit<React
   resolveTabName?: TabNameResolver;
 }) {
   const liveName = useLiveTabName(shortTabRef(origin.tabIdShort), resolveTabName);
-  const sender = tabOriginTitle(origin, liveName !== undefined ? () => liveName : resolveTabName);
+  const name = tabOriginTitle(origin, liveName !== undefined ? () => liveName : resolveTabName);
+  const sender = formatCommunicationEndpoint(origin.mesh ? `${name} @ ${origin.mesh}` : name);
   return <InboundMessageCard {...props} sender={sender} />;
 }
 
@@ -502,7 +504,8 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
 
     if (effectiveOrigin?.kind === "mesh") {
       const peerName = resolvePeerName?.(effectiveOrigin.peerId) ?? effectiveOrigin.peerId;
-      const sender = effectiveOrigin.label?.trim() || peerName;
+      const label = effectiveOrigin.label?.trim();
+      const sender = label ? `${label} @ ${peerName}` : peerName;
       return (
         <InboundMessageCard
           message={message}

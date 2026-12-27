@@ -1,5 +1,6 @@
 {
   "strings": {
+    "parent": "родитель",
     "Open tab": "Открыть вкладку",
     "Report received; task status unchanged. {cause}": "Отчёт получен; статус задачи не изменён. {cause}",
     "Agent exchange": "Обмен между агентами",

@@ -12,7 +12,7 @@ it("waits for the requested loaded turn's window before settling its reveal", as
   function Harness() {
     const [prepared, setPrepared] = useState(false);
     useChatMessageReveal({ tabId: "tab", ready: true, contentVersion: prepared,
-      revealMessage: (id) => { if (prepared) seen.push(id); return prepared; },
+      revealMessage: (id, _alignment, onSettled) => { if (prepared) { seen.push(id); onSettled?.(true); } return prepared; },
       prepareMessage: () => { setPrepared(true); return true; } });
     return null;
   }

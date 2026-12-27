@@ -1,10 +1,10 @@
-.ct-communication { min-width: 0; width: 100%; max-width: 56rem; margin: 2px auto; color: var(--ct-fg); }
+.ct-communication { min-width: 0; width: 100%; max-width: 56rem; margin: 2px auto; color: var(--ct-fg); --ct-communication-tone: var(--ct-accent); }
 .ct-communication__head { list-style: none; display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 4px 12px; cursor: pointer; font: 12px/20px var(--ct-font-mono, monospace); }
 .ct-communication__head::-webkit-details-marker { display: none; }
 .ct-communication__head:focus-visible { outline: 1px solid var(--ct-accent); outline-offset: -1px; border-radius: 4px; }
-.ct-communication__head:hover { background: color-mix(in srgb, var(--ct-fg) 3%, transparent); }
-.ct-communication__direction, .ct-communication__chevron { flex-shrink: 0; color: var(--ct-muted-fg); }
-.ct-communication__name { flex-shrink: 0; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ct-fg); font-weight: 500; }
+.ct-communication__direction { flex-shrink: 0; color: var(--ct-communication-tone); }
+.ct-communication__chevron { flex-shrink: 0; color: var(--ct-muted-fg); }
+.ct-communication__name { flex-shrink: 0; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: color-mix(in srgb, var(--ct-communication-tone) 70%, var(--ct-fg)); font-weight: 500; }
 .ct-communication__preview { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ct-muted-fg); }
 .ct-communication__status { min-width: 0; max-width: 60%; overflow-wrap: anywhere; flex-shrink: 1; color: var(--ct-muted-fg); }
 .ct-communication details[open] > summary > .ct-communication__chevron { transform: rotate(90deg); }
@@ -20,3 +20,12 @@
   .ct-communication__preview { grid-row: 2; grid-column: 2 / -1; width: 100%; }
   .ct-communication__chevron { grid-row: 1; grid-column: 5; }
 }
+
+.ct-communication__kind { color: var(--ct-muted-fg); font-weight: 400; }
+
+.ct-communication[data-communication-kind="sent"] { --ct-communication-tone: var(--ct-green); }
+.ct-communication[data-communication-kind="report"] { --ct-communication-tone: var(--ct-magenta); }
+.ct-communication[data-tool-status="error"] { --ct-communication-tone: var(--ct-red); }
+.ct-communication[data-tool-status="pending"],
+.ct-communication[data-tool-status="unresolved"],
+.ct-communication[data-tool-status="interrupted"] { --ct-communication-tone: var(--ct-yellow); }

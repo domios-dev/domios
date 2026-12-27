@@ -12,6 +12,8 @@ import type { ToolKindVisual } from "../toolcard/toolKindVisual";
 interface Props {
   message: ChatMessage;
   peerName?: string;
+  kindLabel?: string;
+  kind?: "received" | "sent" | "report";
   previewText?: string;
   outgoing?: boolean;
   attention?: boolean;
@@ -54,7 +56,7 @@ export function inboundActivityEvent(message: ChatMessage, summary: string, stat
   };
 }
 
-export function InboundActivityCard({ message, peerName, previewText, outgoing, attention, testId, title, summary, askTitle, askSummary, askKind, subtitle, presentationSummary, chips = [], status = "success", statusSlot, primaryContent, visual, expanded, onToggle, onFocusTab, focusTabName, children, disclosureLabel, disclosureToggleLabel, technicalCommand, showTechnicalDetails = true, focusTabTestId = "inbound-show-tab", headerTestId, statusTestId, statusLabel }: Props) {
+export function InboundActivityCard({ message, peerName, kind, kindLabel, previewText, outgoing, attention, testId, title, summary, askTitle, askSummary, askKind, subtitle, presentationSummary, chips = [], status = "success", statusSlot, primaryContent, visual, expanded, onToggle, onFocusTab, focusTabName, children, disclosureLabel, disclosureToggleLabel, technicalCommand, showTechnicalDetails = true, focusTabTestId = "inbound-show-tab", headerTestId, statusTestId, statusLabel }: Props) {
   const host = useChatBlockHost();
   const text = decodeCliMessageText(message.content).trim();
   const menu: ChatCardMenuItem[] = [];
@@ -72,6 +74,8 @@ export function InboundActivityCard({ message, peerName, previewText, outgoing, 
   const timestamp = at == null ? null : new Date(at);
   return <CommunicationRow
     name={peerName ?? focusTabName ?? title}
+    kindLabel={kindLabel}
+    kind={kind}
     label={title}
     preview={previewText ?? communicationPreview(text, t("Message"))}
     outgoing={outgoing}

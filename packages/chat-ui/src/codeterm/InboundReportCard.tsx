@@ -103,6 +103,7 @@ export function InboundReportCard({ message, sender, expanded, onToggle, onFocus
 
   return (
     <InboundActivityCard
+      kind="report"
       testId="chat-inbound-report"
       message={message}
       peerName={sender}

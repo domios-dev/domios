@@ -294,7 +294,7 @@ test("routed frames with peer/mesh attributes and from=mesh render as inbound ca
         body: "**Opaque bold**",
         tip: "outer <tip>inner</tip>",
       }],
-      expectedSender: "OpaquePeer",
+      expectedSender: "OpaquePeer @ peer-opaque",
     },
     {
       id: "from-mesh-labeled",
@@ -307,7 +307,7 @@ test("routed frames with peer/mesh attributes and from=mesh render as inbound ca
         body: "**Mesh bold**",
         tip: "opaque-tip",
       }],
-      expectedSender: "OpaqueMesh",
+      expectedSender: "OpaqueMesh @ peer-opaque",
     },
   ];
   const host = document.createElement("div");

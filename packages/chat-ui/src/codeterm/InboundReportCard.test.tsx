@@ -231,7 +231,10 @@ for (const fixture of [
 
 const proseReport = await renderCoordination("status: Done\nOrdinary Worker prose with pl_one/task_one stays readable.", "ordinary-prose");
 if (proseReport.cardHost.querySelector('[data-testid="chat-coordination-report"]')) throw new Error("ordinary authored report misclassified as coordination JSON");
-if (!proseReport.cardHost.textContent?.includes("Ordinary Worker prose with pl_one/task_one stays readable.")) throw new Error("ordinary authored report prose changed");
+const proseDisclosure = proseReport.cardHost.querySelector<HTMLElement>('summary[aria-expanded="false"]');
+if (!proseDisclosure) throw new Error("ordinary prose report must start collapsed");
+await act(async () => proseDisclosure.click());
+if (!proseReport.cardHost.querySelector('[data-testid="chat-inbound-report-body"]')?.textContent?.includes("Ordinary Worker prose with pl_one/task_one stays readable.")) throw new Error("ordinary authored report prose changed");
 await act(async () => proseReport.cardRoot.unmount());
 proseReport.cardHost.remove();
 

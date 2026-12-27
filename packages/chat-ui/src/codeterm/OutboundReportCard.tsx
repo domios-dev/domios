@@ -66,9 +66,12 @@ export function OutboundReportCard({ report, timestamp, onFocusTab, onOpenPlan, 
 
   return (
     <InboundActivityCard
+      kind="report"
       testId="chat-outbound-report"
       message={{ id: `report-${report.reportId}`, type: "user", content: rawBody, timestamp }}
       peerName={recipient}
+      kindLabel={taskReport ? t("report") : t("update")}
+      previewText={rawBody ? undefined : ""}
       outgoing
       attention={outcome?.reportOutcome === "block_proposed"}
       status={failed ? "error" : "success"}

@@ -79,7 +79,7 @@ export function AgentActivityCard({ event, expanded, onToggle, renderAction }: {
 
   return (
     <RowMenuIsolate><ExpandableReader label={t("Agent activity")} openerPlacement="header">{(fullscreen, opener) => (
-    <CommunicationRow testId="chat-agent-activity" name={singleAgent?.name ?? t("Agents")} label={t("Agent activity, {counts}", { counts })}
+    <CommunicationRow toolStatus={event.status} testId="chat-agent-activity" name={singleAgent?.name ?? t("Agents")} label={t("Agent activity, {counts}", { counts })}
       preview={communicationPreview(described?.description ?? described?.result ?? "", counts)}
       expanded={expanded || fullscreen} onToggle={() => onToggle(!expanded)}
       forceOpen={tree.agents.some(agent => agent.state === "failed" || agent.state === "interrupted" || agent.state === "unknown")}

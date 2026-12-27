@@ -273,7 +273,7 @@ if (!chipHost.host.textContent?.includes("gpt-5.6-luna") || chipHost.host.queryS
 
 const reportCard = await render(<CodetermActionCard event={event('codeterm agent report --status in_review --sha 979a8683e --text "STATUS: in_review\nCHANGES: Added cards\nTESTS RUN: 12 passed"')} expanded onToggle={() => {}} />);
 if (!reportCard.host.textContent?.includes("in_review") || !reportCard.host.textContent.includes("979a8683e")) throw new Error("report header regression");
-if (!reportCard.host.textContent.includes("changes") || !reportCard.host.textContent.includes("Added cards") || !reportCard.host.textContent.includes("tests") || !reportCard.host.textContent.includes("12 passed")) throw new Error("report fields regression");
+if (!reportCard.host.textContent.includes("CHANGES: Added cards") || !reportCard.host.textContent.includes("TESTS RUN: 12 passed")) throw new Error("report fields regression");
 
 const tabOutputHost = await render(<CodetermActionCard event={event("codeterm tab get-text --tab e3fa0754")} expanded={false} onToggle={() => {}} resolveTabName={() => "Hugo"} />);
 if (!tabOutputHost.host.textContent?.includes("tab get-text") || !tabOutputHost.host.textContent.includes("Hugo")) throw new Error("tab get-text descriptor regression");
@@ -313,10 +313,10 @@ const catalogVisuals: Array<[string, string]> = [
   ["codeterm plan skill new verify", "lucide-sparkles"],
   ["codeterm plan state pl_d17yp2", "lucide-activity"],
   ["codeterm agent spawn codex --role Worker", "lucide-bot"],
-  ["codeterm agent report --status in_review", "lucide-message-square-text"],
+  ["codeterm agent report --status in_review", "lucide-arrow-up-right"],
   ["codeterm orchestrator status", "lucide-users"],
-  ['codeterm send --tab e3fa0754 "hi"', "lucide-send"],
-  ['codeterm send --mesh host "go"', "lucide-radio-tower"],
+  ['codeterm send --tab e3fa0754 "hi"', "lucide-arrow-up-right"],
+  ['codeterm send --mesh host "go"', "lucide-arrow-up-right"],
   ["codeterm mesh peers", "lucide-network"],
   ['codeterm mem save "fact"', "lucide-brain"],
   ['codeterm mem search "query"', "lucide-search"],

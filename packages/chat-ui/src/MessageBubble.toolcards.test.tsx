@@ -622,7 +622,12 @@ test("chatBackend structured mesh inbound renders peer in sender header", async 
     },
   ]);
   try {
-    assertIncludes(host, "Edison @ BLACKSTAR", "structured mesh sender");
+    const card = host.querySelector<HTMLElement>('[role="group"][aria-label="Received from Edison @ BLACKSTAR"]');
+    assert(card, "structured mesh sender retains the computer in its accessible name");
+    assertIncludes(card, "Edison @ BLACKSTAR", "structured mesh sender");
+    const disclosure = card.querySelector<HTMLElement>('summary[aria-expanded="false"]');
+    assert(disclosure, "ordinary mesh correspondence starts collapsed");
+    await act(async () => disclosure.click());
     assertIncludes(host, "sonnet", "structured mesh model");
     assertIncludes(host, "Remote status is green.", "expanded mesh body");
     assert(host.querySelector('[data-testid="chat-inbound-message"]'), "expected typed mesh message card");

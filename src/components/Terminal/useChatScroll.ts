@@ -99,9 +99,9 @@ export interface UseChatScrollResult {
   detach: () => void;
   handleScroll: (event: React.UIEvent<HTMLDivElement>) => void;
   handleContentLayout: () => void;
-  /** Scrolls to the row whose `data-source-message-id` equals this id exactly; false when no such row is rendered. */
-  revealMessage: (messageId: string, alignment?: "start" | "center") => boolean;
-  revealElement: (element: HTMLElement, alignment: ChatRevealAlignment) => void;
+  /** Finds the exact source row; onSettled acknowledges its committed reveal, false means no rendered row. */
+  revealMessage: (messageId: string, alignment?: "start" | "center", onSettled?: (available: boolean) => void) => boolean;
+  revealElement: (element: HTMLElement, alignment: ChatRevealAlignment, onSettled?: (available: boolean) => void) => void;
   revealNeighborMessage: (messageId: string) => void;
 }
 
@@ -527,29 +527,51 @@ export function useChatScroll({
     updateScrollDown(el);
   }, [active, cancelStartSeek, loading, holdContentAnchor, persist, readMountedAnchor, recordGestureScroll, setMode, updateScrollDown, userScrollingRef, moveViewport]);
 
-  const revealElement = useCallback((element: HTMLElement, alignment: ChatRevealAlignment) => {
+  const pendingReveals = useRef(new Set<() => void>());
+  const latestReveal = useRef(0);
+  useLayoutEffect(() => () => {
+    for (const cancel of pendingReveals.current) cancel();
+  }, [sessionKey]);
+  const revealElement = useCallback((element: HTMLElement, alignment: ChatRevealAlignment, onSettled?: (available: boolean) => void) => {
     const el = scrollRef.current;
-    if (!el?.contains(element)) return;
-    revealChatDisclosures(element);
-    const before = el.scrollTop;
+    if (!el?.contains(element)) { onSettled?.(false); return; }
+    const scope = sessionKeyRef.current;
+    const revealId = ++latestReveal.current;
     cancelStartSeek();
     resetGesture();
-    moveViewport(el, { kind: "reveal", element, alignment });
-    if (alignment === "nearest" && before === lastViewportRef.current.scrollTop) return;
-    setMode("detached", el, "reveal");
-    contentAnchorRef.current = readMountedAnchor ? readMountedAnchor() : captureChatContentAnchor(el);
-    persist(el);
-    updateScrollDown(el);
+    let completed = false;
+    let cancelPending: (() => void) | undefined;
+    const finish = (available: boolean) => {
+      if (completed) return;
+      completed = true;
+      if (cancelPending) pendingReveals.current.delete(cancelPending);
+      if (!available || latestReveal.current !== revealId || scrollRef.current !== el || sessionKeyRef.current !== scope || !el.contains(element)) { onSettled?.(false); return; }
+      const before = el.scrollTop;
+      moveViewport(el, { kind: "reveal", element, alignment });
+      if (alignment !== "nearest" || before !== lastViewportRef.current.scrollTop) {
+        setMode("detached", el, "reveal");
+        contentAnchorRef.current = readMountedAnchor ? readMountedAnchor() : captureChatContentAnchor(el);
+        persist(el);
+        updateScrollDown(el);
+      }
+      onSettled?.(true);
+    };
+    if (alignment === "nearest") { finish(true); return; }
+    const cancel = revealChatDisclosures(element, finish);
+    if (!completed) {
+      cancelPending = () => { cancel(); finish(false); };
+      pendingReveals.current.add(cancelPending);
+    }
   }, [cancelStartSeek, moveViewport, persist, readMountedAnchor, resetGesture, scrollRef, setMode, updateScrollDown]);
 
-  const revealMessage = useCallback((messageId: string, alignment: "start" | "center" = "start") => {
+  const revealMessage = useCallback((messageId: string, alignment: "start" | "center" = "start", onSettled?: (available: boolean) => void) => {
     const el = scrollRef.current;
     if (!el) return false;
     const rows = Array.from(el.querySelectorAll<HTMLElement>("[data-message-id]"));
     const index = chatRevealIndex(rows.map((row) => ({ id: row.dataset.messageId ?? "", sourceMessageId: row.dataset.sourceMessageId })), messageId);
     const row = rows[index];
     if (!row) return false;
-    revealElement(row, alignment);
+    revealElement(row, alignment, onSettled);
     return true;
   }, [revealElement, scrollRef]);
 

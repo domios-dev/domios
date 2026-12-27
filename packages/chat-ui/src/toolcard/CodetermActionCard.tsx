@@ -1,3 +1,4 @@
+import { isAgentReport, ReportCallCard } from "../codeterm/ReportCallCard";
 import { actionVisual } from "./toolVisualModel";
 import type { ReactNode } from "react";
 import { t, toolCommand, type ToolEvent } from "@codeterm/chat-core";
@@ -133,6 +134,7 @@ export function CodetermActionDetail({ event, invocation, fallback, ...navigatio
   const resolveTabName = useLiveTabNameResolver(navigation.resolveTabName);
   const liveNavigation = { ...navigation, resolveTabName };
   const action = codetermAction(event, invocation, liveNavigation, usePluginNameResolver());
+  if (action.inv && isAgentReport(action.inv)) return <ReportCallCard event={event} invocation={action.inv} {...liveNavigation} />;
   if (!action.hasBody) return <>{fallback}</>;
   return (
     <div data-testid="codeterm-action-detail" className="grid min-w-0 gap-1">
@@ -177,6 +179,7 @@ export function CodetermActionCard({ event, invocation, expanded, onToggle, ...n
   const liveNavigation = { ...navigation, resolveTabName };
   const action = codetermAction(event, invocation, liveNavigation, usePluginNameResolver());
   const { inv, descriptor, target, taskTitle, canNavigate, sendSucceeded, sendPending } = action;
+  if (inv && isAgentReport(inv)) return <ReportCallCard event={event} invocation={inv} {...liveNavigation} />;
   if (action.sent && inv) {
     const command = toolCommand(event).command;
     return <CodetermSentContent event={event} invocation={inv} technicalCommand={command} {...liveNavigation} />;

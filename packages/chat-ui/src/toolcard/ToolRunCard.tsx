@@ -1,3 +1,5 @@
+import { toolCommandShape } from "../codeterm/commandShape";
+import { isAgentReport } from "../codeterm/ReportCallCard";
 import { t, toolCallDisplaySummaryLine, type ToolEvent } from "@codeterm/chat-core";
 import { ChevronRight, CircleMinus } from "lucide-react";
 import { useId, useState } from "react";
@@ -41,7 +43,7 @@ function memberLabel(member: ToolEvent, ordinal: number): string {
   return toolCallDisplaySummaryLine(member) ?? `${member.message.toolName?.trim() || t("Call")} #${ordinal}`;
 }
 
-export function ToolRunCard({ event, expanded, onToggle, renderAction }: {
+export function ToolRunCard({ event, expanded: requestedExpanded, onToggle, renderAction }: {
   event: ToolEvent;
   expanded: boolean;
   onToggle: (next: boolean) => void;
@@ -52,6 +54,11 @@ export function ToolRunCard({ event, expanded, onToggle, renderAction }: {
   const [openMembers, setOpenMembers] = useState<Set<string>>(() => readOpenMembers(persistKey));
   const regionId = useId();
   if (!toolRun) return null;
+  const reportFailure = toolRun.errors.some(member => {
+    const shape = toolCommandShape(member);
+    return shape.kind === "codeterm" && isAgentReport(shape.invocation);
+  });
+  const expanded = requestedExpanded || reportFailure;
 
   const setMemberOpen = (key: string, open: boolean) => {
     setOpenMembers((previous) => {
@@ -80,6 +87,12 @@ export function ToolRunCard({ event, expanded, onToggle, renderAction }: {
     const summary = memberLabel(member, ordinal);
     const isOpen = openMembers.has(key);
     const isError = member.status === "error";
+    const shape = member.kind === "command" || member.kind === "codeterm" ? toolCommandShape(member) : null;
+    if (shape?.kind === "codeterm" && isAgentReport(shape.invocation)) {
+      return <li key={member.id} data-testid={testId} data-member-id={member.id} data-member-status={member.status} className="min-w-0">
+        {renderAction(member, isOpen, (next) => setMemberOpen(key, next))}
+      </li>;
+    }
     return (
       <li
         key={member.id}
