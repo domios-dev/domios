@@ -172,7 +172,7 @@ export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onTo
       data-expanded={open}
       data-compact={compact}
       data-live={live || undefined}
-      className={`ct-card group/toolcard mx-auto mb-1.5 w-full max-w-4xl min-w-0 overflow-hidden${communication ? " ct-communication-card" : ""}${inlineRow ? " ct-command-inline" : ""}${quiet ? " ct-card--quiet" : ""}${error ? " ct-card--error" : ""}`}
+      className={`ct-card group/toolcard mx-auto mb-1.5 w-full max-w-4xl min-w-0 overflow-hidden${communication ? " ct-communication-card" : ""}${inlineRow ? " ct-command-inline ct-tool-frame" : ""}${quiet ? " ct-card--quiet" : ""}${error ? " ct-card--error" : ""}`}
       style={{ minHeight, "--ct-card-tone": error || quietOperation || stopKind ? "var(--ct-muted-fg)" : visual.color } as CSSProperties}
     >
       <div data-testid={headerTestId} className={`ct-card__header flex min-w-0 items-center gap-2.5 px-3 py-2 text-left text-xs${inlineRow ? " ct-command-inline__head" : ""}`}
@@ -255,9 +255,9 @@ export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onTo
           <span data-testid="toolcard-no-result" className="shrink-0 text-[10.5px]" style={{ color: "var(--ct-muted-fg)" }}>no result</span>
         )}
         {action}
-        {compact && (statusSlot ?? statusIcon)}
+        {statusSlot != null ? <span className="ct-tool-status-content">{statusSlot}</span> : compact && statusIcon}
         <span className="ct-tool-status-slot">
-        {!compact && (statusSlot ?? statusIcon)}
+        {!compact && statusSlot == null && statusIcon}
         <ChatCardMenu label={t("Actions for {name}", { name: labelText || t("tool call") })} items={[...readerItems, ...menuItems]} joinRow />
         </span>
         {canExpand && <CardChevron expanded={open} label={cardDisclosureLabel} onToggle={onToggle} />}

@@ -87,7 +87,7 @@
   background: transparent;
 }
 
-.ct-command-inline.ct-command-group { margin-bottom: 0.75rem; }
+.ct-command-inline:is(.ct-command-group, .ct-tool-frame) { margin-bottom: 0.75rem; }
 
 .ct-command-inline .ct-command-inline__head {
   min-height: 30px;
@@ -314,6 +314,8 @@ button.ct-card__head {
   width: 44px;
   height: 44px;
 }
+
+.ct-tool-status-content { display: flex; flex: none; align-items: center; white-space: nowrap; }
 
 .ct-tool-status-slot {
   display: grid;
