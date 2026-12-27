@@ -17,7 +17,10 @@ impl Tab {
             account_namespace: self.restorable_launch.account_namespace.clone(),
             session_id: self.agent_session_id.clone().filter(|id| !id.is_empty())?,
             model: self.agent_session_model.clone(),
-            cwd: self.cwd.clone(),
+            cwd: self
+                .cwd
+                .as_deref()
+                .map(codeterm_paths::strip_verbatim_prefix),
         })
     }
 
@@ -33,11 +36,16 @@ impl Tab {
     pub fn visible_context_reading(&self) -> Option<&TurnContext> {
         let reading = self.context.as_ref()?;
         if let Some(observation) = &reading.observation {
+            let mut normalized = observation.clone();
+            normalized.cwd = observation
+                .cwd
+                .as_deref()
+                .map(codeterm_paths::strip_verbatim_prefix);
             let mut expected = self.context_observation(observation.captured_at_ms)?;
             expected.last_known = observation.last_known;
             if observation.captured_at_ms == 0
                 || observation.captured_at_ms > 8_640_000_000_000_000
-                || observation != &expected
+                || normalized != expected
             {
                 return None;
             }
@@ -58,11 +66,16 @@ impl Tab {
     }
 
     pub fn saved_context_reading(&self) -> Option<TurnContext> {
-        let reading = self
+        let mut reading = self
             .visible_context_reading()
-            .filter(|reading| reading.valid())?;
-        reading.observation.as_ref()?;
-        Some(reading.clone())
+            .filter(|reading| reading.valid())?
+            .clone();
+        let observation = reading.observation.as_mut()?;
+        observation.cwd = observation
+            .cwd
+            .as_deref()
+            .map(codeterm_paths::strip_verbatim_prefix);
+        Some(reading)
     }
 
     pub fn restore_context_reading(&mut self, reading: Option<TurnContext>) {

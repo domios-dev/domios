@@ -54,6 +54,29 @@ pub fn update(
     nonce: &str,
     incoming: Option<TurnContext>,
 ) -> bool {
+    update_from(
+        svc,
+        tab_id,
+        session_id,
+        nonce,
+        incoming,
+        ContextEvidence::Live,
+    )
+}
+
+enum ContextEvidence {
+    Live,
+    Snapshot,
+}
+
+fn update_from(
+    svc: &crate::service::ServiceContext,
+    tab_id: &str,
+    session_id: &str,
+    nonce: &str,
+    incoming: Option<TurnContext>,
+    evidence: ContextEvidence,
+) -> bool {
     if session_id.is_empty() || nonce.is_empty() {
         return false;
     }
@@ -93,6 +116,22 @@ pub fn update(
         || tab.agent_type != provider_id
     {
         return false;
+    }
+    if matches!(evidence, ContextEvidence::Snapshot) {
+        if tab.visible_context_reading().is_some() {
+            return false;
+        }
+        let Some(incoming) = incoming.filter(|reading| reading.observation.is_some()) else {
+            return false;
+        };
+        let previous = tab.context.clone();
+        tab.restore_context_reading(Some(incoming));
+        if tab.context == previous {
+            return false;
+        }
+        drop(mux);
+        svc.emit_state_changed(MuxEmitCause::ContextFeed);
+        return true;
     }
     let context = match incoming {
         Some(incoming) => match merge(tab.fresh_context_reading(), incoming, window) {
@@ -199,7 +238,14 @@ pub fn apply_snapshot(
     context: Option<&TurnContext>,
 ) {
     if let (Some(nonce), Some(context)) = (nonce, context) {
-        apply(svc, tab_id, session_id, nonce, context.clone());
+        update_from(
+            svc,
+            tab_id,
+            session_id,
+            nonce,
+            Some(context.clone()),
+            ContextEvidence::Snapshot,
+        );
     }
 }
 

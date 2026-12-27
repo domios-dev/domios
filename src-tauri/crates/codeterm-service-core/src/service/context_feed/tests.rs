@@ -34,6 +34,30 @@ fn restored_runtime_reading_yields_to_fresh_partial_usage_and_explicit_disable()
     tab.record_context_reading(known.clone(), 1234);
     let restored = MultiplexerState::from_session_snapshot(&mux.to_session_snapshot());
     let fixture = ServiceFixture::new(restored);
+    fixture
+        .service
+        .ext::<crate::config::ConfigState>()
+        .lock()
+        .agents
+        .entry("fixture".into())
+        .or_default()
+        .extra
+        .insert("context_feed".into(), toml::Value::Boolean(true));
+    for _ in 0..2 {
+        apply_snapshot(&fixture.service, &id, "thread", Some("nonce"), Some(&known));
+        let mux = fixture.service.mux.read();
+        let observation = mux
+            .get_tab(&id)
+            .unwrap()
+            .context
+            .as_ref()
+            .unwrap()
+            .observation
+            .as_ref()
+            .unwrap();
+        assert!(observation.last_known);
+        assert_eq!(observation.captured_at_ms, 1234);
+    }
     assert!(
         fixture
             .service

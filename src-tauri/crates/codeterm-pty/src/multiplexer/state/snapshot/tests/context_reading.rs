@@ -21,6 +21,7 @@ fn idle_context_restores_as_last_known_with_its_original_time_and_no_runtime() {
     tab.agent_type = Some("fixture".into());
     tab.agent_session_id = Some("thread".into());
     tab.agent_session_model = Some("model".into());
+    tab.cwd = Some(r"\\?\C:\repo".into());
     tab.backing = TabBacking::ChatBackend {
         plugin_id: "fixture".into(),
         session_id: "thread".into(),
@@ -38,6 +39,8 @@ fn idle_context_restores_as_last_known_with_its_original_time_and_no_runtime() {
     let observation = context.observation.as_ref().unwrap();
     assert_eq!(observation.captured_at_ms, 1234);
     assert!(observation.last_known);
+    assert_eq!(observation.cwd.as_deref(), Some(r"C:\repo"));
+    assert_eq!(tab.cwd.as_deref(), Some(r"C:\repo"));
     assert!(tab.pty_id.is_none());
     assert!(tab.fresh_context_reading().is_none());
     let again = MultiplexerState::from_session_snapshot(&restored.to_session_snapshot());
