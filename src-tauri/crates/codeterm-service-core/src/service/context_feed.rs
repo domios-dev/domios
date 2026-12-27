@@ -108,7 +108,7 @@ pub(crate) fn apply_runtime(
     svc: &crate::service::ServiceContext,
     provider: &str,
     context: &codeterm_plugin::agent_runtime::RuntimeContext,
-    incoming: TurnContext,
+    mut incoming: TurnContext,
 ) -> bool {
     let Some(thread) = context
         .thread_id
@@ -131,8 +131,18 @@ pub(crate) fn apply_runtime(
         || tab.cwd.as_deref().unwrap_or_default() != context.cwd
         || !matches!(&tab.backing, crate::multiplexer::types::TabBacking::ChatBackend { plugin_id, session_id }
             if plugin_id == provider && session_id == thread)
-        || tab.context.as_ref() == Some(&incoming)
     {
+        return false;
+    }
+    if incoming.window_tokens == 0 {
+        if let Some(previous) = tab.context.as_ref() {
+            incoming.window_tokens = previous.window_tokens;
+            if incoming.compaction_threshold_tokens.is_none() {
+                incoming.compaction_threshold_tokens = previous.compaction_threshold_tokens;
+            }
+        }
+    }
+    if tab.context.as_ref() == Some(&incoming) {
         return false;
     }
     tab.context = Some(incoming);
