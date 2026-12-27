@@ -1,6 +1,7 @@
 use super::*;
 use crate::session::store::{SessionSnapshot, SplitNodeSnapshot, TabSnapshot, WorkspaceSnapshot};
 
+mod context_reading;
 mod lifecycle;
 mod live_tabs;
 mod merge;
