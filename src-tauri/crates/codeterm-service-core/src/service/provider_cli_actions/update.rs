@@ -141,7 +141,7 @@ pub fn evaluate_update_outcome(
     expected_version: Option<&str>,
     new_version: Option<&str>,
 ) -> UpdateOutcome {
-    if installed != Some(true) || new_version.is_none() {
+    if !completed || installed != Some(true) || new_version.is_none() {
         return UpdateOutcome::Failed;
     }
     let unchanged = old_version.is_some() && version_matches(new_version, old_version);
@@ -154,7 +154,7 @@ pub fn evaluate_update_outcome(
         if !at_target || unchanged {
             return UpdateOutcome::Failed;
         }
-        return if completed && exit_code == Some(0) {
+        return if exit_code == Some(0) {
             UpdateOutcome::Succeeded
         } else {
             UpdateOutcome::SucceededWithWarning
@@ -163,15 +163,14 @@ pub fn evaluate_update_outcome(
 
     let updated = newer_than_before || (at_target && !unchanged);
     if updated {
-        return if completed && exit_code == Some(0) {
+        return if exit_code == Some(0) {
             UpdateOutcome::Succeeded
         } else {
             UpdateOutcome::SucceededWithWarning
         };
     }
 
-    if completed
-        && exit_code == Some(0)
+    if exit_code == Some(0)
         && expected_version.is_none()
         && (old_version.is_none() || unchanged)
     {
@@ -363,6 +362,17 @@ mod tests {
                 old: Some("0.179.0"),
                 expected: Some("0.180.0"),
                 new: Some("0.179.0"),
+                want: UpdateOutcome::Failed,
+            },
+            Case {
+                name: "generic timed out even if newer binary is on disk -> failed",
+                explicit: false,
+                completed: false,
+                exit_code: None,
+                installed: Some(true),
+                old: Some("0.179.0"),
+                expected: Some("0.180.0"),
+                new: Some("0.180.0"),
                 want: UpdateOutcome::Failed,
             },
             Case {
