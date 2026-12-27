@@ -26,7 +26,7 @@ import { createMidTurnInput } from "./midTurnInput.mjs";
 import { notify } from "./liveSettings.mjs";
 import { followMode, FULL_ACCESS, grantsFullAccess } from "./planMode.mjs";
 import { userMessageUuids } from "./transcriptRecords.mjs";
-import { setSessionModel } from "./sessionContext.mjs";
+import { resolveModelContextWindow, setSessionModel } from "./sessionContext.mjs";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -84,7 +84,7 @@ export function createTurnStreamState({
 } = {}) {
   return {
     cliStarted, interrupted: false,
-    msgOrdinal: 0, currentMessageId: null, currentStopReason: null,
+    msgOrdinal: 0, currentMessageId: null, currentStopReason: null, reportedModel: null,
     blocksByIndex: new Map(), finalizedBlockIndices: new Set(),
     blockCursorByMsgId: new Map(), seenUuidBlockByMsgId: new Map(),
     toolUseMsgIds: new Set(), seenAssistantCursorUuids: new Set(),
@@ -129,6 +129,7 @@ function handleStreamEvent(ctx, threadId, turnId, event, streamState) {
     streamState.blocksByIndex.clear();
     streamState.finalizedBlockIndices.clear();
     if (typeof msg.model === "string" && msg.model) {
+      streamState.reportedModel = msg.model;
       ctx.onObservedRuntimeState?.({ model: msg.model });
       if (setSessionModel(session, msg.model)) {
         void ctx.onRefreshContextUsage?.();
@@ -357,6 +358,7 @@ function handleAssistantMessage(ctx, threadId, turnId, msg, streamState) {
     : streamState.currentMessageId || `${turnId}:msg:${++streamState.msgOrdinal}`;
 
   if (!isSubagentMessage && typeof inner.model === "string" && inner.model && inner.model !== "<synthetic>") {
+    streamState.reportedModel = inner.model;
     ctx.onObservedRuntimeState?.({ model: inner.model });
     if (setSessionModel(session, inner.model)) {
       void ctx.onRefreshContextUsage?.();
@@ -568,10 +570,12 @@ export function handleSystemMessage(ctx, threadId, turnId, msg, streamState = nu
   const { emit, session, secrets, setCommands, onSessionUpdated } = ctx;
   const subtype = typeof msg.subtype === "string" ? msg.subtype : "";
   if (subtype === "init") {
+    if (msg.parent_tool_use_id) return;
     const cmds = normalizeCommandsList(msg.commands ?? msg.slash_commands);
     if (cmds.length > 0) setCommands(withKnownDetails(cmds, ctx.knownCommands?.()));
     reportFailedServers(ctx, threadId, msg.mcp_servers);
     if (typeof msg.model === "string" && msg.model) {
+      if (streamState) streamState.reportedModel = msg.model;
       ctx.onObservedRuntimeState?.({ model: msg.model });
       if (setSessionModel(session, msg.model)) void ctx.onRefreshContextUsage?.();
     }
@@ -863,9 +867,9 @@ export function processTurnMessage(ctx, threadId, turnId, msg, streamState) {
         streamState.turnFallbackTokens = advanced.nextTurnFallback;
         if (session) session.usageState = advanced.nextState;
         const { turnDelta, turnDeltaCostUsd, sessionTotals } = advanced;
-        const reportedWindow = msg.modelUsage?.[session?.model]?.contextWindow;
-        if (session && typeof reportedWindow === "number" && Number.isFinite(reportedWindow) && reportedWindow > 0) {
-          session.lastContextWindow = Math.round(reportedWindow);
+        const reportedWindow = resolveModelContextWindow(msg.modelUsage, session?.model, streamState.reportedModel);
+        if (session && reportedWindow !== undefined) {
+          session.lastContextWindow = reportedWindow;
         }
         const usedTokens = resultContextTokens(msg.usage, streamState);
         if (usedTokens !== null && session) session.lastUsedTokens = usedTokens;

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { cleanup } from "./fixtures/live-turn";
 import { settingsTurn } from "./fixtures/settings-turn";
+import { resolveModelContextWindow } from "../sdk-host/sessionContext.mjs";
 
 type Frame = { method: string; params: Record<string, unknown> };
 
@@ -90,6 +91,44 @@ try {
       await host.mgr.close();
     }
   }
+
+  const rootModel = "claude-opus-5-6-20261215";
+  const rootUsage = { inputTokens: 60_000, outputTokens: 10, costUSD: 0.01, contextWindow: 1_000_000 };
+  const childUsage = { inputTokens: 100, outputTokens: 10, costUSD: 0.01, contextWindow: 200_000 };
+  for (const test of [
+    { alias: "opus", reported: null, modelUsage: { [rootModel]: rootUsage } },
+    { alias: "claude-opus-5-6[1m]", reported: null, modelUsage: { [rootModel]: rootUsage, "claude-haiku-4-5": childUsage } },
+    { alias: "opus", reported: rootModel, modelUsage: { [rootModel]: rootUsage, "claude-haiku-4-5": childUsage } },
+  ]) {
+    const observed = observeContext();
+    const host = await settingsTurn({ managerOptions: { onEvent: observed.onEvent } });
+    try {
+      await host.set({ model: test.alias });
+      if (test.reported) {
+        const reported = observed.next((params) => params.used_tokens === 60_000);
+        host.live.emit({ type: "assistant", message: { id: "aliased-response", model: test.reported, usage: usage(60_000), content: [] } });
+        await reported;
+        await host.set({ model: test.alias });
+        host.live.emit({ type: "system", subtype: "init", parent_tool_use_id: "child-task", model: "claude-haiku-4-5" });
+        host.live.emit({ type: "assistant", parent_tool_use_id: "child-task", message: {
+          id: "child-response", model: "claude-haiku-4-5", usage: usage(100), content: [],
+        } });
+      }
+      host.live.emit({
+        type: "result", subtype: "success", is_error: false,
+        user_message_uuid: host.user.uuid, user_message_uuids: [host.user.uuid],
+        usage: usage(60_000), modelUsage: test.modelUsage,
+      });
+      assert.equal((await host.turn).error, null);
+      assert.equal(host.session().lastContextWindow, 1_000_000, `${test.alias}: resolves the root window without selecting the child's smaller model`);
+    } finally {
+      await host.mgr.close();
+    }
+  }
+  assert.equal(resolveModelContextWindow({
+    "claude-opus-5-6-20261215": rootUsage,
+    "claude-opus-5-6-20261115": childUsage,
+  }, "claude-opus-5-6[1m]", null), undefined, "ambiguous normalized candidates leave the known model window unchanged");
 
   const host = await hostWithKnownModelWindow();
   try {
