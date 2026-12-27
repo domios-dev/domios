@@ -67,7 +67,7 @@ export type ContextUsage =
   | (ContextUsageBase & {
       kind: "remaining";
       used: number;
-      window: number;
+      window: number | null;
       compactionThreshold: number | null;
       limit: number;
       limitKind: "compaction" | "window";
@@ -75,7 +75,7 @@ export type ContextUsage =
       usedPercent: number;
       remainingPercent: number;
       /** Used occupancy scaled to the full model window for the Context bar. */
-      windowPercent: number;
+      windowPercent: number | null;
       /** Compaction point position on the full-window bar (`(compactionThreshold / window) * 100`), when below the window. */
       compactionMarkPercent: number | null;
     })
@@ -154,13 +154,13 @@ function readContextFields(context: unknown, runtime: RuntimeUsageProjection | n
   const rawUsed = raw ? nonNegativeInt(raw.used_tokens) : null;
   const rawWindow = raw ? nonNegativeInt(raw.window_tokens) : null;
   const rawThreshold = raw ? positiveInt(raw.compaction_threshold_tokens) : null;
-  if (rawUsed != null && rawWindow != null) {
+  if (rawUsed != null && (rawWindow != null || rawThreshold != null)) {
     return { used: rawUsed, window: rawWindow, compactionThreshold: rawThreshold };
   }
   const rtUsed = nonNegativeInt(runtimeTokens?.used_tokens);
   const rtWindow = nonNegativeInt(runtimeTokens?.window_tokens);
   const rtThreshold = positiveInt(runtimeTokens?.compaction_threshold_tokens);
-  if (rtUsed != null && rtWindow != null) {
+  if (rtUsed != null && (rtWindow != null || rtThreshold != null)) {
     return { used: rtUsed, window: rtWindow, compactionThreshold: rtThreshold };
   }
   return { used: null, window: null, compactionThreshold: null };
@@ -191,9 +191,9 @@ export function contextUsage(
 
   if (used != null) {
     const window = rawWindow != null && rawWindow > 0 ? rawWindow : null;
-    const compactionThreshold = window != null && rawThreshold != null
+    const compactionThreshold = rawThreshold != null && window != null
       ? Math.min(rawThreshold, window)
-      : null;
+      : rawThreshold;
     const limit = compactionThreshold ?? window;
     if (limit != null && limit > 0) {
       const limitKind: "compaction" | "window" = compactionThreshold != null ? "compaction" : "window";
@@ -203,19 +203,20 @@ export function contextUsage(
       const remainingText = `${formatCompactTokens(remaining)} left`;
       const chipText = `${Math.round(usedPercent)}%`;
       const label = t("Context");
-      const effectiveWindow = window!;
-      const windowPercent = Math.min(100, (used * 100) / effectiveWindow);
-      const hasCompactionMark = limitKind === "compaction" && effectiveWindow > limit;
-      const compactionMarkPercent = hasCompactionMark ? (limit * 100) / effectiveWindow : null;
-      const detailNote = hasCompactionMark
-        ? `${formatCompactTokens(used)} of ${formatCompactTokens(effectiveWindow)} used · Summarizes at about ${formatCompactTokens(limit)}`
-        : `${formatCompactTokens(used)} of ${formatCompactTokens(effectiveWindow)} used · ${remainingText}`;
+      const windowPercent = window != null ? Math.min(100, (used * 100) / window) : null;
+      const hasCompactionMark = limitKind === "compaction" && window != null && window > limit;
+      const compactionMarkPercent = hasCompactionMark && window != null ? (limit * 100) / window : null;
+      const detailNote = window == null
+        ? `${formatCompactTokens(used)} used · Summarizes at about ${formatCompactTokens(limit)}`
+        : hasCompactionMark
+          ? `${formatCompactTokens(used)} of ${formatCompactTokens(window)} used · Summarizes at about ${formatCompactTokens(limit)}`
+          : `${formatCompactTokens(used)} of ${formatCompactTokens(window)} used · ${remainingText}`;
       const tooltip = t("{label} · {chipText} used ({compactTokens} / {compactTokens2})", { label, chipText, compactTokens: formatCompactTokens(used), compactTokens2: formatCompactTokens(limit) });
       const ariaLabel = t("context {chipText} used ({compactTokens} of {compactTokens2})", { chipText, compactTokens: formatCompactTokens(used), compactTokens2: formatCompactTokens(limit) });
       return {
         kind: "remaining",
         used,
-        window: effectiveWindow,
+        window,
         compactionThreshold,
         limit,
         limitKind,

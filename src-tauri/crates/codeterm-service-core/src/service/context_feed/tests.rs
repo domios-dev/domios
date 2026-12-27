@@ -13,6 +13,74 @@ fn usage(used: u64, window: u64) -> TurnContext {
 }
 
 #[test]
+fn runtime_zero_window_preserves_capacity_only_until_the_model_changes() {
+    use crate::multiplexer::{state::MultiplexerState, types::TabBacking};
+    use crate::service::test_fixture::ServiceFixture;
+    use codeterm_plugin::agent_runtime::{RuntimeContext, RuntimeSettings};
+
+    let (mut mux, tab_id) = MultiplexerState::new();
+    let tab = mux.get_tab_mut(&tab_id).unwrap();
+    tab.agent_type = Some("fixture".into());
+    tab.agent_session_id = Some("thread".into());
+    tab.session_binding_nonce = Some("nonce".into());
+    tab.reported_session_binding_nonce = Some("nonce".into());
+    tab.agent_session_model = Some("model-a".into());
+    tab.cwd = Some("fixture-cwd".into());
+    tab.backing = TabBacking::ChatBackend {
+        plugin_id: "fixture".into(),
+        session_id: "thread".into(),
+    };
+    let fixture = ServiceFixture::new(mux);
+    let context = RuntimeContext {
+        tab_id: tab_id.clone(),
+        thread_id: Some("thread".into()),
+        binding_nonce: "nonce".into(),
+        cwd: "fixture-cwd".into(),
+        ..Default::default()
+    };
+    let apply = |incoming| apply_runtime(&fixture.service, "fixture", &context, incoming);
+    let current = || {
+        fixture
+            .service
+            .mux
+            .read()
+            .get_tab(&tab_id)
+            .unwrap()
+            .context
+            .clone()
+            .unwrap()
+    };
+    let mut known = usage(100, 1_000_000);
+    known.compaction_threshold_tokens = Some(650_000);
+    assert!(apply(known));
+    assert!(apply(usage(200, 0)));
+    assert_eq!(current().used_tokens, 200);
+    assert_eq!(current().window_tokens, 1_000_000);
+    assert_eq!(current().compaction_threshold_tokens, Some(650_000));
+    fixture.service.record_runtime_controls(
+        "fixture",
+        &context,
+        &RuntimeSettings {
+            model: Some("model-a".into()),
+            ..Default::default()
+        },
+    );
+    assert!(apply(usage(300, 0)));
+    assert_eq!(current().window_tokens, 1_000_000);
+    fixture.service.record_runtime_controls(
+        "fixture",
+        &context,
+        &RuntimeSettings {
+            model: Some("model-b".into()),
+            ..Default::default()
+        },
+    );
+    assert!(apply(usage(400, 0)));
+    assert_eq!(current().window_tokens, 0);
+    assert_eq!(current().compaction_threshold_tokens, None);
+}
+
+#[test]
 fn claude_context_feed_merges_authoritative_window_without_adding_turn_totals() {
     let mut previous = usage(100, 200000);
     previous.cost_usd = Some(1.5);

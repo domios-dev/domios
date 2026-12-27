@@ -675,8 +675,12 @@ export function applyContextUsageSnapshot(session, contextUsage, emit = null) {
   const prevThreshold = resolveSessionCompactionThreshold(session, session.lastContextWindow || 0);
   session.lastAutoCompactWindow = info.autoCompactWindow;
   session.lastCompactionThreshold = info.compactionThreshold;
+  if (session.lastUsedTokens === null && typeof contextUsage.totalTokens === "number"
+    && Number.isFinite(contextUsage.totalTokens) && contextUsage.totalTokens >= 0) {
+    session.lastUsedTokens = Math.round(contextUsage.totalTokens);
+  }
   const nextThreshold = resolveSessionCompactionThreshold(session, session.lastContextWindow || 0);
-  if (emit && session.lastUsedTokens !== null && session.lastContextWindow > 0
+  if (emit && session.lastUsedTokens !== null
     && nextThreshold !== prevThreshold && nextThreshold !== undefined) {
     emit(makeRpcNotification("context/updated", {
       threadId: session.sessionId,

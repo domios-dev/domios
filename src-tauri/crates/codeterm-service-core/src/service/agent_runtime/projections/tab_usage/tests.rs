@@ -122,6 +122,13 @@ fn a_tab_with_its_own_reading_resolves_like_latest_usage_snapshot() {
     assert_eq!(newer_row["resets"]["availableCount"], 3);
     assert_eq!(newer_row["account_credits"]["balance"], "12.50");
 
+    let stale_row = own(
+        stored_row(5, 9.0),
+        subscription_reading("own", "thread", 10),
+    );
+    assert_eq!(stale_row["session_pct"], 20.0);
+    assert_eq!(stale_row["captured_at"], 10);
+
     let newer_reading = own(
         json!({"provider":"fixture-native","account_id":null}),
         subscription_reading("own", "thread", 10),
@@ -170,7 +177,7 @@ fn a_borrowing_tab_resolves_like_account_usage_snapshot() {
         stored_row(5, 9.0),
         vec![stale, token_only, subscription_reading("newer", "c", 20)],
     );
-    assert_eq!(freshest["session_pct"], 9.0);
+    assert_eq!(freshest["session_pct"], 20.0);
     assert_eq!(freshest["resets"]["availableCount"], 3);
 
     let mut api = subscription_reading("api", "d", 10);

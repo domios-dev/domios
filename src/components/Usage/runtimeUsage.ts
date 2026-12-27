@@ -24,6 +24,7 @@ export function latestUsageSnapshot(snapshot: UsageLatestView | null, tabId?: st
   if (!runtime) return snapshot.runtime_usage || snapshot.parsed_ok === undefined ? null : snapshot;
   const own = runtimeLimitsSnapshot(snapshot, runtime);
   if ((snapshot.account_id ?? null) !== (runtime.account_id ?? null) || runtime.billing_mode !== "subscription" || !snapshot.parsed_ok || (snapshot.session_pct == null && snapshot.weekly_pct == null)) return own;
+  if (own.limits_reported && own.captured_at > snapshot.captured_at) return own;
   return {...snapshot, resets: own.resets};
 }
 

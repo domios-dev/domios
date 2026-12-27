@@ -18,6 +18,26 @@ const fill = { used_tokens: 84_000, window_tokens: 200_000 };
 const compactFill = { used_tokens: 45_500, window_tokens: 131_072, compaction_threshold_tokens: 114_688 };
 
 describe("the shared context projection model", () => {
+  it("keeps the compaction percentage when the full window first arrives", () => {
+    const raw = { used_tokens: 45_500, window_tokens: 0, compaction_threshold_tokens: 650_000 };
+    const before = contextUsage(raw, null)!;
+    const after = contextUsage({ ...raw, window_tokens: 1_000_000 }, null)!;
+    expect(before.kind).toBe("remaining");
+    expect(before.limitKind).toBe("compaction");
+    expect(before.window).toBeNull();
+    expect(before.windowPercent).toBeNull();
+    expect(before.compactionMarkPercent).toBeNull();
+    expect(before.remaining).toBe(604_500);
+    expect(before.chipText).toBe("7%");
+    expect(before.detailNote).toBe("45.5K used · Summarizes at about 650K");
+    expect(after.usedPercent).toBe(before.usedPercent);
+    expect(after.remaining).toBe(before.remaining);
+    expect(after.chipText).toBe(before.chipText);
+    expect(after.windowPercent).toBe(4.55);
+    expect(after.compactionMarkPercent).toBe(65);
+    expect(contextUsage({ used_tokens: 45_500, compaction_threshold_tokens: 650_000 }, null)?.usedPercent).toBe(before.usedPercent);
+  });
+
   it("computes tokens left until compaction or window, drops after compaction, and keeps session totals separate", () => {
     expect(contextUsage(undefined, null)).toBeNull();
     expect(contextUsage({ used_tokens: 10 }, null)).toBeNull();
@@ -105,10 +125,9 @@ describe("the shared context projection model", () => {
     expect(lowRemaining.detailNote).toBe("162K of 200K used · Summarizes at about 180K");
     expect(lowRemaining.state).toBe("danger");
 
-    // Unknown window keeps occupancy honest without fabricating a remaining value, even if a stale threshold is present
+    // Unknown limits keep occupancy honest without fabricating a remaining value.
     for (const raw of [
       { used_tokens: 12_400, window_tokens: 0 },
-      { used_tokens: 12_400, window_tokens: 0, compaction_threshold_tokens: 180_000 },
     ]) {
       const occupancyOnly = contextUsage(raw, sessionReading)!;
       expect(occupancyOnly.kind).toBe("occupancy_only");
@@ -213,6 +232,17 @@ async function mount(context: unknown, snapshot: UsageSnapshot | null = null) {
 }
 
 describe("the usage bubble for a harness without quota", () => {
+  it("opens the reported compaction usage while the full window is unknown", async () => {
+    await mount({ used_tokens: 45_500, window_tokens: 0, compaction_threshold_tokens: 650_000 });
+    const bubble = host.querySelector<HTMLButtonElement>('[data-testid="usage-context-bubble"] button')!;
+    expect(bubble.textContent).toBe("7%");
+    expect(bubble.getAttribute("aria-label")).toBe("context 7% used (45.5K of 650K)");
+    await act(async () => bubble.click());
+    const popover = document.body.querySelector('[role="dialog"][aria-label="usage details"]')!;
+    expect(popover.textContent).toContain("45.5K used · Summarizes at about 650K");
+    expect(popover.textContent).not.toContain("Limit unknown");
+  });
+
   it("shows compact used percentage in the pill, fills the ring, and keeps exact token details in the popover", async () => {
     await mount({ ...fill, cost_usd: 0.42 });
     const bubble = host.querySelector<HTMLButtonElement>('[data-testid="usage-context-bubble"] button')!;
