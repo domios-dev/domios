@@ -350,7 +350,7 @@ fn read_with(
             });
         }
         read_local_preview_file_guarded(path, kind, |path, canonical| {
-            if kind == "document" {
+            if matches!(kind, "document" | "pdf-info") {
                 policy.authorize_document(named, path, canonical)
             } else {
                 policy.authorize(path, canonical)

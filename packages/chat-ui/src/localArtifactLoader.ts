@@ -2,7 +2,7 @@ import type { LocalArtifactKind } from "@codeterm/chat-core";
 export type { LocalArtifactKind } from "@codeterm/chat-core";
 
 export type LocalPreviewFile = import("../../../gen/LocalPreviewFile").LocalPreviewFile;
-type LocalArtifactReadKind = LocalArtifactKind | "image-original";
+type LocalArtifactReadKind = LocalArtifactKind | "image-original" | "pdf-info";
 
 /** `canvas` names the `<ds-canvas src>` file that lists `path` as an item; `signal` stops retries. */
 export type LocalArtifactLoader = (
