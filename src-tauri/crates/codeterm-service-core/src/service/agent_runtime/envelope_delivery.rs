@@ -31,7 +31,6 @@ pub(super) fn send(
     let rendered = frame.to_message();
     let input = rendered.as_str();
     let delayed_owner = crate::delayed_send::runtime_before_wake(svc, observer.as_ref())?;
-    svc.wake_frozen_tab(tab)?;
     let token = format!("runtime-envelope:{token}");
     svc.restore_durable_user_statuses(tab)?;
     let store = &svc.pending_delivery_payloads.user_sends;
@@ -60,14 +59,6 @@ pub(super) fn send(
             .ok_or("Durable runtime envelope status unavailable")?;
         record_write(svc, &status)?;
         return outcome(status);
-    }
-    // During automatic recovery the envelope is held for the relaunch, not refused by the transient degrade.
-    if !svc.chatbackend_inbound_supported(tab)
-        && !svc.runtime_recovery_owns_sends(tab)
-        && super::user_delivery::ready_session(svc, tab).is_none()
-    {
-        crate::async_runtime::block_on(super::engine::ensure(svc, tab))
-            .map_err(|reason| super::transport::before_write(tab, reason).ledger_message())?;
     }
     let reservation = svc.reserve_user_send(tab, Some(token))?;
     if reservation.wait_existing()? {
