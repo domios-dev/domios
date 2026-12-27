@@ -16,6 +16,20 @@ export interface OutboundReportRows {
   rail: readonly LiveOutboundReport[];
   /** Entry objects by report id, reused while their content is unchanged. */
   stable: Map<string, OutboundReportEntry>;
+  sourceRows: ReadonlyMap<string, number>;
+}
+
+export function anchorUnplacedReportRows(rows: OutboundReportRows, placement: OutboundReportPlacement, visible = true): OutboundReportRows {
+  if (!visible) return rows;
+  const placed = new Set([...placement.afterIndex.values()].flat().concat(placement.trailing));
+  let byRow: Map<number, readonly OutboundReportEntry[]> | undefined;
+  rows.rail.forEach((entry, index) => {
+    const source = rows.sourceRows.get(entry.descriptor.reportId);
+    if (placed.has(index) || source === undefined || !entry.descriptor.sourceCall) return;
+    byRow ??= new Map(rows.byRow);
+    byRow.set(source, [...(byRow.get(source) ?? []), entry]);
+  });
+  return byRow ? { ...rows, byRow } : rows;
 }
 
 export function placedReportCallIds(rows: OutboundReportRows, placement: OutboundReportPlacement): ReadonlySet<string> {
@@ -75,6 +89,7 @@ export function outboundReportRows(args: {
   const stable = new Map<string, OutboundReportEntry>();
   const byRow = new Map<number, OutboundReportEntry[]>();
   const rail: LiveOutboundReport[] = [];
+  const sourceRows = new Map<string, number>();
   const namedTimes = new Map<string, number>();
   for (const message of args.transcript) {
     const at = timestampMs(message.timestamp);
@@ -91,6 +106,7 @@ export function outboundReportRows(args: {
     if (item.kind !== "tool") return;
     for (const { call, callId, command, output } of outboundReportCallEntries(item.event)) {
       if (stable.has(call.reportId)) continue;
+      sourceRows.set(call.reportId, index);
       const live = liveById.get(call.reportId);
       const source = item.event.message;
       const position = live?.position ?? {
@@ -120,5 +136,5 @@ export function outboundReportRows(args: {
     if (left.at == null && right.at != null) return 1;
     return left.descriptor.reportId < right.descriptor.reportId ? -1 : left.descriptor.reportId > right.descriptor.reportId ? 1 : 0;
   });
-  return { byRow, rail, stable };
+  return { byRow, rail, stable, sourceRows };
 }

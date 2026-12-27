@@ -7779,7 +7779,14 @@
     "✓ done": "✓ готово",
     "✗ failed": "✗ ошибка",
     "🖼 {alt} (not shown)": "🖼 {alt} (не показано)",
-    "To {recipient}": "Кому: {recipient}"
+    "To {recipient}": "Кому: {recipient}",
+    "Viewed image": "Посмотрел изображение",
+    "Created image": "Создал изображение",
+    "Viewing image": "Смотрит изображение",
+    "Creating image": "Создаёт изображение",
+    "Could not view": "Не удалось посмотреть",
+    "Could not create image": "Не удалось создать изображение",
+    "Could not view {path}: {reason}": "Не удалось посмотреть {path}: {reason}"
   },
   "plurals": {
     "(+{count} more task)|(+{count} more tasks)": {
@@ -8990,6 +8997,18 @@
       "few": "~{count} недели при 4 ч/день",
       "many": "~{count} недель при 4 ч/день",
       "other": "~{count} недели при 4 ч/день"
+    },
+    "Viewed images · {count}": {
+      "one": "Посмотрел изображение · {count}",
+      "few": "Посмотрел изображения · {count}",
+      "many": "Посмотрел изображения · {count}",
+      "other": "Посмотрел изображения · {count}"
+    },
+    "Show {count} more images": {
+      "one": "Показать ещё {count} изображение",
+      "few": "Показать ещё {count} изображения",
+      "many": "Показать ещё {count} изображений",
+      "other": "Показать ещё {count} изображения"
     }
   }
 }

@@ -1,7 +1,8 @@
 import { act, useLayoutEffect, useMemo, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { NormalizedChatMessage } from "@codeterm/chat-core";
+import { toolEventMembers, type NormalizedChatMessage, type TimelineItem, type ToolEvent } from "@codeterm/chat-core";
+import { renderedBox, viewedImageBox } from "../../../packages/chat-ui/src/media/mediaSizeModel";
 import { clearRememberedChatImageSizes, MarkdownImage } from "@codeterm/chat-ui";
 import { topRowVersion } from "./chatPagingModel";
 import type { OlderChatPage } from "./chatHistorySearch";
@@ -23,7 +24,7 @@ let host: HTMLElement;
 let root: Root;
 let scrollApi: UseChatScrollResult;
 let mountApi: ReturnType<typeof useMountedChatWindow>;
-type Row = { msg: { id: string; sourceMessageId: string }; height: number };
+type Row = { msg: { id: string; sourceMessageId: string }; height: number; item?: TimelineItem };
 let rows: Row[];
 let prefixHeight = 0;
 let bottomInset = 0;
@@ -84,8 +85,11 @@ function Harness({ active }: { active: boolean }) {
       <div style={{ height: active ? prefixHeight : 0 }} />
       <div ref={mountApi.topSpacerRef} />
       <div ref={mountApi.rowsRef}>
-      {rows.slice(mountApi.range.start, mountApi.range.end).map(({ msg, height }, index) => <div key={msg.id} data-chat-window-row={msg.id} data-height={height}>
-        <div data-message-id={msg.id} data-source-message-id={msg.sourceMessageId} data-source-message-ordinal={mountApi.identities[mountApi.range.start + index].ordinal}>{msg.id}</div>
+      {rows.slice(mountApi.range.start, mountApi.range.end).map(({ msg, height, item }, index) => <div key={msg.id} data-chat-window-row={msg.id} data-height={height}>
+        <div data-message-id={msg.id} data-source-message-id={msg.sourceMessageId} data-source-message-ordinal={mountApi.identities[mountApi.range.start + index].ordinal}>{msg.id}
+          {item?.kind === "tool" && toolEventMembers(item.event).filter(member => member.message.id !== msg.id).map(member =>
+            <span key={member.id} data-message-id={member.message.id} data-source-message-id={member.message.sourceMessageId} />)}
+        </div>
       </div>)}
       </div>
       <div ref={mountApi.bottomSpacerRef} />
@@ -140,6 +144,38 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.restoreAllMocks(); clearPersistedChatScrollState(SESSION); clearTranscriptWindows(); });
 
 describe("mounted chat wiring", () => {
+  it("prepares and reveals a non-head folded member by its source id outside the mounted window", async () => {
+    const members: ToolEvent[] = ["m40", "member-b", "member-c"].map(id => ({ id, phase: "call", status: "success", kind: "command", summary: id,
+      message: { id, sourceMessageId: `source-${id}`, type: "tool_call", content: id } }));
+    rows[40].item = { kind: "tool", event: { ...members[0], toolRun: { toolName: "Bash", kind: "command", members,
+      entries: members.map(event => ({ kind: "action", event })), runningCount: 0, failedCount: 0, latestStatus: "success", errors: [] } } };
+    await render();
+    expect(scrollApi.revealMessage("source-member-b")).toBe(false);
+    await act(async () => { expect(mountApi.prepareMessage("source-member-b")).toBe(true); });
+    await act(async () => { expect(scrollApi.revealMessage("source-member-b")).toBe(true); });
+    const target = host.querySelector<HTMLElement>('[data-message-id="member-b"]')!;
+    expect(target.offsetTop - scroller().scrollTop).toBe(0);
+    expect(followTail.current).toBe(false);
+  });
+
+  it("keeps a detached reader inside a viewed row steady on first-to-second arrival and late dimensions", async () => {
+    rows[100].height = renderedBox(viewedImageBox(null), 720).height;
+    await render();
+    await move(10030);
+    const target = host.querySelector<HTMLElement>('[data-message-id="m100"]')!;
+    const position = target.offsetTop - scroller().scrollTop;
+    const top = scroller().scrollTop;
+    expect(followTail.current).toBe(false);
+    for (const [size, single] of [[null, false], [{ width: 1170, height: 2532 }, false], [{ width: 40, height: 30 }, true]] as const) {
+      rows = rows.map(row => row.msg.id === "m100" ? { ...row, height: renderedBox(viewedImageBox(size, single), 358).height } : row);
+      await render();
+      await act(async () => scrollApi.handleContentLayout());
+      expect(host.querySelector('[data-message-id="m100"]')).toBe(target);
+      expect(target.offsetTop - scroller().scrollTop).toBe(position);
+      expect(scroller().scrollTop).toBe(top);
+      expect(followTail.current).toBe(false);
+    }
+  });
   it("starts a restored chat at the newest row while the transcript refresh is pending", async () => {
     loading = true;
     await render();
