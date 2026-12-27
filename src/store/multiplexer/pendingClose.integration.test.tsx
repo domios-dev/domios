@@ -409,7 +409,7 @@ test("failed closeWorkspace restores the workspace from authoritative state", as
   });
 
   assert(hasWorkspace(h.state(), "w1"), "workspace w1 must reappear from authoritative state after a failed close");
-  const closeToast = h.state().toasts.find((toast) => toast.title === "Workspace close failed");
+  const closeToast = h.state().toasts.find((toast) => toast.title === "Could not close this workspace.");
   assert(closeToast?.body?.includes("close rejected"), "workspace close rejection retains the backend reason in a toast");
   assert(!closeToast?.body?.includes('"A"'), "the remaining tab title must not replace the error");
   await h.act(async () => h.root.unmount());

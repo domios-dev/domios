@@ -788,7 +788,7 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
           publishNotice({ kind: "toast", id: uid(),
             tabId: null,
             workspaceId: id,
-            title: t("Workspace close failed"),
+            title: t("Could not close this workspace."),
             detail: JSON.stringify({ code: "workspace_close_failed", raw: describeError(error).raw }),
             severity: "Error",
             actions: [{ label: t("Retry"), run: () => closeWorkspace(id, true) }] });
