@@ -299,6 +299,7 @@ export function sessionProjectionMarkers(
   return [
     {
       posPct: v,
+      projectionKind: "session_reset",
       valuePct: v,
       variant: v >= 100 ? "danger" : v >= 80 ? "warn" : "session",
       title: t("Projection at reset"),
@@ -319,6 +320,7 @@ export function weeklyProjectionMarkers(
   return [
     {
       posPct: eoc,
+      projectionKind: "cycle_end",
       valuePct: eoc,
       variant: eocExceeded ? "danger" : eoc >= 80 ? "warn" : "success",
       title: t("End of cycle"),

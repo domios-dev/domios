@@ -3,14 +3,12 @@ import { AnchoredPopover } from "../shared/AnchoredPopover";
 import { formatResetsAt } from "./format";
 import { t } from "../../i18n";
 
-function shortDesc(title: string): string {
-  switch (title) {
-    case t("End of cycle"):
+function shortDesc(kind: GaugeMarker["projectionKind"]): string {
+  switch (kind) {
+    case "cycle_end":
       return t("by end of cycle");
-    case t("Projection at reset"):
+    case "session_reset":
       return t("by session reset");
-    default:
-      return "";
   }
 }
 
@@ -19,6 +17,7 @@ function shortDesc(title: string): string {
 type MarkerVariant = "session" | "weekly" | "success" | "warn" | "danger";
 
 export interface GaugeMarker {
+  projectionKind: "cycle_end" | "session_reset";
   posPct: number; // pinned to right edge if > 100
   valuePct: number;
   variant: MarkerVariant;
@@ -97,7 +96,7 @@ function introFor(m: GaugeMarker): string {
   if (m.posPct > 100) {
     return t("at this pace, will overspend by cycle end");
   }
-  return t("projected {pct}% {when}", { pct: Math.round(m.valuePct), when: shortDesc(m.title) });
+  return t("projected {pct}% {when}", { pct: Math.round(m.valuePct), when: shortDesc(m.projectionKind) });
 }
 
 // Hide labels that would collide with earlier markers.
