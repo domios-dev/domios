@@ -8,7 +8,7 @@ use super::super::store;
 use super::super::types::{ActiveAppInstance, SavedWorkspaceApp, WorkspaceAppError};
 use crate::service::ServiceContext;
 
-pub(super) fn commit_saved_scope_change(
+pub(in super::super) fn commit_saved_scope_change(
     svc: &ServiceContext,
     caller_tab_id: Option<&str>,
     slug: &str,

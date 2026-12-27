@@ -639,6 +639,10 @@ impl WorkspaceAppsRegistry {
         let apps_paths = AppsPaths::from_service(svc);
         let apps_root = apps_paths.root();
 
+        if let Err(error) = super::super::scope_visibility::remove_team_scopes(apps_root, team_id) {
+            log::warn!("[workspace-apps] Team {team_id} visibility cleanup failed: {error}");
+        }
+
         let mut cleared_bundle_slugs: Vec<String> = Vec::new();
         for saved in store::list_all_saved_apps(apps_root) {
             let was_bundled = saved.bundled_by_team.as_deref() == Some(team_id);
@@ -673,9 +677,10 @@ impl WorkspaceAppsRegistry {
                 }
             } else {
                 if manifest.scope == target_scope {
-                    if let Some(next_scope) = manifest.installed_scopes.first().cloned() {
-                        manifest.scope = next_scope;
-                    }
+                    manifest.scope = manifest.installed_scopes.first().cloned().unwrap_or(AppScope::General);
+                }
+                if manifest.installed_scopes.is_empty() {
+                    manifest.installed_scopes.push(manifest.scope.clone());
                 }
                 if was_bundled {
                     manifest.bundled_by_team = None;

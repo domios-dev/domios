@@ -864,7 +864,7 @@ impl WorkspaceAppsRegistry {
                 )?,
             },
         };
-        let mut saved = saved;
+        let mut saved = super::scope_visibility::heal_saved_app(svc, &saved)?;
         super::source_override::apply(apps_paths.root(), &mut saved);
         let target = scope::resolve_launch_target(
             svc,

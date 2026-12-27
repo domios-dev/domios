@@ -274,6 +274,40 @@ fn close_team_apps_closes_instances_prunes_scopes_and_releases_bundled_apps() {
         .expect("released bundled app should now delete cleanly");
 }
 
+#[test]
+fn unbundled_team_only_app_survives_close_and_old_manifest_heals_on_launch() {
+    use crate::service::workspace_apps::types::LaunchWorkspaceAppRequest;
+    let (fixture, _, team_id, _) = setup_team_fixture();
+    let svc = &fixture.service;
+    let registry = svc.workspace_apps();
+    let src = tempfile::tempdir().unwrap();
+    fs::write(src.path().join("index.html"), "owner-app-data").unwrap();
+    for slug in ["closed-user-app", "stale-user-app"] {
+        registry.open(svc, None, OpenWorkspaceAppRequest {
+            scope: Some(AppScope::Team { team_id: team_id.clone() }),
+            title: Some("User app".into()), description: Some("Preserve user files".into()),
+            icon: Some("box".into()), dir: Some(src.path().display().to_string()),
+            save: true, slug: Some(slug.into()), ..Default::default()
+        }, 7686).unwrap();
+    }
+    let paths = super::super::paths::AppsPaths::from_service(svc);
+    let (stale_dir, stale) = store::load_saved_app_with_dir(paths.root(), "stale-user-app", None).unwrap();
+    registry.close_team_apps(svc, &team_id);
+    let closed = store::load_saved_app_by_slug(paths.root(), "closed-user-app", None).unwrap();
+    assert_eq!(closed.scope, AppScope::General);
+    assert_eq!(closed.installed_scopes, vec![AppScope::General]);
+    store::write_manifest(&stale_dir, &stale).unwrap();
+    svc.mux.write().remove_team(&team_id).unwrap();
+    let launched = registry.launch(svc, None, LaunchWorkspaceAppRequest {
+        slug: "stale-user-app".into(), ..Default::default()
+    }, 7686).unwrap();
+    assert_eq!(launched.scope, AppScope::General);
+    let healed = store::load_saved_app_by_slug(paths.root(), "stale-user-app", None).unwrap();
+    assert_eq!(healed.scope, AppScope::General);
+    assert_eq!(healed.installed_scopes, vec![AppScope::General]);
+    assert_eq!(fs::read_to_string(stale_dir.join("index.html")).unwrap(), "owner-app-data");
+}
+
 fn detect_script_runtime() -> Option<(&'static str, &'static str)> {
     if which::which("node").is_ok() {
         return Some(("node", "server.mjs"));

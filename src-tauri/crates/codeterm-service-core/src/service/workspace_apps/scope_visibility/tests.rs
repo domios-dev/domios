@@ -48,6 +48,30 @@ fn lifecycle_override_inventory_rejects_corruption_and_missing_root() {
     assert!(inventory_overrides(data.path()).is_err());
 }
 
+#[test]
+fn closing_team_prunes_catalog_overrides_and_reading_heals_dead_teams() {
+    let (fixture, _, _, live_team) = setup_fixture();
+    let paths = AppsPaths::from_service(&fixture.service);
+    let dead = AppScope::Team { team_id: "team_closed".into() };
+    let live = AppScope::Team { team_id: live_team };
+    for slug in ["canvas", "video-studio"] {
+        add_scope_for_slug(paths.root(), slug, dead.clone()).unwrap();
+        add_scope_for_slug(paths.root(), slug, live.clone()).unwrap();
+    }
+    remove_scope_for_slug(paths.root(), "video-studio", &AppScope::General).unwrap();
+    remove_scope_for_slug(paths.root(), "video-studio", &live).unwrap();
+    remove_scope_for_slug(paths.root(), "hidden", &AppScope::General).unwrap();
+    let healed = load_service_overrides(&fixture.service);
+    assert!(!healed["canvas"].contains(&dead));
+    assert!(healed["canvas"].contains(&live));
+    assert_eq!(resolve_scopes_for_slug(&healed, "video-studio"), vec![AppScope::General]);
+    assert!(healed["hidden"].is_empty());
+    assert_eq!(load_overrides(paths.root()), healed);
+    let AppScope::Team { team_id } = live else { unreachable!() };
+    remove_team_scopes(paths.root(), &team_id).unwrap();
+    assert_eq!(resolve_scopes_for_slug(&load_overrides(paths.root()), "canvas"), vec![AppScope::General]);
+}
+
 static CANVAS_TEST_ENTRIES: &[DirEntry<'static>] = &[
     DirEntry::File(File::new(
         "canvas/domios-app.json",

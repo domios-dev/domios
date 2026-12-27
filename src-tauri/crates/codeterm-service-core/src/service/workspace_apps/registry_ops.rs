@@ -51,7 +51,7 @@ pub(super) struct OpenSaveUpgradeParams {
 }
 
 mod authority;
-use authority::commit_saved_scope_change;
+pub(super) use authority::commit_saved_scope_change;
 pub(super) use authority::validate_upgrade_authority;
 
 impl WorkspaceAppsRegistry {
