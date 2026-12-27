@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { DIRECT_LOCAL_OWNER_ORIGIN, OWNER_SUBSCRIPTION_SCOPE, PINNED_SDK_VERSION } from "../sdk-host/environment.mjs";
 import { ClaudeSdkSessionManager } from "../sdk-host/sessionManager.mjs";
-import { createTurnStreamState, processTurnMessage } from "../sdk-host/stream.mjs";
+import { applyContextUsageSnapshot, createSessionRecord, createTurnStreamState, processTurnMessage } from "../sdk-host/stream.mjs";
 
 const SID = "44444444-5555-4666-8777-888888888888";
 const zero = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
@@ -14,6 +14,32 @@ const reply = (input: number) => ({ type: "assistant", message: { id: "m1", mode
 const synthetic = { type: "assistant", message: { id: "m2", model: "<synthetic>", usage: zero, content: [{ type: "text", text: "Total cost" }] } };
 const compacted = (tokens: number) => ({ type: "system", subtype: "compact_boundary", uuid: "c1", compact_metadata: { post_tokens: tokens } });
 const result = (usage: object) => ({ type: "result", subtype: "success", usage, modelUsage: spent, total_cost_usd: 0.01 });
+
+{
+  type Frame = { method: string; params: { used_tokens?: number; window_tokens?: number; compaction_threshold_tokens?: number } };
+  const frames: Frame[] = [];
+  const session = createSessionRecord({}, { sessionId: SID, cwd: ".", model: "haiku" });
+  applyContextUsageSnapshot(session, {
+    totalTokens: 45_500, rawMaxTokens: 683_000, autoCompactThreshold: 650_000, isAutoCompactEnabled: true,
+  }, (frame: Frame) => frames.push(frame));
+  assert.equal(frames[0]?.params.compaction_threshold_tokens, 650_000);
+  assert.equal(frames[0]?.params.window_tokens, 0);
+  const ctx = { session, emit: (frame: Frame) => frames.push(frame), secrets: [], setCommands() {}, onSessionUpdated() {} };
+  const state = createTurnStreamState({ userText: "hi" });
+  processTurnMessage(ctx, SID, "first-turn", { ...reply(45_500), session_id: SID }, state);
+  const before = frames.filter((frame) => frame.method === "context/updated").at(-1)!.params;
+  assert.equal(before.window_tokens, 0);
+  assert.equal(before.used_tokens, 45_500);
+  assert.equal(before.compaction_threshold_tokens, 650_000);
+  processTurnMessage(ctx, SID, "first-turn", {
+    ...result({ ...zero, input_tokens: 45_500 }), session_id: SID,
+    modelUsage: { haiku: { ...spent.haiku, contextWindow: 1_000_000 } },
+  }, state);
+  const after = frames.filter((frame) => frame.method === "context/updated").at(-1)!.params;
+  assert.equal(after.window_tokens, 1_000_000);
+  assert.equal(after.compaction_threshold_tokens, before.compaction_threshold_tokens);
+  assert.equal(Number(after.used_tokens) / Number(after.compaction_threshold_tokens), Number(before.used_tokens) / Number(before.compaction_threshold_tokens));
+}
 
 function turn(userText: string, messages: object[]) {
   const frames: any[] = [];
