@@ -10,7 +10,7 @@ fn validate_context_counters(
 ) -> Result<(), RuntimeFailure> {
     if used_tokens.is_some_and(|value| value > MAX_SAFE_INT)
         || window_tokens.is_some_and(|value| value > MAX_SAFE_INT)
-        || compaction_threshold_tokens.is_some_and(|value| value == 0 || value > MAX_SAFE_INT)
+        || compaction_threshold_tokens.is_some_and(|value| value > MAX_SAFE_INT)
         || cost_micros.is_some_and(|value| value > MAX_SAFE_INT)
     {
         return Err(invalid("invalid context counters"));

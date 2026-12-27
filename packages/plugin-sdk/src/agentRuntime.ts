@@ -25,6 +25,7 @@ export type RuntimeListedSession = import("./gen/RuntimeListedSession").RuntimeL
 export type RuntimePermissionAction = import("./gen/RuntimePermissionAction").RuntimePermissionAction;
 export type RuntimePermissionDecision = import("./gen/RuntimePermissionDecision").RuntimePermissionDecision;
 export type RuntimePermission = Omit<import("./gen/RuntimePermission").RuntimePermission, "options"> & {options: Readonly<import("./gen/RuntimePermission").RuntimePermission["options"]>};
+/** Context threshold: positive is the compaction boundary, zero disables it, omission is a partial update. */
 export type TokenUsage = OptionalWireFields<import("./gen/TokenUsage").TokenUsage, "cost_micros" | "cache_read_tokens" | "cache_write_tokens" | "used_tokens" | "window_tokens" | "compaction_threshold_tokens">;
 export type OpenItem = import("./gen/OpenItem").OpenItem;
 export type RuntimeFailureCode = import("./gen/RuntimeFailureCode").RuntimeFailureCode | "session_store_unavailable";

@@ -19,6 +19,7 @@ export const cleanup = () => fs.rmSync(tmpDir, { recursive: true, force: true })
 
 /** One live query whose frames the test writes by hand, so frame order is exact. */
 export async function liveTurn(managerOptions: Record<string, unknown> = {}) {
+  const { onEvent, ...options } = managerOptions;
   const events: any[] = [];
   const queries: any[] = [];
   let liveAccount: () => Promise<any> = async () => API_ACCOUNT;
@@ -66,12 +67,12 @@ export async function liveTurn(managerOptions: Record<string, unknown> = {}) {
   const mgr = new ClaudeSdkSessionManager({
     env: { DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin, CLAUDE_CONFIG_DIR: tmpDir, HOME: "/home/owner", DOMIOS_RUNTIME_BILLING_METHOD: "api" },
     nodeVersion: "v22.14.0",
-    emit: (msg: any) => { events.push(msg); if (msg.method === "user/delivered") delivered(); },
+    emit: (msg: any) => { events.push(msg); if (msg.method === "user/delivered") delivered(); if (typeof onEvent === "function") onEvent(msg); },
     sdkLoader: async () => ({
       version: PINNED_SDK_VERSION,
       module: { query },
     }),
-    ...managerOptions,
+    ...options,
   } as any);
   await mgr.handle("initialize", { cwd: tmpDir });
   await mgr.handle("session/resume", { threadId: SID, cwd: tmpDir });

@@ -35,6 +35,10 @@ describe("the shared context projection model", () => {
     expect(after.chipText).toBe(before.chipText);
     expect(after.windowPercent).toBe(4.55);
     expect(after.compactionMarkPercent).toBe(65);
+    const disabled = contextUsage({ ...raw, window_tokens: 1_000_000, compaction_threshold_tokens: 0 }, null)!;
+    expect(disabled.limitKind).toBe("window");
+    expect(disabled.usedPercent).toBe(4.55);
+    expect(disabled.compactionMarkPercent).toBeNull();
     expect(contextUsage({ used_tokens: 45_500, compaction_threshold_tokens: 650_000 }, null)?.usedPercent).toBe(before.usedPercent);
   });
 

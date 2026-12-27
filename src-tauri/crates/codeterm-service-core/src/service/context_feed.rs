@@ -137,10 +137,14 @@ pub(crate) fn apply_runtime(
     if incoming.window_tokens == 0 {
         if let Some(previous) = tab.context.as_ref() {
             incoming.window_tokens = previous.window_tokens;
-            if incoming.compaction_threshold_tokens.is_none() {
-                incoming.compaction_threshold_tokens = previous.compaction_threshold_tokens;
-            }
         }
+    }
+    if incoming.compaction_threshold_tokens.is_none() {
+        incoming.compaction_threshold_tokens = tab
+            .context
+            .as_ref()
+            .filter(|previous| previous.window_tokens == incoming.window_tokens)
+            .and_then(|previous| previous.compaction_threshold_tokens);
     }
     if tab.context.as_ref() == Some(&incoming) {
         return false;

@@ -83,30 +83,32 @@ export function createReusableQuerySession({
   const iterator = queryHandle[Symbol.asyncIterator]();
   const observed = { model: null, permissionMode: null };
   let contextUsageInFlight = null;
-  let contextUsagePending = false;
   let dead = false;
   const refreshContextUsage = () => {
     if (dead || isClosed() || !isCurrentSession(fingerprint.sessionRef)) return Promise.resolve();
     if (typeof queryHandle?.getContextUsage !== "function") return Promise.resolve();
-    if (contextUsageInFlight) {
-      contextUsagePending = true;
-      return contextUsageInFlight;
+    const revision = fingerprint.sessionRef.contextUsageRevision ?? 0;
+    if (contextUsageInFlight?.revision === revision) {
+      contextUsageInFlight.pending = true;
+      return contextUsageInFlight.promise;
     }
-    contextUsageInFlight = Promise.resolve()
+    const request = { revision, pending: false, promise: null };
+    contextUsageInFlight = request;
+    request.promise = Promise.resolve()
       .then(() => queryHandle.getContextUsage())
       .then((usage) => {
-        if (!dead && !isClosed() && isCurrentSession(fingerprint.sessionRef) && usage) {
+        if (!dead && !isClosed() && isCurrentSession(fingerprint.sessionRef) && usage
+          && (fingerprint.sessionRef.contextUsageRevision ?? 0) === revision) {
           onContextUsage?.(usage);
         }
       }, () => {})
       .finally(() => {
-        contextUsageInFlight = null;
-        if (contextUsagePending) {
-          contextUsagePending = false;
-          void refreshContextUsage();
+        if (contextUsageInFlight === request) {
+          contextUsageInFlight = null;
+          if (request.pending) void refreshContextUsage();
         }
       });
-    return contextUsageInFlight;
+    return request.promise;
   };
   let initAck = typeof queryHandle?.initializationResult === "function" ? "pending" : "unsupported";
   if (initAck === "pending") {

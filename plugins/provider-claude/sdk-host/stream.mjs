@@ -26,6 +26,7 @@ import { createMidTurnInput } from "./midTurnInput.mjs";
 import { notify } from "./liveSettings.mjs";
 import { followMode, FULL_ACCESS, grantsFullAccess } from "./planMode.mjs";
 import { userMessageUuids } from "./transcriptRecords.mjs";
+import { setSessionModel } from "./sessionContext.mjs";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -129,8 +130,8 @@ function handleStreamEvent(ctx, threadId, turnId, event, streamState) {
     streamState.finalizedBlockIndices.clear();
     if (typeof msg.model === "string" && msg.model) {
       ctx.onObservedRuntimeState?.({ model: msg.model });
-      if (session && msg.model !== session.model) {
-        session.model = msg.model;
+      if (setSessionModel(session, msg.model)) {
+        void ctx.onRefreshContextUsage?.();
         onSessionUpdated();
       }
     }
@@ -357,8 +358,8 @@ function handleAssistantMessage(ctx, threadId, turnId, msg, streamState) {
 
   if (!isSubagentMessage && typeof inner.model === "string" && inner.model && inner.model !== "<synthetic>") {
     ctx.onObservedRuntimeState?.({ model: inner.model });
-    if (session && session.model !== inner.model) {
-      session.model = inner.model;
+    if (setSessionModel(session, inner.model)) {
+      void ctx.onRefreshContextUsage?.();
       onSessionUpdated();
     }
   }
@@ -572,7 +573,7 @@ export function handleSystemMessage(ctx, threadId, turnId, msg, streamState = nu
     reportFailedServers(ctx, threadId, msg.mcp_servers);
     if (typeof msg.model === "string" && msg.model) {
       ctx.onObservedRuntimeState?.({ model: msg.model });
-      if (session) session.model = msg.model;
+      if (setSessionModel(session, msg.model)) void ctx.onRefreshContextUsage?.();
     }
     const hadFullAccess = session?.permissionMode === FULL_ACCESS;
     followMode(msg.permissionMode, session, { ...ctx, onSessionUpdated: null });
@@ -662,6 +663,7 @@ export function createSessionRecord(launchScope, {
     disallowedTools: Array.isArray(disallowedTools) ? [...disallowedTools] : [],
     systemPrompt, persisted, resumedWithoutBaseline: Boolean(persisted), identityPinned,
     knownChildren: new Map(), childOrdinal: 0, backgroundTasks: createBackgroundTaskLedger(),
+    contextUsageRevision: 0,
     lastContextWindow: 0, lastAutoCompactWindow: null, lastCompactionThreshold: null, lastUsedTokens: null,
     usageState: null, promptCache: null, scope: { ...launchScope },
   };
@@ -861,12 +863,15 @@ export function processTurnMessage(ctx, threadId, turnId, msg, streamState) {
         streamState.turnFallbackTokens = advanced.nextTurnFallback;
         if (session) session.usageState = advanced.nextState;
         const { turnDelta, turnDeltaCostUsd, sessionTotals } = advanced;
-        if (turnDelta.window_tokens && session) {
-          session.lastContextWindow = turnDelta.window_tokens;
+        const reportedWindow = msg.modelUsage?.[session?.model]?.contextWindow;
+        if (session && typeof reportedWindow === "number" && Number.isFinite(reportedWindow) && reportedWindow > 0) {
+          session.lastContextWindow = Math.round(reportedWindow);
         }
         const usedTokens = resultContextTokens(msg.usage, streamState);
         if (usedTokens !== null && session) session.lastUsedTokens = usedTokens;
-        const windowTokens = turnDelta.window_tokens || session?.lastContextWindow || 0;
+        const windowTokens = session?.lastContextWindow || 0;
+        delete turnDelta.window_tokens;
+        if (windowTokens > 0) turnDelta.window_tokens = windowTokens;
         const threshold = resolveSessionCompactionThreshold(session, windowTokens);
         if (usedTokens !== null) {
           emit(makeRpcNotification("context/updated", {

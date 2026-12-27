@@ -83,10 +83,24 @@ fn context_event_wire_shape_and_owned_thread_validation() {
     };
     assert!(validate_runtime_reduction(&context, &reduction).is_ok());
     for raw in [
+        json!({"kind":"context","threadId":"own","used_tokens":53000,"window_tokens":1000000,"compaction_threshold_tokens":0}),
+        json!({"kind":"usage","threadId":"own","usage":{"input_tokens":1,"output_tokens":1,"compaction_threshold_tokens":0}}),
+    ] {
+        let event: AgentRuntimeEvent = serde_json::from_value(raw.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&event).unwrap(), raw);
+        assert!(validate_runtime_reduction(
+            &context,
+            &RuntimeReduction {
+                state: json!(null),
+                events: vec![event]
+            }
+        )
+        .is_ok());
+    }
+    for raw in [
         json!({"kind":"context","threadId":"foreign","used_tokens":1,"window_tokens":2}),
         json!({"kind":"context","threadId":"own","used_tokens":9007199254740992_u64,"window_tokens":2}),
         json!({"kind":"context","threadId":"own","used_tokens":1,"window_tokens":9007199254740992_u64}),
-        json!({"kind":"context","threadId":"own","used_tokens":1,"window_tokens":2,"compaction_threshold_tokens":0}),
         json!({"kind":"context","threadId":"own","used_tokens":1,"window_tokens":2,"compaction_threshold_tokens":9007199254740992_u64}),
         json!({"kind":"context","threadId":"own","used_tokens":1,"window_tokens":2,"cost_micros":9007199254740992_u64}),
     ] {
@@ -127,7 +141,6 @@ fn context_event_wire_shape_and_owned_thread_validation() {
     for raw in [
         json!({"kind":"usage","threadId":"own","usage":{"input_tokens":1,"output_tokens":1,"used_tokens":9007199254740992_u64}}),
         json!({"kind":"usage","threadId":"own","usage":{"input_tokens":1,"output_tokens":1,"window_tokens":9007199254740992_u64}}),
-        json!({"kind":"usage","threadId":"own","usage":{"input_tokens":1,"output_tokens":1,"compaction_threshold_tokens":0}}),
         json!({"kind":"usage","threadId":"own","usage":{"input_tokens":1,"output_tokens":1,"compaction_threshold_tokens":9007199254740992_u64}}),
         json!({"kind":"usage","threadId":"own","usage":{"input_tokens":1,"output_tokens":1,"cost_micros":9007199254740992_u64}}),
     ] {

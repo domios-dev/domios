@@ -21,7 +21,7 @@ impl TurnContext {
             && self.window_tokens <= 10_000_000
             && self
                 .compaction_threshold_tokens
-                .is_none_or(|threshold| threshold > 0 && threshold <= 10_000_000)
+                .is_none_or(|threshold| threshold <= 10_000_000)
             && self
                 .cost_usd
                 .is_none_or(|cost| cost.is_finite() && (0.0..=1_000_000.0).contains(&cost))

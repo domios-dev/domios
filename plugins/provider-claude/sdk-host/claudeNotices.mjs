@@ -4,6 +4,7 @@ import path from "node:path";
 import { validateRequestedModel } from "./controls.mjs";
 import { followMode } from "./planMode.mjs";
 import { makeRpcNotification, redactSecrets } from "./protocol.mjs";
+import { setSessionModel } from "./sessionContext.mjs";
 
 const NOTICE_LIMIT = 2_000;
 const URGENT = new Set(["high", "immediate"]);
@@ -280,7 +281,7 @@ export function applyLocalCommandSettings(ctx, raw) {
   const chosen = parseLocalCommandSettings(raw, ctx.liveModels?.());
   if (!chosen) return;
   if (chosen.model) {
-    ctx.session.model = chosen.model;
+    if (setSessionModel(ctx.session, chosen.model)) void ctx.onRefreshContextUsage?.();
     ctx.onAdoptedSettings?.({ model: chosen.model });
     ctx.onSessionUpdated?.({ chosenModel: true });
   }
