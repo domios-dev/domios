@@ -4,6 +4,7 @@ import { HamburgerIcon } from "../Icons";
 
 import { IS_WEB } from "../../lib/webApi";
 import { UI_TRAY_DIVIDER } from "../shared/design";
+import { RateUsTray } from "./RateUsTray";
 import { KeepAwakeTray } from "./KeepAwakeTray";
 import { PluginTray } from "./PluginTray";
 import { ExtensionsTray } from "./ExtensionsTray";
@@ -202,6 +203,7 @@ export function Titlebar({
         />
       )}
     </div>
+    <RateUsTray locked={locked} />
     </FirstRunControls>
   );
 }

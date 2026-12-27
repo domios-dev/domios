@@ -1,5 +1,11 @@
 {
   "strings": {
+    "Duplicate names": "Повторяющиеся имена",
+    "Use a computer’s menu to rename it.": "Чтобы изменить имя, откройте меню компьютера.",
+    "Curator · {name}": "Куратор · {name}",
+    "Tidy up memory": "Упорядочить память",
+    "Enjoying Domios?": "Нравится Domios?",
+    "Rate": "Оценить",
     "parent": "родитель",
     "Open tab": "Открыть вкладку",
     "Report received; task status unchanged. {cause}": "Отчёт получен; статус задачи не изменён. {cause}",
