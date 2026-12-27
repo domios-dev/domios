@@ -670,12 +670,14 @@ export class ClaudeSdkSessionManager {
     if (reuseCheck.refused) this.#fail(RPC_ERROR.INVALID_PARAMS, redactText(reuseCheck.refused, this.secrets));
     this.#requireInitialized();
     if (this.activeTurn) this.#fail(RPC_ERROR.BACKPRESSURE, "A turn is already active for this session");
+    const contextRevision = this.session.contextUsageRevision ?? 0;
     const revertSettings = commitSettings(this.session, wanted, this.emit, reuseCheck.mode);
     let reusable = null;
     let queryReused = false;
     if (reuseCheck.ok) {
       reusable = this.reusableQuery;
       queryReused = true;
+      if ((this.session.contextUsageRevision ?? 0) !== contextRevision) void reusable.refreshContextUsage();
     } else {
       announceLostBackgroundWork(this.emit, this.session, this.reusableQuery, reuseCheck.reason);
       await this.#cancelSuggestionTail();

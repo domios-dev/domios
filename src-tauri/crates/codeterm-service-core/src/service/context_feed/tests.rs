@@ -57,6 +57,15 @@ fn runtime_zero_window_preserves_capacity_only_until_the_model_changes() {
     assert_eq!(current().used_tokens, 200);
     assert_eq!(current().window_tokens, 1_000_000);
     assert_eq!(current().compaction_threshold_tokens, Some(650_000));
+    let mut disabled = usage(210, 0);
+    disabled.compaction_threshold_tokens = Some(0);
+    assert!(apply(disabled));
+    assert_eq!(current().compaction_threshold_tokens, Some(0));
+    assert!(apply(usage(220, 0)));
+    assert_eq!(current().window_tokens, 1_000_000);
+    assert_eq!(current().compaction_threshold_tokens, Some(0));
+    assert!(apply(usage(230, 1_000_000)));
+    assert_eq!(current().compaction_threshold_tokens, Some(0));
     fixture.service.record_runtime_controls(
         "fixture",
         &context,

@@ -88,7 +88,7 @@ async function runCompactionProbe(getContextUsage: (() => Promise<unknown>) | nu
             if (probe) return;
             for await (const user of prompt) {
               const session_id = user.session_id;
-              yield { type: "system", subtype: "init", session_id };
+              yield { type: "system", subtype: "init", session_id, model: "claude-opus-5-5" };
               yield { type: "user", session_id, uuid: user.uuid, message: user.message };
               yield {
                 type: "assistant",
@@ -159,7 +159,7 @@ const disabled = await runCompactionProbe(async () => ({
   isAutoCompactEnabled: false,
 }));
 assert.equal(disabled.session?.lastAutoCompactWindow, null);
-assert.equal(disabled.contextUpdates.at(-1)?.compaction_threshold_tokens, undefined);
+assert.equal(disabled.contextUpdates.at(-1)?.compaction_threshold_tokens, 0);
 
 const unsupported = await runCompactionProbe(null);
 assert.equal(unsupported.session?.lastAutoCompactWindow, null);
@@ -190,7 +190,7 @@ const lateManager = new ClaudeSdkSessionManager({
           if (probe) return;
           for await (const user of prompt) {
             const session_id = user.session_id;
-            yield { type: "system", subtype: "init", session_id };
+            yield { type: "system", subtype: "init", session_id, model: "claude-opus-5-5" };
             yield { type: "user", session_id, uuid: user.uuid, message: user.message };
             yield {
               type: "result",

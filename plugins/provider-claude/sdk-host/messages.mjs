@@ -308,7 +308,7 @@ export function compactionThresholdFromWindow(autoCompactWindow, windowTokens) {
 export function extractAutoCompactInfo(contextUsage) {
   if (!contextUsage || typeof contextUsage !== "object") return null;
   if (contextUsage.isAutoCompactEnabled === false) {
-    return { enabled: false, autoCompactWindow: null, compactionThreshold: null };
+    return { enabled: false, autoCompactWindow: null, compactionThreshold: 0 };
   }
   const threshold = typeof contextUsage.autoCompactThreshold === "number"
     && Number.isFinite(contextUsage.autoCompactThreshold) && contextUsage.autoCompactThreshold > 0
@@ -331,6 +331,7 @@ export function extractAutoCompactInfo(contextUsage) {
 
 export function resolveSessionCompactionThreshold(session, windowTokens) {
   if (!session) return undefined;
+  if (session.lastCompactionThreshold === 0) return 0;
   if (typeof session.lastCompactionThreshold === "number"
     && Number.isFinite(session.lastCompactionThreshold)
     && session.lastCompactionThreshold > 0) {
