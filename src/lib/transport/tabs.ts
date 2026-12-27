@@ -53,7 +53,9 @@ export async function relayToPeer(
             timeoutMs: REST_READ_TIMEOUT_MS,
             ...(opts?.signal ? { signal: opts.signal } : {}),
         })
-        : await client.json<RelayResponse>("POST", "/api/mesh/relay-to", request, opts?.signal ? { signal: opts.signal } : undefined);
+        : opts?.signal
+            ? await client.json<RelayResponse>("POST", "/api/mesh/relay-to", request, { signal: opts.signal })
+            : await client.json<RelayResponse>("POST", "/api/mesh/relay-to", request);
     if (!response.ok) throw Object.assign(new Error(response.error ?? `${peer} did not answer ${method} ${path}`), { cause: response.data });
     if (response.peer?.instance_id !== peer) throw new Error("Relay answered for a different installation");
     return response.data;
