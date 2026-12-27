@@ -116,6 +116,10 @@ async function main() {
 
     await act(async () => { renderWith(); });
     await act(async () => { await Promise.resolve(); });
+    const rowToggle = host.querySelector<HTMLElement>('[data-testid="chat-inbound-message"] summary[aria-expanded="false"]');
+    assert(rowToggle, "received message begins closed");
+    assert(!host.querySelector('[data-testid="inbound-show-tab"]'), "Open tab waits for message expansion");
+    await act(async () => rowToggle.click());
     const button = host.querySelector<HTMLButtonElement>('button[data-testid="inbound-show-tab"]');
     assert(button, "origin 'Show Tab' action button present");
     assert(host.textContent?.includes("Claude Haiku 5.5"), "routed sender model uses the catalogue display name");

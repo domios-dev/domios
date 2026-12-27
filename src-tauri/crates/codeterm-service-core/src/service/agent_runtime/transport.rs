@@ -18,6 +18,17 @@ const REJECTED_BEFORE_WRITE: &str = "runtime_rejected_before_write";
 #[cfg(test)]
 pub(in crate::service::agent_runtime) struct TestSerializedInputLimit(pub usize);
 
+pub(super) fn serialized_input_fits(svc: &ServiceContext, input: &TurnInput) -> bool {
+    let input_limit = MAX_RUNTIME_VALUE_BYTES;
+    #[cfg(test)]
+    let input_limit = svc
+        .try_ext::<TestSerializedInputLimit>()
+        .map_or(input_limit, |limit| limit.0);
+    #[cfg(not(test))]
+    let _ = svc;
+    serde_json::to_vec(input).is_ok_and(|value| value.len() <= input_limit)
+}
+
 /// The provider failed the turn before any frame reached the runtime, so holding the send would only repeat it.
 pub(crate) fn rejected_before_write(error: &DeliveryError) -> bool {
     matches!(
@@ -368,12 +379,7 @@ pub(crate) async fn submit_loaded(
             RuntimeFailure::Refused("Runtime outstanding claim limit".into()),
         ));
     }
-    let input_limit = MAX_RUNTIME_VALUE_BYTES;
-    #[cfg(test)]
-    let input_limit = svc
-        .try_ext::<TestSerializedInputLimit>()
-        .map_or(input_limit, |limit| limit.0);
-    if serde_json::to_vec(&input).map_or(true, |value| value.len() > input_limit) {
+    if !serialized_input_fits(svc, &input) {
         return Err(DeliveryError::TabBusyRefused {
             tab: tab.into(),
             detail: format!(

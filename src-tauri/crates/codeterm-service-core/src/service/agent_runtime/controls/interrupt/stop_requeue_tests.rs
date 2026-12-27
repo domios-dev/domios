@@ -766,11 +766,8 @@ fn second_stop_and_pre_stop_dismissal_prevent_requeue_loop() {
     );
 }
 
-/// Rule 5 (Elgar Decision 1): A non-person envelope (agent/report/cron) withdrawn by Stop returns
-/// to Queued under held_after_stop so Stop never starts a turn for it; it goes out with/after the
-/// person's next message, and a second Stop returns it to the hold rather than failing it.
 #[test]
-fn withdrawn_agent_envelope_is_held_until_next_person_message_and_reheld_on_second_stop() {
+fn held_report_precedes_fresh_owner_input_and_a_second_stop_holds_only_proven_unread_input() {
     let (fixture, tab, peer, _cleanup) =
         engine::test_support::runtime_fixture_turn_scoped(QUEUED_MID_TURN_SOURCE);
     fixture.service.bind_user_send_owner();
@@ -787,6 +784,7 @@ fn withdrawn_agent_envelope_is_held_until_next_person_message_and_reheld_on_seco
     let (env_id_tx, env_id_rx) = tokio::sync::oneshot::channel::<String>();
     let (env_joined_tx, env_joined_rx) = tokio::sync::oneshot::channel::<()>();
     let (p2_working_tx, p2_working_rx) = tokio::sync::oneshot::channel::<()>();
+    let (env2_id_tx, env2_id_rx) = tokio::sync::oneshot::channel::<String>();
     let (p2_and_env_tx, p2_and_env_rx) = tokio::sync::oneshot::channel::<()>();
     let server_svc = fixture.service.clone();
     let server_session = session.clone();
@@ -833,26 +831,27 @@ fn withdrawn_agent_envelope_is_held_until_next_person_message_and_reheld_on_seco
             .await
             .unwrap();
 
-        // Next submit must be the person's next message (p2), NOT env1 alone.
+        // The resumed prompt carries the report before the person's message.
         let req_p2 = read_json_5s(&mut peer, "p2 person next submit").await;
-        assert_eq!(req_p2["params"]["text"], "person next");
+        let text = req_p2["params"]["text"].as_str().unwrap();
+        assert!(text.find("worker report").unwrap() < text.find("person next").unwrap());
         assert_eq!(req_p2["params"]["joined"], false);
         let p2_id = req_p2["params"]["sendId"].as_str().unwrap().to_owned();
         publish_working(&server_svc, &server_session, epoch, &server_thread, &p2_id).await;
         p2_working_tx.send(()).unwrap();
 
-        // Now env1 is released and joins p2's turn!
-        let req_env2 = read_json_5s(&mut peer, "env1 released mid-turn submit").await;
-        assert_eq!(req_env2["params"]["sendId"], env_id);
+        let env2_id = wait_5s("admitted env2 id", env2_id_rx).await.unwrap();
+        let req_env2 = read_json_5s(&mut peer, "env2 mid-turn submit").await;
+        assert_eq!(req_env2["params"]["sendId"], env2_id);
         assert_eq!(req_env2["params"]["joined"], true);
-        let reply_env2 = json!({"id": req_env2["id"], "result": {"queued": true}});
+        let reply_env2 = json!({"id":req_env2["id"],"result":{"queued":true}});
         peer.get_mut()
             .write_all(format!("{reply_env2}\n").as_bytes())
             .await
             .unwrap();
         p2_and_env_tx.send(()).unwrap();
 
-        // Stop #2 withdraws env1 again -> must return to hold, NEVER Failed!
+        // Only the new, individually queued report has proof of unread withdrawal.
         let cancel2 = read_json_5s(&mut peer, "fixture/cancel #2").await;
         assert_eq!(cancel2["method"], "fixture/cancel");
         super::super::super::subscriber::publish_events(
@@ -861,7 +860,7 @@ fn withdrawn_agent_envelope_is_held_until_next_person_message_and_reheld_on_seco
             epoch,
             vec![AgentRuntimeEvent::SendWithdrawn {
                 thread_id: server_thread.clone(),
-                send_id: env_id.clone(),
+                send_id: env2_id.clone(),
                 turn_id: p2_id.clone(),
             }],
             3,
@@ -918,10 +917,18 @@ fn withdrawn_agent_envelope_is_held_until_next_person_message_and_reheld_on_seco
         Some("stopped_by_person")
     );
 
-    // Person sends a new message -> releases env1 right after p2!
+    // The person's new message resumes with the held report in the same input.
     let _p2 = admit_send(&fixture.service, &tab, 3, "r5-p2", "person next");
     fixture.service.wake_user_owner_on_state_change(&tab);
     crate::async_runtime::block_on(wait_5s("p2 Working", p2_working_rx)).unwrap();
+    let env2 = admit_send(
+        &fixture.service,
+        &tab,
+        4,
+        "runtime-envelope:worker-report-2",
+        "<domios from=\"tab\" label=\"Worker\">opaque new report</domios>",
+    );
+    env2_id_tx.send(env2.send_id.clone()).unwrap();
     fixture.service.wake_user_owner_on_state_change(&tab);
     crate::async_runtime::block_on(wait_5s("env1 joined p2 turn", p2_and_env_rx)).unwrap();
     crate::async_runtime::block_on(wait_5s("session.gate after env1 rejoin", async {
@@ -936,20 +943,29 @@ fn withdrawn_agent_envelope_is_held_until_next_person_message_and_reheld_on_seco
     assert_eq!(stop2["stopped"], json!(true));
     let _peer = crate::async_runtime::block_on(wait_5s("server completion", server)).unwrap();
 
-    // After Stop #2, env1 returned to held_after_stop and did NOT become Failed.
+    // The digest was written; only the separately withdrawn report returns to the queue.
     let queued_after = store.queued(&tab).unwrap();
     assert_eq!(queued_after.len(), 1);
-    assert_eq!(queued_after[0].send_id, env1.send_id);
+    assert_eq!(queued_after[0].send_id, env2.send_id);
     assert!(queued_after[0].held_after_stop);
     let env_status2 = fixture
         .service
         .chat_send_ledger
-        .status(&env1.send_id)
+        .status(&env2.send_id)
         .unwrap();
     assert_eq!(env_status2.state, ChatSendState::Pending);
     assert_eq!(
         env_status2.pending_reason.as_deref(),
         Some("stopped_by_person")
+    );
+    assert_eq!(
+        fixture
+            .service
+            .chat_send_ledger
+            .status(&env1.send_id)
+            .unwrap()
+            .state,
+        ChatSendState::Unknown
     );
 }
 
