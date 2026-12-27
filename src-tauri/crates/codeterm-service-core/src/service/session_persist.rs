@@ -277,11 +277,15 @@ pub fn start_worker(svc: &super::ServiceContext) -> Result<(), String> {
 }
 
 pub fn stop_worker(svc: &super::ServiceContext) -> Result<(), String> {
+    stop_worker_bounded(svc, PERSISTENCE_DEADLINE)
+}
+
+pub fn stop_worker_bounded(svc: &super::ServiceContext, timeout: Duration) -> Result<(), String> {
     let worker = ensure_worker(svc)?;
     let (response, completion) = mpsc::channel();
     worker.configure(WorkerMessage::Stop(response))?;
     completion
-        .recv_timeout(PERSISTENCE_DEADLINE)
+        .recv_timeout(timeout)
         .map_err(|error| format!("desk persistence worker shutdown was not confirmed: {error}"))
 }
 

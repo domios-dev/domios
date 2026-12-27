@@ -4,11 +4,79 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// Protocol 2 Shutdown replies attest successful required cleanup before process exit.
+/// Protocol 2 Shutdown replies attest bounded server cleanup before process exit.
 pub const BOOTSTRAP_PROTOCOL: u32 = 2;
 pub const API_VERSION: u32 = 4;
 pub const SERVER_COMPONENT_SCHEMA: u32 = 2;
 pub const CLI_RESOURCE_HINT_FILE: &str = "cli-resources.json";
+
+/// Derived shutdown deadlines shared across server cleanup, attach helper, and native client.
+/// Computing each outer deadline from the inner bounds prevents raising one layer alone.
+pub mod shutdown_deadlines {
+    use std::time::Duration;
+
+    pub const SPAWN_GATE_WAIT: Duration = Duration::from_secs(4);
+    pub const SESSION_PERSIST_STOP: Duration = Duration::from_secs(6);
+    pub const AGENT_RUNTIME_SHUTDOWN: Duration = Duration::from_secs(15);
+    pub const PROCESS_TREE_TERMINATE: Duration = Duration::from_secs(6);
+    pub const PTY_REAP_TOTAL: Duration = Duration::from_secs(6);
+    pub const SURFACES_WAIT: Duration = Duration::from_secs(5);
+    pub const STORAGE_SHUTDOWN: Duration = Duration::from_secs(8);
+    pub const MEM_CHECKPOINT: Duration = Duration::from_secs(5);
+    pub const SERVER_CLEANUP_MISC_BUDGET: Duration = Duration::from_secs(5);
+
+    const fn sum_durations(parts: &[Duration]) -> Duration {
+        let mut secs = 0u64;
+        let mut nanos = 0u64;
+        let mut i = 0;
+        while i < parts.len() {
+            secs += parts[i].as_secs();
+            nanos += parts[i].subsec_nanos() as u64;
+            i += 1;
+        }
+        Duration::new(secs + nanos / 1_000_000_000, (nanos % 1_000_000_000) as u32)
+    }
+
+    /// Reserved durability tail inside `SERVER_CLEANUP_BOUND` so earlier waits cannot starve flush/WAL.
+    pub const SERVER_DURABILITY_TAIL: Duration = sum_durations(&[STORAGE_SHUTDOWN, MEM_CHECKPOINT]);
+
+    /// Upper limit for the server's entire `shutdown()` cleanup before replying.
+    pub const SERVER_CLEANUP_BOUND: Duration = sum_durations(&[
+        SPAWN_GATE_WAIT,
+        SESSION_PERSIST_STOP,
+        AGENT_RUNTIME_SHUTDOWN,
+        PROCESS_TREE_TERMINATE,
+        PTY_REAP_TOTAL,
+        SURFACES_WAIT,
+        STORAGE_SHUTDOWN,
+        MEM_CHECKPOINT,
+        SERVER_CLEANUP_MISC_BUDGET,
+    ]);
+
+    /// Margin for writing and reading the shutdown `AttachReply` frame on the local channel.
+    pub const HELPER_REPLY_MARGIN: Duration = Duration::from_secs(15);
+
+    /// Helper (`domios-server attach` with `BootstrapOperation::Shutdown`) deadline.
+    pub const HELPER_SHUTDOWN_DEADLINE: Duration =
+        sum_durations(&[SERVER_CLEANUP_BOUND, HELPER_REPLY_MARGIN]);
+
+    /// Server post-reply Tokio runtime drain limit before process exit.
+    pub const SERVER_POST_REPLY_RUNTIME_DRAIN: Duration = Duration::from_secs(6);
+
+    /// Client pre-dispatch server artifact verification cap.
+    pub const CLIENT_ARTIFACT_VERIFY_BOUND: Duration = Duration::from_secs(10);
+
+    /// Client margin for helper process overhead and OS server-exit observation (`wait_exit`).
+    pub const CLIENT_EXIT_MARGIN: Duration = Duration::from_secs(15);
+
+    /// Native client deadline for `request_exact_server_shutdown`.
+    pub const CLIENT_SHUTDOWN_DEADLINE: Duration = sum_durations(&[
+        CLIENT_ARTIFACT_VERIFY_BOUND,
+        HELPER_SHUTDOWN_DEADLINE,
+        SERVER_POST_REPLY_RUNTIME_DRAIN,
+        CLIENT_EXIT_MARGIN,
+    ]);
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

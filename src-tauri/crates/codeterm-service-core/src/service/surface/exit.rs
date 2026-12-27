@@ -28,7 +28,12 @@ pub fn begin_surface_shutdown(svc: &ServiceState) -> SurfaceShutdown {
 impl SurfaceShutdown {
     /// Bounded: shutdown never waits on a browser past `EXIT_LIMIT`.
     pub fn wait(self) {
-        match self.0.recv_timeout(EXIT_LIMIT + EXIT_WAIT_SLACK) {
+        self.wait_bounded(EXIT_LIMIT + EXIT_WAIT_SLACK);
+    }
+
+    pub fn wait_bounded(self, timeout: Duration) {
+        let cap = timeout.min(EXIT_LIMIT + EXIT_WAIT_SLACK);
+        match self.0.recv_timeout(cap) {
             Ok(report) => log::info!(
                 "[shutdown] browser surfaces closed: {} graceful, {} killed",
                 report.graceful,

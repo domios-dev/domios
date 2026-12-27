@@ -457,7 +457,9 @@ pub fn run(
                     result
                 },
             );
-            runtime.shutdown_timeout(std::time::Duration::from_secs(6));
+            runtime.shutdown_timeout(
+                codeterm_types::server_bootstrap::shutdown_deadlines::SERVER_POST_REPLY_RUNTIME_DRAIN,
+            );
             return result;
         }
     };
@@ -480,7 +482,9 @@ pub fn run(
             log::debug!("[exact-quit] HTTP response drain failed: {error}");
         }
     }
-    runtime.shutdown_timeout(std::time::Duration::from_secs(6));
+    runtime.shutdown_timeout(
+        codeterm_types::server_bootstrap::shutdown_deadlines::SERVER_POST_REPLY_RUNTIME_DRAIN,
+    );
     drop(process);
     let _ = owner;
     result
@@ -595,6 +599,7 @@ async fn shutdown_signal() -> io::Result<()> {
 
 fn shutdown(running: &crate::ComposedService) -> io::Result<()> {
     use codeterm_service_core::{crash, service::session_persist, startup};
+    use codeterm_types::server_bootstrap::shutdown_deadlines;
     crash::shutdown::mark_shutting_down_for(crash::shutdown::ShutdownReason::Signal);
     codeterm_service_core::service::restore_admission::notify_changed();
     let spawn_gate = running.states.pty.lock().spawn_gate();
@@ -603,7 +608,7 @@ fn shutdown(running: &crate::ComposedService) -> io::Result<()> {
         codeterm_service_core::service::surface::begin_surface_shutdown(&running.service);
     let mut errors = Vec::new();
     if let Err(error) =
-        spawn_gate.wait_for_idle(std::time::Instant::now() + std::time::Duration::from_secs(6))
+        spawn_gate.wait_for_idle(std::time::Instant::now() + shutdown_deadlines::SPAWN_GATE_WAIT)
     {
         errors.push(error);
     }
@@ -613,11 +618,17 @@ fn shutdown(running: &crate::ComposedService) -> io::Result<()> {
         Ok(outcome) => errors.push(format!("Shutdown snapshot refused: {outcome:?}")),
         Err(error) => errors.push(error),
     }
-    if let Err(error) = session_persist::stop_worker(&running.service) {
+    if let Err(error) = session_persist::stop_worker_bounded(
+        &running.service,
+        shutdown_deadlines::SESSION_PERSIST_STOP,
+    ) {
         errors.push(error);
     }
     if let Err(error) =
-        codeterm_service_core::service::agent_runtime::engine::shutdown_blocking(&running.service)
+        codeterm_service_core::service::agent_runtime::engine::shutdown_blocking_bounded(
+            &running.service,
+            shutdown_deadlines::AGENT_RUNTIME_SHUTDOWN,
+        )
     {
         errors.push(format!("Agent runtime shutdown failed: {error}"));
     }
@@ -627,7 +638,7 @@ fn shutdown(running: &crate::ComposedService) -> io::Result<()> {
     let reapers = running.states.pty.lock().begin_shutdown();
     #[cfg(windows)]
     if let Err(error) = owned_tree.and_then(|tree| {
-        tree.terminate_remaining(std::time::Duration::from_secs(6))
+        tree.terminate_remaining(shutdown_deadlines::PROCESS_TREE_TERMINATE)
             .map_err(|error| io::Error::other(format!("Owned process tree exit failed: {error}")))
     }) {
         errors.push(error.to_string());
@@ -635,14 +646,14 @@ fn shutdown(running: &crate::ComposedService) -> io::Result<()> {
     match reapers {
         Ok(reapers) => {
             for reaper in reapers {
-                if let Err(error) = reaper.wait_bounded(std::time::Duration::from_secs(6)) {
+                if let Err(error) = reaper.wait_bounded(shutdown_deadlines::PTY_REAP_TOTAL) {
                     errors.push(error.to_string());
                 }
             }
         }
         Err(error) => errors.push(error.to_string()),
     }
-    surfaces.wait();
+    surfaces.wait_bounded(shutdown_deadlines::SURFACES_WAIT);
     running.service.revoke_all_tab_credentials();
     let stopped_plugin_execs = codeterm_service_core::plugin::shutdown_plugin_execs();
     if stopped_plugin_execs > 0 {
@@ -654,7 +665,10 @@ fn shutdown(running: &crate::ComposedService) -> io::Result<()> {
             "[shutdown] stopped {stopped_git} plugin git child(ren) still writing the data dir"
         );
     }
-    if let Err(error) = startup::shutdown_bounded(&running.states.storage) {
+    if let Err(error) = startup::shutdown_bounded_with_timeout(
+        &running.states.storage,
+        shutdown_deadlines::STORAGE_SHUTDOWN,
+    ) {
         errors.push(error.to_string());
     }
     if let Err(error) = running.service.mem.checkpoint_and_close() {

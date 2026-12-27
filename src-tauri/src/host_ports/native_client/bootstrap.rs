@@ -11,9 +11,9 @@ use codeterm_process_identity::PinnedProcess;
 use codeterm_types::{
     native_host::MAX_NATIVE_HOST_FRAME_BYTES,
     server_bootstrap::{
-        AttachReply, AttachRequest, BootstrapOperation, LaunchOptions, ProcessProvenance,
-        ServerComponentManifest, ServerExpectation, ServerIdentity, ServerReady, API_VERSION,
-        BOOTSTRAP_PROTOCOL, SERVER_COMPONENT_SCHEMA,
+        shutdown_deadlines, AttachReply, AttachRequest, BootstrapOperation, LaunchOptions,
+        ProcessProvenance, ServerComponentManifest, ServerExpectation, ServerIdentity, ServerReady,
+        API_VERSION, BOOTSTRAP_PROTOCOL, SERVER_COMPONENT_SCHEMA,
     },
 };
 use serde::Serialize;
@@ -143,7 +143,6 @@ fn helper_diagnostic(stage: ClientStartupStage, error: &HelperFailure) {
     record_startup(stage, status, None, code, false);
 }
 
-pub(super) const BOOTSTRAP_DEADLINE: Duration = Duration::from_secs(30);
 /// Longer than the server's own silence limits, so the helper states its cause first.
 const BOOTSTRAP_IDLE_BOUND: Duration = Duration::from_secs(45);
 const HELPER_REAP_BOUND: Duration = Duration::from_secs(2);
@@ -985,14 +984,17 @@ impl super::NativeHostClient {
             );
         }
 
-        let deadline = TokioInstant::now() + BOOTSTRAP_DEADLINE;
+        let started = TokioInstant::now();
+        let deadline = started + shutdown_deadlines::CLIENT_SHUTDOWN_DEADLINE;
+        let verify_deadline =
+            (started + shutdown_deadlines::CLIENT_ARTIFACT_VERIFY_BOUND).min(deadline);
         if let Err(reason) = verify_shutdown_artifact_until(
             self.manifest.clone(),
             expected.clone(),
             self.resource_root.clone(),
             self.server_executable.clone(),
             self.server_process.clone(),
-            deadline,
+            verify_deadline,
         )
         .await
         {

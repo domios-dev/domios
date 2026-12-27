@@ -148,6 +148,13 @@ fn stop_blocking_with(
 }
 
 pub fn shutdown_blocking(svc: &ServiceContext) -> Result<(), String> {
+    shutdown_blocking_bounded(
+        svc,
+        codeterm_types::server_bootstrap::shutdown_deadlines::AGENT_RUNTIME_SHUTDOWN,
+    )
+}
+
+pub fn shutdown_blocking_bounded(svc: &ServiceContext, timeout: Duration) -> Result<(), String> {
     let sessions: Vec<_> = SESSIONS
         .lock()
         .iter()
@@ -176,7 +183,7 @@ pub fn shutdown_blocking(svc: &ServiceContext) -> Result<(), String> {
                 stops.spawn(async move { stop_session(&svc, &tab, session).await });
             }
             let mut errors = Vec::new();
-            let result = tokio::time::timeout(Duration::from_secs(30), async {
+            let result = tokio::time::timeout(timeout, async {
                 while let Some(result) = stops.join_next().await {
                     match result {
                         Ok(Ok(())) => {}

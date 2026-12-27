@@ -5,6 +5,7 @@ use super::{
         ServerReady, FAILURE_DEADLINE,
     },
 };
+use codeterm_types::server_bootstrap::shutdown_deadlines;
 use interprocess::local_socket::{
     tokio::{prelude::*, Listener, Stream},
     GenericNamespaced, ListenerOptions,
@@ -111,11 +112,12 @@ impl ShutdownCompletion {
         after_successful_cleanup(cleanup, || async move {
             self.peer.ensure_alive()?;
             let mut stream = self.stream;
-            tokio::time::timeout(FAILURE_DEADLINE, write_frame(&mut stream, &self.reply))
-                .await
-                .map_err(|_| {
-                    io::Error::new(io::ErrorKind::TimedOut, "Shutdown completion deadline")
-                })?
+            tokio::time::timeout(
+                shutdown_deadlines::HELPER_REPLY_MARGIN,
+                write_frame(&mut stream, &self.reply),
+            )
+            .await
+            .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "Shutdown completion deadline"))?
         })
         .await
     }
@@ -208,11 +210,18 @@ async fn reply(
     Ok(None)
 }
 
+pub(crate) fn attach_deadline(operation: BootstrapOperation) -> std::time::Duration {
+    match operation {
+        BootstrapOperation::Shutdown => shutdown_deadlines::HELPER_SHUTDOWN_DEADLINE,
+        BootstrapOperation::Inspect => FAILURE_DEADLINE,
+    }
+}
+
 pub async fn attach(
     request: &AttachRequest,
     executable: &Path,
 ) -> io::Result<(AttachReply, PinnedProcess)> {
-    tokio::time::timeout(FAILURE_DEADLINE, async {
+    tokio::time::timeout(attach_deadline(request.operation), async {
         let address = address(&request.identity)?;
         let mut stream = Stream::connect(address.to_ns_name::<GenericNamespaced>()?)
             .await

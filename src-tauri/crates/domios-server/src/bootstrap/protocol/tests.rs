@@ -246,3 +246,21 @@ fn process_split_contract_artifact_and_prod_selectors_cannot_cross_attach() {
     };
     assert!(options.validate(cfg!(debug_assertions)).is_err());
 }
+
+#[test]
+fn shutdown_attach_uses_derived_helper_deadline_strictly_above_server_cleanup_bound() {
+    use super::super::channel::attach_deadline;
+    use codeterm_types::server_bootstrap::shutdown_deadlines;
+
+    assert_eq!(
+        attach_deadline(BootstrapOperation::Inspect),
+        FAILURE_DEADLINE
+    );
+    assert_eq!(
+        attach_deadline(BootstrapOperation::Shutdown),
+        shutdown_deadlines::HELPER_SHUTDOWN_DEADLINE
+    );
+    assert!(
+        attach_deadline(BootstrapOperation::Shutdown) > shutdown_deadlines::SERVER_CLEANUP_BOUND
+    );
+}

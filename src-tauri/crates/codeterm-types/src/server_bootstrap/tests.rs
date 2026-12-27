@@ -280,3 +280,45 @@ fn server_bootstrap_debug_verification_instance_survives_wire_and_rejects_invali
     unknown["instance"]["socket_override"] = serde_json::json!("foreign.sock");
     assert!(serde_json::from_value::<LaunchOptions>(unknown).is_err());
 }
+
+#[test]
+fn shutdown_deadlines_enforce_strict_nesting_order() {
+    use super::shutdown_deadlines::*;
+    use std::time::Duration;
+
+    for component in [
+        SPAWN_GATE_WAIT,
+        SESSION_PERSIST_STOP,
+        AGENT_RUNTIME_SHUTDOWN,
+        PROCESS_TREE_TERMINATE,
+        PTY_REAP_TOTAL,
+        SURFACES_WAIT,
+        STORAGE_SHUTDOWN,
+        MEM_CHECKPOINT,
+        SERVER_CLEANUP_MISC_BUDGET,
+        HELPER_REPLY_MARGIN,
+        SERVER_POST_REPLY_RUNTIME_DRAIN,
+        CLIENT_ARTIFACT_VERIFY_BOUND,
+        CLIENT_EXIT_MARGIN,
+    ] {
+        assert!(component > Duration::ZERO);
+    }
+
+    let step_sum = SPAWN_GATE_WAIT
+        + SESSION_PERSIST_STOP
+        + AGENT_RUNTIME_SHUTDOWN
+        + PROCESS_TREE_TERMINATE
+        + PTY_REAP_TOTAL
+        + SURFACES_WAIT
+        + STORAGE_SHUTDOWN
+        + MEM_CHECKPOINT;
+    assert!(SERVER_CLEANUP_BOUND >= step_sum);
+    assert!(SERVER_DURABILITY_TAIL < SERVER_CLEANUP_BOUND);
+    assert!(SERVER_CLEANUP_BOUND < HELPER_SHUTDOWN_DEADLINE);
+    assert!(HELPER_SHUTDOWN_DEADLINE < CLIENT_SHUTDOWN_DEADLINE);
+    assert!(
+        CLIENT_ARTIFACT_VERIFY_BOUND + HELPER_SHUTDOWN_DEADLINE + SERVER_POST_REPLY_RUNTIME_DRAIN
+            < CLIENT_SHUTDOWN_DEADLINE
+    );
+    assert!(crate::app_quit::QUIT_FAILURE_DEADLINE >= CLIENT_SHUTDOWN_DEADLINE);
+}

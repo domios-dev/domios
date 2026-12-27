@@ -7,7 +7,8 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
-pub const QUIT_FAILURE_DEADLINE: Duration = Duration::from_secs(30);
+pub const QUIT_FAILURE_DEADLINE: Duration =
+    crate::server_bootstrap::shutdown_deadlines::CLIENT_SHUTDOWN_DEADLINE;
 pub const QUIT_RECEIPT_SCHEMA: u32 = 1;
 pub const MAX_QUIT_SNAPSHOT_BYTES: usize = 8 * 1024;
 
