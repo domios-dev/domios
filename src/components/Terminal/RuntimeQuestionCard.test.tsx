@@ -2,7 +2,8 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import type { AgentRuntimeQuestion } from "../../lib/agentRuntimeQuestions";
-import { ChatBlockHostProvider, ToolCallBubble } from "@codeterm/chat-ui";
+import { ToolCallBubble } from "../../../packages/chat-ui/src/ToolCallBubble";
+import { ChatBlockHostProvider } from "../../../packages/chat-ui/src/blocks/ChatBlockHost";
 import { useTranscriptBlockHost } from "./useTranscriptBlockHost";
 import { RuntimeQuestionCard } from "./RuntimeQuestionCard";
 

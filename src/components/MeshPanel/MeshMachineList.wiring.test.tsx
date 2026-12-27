@@ -710,9 +710,9 @@ describe("MeshMachineList wiring", () => {
     const peers = [makePeer(1, { instance_id: "duplicate-peer", name })];
     const state = snapshot({ registry: { observed_at: NOW, rows: [selfRow, remote, expired, signedOut] },
       pairs: [pair("duplicate-peer", name, { installation_id: remote.installation_id, online: true })] });
-    const canvas = accountCanvas({ view: myMachinesView({ account: "signed_in", snapshot: state, now: NOW }), peers,
-      loadFailed: false, listFailed: false, failures: new Map() });
-    const account: CanvasAccount = { selfName: name, canvas, busy: null, signingIn: false, now: NOW * 1000,
+    const view = myMachinesView({ account: "signed_in", snapshot: state, now: NOW });
+    const canvas = accountCanvas({ view, peers, loadFailed: false, listFailed: false, failures: new Map() });
+    const account: CanvasAccount = { selfName: name, selfSameNameOthers: view.kind === "account" ? view.selfSameNameOthers : undefined, canvas, busy: null, signingIn: false, now: NOW * 1000,
       onRenameSelf: vi.fn(async () => true), onSignIn: vi.fn(), onRetry: vi.fn(),
       actions: { onPlans: vi.fn(), onDismiss: vi.fn(), onRename: vi.fn(async () => true), onRemove: vi.fn(async () => true) } };
     await act(async () => root.render(<MeshCanvas thisMachine={{ name, ip: "192.168.1.2" }} peers={peers}
