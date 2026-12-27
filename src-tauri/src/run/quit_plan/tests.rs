@@ -143,7 +143,10 @@ fn failed_request_to_a_reachable_server_offers_closing_the_window_only() {
         ExactServerShutdownRefusal::VerificationDeadline,
         ExactServerShutdownRefusal::VerificationInterrupted,
         ExactServerShutdownRefusal::HelperDeadlineBeforeDispatch,
-        ExactServerShutdownRefusal::HelperUnavailable,
+        ExactServerShutdownRefusal::HelperUnavailable {
+            exit_code: None,
+            detail: None,
+        },
     ] {
         let outcome = classify_shutdown(&ExactServerShutdownResult::RefusedBeforeDispatch(refusal));
         assert_eq!(outcome, ShutdownOutcome::RefusedBeforeDispatch);

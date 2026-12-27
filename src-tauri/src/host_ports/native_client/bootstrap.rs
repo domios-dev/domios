@@ -966,6 +966,7 @@ impl super::NativeHostClient {
         expected: ServerReady,
         api: &super::super::ServerApiAttachmentSlot,
         slot: &NativeHostClientSlot,
+        deadline_budget: Duration,
     ) -> ExactServerShutdownResult {
         if !supports_shutdown_completion_protocol(expected.protocol) {
             return ExactServerShutdownResult::RefusedBeforeDispatch(
@@ -985,7 +986,7 @@ impl super::NativeHostClient {
         }
 
         let started = TokioInstant::now();
-        let deadline = started + shutdown_deadlines::CLIENT_SHUTDOWN_DEADLINE;
+        let deadline = started + deadline_budget;
         let verify_deadline =
             (started + shutdown_deadlines::CLIENT_ARTIFACT_VERIFY_BOUND).min(deadline);
         if let Err(reason) = verify_shutdown_artifact_until(
@@ -1061,7 +1062,7 @@ impl super::NativeHostClient {
             Err(error) if !error.request_forwarded() => {
                 helper_diagnostic(ClientStartupStage::Attach, &error);
                 return ExactServerShutdownResult::RefusedBeforeDispatch(
-                    ExactServerShutdownRefusal::HelperUnavailable,
+                    refusal_from_helper_failure(&error),
                 );
             }
             Err(error) => {
@@ -1132,6 +1133,23 @@ impl super::NativeHostClient {
                 },
             ),
         }
+    }
+}
+
+pub(in crate::host_ports) fn refusal_from_helper_failure(
+    error: &HelperFailure,
+) -> ExactServerShutdownRefusal {
+    match error {
+        HelperFailure::PreDispatch(reason) => reason.clone(),
+        HelperFailure::Deadline { .. } => ExactServerShutdownRefusal::HelperDeadlineBeforeDispatch,
+        HelperFailure::Exit { code, detail, .. } => ExactServerShutdownRefusal::HelperUnavailable {
+            exit_code: *code,
+            detail: detail.clone(),
+        },
+        HelperFailure::Io { message, .. } => ExactServerShutdownRefusal::HelperUnavailable {
+            exit_code: None,
+            detail: Some(message.clone()),
+        },
     }
 }
 

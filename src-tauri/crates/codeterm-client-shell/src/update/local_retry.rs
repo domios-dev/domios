@@ -74,10 +74,26 @@ async fn admit_then_launch(
     let server = stop.install_identity()?;
     let holders = super::install_holders::preflight(server, stop, None).await?;
     state.lock().set_phase(UpdatePhase::Applying);
-    let _ = super::apply::stop_pair_server(stop, stopped, holders).await?;
+    let leftovers = super::apply::stop_pair_server(stop, stopped, holders).await?;
+    if !leftovers.is_empty() {
+        log::warn!(
+            "[updater] retry server stop reported cleanup leftovers: {}",
+            leftovers.join("; ")
+        );
+    }
     tokio::task::spawn_blocking(move || launch(&cli, &installer))
         .await
         .map_err(|error| format!("install retry task failed: {error}"))?
+        .map_err(|error| {
+            if leftovers.is_empty() {
+                error
+            } else {
+                format!(
+                    "{error} (server cleanup leftovers: {})",
+                    leftovers.join("; ")
+                )
+            }
+        })
 }
 
 /// The relaunched app reads this; otherwise a failed retry would come back silently.

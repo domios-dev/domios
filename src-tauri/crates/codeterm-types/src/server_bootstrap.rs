@@ -74,6 +74,9 @@ pub mod shutdown_deadlines {
     /// Client margin for helper process overhead and OS server-exit observation (`wait_exit`).
     pub const CLIENT_EXIT_MARGIN: Duration = Duration::from_secs(15);
 
+    /// Human-initiated Quit keeps the 30 s bound so the window does not appear frozen.
+    pub const INTERACTIVE_QUIT_DEADLINE: Duration = Duration::from_secs(30);
+
     /// Native client deadline for an update's `request_exact_server_shutdown`.
     pub const CLIENT_SHUTDOWN_DEADLINE: Duration = sum_durations(&[
         CLIENT_ARTIFACT_VERIFY_BOUND,

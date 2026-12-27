@@ -11,7 +11,7 @@ pub(crate) enum ExactServerShutdownResult {
     UncertainAfterDispatch(ExactServerShutdownUncertainty),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ExactServerShutdownRefusal {
     ApiAttachmentUnavailable,
     NativeHostUnavailable,
@@ -23,7 +23,29 @@ pub(crate) enum ExactServerShutdownRefusal {
     VerificationDeadline,
     VerificationInterrupted,
     HelperDeadlineBeforeDispatch,
-    HelperUnavailable,
+    HelperUnavailable {
+        exit_code: Option<i32>,
+        detail: Option<String>,
+    },
+}
+
+impl std::fmt::Display for ExactServerShutdownRefusal {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::HelperUnavailable { exit_code, detail } => {
+                formatter.write_str("HelperUnavailable")?;
+                match (exit_code, detail.as_deref()) {
+                    (Some(code), Some(detail)) => {
+                        write!(formatter, " (exit_code={code}: {detail})")
+                    }
+                    (Some(code), None) => write!(formatter, " (exit_code={code})"),
+                    (None, Some(detail)) => write!(formatter, " ({detail})"),
+                    (None, None) => Ok(()),
+                }
+            }
+            other => write!(formatter, "{other:?}"),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

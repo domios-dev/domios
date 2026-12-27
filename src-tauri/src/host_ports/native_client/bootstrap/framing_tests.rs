@@ -150,4 +150,14 @@ fn shutdown_helper_failure_preserves_exit_code_and_server_error_detail() {
     );
     assert!(unobserved.contains("Exact process exit deadline"));
     assert!(unobserved.contains("PTY tab-9 reap timed out"));
+
+    let pre_dispatch = HelperFailure::Exit {
+        code: Some(127),
+        request_forwarded: false,
+        detail: Some("missing shared library".into()),
+    };
+    let refusal = refusal_from_helper_failure(&pre_dispatch).to_string();
+    assert!(refusal.contains("HelperUnavailable"));
+    assert!(refusal.contains("exit_code=127"));
+    assert!(refusal.contains("missing shared library"));
 }

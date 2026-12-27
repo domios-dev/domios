@@ -185,6 +185,7 @@ impl NativeHostClientSlot {
         &self,
         api: &super::ServerApiAttachmentSlot,
         expected: Option<&codeterm_types::app_quit::QuitSnapshot>,
+        deadline_budget: std::time::Duration,
     ) -> ExactServerShutdownResult {
         let Some(client) = self.0.read().clone() else {
             return ExactServerShutdownResult::RefusedBeforeDispatch(
@@ -203,7 +204,9 @@ impl NativeHostClientSlot {
                 ExactServerShutdownRefusal::ApiAttachmentUnavailable,
             );
         }
-        client.request_exact_server_shutdown(ready, api, self).await
+        client
+            .request_exact_server_shutdown(ready, api, self, deadline_budget)
+            .await
     }
 
     fn is_current(&self, client: &Arc<NativeHostClient>) -> bool {

@@ -207,7 +207,13 @@ impl ServerStop for AttachedServerStop {
         };
         let ticket = crash::exit::begin_client_exit(crash::exit::ClientExitReason::ExplicitQuit)
             .map_err(|_| refused("another quit is already in progress".into()))?;
-        let outcome = native.request_exact_server_shutdown(&api, None).await;
+        let outcome = native
+            .request_exact_server_shutdown(
+                &api,
+                None,
+                codeterm_types::server_bootstrap::shutdown_deadlines::CLIENT_SHUTDOWN_DEADLINE,
+            )
+            .await;
         match &outcome {
             ExactServerShutdownResult::Confirmed {
                 shutdown_leftovers, ..
@@ -238,7 +244,7 @@ fn map_shutdown_result(result: ExactServerShutdownResult) -> Result<Vec<String>,
         } => Ok(shutdown_leftovers),
         ExactServerShutdownResult::RefusedBeforeDispatch(reason) => Err(ServerStopError {
             dispatched: false,
-            reason: format!("server stop refused: {reason:?}"),
+            reason: format!("server stop refused: {reason}"),
         }),
         ExactServerShutdownResult::UncertainAfterDispatch(reason) => Err(ServerStopError {
             dispatched: true,
@@ -250,7 +256,9 @@ fn map_shutdown_result(result: ExactServerShutdownResult) -> Result<Vec<String>,
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::host_ports::native_client::ExactServerShutdownUncertainty;
+    use crate::host_ports::native_client::{
+        ExactServerShutdownRefusal, ExactServerShutdownUncertainty,
+    };
 
     #[test]
     fn shutdown_uncertainty_surfaces_exit_code_and_server_error_in_update_report() {
@@ -267,5 +275,17 @@ mod tests {
         assert!(error
             .reason
             .contains("domios-server refused: Bootstrap attach deadline"));
+
+        let refused = map_shutdown_result(ExactServerShutdownResult::RefusedBeforeDispatch(
+            ExactServerShutdownRefusal::HelperUnavailable {
+                exit_code: Some(2),
+                detail: Some("helper could not start".into()),
+            },
+        ))
+        .unwrap_err();
+        assert!(!refused.dispatched);
+        assert!(refused.reason.contains("HelperUnavailable"));
+        assert!(refused.reason.contains("exit_code=2"));
+        assert!(refused.reason.contains("helper could not start"));
     }
 }
