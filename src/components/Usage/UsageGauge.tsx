@@ -60,8 +60,8 @@ export function UsageGauge({
   return (
     <div className={`ct-usage-gauge ${variant} ${state}`}>
       <span className="label">{label}</span>
-      <span className="pct">{valueText ?? (pct == null ? "—" : `${Math.round(pct)}%`)}</span>
-      <div className="bar-wrap" data-projection-labels={projectionLabels || undefined}>
+      <span className="pct">{valueText ?? (pct == null ? t("No data") : `${Math.round(pct)}%`)}</span>
+      {pct != null && <div className="bar-wrap" data-projection-labels={projectionLabels || undefined}>
         <div className="bar">
           <div className="fill" style={{ width: `${width}%` }} />
         </div>
@@ -86,7 +86,7 @@ export function UsageGauge({
             />
           ));
         })()}
-      </div>
+      </div>}
       <span className="reset">{note ?? (resetsAt ? formatResetsAt(resetsAt, now) : "—")}</span>
     </div>
   );
