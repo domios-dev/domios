@@ -1,3 +1,8 @@
+import { Fragment } from "react";
+import { CommunicationRow, CommunicationGroupName } from "../codeterm/CommunicationRow";
+import { communicationNeedsAttention, communicationPreview } from "../codeterm/communicationPreview";
+import { toolCommandShape } from "../codeterm/commandShape";
+import { isSend, parseSend } from "../codeterm/templates";
 import { t, toolCallDisplaySummaryLine, type ToolEvent } from "@codeterm/chat-core";
 import { ChevronRight, CircleMinus } from "lucide-react";
 import { useId, useState } from "react";
@@ -62,6 +67,23 @@ export function ToolRunCard({ event, expanded, onToggle, renderAction }: {
       return next;
     });
   };
+
+  const correspondence = toolRun.members.map(member => {
+    const shape = toolCommandShape(member);
+    return shape.kind === "codeterm" && isSend(shape.invocation) ? parseSend(shape.invocation, member.result) : null;
+  });
+  if (correspondence.some(Boolean)) {
+    const body = toolRun.entries.map(entry => entry.kind === "action"
+      ? <Fragment key={entry.event.id}><div data-message-id={entry.event.message.id} data-source-message-id={entry.event.message.sourceMessageId}>{renderAction(entry.event, openMembers.has(memberKey(entry.event)), open => setMemberOpen(memberKey(entry.event), open))}</div></Fragment>
+      : <ThoughtLine key={entry.id} text={entry.text} />);
+    const quiet = correspondence.every((sent, index) => sent?.status?.ok && toolRun.members[index]!.status === "success"
+      && !communicationNeedsAttention({ id: toolRun.members[index]!.id, type: "user", content: sent.body }))
+      && toolRun.entries.every(entry => entry.kind === "action");
+    if (!quiet) return <>{body}</>;
+    return <CommunicationRow name={<CommunicationGroupName names={correspondence.map(sent => ({ label: sent!.recipientTitleResolved ? sent!.recipient : t("Agents"), tabRef: sent!.mesh ? undefined : sent!.recipientId }))} count={toolRun.members.length} />}
+      label={t("Agent exchange")} outgoing keepMounted expanded={expanded} onToggle={() => onToggle(!expanded)}
+      preview={communicationPreview(correspondence[correspondence.length - 1]!.body, t("Message"))}>{body}</CommunicationRow>;
+  }
 
   const count = toolRun.members.length;
   const visual = toolEventVisual(toolRun.members[0]);

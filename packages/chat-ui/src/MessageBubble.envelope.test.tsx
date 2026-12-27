@@ -61,8 +61,8 @@ for (const kind of ["tab"] as const) {
         const [entry] = enrichTimelineItems(messages.map(message => ({ kind: "message" as const, message })), new WeakMap());
         await act(async () => root.render(<MessageBubble key={state} message={entry.msg} origin={entry.origin} onOriginClick={() => { focused = true; }} />));
         const card = host.querySelector<HTMLElement>('[data-testid="chat-inbound-message"]');
-        expect(card?.textContent).toContain("Received from Weaver");
-        expect(card?.textContent).toContain("opaque-model");
+        expect(card?.querySelector("summary")?.textContent).toContain("Weaver");
+        expect(card?.querySelector("summary")?.textContent).not.toContain("opaque-model");
         expect(host.textContent).not.toContain("Reply details");
         expect(host.textContent).not.toContain("Open sender tab");
         expect(host.textContent).not.toContain(`${kind} · Weaver · opaque-model`);
@@ -71,11 +71,11 @@ for (const kind of ["tab"] as const) {
         expect(host.textContent).not.toContain("Opaque reply command");
         const opener = host.querySelector<HTMLButtonElement>('button[aria-label="Expand tool details"]');
         if (opener) await act(async () => opener.click());
-        const notice = host.querySelector<HTMLButtonElement>('button[aria-expanded="false"]');
+        const notice = host.querySelector<HTMLButtonElement>('summary[aria-expanded="false"]');
         if (!host.querySelector("strong") && notice) await act(async () => notice.click());
         expect(host.querySelector("strong")?.textContent).toBe("Opaque body");
         focused = false;
-        await act(async () => card?.querySelector<HTMLButtonElement>('button[title="Show Tab"]')?.click());
+        await act(async () => card?.querySelector<HTMLButtonElement>('button[title="Open tab"]')?.click());
         expect(focused).toBe(true);
       }
     } finally {
@@ -375,17 +375,18 @@ test("system-context inbound frames render as collapsed quiet rows that expand i
   const root = createRoot(host);
   try {
     await act(async () => root.render(<>{entries.map((entry) => <MessageBubble key={entry.msg.id} message={entry.msg} origin={entry.origin} />)}</>));
-    const rows = Array.from(host.querySelectorAll<HTMLElement>('[data-testid="chat-system-event"]'));
+    const rows = Array.from(host.querySelectorAll<HTMLElement>('[data-testid="chat-system-event"], [data-testid="chat-inbound-digest"]'));
     expect(rows).toHaveLength(2);
     expect(host.querySelector('[data-testid="user-bubble-row"]')).toBeNull();
     expect(host.querySelector(".ct-card")).toBeNull();
     expect(host.querySelector('button[aria-label^="Open full screen:"]')).toBeNull();
     expect(host.textContent).not.toContain("<domios");
 
-    const toggles = rows.map((row) => row.querySelector<HTMLButtonElement>("button[aria-expanded]")!);
-    expect(toggles.map((button) => button.textContent)).toEqual(["System · inbound-digest", "System · opaque-context"]);
+    const toggles = rows.map((row) => row.querySelector<HTMLButtonElement>("summary[aria-expanded], button[aria-expanded]")!);
+    expect(toggles[0].getAttribute("aria-label")).toBe("Agent exchange");
+    expect(toggles[1].textContent).toBe("System · opaque-context");
     expect(toggles.map((button) => button.getAttribute("aria-expanded"))).toEqual(["false", "false"]);
-    expect(host.textContent).not.toContain("Opaque held digest payload alpha");
+    expect(rows[0].querySelector('[role="region"]')?.textContent).not.toContain("Opaque held digest payload alpha");
     expect(host.textContent).not.toContain("Opaque system payload beta");
 
     await act(async () => toggles[0].click());
@@ -398,7 +399,7 @@ test("system-context inbound frames render as collapsed quiet rows that expand i
 
     await act(async () => toggles[0].click());
     expect(toggles[0].getAttribute("aria-expanded")).toBe("false");
-    expect(host.textContent).not.toContain("Opaque held digest payload alpha");
+    expect(rows[0].querySelector('[role="region"]')?.textContent).not.toContain("Opaque held digest payload alpha");
   } finally {
     await act(async () => root.unmount());
     host.remove();

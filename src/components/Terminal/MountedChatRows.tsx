@@ -143,6 +143,12 @@ export const MountedChatRows = memo(function MountedChatRows({
           <ChatTranscriptRow
             key={msg.id}
             entry={stopEntries.get(msg.id) ?? entry}
+            groupDeliveryBlocked={entry.communicationGroup?.some((member) => {
+              const send = deliverySendForRow(deliverySends, member.msg);
+              return Boolean(send && deliveryPresentation(send, Boolean(send.status && claimedSendIds.includes(send.status.send_id)), deliveryNowMs) !== "delivered");
+            })}
+            groupRevealedIds={entry.communicationGroup ? selected : undefined}
+            groupCursorId={entry.communicationGroup ? cursor : undefined}
             liveActivityLabel={msg.id === liveToolId ? liveActivityLabel : undefined}
             daySeparator={daySeparators.get(messageIndex)}
             originProps={originPropsById.get(msg.id)}

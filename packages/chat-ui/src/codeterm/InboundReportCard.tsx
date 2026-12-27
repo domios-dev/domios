@@ -4,7 +4,6 @@ import { MessageSquareText } from "lucide-react";
 import { InboundActivityCard } from "./InboundActivityCard";
 import type { OpenPlan, ResolvedChatPlanRef } from "./LinkedText";
 import { ReportTaskSummary } from "./ReportTaskSummary";
-import { decodeCliMessageText } from "./messageText";
 import { pickUiFontScaleValue } from "../uiFontScale";
 import { CoordinationReportCard } from "./CoordinationReportCard";
 import { parseCoordinationReport } from "./coordinationReport";
@@ -21,27 +20,8 @@ import {
 } from "./reportOutcome";
 import { t } from "@codeterm/chat-core";
 
-export interface InboundReportDescriptor {
-  task?: string;
-  status?: string;
-  sha?: string;
-  /** The free-form message below the structured block, verbatim. */
-  body: string;
-}
-
-// Only host envelope metadata belongs to the card header; the report body is Markdown.
-export function parseInboundReport(text: string): InboundReportDescriptor {
-  const lines = decodeCliMessageText(text).split("\n");
-  const metadata: Record<string, string> = {};
-  let cut = 0;
-  for (; cut < lines.length; cut += 1) {
-    const match = /^(task|status|branch|sha):\s*(.*)$/.exec(lines[cut]);
-    if (!match) break;
-    metadata[match[1]] = match[2].trim();
-  }
-  return { task: metadata.task, status: metadata.status, sha: metadata.sha,
-    body: lines.slice(cut).join("\n").trim() };
-}
+export { parseInboundReport, type InboundReportDescriptor } from "./inboundReportModel";
+import { parseInboundReport } from "./inboundReportModel";
 
 interface Props {
   message: ChatMessage;
@@ -80,7 +60,7 @@ export function InboundReportCard({ message, sender, expanded, onToggle, onFocus
         onFocusTab={onFocusTab}
         onOpenPlan={onOpenPlan}
         resolvePlanRef={resolvePlanRef}
-        statusSlot={statusSlot}
+        statusSlot={statusSlot ?? (queued ? <span>{t("Queued")}</span> : undefined)}
         waitingNotice={waitingNotice}
       />
     );
@@ -105,8 +85,10 @@ export function InboundReportCard({ message, sender, expanded, onToggle, onFocus
     <InboundActivityCard
       testId="chat-inbound-report"
       message={message}
+      peerName={sender}
+      attention={queued || outcome?.reportOutcome === "block_proposed"}
       status={failed ? "error" : "success"}
-      statusSlot={statusSlot}
+      statusSlot={statusSlot ?? (queued ? <span>{t("Queued")}</span> : undefined)}
       primaryContent={waitingNotice}
       expanded={expanded}
       onToggle={onToggle}

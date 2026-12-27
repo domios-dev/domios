@@ -1,3 +1,4 @@
+import { revealChatDisclosures } from "@codeterm/chat-ui";
 import { flushSync } from "react-dom";
 import {
   useCallback,
@@ -529,6 +530,7 @@ export function useChatScroll({
   const revealElement = useCallback((element: HTMLElement, alignment: ChatRevealAlignment) => {
     const el = scrollRef.current;
     if (!el?.contains(element)) return;
+    revealChatDisclosures(element);
     const before = el.scrollTop;
     cancelStartSeek();
     resetGesture();

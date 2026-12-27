@@ -153,6 +153,7 @@ export function CodetermSentContent({ event, invocation, technicalCommand, embed
   return <>
     <SentMessageBubble
       eventId={event.id}
+      timestamp={event.message.timestamp}
       inv={invocation}
       result={event.result}
       resolveTabName={resolveTabName}

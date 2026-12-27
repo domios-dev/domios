@@ -1,5 +1,5 @@
 import type { NormalizedChatMessage as ChatMessage, ToolEvent } from "@codeterm/chat-core";
-import { askedQuestions, materializeToolEvent, planSteps, proposedPlan } from "@codeterm/chat-core";
+import { askedQuestions, toolCommand, materializeToolEvent, planSteps, proposedPlan } from "@codeterm/chat-core";
 import { useState } from "react";
 import { retainStreamedCommandShell } from "./toolPresentationState";
 import type { PeerNameResolver, TabNameResolver } from "./codeterm/templates";
@@ -47,6 +47,12 @@ export function ToolCallBubble(props: ToolCallBubbleProps) {
   const event = props.event ?? (props.message ? materializeToolEvent(props.message) : null);
   const [retainCommandShell] = useState(() => event ? retainStreamedCommandShell(event) : false);
   if (!event) return null;
+  const communicationShape = toolCommandShape(event);
+  if (communicationShape.kind === "codeterm" && isSend(communicationShape.invocation) && !event.stream && !event.commandBatch && !event.toolRun) {
+    return <CodetermSentContent event={event} invocation={communicationShape.invocation} technicalCommand={toolCommand(event).command}
+      resolveTabName={props.resolveTabName} resolvePeerName={props.resolvePeerName} onFocusTab={props.onFocusTab}
+      onOpenPlan={props.onOpenPlan} resolvePlanRef={props.resolvePlanRef} fontScale={props.fontScale} />;
+  }
   if (retainCommandShell && event.kind === "command" && !event.stream && !event.commandBatch && !event.toolRun) {
     const navigation = { resolveTabName: props.resolveTabName, resolvePeerName: props.resolvePeerName,
       onFocusTab: props.onFocusTab, onOpenPlan: props.onOpenPlan, resolvePlanRef: props.resolvePlanRef, fontScale: props.fontScale };

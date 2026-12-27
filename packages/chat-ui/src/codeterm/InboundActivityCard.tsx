@@ -1,14 +1,20 @@
-import { t, type NormalizedChatMessage as ChatMessage, type ToolEvent } from "@codeterm/chat-core";
+import { getLocale, timestampMs, t, type NormalizedChatMessage as ChatMessage, type ToolEvent } from "@codeterm/chat-core";
 import type { ReactNode } from "react";
 import { Copy, MessageSquarePlus } from "lucide-react";
 import { useChatBlockHost, type ChatCardMenuItem } from "../blocks/ChatBlockHost";
 import { askExcerpt, copyPlainText } from "../ChatCardMenu";
-import { ToolCardActionButton, ToolCardChips, ToolCardFrame } from "../toolcard/ToolCardFrame";
+import { ToolCardActionButton } from "../toolcard/ToolCardFrame";
 import { decodeCliMessageText } from "./messageText";
+import { CommunicationRow } from "./CommunicationRow";
+import { communicationNeedsAttention, communicationPreview } from "./communicationPreview";
 import type { ToolKindVisual } from "../toolcard/toolKindVisual";
 
 interface Props {
   message: ChatMessage;
+  peerName?: string;
+  previewText?: string;
+  outgoing?: boolean;
+  attention?: boolean;
   technicalCommand?: string;
   showTechnicalDetails?: boolean;
   focusTabTestId?: string;
@@ -48,9 +54,8 @@ export function inboundActivityEvent(message: ChatMessage, summary: string, stat
   };
 }
 
-export function InboundActivityCard({ message, testId, title, summary, askTitle, askSummary, askKind, subtitle, presentationSummary, chips = [], status = "success", statusSlot, primaryContent, visual, expanded, onToggle, onFocusTab, focusTabName, children, disclosureLabel, disclosureToggleLabel, technicalCommand, showTechnicalDetails = true, focusTabTestId = "inbound-show-tab", headerTestId, statusTestId, statusLabel }: Props) {
+export function InboundActivityCard({ message, peerName, previewText, outgoing, attention, testId, title, summary, askTitle, askSummary, askKind, subtitle, presentationSummary, chips = [], status = "success", statusSlot, primaryContent, visual, expanded, onToggle, onFocusTab, focusTabName, children, disclosureLabel, disclosureToggleLabel, technicalCommand, showTechnicalDetails = true, focusTabTestId = "inbound-show-tab", headerTestId, statusTestId, statusLabel }: Props) {
   const host = useChatBlockHost();
-  const event = { ...inboundActivityEvent(message, summary, status), detail: technicalCommand };
   const text = decodeCliMessageText(message.content).trim();
   const menu: ChatCardMenuItem[] = [];
   if (text) menu.push({ label: t("Copy text"), icon: <Copy size={14} aria-hidden />, onSelect: () => copyPlainText(text) });
@@ -62,33 +67,23 @@ export function InboundActivityCard({ message, testId, title, summary, askTitle,
     menu.push({ label: t("Ask about this"), icon: <MessageSquarePlus size={14} aria-hidden />, onSelect: () => askAbout({ title: `${outboundTitle}: ${outboundSummary}`, text: `About this ${outboundKind} (${outboundTitle}, ${outboundSummary}):\n\n${askExcerpt(text)}` }) });
   }
 
-  return (
-    <section role="group" aria-label={title}>
-    <ToolCardFrame
-      communication
-      showTechnicalDetails={showTechnicalDetails}
-      headerTestId={headerTestId}
-      statusTestId={statusTestId}
-      statusLabel={statusLabel}
-      statusSlot={statusSlot}
-      primaryContent={primaryContent}
-      testId={testId}
-      event={event}
-      expanded={expanded}
-      onToggle={onToggle}
-      title={title}
-      subtitle={subtitle}
-      summary={presentationSummary ?? summary}
-      variant="codeterm"
-      visualOverride={visual}
-      disclosureLabel={disclosureLabel}
-      disclosureToggleLabel={disclosureToggleLabel}
-      metric={chips.length ? <ToolCardChips chips={chips} wrap /> : undefined}
-      menu={menu}
-      action={onFocusTab ? <ToolCardActionButton label={t("Show Tab")} ariaLabel={focusTabName ? t("Show tab {name}", { name: focusTabName }) : undefined} compactIcon={Boolean(focusTabName)} onClick={onFocusTab} testId={focusTabTestId} /> : undefined}
-    >
-      {children}
-    </ToolCardFrame>
-    </section>
-  );
+  const forceOpen = attention || status !== "success" || Boolean(statusSlot || primaryContent) || communicationNeedsAttention(message, askKind === "coordination");
+  const at = timestampMs(message.timestamp);
+  const timestamp = at == null ? null : new Date(at);
+  return <CommunicationRow
+    name={peerName ?? focusTabName ?? title}
+    label={title}
+    preview={previewText ?? communicationPreview(text, t("Message"))}
+    outgoing={outgoing}
+    toolStatus={status}
+    testId={testId}
+    headerTestId={headerTestId}
+    expanded={expanded}
+    forceOpen={forceOpen}
+    onToggle={onToggle}
+    status={statusSlot ?? (status !== "success" ? <span role="status" aria-label={statusLabel ?? status} data-testid={statusTestId}>{statusLabel ?? t("Needs attention")}</span> : undefined)}
+    menu={menu}
+    footer={<>{timestamp && !Number.isNaN(timestamp.getTime()) && <time dateTime={timestamp.toISOString()}>{new Intl.DateTimeFormat(getLocale(), { hour: "numeric", minute: "2-digit" }).format(timestamp)}</time>}{onFocusTab && <ToolCardActionButton label={t("Open tab")} ariaLabel={focusTabName ? t("Show tab {name}", { name: focusTabName }) : undefined} onClick={onFocusTab} testId={focusTabTestId} />}</>}
+    details={<><div>{title}</div>{subtitle}<div>{message.fromContext}</div><div>{presentationSummary ?? summary}</div><div>{chips.join(" · ")}</div><div>{visual.label} · {statusLabel ?? status}</div>{showTechnicalDetails && technicalCommand && <pre>{technicalCommand}</pre>}<span className="sr-only">{disclosureLabel}{disclosureToggleLabel?.expanded}{disclosureToggleLabel?.collapsed}</span></>}
+  >{primaryContent}{children}</CommunicationRow>;
 }

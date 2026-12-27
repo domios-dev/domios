@@ -21,6 +21,8 @@ async function render(node: React.ReactElement) {
   document.body.append(host);
   const root = createRoot(host);
   await act(async () => root.render(node));
+  const disclosure = host.querySelector<HTMLElement>('summary[aria-expanded="false"]');
+  if (disclosure) await act(async () => disclosure.click());
   return { host, root };
 }
 
@@ -110,7 +112,7 @@ if (failedCreateHost.host.querySelector('[data-testid="toolcard-summary"]')?.tex
 const focusCalls: string[] = [];
 const sendHost = await render(<CodetermActionCard event={event('codeterm send --tab e3fa0754 "hello"')} expanded onToggle={() => {}} resolveTabName={(ref) => ref === "e3fa0754" ? "Hugo" : undefined} onFocusTab={(ref) => focusCalls.push(ref)} />);
 const focusTab = sendHost.host.querySelector<HTMLButtonElement>('[data-testid="codeterm-focus-tab"]');
-if (!focusTab || focusTab.textContent !== "Show Tab" || focusTab.textContent.includes("e3fa0754")) throw new Error("tab navigation label regression");
+if (!focusTab || focusTab.textContent !== "Open tab" || focusTab.textContent.includes("e3fa0754")) throw new Error("tab navigation label regression");
 if (!sendHost.host.textContent?.includes("Tab ID e3fa0754")) throw new Error("resolved send row must show the stable recipient id secondarily");
 await act(async () => focusTab.click());
 if (focusCalls[0] !== "e3fa0754") throw new Error("tab focus callback regression");

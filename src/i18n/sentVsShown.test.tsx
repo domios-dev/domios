@@ -401,7 +401,7 @@ describe("Property 2 & 3: shown UI translates in Russian while user data and sen
       { name: "ChecklistBlock", node: <ChecklistBlock checklistId="getting-started" source='<ds-checklist id="getting-started" />' renderBlock={() => null} />, expectRussianUi: true },
       {
         name: "CoordinationReportCard",
-        node: <CoordinationReportCard descriptor={{ event: "task_failed", state: "blocked", task: "task_1", diagnostics: "trace" }} message={msg("m-coord", "diag body")} sender="Worker" expanded={false} onToggle={() => {}} />,
+        node: <CoordinationReportCard descriptor={{ kind: "dispatch_startup_failed", event: "task_failed", state: "blocked", task: "task_1", diagnostics: "trace" }} message={msg("m-coord", "diag body")} sender="Worker" expanded={false} onToggle={() => {}} />,
         expectRussianUi: true,
       },
       {
@@ -464,6 +464,8 @@ describe("Property 2 & 3: shown UI translates in Russian while user data and sen
       if (entry.expectRussianUi) {
         expect(/[А-Яа-яЁё]/.test(container.textContent ?? ""), `${entry.name} should render Russian UI`).toBe(true);
       }
+      const disclosure = container.querySelector<HTMLElement>('summary[aria-expanded="false"]');
+      if (disclosure) act(() => disclosure.click());
       const askBtn = container.querySelector<HTMLButtonElement>(`button[data-test-menu="${askLabel}"]`);
       expect(askBtn, `${entry.name} should expose Ask about this`).not.toBeNull();
       act(() => { askBtn!.click(); });

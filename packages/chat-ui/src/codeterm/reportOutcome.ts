@@ -85,9 +85,9 @@ export function reportVerdict(
   return outcome?.persisted ? "reported" : "sent";
 }
 
-/** A rejected transition is the Orchestrator's concern: the card keeps its verdict chip and leaves the cause to the raw report. */
+/** Delivery succeeded separately from the rejected task transition. */
 export function reportOutcomeLine(outcome: ReportTaskOutcome | null): string | null {
-  if (outcome?.reportOutcome === "stale_binding_conflict" || outcome?.transitionRejected) return null;
+  if (outcome?.reportOutcome === "stale_binding_conflict" || outcome?.transitionRejected) return t("Report received; task status unchanged. {cause}", { cause: outcome.cause ?? "" });
   if (outcome?.reportOutcome === "block_proposed") {
     return t("Block proposed; task status is unchanged until the Plan owner or Planner acts");
   }
@@ -97,7 +97,7 @@ export function reportOutcomeLine(outcome: ReportTaskOutcome | null): string | n
 }
 
 export function reportOutcomeTone(outcome: ReportTaskOutcome | null): "error" | "calm" | null {
-  if (outcome?.reportOutcome === "stale_binding_conflict" || outcome?.transitionRejected) return "calm";
+  if (outcome?.reportOutcome === "stale_binding_conflict" || outcome?.transitionRejected) return "error";
   if (
     outcome?.reportOutcome === "structurally_not_attachable"
     || outcome?.reportOutcome === "delivered_unattached"

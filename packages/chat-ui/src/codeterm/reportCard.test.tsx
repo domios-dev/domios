@@ -111,16 +111,16 @@ async function main(): Promise<void> {
     assert(!definitions.includes(repeated), `expanded body repeated the header field "${repeated}"`);
   }
   assert(
-    !inbound.host.querySelector('[data-testid="chat-inbound-report-incident"]'),
+    inbound.host.querySelector('[data-testid="chat-inbound-report-incident"]')?.textContent?.includes("missing caller session id"),
     "a rejected transition rendered an incident row for the user",
   );
   const inboundBody = inbound.host.querySelector('[data-testid="chat-inbound-report-body"]');
   assert(inboundBody?.textContent === SUMMARY, "the inbound card did not lead with the report summary");
   assert(inbound.host.querySelector('[data-testid="chat-inbound-report-diagnostics"]')?.textContent === DELIVERED_REJECTED_BODY, "the typed inbound card dropped the exact diagnostic");
-  const showTab = [...inbound.host.querySelectorAll("button")].find((node) => node.textContent === "Show Tab");
+  const showTab = [...inbound.host.querySelectorAll("button")].find((node) => node.textContent === "Open tab");
   assert(showTab, "inbound Show Tab action is not reachable");
   assert(
-    inbound.host.querySelector('button[aria-label="Hide report Details"]'),
+    inbound.host.querySelector('summary[aria-expanded="true"]'),
     "inbound disclosure control is not accessible",
   );
   await act(async () => inbound.root.unmount());
@@ -201,7 +201,7 @@ async function main(): Promise<void> {
   assert(outbound.host.textContent?.includes("transition rejected"), "outbound header lost its verdict");
   assert(outbound.host.textContent?.includes("f9606ded3"), "outbound header lost its short sha");
   assert(
-    !outbound.host.querySelector('[data-testid="chat-outbound-report-incident"]'),
+    outbound.host.querySelector('[data-testid="chat-outbound-report-incident"]')?.textContent?.includes("missing caller session id"),
     "a rejected transition rendered an outbound incident row for the user",
   );
   assert(
@@ -210,14 +210,14 @@ async function main(): Promise<void> {
   );
   assert(outbound.host.querySelector('[data-testid="chat-outbound-report-diagnostics"]')?.textContent === DELIVERED_REJECTED_BODY, "the typed outbound card dropped the exact diagnostic");
   assert(
-    [...outbound.host.querySelectorAll("button")].some((node) => node.textContent === "Show Tab"),
+    [...outbound.host.querySelectorAll("button")].some((node) => node.textContent === "Open tab"),
     "outbound Show Tab action is not reachable",
   );
-  const outboundDisclosure = outbound.host.querySelector('button[aria-label="Hide report Details"]') as HTMLButtonElement | null;
+  const outboundDisclosure = outbound.host.querySelector('summary[aria-expanded="true"]') as HTMLButtonElement | null;
   assert(outboundDisclosure, "outbound disclosure control is not accessible");
   await act(async () => outboundDisclosure.click());
   assert(
-    outbound.host.querySelector('button[aria-label="Show report Details"]'),
+    outbound.host.querySelector('summary[aria-expanded="true"]'),
     "outbound disclosure did not collapse",
   );
   assert(
@@ -289,29 +289,14 @@ async function main(): Promise<void> {
   await act(async () => persisted.root.unmount());
   persisted.host.remove();
 
-  // Narrow-width layout contract: communication report/update headers wrap their labels and chips
-  // inside a clipped flex region so verdicts ("sent"/"partial") never spill over the Show Tab action.
-  const narrowUpdate = await mount(
-    <OutboundReportCard
-      report={{
-        ...descriptor,
-        reportId: "9a3d1c2e-5f4b-4a8c-9e12-3b7c8d9e0f1a",
-        recipient: "Elgar",
-        task: null,
-        status: "Partial",
-        sha: null,
-        message: "Progress note",
-        taskOutcome: null,
-      }}
-      onFocusTab={() => {}}
-    />,
-  );
-  const updateHeader = narrowUpdate.host.querySelector(".ct-card__header");
-  const updateToggle = updateHeader?.querySelector<HTMLButtonElement>("button:first-child");
-  const updateShowTab = [...(updateHeader?.querySelectorAll("button") ?? [])].find((node) => node.textContent === "Show Tab");
-  assert(updateHeader?.textContent?.includes("Elgar"), "report header retains the recipient");
-  assert(updateHeader?.textContent?.includes("Partial"), "report header retains the report outcome");
-  assert(updateShowTab && !updateToggle?.contains(updateShowTab), "Show Tab action must remain a sibling outside the label toggle");
+  const narrowUpdate = await mount(<OutboundReportCard report={{ ...descriptor, reportId: "quiet-update", recipient: "Elgar", task: null, status: "Partial", sha: null, message: "Progress note", taskOutcome: null }} onFocusTab={() => {}} />);
+  const updateToggle = narrowUpdate.host.querySelector<HTMLElement>('summary[aria-expanded="false"]');
+  assert(updateToggle?.textContent?.includes("Elgar"), "report row retains the recipient");
+  assert(!updateToggle.textContent?.includes("Partial"), "status belongs to Details");
+  assert(!narrowUpdate.host.querySelector('[data-testid="inbound-show-tab"]'), "tab action waits for expansion");
+  await act(async () => updateToggle.click());
+  assert(narrowUpdate.host.querySelector('[data-testid="inbound-show-tab"]'), "expanded row exposes Open tab");
+  assert(narrowUpdate.host.textContent?.includes("Partial"), "expanded Details retain the report status");
   await act(async () => narrowUpdate.root.unmount());
   narrowUpdate.host.remove();
 

@@ -1,5 +1,9 @@
 {
   "strings": {
+    "Open tab": "Открыть вкладку",
+    "Report received; task status unchanged. {cause}": "Отчёт получен; статус задачи не изменён. {cause}",
+    "{name} · exchange × {count}": "{name} · обмен × {count}",
+    "Agent exchange": "Обмен между агентами",
     "\"{id}\" is already installed (v{version}). Installing replaces the bundle while keeping your config and grants.": "«{id}» уже установлен (v{version}). Установка заменит пакет, сохранив настройки и разрешения.",
     "\"{id}\" is already installed. Installing replaces the bundle while keeping your config and grants.": "«{id}» уже установлен. Установка заменит пакет, сохранив настройки и разрешения.",
     "\"{slug}\" is already installed. This package will install as {resolvedSlug}.": "«{slug}» уже установлено. Этот пакет будет установлен как {resolvedSlug}.",

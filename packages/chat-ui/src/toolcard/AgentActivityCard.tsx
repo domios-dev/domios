@@ -1,10 +1,11 @@
 import { ExpandableReader } from "../ExpandableReader";
 import { agentActionStream, msg, t, tp, type AgentActivityState, type AgentNode, type ToolEvent } from "@codeterm/chat-core";
-import { ArrowRight, Network } from "lucide-react";
-import { CardChevron, CardFacts } from "../CompactCard";
+import { ArrowRight } from "lucide-react";
 import { RowMenuIsolate } from "../messageMenu";
 import { Fragment, useId, useState } from "react";
 import { ToolActivityStream, type RenderStreamAction } from "./ToolActivityStream";
+import { CommunicationRow } from "../codeterm/CommunicationRow";
+import { communicationPreview } from "../codeterm/communicationPreview";
 import { LinkifiedText } from "../MarkdownLink";
 import { useAgentInspection } from "../AgentInspection";
 
@@ -77,42 +78,15 @@ export function AgentActivityCard({ event, expanded, onToggle, renderAction }: {
 
   return (
     <RowMenuIsolate><ExpandableReader label={t("Agent activity")} openerPlacement="header">{(fullscreen, opener) => (
-    <section
-      data-testid="chat-agent-activity"
-      aria-label={t("Agent activity, {counts}", { counts })}
-      className="mx-auto mb-1.5 w-full max-w-4xl min-w-0 overflow-hidden rounded-md"
-      style={{ background: "color-mix(in srgb, var(--ct-surface) 60%, transparent)" }}
+    <CommunicationRow testId="chat-agent-activity" name={described?.name ?? t("Agents")} label={t("Agent activity, {counts}", { counts })}
+      preview={communicationPreview(described?.description ?? described?.result ?? "", counts)}
+      expanded={expanded || fullscreen} onToggle={() => onToggle(!expanded)}
+      forceOpen={tree.agents.some(agent => agent.state === "failed" || agent.state === "interrupted" || agent.state === "unknown")}
+      footer={opener}
+      details={<><div data-testid="chat-agent-counts">{counts}</div>{described && <><span data-testid="chat-agent-title">{described.description}</span><div data-testid="chat-agent-facts">{agentFacts(described).join(" · ")}</div><span data-testid="chat-agent-header-state">{t(STATE_LABELS[described.state])}</span></>}</>}
     >
-      <div className="ct-reader-row flex min-w-0 items-center gap-2 px-3 py-1.5">
-      <button
-        type="button"
-        aria-expanded={expanded}
-        aria-controls={regionId}
-        onClick={() => onToggle(!expanded)}
-        className="flex min-w-0 flex-1 items-center gap-2 text-left text-xs focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ct-accent)]"
-      >
-        <Network aria-hidden="true" size={12} className="shrink-0" style={{ color: "var(--ct-accent)" }} />
-        <span data-testid="chat-agent-title" className="min-w-0 flex-1 truncate font-mono text-[12px]" style={{ color: "var(--ct-fg)" }}>
-          {described?.description ?? t("Agents")}
-        </span>
-        {described ? (
-          <>
-            <CardFacts brief={null} full={<span data-testid="chat-agent-facts" className="shrink-0 font-mono text-[10.5px]" style={{ color: "var(--ct-muted-fg)" }}>
-              {agentFacts(described).join(" · ")}
-            </span>} />
-            <span data-testid="chat-agent-header-state" className="shrink-0 font-mono text-[10.5px]" style={{ color: STATE_COLOR[described.state] }}>
-              {t(STATE_LABELS[described.state])}
-            </span>
-          </>
-        ) : (
-          <span data-testid="chat-agent-counts" className="shrink-0 font-mono text-[10.5px]" style={{ color: "var(--ct-muted-fg)" }}>{counts}</span>
-        )}
-      </button>
-      {opener}
-      <CardChevron expanded={expanded} label={expanded ? t("Collapse agent activity") : t("Expand agent activity")} controls={regionId} onToggle={() => onToggle(!expanded)} />
-      </div>
-      <div id={regionId} role="region" aria-label="Agent activity details" hidden={!expanded && !fullscreen} className="px-3 pb-2">
-        {(expanded || fullscreen) && tree.agents.length > 0 && (
+      <div id={regionId} role="region" aria-label="Agent activity details">
+        {tree.agents.length > 0 && (
           <ul aria-label="Agents" className="m-0 list-none p-0">
             {tree.agents.map((agent) => {
               const facts = agentFacts(agent);
@@ -162,7 +136,7 @@ export function AgentActivityCard({ event, expanded, onToggle, renderAction }: {
             })}
           </ul>
         )}
-        {(expanded || fullscreen) && tree.messages.length > 0 && (
+        {tree.messages.length > 0 && (
           <ul aria-label="Messages" className="m-0 mt-1 list-none p-0">
             {tree.messages.map((edge) => (
               <li
@@ -181,7 +155,7 @@ export function AgentActivityCard({ event, expanded, onToggle, renderAction }: {
           </ul>
         )}
       </div>
-    </section>
+    </CommunicationRow>
     )}</ExpandableReader></RowMenuIsolate>
   );
 }

@@ -590,12 +590,12 @@ test("structured report uses compact typed card instead of a nested message bubb
   }]);
   try {
     assert(host.querySelector('[data-testid="chat-inbound-report"]'), "expected typed inbound report card");
-    assertIncludes(host, "Report from Hugo", "report sender");
-    assertIncludes(host, "task_2iw42e", "report task summary");
-    const disclosure = host.querySelector<HTMLButtonElement>('[data-testid="chat-inbound-report"] button[aria-controls]');
+    assertIncludes(host, "Hugo", "report sender");
+    const disclosure = host.querySelector<HTMLButtonElement>('[data-testid="chat-inbound-report"] summary[aria-controls]');
     assert(disclosure, "report body has an explicit disclosure");
     await act(async () => disclosure.click());
     assertIncludes(host, "Added provider matrix.", "report Markdown content");
+    assertIncludes(host, "task_2iw42e", "report task retained in Details");
     assert(!host.querySelector(`[data-testid="${CROSS_TAB_BUBBLE_TESTID}"]`), "report must not use nested cross-tab bubble");
   } finally {
     await act(async () => root.unmount());
@@ -618,7 +618,7 @@ test("chatBackend structured mesh inbound renders peer in sender header", async 
     },
   ]);
   try {
-    assertIncludes(host, "Received from Edison @ BLACKSTAR", "structured mesh sender");
+    assertIncludes(host, "Edison @ BLACKSTAR", "structured mesh sender");
     assertIncludes(host, "sonnet", "structured mesh model");
     assertIncludes(host, "Remote status is green.", "expanded mesh body");
     assert(host.querySelector('[data-testid="chat-inbound-message"]'), "expected typed mesh message card");
