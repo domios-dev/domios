@@ -22,7 +22,7 @@ const atSequence = (ctx: RuntimeContext, sequence: number): RuntimeContext => ({
 } as RuntimeContext);
 
 function started(tabId: string, epoch = 1) {
-  const base = { epoch, bindingNonce: `limit-nonce-${epoch}`, tabId, cwd: "/work", hostVersion: "1.25.3",
+  const base = { epoch, bindingNonce: `limit-nonce-${epoch}`, tabId, cwd: "/work", hostVersion: "1.25.2",
     settings: {}, providerSettings: profile, claimedSends: [], activeTurns: [], threadParents: [] } as unknown as RuntimeContext;
   const init: Operation = { kind: "initialize" };
   runtimeResponse(base, init, runtimePlan(base, init).state, { kind: "success", value: {
