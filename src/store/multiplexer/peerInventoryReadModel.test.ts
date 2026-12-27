@@ -1,7 +1,9 @@
 import { expect, finish, it } from "../../test/standaloneTest";
 import {
+  createUnreachableRetryController,
   PEER_INVENTORY_TIMEOUT_MS,
   peerInventoryAttemptFailure,
+  peerInventoryUnreachableDelayMs,
   runPeerInventoryRead,
   type PeerInventoryTimeoutScheduler,
 } from "./peerInventoryReadModel";
@@ -171,6 +173,61 @@ it("outer abort (daemon offline or invalidation) cancels in-flight attempt with 
   expect(caught instanceof DOMException && caught.name === "AbortError").toBe(true);
   expect(observed.attemptCount).toBe(1);
   expect(observed.retries).toBe(0);
+  expect(clock.pendingTimers()).toBe(0);
+});
+
+it("unreachable recovery retries with 15s, 30s, 60s, 60s pauses only while visible and resets on recovery", async () => {
+  expect(peerInventoryUnreachableDelayMs(0)).toBe(15_000);
+  expect(peerInventoryUnreachableDelayMs(1)).toBe(30_000);
+  expect(peerInventoryUnreachableDelayMs(2)).toBe(60_000);
+  expect(peerInventoryUnreachableDelayMs(5)).toBe(60_000);
+
+  const clock = createFakeClock();
+  const retried: string[] = [];
+  const controller = createUnreachableRetryController({
+    scheduler: clock.scheduler,
+    isVisible: () => true,
+    onRetry: (peerId) => retried.push(peerId),
+  });
+
+  // First unreachable -> 15s pause.
+  controller.schedule("rog");
+  await clock.advance(14_999);
+  expect(retried).toEqual([]);
+  await clock.advance(1);
+  expect(retried).toEqual(["rog"]);
+
+  // Second unreachable -> 30s pause; hiding cancels timer without losing step, showing re-arms 30s.
+  controller.schedule("rog");
+  await clock.advance(10_000);
+  controller.setVisible(false);
+  expect(clock.pendingTimers()).toBe(0);
+  await clock.advance(60_000);
+  expect(retried).toEqual(["rog"]);
+
+  controller.setVisible(true);
+  await clock.advance(29_999);
+  expect(retried).toEqual(["rog"]);
+  await clock.advance(1);
+  expect(retried).toEqual(["rog", "rog"]);
+
+  // Third and fourth unreachable -> 60s then 60s.
+  controller.schedule("rog");
+  await clock.advance(59_999);
+  expect(retried.length).toBe(2);
+  await clock.advance(1);
+  expect(retried.length).toBe(3);
+
+  controller.schedule("rog");
+  await clock.advance(60_000);
+  expect(retried.length).toBe(4);
+
+  // Recovery clears attempts back to 15s for any future unreachable state.
+  controller.clear("rog");
+  controller.schedule("rog");
+  await clock.advance(15_000);
+  expect(retried.length).toBe(5);
+  controller.dispose();
   expect(clock.pendingTimers()).toBe(0);
 });
 

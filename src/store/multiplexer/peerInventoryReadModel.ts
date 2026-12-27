@@ -1,5 +1,11 @@
 export const PEER_INVENTORY_TIMEOUT_MS = 6_000;
 export const PEER_INVENTORY_MAX_ATTEMPTS = 2;
+export const PEER_INVENTORY_UNREACHABLE_BACKOFF_MS = [15_000, 30_000, 60_000] as const;
+
+export function peerInventoryUnreachableDelayMs(attempt: number): number {
+  const index = Math.min(Math.max(0, attempt), PEER_INVENTORY_UNREACHABLE_BACKOFF_MS.length - 1);
+  return PEER_INVENTORY_UNREACHABLE_BACKOFF_MS[index];
+}
 
 export interface PeerInventoryTimeoutScheduler {
   schedule(callback: () => void, timeoutMs: number): unknown;
@@ -16,6 +22,93 @@ const defaultScheduler: PeerInventoryTimeoutScheduler = {
     clearTimeout(handle as ReturnType<typeof setTimeout>);
   },
 };
+
+export interface UnreachableRetryControllerOptions {
+  onRetry: (peerId: string) => void;
+  isVisible?: () => boolean;
+  scheduler?: PeerInventoryTimeoutScheduler;
+}
+
+export interface UnreachableRetryController {
+  schedule(peerId: string): void;
+  pauseForRetry(peerId: string): void;
+  clear(peerId: string): void;
+  retain(keep: (peerId: string) => boolean): void;
+  setVisible(visible: boolean): void;
+  dispose(): void;
+}
+
+/** Growing retry cadence (15s, 30s, 60s, then 60s) for unreachable peer inventory while visible. */
+export function createUnreachableRetryController(
+  options: UnreachableRetryControllerOptions,
+): UnreachableRetryController {
+  const scheduler = options.scheduler ?? defaultScheduler;
+  const entries = new Map<string, { attempts: number; timer: unknown | null }>();
+  let visible = options.isVisible ? options.isVisible() : true;
+  let disposed = false;
+
+  const cancelEntryTimer = (entry: { timer: unknown | null }) => {
+    if (entry.timer === null) return;
+    scheduler.cancel(entry.timer);
+    entry.timer = null;
+  };
+
+  const armEntry = (peerId: string, entry: { attempts: number; timer: unknown | null }) => {
+    if (disposed || !visible || entry.timer !== null) return;
+    const delayMs = peerInventoryUnreachableDelayMs(entry.attempts);
+    entry.timer = scheduler.schedule(() => {
+      entry.timer = null;
+      if (disposed || !visible || entries.get(peerId) !== entry) return;
+      entry.attempts += 1;
+      options.onRetry(peerId);
+    }, delayMs);
+  };
+
+  return {
+    schedule(peerId) {
+      if (disposed) return;
+      let entry = entries.get(peerId);
+      if (!entry) {
+        entry = { attempts: 0, timer: null };
+        entries.set(peerId, entry);
+      } else {
+        cancelEntryTimer(entry);
+      }
+      armEntry(peerId, entry);
+    },
+    pauseForRetry(peerId) {
+      const entry = entries.get(peerId);
+      if (entry) cancelEntryTimer(entry);
+    },
+    clear(peerId) {
+      const entry = entries.get(peerId);
+      if (!entry) return;
+      cancelEntryTimer(entry);
+      entries.delete(peerId);
+    },
+    retain(keep) {
+      for (const [peerId, entry] of [...entries]) {
+        if (keep(peerId)) continue;
+        cancelEntryTimer(entry);
+        entries.delete(peerId);
+      }
+    },
+    setVisible(nextVisible) {
+      if (disposed || visible === nextVisible) return;
+      visible = nextVisible;
+      if (!visible) {
+        for (const entry of entries.values()) cancelEntryTimer(entry);
+        return;
+      }
+      for (const [peerId, entry] of entries) armEntry(peerId, entry);
+    },
+    dispose() {
+      disposed = true;
+      for (const entry of entries.values()) cancelEntryTimer(entry);
+      entries.clear();
+    },
+  };
+}
 
 export type PeerInventoryFailureDecision =
   | { retry: true; availability: "reconnecting" }

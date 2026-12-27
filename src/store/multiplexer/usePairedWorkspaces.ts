@@ -12,7 +12,12 @@ import {
   pairedAvailability, pairedPeerIdentity, projectBrowsedWorkspaces, projectPairedGeneral, resolvePeerLastActiveTab,
   type BrowsedWorkspace, type GeneralAvailability, type PairedGeneral, type PeerLastActiveSelection, type PeerOrdinaryTabSummary,
 } from "./pairedWorkspaceProjection";
-import { PEER_INVENTORY_TIMEOUT_MS, runPeerInventoryRead } from "./peerInventoryReadModel";
+import {
+  createUnreachableRetryController,
+  PEER_INVENTORY_TIMEOUT_MS,
+  runPeerInventoryRead,
+  type UnreachableRetryController,
+} from "./peerInventoryReadModel";
 
 export { PEER_INVENTORY_TIMEOUT_MS };
 
@@ -87,6 +92,7 @@ export function usePairedWorkspaces(roster: PairedRoster | null, rosterSettled: 
     baseRevision: number;
   } | null>(null);
   const reads = useRef(new Map<string, PeerRead>());
+  const unreachableRetriesRef = useRef<UnreachableRetryController | null>(null);
   const planTitlesCache = useRef(new Map<string, CachedPlanTitles>());
   const cacheScope = cacheAccount ? pairedGeneralCacheScope(cacheAccount) : null;
   const [cached, setCached] = useState<{ scope: string; peers: ReadonlyMap<string, CachedPeerGeneral> }>();
@@ -131,6 +137,7 @@ export function usePairedWorkspaces(roster: PairedRoster | null, rosterSettled: 
   const invalidatePeerInventory = useCallback((peerId: string) => {
     const running = reads.current.get(peerId);
     reads.current.delete(peerId);
+    unreachableRetriesRef.current?.clear(peerId);
     planTitlesCache.current.delete(peerId);
     running?.controller.abort();
     const peer = peerRoster.current?.paired.find(item => item.instance_id === peerId);
@@ -156,6 +163,7 @@ export function usePairedWorkspaces(roster: PairedRoster | null, rosterSettled: 
     const roster = peerRoster.current;
     const peer = roster?.paired.find(item => item.instance_id === peerId);
     if (!peer || pairedAvailability(peer, roster?.installations) !== "reconnecting") return;
+    unreachableRetriesRef.current?.pauseForRetry(peerId);
     const running = reads.current.get(peerId);
     if (running) {
       running.again = true;
@@ -165,11 +173,14 @@ export function usePairedWorkspaces(roster: PairedRoster | null, rosterSettled: 
     const read: PeerRead = { account, publicKey: peer.public_key, controller: new AbortController(), again: false };
     const { signal } = read.controller;
     reads.current.set(peerId, read);
-    const publish = (next: (previous: GeneralSnapshot | undefined) => GeneralSnapshot | undefined) => {
+    const canPublish = () => {
       const currentRoster = peerRoster.current;
       const current = currentRoster?.paired.find(item => item.instance_id === peerId);
-      if (!signal.aborted && accountRef.current === account && current && current.public_key === peer.public_key
-        && pairedAvailability(current, currentRoster?.installations) === "reconnecting") {
+      return Boolean(!signal.aborted && accountRef.current === account && current && current.public_key === peer.public_key
+        && pairedAvailability(current, currentRoster?.installations) === "reconnecting");
+    };
+    const publish = (next: (previous: GeneralSnapshot | undefined) => GeneralSnapshot | undefined) => {
+      if (canPublish()) {
         setGeneral(previous => {
           const known = previous.get(peerId);
           const value = next(known?.account === account && known.publicKey === peer.public_key ? known : undefined);
@@ -196,6 +207,7 @@ export function usePairedWorkspaces(roster: PairedRoster | null, rosterSettled: 
     })
       .then(([snapshot, ordinaryTabs]) => {
         if (!signal.aborted) {
+          unreachableRetriesRef.current?.clear(peerId);
           const sessions = projectPairedGeneral(peerId, snapshot);
           const teamNames = new Map((snapshot.teams ?? []).flatMap(team => {
             const name = team.name?.trim();
@@ -235,7 +247,7 @@ export function usePairedWorkspaces(roster: PairedRoster | null, rosterSettled: 
         }
       })
       .catch(() => {
-        if (signal.aborted) return;
+        if (!canPublish()) return;
         publish(previous => ({
           account,
           publicKey: peer.public_key,
@@ -246,6 +258,7 @@ export function usePairedWorkspaces(roster: PairedRoster | null, rosterSettled: 
           availability: "unreachable",
           revision: ++snapshotRevisionRef.current,
         }));
+        unreachableRetriesRef.current?.schedule(peerId);
       })
       .finally(() => {
         if (reads.current.get(peerId) !== read) return;
@@ -263,6 +276,27 @@ export function usePairedWorkspaces(roster: PairedRoster | null, rosterSettled: 
   }, []);
 
   useEffect(() => {
+    const controller = createUnreachableRetryController({
+      isVisible: () => typeof document === "undefined" || document.visibilityState !== "hidden",
+      onRetry: (peerId) => refreshPeerInventory(peerId),
+    });
+    unreachableRetriesRef.current = controller;
+    const onVisibility = () => {
+      controller.setVisible(document.visibilityState !== "hidden");
+    };
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisibility);
+    }
+    return () => {
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisibility);
+      }
+      controller.dispose();
+      if (unreachableRetriesRef.current === controller) unreachableRetriesRef.current = null;
+    };
+  }, [refreshPeerInventory]);
+
+  useEffect(() => {
     const peers = peerRoster.current;
     if (!peers) return;
     const paired = new Set(peers.paired.map(peer => peer.instance_id));
@@ -271,8 +305,13 @@ export function usePairedWorkspaces(roster: PairedRoster | null, rosterSettled: 
       if (read.account === cacheAccount && peer && read.publicKey === peer.public_key
         && pairedAvailability(peer, peers.installations) === "reconnecting") continue;
       reads.current.delete(peerId);
+      unreachableRetriesRef.current?.clear(peerId);
       read.controller.abort();
     }
+    unreachableRetriesRef.current?.retain(peerId => {
+      const peer = peers.paired.find(item => item.instance_id === peerId);
+      return Boolean(peer && pairedAvailability(peer, peers.installations) === "reconnecting");
+    });
     setGeneral(previous => {
       const stale = [...previous.entries()].filter(([id, snapshot]) => {
         const peer = peers.paired.find(item => item.instance_id === id);
