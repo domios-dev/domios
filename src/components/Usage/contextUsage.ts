@@ -300,17 +300,19 @@ export function contextUsage(
   if (!raw || typeof raw !== "object") return usage;
   const observation = raw as Record<string, unknown>;
   const at = nonNegativeInt(observation.captured_at_ms);
-  if (observation.last_known !== true || !at || at > 8_640_000_000_000_000) return usage;
+  if (observation.last_known !== true || at == null || at > 8_640_000_000_000_000) return usage;
+  const capturedAt = at > 0 ? at : null;
   const mark = (message: string) => t("{message} · last known", { message });
   return {
     ...usage,
     lastKnown: true,
-    capturedAt: at,
+    capturedAt,
     chipText: mark(usage.chipText),
     label: mark(usage.label),
     tooltip: mark(usage.tooltip),
     ariaLabel: mark(usage.ariaLabel),
-    detailNote: `${usage.detailNote} · ${t("Last known at {time}", { time: new Date(at).toLocaleString() })}`,
+    detailNote: capturedAt == null ? mark(usage.detailNote)
+      : `${usage.detailNote} · ${t("Last known at {time}", { time: new Date(capturedAt).toLocaleString() })}`,
   };
 }
 

@@ -118,15 +118,10 @@ fn update_from(
         return false;
     }
     if matches!(evidence, ContextEvidence::Snapshot) {
-        if tab.visible_context_reading().is_some() {
-            return false;
-        }
-        let Some(incoming) = incoming.filter(|reading| reading.observation.is_some()) else {
+        let Some(incoming) = incoming else {
             return false;
         };
-        let previous = tab.context.clone();
-        tab.restore_context_reading(Some(incoming));
-        if tab.context == previous {
+        if !tab.record_context_replay(incoming) {
             return false;
         }
         drop(mux);

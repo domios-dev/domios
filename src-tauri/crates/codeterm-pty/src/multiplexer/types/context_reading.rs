@@ -43,7 +43,7 @@ impl Tab {
                 .map(codeterm_paths::strip_verbatim_prefix);
             let mut expected = self.context_observation(observation.captured_at_ms)?;
             expected.last_known = observation.last_known;
-            if observation.captured_at_ms == 0
+            if (observation.captured_at_ms == 0 && !observation.last_known)
                 || observation.captured_at_ms > 8_640_000_000_000_000
                 || normalized != expected
             {
@@ -63,6 +63,21 @@ impl Tab {
         incoming.observation = self.context_observation(at_ms);
         self.context = Some(incoming);
         true
+    }
+
+    pub fn record_context_replay(&mut self, mut incoming: TurnContext) -> bool {
+        if !incoming.valid() || self.visible_context_reading().is_some() {
+            return false;
+        }
+        if incoming.observation.is_none() {
+            incoming.observation = self.context_observation(0).map(|mut observation| {
+                observation.last_known = true;
+                observation
+            });
+        }
+        let previous = self.context.clone();
+        self.restore_context_reading(Some(incoming));
+        self.context != previous
     }
 
     pub fn saved_context_reading(&self) -> Option<TurnContext> {

@@ -14,6 +14,73 @@ fn usage(used: u64, window: u64) -> TurnContext {
 }
 
 #[test]
+fn parser_snapshot_without_an_observation_shows_last_known_without_an_age_or_foreign_capacity() {
+    use crate::multiplexer::{state::MultiplexerState, types::TabBacking};
+    use crate::service::test_fixture::ServiceFixture;
+
+    for unrelated_saved_reading in [false, true] {
+        let (mut mux, id) = MultiplexerState::new();
+        let tab = mux.get_tab_mut(&id).unwrap();
+        tab.agent_type = Some("fixture".into());
+        tab.agent_session_id = Some("thread".into());
+        tab.session_binding_nonce = Some("nonce".into());
+        tab.backing = TabBacking::ChatBackend {
+            plugin_id: "fixture".into(),
+            session_id: "thread".into(),
+        };
+        if unrelated_saved_reading {
+            tab.agent_session_id = Some("prior-thread".into());
+            tab.record_context_reading(usage(900_000, 1_000_000), 1234);
+            tab.agent_session_id = Some("thread".into());
+        }
+        let fixture = ServiceFixture::new(mux);
+        fixture
+            .service
+            .ext::<crate::config::ConfigState>()
+            .lock()
+            .agents
+            .entry("fixture".into())
+            .or_default()
+            .extra
+            .insert("context_feed".into(), toml::Value::Boolean(true));
+        let mut parsed = usage(113_663, 0);
+        parsed.compaction_threshold_tokens = Some(367_000);
+        assert!(parsed.observation.is_none());
+        apply_snapshot(
+            &fixture.service,
+            &id,
+            "thread",
+            Some("nonce"),
+            Some(&parsed),
+        );
+        {
+            let mux = fixture.service.mux.read();
+            let reading = mux.get_tab(&id).unwrap().context.as_ref().unwrap();
+            assert_eq!(reading.used_tokens, 113_663);
+            assert_eq!(reading.window_tokens, 0);
+            assert_eq!(reading.compaction_threshold_tokens, Some(367_000));
+            let observation = reading.observation.as_ref().unwrap();
+            assert!(observation.last_known);
+            assert_eq!(observation.captured_at_ms, 0);
+            assert_eq!(observation.session_id, "thread");
+        }
+        assert!(apply(&fixture.service, &id, "thread", "nonce", parsed));
+        let mux = fixture.service.mux.read();
+        let observation = mux
+            .get_tab(&id)
+            .unwrap()
+            .context
+            .as_ref()
+            .unwrap()
+            .observation
+            .as_ref()
+            .unwrap();
+        assert!(!observation.last_known);
+        assert!(observation.captured_at_ms > 0);
+    }
+}
+
+#[test]
 fn restored_runtime_reading_yields_to_fresh_partial_usage_and_explicit_disable() {
     use crate::multiplexer::{state::MultiplexerState, types::TabBacking};
     use crate::service::test_fixture::ServiceFixture;

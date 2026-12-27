@@ -27,6 +27,11 @@ describe("the shared context projection model", () => {
     expect(saved.chipText).toContain("last known");
     expect(saved.ariaLabel).toContain("last known");
     expect(saved.detailNote).toContain("Last known at");
+    const undated = contextUsage({ ...raw, observation: { last_known: true, captured_at_ms: 0 } }, null)!;
+    expect(undated.lastKnown).toBe(true);
+    expect(undated.capturedAt).toBeNull();
+    expect(undated.chipText).toContain("last known");
+    expect(undated.detailNote).not.toContain("Last known at");
     expect(fresh.lastKnown).toBeUndefined();
     expect(fresh.chipText).not.toContain("last known");
     expect(fresh.usedPercent).toBe(saved.usedPercent);

@@ -3,6 +3,7 @@ use ts_rs::TS;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct ContextObservation {
+    /// Zero means a historical source supplied no observation time.
     pub captured_at_ms: u64,
     #[serde(default, skip_serializing_if = "is_false")]
     pub last_known: bool,

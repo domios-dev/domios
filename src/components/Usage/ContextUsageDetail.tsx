@@ -101,8 +101,8 @@ export function ContextUsageDetail({ title, usage, capturedAt, now, reason, clos
       <div className="ct-usage-foot">
         <span className="live">
           {!usage.lastKnown && <span className="pulse ct-live-pulse" />}
-          <span>{usage.lastKnown && usage.capturedAt
-            ? t("Last known at {time}", { time: new Date(usage.capturedAt).toLocaleString() })
+          <span>{usage.lastKnown
+            ? usage.capturedAt ? t("Last known at {time}", { time: new Date(usage.capturedAt).toLocaleString() }) : usage.label
             : capturedAt ? t("last updated {time}", { time: formatRelative(now, capturedAt) }) : t("reported by the agent")}</span>
         </span>
         {onOpenHistory ? <button type="button" className="link" onClick={onOpenHistory}><span>Full view</span><ArrowRight size={11} /></button>
