@@ -8,7 +8,7 @@ import { OverpaintGlyph, OverpaintTileActions } from "./OverpaintTileActions";
 import { useLocalArtifactTabId } from "./LocalArtifactScope";
 import type { ChatCardMenuItem } from "./blocks/ChatBlockHost";
 import { MediaLoading, MediaUnavailable, useMediaReveal } from "./media/MediaPlaceholder";
-import { rowImageBox, singleImageBox } from "./media/mediaSizeModel";
+import { rowImageBox, singleImageBox, viewedImageBox } from "./media/mediaSizeModel";
 import { rememberMediaSize, useMediaSize, useShownSize } from "./media/mediaSizeStore";
 
 const FRAME_STYLE: CSSProperties = { borderColor: "var(--ct-border)", background: "color-mix(in srgb, var(--ct-fg) 4%, transparent)", color: "var(--ct-muted-fg)" };
@@ -19,10 +19,11 @@ const FIT_TILE = "w-0 min-w-full";
  * One gallery picture in its final box: loading, unavailable and loaded share the size the
  * preview check reported, so nothing around the tile moves.
  */
-export function LocalImageGalleryTile({ image, readPath, single, reveal, onOpen, onRetry, renderError }: {
+export function LocalImageGalleryTile({ image, readPath, single, reveal, onOpen, onRetry, renderError, viewed = false }: {
   image: FullscreenImage;
   readPath: string | undefined;
   single: boolean;
+  viewed?: boolean;
   /** Whether this machine can reveal the file. */
   reveal: boolean;
   onOpen: () => void;
@@ -36,7 +37,7 @@ export function LocalImageGalleryTile({ image, readPath, single, reveal, onOpen,
   const [broken, setBroken] = useState<string | null>(null);
   const undecodable = Boolean(image.src) && broken === image.src;
   const error = image.error ?? (undecodable ? t("This image could not be shown. It may be damaged or in an unsupported format.") : undefined);
-  const box = single ? singleImageBox(size) : rowImageBox(size);
+  const box = viewed ? single ? viewedImageBox(size) : { width: 192, ratio: null, height: 120, minHeight: null } : single ? singleImageBox(size) : rowImageBox(size);
 
   const canOverpaint = isImageEditorAvailable() && !error && Boolean(image.path || image.src);
   const triggerOverpaint = canOverpaint
@@ -80,14 +81,14 @@ export function LocalImageGalleryTile({ image, readPath, single, reveal, onOpen,
 
   return (
     // A px width under `max-w-full`, not `min(100%, …)`, still sizes a content-sized bubble. 2px: borders.
-    <figure className="group m-0 flex max-w-full flex-col gap-1" style={{ width: box.width + 2 }}>
-      <div className={`relative overflow-hidden rounded-lg border${sized.unsized && !error && !shown.revealed ? " ct-media-frame--unsized" : ""}`} style={FRAME_STYLE}>
+    <figure className={`group m-0 flex max-w-full flex-col gap-1${viewed ? " ct-viewed-image-tile" : ""}`} style={{ width: box.width + (viewed ? 0 : 2) }}>
+      <div className={`relative overflow-hidden rounded-lg${viewed ? "" : " border"}${sized.unsized && !error && !shown.revealed ? " ct-media-frame--unsized" : ""}`} style={viewed ? undefined : FRAME_STYLE}>
         <button
           type="button"
           aria-label={t("Fullscreen {label}", { label: image.name })}
           onClick={onOpen}
           className="relative block w-full cursor-zoom-in focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--ct-accent)]"
-          style={{ aspectRatio: box.ratio ?? undefined, height: box.height ?? undefined, minHeight: box.minHeight ?? 44 }}
+          style={{ aspectRatio: box.ratio ?? undefined, height: box.height ?? undefined, minHeight: box.minHeight ?? (viewed && single ? 0 : 44) }}
         >
           {error ? (
             <MediaUnavailable name={image.name} title={error} reason={renderError ? undefined : error} />
@@ -122,9 +123,9 @@ export function LocalImageGalleryTile({ image, readPath, single, reveal, onOpen,
           />
         )}
       </div>
-      <figcaption className={`${FIT_TILE} truncate px-0.5 text-[11px] leading-4`} style={{ color: "var(--ct-muted-fg)" }} title={image.path}>
+      {(!viewed || !single) && <figcaption className={`${FIT_TILE} truncate px-0.5 text-[11px] leading-4`} style={{ color: "var(--ct-muted-fg)" }} title={image.path}>
         {image.name}
-      </figcaption>
+      </figcaption>}
       {error && renderError && <div className={FIT_TILE}>{renderError(error)}</div>}
     </figure>
   );

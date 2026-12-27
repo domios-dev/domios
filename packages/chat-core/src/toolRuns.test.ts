@@ -113,6 +113,19 @@ function toolItem(items: TimelineItem[], index = 0): ToolEvent {
 }
 
 describe("toolRuns pure grouping model", () => {
+  it("keeps viewed series separate from sent and generated pictures and stops at text", () => {
+    const viewed = (index: number) => codexMcpCall(index, {}, { toolKind: "image",
+      toolRichResult: { kind: "image", origin: "viewed", path: `/opaque/${index}.png` } });
+    const sent: NormalizedChatMessage = { id: "sent-image", type: "assistant", content: '<ds-image src="/opaque/sent.png" />', sourceSessionId: CODEX_SESSION };
+    const created = { ...viewed(4), toolRichResult: { kind: "image" as const, origin: "generated" as const, path: "/opaque/created.png" } };
+    const items = reduceToolEvents([viewed(1), viewed(2), sent, viewed(3), created, viewed(5), viewed(6)]);
+    expect(items).toHaveLength(5);
+    expect(toolItem(items, 0).toolRun?.members.map(member => member.message.id)).toEqual(["codex-mcp-1", "codex-mcp-2"]);
+    expect(items[1]).toEqual({ kind: "message", message: sent });
+    expect(toolItem(items, 2).toolRun).toBeUndefined();
+    expect(toolItem(items, 3).richResult?.origin).toBe("generated");
+    expect(toolItem(items, 4).toolRun?.members.map(member => member.message.id)).toEqual(["codex-mcp-5", "codex-mcp-6"]);
+  });
   it("collapses consecutive Claude MCP calls across sequential API message flows", () => {
     const messages = [
       ...claudeComputerCall(1, "Open funnel builder"),

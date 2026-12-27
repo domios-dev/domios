@@ -1,7 +1,7 @@
 import { useReportPresentation } from "./codeterm/ReportPresentationScope";
 import { isAgentReport, ReportCallCard } from "./codeterm/ReportCallCard";
 import type { NormalizedChatMessage as ChatMessage, ToolEvent } from "@codeterm/chat-core";
-import { askedQuestions, toolCommand, materializeToolEvent, planSteps, proposedPlan } from "@codeterm/chat-core";
+import { askedQuestions, toolCommand, materializeToolEvent, planSteps, proposedPlan, toolImageResult } from "@codeterm/chat-core";
 import { useState } from "react";
 import { retainStreamedCommandShell } from "./toolPresentationState";
 import type { PeerNameResolver, TabNameResolver } from "./codeterm/templates";
@@ -21,6 +21,7 @@ import { PlanCard } from "./toolcard/PlanCard";
 import { QuestionCard } from "./toolcard/QuestionCard";
 import { ReadCard } from "./toolcard/ReadCard";
 import { RichResultCard } from "./toolcard/RichResultCard";
+import { ToolImageResult } from "./toolcard/ToolImageResult";
 import { SearchCard } from "./toolcard/SearchCard";
 import { ProposedPlanCard } from "./toolcard/ProposedPlanCard";
 import { TaskCard } from "./toolcard/TaskCard";
@@ -95,6 +96,8 @@ function ToolCallBubbleContent({
     <ToolCallBubble event={member} expanded={memberExpanded} onToggle={onMemberToggle} openDiffs={memberExpanded} {...codetermProps} />
   );
   if (event.agents) return <AgentActivityCard event={event} expanded={expanded} onToggle={onToggle} renderAction={renderAction} />;
+  if (event.toolRun?.kind === "image") return <ToolImageResult events={event.toolRun.members} />;
+  if (!event.stream && !event.toolRun && toolImageResult(event)) return <ToolImageResult events={[event]} />;
   if (event.stream) return <ToolActivityStream event={event} expanded={expanded} onToggle={onToggle} renderAction={renderAction} />;
   if (event.toolRun) return <ToolRunCard event={event} expanded={expanded} onToggle={onToggle} renderAction={renderAction} />;
 
@@ -129,8 +132,7 @@ function ToolCallBubbleContent({
   case "search": return <SearchCard {...props} />;
   case "task": return <TaskCard {...props} />;
   case "fetch": return <FetchCard {...props} />;
-  case "web":
-  case "image": return <RichResultCard {...props} />;
+  case "web": return <RichResultCard {...props} />;
   case "generic": {
     const plan = proposedPlan(event);
     return plan ? <ProposedPlanCard {...props} plan={plan} /> : <GenericCard {...props} />;

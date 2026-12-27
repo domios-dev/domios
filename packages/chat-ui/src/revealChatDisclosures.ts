@@ -1,5 +1,6 @@
 export const CHAT_DISCLOSURE_READY = "ct-chat-disclosure-ready";
 export const CHAT_DISCLOSURE_REMOVED = "ct-chat-disclosure-removed";
+export const CHAT_IMAGE_REVEAL = "ct-chat-image-reveal";
 
 export function signalChatDisclosure(disclosure: HTMLDetailsElement, event: string): void {
   const EventType = disclosure.ownerDocument.defaultView?.Event ?? Event;
@@ -8,6 +9,11 @@ export function signalChatDisclosure(disclosure: HTMLDetailsElement, event: stri
 
 /** A managed disclosure acknowledges its mounted body from its layout effect. */
 export function revealChatDisclosures(element: HTMLElement, onReady: (available: boolean) => void = () => {}): () => void {
+  const image = element.closest<HTMLElement>("[data-chat-image-index]");
+  if (image) {
+    const EventType = image.ownerDocument.defaultView?.Event ?? Event;
+    image.dispatchEvent(new EventType(CHAT_IMAGE_REVEAL, { bubbles: true }));
+  }
   const disclosures = new Set<HTMLDetailsElement>();
   let ancestor: HTMLElement | null = element;
   while (ancestor) {

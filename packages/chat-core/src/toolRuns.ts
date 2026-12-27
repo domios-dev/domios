@@ -3,6 +3,7 @@ import { askedQuestionLabel } from "./questionCalls";
 import { toolCommandLabel } from "./shellComposition";
 import type { StreamEntry, TimelineItem, ToolEvent } from "./toolEvents";
 import type { ToolEventKind } from "./types";
+import { toolImageResult, VIEWED_IMAGE_RUN_LIMIT } from "./toolRichResult";
 
 export interface ToolRunIdentity {
   sessionId: string;
@@ -80,14 +81,16 @@ export function normalizedToolIdentity(
   if (event.kind === "edit") return null;
   if (event.stream || event.commandBatch || event.editRun || event.agents || event.toolRun) return null;
   if (hasPendingToolPrompt(event, pendingPromptToolIds)) return null;
-  const name = event.message.toolName?.trim();
+  const image = toolImageResult(event);
+  if (image && image.origin !== "viewed") return null;
+  const name = image ? "Viewed image" : event.message.toolName?.trim();
   if (!name) return null;
   const sessionId = event.message.sourceSessionId ?? "";
   return {
     sessionId,
-    kind: event.kind,
+    kind: image ? "image" : event.kind,
     name,
-    key: JSON.stringify([sessionId, event.kind, name]),
+    key: JSON.stringify([sessionId, image ? "image" : event.kind, name]),
   };
 }
 
@@ -159,7 +162,8 @@ function toolRunEvent(identity: ToolRunIdentity, members: ToolEvent[], entries: 
   const status: ToolEvent["status"] = runningCount > 0 ? "pending" : latestStatus;
   const head: ToolEvent = {
     ...first,
-    id: `${first.id}:run`,
+    kind: identity.kind,
+    id: identity.kind === "image" ? first.id : `${first.id}:run`,
     status,
     summary: `${identity.name} × ${members.length}`,
     description: undefined,
@@ -216,7 +220,7 @@ export function groupToolRuns(items: TimelineItem[], options?: GroupToolRunsOpti
     // along like same-session thinking instead of splitting one run of calls into many.
     const blankReply = item.kind === "message" && item.message.type === "assistant" && !item.message.content.trim();
     if (item.kind === "message" && (item.message.type === "thinking" || blankReply)) {
-      if (identity && (item.message.sourceSessionId ?? "") === identity.sessionId) {
+      if (identity && identity.kind !== "image" && (item.message.sourceSessionId ?? "") === identity.sessionId) {
         trailingThoughts.push(item);
         continue;
       }
@@ -238,7 +242,7 @@ export function groupToolRuns(items: TimelineItem[], options?: GroupToolRunsOpti
       continue;
     }
 
-    if (identity && identity.key === nextIdentity.key) {
+    if (identity && identity.key === nextIdentity.key && (identity.kind !== "image" || members.length < VIEWED_IMAGE_RUN_LIMIT)) {
       for (const thought of trailingThoughts) {
         if (thought.kind === "message" && thought.message.content.trim()) {
           entries.push({ kind: "thought", id: thought.message.id, text: thought.message.content });
