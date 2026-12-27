@@ -141,7 +141,7 @@ pub fn evaluate_update_outcome(
     expected_version: Option<&str>,
     new_version: Option<&str>,
 ) -> UpdateOutcome {
-    if !completed || installed != Some(true) || new_version.is_none() {
+    if !completed || exit_code.is_none() || installed != Some(true) || new_version.is_none() {
         return UpdateOutcome::Failed;
     }
     let unchanged = old_version.is_some() && version_matches(new_version, old_version);
@@ -299,7 +299,7 @@ mod tests {
                 want: UpdateOutcome::SucceededWithWarning,
             },
             Case {
-                name: "generic killed after newer version installed -> succeeded with warning",
+                name: "generic killed even if newer version is readable -> failed",
                 explicit: false,
                 completed: true,
                 exit_code: None,
@@ -307,7 +307,7 @@ mod tests {
                 old: Some("0.179.0"),
                 expected: Some("0.180.0"),
                 new: Some("0.180.0"),
-                want: UpdateOutcome::SucceededWithWarning,
+                want: UpdateOutcome::Failed,
             },
             Case {
                 name: "generic exit 0 unchanged with no newer version known -> nothing to install",
