@@ -2,6 +2,7 @@ import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it } from "vitest";
 import { clearChatReveal, currentChatReveal, requestChatMessageReveal } from "../../lib/chatMessageReveal";
+import type { ChatRevealObserver } from "../../lib/chatMessageReveal";
 import { useChatMessageReveal } from "./useChatMessageReveal";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -12,7 +13,7 @@ it("waits for the requested loaded turn's window before settling its reveal", as
   function Harness() {
     const [prepared, setPrepared] = useState(false);
     useChatMessageReveal({ tabId: "tab", ready: true, contentVersion: prepared,
-      revealMessage: (id, _alignment, onSettled) => { if (prepared) { seen.push(id); onSettled?.(true); } return prepared; },
+      revealMessage: (id, _alignment, observer) => { if (prepared) { seen.push(id); observer?.onSettled?.(true); } return prepared; },
       prepareMessage: () => { setPrepared(true); return true; } });
     return null;
   }
@@ -21,5 +22,36 @@ it("waits for the requested loaded turn's window before settling its reveal", as
     await act(async () => { requestChatMessageReveal("tab", "source-turn"); });
     expect(seen).toEqual(["source-turn"]);
     expect(currentChatReveal()?.outcome).toBe("revealed");
+  } finally { await act(async () => root.unmount()); host.remove(); clearChatReveal(); }
+});
+
+it("cleans up a replaced request and ignores its late acknowledgement", async () => {
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  const pending = new Map<string, { observer: ChatRevealObserver; cancelled: boolean }>();
+  const revealMessage = (id: string, _alignment?: "start" | "center", observer?: ChatRevealObserver) => {
+    const entry = { observer: observer!, cancelled: false };
+    pending.set(id, entry);
+    observer?.onPending?.(() => { entry.cancelled = true; observer.onCancelled?.("cleanup"); });
+    return true;
+  };
+  function Harness({ version }: { version: number }) {
+    useChatMessageReveal({ tabId: "tab", ready: true, contentVersion: version, revealMessage });
+    return null;
+  }
+  try {
+    await act(async () => root.render(<Harness version={0} />));
+    await act(async () => { requestChatMessageReveal("tab", "first"); });
+    const first = pending.get("first")!;
+    await act(async () => { requestChatMessageReveal("tab", "second"); });
+    expect(first.cancelled).toBe(true);
+    await act(async () => first.observer.onSettled?.(true));
+    expect(currentChatReveal()?.messageId).toBe("second");
+    expect(currentChatReveal()?.outcome).toBe("pending");
+    await act(async () => pending.get("second")!.observer.onCancelled?.("gesture"));
+    expect(currentChatReveal()?.outcome).toBe("cancelled");
+    await act(async () => root.render(<Harness version={1} />));
+    expect(currentChatReveal()?.outcome).toBe("cancelled");
+    expect(pending.size).toBe(2);
   } finally { await act(async () => root.unmount()); host.remove(); clearChatReveal(); }
 });

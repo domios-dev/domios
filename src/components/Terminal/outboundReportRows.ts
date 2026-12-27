@@ -1,5 +1,5 @@
 import { timestampMs, type NormalizedChatMessage } from "@codeterm/chat-core";
-import { outboundReportCalls, outboundReportIds, type OutboundReportCall, type OutboundReportDescriptor } from "@codeterm/chat-ui";
+import { outboundReportCallEntries, outboundReportIds, type OutboundReportCall, type OutboundReportDescriptor } from "@codeterm/chat-ui";
 import type { EnrichedChatEntry } from "./chatEnrichment";
 import type { OutboundReportEntry } from "./ChatTranscriptRow";
 
@@ -15,6 +15,7 @@ export interface OutboundReportRows {
   rail: readonly LiveOutboundReport[];
   /** Entry objects by report id, reused while their content is unchanged. */
   stable: Map<string, OutboundReportEntry>;
+  ownedCallIds: ReadonlySet<string>;
 }
 
 const NAMED_IDS = new WeakMap<NormalizedChatMessage, readonly string[]>();
@@ -48,6 +49,7 @@ function sameEntry(left: OutboundReportEntry, right: OutboundReportEntry): boole
     && leftPosition?.source_session_id === rightPosition?.source_session_id && leftPosition?.message_id === rightPosition?.message_id
     && a.reportId === b.reportId && a.recipient === b.recipient
     && (a.kind ?? null) === (b.kind ?? null)
+    && a.sourceCall?.callId === b.sourceCall?.callId && a.sourceCall?.command === b.sourceCall?.command && a.sourceCall?.output === b.sourceCall?.output
     && a.task === b.task && a.status === b.status && a.sha === b.sha && a.message === b.message && sameOutcome(a.taskOutcome, b.taskOutcome);
 }
 
@@ -64,6 +66,7 @@ export function outboundReportRows(args: {
   const stable = new Map<string, OutboundReportEntry>();
   const byRow = new Map<number, OutboundReportEntry[]>();
   const rail: LiveOutboundReport[] = [];
+  const ownedCallIds = new Set<string>();
   const namedTimes = new Map<string, number>();
   for (const message of args.transcript) {
     const at = timestampMs(message.timestamp);
@@ -78,7 +81,8 @@ export function outboundReportRows(args: {
   };
   args.rows.forEach(({ item }, index) => {
     if (item.kind !== "tool") return;
-    for (const call of outboundReportCalls(item.event)) {
+    for (const { call, callId, command, output } of outboundReportCallEntries(item.event)) {
+      ownedCallIds.add(callId);
       if (stable.has(call.reportId)) continue;
       const live = liveById.get(call.reportId);
       const source = item.event.message;
@@ -87,9 +91,9 @@ export function outboundReportRows(args: {
         message_id: source.sourceMessageId ?? source.id,
       };
       const entry = keep(live
-        ? { targetTabId: live.targetTabId, at: live.at ?? namedTimes.get(call.reportId) ?? timestampMs(source.timestamp), descriptor: live.descriptor, position }
+        ? { targetTabId: live.targetTabId, at: live.at ?? namedTimes.get(call.reportId) ?? timestampMs(source.timestamp), descriptor: { ...live.descriptor, sourceCall: { callId, command, output } }, position }
         : { targetTabId: call.targetTabId ?? "", at: namedTimes.get(call.reportId) ?? timestampMs(source.timestamp), position,
-          descriptor: callDescriptor(call, args.recipient(call.targetTabId)) });
+          descriptor: { ...callDescriptor(call, args.recipient(call.targetTabId)), sourceCall: { callId, command, output } } });
       if (entry.at != null) rail.push(entry as LiveOutboundReport);
       else {
         const bucket = byRow.get(index);
@@ -109,5 +113,5 @@ export function outboundReportRows(args: {
     if (left.at == null && right.at != null) return 1;
     return left.descriptor.reportId < right.descriptor.reportId ? -1 : left.descriptor.reportId > right.descriptor.reportId ? 1 : 0;
   });
-  return { byRow, rail, stable };
+  return { byRow, rail, stable, ownedCallIds };
 }

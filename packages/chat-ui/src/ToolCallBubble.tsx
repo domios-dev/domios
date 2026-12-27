@@ -1,3 +1,4 @@
+import { useReportPresentation } from "./codeterm/ReportPresentationScope";
 import { isAgentReport, ReportCallCard } from "./codeterm/ReportCallCard";
 import type { NormalizedChatMessage as ChatMessage, ToolEvent } from "@codeterm/chat-core";
 import { askedQuestions, toolCommand, materializeToolEvent, planSteps, proposedPlan } from "@codeterm/chat-core";
@@ -47,9 +48,12 @@ interface ToolCallBubbleProps {
 export function ToolCallBubble(props: ToolCallBubbleProps) {
   const event = props.event ?? (props.message ? materializeToolEvent(props.message) : null);
   const [retainCommandShell] = useState(() => event ? retainStreamedCommandShell(event) : false);
+  const reportPresentation = useReportPresentation(event?.id);
   if (!event) return null;
   const communicationShape = toolCommandShape(event);
   if (communicationShape.kind === "codeterm" && isAgentReport(communicationShape.invocation) && !event.stream && !event.commandBatch && !event.toolRun) {
+    if (reportPresentation.owned) return reportPresentation.inCommandRun
+      ? <CommandCard event={event} expanded={props.expanded} onToggle={() => props.onToggle(!props.expanded)} /> : null;
     return <ReportCallCard event={event} invocation={communicationShape.invocation} resolveTabName={props.resolveTabName}
       onFocusTab={props.onFocusTab} onOpenPlan={props.onOpenPlan} resolvePlanRef={props.resolvePlanRef} fontScale={props.fontScale} />;
   }

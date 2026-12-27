@@ -1,3 +1,4 @@
+import { useReportPresentation } from "./ReportPresentationScope";
 import { t, type ToolEvent } from "@codeterm/chat-core";
 import { ArrowUpRight } from "lucide-react";
 import { useState } from "react";
@@ -18,6 +19,8 @@ export function isAgentReport(invocation: CodetermInvocation): boolean {
 export function ReportCallCard({ event, invocation, ...navigation }: CodetermNavigationProps & { event: ToolEvent; invocation: CodetermInvocation }) {
   const [expanded, setExpanded] = useState(false);
   const resolveName = useLiveTabNameResolver(navigation.resolveTabName);
+  const { owned } = useReportPresentation(event.id);
+  if (owned) return null;
   const accepted = outboundReportCalls(event)[0];
   const target = accepted?.targetTabId ?? (typeof invocation.flags.tab === "string" ? invocation.flags.tab : undefined);
   const resolvedName = target && !invocation.flags.mesh ? resolveName?.(target.slice(0, 8)) : undefined;

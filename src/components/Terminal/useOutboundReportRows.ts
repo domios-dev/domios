@@ -67,10 +67,13 @@ export function useOutboundReportRows(tabId: string, rows: readonly EnrichedChat
       },
     },
   })), [projection, recipient]);
+  const ownership = useRef<ReadonlySet<string>>(new Set());
   const stable = useRef<Map<string, OutboundReportEntry>>(new Map());
   return useMemo(() => {
     const placed = outboundReportRows({ rows, transcript, live, recipient, stable: stable.current });
     stable.current = placed.stable;
+    if (ownership.current.size !== placed.ownedCallIds.size || [...placed.ownedCallIds].some(id => !ownership.current.has(id))) ownership.current = placed.ownedCallIds;
+    placed.ownedCallIds = ownership.current;
     return placed;
   }, [rows, transcript, live, recipient]);
 }

@@ -112,6 +112,7 @@ export function OutboundReportRow({ entry, context }: { entry: OutboundReportEnt
     <div
       data-testid="chat-outbound-report-row"
       data-report-id={entry.descriptor.reportId}
+      data-report-call-id={entry.descriptor.sourceCall?.callId}
       role="article"
       aria-label={t("Report to {recipient}", { recipient: entry.descriptor.recipient })}
     >

@@ -1,0 +1,81 @@
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { expect, it } from "vitest";
+import type { ToolEvent } from "@codeterm/chat-core";
+import { ReportPresentationScope } from "@codeterm/chat-ui";
+import { ChatTranscriptRow, type ChatTranscriptRowContext } from "./ChatTranscriptRow";
+import type { MessageRowHandlers } from "./ChatMessageRow";
+import type { EnrichedChatEntry } from "./chatEnrichment";
+import { outboundReportRows } from "./outboundReportRows";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+const handlers: MessageRowHandlers = {
+  clipFor: () => null, partsFor: () => [], selectedFor: () => false, cursorFor: () => false, joinNextFor: () => false,
+  select: () => {}, rowMouseDown: () => {}, toggle: () => {}, range: () => {}, endRange: () => {}, quote: () => {}, ask: () => {},
+};
+const context: ChatTranscriptRowContext = {
+  tabId: "sender", promptAnswers: true, answeredInteractiveIds: new Set(), handlers,
+  onContentLayout: () => {}, resolveTabName: () => undefined, resolvePeerName: () => undefined, onOpenPlan: () => {},
+  resolvePlanRef: () => null, onRerunShellCommand: () => {}, onStopReminder: () => {}, onOpenJobs: () => {}, onFocusTab: () => {},
+  onJumpToMessage: () => {}, onAnswerAsk: () => {}, deleteSend: () => {}, retrySend: () => {}, forkFrom: () => {}, revertTo: () => {},
+};
+
+function command(id: string, detail: string, result = ""): ToolEvent {
+  return { id, phase: "result", status: "success", kind: "command", summary: detail, detail, result,
+    message: { id, type: "tool_call", content: detail, toolName: "Bash", toolKind: "command", toolDetail: detail, toolResult: result } };
+}
+
+async function mounted(event: ToolEvent, check: (host: HTMLElement) => void | Promise<void>) {
+  const entry: EnrichedChatEntry = { msg: event.message, item: { kind: "tool", event }, origin: undefined };
+  const projection = outboundReportRows({ rows: [entry], transcript: [event.message], live: [], recipient: () => "Opaque receiver" });
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<ReportPresentationScope ownedCallIds={projection.ownedCallIds}>
+      <ChatTranscriptRow entry={entry} reports={[...(projection.byRow.get(0) ?? []), ...projection.rail]} asks={[]}
+        selected={false} joinNext={false} selecting={false} cursor={false} streaming={false}
+        latestFailedToolCall={false} forkable={false} revertible={false} context={context} />
+    </ReportPresentationScope>));
+    await check(host);
+  } finally { await act(async () => root.unmount()); host.remove(); }
+}
+
+it("an accepted report has one presentation and retains its command and output in Details", async () => {
+  const detail = "domios agent report --from-pad result.md";
+  const output = JSON.stringify({ report_id: "accepted-owner", target_tab_id: "target" });
+  await mounted(command("accepted-call", detail, output), async host => {
+    expect(host.querySelectorAll('[data-testid="chat-outbound-report"]').length).toBe(1);
+    expect(host.querySelector('[data-testid="chat-report-call"]')).toBeNull();
+    expect(host.querySelector('[data-message-id="accepted-call"]')).not.toBeNull();
+    const card = host.querySelector<HTMLElement>('[data-testid="chat-outbound-report"]')!;
+    await act(async () => card.querySelector<HTMLElement>("summary")!.click());
+    expect(card.textContent).toContain(detail);
+    expect(card.textContent).toContain(output);
+  });
+});
+
+it("a rejected transition remains open outside its folded command run", async () => {
+  const report = command("rejected-call", "domios agent report --from-pad result.md", JSON.stringify({
+    report_id: "rejected-owner", target_tab_id: "target",
+    task_report: { persisted: false, transition_rejected: true, cause: "opaque refusal", report_outcome: "transition_rejected" },
+  }));
+  const other = command("ordinary-call", "git status");
+  const run: ToolEvent = { ...other, toolRun: { toolName: "Bash", kind: "command", members: [other, report],
+    entries: [{ kind: "action", event: other }, { kind: "action", event: report }],
+    runningCount: 0, failedCount: 0, latestStatus: "success", errors: [] } };
+  await mounted(run, host => {
+    expect(host.querySelectorAll('[data-testid="chat-outbound-report"]').length).toBe(1);
+    expect(host.querySelector('[data-testid="chat-report-call"]')).toBeNull();
+    const owner = host.querySelector('[data-report-call-id="rejected-call"]')!;
+    expect(owner.querySelector("details[open]")).not.toBeNull();
+    expect(owner.textContent).toContain("opaque refusal");
+    expect(owner.closest("[data-message-id]")).toBeNull();
+  });
+});
+
+it("a command without a receipt keeps one report call row", async () => {
+  await mounted(command("unreceipted-call", "domios agent report --from-pad result.md"), host => {
+    expect(host.querySelector('[data-testid="chat-outbound-report"]')).toBeNull();
+    expect(host.querySelectorAll('[data-testid="chat-report-call"]').length).toBe(1);
+  });
+});

@@ -36,6 +36,7 @@ export function CoordinationReportCard({ descriptor, message, sender, expanded, 
   return (
     <InboundActivityCard
       kind="report"
+      kindLabel={t("report")}
       testId="chat-coordination-report"
       message={message}
       peerName={sender}

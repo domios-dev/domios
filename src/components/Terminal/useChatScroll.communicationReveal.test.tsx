@@ -63,7 +63,7 @@ function Harness({ kind = "closed" }: { kind?: "closed" | "open" | "plain" }) {
 
 beforeEach(() => {
   clearChatReveal();
-  clearPersistedChatScrollState();
+  clearPersistedChatScrollState("communication-reveal");
   measuringReveal = false;
   measuredHeights = [];
   beforeCommit = undefined;
@@ -79,7 +79,7 @@ afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
   clearChatReveal();
-  clearPersistedChatScrollState();
+  clearPersistedChatScrollState("communication-reveal");
   vi.unstubAllGlobals();
 });
 
@@ -100,7 +100,7 @@ it.each(["start", "center"] as const)("go-to with %s alignment measures and sett
 
 it("nearest keyboard navigation leaves the report closed", async () => {
   await act(async () => root.render(<Harness />));
-  await act(async () => api.revealElement(host.querySelector<HTMLElement>('[data-message-id="last-report"]')!, "nearest"));
+  await act(async () => { api.revealElement(host.querySelector<HTMLElement>('[data-message-id="last-report"]')!, "nearest"); });
   expect(host.querySelector("[data-open-body]")).toBeNull();
   expect(host.querySelector("details")?.open).toBe(false);
   expect(host.querySelector('summary[aria-expanded="false"]')).not.toBeNull();
@@ -110,8 +110,42 @@ it.each(["plain", "open"] as const)("an already ready %s row reveals immediately
   await act(async () => root.render(<Harness kind={kind} />));
   let acknowledged = false;
   await act(async () => {
-    expect(api.revealMessage("last-report", "start", available => { acknowledged = available; })).toBe(true);
+    expect(api.revealMessage("last-report", "start", { onSettled: available => { acknowledged = available; } })).toBe(true);
     expect(acknowledged).toBe(true);
     expect(scroll.scrollTop).toBe(ROW_TOP);
   });
+});
+
+it("a replacement cancels the pending placement before the opened report commits", async () => {
+  await act(async () => root.render(<Harness />));
+  const settled = vi.fn();
+  const cancelled = vi.fn();
+  await act(async () => {
+    measuringReveal = true;
+    api.revealMessage("last-report", "start", { onSettled: settled, onCancelled: cancelled });
+    expect(host.querySelector("[data-open-body]")).toBeNull();
+    api.revealElement(scroll.firstElementChild as HTMLElement, "nearest");
+    measuringReveal = false;
+  });
+  expect(cancelled).toHaveBeenCalledExactlyOnceWith("replaced");
+  expect(settled).not.toHaveBeenCalled();
+  expect(measuredHeights).toEqual([]);
+});
+
+it("a user scroll cancels pending placement and cannot be undone by the body commit", async () => {
+  await act(async () => root.render(<Harness />));
+  const settled = vi.fn();
+  const cancelled = vi.fn();
+  let ownedTop = 0;
+  await act(async () => {
+    api.revealMessage("last-report", "start", { onSettled: settled, onCancelled: cancelled });
+    expect(host.querySelector("[data-open-body]")).toBeNull();
+    scroll.dispatchEvent(new WheelEvent("wheel", { deltaY: -120, bubbles: true }));
+    ownedTop = scroll.scrollTop;
+    measuringReveal = true;
+  });
+  expect(cancelled).toHaveBeenCalledExactlyOnceWith("gesture");
+  expect(settled).not.toHaveBeenCalled();
+  expect(measuredHeights).toEqual([]);
+  expect(scroll.scrollTop).toBe(ownedTop);
 });

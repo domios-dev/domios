@@ -1,6 +1,13 @@
 import { useSyncExternalStore } from "react";
 
-export type ChatRevealOutcome = "pending" | "revealed" | "missing" | "no_chat";
+export type ChatRevealOutcome = "pending" | "revealed" | "missing" | "no_chat" | "cancelled";
+
+export type ChatRevealCancelReason = "cleanup" | "gesture" | "inactive" | "replaced";
+export interface ChatRevealObserver {
+  onSettled?: (available: boolean) => void;
+  onCancelled?: (reason: ChatRevealCancelReason) => void;
+  onPending?: (cancel: () => void) => void;
+}
 
 export interface ChatRevealRequest {
   id: number;

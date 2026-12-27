@@ -37,7 +37,8 @@ try {
   const other: ToolEvent = { id: "ordinary-command", phase: "call", status: "success", kind: "command", summary: "git status", detail: "git status", message: { id: "ordinary-command", type: "tool_call", content: "" } };
   const run: ToolEvent = { ...other, id: "command-run", status: "error", toolRun: { toolName: "Bash", kind: "command", members: [other, failed],
     entries: [{ kind: "action", event: other }, { kind: "action", event: failed }], runningCount: 0, failedCount: 1, latestStatus: "error", errors: [failed] } };
-  await act(async () => root.render(<ToolCallBubble event={run} expanded={false} onToggle={() => {}} />));
+  await act(async () => root.render(<ToolCallBubble event={run} expanded={true} onToggle={() => {}} />));
+  await act(async () => host.querySelector<HTMLElement>('[data-member-id="failed-report"] button')!.click());
   assert.equal(host.querySelectorAll('[data-testid="chat-report-call"]').length, 1, "a report member has one quiet row inside the existing command run");
   card = host.querySelector<HTMLElement>('[data-testid="chat-report-call"]')!;
   assert.ok(card.querySelector('details[data-chat-disclosure][open]'));

@@ -1,3 +1,4 @@
+import { ReportPresentationScope } from "@codeterm/chat-ui";
 import { switchHandoffForTab } from "./useProviderSwitchHold";
 import { tabProviderPlainName } from "../../lib/tabProvider";
 import { getLocale, t } from "../../i18n";
@@ -1096,6 +1097,7 @@ function TabSessionChatBody({
         {isActive && railsVisible && <BlueprintChatCards tabId={tabId} workspaceId={workspaceId} />}
         <div ref={mountedWindow.topSpacerRef} aria-hidden="true" />
         <div ref={mountedWindow.rowsRef}>
+        <ReportPresentationScope ownedCallIds={reportRows.ownedCallIds}>
         <MountedChatRows
           visible={transcriptMounted}
           rows={renderedEnrichedMessages}
@@ -1129,6 +1131,7 @@ function TabSessionChatBody({
           rowContext={rowContext}
           revealElement={revealElement}
         />
+        </ReportPresentationScope>
         </div>
         <div ref={mountedWindow.bottomSpacerRef} aria-hidden="true" />
         {!closedChatReadOnly && runtime.questions.map((item) => <RuntimeQuestionCard key={JSON.stringify([tab?.session_binding_nonce, item.threadId, item.itemId])} tabId={tabId} item={item} onReceipt={observeChatSendStatus} />)}
