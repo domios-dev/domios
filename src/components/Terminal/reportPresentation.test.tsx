@@ -3,10 +3,13 @@ import { createRoot } from "react-dom/client";
 import { expect, it } from "vitest";
 import type { ToolEvent } from "@codeterm/chat-core";
 import { ReportPresentationScope } from "@codeterm/chat-ui";
-import { ChatTranscriptRow, type ChatTranscriptRowContext } from "./ChatTranscriptRow";
+import { ChatTranscriptRow, OutboundReportRow, type ChatTranscriptRowContext } from "./ChatTranscriptRow";
 import type { MessageRowHandlers } from "./ChatMessageRow";
 import type { EnrichedChatEntry } from "./chatEnrichment";
-import { outboundReportRows } from "./outboundReportRows";
+import { outboundReportRows, type LiveOutboundReport } from "./outboundReportRows";
+import { useOutboundReportOwnership } from "./useOutboundReportRows";
+import { placeChatRails } from "./chatBodyVisibility";
+import { chatEntryTimeMs } from "./outboundReportPlacement";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const handlers: MessageRowHandlers = {
@@ -25,17 +28,31 @@ function command(id: string, detail: string, result = ""): ToolEvent {
     message: { id, type: "tool_call", content: detail, toolName: "Bash", toolKind: "command", toolDetail: detail, toolResult: result } };
 }
 
-async function mounted(event: ToolEvent, check: (host: HTMLElement) => void | Promise<void>) {
+function ReportWindow({ event, hiddenAfter = false, newer, live = [] }: {
+  event: ToolEvent; hiddenAfter?: boolean; newer?: EnrichedChatEntry; live?: LiveOutboundReport[];
+}) {
   const entry: EnrichedChatEntry = { msg: event.message, item: { kind: "tool", event }, origin: undefined };
-  const projection = outboundReportRows({ rows: [entry], transcript: [event.message], live: [], recipient: () => "Opaque receiver" });
+  const rows = newer && !hiddenAfter ? [entry, newer] : [entry];
+  const projection = outboundReportRows({ rows, transcript: [event.message], live, recipient: () => "Opaque receiver" });
+  const placement = placeChatRails({ visible: true, hiddenBefore: false, hiddenAfter, messages: rows,
+    messageTimeMs: chatEntryTimeMs, reportTimes: projection.rail.map(report => report.at), askTimes: [] }).reports;
+  const ownedCallIds = useOutboundReportOwnership(projection, placement);
+  const railRow = (index: number) => <OutboundReportRow key={index} entry={projection.rail[index]} context={context} />;
+  return <ReportPresentationScope ownedCallIds={ownedCallIds}>
+    {(placement.afterIndex.get(-1) ?? []).map(railRow)}
+    {rows.map((row, index) => <ChatTranscriptRow key={row.msg.id} entry={row}
+      reports={[...(projection.byRow.get(index) ?? []), ...(placement.afterIndex.get(index) ?? []).map(at => projection.rail[at])]} asks={[]}
+      selected={false} joinNext={false} selecting={false} cursor={false} streaming={false}
+      latestFailedToolCall={false} forkable={false} revertible={false} context={context} />)}
+    {placement.trailing.map(railRow)}
+  </ReportPresentationScope>;
+}
+
+async function mounted(event: ToolEvent, check: (host: HTMLElement) => void | Promise<void>) {
   const host = document.createElement("div"); document.body.append(host);
   const root = createRoot(host);
   try {
-    await act(async () => root.render(<ReportPresentationScope ownedCallIds={projection.ownedCallIds}>
-      <ChatTranscriptRow entry={entry} reports={[...(projection.byRow.get(0) ?? []), ...projection.rail]} asks={[]}
-        selected={false} joinNext={false} selecting={false} cursor={false} streaming={false}
-        latestFailedToolCall={false} forkable={false} revertible={false} context={context} />
-    </ReportPresentationScope>));
+    await act(async () => root.render(<ReportWindow event={event} />));
     await check(host);
   } finally { await act(async () => root.unmount()); host.remove(); }
 }
@@ -52,6 +69,26 @@ it("an accepted report has one presentation and retains its command and output i
     expect(card.textContent).toContain(detail);
     expect(card.textContent).toContain(output);
   });
+});
+
+it("keeps one visible report before and after paging past a later receipt", async () => {
+  const event = command("edge-call", "domios agent report --from-pad result.md",
+    JSON.stringify({ report_id: "edge-report", target_tab_id: "target" }));
+  event.message.timestamp = "2026-01-02T03:04:05Z";
+  const newerMessage = { id: "newer", type: "assistant" as const, content: "Opaque continuation", timestamp: "2026-01-02T03:04:07Z" };
+  const newer: EnrichedChatEntry = { msg: newerMessage, item: { kind: "message", message: newerMessage }, origin: undefined };
+  const live: LiveOutboundReport[] = [{ targetTabId: "target", at: Date.parse("2026-01-02T03:04:06Z"), position: null,
+    descriptor: { reportId: "edge-report", recipient: "Opaque receiver", task: null, status: null, sha: null, message: "Opaque body", taskOutcome: null } }];
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<ReportWindow event={event} hiddenAfter newer={newer} live={live} />));
+    expect(host.querySelectorAll('[data-testid="chat-report-call"]').length).toBe(1);
+    expect(host.querySelector('[data-testid="chat-outbound-report"]')).toBeNull();
+    await act(async () => root.render(<ReportWindow event={event} hiddenAfter={false} newer={newer} live={live} />));
+    expect(host.querySelector('[data-testid="chat-report-call"]')).toBeNull();
+    expect(host.querySelectorAll('[data-testid="chat-outbound-report"]').length).toBe(1);
+  } finally { await act(async () => root.unmount()); host.remove(); }
 });
 
 it("a rejected transition remains open outside its folded command run", async () => {

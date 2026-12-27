@@ -2,6 +2,7 @@ import { timestampMs, type NormalizedChatMessage } from "@codeterm/chat-core";
 import { outboundReportCallEntries, outboundReportIds, type OutboundReportCall, type OutboundReportDescriptor } from "@codeterm/chat-ui";
 import type { EnrichedChatEntry } from "./chatEnrichment";
 import type { OutboundReportEntry } from "./ChatTranscriptRow";
+import type { OutboundReportPlacement } from "./outboundReportPlacement";
 
 /** An accepted-report event this client saw live, keyed by the daemon's report id. */
 export interface LiveOutboundReport extends OutboundReportEntry {
@@ -15,7 +16,15 @@ export interface OutboundReportRows {
   rail: readonly LiveOutboundReport[];
   /** Entry objects by report id, reused while their content is unchanged. */
   stable: Map<string, OutboundReportEntry>;
-  ownedCallIds: ReadonlySet<string>;
+}
+
+export function placedReportCallIds(rows: OutboundReportRows, placement: OutboundReportPlacement): ReadonlySet<string> {
+  const owned = new Set<string>();
+  const add = (entry: OutboundReportEntry | undefined) => { if (entry?.descriptor.sourceCall) owned.add(entry.descriptor.sourceCall.callId); };
+  for (const entries of rows.byRow.values()) for (const entry of entries) add(entry);
+  for (const indices of placement.afterIndex.values()) for (const index of indices) add(rows.rail[index]);
+  for (const index of placement.trailing) add(rows.rail[index]);
+  return owned;
 }
 
 const NAMED_IDS = new WeakMap<NormalizedChatMessage, readonly string[]>();
@@ -66,7 +75,6 @@ export function outboundReportRows(args: {
   const stable = new Map<string, OutboundReportEntry>();
   const byRow = new Map<number, OutboundReportEntry[]>();
   const rail: LiveOutboundReport[] = [];
-  const ownedCallIds = new Set<string>();
   const namedTimes = new Map<string, number>();
   for (const message of args.transcript) {
     const at = timestampMs(message.timestamp);
@@ -82,7 +90,6 @@ export function outboundReportRows(args: {
   args.rows.forEach(({ item }, index) => {
     if (item.kind !== "tool") return;
     for (const { call, callId, command, output } of outboundReportCallEntries(item.event)) {
-      ownedCallIds.add(callId);
       if (stable.has(call.reportId)) continue;
       const live = liveById.get(call.reportId);
       const source = item.event.message;
@@ -113,5 +120,5 @@ export function outboundReportRows(args: {
     if (left.at == null && right.at != null) return 1;
     return left.descriptor.reportId < right.descriptor.reportId ? -1 : left.descriptor.reportId > right.descriptor.reportId ? 1 : 0;
   });
-  return { byRow, rail, stable, ownedCallIds };
+  return { byRow, rail, stable };
 }
