@@ -72,9 +72,25 @@ pub struct MeshManager {
     remote_access_epoch: u64,
     mesh_enable_generation: u64,
     peer_grant_epochs: HashMap<String, u64>,
+    pending_probe_peers: std::collections::HashSet<String>,
+    probe_notify: Arc<tokio::sync::Notify>,
 }
 
 impl MeshManager {
+    pub fn request_peer_probe(&mut self, peer_id: &str) {
+        if self.paired_peers.contains_key(peer_id) {
+            self.pending_probe_peers.insert(peer_id.to_owned());
+            self.probe_notify.notify_one();
+        }
+    }
+
+    pub fn probe_notifier(&self) -> Arc<tokio::sync::Notify> {
+        Arc::clone(&self.probe_notify)
+    }
+
+    pub fn take_pending_probe_peers(&mut self) -> Vec<String> {
+        self.pending_probe_peers.drain().collect()
+    }
     pub fn mesh_enable_generation(&self) -> u64 {
         self.mesh_enable_generation
     }
@@ -88,7 +104,7 @@ impl MeshManager {
     pub fn record_announce_outcome(&mut self, peer_id: &str, acknowledged: bool) {
         if acknowledged {
             self.unacked_announce.remove(peer_id);
-            self.record_peer_liveness(peer_id);
+            self.record_outbound_liveness(peer_id);
         } else {
             self.unacked_announce.insert(peer_id.to_string());
         }
@@ -177,6 +193,8 @@ impl MeshManager {
             remote_access_epoch: 0,
             mesh_enable_generation: 0,
             peer_grant_epochs: HashMap::new(),
+            pending_probe_peers: std::collections::HashSet::new(),
+            probe_notify: Arc::new(tokio::sync::Notify::new()),
         }
     }
 

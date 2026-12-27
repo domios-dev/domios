@@ -1,6 +1,6 @@
 use std::future::Future;
 
-use crate::transport::{PeerClient, SyncFailure, TryNext};
+use crate::transport::{PeerClient, SyncFailure};
 use crate::types::{MeshSyncPayload, PeerAddress};
 use crate::{MeshManager, MeshState};
 
@@ -114,47 +114,58 @@ where
     SF: Future<Output = Result<MeshSyncPayload, SyncFailure>>,
 {
     let first = check_peer_with_outcome(mesh, peer_id, last_sync, &mut ping, &mut sync).await;
-    if let Some(first_outcome) = first {
-        if !first_outcome.online {
-            let (reprobe, still_online) = {
-                let manager = mesh.lock();
-                (
-                    manager.peer_needs_immediate_reprobe(peer_id),
-                    manager
-                        .paired_peers
-                        .get(peer_id)
-                        .is_some_and(|peer| manager.effective_peer_online(peer)),
-                )
-            };
-            if reprobe {
-                return check_peer_with_outcome(mesh, peer_id, last_sync, &mut ping, &mut sync)
-                    .await;
-            }
-            if still_online {
-                return Some(PeerCheckOutcome {
-                    online: true,
-                    state_changed: false,
-                    identity_changed: false,
-                });
-            }
-        }
+    if first.is_some() && mesh.lock().peer_needs_immediate_reprobe(peer_id) {
+        return check_peer_with_outcome(mesh, peer_id, last_sync, &mut ping, &mut sync).await;
     }
     first
 }
 
 async fn ping(endpoint: PeerEndpoint) -> Result<PeerClient, ()> {
-    crate::transport::try_peer(&endpoint.addresses, |address| {
-        let client = PeerClient::new_signed(&address.ip, endpoint.port, &endpoint.token);
-        async move {
-            if client.ping_reply().await.is_ok() {
-                TryNext::Success(client)
+    ping_addresses_with(
+        endpoint.addresses,
+        endpoint.port,
+        endpoint.token,
+        |_address, client| async move {
+            if client.probe_ping_reply().await.is_ok() {
+                Some(client)
             } else {
-                TryNext::Retry("ping failed".into())
+                None
             }
-        }
-    })
+        },
+    )
     .await
-    .map_err(|_| ())
+}
+
+pub(crate) async fn ping_addresses_with<F, Fut>(
+    mut addresses: Vec<PeerAddress>,
+    port: u16,
+    token: String,
+    probe: F,
+) -> Result<PeerClient, ()>
+where
+    F: Fn(PeerAddress, PeerClient) -> Fut + Clone + Send + 'static,
+    Fut: Future<Output = Option<PeerClient>> + Send + 'static,
+{
+    if addresses.is_empty() {
+        return Err(());
+    }
+    addresses.sort_by_key(crate::types::address_tier);
+    let mut attempts = tokio::task::JoinSet::new();
+    for address in addresses {
+        let token = token.clone();
+        let probe = probe.clone();
+        attempts.spawn(async move {
+            let client = PeerClient::new_signed(&address.ip, port, &token);
+            probe(address, client).await
+        });
+    }
+    while let Some(result) = attempts.join_next().await {
+        if let Ok(Some(client)) = result {
+            attempts.abort_all();
+            return Ok(client);
+        }
+    }
+    Err(())
 }
 
 #[cfg(test)]
@@ -207,7 +218,7 @@ where
         }
         Err(()) => Err(SyncFailure::Request),
     };
-    let (status, online_changed) = {
+    let (now_online, online_changed) = {
         let mut manager = mesh.lock();
         if manager.account_state().account_epoch != probe.account_epoch
             || manager.account_state().signed_in_account() != Some(probe.account_id.as_str())
@@ -232,7 +243,7 @@ where
             .paired_peers
             .get(peer_id)
             .is_some_and(|peer| manager.effective_peer_online(peer));
-        (status, was_online != now_online)
+        (now_online, was_online != now_online)
     };
     let (identity_changed, endpoints_changed) = if let Ok(payload) = result {
         let identity_changed = mesh
@@ -247,7 +258,7 @@ where
         (false, false)
     };
     Some(PeerCheckOutcome {
-        online: (200..=299).contains(&status),
+        online: now_online,
         state_changed: online_changed || endpoints_changed,
         identity_changed,
     })

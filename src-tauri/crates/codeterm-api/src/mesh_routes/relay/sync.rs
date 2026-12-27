@@ -57,7 +57,13 @@ pub async fn mesh_sync(
         let mut mesh = mesh_state.lock();
         let mut identity_changed = false;
         if let Some(voucher) = sender_id.as_deref() {
-            mesh.record_peer_liveness(voucher);
+            if mesh
+                .paired_peers
+                .get(voucher)
+                .is_some_and(|peer| !peer.online || peer.consecutive_misses > 0)
+            {
+                mesh.request_peer_probe(voucher);
+            }
             identity_changed = mesh.apply_machine_identity_sync(voucher, &peers);
             for info in sync_input_for_access(full_access, Some(voucher), &peers) {
                 mesh.apply_gossip_peer_info(info);

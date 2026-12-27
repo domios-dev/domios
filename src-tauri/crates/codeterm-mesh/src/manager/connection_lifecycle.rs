@@ -161,8 +161,8 @@ impl MeshManager {
         })
     }
 
-    /// Resets transient miss count on any authenticated proof that the peer is alive.
-    pub fn record_peer_liveness(&mut self, peer_id: &str) {
+    /// Resets transient miss count on authenticated outbound proof that we reached the peer.
+    pub fn record_outbound_liveness(&mut self, peer_id: &str) {
         if let Some(peer) = self.paired_peers.get_mut(peer_id) {
             peer.consecutive_misses = 0;
             peer.last_seen = Some(chrono::Utc::now().to_rfc3339());

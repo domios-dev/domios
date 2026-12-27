@@ -53,12 +53,18 @@ pub(crate) fn start_background_tasks(
                 let mut last_sync_secs: std::collections::HashMap<String, u64> =
                     std::collections::HashMap::new();
                 let mut gate_changes = mesh.lock().gate_watch();
+                let probe_notify = mesh.lock().probe_notifier();
                 let mut last_enable_gen = mesh.lock().mesh_enable_generation();
                 let mut network = events.subscribe();
                 let probe_tick = tokio::time::sleep(PROBE_INTERVAL);
                 tokio::pin!(probe_tick);
+                enum ProbeTarget {
+                    All,
+                    OfflineOnly,
+                    Specific(std::collections::HashSet<String>),
+                }
                 loop {
-                    let only_offline = tokio::select! {
+                    let target = tokio::select! {
                         changed = gate_changes.changed() => {
                             if changed.is_err() {
                                 return;
@@ -75,8 +81,7 @@ pub(crate) fn start_background_tasks(
                             }
                             last_enable_gen = enable_gen;
                             last_sync_secs.clear();
-                            probe_tick.as_mut().reset(tokio::time::Instant::now() + PROBE_INTERVAL);
-                            false
+                            ProbeTarget::All
                         }
                         changed = mesh_connectivity_changed(&mut network) => {
                             if changed.is_err() {
@@ -90,17 +95,28 @@ pub(crate) fn start_background_tasks(
                             if !has_offline {
                                 continue;
                             }
-                            probe_tick.as_mut().reset(tokio::time::Instant::now() + PROBE_INTERVAL);
-                            true
+                            ProbeTarget::OfflineOnly
                         }
-                        _ = &mut probe_tick => {
-                            probe_tick.as_mut().reset(tokio::time::Instant::now() + PROBE_INTERVAL);
+                        _ = probe_notify.notified() => {
+                            let requested: std::collections::HashSet<String> =
+                                mesh.lock().take_pending_probe_peers().into_iter().collect();
                             if !cfg.lock().mesh.enabled {
                                 last_sync_secs.clear();
                                 continue;
                             }
+                            if requested.is_empty() {
+                                continue;
+                            }
+                            ProbeTarget::Specific(requested)
+                        }
+                        _ = &mut probe_tick => {
+                            if !cfg.lock().mesh.enabled {
+                                last_sync_secs.clear();
+                                probe_tick.as_mut().reset(tokio::time::Instant::now() + PROBE_INTERVAL);
+                                continue;
+                            }
                             last_enable_gen = mesh.lock().mesh_enable_generation();
-                            false
+                            ProbeTarget::All
                         }
                     };
                     let peers: Vec<_> = mesh
@@ -113,7 +129,12 @@ pub(crate) fn start_background_tasks(
                         peers.iter().map(|(id, _)| id.clone()).collect();
                     let mut probes = tokio::task::JoinSet::new();
                     for (peer_id, was_online) in peers {
-                        if only_offline && was_online {
+                        let include = match &target {
+                            ProbeTarget::All => true,
+                            ProbeTarget::OfflineOnly => !was_online,
+                            ProbeTarget::Specific(ids) => ids.contains(&peer_id),
+                        };
+                        if !include {
                             continue;
                         }
                         let probe_mesh = mesh.clone();
@@ -126,18 +147,16 @@ pub(crate) fn start_background_tasks(
                             (peer_id, was_online, now, outcome)
                         });
                     }
-                    let mut changed = false;
-                    let mut identity_changed = false;
                     while let Some(result) = probes.join_next().await {
                         let Ok((peer_id, was_online, now, Some(outcome))) = result else {
                             continue;
                         };
                         last_sync_secs.insert(peer_id.clone(), now);
-                        if outcome.state_changed || was_online != outcome.online {
-                            changed = true;
-                        }
                         if outcome.identity_changed {
-                            identity_changed = true;
+                            ui.emit("mesh-identity-changed", serde_json::Value::Null);
+                        }
+                        if outcome.state_changed || was_online != outcome.online {
+                            ui.emit("mesh-state-changed", serde_json::Value::Null);
                         }
                         let needs_announce = outcome.online
                             && !was_online
@@ -147,15 +166,14 @@ pub(crate) fn start_background_tasks(
                         }
                     }
                     last_sync_secs.retain(|id, _| paired_ids.contains(id));
-                    // Backstop for tabs closed on a peer while no client was listing them.
-                    if let Some(service) = roster.upgrade() {
-                        service.refresh_all_remote_team_members().await;
-                    }
-                    if identity_changed {
-                        ui.emit("mesh-identity-changed", serde_json::Value::Null);
-                    }
-                    if changed {
-                        ui.emit("mesh-state-changed", serde_json::Value::Null);
+                    if !matches!(target, ProbeTarget::Specific(_)) {
+                        // Backstop for tabs closed on a peer while no client was listing them.
+                        if let Some(service) = roster.upgrade() {
+                            service.refresh_all_remote_team_members().await;
+                        }
+                        probe_tick
+                            .as_mut()
+                            .reset(tokio::time::Instant::now() + PROBE_INTERVAL);
                     }
                 }
             });
