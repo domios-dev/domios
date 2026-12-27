@@ -1,6 +1,17 @@
 use super::DelayedMessage;
+use crate::multiplexer::types::Tab;
 use crate::service::ServiceState;
+use codeterm_types::pty::BootStage;
 use std::time::Duration;
+
+fn recipient_ready(tab: &Tab) -> bool {
+    let required = if tab.agent_type.is_some() {
+        BootStage::AgentReady
+    } else {
+        BootStage::ShellReady
+    };
+    tab.boot_stage == Some(required)
+}
 
 pub(super) async fn deliver(svc: &ServiceState, msg: &DelayedMessage) -> Result<(), String> {
     let ready = {
@@ -10,14 +21,19 @@ pub(super) async fn deliver(svc: &ServiceState, msg: &DelayedMessage) -> Result<
             service.ensure_tab_pty_for_send(&tab_id)?;
             let deadline = std::time::Instant::now() + Duration::from_secs(120);
             let ready = crate::service::boot_wait::wait_until(deadline, || {
-                service.mux.read().get_tab(&tab_id).is_some_and(|tab| {
-                    tab.boot_stage == Some(codeterm_types::pty::BootStage::AgentReady)
-                })
+                service
+                    .mux
+                    .read()
+                    .get_tab(&tab_id)
+                    .is_some_and(recipient_ready)
             });
             if ready {
                 Ok(())
             } else {
-                Err("recipient did not reach AgentReady before the delivery deadline".to_string())
+                Err(
+                    "recipient did not reach its ready stage before the delivery deadline"
+                        .to_string(),
+                )
             }
         })
         .await
@@ -63,3 +79,6 @@ pub(super) async fn deliver(svc: &ServiceState, msg: &DelayedMessage) -> Result<
     .map_err(|e| format!("delayed delivery task failed: {e}"))
     .and_then(|res| res)
 }
+
+#[cfg(test)]
+mod tests;
