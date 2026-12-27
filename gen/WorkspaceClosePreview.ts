@@ -4,4 +4,4 @@ import type { WorkspaceClosePreviewTab } from "./WorkspaceClosePreviewTab";
 import type { WorkspaceClosePreviewTeam } from "./WorkspaceClosePreviewTeam";
 import type { WorkspaceClosePreviewWarning } from "./WorkspaceClosePreviewWarning";
 
-export type WorkspaceClosePreview = { installation_id: string, workspace_id: string, workspace_name: string, protected: boolean, agent_tabs: Array<WorkspaceClosePreviewTab>, remote_members: Array<WorkspaceClosePreviewRemoteMember>, crons: Array<string>, blueprints: Array<string>, teams: Array<WorkspaceClosePreviewTeam>, warnings: Array<WorkspaceClosePreviewWarning>, };
+export type WorkspaceClosePreview = { installation_id: string, workspace_id: string, workspace_name: string, protected: boolean, tab_count: number, guests: Array<WorkspaceClosePreviewTeam>, agent_tabs: Array<WorkspaceClosePreviewTab>, remote_members: Array<WorkspaceClosePreviewRemoteMember>, crons: Array<string>, blueprints: Array<string>, teams: Array<WorkspaceClosePreviewTeam>, warnings: Array<WorkspaceClosePreviewWarning>, };
