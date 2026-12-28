@@ -10,20 +10,6 @@ pub(super) async fn record(
     detail: Option<&Value>,
     value: &str,
 ) -> Result<(), RuntimeFailure> {
-    if context.active_turn_id.as_ref().is_some_and(|turn| {
-        session.cache.lock().rows().any(|row| {
-            row.kind == "tool_call"
-                && row.tool_flow_id.as_ref() == Some(turn)
-                && row
-                    .tool_input
-                    .as_ref()
-                    .and_then(|input| input.get("questions"))
-                    .and_then(Value::as_array)
-                    .is_some_and(|questions| !questions.is_empty())
-        })
-    }) {
-        return Ok(());
-    }
     let Ok(reply) = serde_json::from_str::<Value>(value) else {
         return Ok(());
     };
@@ -64,6 +50,27 @@ pub(super) async fn record(
         asked.push(json!({"question":question.question,"secret":question.secret}));
     }
     if asked.is_empty() {
+        return Ok(());
+    }
+    if context.active_turn_id.as_ref().is_some_and(|turn| {
+        session.cache.lock().rows().any(|row| {
+            !row.id.starts_with("answered-question:")
+                && row.kind == "tool_call"
+                && row.tool_flow_id.as_ref() == Some(turn)
+                && row
+                    .tool_input
+                    .as_ref()
+                    .and_then(|input| input.get("questions"))
+                    .and_then(Value::as_array)
+                    .is_some_and(|questions| {
+                        asked.iter().all(|asked| {
+                            questions
+                                .iter()
+                                .any(|native| native.get("question") == asked.get("question"))
+                        })
+                    })
+        })
+    }) {
         return Ok(());
     }
     let at = crate::delayed_send::now_ms();

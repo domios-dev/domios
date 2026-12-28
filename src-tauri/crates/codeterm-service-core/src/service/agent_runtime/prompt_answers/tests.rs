@@ -565,6 +565,7 @@ fn one_answer_closes_the_question_and_its_notification_and_a_late_one_is_refused
         let (fixture, tab, _peer, _cleanup) = engine::test_support::runtime_fixture_with(ANSWERING);
         let svc = &fixture.service;
         let session = engine::for_tab(&tab).unwrap();
+        session.context.lock().active_turn_id = Some("elicitation-turn".into());
         ask(svc, &session, "question-1");
         let (notice, value, identity) = {
             let store = svc.notif.lock();
@@ -618,11 +619,65 @@ fn one_answer_closes_the_question_and_its_notification_and_a_late_one_is_refused
             "B"
         );
         let thread = session.context.lock().thread_id.clone().unwrap();
+        let unrelated = codeterm_types::agent::chat_types::ChatMsg {
+            id: "unrelated-native-question".into(),
+            kind: "tool_call".into(),
+            tool_flow_id: Some("elicitation-turn".into()),
+            tool_status: Some("completed".into()),
+            tool_input: Some(serde_json::json!({"questions":[{"question":"Unrelated?"}]})),
+            ..Default::default()
+        };
+        let epoch = session.context.lock().epoch;
+        super::super::subscriber::publish_host_rows(
+            svc,
+            &session,
+            epoch,
+            &thread,
+            vec![unrelated],
+            1,
+        )
+        .await
+        .unwrap();
+        ask_with(
+            svc,
+            &session,
+            "question-2",
+            serde_json::json!({"mode":"questions","message":"Where?","questions":[
+                {"id":"where","question":"Where?","options":[{"label":"East"},{"label":"West"}]}
+            ]}),
+        );
+        assert!(matches!(
+            respond(svc, &tab, "1", None).await.unwrap().unwrap(),
+            RespondPromptOutcome::Structured
+        ));
         let stored = super::super::transcript::fallback_rows(&session.provider, &thread)
             .unwrap()
             .unwrap();
+        let mut restored = model::ItemCache::default();
+        restored.restore_transcript(stored);
+        let rows = restored.snapshot();
+        let answered: Vec<_> = rows
+            .iter()
+            .filter(|row| row.id.starts_with("answered-question:"))
+            .collect();
+        assert_eq!(answered.len(), 2);
+        assert_ne!(answered[0].id, answered[1].id);
         assert_eq!(
-            stored.iter().filter(|row| row.id == answered[0].id).count(),
+            answered[0].tool_input.as_ref().unwrap()["answers"]["Which?"],
+            "B"
+        );
+        assert_eq!(
+            answered[1].tool_input.as_ref().unwrap()["questions"][0]["question"],
+            "Where?"
+        );
+        assert_eq!(
+            answered[1].tool_input.as_ref().unwrap()["answers"]["Where?"],
+            "East"
+        );
+        assert_eq!(
+            rows.iter()
+                .filter(|row| row.id == "unrelated-native-question")
+                .count(),
             1
         );
     });
