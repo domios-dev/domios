@@ -1,4 +1,5 @@
 [
+  "src/components/Terminal/chatPendingPresentation.test.tsx",
   "src/lib/remoteCronModel.test.ts",
   "src/lib/peerCrons.test.tsx",
   "src/components/Sidebar/WorkspaceBrowseSection.crons.test.tsx",
