@@ -695,5 +695,6 @@
   "src/components/Terminal/reportPresentation.test.tsx",
   "src/components/Terminal/useChatScroll.communicationReveal.test.tsx",
   "src/store/multiplexer/remoteChatOpenNotice.test.ts",
-  "src/components/Usage/usageHistorySummary.test.ts"
+  "src/components/Usage/usageHistorySummary.test.ts",
+  "src/components/Terminal/useTabChoiceHost.test.tsx"
 ]

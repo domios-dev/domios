@@ -269,7 +269,7 @@ async function run() {
   const choiceMessage: NormalizedChatMessage = { id: "agent-choice", type: "user", inboundKind: "tab", content: 'Opaque request\n<ds-choice options=\'["Accept","Decline"]\' />' };
   const secondChoice = { ...choiceMessage, id: "second-agent-choice" };
   const requests = [choiceMessage, secondChoice];
-  const writeQuote = async (request: { ref: string; label: string; excerpt: string }) => formatAttachmentMarker("/tmp/quote.md", "quote", request.label, request);
+  const writeQuote = async (request: { ref: string; label: string; excerpt: string }, answer: string) => `${formatAttachmentMarker("/tmp/quote.md", "quote", request.label, request)}\n${answer}`;
   const replies = createValueFeed<ReadonlyMap<string, string>>(new Map());
   const answer = { id: "own-answer", type: "user", content: await choiceReplyText(requests, choiceMessage.id, "Accept", writeQuote) };
   const choice = createChoiceBlockHost(replies, async (label, sourceId) => {
