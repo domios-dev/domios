@@ -2,7 +2,10 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use super::references::{is_shown_image, path_key};
-use crate::html_preview::{checked_path, is_text_media, passive_media_mime, resolve_local_path};
+use crate::html_preview::{
+    checked_path, checked_root_path, is_text_media, passive_media_mime, resolve_local_path,
+    resolve_local_root,
+};
 
 mod own_files;
 use own_files::{is_grantable, owner_sensitive, private_places, OwnFolder};
@@ -59,7 +62,7 @@ impl PreviewPolicy {
         }
         if let Some(root) = &roots.agent_pads {
             let root = known_root(root)?;
-            if let Ok(canonical) = resolve_local_path(&root) {
+            if let Ok(canonical) = resolve_local_root(&root) {
                 policy.agent_pads = Some((root, canonical));
             }
         }
@@ -84,7 +87,7 @@ impl PreviewPolicy {
         for path in denied {
             let validated = known_root(path)?;
             roots.push(denial_key(&validated));
-            if let Ok(canonical) = resolve_local_path(&validated) {
+            if let Ok(canonical) = resolve_local_root(&validated) {
                 roots.push(denial_key(&canonical));
             }
         }
@@ -297,7 +300,7 @@ impl PreviewPolicy {
 
     pub fn with_uploads(mut self, uploads: &Path, denied: &[PathBuf]) -> Result<Self, String> {
         self.upload_denied = Self::new(HashSet::new(), denied)?.denied;
-        if let Ok(root) = resolve_local_path(uploads) {
+        if let Ok(root) = resolve_local_root(uploads) {
             self.uploads.push(root);
         }
         Ok(self)
@@ -311,14 +314,14 @@ impl PreviewPolicy {
         denied: &[PathBuf],
     ) -> Result<Self, String> {
         self.referenced_upload_denied = Self::new(HashSet::new(), denied)?.denied;
-        if let Ok(root) = resolve_local_path(uploads) {
+        if let Ok(root) = resolve_local_root(uploads) {
             self.referenced_uploads.push(root);
         }
         Ok(self)
     }
 
     pub fn with_own_pad(mut self, root: &Path, denied: &[PathBuf]) -> Result<Self, String> {
-        let canonical = resolve_local_path(&root).map_err(|_| "Unable to resolve preview pad")?;
+        let canonical = resolve_local_root(root).map_err(|_| "Unable to resolve preview pad")?;
         self.pad_denied = Self::new(HashSet::new(), denied)?.denied;
         let spelled = self
             .agent_pads
@@ -344,7 +347,7 @@ impl PreviewPolicy {
         private: &[PathBuf],
         denied: &[PathBuf],
     ) -> Result<Self, String> {
-        let Ok(canonical) = resolve_local_path(&root) else {
+        let Ok(canonical) = resolve_local_root(root) else {
             return Ok(self);
         };
         let key = denial_key(&canonical);
@@ -612,7 +615,7 @@ impl PreviewPolicy {
 /// roaming home.
 fn known_root(path: &Path) -> Result<PathBuf, String> {
     let text = path.to_string_lossy();
-    checked_path(&text).or_else(|error| {
+    let root = checked_root_path(&text).or_else(|error| {
         let network = cfg!(windows) && path.is_absolute() && text.starts_with(r"\\");
         let climbs = path
             .components()
@@ -622,7 +625,16 @@ fn known_root(path: &Path) -> Result<PathBuf, String> {
         } else {
             Err(error)
         }
-    })
+    })?;
+    if root
+        .components()
+        .any(|part| part == std::path::Component::ParentDir)
+    {
+        resolve_local_root(&root)
+            .map_err(|error| format!("Unable to resolve preview root: {error}"))
+    } else {
+        Ok(root)
+    }
 }
 
 fn is_passive_image(path: &Path) -> bool {
@@ -635,21 +647,26 @@ fn is_domios_instance_dir(component: &str) -> bool {
 }
 
 fn provisioned_homes(private: &[PathBuf], ssh: Option<&Path>) -> Vec<(String, String)> {
+    let spellings =
+        |path: &Path| std::iter::once(path.to_path_buf()).chain(resolve_local_root(path).ok());
     let mut candidates: Vec<PathBuf> = private
         .iter()
+        .flat_map(|path| spellings(path))
         .filter_map(|path| {
             let name = path.file_name()?.to_str()?;
             is_domios_instance_dir(name).then(|| path.parent().map(Path::to_path_buf))?
         })
         .collect();
-    if let Some(parent) = ssh.and_then(|path| {
-        path.file_name()
-            .and_then(|name| name.to_str())
-            .filter(|name| name.eq_ignore_ascii_case(".ssh"))
-            .and_then(|_| path.parent())
-            .map(Path::to_path_buf)
-    }) {
-        candidates.push(parent);
+    for path in ssh.into_iter().flat_map(spellings) {
+        if let Some(parent) = {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .filter(|name| name.eq_ignore_ascii_case(".ssh"))
+                .and_then(|_| path.parent())
+                .map(Path::to_path_buf)
+        } {
+            candidates.push(parent);
+        }
     }
     if let Some(home) = dirs::home_dir() {
         candidates.push(home);
@@ -659,7 +676,7 @@ fn provisioned_homes(private: &[PathBuf], ssh: Option<&Path>) -> Vec<(String, St
         let Ok(root) = known_root(&candidate) else {
             continue;
         };
-        let Ok(canonical) = resolve_local_path(&root) else {
+        let Ok(canonical) = resolve_local_root(&root) else {
             continue;
         };
         let pair = (denial_key(&root), denial_key(&canonical));

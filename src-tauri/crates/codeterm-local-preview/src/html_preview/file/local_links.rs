@@ -1,11 +1,18 @@
 use std::io;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
-use super::{checked_path, open_checked, PreviewSource};
+use super::{checked_path, checked_root_path, open_checked, PreviewSource};
 
 pub fn resolve_local_path(path: &Path) -> io::Result<PathBuf> {
     let text = path.to_string_lossy();
-    open_checked(Path::new(local_spelling(&text)?), 0, true).map(|source| source.path)
+    let path = checked_path(local_spelling(&text)?).map_err(io::Error::other)?;
+    open_checked(&path, 0, true).map(|source| source.path)
+}
+
+pub fn resolve_local_root(path: &Path) -> io::Result<PathBuf> {
+    let text = path.to_string_lossy();
+    let path = checked_root_path(local_spelling(&text)?).map_err(io::Error::other)?;
+    open_checked(&path, 0, true).map(|source| source.path)
 }
 
 pub(super) fn follow_link(
@@ -33,20 +40,8 @@ fn with_local_target<T>(
     } else {
         parent.join(target)
     };
-    let mut resolved = PathBuf::new();
-    for part in joined.components() {
-        match part {
-            Component::ParentDir => {
-                if !resolved.pop() {
-                    return Err(io::ErrorKind::InvalidInput.into());
-                }
-            }
-            Component::CurDir => {}
-            _ => resolved.push(part.as_os_str()),
-        }
-    }
-    resolved.push(remaining);
-    let validated = checked_path(&resolved.to_string_lossy()).map_err(io::Error::other)?;
+    let resolved = joined.join(remaining);
+    let validated = checked_root_path(&resolved.to_string_lossy()).map_err(io::Error::other)?;
     open(&validated)
 }
 

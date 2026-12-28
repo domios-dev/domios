@@ -3,9 +3,17 @@ use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
 mod local_links;
-pub use local_links::resolve_local_path;
+pub use local_links::{resolve_local_path, resolve_local_root};
 
 pub fn checked_path(raw: &str) -> Result<PathBuf, String> {
+    checked_spelling(raw, false)
+}
+
+pub(crate) fn checked_root_path(raw: &str) -> Result<PathBuf, String> {
+    checked_spelling(raw, true)
+}
+
+fn checked_spelling(raw: &str, parent_components: bool) -> Result<PathBuf, String> {
     let normalized = local_path(raw.trim())?;
     let raw = normalized.as_str();
     let path = Path::new(raw);
@@ -23,6 +31,9 @@ pub fn checked_path(raw: &str) -> Result<PathBuf, String> {
     }
     for (index, part) in raw.split(['/', '\\']).enumerate() {
         if part.is_empty() {
+            continue;
+        }
+        if parent_components && matches!(part, "." | "..") {
             continue;
         }
         let drive = index == 0
@@ -222,7 +233,12 @@ fn open_checked(path: &Path, depth: usize, links: bool) -> std::io::Result<Previ
     if depth >= 40 {
         return Err(std::io::Error::other("Too many local links"));
     }
-    let path = checked_path(&path.to_string_lossy()).map_err(std::io::Error::other)?;
+    let path = if links {
+        checked_root_path(&path.to_string_lossy())
+    } else {
+        checked_path(&path.to_string_lossy())
+    }
+    .map_err(std::io::Error::other)?;
     let path = path.as_path();
     let mut parent = File::open("/")?;
     let mut current = PathBuf::from("/");
@@ -230,6 +246,7 @@ fn open_checked(path: &Path, depth: usize, links: bool) -> std::io::Result<Previ
         .components()
         .filter_map(|part| match part {
             Component::Normal(name) => Some(name),
+            Component::ParentDir => Some(std::ffi::OsStr::new("..")),
             _ => None,
         })
         .collect();
@@ -269,10 +286,14 @@ fn open_checked(path: &Path, depth: usize, links: bool) -> std::io::Result<Previ
             return Err(error);
         }
         parent = unsafe { File::from_raw_fd(fd) };
-        current.push(parts[index]);
+        if parts[index] == std::ffi::OsStr::new("..") {
+            current.pop();
+        } else {
+            current.push(parts[index]);
+        }
     }
     Ok(PreviewSource {
-        path: path.into(),
+        path: current,
         size: 0,
         file: parent,
     })
@@ -301,7 +322,12 @@ fn open_checked(path: &Path, depth: usize, links: bool) -> std::io::Result<Previ
     if depth >= 40 {
         return Err(std::io::Error::other("Too many local links"));
     }
-    let path = checked_path(&path.to_string_lossy()).map_err(std::io::Error::other)?;
+    let path = if links {
+        checked_root_path(&path.to_string_lossy())
+    } else {
+        checked_path(&path.to_string_lossy())
+    }
+    .map_err(std::io::Error::other)?;
     let path = path.as_path();
     let mut in_cloud = false;
     let mut current = PathBuf::new();
@@ -309,7 +335,7 @@ fn open_checked(path: &Path, depth: usize, links: bool) -> std::io::Result<Previ
     let parts: Vec<_> = path.components().collect();
     for (index, part) in parts.iter().enumerate() {
         current.push(part.as_os_str());
-        if !matches!(part, Component::Normal(_)) {
+        if !matches!(part, Component::Normal(_) | Component::ParentDir) {
             continue;
         }
         // Retained handles deny deletion/rename of every ancestor while this file is read.
