@@ -61,7 +61,8 @@ fn sleep_tab_freezes_idle_pty_agent_preserves_identity_and_wakes_same_session() 
         assert_eq!(tab.slept_at_ms, Some(outcome.slept_at_ms));
         assert_eq!(tab.sleep_reason, Some(SleepReason::Idle));
         assert!(tab.pty_id.is_none());
-        assert_eq!(tab.boot_stage, Some(BootStage::PtyStarting));
+        assert_eq!(tab.boot_stage, None);
+        assert!(!tab.agent_booting);
         assert_eq!(tab.agent_session_id.as_deref(), Some("own-session"));
         assert_eq!(tab.session_binding_nonce.as_deref(), Some("own-nonce"));
         assert_eq!(tab.cwd.as_deref(), Some(expected_cwd.as_str()));
@@ -487,7 +488,8 @@ async fn sleep_tab_async_freezes_chatbackend_tab_and_preserves_session() {
     let tab = mux.get_tab(&id).unwrap();
     assert!(tab.frozen);
     assert!(tab.restored_from_snapshot);
-    assert_eq!(tab.boot_stage, Some(BootStage::AgentLaunching));
+    assert_eq!(tab.boot_stage, None);
+    assert!(!tab.agent_booting);
     assert!(tab.agent_runtime_state.is_none());
     assert_eq!(tab.agent_session_id.as_deref(), Some("thread-42"));
     assert_eq!(

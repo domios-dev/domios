@@ -6,7 +6,7 @@ import { ChatBlockHostProvider } from "../../../packages/chat-ui/src/blocks/Chat
 import type { NormalizedChatMessage } from "@codeterm/chat-core";
 import { ChatWindowRow } from "./ChatWindowRow";
 import { chatLiveOperationLabel } from "./chatTranscriptActivity";
-import { ChatLiveTail, ChatLiveTailSlot } from "./ChatLiveTail";
+import { liveCompactionLabel, ChatLiveTail, ChatLiveTailSlot } from "./ChatLiveTail";
 import { projectChatTurnTail, stabilizeChatTurnTail, type ChatTurnTailCandidate } from "./chatTurnTailModel";
 import { useStabilizedChatTurnTail } from "./useChatTurnTail";
 
@@ -435,4 +435,8 @@ it("surfaces a retained long ASCII failure tail and keeps retained successful co
   expect(completedOk.querySelector('[data-testid="toolcard-background"]')).toBeNull();
   expect(completedOk.querySelector('[data-testid="toolcard-result"] pre')?.textContent).toBe(asciiOutput);
   clock.mockRestore();
+});
+
+it("formats the transient compaction minute clock in the live tail", () => {
+  expect(liveCompactionLabel(1_000, 197_000)).toBe("Compacting the conversation, 3 min");
 });

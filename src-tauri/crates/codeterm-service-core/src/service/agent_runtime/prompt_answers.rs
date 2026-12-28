@@ -784,6 +784,24 @@ async fn respond_inner(
                 captured.epoch,
                 entry.request
             );
+            let native_question =
+                session
+                    .prompts
+                    .lock()
+                    .get(&entry.request)
+                    .is_some_and(|pending| {
+                        matches!(
+                            pending.request.method.as_str(),
+                            "question/request" | "item/tool/requestUserInput"
+                        ) || ["toolUseId", "toolCallId", "itemId"].iter().any(|key| {
+                            pending
+                                .request
+                                .params
+                                .get(*key)
+                                .and_then(serde_json::Value::as_str)
+                                .is_some_and(|id| !id.is_empty())
+                        })
+                    });
             let result = engine::run(
                 svc,
                 &session.provider,
@@ -799,6 +817,18 @@ async fn respond_inner(
                 if let Some(tapped) = &tapped {
                     svc.answer_prompt_value(tab, &snapshot_identity, tapped, "tab_respond");
                 }
+            }
+            if result.is_ok() && entry.kind == PromptKind::Structured && !native_question {
+                answered::record(
+                    svc,
+                    &session,
+                    &captured,
+                    &entry.request,
+                    entry.detail.as_ref(),
+                    &value,
+                )
+                .await
+                .map_err(|error| error.to_string())?;
             }
             if !session.prompts.lock().contains_key(&entry.request) {
                 remove(svc, &captured, Some(&entry.request));
@@ -914,6 +944,8 @@ pub(super) async fn cancel_pending(
         Err(RuntimeFailure::Refused(errors.join("; ")))
     }
 }
+
+mod answered;
 
 #[cfg(test)]
 mod tests;

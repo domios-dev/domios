@@ -45,7 +45,7 @@ export function createCompactionStore(port: CompactionPersistence, clock = Date.
   const ensure = (key: string): Promise<void> => {
     let request = loading.get(key);
     if (!request) {
-      request = port.load(key).then((history) => { histories.set(key, history); emit(); });
+      request = port.load(key).then((history) => { histories.set(key, { compacting: false, rows: history.rows.filter(row => row.state !== "running") }); emit(); });
       loading.set(key, request);
     }
     return request;
@@ -58,7 +58,7 @@ export function createCompactionStore(port: CompactionPersistence, clock = Date.
       if (history === previous) return;
       histories.set(key, history);
       emit();
-      await port.save(key, history);
+      await port.save(key, { compacting: false, rows: history.rows.filter(row => row.state !== "running") });
     }).catch((error: unknown) => { failures.set(key, String(error)); emit(); });
     pending.set(key, next);
     return next;

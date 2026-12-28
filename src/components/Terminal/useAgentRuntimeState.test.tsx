@@ -65,7 +65,7 @@ const FULL: Required<Omit<AgentRuntimeState, "reason" | "restoreState" | "storeM
   loginChoices: [{ id: "a", label: "A" }], loginMethods: ["browser"], loginProviderName: "P", loginTerminal: true,
   login: { status: "completed" }, state: "loaded", epoch: 1, failureCode: "deadline", unavailableModels: ["m"],
   active_turn_started_at_ms: 5, last_turn_duration_ms: 6, history: "complete", historyPages: 2, historyError: "none",
-  sessionCapabilities: { fork: true }, pendingPromptDetail: DETAILS.question,
+  sessionCapabilities: { fork: true }, pendingPromptDetail: DETAILS.question, compaction: null,
 };
 
 async function mounted(snapshot: AgentRuntimeState, request: string | null) {

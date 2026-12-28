@@ -534,6 +534,11 @@ impl crate::service::ServiceContext {
                 .status(&record.send_id)
                 .unwrap_or(status)
         };
+        self.provider_limit_joined(&record.authority.tab_id)?;
+        status = self
+            .chat_send_ledger
+            .status(&record.send_id)
+            .unwrap_or(status);
         let path = store
             .body_path(&record)?
             .map(|path| {
@@ -598,6 +603,11 @@ impl crate::service::ServiceContext {
             .admit_question_answer(&reservation, &input.text, resolution, held)?;
         let status = self.chat_send_ledger.admit_user(&record);
         let tab = record.authority.tab_id.clone();
+        self.provider_limit_joined(&tab)?;
+        let status = self
+            .chat_send_ledger
+            .status(&record.send_id)
+            .unwrap_or(status);
         self.ui.emit(
             "chat-send-status",
             serde_json::to_value(&status).unwrap_or_default(),

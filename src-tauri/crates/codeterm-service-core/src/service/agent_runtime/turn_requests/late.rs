@@ -67,7 +67,10 @@ fn forget(session: &Session, expected: &RuntimeContext, sends: &[String]) {
 }
 
 pub(super) fn retire(svc: &ServiceContext, session: &Session, pending: &PendingTurn) {
-    if let Some(status) = svc.chat_send_ledger.mark_rpc_uncertain(&pending.send_id) {
+    if let Some(status) = (!pending.link.prompt)
+        .then(|| svc.chat_send_ledger.mark_rpc_uncertain(&pending.send_id))
+        .flatten()
+    {
         svc.ui.emit(
             "chat-send-status",
             serde_json::to_value(status).unwrap_or_default(),

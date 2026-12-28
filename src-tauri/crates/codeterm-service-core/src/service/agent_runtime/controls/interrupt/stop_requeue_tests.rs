@@ -768,6 +768,21 @@ fn second_stop_and_pre_stop_dismissal_prevent_requeue_loop() {
 
 #[test]
 fn held_report_precedes_fresh_owner_input_and_a_second_stop_holds_only_proven_unread_input() {
+    stopped_digest(crate::service::stop_execution::StopOrigin::Person);
+}
+
+#[test]
+fn agent_stop_releases_reports_before_an_agent_correction_and_keeps_late_evidence_write_once() {
+    stopped_digest(crate::service::stop_execution::StopOrigin::Agent);
+}
+
+fn stopped_digest(origin: crate::service::stop_execution::StopOrigin) {
+    let agent = origin == crate::service::stop_execution::StopOrigin::Agent;
+    let reason = if agent {
+        "stopped_by_agent"
+    } else {
+        "stopped_by_person"
+    };
     let (fixture, tab, peer, _cleanup) =
         engine::test_support::runtime_fixture_turn_scoped(QUEUED_MID_TURN_SOURCE);
     fixture.service.bind_user_send_owner();
@@ -895,7 +910,11 @@ fn held_report_precedes_fresh_owner_input_and_a_second_stop_holds_only_proven_un
 
     let stop1 = crate::async_runtime::block_on(wait_5s(
         "stop #1",
-        crate::service::stop_execution::stop_agent_turn(fixture.service.clone(), tab.clone()),
+        crate::service::stop_execution::stop_agent_turn_with_origin(
+            fixture.service.clone(),
+            tab.clone(),
+            origin,
+        ),
     ))
     .unwrap();
     assert_eq!(stop1["stopped"], json!(true));
@@ -912,13 +931,26 @@ fn held_report_precedes_fresh_owner_input_and_a_second_stop_holds_only_proven_un
         .status(&env1.send_id)
         .unwrap();
     assert_eq!(env_status.state, ChatSendState::Pending);
-    assert_eq!(
-        env_status.pending_reason.as_deref(),
-        Some("stopped_by_person")
-    );
+    assert_eq!(env_status.pending_reason.as_deref(), Some(reason));
 
     // The person's new message resumes with the held report in the same input.
-    let p2 = admit_send(&fixture.service, &tab, 3, "r5-p2", "person next");
+    let p2 = admit_send(
+        &fixture.service,
+        &tab,
+        3,
+        if agent {
+            "runtime-envelope:correction"
+        } else {
+            "r5-p2"
+        },
+        if agent {
+            "<domios from=\"tab\">person next</domios>"
+        } else {
+            "person next"
+        },
+    );
+    let head = if agent { &env1.send_id } else { &p2.send_id };
+    let member = if agent { &p2.send_id } else { &env1.send_id };
     fixture.service.wake_user_owner_on_state_change(&tab);
     crate::async_runtime::block_on(wait_5s("p2 Working", p2_working_rx)).unwrap();
     let env2 = admit_send(
@@ -937,7 +969,11 @@ fn held_report_precedes_fresh_owner_input_and_a_second_stop_holds_only_proven_un
 
     let stop2 = crate::async_runtime::block_on(wait_5s(
         "stop #2",
-        crate::service::stop_execution::stop_agent_turn(fixture.service.clone(), tab.clone()),
+        crate::service::stop_execution::stop_agent_turn_with_origin(
+            fixture.service.clone(),
+            tab.clone(),
+            origin,
+        ),
     ))
     .unwrap();
     assert_eq!(stop2["stopped"], json!(true));
@@ -954,10 +990,7 @@ fn held_report_precedes_fresh_owner_input_and_a_second_stop_holds_only_proven_un
         .status(&env2.send_id)
         .unwrap();
     assert_eq!(env_status2.state, ChatSendState::Pending);
-    assert_eq!(
-        env_status2.pending_reason.as_deref(),
-        Some("stopped_by_person")
-    );
+    assert_eq!(env_status2.pending_reason.as_deref(), Some(reason));
     assert_eq!(
         fixture
             .service
@@ -982,7 +1015,7 @@ fn held_report_precedes_fresh_owner_input_and_a_second_stop_holds_only_proven_un
             let mut changes = session.control_changes.subscribe();
             loop {
                 changes.borrow_and_update();
-                if !session.turn_requests.lock().contains_key(&p2.send_id) {
+                if !session.turn_requests.lock().contains_key(head) {
                     break;
                 }
                 changes.changed().await.unwrap();
@@ -990,8 +1023,8 @@ fn held_report_precedes_fresh_owner_input_and_a_second_stop_holds_only_proven_un
         },
     ));
     assert_eq!(
-        session.maps.lock().digest_members(&p2.send_id),
-        vec![env1.send_id.clone()]
+        session.maps.lock().digest_members(head),
+        vec![member.clone()]
     );
     crate::async_runtime::block_on(super::super::super::subscriber::publish_events(
         &fixture.service,
@@ -999,8 +1032,8 @@ fn held_report_precedes_fresh_owner_input_and_a_second_stop_holds_only_proven_un
         epoch,
         vec![AgentRuntimeEvent::SendEvidence {
             thread_id: thread,
-            send_id: p2.send_id.clone(),
-            turn_id: p2.send_id.clone(),
+            send_id: head.clone(),
+            turn_id: head.clone(),
             item_id: None,
         }],
         4,
@@ -1012,7 +1045,7 @@ fn held_report_precedes_fresh_owner_input_and_a_second_stop_holds_only_proven_un
             ChatSendState::Sent
         );
     }
-    assert!(session.maps.lock().digest_members(&p2.send_id).is_empty());
+    assert!(session.maps.lock().digest_members(head).is_empty());
     let still_held = store.queued(&tab).unwrap();
     assert_eq!(still_held.len(), 1);
     assert_eq!(still_held[0].send_id, env2.send_id);

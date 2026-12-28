@@ -15,6 +15,22 @@ Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { configurable: tr
 
 afterEach(() => document.body.replaceChildren());
 
+test("a limit wait leaves the bubble unmarked because the queue header explains it, and release restores the state", async () => {
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  const until = Date.UTC(2026, 11, 28, 2, 23);
+  try {
+    for (const systemSend of [false, true]) {
+      await act(async () => root.render(<ChatDeliveryState state="queued" pendingReason={`provider_limit_until:${until}`} systemSend={systemSend} />));
+      assert.equal(host.childElementCount, 0);
+      await act(async () => root.render(<ChatDeliveryState state="queued" systemSend={systemSend} />));
+      assert.ok(host.querySelector('[role="status"]')?.getAttribute("aria-label"));
+    }
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
 test("bubble states stay dot-only and recovery appears only on activation", async () => {
   const host = document.createElement("div"); document.body.append(host);
   const root = createRoot(host);

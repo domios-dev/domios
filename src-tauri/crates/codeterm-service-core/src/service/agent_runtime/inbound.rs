@@ -668,6 +668,9 @@ pub(super) fn begin_digest_for_mode(
 ) -> Option<Digest> {
     let thread = context.thread_id.clone()?;
     let store = &svc.pending_delivery_payloads.user_sends;
+    let resume_agent = !joining_turn
+        && head.released_agent_stop()
+        && !store.queued(tab).ok()?.iter().any(|r| r.held_after_stop);
     let resume_held = !joining_turn
         && head.is_person_message()
         && store.has_held_after_stop(tab)
@@ -696,6 +699,7 @@ pub(super) fn begin_digest_for_mode(
         || (!turn_requests::holds_busy_submits(session)
             && !turn_requests::boundary::has_async_compaction(session)
             && !resume_held
+            && !resume_agent
             && !(head.is_person_message() && stopped_head))
         || !foldable(head, head_text)
     {
@@ -716,7 +720,7 @@ pub(super) fn begin_digest_for_mode(
         }
     }) {
         // Ordinary batches keep owner text separate from agent envelopes.
-        if !resume_held && next.is_person_message() != head.is_person_message() {
+        if !resume_held && !resume_agent && next.is_person_message() != head.is_person_message() {
             continue;
         }
         if joining_turn && next.requeued_after_stop {
@@ -743,6 +747,7 @@ pub(super) fn begin_digest_for_mode(
             }
         }
         if (!resume_held
+            && !resume_agent
             && !joining_turn
             && stop_admissions
                 .as_ref()
@@ -751,7 +756,8 @@ pub(super) fn begin_digest_for_mode(
             || if resume_held {
                 next.authority != head.authority
             } else {
-                !same_digest_queue(head, &next)
+                !(same_digest_queue(head, &next)
+                    || resume_agent && next.authority == head.authority)
             }
             || !store.eligible(&next)
             || svc
@@ -781,7 +787,7 @@ pub(super) fn begin_digest_for_mode(
         trial.push((next.clone(), text.clone()));
         let frame = digest_frame(&trial);
         if frame.to_message().len() > max_digest_bytes
-            || resume_held
+            || (resume_held || resume_agent)
                 && !super::transport::runtime_input(&AgentInput::Framed(frame))
                     .is_ok_and(|input| super::transport::serialized_input_fits(svc, &input))
         {
@@ -831,7 +837,13 @@ pub(super) fn begin_digest_for_mode(
     let body = section(&entries);
     let framed = Messenger::from(MessageEnvelope::codeterm_reminder(DIGEST_CONTEXT))
         .framed_delivery(&body)
-        .with_direct_local_owner(head.direct_local_owner && store.is_current_epoch(head));
+        .with_direct_local_owner(
+            head.direct_local_owner && store.is_current_epoch(head)
+                || resume_agent
+                    && entries.iter().any(|(record, _)| {
+                        record.direct_local_owner && store.is_current_epoch(record)
+                    }),
+        );
     let wire = framed.to_message();
     let row_result = {
         let current = session.context.lock();

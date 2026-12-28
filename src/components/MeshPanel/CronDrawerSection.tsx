@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { CronJob, CronRunInfo } from "../../lib/types";
 import type { InventoryOperation, Service } from "./types";
 import { serviceIdToCronId } from "./types";
 import { formatTime } from "../../lib/formatters";
 import { RunChatPopup } from "../AgentRun/RunChatPopup";
+import { Unavailable } from "./CronDrawerSection/parts";
 import { CronPurposeCard } from "./CronDrawerSection/CronPurposeCard";
 import { CronRunHistory } from "./CronDrawerSection/CronRunHistory";
 import { CronScheduleCard } from "./CronDrawerSection/CronScheduleCard";
@@ -21,6 +22,8 @@ import { t } from "../../i18n";
 
 interface Props {
   service: Service;
+  quiet?: boolean;
+  technicalDetails?: ReactNode;
   machineName: string;
   onUpdate: () => void;
   actionAdapter?: MeshResourceActionAdapter;
@@ -29,9 +32,12 @@ interface Props {
 
 const defaultAdapter = createMeshResourceActionAdapter();
 
-export function CronDrawerSection({ service, machineName, onUpdate, actionAdapter = defaultAdapter, onAnnouncement }: Props) {
+export function CronDrawerSection({ quiet = false, technicalDetails, service, machineName, onUpdate, actionAdapter = defaultAdapter, onAnnouncement }: Props) {
   const [editingSchedule, setEditingSchedule] = useState(false);
   const [scheduleInput, setScheduleInput] = useState(service.schedule ?? "");
+  const [historyState, setHistoryState] = useState<"loading" | "loaded" | "failed">("loading");
+  const [readRevision, setReadRevision] = useState(0);
+  const [jobFailed, setJobFailed] = useState(false);
   const [runs, setRuns] = useState<CronRunInfo[]>([]);
   const [busy, setBusy] = useState(false);
   const [job, setJob] = useState<CronJob | null>(null);
@@ -48,12 +54,19 @@ export function CronDrawerSection({ service, machineName, onUpdate, actionAdapte
 
   useEffect(() => {
     let cancelled = false;
+    setHistoryState("loading");
+    setJobFailed(false);
+    setRuns([]);
+    setJob(null);
     if (can("history")) {
       void actionAdapter.history(service)
         .then((history) => {
-          if (!cancelled) setRuns(Array.isArray(history) ? history.slice().reverse() : []);
+          if (!cancelled) {
+            setRuns(Array.isArray(history) ? history.slice().reverse() : []);
+            setHistoryState("loaded");
+          }
         })
-        .catch(() => undefined);
+        .catch(() => { if (!cancelled) setHistoryState("failed"); });
     } else {
       setRuns([]);
     }
@@ -62,14 +75,14 @@ export function CronDrawerSection({ service, machineName, onUpdate, actionAdapte
         .then((next) => {
           if (!cancelled) setJob(next);
         })
-        .catch(() => undefined);
+        .catch(() => { if (!cancelled) setJobFailed(true); });
     } else {
       setJob(null);
     }
     return () => {
       cancelled = true;
     };
-  }, [actionAdapter, service.id, service.capabilities, service.schedule]);
+  }, [actionAdapter, service.id, service.capabilities, service.schedule, readRevision]);
 
   const confirmAction = (message: string): boolean =>
     typeof window === "undefined" || typeof window.confirm !== "function" || window.confirm(message);
@@ -142,6 +155,7 @@ export function CronDrawerSection({ service, machineName, onUpdate, actionAdapte
     <div className="ct-job-detail" data-testid="mesh-cron-actions" aria-busy={busy}>
       <div className="sr-only" role="status" aria-live="polite" aria-atomic="true" data-testid="mesh-resource-announcement">{announcement}</div>
       <CronScheduleCard
+        quiet={quiet}
         service={service}
         lastRun={job?.last_run ?? null}
         busy={busy}
@@ -159,8 +173,18 @@ export function CronDrawerSection({ service, machineName, onUpdate, actionAdapte
         onToggle={() => void handleToggle()}
         onCancelRun={() => void handleCancel()}
       />
-      {job && <CronPurposeCard job={job} />}
-      <CronRunHistory runs={runs} allowed={can("history")} reason={reason("history")} onOpen={setOpenRun} runLabel={job?.role === "curator" ? "Curator round" : undefined} />
+      {job && <CronPurposeCard job={job} quiet={quiet} peerId={service.source_peer_id} />}
+      {!can("get") && <Unavailable operation="get" reason={reason("get")} />}
+      {jobFailed && <p role="status" className="ct-job-read-error">{t("Could not load job details.")} <button type="button" onClick={() => setReadRevision(value => value + 1)}>{t("Retry")}</button></p>}
+      <CronRunHistory state={historyState} onRetry={() => setReadRevision(value => value + 1)} runs={runs} allowed={can("history")} reason={reason("history")} onOpen={setOpenRun} runLabel={job?.role === "curator" ? "Curator round" : undefined} />
+      {quiet && technicalDetails && <details className="ct-job-technical">
+        <summary>{t("Technical details")}</summary>
+        {technicalDetails}
+        {job && <dl className="ct-detail__lane">
+          <div><dt>{t("Runs")}</dt><dd>{job.oneshot ? t("Once") : t("Recurring")}</dd></div>
+          {job.report_target_tab_id && <div><dt>{t("Report target ID")}</dt><dd><code>{job.report_target_tab_id}</code></dd></div>}
+        </dl>}
+      </details>}
       {openRun && openRun.session_id && <RunChatPopup cronId={serviceIdToCronId(service.id)} runId={openRun.run_id} ownerInstanceId={service.source_peer_id ? openRun.owner_instance_id ?? service.source_peer_id : undefined} tabId={openRun.tab_id} title={`cron:${service.name}`} subtitle={formatTime(openRun.started_at)} status={openRun.status} provider={openRun.provider ?? ""} cwd={openRun.cwd ?? ""} sessionId={openRun.session_id} live={openRun.status === "Running" || openRun.status === "AwaitingOwnerPrompt"} onClose={() => setOpenRun(null)} />}
     </div>
   );

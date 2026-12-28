@@ -81,7 +81,7 @@ export function useChatSendStatusSubscription(
       let releaseLocal: UnlistenFn | undefined;
       const stopRail = peerEventRail.observe(remote.peerId, event => {
         if (event.type === "reconcile"
-          || (event.type === "chat-send-status"
+          || ((event.type === "chat-send-status" || event.type === "chat-send-queue-changed")
             && (event.data.tab_id === remote.remoteTabId || event.data.tab_id === tabId))) refresh();
       });
       const stopTransport = onRemoteTransportState(change => {

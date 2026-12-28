@@ -272,7 +272,10 @@ impl ChatSendLedger {
                 && match send.state {
                     ChatSendState::Pending
                         if send.system_send.is_some()
-                            && send.pending_reason.as_deref() == Some("stopped_by_person") =>
+                            && matches!(
+                                send.pending_reason.as_deref(),
+                                Some("stopped_by_person" | "stopped_by_agent")
+                            ) =>
                     {
                         false
                     }

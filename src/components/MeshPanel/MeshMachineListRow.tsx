@@ -328,7 +328,7 @@ export function MeshMachineListRow({
       : membershipExpired && !row.callout?.transient
         ? t("Open Domios on {name}", { name: row.name })
         : row.detailLine;
-  const phoneFact = membershipExpired ? [desktopDetail, seenAge && t("last seen {age}", { age: seenAge })].filter(Boolean).join(" · ") : seenAge ?? (row.isCloud ? row.cloudSizeSpecs : row.version ? `Domios ${row.version}` : row.detailLine);
+  const phoneFact = membershipExpired ? [desktopDetail, seenAge].filter(Boolean).join(" · ") : seenAge ?? (row.isCloud ? row.cloudSizeSpecs : row.version ? `Domios ${row.version}` : row.detailLine);
   const duplicateNameHelpful = row.sameNameOthers && renameControl && !row.signedOutRow && !membershipExpired && (row.isThisMachine || row.online);
 
   return (

@@ -173,7 +173,7 @@ fn report_title_uses_user_pinned_tab_identity_not_provider_default() {
 
 // ── resolve_plan_ctx tests ──────────────────────────────────────────────────
 
-fn make_store_with_assigned_task(tab_id: &str) -> (PlanStore, String, String) {
+fn make_store_with_assigned_task(tab_id: &str) -> (tempfile::TempDir, PlanStore, String, String) {
     let dir = tempfile::tempdir().unwrap();
     let store = PlanStore::new_for_test(dir.path());
     let project = dir.path().join("project");
@@ -200,12 +200,12 @@ fn make_store_with_assigned_task(tab_id: &str) -> (PlanStore, String, String) {
     store
         .assign_task(&plan.id, &task_id, tab_id, None, 3)
         .unwrap();
-    (store, plan.id, task_id)
+    (dir, store, plan.id, task_id)
 }
 
 #[test]
 fn resolve_plan_ctx_uses_provided_valid_plan() {
-    let (store, plan_id, task_id) = make_store_with_assigned_task("tab-x");
+    let (dir, store, plan_id, task_id) = make_store_with_assigned_task("tab-x");
     let mut notices = Vec::new();
     let (p, t) = resolve_plan_ctx(
         &store,
@@ -218,11 +218,13 @@ fn resolve_plan_ctx_uses_provided_valid_plan() {
     assert_eq!(p.as_deref(), Some(plan_id.as_str()));
     assert_eq!(t.as_deref(), Some(task_id.as_str()));
     assert!(notices.is_empty());
+    drop(store);
+    dir.close().unwrap();
 }
 
 #[test]
 fn resolve_plan_ctx_stale_plan_falls_through_to_binding() {
-    let (store, _plan_id, task_id) = make_store_with_assigned_task("tab-y");
+    let (dir, store, _plan_id, task_id) = make_store_with_assigned_task("tab-y");
     let mut notices = Vec::new();
     let (p, t) = resolve_plan_ctx(&store, "tab-y", Some("pl_stale"), None, &mut notices).unwrap();
     assert!(p.is_some(), "should auto-resolve to bound plan");
@@ -233,26 +235,32 @@ fn resolve_plan_ctx_stale_plan_falls_through_to_binding() {
     );
     assert!(notices[0].contains("pl_stale"));
     assert_eq!(t.as_deref(), Some(task_id.as_str()));
+    drop(store);
+    dir.close().unwrap();
 }
 
 #[test]
 fn resolve_plan_ctx_no_plan_hint_uses_binding() {
-    let (store, _plan_id, task_id) = make_store_with_assigned_task("tab-z");
+    let (dir, store, _plan_id, task_id) = make_store_with_assigned_task("tab-z");
     let mut notices = Vec::new();
     let (p, t) = resolve_plan_ctx(&store, "tab-z", None, None, &mut notices).unwrap();
     assert!(p.is_some());
     assert_eq!(t.as_deref(), Some(task_id.as_str()));
     assert!(notices.is_empty(), "no notice when silently auto-resolving");
+    drop(store);
+    dir.close().unwrap();
 }
 
 #[test]
 fn resolve_plan_ctx_unassigned_tab_returns_none() {
-    let (store, _plan_id, _task_id) = make_store_with_assigned_task("tab-a");
+    let (dir, store, _plan_id, _task_id) = make_store_with_assigned_task("tab-a");
     let mut notices = Vec::new();
     let (p, t) = resolve_plan_ctx(&store, "tab-not-assigned", None, None, &mut notices).unwrap();
     assert!(p.is_none());
     assert!(t.is_none());
     assert!(notices.is_empty());
+    drop(store);
+    dir.close().unwrap();
 }
 
 #[test]
@@ -986,7 +994,7 @@ fn not_foreign_for_empty_explicit_plan() {
 #[test]
 fn resolve_plan_ctx_explicit_plan_overridden_by_binding_triggers_foreign() {
     // the explicit plan isn't found. is_explicit_plan_foreign must detect this.
-    let (store, _local_plan, _local_task) = make_store_with_assigned_task("tab-q");
+    let (dir, store, _local_plan, _local_task) = make_store_with_assigned_task("tab-q");
     let mut notices = Vec::new();
     let (eff, _) =
         resolve_plan_ctx(&store, "tab-q", Some("pl_foreign_x"), None, &mut notices).unwrap();
@@ -995,6 +1003,8 @@ fn resolve_plan_ctx_explicit_plan_overridden_by_binding_triggers_foreign() {
         is_explicit_plan_foreign(Some("pl_foreign_x"), eff.as_deref()),
         "explicit plan overridden by local binding must be detected as foreign"
     );
+    drop(store);
+    dir.close().unwrap();
 }
 
 struct TeamPlanHarness {

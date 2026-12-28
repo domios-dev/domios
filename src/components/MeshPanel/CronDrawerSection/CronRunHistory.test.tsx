@@ -19,7 +19,7 @@ it("shows schedule, fire and admission timestamps and marks a late run", () => {
   }]);
 
   expect(row.textContent).toContain("Late by 16s");
-  const englishTime = new Intl.DateTimeFormat("en", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  const englishTime = new Intl.DateTimeFormat("en", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
   expect(row.querySelector("time")?.textContent).toBe(`Scheduled ${englishTime.format(scheduled)}`);
   expect([...row.querySelectorAll("time")].map((time) => time.dateTime)).toEqual([
     "2026-11-19T15:32:00.000Z", "2026-11-19T15:32:15.000Z", "2026-11-19T15:32:16.000Z",
@@ -54,4 +54,22 @@ it("shows the missed occurrence without a fire time and keeps manual and histori
   expect(manual.textContent).not.toContain("Scheduled");
   expect(manual.textContent).toContain("Fired and admitted");
   expect(prior.textContent).toContain("Started");
+});
+
+
+it("distinguishes loading, failed and loaded-empty history and keeps retry reachable", () => {
+  const retry = vi.fn();
+  const renderState = (state: "loading" | "loaded" | "failed") => {
+    const container = document.createElement("div");
+    container.innerHTML = renderToStaticMarkup(<CronRunHistory runs={[]} allowed state={state} onRetry={retry} onOpen={vi.fn()} />);
+    return container;
+  };
+  const loading = renderState("loading");
+  expect(loading.querySelector('[role="status"]')?.textContent).toContain("Loading history");
+  expect(loading.textContent).not.toContain("No records yet");
+  const failed = renderState("failed");
+  expect(failed.querySelector('[role="status"]')?.textContent).toContain("Could not load run history");
+  expect(failed.querySelector("button")?.textContent).toBe("Retry");
+  expect(failed.textContent).not.toContain("No records yet");
+  expect(renderState("loaded").textContent).toContain("No records yet. Run results will appear here.");
 });

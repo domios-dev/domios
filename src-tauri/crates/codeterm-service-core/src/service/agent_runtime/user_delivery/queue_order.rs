@@ -43,6 +43,16 @@ pub(super) fn next_queued(
     let skip_owners = skip_owners_this_drain
         || completion_snapshot.is_some_and(|(_, owners_done, _)| owners_done);
     let skip_envelopes = completion_snapshot.is_some_and(|(_, _, envelopes_done)| envelopes_done);
+    if let Some(record) = eligible.iter().find(|record| {
+        record.released_agent_stop()
+            && if record.is_person_message() {
+                !skip_owners
+            } else {
+                !skip_envelopes
+            }
+    }) {
+        return Some(record.clone());
+    }
     if !skip_envelopes {
         if let Some(ceiling) = envelope_priority_through {
             if let Some(pos) = eligible.iter().position(|record| {

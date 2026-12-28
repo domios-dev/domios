@@ -6,12 +6,14 @@ import type { QueuedSendAction, QueuedSendItem } from "./composerQueueModel";
 import { t } from "../../i18n";
 import { useChatBlockActivity } from "../../../packages/chat-ui/src/blocks/liveBinding";
 import { QueueLabel } from "./ChatQueue";
+import { providerLimitLabel } from "./providerLimitLabel";
 
 function sendKey({ sendId, correlationId, version }: QueuedSendItem) {
   return { sendId, correlationId, version };
 }
 
-export function ComposerQueueTray({ tabId, items, editable, inline = false, target: portalTarget }: {
+export function ComposerQueueTray({ tabId, items, editable, inline = false, target: portalTarget, limitUntil }: {
+  limitUntil?: number;
   tabId: string;
   items: readonly QueuedSendItem[];
   editable: boolean;
@@ -79,6 +81,8 @@ export function ComposerQueueTray({ tabId, items, editable, inline = false, targ
   const queueLabel = t("Queued · {count}", { count: items.length });
   const targetCurrent = target && items.some(item => item.sendId === target.sendId && item.version === target.version);
   const controls = <>
+    {limitUntil != null && <span role="status">{providerLimitLabel(limitUntil)} <button type="button"
+      disabled={!editable || !active || pending} onClick={() => void submit({ action: "send_now", until: limitUntil })}>{t("Send now")}</button></span>}
     {items.length > 0 && inline && <span data-queue-controls>
       <button type="button" ref={setButton} className="ct-chat-queue-toggle" aria-label={queueLabel}
         aria-haspopup={editable ? "dialog" : undefined} aria-expanded={editable ? open : undefined}

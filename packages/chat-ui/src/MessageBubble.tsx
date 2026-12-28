@@ -6,7 +6,7 @@ import type {
   NormalizedChatMessage as ChatMessage,
   TimelineItem,
 } from "@codeterm/chat-core";
-import { CONTEXT_EPOCH_BOUNDARY_TEXT, guideQuestionLabel, hasYoutubeMarkers, isTabMarkerPlaceholderLabel, materializeToolEvent, msg, parseEmbedActionMessage, parseEmbedActionSegments, parseProviderErrorRemediation, readableSystemReminder, sentAnswerText, shortTabRef, systemOriginLabel, t, tp, userMessageAttachments } from "@codeterm/chat-core";
+import { CONTEXT_EPOCH_BOUNDARY_TEXT, getLocale, guideQuestionLabel, hasYoutubeMarkers, isTabMarkerPlaceholderLabel, materializeToolEvent, msg, parseEmbedActionMessage, parseEmbedActionSegments, parseProviderErrorRemediation, readableSystemReminder, sentAnswerText, shortTabRef, systemOriginLabel, t, tp, userMessageAttachments } from "@codeterm/chat-core";
 import {
   Send,            // generic chat (telegram / service)
   Settings,        // plugin_config (Configure card)
@@ -701,6 +701,17 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
         repeatCount={message.repeatCount}
         toneOverride="warning"
       />;
+    }
+    if (message.systemSubtype === "automatic_retry") {
+      const at = message.toolInput?.retryAtMs;
+      const date = typeof at === "number" && Number.isFinite(at) ? new Date(at) : null;
+      const time = date && Number.isFinite(date.getTime())
+        ? date.toDateString() === new Date().toDateString()
+          ? date.toLocaleTimeString(getLocale(), { hour: "2-digit", minute: "2-digit" })
+          : date.toLocaleString(getLocale(), { dateStyle: "short", timeStyle: "short" })
+        : null;
+      return <p role="status" className="mb-2 text-xs text-[var(--ct-muted-fg)]">{time
+        ? t("Automatic retry scheduled for {time}", { time }) : message.content}</p>;
     }
     if (message.systemSubtype === "recovery_stopped") {
       // Only the stop the person can act on now asks for a step; an older one is plain history.

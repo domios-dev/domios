@@ -36,6 +36,13 @@ pub fn cron_to_service(job: &CronJob) -> Service {
         field_mapping: None,
         push_enabled: false,
         schedule: Some(job.schedule.clone()),
+        schedule_tz: Some(
+            job.tz
+                .as_deref()
+                .filter(|zone| !zone.trim().is_empty())
+                .unwrap_or("UTC")
+                .to_owned(),
+        ),
         next_run: job.next_run.map(|n| n as i64),
         last_run_status: job.last_run.as_ref().map(|r| format!("{:?}", r.status)),
         registered_at: job.created_at as i64,

@@ -14,6 +14,23 @@ const item: QueuedSendItem = { sendId: "send", correlationId: "original-token", 
 const held: ChatSendStatus = { send_id: "send", tab_id: "tab", correlationId: item.correlationId,
   ledger_id: "ledger", sequence: 1, retained_from: 1, error: null, state: "held" };
 
+test("the held-limit queue offers an explicit Send now even when only reports are waiting", async () => {
+  change.mockReset().mockResolvedValue({ outcome: "released" });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<ComposerQueueTray tabId="tab" items={[]} editable limitUntil={Date.UTC(2026, 11, 28, 2, 23)} />));
+    expect(host.querySelector('[role="status"]')?.textContent).toContain("Waiting for limit reset");
+    const sendNow = [...host.querySelectorAll("button")].find(button => button.textContent === "Send now")!;
+    await act(async () => sendNow.click());
+    expect(change).toHaveBeenCalledExactlyOnceWith("tab", { action: "send_now", until: Date.UTC(2026, 11, 28, 2, 23) });
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
+
 test("queue feedback counts editable items and shows sending from actual admissions or handoffs", () => {
   const queue = { items: [item], claimed: [], edits: [] };
   const local = { id: "local", content: "opaque", sentAtMs: 1, correlationId: item.correlationId };

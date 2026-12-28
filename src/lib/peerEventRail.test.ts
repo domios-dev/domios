@@ -308,4 +308,17 @@ it("treats an open rail silent past 30s as dead immediately on wake even when br
   stop();
 });
 
-void finish();
+void it("forwards a held-queue condition change for its exact remote tab", () => {
+  const calls: Parameters<TransportClient["subscribe"]>[] = [];
+  const subscribe: TransportClient["subscribe"] = (...args) => { calls.push(args); return () => {}; };
+  const rail = createPeerEventRail(() => ({ subscribe }) as TransportClient);
+  const events: PeerEvent[] = [];
+  const stop = rail.subscribe("peer", "key", event => events.push(event));
+  calls[0][1]("message", { event_type: "peer-replay-complete", boot: "boot", seq: 1, data: null });
+  calls[0][1]("message", { event_type: "chat-send-queue-changed", boot: "boot", seq: 2, data: { tab_id: "target" } });
+  calls[0][1]("message", { event_type: "chat-send-queue-changed", boot: "boot", seq: 3, data: { tab_id: 7 } });
+  expect(events).toEqual([{ type: "reconcile" }, { type: "chat-send-queue-changed", data: { tab_id: "target" } }]);
+  stop();
+});
+
+finish();

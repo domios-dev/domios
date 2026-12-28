@@ -1,5 +1,5 @@
 use super::RuntimeFailure;
-use crate::attachments::{save_with_uuid, CHAT_ATTACHMENT_EVICTION};
+use crate::attachments::{bucket_dir, save_with_uuid_in, CHAT_ATTACHMENT_EVICTION};
 use base64::{prelude::BASE64_STANDARD, Engine};
 use codeterm_plugin::{
     agent_runtime::{validate_runtime_size, TurnInput, MAX_RUNTIME_VALUE_BYTES},
@@ -187,8 +187,16 @@ fn collect_local_image_attachments(
 /// with path-only descriptors for existing image files found by `parse_envelope` (metadata only,
 /// no file reads; vanished files stay as tags in text without failing the turn).
 pub(super) fn prepare_turn_input(
+    input: TurnInput,
+    local_image_paths: bool,
+) -> Result<TurnInput, RuntimeFailure> {
+    prepare_turn_input_in(input, local_image_paths, &bucket_dir("chat"))
+}
+
+pub(super) fn prepare_turn_input_in(
     mut input: TurnInput,
     local_image_paths: bool,
+    staging_dir: &Path,
 ) -> Result<TurnInput, RuntimeFailure> {
     if !input.attachments.is_empty() {
         let mut existing = HashSet::new();
@@ -221,8 +229,8 @@ pub(super) fn prepare_turn_input(
                 if bytes.is_empty() {
                     return Err(RuntimeFailure::Refused("Attachment data is empty".into()));
                 }
-                let staged = save_with_uuid(
-                    "chat",
+                let staged = save_with_uuid_in(
+                    staging_dir,
                     ext_from_mime(&attachment.mime_type),
                     &bytes,
                     CHAT_ATTACHMENT_EVICTION,

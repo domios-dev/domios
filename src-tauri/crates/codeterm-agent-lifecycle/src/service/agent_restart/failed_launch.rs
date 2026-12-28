@@ -80,7 +80,7 @@ fn latest_verified_rebind_session<'a>(
         })
 }
 
-fn live_provider_process_present(
+pub(super) fn live_provider_process_present(
     svc: &ServiceContext,
     tab: &crate::multiplexer::types::Tab,
 ) -> bool {

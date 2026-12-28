@@ -67,6 +67,15 @@ fn list_local_includes_cron_jobs_as_virtual_services() {
     assert_eq!(cron_svc.kind, ServiceKind::Cron);
     assert_eq!(cron_svc.schedule.as_deref(), Some("0 * * * *"));
     assert!(cron_svc.next_run.is_some());
+    assert_eq!(cron_svc.schedule_tz.as_deref(), Some("UTC"));
+    let mut zoned = cron.clone();
+    zoned.tz = Some("Europe/Riga".into());
+    assert_eq!(
+        cron_to_service(&zoned).schedule_tz.as_deref(),
+        Some("Europe/Riga")
+    );
+    zoned.tz = Some(String::new());
+    assert_eq!(cron_to_service(&zoned).schedule_tz.as_deref(), Some("UTC"));
     assert!(cron_svc.protected);
 
     let daemon_svc = unified
@@ -74,4 +83,5 @@ fn list_local_includes_cron_jobs_as_virtual_services() {
         .find(|s| s.name == "test-daemon")
         .expect("daemon present");
     assert_eq!(daemon_svc.kind, ServiceKind::Daemon);
+    assert!(daemon_svc.schedule_tz.is_none());
 }

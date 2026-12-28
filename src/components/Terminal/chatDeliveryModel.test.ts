@@ -952,7 +952,8 @@ test("waiting message delivered right after Stop stays one bubble below Interrup
   assert.equal(canRetryChatSend(delivered), false);
 });
 
-test("held agent message parked after Stop (stopped_by_person) transitions from queued_in_turn and sits below Interrupted live and after wake", () => {
+test("proven unread input can return to either Stop hold and keeps its identity across reload", () => {
+  for (const reason of ["stopped_by_person", "stopped_by_agent"]) {
   const authority = { sourceSessionId: "s-claude", sessionBindingNonce: "launch-1" };
   const at = 1_800_000_000_000;
   const tab = "tab-held-agent";
@@ -966,9 +967,9 @@ test("held agent message parked after Stop (stopped_by_person) transitions from 
   const writtenMidTurn = applyDeliveryStatus(admitted, { ...statusBase, state: "written", pending_reason: "queued_in_turn" });
 
   // Owner clicks Stop -> daemon parks the unread agent message as held (stopped_by_person).
-  const parked = applyDeliveryStatus(writtenMidTurn, { ...statusBase, state: "held", pending_reason: "stopped_by_person" });
+  const parked = applyDeliveryStatus(writtenMidTurn, { ...statusBase, state: "held", pending_reason: reason });
   assert.equal(parked.status?.state, "held", "written(queued_in_turn) -> held(stopped_by_person) must be admitted");
-  assert.equal(parked.status?.pending_reason, "stopped_by_person");
+  assert.equal(parked.status?.pending_reason, reason);
   assert.equal(deliveryState(parked), "queued");
 
   const rows: NormalizedChatMessage[] = [
@@ -992,7 +993,8 @@ test("held agent message parked after Stop (stopped_by_person) transitions from 
   // Once resumed and written for real (pending_reason: undefined), a stale late replay of stopped_by_person is rejected.
   const resumed = applyDeliveryStatus(parked, { ...statusBase, state: "written", pending_reason: undefined });
   assert.equal(resumed.status?.state, "written");
-  assert.equal(applyDeliveryStatus(resumed, { ...statusBase, state: "held", pending_reason: "stopped_by_person" }), resumed);
+  assert.equal(applyDeliveryStatus(resumed, { ...statusBase, state: "held", pending_reason: reason }), resumed);
+  }
 });
 
 test("unread turn-starter stays above its own Interrupted divider and separates two Stops live and after reload", async () => {

@@ -35,6 +35,33 @@ fn failure(id: &str, offset: u64) -> RichMessage {
 }
 
 #[test]
+fn a_terminal_transcript_limit_keeps_its_delayed_continue_without_a_durable_chat_hold() {
+    let (fixture, tab, _path) = scene();
+    let svc = &fixture.service;
+    let mut row = failure("timed-quota", 10);
+    let signal = row
+        .provider_observations
+        .as_mut()
+        .unwrap()
+        .retry_error
+        .as_mut()
+        .unwrap();
+    signal.retryable_kind = Some(RuntimeRetryableErrorKind::RateLimitedUntil);
+    signal.retry_at_ms = Some(900_000);
+    observe_at(svc, &tab, "own", "nonce", &[row], 123);
+    let messages = svc.ext::<DelayedSendQueue>().list(Some(&tab));
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].scheduled_at_ms, 900_000);
+    assert!(svc
+        .pending_delivery_payloads
+        .user_sends
+        .provider_limit(&tab)
+        .unwrap()
+        .is_none());
+    retire(svc, &tab);
+}
+
+#[test]
 fn transcript_retry_ignores_history_foreign_and_managed_then_schedules_one_continue() {
     let (fixture, tab, _) = scene();
     let svc = &fixture.service;

@@ -19,5 +19,7 @@ describe("composer queue reads", () => {
     expect(sameComposerQueue(queue(), queue("hello", 1, " other"))).toBe(false);
     expect(sameComposerQueue(queue(), { ...queue(), claimed: [] })).toBe(false);
     expect(sameComposerQueue(queue(), { ...queue(), items: [] })).toBe(false);
+    expect(sameComposerQueue(queue(), { ...queue(), stopContinuationRunning: true })).toBe(false);
+    expect(sameComposerQueue(queue(), { ...queue(), stopContinuationRunning: false })).toBe(true);
   });
 });

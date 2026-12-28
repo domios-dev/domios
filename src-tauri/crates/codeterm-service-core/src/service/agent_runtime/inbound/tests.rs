@@ -1134,3 +1134,6 @@ fn owner_digest_live_cache_and_serialized_events_keep_quoted_frames_literal_whil
     assert_eq!(routed_row.inbound_kind.as_deref(), Some("tab"));
     assert_eq!(routed_row.from_label.as_deref(), Some("Peer"));
 }
+
+#[path = "tests/stop_origin.rs"]
+mod stop_origin;

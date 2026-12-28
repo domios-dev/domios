@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  beginRuntimeRetry, runtimeResponseDeadlinePending, runtimeStatusPresentation, runtimeRetryFailed, runtimeStateFromEvent, runtimeStateFromSnapshot, runtimeViewFromEvent, runtimeHistorySettled,
+  withoutLiveBackgroundProcesses, beginRuntimeRetry, runtimeResponseDeadlinePending, runtimeStatusPresentation, runtimeRetryFailed, runtimeStateFromEvent, runtimeStateFromSnapshot, runtimeViewFromEvent, runtimeHistorySettled,
   type AgentRuntimeState,
 } from "./agentRuntimeState";
 
@@ -246,4 +246,10 @@ it("clears non-loaded failures when the snapshot clears even after history compl
   );
   expect(recovered?.reason).toBeUndefined();
   expect(runtimeStatusPresentation(recovered)).toBeNull();
+});
+
+it("does not cache live compaction activity in local or remote attachments", () => {
+  const tab = { agent_runtime_state: { state: "loaded" as const, epoch: 1, compaction: { started_at: 1_000, generation: 2 } } };
+  expect(withoutLiveBackgroundProcesses(tab).agent_runtime_state.compaction).toBeUndefined();
+  expect(tab.agent_runtime_state.compaction).toEqual({ started_at: 1_000, generation: 2 });
 });

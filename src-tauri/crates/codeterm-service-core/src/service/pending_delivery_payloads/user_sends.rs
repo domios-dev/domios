@@ -13,11 +13,14 @@ mod admission_tokens;
 pub(crate) mod dismissal;
 mod source_claims;
 pub use dismissal::UserSendDismissal;
+pub(crate) mod provider_limit;
+mod runtime_cancellation;
 mod runtime_capture;
 mod runtime_observers;
 pub use admission_evidence::UserAdmissionEvidence;
 use runtime_observers::RuntimeAdmission;
 pub(crate) mod continuity;
+pub(crate) use continuity::StopHold;
 mod deferred_prep;
 pub(crate) use deferred_prep::DeferredPrepCommit;
 pub(crate) mod ended_launch;
@@ -114,6 +117,8 @@ pub struct UserSendRecord {
     pub(crate) requeued_after_stop: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) held_after_stop: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) stop_hold: Option<StopHold>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     prepared_finalized: bool,
     original_digest: String,
@@ -146,6 +151,8 @@ struct UserIndex {
     runtime_observers: runtime_observers::WriteObservers,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     stop_continuation: Option<continuity::StopContinuation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    provider_limit: Option<provider_limit::ProviderLimit>,
 }
 
 impl Default for UserIndex {
@@ -160,6 +167,7 @@ impl Default for UserIndex {
             runtime_questions: Default::default(),
             runtime_observers: Default::default(),
             stop_continuation: None,
+            provider_limit: None,
         }
     }
 }
@@ -197,6 +205,7 @@ pub(crate) struct UserTab {
     pub(crate) drained_dispatch_generation: AtomicU64,
     pub(crate) wake_generation: AtomicU64,
     pub(crate) dispatch_generation: AtomicU64,
+    pub(crate) provider_limit_revision: AtomicU64,
     pub(crate) dispatch_events: tokio::sync::watch::Sender<u64>,
     ready_launch: Mutex<ReadyLaunchLatch>,
     ended_launch_nonce: Mutex<Option<String>>,
@@ -313,6 +322,7 @@ impl UserSendStore {
                     drained_dispatch_generation: AtomicU64::new(0),
                     wake_generation: AtomicU64::new(0),
                     dispatch_generation: AtomicU64::new(0),
+                    provider_limit_revision: AtomicU64::new(0),
                     dispatch_events,
                     ready_launch: Mutex::default(),
                     ended_launch_nonce: Mutex::new(None),
@@ -475,6 +485,7 @@ impl UserSendStore {
             deferred_image_prep: runtime.deferred_image_prep,
             requeued_after_stop: false,
             held_after_stop: false,
+            stop_hold: None,
             prepared_finalized: false,
             original_digest: digest(original.as_bytes()),
             original_bytes: original.len(),
@@ -513,6 +524,12 @@ impl UserSendStore {
                 &record.send_id,
                 observer,
             )?;
+        }
+        for older in &mut next.records {
+            if older.stop_hold == Some(StopHold::Agent { released: false }) {
+                older.stop_hold = Some(StopHold::Agent { released: true });
+                older.held_after_stop = false;
+            }
         }
         next.records.push(record.clone());
         next.records
@@ -694,6 +711,14 @@ impl UserSendStore {
         let mut data = tab.data.lock();
         let loaded = self.load(&tab, &mut data)?;
         if !self.eligible(record) {
+            return Ok(false);
+        }
+        if loaded
+            .index
+            .provider_limit
+            .as_ref()
+            .is_some_and(|hold| hold.until > crate::delayed_send::now_ms())
+        {
             return Ok(false);
         }
         let Some(current) = loaded

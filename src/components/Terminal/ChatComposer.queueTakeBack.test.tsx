@@ -234,6 +234,7 @@ it("cancels the newest queued message on ArrowUp, restores text, mentions, attac
     },
     onQueueRead: () => ({ items: [...queue.items], claimed: [], edits: [] }),
     onQueueChange: async (action) => {
+      if (action.action !== "cancel") throw new Error("Expected queue cancellation");
       queue.items = queue.items.filter((item) => item.sendId !== action.sendId);
       return { outcome: "cancelled" };
     },

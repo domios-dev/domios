@@ -18,5 +18,8 @@ export class NeighborListFailure extends Error {
 }
 
 export function neighborFailureText(failure: Error | string | null): string | null {
-  return failure instanceof NeighborListFailure ? failure.display() : failure instanceof Error ? failure.message : failure;
+  if (failure instanceof NeighborListFailure) return failure.display();
+  const text = failure instanceof Error ? failure.message : failure;
+  const known = Object.values(MESSAGES).find(message => message === text);
+  return known ? t(known) : text;
 }

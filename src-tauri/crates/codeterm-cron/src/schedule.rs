@@ -7,6 +7,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::occurrence::Occurrence;
 
+mod weekdays;
+
 pub const MAX_CONSECUTIVE_FAILURES: u32 = 5;
 const MAX_SCHEDULE_LOOKAHEAD_MS: u64 = 5 * 366 * 24 * 60 * 60 * 1000;
 const MAX_AUTO_JITTER_MS: u64 = 30 * 60 * 1000;
@@ -60,7 +62,7 @@ fn parse_schedule(schedule: &str) -> Result<cron::Schedule, String> {
             fields.len()
         ));
     }
-    cron::Schedule::from_str(&to_6field(schedule))
+    cron::Schedule::from_str(&to_6field(schedule)?)
         .map_err(|error| format!("schedule: invalid 5-field cron expression: {error}"))
 }
 
@@ -95,13 +97,18 @@ pub fn cap_jitter_max_ms_at(
     Ok(Some(requested.min(cap)))
 }
 
-pub fn to_6field(expr: &str) -> String {
-    let fields: Vec<&str> = expr.trim().split_whitespace().collect();
-    if fields.len() == 5 {
-        format!("0 {}", expr.trim())
-    } else {
-        expr.trim().to_string()
+pub fn to_6field(expr: &str) -> Result<String, String> {
+    let fields: Vec<&str> = expr.split_whitespace().collect();
+    if fields.len() != 5 {
+        return Err(
+            "schedule: expected 5 fields (minute hour day-of-month month day-of-week)".into(),
+        );
     }
+    let weekday = weekdays::for_crate(fields[4])?;
+    Ok(format!(
+        "0 {} {} {} {} {}",
+        fields[0], fields[1], fields[2], fields[3], weekday
+    ))
 }
 
 pub fn parse_tz(tz: Option<&str>) -> Result<Option<chrono_tz::Tz>, String> {

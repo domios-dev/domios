@@ -215,6 +215,7 @@ export interface AgentRuntimeState {
   reason?: string | null;
   failureCode?: import("@codeterm/plugin-sdk").RuntimeFailureCode;
   unavailableModels?: string[];
+  compaction?: { started_at: number; generation: number } | null;
   active_turn_started_at_ms?: number | null;
   last_turn_duration_ms?: number | null;
   history?: RuntimeHistoryState;
@@ -229,9 +230,10 @@ export interface AgentRuntimeState {
 }
 
 export function withoutLiveBackgroundProcesses<T extends { agent_runtime_state?: AgentRuntimeState | null }>(tab: T): T {
-  if (!tab.agent_runtime_state?.backgroundProcesses) return tab;
+  if (!tab.agent_runtime_state?.backgroundProcesses && !tab.agent_runtime_state?.compaction) return tab;
   const state = { ...tab.agent_runtime_state };
   delete state.backgroundProcesses;
+  delete state.compaction;
   return { ...tab, agent_runtime_state: state };
 }
 

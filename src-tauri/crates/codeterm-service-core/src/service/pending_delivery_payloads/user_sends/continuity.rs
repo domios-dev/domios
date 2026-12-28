@@ -1,5 +1,11 @@
 use super::*;
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) enum StopHold {
+    Person,
+    Agent { released: bool },
+}
+
 pub(super) const MAX_RECEIPTS: usize = 256;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,6 +55,17 @@ pub(crate) enum IdleStopQueue {
 }
 
 impl UserSendRecord {
+    pub(crate) fn stop_reason(&self) -> &'static str {
+        match self.stop_hold {
+            Some(StopHold::Agent { .. }) => "stopped_by_agent",
+            _ => "stopped_by_person",
+        }
+    }
+
+    pub(crate) fn released_agent_stop(&self) -> bool {
+        self.stop_hold == Some(StopHold::Agent { released: true })
+    }
+
     pub(crate) fn is_person_message(&self) -> bool {
         if !self.input_provenance.is_local() {
             return false;
@@ -389,7 +406,7 @@ impl UserSendStore {
             current.requeued_after_stop = true;
             current.held_after_stop = false;
         } else {
-            current.held_after_stop = true;
+            current.held_after_stop = !current.released_agent_stop();
         }
         let updated = current.clone();
         next.receipts.retain(|receipt| receipt.send_id != send_id);
@@ -454,9 +471,45 @@ impl UserSendStore {
         Ok(withdrawn)
     }
 
+    pub(crate) fn record_stop_origin(
+        &self,
+        tab_id: &str,
+        origin: crate::service::stop_execution::StopOrigin,
+    ) -> Result<(), String> {
+        let tab = self.tab(tab_id);
+        let mut data = tab.data.lock();
+        let loaded = self.load(&tab, &mut data)?;
+        tab.check_available()?;
+        let mut next = loaded.index.clone();
+        for record in &mut next.records {
+            if record.state != UserSendState::BodyLease {
+                if origin == crate::service::stop_execution::StopOrigin::Person {
+                    record.stop_hold = Some(StopHold::Person);
+                } else if !record.held_after_stop && record.stop_hold != Some(StopHold::Person) {
+                    record.stop_hold = Some(StopHold::Agent { released: false });
+                }
+            }
+        }
+        self.persist(&tab, &next)?;
+        loaded.index = next;
+        Ok(())
+    }
+
+    #[cfg(test)]
     pub(crate) fn hold_queued_envelopes_on_stop(
         &self,
         tab_id: &str,
+    ) -> Result<Vec<String>, String> {
+        self.hold_queued_envelopes_on_stop_from(
+            tab_id,
+            crate::service::stop_execution::StopOrigin::Person,
+        )
+    }
+
+    pub(crate) fn hold_queued_envelopes_on_stop_from(
+        &self,
+        tab_id: &str,
+        origin: crate::service::stop_execution::StopOrigin,
     ) -> Result<Vec<String>, String> {
         if !self.has_unsettled(tab_id) {
             return Ok(Vec::new());
@@ -474,6 +527,8 @@ impl UserSendStore {
             if record.state == UserSendState::Queued
                 && record.handoff_session.is_none()
                 && !record.held_after_stop
+                && (origin == crate::service::stop_execution::StopOrigin::Person
+                    || record.stop_hold.is_some() && !record.released_agent_stop())
                 && !record.is_person_message()
             {
                 record.held_after_stop = true;
@@ -511,6 +566,22 @@ impl UserSendStore {
         Ok(loaded.index.stop_continuation.clone())
     }
 
+    pub(crate) fn notify_ready_stop_continuation(&self, tab_id: &str) {
+        let Some(tab) = self.tabs.lock().get(tab_id).cloned() else {
+            return;
+        };
+        // A queue read has loaded its continuation before checking readiness.
+        // An unopened queue needs no event: its first read observes Ready directly.
+        let has_continuation = tab
+            .data
+            .lock()
+            .as_ref()
+            .is_some_and(|loaded| loaded.index.stop_continuation.is_some());
+        if has_continuation {
+            self.emit_queue_change(tab_id);
+        }
+    }
+
     pub(crate) fn set_stop_continuation(
         &self,
         tab_id: &str,
@@ -531,6 +602,8 @@ impl UserSendStore {
         validate_index(&next, tab_id)?;
         self.persist(&tab, &next)?;
         loaded.index = next;
+        drop(data);
+        self.emit_queue_change(tab_id);
         Ok(())
     }
 
@@ -547,6 +620,7 @@ impl UserSendStore {
         for record in &mut next.records {
             if record.state == UserSendState::Queued && record.held_after_stop {
                 record.held_after_stop = false;
+                record.stop_hold = None;
                 released.push(record.send_id.clone());
             }
         }

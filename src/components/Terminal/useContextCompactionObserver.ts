@@ -38,6 +38,7 @@ export function useContextCompactionObserver(
       const session = tab.agent_session_id ?? (tab.backing?.kind === "chat_backend" ? tab.backing.session_id : null);
       if (!session) continue;
       const runtime = tab.agent_runtime_state?.state;
+      if (tab.agent_runtime_state && "compaction" in tab.agent_runtime_state) continue;
       const status = statuses[tab.id];
       const rawPhase = compactionPhase(tab.agent_state, status === "Error" || status === "Dead"
         || runtime === "degraded" || runtime === "unloaded");

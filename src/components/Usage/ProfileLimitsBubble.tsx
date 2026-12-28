@@ -49,7 +49,7 @@ function LimitsPill({ title, label, text, tone, context, children }: {
           <UsageMetricGlyph metric={contextMetricForGlyph(pillContext)} state={contextState} separated={false} tooltip={!open} />
           <span className="sep" />
         </>}
-        {typeof text === "function" ? text(!open) : typeof text === "string" ? <span className="pct" title={label}>{text}</span> : text}
+        {typeof text === "function" ? text(!open) : typeof text === "string" ? <span className="pct" style={{ fontFamily: "var(--ct-font-ui)" }} title={label}>{text}</span> : text}
       </button>
       <AnchoredPopover open={open} anchor={anchor} placement="bottom-end" className="ct-usage" onClose={close}>
         <div className="ct-usage-popover" role="dialog" aria-label="usage details">

@@ -11,6 +11,7 @@ import { parseUnifiedDiff } from "./unifiedDiff";
   assert(event.fileDiffs[0].additions === 65 && event.fileDiffs[0].deletions === 0, "turn diff counts");
   assert(event.fileDiffs[0].hunks[0].lines[0] === '+import fs from "node:fs";', "turn diff content");
   assert(event.summary.includes("src/lib/notices.ts"), "turn diff has a summary");
+  assert(materializeToolEvent(fixture.message)?.fileDiffs === event.fileDiffs, "unchanged raw turn patch keeps its parsed diff identity");
   assert(fixture.message.fileDiffs === undefined, "presentation parsing does not alter cumulative source changes");
   assert(parseUnifiedDiff("--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n").length === 0, "incomplete hunks stay raw");
   assert(parseUnifiedDiff("unknown payload").length === 0, "unknown shape stays raw");
@@ -368,6 +369,63 @@ console.log("ok - tool event lifecycle");
   assert(items[2].kind === "tool" && !items[2].event.editRun && items[2].event.fileDiffs?.length === 1, "a lone edit keeps its own card");
   const split = reduceToolEvents([edit("f1", "x.ts"), edit("f2", "y.ts", { sourceSessionId: "s2" })]);
   assert(split.length === 2, "edits from different sessions stay apart");
+}
+
+{
+  const diffs = Array.from({ length: 18 }, (_, index) => ({
+    path: `r2/file-${index}.ts`, kind: "add" as const, additions: 1, deletions: 0,
+    hunks: [{ oldStart: 0, oldLines: 0, newStart: 1, newLines: 1, lines: ["+opaque"] }],
+  }));
+  const snapshot: NormalizedChatMessage = { id: "turn-snapshot", type: "tool_call", content: "", toolName: "turn_diff",
+    toolKind: "edit", toolFlowId: "same-turn", sourceSessionId: "session", toolStatus: "completed", fileDiffs: diffs };
+  const first = reduceToolEvents([snapshot]);
+  assert(first.length === 1 && first[0].kind === "tool", "18 snapshot files produce one timeline item");
+  const event = first[0].event;
+  assert(event.id === snapshot.id && event.fileChangeSummary && event.editRun?.[0].fileDiffs?.length === 18, "snapshot owns its stable identity and folded summary");
+  const older: NormalizedChatMessage = { ...snapshot, id: "older-edit", toolName: "FileChange", toolId: "older-call", fileDiffs: [diffs[0]] };
+  const loaded = reduceToolEvents([older, snapshot]);
+  const residual = loaded.find(item => item.kind === "tool" && item.event.id === event.id);
+  assert(residual?.kind === "tool" && residual.event.fileChangeSummary && residual.event.editRun?.[0].fileDiffs?.length === 17, "loading the adjacent older edit shrinks the same folded summary");
+  for (const liveTools of [false, true]) {
+    const running = reduceToolEvents([{ ...older, toolStatus: "running" }, snapshot], undefined, liveTools);
+    assert(running.length === 2, "the shown edit and residual snapshot occupy separate items");
+    const runningSummary = running.find(item => item.kind === "tool" && item.event.fileChangeSummary);
+    assert(runningSummary?.kind === "tool" && runningSummary.event.id === snapshot.id,
+      "a running edit never adopts the snapshot identity");
+    for (const toolStatus of ["completed", "failed", "interrupted"] as const) {
+      const ended = reduceToolEvents([{ ...older, toolStatus }, snapshot], undefined, liveTools);
+      const summary = ended.find(item => item.kind === "tool" && item.event.fileChangeSummary);
+      assert(ended.length === 2 && summary?.kind === "tool" && summary.event.id === snapshot.id
+        && summary.event.editRun?.[0].fileDiffs?.length === 17
+        && summary.event.editRun?.[0].fileDiffs === runningSummary.event.editRun?.[0].fileDiffs,
+        "every terminal status preserves the isolated snapshot with only its remaining files");
+      const shown = ended[0];
+      assert(shown.kind === "tool" && shown.event.status === (toolStatus === "completed" ? "success" : toolStatus === "failed" ? "error" : "interrupted"),
+        "the shown edit retains its actual terminal status");
+      const echoOnly = reduceToolEvents([{ ...older, toolStatus }, { ...snapshot, fileDiffs: [diffs[0]] }], undefined, liveTools);
+      assert(echoOnly.length === 1, "an exact echo of a shown edit adds no line regardless of its status");
+    }
+  }
+  const differentTurn = reduceToolEvents([{ ...older, toolFlowId: "other-turn" }, snapshot]);
+  assert(differentTurn.length === 2 && differentTurn[1].kind === "tool" && differentTurn[1].event.fileChangeSummary,
+    "an edit from a different turn cannot suppress snapshot changes");
+  const differentSession = reduceToolEvents([{ ...older, sourceSessionId: "other-session" }, snapshot]);
+  assert(differentSession.length === 2 && differentSession[1].kind === "tool" && differentSession[1].event.fileChangeSummary,
+    "colliding turn ids in different sessions cannot suppress snapshot changes");
+  const allKnown = reduceToolEvents([{ ...older, fileDiffs: diffs }, snapshot]);
+  assert(!allKnown.some(item => item.kind === "tool" && item.event.id === event.id), "fully known snapshot changes stay suppressed");
+  const batch = reduceToolEvents([{ ...older, fileDiffs: diffs }]);
+  assert(batch.length === 1 && batch[0].kind === "tool" && !batch[0].event.fileChangeSummary && !batch[0].event.editRun,
+    "an ordinary multi-file call keeps its existing path");
+  let runningId: string | undefined;
+  for (const count of [0, 1, 2, 1, 0]) {
+    const running = reduceToolEvents([{ ...older, toolStatus: "running", fileDiffs: diffs.slice(0, count) }], undefined, true);
+    assert(running.length === 1 && running[0].kind === "tool", "running ordinary call has one projected item");
+    const event = running[0].event;
+    runningId ??= event.id;
+    assert(event.id === runningId && event.kind === "edit" && event.liveEditRun && !event.fileChangeSummary,
+      "ordinary 0/1/2-file updates keep the same edit-tree kind and identity");
+  }
 }
 
 console.log("ok - tool activity streams");

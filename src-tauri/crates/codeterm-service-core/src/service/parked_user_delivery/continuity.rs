@@ -84,6 +84,7 @@ impl super::super::ServiceContext {
                 }
             }
         }
+        self.project_provider_limit(tab_id)?;
         Ok(())
     }
 
