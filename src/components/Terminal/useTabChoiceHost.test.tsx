@@ -69,7 +69,7 @@ it("sends the existing Reply file form and restores the exact answer from native
 });
 
 it.each(["storage", "transfer"])("does not send on %s preparation failure and keeps the button usable with a closed-row reason", async failure => {
-  const request: NormalizedChatMessage = { id: "write-failure", sourceMessageId: "source-failure", type: "user", inboundKind: "tab", fromLabel: "Peer", content: 'Opaque request\n<ds-choice options=\'["Accept","Decline"]\' />' };
+  const request: NormalizedChatMessage = { id: `${failure}-failure`, sourceMessageId: `source-${failure}-failure`, type: "user", inboundKind: "tab", fromLabel: "Peer", content: 'Opaque request\n<ds-choice options=\'["Accept","Decline"]\' />' };
   const tabId = failure === "transfer" ? "mesh:peer/choice-tab" : "choice-tab";
   if (failure === "storage") io.store.mockRejectedValue(new Error("opaque storage failure"));
   else io.transfer.mockRejectedValue(new Error("opaque transfer failure"));
