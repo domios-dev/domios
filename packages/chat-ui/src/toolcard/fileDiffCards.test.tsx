@@ -254,6 +254,25 @@ describe("file diff cards", () => {
     expect(all(rows[0], "message-raw-content")).toHaveLength(0);
     await act(async () => rawToggle?.click());
     expect(all(host, "message-raw-content")).toHaveLength(0);
+
+    const liveMessages = messages(creation + snapshotOnly).map((message, index) => index === 0
+      ? { ...message, toolStatus: "running" as const } : message);
+    const liveItems = reduceToolEvents(liveMessages, undefined, true);
+    expect(liveItems).toHaveLength(1);
+    const liveHost = await mount(<Timeline items={liveItems} />);
+    const liveRoot = roots[roots.length - 1];
+    const liveTree = all(liveHost, "chat-edit-run")[0];
+    const liveRows = all(liveTree, "chat-edit-run-file");
+    expect(liveRows.map(row => row.querySelector("[title]")?.getAttribute("title"))).toEqual([path, "src/other.txt"]);
+    expect(liveTree.getAttribute("data-expanded")).toBe("false");
+    const completedItems = reduceToolEvents([...messages(creation + snapshotOnly),
+      { id: "finished-turn", type: "assistant", content: "The turn is complete." }], undefined, true);
+    expect(completedItems[0].kind === "tool" && liveItems[0].kind === "tool" && completedItems[0].event.id).toBe(liveItems[0].kind === "tool" && liveItems[0].event.id);
+    await act(async () => liveRoot.render(<Timeline items={completedItems} />));
+    expect(all(liveHost, "chat-edit-run")).toEqual([liveTree]);
+    expect(all(liveTree, "chat-edit-run-file")).toEqual(liveRows);
+    expect(liveTree.getAttribute("data-expanded")).toBe("false");
+    expect(all(liveHost, "file-diff-card")).toHaveLength(0);
   });
 
   it("renders the captured workspace-relative snapshot and absolute Windows creation as one +84 row", async () => {

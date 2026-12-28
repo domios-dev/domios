@@ -174,7 +174,7 @@ async function main() {
   assert(remoteHost.textContent?.includes("Remote machine") && remoteHost.textContent?.includes("edit schedule"), "remote schedule summary names target and capabilities");
   const cancelButton = Array.from(remoteHost.querySelectorAll<HTMLButtonElement>("button")).find((button) => button.textContent?.includes("Cancel running"));
   assert(cancelButton != null, "running schedules expose cancel when capability allows");
-  const editButton = Array.from(remoteHost.querySelectorAll<HTMLButtonElement>("button")).find((button) => button.textContent === "Edit");
+  const editButton = Array.from(remoteHost.querySelectorAll<HTMLButtonElement>("button")).find((button) => button.textContent === "Change");
   await act(async () => editButton?.click());
   const scheduleInput = remoteHost.querySelector<HTMLInputElement>("input[aria-label='Schedule expression']");
   await act(async () => { if (scheduleInput) { scheduleInput.value = "15 4 * * *"; scheduleInput.dispatchEvent(new window.Event("input", { bubbles: true })); } });
@@ -197,7 +197,7 @@ async function main() {
   const { host: remoteDeleteHost, root: remoteDeleteRoot } = await render(<DrawerHarness service={remoteSchedule} actionAdapter={adapter({ remove: remoteDelete })} onClose={() => { remoteDeleted = true; }} />);
   let remoteDeleteConfirmation = "";
   window.confirm = (message = "") => { remoteDeleteConfirmation = message; return true; };
-  const remoteDeleteButton = Array.from(remoteDeleteHost.querySelectorAll<HTMLButtonElement>("button")).find((button) => button.textContent?.includes("Remove schedule"));
+  const remoteDeleteButton = Array.from(remoteDeleteHost.querySelectorAll<HTMLButtonElement>("button")).find((button) => button.textContent?.includes("Delete job"));
   await act(async () => { remoteDeleteButton?.click(); await Promise.resolve(); });
   assert(remoteDeleteConfirmation.includes("Backup") && remoteDeleteConfirmation.includes("Remote machine"), "remote deletion confirmation identifies schedule and target machine");
   assert(remoteDeleteButton?.disabled === true && !remoteDeleted, "remote deletion waits for the target outcome before closing");
@@ -218,11 +218,20 @@ async function main() {
   assert(localCancelConfirmation.includes("Local run") && localCancelConfirmation.includes("Local machine"), "local cancel confirmation identifies schedule and target machine");
   await act(async () => localCancelRoot.unmount());
 
-  const stale = resource({ id: "cron_stale", name: "Stale", kind: "cron", capabilities: { history: { allowed: true }, get: { allowed: true }, trigger: { allowed: false, unavailable_reason: "stale" }, disable: { allowed: false, unavailable_reason: "stale" }, delete: { allowed: false, unavailable_reason: "stale" } }, stale: true, provenance: { freshness: "stale", offline: false } });
+  for (const status of ["Success", "Failed"]) {
+    const summary = "Opaque run summary";
+    const failedSchedule = resource({ id: "cron_status-summary", name: "Run status", kind: "cron", last_run_status: "Failed" });
+    const { host: summaryHost, root: summaryRoot } = await render(<MeshServiceDrawer state={{ kind: "service", id: failedSchedule.id }} services={[failedSchedule]} peers={[]} thisMachineName="Local machine" onClose={() => {}} onActionDone={() => {}} actionAdapter={adapter({ get: async () => ({ ...cronJob(), last_run: { run_id: "old-or-current", status, summary, started_at: 1, finished_at: 2, tab_id: null } }) })} />);
+    assert(summaryHost.textContent?.includes(summary) === (status === "Failed"), "only a matching failed run supplies the visible failure reason");
+    await act(async () => summaryRoot.unmount());
+  }
+
+  const stale = resource({ id: "cron_stale", name: "Stale", kind: "cron", capabilities: { history: { allowed: true }, get: { allowed: true }, trigger: { allowed: false, unavailable_reason: "stale" }, disable: { allowed: false, unavailable_reason: "stale" }, delete: { allowed: false, unavailable_reason: "stale" } }, provenance: { freshness: "stale", offline: false } });
   const staleCalls: string[] = [];
   const { host: staleHost, root: staleRoot } = await render(<MeshServiceDrawer state={{ kind: "service", id: stale.id }} services={[stale]} peers={[]} thisMachineName="Local machine" onClose={() => {}} onActionDone={() => {}} actionAdapter={adapter({ trigger: async () => { staleCalls.push("trigger"); }, setEnabled: async () => { staleCalls.push("toggle"); } })} />);
+  assert(staleHost.textContent?.includes("Status unavailable"), "canonical stale provenance never claims the schedule state is current");
   assert(staleHost.querySelector("[data-testid='mesh-operation-unavailable-trigger']")?.textContent?.includes("stale") === true, "stale capability reason is shown exactly");
-  assert(Array.from(staleHost.querySelectorAll("button")).find((button) => button.textContent?.includes("Trigger now"))?.disabled === true, "stale trigger is disabled");
+  assert(Array.from(staleHost.querySelectorAll("button")).find((button) => button.textContent?.includes("Run now"))?.disabled === true, "stale trigger is disabled");
   assert(staleCalls.length === 0, "stale capability never invokes a mutation adapter");
   await act(async () => staleRoot.unmount());
 
@@ -251,7 +260,7 @@ async function main() {
     const blockedCalls: string[] = [];
     const { host: blockedHost, root: blockedRoot } = await render(<MeshServiceDrawer state={{ kind: "service", id: blocked.id, sourcePeerId: blocked.source_peer_id }} services={[blocked]} peers={[]} thisMachineName="Local machine" onClose={() => {}} onActionDone={() => {}} actionAdapter={adapter({ trigger: async () => { blockedCalls.push("trigger"); }, setEnabled: async () => { blockedCalls.push("toggle"); }, updateSchedule: async () => { blockedCalls.push("update"); }, cancel: async () => { blockedCalls.push("cancel"); }, remove: async () => { blockedCalls.push("remove"); } })} />);
     assert(blockedHost.querySelector("[data-testid='mesh-operation-unavailable-trigger']")?.textContent?.includes(reason) === true, `${label} capability reason is visible`);
-    assert(Array.from(blockedHost.querySelectorAll("button")).filter((button) => /Trigger now|Pause|Cancel running|Remove schedule/.test(button.textContent ?? "")).every((button) => (button as HTMLButtonElement).disabled), `${label} mutations are disabled`);
+    assert(Array.from(blockedHost.querySelectorAll("button")).filter((button) => /Run now|Pause|Cancel running|Delete job/.test(button.textContent ?? "")).every((button) => (button as HTMLButtonElement).disabled), `${label} mutations are disabled`);
     assert(blockedCalls.length === 0, `${label} capabilities never invoke mutation adapters`);
     await act(async () => blockedRoot.unmount());
   }

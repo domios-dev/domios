@@ -693,5 +693,7 @@
   "src/components/Terminal/ChatComposer.queueTakeBack.test.tsx",
   "src/components/Terminal/chatTurnTailModel.test.ts",
   "src/components/Terminal/reportPresentation.test.tsx",
-  "src/components/Terminal/useChatScroll.communicationReveal.test.tsx"
+  "src/components/Terminal/useChatScroll.communicationReveal.test.tsx",
+  "src/store/multiplexer/remoteChatOpenNotice.test.ts",
+  "src/components/Usage/usageHistorySummary.test.ts"
 ]

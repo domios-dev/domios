@@ -59,7 +59,7 @@ const residualDiffs = new WeakMap<ToolEvent["message"], {
   source: FileDiff[]; cwd: string | null | undefined; files: FileDiff[]; summary: string;
 }>();
 
-/** A turn snapshot can echo a completed edit. Keep the snapshot's distinct changes and each actual call. */
+/** A turn snapshot can echo a displayed edit. Keep the snapshot's distinct changes and each actual call. */
 export function reconcileTurnDiffs(items: TimelineItem[], cwd?: string | null): Set<number> {
   const suppressed = new Set<number>();
   const snapshots = new Map<number, ToolEvent>();
@@ -74,7 +74,7 @@ export function reconcileTurnDiffs(items: TimelineItem[], cwd?: string | null): 
   for (const item of items) {
     if (item.kind !== "tool") continue;
     const { event } = item;
-    if (!event.flowId || event.phase !== "call" || event.status !== "success" || isTurnDiff(event)) continue;
+    if (!event.flowId || event.phase !== "call" || (event.status !== "success" && event.status !== "pending") || isTurnDiff(event)) continue;
     for (const diff of event.fileDiffs ?? []) {
       if (diff.binary || diff.truncated) continue;
       const key = changeKey(event, diff, cwd);
@@ -143,6 +143,12 @@ export function groupEditRuns(items: TimelineItem[], liveTools = false): Timelin
   for (const item of items) {
     if (item.kind === "tool" && !item.event.editRun && !item.event.stream && !item.event.commandBatch && !item.event.agents
       && isTurnDiff(item.event)) {
+      const previous = members[members.length - 1];
+      if (item.event.fileDiffs?.length && previous?.flowId && previous.flowId === item.event.flowId
+        && previous.message.sourceSessionId === item.event.message.sourceSessionId) {
+        members.push(item.event);
+        continue;
+      }
       flush();
       const { fileDiffs: _fileDiffs, edits: _edits, ...head } = item.event;
       result.push({ kind: "tool", event: { ...head, kind: "edit", fileChangeSummary: true, editRun: [item.event] } });
