@@ -283,14 +283,14 @@ function LoadedLocalArtifact({
   return (
     <section ref={frame.frameRef}
       data-testid={`chat-ds-${directive.kind}`}
-      className={`ct-preview-card${bare || outerFullscreen ? "" : " ct-preview-frame ct-doc-card my-2"}`}
+      className={outerFullscreen ? "flex min-h-0 w-full flex-1 flex-col" : `ct-preview-card${bare ? "" : " ct-preview-frame ct-doc-card my-2"}`}
       style={bare || outerFullscreen ? { height: "auto" } : undefined}
       aria-label={t("{kind} preview: {name}", { kind: directive.kind, name })}
     >
       {!bare && !outerFullscreen && <PreviewHeader icon={icon} name={name} path={directive.path}
         onOpen={() => { setFullscreen(true); onOpen?.(); }} openLabel={t("Fullscreen {label}", { label: name })} />}
       <FullscreenOverlay panelRef={fullscreenRef} open={fullscreen} label={t("Fullscreen {label}", { label: name })} onClose={close} returnFocusRef={frame.frameRef}
-        header={fullscreen && <header className="ct-doc-card flex items-center gap-2 px-2 py-1 text-sm">
+        header={(fullscreen || outerFullscreen) && <header className="ct-doc-card flex items-center gap-2 px-2 py-1 text-sm">
           <span className="shrink-0 opacity-75">{icon}</span>
           <span className="min-w-0 flex-1 truncate font-medium" title={directive.path}>{name}</span>
           <span className="min-w-0 flex-1 truncate text-xs" title={directive.path}>{directive.path}</span>
