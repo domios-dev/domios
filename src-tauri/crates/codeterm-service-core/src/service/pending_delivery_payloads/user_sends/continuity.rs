@@ -566,6 +566,22 @@ impl UserSendStore {
         Ok(loaded.index.stop_continuation.clone())
     }
 
+    pub(crate) fn notify_ready_stop_continuation(&self, tab_id: &str) {
+        let Some(tab) = self.tabs.lock().get(tab_id).cloned() else {
+            return;
+        };
+        // A queue read has loaded its continuation before checking readiness.
+        // An unopened queue needs no event: its first read observes Ready directly.
+        let has_continuation = tab
+            .data
+            .lock()
+            .as_ref()
+            .is_some_and(|loaded| loaded.index.stop_continuation.is_some());
+        if has_continuation {
+            self.emit_queue_change(tab_id);
+        }
+    }
+
     pub(crate) fn set_stop_continuation(
         &self,
         tab_id: &str,
