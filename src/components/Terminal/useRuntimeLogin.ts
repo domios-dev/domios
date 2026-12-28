@@ -70,7 +70,7 @@ export function useRuntimeLogin(
   const submittedLoginIds=useRef(new Set<string>());
   useEffect(()=>{current.current=true;return ()=>{current.current=false;};},[]);
   async function operate(request:{action?:string;method?:string;methodId?:string;apiKey?:string;account?:string;code?:string;ownerConfirmed?:boolean}) {
-    const cancel=request.action === "cancel";
+    const cancel=request.action === "cancel" || request.action === "replace";
     const isCode=request.action === "code";
     const isConfirmBilling=request.action === "confirm_billing";
     const loginId=state?.login?.loginId;
@@ -90,10 +90,6 @@ export function useRuntimeLogin(
     if (isCode && loginId) {
       submittedLoginIds.current.add(loginId);
       setCodeState({ loginId, status: "submitted" });
-    }
-    if (cancel) {
-      if (loginId) submittedLoginIds.current.delete(loginId);
-      setCodeState(null);
     }
     try {
       const binding = (isCode || isConfirmBilling) ? buildCodeBinding(tabId, providerId, state) : state?.loginBinding;
