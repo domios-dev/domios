@@ -433,6 +433,8 @@ fn compaction_deadline_keeps_queue_held_without_a_transcript_notice() {
 
     // Active turn is running (no open tool boundary) AND compaction runs inside it with a short deadline.
     crate::async_runtime::block_on(publish_working(svc, &session, "turn-still-running"));
+    // Admission may outlast the short deadline; make the queue exist before arming its wake.
+    let _queued = admit_person(svc, &tab, "HELD_BY_RUNNING_TURN");
     let mut dispatches = svc
         .pending_delivery_payloads
         .user_sends
@@ -447,7 +449,6 @@ fn compaction_deadline_keeps_queue_held_without_a_transcript_notice() {
         Some("turn-still-running".into()),
         Duration::from_millis(30),
     );
-    let _queued = admit_person(svc, &tab, "HELD_BY_RUNNING_TURN");
     assert!(matches!(
         user_delivery_mod::drain(svc, &tab).unwrap(),
         UserDrain::Idle

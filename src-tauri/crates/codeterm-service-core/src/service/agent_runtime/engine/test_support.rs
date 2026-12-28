@@ -6,6 +6,20 @@ pub use super::sync_fixture::{
 use super::*;
 use crate::multiplexer::types::Tab;
 
+pub struct RegisteredSession(String);
+
+impl Drop for RegisteredSession {
+    fn drop(&mut self) {
+        stop_test(&self.0);
+    }
+}
+
+pub fn register_session(session: Arc<Session>) -> RegisteredSession {
+    let tab = session.context.lock().tab_id.clone();
+    assert!(SESSIONS.lock().insert(tab.clone(), session).is_none());
+    RegisteredSession(tab)
+}
+
 pub struct LiveRuntime {
     tab_id: String,
     pub peer: tokio::io::DuplexStream,

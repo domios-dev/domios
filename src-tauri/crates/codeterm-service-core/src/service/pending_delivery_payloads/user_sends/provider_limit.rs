@@ -75,9 +75,14 @@ impl ServiceContext {
             .read()
             .get_tab(tab)
             .filter(|target| {
-                source.is_none_or(|(nonce, _, _)| {
-                    target.launch_session_authenticated()
-                        && target.session_binding_nonce.as_deref() == Some(nonce)
+                source.is_none_or(|(nonce, provider, account)| {
+                    target.session_binding_nonce.as_deref() == Some(nonce)
+                        && target.agent_type.as_deref() == Some(provider)
+                        && crate::service::provider_accounts::selected_account(target) == account
+                        && (target.launch_session_authenticated()
+                            || crate::service::agent_runtime::engine::has_live_bound_session(
+                                target,
+                            ))
                 })
             })
             .map(|target| {

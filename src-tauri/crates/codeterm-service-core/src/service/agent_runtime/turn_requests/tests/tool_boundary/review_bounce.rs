@@ -731,22 +731,23 @@ fn compaction_without_terminal_event_releases_on_turnless_error_on_turnless_runt
             session.compaction.lock().last_outcome(ctx.epoch),
             Some(subscriber::compaction::CompactionOutcome::Unknown)
         );
+        assert!(session.compaction.lock().live_snapshot(ctx.epoch).is_null());
         assert!(matches!(
             session.state.lock().phase,
             crate::service::agent_runtime::model::RuntimePhase::Ready
         ));
-        assert!(session
+        assert!(!session
             .cache
             .lock()
             .snapshot()
             .iter()
-            .any(|row| row.content.contains("outcome is unknown")));
+            .any(|row| row.id.contains("compaction-unknown-")));
         crate::service::parked_user_delivery::test_support::await_owner_idle(&fixture, &tab);
         assert_no_pending_rpc(&mut peer);
     }
 
     // Sub-case C: Compaction that never ends WITHOUT Stop hits the epoch-scoped failure deadline:
-    // marks outcome Unknown, tells user honestly, releases queue ONCE as one merged turn, never
+    // marks outcome Unknown in live state, releases queue ONCE as one merged turn, never
     // infers success, and never repeats compact.
     {
         let caps = FixtureCapabilities {
@@ -805,12 +806,13 @@ fn compaction_without_terminal_event_releases_on_turnless_error_on_turnless_runt
             session.compaction.lock().last_outcome(ctx.epoch),
             Some(subscriber::compaction::CompactionOutcome::Unknown)
         );
-        assert!(session
+        assert!(!session.compaction.lock().live_snapshot(ctx.epoch).is_null());
+        assert!(!session
             .cache
             .lock()
             .snapshot()
             .iter()
-            .any(|row| row.content.contains("outcome is unknown")));
+            .any(|row| row.id.contains("compaction-unknown-")));
         crate::service::parked_user_delivery::test_support::await_owner_idle(&fixture, &tab);
         assert_no_pending_rpc(&mut peer);
     }
