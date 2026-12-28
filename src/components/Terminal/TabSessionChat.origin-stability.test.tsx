@@ -228,9 +228,10 @@ async function main() {
       await act(async () => live?.querySelector<HTMLElement>('[data-testid="chat-message"]')?.focus());
       const actions = live.querySelector<HTMLButtonElement>('[data-message-menu-trigger]');
       assert(actions, "the operation shares the row's message actions");
-      await act(async () => actions.click());
-      const details = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(item => item.textContent?.trim() === "Details");
+      const actionMenu = await openMessageMenu(live);
+      const details = [...actionMenu.querySelectorAll<HTMLButtonElement>('[role="menuitemcheckbox"]')].find(item => item.textContent?.trim() === "Details");
       assert(details, "live operation offers output details");
+      assert(details.getAttribute("aria-checked") === "false", "full output starts folded");
       await act(async () => details.click());
       const fullOutput = live?.querySelector<HTMLElement>('[role="region"][aria-label="Command output"]');
       assert(fullOutput && !fullOutput.hidden && fullOutput.textContent?.includes("opaque-earlier-output"), "Details reveals the full output");

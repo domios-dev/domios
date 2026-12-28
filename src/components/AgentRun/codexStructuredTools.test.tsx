@@ -93,8 +93,9 @@ describe("Codex structured chat wire contract", () => {
     expect(view.textContent).toContain("git diff");
     expect(view.querySelector('[data-testid="raw-command-disclosure"]')).toBeNull();
     expect(view.querySelector('[data-testid="message-raw-content"]')).toBeNull();
-    const details = [...view.querySelectorAll("button")].find(button => button.textContent === "Details");
+    const details = [...(await openMessageMenu(view)).querySelectorAll<HTMLButtonElement>('[role="menuitemcheckbox"]')].find(button => button.textContent === "Details");
     expect(details).toBeTruthy();
+    expect(details?.getAttribute("aria-checked")).toBe("false");
     await act(async () => details!.click());
     expect(view.textContent).toContain("working tree clean");
     await act(async () => groupToggle?.click());
