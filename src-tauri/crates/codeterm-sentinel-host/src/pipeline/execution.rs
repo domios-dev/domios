@@ -389,8 +389,10 @@ pub fn execute_step(
                     },
                 ))?;
             }
+            sources::record_observation(ctx, &result)?;
             if result.state == JournalState::Failed
-                && result.summary.starts_with("input materialization failed:")
+                && (result.summary.starts_with("input materialization failed:")
+                    || result.reason.as_deref() == Some(sources::QUERY_FAILED))
             {
                 super::super::routes::notify_materialization_failure(
                     ctx.service,

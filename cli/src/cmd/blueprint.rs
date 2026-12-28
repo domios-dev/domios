@@ -122,9 +122,13 @@ fn pipeline_status(job: &Value) -> String {
         .and_then(Value::as_str)
         .or_else(|| job["last_reason"].as_str());
     format!(
-        "state={state}{}",
+        "state={state}{}{}",
         reason
             .map(|reason| format!(" reason={reason}"))
+            .unwrap_or_default(),
+        job["last_probe_at"]
+            .as_u64()
+            .map(|at| format!(" last_probe_at={at}"))
             .unwrap_or_default()
     )
 }
