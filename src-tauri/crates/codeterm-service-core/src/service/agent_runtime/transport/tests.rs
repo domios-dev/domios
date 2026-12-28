@@ -507,9 +507,9 @@ fn local_image_paths_capability_populates_path_only_image_descriptors_from_envel
         Some(many_paths[MAX_INBOUND_ATTACHMENTS - 1].as_str())
     );
 
-    // 4. Data-only image attachment stages to chat bucket and then populates a path-only descriptor.
     let raw_png = b"\x89PNG\r\n\x1a\nstaged-picture";
-    let staged = super::prepare_turn_input(
+    let staging_dir = dir.path().join("staging");
+    let staged = super::image_input::prepare_turn_input_in(
         TurnInput {
             text: "from phone".into(),
             attachments: vec![ChatAttachment {
@@ -521,6 +521,7 @@ fn local_image_paths_capability_populates_path_only_image_descriptors_from_envel
             }],
         },
         true,
+        &staging_dir,
     )
     .unwrap();
     assert_eq!(staged.attachments.len(), 1);
@@ -528,7 +529,12 @@ fn local_image_paths_capability_populates_path_only_image_descriptors_from_envel
     assert!(staged.attachments[0].url.is_none());
     let staged_path = staged.attachments[0].path.as_deref().unwrap();
     assert!(staged.text.contains(staged_path));
-    let _ = std::fs::remove_file(staged_path);
+    assert_eq!(
+        std::path::Path::new(staged_path).parent(),
+        Some(staging_dir.as_path())
+    );
+    assert_eq!(std::fs::read(staged_path).unwrap(), raw_png);
+    dir.close().unwrap();
 }
 
 mod inline_images;
