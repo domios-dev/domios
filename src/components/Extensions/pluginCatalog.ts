@@ -8,7 +8,13 @@ import type {
   PluginSnapshot,
 } from "./types";
 import type { SettingField } from "../../lib/types";
-import { t } from "../../i18n";
+import { msg, t } from "../../i18n";
+
+const ACP_DESCRIPTION = msg("Agent Client Protocol v1 runtime with host-owned launch profiles. See domios docs ACP for profiles, setup, registry and authentication.");
+
+function displayDescription(value: string | null | undefined): string | null {
+  return value === ACP_DESCRIPTION ? t(ACP_DESCRIPTION) : value ?? null;
+}
 
 export type CatalogFilter = "all" | "installed" | "marketplace" | "updates" | "channels";
 
@@ -119,7 +125,7 @@ function entryFromInstalled(p: InstalledPlugin): CatalogEntry {
     networkAllow: p.network_allow ?? [],
     effectiveNetworkAllow: p.effective_network_allow ?? [],
     settingsSchema: Array.isArray(p.settings_schema) ? p.settings_schema as SettingField[] : null,
-    description: p.description ?? null,
+    description: displayDescription(p.description),
     pitch: p.pitch ?? null,
     configHelp: p.config_help ?? null,
     homepage: p.homepage ?? null,
@@ -164,7 +170,7 @@ function mergeMarketplace(base: CatalogEntry | undefined, m: MarketplaceRow): Ca
     networkAllow: base?.networkAllow ?? m.network_allow ?? [],
     effectiveNetworkAllow: base?.effectiveNetworkAllow ?? m.effective_network_allow ?? [],
     settingsSchema: base?.settingsSchema ?? null,
-    description: base?.description ?? m.description ?? null,
+    description: displayDescription(base?.description ?? m.description),
     pitch: base?.pitch ?? m.pitch ?? null,
     configHelp: base?.configHelp ?? m.config_help ?? null,
     homepage: base?.homepage ?? m.homepage ?? null,

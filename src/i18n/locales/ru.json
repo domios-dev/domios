@@ -1,5 +1,6 @@
 {
   "strings": {
+    "Agent Client Protocol v1 runtime with host-owned launch profiles. See domios docs ACP for profiles, setup, registry and authentication.": "Среда Agent Client Protocol v1 с профилями запуска, которыми управляет Domios. О профилях, настройке, реестре и авторизации: domios docs ACP.",
     "Edited files": "Изменённые файлы",
     "Deleted files": "Удалённые файлы",
     "Created files": "Созданные файлы",
