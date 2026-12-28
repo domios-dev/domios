@@ -158,7 +158,12 @@ describe("Claude tool activity", () => {
     expect(streams(view)).toHaveLength(0);
     const summaries = [...view.querySelectorAll('[data-testid="toolcard-summary"]')].map((node) => node.textContent);
     expect(summaries).toEqual(["Check worktree", "Show last commit", "Print directory"]);
-    expect(view.querySelector('[data-testid="chat-tool-call"]')?.textContent).toContain("command");
+    const card = view.querySelector<HTMLElement>('[data-testid="chat-tool-call"]')!;
+    expect(card.querySelector(".lucide-terminal")).not.toBeNull();
+    const details = [...(await openMessageMenu(card)).querySelectorAll<HTMLButtonElement>('[role="menuitemcheckbox"]')].find(button => button.textContent === "Details");
+    expect(details).toBeTruthy();
+    await click(details);
+    expect(card.querySelector('[data-testid="message-raw-content"]')?.textContent).toBe("git status --short");
   });
 
   it("preserves undescribed calls' path context and expansion even when they share a flow", async () => {

@@ -200,12 +200,11 @@ it("keeps one stationary marker before hover and hides actions while selecting",
 
 it("places the action in the right gutter for every message kind", async () => {
   await render("right-dot-tab");
-  for (const id of ["u1", "a1"]) {
+  for (const id of ["u1", "a1", "t1"]) {
     await hover(id);
     expect(dot(id)?.closest("[data-message-gutter]")?.getAttribute("data-side")).toBe("end");
+    expect(row(id).querySelectorAll('button[aria-label^="Message actions"], [data-message-menu-trigger]')).toHaveLength(1);
   }
-  expect(row("t1").querySelectorAll('[data-message-menu-trigger]')).toHaveLength(1);
-  expect(row("t1").querySelector('button[aria-label^="Message actions"]')).toBeNull();
 });
 
 it("shows beads only in block mode and connects a selected range", async () => {
