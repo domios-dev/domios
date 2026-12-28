@@ -50,6 +50,7 @@ export interface ToolEvent {
   message: NormalizedChatMessage;
   stream?: ToolStream;
   liveEditRun?: boolean;
+  fileChangeSummary?: boolean;
   commandBatch?: ToolEvent[];
   /** Back-to-back file edits of one session, folded into one tree of files. */
   editRun?: ToolEvent[];
@@ -138,10 +139,22 @@ function normalizeToolLocations(raw: unknown): ToolLocation[] | undefined {
   return out.length ? out : undefined;
 }
 
+const parsedEditDiffs = new WeakMap<NormalizedChatMessage, { patch: string; diffs: FileDiff[] }>();
+
+function parsedDiffsFor(message: NormalizedChatMessage): FileDiff[] {
+  if (message.toolKind !== "edit" || message.fileDiffs?.length) return [];
+  const patch = message.toolResult ?? "";
+  const cached = parsedEditDiffs.get(message);
+  if (cached?.patch === patch) return cached.diffs;
+  const diffs = parseUnifiedDiff(patch);
+  parsedEditDiffs.set(message, { patch, diffs });
+  return diffs;
+}
+
 export function materializeToolEvent(message: NormalizedChatMessage): ToolEvent | null {
   if (message.type !== "tool_call" && message.type !== "tool_result") return null;
   const phase = message.type === "tool_call" ? "call" : "result";
-  const parsedDiffs = message.toolKind === "edit" && !message.fileDiffs?.length ? parseUnifiedDiff(message.toolResult ?? "") : [];
+  const parsedDiffs = parsedDiffsFor(message);
   const summary = text(message.toolSummary) || parsedDiffs.map(diff => diff.path).join("\n");
   const embeddedResult = phase === "call" ? firstNonEmpty(message.toolResult) : undefined;
   const fileDiffs = wellFormedFileDiffs(message.fileDiffs) ?? wellFormedFileDiffs(parsedDiffs);
@@ -371,6 +384,10 @@ function groupToolStreams(
     if (absorbed.has(index)) return;
     if (item.kind === "message") {
       if (item.message.type !== "thinking") run++;
+      return;
+    }
+    if (isTurnDiff(item.event) || (item.event.fileDiffs?.length ?? 0) > 1) {
+      run++;
       return;
     }
     if (toolImageResult(item.event) || item.event.message.toolInput?.commandBatchId || (liveTools && item.event.message.toolStatus)) {

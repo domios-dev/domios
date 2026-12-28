@@ -55,6 +55,10 @@ function sameChange(recorded: FileDiff, snapshot: FileDiff): boolean {
     });
 }
 
+const residualDiffs = new WeakMap<ToolEvent["message"], {
+  source: FileDiff[]; cwd: string | null | undefined; files: FileDiff[]; summary: string;
+}>();
+
 /** A turn snapshot can echo a completed edit. Keep the snapshot's distinct changes and each actual call. */
 export function reconcileTurnDiffs(items: TimelineItem[], cwd?: string | null): Set<number> {
   const suppressed = new Set<number>();
@@ -84,7 +88,13 @@ export function reconcileTurnDiffs(items: TimelineItem[], cwd?: string | null): 
     const remaining = diffs.filter((diff) => !recorded.get(changeKey(event, diff, cwd))?.some((change) => sameChange(change, diff)));
     if (!remaining.length) suppressed.add(index);
     else if (remaining.length !== diffs.length) {
-      items[index] = { kind: "tool", event: { ...event, fileDiffs: remaining, summary: remaining.map((diff) => diff.path).join("\n") } };
+      let projection = residualDiffs.get(event.message);
+      if (!projection || projection.source !== diffs || projection.cwd !== cwd || projection.files.length !== remaining.length
+        || projection.files.some((diff, index) => diff !== remaining[index])) {
+        projection = { source: diffs, cwd, files: remaining, summary: remaining.map(diff => diff.path).join("\n") };
+        residualDiffs.set(event.message, projection);
+      }
+      items[index] = { kind: "tool", event: { ...event, fileDiffs: projection.files, summary: projection.summary } };
     }
   }
   return suppressed;
@@ -131,6 +141,13 @@ export function groupEditRuns(items: TimelineItem[], liveTools = false): Timelin
     key = undefined;
   };
   for (const item of items) {
+    if (item.kind === "tool" && !item.event.editRun && !item.event.stream && !item.event.commandBatch && !item.event.agents
+      && (isTurnDiff(item.event) || (item.event.fileDiffs?.length ?? 0) > 1)) {
+      flush();
+      const { fileDiffs: _fileDiffs, edits: _edits, ...head } = item.event;
+      result.push({ kind: "tool", event: { ...head, kind: "edit", fileChangeSummary: true, editRun: [item.event] } });
+      continue;
+    }
     const nextKey = item.kind === "tool" ? runKey(item.event, liveTools) : undefined;
     if (nextKey === undefined || item.kind !== "tool") {
       flush();

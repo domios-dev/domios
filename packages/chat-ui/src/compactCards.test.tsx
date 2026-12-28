@@ -1,7 +1,7 @@
 import React, { act, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { FileDiff, ToolEvent } from "@codeterm/chat-core";
+import { reduceToolEvents, type FileDiff, type ToolEvent, type NormalizedChatMessage } from "@codeterm/chat-core";
 import { renderChatCardMenu } from "../../../src/components/Terminal/ChatCardMenu";
 import { ChatBlockHostProvider } from "./blocks/ChatBlockHost";
 import { ChatBlockFrame } from "./blocks/ChatBlockFrame";
@@ -153,6 +153,35 @@ function editMember(id: string, fileDiffs: FileDiff[], overrides: Partial<ToolEv
 }
 
 describe("grouped edit run cards", () => {
+  it("keeps a turn snapshot folded at one height when older edits load or its file count grows", async () => {
+    const diffs = Array.from({ length: 18 }, (_, index) => modifyDiff(`r2/file-${index}.ts`, "before", "after"));
+    const snapshot: NormalizedChatMessage = { id: "height-snapshot", type: "tool_call", content: "", toolKind: "edit", toolName: "turn_diff", toolStatus: "completed", toolFlowId: "turn", sourceSessionId: "s", fileDiffs: diffs };
+    const summary = (messages: NormalizedChatMessage[]) => {
+      const item = reduceToolEvents(messages).find(item => item.kind === "tool" && item.event.id === snapshot.id);
+      if (item?.kind !== "tool") throw new Error("missing snapshot summary");
+      return item.event;
+    };
+    const initial = summary([snapshot]);
+    await mount(false, <EditRunCard event={initial} expanded={false} onToggle={() => {}} />);
+    const card = host.querySelector('[data-testid="chat-edit-run"]')!;
+    const heightClass = card.firstElementChild!.className;
+    expect(heightClass).toContain("h-8");
+    expect(host.querySelectorAll('[data-testid="chat-edit-run-file"]')).toHaveLength(0);
+    const older = { ...snapshot, id: "loaded-old-edit", toolId: "old-call", toolName: "FileChange", fileDiffs: diffs.slice(0, 5) };
+    const residual = summary([older, snapshot]);
+    expect(residual.id).toBe(initial.id);
+    await act(async () => root!.render(<Surface><ChatBlockHostProvider value={{ renderMenu: renderChatCardMenu, askAbout: () => {} }}><EditRunCard event={residual} expanded={false} onToggle={() => {}} /></ChatBlockHostProvider></Surface>));
+    expect(host.querySelector('[data-testid="chat-edit-run"]')).toBe(card);
+    expect(card.firstElementChild!.className).toBe(heightClass);
+    expect(host.querySelector('[data-testid="chat-edit-run-title"]')?.textContent).toBe("Changed 13 files");
+    const grown = summary([{ ...snapshot, toolStatus: "running", fileDiffs: [...diffs, modifyDiff("r2/another.ts", "a", "b")] }]);
+    await act(async () => root!.render(<Surface><ChatBlockHostProvider value={{ renderMenu: renderChatCardMenu, askAbout: () => {} }}><EditRunCard event={grown} expanded={false} onToggle={() => {}} /></ChatBlockHostProvider></Surface>));
+    expect(card.firstElementChild!.className).toBe(heightClass);
+    expect(host.querySelectorAll('[data-testid="chat-edit-run-file"]')).toHaveLength(0);
+    await act(async () => root!.render(<Surface><ChatBlockHostProvider value={{ renderMenu: renderChatCardMenu, askAbout: () => {} }}><EditRunCard event={grown} expanded onToggle={() => {}} /></ChatBlockHostProvider></Surface>));
+    expect(host.querySelectorAll('[data-testid="chat-edit-run-file"]')).toHaveLength(19);
+  });
+
   it("keeps distinct operations sharing a path while reporting the distinct file count in the heading", async () => {
     const shared = "src/module_shared.ts";
     const members: ToolEvent[] = [
