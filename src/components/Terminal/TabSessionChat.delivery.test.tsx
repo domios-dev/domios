@@ -20,7 +20,7 @@ import { reconcileTrackedChatMessages, sendTrackedChatMessage, type ChatSendStat
 import type { ComposerSendQueue } from "./composerQueueModel";
 import { CHAT_TOOL_SHOW_DELAY_MS } from "./chatTranscriptActivity";
 import { withChatToolClock } from "./chatTranscriptActivity.testSupport";
-import { deliveryMarker, openChatStatus, openDeliveryActions } from "./chatStatus.testSupport";
+import { deliveryMarker, heldSendBeforeDegrade, openChatStatus, openDeliveryActions } from "./chatStatus.testSupport";
 
 type TestFn = () => void | Promise<void>;
 const tests: Array<[string, TestFn]> = [];
@@ -765,17 +765,6 @@ for (const pty of [true, false]) {
 const degradedRuntime: AgentRuntimeState = { state: "degraded", epoch: 2, failureCode: "provider_refused",
   reason: "opaque deadline exceeded; runtime recovery required" };
 
-async function heldSendBeforeDegrade(tabId: string, repository: MemoryChatSendRepository) {
-  __setChatSendRepositoryForTest(repository);
-  await ensureChatSendTabHydrated(tabId);
-  const held = { tab_id: tabId, send_id: "held-tx", correlationId: "held-send", state: "held" as const, sequence: 1,
-    ledger_id: "ledger", retained_from: 1, error: null, pending_reason: "held_active_turn" };
-  await act(async () => {
-    addChatSend(tabId, { id: "held-send", correlationId: "held-send", content: "йо", sentAtMs: Date.now() });
-    observeDeliveryStatus(held);
-  });
-  return held;
-}
 const heldBubble = (host: ParentNode) => host.querySelector('[data-testid="chat-message"][data-message-id="held-send"]');
 
 test("a held send stays one Queued bubble across a degraded runtime and a reload", async () => {
@@ -1116,6 +1105,7 @@ test("credential loss offers explicit in-chat sign-in while preserving the draft
     const draft = "opaque draft";
     let sendCount = 0;
     let loginCount = 0;
+    let firstStart: string | undefined;
     let missing = true;
     let receipt: ChatSendStatus | undefined;
     __setInvokeForTest(async <T,>(command: string, args?: Record<string, unknown>) => {
@@ -1128,9 +1118,11 @@ test("credential loss offers explicit in-chat sign-in while preserving the draft
       }
       if (command === "agent_runtime_login") {
         loginCount++;
-        const request = args?.request as { action?: string; providerId?: string; binding?: unknown };
-        assert(args?.tabId === tabId && request.action === "recover_send_login" && request.providerId === binding.providerId,
+        const request = args?.request as { action?: string; providerId?: string; binding?: unknown; startId?: string; replacesStartId?: string; ownerConfirmed?: boolean };
+        assert(args?.tabId === tabId && request.action === (loginCount === 1 ? "recover_send_login" : "replace") && request.providerId === binding.providerId,
           "only explicit sign-in targets the current local tab and provider");
+        assert(request.startId && (loginCount === 1 || request.ownerConfirmed && request.replacesStartId === firstStart && request.startId !== firstStart), "manual retry replaces only its failed attempt with a fresh start");
+        if (loginCount === 1) firstStart = request.startId;
         assert(JSON.stringify(request.binding) === JSON.stringify(binding), "sign-in passes the complete current session binding");
         if (missing) throw new Error("Account sign-in did not finish.");
         dispatch("agent-runtime-state", { tab_id: tabId, session_binding_nonce: binding.nonce,
@@ -1152,7 +1144,11 @@ test("credential loss offers explicit in-chat sign-in while preserving the draft
         assert(!host.querySelector('[data-testid="user-bubble-row"]') && host.textContent?.includes("Opaque earlier reply"), "late refusal removes the optimistic tail and leaves the earlier reply");
       }
       assert(sendCount === 1 && editor.value === draft, "zero-write refusal restores the original draft");
-      assert(loginCount === 0 && actions().length === Number(delivery !== "unrelated"), "only credential loss offers sign-in, with no automatic request");
+      assert(loginCount === 0, "credential loss never starts sign-in automatically");
+      assert(actions().length === Number(delivery !== "unrelated"), `only credential loss offers one Sign in button (${delivery}: ${actions().length})`);
+      assert(host.querySelectorAll('[data-testid="chat-sign-in"]').length === Number(delivery !== "unrelated"), "only credential loss mounts one sign-in card");
+      assert(host.querySelector('textarea[aria-label="Message composer"]') === editor, "the restored draft stays in the original editor under the card");
+      assert(Boolean(editor.closest("[inert]")) === (delivery !== "unrelated"), "only the sign-in card covers and disables the editor");
       if (delivery !== "unrelated") {
         await act(async () => setTabAccess({ locked: true }));
         assert(actions().length === 0, "locked input offers no sign-in");
@@ -1160,9 +1156,10 @@ test("credential loss offers explicit in-chat sign-in while preserving the draft
         assert(actions().length === 0, "a remote projection offers no direct sign-in");
         await act(async () => setTabAccess({ remote_peer_id: undefined }));
         await act(async () => actions()[0].click());
-        assert(host.textContent?.includes("Account sign-in did not finish"), "failed sign-in leaves actionable feedback");
+        const retry = [...host.querySelectorAll<HTMLButtonElement>("button")].filter(button => button.textContent === "Start again");
+        assert(retry.length === 1 && !retry[0].disabled && host.textContent?.includes("We couldn't sign you in"), "failed sign-in leaves one actionable retry");
         missing = false;
-        await act(async () => actions()[0].click());
+        await act(async () => retry[0].click());
         assert(actions().length === 0 && Number(loginCount) === 2, "successful sign-in dismisses the refusal");
         if (receipt) await act(async () => dispatch("chat-send-status", receipt));
         assert(actions().length === 0, "a duplicate ledger failure cannot reopen the refusal");

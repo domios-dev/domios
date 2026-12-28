@@ -162,7 +162,7 @@ function AccountAccessNotice({ tabId, isActive, providerName, issue, target, dis
   if (change) return <RuntimeLoginActions isActive={active} tabId={tabId} providerId={target.providerId} variant="dock" state={target.state} />;
   if (phase === "signIn") return <RuntimeLoginActions isActive={active} tabId={tabId} providerId={target.providerId}
     variant="dock" credentialRecovery hint={t("Sign in here or in your terminal. This tab continues when you're back, and your message is still here.")}
-    state={{ ...target.state, state: "loginPending", auth: "signedOut", authAuthority: undefined,
+    state={{ ...target.state, auth: "signedOut", authAuthority: undefined,
       login: login?.status === "completed" && login.loginId === previousLogin.current ? undefined : login }} />;
   if (phase === "temporary") return checking ? <RecoveryNotice needsAttention={false} cause="composer" severity="grey"
     title={t("Checking your account")} detail={t("Your message is still here.")} busy primary={{ label: t("Cancel"), run: finish }} /> : null;
