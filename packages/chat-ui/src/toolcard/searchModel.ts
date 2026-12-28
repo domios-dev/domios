@@ -1,4 +1,4 @@
-import { parseShellComposition, toolCommand, type ToolEvent, t } from "@codeterm/chat-core";
+import { parseShellComposition, toolCommand, type ToolEvent, t, tp } from "@codeterm/chat-core";
 
 function searchInput(event: ToolEvent): Record<string, unknown> {
   if (event.message.toolInput) return event.message.toolInput;
@@ -26,7 +26,7 @@ function shellSubject(event: ToolEvent): { subject?: string; filesOnly: boolean 
 }
 
 function quantity(count: number, noun: string): string {
-  return `${count} ${noun}${count === 1 ? "" : noun === "match" ? "es" : "s"}`;
+  return noun === "match" ? tp("{count} match", "{count} matches", count) : tp("{count} file", "{count} files", count);
 }
 
 export function searchModel(event: ToolEvent): { title: string; subject: string; matches: number; files?: number; counts: string; fact: string } {
@@ -43,7 +43,7 @@ export function searchModel(event: ToolEvent): { title: string; subject: string;
   const paths = new Set(lines.map(line => line.match(/^(.+?):\d+(?::\d+)?:/)?.[1]).filter(Boolean));
   const fileCount = explicitFiles === undefined ? (fileResults ? new Set(lines).size : paths.size) : Number(explicitFiles);
   const files = fileCount > 0 ? fileCount : undefined;
-  const fact = event.status === "pending" ? "" : fileResults ? (files ? quantity(files, "file") : "No files") : quantity(matches, "match");
+  const fact = event.status === "pending" ? "" : fileResults ? (files ? quantity(files, "file") : t("No files")) : quantity(matches, "match");
   const counts = fileResults || !fact ? fact : [fact, files && quantity(files, "file")].filter(Boolean).join(" · ");
   return { title: filesOnly ? t("Find files") : t("Search"), subject, matches, files, counts, fact };
 }
