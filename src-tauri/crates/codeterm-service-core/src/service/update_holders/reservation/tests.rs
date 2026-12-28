@@ -14,6 +14,11 @@ fn snapshot(queue: &WriteQueue) -> HolderTab {
             pid: 42,
             created: 123,
         },
+        shell: Some(HolderProcess {
+            pid: 7,
+            created: 100,
+        }),
+        owned_processes: Vec::new(),
         tab_id: "tab-build".into(),
         title: "Build".into(),
         workspace: "Project".into(),
@@ -26,26 +31,26 @@ fn snapshot(queue: &WriteQueue) -> HolderTab {
 }
 
 #[test]
-fn exited_child_can_reserve_the_same_shell_but_a_foreign_process_cannot() {
-    for (owner, allowed) in [
-        (HolderOwner::Exited, true),
-        (HolderOwner::Tab("tab-build".into()), true),
-        (HolderOwner::Foreign, false),
-        (HolderOwner::Tab("another-tab".into()), false),
-    ] {
+fn changing_children_keep_shell_reservation_and_changed_shell_refuses() {
+    for (change, allowed) in [("child", true), ("shell", false), ("tab", false)] {
         let queue = WriteQueue::new(Box::new(std::io::sink()));
         let tab = snapshot(&queue);
         let gate = Arc::new(Mutex::new(GateState::default()));
-        let mut owner = Some(owner);
+        let mut current = tab.clone();
+        match change {
+            "child" => {
+                current.process.pid += 1;
+                current.process.created += 1;
+            }
+            "shell" => current.shell.as_mut().unwrap().created += 1,
+            _ => current.tab_id = "another-tab".into(),
+        }
         let result = reserve_with(
             &gate,
             std::slice::from_ref(&tab),
             strict(),
-            |expected| {
-                approved_owner(expected, owner.take().unwrap())?;
-                queue.reserve_update_shutdown(Some(expected.input_revision))
-            },
-            || Ok(vec![tab.clone()]),
+            |expected| queue.reserve_update_shutdown(Some(expected.input_revision)),
+            || Ok(vec![current]),
         );
         assert_eq!(result.is_ok(), allowed);
         assert_eq!(gate.lock().reservation.is_some(), allowed);
@@ -207,7 +212,7 @@ fn changed_holder_identity_cannot_authorize_shutdown() {
         let expected = snapshot(&queue);
         let mut current = expected.clone();
         match change {
-            "process" => current.process.created += 1,
+            "process" => current.shell.as_mut().unwrap().created += 1,
             "pty" => current.pty_id = "replacement-pty".into(),
             _ => current.pty_generation += 1,
         }

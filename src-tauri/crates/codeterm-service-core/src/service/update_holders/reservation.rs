@@ -7,14 +7,6 @@ use std::sync::Arc;
 const RESERVED: &str =
     "tab_busy_refused: update shutdown has reserved input; wait for the update outcome";
 
-fn approved_owner(expected: &HolderTab, owner: HolderOwner) -> Result<(), String> {
-    match owner {
-        HolderOwner::Exited => Ok(()),
-        HolderOwner::Tab(tab) if tab == expected.tab_id => Ok(()),
-        _ => Err("holder process identity or PTY ownership changed".into()),
-    }
-}
-
 struct Reservation {
     id: String,
     initiating_tab: Option<String>,
@@ -154,7 +146,11 @@ impl super::super::ServiceContext {
             &request.tabs,
             policy,
             |expected| {
-                approved_owner(expected, self.update_holder_tab(&expected.process)?)?;
+                let current =
+                    self.snapshot_update_holder(&expected.tab_id, expected.process.clone())?;
+                if !codeterm_update::holders::same_shell_process(expected, &current) {
+                    return Err("shell process identity changed".into());
+                }
                 let mux = self.mux.read();
                 let tab = mux
                     .get_tab(&expected.tab_id)
@@ -290,8 +286,7 @@ fn reserve_with(
     for tab in expected {
         if !actual.iter().any(|current| {
             current.tab_id == tab.tab_id
-                && current.process.pid == tab.process.pid
-                && current.process.created == tab.process.created
+                && codeterm_update::holders::same_shell_process(current, tab)
                 && current.pty_id == tab.pty_id
                 && current.pty_generation == tab.pty_generation
         }) {

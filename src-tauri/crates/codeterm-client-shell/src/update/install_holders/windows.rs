@@ -242,11 +242,12 @@ fn inspect_directory_with_server(
         let (owned, owned_server) = await_foreign_release(
             || {
                 let session = Session::register(&files)?;
+                let discovered = session.holders()?;
                 let processes = process_table().map_err(|error| error.to_string())?;
                 let mut foreign = Vec::new();
                 let mut owned = Vec::new();
                 let mut owned_server = Vec::new();
-                for info in session.holders()? {
+                for info in discovered {
                     let created = ((info.Process.ProcessStartTime.dwHighDateTime as u64) << 32)
                         | info.Process.ProcessStartTime.dwLowDateTime as u64;
                     if super::model::is_attached_server(server, info.Process.dwProcessId, created)
@@ -259,7 +260,18 @@ fn inspect_directory_with_server(
                         continue;
                     };
                     if let Some(tab) = tabs.iter().find(|tab| {
-                        tab.process.pid == holder.holder.pid && tab.process.created == created
+                        codeterm_update::holders::owns_process(
+                            tab,
+                            &codeterm_update::holders::HolderProcess {
+                                pid: holder.holder.pid,
+                                created,
+                            },
+                            |pid| {
+                                processes
+                                    .get(&pid)
+                                    .map(|process| (process.created, process.parent_pid))
+                            },
+                        )
                     }) {
                         holder.holder.owned_tab = Some(format!(
                             "{} in {}: {}",

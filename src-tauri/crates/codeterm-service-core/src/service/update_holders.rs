@@ -3,6 +3,8 @@ use codeterm_update::holders::{BusyTab, HolderProcess, HolderTab};
 
 use crate::multiplexer::types::{ShellActivity, Tab};
 
+#[cfg(windows)]
+mod ownership;
 mod reservation;
 mod shell_restore;
 pub use reservation::PtyInputRetirement;
@@ -58,6 +60,8 @@ impl super::ServiceContext {
         let busy = self.update_block_reason(tab, true).is_some() || unsettled;
         let holder = HolderTab {
             process,
+            shell: None,
+            owned_processes: Vec::new(),
             tab_id: tab_id.to_owned(),
             title: tab.title.clone(),
             workspace,
@@ -82,6 +86,19 @@ impl super::ServiceContext {
             );
             return Err(codeterm_update::holders::changed_tab(&holder));
         }
+        drop(mux);
+        #[cfg(windows)]
+        let holder = {
+            let mut holder = holder;
+            let (shell, owned) =
+                ownership::capture(self, &session, &holder.pty_id).map_err(|reason| {
+                    log::warn!("[updater] shell snapshot refused tab={tab_id}: {reason}");
+                    codeterm_update::holders::changed_tab(&holder)
+                })?;
+            holder.shell = Some(shell);
+            holder.owned_processes = owned;
+            holder
+        };
         Ok(holder)
     }
 
@@ -203,7 +220,8 @@ impl super::ServiceContext {
         }
         if ((created.dwHighDateTime as u64) << 32 | created.dwLowDateTime as u64) != process.created
         {
-            return Err("update process creation time changed".into());
+            log::warn!("[updater] process {} creation time changed", process.pid);
+            return Ok(HolderOwner::Foreign);
         }
         if unsafe { WaitForSingleObject(raw, 0) } == windows_sys::Win32::Foundation::WAIT_OBJECT_0 {
             return Ok(HolderOwner::Exited);
