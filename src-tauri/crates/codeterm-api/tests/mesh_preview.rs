@@ -15,7 +15,7 @@ use codeterm_service_core::{
         provider::{AgentLaunchParams, AgentProvider, ReadinessStrategy, TaskDelivery},
     },
     mesh::{
-        crown,
+        crown::{self, AuthenticatedOrigin},
         types::{AccessLevel, PairedPeer, PeerAddress, RELAY_PROTOCOL_VERSION},
     },
     multiplexer::state::MultiplexerState,
@@ -204,8 +204,7 @@ async fn relay(app: axum::Router, token: &str, method: &str, path: &str, body: V
 }
 
 #[tokio::test]
-async fn mesh_owner_relay_opens_jsonl_chat_page_document_image_and_canvas_while_refusing_agents_and_unreferenced(
-) {
+async fn mesh_owner_relay_opens_named_and_unnamed_previews_while_other_callers_stay_scoped() {
     initialize();
     let (source_mux, source_tab) = MultiplexerState::new();
     let source_fixture = ServiceFixture::new(source_mux);
@@ -283,12 +282,32 @@ async fn mesh_owner_relay_opens_jsonl_chat_page_document_image_and_canvas_while_
         .unwrap()
         .remove("CODETERM_API_TOKEN")
         .unwrap();
+    let target_agent = target
+        .svc
+        .frontend_pty_env(Some(&target_tab))
+        .unwrap()
+        .remove("CODETERM_API_TOKEN")
+        .unwrap();
+    let peer_self = crown::sign_request_with_origin(
+        source
+            .mesh
+            .lock()
+            .ident
+            .identity
+            .private_key
+            .as_deref()
+            .unwrap(),
+        "source",
+        AuthenticatedOrigin::Mesh,
+    )
+    .unwrap();
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
     let target_app = routes::create_router_with_frontend(target.clone(), None);
+    let target_server = target_app.clone();
     let server = tokio::spawn(async move {
         axum::serve(
             listener,
-            target_app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+            target_server.into_make_service_with_connect_info::<std::net::SocketAddr>(),
         )
         .with_graceful_shutdown(async {
             let _ = stopped.await;
@@ -362,7 +381,6 @@ async fn mesh_owner_relay_opens_jsonl_chat_page_document_image_and_canvas_while_
         .unwrap()
         .starts_with("data:image/jpeg;base64,"));
 
-    // Own workspace HTML opens for the Full owner without a chat reference (758f335c0f).
     let got_own = relay(
         app.clone(),
         "owner-secret",
@@ -373,16 +391,40 @@ async fn mesh_owner_relay_opens_jsonl_chat_page_document_image_and_canvas_while_
     .await;
     assert_eq!(got_own["data"], "<main>own workspace page</main>");
 
-    // Unreferenced files outside the tab workspace, and secrets inside it, stay 404 even for the owner.
+    let outside = json!({"path": unreferenced_outside, "kind": "page"});
+    let got_outside = relay(
+        app.clone(),
+        "owner-secret",
+        "POST",
+        &read_path,
+        outside.clone(),
+    )
+    .await;
+    assert_eq!(got_outside["data"], "<main>unreferenced outside</main>");
+    for (label, token) in [
+        ("tab agent", &target_agent),
+        ("peer acting itself", &peer_self),
+    ] {
+        let (status, response) = request(
+            target_app.clone(),
+            token,
+            "POST",
+            &read_path,
+            outside.clone(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{label}: {response}");
+    }
+
     for (label, body) in [
-        (
-            "outside",
-            json!({"path": unreferenced_outside, "kind": "page"}),
-        ),
         ("env", json!({"path": env_secret, "kind": "document"})),
         (
             "secret-data",
             json!({"path": secret_data, "kind": "document"}),
+        ),
+        (
+            "network",
+            json!({"path": r"\\fileserver\share\never-open.html", "kind": "page"}),
         ),
     ] {
         let (status, unref_resp) = request(
@@ -394,12 +436,24 @@ async fn mesh_owner_relay_opens_jsonl_chat_page_document_image_and_canvas_while_
                 "target_peer_id": "target",
                 "method": "POST",
                 "path": read_path,
-                "body": body,
+                "body": body.clone(),
             }),
         )
         .await;
         assert_eq!(status, StatusCode::OK, "{label}: {unref_resp}");
         assert_eq!(unref_resp["status"], 404, "{label}: {unref_resp}");
+        for (caller, token) in [
+            ("tab agent", &target_agent),
+            ("peer acting itself", &peer_self),
+        ] {
+            let (status, response) =
+                request(target_app.clone(), token, "POST", &read_path, body.clone()).await;
+            assert_eq!(
+                status,
+                StatusCode::NOT_FOUND,
+                "{caller} {label}: {response}"
+            );
+        }
     }
 
     // Relayed remote agent is refused with 403 on prepare and read.
