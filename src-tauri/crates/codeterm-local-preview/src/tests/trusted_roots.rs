@@ -10,7 +10,8 @@ fn check_roots(home: &Path, parents: bool) {
     let pad = pads.join("owner");
     let workspace = home.join("project");
     let uploads = data.join("uploads");
-    let evidence = data.join("evidence");
+    let evidence_data = home.join("artifact-data");
+    let evidence = evidence_data.join("evidence");
     let configured = home.join("private");
     let ssh = home.join(".ssh");
     let provisioned = home.join(".domios-dev/provisioned-workspaces/studio/image.png");
@@ -22,6 +23,8 @@ fn check_roots(home: &Path, parents: bool) {
     ];
     let refused = [
         data.join("config.json"),
+        data.join("evidence/review.md"),
+        evidence_data.join("other.md"),
         configured.join("hidden.png"),
         ssh.join("key.png"),
     ];
@@ -32,6 +35,7 @@ fn check_roots(home: &Path, parents: bool) {
         &workspace,
         &uploads,
         &evidence,
+        &evidence_data,
         &configured,
         &ssh,
     ] {
@@ -57,7 +61,7 @@ fn check_roots(home: &Path, parents: bool) {
             .collect(),
         PreviewRoots {
             configured: vec![root(&configured)],
-            private: vec![root(&data)],
+            private: vec![root(&data), root(&evidence_data)],
             uploads: vec![root(&uploads)],
             own_pad: Some(root(&pad)),
             agent_pads: Some(root(&pads)),
