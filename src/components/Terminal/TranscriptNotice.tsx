@@ -21,6 +21,6 @@ export function RemoteChatNotice({ state, machine, peerId, failure, canRetrySend
   ].filter(Boolean).join("\n");
   const action: RecoveryAction | undefined = canRetrySend || copy.action === "retry" ? { label: t("Try again"), run: onRetry, loading: busy }
     : copy.action === "mesh" ? { label: t("Open Mesh"), run: onOpenMesh } : undefined;
-  return <RecoveryNotice cause="remote" severity="grey" testId="remote-chat-notice" title={copy.sentence(machine).replace(/\.$/, "")}
+  return <RecoveryNotice needsAttention={state !== "offline" && state !== "unreachable"} cause="remote" severity="grey" testId="remote-chat-notice" title={copy.sentence(machine).replace(/\.$/, "")}
     details={details} primary={action} />;
 }

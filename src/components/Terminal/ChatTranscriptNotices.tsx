@@ -55,7 +55,7 @@ function TranscriptNoticeBody({ tab, workspaceId, remote, retrySend, retryAttach
     }}
     onOpenMesh={() => window.dispatchEvent(new CustomEvent("codeterm:open-panel", { detail: { panel: "mesh" } }))}
   />;
-  if (isClosedChatReadOnly(tab)) return <RecoveryNotice cause="runtime" severity="red" rank={6}
+  if (isClosedChatReadOnly(tab)) return <RecoveryNotice needsAttention cause="runtime" severity="red" rank={6}
     title={t("Recovered chat is read-only")} detail={t("Domios could not verify the conversation can resume. Open a new chat to send messages.")} />;
   const restore = effectiveRestoreState(runtime.state);
   if (restore?.kind === "recovering") return null;

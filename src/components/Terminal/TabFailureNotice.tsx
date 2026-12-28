@@ -42,7 +42,7 @@ export function TabFailureNotice({ tab, failure, detail, workspaceId }: {
   }
   if (neighborRefusal && tab.neighbor_authority) {
     const friendship = tab.neighbor_authority.friendship_id;
-    return <RecoveryNotice cause="access" severity="yellow" rank={2} testId="tab-neighbor-access-required"
+    return <RecoveryNotice needsAttention={!neighborRefusal.pending && !view.busy} cause="access" severity="yellow" rank={2} testId="tab-neighbor-access-required"
       title={view.busy ? view.title : neighborRefusal.title}
       detail={view.busy ? view.detail : neighborRefusal.cause}
       details={view.details}
@@ -50,7 +50,7 @@ export function TabFailureNotice({ tab, failure, detail, workspaceId }: {
       primary={{ label: neighborRefusal.primaryLabel, ariaLabel: neighborRefusal.primaryAriaLabel, run: () => openNeighborPage(friendship, neighborRefusal.section) }}
       secondary={actions.primary ? { ...actions.primary, label: t("Try again"), ariaLabel: t("Try again") } : undefined} />;
   }
-  return <RecoveryNotice cause="runtime" severity="red" rank={2} testId="runtime-chat-notice" {...view}
+  return <RecoveryNotice needsAttention={!view.busy} cause="runtime" severity="red" rank={2} testId="runtime-chat-notice" {...view}
     primary={actions.primary} secondary={actions.secondary} />;
 }
 
@@ -74,7 +74,7 @@ export function FolderRecoveryNotice({ tab, workspace, detail, missingPath, rest
   const title = folderPath ? t("The folder of this chat is gone: {folderPath}", { folderPath }) : t("The folder of this chat is gone");
   const secondary = !readOnly && restart ? { ...restart, label: t("Try again") } : undefined;
   return <>
-    <RecoveryNotice cause="runtime" severity="red" rank={rank} testId="folder-recovery-notice" title={title}
+    <RecoveryNotice needsAttention={!recovery.busy && !secondary?.loading} cause="runtime" severity="red" rank={rank} testId="folder-recovery-notice" title={title}
       detail={recovery.error != null ? t("That folder couldn't be used. Choose another.") : null}
       details={[detail, recovery.error != null ? String(recovery.error) : ""].filter(Boolean).join("\n\n")}
       busy={recovery.busy || Boolean(secondary?.loading)}

@@ -62,7 +62,7 @@ export function SessionResumeRecovery({ tabId, reason, readOnly, tab: providedTa
   }, restart, fresh);
   if (neighborRefusal && tab?.neighbor_authority) {
     const friendship = tab.neighbor_authority.friendship_id;
-    return <RecoveryNotice cause="access" severity="yellow" rank={5} testId="session-resume-recovery"
+    return <RecoveryNotice needsAttention={!neighborRefusal.pending && !view.busy} cause="access" severity="yellow" rank={5} testId="session-resume-recovery"
       title={view.busy ? view.title : neighborRefusal.title}
       detail={view.busy ? view.detail : neighborRefusal.cause}
       details={view.details}
@@ -70,6 +70,6 @@ export function SessionResumeRecovery({ tabId, reason, readOnly, tab: providedTa
       primary={{ label: neighborRefusal.primaryLabel, ariaLabel: neighborRefusal.primaryAriaLabel, run: () => openNeighborPage(friendship, neighborRefusal.section) }}
       secondary={readOnly || !view.primary ? undefined : { ...view.primary, label: t("Try again"), ariaLabel: t("Try again") }} />;
   }
-  return <RecoveryNotice cause="runtime" severity="red" rank={5} testId="session-resume-recovery" {...view}
+  return <RecoveryNotice needsAttention={!view.busy} cause="runtime" severity="red" rank={5} testId="session-resume-recovery" {...view}
     primary={readOnly ? undefined : view.primary} secondary={readOnly ? undefined : view.secondary} />;
 }

@@ -28,6 +28,7 @@ export interface RecoveryNoticeProps extends Omit<RecoveryMeta, "busy"> {
   body?: ReactNode;
   bodyLabel?: string;
   bodyOpen?: boolean;
+  needsAttention?: boolean;
   busy?: boolean;
   onDismiss?: () => void;
   testId?: string;
@@ -44,7 +45,7 @@ export function RecoveryNotice(props: RecoveryNoticeProps) {
   useLayoutEffect(() => () => publish?.(id, null), [publish, id]);
   if (dock && dock.shownId !== id) return null;
   const indicator = <RecoveryIndicator {...props} />;
-  if (hosted) return <ChatStatusContent label={props.title} attention={!props.busy && (props.severity !== "grey" || Boolean(props.primary || props.secondary || props.body))}>{indicator}</ChatStatusContent>;
+  if (hosted) return <ChatStatusContent label={props.title} attention={props.needsAttention}>{indicator}</ChatStatusContent>;
   return dock?.slot ? createPortal(indicator, dock.slot) : indicator;
 }
 
