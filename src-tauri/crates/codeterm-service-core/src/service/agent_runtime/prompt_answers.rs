@@ -784,6 +784,24 @@ async fn respond_inner(
                 captured.epoch,
                 entry.request
             );
+            let native_question =
+                session
+                    .prompts
+                    .lock()
+                    .get(&entry.request)
+                    .is_some_and(|pending| {
+                        matches!(
+                            pending.request.method.as_str(),
+                            "question/request" | "item/tool/requestUserInput"
+                        ) || ["toolUseId", "toolCallId", "itemId"].iter().any(|key| {
+                            pending
+                                .request
+                                .params
+                                .get(*key)
+                                .and_then(serde_json::Value::as_str)
+                                .is_some_and(|id| !id.is_empty())
+                        })
+                    });
             let result = engine::run(
                 svc,
                 &session.provider,
@@ -800,7 +818,7 @@ async fn respond_inner(
                     svc.answer_prompt_value(tab, &snapshot_identity, tapped, "tab_respond");
                 }
             }
-            if result.is_ok() && entry.kind == PromptKind::Structured {
+            if result.is_ok() && entry.kind == PromptKind::Structured && !native_question {
                 answered::record(
                     svc,
                     &session,

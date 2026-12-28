@@ -10,6 +10,20 @@ pub(super) async fn record(
     detail: Option<&Value>,
     value: &str,
 ) -> Result<(), RuntimeFailure> {
+    if context.active_turn_id.as_ref().is_some_and(|turn| {
+        session.cache.lock().rows().any(|row| {
+            row.kind == "tool_call"
+                && row.tool_flow_id.as_ref() == Some(turn)
+                && row
+                    .tool_input
+                    .as_ref()
+                    .and_then(|input| input.get("questions"))
+                    .and_then(Value::as_array)
+                    .is_some_and(|questions| !questions.is_empty())
+        })
+    }) {
+        return Ok(());
+    }
     let Ok(reply) = serde_json::from_str::<Value>(value) else {
         return Ok(());
     };

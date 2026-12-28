@@ -304,7 +304,7 @@ fn ask_with(
         engine::OutstandingRequest {
             request: codeterm_plugin::agent_runtime::PendingRuntimeRequest {
                 request_id: request.clone(),
-                method: "question/request".into(),
+                method: "elicitation/create".into(),
                 params: serde_json::json!({"threadId":"own-thread"}),
             },
             prompt: Some(shown.clone()),
@@ -859,5 +859,91 @@ fn answered_elicitation_never_stores_a_secret_or_a_cancelled_answer() {
                 .count(),
             2
         );
+    });
+}
+
+#[test]
+fn native_question_call_prompt_answer_result_and_reload_keep_one_provider_row() {
+    use codeterm_types::agent::chat_types::ChatMsg;
+    use tokio::io::AsyncBufReadExt;
+    crate::async_runtime::block_on(async {
+        let (fixture, tab, peer, _cleanup) = engine::test_support::runtime_fixture_with(ANSWERING);
+        let svc = &fixture.service;
+        let session = engine::for_tab(&tab).unwrap();
+        session.context.lock().active_turn_id = Some("native-turn".into());
+        let context = session.context.lock().clone();
+        let thread = context.thread_id.clone().unwrap();
+        let input = serde_json::json!({"questions":[{"question":"Which?","options":[{"label":"A"},{"label":"B"}]}]});
+        let mut row = ChatMsg {
+            id: "native-question".into(),
+            kind: "tool_call".into(),
+            tool_id: Some("native-question".into()),
+            tool_name: Some("AskUserQuestion".into()),
+            tool_flow_id: Some("native-turn".into()),
+            tool_status: Some("running".into()),
+            tool_input: Some(input),
+            ..Default::default()
+        };
+        super::super::subscriber::publish_host_rows(
+            svc,
+            &session,
+            context.epoch,
+            &thread,
+            vec![row.clone()],
+            1,
+        )
+        .await
+        .unwrap();
+        let request = ask(svc, &session, "native-prompt");
+        {
+            let mut pending = session.prompts.lock();
+            let pending = pending.get_mut(&request).unwrap();
+            pending.request.method = "question/request".into();
+            pending.request.params["toolUseId"] = "native-question".into();
+        }
+        assert!(matches!(
+            respond(svc, &tab, "2", None).await.unwrap().unwrap(),
+            RespondPromptOutcome::Structured
+        ));
+        let mut peer = tokio::io::BufReader::new(peer);
+        let mut line = String::new();
+        tokio::time::timeout(std::time::Duration::from_secs(5), peer.read_line(&mut line))
+            .await
+            .unwrap()
+            .unwrap();
+        let reply: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(reply["id"], "native-prompt");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(reply["result"]["text"].as_str().unwrap())
+                .unwrap(),
+            serde_json::json!({"action":"answer","answers":{"q":"B"}})
+        );
+        assert_eq!(session.cache.lock().snapshot().len(), 1);
+        row.tool_status = Some("completed".into());
+        row.tool_result = Some(r#""Which?"="B""#.into());
+        super::super::subscriber::publish_host_rows(
+            svc,
+            &session,
+            context.epoch,
+            &thread,
+            vec![row],
+            2,
+        )
+        .await
+        .unwrap();
+        engine::persist_transcript(&session).await;
+        let stored = super::super::transcript::fallback_rows(&session.provider, &thread)
+            .unwrap()
+            .unwrap();
+        let mut restored = model::ItemCache::default();
+        restored.restore_transcript(stored);
+        let rows = restored.snapshot();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, "native-question");
+        assert_eq!(rows[0].tool_status.as_deref(), Some("completed"));
+        assert_eq!(rows[0].tool_result.as_deref(), Some(r#""Which?"="B""#));
+        assert!(!rows
+            .iter()
+            .any(|row| row.id.starts_with("answered-question:")));
     });
 }
