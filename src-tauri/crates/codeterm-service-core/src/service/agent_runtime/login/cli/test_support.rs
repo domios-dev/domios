@@ -45,8 +45,8 @@ pub(in crate::service::agent_runtime) fn controlled_cli(
     let (started, ready) = std::sync::mpsc::channel();
     let (release, released) = std::sync::mpsc::channel();
     let released = Mutex::new(released);
-    assert!(svc
-        .set_ext(StartPort(Arc::new(move |svc, tab, id| {
+    svc.ext_or_init(|| {
+        StartPort(Arc::new(move |svc, tab, id| {
             observe(svc, tab, id, "https://example.test/owned-signin".into());
             started.send((tab.into(), id.into())).unwrap();
             released
@@ -54,8 +54,8 @@ pub(in crate::service::agent_runtime) fn controlled_cli(
                 .recv_timeout(Duration::from_secs(10))
                 .unwrap();
             Err("Sign-in canceled".into())
-        })))
-        .is_ok());
+        }))
+    });
     (ready, release)
 }
 

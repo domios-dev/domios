@@ -18,6 +18,8 @@ mod account_pending;
 mod cli;
 mod credential_recovery;
 mod declared;
+mod failure;
+pub(super) use failure::record_exit as record_login_exit;
 mod identity;
 mod publication;
 mod relay;
@@ -127,8 +129,7 @@ impl<'de> Deserialize<'de> for SecretString {
     }
 }
 
-/// Zeroizes any string values stored under `code` or `apiKey` keys in a JSON object
-/// before the value is dropped.
+/// Zeroizes `code` and `apiKey` strings before the JSON value is dropped.
 pub fn zeroize_login_json_value(value: &mut Value) {
     if let Value::Object(map) = value {
         for key in ["code", "apiKey"] {

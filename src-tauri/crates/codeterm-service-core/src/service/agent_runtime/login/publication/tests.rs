@@ -162,16 +162,23 @@ async fn failed_completion_details_stay_in_the_owner_read_and_out_of_every_publi
             .agent_runtime_state
             .clone()
             .unwrap();
-        assert_eq!(public["login"]["status"], "failed");
-        assert_eq!(public["codeSubmission"]["status"], "failed");
+        assert!(public["login"].is_null());
+        assert!(public["codeSubmission"].is_null());
         assert!(public["login"].get("error").is_none());
         assert!(public["codeSubmission"].get("reason").is_none());
         assert!(!public.to_string().contains("secret-callback"));
         assert!(!public.to_string().contains("echoed-private-code"));
         let owner = account_pending::show(&fixture.service, tab).unwrap();
-        assert_eq!(owner["login"]["error"], reason);
-        assert_eq!(owner["codeSubmission"]["reason"], reason);
+        if tab == &source {
+            assert_eq!(owner["failure"]["error"], reason);
+            assert_eq!(owner["failure"]["loginId"], "private-attempt");
+        } else {
+            assert!(owner["failure"].is_null());
+        }
     }
+    let submission = session.login.lock().code_submission.clone().unwrap();
+    assert_eq!(submission.status, CodeSubmissionStatus::Failed);
+    assert_eq!(submission.reason.as_deref(), Some(reason));
     let events = serde_json::to_string(&*fixture.ui.0.lock()).unwrap();
     assert!(!events.contains("secret-callback"));
     assert!(!events.contains("echoed-private-code"));

@@ -1,5 +1,40 @@
 use super::*;
 
+pub(super) fn admit_start(
+    svc: &ServiceContext,
+    tab: &str,
+    provider: &str,
+    account: &str,
+    request: &mut LoginRequest,
+) -> Result<(), String> {
+    if request.code.is_some()
+        || !matches!(
+            request.action.as_deref(),
+            None | Some("start" | "replace" | "api_key" | "terminal")
+        )
+    {
+        return Err("This sign-in has ended. Start again.".into());
+    }
+    let expected = svc
+        .mux
+        .read()
+        .get_tab(tab)
+        .cloned()
+        .ok_or("Sign-in tab unavailable")?;
+    if expected.agent_type.as_deref() != Some(provider)
+        || expected
+            .restorable_launch
+            .account_id
+            .as_deref()
+            .unwrap_or("default")
+            != account
+    {
+        return Err("The sign-in belongs to a different account".into());
+    }
+    super::starts::bind_new_start(request, &binding(svc, tab, provider, account)?, false)?;
+    super::super::authority::restore_login_restart(svc, &expected)
+}
+
 pub(super) fn binding(
     svc: &ServiceContext,
     tab: &str,

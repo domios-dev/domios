@@ -222,6 +222,15 @@ async fn cli_login_requires_own_completion_and_verified_authentication() {
     let failure = show(&fixture.service, &tab).unwrap();
     assert_eq!(failure["state"]["auth"], "signedOut");
     assert!(failure["login"].is_null());
+    assert_eq!(failure["failure"]["loginId"], "own-login");
+    assert_eq!(
+        failure["failure"]["error"],
+        "The provider is still signed out. Try again."
+    );
+    assert_eq!(
+        show(&fixture.service, &tab).unwrap()["failure"],
+        failure["failure"]
+    );
     assert_eq!(JOBS.lock()[&tab].state["login"]["status"], "failed");
     assert!(failure["login"].get("url").is_none());
     assert_eq!(failure["state"]["authAuthority"]["cliAuth"], "signed_out");
@@ -295,6 +304,7 @@ async fn cli_login_verified_completion_clears_link_and_code() {
     let ready = show(&fixture.service, &tab).unwrap();
     assert_eq!(ready["state"]["auth"], "signedIn");
     assert!(ready["login"].is_null());
+    assert!(ready["failure"].is_null());
     assert_eq!(JOBS.lock()[&tab].state["login"]["status"], "completed");
     assert!(ready["login"].get("url").is_none());
     assert_eq!(ready["state"]["authAuthority"]["cliAuth"], "authenticated");
@@ -333,7 +343,10 @@ async fn cli_login_old_account_cannot_publish_or_complete_under_the_same_nonce()
         "own-login",
         "https://example.test/late".into(),
     );
-    assert!(show(&fixture.service, &tab).is_err());
+    let current = show(&fixture.service, &tab).unwrap();
+    assert!(current["login"].is_null());
+    assert!(current["startId"].is_null());
+    assert_eq!(current["loginBinding"]["account"], "account-b");
     assert!(!JOBS.lock().contains_key(&tab));
     assert!(*stopping.borrow());
     assert!(fixture
@@ -828,20 +841,14 @@ fn classify_auth_authority_skips_login_independently_of_sdk_and_blocks_unverifie
 #[tokio::test]
 async fn cli_code_submission_rejects_mismatched_account_binding() {
     let (fixture, tab, _codes) = pending_with_code_channel(14, now_ms().saturating_add(60_000));
+    let mut binding = show(&fixture.service, &tab).unwrap()["loginBinding"].clone();
+    binding["account"] = json!("other-account");
     let req: LoginRequest = serde_json::from_value(json!({
         "action": "code",
         "code": "opaque-code-account-check",
         "loginId": "flow-current",
         "providerId": "fixture",
-        "binding": {
-            "installationId": "inst-target",
-            "tabId": tab,
-            "providerId": "fixture",
-            "account": "other-account",
-            "sessionId": "own-session",
-            "nonce": "own-nonce",
-            "epoch": 14
-        }
+        "binding": binding
     }))
     .unwrap();
     let err = operate(&fixture.service, &tab, req).await.unwrap_err();

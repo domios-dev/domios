@@ -10,6 +10,7 @@ export function usePendingLoginProjection(tabId: string, incoming: AgentRuntimeS
   const [, render] = useState(0);
   const state = useRef(publicLoginView(incoming));
   const privateIdentity = useRef<string | null>(null);
+  const failure = useRef<RuntimeLoginReply["failure"]>(null);
   const activation = useRef({tabId, active:false});
   const incomingIdentity = loginIdentityKey(incoming);
   const instances = useRef(new Set(incoming.loginIdentity ? [incoming.loginIdentity.instance] : []));
@@ -26,6 +27,7 @@ export function usePendingLoginProjection(tabId: string, incoming: AgentRuntimeS
     state.current = candidate;
     if (candidate.loginIdentity) instances.current.add(candidate.loginIdentity.instance);
     privateIdentity.current = loginIdentityKey(candidate);
+    failure.current = reply.failure ?? null;
     render(value => value + 1);
     latest.current?.(reply);
     return true;
@@ -72,5 +74,6 @@ export function usePendingLoginProjection(tabId: string, incoming: AgentRuntimeS
       window.removeEventListener("pageshow", returning); window.removeEventListener("focus", returning);
     };
   }, [tabId, isActive, incomingIdentity, receive]);
-  return {state: state.current, checked: privateIdentity.current === loginIdentityKey(state.current), receive, currentIdentity: () => loginIdentityKey(state.current)};
+  const checked = privateIdentity.current === loginIdentityKey(state.current);
+  return {state: state.current, checked, failure: checked ? failure.current : null, receive, currentIdentity: () => loginIdentityKey(state.current)};
 }

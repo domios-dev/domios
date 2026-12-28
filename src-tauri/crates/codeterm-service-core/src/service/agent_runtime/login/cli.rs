@@ -541,6 +541,19 @@ fn show_local(svc: &ServiceContext, tab: &str) -> Result<Value, String> {
                 .get_tab(tab)
                 .is_some_and(|target| matches_tab(job, target))
     });
+    if let Some(job) = own {
+        if let Ok(login) = serde_json::from_value::<codeterm_plugin::agent_runtime::RuntimeLoginState>(
+            project_job_state(&job.state, job.expires_at_ms, now_ms())["login"].clone(),
+        ) {
+            super::failure::note(
+                svc,
+                tab,
+                &job_binding(job, tab),
+                job.state["startId"].as_str(),
+                &login,
+            );
+        }
+    }
     let Some(job) = own.filter(|job| shared::open(job)) else {
         let auth = own.map(|job| {
             (
@@ -566,6 +579,7 @@ fn show_local(svc: &ServiceContext, tab: &str) -> Result<Value, String> {
                 reply["state"]["authAuthority"] = authority;
             }
         }
+        reply["failure"] = super::failure::view(svc, tab);
         return Ok(reply);
     };
     if svc

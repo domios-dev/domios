@@ -211,3 +211,42 @@ it("keeps a native replacement refusal visible across its own retired epoch-zero
     expect(bridge.invoke).toHaveBeenCalledTimes(2);
   } finally { await act(async () => { refuse?.(new Error("ended")); root.unmount(); }); }
 });
+
+it.each(["restart", "cancel"])("recovers an owner-only late failure after reload and permits %s", async action => {
+  const binding = {installationId:"installation",tabId:"owned",providerId:"fixture",account:"default",nonce:"nonce",epoch:2};
+  const state: AgentRuntimeState = {state:"loginPending",epoch:2,auth:"signedOut",loginMethods:["browser"],
+    startId:null,login:null,loginBinding:binding,loginIdentity:{instance:"daemon",revision:2,loginId:null,binding}};
+  const failure = {loginId:"ended-provider-id",startId:"a24df13f-745c-4c65-9043-c57e989e71ba",reason:"We couldn't sign you in. Start again.",error:"The provider is still signed out. Try again."};
+  owner.read.mockResolvedValue({state,login:null,loginIdentity:state.loginIdentity,failure});
+  const host = document.createElement("div");
+  let root = createRoot(host);
+  try {
+    await act(async () => root.render(<RuntimeLoginActions tabId="owned" state={state} />));
+    expect(host.textContent).toContain("We couldn't sign you in. Start again.");
+    expect(button(host,"Start again").disabled).toBe(false);
+    expect(bridge.invoke).not.toHaveBeenCalled();
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await act(async () => root.render(<RuntimeLoginActions tabId="owned" state={state} />));
+    expect(host.textContent).toContain("We couldn't sign you in. Start again.");
+    bridge.invoke.mockImplementationOnce((_command,args) => Promise.resolve(action === "cancel" ? {
+      startId:null, endedStartId:args.request.startId,login:null,failure:null,loginBinding:binding,
+      loginIdentity:{instance:"daemon",revision:3,loginId:null,binding},
+    } : {startId:args.request.startId,
+      login:{status:"pending",loginId:"new",url:"https://example.test/new",codeInput:true},failure:null,
+      loginBinding:binding,loginIdentity:{instance:"daemon",revision:3,loginId:"new",binding}}));
+    await click(host,action === "cancel" ? "Cancel" : "Start again");
+    const request = bridge.invoke.mock.calls[0][1].request;
+    expect(request.startId).toBeTruthy();
+    if (action === "cancel") {
+      expect(request.action).toBe("cancel");
+      expect(request.startId).toBe(failure.startId);
+      expect(request.loginId).toBe(failure.loginId);
+    } else {
+      expect(request).not.toHaveProperty("replacesStartId");
+      expect(request).not.toHaveProperty("loginId");
+    }
+    expect(request.binding).toEqual(binding);
+    expect(host.textContent).not.toContain("We couldn't sign you in. Start again.");
+  } finally { await act(async () => root.unmount()); }
+});

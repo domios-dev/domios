@@ -35,6 +35,7 @@
     "Sign-in ended before confirmation. Start again.": "Вход завершился без подтверждения. Начните заново.",
     "We couldn't sign you in. Start again.": "Не удалось войти. Начните заново.",
     "This sign-in expired. Start again.": "Время для входа истекло. Начните заново.",
+    "The previous sign-in is still closing. Try again.": "Предыдущий вход ещё закрывается. Попробуйте снова.",
     "You can leave this screen. The sign-in stays open for 15 minutes.": "Можно уйти с этого экрана. Вход останется открытым на 15 минут.",
     "About {minutes} minutes remaining.": "Осталось примерно {minutes} мин.",
     "Replace the open sign-in?": "Заменить открытый вход?",
