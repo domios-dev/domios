@@ -1,12 +1,12 @@
-import { computeUsageHistorySummary, weeklySampleAverageLabel } from "./usageHistorySummary";
+import "./history.css";
+import { computeUsageHistorySummary } from "./usageHistorySummary";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useChatBlockActivity } from "../../../packages/chat-ui/src/blocks/liveBinding";
 import { getLocale, msg, t, tp } from "../../i18n";
 import { createPortal } from "react-dom";
 import { invoke } from "../../lib/bridge";
 import { BusySpinner } from "../shared/BusyState";
-import { RefreshCw, X, LineChart, Table as TableIcon } from "lucide-react";
-import { classify } from "../../types/usage";
+import { RefreshCw, X, TriangleAlert } from "lucide-react";
 import { useUsageHistory, useUsageProjection } from "../../hooks/useUsageSnapshot";
 import { formatRelative } from "./format";
 import { UsageChart, type Range } from "./UsageChart";
@@ -17,6 +17,7 @@ import {
   buildWeekBuckets,
   buildYearBuckets,
   hasQuotaSample,
+  findOverspendIndex,
 } from "./cycle";
 import { getAgentDescriptor } from "../../lib/agentDescriptorCache";
 import { scopedUsageArgs, useUsageMachine } from "../../hooks/usageMachine";
@@ -33,6 +34,16 @@ const RANGE_MS: Record<Range, number> = {
   year: 366 * 24 * 60 * 60 * 1000,
 };
 
+const EXHAUSTION_COPY = [
+  msg("At this pace the limit may run out on Sunday"),
+  msg("At this pace the limit may run out on Monday"),
+  msg("At this pace the limit may run out on Tuesday"),
+  msg("At this pace the limit may run out on Wednesday"),
+  msg("At this pace the limit may run out on Thursday"),
+  msg("At this pace the limit may run out on Friday"),
+  msg("At this pace the limit may run out on Saturday"),
+];
+
 const REFRESH_TIMEOUT_MS = 12_000;
 
 export function UsageHistoryModal({ provider, accountId, onClose }: UsageHistoryModalProps) {
@@ -40,17 +51,18 @@ export function UsageHistoryModal({ provider, accountId, onClose }: UsageHistory
   const peerId = useUsageMachine();
   const [range, setRange] = useState<Range>("week");
   const [refreshing, setRefreshing] = useState(false);
+  const [refreshFailed, setRefreshFailed] = useState(false);
   const [sampleLimit, setSampleLimit] = useState(20);
   const refreshStartRef = useRef<number>(0);
   const since = useMemo(() => Date.now() - RANGE_MS[range], [range]);
-  const { rows: history, refetch: readHistory } = useUsageHistory({
+  const { rows: history, refetch: readHistory, error: historyError } = useUsageHistory({
     provider, accountId, sinceMs: since, limit: sampleLimit,
   });
   const { rows: chartRows, refetch: readChartHistory } = useUsageHistory({
     provider, accountId, sinceMs: since, limit: range === "month" ? 2000 : 5000, enabled: range !== "week",
   });
   const rows = useMemo(() => history.filter(hasQuotaSample), [history]);
-  const { projection, refetch: readProjection } = useUsageProjection({ provider, accountId });
+  const { projection, refetch: readProjection, error: projectionError } = useUsageProjection({ provider, accountId });
 
   useEffect(() => {
     if (!active) return;
@@ -76,11 +88,12 @@ export function UsageHistoryModal({ provider, accountId, onClose }: UsageHistory
     if (refreshing) return;
     refreshStartRef.current = Date.now();
     setRefreshing(true);
+    setRefreshFailed(false);
     try {
       if (peerId) await Promise.all([readHistory(), readProjection(), readChartHistory()]);
       else await invoke("usage_refresh", { provider, accountId: accountId ?? undefined, ...scopedUsageArgs(peerId) });
-    } catch (e) {
-      console.warn("usage_refresh failed", e);
+    } catch {
+      setRefreshFailed(true);
       setRefreshing(false);
     } finally {
       if (peerId) setRefreshing(false);
@@ -119,14 +132,16 @@ export function UsageHistoryModal({ provider, accountId, onClose }: UsageHistory
 
   const summary = useMemo(() => computeUsageHistorySummary(rows), [rows]);
   const showProjection = range === "week" && currentPct != null;
+  const exhaustion = showProjection ? buckets[findOverspendIndex(buckets, currentPct)] : undefined;
+  const reset = weeklyProjection?.cycle_end_ms;
 
   if (!active) return null;
 
   const overlay = (
     <div className="ct-usage ct-usage-modal-overlay" onClick={onClose}>
-      <div className="ct-usage-modal" onClick={(e) => e.stopPropagation()}>
+      <div className="ct-usage-modal ct-usage-history" onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
-          <h1>{t("{provider} usage", { provider: getAgentDescriptor(provider)?.display_name ?? provider })}</h1>
+          <div><h1>{t("{provider} usage", { provider: getAgentDescriptor(provider)?.display_name ?? provider })}</h1><p>{t("Usage limit history")}</p></div>
           <button type="button" className="close-btn" onClick={onClose} aria-label="Close">
             <X size={16} />
           </button>
@@ -134,12 +149,8 @@ export function UsageHistoryModal({ provider, accountId, onClose }: UsageHistory
 
         <section className="ct-usage-card">
           <div className="card-head">
-            <div className="card-title">
-              <LineChart />
-              <span>Usage over time</span>
-            </div>
+            <RangeTabs range={range} onChange={(next) => { setRange(next); setSampleLimit(20); }} />
             <div className="head-actions">
-              <RangeTabs range={range} onChange={(next) => { setRange(next); setSampleLimit(20); }} />
               <button
                 type="button"
                 className="refresh-btn"
@@ -153,32 +164,31 @@ export function UsageHistoryModal({ provider, accountId, onClose }: UsageHistory
             </div>
           </div>
 
-          <div className="ct-usage-summary">
-            {summary.avgSession != null && (
-              <Stat label={t("avg session in samples")} value={summary.avgSession} state={classify(summary.avgSession)} />
-            )}
-            <Stat label={weeklySampleAverageLabel(summary.weeklySamples)} value={summary.avgWeekly} state={classify(summary.avgWeekly)} sub={t("These readings may span weekly resets.")} />
-            <Stat label={t("Current weekly cycle high-water mark")} value={currentPct} state={classify(currentPct)} />
+          <div className="ct-history-summary">
+            <div><div className="ct-history-current"><strong>{currentPct == null ? "—" : `${Math.round(currentPct)}%`}</strong><span>{currentPct == null ? t("No data") : t("used this cycle")}</span></div>{weeklyProjection && <div className="ct-history-meta">{formatRangeDate(cycle.start)} — {formatRangeDate(cycle.end)}</div>}</div>
+            <div className="ct-history-summary-note">{reset && <div>{t("Resets {time}", { time: new Date(reset).toLocaleString(getLocale(), { month: "long", day: "numeric", hour: "2-digit", minute: "2-digit" }) })}</div>}<div className="ct-history-meta">{t("Updated {when}", { when: summary.latestAt ? formatRelative(now, summary.latestAt) : "—" })}</div></div>
           </div>
 
           <UsageChart
-            title={range === "week" ? t("% per day") : range === "month" ? t("weekly peak %") : t("monthly peak %")}
+            title={range === "week" ? t("Share of weekly limit, % per day") : range === "month" ? t("weekly peak %") : t("monthly peak %")}
             color="var(--u-weekly)"
             buckets={buckets}
             showProjection={showProjection}
             usedPct={range === "week" ? currentPct : null}
             rangeLabel={rangeLabel}
-            resetsAt={range === "week" ? weeklyProjection?.cycle_end_ms ?? null : null}
+            resetsAt={range === "week" ? reset : null}
+            showResetLabel={false}
           />
+          {exhaustion && <p className="ct-history-warning"><TriangleAlert size={14} aria-hidden />{t(EXHAUSTION_COPY[new Date(exhaustion.start).getDay()])}</p>}
+          {(refreshFailed || historyError || projectionError) && <p role="status" className="ct-history-warning ct-history-error">{t("Could not refresh data. Showing the latest readings.")} <button type="button" onClick={handleRefresh}>{t("Retry")}</button></p>}
         </section>
 
         <section className="ct-usage-card">
           <div className="card-head">
             <div className="card-title">
-              <TableIcon />
-              <span>Recent samples</span>
+              <span>{t("Recent readings")}</span>
             </div>
-            <span style={{ fontFamily: "var(--u-font-mono)", fontSize: 10, color: "var(--ct-muted-fg)", letterSpacing: "0.06em" }}>
+            <span className="ct-history-meta">
               {tp("{count} sample", "{count} samples", summary.samples)}
             </span>
           </div>
@@ -189,9 +199,7 @@ export function UsageHistoryModal({ provider, accountId, onClose }: UsageHistory
               : undefined}
             pageSize={sampleLimit}
           />
-          <div className="ct-usage-foot-note">
-            {t("last refresh {when}", { when: summary.latestAt ? formatRelative(Date.now(), summary.latestAt) : "—" })}
-          </div>
+
         </section>
       </div>
     </div>
@@ -225,25 +233,6 @@ function RangeTabs({ range, onChange }: { range: Range; onChange: (r: Range) => 
           {t(RANGE_LABELS[r])}
         </button>
       ))}
-    </div>
-  );
-}
-
-interface StatProps {
-  label: string;
-  value: number | null;
-  state: "neutral" | "warn" | "danger";
-  sub?: string;
-}
-function Stat({ label, value, state, sub }: StatProps) {
-  return (
-    <div className={`ct-usage-stat ${state}`}>
-      <div className="k">{label}</div>
-      <div className="v">
-        {value == null ? "—" : Math.round(value)}
-        <span className="unit">%</span>
-      </div>
-      {sub && <div className="sub">{sub}</div>}
     </div>
   );
 }

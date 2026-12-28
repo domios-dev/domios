@@ -6,7 +6,7 @@ import { BarTooltip, type BarHover } from "./BarTooltip";
 
 export type Range = CycleRange;
 
-const CHART_H = 160;
+const CHART_H = 198;
 const PAD_TOP = 8;
 const PAD_BOTTOM = 28;
 const PAD_LEFT = 28;
@@ -20,9 +20,10 @@ interface UsageChartProps {
   usedPct?: number | null;
   rangeLabel: string;
   resetsAt?: number | null;
+  showResetLabel?: boolean;
 }
 
-export function UsageChart({ title, color, buckets, showProjection, usedPct, rangeLabel, resetsAt }: UsageChartProps) {
+export function UsageChart({ title, color, buckets, showProjection, usedPct, rangeLabel, resetsAt, showResetLabel = true }: UsageChartProps) {
   const [hover, setHover] = useState<BarHover | null>(null);
   const max = Math.max(20, ...buckets.map((bucket) => Math.max(bucket.pct ?? 0, bucket.target ?? 0)));
   const magnitude = 10 ** Math.floor(Math.log10(max / 4));
@@ -35,17 +36,16 @@ export function UsageChart({ title, color, buckets, showProjection, usedPct, ran
   const innerW = chartW - PAD_LEFT - PAD_RIGHT;
   const innerH = CHART_H - PAD_TOP - PAD_BOTTOM;
   const slot = buckets.length > 0 ? innerW / buckets.length : 0;
-  const barW = Math.max(6, slot * 0.55);
+  const barW = Math.max(6, Math.min(44, slot * 0.55));
   const ticks = Array.from({ length: tickCount + 1 }, (_, index) => index * step);
 
   return (
     <div ref={ref} className="ct-usage-chart-wrap">
       <div className="ct-usage-chart-head">
         <span className="ct-usage-chart-title">
-          <span className="swatch" style={{ background: color }} />
           {title}
         </span>
-        <span className="ct-usage-chart-meta">{rangeLabel}</span>
+        {showProjection ? <div className="ct-history-legend"><span><i style={{ background: color }} />{t("Actual")}</span><span><i style={{ borderColor: color }} />{t("Plan / forecast")}</span></div> : <span className="ct-usage-chart-meta">{rangeLabel}</span>}
       </div>
       <svg className="ct-usage-chart-svg" viewBox={`0 0 ${chartW} ${CHART_H}`} preserveAspectRatio="none">
         <g stroke="var(--ct-border-subtle)" strokeWidth={1}>
@@ -92,6 +92,12 @@ export function UsageChart({ title, color, buckets, showProjection, usedPct, ran
           return (
             <g
               key={i}
+              tabIndex={0}
+              role="img"
+              aria-label={new Date(b.start).toLocaleDateString(getLocale(), { dateStyle: "full" })}
+              onFocus={onEnter}
+              onBlur={onLeave}
+              className="ct-history-day"
               opacity={dim ? 0.25 : 1}
               onMouseEnter={onEnter}
               onMouseLeave={onLeave}
@@ -129,56 +135,22 @@ export function UsageChart({ title, color, buckets, showProjection, usedPct, ran
                     fill="transparent"
                     stroke={inOver ? "var(--u-danger)" : color}
                     strokeWidth={inOver ? 1.6 : 1.2}
-                    strokeDasharray="3 2"
+                    strokeDasharray="3 3"
                     opacity={b.current ? 0.7 : 1}
                   />
                 );
               })()}
-              {overspendIdx >= 0 && i >= overspendIdx && (
-                <rect
-                  x={px - 1}
-                  y={PAD_TOP - 2}
-                  width={barW + 2}
-                  height={innerH + 4}
-                  rx={3}
-                  fill="var(--u-danger)"
-                  opacity={i === overspendIdx ? 0.1 : 0.05}
-                />
-              )}
-              {i === overspendIdx && (
-                <g>
-                  <line
-                    x1={cx}
-                    y1={PAD_TOP}
-                    x2={cx}
-                    y2={PAD_TOP + innerH}
-                    stroke="var(--u-danger)"
-                    strokeWidth={1}
-                    strokeDasharray="2 2"
-                    opacity={0.5}
-                  />
-                  <text
-                    x={cx}
-                    y={PAD_TOP + 13}
-                    textAnchor="middle"
-                    fontFamily="var(--ct-font-ui)"
-                    fontSize={12}
-                    fontWeight={600}
-                    fill="var(--u-danger)"
-                  >
-                    {t("Overspend")}
-                  </text>
-                </g>
-              )}
               <text
                 x={cx}
                 y={CHART_H - 14}
                 textAnchor="middle"
                 fontFamily="var(--ct-font-ui)"
                 fontSize={12}
-                fill="var(--ct-muted)"
+                fill={b.current ? "var(--ct-fg)" : "var(--ct-muted)"}
+                fontWeight={b.current ? 600 : 400}
+                className="ct-history-day-label"
               >
-                {b.label.startsWith("W") && /^W\d+$/.test(b.label) ? t("Week {number}", { number: b.label.slice(1) }) : new Date(b.start).toLocaleDateString(getLocale(), b.end - b.start > 27 * 86_400_000 ? { month: "short" } : { weekday: "short" }).replace(/\.$/, "")}
+                {b.current ? t("Today") : b.label.startsWith("W") && /^W\d+$/.test(b.label) ? t("Week {number}", { number: b.label.slice(1) }) : new Date(b.start).toLocaleDateString(getLocale(), b.end - b.start > 27 * 86_400_000 ? { month: "short" } : { weekday: "short", day: "numeric" }).replace(/\.$/, "")}
               </text>
               {labelVal != null && labelVal >= 0.5 && (
                 <text
@@ -222,7 +194,7 @@ export function UsageChart({ title, color, buckets, showProjection, usedPct, ran
               strokeDasharray="2 3"
               opacity={0.6}
             />
-            <text
+            {showResetLabel && <text
               x={chartW - PAD_RIGHT - 4}
               y={PAD_TOP + 13}
               textAnchor="end"
@@ -232,7 +204,7 @@ export function UsageChart({ title, color, buckets, showProjection, usedPct, ran
               opacity={0.85}
             >
               {t("Resets {time}", { time: formatResetMoment(resetsAt) })}
-            </text>
+            </text>}
           </g>
         )}
       </svg>

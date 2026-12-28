@@ -1,0 +1,44 @@
+.ct-usage-modal.ct-usage-history { width: min(860px, calc(100vw - 32px)); padding: 28px 32px 24px; max-height: calc(100dvh - 32px); border-radius: var(--ct-radius-xl, 16px); }
+.ct-usage-modal.ct-usage-history .modal-head { margin-bottom: 24px; }
+.ct-usage-modal.ct-usage-history .modal-head h1 { font-size: 21px; line-height: 28px; font-weight: 600; }
+.ct-usage-modal.ct-usage-history .modal-head p { font-size: 13px; line-height: 18px; }
+.ct-usage-modal.ct-usage-history .ct-usage-card { background: none; border: 0; border-radius: 0; padding: 0; }
+.ct-usage-modal.ct-usage-history .ct-usage-card + .ct-usage-card { margin-top: 26px; padding-top: 22px; border-top: 1px solid var(--ct-border-subtle); }
+.ct-usage-modal.ct-usage-history .card-head { margin-bottom: 26px; }
+.ct-usage-modal.ct-usage-history .ct-usage-card + .ct-usage-card .card-head { margin-bottom: 12px; }
+.ct-usage-modal.ct-usage-history .ct-usage-tabs { padding: 3px; border-radius: 10px; }
+.ct-usage-modal.ct-usage-history .ct-usage-tabs button { font: 13px/18px var(--ct-font-ui); min-width: 76px; min-height: 28px; padding: 0 12px; border-radius: 7px; }
+.ct-usage-modal.ct-usage-history .refresh-btn { min-height: 34px; padding: 0 11px; border-radius: 999px; font: 13px/18px var(--ct-font-ui); }
+.ct-history-summary { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 24px; }
+.ct-history-current { display: flex; align-items: baseline; gap: 12px; font-size: 14px; }
+.ct-history-current strong { font-size: 34px; line-height: 42px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.ct-history-summary-note { text-align: right; font-size: 13px; line-height: 22px; }
+.ct-history-meta { font: 12px/18px var(--ct-font-ui); color: var(--ct-muted-fg); }
+.ct-history-legend { display: flex; gap: 18px; }
+.ct-history-legend > span { display: flex; align-items: center; gap: 6px; }
+.ct-history-legend i { width: 8px; height: 8px; border-radius: 2px; }
+.ct-history-legend > span:last-child i { width: 14px; height: 10px; border: 1px dashed; }
+.ct-usage-modal.ct-usage-history .ct-usage-chart-svg { height: 198px; }
+.ct-history-warning { display: flex; align-items: center; gap: 8px; margin: 12px 0 0; font: 12px/18px var(--ct-font-ui); color: var(--ct-yellow); }
+.ct-history-warning button { color: var(--ct-accent); }
+.ct-usage-modal.ct-usage-history .ct-usage-table-wrap { border: 0; border-radius: 0; }
+.ct-usage-modal.ct-usage-history .ct-usage-table-wrap table { font: 13px/20px var(--ct-font-ui); }
+.ct-usage-modal.ct-usage-history .ct-usage-table-wrap th { height: 32px; font-size: 12px; font-weight: 400; }
+.ct-usage-modal.ct-usage-history .ct-usage-table-wrap td { height: 36px; }
+.ct-usage-modal.ct-usage-history .ct-usage-table-wrap .mini { width: 72px; height: 3px; margin-right: 12px; }
+.ct-usage-modal.ct-usage-history .ct-usage-loadmore { justify-content: flex-end; background: none; border: 0; }
+.ct-usage-modal.ct-usage-history .ct-usage-loadmore button { font: 13px/18px var(--ct-font-ui); color: var(--ct-accent); }
+@media (max-width: 700px) {
+  .ct-usage-modal.ct-usage-history { width: 100%; padding: 20px; }
+  .ct-usage-modal.ct-usage-history .ct-usage-tabs button { min-width: 62px; padding: 0 8px; }
+  .ct-history-summary-note { max-width: 155px; }
+  .ct-history-current { gap: 6px; flex-wrap: wrap; }
+  .ct-history-legend { gap: 10px; }
+  .ct-usage-modal.ct-usage-history .ct-usage-chart-head { gap: 10px; flex-wrap: wrap; }
+}
+
+.ct-history-error { color: var(--ct-red); }
+.ct-usage-modal-overlay:has(.ct-usage-history) { padding: 16px; }
+
+.ct-history-day:focus { outline: none; }
+.ct-history-day:focus .ct-history-day-label { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; }

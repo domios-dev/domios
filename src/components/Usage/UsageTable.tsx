@@ -1,3 +1,4 @@
+import { formatTime } from "../../lib/formatters";
 import { useMemo, useState } from "react";
 import { t, msg } from "../../i18n";
 import { hasQuotaSample } from "./cycle";
@@ -27,14 +28,13 @@ export function UsageTable({ rows, pageSize = 5, onLoadMore }: UsageTableProps) 
           <tr>
             <th style={{ width: "20%" }}>When</th>
             {showSession && <th style={{ width: "28%" }}>Session</th>}
-            <th style={{ width: "22%" }}>Weekly reading</th>
-            <th style={{ width: "16%", textAlign: "right" }}>Status</th>
+            <th style={{ textAlign: "right" }}>{t("Used this cycle")}</th>
           </tr>
         </thead>
         <tbody>
           {recent.length === 0 && (
             <tr>
-              <td colSpan={showSession ? 4 : 3} style={{ textAlign: "center", color: "var(--ct-muted)" }}>no samples</td>
+              <td colSpan={showSession ? 3 : 2} style={{ textAlign: "center", color: "var(--ct-muted)" }}>{t("No readings yet")}</td>
             </tr>
           )}
           {recent.map((r) => (
@@ -48,7 +48,7 @@ export function UsageTable({ rows, pageSize = 5, onLoadMore }: UsageTableProps) 
             type="button"
             onClick={onLoadMore ?? (() => setVisible((v) => v + pageSize))}
           >
-            {hasMore ? t("Load more ({count} remaining)", { count: sorted.length - recent.length }) : t("Load more")}
+            {t("Show more")}
           </button>
         </div>
       )}
@@ -59,12 +59,10 @@ export function UsageTable({ rows, pageSize = 5, onLoadMore }: UsageTableProps) 
 function TableRow({ row, now, showSession }: { row: UsageSnapshot; now: number; showSession: boolean }) {
   return (
     <tr>
-      <td className="ts">{formatRelative(now, row.captured_at)}</td>
+      <td className="ts"><time dateTime={new Date(row.captured_at).toISOString()} title={formatTime(row.captured_at)} tabIndex={0}>{formatRelative(now, row.captured_at)}</time></td>
       {showSession && <NumCell pct={row.session_pct} state={classify(row.session_pct)} />}
       <NumCell pct={row.weekly_pct} state={classify(row.weekly_pct)} />
-      <td style={{ textAlign: "right" }}>
-        <span className="ct-usage-pill ok"><span className="d" /><span>ok</span></span>
-      </td>
+
     </tr>
   );
 }
