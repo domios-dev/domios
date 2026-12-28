@@ -157,7 +157,7 @@ function RuntimeAuthenticatedAuthorityCard({ tabId, providerId, state, isActive 
       dockPrimary = { label: busy ? t("Checking…") : t("Check again"), loading: busy, run: recheck };
     }
     return (
-      <RecoveryNotice
+      <RecoveryNotice needsAttention
         cause="auth"
         severity="yellow"
         testId="chat-auth-blocked"
@@ -429,7 +429,7 @@ function RuntimeLoginContext({ tabId, state: incoming, isActive = true, iconSvg,
     </div>}
   </section>;
   if (!dock) return card;
-  return <RecoveryNotice cause="auth" severity="yellow" testId="chat-sign-in" title={title} detail={hint} details={failure}
+  return <RecoveryNotice needsAttention cause="auth" severity="yellow" testId="chat-sign-in" title={title} detail={hint} details={failure}
     primary={primaryAction} body={credentialRecovery && !pending && !failure && !busy ? undefined : card}
     bodyLabel={!credentialRecovery && primaryAction && !pending ? "Other ways" : undefined} bodyOpen={Boolean(pending || failure)} />;
 }

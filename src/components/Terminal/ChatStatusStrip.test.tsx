@@ -5,6 +5,12 @@ import { ChatStatusContent, ChatStatusScope } from "./ChatStatusScope";
 import { ChatStatusStrip } from "./ChatStatusStrip";
 import { ChatTurnTailViewProvider } from "./useChatTurnTail";
 import type { ChatTurnTailView } from "./chatTurnTailModel";
+import { projectChatTurnTail, stabilizeChatTurnTail } from "./chatTurnTailModel";
+import { ChatComposerSurface } from "./ChatComposerSurface";
+import { RecoveryNotice } from "./recovery/RecoveryNotice";
+import { RecoveryScope } from "./recovery/RecoveryScope";
+import { InputWriteFailureLine } from "./InputWriteFailureLine";
+import type { Tab } from "../../lib/types";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -57,4 +63,54 @@ test("late status uses the same opener and preserves focus and an unsaved overla
     await act(async () => root.unmount());
     host.remove();
   }
+});
+
+test("working read-only and Concierge chats retain the strip without enabling input", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const candidate = projectChatTurnTail({
+    activity: { kind: "working", phase: "work", label: "Working", genericWork: true, active: true },
+    surfaceReady: true, rows: [], runtimeState: { state: "loaded", active_turn_started_at_ms: 1_000 },
+  });
+  const view = stabilizeChatTurnTail(null, candidate, 161_000).shown!;
+  expect(view).not.toBeNull();
+  const tabs: Pick<Tab, "role_profile" | "neighbor_authority" | "locked">[] = [
+    { role_profile: "curator" },
+    { neighbor_authority: { uid: "owner", friendship_id: "fixture", root_tab_id: null } },
+  ];
+  try {
+    for (const tab of tabs) {
+      await act(async () => root.render(<RecoveryScope><ChatTurnTailViewProvider view={view}>
+        <ChatComposerSurface view={{ kind: "none" }} tab={tab}><span>Management remains read-only</span></ChatComposerSurface>
+      </ChatTurnTailViewProvider></RecoveryScope>));
+      expect(host.textContent).toContain(view.text);
+      expect(host.querySelector('button[aria-label="Chat status"]')).not.toBeNull();
+      expect(host.querySelector("textarea")).toBeNull();
+      expect(host.textContent).toContain(tab.role_profile === "curator" ? "Curator round, read-only" : "Management remains read-only");
+    }
+  } finally { await act(async () => root.unmount()); host.remove(); }
+});
+
+test("a failed input announces attention explicitly while an automatic recovery with an action stays quiet", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const render = (failed: boolean) => root.render(<RecoveryScope>
+    <ChatStatusStrip />
+    {failed ? <InputWriteFailureLine onDismiss={() => {}} /> : <RecoveryNotice needsAttention={false}
+      cause="automatic" severity="yellow" title="Automatic recovery" primary={{ label: "Optional check", run: () => {} }} />}
+  </RecoveryScope>);
+  try {
+    await act(async () => render(false));
+    const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="Chat status"]')!;
+    expect(trigger).not.toBeNull();
+    await act(async () => render(true));
+    expect(host.querySelector("button")).toBe(trigger);
+    expect(trigger.getAttribute("aria-label")).toContain("Terminal input failed");
+    expect([...host.querySelectorAll('[role="status"]')].some(node => node.textContent?.includes("Terminal input failed"))).toBe(true);
+    expect(host.querySelector('[data-testid="input-write-failure"]')).toBeNull();
+    await act(async () => trigger.click());
+    expect(document.querySelector('[data-testid="input-write-failure"]')?.textContent).toContain("Check the connection before sending again.");
+  } finally { await act(async () => root.unmount()); host.remove(); }
 });

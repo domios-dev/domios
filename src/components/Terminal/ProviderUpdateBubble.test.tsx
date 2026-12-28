@@ -6,6 +6,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { ProviderUpdateBubble, ProviderUpdateNotice } from "./ProviderUpdateBubble";
 import { providerUpdateOffers, resetProviderUpdateNoticeStoreForTest } from "../../lib/providerUpdateNoticeStore";
 import { DEFAULT_LOCALE, setLocaleRuntime, type LocaleDictionary } from "../../i18n";
+import { RecoveryScope } from "./recovery/RecoveryScope";
 
 const ruDict = JSON.parse(readFileSync(path.resolve(__dirname, "../../i18n/locales/ru.json"), "utf8")) as LocaleDictionary;
 
@@ -71,16 +72,18 @@ it("offers update and dismissal and displays the model result in the same status
   expect([...host.querySelectorAll("button")].some(button => button.textContent === "Update")).toBe(false);
 });
 
-it("keeps running provider updates before and outside the complete composer group", async () => {
+it("keeps running provider updates in the status popover while preserving the composer", async () => {
   mocked.status!.update_job = { tab_id: "updating", state: "running", summary: "Working" };
   const { ChatComposerSurface } = await import("./ChatComposerSurface");
-  await act(async () => root.render(<ChatComposerSurface view={{kind:"none"}} providerId="fixture" tabId="parent"><button type="button">Plan fixture</button><textarea aria-label="Draft" /></ChatComposerSurface>));
-  const notice=host.querySelector('[role="group"][aria-label="Provider CLI update"]')!;
+  await act(async () => root.render(<RecoveryScope><ChatComposerSurface view={{kind:"none"}} providerId="fixture" tabId="parent"><button type="button">Plan fixture</button><textarea aria-label="Draft" /></ChatComposerSurface></RecoveryScope>));
   const composer=host.querySelector('[role="group"][aria-label="Message composer"]')!;
+  const editor = composer.querySelector('textarea[aria-label="Draft"]');
+  expect(host.querySelector('[aria-label="Provider CLI update"]')).toBeNull();
+  await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Chat status"]')!.click());
+  const notice=document.querySelector('[role="group"][aria-label="Provider CLI update"]')!;
   expect(notice).not.toBeNull();
   expect(composer.contains(notice)).toBe(false);
-  expect(Boolean(notice.compareDocumentPosition(composer) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
-  expect(composer.querySelector('textarea[aria-label="Draft"]')).not.toBeNull();
+  expect(composer.querySelector('textarea[aria-label="Draft"]')).toBe(editor);
 });
 
 it("omits an update action with an empty notice", async () => {
@@ -88,40 +91,43 @@ it("omits an update action with an empty notice", async () => {
   expect(host.childElementCount).toBe(0);
 });
 
-it("moves optional availability into the header after settlement and preserves dismissal", async () => {
+it("offers availability through the strip after settlement and preserves dismissal", async () => {
   const { ChatComposerSurface } = await import("./ChatComposerSurface");
   const render = (turnInProgress: boolean) => act(async () => root.render(
-    <ChatComposerSurface view={{ kind: "none" }} providerId="fixture" turnInProgress={turnInProgress}>
+    <RecoveryScope><ChatComposerSurface view={{ kind: "none" }} providerId="fixture" turnInProgress={turnInProgress}>
       <textarea aria-label="Draft" />
-    </ChatComposerSurface>,
+    </ChatComposerSurface></RecoveryScope>,
   ));
   await render(true);
   expect(providerUpdateOffers()).toHaveLength(0);
   await render(false);
   expect(host.querySelector('[aria-label="Provider CLI update"]')).toBeNull();
-  expect(providerUpdateOffers()).toHaveLength(1);
-  expect(providerUpdateOffers()[0]).toMatchObject({ name: "fixture CLI", currentVersion: "1.2.2", targetVersion: "1.2.3" });
-  await act(async () => providerUpdateOffers()[0].dismiss());
+  expect(providerUpdateOffers()).toHaveLength(0);
+  await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Chat status"]')!.click());
+  expect(document.querySelector('[aria-label="Provider CLI update"]')?.textContent).toContain("1.2.3");
+  await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Dismiss provider update"]')!.click());
   await render(true);
   await render(false);
   expect(providerUpdateOffers()).toHaveLength(0);
+  expect(document.querySelector('[aria-label="Provider CLI update"]')).toBeNull();
 });
 
-it("header offers keep the exact remote target and failures stay visible during a turn", async () => {
+it("status offers keep the exact remote target and failures stay reachable during a turn", async () => {
   const { ChatComposerSurface } = await import("./ChatComposerSurface");
   const render = (turnInProgress: boolean) => act(async () => root.render(
-    <ChatComposerSurface view={{ kind: "none" }} providerId="fixture" tabId="mesh:blackstar/remote-tab-9" turnInProgress={turnInProgress}>
+    <RecoveryScope><ChatComposerSurface view={{ kind: "none" }} providerId="fixture" tabId="mesh:blackstar/remote-tab-9" turnInProgress={turnInProgress}>
       <textarea aria-label="Draft" />
-    </ChatComposerSurface>,
+    </ChatComposerSurface></RecoveryScope>,
   ));
   await render(false);
-  expect(providerUpdateOffers()[0].peerId).toBe("blackstar");
+  expect(mocked.useProviderCliStatus).toHaveBeenLastCalledWith("fixture", "blackstar");
+  await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Chat status"]')!.click());
   mocked.launchProviderUpdate.mockRejectedValueOnce(new Error("Remote updater refused"));
-  await act(async () => providerUpdateOffers()[0].update());
+  await act(async () => [...document.querySelectorAll("button")].find(button => button.textContent === "Update")!.click());
   expect(mocked.launchProviderUpdate).toHaveBeenCalledExactlyOnceWith("fixture", "remote-tab-9", "blackstar");
   expect(providerUpdateOffers()).toHaveLength(0);
   await render(true);
-  expect(host.querySelector('[data-testid="provider-update-failed"]')?.textContent).toContain("Remote updater refused");
+  expect(document.querySelector('[data-testid="provider-update-failed"]')?.textContent).toContain("Remote updater refused");
 });
 
 it("targets the remote peer and its own tab id for a composite mesh tab and surfaces errors", async () => {

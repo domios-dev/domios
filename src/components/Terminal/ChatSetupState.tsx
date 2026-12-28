@@ -111,7 +111,7 @@ export const ChatSetupState = memo(function ChatSetupState({
       : t("Session store unavailable");
     const readOnly = isReadOnlyTab(tab);
     return (
-      <RecoveryNotice
+      <RecoveryNotice needsAttention={!recovery.restarting && !fresh.startingNewSession}
         cause="runtime"
         severity="red"
         rank={4}
@@ -128,7 +128,7 @@ export const ChatSetupState = memo(function ChatSetupState({
   if (restore?.kind === "budget_exhausted" && !legacyChat) {
     const readOnly = isReadOnlyTab(tab);
     return (
-      <RecoveryNotice
+      <RecoveryNotice needsAttention={!recovery.restarting && !fresh.startingNewSession}
         cause="runtime"
         severity="red"
         rank={4}
@@ -145,7 +145,7 @@ export const ChatSetupState = memo(function ChatSetupState({
   if (view.kind === "exited") {
     const unavailable = isReadOnlyTab(tab) || legacyChat;
     const exited = restartRecovery("Restart", { title: t("The agent exited"), detail: unavailable ? t("Same-session recovery is unavailable for this chat backend.") : t("Restart to continue this session.") }, recovery, fresh);
-    return <RecoveryNotice cause="runtime" severity="red" rank={3} testId="chat-agent-exited" {...exited}
+    return <RecoveryNotice needsAttention={!exited.busy} cause="runtime" severity="red" rank={3} testId="chat-agent-exited" {...exited}
       primary={unavailable ? undefined : exited.primary} secondary={unavailable ? undefined : exited.secondary} />;
   }
   if (tab && visible && !terminalPrompt && ptyPrompt.phase === "startup_timeout" && tab.boot_stage !== "spawn_failed") {
@@ -204,7 +204,7 @@ export const ChatSetupState = memo(function ChatSetupState({
     && tab.agent_runtime_state.accessFailure === "neighbor_restore_grant_required";
   if (tab?.neighbor_authority && (accessReason || runtimeAccessRequired)) {
     const friendship = tab.neighbor_authority.friendship_id;
-    return <RecoveryNotice cause="access" severity="yellow" testId="chat-neighbor-access-required"
+    return <RecoveryNotice needsAttention cause="access" severity="yellow" testId="chat-neighbor-access-required"
       title={t("Review this concierge's access to continue")} detail={t("Domios can't confirm what it's allowed to do.")}
       details={accessReason ?? tab.agent_runtime_state?.reason}
       primary={{ label: t("Review access"), ariaLabel: t("Review concierge access"), run: () => openNeighborPage(friendship, "permissions") }} />;
@@ -218,7 +218,7 @@ export const ChatSetupState = memo(function ChatSetupState({
     const conversationMissing = attachConversationMissing || restore?.kind === "gone" || tab?.agent_runtime_state?.failureCode === "thread_not_found";
     const title = startUnbound ? t("The agent could not start a session") : conversationMissing ? t(MISSING_CONVERSATION_TITLE) : t("The agent no longer has this session");
     // A failed start is the same problem, so it folds into this card: pressing the action again is the retry.
-    return <RecoveryNotice cause="runtime" severity="red" rank={4} testId="chat-launch-failed" busy={fresh.startingNewSession}
+    return <RecoveryNotice needsAttention={!fresh.startingNewSession} cause="runtime" severity="red" rank={4} testId="chat-launch-failed" busy={fresh.startingNewSession}
       title={title.replace(/\.$/, "")} detail={fresh.actionError ? t("A new session didn't start. Try again.") : null}
       details={[fresh.actionError, detail].filter(Boolean).join("\n\n")}
       primary={isReadOnlyTab(tab) ? undefined : freshSessionAction(fresh)} />;
@@ -250,7 +250,7 @@ export const ChatSetupState = memo(function ChatSetupState({
         onAfterRelocate={onRetry} restart={tryAgain} />;
     }
     const failure = describeRuntimeConnectionError(view.reason);
-    return <RecoveryNotice cause="runtime" severity="red" testId="chat-recovery-error" title={t("Chat didn't connect")} detail={failure.title}
+    return <RecoveryNotice needsAttention cause="runtime" severity="red" testId="chat-recovery-error" title={t("Chat didn't connect")} detail={failure.title}
       details={failure.raw} primary={onRetry ? { label: t("Try again"), testId: "chat-retry", run: onRetry } : undefined} />;
   }
   if (view.kind === "launch_failed") {
@@ -278,18 +278,18 @@ export const ChatSetupState = memo(function ChatSetupState({
     const openTerminalFirst = Boolean(terminal && !launch.busy && awaitsTerminal);
     const primary = openTerminalFirst ? terminal : recoveryAction;
     const secondary = openTerminalFirst ? recoveryAction : (terminal ?? (kind === "restart" ? launch.secondary : undefined));
-    return <RecoveryNotice cause="runtime" severity="red" rank={3} testId="chat-launch-failed" {...launch}
+    return <RecoveryNotice needsAttention={!launch.busy} cause="runtime" severity="red" rank={3} testId="chat-launch-failed" {...launch}
       primary={primary} secondary={secondary} />;
   }
   if (view.kind === "failed") {
-    return <RecoveryNotice cause="transcript" severity="red" testId="chat-transcript-unavailable" title={t("Chat transcript unavailable")} detail={t(UNAVAILABLE_COPY[view.reason])} primary={onRetry ? { label: t("Try again"), testId: "chat-retry", run: onRetry } : undefined} />;
+    return <RecoveryNotice needsAttention cause="transcript" severity="red" testId="chat-transcript-unavailable" title={t("Chat transcript unavailable")} detail={t(UNAVAILABLE_COPY[view.reason])} primary={onRetry ? { label: t("Try again"), testId: "chat-retry", run: onRetry } : undefined} />;
   }
 
   return (
     <DeferredPresence present={visible && view.kind === "starting"} className="chat-launch-overlay">
     <div className="h-full" data-testid="chat-setup-state" onKeyDown={handleKeyDown}>
       <RestoreStatePanel deferred view={frozenRestore ?? (view.kind === "starting" ? transcriptLoadingStageView(tab ?? {}) : restoreStageView(tab ?? {}))} />
-      {tab?.boot_stage === "launch_binding_unconfirmed" && !tab.agent_booting && <RecoveryNotice cause="runtime" severity="red" testId="chat-binding-unconfirmed"
+      {tab?.boot_stage === "launch_binding_unconfirmed" && !tab.agent_booting && <RecoveryNotice needsAttention cause="runtime" severity="red" testId="chat-binding-unconfirmed"
         {...restartRecovery("Restart", { title: t("The agent hasn't connected yet"), detail: t("Restart it to continue."), details: activeBootFailureReason(tab) }, recovery, fresh)} />}
     </div>
     </DeferredPresence>
