@@ -101,9 +101,13 @@ describe("cloudBootstrap pure model", () => {
     expect(grouped.unsupported.map((p) => p.provider_id)).toEqual(["legacy-cli"]);
 
     const loginState = buildRemoteRuntimeLoginState(providers[0]);
+    expect(loginState.state).toBe("unloaded");
     expect(loginState.auth).toBe("signedOut");
+    expect(loginState.login).toBeUndefined();
+    expect(loginState.loginProviderName).toBe("Claude");
     expect(loginState.loginCodeInput).toBe(true);
     expect(loginState.loginMethods).toEqual(["browser"]);
+    expect(buildRemoteRuntimeLoginState(providers[1])).toEqual({ state: "loaded", epoch: 0, auth: "signedIn", loginProviderName: "Codex" });
     expect(resolveRemoteLoginTabId("peer-1", providers[0])).toBe("mesh:peer-1/tab-c");
   });
 

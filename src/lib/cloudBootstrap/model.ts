@@ -68,7 +68,7 @@ export function buildRemoteRuntimeLoginState(
       m === "browser" || m === "device" || m === "apiKey",
   );
   return {
-    state: "loginPending",
+    state: "unloaded",
     epoch: 0,
     auth: "signedOut",
     loginProviderName: provider.display_name,
