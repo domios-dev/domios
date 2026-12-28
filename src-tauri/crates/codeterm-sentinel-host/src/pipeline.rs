@@ -8,6 +8,7 @@ mod plugin_binding;
 pub(crate) mod previews;
 pub(crate) use checkpoint::retained_inputs;
 mod sources;
+pub(crate) use sources::QUERY_FAILED;
 mod watcher;
 use codeterm_blueprint_types::blueprint_execution::ExecutionEnvelope;
 use codeterm_blueprint_types::blueprint_journal::{
@@ -466,6 +467,12 @@ fn run_pipeline(
             return Ok(RunCompletion::new(
                 JournalState::Failed,
                 "probe_owner_capacity",
+            ));
+        }
+        if result.reason.as_deref() == Some(sources::QUERY_FAILED) {
+            return Ok(RunCompletion::new(
+                JournalState::Failed,
+                sources::QUERY_FAILED,
             ));
         }
         if matches!(&result.outcome, StepOutcome::Bucket(bucket) if (bucket == "pending" || bucket == "failing") && !step.on.contains_key(bucket))

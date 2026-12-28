@@ -118,14 +118,21 @@ pub(super) fn notify_materialization_failure(
         return;
     }
     let message = materialization_failure_packet(&job.id, step, reason);
-    let creator_is_agent = svc
+    let recipient = if reason == crate::pipeline::QUERY_FAILED {
+        job.pipeline()
+            .map(|spec| pipeline_result_owner(svc, job, spec))
+            .unwrap_or_else(|| job.creator_tab_id.clone())
+    } else {
+        job.creator_tab_id.clone()
+    };
+    let recipient_is_agent = svc
         .mux
         .read()
-        .get_tab(&job.creator_tab_id)
+        .get_tab(&recipient)
         .is_some_and(|tab| tab.agent_type.is_some());
-    if creator_is_agent {
+    if recipient_is_agent {
         if let Err(error) = svc.gateway_deliver(
-            &job.creator_tab_id,
+            &recipient,
             MessageEnvelope::codeterm_reminder(format!("blueprint:{}:materialization", job.id)),
             &message,
             DeliveryClass::SystemNotice,
@@ -144,10 +151,7 @@ pub(super) fn clear_materialization_failures(svc: &ServiceContext, job: &Sentine
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     let prefix = format!("Blueprint {} input failed: ", job.id);
-    let step_prefix = format!(
-        "Blueprint {} step {step} input materialization failed:",
-        job.id
-    );
+    let step_prefix = format!("Blueprint {} step {step} ", job.id);
     let ids: Vec<String> = svc
         .notif
         .lock()
@@ -169,6 +173,9 @@ pub(super) fn clear_materialization_failures(svc: &ServiceContext, job: &Sentine
 }
 
 fn materialization_failure_packet(id: &str, step: &str, reason: &str) -> String {
+    if reason == crate::pipeline::QUERY_FAILED {
+        return format!("Blueprint {id} step {step} source query failed; the watcher will try again on its next tick. Next step: domios blueprint show {id}");
+    }
     format!("Blueprint {id} step {step} input materialization failed: {reason}. Next step: domios blueprint history {id}")
 }
 

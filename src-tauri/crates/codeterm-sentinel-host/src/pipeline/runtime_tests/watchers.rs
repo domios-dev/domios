@@ -1,6 +1,7 @@
 use super::*;
 
 mod mixed;
+mod outage;
 
 struct OwnedStorage(Option<Storage>);
 
@@ -42,7 +43,7 @@ fn tools(root: &Path) -> crate::probe::environment::Environment {
     {
         use std::os::unix::fs::PermissionsExt;
         let tool = bin.join("gh");
-        std::fs::write(&tool, "#!/bin/sh\necho x >> probes\nwhile IFS= read -r line; do printf '%s\\n' \"$line\"; done < source.json\n").unwrap();
+        std::fs::write(&tool, "#!/bin/sh\necho x >> probes\nif [ -f query-fails ]; then printf '%s\\n' 'query unavailable' >&2; exit 7; fi\nwhile IFS= read -r line; do printf '%s\\n' \"$line\"; done < source.json\n").unwrap();
         std::fs::set_permissions(tool, std::fs::Permissions::from_mode(0o700)).unwrap();
     }
     let inherited = std::iter::once(("PATH".into(), bin.into_os_string()))
@@ -58,7 +59,7 @@ fn with_tools<T>(
     environment: crate::probe::environment::Environment,
     run: impl FnOnce() -> T,
 ) -> (T, Option<String>) {
-    let prelude = cfg!(windows).then(|| r#"function gh { [IO.File]::AppendAllText((Join-Path $PWD 'probes'), "x`n"); [Console]::Out.Write([IO.File]::ReadAllText((Join-Path $PWD 'source.json'))); }"#.into());
+    let prelude = cfg!(windows).then(|| r#"function gh { [IO.File]::AppendAllText((Join-Path $PWD 'probes'), "x`n"); if (Test-Path query-fails) { [Console]::Error.WriteLine('query unavailable'); exit 7 }; [Console]::Out.Write([IO.File]::ReadAllText((Join-Path $PWD 'source.json'))); }"#.into());
     crate::probe_env::with_command_environment_and_prelude(environment, prelude, run)
 }
 
@@ -89,6 +90,17 @@ fn deliveries(handle: &Handle, id: &str) -> usize {
                 && entry.outcome == Some(JournalOutcome::HandlerResult)
         })
         .count()
+}
+
+fn latest_receipt(handle: &Handle, id: &str) -> codeterm_storage::BlueprintJournalEntry {
+    journal(handle, id)
+        .into_iter()
+        .filter(|entry| {
+            entry.marker() == JournalMarker::Result
+                && entry.outcome == Some(JournalOutcome::HandlerResult)
+        })
+        .max_by_key(|entry| entry.entry_id)
+        .expect("confirmed result receipt")
 }
 
 fn reload(root: &Path) -> (OwnedStorage, Handle, Lease) {
@@ -158,6 +170,7 @@ fn blueprint_watcher_same_failure_once_new_job_again_across_retention_and_restar
     );
     run_reading(&handle, &fixture, &lease, &environment);
     assert_eq!(deliveries(&handle, &lease.job.id), 1);
+    let first_receipt = latest_receipt(&handle, &lease.job.id);
     run_reading(&handle, &fixture, &lease, &environment);
     for index in 0..34 {
         assert!(write_journal(
@@ -178,12 +191,31 @@ fn blueprint_watcher_same_failure_once_new_job_again_across_retention_and_restar
     let (storage, handle, restored) = reload(root.path());
     run_reading(&handle, &fixture, &restored, &environment);
     assert_eq!(deliveries(&handle, &restored.job.id), 1);
+    assert_eq!(
+        latest_receipt(&handle, &restored.job.id).entry_id,
+        first_receipt.entry_id
+    );
     reading(
         root.path(),
         json!({"status":"in_progress","conclusion":"","jobs":[{"name":"a","conclusion":"failure"},{"name":"b","conclusion":"timed_out"}]}),
     );
     run_reading(&handle, &fixture, &restored, &environment);
-    assert_eq!(deliveries(&handle, &restored.job.id), 2);
+    let changed_receipt = latest_receipt(&handle, &restored.job.id);
+    assert!(changed_receipt.entry_id > first_receipt.entry_id);
+    assert_ne!(changed_receipt.run_id, first_receipt.run_id);
+    assert_ne!(changed_receipt.body_ref, first_receipt.body_ref);
+    assert!(journal(&handle, &restored.job.id)
+        .iter()
+        .any(|entry| entry.run_id == changed_receipt.run_id
+            && entry.step_name == "source"
+            && entry.evidence["ports"]["outputs"]["out"]["preview"]
+                .as_str()
+                .is_some_and(|preview| preview.contains("\"name\":\"b\""))));
+    run_reading(&handle, &fixture, &restored, &environment);
+    assert_eq!(
+        latest_receipt(&handle, &restored.job.id).entry_id,
+        changed_receipt.entry_id
+    );
     assert!(
         !handle
             .store

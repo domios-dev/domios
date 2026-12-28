@@ -15,6 +15,18 @@ fn finished_pipeline_reason_is_visible_in_show_and_compact_list() {
 }
 
 #[test]
+fn source_query_failure_reason_and_time_are_visible_without_a_stop() {
+    let job = json!({"id":"watch","name":"CI watch","pipeline":{"trigger":{"type":"schedule"}},
+        "machine":{"stopped":false},"last_reason":"source_query_failed","last_probe_at":12345});
+    assert_eq!(
+        pipeline_status(&job),
+        "state=active reason=source_query_failed last_probe_at=12345"
+    );
+    assert!(compact_blueprint_list(&json!([job]))
+        .contains("state=active reason=source_query_failed last_probe_at=12345"));
+}
+
+#[test]
 fn blueprint_memory_requests_offer_without_applying_and_preserve_identity() {
     for action in [
         BlueprintAction::New {
