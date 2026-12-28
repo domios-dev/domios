@@ -100,8 +100,6 @@ export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onTo
   const compact = useCompactToolRow();
   const [technicalOpen, setTechnicalOpen] = usePersistedRowUiState<boolean>("tool:technical", false);
   const images = event.message.attachments?.filter(attachment => attachment.mimeType.startsWith("image/"));
-  const canExpand = expandable || technicalOpen || Boolean(images?.length);
-  const open = expanded && canExpand;
   const status = effectiveToolStatus(event);
   const stopKind = intentionalStopKind(event);
   const visual = visualOverride
@@ -133,7 +131,6 @@ export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onTo
       ? <MotionSpinner size={12} />
       : <StatusGlyph aria-hidden="true" size={14} />)}
   </span>;
-  const quiet = !error && !open && variant !== "codeterm";
   const visualLabel = t(visual.label);
   const label = title === undefined ? visualLabel : title;
   const detailsId = `chat-details-${useId().replace(/[^a-zA-Z0-9_-]/g, "-")}`;
@@ -151,9 +148,6 @@ export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onTo
     ? null
     : rawSummary || (label ? null : t("Tool activity"));
   const linkedSummary = typeof resolvedSummary === "string" && hasLinkifiableUrl(resolvedSummary);
-  const cardDisclosureLabel = communication && disclosureToggleLabel
-    ? open ? disclosureToggleLabel.expanded : disclosureToggleLabel.collapsed
-    : open ? t("Collapse card") : t("Expand card");
   const baseMenu = menu ?? toolMenuItems(event, askLabel ?? visual.label, host);
   const menuItems: readonly ChatCardMenuItem[] = showTechnicalDetails ? [...baseMenu, {
     label: t("Details"),
@@ -162,6 +156,12 @@ export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onTo
     checked: technicalOpen,
     onSelect: () => { setTechnicalOpen(value => !value); if (!expanded) onToggle(); },
   }] : baseMenu;
+  const canExpand = expandable || technicalOpen || Boolean(images?.length) || menuItems.length > 0;
+  const open = expanded && canExpand;
+  const quiet = !error && !open && variant !== "codeterm";
+  const cardDisclosureLabel = communication && disclosureToggleLabel
+    ? open ? disclosureToggleLabel.expanded : disclosureToggleLabel.collapsed
+    : open ? t("Collapse card") : t("Expand card");
 
   return (
     <ExpandableReader label={labelText} enabled={canExpand} openerPlacement="header" ownsMenu>{(fullscreen, opener, _openReader, readerItems) => (
@@ -194,8 +194,7 @@ export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onTo
           className={`flex min-w-0 ${linkedSummary ? "shrink-0" : "flex-1"} overflow-hidden gap-2 text-left ${subtitle ? "items-start" : "items-center"}`}
         >
           <span className="ct-card__icon" style={{ color: iconColor, ...(subtitle ? { height: 20, alignSelf: "flex-start" as const } : {}) }}>
-            {status !== "success" && statusSlot == null ? statusIcon : <Glyph aria-hidden="true" size={16} strokeWidth={2} style={{ color: iconColor }} />}
-            {status === "success" && statusSlot == null && statusIcon}
+            <Glyph aria-hidden="true" size={16} strokeWidth={2} style={{ color: iconColor }} />
           </span>
           <span className={subtitle
             ? "ct-tool-labels flex min-w-0 flex-1 flex-col items-start gap-0 overflow-hidden text-[12.5px] leading-[18px]"
@@ -254,7 +253,8 @@ export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onTo
         {status === "unresolved" && (
           <span data-testid="toolcard-no-result" className="shrink-0 text-[10.5px]" style={{ color: "var(--ct-muted-fg)" }}>no result</span>
         )}
-        {statusSlot != null && <span className="ct-tool-status-content">{statusSlot}</span>}
+        {statusSlot != null ? <span className="ct-tool-status-content">{statusSlot}</span> : statusIcon}
+        {action}{opener}<ChatCardMenu joinRow label={t("Actions for {name}", { name: labelText || t("tool call") })} items={[...readerItems, ...menuItems]} />
         {canExpand && <CardChevron expanded={open} label={cardDisclosureLabel} onToggle={onToggle} />}
       </div>
       {primaryContent && <div className="px-3 pb-2">{primaryContent}</div>}
@@ -268,7 +268,6 @@ export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onTo
       >
         {open || fullscreen ? (
           <RowMenuIsolate>
-            <div className="ct-chat-detail-actions">{action}{opener}<ChatCardMenu label={t("Actions for {name}", { name: labelText || t("tool call") })} items={[...readerItems, ...menuItems]} /></div>
             {!waiting && <>
               <ToolOutcomeFacts event={event} details />
               {!showHeaderFacts && <ToolOutcomeFacts event={event} />}

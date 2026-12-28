@@ -235,16 +235,16 @@ function FileEditCard({ event, diff, initiallyExpanded, renderHunkActions, rawCo
         <span data-testid="file-diff-header" className="flex min-w-0 flex-1 items-baseline gap-2">
           <FloatingTooltip content={name} focusable={false} className="min-w-0 truncate" tooltipStyle={{ maxWidth: "min(28rem, calc(100vw - 24px))" }}>
             <span className="truncate" style={{ color: "var(--ct-fg)" }}>{diff.kind !== "add" && <span style={{ color: "var(--ct-muted-fg)" }}>{t("Edited")} </span>}{diff.kind === "add" && <span style={{ color: "var(--ct-muted-fg)" }}>{t("Created")} </span>}<FilePathLabel path={diff.path} />{diff.movePath && <> → <FilePathLabel path={diff.movePath} /></>}</span>
-          </FloatingTooltip><span className="flex-1" /><span className="shrink-0" style={{ color: "var(--ct-green)" }}>+{diff.additions}</span>
+          </FloatingTooltip>{" "}<span className="flex-1" /><span className="shrink-0" style={{ color: "var(--ct-green)" }}>+{diff.additions}</span>
           {diff.kind !== "add" && <><span> </span><span className="shrink-0" style={{ color: "var(--ct-red)" }}>−{diff.deletions}</span></>}
           {!expanded && !fullscreen && <LiveLine event={{ ...event, edits: undefined, fileDiffs: [diff] }} />}
         </span>
       </button>
       {isLiveToolEvent(event) && <ToolCallProgress message={event.message} />}
+      {opener}<ChatCardMenu joinRow label={t("Actions for {name}", { name })} items={[...readerItems, ...menu]} />
       <CardChevron expanded={expanded} label={expanded ? t("Collapse diff for {name}", { name }) : t("Expand diff for {name}", { name })} onToggle={() => setExpanded(!expanded)} />
       </div>
       <div id={regionId} role="region" aria-label={t("Diff for {name}", { name })} hidden={!expanded && !fullscreen} className="overflow-x-auto pb-1.5">
-        {(expanded || fullscreen) && <div className="ct-chat-detail-actions">{opener}<ChatCardMenu label={t("Actions for {name}", { name })} items={[...readerItems, ...menu]} /></div>}
         {(expanded || fullscreen) && <ToolOutcomeFacts event={event} details />}
         {(expanded || fullscreen) && diff.hunks.length === 0 && (
           <div className="px-3 font-mono text-[11px]" style={{ color: "var(--ct-muted-fg)" }}>Empty file</div>

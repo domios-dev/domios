@@ -6,6 +6,8 @@ import { reduceToolEvents, type NormalizedChatMessage } from "@codeterm/chat-cor
 import { framePrefix } from "../../../src/lib/chatPrefixes";
 import { MessageBubble } from "./MessageBubble";
 import { ChatBlockHostProvider } from "./blocks/ChatBlockHost";
+import { choiceRepliesByMessage, choiceReplyText, createChoiceBlockHost } from "../../../src/lib/chatBlocks/choiceBlockHost";
+import { createValueFeed } from "../../../src/lib/chatBlocks/valueFeed";
 
 const windowInstance = new Window({ url: "http://localhost/chat-ui-expansion-tests" });
 const testWindow = windowInstance as unknown as Window & typeof globalThis;
@@ -264,6 +266,55 @@ async function run() {
   assert(pictureToggle().getAttribute("aria-expanded") === "true", "manual expansion survives page remounts");
   await act(async () => pictureToggle().click());
   assert(pictureToggle().getAttribute("aria-expanded") === "false", "restored expansion can always be closed");
+  const choiceMessage: NormalizedChatMessage = { id: "agent-choice", type: "user", inboundKind: "tab", content: 'Opaque request\n<ds-choice options=\'["Accept","Decline"]\' />' };
+  const secondChoice = { ...choiceMessage, id: "second-agent-choice" };
+  const requests = [choiceMessage, secondChoice];
+  const replies = createValueFeed<ReadonlyMap<string, string>>(new Map());
+  const answer = { id: "own-answer", type: "user", content: choiceReplyText(requests, choiceMessage.id, "Accept") };
+  const choice = createChoiceBlockHost(replies, async (label, sourceId) => {
+    replies.set(choiceRepliesByMessage([...requests, { ...answer, content: choiceReplyText(requests, sourceId, label) }]));
+  });
+  const choiceRows = () => [...host.querySelectorAll<HTMLElement>('[data-testid="chat-inbound-message"]')];
+  const renderChoices = (bound: typeof choice) => <ChatBlockHostProvider value={{ choice: bound }}>{requests.map(message => <MessageBubble key={message.id} message={message} origin={tabPrefix.origin} />)}</ChatBlockHostProvider>;
+  await act(async () => root.render(renderChoices(choice)));
+  const choiceSummary = () => host.querySelector<HTMLElement>('[data-testid="chat-inbound-message"] summary')!;
+  assert(choiceSummary().getAttribute("aria-expanded") === "false", "actionable agent messages still arrive closed");
+  assert(choiceSummary().textContent?.includes("Needs your answer"), "an unanswered choice is visible without opening");
+  await act(async () => replies.set(choiceRepliesByMessage([...requests, { id: "unrelated", type: "user", content: "Unrelated own text" }])));
+  assert(choiceRows().every(row => row.querySelector("summary")?.textContent?.includes("Needs your answer")), "unrelated own text leaves both incoming requests waiting");
+  await act(async () => choiceSummary().click());
+  const accept = host.querySelector<HTMLButtonElement>('[data-choice-option="Accept"]');
+  assert(accept && !accept.disabled, "opening reaches the existing choice action");
+  await act(async () => accept.click());
+  await act(async () => choiceSummary().click());
+  assert(choiceSummary().getAttribute("aria-expanded") === "false", "answering does not prevent closing the row");
+  assert(!choiceSummary().textContent?.includes("Needs your answer"), "the answer clears the closed-row mark through the live binding");
+  assert(choiceRows()[1].querySelector("summary")?.textContent?.includes("Needs your answer"), "answer A leaves B waiting");
+  const restored = createValueFeed(choiceRepliesByMessage([...requests, answer]));
+  const restoredChoice = createChoiceBlockHost(restored, async (label, sourceId) => {
+    restored.set(choiceRepliesByMessage([...requests, answer, { id: "answer-B", type: "user", content: choiceReplyText(requests, sourceId, label) }]));
+  });
+  await act(async () => root.render(null));
+  await act(async () => root.render(renderChoices(restoredChoice)));
+  assert(!choiceSummary().textContent?.includes("Needs your answer") && choiceRows()[1].querySelector("summary")?.textContent?.includes("Needs your answer"), "reload keeps A answered and B waiting from transcript references");
+  await act(async () => choiceRows()[1].querySelector<HTMLElement>("summary")!.click());
+  const decline = choiceRows()[1].querySelector<HTMLButtonElement>('[data-choice-option="Decline"]');
+  assert(decline && !decline.disabled, "B's own buttons remain live after reload");
+  await act(async () => decline.click());
+  await act(async () => choiceRows()[1].querySelector<HTMLElement>("summary")!.click());
+  assert(!choiceRows()[1].querySelector("summary")?.textContent?.includes("Needs your answer"), "B clears only after its own action");
+
+  const interactiveMessage: NormalizedChatMessage = { id: "agent-approval", type: "user", inboundKind: "tab", content: "Opaque approval", interactive: [{ type: "question", id: "approval-widget", toolUseId: "approval-call", prompt: "Opaque prompt", options: [{ label: "Accept", value: "accept" }], multiSelect: false }] };
+  const renderInteractive = (active: boolean) => <ChatBlockHostProvider value={{ activeQuestionIds: new Set(active ? ["approval-call"] : []) }}><MessageBubble message={interactiveMessage} origin={tabPrefix.origin} /></ChatBlockHostProvider>;
+  await act(async () => root.render(renderInteractive(true)));
+  assert(choiceSummary().textContent?.includes("Needs your answer"), "native interactive actions also mark the closed row");
+  await act(async () => root.render(renderInteractive(false)));
+  assert(!choiceSummary().textContent?.includes("Needs your answer"), "resolved native actions clear the mark without opening");
+  for (const content of ["An ordinary question?", '{"choices":["Accept","Decline"]}']) {
+    await act(async () => root.render(<MessageBubble message={{ id: `plain-${content}`, type: "user", inboundKind: "tab", content }} origin={tabPrefix.origin} />));
+    assert(!choiceSummary().textContent?.includes("Needs your answer"), "prose questions and JSON are not actions");
+  }
+
   await act(async () => root.unmount());
   host.remove();
   console.log("ok - chat expansion defaults");

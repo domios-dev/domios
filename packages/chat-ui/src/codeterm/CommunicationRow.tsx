@@ -3,20 +3,28 @@ import { ArrowDownLeft, ArrowUpRight, ChevronRight } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ChatCardMenu } from "../ChatCardMenu";
 import type { ChatCardMenuItem } from "../blocks/ChatBlockHost";
-import { CHAT_DISCLOSURE_READY, CHAT_DISCLOSURE_REMOVED, signalChatDisclosure } from "../revealChatDisclosures";
+import { CHAT_DISCLOSURE_READY, CHAT_DISCLOSURE_REMOVED, CHAT_DISCLOSURE_REVEAL, signalChatDisclosure } from "../revealChatDisclosures";
 import "./communicationRow.css";
 
 export function CommunicationRow({ name, kind, label, preview, outgoing, expanded, onToggle, status, children, attachments,
-  details, footer, menu, testId, headerTestId, toolStatus }: {
+  details, footer, menu, notice, testId, headerTestId, toolStatus }: {
   name: ReactNode; kind?: "received" | "sent" | "report"; label: string; preview: string; outgoing?: boolean; expanded: boolean;
   onToggle: () => void; status?: ReactNode; children: ReactNode; details?: ReactNode; footer?: ReactNode;
   menu?: readonly ChatCardMenuItem[]; testId?: string; headerTestId?: string;
-  toolStatus?: string; attachments?: ReactNode;
+  toolStatus?: string; attachments?: ReactNode; notice?: ReactNode;
 }) {
   const regionId = useId();
-  const [revealed, setRevealed] = useState(false);
-  const open = expanded || revealed;
+  const [revealed, setRevealed] = useState<boolean | null>(null);
+  const open = revealed ?? expanded;
   const disclosureRef = useRef<HTMLDetailsElement>(null);
+  useLayoutEffect(() => { setRevealed(null); }, [expanded]);
+  useLayoutEffect(() => {
+    const disclosure = disclosureRef.current;
+    if (!disclosure) return;
+    const reveal = () => { setRevealed(true); if (!expanded) onToggle(); };
+    disclosure.addEventListener(CHAT_DISCLOSURE_REVEAL, reveal);
+    return () => disclosure.removeEventListener(CHAT_DISCLOSURE_REVEAL, reveal);
+  }, [expanded, onToggle]);
   useLayoutEffect(() => {
     const disclosure = disclosureRef.current;
     if (!disclosure) return;
@@ -29,10 +37,7 @@ export function CommunicationRow({ name, kind, label, preview, outgoing, expande
   }, []);
   const Icon = outgoing ? ArrowUpRight : ArrowDownLeft;
   return <section role="group" className="ct-communication" data-testid={testId} data-tool-status={toolStatus} data-communication-kind={kind ?? (outgoing ? "sent" : "received")} aria-label={label}>
-    <details ref={disclosureRef} open={open} data-chat-disclosure data-chat-disclosure-managed onToggle={(event) => {
-      const next = event.currentTarget.open;
-      if (next !== open) { setRevealed(next); if (next !== expanded) onToggle(); }
-    }}>
+    <details ref={disclosureRef} open={open} data-chat-disclosure data-chat-disclosure-managed>
       <summary className="ct-communication__head" data-testid={headerTestId} role="button" aria-label={label} aria-expanded={open} aria-controls={regionId} aria-describedby={`${regionId}-name ${regionId}-preview`} onClick={(event) => {
         const target = event.target as Element;
         if (typeof target.closest === "function" && target.closest("button, a, input, select")) return;
@@ -47,16 +52,17 @@ export function CommunicationRow({ name, kind, label, preview, outgoing, expande
           {status && <span className="ct-communication__status">{status}</span>}
           <span id={`${regionId}-preview`} className="ct-communication__preview">{preview}</span>
         </span>
-        {attachments && <span className="ct-communication__attachments">{attachments}</span>}
+        <span className="ct-communication__attachments">{attachments}{menu?.length ? <ChatCardMenu joinRow label={t("Message actions")} items={menu} /> : null}</span>
         <ChevronRight size={12} aria-hidden className="ct-communication__chevron" />
       </summary>
       <div id={regionId} role="region" aria-label={label} className="ct-communication__body">
         {open && <>
         {children}
-        <footer className="ct-communication__footer">{footer}{menu?.length ? <ChatCardMenu label={t("Message actions")} items={menu} /> : null}</footer>
+        <footer className="ct-communication__footer">{footer}</footer>
         {details && <details className="ct-communication__details"><summary>{t("Details")}</summary>{details}</details>}
         </>}
       </div>
     </details>
+    {notice && <div className="ct-communication__body">{notice}</div>}
   </section>;
 }

@@ -271,6 +271,10 @@ it.each([false, true])("keeps outbound message content primary when arguments st
   const card = first.querySelector('[data-testid="chat-tool-call"], [data-testid="chat-sent-to-card"]');
   if (!startsComplete) await act(async () => first.querySelector<HTMLButtonElement>('button[aria-label="Show full command"]')!.click());
   await renderPart(pending);
+  const messageDisclosure = host!.querySelector<HTMLElement>('[data-testid="chat-sent-to-card"] summary[aria-expanded="false"]');
+  expect(messageDisclosure).not.toBeNull();
+  expect(host!.querySelector('[data-testid="chat-sent-message"]')).toBeNull();
+  await act(async () => messageDisclosure!.click());
   const body = host!.querySelector('[data-testid="chat-sent-message"]');
   expect(body).not.toBeNull();
   expect(body?.textContent).toContain("opaque_outbound_body");
@@ -283,11 +287,10 @@ it.each([false, true])("keeps outbound message content primary when arguments st
   expect(host?.querySelector('[data-testid="chat-sent-message"]')).toBe(body);
   if (!startsComplete) expect(host?.querySelector('button[aria-label="Hide full command"]')?.getAttribute("aria-expanded")).toBe("true");
   if (!startsComplete) {
-    // The command card already carries the title, status and disclosure: the send inside adds no second card.
+    // The source command remains stable; the agent message has its own explicit disclosure.
     const embedded = host!.querySelector('[data-testid="chat-sent-to-card"]')!;
-    expect(embedded.hasAttribute("data-embedded")).toBe(true);
-    expect(embedded.querySelector(".ct-card__header, [data-testid='chat-sent-status'], button[aria-expanded]")).toBeNull();
-    expect(embedded.querySelector('[data-testid="chat-sent-header"]')?.textContent).toMatch(/^To /);
+    expect(embedded.querySelectorAll('summary[aria-expanded="true"]')).toHaveLength(1);
+    expect(embedded.getAttribute("aria-label")).toContain("Sent to");
   }
   if (!startsComplete) {
     const disclosure = host!.querySelector<HTMLButtonElement>('button[aria-label="Hide full command"]')!;

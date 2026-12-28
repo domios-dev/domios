@@ -17,6 +17,7 @@ export function CardChevron({ expanded, label, onToggle, controls, children, cla
   className?: string;
   style?: CSSProperties;
 }) {
+  if (useCompactCard().compact && !children) return null;
   return <button type="button" aria-label={label} aria-expanded={expanded} aria-controls={controls} onClick={onToggle} className={`ct-card-chevron ${className}`} style={style}>
     <ChevronRight aria-hidden size={16} className={`shrink-0 ${expanded ? "rotate-90" : ""}`} />
     {children}

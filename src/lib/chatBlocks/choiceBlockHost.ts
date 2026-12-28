@@ -1,5 +1,5 @@
 import type { ChoiceBlockHost, ChoiceBlockState } from "@codeterm/chat-ui";
-import { parseDsBlocks } from "@codeterm/chat-core";
+import { formatAttachmentMarker, parseDsBlocks, splitReplyAttachment } from "@codeterm/chat-core";
 import type { ValueFeed } from "./valueFeed";
 
 interface TranscriptMessage {
@@ -7,6 +7,20 @@ interface TranscriptMessage {
   type: string;
   content: string;
   inboundKind?: string;
+  sourceMessageId?: string;
+}
+
+function incomingRequest(message: TranscriptMessage): boolean {
+  return message.type === "user" && (message.inboundKind === "tab" || message.inboundKind === "report" || message.inboundKind === "mesh");
+}
+
+export function choiceReplyText(messages: readonly TranscriptMessage[], messageId: string, label: string): string {
+  const source = messages.find(message => message.id === messageId);
+  if (source?.type === "assistant") return label;
+  const stable = source?.sourceMessageId;
+  const reference = stable && !messages.some(message => message.id !== messageId && (message.id === stable || message.sourceMessageId === stable)) ? stable : messageId;
+  const quote = formatAttachmentMarker("", "quote", undefined, { ref: reference, excerpt: source?.content.split(/\r?\n/)[0].slice(0, 160) ?? "" });
+  return `${quote}\n${label}`;
 }
 
 export function hasUnansweredFirstRunChoice(
@@ -23,15 +37,26 @@ export function hasUnansweredFirstRunChoice(
   return false;
 }
 
-/** Maps each assistant message to the user's next own reply in the transcript; inbound reports and tool rows are not replies. */
+/** Incoming requests need an exact quoted source; only the chat agent uses next-own-reply matching. */
 export function choiceRepliesByMessage(messages: readonly TranscriptMessage[]): ReadonlyMap<string, string> {
   const replies = new Map<string, string>();
   let waiting: string[] = [];
+  const incoming = new Map<string, string | null>();
+  const remember = (reference: string, id: string) => {
+    const previous = incoming.get(reference);
+    incoming.set(reference, previous === undefined || previous === id ? id : null);
+  };
   for (const message of messages) {
-    if (message.type === "assistant") {
+    if (incomingRequest(message)) {
+      remember(message.id, message.id);
+      if (message.sourceMessageId) remember(message.sourceMessageId, message.id);
+    } else if (message.type === "assistant") {
       waiting.push(message.id);
     } else if (message.type === "user" && !message.inboundKind) {
-      const reply = message.content.trim();
+      const { reply: quote, text } = splitReplyAttachment(message.content);
+      const reply = text.trim();
+      const source = quote?.kind === "quote" && quote.reply && incoming.get(quote.reply);
+      if (source && reply) replies.set(source, reply);
       for (const id of waiting) replies.set(id, reply);
       waiting = [];
     }
@@ -40,7 +65,7 @@ export function choiceRepliesByMessage(messages: readonly TranscriptMessage[]): 
 }
 
 /** A choice answers once per message: the transcript or an in-flight claim closes it, so a second tap never sends. */
-export function createChoiceBlockHost(replies: ValueFeed<ReadonlyMap<string, string>>, send: (label: string) => Promise<void>): ChoiceBlockHost {
+export function createChoiceBlockHost(replies: ValueFeed<ReadonlyMap<string, string>>, send: (label: string, messageId: string) => Promise<void>): ChoiceBlockHost {
   const claimed = new Set<string>();
   let cachedFor = replies.get();
   const states = new Map<string, ChoiceBlockState>();
@@ -66,7 +91,7 @@ export function createChoiceBlockHost(replies: ValueFeed<ReadonlyMap<string, str
       if (claimed.has(messageId) || replies.get().has(messageId)) return false;
       claimed.add(messageId);
       try {
-        await send(label);
+        await send(label, messageId);
         return true;
       } catch (error) {
         claimed.delete(messageId);

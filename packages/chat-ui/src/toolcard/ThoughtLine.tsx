@@ -59,8 +59,8 @@ export function ThoughtLine({ text, expanded, onToggle, label, testId = "chat-th
       onClick={() => toggle(!open)} className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded text-left hover:brightness-125">
       {caption}<ChevronRight aria-hidden size={16} className={open ? "rotate-90" : ""} style={{ color: "var(--ct-muted-fg)" }} />
     </button> : caption}
+    {opener}
     </div>
-    {(open || fullscreen) && <div className="ct-chat-detail-actions">{opener}</div>}
     <div ref={body} id={regionId} role="region" aria-label={displayLabel} aria-busy={streaming || undefined} data-testid="chat-thought-line"
       data-streaming={streaming || undefined}
       className="ct-thought-body m-0 break-words text-xs leading-[18px]"

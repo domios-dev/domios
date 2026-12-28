@@ -1,7 +1,7 @@
 import { getLocale, timestampMs, t, tp, type NormalizedChatMessage as ChatMessage, type ToolEvent } from "@codeterm/chat-core";
 import { useMemo, type ReactNode } from "react";
 import { Copy, File, Image, MessageSquarePlus } from "lucide-react";
-import { useChatBlockHost, type ChatCardMenuItem } from "../blocks/ChatBlockHost";
+import { ChatBlockMessageProvider, useChatBlockHost, type ChatCardMenuItem } from "../blocks/ChatBlockHost";
 import { askExcerpt, copyPlainText } from "../ChatCardMenu";
 import { ToolCardActionButton } from "../toolcard/ToolCardFrame";
 import { decodeCliMessageText } from "./messageText";
@@ -9,6 +9,7 @@ import { CommunicationRow } from "./CommunicationRow";
 import { ExpandableReader } from "../ExpandableReader";
 import { communicationPreview } from "./communicationPreview";
 import { communicationAttachmentCounts } from "./communicationAttachments";
+import { useCommunicationNeedsAnswer } from "./useCommunicationNeedsAnswer";
 import type { ToolKindVisual } from "../toolcard/toolKindVisual";
 
 interface Props {
@@ -73,11 +74,13 @@ export function InboundActivityCard({ message, peerName, kind, previewText, outg
   }
 
   const attachments = useMemo(() => communicationAttachmentCounts(message), [message.content, message.attachments, message.segments]);
+  const contentNeedsAnswer = useCommunicationNeedsAnswer(message, text);
+  const awaitingAnswer = attention || contentNeedsAnswer;
   const detail = statusDetail?.split(/\r?\n/)[0].slice(0, 160);
-  const needsStatus = status !== "success" || attention || Boolean(primaryContent);
+  const needsStatus = status !== "success" || awaitingAnswer || Boolean(primaryContent);
   const at = timestampMs(message.timestamp);
   const timestamp = at == null ? null : new Date(at);
-  return <ExpandableReader label={title} openerPlacement="header">{(fullscreen, opener) => <CommunicationRow
+  return <ExpandableReader label={title} openerPlacement="header" ownsMenu>{(fullscreen, opener, _openReader, readerItems) => <CommunicationRow
     name={peerName ?? focusTabName ?? title}
     kind={kind}
     label={title}
@@ -88,10 +91,11 @@ export function InboundActivityCard({ message, peerName, kind, previewText, outg
     headerTestId={headerTestId}
     expanded={expanded || fullscreen}
     onToggle={onToggle}
-    status={statusSlot || needsStatus ? <>{statusSlot}{needsStatus && (!statusSlot || attention || detail) && <span role="status" aria-label={statusLabel ?? status} data-testid={statusTestId}>{statusLabel ?? (attention ? t("Needs your answer") : primaryContent || status === "pending" ? t("Waiting") : t("Needs attention"))}{detail && <> · {detail}</>}</span>}</> : undefined}
+    status={statusSlot || needsStatus ? <>{statusSlot}{needsStatus && (!statusSlot || awaitingAnswer || detail) && <span role="status" aria-label={statusLabel ?? (awaitingAnswer ? t("Needs your answer") : status)} data-testid={statusTestId}>{statusLabel ?? (awaitingAnswer ? t("Needs your answer") : primaryContent || status === "pending" ? t("Waiting") : t("Needs attention"))}{detail && <> · <span role={status === "error" && !expanded && !fullscreen ? "alert" : undefined}>{detail}</span></>}</span>}</> : undefined}
     attachments={attachments.images || attachments.files ? <>{attachments.images > 0 && <span className="ct-communication__attachment" aria-label={tp("{count} image", "{count} images", attachments.images)}><Image size={12} aria-hidden />{attachments.images}</span>}{attachments.files > 0 && <span className="ct-communication__attachment" aria-label={tp("{count} file", "{count} files", attachments.files)}><File size={12} aria-hidden />{attachments.files}</span>}</> : undefined}
-    menu={menu}
+    menu={[...readerItems, ...menu]}
+    notice={primaryContent && <ChatBlockMessageProvider messageId={message.id}>{primaryContent}</ChatBlockMessageProvider>}
     footer={<>{timestamp && !Number.isNaN(timestamp.getTime()) && <time dateTime={timestamp.toISOString()}>{new Intl.DateTimeFormat(getLocale(), { hour: "numeric", minute: "2-digit" }).format(timestamp)}</time>}{onFocusTab && <ToolCardActionButton label={t("Open tab")} ariaLabel={focusTabName ? t("Show tab {name}", { name: focusTabName }) : undefined} onClick={onFocusTab} testId={focusTabTestId} />}{opener}</>}
     details={<><div>{title}</div>{subtitle}<div>{message.fromContext}</div><div>{presentationSummary ?? summary}</div><div>{chips.join(" · ")}</div><div>{visual.label} · {statusLabel ?? status}</div>{showTechnicalDetails && technicalCommand && <pre>{technicalCommand}</pre>}<span className="sr-only">{disclosureLabel}{disclosureToggleLabel?.expanded}{disclosureToggleLabel?.collapsed}</span></>}
-  >{primaryContent}{children}</CommunicationRow>}</ExpandableReader>;
+  ><ChatBlockMessageProvider messageId={message.id}>{children}</ChatBlockMessageProvider></CommunicationRow>}</ExpandableReader>;
 }

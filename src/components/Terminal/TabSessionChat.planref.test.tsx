@@ -41,6 +41,8 @@ async function verifySendIdentity() {
   const focused: string[] = [];
   async function show(refId: string) {
     await act(async () => root.render(<SendRow names={selectTabCommunicationNameMap(state)} refId={refId} onFocusTab={(ref) => focused.push(ref)} />));
+    const disclosure = host.querySelector<HTMLElement>('summary[aria-expanded="false"]');
+    if (disclosure) await act(async () => disclosure.click());
     return host.querySelector<HTMLButtonElement>('[data-testid="codeterm-focus-tab"]');
   }
   assert(await show(closedId), "live full recipient has an opener before closure");

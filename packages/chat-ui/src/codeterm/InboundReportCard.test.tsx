@@ -249,7 +249,10 @@ await act(async () => sendRoot.render(
     item={{ kind: "tool", event: { id: "send-1", phase: "call", status: "success", kind: "codeterm", summary: sendMessage.toolSummary, detail: sendMessage.toolDetail, message: sendMessage } }}
   />,
 ));
-if (!sendHost.querySelector('[data-testid="codeterm-message-content"]') || !sendHost.textContent?.includes("hello\nHugo")) throw new Error("send card must decode line breaks and expand by default");
+const sendDisclosure = sendHost.querySelector<HTMLElement>('summary[aria-expanded="false"]');
+if (!sendDisclosure) throw new Error("sent correspondence must arrive collapsed");
+await act(async () => sendDisclosure.click());
+if (!sendHost.querySelector('[data-testid="codeterm-message-content"]') || !sendHost.textContent?.includes("hello\nHugo")) throw new Error("opened send card must decode line breaks");
 await act(async () => sendRoot.unmount());
 sendHost.remove();
 

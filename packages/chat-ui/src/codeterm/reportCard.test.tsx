@@ -224,7 +224,7 @@ async function main(): Promise<void> {
   assert(outboundDisclosure, "outbound disclosure control is not accessible");
   await act(async () => outboundDisclosure.click());
   assert(
-    outbound.host.querySelector('summary[aria-expanded="true"]'),
+    outbound.host.querySelector('summary[aria-expanded="false"]'),
     "outbound disclosure did not collapse",
   );
   assert(
