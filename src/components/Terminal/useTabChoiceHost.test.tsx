@@ -6,10 +6,20 @@ import { ChatBlockHostProvider, MessageBubble, type ChoiceBlockHost } from "@cod
 import fixtures from "../../../tests/fixtures/message-envelope.json";
 import { useTabChoiceHost } from "./useTabChoiceHost";
 import type { ProviderAttachmentCapabilities } from "../../lib/types";
+import { __setInvokeForTest } from "../../lib/bridge";
+import { configureDaemonFixture } from "../../test/daemonTransport.testdata";
+import { addChatSend, beginChatSendRetry, ensureChatSendTabHydrated, forgetChatSendsInMemory, observeDeliveryStatus, persistLocalChatSendDismissal, readChatSends, useChatSends, __setChatSendRepositoryForTest } from "./chatSendStore";
+import { MemoryChatSendRepository } from "./chatSendRepository.testSupport";
+import type { ChatSendStatus } from "./chatSendStatus";
+import { sendTrackedChatMessage } from "./chatSendStatus";
+import { resetChatRowUiState } from "../../../packages/chat-ui/src/chatRowUiState";
 
-const io = vi.hoisted(() => ({ store: vi.fn(), send: vi.fn(), optimistic: vi.fn(), follow: vi.fn(), relay: vi.fn(), transfer: vi.fn() }));
+const io = vi.hoisted(() => ({ store: vi.fn(), send: vi.fn(), realSend: false, optimistic: vi.fn(), follow: vi.fn(), relay: vi.fn(), transfer: vi.fn() }));
 vi.mock("./voice/audio", () => ({ storeBlob: io.store }));
-vi.mock("./chatSendStatus", () => ({ sendTrackedChatMessage: io.send }));
+vi.mock("./chatSendStatus", async actual => {
+  const module = await actual<typeof import("./chatSendStatus")>();
+  return { ...module, sendTrackedChatMessage: (...args: Parameters<typeof module.sendTrackedChatMessage>) => io.realSend ? module.sendTrackedChatMessage(...args) : io.send(...args) };
+});
 vi.mock("./composerAttachmentHandoff", () => ({ composerAttachmentHandoff: {
   relayPeerId: io.relay, transfer: io.transfer, transcribeLocal: async () => "", quote: (path: string) => path,
 } }));
@@ -20,8 +30,12 @@ let element: HTMLDivElement;
 let choice: ChoiceBlockHost;
 beforeEach(() => {
   vi.clearAllMocks();
+  resetChatRowUiState();
+  configureDaemonFixture();
+  __setChatSendRepositoryForTest(new MemoryChatSendRepository());
+  io.realSend = false;
   io.store.mockResolvedValue("/tmp/choice-quote.md");
-  io.send.mockResolvedValue({ state: "written" });
+  io.send.mockImplementation(async (tabId: string, id: string) => ({ tab_id: tabId, send_id: id, correlationId: id, state: "written", error: null, ledger_id: "choice-fixture", sequence: 1, retained_from: 0 }));
   io.optimistic.mockReturnValue("optimistic-answer");
   io.relay.mockReturnValue(null);
   io.transfer.mockResolvedValue({ path: "/peer/choice-quote.md", kind: "file", size: 12 });
@@ -29,10 +43,15 @@ beforeEach(() => {
   document.body.append(element);
   root = createRoot(element);
 });
-afterEach(async () => { await act(async () => root.unmount()); element.remove(); });
+afterEach(async () => { await act(async () => root.unmount()); element.remove(); __setInvokeForTest(null); });
 
 function Chat({ messages, tabId = "choice-tab", capabilities }: { messages: NormalizedChatMessage[]; tabId?: string; capabilities?: ProviderAttachmentCapabilities }) {
-  const bound = useTabChoiceHost(tabId, { messages, addOptimistic: io.optimistic, followSentMessage: io.follow, observeChatSendStatus: () => {}, replyCapabilities: capabilities });
+  const sends = useChatSends(tabId);
+  const bound = useTabChoiceHost(tabId, { messages, sends, addOptimistic: content => {
+    const id = io.optimistic(content);
+    addChatSend(tabId, { id, correlationId: id, content, sentAtMs: Date.now() });
+    return id;
+  }, followSentMessage: io.follow, observeChatSendStatus: observeDeliveryStatus, replyCapabilities: capabilities });
   choice = bound.choiceHost;
   return <ChatBlockHostProvider value={{ choice }}>{messages.map(message => <MessageBubble key={message.id} message={message} />)}</ChatBlockHostProvider>;
 }
@@ -89,12 +108,15 @@ it.each(["storage", "transfer"])("does not send on %s preparation failure and ke
   expect(described).toContain("Needs your answer");
   const marker = element.querySelector<HTMLButtonElement>("[data-message-menu-trigger]")!;
   await act(async () => marker.click());
-  expect(document.querySelector('[role="alert"]')?.textContent).toBe(failure === "storage" ? "Could not save the quote. Please try again." : "Could not send this answer. Please try again.");
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe(failure === "storage" ? "Not sent — Could not save the quote. Please try again." : "Not sent — Could not send this answer. Please try again.");
   expect(document.querySelector('[role="alert"]')?.textContent).not.toContain("opaque");
   await act(async () => marker.click());
+  await act(async () => root.render(null));
+  await act(async () => root.render(<Chat tabId={tabId} messages={[request]} />));
+  expect(choice.binding.read(request.id)?.error).toContain("Not sent");
   io.store.mockResolvedValue("/tmp/choice-quote.md");
   io.transfer.mockResolvedValue({ path: "/peer/choice-quote.md", kind: "file", size: 12 });
-  await act(async () => summary().click());
+  if (summary().getAttribute("aria-expanded") === "false") await act(async () => summary().click());
   await act(async () => accept().click());
   expect(io.send).toHaveBeenCalledTimes(1);
 });
@@ -126,4 +148,132 @@ it("uses the ordinary inline Reply fallback without files or transfer for an age
   await act(async () => root.render(<Chat tabId="mesh:peer/choice-tab" capabilities={{ filePaths: false, inlineText: true, imagePaths: false }} messages={[request, other, { id: "inline-echo", type: "user", content: "Peer:\n> Opaque request\n\nAccept" }]} />));
   expect(choice.binding.read(request.id)?.reply).toBe("Accept");
   expect(choice.binding.read(other.id)?.reply).toBeNull();
+});
+
+it.each(["assistant", "incoming", "first-run"] as const)("keeps %s choices bound to real failed, retried and uncertain receipts across reload", async variant => {
+  io.realSend = true;
+  const tabId = `choice-settlement-${variant}`;
+  await ensureChatSendTabHydrated(tabId);
+  let nextState: ChatSendStatus["state"] = "failed";
+  let sequence = 200;
+  let sendCount = 0;
+  let awaiting = false;
+  const requests: string[] = [];
+  let latest!: ChatSendStatus;
+  __setInvokeForTest(async <T,>(command: string, args?: Record<string, unknown>): Promise<T> => {
+    if (command !== "chat_send_text") return [] as T;
+    requests.push(String(args?.text));
+    latest = {
+      tab_id: tabId, send_id: `native-${requests.length}`, correlationId: String(args?.clientToken),
+      state: nextState, error: nextState === "failed" ? "launch_degraded_before_write" : null,
+      pending_reason: nextState === "held" ? "awaiting_agent_ready" : undefined,
+      sequence: sequence++, ledger_id: "choice-live-receipts", retained_from: 0,
+    };
+    return latest as T;
+  });
+  const question = (id: string): NormalizedChatMessage => ({
+    id, sourceMessageId: `source-${id}`, sourceSessionId: "choice-owned-session", type: variant === "incoming" ? "user" : "assistant",
+    ...(variant === "incoming" ? { inboundKind: "tab", fromLabel: "Peer" } : {}),
+    content: `Opaque question\n<ds-choice ${variant === "first-run" ? 'variant="first-run" ' : ""}options='["Status review","Hold"]' />`,
+  });
+  const first = question("first-question");
+  const second = question("second-question");
+  let later = false;
+  function SettlementChat() {
+    const sends = useChatSends(tabId);
+    const questions = later ? [first, second] : [first];
+    const messages: NormalizedChatMessage[] = [...questions, ...sends.filter(send => !send.dismissed).map(send => ({
+      id: send.id, correlationId: send.correlationId, type: "user" as const, content: send.content, timestamp: new Date(send.sentAtMs).toISOString(),
+    }))];
+    const bound = useTabChoiceHost(tabId, { messages, sends, addOptimistic: content => {
+      const id = `choice-opt-${variant}-${++sendCount}`;
+      addChatSend(tabId, { id, correlationId: id, content, sentAtMs: Date.now() });
+      return id;
+    }, followSentMessage() {}, observeChatSendStatus: observeDeliveryStatus });
+    choice = bound.choiceHost;
+    awaiting = bound.awaitingFirstRunChoice;
+    return <ChatBlockHostProvider value={{ choice }}>{questions.map(message => <div key={message.id} data-choice-source={message.id}><MessageBubble message={message} /></div>)}</ChatBlockHostProvider>;
+  }
+  const scope = (id = first.id) => element.querySelector<HTMLElement>(`[data-choice-source="${id}"]`)!;
+  const option = (label: string, id = first.id) => scope(id).querySelector<HTMLButtonElement>(`[data-choice-option="${label}"]`)!;
+  async function open(id = first.id) {
+    const summary = scope(id).querySelector<HTMLElement>('summary[aria-expanded="false"]');
+    if (summary) await act(async () => summary.click());
+  }
+  async function reload() {
+    await act(async () => root.unmount());
+    forgetChatSendsInMemory();
+    await ensureChatSendTabHydrated(tabId);
+    root = createRoot(element);
+    await act(async () => root.render(<SettlementChat />));
+  }
+  async function assertFailed() {
+    expect(choice.binding.read(first.id)?.reply).toBeNull();
+    expect(choice.binding.read(first.id)?.error).toMatch(/not (?:sent|delivered)/i);
+    expect(choice.binding.read(first.id)?.error).not.toContain("launch_degraded_before_write");
+    expect(scope().querySelector('[role="status"][aria-label="Sent"]')).toBeNull();
+    const marker = scope().querySelector<HTMLButtonElement>('[data-message-menu-trigger]')!;
+    await act(async () => marker.click());
+    expect(document.querySelector('[role="menu"] [role="note"]')?.textContent).toMatch(/not (?:sent|delivered)/i);
+    await act(async () => marker.click());
+    await open();
+    expect(option("Status review").disabled).toBe(false);
+    expect(option("Hold").disabled).toBe(false);
+  }
+  await act(async () => root.render(<SettlementChat />));
+  await open();
+  await act(async () => option("Status review").click());
+  expect(requests).toHaveLength(1);
+  expect(readChatSends(tabId)).toHaveLength(1);
+  await assertFailed();
+  if (variant === "first-run") expect(awaiting).toBe(true);
+  await reload();
+  await assertFailed();
+  await act(async () => option("Hold").click());
+  expect(requests).toHaveLength(2);
+  await assertFailed();
+  for (const send of [...readChatSends(tabId)]) await act(async () => persistLocalChatSendDismissal(tabId, send));
+  await reload();
+  expect(readChatSends(tabId)).toHaveLength(0);
+  await assertFailed();
+
+  nextState = "held";
+  await act(async () => option("Status review").click());
+  expect(requests).toHaveLength(3);
+  expect(choice.binding.read(first.id)?.delivery).toBe("pending");
+  expect(option("Hold").disabled).toBe(true);
+  await reload();
+  expect(choice.binding.read(first.id)?.delivery).toBe("pending");
+  await act(async () => observeDeliveryStatus({ ...latest, state: "failed", error: "launch_degraded_before_write", sequence: sequence++ }));
+  await assertFailed();
+  expect(requests).toHaveLength(3);
+  later = true;
+  await act(async () => root.render(<SettlementChat />));
+  const failed = readChatSends(tabId).find(send => !send.dismissed)!;
+  let retry: ReturnType<typeof beginChatSendRetry>;
+  await act(async () => { retry = beginChatSendRetry(tabId, failed.id); });
+  expect(retry).toBeDefined();
+  nextState = "delivered";
+  await act(async () => { await sendTrackedChatMessage(tabId, retry!.correlationId!, retry!.content); });
+  expect(requests).toHaveLength(4);
+  expect(choice.binding.read(first.id)?.delivery).toBe("delivered");
+  expect(choice.binding.read(second.id)?.reply).toBeNull();
+
+  nextState = "submit_unconfirmed";
+  await open(second.id);
+  await act(async () => option("Status review", second.id).click());
+  expect(requests).toHaveLength(5);
+  expect(choice.binding.read(second.id)?.delivery).toBe("uncertain");
+  expect(choice.binding.read(second.id)?.notice).toMatch(/may have reached/i);
+  expect(scope(second.id).querySelector('[role="status"][aria-label="Sent"]')).toBeNull();
+  expect(option("Hold", second.id).disabled).toBe(true);
+  await act(async () => { expect(await choice.choose(second.id, "Hold")).toBe(false); });
+  const uncertain = readChatSends(tabId).find(send => send.status?.state === "submit_unconfirmed")!;
+  await act(async () => persistLocalChatSendDismissal(tabId, uncertain));
+  await reload();
+  expect(choice.binding.read(second.id)?.delivery).toBe("uncertain");
+  await act(async () => { expect(await choice.choose(second.id, "Hold")).toBe(false); });
+  expect(requests).toHaveLength(5);
+  await act(async () => observeDeliveryStatus({ ...latest, state: "delivered", error: null, sequence: sequence++ }));
+  expect(choice.binding.read(second.id)?.delivery).toBe("delivered");
 });

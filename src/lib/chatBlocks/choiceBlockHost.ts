@@ -4,7 +4,7 @@ import type { ReplyRequest } from "../../components/Terminal/composerReply";
 import { t } from "../../i18n";
 import type { ValueFeed } from "./valueFeed";
 
-interface TranscriptMessage {
+export interface TranscriptMessage {
   id: string;
   type: string;
   content: string;
@@ -49,7 +49,11 @@ export function hasUnansweredFirstRunChoice(
 
 /** Incoming requests need an exact quoted source; only the chat agent uses next-own-reply matching. */
 export function choiceRepliesByMessage(messages: readonly TranscriptMessage[]): ReadonlyMap<string, string> {
-  const replies = new Map<string, string>();
+  return new Map([...choiceReplyStatesByMessage(messages)].flatMap(([id, state]) => state.reply !== null ? [[id, state.reply] as const] : []));
+}
+
+export function choiceReplyStatesByMessage(messages: readonly TranscriptMessage[], resolve?: (message: TranscriptMessage, reply: string) => { state: ChoiceBlockState; target?: string | null }): Map<string, ChoiceBlockState> {
+  const replies = new Map<string, ChoiceBlockState>();
   let waiting: string[] = [];
   const incoming = new Map<string, string | null>();
   const remember = (reference: string, id: string) => {
@@ -58,9 +62,11 @@ export function choiceRepliesByMessage(messages: readonly TranscriptMessage[]): 
   };
   for (const message of messages) {
     if (incomingRequest(message)) {
+      replies.set(message.id, { reply: null, delivery: "open" });
       remember(message.id, message.id);
       if (message.sourceMessageId) remember(message.sourceMessageId, message.id);
     } else if (message.type === "assistant") {
+      replies.set(message.id, { reply: null, delivery: "open" });
       waiting.push(message.id);
     } else if (message.type === "user" && !message.inboundKind) {
       const { reply: quote, text } = splitReplyAttachment(message.content);
@@ -70,17 +76,23 @@ export function choiceRepliesByMessage(messages: readonly TranscriptMessage[]): 
       const reference = nativeQuote?.type === "attachment" ? nativeQuote.reference : quote?.kind === "quote" ? quote.reply : undefined;
       const source = reference && incoming.get(reference);
       const answer = nativeQuote && nativeSegments ? envelopeText(nativeSegments.filter(segment => segment !== nativeQuote)).trim() : reply;
-      if (source && answer) replies.set(source, answer);
-      for (const id of waiting) replies.set(id, reply);
-      waiting = [];
+      const resolved = resolve?.(message, answer);
+      const state = resolved?.state ?? { reply: answer, delivery: "delivered" as const };
+      const targets = resolved && "target" in resolved ? (resolved.target ? [resolved.target] : []) : [...(source && answer ? [source] : []), ...waiting];
+      for (const id of targets) {
+        if (state.delivery !== "failed" || !replies.get(id)?.reply) replies.set(id, state);
+      }
+      if (state.delivery !== "failed") waiting = resolved && "target" in resolved ? waiting.filter(id => id !== resolved.target) : [];
     }
   }
   return replies;
 }
 
 /** A choice answers once per message: the transcript or an in-flight claim closes it, so a second tap never sends. */
-export function createChoiceBlockHost(replies: ValueFeed<ReadonlyMap<string, string>>, send: (label: string, messageId: string) => Promise<void>): ChoiceBlockHost {
+export function createChoiceBlockHost(replies: Pick<ValueFeed<ReadonlyMap<string, string | ChoiceBlockState>>, "get" | "subscribe">, send: (label: string, messageId: string) => Promise<void>): ChoiceBlockHost {
   const claimed = new Map<string, string | null>();
+  const inFlight = new Map<string, string>();
+  const failures = new Map<string, string>();
   let cachedFor = replies.get();
   const states = new Map<string, ChoiceBlockState>();
   const listeners = new Set<() => void>();
@@ -99,7 +111,10 @@ export function createChoiceBlockHost(replies: ValueFeed<ReadonlyMap<string, str
         }
         let state = states.get(messageId);
         if (!state) {
-          state = { reply: current.get(messageId) ?? claimed.get(messageId) ?? null };
+          const entry = current.get(messageId);
+          state = typeof entry === "object" && entry !== null ? entry : { reply: entry ?? claimed.get(messageId) ?? null };
+          if (!state.reply && !state.error && state.delivery !== "pending" && state.delivery !== "uncertain" && failures.has(messageId)) state = { ...state, error: failures.get(messageId) };
+          if (inFlight.has(messageId)) state = { reply: inFlight.get(messageId)!, delivery: "pending", notice: t("Sending") };
           states.set(messageId, state);
         }
         return state;
@@ -107,7 +122,11 @@ export function createChoiceBlockHost(replies: ValueFeed<ReadonlyMap<string, str
       refresh: () => {},
     },
     async choose(messageId, label) {
-      if (claimed.has(messageId) || replies.get().has(messageId)) return false;
+      const entry = replies.get().get(messageId);
+      const managed = typeof entry === "object" && entry !== null;
+      if (inFlight.has(messageId) || (managed ? entry.reply !== null || entry.delivery === "pending" || entry.delivery === "uncertain" : claimed.has(messageId) || entry !== undefined)) return false;
+      inFlight.set(messageId, label);
+      failures.delete(messageId);
       claimed.set(messageId, null);
       states.delete(messageId);
       for (const listener of listeners) listener();
@@ -119,9 +138,16 @@ export function createChoiceBlockHost(replies: ValueFeed<ReadonlyMap<string, str
         return true;
       } catch (error) {
         claimed.delete(messageId);
-        states.set(messageId, { reply: null, error: error instanceof ChoiceQuoteError ? error.message : t("Could not send this answer. Please try again.") });
+        failures.set(messageId, error instanceof ChoiceQuoteError ? error.message : t("Could not send this answer. Please try again."));
+        while (failures.size > 64) failures.delete(failures.keys().next().value!);
+        states.delete(messageId);
         for (const listener of listeners) listener();
         throw error;
+      } finally {
+        if (managed) claimed.delete(messageId);
+        inFlight.delete(messageId);
+        states.delete(messageId);
+        for (const listener of listeners) listener();
       }
     },
   };
