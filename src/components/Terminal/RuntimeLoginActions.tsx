@@ -1,14 +1,11 @@
 import { InlineErrorNotice } from "../shared/ErrorNotice";
 import { useEffect,useRef,useState, type ReactNode } from "react";
-import { Check, Copy, KeyRound, Monitor, SquareTerminal } from "lucide-react";
 import { useRuntimeLogin, type RuntimeLoginReply } from "./useRuntimeLogin";
 import { nativeBridge } from "../../lib/nativeBridge";
 import { runtimeAccountChange, runtimeAccountMode, runtimeAuthBlockedAfterSignIn, runtimeAuthBlockedSummary, runtimeBillingChanged, type AgentRuntimeState } from "../../lib/agentRuntimeState";
 import { spawnAiHelper, withAiHelperContext } from "../../lib/aiHelperSpawn";
 import { useLatestCallback } from "../../hooks/useLatestCallback";
 import { useAiHelperLaunch } from "../../lib/useAiHelperLaunch";
-import { ProviderGlyph } from "../ProviderGlyph";
-import { BusyState } from "../shared/BusyState";
 import { CredentialOwnerRecovery } from "./CredentialOwnerRecovery";
 import { openNeighborPage } from "../Neighbors/neighborFocus";
 import { RecoveryNotice, type RecoveryAction } from "./recovery/RecoveryNotice";
@@ -16,6 +13,8 @@ import { t } from "../../i18n";
 import { usePendingLoginProjection } from "./usePendingLoginProjection";
 import { loginIdentityKey } from "./runtimeLoginIdentity";
 import { runtimeLoginErrorMessage } from "./runtimeLoginError";
+import { RuntimeSignInCard } from "./RuntimeSignInCard";
+import { redactSecrets } from "./recovery/recoveryQueue";
 
 function runtimeSignedIn(state: AgentRuntimeState): boolean {
   if (state.login?.status === "pending") return false;
@@ -40,7 +39,6 @@ export function runtimeSignInRequired(state: AgentRuntimeState | null | undefine
 const method = "inline-flex items-center justify-center gap-1.5 rounded-full border border-[var(--ct-border)] bg-[var(--ct-bg)] px-3.5 py-1.5 text-[13px] text-[var(--ct-fg)] transition-colors hover:bg-[var(--ct-hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ct-border-focus)] disabled:opacity-50";
 const primary = `${method} border-[color-mix(in_srgb,var(--ct-accent)_45%,var(--ct-border))] text-[var(--ct-accent)]`;
 const quiet = "inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[12px] text-[var(--ct-muted-fg)] transition-colors hover:text-[var(--ct-fg)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--ct-border-focus)] disabled:opacity-50";
-const field = "min-w-0 flex-1 rounded-full border border-[var(--ct-border)] bg-[var(--ct-bg)] px-3.5 py-1.5 text-[13px] text-[var(--ct-fg)] placeholder:text-[var(--ct-muted-fg)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--ct-border-focus)]";
 
 /**
  * The one sign-in card for any agent tab. `center` sits in the middle of an empty chat; `inline` is a calm notice
@@ -157,7 +155,7 @@ function RuntimeAuthenticatedAuthorityCard({ tabId, providerId, state, isActive 
       dockPrimary = { label: busy ? t("Checking…") : t("Check again"), loading: busy, run: recheck };
     }
     return (
-      <RecoveryNotice
+      <RecoveryNotice needsAttention
         cause="auth"
         severity="yellow"
         testId="chat-auth-blocked"
@@ -215,7 +213,7 @@ function RuntimeAuthenticatedAuthorityCard({ tabId, providerId, state, isActive 
   );
 }
 
-function RuntimeLoginContext({ tabId, state: incoming, isActive = true, iconSvg, onCheck, providerId, variant = "inline", title: customTitle, hint: customHint,actions:customActions,onCancel,onLoginReply,credentialRecovery }: RuntimeLoginActionsProps) {
+function RuntimeLoginContext({ tabId, state: incoming, isActive = true, onCheck, providerId, variant = "inline", title: customTitle, hint: customHint,actions:customActions,onCancel,onLoginReply,credentialRecovery }: RuntimeLoginActionsProps) {
   const {state, checked, receive, currentIdentity} = usePendingLoginProjection(tabId, incoming, isActive, onLoginReply);
   const identity = loginIdentityKey(state);
   const [keyEntry, setKeyEntry] = useState(false);
@@ -274,61 +272,7 @@ function RuntimeLoginContext({ tabId, state: incoming, isActive = true, iconSvg,
   },[state.preferredLoginMethod,state.state,state.authentication?.methods,state.loginChoices,login,busy,remote,methods,operate,credentialRecovery,checked,isActive]);
   const rawFailure = error ?? login?.error ?? (state.state==="degraded" ? state.reason ?? undefined : undefined);
   const failure = rawFailure ? runtimeLoginErrorMessage(rawFailure) : undefined;
-  const center = variant === "center";
-  const openLink = (url: string) => (event: React.MouseEvent) => {
-    event.preventDefault();
-    void nativeBridge.openUrl(url);
-  };
-  const title = customTitle ?? (pending ? login.userCode ? t("Enter this code to sign in") : t("Finish signing in in your browser") : t("Sign in to {provider}", { provider }));
-  const hint = customHint ?? (pending ? (login.instructions ? t(login.instructions) : undefined) ?? (login.userCode ? t("Open the sign-in page and enter the code. This tab continues on its own.")
-    : t("This tab continues on its own once you are signed in.")
-    )
-    : state.requiredSecrets?.length ? t("Add {join} in Settings › Secrets, then check again.", { join: state.requiredSecrets.join(", ") })
-    : t("Choose how to sign in. The conversation starts once you are signed in."));
-  // i18n-ignore: helper tab title and description sent to daemon/agent
-  const askGeneral = () => helper.launch(() => spawnAiHelper({ title: "SignIn", description: `Sign in to ${provider}`,
-    task: withAiHelperContext(`Help me sign in to ${provider} for a Domios agent tab that is waiting for it. Check what it needs, guide me through it here, then confirm the tab can start. Reply in my language.`) }));
-
-  const actions = !keyEntry && <div className={`flex flex-wrap items-center gap-2 ${center ? "justify-center" : ""}`}>
-    {pending ? <>
-      {/* In the dock the sign-in page is already its one filled button; the row does not repeat it. */}
-      {login.url && variant !== "dock" && <a href={login.url} target="_blank" rel="noopener noreferrer" aria-label="Open sign-in page"
-        className={primary} onClick={openLink(login.url)}>Open sign-in page</a>}
-      {login.url && <button className={quiet} type="button" onClick={() => {
-        const copyingFor=identity;
-        void (async()=>{try{await navigator.clipboard.writeText(login.url!);if(copyingFor!==currentIdentity())return;setLinkCopied(true);setLinkCopyFailed(false);}catch{if(copyingFor===currentIdentity())setLinkCopyFailed(true);}})();
-      }}>{linkCopied ? t("Copied") : t("Copy link")}</button>}
-      {!login.url && <BusyState inline label={t("Waiting for sign-in")} className="px-1 text-[13px] text-[var(--ct-muted-fg)]" />}
-      {login.url && <button className={method} type="button" disabled={busy || sentLogin === login.loginId}
-        onClick={() => { void operate({ action: "notify" }).then(sent => { if (sent) setSentLogin(login.loginId); }); }}>{sentLogin === login.loginId ? t("Notification requested") : t("Send to my phone")}</button>}
-      <button className={quiet} type="button" onClick={() => { if(onCancel)onCancel();else void operate({ action: "cancel" }); }}>Cancel</button>
-      {state.loginChoices?.filter(choice => choice.id !== login.choice).map(choice => <button key={choice.id} type="button" className={method} disabled={busy}
-        onClick={() => setReplacement(choice.id)}>{choice.label}</button>)}
-    </> : !credentialRecovery && <>
-      {login?.loginId && login.error && <button className={quiet} type="button" disabled={busy} onClick={() => { void operate({action:"cancel"}); }}>Cancel expired sign-in</button>}
-      {state.authentication?.methods.map(entry => {
-        const needsKey = entry.input === "apiKey" || Boolean(state.apiKeyMethods?.includes(entry.id));
-        const takesKey = !remote && needsKey;
-        const reason=remote && needsKey ? "Enter this key on the owning machine." : entry.unavailableReason;
-        return <button key={entry.id} className={method} type="button" disabled={busy || !entry.available || (remote && needsKey)}
-          title={reason} aria-description={reason}
-          onClick={() => { if (takesKey) { setKeyMethod(entry.id); setKeyEntry(true); } else void operate({ methodId: entry.id }); }}>{entry.name}</button>;
-      })}
-      {state.loginChoices?.map(choice => <button key={choice.id} className={method} type="button" disabled={busy}
-        onClick={() => { void operate({ method: "browser", account: choice.id }); }}>{choice.label}</button>)}
-      {!declared && !state.loginChoices?.length && methods.includes("browser") && <button className={primary} type="button" disabled={busy}
-        onClick={() => { void operate({ method: "browser" }); }}>Continue in browser</button>}
-      {!declared && methods.includes("device") && <button className={method} type="button" disabled={busy}
-        onClick={() => { void operate({ method: "device" }); }}><Monitor size={14} aria-hidden="true" />Use a code</button>}
-      {!declared && !remote && methods.includes("apiKey") && <button className={method} type="button" disabled={busy}
-        onClick={() => setKeyEntry(true)}><KeyRound size={14} aria-hidden="true" />Use an API key</button>}
-      {!remote && state.loginTerminal && <button className={method} type="button" disabled={busy}
-        onClick={() => { void operate({ action: "terminal" }); }}><SquareTerminal size={14} aria-hidden="true" />Use a terminal</button>}
-    </>}
-  </div>;
-
-  const dock = variant === "dock";
-  // The dock's one filled button: the harness's first sign-in that needs nothing typed.
+  const title = customTitle ?? t("Sign in to {provider}", { provider });
   const firstDeclared = state.authentication?.methods.find(entry => entry.available && entry.input !== "apiKey" && !state.apiKeyMethods?.includes(entry.id));
   const firstChoice = state.loginChoices?.[0];
   const start = credentialRecovery ? { action: "recover_send_login", method: "browser" as const }
@@ -336,100 +280,151 @@ function RuntimeLoginContext({ tabId, state: incoming, isActive = true, iconSvg,
     : firstChoice ? { method: "browser" as const, account: firstChoice.id }
     : !declared && methods.includes("browser") ? { method: "browser" as const }
     : !declared && methods.includes("device") ? { method: "device" as const } : null;
-  const primaryAction: RecoveryAction | undefined = pending
-    ? login.url ? { label: t("Open sign-in page"), run: () => { void nativeBridge.openUrl(login.url!); } } : undefined
-    : start && !customActions && !keyEntry ? { label: t("Sign in"), loading: busy, run: () => { void operate(start); } } : undefined;
+  const restart = () => {
+    setCode("");
+    if (!start && !login) {
+      if (methods.includes("apiKey") || state.authentication?.methods.some(entry => entry.available && entry.input === "apiKey")) setKeyEntry(true);
+      else void operate({ action: "replace", ownerConfirmed: true });
+      return;
+    }
+    void operate({ ...start, action: "replace", ownerConfirmed: true, method: login?.method ?? start?.method ?? "browser",
+      ...(login?.choice ? { methodId: login.choice } : {}) });
+  };
+  const cancel = () => { if (onCancel) onCancel(); else void operate({ action: "cancel" }); };
+  const failed = expired || login?.status === "failed" || (!pending && Boolean(error));
+  const checking = activeCodeStatus === "submitted" || activeCodeStatus === "accepted" || activeCodeStatus === "completed";
+  const codeAvailable = Boolean(checked && pending && (login.codeInput || state.loginCodeInput));
+  const description = expired ? t("This sign-in expired. Start again.")
+    : failed ? t("We couldn't sign you in. Start again.")
+    : uncertainReason ? t("Still waiting for confirmation. Wait or start again.")
+    : checking ? t("Checking your code. This may take a moment.")
+    : pending && failure ? t("That action didn't finish. Try again or start again.")
+    : customHint ?? (pending
+      ? login.method === "terminal" ? t("Finish signing in in the terminal.")
+        : login.url ? t("Finish signing in on the page you opened.") : t("Continue signing in with {provider}.", { provider })
+      : t("Sign in to continue the conversation."));
+  const copyLink = () => {
+    if (!login?.url) return;
+    const copyingFor = identity;
+    void (async () => {
+      try {
+        await navigator.clipboard.writeText(login.url!);
+        if (copyingFor !== currentIdentity()) return;
+        setLinkCopied(true); setLinkCopyFailed(false);
+      } catch {
+        if (copyingFor === currentIdentity()) setLinkCopyFailed(true);
+      }
+    })();
+  };
+  const alternatives = <>
+    {customActions}
+    {!pending && !credentialRecovery && <>
+      {state.authentication?.methods.map(entry => {
+        const needsKey = entry.input === "apiKey" || Boolean(state.apiKeyMethods?.includes(entry.id));
+        const takesKey = !remote && needsKey;
+        const reason = remote && needsKey ? "Enter this key on the owning machine." : entry.unavailableReason;
+        return <button key={entry.id} className={method} type="button" disabled={busy || !entry.available || (remote && needsKey)}
+          title={reason} aria-description={reason}
+          onClick={() => { if (takesKey) { setKeyMethod(entry.id); setKeyEntry(true); } else void operate({ methodId: entry.id }); }}>{entry.name}</button>;
+      })}
+      {state.loginChoices?.map(choice => <button key={choice.id} className={method} type="button" disabled={busy}
+        onClick={() => { void operate({ method: "browser", account: choice.id }); }}>{choice.label}</button>)}
+      {!declared && !state.loginChoices?.length && methods.includes("browser") && <button className={method} type="button" disabled={busy}
+        onClick={() => { void operate({ method: "browser" }); }}>Continue in browser</button>}
+      {!declared && methods.includes("device") && <button className={method} type="button" disabled={busy}
+        onClick={() => { void operate({ method: "device" }); }}>Use a code</button>}
+      {!declared && !remote && methods.includes("apiKey") && <button className={method} type="button" disabled={busy}
+        onClick={() => setKeyEntry(true)}>Use an API key</button>}
+      {!remote && state.loginTerminal && <button className={method} type="button" disabled={busy}
+        onClick={() => { void operate({ action: "terminal" }); }}>Use a terminal</button>}
+    </>}
+    {pending && state.loginChoices?.filter(choice => choice.id !== login.choice).map(choice => <button key={choice.id} type="button" className={method}
+      disabled={busy} onClick={() => setReplacement(choice.id)}>{choice.label}</button>)}
+    {pending && login.url && <button className={quiet} type="button" disabled={busy || sentLogin === login.loginId}
+      onClick={() => { void operate({ action: "notify" }).then(sent => { if (sent) setSentLogin(login.loginId); }); }}>
+      {sentLogin === login.loginId ? t("Notification requested") : t("Send to my phone")}</button>}
+    {!pending && !credentialRecovery && <>
+      {onCheck && <button className={quiet} type="button" disabled={busy}
+        onClick={state.loginChoices?.length ? () => { void operate({ action: "check" }); } : onCheck}>{t("Already signed in?")}</button>}
+      <button className={quiet} type="button" disabled={helper.launching} onClick={() => helper.launch(() => spawnAiHelper({
+        title: "SignIn", description: "Sign in to " + provider,
+        task: withAiHelperContext("Help me sign in to " + provider + " for a Domios agent tab that is waiting for it. Check what it needs, guide me through it here, then confirm the tab can start. Reply in my language."),
+      }))}>{helper.launching ? t("Opening…") : t("Ask the General agent")}</button>
+    </>}
+    {!credentialRecovery && <CredentialOwnerRecovery key={login?.loginId} tabId={tabId} providerId={providerId} loginId={login?.loginId}
+      error={login?.error} busy={busy} onRecover={async () => {
+        if (!await operate({ action: "backupCredentials", ownerConfirmed: true })) throw new Error("The saved sign-in could not be backed up. Check the sign-in error and try again.");
+      }} />}
+    {failure && !/https?:\/\//i.test(failure) && <details><summary>{t("Details")}</summary><p>{redactSecrets(failure)}</p></details>}
+    {linkCopyFailed && <p role="status">{t("Touch and hold the sign-in link to copy it.")}</p>}
+  </>;
+  const codeRow = keyEntry && !pending ? <form aria-label="API key sign-in" className="ct-runtime-sign-in__code-row"
+    onSubmit={event => {
+      event.preventDefault();
+      const key = apiKey; const methodId = keyMethod;
+      setApiKey(""); setKeyEntry(false); setKeyMethod(undefined);
+      void operate(methodId ? { methodId, apiKey: key } : { method: "apiKey", apiKey: key });
+    }}>
+    <input type="password" aria-label="API key" autoComplete="off" spellCheck={false} placeholder={t("Paste your API key")}
+      value={apiKey} onChange={event => setApiKey(event.target.value)} />
+    <button className="ct-runtime-sign-in__primary" type="submit" disabled={busy || !apiKey.trim()}>{t("Sign in")}</button>
+  </form> : pending && login.userCode ? <div className="ct-runtime-sign-in__code-row">
+    <output aria-label="Device code" className="select-all font-mono">{login.userCode}</output>
+    <button type="button" aria-label="Copy device code" onClick={() => { void navigator.clipboard.writeText(login.userCode!); setCopied(true); }}>
+      {copied ? t("Copied") : t("Copy code")}</button>
+  </div> : <form aria-label="Sign-in code" className="ct-runtime-sign-in__code-row" onSubmit={event => {
+    event.preventDefault();
+    if (!codeAvailable || !code.trim() || busy || codeLocked) return;
+    if (codeEntry.identity !== currentIdentity()) { setCode(""); return; }
+    const value = code;
+    const fieldEl = event.currentTarget.querySelector<HTMLInputElement>('input[aria-label="Sign-in code"]');
+    if (fieldEl) fieldEl.value = "";
+    setCode("");
+    void operate({ action: "code", code: value }, codeEntry.identity);
+  }}>
+    <input type="password" aria-label="Sign-in code" value={code} autoComplete="off" spellCheck={false}
+      disabled={!codeAvailable || busy || codeLocked} onChange={event => setCode(event.target.value)}
+      placeholder={codeAvailable ? t("Paste code") : t("Code not available")} />
+    <button type="submit" className="ct-runtime-sign-in__primary" aria-label="Submit code"
+      disabled={!codeAvailable || busy || codeLocked || !code.trim()}>{checking ? t("Checking…") : t("Check code")}</button>
+  </form>;
+  const mainAction = failed ? <button className="ct-runtime-sign-in__primary" type="button" onClick={restart}>{t("Start again")}</button>
+    : pending ? login.url ? <a href={login.url} target="_blank" rel="noopener noreferrer" aria-label="Open sign-in page"
+      className="ct-runtime-sign-in__primary" onClick={event => { event.preventDefault(); void nativeBridge.openUrl(login.url!); }}>{t("Open sign-in page")}</a>
+      : <button className="ct-runtime-sign-in__primary" type="button" disabled>{t("Waiting for sign-in")}</button>
+    : keyEntry ? <span />
+    : customActions ?? <button className="ct-runtime-sign-in__primary" type="button" disabled={busy || !start}
+      onClick={() => { if (start) void operate(start); }}>{t("Sign in")}</button>;
 
   if (runtimeSignedIn(state)) return null;
-
-  const card = <section role="group" aria-label={t("Sign in to {provider}", { provider })} data-variant={variant}
-    className={center
-      ? "pointer-events-auto mx-auto flex w-full max-w-[26rem] flex-col items-center gap-3 rounded-2xl border border-[var(--ct-border)] bg-[color-mix(in_srgb,var(--ct-surface)_70%,transparent)] px-6 py-7 text-center"
-      : dock ? "flex w-full flex-col gap-2.5"
-      : "mx-auto mb-2 flex w-full max-w-4xl flex-col gap-2.5 rounded-xl border border-[var(--ct-border)] bg-[color-mix(in_srgb,var(--ct-surface)_70%,transparent)] px-4 py-3"}>
-    {!dock && <div className={center ? "flex flex-col items-center gap-3" : "flex items-center gap-3"}>
-      <span className={`flex shrink-0 items-center justify-center rounded-xl border border-[var(--ct-border)] bg-[var(--ct-bg)] text-[var(--ct-fg)] ${center ? "h-11 w-11 text-[22px]" : "h-8 w-8 text-[16px]"}`}>
-        <ProviderGlyph iconSvg={iconSvg} />
-      </span>
-      <div className="min-w-0">
-        <h3 className={`m-0 font-semibold text-[var(--ct-fg)] ${center ? "text-[15px]" : "text-[13px]"}`}>{title}</h3>
-        <p className={`m-0 text-[var(--ct-muted-fg)] ${center ? "mt-1 text-[13px]" : "text-[12px]"}`}
-          {...(!pending && state.requiredSecrets?.length ? { role: "status", "aria-label": t("Required credentials") } : {})}>{hint}</p>
-      </div>
-    </div>}
-
-    {pending && login.userCode && <div className={`flex items-center gap-2 ${center ? "justify-center" : ""}`}>
-      <output aria-label="Device code" className="select-all rounded-lg border border-[var(--ct-border)] bg-[var(--ct-bg)] px-3 py-1.5 font-mono text-xl font-semibold tracking-[0.18em] text-[var(--ct-fg)]">{login.userCode}</output>
-      <button type="button" className={quiet} aria-label="Copy device code"
-        onClick={() => { void navigator.clipboard.writeText(login.userCode!); setCopied(true); }}>
-        {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}{copied ? t("Copied") : t("Copy")}
-      </button>
-    </div>}
-
-    {keyEntry && !pending && <form aria-label="API key sign-in" className="flex w-full flex-wrap items-center gap-2"
-      onSubmit={event => { event.preventDefault(); const key = apiKey; const methodId = keyMethod; setApiKey(""); setKeyEntry(false); setKeyMethod(undefined);
-        void operate(methodId ? { methodId, apiKey: key } : { method: "apiKey", apiKey: key }); }}>
-      <input type="password" aria-label="API key" autoComplete="off" spellCheck={false} placeholder="Paste your API key" autoFocus
-        value={apiKey} onChange={event => setApiKey(event.target.value)} className={field} />
-      <button className={primary} type="submit" disabled={busy || !apiKey.trim()}>Sign in</button>
-      <button className={quiet} type="button" onClick={() => { setApiKey(""); setKeyEntry(false); setKeyMethod(undefined); }}>Cancel</button>
-    </form>}
-
-    {customActions ?? actions}
-    {linkCopyFailed && <p role="status" className="text-[12px] text-[var(--ct-muted-fg)]">{t("Touch and hold the sign-in link to copy it.")}</p>}
-    {pending && <p className="text-[12px] text-[var(--ct-muted-fg)]">{t("You can leave this screen. The sign-in stays open for 15 minutes.")}
-      {login.expiresAtMs && ` ${t("About {minutes} minutes remaining.", {minutes: Math.max(1, Math.ceil((login.expiresAtMs - Date.now()) / 60000))})}`}</p>}
-    <button type="button" className={quiet} onClick={() => {
-      setCode("");
-      if (!start && !login) {
-        if (methods.includes("apiKey") || state.authentication?.methods.some(entry=>entry.available && entry.input==="apiKey")) setKeyEntry(true);
-        else void operate({action:"replace",ownerConfirmed:true});
-        return;
-      }
-      void operate({...start,action:"replace",ownerConfirmed:true,method:login?.method ?? start?.method ?? "browser",...(login?.choice ? {methodId:login.choice} : {})});
-    }}>{t("Start again")}</button>
-    {pending && replacement && <div role="group" aria-label={t("Replace the open sign-in?")}>
+  const card = <RuntimeSignInCard title={title} description={description} open={Boolean(pending && !failed || keyEntry)}
+    testId="chat-sign-in" mainAction={mainAction}
+    copyAction={pending && !failed ? login.url
+      ? <button type="button" onClick={copyLink}>{linkCopied ? t("Copied") : t("Copy link")}</button> : <span aria-hidden="true" /> : undefined}
+    codeLabel={keyEntry ? t("API key") : login?.userCode ? t("Enter this code on the sign-in page")
+      : codeAvailable ? t("Code from the sign-in page") : t("Sign-in code")}
+    codeRow={codeRow} hint={pending ? t("You can leave this screen, the sign-in stays open.") : undefined}
+    footer={<>
+      {pending && !failed && <button type="button" onClick={restart}>{t("Start again")}</button>}
+      <button type="button" onClick={() => {
+        if (keyEntry) { setApiKey(""); setKeyEntry(false); setKeyMethod(undefined); }
+        else cancel();
+      }}>{t("Cancel")}</button>
+    </>}
+    alternatives={alternatives}
+    question={pending && replacement ? <div role="group" aria-label={t("Replace the open sign-in?")}>
       <p>{t("Replace the open sign-in?")}</p>
-      <button type="button" className={primary} disabled={busy} onClick={() => {
+      <button type="button" className="ct-runtime-sign-in__primary" disabled={busy} onClick={() => {
         const methodId = replacement; setReplacement(null);
-        void operate({action:"replace",methodId,ownerConfirmed:true});
+        void operate({ action: "replace", methodId, ownerConfirmed: true });
       }}>{t("Replace sign-in")}</button>
-      <button type="button" className={quiet} onClick={() => setReplacement(null)}>{t("Keep current sign-in")}</button>
-    </div>}
-    {!pending && onCancel && <button className={quiet} type="button" disabled={busy} onClick={onCancel}>Cancel</button>}
-
-    {pending && !login.userCode && (login.codeInput || state.loginCodeInput) && <form aria-label="Sign-in code" className="flex w-full items-center gap-2"
-      onSubmit={event => {
-        event.preventDefault();
-        if (!code.trim() || busy || codeLocked) return;
-        if (codeEntry.identity !== currentIdentity()) { setCode(""); return; }
-        const value = code;
-        const fieldEl = event.currentTarget.querySelector<HTMLInputElement>('input[aria-label="Sign-in code"]');
-        if (fieldEl) fieldEl.value = "";
-        setCode("");
-        void operate({ action: "code", code: value }, codeEntry.identity);
-      }}>
-      <input type="password" aria-label="Sign-in code" value={code} autoComplete="off" spellCheck={false} disabled={busy || codeLocked}
-        onChange={event => setCode(event.target.value)} placeholder="Paste a code if your browser provides one" className={field} />
-      <button type="submit" className={primary} aria-label="Submit code" disabled={busy || codeLocked || !code.trim()}>{t("Check code")}</button>
-    </form>}
-
-    {/* A plain "Pending" repeats the title and its waiting dot, so it stays for assistive technology only. */}
-    {statusLabel && <output aria-label="Sign-in status" data-login-status={cardStatus} className={cardStatus === "pending" ? "sr-only" : "text-[12px] text-[var(--ct-muted-fg)]"}>
-      {uncertainReason ? t("Still waiting for confirmation. Wait or start again.") : activeCodeStatus === "accepted" || activeCodeStatus === "submitted" ? t("Checking your code. This may take a moment.") : statusLabel}
-    </output>}
-
-    {failure && <p role="status" className="w-full text-left text-[12px] text-[var(--ct-muted-fg)]">{t(failure)}</p>}
-    {!credentialRecovery && <CredentialOwnerRecovery key={login?.loginId} tabId={tabId} providerId={providerId} loginId={login?.loginId} error={login?.error} busy={busy}
-      onRecover={async()=>{if(!await operate({action:"backupCredentials",ownerConfirmed:true})) throw new Error("The saved sign-in could not be backed up. Check the sign-in error and try again.");}} />}
-
-    {!pending && !credentialRecovery && <div className={`flex flex-wrap items-center gap-1 ${center ? "justify-center" : ""}`}>
-      {onCheck && <button className={quiet} type="button" disabled={busy} onClick={state.loginChoices?.length ? () => { void operate({ action: "check" }); } : onCheck}>I already signed in</button>}
-      <button className={quiet} type="button" disabled={helper.launching} onClick={askGeneral}>{helper.launching ? t("Opening…") : t("Ask the General agent")}</button>
-    </div>}
-  </section>;
-  if (!dock) return card;
-  return <RecoveryNotice cause="auth" severity="yellow" testId="chat-sign-in" title={title} detail={hint} details={failure}
-    primary={primaryAction} body={credentialRecovery && !pending && !failure && !busy ? undefined : card}
-    bodyLabel={!credentialRecovery && primaryAction && !pending ? "Other ways" : undefined} bodyOpen={Boolean(pending || failure)} />;
+      <button type="button" onClick={() => setReplacement(null)}>{t("Keep current sign-in")}</button>
+    </div> : null}
+    status={statusLabel && <output className="sr-only" aria-label="Sign-in status" data-login-status={cardStatus}>
+      {uncertainReason ? t("Still waiting for confirmation. Wait or start again.")
+        : checking ? t("Checking your code. This may take a moment.") : statusLabel}
+    </output>} />;
+  return variant === "dock"
+    ? <RecoveryNotice needsAttention cause="auth" severity="yellow" title={title} presentation="card" body={card} />
+    : card;
 }

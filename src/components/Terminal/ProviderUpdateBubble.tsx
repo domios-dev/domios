@@ -117,7 +117,7 @@ export function ProviderUpdateBubble({
   }, [headerOffer, noticeKey, ownerId, providerId, target.peerId, offerMessage, offerName, currentVersion, targetVersion]);
   if (!showHere || !shown || !noticeKey || headerOffer) return null;
   const dismiss = () => dismissProviderUpdateNotice(noticeKey);
-  if (shown.state === "failed") return <RecoveryNotice cause={`update:${targetKey}`} severity="grey" testId="provider-update-failed"
+  if (shown.state === "failed") return <RecoveryNotice needsAttention cause={`update:${targetKey}`} severity="grey" testId="provider-update-failed"
     title={t("The CLI update failed")} detail={shown.message}
     primary={shown.canUpdate ? { label: t("Try again"), run: () => void update() } : undefined} onDismiss={dismiss} />;
   return <ChatStatusContent attention={Boolean(shown.warning)}><ProviderUpdateNotice model={shown} onUpdate={() => void update()} onDismiss={dismiss} /></ChatStatusContent>;

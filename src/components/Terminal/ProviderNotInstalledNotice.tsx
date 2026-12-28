@@ -169,7 +169,7 @@ export function ProviderNotInstalledNotice({
     const retry: RecoveryAction | undefined = onRetry || prerequisites.length > 0 || (manualCheck && manualCheck !== "installed")
       ? { label: t("Try again"), loading: retrying, disabled: busy, testId: "provider-retry-action", run: () => { void handleRetry(); } }
       : undefined;
-    return <RecoveryNotice cause="runtime" severity="red" rank={4} testId="provider-not-installed-notice" busy={busy}
+    return <RecoveryNotice needsAttention={!busy} cause="runtime" severity="red" rank={4} testId="provider-not-installed-notice" busy={busy}
       title={installing ? t("Installing {provider}…", { provider: info.displayName }) : title} detail={sentence}
       details={[installCommand, installError, rawReason].filter(Boolean).join("\n\n")}
       primary={install ?? retry} secondary={install ? retry : undefined}

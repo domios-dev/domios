@@ -1,4 +1,24 @@
-import type { ReactNode } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { useChatStatusScope } from "./ChatStatusScope";
+
+function useSignInContents(content: HTMLDivElement) {
+  const host = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    host.current?.append(content);
+    return () => content.remove();
+  }, [content]);
+  return host;
+}
+
+function SignInContents({ content }: { content: HTMLDivElement }) {
+  return <div ref={useSignInContents(content)} />;
+}
+
+export function useComposerSignInOverlay(): ReactNode {
+  const scope = useChatStatusScope();
+  const active = Boolean(scope && [...scope.entries.values()].some(entry => entry.signIn));
+  return active && scope?.signInContent ? <SignInContents content={scope.signInContent} /> : null;
+}
 
 export function ComposerSignInSurface({ children, overlay }: { children: ReactNode; overlay?: ReactNode }) {
   const covered = Boolean(overlay);

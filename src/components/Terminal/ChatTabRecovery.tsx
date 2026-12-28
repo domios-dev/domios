@@ -59,13 +59,13 @@ export const ChatTabRecovery = memo(function ChatTabRecovery({ tabId, tab, isAct
     {composerError?.access ? <AccountAccessNotice
       key={`${composerError.access.key}\0${composerError.access.startedAt}`}
       tabId={tabId} isActive={isActive} providerName={providerName} issue={composerError.access} target={accountRecovery} dismiss={onDismissError} />
-      : composerError && <RecoveryNotice key={`${tabId}\0${composerError.raw}`}
+      : composerError && <RecoveryNotice needsAttention key={`${tabId}\0${composerError.raw}`}
         cause="composer" severity="grey" testId="chat-composer-error"
         title={composerError.title} detail={composerError.detail} details={composerError.raw}
         bodyLabel={composerRaw ? "Details" : undefined}
         body={composerRaw ? <ComposerErrorDetails raw={composerRaw} /> : undefined}
         onDismiss={() => onDismissError()} />}
-    {heldElsewhere > 0 && <RecoveryNotice cause="held" severity="yellow" testId="chat-unowned-held"
+    {heldElsewhere > 0 && <RecoveryNotice needsAttention cause="held" severity="yellow" testId="chat-unowned-held"
       title={tp("{count} message from another window held for this agent", "{count} messages from another window held for this agent", heldElsewhere)} />}
   </>;
 });
@@ -164,15 +164,15 @@ function AccountAccessNotice({ tabId, isActive, providerName, issue, target, dis
     variant="dock" credentialRecovery hint={t("Sign in here or in your terminal. This tab continues when you're back, and your message is still here.")}
     state={{ ...target.state, state: "loginPending", auth: "signedOut", authAuthority: undefined,
       login: login?.status === "completed" && login.loginId === previousLogin.current ? undefined : login }} />;
-  if (phase === "temporary") return checking ? <RecoveryNotice cause="composer" severity="grey"
+  if (phase === "temporary") return checking ? <RecoveryNotice needsAttention={false} cause="composer" severity="grey"
     title={t("Checking your account")} detail={t("Your message is still here.")} busy primary={{ label: t("Cancel"), run: finish }} /> : null;
-  if (phase === "waiting") return <RecoveryNotice cause="composer" severity="grey" title={t("Couldn't check your account")}
+  if (phase === "waiting") return <RecoveryNotice needsAttention={false} cause="composer" severity="grey" title={t("Couldn't check your account")}
     detail={t("Domios keeps trying. Your message is still here; check the internet connection.")}
     primary={{ label: t("Try again"), run: () => { setStartedAt(performance.now()); setChecking(true); setPhase("temporary"); } }} onDismiss={finish} />;
   const availableProviderName = providerName.split(" · ")[0].trim() || t("The agent");
-  if (phase === "ready") return <RecoveryNotice cause="composer" severity="grey" title={t("{provider} is available again", { provider: availableProviderName })}
+  if (phase === "ready") return <RecoveryNotice needsAttention={false} cause="composer" severity="grey" title={t("{provider} is available again", { provider: availableProviderName })}
     detail={t("Press Enter to send your message.")} onDismiss={finish} />;
-  return <RecoveryNotice cause="composer" severity="grey" title={t("This account can't be used here")}
+  return <RecoveryNotice needsAttention cause="composer" severity="grey" title={t("This account can't be used here")}
     detail={t("Your message is still here. Choose another account, then send it again.")}
     primary={{ label: t("Account settings"), run: () => window.dispatchEvent(new CustomEvent("codeterm:open-panel", {
       detail: { panel: `settings:accounts:${target.providerId}` },
@@ -200,6 +200,6 @@ function ComposerErrorDetails({ raw }: { raw: string }) {
 function StripFailureRecovery({ tabId, label }: { tabId: string; label: string }) {
   const restart = useRestartTab(tabId);
   const fresh = useStartNewSession(tabId);
-  return <RecoveryNotice cause="runtime" severity="red" testId="agent-restart-recovery"
+  return <RecoveryNotice needsAttention cause="runtime" severity="red" testId="agent-restart-recovery"
     {...restartRecovery("Restart", { title: label, detail: t("Your conversation is saved.") }, restart, fresh)} />;
 }
