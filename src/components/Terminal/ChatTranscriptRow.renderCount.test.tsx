@@ -18,6 +18,7 @@ import { MemoryChatSendRepository } from "./chatSendRepository.testSupport";
 import { __setInvokeForTest } from "../../lib/bridge";
 import * as audio from "./voice/audio";
 import * as attachmentHandoff from "./meshAttachmentHandoff";
+import { deliveryMarker, openDeliveryActions } from "./chatStatus.testSupport";
 
 vi.mock("@codeterm/chat-ui", async (original) => {
   const actual = await original<typeof import("@codeterm/chat-ui")>();
@@ -154,11 +155,12 @@ it("offers Retry for a sendable refusal but never for an empty attachment-only d
     deliverySend={deliverySend} deliveryView="failed" />;
   try {
     await act(async () => root.render(render(send)));
-    expect(Array.from(host.querySelectorAll("button")).some(button => button.textContent === "Retry")).toBe(false);
+    await openDeliveryActions(host);
+    expect(Array.from(document.querySelectorAll('[role="menu"][aria-label="Message actions"] button')).some(button => button.textContent === "Retry")).toBe(false);
     addChatSend("empty-retry", send); setChatSendDraft("empty-retry", send.id, draft); failChatSendRequest("empty-retry", send.id);
     expect(beginChatSendRetry("empty-retry", send.id)).toBeUndefined();
     await act(async () => root.render(render({ ...send, draft: { ...draft, text: "sendable" } })));
-    await act(async () => host.querySelector<HTMLButtonElement>(".ct-msg-dot__button")!.click());
+    await openDeliveryActions(host);
     const retry = Array.from(document.querySelectorAll("button")).find(button => button.textContent === "Retry");
     expect(retry).toBeDefined();
     await act(async () => retry!.click());
@@ -182,7 +184,8 @@ it("a failed routed send offers no Retry and tells the owner how to resend it", 
     await act(async () => root.render(<ChatTranscriptRow entry={row} reports={[]} asks={[]} ariaLabel="Routed send" selected={false}
       joinNext={false} selecting={false} cursor={false} streaming={false} latestFailedToolCall={false} forkable={false} revertible={false}
       context={{ ...context, retrySend }} deliverySend={send} deliveryView="failed" />));
-    expect(Array.from(host.querySelectorAll("button")).some(button => button.textContent === "Retry")).toBe(false);
+    await openDeliveryActions(host);
+    expect(Array.from(document.querySelectorAll('[role="menu"][aria-label="Message actions"] button')).some(button => button.textContent === "Retry")).toBe(false);
     expect(host.querySelector('[role="status"]')?.textContent).toContain("domios send");
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
@@ -209,7 +212,7 @@ it("shows a refusal with an explicit Retry and removes it when delivery wins", a
     expect(deliveryState(send)).toBe("failed");
     expect(host.querySelector('[role="status"]')).not.toBeNull();
     expect(retrySend).not.toHaveBeenCalled();
-    await act(async () => host.querySelector<HTMLButtonElement>('[role="status"] button')!.click());
+    await openDeliveryActions(host);
     const retry = Array.from(document.querySelectorAll("button")).find(button => button.textContent === "Retry");
     expect(retry).toBeDefined();
     await act(async () => retry!.click());
@@ -223,9 +226,12 @@ it("shows a refusal with an explicit Retry and removes it when delivery wins", a
     expect(readChatSends("busy-retry")).toHaveLength(1);
     expect(beginChatSendRetry("busy-retry", send.id)).toBeUndefined();
     await act(async () => root.render(render("uncertain", { ...send, status: { ...send.status!, state: "submit_unconfirmed", error: null } })));
-    expect(host.textContent).not.toContain("Retry");
+    await openDeliveryActions(host);
+    expect(Array.from(document.querySelectorAll('[role="menu"][aria-label="Message actions"] button')).some(button => button.textContent === "Retry")).toBe(false);
+    expect(deliveryMarker(host)?.getAttribute("aria-label")).toContain("Delivery unconfirmed");
     await act(async () => root.render(render("delivered", { ...send, status: { ...send.status!, state: "delivered", error: null } })));
-    expect(host.querySelector('[role="status"]')).toBeNull();
+    expect(deliveryMarker(host)?.getAttribute("aria-label")).toBe("Message actions");
+    expect(host.querySelector('[role="status"]')?.textContent).toBe("");
   } finally { await act(async () => root.unmount()); host.remove(); removeChatSend("busy-retry", send.id); }
 });
 
