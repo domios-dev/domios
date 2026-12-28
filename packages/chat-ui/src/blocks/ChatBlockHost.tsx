@@ -130,6 +130,7 @@ export type MessageMenuKind = "reply" | "open" | "copy" | "copy-markdown" | "ask
 export interface ChatCardMenuSpec {
   label: string;
   items: readonly ChatCardMenuItem[];
+  messageItems?: () => readonly ChatCardMenuItem[];
   marker?: import("../MessageMarker").MessageMarkerState;
 }
 

@@ -63,12 +63,13 @@ export function ChoiceBlock({ options, source, variant }: { options: string[]; s
     }
   };
 
+  const marker = { state: error ? "failed" as const : open ? "question" as const : undefined, label: error ?? (open ? t("Needs your answer") : summaryFor(outcome)), content: error ?? summaryFor(outcome) };
   const picked = outcome.kind === "chosen" || outcome.kind === "sending" ? outcome.label : null;
   if (variant === "first-run" && (options.length === 2 || options.length === 4)) {
     const tiles = options.length === 4;
     return (
       <section data-chat-block="choice" aria-label="Choose a reply" className="ct-first-run-choice" style={{ position: "relative", boxShadow: error || open ? `inset 0 0 0 1px color-mix(in srgb, var(${error ? "--ct-red" : "--ct-accent"}) 55%, transparent)` : undefined }}>
-        {!reportError && <span style={{ position: "absolute", right: 0, top: 0 }}><ChatCardMenu fallback label={t("Message actions")} marker={error ? { state: "failed", label: error } : open ? { state: "question", label: t("Needs your answer") } : undefined} items={[]} /></span>}
+        {!reportError && <span style={{ position: "absolute", right: 0, top: 0 }}><ChatCardMenu fallback label={t("Message actions")} marker={marker} items={[]} /></span>}
         <div role="group" aria-label="Answers" className={tiles ? "ct-first-run-choice-grid" : "ct-first-run-choice-actions"}>
           {options.map((label, index) => {
             const Icon = FIRST_RUN_ICONS[index];
@@ -101,7 +102,7 @@ export function ChoiceBlock({ options, source, variant }: { options: string[]; s
     <ChatBlockFrame
       name="choice"
       attention={error ? "failed" : open ? "question" : undefined}
-      marker={!reportError ? error ? { state: "failed", label: error } : open ? { state: "question", label: t("Needs your answer") } : undefined : undefined}
+      marker={!reportError ? marker : undefined}
       source={source}
       title={t("Choose a reply")}
       askTitle="Choose a reply"

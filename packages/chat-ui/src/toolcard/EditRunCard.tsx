@@ -114,10 +114,10 @@ export function EditRunCard({ event, expanded, onToggle }: { event: ToolEvent; e
           <Glyph aria-hidden size={16} style={{ color: visual.color }} />
           <span data-testid="chat-edit-run-title" className="ct-tool-heading__name">{title}</span>
         </button>
-        <span className="ct-tool-heading__fact"><Counts additions={additions} deletions={deletions} /></span>
-        <ToolHeadingCount label={tp("{count} file change", "{count} file changes", distinctFileCount)}>{distinctFileCount}</ToolHeadingCount>
+        <span className="ct-tool-heading__fact">{files.length > 0 && <Counts additions={additions} deletions={deletions} />}</span>
+        <ToolHeadingCount label={files.length ? tp("{count} file change", "{count} file changes", distinctFileCount) : undefined}>{files.length ? distinctFileCount : null}</ToolHeadingCount>
         <span className="ct-tool-heading__menu"><ChatCardMenu joinRow fallback label={t("Actions for {title}", { title: fullTitle })}
-          marker={toolMessageMarker(event, <><div>{tp("{count} file change", "{count} file changes", distinctFileCount)}</div><Counts additions={additions} deletions={deletions} /></>)}
+          marker={toolMessageMarker(event, <>{files.length > 0 && <div>{tp("{count} file change", "{count} file changes", distinctFileCount)}</div>}{files.length > 0 && <Counts additions={additions} deletions={deletions} />}</>)}
           items={[...(files.length ? [copyPaths] : []), ...(raw.item ? [raw.item] : [])]} /></span>
       </div>
       {(!summary || expanded) && <ol id={regionId} data-testid="chat-edit-run-files" aria-label={tp("{count} file change", "{count} file changes", files.length)} className="ct-chat-child-list m-0 min-w-0 list-none font-mono text-[11.5px]">

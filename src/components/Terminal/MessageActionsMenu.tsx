@@ -40,11 +40,13 @@ export function messageMenuItems(clip: ClipMessage, actions: MessageMenuActions,
   return items;
 }
 
-function MenuItem({ label, icon, hint, done, onSelect }: {
+function MenuItem({ label, ariaLabel, icon, hint, done, disabled, onSelect }: {
   label: string;
+  ariaLabel?: string;
   icon: ReactNode;
   hint?: ReactNode;
   done?: boolean;
+  disabled?: boolean;
   onSelect: () => void;
 }) {
   return (
@@ -52,7 +54,8 @@ function MenuItem({ label, icon, hint, done, onSelect }: {
       type="button"
       role="menuitem"
       tabIndex={-1}
-      aria-label={label}
+      aria-label={ariaLabel ?? label}
+      disabled={disabled}
       className="ct-menu-row"
       data-done={done || undefined}
       onClick={(event) => { event.stopPropagation(); onSelect(); }}
@@ -73,7 +76,7 @@ export function MessageActionsDot({ metadata, marker, extraItems = [], clip, tou
   whole?: boolean;
   hasParts?: boolean;
   onScopeChange?: (whole: boolean) => void;
-  clip: ClipMessage;
+  clip?: ClipMessage | null;
   side: DotSide;
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -107,7 +110,7 @@ export function MessageActionsDot({ metadata, marker, extraItems = [], clip, tou
   };
   const onHoverLeave = useMessageHoverBridge({ open: open && !touch, anchor: buttonRef, menu: menuRef, isHover: () => openedBy.current === "hover", onClose: hide });
 
-  const items = () => Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>("[role='menuitem'], [role='menuitemradio']") ?? []);
+  const items = () => Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>("[role='menuitem']:not(:disabled), [role='menuitemradio']:not(:disabled)") ?? []);
   const focusMenuItem = (which: "first" | "last") => {
     const list = items();
     list[which === "first" ? 0 : list.length - 1]?.focus({ preventScroll: true });
@@ -136,11 +139,12 @@ export function MessageActionsDot({ metadata, marker, extraItems = [], clip, tou
     return () => { document.removeEventListener("mousedown", onPress); document.removeEventListener("pointerdown", onPress); document.removeEventListener("keydown", onKey); };
   });
 
-  const own = messageMenuItems(clip, actions, { touch });
+  const own = open && clip ? messageMenuItems(clip, actions, { touch }) : [];
   const entries = mergeMessageMenu(own, extraItems);
   // Copying keeps the menu open to say so; anything else closes it first, and a card's action (Open full screen)
   // starts from the refocused dot so focus has somewhere to come back to.
   const choose = (item: ChatCardMenuItem) => {
+    if (item.disabled) return;
     if (item.kind === "copy" || item.kind === "copy-markdown") {
       item.onSelect();
       setCopied(item.kind === "copy" ? "copy" : "markdown");
@@ -187,7 +191,7 @@ export function MessageActionsDot({ metadata, marker, extraItems = [], clip, tou
               <time dateTime={metadata.dateTime} title={metadata.date} className="block truncate">{metadata.time} · {metadata.shortDate}</time>
               {(metadata.sender || metadata.deliveryState) && <div className="truncate">{[metadata.sender, metadata.deliveryState].filter(Boolean).join(" · ")}</div>}
             </div>}
-            {touch && <div className="ct-msg-menu__preview" role="note" aria-label="Action preview">{messageClipboard(clip).plain}</div>}
+            {touch && clip && <div className="ct-msg-menu__preview" role="note" aria-label="Action preview">{messageClipboard(clip).plain}</div>}
             {hasParts && <div className="ct-msg-scope" role="group" aria-label="Action target">
               <button type="button" role="menuitemradio" tabIndex={-1} aria-checked={!whole} onClick={() => { setCopied(null); onScopeChange?.(false); }}>This part</button>
               <button type="button" role="menuitemradio" tabIndex={-1} aria-checked={whole} onClick={() => { setCopied(null); onScopeChange?.(true); }}>Whole message</button>
@@ -198,7 +202,7 @@ export function MessageActionsDot({ metadata, marker, extraItems = [], clip, tou
               const separated = index > 0 && messageMenuGroup(entries[index - 1]) !== messageMenuGroup(item);
               return <Fragment key={`${item.kind ?? "card"}:${item.label}`}>
                 {separated && <div role="separator" className="ct-menu-separator" />}
-                <MenuItem label={label} icon={done ? icon(Check) : item.icon} hint={item.hint} done={done} onSelect={() => choose(item)} />
+                <MenuItem label={label} ariaLabel={item.ariaLabel} disabled={item.disabled} icon={done ? icon(Check) : item.icon} hint={item.hint} done={done} onSelect={() => choose(item)} />
               </Fragment>;
             })}
             {touch && <button type="button" role="menuitem" className="ct-menu-row" onClick={() => hide(true)}>Close actions</button>}

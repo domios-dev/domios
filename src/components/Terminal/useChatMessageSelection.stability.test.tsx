@@ -1,6 +1,10 @@
 import { act, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it } from "vitest";
+import { ChatBlockHostProvider } from "@codeterm/chat-ui";
+import { ChatCardMenu } from "../../../packages/chat-ui/src/ChatCardMenu";
+import { renderChatCardMenu } from "./ChatCardMenu";
+import { ChatMessageRow } from "./ChatMessageRow";
 import type { NormalizedChatMessage, TimelineItem } from "@codeterm/chat-core";
 import type { MessageRowHandlers } from "./ChatMessageRow";
 import { useChatMessageSelection, type SelectableRow } from "./useChatMessageSelection";
@@ -11,6 +15,40 @@ function row(id: string, content: string, timestamp?: string): SelectableRow {
 }
 
 describe("message selection row handlers", () => {
+  it.each([false, true])("keeps a small mounted window lazy with a card owner=%s", async cardOwner => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    let offscreenReads = 0;
+    let actionClipReads = 0;
+    const history = Array.from({ length: 1000 }, (_, index) => {
+      const entry = row(`old-${index}`, "");
+      Object.defineProperty(entry.msg, "content", { get: () => { offscreenReads++; return "Offscreen prose.\n\nSecond part."; } });
+      Object.defineProperty(entry.msg, "timestamp", { get: () => { offscreenReads++; return "2026-04-10T10:00:00.000Z"; } });
+      return entry;
+    });
+    const visible = [row("visible-one", "First part.\n\nSecond part."), row("visible-two", "Another first part.\n\nAnother second part.")];
+    function Window({ chunk }: { chunk: number }) {
+      const surfaceRef = useRef<HTMLDivElement>(null);
+      const selection = useChatMessageSelection({ tabId: "lazy-marker", rows: [...history, ...visible, row("tail", `Chunk ${chunk}`)], agent: "Agent", surfaceRef, streamingMessageId: "tail" });
+      const handlers: MessageRowHandlers = { ...selection.rowHandlers, clipFor: id => { actionClipReads++; return selection.rowHandlers.clipFor(id); } };
+      return <ChatBlockHostProvider value={{ renderMenu: renderChatCardMenu }}><div ref={surfaceRef}>{visible.map(({ msg }) => <ChatMessageRow
+        key={msg.id} msg={msg} selected={false} joinNext={false} selecting={false} cursor={false} handlers={handlers}>
+        {cardOwner ? <ChatCardMenu joinRow fallback label="Visible card actions" items={[{ label: "Details", onSelect() {} }]} /> : <p>{msg.content}</p>}
+      </ChatMessageRow>)}</div></ChatBlockHostProvider>;
+    }
+    const host = document.createElement("div"); document.body.append(host);
+    const root = createRoot(host);
+    try {
+      for (let chunk = 0; chunk < 5; chunk++) await act(async () => root.render(<Window chunk={chunk} />));
+      expect(actionClipReads).toBe(0);
+      expect(offscreenReads).toBe(0);
+      const trigger = host.querySelector<HTMLButtonElement>(cardOwner ? "[data-message-menu-trigger]" : ".ct-msg-dot__button")!;
+      await act(async () => trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", code: "ArrowDown", bubbles: true, cancelable: true })));
+      expect(actionClipReads).toBeGreaterThan(0);
+      expect(offscreenReads).toBe(0);
+      expect(document.querySelector('[role="menuitem"][aria-label="Reply"]') ?? [...document.querySelectorAll('[role="menuitem"]')].find(item => item.textContent === "Reply")).toBeTruthy();
+    } finally { await act(async () => root.unmount()); host.remove(); }
+  });
+
   it("keep their identity while streamed rows change and still read the latest parts", async () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     const seen: MessageRowHandlers[] = [];

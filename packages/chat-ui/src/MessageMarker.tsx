@@ -1,4 +1,4 @@
-import { createContext, type ReactNode } from "react";
+import { createContext, useContext, useLayoutEffect, type ReactNode } from "react";
 import "./messageMarker.css";
 
 export interface MessageMarkerState {
@@ -9,6 +9,13 @@ export interface MessageMarkerState {
 
 const PRIORITY = { waiting: 0, uncertain: 1, question: 2, failed: 3 };
 export const MessageMarkerErrorContext = createContext<((error: string | null) => void) | null>(null);
+export const MessageMarkerFactsContext = createContext<((marker: MessageMarkerState | undefined) => void) | null>(null);
+
+export function useMessageMarkerFacts(marker: MessageMarkerState | undefined) {
+  const publish = useContext(MessageMarkerFactsContext);
+  useLayoutEffect(() => { publish?.(marker); }, [publish, marker]);
+  useLayoutEffect(() => () => publish?.(undefined), [publish]);
+}
 
 export function mergeMessageMarkers(first?: MessageMarkerState, second?: MessageMarkerState): MessageMarkerState | undefined {
   if (!first) return second;

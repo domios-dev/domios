@@ -147,9 +147,9 @@ async function run() {
 
   const cards = Array.from(host.querySelectorAll<HTMLElement>('[data-testid="chat-tool-call"], [data-testid="chat-sent-to-card"]'));
   const send = host.querySelector<HTMLElement>('[data-testid="chat-sent-to-card"]');
-  const list = cards.find((card) => card.textContent?.includes("tab list"));
+  const list = host.querySelector<HTMLElement>('[data-tool-id="collapsed-tab-list"]');
   const read = cards.find((card) => card.textContent?.includes("Read") && card.textContent.includes("coordination.ts"));
-  const completedCommandCard = cards.find((card) => card.textContent?.includes("git status --short"));
+  const completedCommandCard = host.querySelector<HTMLElement>('[data-tool-id="collapsed-command"]');
   const edit = cards.find((card) => card.querySelector('[data-testid="toolcard-edit-summary"]'));
   const sendToggle = send?.querySelector<HTMLElement>('summary[aria-expanded="false"]');
   assert(sendToggle, "outbound agent correspondence arrives collapsed");
@@ -159,10 +159,10 @@ async function run() {
   assert(send?.textContent?.includes("Please review the change"), "short outbound message body is visible in the Sent-to card");
   assert(!send?.querySelector('[data-testid="chat-sent-expand"]'), "short outbound message body needs no expand control");
   assert(!send?.querySelector('[data-testid="raw-command-disclosure"]')?.hasAttribute("open"), "outbound raw command starts collapsed in technical details");
-  assert(list?.querySelector('[aria-label="Show full command"]'), "ordinary operational command should start collapsed");
+  assert(list?.querySelector('button[aria-expanded="false"]') && list.querySelector('[role="region"][hidden]'), "ordinary operational command should start collapsed with its body hidden");
   assert(read?.querySelector('[aria-label="Expand tool details"]'), "completed read-only inspection should start collapsed");
   assert(!read?.textContent?.includes("private inspection output"), "collapsed read-only inspection should hide output");
-  assert(completedCommandCard?.querySelector('[aria-label="Show full command"]'), "completed shell command should start collapsed");
+  assert(completedCommandCard?.querySelector('button[aria-expanded="false"]') && completedCommandCard.querySelector('[role="region"][hidden]'), "completed shell command should start collapsed with its body hidden");
   const editToggle = edit?.querySelector<HTMLButtonElement>('button[aria-expanded]');
   assert(editToggle?.getAttribute("aria-expanded") === "false", "historical code edit starts collapsed");
   await act(async () => editToggle.click());

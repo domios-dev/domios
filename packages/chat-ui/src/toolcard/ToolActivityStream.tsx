@@ -135,7 +135,7 @@ export function ToolActivityStream({ event, expanded, onToggle, renderAction }: 
         <ToolHeadingTime event={event} />
         <ToolHeadingCount label={countLabel}>{count}</ToolHeadingCount>
         <span className="ct-tool-heading__menu"><ChatCardMenu joinRow fallback label={t("Actions for {title}", { title: headSummary })}
-          marker={toolMessageMarker(event, <><div>{countLabel}</div>{running > 0 && <span data-testid="chat-tool-stream-running">{t("{count} running", { count: running })}</span>}</>)}
+          marker={toolMessageMarker(event, <><div>{countLabel}</div>{running > 0 && <span data-testid="chat-tool-stream-running">{t("{count} running", { count: running })}</span>}</>, false)}
           items={readerItems} /></span>
       </div>
       {miniView && !fullscreen && (

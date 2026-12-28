@@ -11,7 +11,8 @@ import { createMuxStateStore } from "../../store/multiplexer/selectorStore";
 import type { ExtendedState } from "../../store/multiplexer/tree";
 import { ChatComposer } from "./ChatComposer";
 import { ChatDeliveryState } from "./ChatDeliveryState";
-import { DroppedUploadNotice } from "./DroppedUploadNotice";
+import { DroppedUploadNotice, recordDroppedUploads } from "./DroppedUploadNotice";
+import * as attachmentDraft from "./meshAttachmentHandoff";
 import { capsuleSpans, capsuleToken } from "./composerCapsules";
 import { PeerTabRelayError } from "../../lib/remoteChatState";
 import { resetRemoteChatStatus } from "../../lib/remoteChatStatus";
@@ -33,6 +34,51 @@ beforeEach(() => {
 });
 afterEach(() => { __setInvokeForTest(null); __setListenForTest(null); });
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+it("keeps an omitted upload claim across popover unmount and a second surface", async () => {
+  const tabId = "omitted-popover-claim";
+  let releaseUpload!: (path: string) => void;
+  const unresolvedUpload = new Promise<string>(resolve => { releaseUpload = resolve; });
+  const store = vi.fn(() => unresolvedUpload);
+  uploads.store = store;
+  const prepare = vi.spyOn(attachmentDraft, "composeAttachmentDraft").mockResolvedValue({ composed: "recovered attachment", transcribeFailed: false });
+  let sent!: () => void;
+  const delivered = new Promise<void>(resolve => { sent = resolve; });
+  const requests: string[] = [];
+  __setInvokeForTest(async <T,>(command: string, args?: Record<string, unknown>): Promise<T> => {
+    if (command === "chat_send_text") {
+      requests.push(String(args?.text)); sent();
+      return { tab_id: tabId, send_id: "recovered", correlationId: args?.clientToken, state: "delivered", ledger_id: "ledger", sequence: 1, retained_from: 0 } as T;
+    }
+    return [] as T;
+  });
+  addChatSend(tabId, { id: "source", correlationId: "source", content: "original text", sentAtMs: 1 });
+  recordDroppedUploads(tabId, "source", [{ id: 1, name: "recovered.png", blob: new Blob(["image"], { type: "image/png" }), state: "failed", failure: { message: "interrupted", retryable: true } }]);
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  const notice = <DroppedUploadNotice tabId={tabId} id="source" names={["recovered.png"]} />;
+  try {
+    await act(async () => root.render(<>{notice}<DroppedUploadNotice tabId={tabId} id="source" names={["recovered.png"]} /></>));
+    const retries = [...host.querySelectorAll<HTMLButtonElement>('button[aria-label="Retry omitted attachments"]')];
+    expect(retries).toHaveLength(2);
+    await act(async () => { retries[0].click(); retries[1].click(); });
+    expect(store).toHaveBeenCalledTimes(1);
+    await act(async () => root.render(null));
+    await act(async () => root.render(notice));
+    const reopened = host.querySelector<HTMLButtonElement>('button[aria-label="Retry omitted attachments"]')!;
+    expect(reopened.disabled).toBe(true);
+    await act(async () => reopened.click());
+    expect(store).toHaveBeenCalledTimes(1);
+    expect(requests).toEqual([]);
+    await act(async () => { releaseUpload("/recovered.png"); await delivered; });
+    expect(requests).toEqual(["recovered attachment"]);
+    expect(prepare).toHaveBeenCalledTimes(1);
+    expect(readChatSends(tabId)).toHaveLength(2);
+  } finally {
+    releaseUpload("/recovered.png");
+    await act(async () => root.unmount()); host.remove(); prepare.mockRestore();
+  }
+});
 
 async function mount(tabId: string, requestFailure?: "admission" | "network" | "preflight", sendGate?: Promise<void>) {
   const sent: string[] = [];

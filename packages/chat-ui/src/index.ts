@@ -210,7 +210,7 @@ export { Button, type ButtonProps, type ButtonSize, type ButtonVariant } from ".
 export { DsRenderContext, type DsRenderScope } from "./blocks/DsRenderContext";
 export { CompactToolRowsProvider, useCompactCard } from "./useCompactToolRow";
 export { createRowMenuOwner, mergeMessageMenu, messageMenuGroup, MessageMenuBridgeProvider, type MessageMenuBridge } from "./messageMenu";
-export { MessageMarkerErrorContext, MessageMarkerGlyph, MessageMarkerReason, mergeMessageMarkers, type MessageMarkerState } from "./MessageMarker";
+export { MessageMarkerErrorContext, MessageMarkerFactsContext, MessageMarkerGlyph, MessageMarkerReason, mergeMessageMarkers, type MessageMarkerState } from "./MessageMarker";
 export { useCommunicationNeedsAnswer } from "./codeterm/useCommunicationNeedsAnswer";
 export { ChatBlockActivityProvider } from "./blocks/liveBinding";
 export {
