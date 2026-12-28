@@ -1,6 +1,6 @@
 import { attachmentPathName as fileName, t } from "@codeterm/chat-core";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Box, Columns2, FileText, Film, FolderOpen, Link2, Maximize2, RefreshCw, Table2 } from "lucide-react";
+import { Box, Columns2, FileText, Film, FolderOpen, Link2, RefreshCw, Table2 } from "lucide-react";
 import { ChatCardMenu, copyPlainText } from "./ChatCardMenu";
 import { LocalImageGallery } from "./LocalImageGallery";
 import { CanvasFileBlock } from "./blocks/CanvasFileBlock";
@@ -27,7 +27,8 @@ import { useLocalArtifactTabId } from "./LocalArtifactScope";
 import { localArtifactMemory, localArtifactMemoryKey } from "./localArtifactMemory";
 import { CodeBlock } from "./CodeBlock";
 import { knownLanguageFromPath } from "./codeLanguage";
-import { DOCUMENT_PREVIEW_HEIGHT } from "./media/mediaSizeModel";
+import { PreviewHeader } from "./PreviewHeader";
+import { usePreviewFrame } from "./usePreviewFrame";
 import "./previewFrames.css";
 
 import type { LocalArtifactDirective } from "@codeterm/chat-core";
@@ -160,10 +161,10 @@ export function LocalArtifactBlock({
     );
   }
   if (directive.kind === "page" && !/\.(md|markdown)$/i.test(directive.path)) {
-    return <HtmlPreviewBlock filePath={directive.path} bare={bare} renderError={renderError} fullscreenRequest={fullscreenRequest} onOpen={onOpen} />;
+    return <HtmlPreviewBlock key={`${tabId ?? ""}\0${directive.path}`} filePath={directive.path} bare={bare} renderError={renderError} fullscreenRequest={fullscreenRequest} onOpen={onOpen} />;
   }
   return (
-    <LoadedLocalArtifact directive={directive.kind === "page" ? { ...directive, kind: "document" } : directive} renderMarkdown={renderMarkdown} renderText={renderText} renderError={renderError} fullscreenRequest={fullscreenRequest} bare={bare} onLoaded={onLoaded} onOpen={onOpen} />
+    <LoadedLocalArtifact key={`${tabId ?? ""}\0${directive.kind}\0${directive.path}`} directive={directive.kind === "page" ? { ...directive, kind: "document" } : directive} renderMarkdown={renderMarkdown} renderText={renderText} renderError={renderError} fullscreenRequest={fullscreenRequest} bare={bare} onLoaded={onLoaded} onOpen={onOpen} />
   );
 }
 
@@ -187,7 +188,9 @@ function LoadedLocalArtifact({
   const [fullscreen, setFullscreen] = useState(false);
   const fullscreenRef = useRef<HTMLDivElement>(null);
   const close = useCallback(() => setFullscreen(false), []);
-  const sectionRef = useRef<HTMLElement>(null);
+  const expanded = fullscreen || Boolean(outerFullscreen) || bare;
+  const frame = usePreviewFrame({ identity: `${tabId ?? ""}\0${directive.kind}\0${directive.path}\0${bare}`,
+    complete: state.status === "ready", expanded });
   useEffect(() => { if (fullscreenRequest) setFullscreen(true); }, [fullscreenRequest]);
   const generation = useRef(0);
   const reading = useRef<AbortController | null>(null);
@@ -247,7 +250,7 @@ function LoadedLocalArtifact({
     </>}
     {state.status === "ready" && (
       parsedTable
-        ? <TableDocumentView table={parsedTable} rawText={state.file.data} bare={bare} renderRaw={(raw) => <DocumentText path={directive.path} text={raw} />} />
+        ? <TableDocumentView table={parsedTable} rawText={state.file.data} bare={bare} compact={!bare} renderRaw={(raw) => <DocumentText path={directive.path} text={raw} />} />
         : state.file.media_type === "text/markdown"
           ? renderMarkdown(state.file.data)
           : renderText
@@ -278,32 +281,26 @@ function LoadedLocalArtifact({
     },
   ];
   return (
-    <section ref={sectionRef}
+    <section ref={frame.frameRef}
       data-testid={`chat-ds-${directive.kind}`}
-      className={`ct-preview-card${bare ? "" : " ct-doc-card my-2 overflow-hidden rounded-lg border"}`}
-      style={bare ? undefined : { borderColor: "var(--ct-border)", background: "var(--ct-surface)" }}
+      className={`ct-preview-card${bare || outerFullscreen ? "" : " ct-preview-frame ct-doc-card my-2"}`}
+      style={bare || outerFullscreen ? { height: "auto" } : undefined}
       aria-label={t("{kind} preview: {name}", { kind: directive.kind, name })}
     >
-      {!bare && <div
-        className="flex items-center gap-2 border-b px-2.5 py-1.5 text-[11px]"
-        style={{ borderColor: "var(--ct-border)", color: "var(--ct-muted-fg)" }}
-      >
-        {icon}
-        <span className="min-w-0 truncate font-medium" style={{ color: "var(--ct-fg)" }} title={name}>{name}</span>
-        <span className="min-w-0 flex-1 truncate opacity-60" title={directive.path}>{directive.path}</span>
-        <button type="button" className="ct-media-icon-btn" hidden={Boolean(outerFullscreen)} style={{ display: outerFullscreen ? "none" : undefined }} onClick={() => { setFullscreen(true); onOpen?.(); }} aria-label={t("Fullscreen {label}", { label: name })} title="Fullscreen"><Maximize2 size={13} aria-hidden /></button>
-        <ChatCardMenu label={t("Actions for {name}", { name })} items={docMenuItems} fallback />
-      </div>}
-      <FullscreenOverlay panelRef={fullscreenRef} open={fullscreen} label={t("Fullscreen {label}", { label: name })} onClose={close} returnFocusRef={sectionRef}
+      {!bare && !outerFullscreen && <PreviewHeader icon={icon} name={name} path={directive.path}
+        onOpen={() => { setFullscreen(true); onOpen?.(); }} openLabel={t("Fullscreen {label}", { label: name })} />}
+      <FullscreenOverlay panelRef={fullscreenRef} open={fullscreen} label={t("Fullscreen {label}", { label: name })} onClose={close} returnFocusRef={frame.frameRef}
         header={fullscreen && <header className="ct-doc-card flex items-center gap-2 px-2 py-1 text-sm">
           <span className="shrink-0 opacity-75">{icon}</span>
           <span className="min-w-0 flex-1 truncate font-medium" title={directive.path}>{name}</span>
+          <span className="min-w-0 flex-1 truncate text-xs" title={directive.path}>{directive.path}</span>
           <ChatCardMenu label={t("Actions for {name}", { name })} items={docMenuItems} fallback />
         </header>}>
-        <div className={fullscreen ? "flex min-h-0 flex-1 flex-col overflow-auto p-4 text-sm" : `ct-preview-viewport text-sm${bare || Boolean(parsedTable) ? "" : " px-3 py-2"}`}
+        <div ref={frame.bodyRef} className={expanded ? `flex min-h-0 flex-1 flex-col overflow-auto text-sm${bare ? "" : " p-4"}` : "ct-preview-viewport ct-preview-body text-sm"}
           role="region" aria-label={name} tabIndex={0}
-          style={fullscreen ? undefined : { height: DOCUMENT_PREVIEW_HEIGHT }}>
-          {content}
+        >
+          <div ref={frame.contentRef} className="ct-preview-content"
+            style={expanded ? { display: "flex", flexDirection: "column", flex: 1, minHeight: 0 } : undefined}>{content}</div>
         </div>
       </FullscreenOverlay>
     </section>

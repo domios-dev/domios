@@ -52,7 +52,7 @@ const testWindow = setupDom();
 
 const { RichMarkdown } = await import("./MarkdownBody");
 const { sanitizeStyleValue, containsHtmlMarkup, normalizeMultilineHtmlBlocks } = await import("./htmlSanitize");
-const { buildHtmlPreviewDocument, sanitizeLocalHtml } = await import("./HtmlPreviewBlock");
+const { buildHtmlPreviewDocument, htmlPreviewIdentity, sanitizeLocalHtml } = await import("./HtmlPreviewBlock");
 const { configureHtmlFileLoader } = await import("./htmlFileLoader");
 const { configureLocalArtifactLoader } = await import("./localArtifactLoader");
 const { parseLocalArtifactDirective } = await import("./LocalArtifactBlock");
@@ -620,17 +620,49 @@ test("late HTML size reports keep the existing preview viewport and sandbox", as
   const view = await render(<RichMarkdown text={"<ds-html><main>opaque page</main></ds-html>"} />);
   try {
     const frame = view.host.querySelector<HTMLIFrameElement>("iframe")!;
-    const viewport = frame.parentElement!;
-    const reserved = viewport.getAttribute("style");
-    assert(viewport.style.height === "320px", "the destination is reserved from first paint");
+    const viewport = view.host.querySelector<HTMLElement>('[data-testid="chat-html-block"]')!;
+    const reserved = viewport.style.height;
+    assert(reserved === "320px", "the whole page card retains its HTML cap from first paint");
     for (const height of [1, 318.2, 1800, 100000]) {
       const event = new testWindow.Event("message");
-      Object.defineProperties(event, { source: { value: frame.contentWindow }, data: { value: { source: "ct-html-preview", height } } });
+      Object.defineProperties(event, { source: { value: frame.contentWindow }, data: { value: { source: "ct-html-preview", action: "size", token: htmlPreviewIdentity("<main>opaque page</main>"), width: 0, height } } });
       await act(async () => { testWindow.dispatchEvent(event); });
       assert(view.host.querySelector("iframe") === frame, "a size report does not replace the sandbox");
-      assert(viewport.getAttribute("style") === reserved, "size reports do not resize the viewport");
+      assert(viewport.style.height === reserved, "size reports do not resize the shown card");
     }
   } finally { await act(async () => view.root.unmount()); view.host.remove(); }
+});
+
+test("only this sandbox and content token can supply a future HTML first-paint size", async () => {
+  const { HtmlPreviewBlock } = await import("./HtmlPreviewBlock");
+  const { ChatRowUiScopeProvider } = await import("./chatRowUiState");
+  const source = "<p>unique cached HTML frame</p>";
+  const views: Array<{ host: HTMLDivElement; root: Root }> = [];
+  const open = async (row: string) => {
+    const view = await render(<ChatRowUiScopeProvider rowKey={row}><HtmlPreviewBlock text={source} /></ChatRowUiScopeProvider>);
+    views.push(view);
+    return view;
+  };
+  try {
+    const a = await open("html-reservation-A");
+    const iframe = a.host.querySelector<HTMLIFrameElement>("iframe")!;
+    const card = a.host.querySelector<HTMLElement>('[data-testid="chat-html-block"]')!;
+    const send = async (sender: unknown, token: string) => {
+      const event = new testWindow.Event("message");
+      Object.defineProperties(event, { source: { value: sender }, data: { value: { source: "ct-html-preview", action: "size", token, width: 0, height: 40 } } });
+      await act(async () => testWindow.dispatchEvent(event));
+    };
+    await send(null, htmlPreviewIdentity(source));
+    await send(iframe.contentWindow, "other-content-token");
+    const b = await open("html-reservation-B");
+    assert(b.host.querySelector<HTMLElement>('[data-testid="chat-html-block"]')!.style.height === "320px", "unrelated reports do not warm the size cache");
+    await send(iframe.contentWindow, htmlPreviewIdentity(source));
+    assert(card.style.height === "320px", "the measured sandbox keeps its existing reservation");
+    const c = await open("html-reservation-C");
+    assert(c.host.querySelector<HTMLElement>('[data-testid="chat-html-block"]')!.style.height === "80px", "a future row can choose its already known size before paint");
+  } finally {
+    for (const view of views) { await act(async () => view.root.unmount()); view.host.remove(); }
+  }
 });
 
 test("ds-page Code view displays loaded HTML source rather than directive tag", async () => {
@@ -644,10 +676,13 @@ test("ds-page Code view displays loaded HTML source rather than directive tag", 
     const srcdoc = frame?.getAttribute("srcdoc") ?? "";
     assert(srcdoc.includes(".title{color:#fff}") && srcdoc.includes("Explainer"), "ds-page renders preserved CSS and content");
     assert(!srcdoc.includes("fonts.googleapis.com"), "external font import is stripped");
-    const codeButton = Array.from(host.querySelectorAll<HTMLButtonElement>("button")).find((button) => button.textContent?.includes("Code"));
+    const opener = host.querySelector<HTMLButtonElement>('button[aria-label="Fullscreen"]')!;
+    await act(async () => opener.click());
+    const reader = testWindow.document.querySelector('[role="dialog"][aria-label="Fullscreen HTML page"]')!;
+    const codeButton = Array.from(reader.querySelectorAll<HTMLButtonElement>("button")).find((button) => button.textContent?.includes("Code"));
     assert(codeButton, "Code toggle button is rendered");
     await act(async () => { codeButton.dispatchEvent(new testWindow.MouseEvent("click", { bubbles: true })); });
-    assert(host.textContent?.includes("<!doctype html>"), "Code view renders the loaded HTML file source");
+    assert(reader.textContent?.includes("<!doctype html>"), "the reader's Code view renders the loaded HTML file source");
   } finally {
     await act(async () => root.unmount());
     host.remove();

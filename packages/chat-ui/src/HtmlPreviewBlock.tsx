@@ -1,11 +1,14 @@
-import { serializeDsBlock, t, tp } from "@codeterm/chat-core";
+import { attachmentPathName, serializeDsBlock, t, tp } from "@codeterm/chat-core";
 import { useLocalArtifactTabId } from "./LocalArtifactScope";
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Code2, Copy, Check, Eye, Maximize2, RefreshCw } from "lucide-react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Code2, Copy, Check, Eye, RefreshCw } from "lucide-react";
 import { CodeBlock } from "./CodeBlock";
 import { FullscreenOverlay, useFullscreenViewer } from "./FullscreenOverlay";
 import { loadHtmlFile } from "./htmlFileLoader";
-import { DOCUMENT_PREVIEW_HEIGHT } from "./media/mediaSizeModel";
+import { PreviewHeader } from "./PreviewHeader";
+import { usePreviewFrame } from "./usePreviewFrame";
+import { stableContentHash } from "./chatRowUiState";
+import { localArtifactMemory, localArtifactMemoryKey } from "./localArtifactMemory";
 import "./previewFrames.css";
 
 export const HTML_PREVIEW_LENGTH_LIMIT = 200_000;
@@ -32,7 +35,7 @@ function isDesktopHost(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
-function buildPreviewBridge(isDesktop: boolean): string {
+function buildPreviewBridge(isDesktop: boolean, token: string): string {
   return `<script>(function(){
 var isDesktop=${isDesktop ? "true" : "false"};
 var localFileExt=/\\.(?:html?|css|js|mjs|cjs|ts|tsx|jsx|json|md|txt|csv|tsv|xml|yml|yaml|pdf|png|jpe?g|gif|webp|svg|ico|mp3|wav|mp4|webm|mov|zip|gz|tar|wasm|rs|py|go|sh|ps1|exe|dll)$/i;
@@ -47,7 +50,9 @@ window.addEventListener('auxclick',openExternal,false);
 var scanLinks=function(){var all=document.querySelectorAll('a[href]');for(var i=0;i<all.length;i+=1)prepLink(all[i])};
 document.addEventListener('keydown',function(event){if(event.key==='Escape'){event.preventDefault();parent.postMessage({source:'ct-html-preview',action:'close'},'*')}});
 window.addEventListener('message',function(event){var d=event.data;if(event.source===parent&&d&&d.source==='ct-html-preview'&&typeof d.zoom==='number'&&d.zoom>0&&d.zoom<=1){document.documentElement.style.zoom=d.zoom===1?'':String(d.zoom)}});
-window.addEventListener('load',function(){scanLinks()});
+var reportSize=function(){var body=document.body.getBoundingClientRect();var range=document.createRange();range.selectNodeContents(document.body);var bounds=range.getBoundingClientRect();var bottom=parseFloat(getComputedStyle(document.body).paddingBottom)||0;parent.postMessage({source:'ct-html-preview',action:'size',token:${JSON.stringify(token)},width:innerWidth,height:Math.ceil(Math.max(body.height,bounds.bottom-body.top+bottom))},'*')};
+window.addEventListener('load',function(){scanLinks();if(document.fonts&&document.fonts.ready)document.fonts.ready.then(reportSize);else reportSize()});
+window.addEventListener('resize',reportSize);
 document.addEventListener('DOMContentLoaded',function(){scanLinks()});
 scanLinks();
 })();<\/script>`;
@@ -60,6 +65,10 @@ export type HtmlPreviewDocumentAttrs = {
 };
 
 export type SanitizedLocalHtml = HtmlPreviewDocumentAttrs & { html: string; removed: number };
+
+export function htmlPreviewIdentity(source: string, attrs?: HtmlPreviewDocumentAttrs): string {
+  return stableContentHash(`${source}\0${attrs?.htmlClass ?? ""}\0${attrs?.bodyClass ?? ""}\0${attrs?.bodyStyle ?? ""}`);
+}
 
 export function sanitizeLocalHtml(source: string): SanitizedLocalHtml {
   const raw = String(source || "");
@@ -259,11 +268,11 @@ a{color:${theme.accent}}
 ::-webkit-scrollbar-track,::-webkit-scrollbar-corner{background:transparent}
 ::-webkit-scrollbar-button{display:none}
 ::-webkit-scrollbar-thumb{border-radius:99px;background:color-mix(in srgb,${theme.bg} 75%,${theme.fg})}
-</style></head><body${bodyClass}${bodyStyle}>${source}${tailwindRuntime ? inlineScript(tailwindRuntime) : ""}${CODETERM_HTML_RUNTIME}${buildPreviewBridge(isDesktop)}</body></html>`;
+</style></head><body${bodyClass}${bodyStyle}>${source}${tailwindRuntime ? inlineScript(tailwindRuntime) : ""}${CODETERM_HTML_RUNTIME}${buildPreviewBridge(isDesktop, htmlPreviewIdentity(source, attrs))}</body></html>`;
 }
 
-function PreviewFrame({ doc }: { doc: string }) {
-  return <SandboxedHtmlFrame doc={doc} title={t("HTML preview")} testId="chat-html-preview-frame"
+function PreviewFrame({ doc, frameRef }: { doc: string; frameRef: React.RefObject<HTMLIFrameElement | null> }) {
+  return <SandboxedHtmlFrame ref={frameRef} doc={doc} title={t("HTML preview")} testId="chat-html-preview-frame"
     className="block h-full min-h-0 w-full border-0" style={{ background: "var(--ct-bg)" }} />;
 }
 
@@ -289,7 +298,10 @@ export function HtmlPreviewBlock({ text = "", filePath, fullscreenRequest = 0, b
   const outerFullscreen = useFullscreenViewer();
   const tabId = useLocalArtifactTabId();
   const normalizedText = useMemo(() => filePath ? serializeDsBlock({ kind: "page", src: filePath }) : text.replace(/\r/g, ""), [text, filePath]);
-  const [fileSource, setFileSource] = useState<FileSourceState>({ status: "idle", source: "", error: "" });
+  const [fileSource, setFileSource] = useState<FileSourceState>(() => {
+    const cached = filePath ? localArtifactMemory.get(localArtifactMemoryKey(filePath, "page", tabId)) : null;
+    return cached ? { status: "ready", source: cached.data, error: "" } : { status: "idle", source: "", error: "" };
+  });
   const requestGeneration = useRef(0);
   const oversized = !filePath && normalizedText.length > HTML_PREVIEW_LENGTH_LIMIT;
   const [showCode, setShowCode] = useState(oversized);
@@ -298,6 +310,7 @@ export function HtmlPreviewBlock({ text = "", filePath, fullscreenRequest = 0, b
   const [copied, setCopied] = useState(false);
   const blockRef = useRef<HTMLDivElement>(null);
   const fullscreenRef = useRef<HTMLDivElement>(null);
+  const iframeRef = useRef<HTMLIFrameElement>(null);
   const dismissFullscreen = useCallback(() => setIsFullscreen(false), []);
   const theme = useMemo(() => readThemeVars(), []);
   const sanitizedFile = useMemo(
@@ -305,6 +318,29 @@ export function HtmlPreviewBlock({ text = "", filePath, fullscreenRequest = 0, b
     [filePath, fileSource],
   );
   const previewSource = filePath ? (sanitizedFile?.html ?? "") : normalizedText;
+  const token = useMemo(() => htmlPreviewIdentity(previewSource, sanitizedFile ?? undefined), [previewSource, sanitizedFile]);
+  const currentToken = useRef(token);
+  currentToken.current = token;
+  const sourceReady = !filePath || fileSource.status === "ready";
+  const cacheable = useMemo(() => sourceReady && !/<(?:script|img|video|audio|canvas|iframe|object|embed)\b|@keyframes|(?:animation|transition)\s*:/i.test(previewSource), [sourceReady, previewSource]);
+  const frame = usePreviewFrame({ identity: `${tabId ?? ""}\0html\0${filePath ?? token}\0${bare}`, html: true,
+    complete: false, contentKey: token, sourceKey: cacheable ? token : undefined, expanded: isFullscreen || Boolean(outerFullscreen) });
+  const bindFrame = useCallback((node: HTMLDivElement | null) => {
+    blockRef.current = node; frame.frameRef.current = node;
+  }, [frame.frameRef]);
+  useLayoutEffect(() => {
+    const receive = (event: MessageEvent) => {
+      const source = iframeRef.current;
+      const data = event.data;
+      if (!source?.contentWindow || event.source !== source.contentWindow || !data || data.source !== HTML_PREVIEW_MESSAGE_SOURCE
+        || data.action !== "size" || data.token !== currentToken.current || typeof data.height !== "number"
+        || !Number.isFinite(data.height) || data.height <= 0 || typeof data.width !== "number" || !Number.isFinite(data.width) || data.width < 0
+        || (source.clientWidth > 0 && Math.abs(data.width - source.clientWidth) > 1)) return;
+      frame.measuredHeight(data.height);
+    };
+    window.addEventListener("message", receive);
+    return () => window.removeEventListener("message", receive);
+  }, [frame.measuredHeight]);
   const doc = useMemo(
     () => buildHtmlPreviewDocument(previewSource, theme, HTML_TAILWIND_RUNTIME, sanitizedFile ?? undefined),
     [previewSource, theme, sanitizedFile],
@@ -323,14 +359,16 @@ export function HtmlPreviewBlock({ text = "", filePath, fullscreenRequest = 0, b
     reading.current = controller;
     const generation = requestGeneration.current + 1;
     requestGeneration.current = generation;
-    setFileSource({ status: "loading", source: "", error: "" });
+    setFileSource(current => current.status === "ready" ? current : { status: "loading", source: "", error: "" });
     try {
       const source = await loadHtmlFile(filePath, tabId, undefined, controller.signal);
       if (requestGeneration.current === generation) {
-        setFileSource({ status: "ready", source, error: "" });
+        localArtifactMemory.set(localArtifactMemoryKey(filePath, "page", tabId), { data: source, media_type: "text/html" });
+        setFileSource(current => current.status === "ready" && current.source === source ? current : { status: "ready", source, error: "" });
       }
     } catch (error) {
       if (requestGeneration.current === generation) {
+        localArtifactMemory.delete(localArtifactMemoryKey(filePath, "page", tabId));
         setFileSource({ status: "error", source: "", error: error instanceof Error ? error.message : String(error) });
       }
     }
@@ -349,16 +387,16 @@ export function HtmlPreviewBlock({ text = "", filePath, fullscreenRequest = 0, b
   const copySource = useCallback(async (event: React.MouseEvent) => {
     event.stopPropagation();
     try {
-      await navigator.clipboard.writeText(normalizedText);
+      await navigator.clipboard.writeText(sourceText);
       setCopied(true);
     } catch {
       setCopied(false);
     }
-  }, [normalizedText]);
+  }, [sourceText]);
 
   useEffect(() => {
     setCopied(false);
-  }, [normalizedText]);
+  }, [sourceText]);
 
   const openFullscreen = (event?: React.MouseEvent) => {
     event?.stopPropagation();
@@ -366,10 +404,10 @@ export function HtmlPreviewBlock({ text = "", filePath, fullscreenRequest = 0, b
     setIsFullscreen(true);
     onOpen?.();
   };
-  const toolbar = (fullscreen: boolean) => (
+  const toolbar = () => (
     <div className="flex select-none items-center gap-1.5 px-2 py-1.5 text-[11px]" style={{ color: "var(--ct-muted-fg)" }}>
       <span className="font-medium" style={{ color: "var(--ct-fg)" }}>HTML</span>
-      {filePath && <span className="hidden whitespace-nowrap rounded border border-amber-500/40 px-1 text-amber-400 sm:inline">Local file</span>}
+      {filePath && <span className="min-w-0 max-w-[16rem] truncate" title={filePath}>{filePath}</span>}
       <span className="opacity-70">·</span>
       <span className="w-20 shrink-0 truncate tabular-nums opacity-70" title={tp("{count} line", "{count} lines", lineCountValue)}>{tp("{count} line", "{count} lines", lineCountValue)}</span>
       {oversized && <span className="opacity-70">· too large to preview</span>}
@@ -416,18 +454,6 @@ export function HtmlPreviewBlock({ text = "", filePath, fullscreenRequest = 0, b
         {copied ? <Check size={12} /> : <Copy size={12} />}
         <span className="hidden w-16 truncate sm:inline-block">{copied ? t("Copied") : t("Copy")}</span>
       </button>
-      <button
-        type="button"
-        aria-label={t("Fullscreen")}
-        onClick={openFullscreen}
-        hidden={fullscreen || Boolean(outerFullscreen) || bare}
-        className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors duration-150 hover:brightness-110"
-        style={{ color: "var(--ct-muted-fg)", display: fullscreen || outerFullscreen || bare ? "none" : undefined }}
-        title="Open in fullscreen"
-      >
-        <Maximize2 size={12} />
-        <span className="hidden sm:inline">Fullscreen</span>
-      </button>
     </div>
   );
 
@@ -446,19 +472,22 @@ export function HtmlPreviewBlock({ text = "", filePath, fullscreenRequest = 0, b
         <CodeBlock text={sourceText} language="html" />
       </div>
     ) : (
-      <PreviewFrame doc={doc} />
+      <PreviewFrame doc={doc} frameRef={iframeRef} />
     );
   };
 
   return (
-    <div ref={blockRef} className="ct-preview-card" data-testid="chat-html-block">
-      <FullscreenOverlay panelRef={fullscreenRef} open={isFullscreen} header={toolbar(isFullscreen)} label={t("Fullscreen HTML page")} onClose={dismissFullscreen} returnFocusRef={blockRef}>
+    <div ref={bindFrame} className="ct-preview-card ct-preview-frame" data-preview-kind="html" data-testid="chat-html-block">
+      {!bare && !outerFullscreen && <PreviewHeader name={filePath ? attachmentPathName(filePath) : "HTML"} path={filePath}
+        openLabel={t("Fullscreen")} title={t("Open in fullscreen")} onOpen={openFullscreen} />}
+      <FullscreenOverlay panelRef={fullscreenRef} open={isFullscreen} header={isFullscreen ? toolbar() : undefined} label={t("Fullscreen HTML page")} onClose={dismissFullscreen} returnFocusRef={blockRef}>
         <div
           role="region" aria-label={t("HTML preview")} tabIndex={0}
-          className={isFullscreen ? "flex min-h-0 flex-1 flex-col overflow-auto" : "ct-preview-viewport rounded-md border border-[var(--ct-border)]"}
-          style={{ background: "var(--ct-bg)", height: isFullscreen ? undefined : DOCUMENT_PREVIEW_HEIGHT }}
+          ref={frame.bodyRef}
+          className={isFullscreen || outerFullscreen ? "flex min-h-0 flex-1 flex-col overflow-auto" : "ct-preview-viewport ct-preview-body"}
+          style={{ background: "var(--ct-bg)" }}
         >
-          {body()}
+          <div ref={frame.contentRef} className="ct-preview-content">{body()}</div>
         </div>
       </FullscreenOverlay>
     </div>
