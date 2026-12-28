@@ -5,6 +5,22 @@ use crate::service::messenger::HumanInput;
 use serde_json::json;
 
 fn fail(svc: &ServiceContext, session: &Arc<Session>, turn: &str) {
+    fail_with_signal(
+        svc,
+        session,
+        turn,
+        json!({"retryableKind":"transient","retryable":false}),
+        123,
+    );
+}
+
+fn fail_with_signal(
+    svc: &ServiceContext,
+    session: &Arc<Session>,
+    turn: &str,
+    signal: serde_json::Value,
+    at: u64,
+) {
     let epoch = session.context.lock().epoch;
     crate::async_runtime::block_on(super::super::super::subscriber::publish_events(
         svc,
@@ -19,7 +35,7 @@ fn fail(svc: &ServiceContext, session: &Arc<Session>, turn: &str) {
                     content: "opaque diagnostic".into(),
                     system_subtype: Some("api_error".into()),
                     tool_flow_id: Some(turn.into()),
-                    tool_input: Some(json!({"retryableKind":"transient","retryable":false})),
+                    tool_input: Some(signal),
                     ..Default::default()
                 },
             },
@@ -34,9 +50,266 @@ fn fail(svc: &ServiceContext, session: &Arc<Session>, turn: &str) {
                 parent_thread_id: None,
             },
         ],
-        123,
+        at,
     ))
     .unwrap();
+}
+
+#[test]
+fn known_limit_holds_old_and_new_inputs_and_suppresses_or_cancels_the_ordinary_continue() {
+    for already_queued in [false, true] {
+        let (fixture, tab, _peer, _cleanup) = runtime_fixture();
+        let svc = &fixture.service;
+        svc.pending_delivery_payloads
+            .user_sends
+            .tab(&tab)
+            .running
+            .store(true, std::sync::atomic::Ordering::Release);
+        let before = already_queued.then(|| {
+            svc.start_human_chat_send(
+                &tab,
+                HumanInput::composer("opaque-before"),
+                None,
+                Some("before".into()),
+            )
+            .unwrap()
+        });
+        let session = for_tab(&tab).unwrap();
+        let now = crate::delayed_send::now_ms();
+        let until = now + 90_000;
+        fail_with_signal(
+            svc,
+            &session,
+            "limited",
+            json!({"retryableKind":"rate_limited_until","retryAtMs":until,"retryable":false}),
+            now,
+        );
+        let delayed = svc.ext::<DelayedSendQueue>();
+        assert_eq!(delayed.list(Some(&tab)).len(), usize::from(!already_queued));
+        assert_eq!(svc.provider_limit_until(&tab).unwrap(), Some(until));
+        let selected = svc
+            .mux
+            .read()
+            .get_tab(&tab)
+            .unwrap()
+            .restorable_launch
+            .account_id
+            .clone();
+        svc.mux
+            .write()
+            .get_tab_mut(&tab)
+            .unwrap()
+            .restorable_launch
+            .account_id = Some("pending-selection".into());
+        assert_eq!(svc.provider_limit_until(&tab).unwrap(), Some(until));
+        svc.mux
+            .write()
+            .get_tab_mut(&tab)
+            .unwrap()
+            .restorable_launch
+            .account_id = selected;
+        let fresh = svc
+            .start_human_chat_send(
+                &tab,
+                HumanInput::composer("opaque-after"),
+                None,
+                Some("after".into()),
+            )
+            .unwrap();
+        for id in before
+            .as_ref()
+            .map(|status| &status.send_id)
+            .into_iter()
+            .chain(std::iter::once(&fresh.send_id))
+        {
+            let status = svc.chat_send_ledger.status(id).unwrap();
+            assert_eq!(
+                status.state,
+                crate::service::chat_send_transaction::ChatSendState::Pending
+            );
+            assert_eq!(
+                status.pending_reason,
+                Some(format!("provider_limit_until:{until}"))
+            );
+        }
+        assert!(delayed.claim_due(until).unwrap().is_empty());
+        assert!(svc
+            .pending_delivery_payloads
+            .user_sends
+            .records(&tab)
+            .unwrap()
+            .iter()
+            .all(|record| record.state
+                == crate::service::pending_delivery_payloads::user_sends::UserSendState::Queued));
+        let epoch = session.context.lock().epoch;
+        crate::async_runtime::block_on(super::super::super::subscriber::publish_events(
+            svc,
+            &session,
+            epoch,
+            vec![AgentRuntimeEvent::TurnState {
+                thread_id: "own-thread".into(),
+                turn_id: Some("recovered".into()),
+                state: RuntimeTurnState::Idle,
+                detail: None,
+                status_line: None,
+                started_at: None,
+                completed_at: None,
+                parent_thread_id: None,
+            }],
+            now + 1,
+        ))
+        .unwrap();
+        assert_eq!(svc.provider_limit_until(&tab).unwrap(), None);
+    }
+}
+
+#[test]
+fn stop_during_a_known_limit_keeps_the_unwritten_input_under_the_existing_stop_hold() {
+    let (fixture, tab, _peer, _cleanup) = runtime_fixture();
+    let svc = &fixture.service;
+    svc.pending_delivery_payloads
+        .user_sends
+        .tab(&tab)
+        .running
+        .store(true, std::sync::atomic::Ordering::Release);
+    svc.start_human_chat_send(
+        &tab,
+        HumanInput::composer("opaque-waiting"),
+        None,
+        Some("waiting".into()),
+    )
+    .unwrap();
+    let session = for_tab(&tab).unwrap();
+    let now = crate::delayed_send::now_ms();
+    fail_with_signal(
+        svc,
+        &session,
+        "limited",
+        json!({"retryableKind":"rate_limited_until","retryAtMs":now + 90_000,"retryable":false}),
+        now,
+    );
+    super::super::super::controls::interrupt(svc, &tab).unwrap();
+    assert_eq!(svc.provider_limit_until(&tab).unwrap(), None);
+    let records = svc
+        .pending_delivery_payloads
+        .user_sends
+        .records(&tab)
+        .unwrap();
+    assert_eq!(records.len(), 1);
+    assert!(records[0].held_after_stop);
+    assert_eq!(
+        records[0].state,
+        crate::service::pending_delivery_payloads::user_sends::UserSendState::Queued
+    );
+    assert!(svc
+        .ext::<DelayedSendQueue>()
+        .claim_due(now + 90_000)
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
+fn delayed_success_cannot_release_a_replaced_hold_launch_or_account() {
+    use std::sync::atomic::Ordering;
+    for replacement in ["deadline", "identical", "launch", "account"] {
+        let (fixture, tab, _peer, _cleanup) = runtime_fixture();
+        let svc = &fixture.service;
+        let session = for_tab(&tab).unwrap();
+        let owner = svc.pending_delivery_payloads.user_sends.tab(&tab);
+        owner.running.store(true, Ordering::Release);
+        let observed = session.context.lock().clone();
+        let account = session.account_id();
+        let until = crate::delayed_send::now_ms() + 90_000;
+        svc.arm_provider_limit(
+            &tab,
+            until,
+            Some((&observed.binding_nonce, &session.provider, &account)),
+        )
+        .unwrap();
+        let queued = svc
+            .start_human_chat_send(
+                &tab,
+                HumanInput::composer("opaque-held"),
+                None,
+                Some("held".into()),
+            )
+            .unwrap();
+        let revision = owner.provider_limit_revision.load(Ordering::Acquire);
+        let (release, parked) = std::sync::mpsc::channel();
+        let worker_svc = svc.clone();
+        let worker_session = session.clone();
+        let worker_observed = observed.clone();
+        let worker_account = account.clone();
+        let worker = std::thread::spawn(move || {
+            parked.recv_timeout(Duration::from_secs(5)).unwrap();
+            super::super::super::capacity_retry::complete_success(
+                &worker_svc,
+                &worker_session,
+                &worker_observed,
+                &worker_account,
+                revision,
+            )
+            .unwrap()
+        });
+        if replacement == "launch" {
+            let epoch = session.state.lock().begin();
+            {
+                let mut context = session.context.lock();
+                context.epoch = epoch;
+                context.binding_nonce = "replacement-nonce".into();
+            }
+            let mut mux = svc.mux.write();
+            let target = mux.get_tab_mut(&tab).unwrap();
+            target.session_binding_nonce = Some("replacement-nonce".into());
+            target.reported_session_binding_nonce = Some("replacement-nonce".into());
+        } else if replacement == "account" {
+            *session.account.lock() = "replacement-account".into();
+            svc.mux
+                .write()
+                .get_tab_mut(&tab)
+                .unwrap()
+                .restorable_launch
+                .account_id = Some("replacement-account".into());
+        }
+        let current = session.context.lock().clone();
+        let current_account = session.account_id();
+        let next_until = until + u64::from(replacement != "identical");
+        svc.arm_provider_limit(
+            &tab,
+            next_until,
+            Some((&current.binding_nonce, &session.provider, &current_account)),
+        )
+        .unwrap();
+        release.send(()).unwrap();
+        assert!(!worker.join().unwrap(), "{replacement}");
+        assert_eq!(svc.provider_limit_until(&tab).unwrap(), Some(next_until));
+        let records = svc
+            .pending_delivery_payloads
+            .user_sends
+            .records(&tab)
+            .unwrap();
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].send_id, queued.send_id);
+        assert_eq!(
+            records[0].state,
+            crate::service::pending_delivery_payloads::user_sends::UserSendState::Queued
+        );
+        assert!(!svc
+            .chat_send_ledger
+            .user_payload_may_have_been_written(&queued.send_id));
+        if matches!(replacement, "deadline" | "identical") {
+            let current_revision = owner.provider_limit_revision.load(Ordering::Acquire);
+            assert!(super::super::super::capacity_retry::complete_success(
+                svc,
+                &session,
+                &current,
+                &current_account,
+                current_revision
+            )
+            .unwrap());
+            assert_eq!(svc.provider_limit_until(&tab).unwrap(), None);
+        }
+    }
 }
 
 #[test]
@@ -71,7 +344,12 @@ fn capacity_retry_user_send_and_interrupt_cancel_pending_and_reset_count() {
                 .lock()
                 .snapshot()
                 .iter()
-                .filter(|item| item.content == "Automatic retry: attempt 1/10")
+                .filter(|item| item
+                    .tool_input
+                    .as_ref()
+                    .and_then(|value| value.get("attempt"))
+                    .and_then(serde_json::Value::as_u64)
+                    == Some(1))
                 .count(),
             2
         );
@@ -104,12 +382,12 @@ fn capacity_retry_turn_started_after_claim_is_dropped_without_reset() {
     assert!(queue.list(Some(&tab)).is_empty());
     assert_eq!(session.cache.lock().snapshot().len(), rows_before);
     fail(&fixture.service, &session, "busy");
-    assert!(session
-        .cache
-        .lock()
-        .snapshot()
-        .iter()
-        .any(|item| item.content == "Automatic retry: attempt 2/10"));
+    assert!(session.cache.lock().snapshot().iter().any(|item| item
+        .tool_input
+        .as_ref()
+        .and_then(|value| value.get("attempt"))
+        .and_then(serde_json::Value::as_u64)
+        == Some(2)));
 }
 
 #[test]
@@ -235,12 +513,12 @@ fn assert_delayed_continue(busy: bool, cancel_after_claim: bool) {
     );
     fail(&fixture.service, &session, "retry-turn");
     let expected_attempt = if cancel_after_claim { 1 } else { 2 };
-    assert!(session
-        .cache
-        .lock()
-        .snapshot()
-        .iter()
-        .any(|item| item.content == format!("Automatic retry: attempt {expected_attempt}/10")));
+    assert!(session.cache.lock().snapshot().iter().any(|item| item
+        .tool_input
+        .as_ref()
+        .and_then(|value| value.get("attempt"))
+        .and_then(serde_json::Value::as_u64)
+        == Some(expected_attempt as u64)));
 }
 
 #[tokio::test]
@@ -356,9 +634,12 @@ async fn turn_scoped_quota_error_schedules_delayed_continue_at_exact_reset_and_s
         item.system_subtype.as_deref() == Some("api_error")
             && item.content == "Individual quota reached. Resets in 51m16s."
     }));
-    assert!(snapshot
-        .iter()
-        .any(|item| item.content == "Automatic retry: attempt 1/10"));
+    assert!(snapshot.iter().any(|item| item
+        .tool_input
+        .as_ref()
+        .and_then(|value| value.get("attempt"))
+        .and_then(serde_json::Value::as_u64)
+        == Some(1)));
     assert!(!snapshot
         .iter()
         .any(|item| item.content.contains("Turn completion reply failed")));

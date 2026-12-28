@@ -1,5 +1,9 @@
 use super::UserDrain;
 
+pub(super) fn limit_deadline_recheck(until: u64, now: u64) -> std::time::Duration {
+    std::time::Duration::from_millis(until.saturating_sub(now).min(60_000))
+}
+
 pub(super) enum OwnerWakeBoundary {
     Wake(u64),
     Dispatch(u64),
@@ -13,6 +17,7 @@ impl OwnerWakeBoundary {
     ) -> Self {
         match outcome {
             Ok(UserDrain::Idle) => Self::Wake(wake_before_drain),
+            Ok(UserDrain::LimitHold(_)) => Self::Dispatch(dispatch_before_drain),
             Ok(UserDrain::ZeroWriteRefusal {
                 dispatch_generation,
             }) => Self::Dispatch(*dispatch_generation),

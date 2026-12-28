@@ -291,6 +291,17 @@ impl ServiceContext {
         {
             return Ok(SettlementOutcome::Held);
         }
+        if let Some(crate::service::messenger::DeliveryWriteObserver::Delayed { claim }) =
+            &payload.observer
+        {
+            crate::delayed_send::complete_claim_outcome(
+                self,
+                target,
+                claim,
+                false,
+                Some(reason.clone()),
+            )?;
+        }
         let discarded = owner.discard_expired(target, &record.id)?;
         self.cancel_durable_expiry(target, &record.id);
         self.durable_runtime()

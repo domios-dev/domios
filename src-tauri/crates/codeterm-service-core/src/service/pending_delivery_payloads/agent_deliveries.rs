@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
 mod held;
+mod identity;
 mod status;
 pub(crate) use status::parse_send_id as parse_agent_delivery_send_id;
 pub(crate) use status::send_id as agent_delivery_send_id;
@@ -60,6 +61,8 @@ pub(crate) struct AgentDeliveryRecord {
 struct DeliveryMetadata {
     #[serde(default)]
     durable_delivery: Option<super::super::durable_delivery::DurableDelivery>,
+    #[serde(default)]
+    observer: Option<super::super::messenger::DeliveryWriteObserver>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -185,10 +188,22 @@ impl AgentDeliveryStore {
         if index.records.len() >= MAX_UNSETTLED || aggregate > MAX_PREPARED_BYTES {
             return Err("agent delivery capacity: 32 unsettled / 4 MiB per tab".into());
         }
-        let id = uuid::Uuid::new_v4().to_string();
-        let durable_delivery = serde_json::from_str::<DeliveryMetadata>(payload)
-            .ok()
-            .and_then(|metadata| metadata.durable_delivery);
+        let metadata = serde_json::from_str::<DeliveryMetadata>(payload).ok();
+        let id = if metadata.as_ref().is_some_and(|metadata| {
+            matches!(
+                metadata.observer,
+                Some(super::super::messenger::DeliveryWriteObserver::Delayed { .. })
+            )
+        }) {
+            identity::delayed_id(
+                idempotency_key
+                    .as_deref()
+                    .ok_or("Delayed delivery has no stable identity")?,
+            )
+        } else {
+            uuid::Uuid::new_v4().to_string()
+        };
+        let durable_delivery = metadata.and_then(|metadata| metadata.durable_delivery);
         let record = AgentDeliveryRecord {
             id: id.clone(),
             sequence: index.next_sequence,

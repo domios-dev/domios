@@ -257,6 +257,14 @@ fn clear_recovered_removed_chatbackend_failures(svc: &ServiceContext) {
     }
 }
 
+fn mark_asleep(tab: &mut Tab) {
+    tab.frozen = true;
+    tab.agent_booting = false;
+    if tab.boot_stage != Some(BootStage::SpawnFailed) {
+        tab.boot_stage = None;
+    }
+}
+
 fn initialize_with_continuing(
     svc: &ServiceContext,
     active_window_hours: u64,
@@ -298,13 +306,16 @@ fn initialize_with_continuing(
                     continue;
                 }
                 if automatic_restore_refusal(tab).is_some() {
-                    tab.frozen = true;
+                    mark_asleep(tab);
                     continue;
                 }
                 let is_continuing = match continuing.get(id) {
                     Some(Ok(continuing)) => *continuing,
                     Some(Err(_)) => {
                         tab.frozen = tab.restored_from_snapshot && !tab.protected;
+                        if tab.frozen {
+                            mark_asleep(tab);
+                        }
                         continue;
                     }
                     None => false,
@@ -323,6 +334,9 @@ fn initialize_with_continuing(
                             window_ms,
                         ),
                     ) == RestoreDecision::Freeze;
+                if tab.frozen {
+                    mark_asleep(tab);
+                }
             }
         }
     }

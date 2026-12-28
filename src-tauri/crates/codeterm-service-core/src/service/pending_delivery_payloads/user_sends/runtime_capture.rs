@@ -1,5 +1,45 @@
 use super::*;
 impl UserSendStore {
+    pub(crate) fn runtime_envelope_owner(
+        &self,
+        tab_id: &str,
+        token: &str,
+    ) -> Result<Option<(String, bool)>, String> {
+        let tab = self.tab(tab_id);
+        let mut data = tab.data.lock();
+        let loaded = self.load(&tab, &mut data)?;
+        tab.check_available()?;
+        if let Some(record) = loaded
+            .index
+            .records
+            .iter()
+            .find(|record| record.client_token.as_deref() == Some(token))
+        {
+            let live = record.state == UserSendState::Queued
+                || (record.owner_epoch == self.epoch
+                    && matches!(
+                        record.state,
+                        UserSendState::Claimed | UserSendState::Uncertain
+                    ));
+            return Ok(Some((record.send_id.clone(), live)));
+        }
+        if let Some(receipt) = loaded
+            .index
+            .receipts
+            .iter()
+            .find(|receipt| receipt.client_token.as_deref() == Some(token))
+        {
+            return Ok(Some((receipt.send_id.clone(), false)));
+        }
+        let pending = tab
+            .admissions
+            .lock()
+            .tokens
+            .existing(token)
+            .filter(|entry| entry.is_pending())
+            .map(|entry| (entry.send_id.clone(), true));
+        Ok(pending)
+    }
     pub(crate) fn runtime_envelope_id(
         &self,
         tab_id: &str,

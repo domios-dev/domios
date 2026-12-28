@@ -9,6 +9,7 @@ fn queue() -> (tempfile::TempDir, DelayedSendQueue) {
 #[test]
 fn reminder_envelope_carries_creator_metadata() {
     let msg = DelayedMessage {
+        admission_incarnation: None,
         id: "dmsg-7".into(),
         tab_id: "target-tab".into(),
         workspace_id: None,
@@ -298,7 +299,7 @@ fn failed_recurring_tick_keeps_future_ticks() {
 }
 
 #[test]
-fn restart_recovery_skips_an_uncertain_tick_before_resuming() {
+fn restart_recovery_returns_a_waiting_tick_without_skipping_it() {
     let (dir, queue) = queue();
     let msg = queue
         .enqueue_with_recurrence(
@@ -321,12 +322,12 @@ fn restart_recovery_skips_an_uncertain_tick_before_resuming() {
 
     let reopened = DelayedSendQueue::open(dir.path().join("delayed_send.json")).unwrap();
     let recovered = reopened.list(Some("tab")).pop().unwrap();
-    assert!(recovered.last_tick_unconfirmed);
-    reopened.finish_tick(&msg.id, 100_000, None, true).unwrap();
-    let next = reopened.list(Some("tab")).pop().unwrap();
-    assert!(!next.last_tick_unconfirmed);
-    assert_eq!(next.scheduled_at_ms, 160_000);
-    assert_eq!(next.skipped_ticks, 1);
+    assert!(!recovered.last_tick_unconfirmed);
+    assert_eq!(recovered.state, DelayedMessageState::Queued);
+    assert_eq!(recovered.id, msg.id);
+    assert_eq!(recovered.scheduled_at_ms, 100_000);
+    assert_eq!(recovered.skipped_ticks, 0);
+    assert_eq!(reopened.claim_due(100_000).unwrap().len(), 1);
 }
 
 #[test]

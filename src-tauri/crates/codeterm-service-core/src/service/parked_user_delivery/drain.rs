@@ -15,9 +15,15 @@ impl super::super::ServiceContext {
             return Ok(UserDrain::Idle);
         }
         if super::super::agent_runtime::requested_for_tab(self, tab_id) {
+            if let Some(until) = self.project_provider_limit(tab_id)? {
+                return Ok(UserDrain::LimitHold(until));
+            }
             return super::super::agent_runtime::user_delivery::drain(self, tab_id);
         }
         if self.tab_chat_backing(tab_id).is_some() {
+            if let Some(until) = self.project_provider_limit(tab_id)? {
+                return Ok(UserDrain::LimitHold(until));
+            }
             if self.hold_queued_for_switch(tab_id)? {
                 return Ok(UserDrain::Idle);
             }
@@ -44,6 +50,9 @@ impl super::super::ServiceContext {
         }
         if let Err(outcome) = self.deliver_parked_bootstrap_record(tab_id) {
             return Ok(outcome);
+        }
+        if let Some(until) = self.project_provider_limit(tab_id)? {
+            return Ok(UserDrain::LimitHold(until));
         }
         self.drain_user_owner_with(tab_id, |record, text, readiness, capture_send| {
             self.submit_owned_user(record, text, readiness, capture_send)

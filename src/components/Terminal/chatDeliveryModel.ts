@@ -195,7 +195,7 @@ export const SENDING_AFTER_STOP = "sending_after_stop";
 /** Non-person envelope parked on Stop until the person sends a message or restarts. */
 export const STOPPED_BY_PERSON = "stopped_by_person";
 
-export type HostSendLedger = ReadonlyMap<string, Pick<ChatSendStatus, "state">>;
+export type HostSendLedger = ReadonlyMap<string, Pick<ChatSendStatus, "state" | "pending_reason">>;
 
 /** The host still owes this send a write. A stored hold its current ledger does not list proves nothing is waiting. */
 export function waitsOnHost(send: DeliverySend, ledger?: HostSendLedger): boolean {
@@ -247,7 +247,7 @@ export function applyDeliveryStatus(send: DeliverySend, status: ChatSendStatus, 
     if (send.status.state === "failed" && status.state !== "failed" && status.state !== "delivered") return send;
     requeuedFromMidTurn = send.status.state === "written"
       && (send.status.pending_reason === QUEUED_IN_TURN || send.status.pending_reason === AWAITING_AGENT_READ)
-      && (status.pending_reason === SENDING_AFTER_STOP || status.pending_reason === STOPPED_BY_PERSON);
+      && (status.pending_reason === SENDING_AFTER_STOP || status.pending_reason === STOPPED_BY_PERSON || status.pending_reason === "stopped_by_agent");
     if ((send.status.state === "written" || send.status.state === "submit_unconfirmed") && status.state === "held"
       && !requeuedFromMidTurn) return send;
     if (send.status.state === "submit_unconfirmed" && status.state === "written") return send;

@@ -1,4 +1,5 @@
 use std::{
+    collections::HashMap,
     fs,
     path::{Path, PathBuf},
     sync::Arc,
@@ -11,7 +12,15 @@ use serde::{Deserialize, Serialize};
 use crate::persisted_state::{Loaded, StateFile};
 use crate::service::ServiceState;
 
+mod claims;
 mod delivery;
+mod lifecycle;
+mod ownership;
+pub(crate) use lifecycle::deliver_claimed;
+mod settlement;
+use claims::ClaimProgress;
+pub(crate) use claims::{mark_runtime_claim, ClaimPhase};
+pub(crate) use settlement::{complete_claim_outcome, complete_claim_written};
 pub mod recurrence;
 mod system_entries;
 use recurrence::RecurrenceRule;
@@ -21,26 +30,32 @@ pub use system_entries::{
 };
 
 mod types;
-pub use types::{DelayedMessage, DelayedMessageState, DelayedMessageView, ReminderCreator};
+pub use types::{
+    DelayedClaim, DelayedMessage, DelayedMessageState, DelayedMessageView, ReminderCreator,
+};
 
-const QUEUE_VERSION: u32 = 3;
+const QUEUE_VERSION: u32 = 4;
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct QueueFile {
     version: u32,
     messages: Vec<DelayedMessage>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    claims: HashMap<String, ClaimProgress>,
 }
 
 #[derive(Default)]
 struct QueueInner {
     messages: Vec<DelayedMessage>,
+    claims: HashMap<String, ClaimProgress>,
 }
 
 #[derive(Clone)]
 pub struct DelayedSendQueue {
     path: PathBuf,
     inner: Arc<Mutex<QueueInner>>,
+    persistence: Arc<Mutex<()>>,
     #[cfg(test)]
     persistence_refusal: Arc<Mutex<Option<String>>>,
 }
@@ -50,6 +65,7 @@ impl DelayedSendQueue {
         Self {
             path,
             inner: Arc::new(Mutex::new(QueueInner::default())),
+            persistence: Default::default(),
             #[cfg(test)]
             persistence_refusal: Default::default(),
         }
@@ -60,14 +76,15 @@ impl DelayedSendQueue {
             fs::create_dir_all(parent)
                 .map_err(|e| format!("create {}: {}", parent.display(), e))?;
         }
-        let mut messages = match queue_file(&path).load(|text| parse_queue(&path, text)) {
+        let mut file = match queue_file(&path).load(|text| parse_queue(&path, text)) {
             Loaded::Parsed(messages)
             | Loaded::Recovered {
                 value: messages, ..
             } => messages,
-            Loaded::Missing | Loaded::Unrecoverable { .. } => Vec::new(),
+            Loaded::Missing | Loaded::Unrecoverable { .. } => QueueFile::default(),
         };
-        for msg in &mut messages {
+        let messages = &mut file.messages;
+        for msg in messages.iter_mut() {
             msg.last_tick_send_sequence = 0;
             let start = msg.series_start_at_ms.unwrap_or(msg.scheduled_at_ms);
             let invalid_rule = msg
@@ -75,22 +92,48 @@ impl DelayedSendQueue {
                 .as_ref()
                 .and_then(|rule| recurrence::validate(rule, start).err());
             if let Some(error) = invalid_rule {
-                msg.recurrence = None;
-                msg.state = DelayedMessageState::Failed;
+                let uncertain = matches!(
+                    msg.state,
+                    DelayedMessageState::Sending | DelayedMessageState::Unconfirmed
+                ) || file
+                    .claims
+                    .get(&msg.id)
+                    .is_some_and(|progress| progress.claim == DelayedClaim::for_message(msg));
+                msg.state = if uncertain {
+                    DelayedMessageState::Unconfirmed
+                } else {
+                    DelayedMessageState::Failed
+                };
+                msg.last_tick_unconfirmed |= uncertain;
                 msg.error = Some(error);
                 continue;
             }
             if msg.state == DelayedMessageState::Sending {
-                msg.state = DelayedMessageState::Queued;
-                if msg.recurrence.is_some() {
-                    msg.last_tick_unconfirmed = true;
+                let phase = file
+                    .claims
+                    .get(&msg.id)
+                    .filter(|progress| progress.claim == DelayedClaim::for_message(msg))
+                    .map(|progress| &progress.phase);
+                match phase {
+                    Some(ClaimPhase::Waiting) => {
+                        msg.state = DelayedMessageState::Queued;
+                    }
+                    _ => {
+                        msg.state = DelayedMessageState::Unconfirmed;
+                        msg.error = Some("Delivery not confirmed after restart".into());
+                        msg.last_tick_unconfirmed = true;
+                    }
                 }
             }
         }
-        sort_messages(&mut messages);
+        sort_messages(messages);
         Ok(Self {
             path,
-            inner: Arc::new(Mutex::new(QueueInner { messages })),
+            inner: Arc::new(Mutex::new(QueueInner {
+                messages: file.messages,
+                claims: file.claims,
+            })),
+            persistence: Default::default(),
             #[cfg(test)]
             persistence_refusal: Default::default(),
         })
@@ -226,6 +269,7 @@ impl DelayedSendQueue {
             recurrence::validate(rule, scheduled_at_ms)?;
         }
         let msg = DelayedMessage {
+            admission_incarnation: Some(uuid::Uuid::new_v4().to_string()),
             id: format!("dmsg-{}", uuid::Uuid::new_v4().simple()),
             tab_id,
             workspace_id,
@@ -291,7 +335,10 @@ impl DelayedSendQueue {
                 .iter()
                 .position(|msg| msg.id == id)
                 .ok_or_else(|| "Delayed message not found".to_string())?;
-            if inner.messages[index].state == DelayedMessageState::Sending {
+            if matches!(
+                inner.messages[index].state,
+                DelayedMessageState::Sending | DelayedMessageState::Unconfirmed
+            ) {
                 return Err("Message is currently sending".into());
             }
             let mut updated = inner.messages[index].clone();
@@ -323,6 +370,12 @@ impl DelayedSendQueue {
                 updated.last_tick_unconfirmed = false;
                 updated.last_tick_send_sequence = last_tick_send_sequence.unwrap_or_default();
             }
+            if schedule_changed
+                || recurrence_changed
+                || updated.state == DelayedMessageState::Failed
+            {
+                updated.admission_incarnation = Some(uuid::Uuid::new_v4().to_string());
+            }
             updated.state = if stash == Some(true) {
                 DelayedMessageState::Stashed
             } else {
@@ -338,6 +391,14 @@ impl DelayedSendQueue {
     }
 
     pub fn delete(&self, id: &str) -> Result<DelayedMessage, String> {
+        self.delete_checked(id, None)
+    }
+
+    fn delete_checked(
+        &self,
+        id: &str,
+        cancelled: Option<&DelayedMessage>,
+    ) -> Result<DelayedMessage, String> {
         system_entries::refuse_system_mutation(id)?;
         let removed = {
             let mut inner = self.inner.lock();
@@ -346,55 +407,29 @@ impl DelayedSendQueue {
                 .iter()
                 .position(|msg| msg.id == id)
                 .ok_or_else(|| "Delayed message not found".to_string())?;
-            if inner.messages[idx].state == DelayedMessageState::Sending {
+            if cancelled.is_some_and(|expected| {
+                DelayedClaim::for_message(expected)
+                    != DelayedClaim::for_message(&inner.messages[idx])
+                    || expected.state != inner.messages[idx].state
+                    || expected.text != inner.messages[idx].text
+            }) {
+                return Err(
+                    "The message changed before deletion; check its current delivery state.".into(),
+                );
+            }
+            if cancelled.is_none()
+                && matches!(
+                    inner.messages[idx].state,
+                    DelayedMessageState::Sending | DelayedMessageState::Unconfirmed
+                )
+            {
                 return Err("Message is currently sending".into());
             }
+            inner.claims.remove(id);
             inner.messages.remove(idx)
         };
         self.persist()?;
         Ok(removed)
-    }
-
-    pub fn claim_due(&self, now_ms: u64) -> Result<Vec<DelayedMessage>, String> {
-        let due = {
-            let mut inner = self.inner.lock();
-            let mut due = Vec::new();
-            for msg in &mut inner.messages {
-                if system_entries::is_system_entry_id(&msg.id) {
-                    continue;
-                }
-                if msg.state == DelayedMessageState::Queued && msg.scheduled_at_ms <= now_ms {
-                    msg.state = DelayedMessageState::Sending;
-                    msg.error = None;
-                    due.push(msg.clone());
-                }
-            }
-            due
-        };
-        if !due.is_empty() {
-            self.persist()?;
-        }
-        Ok(due)
-    }
-
-    pub fn claim_now(&self, id: &str) -> Result<DelayedMessage, String> {
-        system_entries::refuse_system_mutation(id)?;
-        let claimed = {
-            let mut inner = self.inner.lock();
-            let msg = inner
-                .messages
-                .iter_mut()
-                .find(|msg| msg.id == id)
-                .ok_or_else(|| "Delayed message not found".to_string())?;
-            if msg.state == DelayedMessageState::Sending {
-                return Err("Message is currently sending".into());
-            }
-            msg.state = DelayedMessageState::Sending;
-            msg.error = None;
-            msg.clone()
-        };
-        self.persist()?;
-        Ok(claimed)
     }
 
     pub fn mark_sent(&self, id: &str) -> Result<Option<DelayedMessage>, String> {
@@ -407,78 +442,6 @@ impl DelayedSendQueue {
         };
         self.persist()?;
         Ok(Some(removed))
-    }
-
-    pub fn finish_tick(
-        &self,
-        id: &str,
-        now_ms: u64,
-        error: Option<String>,
-        skipped: bool,
-    ) -> Result<Option<DelayedMessage>, String> {
-        self.finish_tick_at_sequence(id, now_ms, error, skipped, None)
-    }
-
-    pub fn finish_tick_at_sequence(
-        &self,
-        id: &str,
-        now_ms: u64,
-        error: Option<String>,
-        skipped: bool,
-        last_tick_send_sequence: Option<u64>,
-    ) -> Result<Option<DelayedMessage>, String> {
-        let updated = {
-            let mut inner = self.inner.lock();
-            let Some(index) = inner.messages.iter().position(|msg| msg.id == id) else {
-                return Ok(None);
-            };
-            if inner.messages[index].recurrence.is_none() {
-                if error.is_none() {
-                    inner.messages.remove(index);
-                    None
-                } else {
-                    let msg = &mut inner.messages[index];
-                    msg.state = DelayedMessageState::Failed;
-                    msg.error = error;
-                    Some(msg.clone())
-                }
-            } else {
-                let rule = inner.messages[index]
-                    .recurrence
-                    .clone()
-                    .ok_or_else(|| "Recurring message lost its recurrence rule".to_string())?;
-                let msg = &mut inner.messages[index];
-                let start = msg.series_start_at_ms.unwrap_or(msg.scheduled_at_ms);
-                let next = recurrence::after_tick(
-                    start,
-                    &rule,
-                    msg.tick_index,
-                    now_ms,
-                    skipped || error.is_some(),
-                );
-                if let Some(next_at) = next.scheduled_at_ms {
-                    msg.scheduled_at_ms = next_at;
-                    msg.tick_index = next.tick_index;
-                    msg.skipped_ticks = msg.skipped_ticks.saturating_add(next.skipped_ticks);
-                    if let Some(sequence) = last_tick_send_sequence {
-                        msg.last_tick_send_sequence = sequence;
-                    }
-                    msg.state = DelayedMessageState::Queued;
-                    msg.error = error.clone();
-                    if let Some(error) = error.as_deref() {
-                        msg.last_tick_unconfirmed = error.contains("submit_unconfirmed");
-                    } else {
-                        msg.last_tick_unconfirmed = false;
-                    }
-                    Some(msg.clone())
-                } else {
-                    inner.messages.remove(index);
-                    None
-                }
-            }
-        };
-        self.persist()?;
-        Ok(updated)
     }
 
     pub fn delete_team_series(&self, team_id: &str) -> Result<Vec<DelayedMessage>, String> {
@@ -541,16 +504,28 @@ impl DelayedSendQueue {
     }
 
     fn persist(&self) -> Result<(), String> {
+        let _persist = self.persistence.lock();
         #[cfg(test)]
         if let Some(reason) = self.persistence_refusal.lock().clone() {
             return Err(reason);
         }
-        let messages = self.inner.lock().messages.clone();
-        let json = serde_json::to_string_pretty(&QueueFile {
-            version: QUEUE_VERSION,
-            messages,
-        })
-        .map_err(|e| e.to_string())?;
+        let file = {
+            let mut inner = self.inner.lock();
+            let active: HashMap<_, _> = inner
+                .messages
+                .iter()
+                .map(|message| (message.id.clone(), DelayedClaim::for_message(message)))
+                .collect();
+            inner
+                .claims
+                .retain(|id, progress| active.get(id) == Some(&progress.claim));
+            QueueFile {
+                version: QUEUE_VERSION,
+                messages: inner.messages.clone(),
+                claims: inner.claims.clone(),
+            }
+        };
+        let json = serde_json::to_string_pretty(&file).map_err(|e| e.to_string())?;
         queue_file(&self.path).save(&json)
     }
 }
@@ -571,6 +546,16 @@ fn queue_records(root: &serde_json::Value) -> Result<&Vec<serde_json::Value>, St
 
 fn validate_queue_strict(text: &str) -> Result<(), String> {
     let root: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    if let Some(claims) = root.get("claims") {
+        let claims = serde_json::from_value::<HashMap<String, ClaimProgress>>(claims.clone())
+            .map_err(|e| e.to_string())?;
+        if claims
+            .iter()
+            .any(|(id, progress)| *id != progress.claim.message_id)
+        {
+            return Err("delayed claim identity mismatch".into());
+        }
+    }
     for (index, record) in queue_records(&root)?.iter().enumerate() {
         reject_legacy_queue_fields(record).map_err(|e| format!("record {index}: {e}"))?;
         let record = record.clone();
@@ -580,13 +565,36 @@ fn validate_queue_strict(text: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn parse_queue(path: &Path, text: &str) -> Result<Vec<DelayedMessage>, String> {
+fn parse_queue(path: &Path, text: &str) -> Result<QueueFile, String> {
     let root: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
-    Ok(queue_records(&root)?
+    let messages = queue_records(&root)?
         .iter()
         .enumerate()
         .filter_map(|(index, record)| parse_queue_record(path, index, record.clone()))
-        .collect())
+        .collect();
+    let claims = root
+        .get("claims")
+        .and_then(serde_json::Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter_map(
+            |(id, value)| match serde_json::from_value::<ClaimProgress>(value.clone()) {
+                Ok(progress) if progress.claim.message_id == *id => Some((id.clone(), progress)),
+                _ => {
+                    log::error!(
+                        "[delayed_send] quarantined claim {id} in {}; source left unchanged",
+                        path.display()
+                    );
+                    None
+                }
+            },
+        )
+        .collect();
+    Ok(QueueFile {
+        version: QUEUE_VERSION,
+        messages,
+        claims,
+    })
 }
 
 fn parse_queue_record(
@@ -674,7 +682,12 @@ pub async fn create_message(
         created_by_tab,
         recurrence,
         now_ms(),
-        |service, message| async move { delivery::deliver(&service, &message).await },
+        |service, message| async move {
+            match delivery::deliver(&service, &message).await? {
+                delivery::DeliveryAttempt::Deferred => Err("Server is shutting down".into()),
+                _ => Ok(()),
+            }
+        },
     )
     .await
 }
@@ -792,6 +805,7 @@ pub fn update_message(
     stash: Option<bool>,
     recurrence: Option<RecurrenceRule>,
 ) -> Result<DelayedMessageView, String> {
+    ownership::before_edit(svc, &id)?;
     let existing = svc
         .ext::<crate::delayed_send::DelayedSendQueue>()
         .list(None)
@@ -834,9 +848,7 @@ pub fn delete_message(
     svc: &crate::service::ServiceContext,
     id: String,
 ) -> Result<DelayedMessageView, String> {
-    let msg = svc
-        .ext::<crate::delayed_send::DelayedSendQueue>()
-        .delete(&id)?;
+    let msg = ownership::delete(svc, &id)?;
     emit_changed(svc, &msg.tab_id);
     Ok(to_view(svc, msg))
 }
@@ -894,9 +906,13 @@ pub async fn send_message_now(svc: ServiceState, id: String) -> Result<(), Strin
     if crate::crash::is_shutting_down() {
         return Err("Server is shutting down".into());
     }
-    let msg = svc
-        .ext::<crate::delayed_send::DelayedSendQueue>()
-        .claim_now(&id)?;
+    let service = svc.clone();
+    let Some(msg) = tokio::task::spawn_blocking(move || ownership::claim_manual(&service, &id))
+        .await
+        .map_err(|error| error.to_string())??
+    else {
+        return Ok(());
+    };
     let tab_id = msg.tab_id.clone();
     let result = deliver_claimed(&svc, msg).await;
     emit_changed(&svc, &tab_id);
@@ -905,6 +921,11 @@ pub async fn send_message_now(svc: ServiceState, id: String) -> Result<(), Strin
 
 pub fn start_scheduler(svc: ServiceState) {
     crate::async_runtime::spawn(async move {
+        let recovery = svc.clone();
+        if let Err(error) = tokio::task::spawn_blocking(move || ownership::recover(&recovery)).await
+        {
+            log::warn!("[delayed_send] recovery task retained visible uncertainty: {error}");
+        }
         loop {
             tokio::time::sleep(Duration::from_secs(1)).await;
             let due = match claim_due_if_running(&svc, now_ms()) {
@@ -916,6 +937,26 @@ pub fn start_scheduler(svc: ServiceState) {
             };
             for msg in due {
                 let tab_id = msg.tab_id.clone();
+                if crate::crash::is_shutting_down() {
+                    let service = svc.clone();
+                    let claim = DelayedClaim::for_message(&msg);
+                    match tokio::task::spawn_blocking(move || {
+                        service
+                            .ext::<DelayedSendQueue>()
+                            .release_waiting_claim(&claim)
+                    })
+                    .await
+                    {
+                        Ok(Ok(_)) => {}
+                        Ok(Err(error)) => {
+                            log::warn!("[delayed_send] shutdown claim retained: {error}")
+                        }
+                        Err(error) => {
+                            log::warn!("[delayed_send] shutdown claim save failed: {error}")
+                        }
+                    }
+                    continue;
+                }
                 if msg.recurrence.is_some() && !target_tab_exists(&svc, &tab_id) {
                     match svc
                         .ext::<crate::delayed_send::DelayedSendQueue>()
@@ -987,57 +1028,6 @@ pub fn start_scheduler(svc: ServiceState) {
     });
 }
 
-pub(crate) async fn deliver_claimed(svc: &ServiceState, msg: DelayedMessage) -> Result<(), String> {
-    if !target_tab_exists(svc, &msg.tab_id) {
-        let error = format!("recipient tab {} no longer exists", msg.tab_id);
-        if msg.recurrence.is_some() {
-            svc.ext::<crate::delayed_send::DelayedSendQueue>()
-                .stop_recurring_for_missing_target(&msg.id)?;
-        } else {
-            svc.ext::<crate::delayed_send::DelayedSendQueue>()
-                .mark_failed(&msg.id, error.clone())?;
-        }
-        return Err(error);
-    }
-    let last_tick_send_sequence = latest_ledger_sequence(svc, &msg.tab_id);
-    let tab_id = msg.tab_id.clone();
-    let result = delivery::deliver(svc, &msg).await;
-    match result {
-        Ok(_) => {
-            svc.ext::<crate::delayed_send::DelayedSendQueue>()
-                .finish_tick_at_sequence(
-                    &msg.id,
-                    now_ms(),
-                    None,
-                    false,
-                    Some(last_tick_send_sequence),
-                )?;
-            Ok(())
-        }
-        Err(e) => {
-            if msg.recurrence.is_some() && !target_tab_exists(svc, &tab_id) {
-                svc.ext::<crate::delayed_send::DelayedSendQueue>()
-                    .stop_recurring_for_missing_target(&msg.id)?;
-                log::warn!(
-                    "[delayed_send] stopped recurring series id={} tab={}: target tab no longer exists",
-                    msg.id,
-                    tab_id
-                );
-            } else {
-                svc.ext::<crate::delayed_send::DelayedSendQueue>()
-                    .finish_tick_at_sequence(
-                        &msg.id,
-                        now_ms(),
-                        Some(e.clone()),
-                        false,
-                        Some(last_tick_send_sequence),
-                    )?;
-            }
-            Err(e)
-        }
-    }
-}
-
 fn target_tab_exists(svc: &ServiceState, tab_id: &str) -> bool {
     svc.mux.read().get_tab(tab_id).is_some()
 }
@@ -1072,6 +1062,7 @@ fn target_has_unprocessed_tick(svc: &ServiceState, msg: &DelayedMessage) -> bool
 }
 
 fn reminder_envelope(msg: &DelayedMessage) -> crate::service::messenger::MessageEnvelope {
+    let claim = DelayedClaim::for_message(msg);
     let envelope = crate::service::messenger::MessageEnvelope::reminder(
         msg.created_by_label.clone().unwrap_or_default(),
         msg.created_by_tab.clone().unwrap_or_default(),
@@ -1079,7 +1070,7 @@ fn reminder_envelope(msg: &DelayedMessage) -> crate::service::messenger::Message
     .model(msg.created_by_model.clone())
     .set_at(msg.created_at_ms)
     .fire_at(msg.scheduled_at_ms)
-    .id(Some(msg.id.clone()));
+    .id(Some(claim.delivery_key.clone()));
     let Some(rule) = &msg.recurrence else {
         return envelope;
     };

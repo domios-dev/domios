@@ -3,6 +3,22 @@ use crate::delayed_send::DelayedSendQueue;
 use codeterm_types::agent::chat_types::ChatMsg;
 use serde_json::json;
 
+fn registered_scene() -> (fixtures::Scene, engine::test_support::RegisteredSession) {
+    let scene = fixtures::scene();
+    let context = scene.session.context.lock().clone();
+    {
+        let mut mux = scene.fixture.service.mux.write();
+        let tab = mux.get_tab_mut(&context.tab_id).unwrap();
+        tab.backing = crate::multiplexer::types::TabBacking::ChatBackend {
+            plugin_id: scene.session.provider.clone(),
+            session_id: context.thread_id.clone().unwrap(),
+        };
+        tab.reported_session_binding_nonce = Some(context.binding_nonce);
+    }
+    let registered = engine::test_support::register_session(scene.session.clone());
+    (scene, registered)
+}
+
 fn capacity_error(turn: &str, metadata: serde_json::Value) -> AgentRuntimeEvent {
     AgentRuntimeEvent::ChatItem {
         thread_id: "thread".into(),
@@ -83,7 +99,12 @@ async fn capacity_retry_schedules_one_ordinary_continue_at_ten_seconds() {
             .lock()
             .snapshot()
             .iter()
-            .filter(|item| item.content == "Automatic retry: attempt 1/10")
+            .filter(|item| item
+                .tool_input
+                .as_ref()
+                .and_then(|value| value.get("attempt"))
+                .and_then(serde_json::Value::as_u64)
+                == Some(1))
             .count(),
         1
     );
@@ -91,52 +112,137 @@ async fn capacity_retry_schedules_one_ordinary_continue_at_ten_seconds() {
 
 #[tokio::test]
 async fn capacity_retry_rate_limit_schedules_at_reset_and_can_repeat() {
-    let scene = fixtures::scene();
-    for (turn, reset) in [("first", 900_000), ("second", 1_800_000)] {
-        fail(
-            &scene,
-            turn,
-            json!({"retryableKind":"rate_limited_until","retryAtMs":reset,"retryable":false}),
-            123,
-        )
-        .await;
-        let queue = scene.fixture.service.ext::<DelayedSendQueue>();
-        let messages = queue.list(None);
-        assert_eq!(messages.len(), 1);
-        assert_eq!(messages[0].text, "continue");
-        assert_eq!(messages[0].scheduled_at_ms, reset);
-        queue.delete(&messages[0].id).unwrap();
+    use crate::service::messenger::HumanInput;
+    use std::sync::atomic::Ordering;
+    for waiting in [false, true] {
+        let (scene, _registered) = registered_scene();
+        let svc = &scene.fixture.service;
+        let tab = scene.session.context.lock().tab_id.clone();
+        svc.pending_delivery_payloads
+            .user_sends
+            .tab(&tab)
+            .running
+            .store(true, Ordering::Release);
+        let queued = waiting.then(|| {
+            svc.start_human_chat_send(
+                &tab,
+                HumanInput::composer("opaque waiting"),
+                None,
+                Some("waiting".into()),
+            )
+            .unwrap()
+        });
+        let now = crate::delayed_send::now_ms();
+        for (turn, reset) in [("first", now + 900_000), ("second", now + 1_800_000)] {
+            fail(
+                &scene,
+                turn,
+                json!({"retryableKind":"rate_limited_until","retryAtMs":reset,"retryable":false}),
+                now,
+            )
+            .await;
+            assert_eq!(svc.provider_limit_until(&tab).unwrap(), Some(reset));
+            let queue = svc.ext::<DelayedSendQueue>();
+            let messages = queue.list(None);
+            if let Some(queued) = &queued {
+                assert!(messages.is_empty());
+                let status = svc.chat_send_ledger.status(&queued.send_id).unwrap();
+                assert_eq!(
+                    status.state,
+                    crate::service::chat_send_transaction::ChatSendState::Pending
+                );
+                assert_eq!(
+                    status.pending_reason,
+                    Some(format!("provider_limit_until:{reset}"))
+                );
+                assert!(!svc
+                    .chat_send_ledger
+                    .user_payload_may_have_been_written(&queued.send_id));
+            } else {
+                assert_eq!(messages.len(), 1);
+                assert_eq!(messages[0].text, "continue");
+                assert_eq!(messages[0].scheduled_at_ms, reset);
+                queue.delete(&messages[0].id).unwrap();
+            }
+        }
+        let rows = scene.session.cache.lock().snapshot();
+        assert_eq!(
+            rows.iter().any(|item| item
+                .tool_input
+                .as_ref()
+                .and_then(|value| value.get("attempt"))
+                .and_then(serde_json::Value::as_u64)
+                == Some(2)),
+            !waiting
+        );
+        if waiting {
+            assert!(!rows
+                .iter()
+                .any(|item| item.id.starts_with("capacity-retry:")));
+        }
     }
+}
+
+#[tokio::test]
+async fn a_live_bound_runtime_limit_does_not_require_a_second_launch_echo() {
+    let (scene, _registered) = registered_scene();
+    let svc = &scene.fixture.service;
+    let tab = scene.session.context.lock().tab_id.clone();
+    svc.mux
+        .write()
+        .get_tab_mut(&tab)
+        .unwrap()
+        .reported_session_binding_nonce = None;
+    let now = crate::delayed_send::now_ms();
+    let reset = now + 90_000;
+    fail(
+        &scene,
+        "unreported-launch-limit",
+        json!({"retryableKind":"rate_limited_until","retryAtMs":reset,"retryable":false}),
+        now,
+    )
+    .await;
+    assert!(scene.session.context.lock().active_turn_id.is_none());
     assert!(scene
         .session
-        .cache
+        .completions
         .lock()
-        .snapshot()
-        .iter()
-        .any(|item| item.content == "Automatic retry: attempt 2/10"));
+        .contains("thread", "unreported-launch-limit"));
+    assert_eq!(svc.provider_limit_until(&tab).unwrap(), Some(reset));
+    let context = scene.session.context.lock().clone();
+    assert!(svc
+        .arm_provider_limit(
+            &tab,
+            reset + 90_000,
+            Some((
+                &context.binding_nonce,
+                &scene.session.provider,
+                "another-account"
+            )),
+        )
+        .is_err());
+    assert_eq!(svc.provider_limit_until(&tab).unwrap(), Some(reset));
 }
 
 #[tokio::test]
 async fn capacity_retry_repeat_failure_increments_and_success_resets_per_tab() {
-    let scene = fixtures::scene();
-    let other = fixtures::scene();
+    let (scene, _registered) = registered_scene();
+    let (other, _other_registered) = registered_scene();
     fail(&scene, "first", transient(), 1).await;
     fail(&scene, "second", transient(), 2).await;
     fail(&other, "other", transient(), 3).await;
-    assert!(scene
-        .session
-        .cache
-        .lock()
-        .snapshot()
-        .iter()
-        .any(|item| item.content == "Automatic retry: attempt 2/10"));
-    assert!(other
-        .session
-        .cache
-        .lock()
-        .snapshot()
-        .iter()
-        .any(|item| item.content == "Automatic retry: attempt 1/10"));
+    assert!(scene.session.cache.lock().snapshot().iter().any(|item| item
+        .tool_input
+        .as_ref()
+        .and_then(|value| value.get("attempt"))
+        .and_then(serde_json::Value::as_u64)
+        == Some(2)));
+    assert!(other.session.cache.lock().snapshot().iter().any(|item| item
+        .tool_input
+        .as_ref()
+        .and_then(|value| value.get("attempt"))
+        .and_then(serde_json::Value::as_u64)
+        == Some(1)));
     let epoch = scene.session.context.lock().epoch;
     publish_events(
         &scene.fixture.service,
@@ -161,7 +267,12 @@ async fn capacity_retry_repeat_failure_increments_and_success_resets_per_tab() {
             .lock()
             .snapshot()
             .iter()
-            .filter(|item| item.content == "Automatic retry: attempt 1/10")
+            .filter(|item| item
+                .tool_input
+                .as_ref()
+                .and_then(|value| value.get("attempt"))
+                .and_then(serde_json::Value::as_u64)
+                == Some(1))
             .count(),
         2
     );
@@ -942,7 +1053,7 @@ async fn runtime_billing_row_sets_the_billing_reason_and_offers_one_retry() {
 #[tokio::test]
 async fn runtime_stop_names_its_class_and_its_row_and_notice_settle_with_the_next_good_turn() {
     use super::super::capacity_retry::StopCause;
-    let scene = fixtures::scene();
+    let (scene, _registered) = registered_scene();
     let svc = &scene.fixture.service;
     let tab = scene.session.context.lock().tab_id.clone();
     let open = || {

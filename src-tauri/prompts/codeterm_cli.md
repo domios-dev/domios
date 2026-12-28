@@ -15,6 +15,7 @@ Env: `$CODETERM=1`, `$CODETERM_TAB_ID`, `$CODETERM_SOCKET_PATH`, `$CODETERM_API_
 - UTILITY SHELLS: run builds, servers, watchers, and heavy tests in `domios tab new --purpose build|qa|dev --description "..."` (`--timeout 60m` builds/QA, none servers; `--backend-cmd` for app backends), not hidden background shells (`TAB-LIFECYCLE`).
 - NO SHELL ON `chat_backend`: check `backing.kind` via `domios tab inspect <id> --json` before sending shell commands; send chat text instead.
 - NEVER REPLAY UNCERTAIN SENDS: immediate `send` exits non-zero when `ok:false` or `bytes_written:false` (including held input). Inspect with `domios tab send-status <id>` or cancel never-written input with `domios tab send-cancel <id>`; never replay held, written, or `submit_unconfirmed` input (`API-CHAT`).
+- STOP ORIGIN: `domios tab stop` is an agent/CLI Stop: the next message releases its unwritten held group first. A person's Stop still waits for their message or Restart. Never replay a held or uncertain send.
 - DELAYED SEND VS CRON: `send` is immediate; `--delay`/`--at`/`--every` targets an existing tab; `cron` spawns a fresh agent per run.
 - MODELS AND PROFILES: never hardcode model IDs — discover with `domios agent providers` / `domios agent models <provider>` (`--profile` for ACP); switch live via `domios agent model --tab ID` (`--speed`, `--reasoning-effort`, `--runtime-mode`); fork via `domios agent fork --tab ID` (`API-SPAWN`, `API-AGENTS`, `ACP`).
 - VERSION AND QUOTA: use `domios identify` (not `--version`/curl) and `domios usage latest` (not `ccusage`/`~/.claude`).

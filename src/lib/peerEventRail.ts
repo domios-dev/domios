@@ -27,6 +27,7 @@ export type PeerEvent =
   | { type: "invalidate" }
   | { type: "tab-status-changed"; data: { tab_id: string; status: TabStatus } }
   | { type: "chat-send-status"; data: { tab_id: string } }
+  | { type: "chat-send-queue-changed"; data: { tab_id: string } }
   | { type: "plan-changed"; data: CommittedPlanChange }
   | { type: "plans-loaded" }
   | { type: "cron-run-finished" }
@@ -204,10 +205,10 @@ function openPeerLink(
           publish({ type: "tab-status-changed", data: { tab_id: data.tab_id, status: data.status } });
         }
       }
-      if (frame.event_type === "chat-send-status") {
+      if (frame.event_type === "chat-send-status" || frame.event_type === "chat-send-queue-changed") {
         const data = frame.data as { tab_id?: unknown } | null;
         if (typeof data?.tab_id === "string") {
-          publish({ type: "chat-send-status", data: { tab_id: data.tab_id } });
+          publish({ type: frame.event_type, data: { tab_id: data.tab_id } });
         }
       }
       if (frame.event_type === "plan-changed") {

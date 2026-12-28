@@ -144,7 +144,7 @@ export function UnreadMessageNotice({ state, error, onResend, onRetry, onEdit, q
 export function ChatDeliveryState({ state, error, pendingReason, systemSend = false, onRetry, onRemove, onEdit, resendWithCli = false, queuedBehindTurn = false, inline = false, quietFailure = false, agentName }: {
   state: DeliveryState; error?: string | null; pendingReason?: string | null; systemSend?: boolean; onRetry?: () => void; onRemove?: () => void; onEdit?: () => void; resendWithCli?: boolean; queuedBehindTurn?: boolean; inline?: boolean; quietFailure?: boolean; agentName?: string;
 }) {
-  if (state === "delivered") return null;
+  if (state === "delivered" || (state === "queued" && pendingReason?.startsWith("provider_limit_until:"))) return null;
   const trimmedError = error?.trim() ?? "";
   const refusalMarker = state === "failed" ? FAILED_REFUSAL_MARKERS.find(marker => trimmedError.includes(marker))
     : state === "uncertain" ? [REFUSED_WHILE_BUSY, KEPT_BY_AGENT, MAY_HAVE_READ].find(marker => trimmedError.includes(marker)) : null;
@@ -159,14 +159,14 @@ export function ChatDeliveryState({ state, error, pendingReason, systemSend = fa
   const resendHint = state === "failed" && resendWithCli;
   const failure = state === "failed" && !quietFailure
     ? sanitizeFailureReason(trimmedError, agentName) || t(UNAVAILABLE_SEND_FAILURE_REASON) : null;
-  const waitingLabel = state === "queued" && pendingReason === SENDING_AFTER_STOP
+  const waitingLabel = (state === "queued" && pendingReason === SENDING_AFTER_STOP
     ? t(SENDING_AFTER_STOP_LABEL)
     : !systemSend && ((state === "queued" && pendingReason === ACTIVE_TURN_HOLD)
       || (state === "written" && pendingReason === QUEUED_IN_TURN)) && queuedBehindTurn
       ? t(QUEUED_BEHIND_TURN_STOP_SENDS)
       : state === "queued" && queuedBehindTurn
         ? t(QUEUED_BEHIND_TURN)
-        : null;
+        : null);
   const reason = refusal || failure || (unanswered && `${t(LABEL.uncertain)}. ${unanswered}`) || waitingLabel || t(LABEL[state]);
   const label = resendHint ? `${reason} ${t(RESEND_WITH_CLI)}` : reason;
   const actions = state === "failed" || state === "uncertain"

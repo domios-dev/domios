@@ -55,6 +55,20 @@ pub fn connected() -> (Process, tokio::io::DuplexStream) {
     )
 }
 
+pub fn exited(code: i32) -> Process {
+    let (mut process, peer) = connected();
+    let reason = super::RuntimeFailure::ProcessExited {
+        code: Some(code),
+        signal: None,
+        stderr: String::new(),
+        requested: false,
+    };
+    process.client.close(reason.clone());
+    process.ended = tokio::sync::watch::channel(Some(reason)).1;
+    drop(peer);
+    process
+}
+
 pub fn register(tab: &str, factory: impl Fn() -> Process + Send + Sync + 'static) -> Registration {
     assert!(FACTORIES
         .lock()

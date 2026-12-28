@@ -440,3 +440,6 @@ fn legacy_rpc_refusal_receipt_restores_as_uncertain_without_retry() {
     assert_eq!(status.state, ChatSendState::Unknown);
     assert_eq!(status.error, None);
 }
+
+#[path = "tests/stop_origin.rs"]
+mod stop_origin;

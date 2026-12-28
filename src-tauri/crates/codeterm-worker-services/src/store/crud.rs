@@ -405,6 +405,7 @@ fn row_to_service(row: &rusqlite::Row) -> rusqlite::Result<Service> {
         enabled: row.get(17)?,
         health,
         schedule: None,
+        schedule_tz: None,
         next_run: None,
         last_run_status: None,
     })

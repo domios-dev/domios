@@ -982,6 +982,21 @@ fn stop_after_unwithdrawable_flush_propagates_honest_outcome_to_every_digest_mem
         ));
         drain.join().unwrap();
         let _ = crate::async_runtime::block_on(busy_req).unwrap();
+        crate::service::parked_user_delivery::test_support::await_owner_idle(&fixture, &tab);
+        crate::async_runtime::block_on(async {
+            let mut changes = session.control_changes.subscribe();
+            tokio::time::timeout(Duration::from_secs(5), async {
+                loop {
+                    changes.borrow_and_update();
+                    if session.turn_requests.lock().is_empty() {
+                        return;
+                    }
+                    changes.changed().await.unwrap();
+                }
+            })
+            .await
+            .expect("stopped joined prompt and digest members settle");
+        });
 
         // Both M1 and folded M2 must show agent_kept_unread (neither resent nor lost!).
         for send in [&m1, &m2] {

@@ -1,4 +1,4 @@
-import { describeSchedule, formatTime, formatFuture } from "./formatters";
+import { describeSchedule, describeLocalSchedule, formatTime, formatFuture } from "./formatters";
 
 let passed = 0;
 let failed = 0;
@@ -47,6 +47,21 @@ const oneShot = 1792650940309;
 assert("padded epoch-ms schedule reads as a time", describeSchedule(` ${oneShot} `), `at ${formatTime(oneShot)}`);
 assert("short numeric schedule passthrough", describeSchedule("179265094030"), "179265094030");
 assert("formatFuture tomorrow uses the English UI locale", String(/^tomorrow \d{2}:\d{2}\s(AM|PM)$/.test(formatFuture(Date.now() + 25 * 3_600_000))), "true");
+
+assert("scheduler shared example: 0 9 * * 1 is Monday", describeLocalSchedule("0 9 * * 1", "UTC", Date.parse("2026-01-03T10:00:00Z"), "UTC"), "Every Mon at 9:00");
+
+const winterNow = Date.parse("2026-01-05T00:00:00Z");
+assert("UTC nominal clock converts to local", describeLocalSchedule("0 6 * * *", "UTC", winterNow, "Europe/Berlin"), "Daily at 7:00");
+assert("own schedule zone", describeLocalSchedule("0 6 * * *", "Europe/Berlin", winterNow, "Europe/Berlin"), "Daily at 6:00");
+assert("summer offset", describeLocalSchedule("0 6 * * *", "UTC", Date.parse("2026-07-06T00:00:00Z"), "Europe/Berlin"), "Daily at 8:00");
+assert("weekday shifts back", describeLocalSchedule("0 1 * * 1", "UTC", winterNow, "America/Los_Angeles"), "Every Sun at 17:00");
+assert("weekday shifts forward", describeLocalSchedule("0 23 * * 1", "UTC", winterNow, "Asia/Tokyo"), "Every Tue at 8:00");
+assert("several weekdays shift", describeLocalSchedule("0 1 * * 1,3", "UTC", winterNow, "America/Los_Angeles"), "Every Sun & Tue at 17:00");
+assert("paused job needs no next run", describeLocalSchedule("0 6 * * *", "UTC", winterNow, "Europe/Berlin"), "Daily at 7:00");
+assert("unknown source zone stays raw", describeLocalSchedule("0 6 * * *", undefined, winterNow, "Europe/Berlin"), "0 6 * * *");
+assert("invalid source zone stays raw", describeLocalSchedule("0 6 * * *", "unknown", winterNow, "Europe/Berlin"), "0 6 * * *");
+assert("intervals unchanged", describeLocalSchedule("0 * * * *", "UTC", winterNow, "Europe/Berlin"), "Every hour");
+assert("jitter does not affect schedule text", describeLocalSchedule("0 6 * * *", "UTC", winterNow + 19 * 60_000, "Europe/Berlin"), describeLocalSchedule("0 6 * * *", "UTC", winterNow, "Europe/Berlin"));
 
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed > 0) throw new Error(`${failed} test(s) failed`);

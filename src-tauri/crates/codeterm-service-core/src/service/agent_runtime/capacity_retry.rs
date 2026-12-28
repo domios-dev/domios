@@ -32,6 +32,7 @@ pub(super) fn turn_reply_failure_message(reason: &RuntimeFailure) -> String {
 pub(super) struct RetryState {
     attempts: u8,
     pending: Option<String>,
+    limit_until: Option<u64>,
     cancelled: std::collections::HashSet<String>,
     error: Option<(String, RuntimeErrorSignal)>,
     unavailable_turn: Option<(String, RuntimeFailure)>,
@@ -66,12 +67,14 @@ impl RetryState {
         self.stopped = false;
         self.error = None;
         self.unavailable_turn = None;
+        self.limit_until = None;
         self.authority_blocked_turn = None;
         self.cause = None;
         self.last_failure = None;
     }
 
     fn finish(&mut self, turn: &str, detail: Option<&RuntimeTurnDetail>, now: u64) -> Decision {
+        self.limit_until = None;
         if detail.is_none() {
             self.clear_cycle();
             return Decision::Reset;
@@ -123,6 +126,8 @@ impl RetryState {
             (Some(RuntimeRetryableErrorKind::RateLimitedUntil), Some(at))
                 if at > now && at <= 9_007_199_254_740_991 =>
             {
+                self.limit_until =
+                    (at <= now.saturating_add(7 * 24 * 60 * 60 * 1000)).then_some(at);
                 at
             }
             _ => {
@@ -319,8 +324,26 @@ pub(super) async fn observe(
             let detail = *detail;
             let tab = context.tab_id.clone();
             let nonce = context.binding_nonce.clone();
+            let account = owned_session.account_id();
+            let limit_revision = svc
+                .pending_delivery_payloads
+                .user_sends
+                .tab(&tab)
+                .provider_limit_revision
+                .load(std::sync::atomic::Ordering::Acquire);
             let line = tokio::task::spawn_blocking(move || {
                 let mut retry = owned_session.capacity_retry.lock();
+                if detail.is_none()
+                    && !complete_success(
+                        &service,
+                        &owned_session,
+                        &context,
+                        &account,
+                        limit_revision,
+                    )?
+                {
+                    return Ok(None);
+                }
                 let decision = retry.finish(&turn, detail.as_ref(), at);
                 let unavailable = match &decision {
                     Decision::ModelUnavailable(refusal) => Some(refusal.clone()),
@@ -333,6 +356,7 @@ pub(super) async fn observe(
                     context.thread_id.clone(),
                     &mut retry,
                     decision,
+                    Some((&context.binding_nonce, &owned_session.provider, &account)),
                 )?;
                 drop(retry);
                 if let Some(refusal) = unavailable {
@@ -368,11 +392,39 @@ pub(super) async fn observe(
     Ok(())
 }
 
+pub(super) fn complete_success(
+    svc: &ServiceContext,
+    session: &std::sync::Arc<engine::Session>,
+    observed: &codeterm_plugin::agent_runtime::RuntimeContext,
+    account: &str,
+    revision: u64,
+) -> Result<bool, String> {
+    let active = engine::for_tab(&observed.tab_id);
+    let current = session.context.lock().clone();
+    let epoch = session.state.lock().epoch;
+    if !active
+        .as_ref()
+        .is_some_and(|active| std::sync::Arc::ptr_eq(active, session))
+        || (current.epoch, &current.binding_nonce, &current.thread_id)
+            != (observed.epoch, &observed.binding_nonce, &observed.thread_id)
+        || epoch != observed.epoch
+        || session.account_id() != account
+        || engine::validate_binding(svc, session).is_err()
+    {
+        return Ok(false);
+    }
+    svc.complete_provider_limit(
+        &observed.tab_id,
+        revision,
+        (&session.provider, account, observed.thread_id.as_deref()),
+    )
+}
+
 /// A chat line the retry owner publishes. A stopped recovery is typed so Chat offers a Retry action
 /// that sends a new explicit turn; it never carries a CLI instruction or replays the original.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum RecoveryLine {
-    Retrying { attempt: u8 },
+    Retrying { attempt: u8, retry_at_ms: u64 },
     Stopped { cause: StopCause },
 }
 
@@ -381,8 +433,14 @@ pub(crate) const RECOVERY_STOPPED_SUBTYPE: &str = "recovery_stopped";
 impl RecoveryLine {
     pub(crate) fn content(&self) -> String {
         match self {
-            Self::Retrying { attempt } => {
-                format!("Automatic retry: attempt {attempt}/{MAX_ATTEMPTS}")
+            Self::Retrying {
+                attempt,
+                retry_at_ms,
+            } => {
+                let when = chrono::DateTime::from_timestamp_millis(*retry_at_ms as i64)
+                    .map(|at| at.to_rfc3339())
+                    .unwrap_or_else(|| retry_at_ms.to_string());
+                format!("Automatic retry scheduled for {when} (attempt {attempt}/{MAX_ATTEMPTS}).")
             }
             Self::Stopped { cause } => format!("The agent stopped: {}.", cause.reason()),
         }
@@ -404,9 +462,24 @@ impl RecoveryLine {
             kind: "system".into(),
             content: self.content(),
             timestamp: chrono::DateTime::from_timestamp_millis(at as i64).map(|at| at.to_rfc3339()),
-            system_subtype: next_step.map(|_| RECOVERY_STOPPED_SUBTYPE.into()),
-            tool_input: next_step
-                .map(|step| serde_json::json!({"continuation":"retry","nextStep":step})),
+            system_subtype: Some(
+                if next_step.is_some() {
+                    RECOVERY_STOPPED_SUBTYPE
+                } else {
+                    "automatic_retry"
+                }
+                .into(),
+            ),
+            tool_input: match self {
+                Self::Retrying {
+                    attempt,
+                    retry_at_ms,
+                } => Some(
+                    serde_json::json!({"retryAtMs":retry_at_ms,"attempt":attempt,"limit":MAX_ATTEMPTS}),
+                ),
+                Self::Stopped { .. } => next_step
+                    .map(|step| serde_json::json!({"continuation":"retry","nextStep":step})),
+            },
             ..Default::default()
         }
     }
@@ -418,7 +491,14 @@ fn apply_decision(
     session: Option<String>,
     retry: &mut RetryState,
     decision: Decision,
+    source: Option<(&str, &str, &str)>,
 ) -> Result<Option<RecoveryLine>, String> {
+    let structured = source.is_some();
+    if structured && matches!(decision, Decision::Schedule { .. } | Decision::Stopped) {
+        if let Some(until) = retry.limit_until {
+            svc.arm_provider_limit(tab, until, source)?;
+        }
+    }
     match decision {
         Decision::Ignore => Ok(None),
         Decision::Reset => {
@@ -438,6 +518,16 @@ fn apply_decision(
         }
         Decision::Schedule { attempt, at } => {
             remove_pending(svc, tab, retry)?;
+            if structured && svc.provider_limit_until(tab)?.is_some() {
+                if !svc
+                    .pending_delivery_payloads
+                    .user_sends
+                    .queued(tab)?
+                    .is_empty()
+                {
+                    return Ok(None);
+                }
+            }
             let message = svc.ext::<DelayedSendQueue>().enqueue(
                 tab.into(),
                 None,
@@ -447,7 +537,10 @@ fn apply_decision(
                 ReminderCreator::default(),
             )?;
             retry.pending = Some(message.id);
-            Ok(Some(RecoveryLine::Retrying { attempt }))
+            Ok(Some(RecoveryLine::Retrying {
+                attempt,
+                retry_at_ms: at,
+            }))
         }
     }
 }

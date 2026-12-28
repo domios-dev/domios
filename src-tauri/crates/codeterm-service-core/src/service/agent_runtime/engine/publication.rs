@@ -85,6 +85,10 @@ fn capture_snapshot(svc: &ServiceContext, tab: &str, session: &Session) -> Captu
     let account = session.account.lock().clone();
     let mut value = serde_json::to_value(snapshot(session)).unwrap_or(Value::Null);
     if let Some(snapshot) = value.as_object_mut() {
+        snapshot.insert(
+            "compaction".into(),
+            session.compaction.lock().live_snapshot(context.epoch),
+        );
         super::super::declared_controls::project(session, snapshot);
         if let Some(note) = super::super::host_runtime::note(tab) {
             snapshot.insert("state".into(), "loading".into());
@@ -228,6 +232,7 @@ fn publish_state(svc: &ServiceContext, tab: &str, session: &Session, lifecycle: 
         .fetch_add(1, std::sync::atomic::Ordering::AcqRel)
         + 1;
     let mut captured = capture_snapshot(svc, tab, session);
+    let became_ready;
     #[cfg(any(test, feature = "test-support"))]
     publication_gate(tab);
     {
@@ -332,6 +337,11 @@ fn publish_state(svc: &ServiceContext, tab: &str, session: &Session, lifecycle: 
                     );
                 }
             }
+            became_ready = captured.value["state"] == "loaded"
+                && target
+                    .agent_runtime_state
+                    .as_ref()
+                    .is_none_or(|previous| previous["state"] != "loaded");
             if let Some(previous) = &target.agent_runtime_state {
                 super::super::background::preserve_projection(
                     previous,
@@ -359,6 +369,11 @@ fn publish_state(svc: &ServiceContext, tab: &str, session: &Session, lifecycle: 
             "agent-runtime-state",
             serde_json::json!({"tab_id":tab,"session_binding_nonce":captured.context.binding_nonce,"state":captured.value}),
         );
+    }
+    if became_ready {
+        svc.pending_delivery_payloads
+            .user_sends
+            .notify_ready_stop_continuation(tab);
     }
     let degradation = session
         .state

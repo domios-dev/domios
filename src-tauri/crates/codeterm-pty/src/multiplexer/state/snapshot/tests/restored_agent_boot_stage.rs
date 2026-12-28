@@ -242,6 +242,7 @@ fn restore_strips_stale_active_turn_mark_but_keeps_real_interrupted_turns() {
         );
         tab.agent_runtime_state = Some(json!({
             "state": "loaded",
+            "compaction": {"started_at": 1_700_000_003_000u64, "generation": 1},
             "active_turn_started_at_ms": 1_700_000_003_000u64,
             "kpi_work_unit_started_at_ms": 1_700_000_003_000u64
         }));
@@ -322,6 +323,14 @@ fn restore_strips_stale_active_turn_mark_but_keeps_real_interrupted_turns() {
             .unwrap()["active_turn_started_at_ms"],
         1_700_000_004_000u64
     );
+    assert!(restored
+        .get_tab(&interrupted_working)
+        .unwrap()
+        .agent_runtime_state
+        .as_ref()
+        .unwrap()
+        .get("compaction")
+        .is_none());
     let resume_tab = restored.get_tab(&interrupted_resume_only).unwrap();
     assert_eq!(
         resume_tab.agent_runtime_state.as_ref().unwrap()["active_turn_started_at_ms"],

@@ -652,6 +652,16 @@ module.exports = {
         Some(serde_json::from_value(json!({"compact": true})).unwrap());
     let epoch = session.context.lock().epoch;
     let mut peer = BufReader::new(peer);
+    let live_status = || {
+        svc.mux
+            .read()
+            .get_tab(&tab)
+            .unwrap()
+            .agent_runtime_state
+            .as_ref()
+            .unwrap()["compaction"]
+            .clone()
+    };
 
     // 1. Sync compaction publishes Working/compacting immediately and clears to Idle on completion.
     let op1 = request(&tab);
@@ -674,6 +684,8 @@ module.exports = {
         assert_eq!(live.phase.as_deref(), Some("compacting"));
     }
     assert!(session.compaction.lock().is_compacting(epoch));
+    assert!(live_status().is_object());
+    assert!(session.cache.lock().snapshot().is_empty());
     assert!(
         !session.compaction.lock().has_deadline_watchdog(epoch),
         "sync compaction must rely on its own request deadline, not the 180s async watchdog"
@@ -692,6 +704,8 @@ module.exports = {
         "requested"
     );
     assert!(!session.compaction.lock().is_compacting(epoch));
+    assert!(live_status().is_null());
+    assert!(session.cache.lock().snapshot().is_empty());
     {
         let mux = svc.mux.read();
         let live = mux.get_tab(&tab).unwrap().agent_state.as_ref().unwrap();
@@ -730,6 +744,8 @@ module.exports = {
         .unwrap_err();
     assert_eq!(refusal.code, Some("compact_refused"));
     assert!(!session.compaction.lock().is_compacting(epoch));
+    assert!(live_status().is_null());
+    assert!(session.cache.lock().snapshot().is_empty());
     {
         let mux = svc.mux.read();
         let live = mux.get_tab(&tab).unwrap().agent_state.as_ref().unwrap();
@@ -750,8 +766,11 @@ module.exports = {
         .unwrap()
         .unwrap();
     assert!(session.compaction.lock().is_compacting(epoch));
+    assert!(live_status().is_object());
+    assert!(session.cache.lock().snapshot().is_empty());
     engine::stop(&svc, &tab).await.unwrap();
     assert!(!session.compaction.lock().is_compacting(epoch));
+    assert!(live_status().is_null());
     {
         let mux = svc.mux.read();
         let live = mux.get_tab(&tab).unwrap().agent_state.as_ref().unwrap();
@@ -926,6 +945,8 @@ module.exports = {
     });
 
     assert_eq!(stop_thread.join().unwrap().unwrap(), true);
+    let epoch = session.context.lock().epoch;
+    assert!(session.compaction.lock().live_snapshot(epoch).is_null());
     assert_eq!(submit_call["params"]["sendId"], send_id);
     assert_eq!(submit_call["params"]["input"]["text"], "deliver after stop");
 

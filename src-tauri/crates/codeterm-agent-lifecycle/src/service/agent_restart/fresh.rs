@@ -48,6 +48,43 @@ fn clear_fresh_session_binding(tab: &mut Tab) {
     }
 }
 
+fn failed_runtime_process_absent(tab: &Tab) -> bool {
+    use crate::service::agent_runtime::{engine, model::RuntimePhase};
+
+    if tab.agent_booting
+        || !matches!(&tab.backing, crate::multiplexer::types::TabBacking::ChatBackend { plugin_id, session_id }
+            if Some(plugin_id) == tab.agent_type.as_ref() && session_id.is_empty())
+        || !tab
+            .agent_runtime_state
+            .as_ref()
+            .is_some_and(|state| state["state"] == "degraded")
+    {
+        return false;
+    }
+    engine::for_tab(&tab.id).is_none_or(|session| {
+        let context = session.context.lock().clone();
+        let degraded = {
+            let state = session.state.lock();
+            matches!(state.phase, RuntimePhase::Degraded { .. })
+                && state.thread_id.as_deref().is_none_or(str::is_empty)
+        };
+        let process_absent = session
+            .process
+            .lock()
+            .as_ref()
+            .is_none_or(|process| process.ended.borrow().is_some());
+        session.provider == tab.agent_type.as_deref().unwrap_or_default()
+            && context.tab_id == tab.id
+            && Some(context.binding_nonce.as_str()) == tab.session_binding_nonce.as_deref()
+            && context.thread_id.as_deref().is_none_or(str::is_empty)
+            && !session
+                .thread_loaded
+                .load(std::sync::atomic::Ordering::Acquire)
+            && degraded
+            && process_absent
+    })
+}
+
 pub trait FreshRestartExt {
     fn restart_session_exists(
         &self,
@@ -195,12 +232,23 @@ impl FreshRestartExt for ServiceContext {
                 crate::service::agent_runtime::engine::conversation_unavailable(self, &session)
             });
         let failed_unbound = crate::service::agent_runtime::start_failure::for_tab(&tab);
-        let active = !load_refused
-            && !failed_unbound
-            && (tab.agent_booting
-                || liveness == AgentLiveness::Live
-                || (liveness == AgentLiveness::Unobserved
-                    && tab.boot_stage != Some(BootStage::SpawnFailed)));
+        let armed = self.tab_has_armed_launch(&tab);
+        let provider_live = super::failed_launch::live_provider_process_present(self, &tab);
+        let failed_start = tab.boot_stage == Some(BootStage::SpawnFailed)
+            && tab.agent_session_id.as_deref().is_none_or(str::is_empty)
+            && tab.reported_session_binding_nonce.is_none()
+            && !armed
+            && !provider_live
+            && (liveness != AgentLiveness::Live || failed_runtime_process_absent(&tab));
+        let active = armed
+            || provider_live
+            || (!load_refused
+                && !failed_unbound
+                && !failed_start
+                && (tab.agent_booting
+                    || liveness == AgentLiveness::Live
+                    || (liveness == AgentLiveness::Unobserved
+                        && tab.boot_stage != Some(BootStage::SpawnFailed))));
         fresh_restart_guard(active, force, exact_session, session_exists)
     }
 

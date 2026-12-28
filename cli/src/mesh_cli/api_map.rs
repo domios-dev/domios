@@ -504,7 +504,7 @@ fn rest_request(cmd: &Commands) -> (String, String, Option<String>) {
                 (
                     "POST".into(),
                     format!("/api/tabs/{}/stop", p),
-                    Some("{}".into()),
+                    Some(r#"{"agent":true}"#.into()),
                 )
             }
             crate::TabAction::Chat { tab, since } => {

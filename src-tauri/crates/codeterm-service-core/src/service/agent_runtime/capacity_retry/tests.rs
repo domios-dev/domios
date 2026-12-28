@@ -46,6 +46,38 @@ fn rate_limit_uses_reset_time_on_every_attempt() {
 }
 
 #[test]
+fn only_a_known_reset_within_seven_days_can_arm_the_chat_hold() {
+    let now = 123;
+    let week = 7 * 24 * 60 * 60 * 1000;
+    for at in [
+        None,
+        Some(now),
+        Some(now + 1),
+        Some(now + week),
+        Some(now + week + 1),
+    ] {
+        let mut state = RetryState::default();
+        let decision = failure(
+            &mut state,
+            "turn",
+            json!({"retryableKind":"rate_limited_until","retryAtMs":at,"retryable":false}),
+            now,
+        );
+        assert_eq!(
+            state.limit_until,
+            at.filter(|at| *at > now && *at <= now + week)
+        );
+        if at.is_some_and(|at| at > now) {
+            assert!(
+                matches!(decision, Decision::Schedule { at: scheduled, .. } if Some(scheduled) == at)
+            );
+        } else {
+            assert_eq!(decision, Decision::Stopped);
+        }
+    }
+}
+
+#[test]
 fn repeat_failures_increment_and_success_resets() {
     let mut state = RetryState::default();
     failure(&mut state, "first", transient(), 1);
@@ -183,8 +215,19 @@ fn stopped_recovery_is_a_typed_retry_continuation_without_cli_text() {
         Some("1970-01-01T00:00:00.123+00:00")
     );
     assert_eq!(item.id, line.chat_item("turn", 456).id);
-    let retrying = RecoveryLine::Retrying { attempt: 2 }.chat_item("turn", 123);
+    let retrying = RecoveryLine::Retrying {
+        attempt: 2,
+        retry_at_ms: 10_123,
+    }
+    .chat_item("turn", 123);
     assert!(retrying.timestamp.is_some());
-    assert_eq!(retrying.system_subtype, None);
-    assert_eq!(retrying.tool_input, None);
+    assert_eq!(retrying.system_subtype.as_deref(), Some("automatic_retry"));
+    assert_eq!(
+        retrying.tool_input,
+        Some(json!({"retryAtMs":10_123,"attempt":2,"limit":10}))
+    );
+    assert!(retrying
+        .content
+        .contains("scheduled for 1970-01-01T00:00:10.123+00:00"));
+    assert!(!retrying.content.starts_with("Automatic retry: attempt"));
 }

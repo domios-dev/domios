@@ -292,19 +292,27 @@ impl ChatSendLedger {
     }
 
     pub fn mark_rpc_uncertain(&self, send_id: &str) -> Option<ChatSendStatus> {
+        self.mark_rpc_uncertain_with_note(send_id, None)
+    }
+
+    fn mark_rpc_uncertain_with_note(
+        &self,
+        send_id: &str,
+        note: Option<String>,
+    ) -> Option<ChatSendStatus> {
         let mut state = self.state.lock();
         if !state.rpc_by_id.contains_key(send_id) {
             return None;
         }
         let status = state.by_id.get_mut(send_id)?;
-        if matches!(
-            status.state,
-            ChatSendState::Sent | ChatSendState::Failed | ChatSendState::Unknown
-        ) {
+        if matches!(status.state, ChatSendState::Sent | ChatSendState::Failed)
+            || status.state == ChatSendState::Unknown
+                && (note.is_none() || rpc_refusal_note(status.error.clone()).is_some())
+        {
             return None;
         }
         status.state = ChatSendState::Unknown;
-        status.error = None;
+        status.error = note;
         status.pending_reason = None;
         let status = status.clone();
         state.written_deadlines.remove(send_id);
@@ -325,9 +333,9 @@ impl ChatSendLedger {
     /// The turn ended before the agent showed it had read this message, which its session still
     /// holds: it stays unconfirmed, without Retry, because a resend may arrive twice.
     pub(crate) fn note_rpc_kept_by_agent(&self, send_id: &str) -> Option<ChatSendStatus> {
-        self.note_rpc_uncertain(send_id, format!(
+        self.mark_rpc_uncertain_with_note(send_id, Some(format!(
             "{RPC_KEPT_BY_AGENT}: The turn ended before the agent showed it had read this message. The message stays in the agent's session and may still be read in its next turn. It was not resent; if you send it again, it may arrive twice."
-        ))
+        )))
     }
 
     /// Replaces "not read yet" once it stopped being true; any other reason stands.

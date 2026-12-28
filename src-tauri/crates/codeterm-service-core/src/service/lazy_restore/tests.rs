@@ -1057,3 +1057,53 @@ fn restart_cleans_stale_idle_turn_mark_while_keeping_real_interrupted_turns_awak
         .expect("cleaned stale row must allow sleep");
     assert!(slept.frozen);
 }
+
+#[test]
+fn frozen_restore_clears_launch_progress_and_wake_sets_it_only_when_materializing() {
+    for chat in [false, true] {
+        for unreadable_plan in [false, true] {
+            let (mut mux, id) = MultiplexerState::new();
+            let tab = mux.get_tab_mut(&id).unwrap();
+            tab.agent_type = Some("fixture".into());
+            tab.restored_from_snapshot = true;
+            tab.agent_booting = true;
+            tab.boot_stage = Some(BootStage::AgentLaunching);
+            if chat {
+                tab.backing = TabBacking::ChatBackend {
+                    plugin_id: "fixture".into(),
+                    session_id: "own-session".into(),
+                };
+            }
+            let fixture = ServiceFixture::new(mux);
+            initialize_with_continuing(&fixture.service, 48, |_| {
+                if unreadable_plan {
+                    Err("opaque read failure".into())
+                } else {
+                    Ok(false)
+                }
+            });
+            {
+                let mux = fixture.service.mux.read();
+                let tab = mux.get_tab(&id).unwrap();
+                assert!(tab.frozen);
+                assert!(!tab.agent_booting);
+                assert_eq!(tab.boot_stage, None);
+            }
+            wake_with(&fixture.service, &id, false, |resolved, _| {
+                let mux = fixture.service.mux.read();
+                let tab = mux.get_tab(resolved).unwrap();
+                assert!(!tab.frozen);
+                assert_eq!(
+                    tab.boot_stage,
+                    Some(if chat {
+                        BootStage::AgentLaunching
+                    } else {
+                        BootStage::PtyStarting
+                    })
+                );
+                Ok(())
+            })
+            .unwrap();
+        }
+    }
+}

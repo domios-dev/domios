@@ -64,9 +64,11 @@ pub(super) async fn settle_withdrawn(
             crate::service::chat_send_transaction::RPC_SENDING_AFTER_STOP,
             "queued for next turn",
         )),
-        WithdrawnRequeue::HeldEnvelope(record) => {
-            Some((record.authority, "stopped_by_person", "held after stop"))
-        }
+        WithdrawnRequeue::HeldEnvelope(record) => Some((
+            record.authority.clone(),
+            record.stop_reason(),
+            "held after stop",
+        )),
         WithdrawnRequeue::NotRequeued => None,
     };
     if let Some((authority, pending_reason, label)) = candidate {
