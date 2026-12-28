@@ -377,7 +377,7 @@ fn successful_account_signin_releases_the_existing_waiting_messages_once_in_orde
     await_owner_idle(&fixture, &tab);
     assert_eq!(
         &*writes.lock(),
-        &["opaque-held-first", "opaque-held-second"]
+        &["opaque-held-first", "\n\nopaque-held-second"]
     );
     assert!(store.queued(&tab).unwrap().is_empty());
     fixture.service.drain_user_owner(&tab).unwrap();

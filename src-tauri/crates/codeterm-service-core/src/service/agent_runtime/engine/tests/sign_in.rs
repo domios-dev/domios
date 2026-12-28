@@ -31,8 +31,34 @@ module.exports = {
 };
 "#;
 
+fn login_peer(
+    peer: tokio::io::DuplexStream,
+    account: Arc<AtomicBool>,
+) -> tokio::task::JoinHandle<()> {
+    crate::async_runtime::spawn(async move {
+        let mut peer = BufReader::new(peer);
+        loop {
+            let mut line = String::new();
+            match peer.read_line(&mut line).await {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {}
+            }
+            let request: Value = serde_json::from_str(&line).unwrap();
+            let response = json!({"id":request["id"],"result":{"auth":if account.load(Ordering::Acquire) { "signedIn" } else { "signedOut" }}});
+            if peer
+                .get_mut()
+                .write_all(format!("{response}\n").as_bytes())
+                .await
+                .is_err()
+            {
+                break;
+            }
+        }
+    })
+}
+
 #[test]
-fn signed_out_launch_attaches_cancellation_stays_pending_and_login_resumes_same_epoch() {
+fn signed_out_launch_attaches_cancel_retires_and_login_resumes_current_epoch() {
     for method in [
         RuntimeLoginMethod::Browser,
         RuntimeLoginMethod::Device,
@@ -50,7 +76,7 @@ fn signed_out_launch_attaches_cancellation_stays_pending_and_login_resumes_same_
 fn exercise_login(method: RuntimeLoginMethod, fresh: bool, outcome: Option<&str>) {
     let (fixture, id, peer, _cleanup) = runtime_fixture_with(SOURCE);
     let remote = outcome.map(|outcome| remote_environments::register(&fixture, outcome));
-    let session = for_tab(&id).unwrap();
+    let mut session = for_tab(&id).unwrap();
     session.state.lock().phase = RuntimePhase::Loading;
     session.thread_loaded.store(false, Ordering::Release);
     if fresh {
@@ -66,24 +92,19 @@ fn exercise_login(method: RuntimeLoginMethod, fresh: bool, outcome: Option<&str>
     }
     fixture.install_seeded_storage_desk();
     let signed_in = Arc::new(AtomicBool::new(false));
+    let servers = Arc::new(parking_lot::Mutex::new(vec![login_peer(
+        peer,
+        signed_in.clone(),
+    )]));
+    let restarted = servers.clone();
     let account = signed_in.clone();
-    let server = crate::async_runtime::spawn(async move {
-        let mut peer = BufReader::new(peer);
-        loop {
-            let mut line = String::new();
-            if peer.read_line(&mut line).await.unwrap() == 0 {
-                break;
-            }
-            let request: Value = serde_json::from_str(&line).unwrap();
-            let response = json!({"id":request["id"],"result":{"auth":if account.load(Ordering::Acquire) { "signedIn" } else { "signedOut" }}});
-            peer.get_mut()
-                .write_all(format!("{response}\n").as_bytes())
-                .await
-                .unwrap();
-        }
+    let _ports = crate::service::agent_runtime::process::test_ports::register(&id, move || {
+        let (process, peer) = crate::service::agent_runtime::process::test_ports::connected();
+        restarted.lock().push(login_peer(peer, account.clone()));
+        process
     });
     transport::launch(&fixture.service, &session.provider, &id, json!({})).unwrap();
-    let epoch = session.context.lock().epoch;
+    let mut epoch = session.context.lock().epoch;
     assert_eq!(session.state.lock().snapshot().state, "loginPending");
     assert!(session.state.lock().snapshot().reason.is_none());
     assert_ne!(
@@ -122,7 +143,12 @@ fn exercise_login(method: RuntimeLoginMethod, fresh: bool, outcome: Option<&str>
                 .unwrap()
                 .session_binding_nonce
                 .replace("foreign-nonce".into());
-            assert!(login::show(&fixture.service, &id).is_err());
+            let stale = login::show(&fixture.service, &id).unwrap();
+            assert!(stale["login"].is_null());
+            assert!(stale["codeSubmission"].is_null());
+            assert!(stale["startId"].is_null());
+            assert!(!stale.to_string().contains("https://example.invalid/opaque"));
+            assert!(!stale.to_string().contains("opaque-code"));
             fixture
                 .service
                 .mux
@@ -183,11 +209,22 @@ fn exercise_login(method: RuntimeLoginMethod, fresh: bool, outcome: Option<&str>
             let canceled = login::show(&fixture.service, &id).unwrap();
             assert!(canceled["login"].get("url").is_none());
             assert!(canceled["login"].get("userCode").is_none());
-            assert_eq!(session.state.lock().snapshot().state, "loginPending");
+            assert!(for_tab(&id).is_none());
+            assert!(session.gate.is_closed());
             assert_eq!(
                 session.login.lock().login.as_ref().unwrap().status,
                 RuntimeLoginStatus::Canceled
             );
+            let retired = session.clone();
+            assert!(matches!(
+                ensure(&fixture.service, &id).await,
+                Err(RuntimeFailure::SignInRequired)
+            ));
+            session = for_tab(&id).unwrap();
+            assert!(!Arc::ptr_eq(&retired, &session));
+            assert!(session.context.lock().epoch > epoch);
+            epoch = session.context.lock().epoch;
+            assert_eq!(session.state.lock().snapshot().state, "loginPending");
             if let Some(remote) = &remote {
                 remote_environments::assert_calls(remote, 0);
                 login::operate(&fixture.service, &id, start())
@@ -258,7 +295,9 @@ fn exercise_login(method: RuntimeLoginMethod, fresh: bool, outcome: Option<&str>
     crate::async_runtime::block_on(ensure(&fixture.service, &id)).unwrap();
     assert_eq!(session.context.lock().epoch, epoch);
     assert_eq!(session.state.lock().snapshot().state, "loaded");
-    server.abort();
+    for server in servers.lock().drain(..) {
+        server.abort();
+    }
 }
 
 #[test]
@@ -590,8 +629,15 @@ module.exports = {
         .unwrap()
         .is_empty());
     assert_eq!(spawns.load(Ordering::SeqCst), 2);
-    assert!(session.context.lock().epoch > initial_epoch);
-    assert_eq!(session.state.lock().snapshot().state, "loaded");
+    let resumed = for_tab(&tab_id).unwrap();
+    assert!(!Arc::ptr_eq(&session, &resumed));
+    assert!(session.gate.is_closed());
+    assert!(resumed.context.lock().epoch > initial_epoch);
+    assert_eq!(
+        resumed.context.lock().thread_id.as_deref(),
+        Some("opaque-thread")
+    );
+    assert_eq!(resumed.state.lock().snapshot().state, "loaded");
 }
 
 #[test]
