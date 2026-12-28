@@ -71,8 +71,8 @@ it("hides the side time gutter until the side margin fits it", async () => {
     expect(surface.style.getPropertyValue("--ct-chat-content-inset")).toBe(surface.style.getPropertyValue("--ct-chat-composer-inset"));
     width = 390;
     await act(async () => resized());
-    expect(time.hidden).toBe(false);
-    expect(surface.style.getPropertyValue("--ct-chat-content-inset")).toBe("44px");
+    expect(time.hidden).toBe(true);
+    expect(surface.style.getPropertyValue("--ct-chat-content-inset")).toBe("12px");
     expect(surface.style.getPropertyValue("--ct-chat-composer-inset")).toBe("12px");
     width = 880;
     await act(async () => resized());
