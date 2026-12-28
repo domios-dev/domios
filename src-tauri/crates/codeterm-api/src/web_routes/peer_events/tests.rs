@@ -558,11 +558,16 @@ fn a_read_output_peer_receives_sibling_login_status_without_the_owner_challenge(
         event_type: "agent-runtime-state".into(),
         data: data.clone(),
     };
-    assert!(topic_allowed(
+    assert!(!topic_allowed(
         &AccessLevel::Custom(vec![Permission::ReadOutput]),
         &event,
         |_| false
     ));
+    assert!(tab_topic(&event, &other)
+        .unwrap()
+        .allowed_with_owner(&AccessLevel::Custom(vec![Permission::ReadOutput]), |_| {
+            false
+        }));
     let bytes =
         serde_json::json!({"seq":8, "event_type":"agent-runtime-state", "data":data}).to_string();
     let event = SeqEvent {
