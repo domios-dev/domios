@@ -8,5 +8,5 @@
 .ct-message-marker-button:hover { background: color-mix(in srgb, var(--ct-fg) 6%, transparent); }
 .ct-fallback-menu { width: min(288px, calc(100vw - 24px)); max-height: min(320px, calc(100dvh - 24px)); overflow-y: auto; }
 .ct-message-marker-button:hover .ct-message-marker:not([data-state]), .ct-message-marker-button:focus-visible .ct-message-marker:not([data-state]) { background: radial-gradient(circle, var(--ct-muted-fg) 2px, transparent 2px) center / 12px 12px; }
-@media (max-width: 480px), (pointer: coarse) { .ct-message-marker-button { width: 44px; height: 44px; } }
-@container ct-chat (max-width: 480px) { .ct-message-marker-button { width: 44px; height: 44px; } }
+@media (max-width: 480px), (pointer: coarse) { .ct-message-marker-button { width: 44px; height: 44px; } .ct-fallback-menu { width: min(318px, calc(100vw - 24px)); } }
+@container ct-chat (max-width: 480px) { .ct-message-marker-button { width: 44px; height: 44px; } .ct-fallback-menu { width: min(318px, calc(100vw - 24px)); } }

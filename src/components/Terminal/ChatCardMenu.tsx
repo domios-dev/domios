@@ -12,7 +12,7 @@ function ChatCardMenuButton({ label, items, marker }: ChatCardMenuSpec) {
       onOpenChange={setOpen}
       className={`ct-card__menu${open || touch || marker ? " is-shown" : ""}`}
       header={<MessageMarkerReason marker={marker} />}
-      maxWidth={288}
+      maxWidth={touch ? 318 : 288}
       maxHeight={320}
       items={items.map((item) => ({
         label: item.label,

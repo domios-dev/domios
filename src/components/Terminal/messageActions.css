@@ -489,6 +489,7 @@
 .ct-msg-row[data-marker-state="question"]::after { opacity: 1; background: transparent; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ct-accent) 55%, transparent); }
 .ct-msg-menu.ct-menu { width: min(288px, calc(100vw - 24px)); max-height: min(320px, calc(var(--ct-visual-height, 100dvh) - 24px)); overflow-y: auto; }
 @media (max-width: 480px), (pointer: coarse) {
+  .ct-msg-menu.ct-menu { width: min(318px, calc(100vw - 24px)); }
   .ct-msg-gutter[data-side="end"] { right: 4px; width: 14px; bottom: auto; height: 18px; }
   .ct-msg-dot[data-side="end"] { left: 0; }
   .ct-msg-row[data-message-role="user"] .ct-user-bubble { padding-inline-end: max(var(--ct-bubble-pad-x, 14px), 24px); }
@@ -497,6 +498,7 @@
   .ct-msg-dot:not([data-state]) .ct-msg-dot__button { pointer-events: none; }
 }
 @container ct-chat (max-width: 480px) {
+  .ct-msg-menu.ct-menu { width: min(318px, calc(100vw - 24px)); }
   .ct-msg-gutter[data-side="end"] { right: 4px; width: 14px; bottom: auto; height: 18px; }
   .ct-msg-dot[data-side="end"] { left: 0; }
   .ct-msg-row[data-message-role="user"] .ct-user-bubble { padding-inline-end: max(var(--ct-bubble-pad-x, 14px), 24px); }
