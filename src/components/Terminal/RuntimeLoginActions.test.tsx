@@ -39,6 +39,12 @@ function signinState(id:string, revision:number):AgentRuntimeState {
     login:{status:"pending",loginId:id,method:"browser",url:`https://example.test/${id}`,codeInput:true}};
 }
 const signinReply=(state:AgentRuntimeState)=>({state,login:state.login,loginBinding:state.loginBinding,loginIdentity:state.loginIdentity});
+function startIdAt(index: number) {
+  const id = bridge.invoke.mock.calls[index][1].request.startId;
+  expect(id).toMatch(/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/);
+  for (const call of bridge.invoke.mock.calls.slice(0, index)) expect(id).not.toBe(call[1].request.startId);
+  return id as string;
+}
 async function enterCode(host:HTMLElement,value:string) {
   const input=host.querySelector<HTMLInputElement>('input[aria-label="Sign-in code"]')!;
   await act(async()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(input,value);input.dispatchEvent(new Event("input",{bubbles:true}));});
@@ -225,7 +231,7 @@ it("shows the supported code field before the link arrives and offers one immedi
     expect(host.querySelector('input[aria-label="Sign-in code"]')).not.toBeNull();
     const restart=Array.from(host.querySelectorAll("button")).find(button=>button.textContent==="Start again")!;
     await act(async()=>{restart.click();restart.click();});
-    expect(bridge.invoke).toHaveBeenCalledExactlyOnceWith("agent_runtime_login",{tabId:"owned",request:{action:"replace",ownerConfirmed:true,method:"browser",methodId:"subscription",loginId:"pending-no-url"}});
+    expect(bridge.invoke).toHaveBeenCalledExactlyOnceWith("agent_runtime_login",{tabId:"owned",request:{action:"replace",ownerConfirmed:true,method:"browser",methodId:"subscription",loginId:"pending-no-url",startId:startIdAt(0)}});
     expect(host.querySelector('[role="dialog"]')).toBeNull();
   } finally {await act(async()=>root.unmount());}
 });
@@ -254,14 +260,20 @@ it("starts browser login once, opens the native browser, and renders the device 
     await act(async()=>root.render(<RuntimeLoginActions tabId="owned" state={state}/>));
     const button=Array.from(host.querySelectorAll("button")).find(button=>button.textContent === "Sign in")!;
     await act(async()=>{button.click();button.click();});
-    expect(bridge.invoke).toHaveBeenCalledExactlyOnceWith("agent_runtime_login",{tabId:"owned",request:{method:"browser"}});
+    const firstId = startIdAt(0);
+    expect(bridge.invoke).toHaveBeenCalledExactlyOnceWith("agent_runtime_login",{tabId:"owned",request:{method:"browser",startId:firstId}});
     await act(async()=>resolve({login:{status:"pending",url:"https://example.test/login"}}));
     expect(bridge.openUrl).toHaveBeenCalledExactlyOnceWith("https://example.test/login");
-    await act(async()=>root.render(<RuntimeLoginActions tabId="owned" state={{...state,loginCodeInput:true,login:{status:"pending",loginId:"fixture",url:"https://example.test/device",userCode:"ABCD-1234"}}}/>));
+    await act(async()=>root.render(<RuntimeLoginActions tabId="owned" state={{...state,startId:firstId,loginCodeInput:true,login:{status:"pending",loginId:"fixture",url:"https://example.test/device",userCode:"ABCD-1234"}}}/>));
     expect(host.querySelector('output[aria-label="Device code"]')?.textContent).toBe("ABCD-1234");
     expect(host.querySelector('a[aria-label="Open sign-in page"]')?.getAttribute("href")).toBe("https://example.test/device");
     expect(host.querySelector('button[aria-label="Copy device code"]')).not.toBeNull();
     expect(host.querySelector('input[aria-label="Sign-in code"]')).toBeNull();
+    const restart=Array.from(host.querySelectorAll("button")).find(button=>button.textContent === "Start again")!;
+    await act(async()=>restart.click());
+    expect(bridge.invoke).toHaveBeenCalledTimes(2);
+    expect(bridge.invoke).toHaveBeenNthCalledWith(2,"agent_runtime_login",{tabId:"owned",request:{action:"replace",ownerConfirmed:true,method:"browser",loginId:"fixture",startId:startIdAt(1),replacesStartId:firstId}});
+    await act(async()=>resolve({}));
   } finally {await act(async()=>root.unmount());}
 });
 
@@ -328,7 +340,7 @@ it("renders declared authentication methods and submits only an available method
     expect(bridge.invoke).not.toHaveBeenCalled();
     const agent=buttons.find(button=>button.textContent === "Agent sign-in")!;
     await act(async()=>agent.click());
-    expect(bridge.invoke).toHaveBeenCalledExactlyOnceWith("agent_runtime_login",{tabId:"owned",request:{methodId:"opaque-agent"}});
+    expect(bridge.invoke).toHaveBeenCalledExactlyOnceWith("agent_runtime_login",{tabId:"owned",request:{methodId:"opaque-agent",startId:startIdAt(0)}});
     expect(bridge.openUrl).not.toHaveBeenCalled();
   } finally {await act(async()=>root.unmount());}
 });
@@ -352,7 +364,7 @@ it("asks for a key before a key-taking declared method and sends both together",
       input.dispatchEvent(new Event("input",{bubbles:true}));
     });
     await act(async()=>host.querySelector('form[aria-label="API key sign-in"]')!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true})));
-    expect(bridge.invoke).toHaveBeenCalledExactlyOnceWith("agent_runtime_login",{tabId:"owned",request:{methodId:"opaque-key",apiKey:"opaque-secret",binding:{nonce:"own-nonce",epoch:2}}});
+    expect(bridge.invoke).toHaveBeenCalledExactlyOnceWith("agent_runtime_login",{tabId:"owned",request:{methodId:"opaque-key",apiKey:"opaque-secret",binding:{nonce:"own-nonce",epoch:2},startId:startIdAt(0)}});
     expect(host.querySelector('input[aria-label="API key"]')).toBeNull();
   } finally {await act(async()=>root.unmount());}
 });
@@ -397,7 +409,7 @@ it("drops old sign-in results and secret input when the runtime binding changes"
     expect(host.querySelector('input[aria-label="API key"]')).toBeNull();
     expect(host.textContent).not.toContain("ephemeral-key");
     expect(bridge.invoke).toHaveBeenCalledTimes(1);
-    expect(bridge.invoke).toHaveBeenCalledWith("agent_runtime_login",{tabId:"owned",request:{methodId:"opaque-oauth",startId:expect.any(String),binding:{nonce:"old-nonce",epoch:1}}});
+    expect(bridge.invoke).toHaveBeenCalledWith("agent_runtime_login",{tabId:"owned",request:{methodId:"opaque-oauth",startId:startIdAt(0),binding:{nonce:"old-nonce",epoch:1}}});
   } finally {await act(async()=>root.unmount());}
 });
 
@@ -467,7 +479,7 @@ it("restarts the remembered browser choice once after an explicit different-acco
   try {
     await act(async()=>root.render(<RuntimeLoginActions tabId="private-retry" state={state}/>));
     await act(async()=>root.render(<RuntimeLoginActions tabId="private-retry" state={{...state}}/>));
-    expect(bridge.invoke).toHaveBeenCalledExactlyOnceWith("agent_runtime_login",{tabId:"private-retry",request:{method:"browser",account:"work-browser"}});
+    expect(bridge.invoke).toHaveBeenCalledExactlyOnceWith("agent_runtime_login",{tabId:"private-retry",request:{method:"browser",account:"work-browser",startId:startIdAt(0)}});
   }finally{await act(async()=>root.unmount());}
 });
 it("remembers only the API-key method and asks for a fresh masked key on retry",async()=>{
@@ -784,7 +796,7 @@ it("keeps the existing replacement confirmation and keyboard path behind Other w
     const confirmation = await select();
     await act(async () => confirmation.querySelector<HTMLButtonElement>("button")!.click());
     expect(bridge.invoke).toHaveBeenCalledExactlyOnceWith("agent_runtime_login", { tabId: "mesh:peer/owned",
-      request: { action: "replace", methodId: "another-method", startId: expect.any(String), ownerConfirmed: true, loginId: "replace-choice", binding: state.loginBinding } });
+      request: { action: "replace", methodId: "another-method", startId: startIdAt(0), ownerConfirmed: true, loginId: "replace-choice", binding: state.loginBinding } });
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
 
