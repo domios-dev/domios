@@ -22,6 +22,7 @@ mod declared;
 mod identity;
 mod publication;
 mod relay;
+mod starts;
 pub(crate) use account_context::OpenedContext;
 pub(crate) use account_context::{close as close_account_context, open as open_account_context};
 pub(crate) use cli::send_scope::OWNER_SUBSCRIPTION_SCOPE;
@@ -141,6 +142,10 @@ pub fn zeroize_login_json_value(value: &mut Value) {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LoginRequest {
     #[serde(default)]
+    pub start_id: Option<String>,
+    #[serde(default)]
+    pub replaces_start_id: Option<String>,
+    #[serde(default)]
     pub binding: Option<LoginBinding>,
     #[serde(default)]
     pub login_id: Option<String>,
@@ -200,6 +205,8 @@ pub struct CodeSubmissionRecord {
 #[derive(Default, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct LoginState {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_id: Option<String>,
     #[serde(skip)]
     selected_method: Option<String>,
     pub login: Option<RuntimeLoginState>,
@@ -441,6 +448,17 @@ fn validate_request(
     session: &Session,
     request: &LoginRequest,
 ) -> Result<(), String> {
+    starts::validate()?;
+    if matches!(
+        request.action.as_deref(),
+        Some("code" | "cancel" | "notify")
+    ) && request
+        .start_id
+        .as_deref()
+        .is_some_and(|id| session.login.lock().start_id.as_deref() != Some(id))
+    {
+        return Err("This sign-in has ended. Start again.".into());
+    }
     if let Some(binding) = request.binding.as_ref() {
         let expected = session_login_binding(svc, tab, session);
         validate_binding_fields(&expected, binding, false)?;
@@ -621,6 +639,15 @@ pub async fn operate_for_exact_scope(
 }
 
 async fn operate_with_expected_scope(
+    svc: &ServiceContext,
+    tab: &str,
+    request: LoginRequest,
+    expected_scope: Option<(&str, Option<&str>)>,
+) -> Result<Value, String> {
+    starts::operate(svc, tab, request, expected_scope).await
+}
+
+async fn operate_scoped_inner(
     svc: &ServiceContext,
     tab: &str,
     request: LoginRequest,
@@ -906,6 +933,11 @@ pub fn apply(
     mut login: RuntimeLoginState,
 ) {
     if session.gate.is_closed() || session.context.lock().epoch != epoch {
+        return;
+    }
+    let start_id = session.login.lock().start_id.clone();
+    let account = session.account.lock().clone();
+    if !starts::active(svc, &session.provider, &account, start_id.as_deref()) {
         return;
     }
     if !declared::accepts(session, &login) {

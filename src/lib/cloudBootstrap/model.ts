@@ -89,6 +89,7 @@ export function resolveRemoteLoginTabId(
 }
 
 export interface RemoteRuntimeLoginReply {
+  startId?: string | null;
   login?: AgentRuntimeState["login"];
   state?: Partial<AgentRuntimeState>;
   authentication?: AgentRuntimeState["authentication"];
@@ -115,6 +116,7 @@ export function mergeRemoteRuntimeLoginReply(
     if (typeof reply.loginBinding.epoch === "number") next.epoch = reply.loginBinding.epoch;
   }
   if (reply.codeSubmission !== undefined) next.codeSubmission = reply.codeSubmission;
+  if (reply.startId !== undefined) next.startId = reply.startId;
   if (reply.loginIdentity !== undefined) next.loginIdentity = reply.loginIdentity;
   if (next.login?.status === "completed" && reply.state?.auth !== "signedOut") {
     next.auth = "signedIn";

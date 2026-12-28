@@ -203,6 +203,8 @@ module.exports = {
         &fixture.service,
         &tab_id,
         LoginRequest {
+            start_id: None,
+            replaces_start_id: None,
             binding: None,
             login_id: None,
             action: None,
@@ -234,6 +236,8 @@ module.exports = {
         &fixture.service,
         &tab_id,
         LoginRequest {
+            start_id: None,
+            replaces_start_id: None,
             binding: Some(LoginBinding {
                 installation_id: None,
                 tab_id: Some(tab_id.clone()),

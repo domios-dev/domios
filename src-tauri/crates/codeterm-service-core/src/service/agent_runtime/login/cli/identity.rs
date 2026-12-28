@@ -53,6 +53,7 @@ pub(super) fn project(
             .and_then(|target| target.agent_runtime_state.clone())
             .unwrap_or_else(|| json!({}));
         for field in [
+            "startId",
             "login",
             "loginBinding",
             "loginIdentity",

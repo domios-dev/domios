@@ -419,6 +419,7 @@ pub(super) async fn operate_local(
     let response = show(svc, tab)?;
     let args = method.args.clone();
     let invocation = codeterm_plugin::provider_account::current();
+    let launch_gate = expected_gate.clone();
     #[cfg(any(test, feature = "test-support"))]
     let task_completion = svc.ready_user_send_tasks.start(tab);
     crate::async_runtime::spawn(codeterm_plugin::provider_account::scope(
@@ -433,6 +434,9 @@ pub(super) async fn operate_local(
                 job_id: retirement_id,
                 completed,
             };
+            if validate_start(&owner, provider.id(), &account, launch_gate.as_ref()).is_err() {
+                return;
+            }
             let result = process::run(
                 &owner,
                 &target,

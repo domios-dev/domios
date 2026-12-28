@@ -13,6 +13,8 @@ export type CodeSubmissionUiState = {
 };
 
 export type RuntimeLoginReply = {
+  startId?: string | null;
+  endedStartId?: string;
   login?: AgentRuntimeState["login"];
   state?: Partial<AgentRuntimeState>;
   authentication?: AgentRuntimeState["authentication"];
@@ -58,6 +60,17 @@ function buildCodeBinding(tabId: string, providerId: string | undefined, state: 
 
 export const LOGIN_REPLACE_TIMEOUT_MS = 3000;
 
+function endedBeforeRegistration(failure: unknown, id: string | undefined): boolean {
+  if (!id) return false;
+  const record = failure && typeof failure === "object" ? failure as {body?:unknown;message?:unknown} : undefined;
+  const raw = typeof failure === "string" ? failure : record?.body ?? record?.message;
+  if (typeof raw !== "string") return false;
+  try {
+    const value = JSON.parse(raw.slice(raw.indexOf("{"))) as {outcome?:unknown;endedStartId?:unknown;error?:{code?:unknown}};
+    return value.outcome === "refused" && value.endedStartId === id && value.error?.code === "login_start_unknown";
+  } catch { return false; }
+}
+
 async function replacementDeadline<T>(request: Promise<T>): Promise<T> {
   let timer: ReturnType<typeof setTimeout>;
   const deadline = new Promise<never>((_, reject) => {
@@ -82,6 +95,12 @@ export function useRuntimeLogin(
   const latest=useRef({identity,attempt,currentIdentity});
   latest.current={identity,attempt,currentIdentity};
   const submitted=useRef(new Set<string>());
+  const localStart=useRef<{id:string;scope:string;previous?:string|null}|null>(null);
+  const scope=JSON.stringify([tabId,state?.loginBinding?.providerId ?? providerId,state?.loginBinding?.account]);
+  if(localStart.current && localStart.current.scope!==scope)localStart.current=null;
+  if(localStart.current && state?.startId && state.startId!==localStart.current.id && state.startId!==localStart.current.previous)localStart.current=null;
+  if(state?.startId===localStart.current?.id && state?.login && state.login.status!=="pending")localStart.current=null;
+  const hasPendingAttempt=Boolean(localStart.current || state?.login?.status==="pending");
   useEffect(()=>{current.current=true;return ()=>{current.current=false;};},[]);
   useEffect(()=>{
     for(const key of gates.current.keys()) if(key!==attempt && key!==`control:${attempt}`)gates.current.delete(key);
@@ -92,6 +111,9 @@ export function useRuntimeLogin(
     const isCode=request.action==="code";
     const isConfirmBilling=request.action==="confirm_billing";
     const loginId=state?.login?.loginId;
+    const starting=!request.action || ["start","replace","recover_send_login","api_key","terminal"].includes(request.action);
+    const targetStart=localStart.current?.id ?? state?.startId ?? undefined;
+    if(request.action==="cancel" && !targetStart && !loginId)return true;
     const activeIdentity=()=>latest.current.currentIdentity?.() ?? latest.current.identity;
     if(request.apiKey && identity!==activeIdentity())return false;
     if(isCode && ((typedFor ?? identity)!==activeIdentity() || identity!==activeIdentity()))return false;
@@ -106,6 +128,8 @@ export function useRuntimeLogin(
     if(activeGate && (request.action!=="cancel" || activeGate.cancel))return false;
     if(control)gates.current.delete(attempt);
     const token=++serial.current;
+    const startId=starting?crypto.randomUUID():targetStart;
+    if(starting)localStart.current={id:startId!,scope,previous:state?.startId};
     gates.current.set(key,{token,cancel:request.action==="cancel"});
     const owns=()=>current.current && gates.current.get(key)?.token===token && activeIdentity()===identity;
     setWorking({attempt,token});setError(null);
@@ -113,6 +137,7 @@ export function useRuntimeLogin(
     try{
       const binding=(isCode || isConfirmBilling) ? buildCodeBinding(tabId,providerId,state) : state?.loginBinding;
       const call=invoke<RuntimeLoginReply>("agent_runtime_login",{tabId,request:{...request,...(providerId?{providerId}:{}),
+        ...(startId?{startId}:{}),...(request.action==="replace" && targetStart?{replacesStartId:targetStart}:{}),
         ...(binding?{binding}:{}),...(request.action && loginId?{loginId}:{})}});
       const result=await (control ? replacementDeadline(call) : call);
       if(owns() && isCode && loginId){
@@ -126,11 +151,22 @@ export function useRuntimeLogin(
         }else setCodeState({loginId,status:"accepted"});
       }
       const accepted=owns();
+      if(accepted && request.action==="cancel" && localStart.current?.id===targetStart)localStart.current=null;
+      if(accepted && starting) {
+        const canonical=result.startId ?? result.state?.startId;
+        const pending=result.login?.status==="pending" || result.state?.login?.status==="pending";
+        localStart.current=pending?{id:canonical ?? startId!,scope,previous:state?.startId}:null;
+      }
       if(accepted)onResult?.(result);
       if(accepted && !request.action && (request.method==="browser" || request.methodId) && result.login?.url && !tabId.startsWith("mesh:"))await nativeBridge.openUrl(result.login.url);
       return accepted;
     }catch(failure){
       if(owns()){
+        if(request.action==="cancel" && endedBeforeRegistration(failure,targetStart)) {
+          if(localStart.current?.id===targetStart)localStart.current=null;
+          setError(null);
+          return true;
+        }
         const secret=request.apiKey ?? request.code;
         const message=runtimeLoginErrorMessage(failure,request.action);
         const safe=secret?message.replaceAll(secret,"<redacted>"):message;
@@ -146,5 +182,5 @@ export function useRuntimeLogin(
       if(current.current)setWorking(previous=>previous?.token===token?null:previous);
     }
   }
-  return {busy:working?.attempt===attempt,error,codeState,operate};
+  return {busy:working?.attempt===attempt,error,codeState,operate,hasPendingAttempt};
 }

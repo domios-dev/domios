@@ -397,7 +397,7 @@ it("drops old sign-in results and secret input when the runtime binding changes"
     expect(host.querySelector('input[aria-label="API key"]')).toBeNull();
     expect(host.textContent).not.toContain("ephemeral-key");
     expect(bridge.invoke).toHaveBeenCalledTimes(1);
-    expect(bridge.invoke).toHaveBeenCalledWith("agent_runtime_login",{tabId:"owned",request:{methodId:"opaque-oauth",binding:{nonce:"old-nonce",epoch:1}}});
+    expect(bridge.invoke).toHaveBeenCalledWith("agent_runtime_login",{tabId:"owned",request:{methodId:"opaque-oauth",startId:expect.any(String),binding:{nonce:"old-nonce",epoch:1}}});
   } finally {await act(async()=>root.unmount());}
 });
 
@@ -784,7 +784,7 @@ it("keeps the existing replacement confirmation and keyboard path behind Other w
     const confirmation = await select();
     await act(async () => confirmation.querySelector<HTMLButtonElement>("button")!.click());
     expect(bridge.invoke).toHaveBeenCalledExactlyOnceWith("agent_runtime_login", { tabId: "mesh:peer/owned",
-      request: { action: "replace", methodId: "another-method", ownerConfirmed: true, loginId: "replace-choice", binding: state.loginBinding } });
+      request: { action: "replace", methodId: "another-method", startId: expect.any(String), ownerConfirmed: true, loginId: "replace-choice", binding: state.loginBinding } });
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
 

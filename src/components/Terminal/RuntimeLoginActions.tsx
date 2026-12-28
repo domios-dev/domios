@@ -226,7 +226,7 @@ function RuntimeLoginContext({ tabId, state: incoming, isActive = true, onCheck,
   const [sentLogin, setSentLogin] = useState<string | undefined>();
   const [replacement, setReplacement] = useState<string | null>(null);
   const recoveryIntent = useRef(0);
-  const { busy, error, codeState, operate } = useRuntimeLogin(tabId, providerId, state, receive, currentIdentity);
+  const { busy, error, codeState, operate, hasPendingAttempt } = useRuntimeLogin(tabId, providerId, state, receive, currentIdentity);
   const helper = useAiHelperLaunch("sign-in-help-failure");
   const remote = tabId.startsWith("mesh:");
   const expired = state.login?.status === "pending" && state.login.expiresAtMs != null && state.login.expiresAtMs <= Date.now();
@@ -278,6 +278,7 @@ function RuntimeLoginContext({ tabId, state: incoming, isActive = true, onCheck,
     setCode("");
     setApiKey("");
     if (login?.method === "apiKey" || !start && !login && (keyStart || methods.includes("apiKey"))) {
+      if (!hasPendingAttempt) { setKeyMethod(keyStart?.id); setKeyEntry(true); return; }
       void operate({ action: "cancel" }).then(cancelled => {
         if (cancelled && recoveryIntent.current === intent) { setKeyMethod(keyStart?.id); setKeyEntry(true); }
       });

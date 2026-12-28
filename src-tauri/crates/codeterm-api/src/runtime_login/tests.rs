@@ -5,6 +5,9 @@ use codeterm_service_core::{
 };
 use tower::ServiceExt;
 
+#[path = "tests/start_identity.rs"]
+mod start_identity;
+
 #[tokio::test]
 async fn an_owner_submits_a_native_browser_code_from_a_sibling_account_chat() {
     use codeterm_service_core::mesh::{
