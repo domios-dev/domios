@@ -1,13 +1,12 @@
 pub(super) use super::super::identity::{forget, stamp};
 use super::*;
 
-pub(super) fn empty(tab: &str, binding: &super::super::LoginBinding) -> u64 {
-    super::super::identity::revision(
-        tab,
-        "none",
-        binding,
-        &json!({"login":null,"codeSubmission":null,"startId":null}),
-    )
+pub(super) fn empty(svc: &ServiceContext, tab: &str, binding: &super::super::LoginBinding) -> u64 {
+    let mut state = json!({"login":null,"codeSubmission":null,"startId":null});
+    super::super::failure::project(svc, tab, "none", binding, &mut state);
+    state["loginIdentity"]["revision"]
+        .as_u64()
+        .unwrap_or_default()
 }
 
 pub(super) fn project(

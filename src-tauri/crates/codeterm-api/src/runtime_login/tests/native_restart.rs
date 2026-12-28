@@ -74,7 +74,7 @@ async fn reloaded_unbound_native_signin_replacement_survives_slow_exit_locally_a
 
 async fn exercise(remote: bool, slow: bool, declared: bool) {
     let (fixture, tab, _original_peer, _cleanup) =
-        engine::test_support::runtime_fixture_with(PROVIDER);
+        engine::test_support::runtime_fixture_for_login(PROVIDER, false);
     let original = engine::for_tab(&tab).unwrap();
     *original.auth.lock() = codeterm_plugin::agent_runtime::RuntimeAuthState::SignedOut;
     original.context.lock().thread_id = None;
@@ -237,8 +237,19 @@ async fn exercise(remote: bool, slow: bool, declared: bool) {
     assert_eq!(status, StatusCode::OK, "{started}");
     assert_eq!(started["startId"], third);
     assert_eq!(calls.load(Ordering::SeqCst), 3);
+    engine::stop(&fixture.service, &tab).await.unwrap();
+    assert!(engine::for_tab(&tab).is_none());
+    let (_, unbound) = request(None).await;
+    assert_eq!(unbound["loginBinding"]["epoch"], 0);
+    let fourth = uuid::Uuid::new_v4().to_string();
+    let (status, restarted) = request(Some(start_fields(json!({"startId":fourth,
+        "binding":unbound["loginBinding"]}))))
+    .await;
+    assert_eq!(status, StatusCode::OK, "{restarted}");
+    assert_eq!(restarted["startId"], fourth);
+    assert_eq!(calls.load(Ordering::SeqCst), 4);
     let (status, _) = request(Some(
-        json!({"action":"cancel","startId":third,"loginId":started["login"]["loginId"]}),
+        json!({"action":"cancel","startId":fourth,"loginId":restarted["login"]["loginId"]}),
     ))
     .await;
     assert_eq!(status, StatusCode::OK);

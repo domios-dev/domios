@@ -158,7 +158,7 @@ pub(super) fn bind_new_start(
     if pending
         || !matches!(
             request.action.as_deref(),
-            None | Some("start" | "replace" | "recover_send_login" | "api_key")
+            None | Some("start" | "replace" | "recover_send_login" | "api_key" | "terminal")
         )
     {
         return Ok(());
@@ -306,8 +306,12 @@ pub(super) async fn operate(
             if !end(svc, &scope, id)? {
                 return Err(json!({"outcome":"refused","endedStartId":id,"error":{"code":"login_start_unknown","message":"This sign-in has not started. Start again."}}).to_string());
             }
+            super::failure::cancel(svc, &scope.provider, &scope.account, Some(id));
             Box::pin(cancel_owned(svc, tab, id, request.login_id.as_deref())).await?;
             let mut reply = super::show(svc, tab).unwrap_or_else(|_| json!({"login":null}));
+            if reply["state"].is_object() {
+                super::publication::publish(svc, tab, &reply["state"]);
+            }
             reply["endedStartId"] = json!(id);
             return Ok(reply);
         }
@@ -339,6 +343,7 @@ pub(super) async fn operate(
         }
     }
     let token = begin(svc, &scope, &id)?;
+    super::failure::begin(svc, tab, &scope.provider, &scope.account, &id)?;
     if let Some(previous) = &previous {
         end(svc, &scope, previous)?;
         Box::pin(cancel_owned(
@@ -354,13 +359,23 @@ pub(super) async fn operate(
             Box::pin(cancel_owned(svc, tab, &previous, None)).await?;
         }
     }
-    run(token, async {
+    let result = run(token, async {
         #[cfg(any(test, feature = "test-support"))]
         engine::expected_launch_commit(svc, "login_start_registered");
         validate()?;
         Box::pin(super::operate_scoped_inner(svc, tab, request, expected)).await
     })
-    .await
+    .await;
+    if let Err(reason) = &result {
+        super::failure::refused(svc, tab, &id, reason);
+    }
+    if result
+        .as_ref()
+        .is_ok_and(|value| value["state"]["auth"] == "signedIn")
+    {
+        super::failure::success(svc, &scope.provider, &scope.account, Some(&id));
+    }
+    result
 }
 
 #[cfg(test)]

@@ -85,6 +85,7 @@ pub(super) fn view_binding(
 }
 
 pub(in crate::service::agent_runtime::login) fn tab_closed(svc: &ServiceContext, closed: &str) {
+    super::super::failure::forget(svc, closed);
     identity::forget(closed);
     let mut jobs = JOBS.lock();
     let Some(mut job) = jobs.remove(closed) else {
@@ -142,9 +143,17 @@ pub(in crate::service::agent_runtime::login) fn tab_closed(svc: &ServiceContext,
             }),
         );
     }
+    let attempt = (
+        job.provider.clone(),
+        job.account.clone(),
+        job.state["startId"].as_str().map(str::to_owned),
+    );
     jobs.insert(tab.clone(), job);
     drop(runs);
     drop(jobs);
+    if let Some(start) = attempt.2 {
+        let _ = super::super::failure::begin(svc, &tab, &attempt.0, &attempt.1, &start);
+    }
     publish(svc, &tab);
 }
 
@@ -252,7 +261,7 @@ pub(in crate::service::agent_runtime::login) fn overlay(
             return;
         };
         let mut empty = json!({"login":null,"codeSubmission":null,"startId":null});
-        super::super::identity::project(tab, "none", &binding, &mut empty);
+        super::super::failure::project(svc, tab, "none", &binding, &mut empty);
         for field in [
             "login",
             "codeSubmission",
@@ -380,6 +389,9 @@ pub(super) async fn operate(
     };
     let action = request.action.clone();
     let action = action.as_deref();
+    if action == Some("code") && request.binding.is_none() {
+        return Err("Sign-in code submission requires an active login binding".into());
+    }
     let starting = matches!(
         action,
         None | Some("start" | "replace" | "recover_send_login")

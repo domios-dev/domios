@@ -3,6 +3,8 @@ use super::super::{
     turn_requests,
 };
 use super::*;
+mod closed;
+pub(super) use closed::finish_login_retirement;
 
 static RETIRED_EPOCHS: LazyLock<Mutex<HashMap<String, (String, u64)>>> =
     LazyLock::new(Default::default);
@@ -173,6 +175,17 @@ pub(super) async fn stop_session(
     session: Arc<Session>,
 ) -> Result<(), String> {
     stop_session_scoped_with_deadlines(svc, tab, session, None, None, None, None)
+        .await
+        .map(|_| ())
+}
+
+pub(super) async fn stop_login_by(
+    svc: &ServiceContext,
+    tab: &str,
+    session: Arc<Session>,
+    deadline: Option<tokio::time::Instant>,
+) -> Result<(), String> {
+    stop_session_scoped_with_deadlines(svc, tab, session, None, deadline, None, None)
         .await
         .map(|_| ())
 }
@@ -395,86 +408,7 @@ fn retire_closed_session_on_exit(
     session: Arc<Session>,
     process: Arc<Process>,
 ) {
-    crate::async_runtime::spawn(async move {
-        let mut ended = process.ended.clone();
-        while ended.borrow_and_update().is_none() {
-            if ended.changed().await.is_err() {
-                break;
-            }
-        }
-        let _ = process.recheck_owned_cleanup().await;
-        let still_mounted = SESSIONS
-            .lock()
-            .get(&tab)
-            .is_some_and(|current| Arc::ptr_eq(current, &session));
-        if !still_mounted {
-            return;
-        }
-        // Complete tab-scoped cleanup before freeing the SESSIONS slot so a restarted launch cannot be revoked.
-        authority::revoke(&tab);
-        environment::revoke(&tab);
-        capture::revoke(&tab);
-        let cli_tab = tab.clone();
-        let _ =
-            codeterm_plugin::js_runtime::spawn_blocking(move || cli_exception::revoke(&cli_tab))
-                .await;
-        login::forget(&session);
-        let retired_epoch = {
-            let mut state = session.state.lock();
-            state.failure_code = None;
-            state.phase = RuntimePhase::Unloaded { reason: None };
-            state.epoch
-        };
-        let (nonce, thread_id, context_epoch) = {
-            let context = session.context.lock();
-            (
-                context.binding_nonce.clone(),
-                context.thread_id.clone(),
-                context.epoch,
-            )
-        };
-        remember_retired_epoch(&svc, &tab, &nonce, retired_epoch.max(context_epoch));
-        svc.chat_send_ledger
-            .mark_rpc_launch_ended(&tab, Some(&nonce));
-        crate::service::background_work::invalidate_runtime_session(
-            &svc,
-            &tab,
-            thread_id.as_deref(),
-            &nonce,
-        );
-        session.process.close();
-        if let Some(thread_id) = thread_id.as_deref() {
-            crate::service::tab_chat::chatbackend_history::ChatBackendHistory::release_runtime(
-                &session.provider,
-                thread_id,
-            );
-        }
-        #[cfg(test)]
-        {
-            let hook = EXIT_CLEANUP_HOOK.lock().remove(&tab);
-            if let Some((entered, release)) = hook {
-                entered.notify_one();
-                release.notified().await;
-            }
-        }
-        let removed = {
-            let mut sessions = SESSIONS.lock();
-            if sessions
-                .get(&tab)
-                .is_some_and(|current| Arc::ptr_eq(current, &session))
-            {
-                sessions.remove(&tab);
-                true
-            } else {
-                false
-            }
-        };
-        if removed {
-            session.control_changes.send_replace(());
-            publish(&svc, &tab, &session);
-            svc.emit_state_changed(MuxEmitCause::RuntimeSignal);
-        }
-    });
+    let _ = closed::retire(svc, tab, session, process);
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -210,7 +210,7 @@ function RuntimeAuthenticatedAuthorityCard({ tabId, providerId, state, isActive 
 }
 
 function RuntimeLoginContext({ tabId, state: incoming, isActive = true, onCheck, providerId, variant = "inline", title: customTitle, hint: customHint,actions:customActions,onCancel,onLoginReply,credentialRecovery }: RuntimeLoginActionsProps) {
-  const {state, checked, receive, currentIdentity} = usePendingLoginProjection(tabId, incoming, isActive, onLoginReply);
+  const {state, checked, failure: loginFailure, receive, currentIdentity} = usePendingLoginProjection(tabId, incoming, isActive, onLoginReply);
   const identity = loginIdentityKey(state);
   const [keyEntry, setKeyEntry] = useState(false);
   const [keyMethod, setKeyMethod] = useState<string | undefined>();
@@ -226,7 +226,7 @@ function RuntimeLoginContext({ tabId, state: incoming, isActive = true, onCheck,
   const [sentLogin, setSentLogin] = useState<string | undefined>();
   const [replacement, setReplacement] = useState<string | null>(null);
   const recoveryIntent = useRef(0);
-  const { busy, error, codeState, operate, hasPendingAttempt } = useRuntimeLogin(tabId, providerId, state, receive, currentIdentity);
+  const { busy, error, codeState, operate, hasPendingAttempt } = useRuntimeLogin(tabId, providerId, state, receive, currentIdentity, loginFailure);
   const helper = useAiHelperLaunch("sign-in-help-failure");
   const remote = tabId.startsWith("mesh:");
   const expired = state.login?.status === "pending" && state.login.expiresAtMs != null && state.login.expiresAtMs <= Date.now();
@@ -256,7 +256,7 @@ function RuntimeLoginContext({ tabId, state: incoming, isActive = true, onCheck,
     if(preferred.apiKey || preferred.method==="apiKey" || declaredMethod?.input==="apiKey") {setKeyMethod(preferred.methodId);setKeyEntry(true);}
     else void operate(preferred.methodId?{methodId:preferred.methodId}:{method:preferred.method,account:preferred.choice});
   },[state.preferredLoginMethod,state.state,state.authentication?.methods,state.loginChoices,login,busy,remote,methods,operate,credentialRecovery,checked,isActive]);
-  const rawFailure = error ?? login?.error ?? (state.state==="degraded" ? state.reason ?? undefined : undefined);
+  const rawFailure = error ?? loginFailure?.error ?? loginFailure?.reason ?? login?.error ?? (state.state==="degraded" ? state.reason ?? undefined : undefined);
   const failure = rawFailure ? runtimeLoginErrorMessage(rawFailure) : undefined;
   const title = customTitle ?? t("Sign in to {provider}", { provider: displayProvider });
   const askGeneral = () => helper.launch(() => spawnAiHelper({
@@ -294,13 +294,15 @@ function RuntimeLoginContext({ tabId, state: incoming, isActive = true, onCheck,
   const cancel = () => {
     recoveryIntent.current++;
     setReplacement(null); setCode(""); setApiKey(""); setKeyEntry(false); setKeyMethod(undefined);
-    if (onCancel) onCancel(); else void operate({ action: "cancel" });
+    if (onCancel && !loginFailure) onCancel();
+    else void operate({ action: "cancel" }).then(canceled => { if (canceled) onCancel?.(); });
   };
-  const failed = expired || login?.status === "failed" || (!pending && Boolean(error));
+  const failed = expired || login?.status === "failed" || (!pending && Boolean(error || loginFailure));
   const checking = activeCodeStatus === "submitted" || activeCodeStatus === "accepted" || activeCodeStatus === "completed";
   const codeAvailable = Boolean(checked && pending && (login.codeInput || state.loginCodeInput));
   const codeSupported = Boolean(login?.codeInput || state.loginCodeInput);
-  const description = expired ? t("This sign-in expired. Start again.")
+  const description = expired || loginFailure?.kind === "expired" ? t("This sign-in expired. Start again.")
+    : failed && loginFailure?.kind === "closing" ? t("The previous sign-in is still closing. Try again.")
     : failed ? t("We couldn't sign you in. Start again.")
     : uncertainReason ? t("Still waiting for confirmation. Wait or start again.")
     : checking ? t("Checking your code. This may take a moment.")

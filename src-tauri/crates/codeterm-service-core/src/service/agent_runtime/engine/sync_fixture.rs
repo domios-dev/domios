@@ -91,7 +91,33 @@ pub fn runtime_fixture_with_capabilities(
     source: &str,
     caps: FixtureCapabilities,
 ) -> (ServiceFixture, String, tokio::io::DuplexStream, Cleanup) {
-    runtime_fixture_with_manifest_caps(source, caps.notifications, false, true, false, caps)
+    runtime_fixture_with_manifest_caps(
+        source,
+        caps.notifications,
+        false,
+        true,
+        false,
+        caps,
+        Default::default(),
+    )
+}
+
+pub fn runtime_fixture_for_login(
+    source: &str,
+    cli_login: bool,
+) -> (ServiceFixture, String, tokio::io::DuplexStream, Cleanup) {
+    runtime_fixture_with_manifest_caps(
+        source,
+        &[],
+        false,
+        true,
+        false,
+        FixtureCapabilities::default(),
+        FixtureLaunch {
+            resolvable_command: true,
+            cli_login,
+        },
+    )
 }
 
 fn runtime_fixture_options(
@@ -112,7 +138,14 @@ fn runtime_fixture_options(
             turn_scoped,
             ..Default::default()
         },
+        Default::default(),
     )
+}
+
+#[derive(Default)]
+struct FixtureLaunch {
+    resolvable_command: bool,
+    cli_login: bool,
 }
 
 fn runtime_fixture_with_manifest_caps(
@@ -122,6 +155,7 @@ fn runtime_fixture_with_manifest_caps(
     remote_history: bool,
     host_approvals: bool,
     caps: FixtureCapabilities,
+    launch: FixtureLaunch,
 ) -> (ServiceFixture, String, tokio::io::DuplexStream, Cleanup) {
     const PROVIDER: &str = "sync-send-fixture";
     let (mut mux, tab_id) = MultiplexerState::new();
@@ -151,6 +185,16 @@ fn runtime_fixture_with_manifest_caps(
                 "requestMethods":{"control":["fixture/control"],"initialize":["fixture/initialize"],"interrupt":["fixture/interrupt"],"openThread":["fixture/open"],"resumeThread":["fixture/resume"],"readHistory":["fixture/history"],"submitTurn":["fixture/submit"]},"notificationMethods":notifications}},
         "permissions":{"subprocess":{"allow":["fixture-cli"]}}
     });
+    if launch.resolvable_command {
+        let binary = std::env::current_exe().unwrap();
+        manifest["capabilities"]["agentRuntime"]["command"] =
+            json!({"binary":binary,"args":["--list"]});
+        manifest["permissions"]["subprocess"]["allow"] = json!([binary]);
+    }
+    if launch.cli_login {
+        manifest["cliLogin"] = json!({"methods":[{"id":"subscription","label":"Subscription","args":["auth","login"]}],
+            "urlPattern":"(https://example\\.test/[^\\s]+)\\s","timeoutMs":60000,"codeInput":true});
+    }
     if caps.turn_scoped {
         manifest["capabilities"]["agentRuntime"]["turnScopedRequests"] = json!(["submitTurn"]);
         manifest["capabilities"]["agentRuntime"]["interrupt"] = json!({"beforeFirstTurn":true});

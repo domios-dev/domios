@@ -74,7 +74,7 @@ fn signed_out_launch_attaches_cancel_retires_and_login_resumes_current_epoch() {
 }
 
 fn exercise_login(method: RuntimeLoginMethod, fresh: bool, outcome: Option<&str>) {
-    let (fixture, id, peer, _cleanup) = runtime_fixture_with(SOURCE);
+    let (fixture, id, peer, _cleanup) = test_support::runtime_fixture_for_login(SOURCE, false);
     let remote = outcome.map(|outcome| remote_environments::register(&fixture, outcome));
     let mut session = for_tab(&id).unwrap();
     session.state.lock().phase = RuntimePhase::Loading;

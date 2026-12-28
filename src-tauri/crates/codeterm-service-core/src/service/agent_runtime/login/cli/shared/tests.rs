@@ -221,6 +221,7 @@ fn producer_retirement_releases_only_its_generation_and_never_replays_a_submitte
 #[test]
 fn explicit_replace_and_cancel_then_start_leave_no_account_lock_or_old_code_target() {
     let (fixture, tab, _codes) = pending_with_code_channel(7, now_ms() + 60_000);
+    let (started, release) = super::super::test_support::controlled_cli(&fixture.service);
     let old = show(&fixture.service, &tab).unwrap();
     let replaced = crate::async_runtime::block_on(operate(
         &fixture.service,
@@ -233,6 +234,10 @@ fn explicit_replace_and_cancel_then_start_leave_no_account_lock_or_old_code_targ
     ))
     .unwrap();
     assert_ne!(replaced["login"]["loginId"], old["login"]["loginId"]);
+    assert_eq!(
+        started.recv_timeout(Duration::from_secs(5)).unwrap().1,
+        replaced["login"]["loginId"].as_str().unwrap()
+    );
     let stale = crate::async_runtime::block_on(operate(
         &fixture.service,
         &tab,
@@ -243,10 +248,6 @@ fn explicit_replace_and_cancel_then_start_leave_no_account_lock_or_old_code_targ
     ))
     .unwrap_err();
     assert!(stale.contains("ended") || stale.contains("different runtime"));
-    fixture
-        .service
-        .ready_user_send_tasks
-        .wait(&tab, Duration::from_secs(5));
     let current = show(&fixture.service, &tab).unwrap();
     let cancelled = crate::async_runtime::block_on(operate(
         &fixture.service,
@@ -256,6 +257,11 @@ fn explicit_replace_and_cancel_then_start_leave_no_account_lock_or_old_code_targ
         None,
     ));
     assert!(cancelled.is_ok(), "{cancelled:?}");
+    release.send(()).unwrap();
+    fixture
+        .service
+        .ready_user_send_tasks
+        .wait(&tab, Duration::from_secs(5));
     let again = crate::async_runtime::block_on(operate(
         &fixture.service,
         &tab,
@@ -267,6 +273,11 @@ fn explicit_replace_and_cancel_then_start_leave_no_account_lock_or_old_code_targ
     ))
     .unwrap();
     assert_ne!(again["login"]["loginId"], old["login"]["loginId"]);
+    assert_eq!(
+        started.recv_timeout(Duration::from_secs(5)).unwrap().1,
+        again["login"]["loginId"].as_str().unwrap()
+    );
+    release.send(()).unwrap();
     fixture
         .service
         .ready_user_send_tasks
@@ -409,7 +420,10 @@ fn successful_account_signin_releases_the_existing_waiting_messages_once_in_orde
 #[test]
 fn shared_cli_completion_never_promotes_another_live_sdks_auth_or_billing_authority() {
     let (fixture, tab, _peer, _cleanup) =
-        super::super::super::engine::test_support::runtime_fixture();
+        super::super::super::engine::test_support::runtime_fixture_for_login(
+            super::super::super::engine::sync_fixture::RUNTIME_FIXTURE_SOURCE,
+            true,
+        );
     let session = super::super::super::engine::for_tab(&tab).unwrap();
     *session.auth.lock() = codeterm_plugin::agent_runtime::RuntimeAuthState::SignedOut;
     session.login.lock().auth_authority = Some(json!({"sdkAuth":"unauthorized"}));

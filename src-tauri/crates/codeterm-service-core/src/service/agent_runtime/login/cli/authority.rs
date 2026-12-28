@@ -1057,7 +1057,7 @@ pub(super) fn empty_cli_login_show(
             .unwrap_or(Value::Null);
     }
     snapshot["loginBinding"] = serde_json::to_value(&binding).unwrap_or(Value::Null);
-    let revision = super::identity::empty(tab, &binding);
+    let revision = super::identity::empty(svc, tab, &binding);
     let serialized = snapshot["loginBinding"].clone();
     super::identity::stamp(&mut snapshot, serialized, revision);
     Ok(json!({"login": null, "startId":null, "codeSubmission":null,

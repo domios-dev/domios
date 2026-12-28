@@ -13,6 +13,7 @@ export type CodeSubmissionUiState = {
 };
 
 export type RuntimeLoginReply = {
+  failure?: {loginId?:string|null;startId?:string|null;reason:string;error?:string;kind?:"closing"|"expired"|null}|null;
   startId?: string | null;
   endedStartId?: string;
   login?: AgentRuntimeState["login"];
@@ -83,6 +84,7 @@ async function replacementDeadline<T>(request: Promise<T>): Promise<T> {
 export function useRuntimeLogin(
   tabId:string, providerId?:string, state?:AgentRuntimeState,
   onResult?:(reply:RuntimeLoginReply)=>void, currentIdentity?:()=>string,
+  failedAttempt?:RuntimeLoginReply["failure"],
 ) {
   const identity = loginIdentityKey(state);
   const attempt = loginAttemptKey(state);
@@ -100,6 +102,7 @@ export function useRuntimeLogin(
   const localStart=useRef<{id:string;scope:string;previous?:string|null;previousLoginId?:string|null}|null>(null);
   if(localStart.current && localStart.current.scope!==scope)localStart.current=null;
   if(localStart.current && state?.startId && state.startId!==localStart.current.id && state.startId!==localStart.current.previous)localStart.current=null;
+  if(localStart.current && failedAttempt?.startId===localStart.current.id)localStart.current=null;
   if(state?.startId===localStart.current?.id && state?.login && state.login.status!=="pending")localStart.current=null;
   const hasPendingAttempt=Boolean(localStart.current || state?.login?.status==="pending");
   useEffect(()=>{current.current=true;return ()=>{current.current=false;};},[]);
@@ -114,9 +117,10 @@ export function useRuntimeLogin(
     const control=request.action==="cancel" || request.action==="replace";
     const isCode=request.action==="code";
     const isConfirmBilling=request.action==="confirm_billing";
-    const loginId=state?.login?.loginId;
+    const canceledFailure=request.action==="cancel"?failedAttempt:null;
+    const loginId=state?.login?.loginId ?? canceledFailure?.loginId;
     const starting=!request.action || ["start","replace","recover_send_login","api_key","terminal"].includes(request.action);
-    const targetStart=localStart.current?.id ?? state?.startId ?? undefined;
+    const targetStart=localStart.current?.id ?? state?.startId ?? canceledFailure?.startId ?? undefined;
     if(request.action==="cancel" && !targetStart && !loginId)return true;
     const activeIdentity=()=>latest.current.currentIdentity?.() ?? latest.current.identity;
     if(request.apiKey && identity!==activeIdentity())return false;
