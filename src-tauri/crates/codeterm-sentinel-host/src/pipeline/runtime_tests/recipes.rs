@@ -2,6 +2,58 @@ use super::*;
 use std::sync::Arc;
 
 #[test]
+fn blueprint_terminal_probe_recipes_stop_after_failed_verdict() {
+    let root = codeterm_service_core::test_support::fixture_manifest_dir()
+        .join("../../../resources/blueprints");
+    for (name, bindings) in [
+        (
+            "wait-for-build",
+            vec![
+                "name=build-watch",
+                "read_only_build_probe=echo unused",
+                "passed_pattern=^passed$",
+                "failed_pattern=^failed$",
+            ],
+        ),
+        (
+            "github-pr-ci-watch",
+            vec!["name=checks-watch", "pr_verdict_probe=echo unused"],
+        ),
+    ] {
+        let path = root.join(format!("{name}.yaml"));
+        let source = std::fs::read_to_string(&path).unwrap();
+        let document =
+            codeterm_blueprint_types::blueprint_document::parse(path.to_str().unwrap(), &source)
+                .unwrap()
+                .document;
+        let bindings = bindings.into_iter().map(str::to_string).collect::<Vec<_>>();
+        let bound = document.bind(&bindings).unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let (fixture, storage, handle, lease) = fixture(bound, directory.path());
+        crate::scheduler::tick_with_probe(
+            &handle,
+            &Arc::new(fixture.service.clone()),
+            &lease,
+            |_, _| {
+                Ok(probe::Output {
+                    bytes: b"failed".to_vec(),
+                    text: "failed".into(),
+                    success: true,
+                    ..Default::default()
+                })
+            },
+        );
+        let current = handle.store.lock().get(&lease.job.id).unwrap().clone();
+        assert!(current.machine.stopped, "{name}: {:?}", current.last_reason);
+        assert_eq!(current.machine.last_bucket.as_deref(), Some("failed"));
+        assert_eq!(current.last_reason.as_deref(), Some("stop_handler"));
+        drop(handle);
+        drop(fixture);
+        close(storage);
+    }
+}
+
+#[test]
 fn blueprint_v2_runtime_bundled_probe_recipes_execute() {
     let root = codeterm_service_core::test_support::fixture_manifest_dir()
         .join("../../../resources/blueprints");

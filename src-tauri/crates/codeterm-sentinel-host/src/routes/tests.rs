@@ -16,6 +16,29 @@ fn sentinel_lifecycle_packet_names_graph_reason_and_history_command() {
 }
 
 #[test]
+fn completed_blueprint_does_not_send_an_extra_lifecycle_message() {
+    let (mut mux, creator) = codeterm_service_core::multiplexer::state::MultiplexerState::new();
+    mux.get_tab_mut(&creator).unwrap().agent_type = Some("test-agent".into());
+    let fixture = codeterm_service_core::service::test_fixture::ServiceFixture::new(mux);
+    let mut events = fixture.service.events.subscribe();
+    for reason in ["source_finished", "stop_handler"] {
+        notify_stop(
+            &fixture.service,
+            &StopNotice {
+                sentinel_id: "watch".into(),
+                name: "Watch".into(),
+                creator_tab_id: creator.clone(),
+                reason: reason.into(),
+            },
+        );
+    }
+    assert!(matches!(
+        events.try_recv(),
+        Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+    ));
+}
+
+#[test]
 fn sentinel_escalate_packet_includes_next_steps() {
     let root = tempfile::tempdir().unwrap();
     let mut store = super::super::store::Store::new(

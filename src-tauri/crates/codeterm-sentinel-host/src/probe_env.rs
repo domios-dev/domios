@@ -24,6 +24,7 @@ pub(crate) fn command() -> Environment {
 #[cfg(test)]
 struct CommandFixture {
     environment: Environment,
+    shell_prelude: Option<String>,
     diagnostic: Option<String>,
 }
 
@@ -37,6 +38,15 @@ pub(crate) fn with_command_environment<T>(
     environment: Environment,
     run: impl FnOnce() -> T,
 ) -> (T, Option<String>) {
+    with_command_environment_and_prelude(environment, None, run)
+}
+
+#[cfg(test)]
+pub(crate) fn with_command_environment_and_prelude<T>(
+    environment: Environment,
+    shell_prelude: Option<String>,
+    run: impl FnOnce() -> T,
+) -> (T, Option<String>) {
     struct Restore(Option<CommandFixture>);
     impl Drop for Restore {
         fn drop(&mut self) {
@@ -46,6 +56,7 @@ pub(crate) fn with_command_environment<T>(
     let _restore = Restore(COMMAND_ENVIRONMENT.with(|slot| {
         slot.replace(Some(CommandFixture {
             environment,
+            shell_prelude,
             diagnostic: None,
         }))
     }));
@@ -56,6 +67,20 @@ pub(crate) fn with_command_environment<T>(
             .and_then(|fixture| fixture.diagnostic.take())
     });
     (result, diagnostic)
+}
+
+#[cfg(test)]
+pub(crate) fn command_text(command: &str) -> String {
+    COMMAND_ENVIRONMENT.with(|slot| {
+        match slot
+            .borrow()
+            .as_ref()
+            .and_then(|fixture| fixture.shell_prelude.as_deref())
+        {
+            Some(prelude) => format!("{prelude}\n{command}"),
+            None => command.to_string(),
+        }
+    })
 }
 
 #[cfg(test)]

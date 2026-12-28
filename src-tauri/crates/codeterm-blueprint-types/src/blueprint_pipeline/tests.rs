@@ -330,6 +330,8 @@ fn github_step_round_trips_validates_scope_and_routes_query_failure() {
     assert_eq!(serde_json::to_value(&github).unwrap(), value);
     assert_eq!(github.name(), "github");
     assert_eq!(github.output_type(), IoType::Text);
+    let pr: StepKind = serde_json::from_value(serde_json::json!({"kind":"github","probe":{"repo":"owner/project","resource":"pr_checks","id":456}})).unwrap();
+    assert_eq!(pr.outcomes().unwrap(), github.outcomes().unwrap());
     assert_eq!(
         github.outcomes().unwrap(),
         BTreeSet::from([

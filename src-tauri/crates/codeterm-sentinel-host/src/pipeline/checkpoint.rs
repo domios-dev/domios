@@ -10,6 +10,8 @@ pub(super) struct Checkpoint {
     pub failed: bool,
     pub envelope: ExecutionEnvelope,
     pub outputs: BTreeMap<String, ExecutionEnvelope>,
+    #[serde(default)]
+    pub sources: super::watcher::Sources,
     pub next_marker: u16,
     text: String,
     input_source: Option<PathBuf>,
@@ -87,6 +89,7 @@ fn persist(
         failed: state.status == RunStatus::Failed,
         envelope: envelope.clone(),
         outputs: ctx.outputs.clone(),
+        sources: ctx.sources.clone(),
         next_marker: ctx.next_marker,
         text: text.into(),
         input_source: ctx.input_source.clone(),

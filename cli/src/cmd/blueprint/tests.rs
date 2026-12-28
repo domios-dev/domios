@@ -1,6 +1,20 @@
 use super::*;
 
 #[test]
+fn finished_pipeline_reason_is_visible_in_show_and_compact_list() {
+    let job = json!({"id":"watch","name":"CI watch","pipeline":{"trigger":{"type":"schedule"}},
+        "machine":{"stopped":true},"last_reason":"source_finished"});
+    assert_eq!(
+        pipeline_status(&job),
+        "state=stopped reason=source_finished"
+    );
+    assert_eq!(
+        compact_blueprint_list(&json!([job])),
+        "watch  CI watch — state=stopped reason=source_finished\n"
+    );
+}
+
+#[test]
 fn blueprint_memory_requests_offer_without_applying_and_preserve_identity() {
     for action in [
         BlueprintAction::New {

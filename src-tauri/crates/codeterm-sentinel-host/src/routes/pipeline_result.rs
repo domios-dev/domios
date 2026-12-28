@@ -234,7 +234,7 @@ async fn await_result_delivery(
                 .map_err(|_| "result_delivery_evidence_lost".to_string())?;
             match event.event {
                 SystemEvent::TabClosed { tab_id } if tab_id == target => {
-                    return Err("result_target_unavailable".into())
+                    return Err("result_delivery_unconfirmed".into())
                 }
                 SystemEvent::Generic { event_type, data }
                     if data["tab_id"].as_str() == Some(target)

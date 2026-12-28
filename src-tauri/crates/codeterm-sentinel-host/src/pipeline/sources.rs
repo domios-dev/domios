@@ -1,6 +1,10 @@
 use super::*;
-use codeterm_blueprint_types::blueprint_github::GithubResource;
 use codeterm_blueprint_types::blueprint_source::SourceReading;
+
+pub(super) fn has_final_state(step: &Step) -> bool {
+    use codeterm_blueprint_types::blueprint_github::GithubResource;
+    matches!(&step.kind, StepKind::Github { probe } if matches!(probe.resource, GithubResource::Run | GithubResource::Jobs | GithubResource::PrChecks))
+}
 
 pub(super) fn run(
     handle: &Handle,
@@ -16,6 +20,10 @@ pub(super) fn run(
         input,
         limit,
         |command, limit, runtime, input| {
+            #[cfg(test)]
+            let command_text = crate::probe_env::command_text(command);
+            #[cfg(test)]
+            let command = command_text.as_str();
             let environment = crate::probe_env::command();
             if matches!(step.kind, StepKind::Command { .. }) {
                 let plain = step.execution.as_ref().is_some_and(|contract| {
@@ -125,6 +133,8 @@ fn run_with_probe(
         .unwrap_or(Duration::MAX)
         .min(limit);
     let result = probe(&command, remaining, runtime, input);
+    #[cfg(test)]
+    crate::probe_env::record_output(&result);
     match result {
         Ok(output) => {
             #[cfg(any(test, feature = "test-support"))]
@@ -154,19 +164,15 @@ fn run_with_probe(
             }
             if output.success {
                 if let StepKind::Github { probe } = &step.kind {
-                    if probe.resource != GithubResource::PrChecks {
-                        let parsed = serde_json::from_str(&output.stdout_text())
-                            .map_err(|_| "invalid GitHub JSON".to_string())
-                            .and_then(|value| {
-                                codeterm_blueprint_types::blueprint_source::github_reading(
-                                    probe, value,
-                                )
-                            });
-                        match parsed {
-                            Ok(Some(reading)) => return reading_result(step, reading),
-                            Ok(None) => {}
-                            Err(reason) => return failed_input_step(&reason),
-                        }
+                    let parsed = serde_json::from_str(&output.stdout_text())
+                        .map_err(|_| "invalid GitHub JSON".to_string())
+                        .and_then(|value| {
+                            codeterm_blueprint_types::blueprint_source::github_reading(probe, value)
+                        });
+                    match parsed {
+                        Ok(Some(reading)) => return reading_result(step, reading),
+                        Ok(None) => {}
+                        Err(reason) => return failed_input_step(&reason),
                     }
                 }
             }
@@ -195,6 +201,7 @@ fn run_with_probe(
                     .trim_end_matches(&['\n', '\r'][..])
                     .to_string(),
                 decision: None,
+                source: None,
                 uncertain: false,
             }
         }
@@ -223,6 +230,7 @@ fn reading_result(_step: &Step, reading: SourceReading) -> StepResult {
         reason: None,
         next_text: reading.output.to_string(),
         decision: None,
+        source: Some(reading.lifecycle.unwrap_or_default()),
         uncertain: false,
     }
 }
