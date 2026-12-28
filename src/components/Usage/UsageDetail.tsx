@@ -16,11 +16,8 @@ import { formatRelative, formatResetsAt, formatSpend } from "./format";
 import {
   activeWeeklyCycle,
   buildWeekBuckets,
-  cumByBucket,
-  findOverspendIndex,
-  type Bucket,
 } from "./cycle";
-import { BarTooltip, type BarHover } from "./BarTooltip";
+import { MiniWeekBars } from "./MiniWeekBars";
 import { UsageGauge, type GaugeMarker } from "./UsageGauge";
 import { unreportedBillingLabel, visibleUsageMetrics } from "./metrics";
 import { staleBannerCopy } from "./staleBanner";
@@ -31,6 +28,7 @@ import type { ContextUsage } from "./contextUsage";
 
 interface UsageDetailProps {
   snapshot: UsageSnapshot;
+  providerLabel?: string;
   context?: ContextUsage | null;
   accountCreditsLabel?: string|null;
   resetSection?: import("react").ReactNode;
@@ -38,8 +36,6 @@ interface UsageDetailProps {
   onOpenHistory?: () => void;
 }
 
-const SPARK_W = 280;
-const SPARK_H = 78;
 const EIGHT_DAYS_MS = 8 * 24 * 60 * 60 * 1000;
 const STALE_MS = 20 * 60 * 1000;
 const REFRESH_TIMEOUT_MS = 12_000;
@@ -55,7 +51,7 @@ function StaleBanner({ snapshot, now }: { snapshot: UsageSnapshot; now: number }
   );
 }
 
-export function UsageDetail({ snapshot, context, accountCreditsLabel, onRefresh, onOpenHistory, resetSection }: UsageDetailProps) {
+export function UsageDetail({ snapshot, providerLabel, context, accountCreditsLabel, onRefresh, onOpenHistory, resetSection }: UsageDetailProps) {
   const peerId = useUsageMachine();
   const showHistory = onOpenHistory !== undefined;
   const [refreshing, setRefreshing] = useState(false);
@@ -140,7 +136,7 @@ export function UsageDetail({ snapshot, context, accountCreditsLabel, onRefresh,
   return (
     <div className="ct-usage-popover" role="dialog" aria-label="usage details">
       <div className="head">
-        <span className="title">{t("{provider} usage", { provider: snapshot.provider })}</span>
+        <span className="title">{t("{provider} usage", { provider: providerLabel ?? snapshot.provider })}</span>
         <button
           type="button"
           className="ico-btn"
@@ -185,7 +181,7 @@ export function UsageDetail({ snapshot, context, accountCreditsLabel, onRefresh,
       <UsageAccountCreditsRow label={accountCreditsLabel} />
       {showHistory && <UsageDetailsDisclosure>
         {context && <SessionUsageSection session={context.session} />}
-        <MiniWeekBars buckets={buckets} />
+        <MiniWeekBars buckets={buckets} usedPct={bucketProj ? snapshot.weekly_pct : null} />
       </UsageDetailsDisclosure>}
 
       {resetSection}
@@ -204,7 +200,7 @@ export function UsageDetail({ snapshot, context, accountCreditsLabel, onRefresh,
 }
 
 // the cycle spend and reset instead of the gauge/projection machinery.
-export function UsageSpendDetail({ snapshot, context, accountCreditsLabel, onRefresh, resetSection, balance, spendCaption }:
+export function UsageSpendDetail({ snapshot, providerLabel, context, accountCreditsLabel, onRefresh, resetSection, balance, spendCaption }:
   Omit<UsageDetailProps, "onOpenHistory"> & { balance?: { title: string; amount: string } | null; spendCaption?: string }) {
   const resolvedSpendCaption = spendCaption ?? t("spent this cycle");
   const [refreshing, setRefreshing] = useState(false);
@@ -239,7 +235,7 @@ export function UsageSpendDetail({ snapshot, context, accountCreditsLabel, onRef
   return (
     <div className="ct-usage-popover" role="dialog" aria-label={balance?.title ?? t("usage details")}>
       <div className="head">
-        <span className="title">{balance?.title ?? t("{provider} usage", { provider: snapshot.provider })}</span>
+        <span className="title">{balance?.title ?? t("{provider} usage", { provider: providerLabel ?? snapshot.provider })}</span>
         <button
           type="button"
           className="ico-btn"
@@ -337,148 +333,4 @@ export function weeklyProjectionMarkers(
           : t("On current trend you'll finish the week at {pct}%.", { pct: Math.round(eoc) }),
     },
   ];
-}
-
-function MiniWeekBars({ buckets }: { buckets: Bucket[] }) {
-  const [hover, setHover] = useState<BarHover | null>(null);
-  const niceMax = Math.max(
-    25,
-    ...buckets.map((b) => (b.pct == null ? 0 : Math.ceil(b.pct))),
-  );
-  const ceiling = niceMax <= 25 ? 25 : niceMax <= 50 ? 50 : niceMax <= 75 ? 75 : 100;
-  const slot = buckets.length > 0 ? SPARK_W / buckets.length : 0;
-  const barW = Math.max(8, slot * 0.6);
-  const VALUE_BAND = 11;
-  const LABEL_BAND = 11;
-  const innerH = SPARK_H - VALUE_BAND - LABEL_BAND;
-  const baseY = VALUE_BAND + innerH;
-  const overspendIdx = findOverspendIndex(buckets);
-  const cum = cumByBucket(buckets);
-
-  return (
-    <div className="ct-usage-spark">
-      <svg viewBox={`0 0 ${SPARK_W} ${SPARK_H}`} preserveAspectRatio="none" aria-label="weekly usage per day">
-        <line x1={0} y1={baseY} x2={SPARK_W} y2={baseY} stroke="var(--ct-border-subtle)" strokeWidth={1} />
-        {buckets.map((b, i) => {
-          const cx = slot * i + slot / 2;
-          const px = cx - barW / 2;
-          const actual = b.pct == null ? 0 : Math.min(b.pct, ceiling);
-          const target = b.target == null ? 0 : Math.min(b.target, ceiling);
-          const actualH = (actual / ceiling) * innerH;
-          const targetH = (target / ceiling) * innerH;
-          const actualY = baseY - actualH;
-          const targetY = baseY - targetH;
-          const isFutureOnly = b.projected && !b.current;
-          const showTarget = b.target != null && (b.current || isFutureOnly);
-          const dim = b.isFuture && !b.projected;
-          const color = "var(--u-weekly)";
-          const labelVal = isFutureOnly ? b.target : b.pct;
-          const tipY = (() => {
-            if (isFutureOnly) return targetY;
-            if (b.current && showTarget) return Math.min(actualY, targetY);
-            if (b.pct != null) return actualY;
-            return baseY - 4;
-          })();
-          const onEnter = (e: React.MouseEvent<SVGGElement>) => {
-            const g = e.currentTarget as SVGGElement;
-            const svg = g.ownerSVGElement;
-            if (!svg) return;
-            const ctm = svg.getScreenCTM();
-            if (!ctm) return;
-            const pt = svg.createSVGPoint();
-            pt.x = cx;
-            pt.y = tipY;
-            const scr = pt.matrixTransform(ctm);
-            setHover({
-              bucket: b,
-              x: scr.x,
-              y: scr.y,
-              cumEnd: cum[i],
-              isOverspendStart: i === overspendIdx,
-              isAfterOverspend: overspendIdx >= 0 && i > overspendIdx,
-            });
-          };
-          const onLeave = () => setHover(null);
-          return (
-            <g
-              key={i}
-              opacity={dim ? 0.3 : 1}
-              onMouseEnter={onEnter}
-              onMouseLeave={onLeave}
-              style={{ cursor: "default" }}
-            >
-              <rect
-                x={px - slot * 0.2}
-                y={0}
-                width={barW + slot * 0.4}
-                height={baseY}
-                fill="transparent"
-                pointerEvents="all"
-              />
-              {!isFutureOnly && b.pct != null && (
-                <rect
-                  x={px}
-                  y={actualY}
-                  width={barW}
-                  height={Math.max(0, actualH)}
-                  rx={1.5}
-                  fill={color}
-                />
-              )}
-              {showTarget && (
-                <rect
-                  x={px}
-                  y={targetY}
-                  width={barW}
-                  height={Math.max(0, targetH)}
-                  rx={1.5}
-                  fill="transparent"
-                  stroke={overspendIdx >= 0 && i >= overspendIdx ? "var(--u-danger)" : color}
-                  strokeWidth={overspendIdx >= 0 && i >= overspendIdx ? 1.3 : 1}
-                  strokeDasharray="2 2"
-                  opacity={b.current ? 0.7 : 1}
-                />
-              )}
-              {i === overspendIdx && (
-                <line
-                  x1={cx}
-                  y1={VALUE_BAND}
-                  x2={cx}
-                  y2={baseY}
-                  stroke="var(--u-danger)"
-                  strokeWidth={1}
-                  strokeDasharray="2 2"
-                  opacity={0.7}
-                />
-              )}
-              {labelVal != null && labelVal >= 0.5 && (
-                <text
-                  x={cx}
-                  y={(isFutureOnly ? targetY : actualY) - 2}
-                  textAnchor="middle"
-                  fontFamily="JetBrains Mono, monospace"
-                  fontSize={8}
-                  fill={isFutureOnly ? "var(--ct-muted)" : color}
-                  fontWeight={500}
-                >
-                  {Math.round(labelVal)}
-                </text>
-              )}
-              <text
-                x={cx}
-                y={SPARK_H - 2}
-                textAnchor="middle"
-                fontFamily="JetBrains Mono, monospace"
-                fontSize={8}
-                fill="var(--ct-muted)"
-              >
-                {b.label[0]}
-              </text>
-            </g>
-          );
-        })}
-      </svg>
-      {hover && <BarTooltip hover={hover} showProjection />}
-    </div>
-  );
 }

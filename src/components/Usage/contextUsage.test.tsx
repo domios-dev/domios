@@ -8,6 +8,9 @@ import { UnavailableLimitsBubble } from "./ProfileLimitsBubble";
 import { UsageBubble } from "./UsageBubble";
 import { sessionProjectionMarkers, weeklyProjectionMarkers } from "./UsageDetail";
 import { UsageGauge } from "./UsageGauge";
+import { MiniWeekBars } from "./MiniWeekBars";
+import { DEFAULT_LOCALE, setLocaleRuntime } from "../../i18n";
+import ruDict from "../../i18n/locales/ru.json";
 import { contextObservationLabel, contextUsage, hasQuota, summarizeSessionTokens } from "./contextUsage";
 
 const bridge = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn() }));
@@ -548,6 +551,7 @@ it("keeps context remaining, reported session and weekly values in one trigger a
   expect(details.textContent).toContain("Session");
   expect(details.textContent).toContain("Weekly");
   expect(details.textContent).toContain("History");
+  expect(details.textContent).toContain("Gemini CLI usage");
   expect(bridge.invoke.mock.calls.some(([command]) => command === "usage_history")).toBe(true);
 });
 
@@ -615,4 +619,41 @@ describe("projection markers on weekly and session gauges", () => {
     });
     expect(document.body.querySelector('[role="tooltip"]')).toBeNull();
   });
+});
+
+it("names the pinned weekly forecast and explains it on hover", async () => {
+  host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+  const marker = { projectionKind: "cycle_end" as const, posPct: 118, valuePct: 118, variant: "danger" as const,
+    title: "End of cycle", desc: "On current trend the weekly limit runs out before reset." };
+  await act(async () => root!.render(<UsageGauge label="Weekly" variant="weekly" pct={48} resetsAt={null} state="neutral" markers={[marker]} now={Date.now()} />));
+  const projection = host.querySelector<HTMLElement>('[role="img"][tabindex="0"]')!;
+  expect(projection.getAttribute("aria-label")).toContain("118%");
+  expect(projection.getAttribute("aria-label")).toContain(marker.desc);
+  expect(projection.title).toContain(marker.desc);
+  await act(async () => projection.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })));
+  expect(document.querySelector('[role="tooltip"]')?.textContent).toContain(marker.desc);
+});
+
+it("uses Russian weekdays and names the forecast exhaustion day without changing bucket values", async () => {
+  const monday = new Date(2026, 11, 28).getTime();
+  const day = 86_400_000;
+  const buckets = [
+    { label: "M", pct: 80, target: null, projected: false, current: false, start: monday, end: monday + day },
+    { label: "T", pct: null, target: 10, projected: true, current: false, isFuture: true, start: monday + day, end: monday + 2 * day },
+    { label: "W", pct: null, target: 20, projected: true, current: false, isFuture: true, start: monday + 2 * day, end: monday + 3 * day },
+  ];
+  host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+  setLocaleRuntime("ru", ruDict);
+  try {
+    await act(async () => root!.render(<MiniWeekBars buckets={buckets} />));
+    const labels = [...host.querySelectorAll("svg text")].map(text => text.textContent);
+    expect(labels).toEqual(expect.arrayContaining(["пн", "вт", "ср", "80", "10", "20"]));
+    expect(host.textContent).toContain("При таком темпе лимит кончится в среду");
+    expect(host.textContent).toContain("Уже использовано");
+    expect(host.textContent).toContain("Прогноз");
+    expect(host.textContent).toContain("Лимит кончается");
+    // 15% was spent where this computer saw no day samples, so the limit runs out a day earlier.
+    await act(async () => root!.render(<MiniWeekBars buckets={buckets} usedPct={95} />));
+    expect(host.textContent).toContain("При таком темпе лимит кончится во вторник");
+  } finally { setLocaleRuntime(DEFAULT_LOCALE, null); }
 });

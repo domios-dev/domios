@@ -103,13 +103,17 @@ export function ProviderUpdateBubble({
   const offerMessage = shown?.message;
   const offerModelRef = useRef(model);
   offerModelRef.current = model;
+  const offerName = `${status?.display_name ?? providerId} CLI`;
+  const currentVersion = status?.detected_version ?? null;
+  const targetVersion = status?.latest_version ?? null;
   useEffect(() => {
     const offerModel = offerModelRef.current;
     if (!headerOffer || !offerModel || !noticeKey) return;
     publishProviderUpdateOffer({ key: noticeKey, ownerId, providerId, peerId: target.peerId, model: offerModel,
+      name: offerName, currentVersion, targetVersion,
       update: () => void updateRef.current(), dismiss: () => dismissProviderUpdateNotice(noticeKey) });
     return () => removeProviderUpdateOffer(noticeKey, ownerId);
-  }, [headerOffer, noticeKey, ownerId, providerId, target.peerId, offerMessage]);
+  }, [headerOffer, noticeKey, ownerId, providerId, target.peerId, offerMessage, offerName, currentVersion, targetVersion]);
   if (!showHere || !shown || !noticeKey || headerOffer) return null;
   const dismiss = () => dismissProviderUpdateNotice(noticeKey);
   if (shown.state === "failed") return <RecoveryNotice cause={`update:${targetKey}`} severity="grey" testId="provider-update-failed"

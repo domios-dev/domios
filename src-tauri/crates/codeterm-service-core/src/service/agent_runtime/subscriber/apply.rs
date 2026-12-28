@@ -221,6 +221,31 @@ async fn publish_with_origin(
             .await;
             incomplete = incomplete.and(projected);
         }
+        if let (
+            Some(request),
+            RuntimeEvent::TurnUpdated {
+                thread_id,
+                turn_id: Some(turn),
+                state: RuntimeTurnState::Idle,
+                detail: Some(detail @ (RuntimeTurnDetail::Interrupted | RuntimeTurnDetail::Failed)),
+                ..
+            },
+        ) = (origin.settling_request(), &runtime)
+        {
+            if !evidence.iter().any(|(send, _)| send == request.send_id()) {
+                incomplete = incomplete.and(
+                    super::super::turn_requests::settle_stopped_reply(
+                        svc,
+                        session,
+                        request,
+                        thread_id,
+                        turn,
+                        *detail == RuntimeTurnDetail::Interrupted,
+                    )
+                    .await,
+                );
+            }
+        }
         events::observe(&mut session.context.lock(), &runtime);
         super::super::projections::observe_rate_limit_reset(svc, session, &runtime, at);
         // Reads the turn before anything below records its completion.

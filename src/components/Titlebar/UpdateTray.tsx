@@ -1,15 +1,15 @@
 import { createNoticePublisher } from "../../lib/notices";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AnchoredPopover } from "../shared/AnchoredPopover";
-import { CircleAlert } from "lucide-react";
+import { CircleAlert, SquareTerminal, X } from "lucide-react";
 import { MotionSpinner } from "@codeterm/chat-ui/MotionSpinner";
 import { useUpdatePanel } from "../../hooks/useUpdatePanel";
 import { useUpdate, type UpdatePhase } from "../../hooks/useUpdate";
 import { useMultiplexer } from "../../store/multiplexer/context";
 import { describeError } from "../../lib/describeError";
-import { ProviderUpdateNotice } from "../Terminal/ProviderUpdateBubble";
 import { providerUpdateOffers, providerUpdateNoticeSnapshot, subscribeProviderUpdateNotice } from "../../lib/providerUpdateNoticeStore";
 import { UpdatePanel } from "../UpdatePanel";
+import { UpdatePanelRow, UpdateRowAction } from "../UpdatePanelRow";
 import { updateIndicator } from "../../lib/updateStatusModel";
 import { t } from "../../i18n";
 
@@ -119,12 +119,16 @@ export function UpdateTray() {
     </button>
     <AnchoredPopover open={open} anchor={trigger} placement="bottom-end" onClose={app.blocking ? undefined : close}>
       <div id="update-tray-dialog" ref={panel} role="dialog" aria-label="Updates" className="w-[400px] max-w-[calc(100vw-24px)] max-h-[min(640px,80vh)] overflow-y-auto">
-        <UpdatePanel hiddenProviderOffers={providerOffers.filter(offer => !offer.peerId).map(offer => offer.providerId)}>
-          {providerOffers.map(offer => <div key={offer.key} className="min-w-0">
-            {offer.peerId && <p className="text-xs text-[var(--ct-muted-fg)]">{offer.peerId}</p>}
-            <ProviderUpdateNotice model={offer.model} onUpdate={offer.update} onDismiss={offer.dismiss} />
-          </div>)}
-        </UpdatePanel>
+        <UpdatePanel hiddenProviderOffers={providerOffers.filter(offer => !offer.peerId).map(offer => offer.providerId)}
+          providerOfferRows={providerOffers.length > 0 && providerOffers.map(offer => <UpdatePanelRow key={offer.key} name={offer.name} currentVersion={offer.currentVersion}
+            targetVersion={offer.targetVersion} icon={<SquareTerminal size={14} aria-hidden="true" />} detail={<>
+              {offer.peerId && <span className="block">{offer.peerId}</span>}
+              {offer.model.state !== "available" && <span role={offer.model.state === "failed" ? "alert" : "status"} aria-live="polite">{offer.model.message}</span>}
+            </>}>
+            {offer.model.canUpdate && <UpdateRowAction name={offer.name} onClick={offer.update} />}
+            <button type="button" aria-label="Dismiss provider update" title="Dismiss provider update" onClick={offer.dismiss}
+              className="inline-flex h-6 w-6 items-center justify-center rounded-md text-[var(--ct-muted-fg)] hover:text-[var(--ct-fg)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--ct-accent)]"><X size={12} aria-hidden="true" /></button>
+          </UpdatePanelRow>)} />
       </div>
     </AnchoredPopover>
   </>;

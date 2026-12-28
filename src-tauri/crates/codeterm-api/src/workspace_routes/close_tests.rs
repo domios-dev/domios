@@ -73,11 +73,13 @@ fn workspace_close_route_reads_force_from_body() {
 }
 
 fn install_blueprints(fixture: &codeterm_service_core::service::test_fixture::ServiceFixture) {
-    let storage = codeterm_storage::Storage::open(
-        fixture.temp.path().join("preview-storage"),
-        Default::default(),
-    )
-    .unwrap();
+    let storage = fixture.adopt_storage(
+        codeterm_storage::Storage::open(
+            fixture.temp.path().join("preview-storage"),
+            Default::default(),
+        )
+        .unwrap(),
+    );
     let store = codeterm_sentinel_host::store::Store::with_storage(
         &storage,
         codeterm_service_core::cron::clock::MockClock::starting_at(1000),

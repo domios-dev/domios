@@ -145,6 +145,7 @@ export interface ChatBlockHost {
   /** Adds the block to the tab composer as context; `text` is what the agent reads. */
   askAbout?(request: { title: string; text: string }): void;
   quotePreview?(reference: string): QuotePreview | undefined;
+  activeQuestionIds?: ReadonlySet<string>;
   pin?(source: string): void;
   pinned?: LiveBindingSource<boolean>;
   plugins?: PluginBlockHost;

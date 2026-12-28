@@ -10,6 +10,7 @@ import type { ChatCardMenuItem } from "./blocks/ChatBlockHost";
 import { MediaLoading, MediaUnavailable, useMediaReveal } from "./media/MediaPlaceholder";
 import { rowImageBox, singleImageBox, viewedImageBox } from "./media/mediaSizeModel";
 import { rememberMediaSize, useMediaSize, useShownSize } from "./media/mediaSizeStore";
+import "./chatImageFrame.css";
 
 const FRAME_STYLE: CSSProperties = { borderColor: "var(--ct-border)", background: "color-mix(in srgb, var(--ct-fg) 4%, transparent)", color: "var(--ct-muted-fg)" };
 // A caption never widens its tile: it takes the picture's width and truncates.
@@ -82,7 +83,7 @@ export function LocalImageGalleryTile({ image, readPath, single, reveal, onOpen,
   return (
     // A px width under `max-w-full`, not `min(100%, …)`, still sizes a content-sized bubble. 2px: borders.
     <figure className={`group m-0 flex max-w-full flex-col gap-1${viewed ? " ct-viewed-image-tile" : ""}`} style={{ width: box.width + (viewed ? 0 : 2) }}>
-      <div className={`relative overflow-hidden rounded-lg${viewed ? "" : " border"}${sized.unsized && !error && !shown.revealed ? " ct-media-frame--unsized" : ""}`} style={viewed ? undefined : FRAME_STYLE}>
+      <div className={`relative overflow-hidden rounded-lg${viewed ? " ct-chat-image-edge" : " border"}${sized.unsized && !error && !shown.revealed ? " ct-media-frame--unsized" : ""}`} style={viewed ? undefined : FRAME_STYLE}>
         <button
           type="button"
           aria-label={t("Fullscreen {label}", { label: image.name })}

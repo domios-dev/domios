@@ -678,7 +678,7 @@ fn session_info_context_round_trips_and_filters_invalid_context() {
                if (sid === "bad-threshold") {
                  return {
                    model: "qwen-35b",
-                   context: { used_tokens: 12000, window_tokens: 131072, compaction_threshold_tokens: 0, cost_usd: null, source: "rotterdom" }
+                   context: { used_tokens: 12000, window_tokens: 131072, compaction_threshold_tokens: 10000001, cost_usd: null, source: "rotterdom" }
                  };
                }
                return {

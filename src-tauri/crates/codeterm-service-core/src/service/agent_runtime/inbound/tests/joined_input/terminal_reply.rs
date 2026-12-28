@@ -54,6 +54,12 @@ fn terminal_reply(restart: bool, control_in_flight: bool) {
     let svc = &fixture.service;
     let (session, mut agent, busy) = busy_prompt_turn(svc, &tab, peer);
     let process = session.process.lock().clone().unwrap();
+    let subscriber = subscriber::start(
+        svc.clone(),
+        session.provider.clone(),
+        session.clone(),
+        process.clone(),
+    );
     let unread = join(svc, &tab, "opaque unread");
     let joined = agent.read();
     assert_eq!(joined["params"]["sendId"], unread.send_id);
@@ -100,13 +106,36 @@ fn terminal_reply(restart: bool, control_in_flight: bool) {
         control_reply,
         json!({"id":joined["id"],"result":{"stopReason":"end_turn"}}),
     ));
+    crate::async_runtime::block_on(async {
+        let mut changes = session.control_changes.subscribe();
+        let retired = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                changes.borrow_and_update();
+                if process.stop_requested() {
+                    break;
+                }
+                changes.changed().await.unwrap();
+            }
+        })
+        .await;
+        assert!(
+            retired.is_ok(),
+            "terminal retirement: progress={} hook_state={} active={:?} gate_permits={} ended={:?}",
+            *session.stream_progress.borrow(),
+            session.hook_state.lock(),
+            session.context.lock().active_turn_id,
+            session.gate.available_permits(),
+            process.client.ended().borrow().as_ref()
+        );
+    });
     mock_turn::settle_turn_tasks(&fixture, &tab, &session);
     if let Some(task) = control {
         crate::async_runtime::block_on(async {
-            tokio::time::timeout(Duration::from_secs(5), task)
+            let reply = tokio::time::timeout(Duration::from_secs(5), task)
                 .await
                 .unwrap()
                 .unwrap();
+            assert_eq!(reply.unwrap(), json!({}));
         });
     }
     assert!(session.context.lock().active_turn_id.is_none());
@@ -129,6 +158,13 @@ fn terminal_reply(restart: bool, control_in_flight: bool) {
     assert!(process.stop_requested());
     assert_eq!(state(svc, &unread), ChatSendState::Unknown);
     assert!(queued(svc, &tab).is_empty());
+
+    crate::async_runtime::block_on(async {
+        tokio::time::timeout(Duration::from_secs(5), subscriber)
+            .await
+            .unwrap()
+            .unwrap();
+    });
 
     if restart {
         crate::async_runtime::block_on(async {

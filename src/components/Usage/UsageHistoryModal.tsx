@@ -165,6 +165,7 @@ export function UsageHistoryModal({ provider, accountId, onClose }: UsageHistory
             color="var(--u-weekly)"
             buckets={buckets}
             showProjection={showProjection}
+            usedPct={range === "week" ? currentPct : null}
             rangeLabel={rangeLabel}
             resetsAt={range === "week" ? weeklyProjection?.cycle_end_ms ?? null : null}
           />

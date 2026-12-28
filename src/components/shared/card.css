@@ -80,11 +80,14 @@
 .ct-command-inline,
 .ct-card.ct-command-inline {
   min-height: 0 !important;
+  font-family: var(--ct-font-ui);
   margin-bottom: 2px;
   border: 1px solid transparent;
   border-radius: calc(6px * var(--ct-roundness, 1));
   background: transparent;
 }
+
+.ct-command-inline:is(.ct-command-group, .ct-tool-frame) { margin-bottom: 0.75rem; }
 
 .ct-command-inline .ct-command-inline__head {
   min-height: 30px;
@@ -311,6 +314,8 @@ button.ct-card__head {
   width: 44px;
   height: 44px;
 }
+
+.ct-tool-status-content { display: flex; flex: none; align-items: center; white-space: nowrap; }
 
 .ct-tool-status-slot {
   display: grid;

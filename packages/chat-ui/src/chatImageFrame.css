@@ -1,0 +1,5 @@
+.ct-chat-image-edge {
+  outline: 1px solid var(--ct-border);
+  outline-offset: -1px;
+  border-radius: var(--ct-radius-md);
+}

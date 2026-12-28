@@ -115,6 +115,7 @@ export function UsageBubble({
     };
   }, []);
   const accountDescriptor = useAgentDescriptor(provider);
+  const displayProvider = providerLabel ?? accountDescriptor?.display_name ?? provider;
   const resetTarget = resolveResetCreditsTarget({
     tabId,
     threadId,
@@ -155,13 +156,13 @@ export function UsageBubble({
       modelGroups={modelGroups} reset={profileReset} context={contextReading} />;
   }
   if (profileReset) {
-    return <QuotaResetPill title={t("{provider} quota", { provider: providerLabel ?? provider })} reset={profileReset} now={resetNow} context={contextReading} />;
+    return <QuotaResetPill title={t("{provider} quota", { provider: displayProvider })} reset={profileReset} now={resetNow} context={contextReading} />;
   }
 
   const showContextOnly = !trackingEnabled || (!balance && !hasQuota(active)) || (!active?.parsed_ok && resetNow - (active?.captured_at ?? 0) > ONE_HOUR_MS);
   if (showContextOnly && contextReading) {
     return (
-      <ContextUsageBubble title={t("{provider} usage", { provider: providerLabel ?? provider })} usage={contextReading}
+      <ContextUsageBubble title={t("{provider} usage", { provider: displayProvider })} usage={contextReading}
         capturedAt={runtime?.token_usage?.captured_at ?? runtime?.captured_at ?? null}
         reason={peerId && trackingEnabled && (error || !active) ? t("Usage is unavailable on this machine.") : undefined}
         onOpenHistory={showHistory && trackingEnabled && active ? () => setHistoryOpen(true) : undefined}>
@@ -269,6 +270,7 @@ export function UsageBubble({
       <AnchoredPopover open={open} anchor={btnRef} placement="bottom-end" className="ct-usage" onClose={closeDetail}>
       {isSpend && (
         <UsageSpendDetail
+          providerLabel={displayProvider}
           snapshot={active}
           context={contextReading}
           balance={balance}
@@ -281,13 +283,14 @@ export function UsageBubble({
 
       {!isSpend && usageNotReported && (
         <div className="ct-usage-popover" role="dialog" aria-label="usage details">
-          <div className="head"><span className="title">{t("{provider} usage", { provider: providerLabel ?? provider })}</span></div>
+          <div className="head"><span className="title">{t("{provider} usage", { provider: displayProvider })}</span></div>
           <div role="status" className="ct-usage-detail">Usage not reported</div>
         </div>
       )}
 
       {!isSpend && !usageNotReported && (
         <UsageDetail
+          providerLabel={displayProvider}
           snapshot={active}
           context={contextReading}
           accountCreditsLabel={accountCreditsLabel}

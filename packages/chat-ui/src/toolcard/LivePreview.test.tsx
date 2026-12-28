@@ -104,7 +104,7 @@ describe("live work on running tool calls", () => {
     expect(view.querySelector<HTMLElement>('[data-testid="chat-tool-run"]')?.dataset.live).toBeUndefined();
   });
 
-  it("keeps question activity quiet and readable while its full wording stays in details", async () => {
+  it("shows a pending question and its options without running tool indicators", async () => {
     const starting: NormalizedChatMessage = {
       id: "ask-start", type: "tool_call", content: "", toolId: "tu-ask-1", toolName: "AskUserQuestion",
       toolKind: "generic", toolStatus: "running", toolInput: {},
@@ -115,7 +115,7 @@ describe("live work on running tool calls", () => {
 
     const asking: NormalizedChatMessage = {
       id: "ask-live", type: "tool_call", content: "", toolId: "tu-ask-2", toolName: "AskUserQuestion",
-      toolKind: "generic", toolStatus: "running",
+      toolKind: "generic", toolStatus: "running", toolStartedAtMs: 1,
       toolInput: { questions: [{ header: "Color", question: "Pick a color?", multiSelect: false, options: [{ label: "Red" }] }] },
     };
     view = await render([asking]);
@@ -123,8 +123,22 @@ describe("live work on running tool calls", () => {
     expect(header).toContain("Question for you");
     expect(header).not.toContain("Asking a question");
     expect(header).not.toContain('{"questions"');
+    expect(header).toContain("Pick a color?");
+    expect(header).toContain("awaiting answer");
+    expect(view.querySelector('[data-testid="toolcard-summary"]')?.getAttribute("title")).toBe("Pick a color?");
+    expect(view.querySelector('[data-testid="toolcard-status"]')).toBeNull();
+    expect(view.querySelector('.ct-motion-spinner, [role="timer"]')).toBeNull();
+    expect(view.querySelector('[data-live="true"]')).toBeNull();
     await act(async () => view.querySelector<HTMLButtonElement>('button[aria-label="Expand tool details"]')?.click());
     expect(view.querySelector('[data-testid="toolcard-question"]')?.textContent).toContain("Pick a color?");
+    expect(view.querySelector('[data-testid="toolcard-question"]')?.textContent).toContain("Red");
+    expect(view.querySelector(".ct-card__header")?.textContent).toContain("Question for you");
+    expect(view.querySelector(".ct-card__header")?.textContent).not.toContain("Pick a color?");
+    expect(view.textContent?.match(/Pick a color\?/g)).toHaveLength(1);
+    expect(view.querySelector('.ct-motion-spinner, [role="timer"], [data-testid="toolcard-outcome-facts"]')).toBeNull();
+    await act(async () => view.querySelector<HTMLButtonElement>('button[aria-label="Collapse tool details"]')?.click());
+    expect(view.querySelector(".ct-card__header")?.textContent).toContain("Pick a color?");
+    expect(view.querySelector('[data-testid="toolcard-question"]')).toBeNull();
   });
 
   it("shows 'Waiting for your decision on the plan' instead of raw JSON for ExitPlanMode", async () => {

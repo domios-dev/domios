@@ -491,10 +491,11 @@ it("sends the frontend completion toast with the trigger hidden and no panel clu
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
 
-it("opens contextual provider offers in Updates with update and dismiss actions", async () => {
+it.each(["1.0", null])("opens a contextual provider row with current version %s and preserves its update and dismiss actions", async currentVersion => {
   fake.check.mockResolvedValue({ items: [], errors: {} });
   const update = vi.fn(), dismiss = vi.fn();
   publishProviderUpdateOffer({ key: "peer:fixture:2", ownerId: "chat", providerId: "fixture", peerId: "peer",
+    name: "Fixture CLI", currentVersion, targetVersion: "2.0",
     model: { key: "2", state: "available", message: "A remote update is available", canUpdate: true }, update, dismiss });
   const host = document.createElement("div"); document.body.append(host);
   const root = createRoot(host);
@@ -505,7 +506,11 @@ it("opens contextual provider offers in Updates with update and dismiss actions"
   await act(async () => trigger.click());
   const dialog = document.querySelector('[role="dialog"][aria-label="Updates"]')!;
   expect(dialog.textContent).toContain("peer");
-  await act(async () => [...dialog.querySelectorAll("button")].find(button => button.textContent === "Update")!.click());
+  expect(dialog.textContent).toContain("Fixture CLI");
+  expect(dialog.textContent).toContain(currentVersion ? "1.0 → 2.0" : "2.0");
+  if (!currentVersion) expect(dialog.textContent).not.toContain("→");
+  expect(dialog.textContent).not.toContain("A remote update is available");
+  await act(async () => dialog.querySelector<HTMLButtonElement>('[aria-label="Update Fixture CLI"]')!.click());
   expect(update).toHaveBeenCalledTimes(1);
   await act(async () => dialog.querySelector<HTMLButtonElement>('[aria-label="Dismiss provider update"]')!.click());
   expect(dismiss).toHaveBeenCalledTimes(1);

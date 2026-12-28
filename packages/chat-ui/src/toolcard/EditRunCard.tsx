@@ -62,9 +62,9 @@ function Counts({ additions, deletions, kind }: { additions: number; deletions: 
 }
 
 function FileDetail({ file }: { file: RunFile }) {
-  if (!file.detailsAvailable) return <div className="px-1 font-mono text-[11px]" style={{ color: QUIET }}>Edit details unavailable</div>;
+  if (!file.detailsAvailable) return <div className="px-1 text-[11px]" style={{ color: QUIET }}>Edit details unavailable</div>;
   return file.hunks.length === 0
-    ? <div className="px-1 font-mono text-[11px]" style={{ color: QUIET }}>{file.kind === "delete" ? t("File deleted") : t("Empty file")}</div>
+    ? <div className="px-1 text-[11px]" style={{ color: QUIET }}>{file.kind === "delete" ? t("File deleted") : t("Empty file")}</div>
     : <div data-testid="edit-run-diff" className="overflow-x-auto rounded border py-0.5" style={{ borderColor: "var(--ct-border)", background: "color-mix(in srgb, var(--ct-surface) 60%, transparent)" }}>
       {file.hunks.map((hunk, index) => <div key={index}>
         <div className="px-3 py-0.5 font-mono text-[10.5px]" style={{ color: QUIET }}>{changedLines(hunk)}</div>
