@@ -1117,7 +1117,7 @@ function TabSessionChatBody({
           askAfterIndex={askPlacement.afterIndex}
           asks={asks}
           deliverySends={deliverySends}
-          claimedSendIds={queue.claimed} hostStatuses={hostStatuses}
+          claimedSendIds={queue.claimed} hostStatuses={hostStatuses} stopContinuationRunning={queue.stopContinuationRunning}
           autoResendEnabled={autoResendEnabled} currentRecipient={currentRecipient} lastStopAt={lastStopAt}
           agentActivityKind={agentActivity.kind} openingLargeChat={runtime.state?.openingLarge}
           runtimeStoppedQuietly={runtime.state?.state === "unloaded" && !runtime.state.reason?.trim()}

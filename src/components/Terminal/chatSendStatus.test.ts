@@ -5,12 +5,12 @@ import { beforeEach, test, vi } from "vitest";
 
 import { applyDeliveryStatus, canAutoResend, canDeleteChatSend, canEditChatSend, canRetryChatSend, deliveryError, deliveryPresentation, deliveryState, type DeliverySend } from "./chatDeliveryModel";
 import { encodeChatSend } from "./chatSendDurableModel";
-import { __setInvokeForTest } from "../../lib/bridge";
+import { __setInvokeForTest, __setListenForTest } from "../../lib/bridge";
 import { PeerTabRelayError } from "../../lib/remoteChatState";
 import { readRemoteChatStatus, resetRemoteChatStatus, setRemoteChatFailure, updateRemoteChatPeers } from "../../lib/remoteChatStatus";
 import { createPeerEventRail, peerEventRail } from "../../lib/peerEventRail";
 import type { TransportClient } from "../../lib/transportClient";
-import { deleteTrackedChatMessage, holdChatSendAdmission, isProvenAdmissionRefusal, reconcilePeerChatSends, reconcileTrackedChatMessages, sendTrackedChatMessage, useChatSendStatusSubscription, type ChatSendStatus } from "./chatSendStatus";
+import { deleteTrackedChatMessage, holdChatSendAdmission, isProvenAdmissionRefusal, reconcilePeerChatSends, reconcileTrackedChatMessages, refreshComposerSendQueue, sendTrackedChatMessage, useChatSendStatusSubscription, type ChatSendStatus } from "./chatSendStatus";
 import { ZERO_WRITE_REFUSAL_CODE } from "./chatZeroWriteRefusal";
 import { addChatSend, beginChatSendRetry, forgetChatSendsInMemory, observeDeliveryStatus, readChatSends,
   __setChatSendRepositoryForTest, ensureChatSendTabHydrated, chatSendTabHydrationState } from "./chatSendStore";
@@ -18,6 +18,68 @@ import { MemoryChatSendRepository } from "./chatSendRepository.testSupport";
 import type { ComposerSendQueue } from "./composerQueueModel";
 
 beforeEach(() => __setChatSendRepositoryForTest(new MemoryChatSendRepository()));
+
+test("runtime publications do not read ordinary local or remote queues; queue changes do", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  try {
+    for (const tabId of ["quiet-local", "mesh:quiet-peer/quiet-remote"]) {
+      const listeners = new Map<string, (event: { payload: unknown }) => void>();
+      let queueRequests = 0;
+      let receivePeer: Parameters<typeof peerEventRail.observe>[1] = () => {};
+      const observe = vi.spyOn(peerEventRail, "observe").mockImplementation((_peer, handler) => {
+        receivePeer = handler;
+        return () => {};
+      });
+      __setListenForTest(async <T,>(event: string, handler: (event: { payload: T }) => void) => {
+        listeners.set(event, handler as (event: { payload: unknown }) => void);
+        return () => { listeners.delete(event); };
+      });
+      __setInvokeForTest(async <T,>(command: string) => {
+        assert.equal(command, "chat_send_queue");
+        queueRequests++;
+        return { items: [], claimed: [], edits: [] } as T;
+      });
+      const reconcile = () => { void refreshComposerSendQueue(tabId); };
+      function Chat() {
+        useChatSendStatusSubscription(tabId, observeDeliveryStatus, reconcile);
+        return null;
+      }
+      const root = createRoot(document.createElement("div"));
+      try {
+        await act(async () => root.render(createElement(Chat)));
+        assert.ok(queueRequests > 0);
+        queueRequests = 0;
+        const remote = tabId.startsWith("mesh:");
+        const rawTabId = remote ? "quiet-remote" : tabId;
+        await act(async () => {
+          for (let sequence = 1; sequence <= 12; sequence++) {
+            listeners.get(remote ? `agent-runtime-state:${tabId}` : "agent-runtime-state")?.({
+              payload: { tab_id: rawTabId, state: "loaded", sequence },
+            });
+          }
+        });
+        assert.equal(queueRequests, 0);
+        await act(async () => {
+          if (remote) receivePeer({ type: "chat-send-queue-changed", data: { tab_id: "other-tab" } });
+          else listeners.get("chat-send-queue-changed")?.({ payload: { tab_id: "other-tab" } });
+        });
+        assert.equal(queueRequests, 0);
+        await act(async () => {
+          if (remote) receivePeer({ type: "chat-send-queue-changed", data: { tab_id: rawTabId } });
+          else listeners.get("chat-send-queue-changed")?.({ payload: { tab_id: rawTabId } });
+        });
+        assert.equal(queueRequests, 1);
+      } finally {
+        await act(async () => root.unmount());
+        observe.mockRestore();
+        __setListenForTest(null);
+        __setInvokeForTest(null);
+      }
+    }
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 
 test("a quiet composite Chat recovers its one send from B across remount and rail overflow", async () => {
   const tabId = "mesh:peer-b/tab-1";

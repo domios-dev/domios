@@ -586,6 +586,8 @@ impl UserSendStore {
         validate_index(&next, tab_id)?;
         self.persist(&tab, &next)?;
         loaded.index = next;
+        drop(data);
+        self.emit_queue_change(tab_id);
         Ok(())
     }
 

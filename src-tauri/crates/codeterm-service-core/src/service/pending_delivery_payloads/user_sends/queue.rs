@@ -37,6 +37,11 @@ pub struct QueuedSendItem {
 
 #[derive(Serialize)]
 pub struct ComposerSendQueue {
+    #[serde(
+        rename = "stopContinuationRunning",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    stop_continuation_running: bool,
     #[serde(rename = "limitUntil", skip_serializing_if = "Option::is_none")]
     limit_until: Option<u64>,
     items: Vec<QueuedSendItem>,
@@ -192,6 +197,7 @@ impl UserSendStore {
             edits.insert(edit.view.key.send_id.clone(), edit.view.clone());
         }
         Ok(ComposerSendQueue {
+            stop_continuation_running: false,
             limit_until: loaded
                 .index
                 .provider_limit
@@ -372,9 +378,30 @@ impl crate::service::ServiceContext {
 
     pub fn composer_send_queue(&self, tab_id: &str) -> Result<ComposerSendQueue, String> {
         self.bind_user_send_owner();
-        self.pending_delivery_payloads
-            .user_sends
-            .composer_queue(tab_id)
+        let store = &self.pending_delivery_payloads.user_sends;
+        let mut queue = store.composer_queue(tab_id)?;
+        if let Some(continuation) = store
+            .stop_continuation(tab_id)?
+            .filter(|c| c.submitted && c.turn_id.is_some())
+        {
+            queue.stop_continuation_running =
+                crate::service::agent_runtime::engine::for_tab(tab_id).is_some_and(|session| {
+                    let ready = matches!(
+                        session.state.lock().phase,
+                        crate::service::agent_runtime::model::RuntimePhase::Ready
+                    );
+                    if !ready
+                        || crate::service::agent_runtime::engine::validate_binding(self, &session)
+                            .is_err()
+                    {
+                        return false;
+                    }
+                    let context = session.context.lock();
+                    continuation.thread_id == context.thread_id
+                        && continuation.turn_id == context.active_turn_id
+                });
+        }
+        Ok(queue)
     }
 
     pub fn change_composer_send_queue(
