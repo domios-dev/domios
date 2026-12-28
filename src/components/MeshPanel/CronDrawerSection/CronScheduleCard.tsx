@@ -43,7 +43,7 @@ export function CronScheduleCard(props: CronScheduleCardProps) {
       <div><dt>{t("Next run")}</dt><dd>{nextRun}</dd></div>
       <div><dt>{t("Last run")}</dt><dd>{!service.last_run_status ? t("Not recorded")
         : props.lastRun?.status === service.last_run_status ? runOutcomeLabel(props.lastRun) : runStatusLabel(service.last_run_status)}</dd></div>
-      {!editing && <div><dt>Expression</dt><dd className="flex flex-wrap items-center gap-2">
+      {!editing && <div><dt>{t("Expression")}</dt><dd className="flex flex-wrap items-center gap-2">
         <code className="ct-detail__mono">{service.schedule ?? "—"}</code>
         <button type="button" onClick={props.onEdit} disabled={busy || !can("update_schedule")} className={CRON_PILL} title={reason("update_schedule") ?? t("Edit schedule")}><Pencil size={12} aria-hidden="true" /><span>Edit</span></button>
       </dd></div>}

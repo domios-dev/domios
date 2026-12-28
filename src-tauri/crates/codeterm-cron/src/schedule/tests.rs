@@ -53,8 +53,35 @@ fn test_next_run_computation() {
 
 #[test]
 fn test_5field_to_6field() {
-    assert_eq!(to_6field("*/5 * * * *"), "0 */5 * * * *");
-    assert_eq!(to_6field("0 9 * * 1"), "0 0 9 * * 1");
+    assert_eq!(to_6field("*/5 * * * *").unwrap(), "0 */5 * * * *");
+    assert_eq!(to_6field("0 9 * * 1").unwrap(), "0 0 9 * * 2");
+}
+
+#[test]
+fn weekday_sets_are_normalized_once_at_the_crate_boundary() {
+    for (field, expected) in [
+        ("0", "1"),
+        ("7", "1"),
+        ("1", "2"),
+        ("1-5", "2,3,4,5,6"),
+        ("5-7", "1,6,7"),
+        ("0-6", "1,2,3,4,5,6,7"),
+        ("1,3,7", "1,2,4"),
+        ("1-5/2", "2,4,6"),
+        ("*/2", "1,3,5,7"),
+        ("MON,5-7", "1,2,6,7"),
+        ("MON-FRI", "2,3,4,5,6"),
+    ] {
+        assert_eq!(
+            to_6field(&format!("0 9 * * {field}")).unwrap(),
+            format!("0 0 9 * * {expected}")
+        );
+    }
+    for field in ["8", "1-5/0", "1--5", "FUNDAY", "SUN,8"] {
+        assert!(to_6field(&format!("0 9 * * {field}"))
+            .unwrap_err()
+            .contains("weekday"));
+    }
 }
 
 #[test]

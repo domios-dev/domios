@@ -48,6 +48,8 @@ assert("padded epoch-ms schedule reads as a time", describeSchedule(` ${oneShot}
 assert("short numeric schedule passthrough", describeSchedule("179265094030"), "179265094030");
 assert("formatFuture tomorrow uses the English UI locale", String(/^tomorrow \d{2}:\d{2}\s(AM|PM)$/.test(formatFuture(Date.now() + 25 * 3_600_000))), "true");
 
+assert("scheduler shared example: 0 9 * * 1 is Monday", describeLocalSchedule("0 9 * * 1", "UTC", Date.parse("2026-01-03T10:00:00Z"), "UTC"), "Every Mon at 9:00");
+
 const winterNow = Date.parse("2026-01-05T00:00:00Z");
 assert("UTC nominal clock converts to local", describeLocalSchedule("0 6 * * *", "UTC", winterNow, "Europe/Berlin"), "Daily at 7:00");
 assert("own schedule zone", describeLocalSchedule("0 6 * * *", "Europe/Berlin", winterNow, "Europe/Berlin"), "Daily at 6:00");
