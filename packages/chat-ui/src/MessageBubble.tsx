@@ -71,6 +71,7 @@ import { LinkedText, PlanRefCards, type ResolvedChatPlanRef } from "./codeterm/L
 import { hasPlanRefs } from "./codeterm/planRefs";
 import { hasEntityMarkers } from "./codeterm/entityMarkers";
 import { useCommunicationNeedsAnswer } from "./codeterm/useCommunicationNeedsAnswer";
+import { ChoiceBindingContext } from "./blocks/choiceBinding";
 import { useMessageMarkerFacts } from "./MessageMarker";
 import { useDsSegments } from "./blocks/useDsSegments";
 import { DsRenderContext } from "./blocks/DsRenderContext";
@@ -654,7 +655,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
             className={`min-w-0 max-w-full ${assistantText} leading-relaxed select-text cursor-text ${TEXT_WRAP_CLASS}`}
             style={{ color: "var(--ct-fg)" }}
           >
-            {renderedContent}
+            <ChoiceBindingContext.Provider value={answerState.choiceBinding}>{renderedContent}</ChoiceBindingContext.Provider>
           </CollapsibleMessageBody>
         </div>
       </div>

@@ -5,7 +5,7 @@ import { msg, t } from "@codeterm/chat-core";
 import { Box, Check, Clapperboard, CodeXml, MessageCircle, MessageCircleQuestionMark } from "lucide-react";
 import { ChatBlockFrame, type ChatBlockStatus } from "./ChatBlockFrame";
 import { useChatBlockHost, useChatBlockMessageId, observeBlockInteraction } from "./ChatBlockHost";
-import { useLiveBinding } from "./liveBinding";
+import { useChoiceBinding } from "./choiceBinding";
 import { choiceOutcome, type ChoiceOutcome } from "./choiceBlockModel";
 
 const FIRST_RUN_ICONS = [Box, CodeXml, Clapperboard, MessageCircle];
@@ -35,7 +35,7 @@ export function ChoiceBlock({ options, source, variant }: { options: string[]; s
   const host = blockHost.choice;
   const messageId = useChatBlockMessageId();
   const bound = host && messageId ? host : undefined;
-  const state = useLiveBinding(bound?.binding, messageId ?? "", null);
+  const state = useChoiceBinding(bound?.binding, messageId ?? "");
   const [sending, setSending] = useState<string | null>(null);
   const [localError, setError] = useState<string | null>(null);
   const error = state?.delivery ? state.error ?? null : localError;

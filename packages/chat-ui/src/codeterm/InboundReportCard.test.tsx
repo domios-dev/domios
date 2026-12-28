@@ -222,7 +222,15 @@ for (const fixture of [
   if (!rendered.cardHost.textContent?.includes(fixture.event)) throw new Error(`${fixture.id} summary regression`);
   const disclosure = rendered.cardHost.querySelector<HTMLElement>('summary[aria-expanded]')!;
   if (disclosure.getAttribute("aria-expanded") !== "false") throw new Error("coordination correspondence must arrive collapsed, including failures");
-  if (fixture.id === "failed" && !rendered.cardHost.querySelector('summary')?.textContent?.includes(fixture.json.error!)) throw new Error("closed failure must retain its short reason");
+  if (fixture.id === "failed") {
+    if (!rendered.cardHost.querySelector('summary [data-state="failed"]')) throw new Error("closed failure must retain its visible marker");
+    const marker = rendered.cardHost.querySelector<HTMLButtonElement>('summary button[aria-haspopup="menu"]')!;
+    if (!marker.getAttribute("aria-label")?.includes(fixture.state)) throw new Error("closed failure marker must have an accessible name");
+    await act(async () => marker.click());
+    if (!document.querySelector('[role="note"]')?.textContent?.includes(fixture.json.error!)) throw new Error("one tap must reveal the short failure reason");
+    if (disclosure.getAttribute("aria-expanded") !== "false") throw new Error("reading the reason must leave the report collapsed");
+    await act(async () => marker.click());
+  }
   if (disclosure.getAttribute("aria-expanded") !== "true") await act(async () => disclosure.click());
   if (!rendered.cardHost.textContent?.includes(fixture.state)) throw new Error(`${fixture.id} state lost from Details`);
   if (!rendered.cardHost.querySelector('[data-testid="chat-coordination-details"]')?.textContent?.endsWith(JSON.stringify(fixture.json))) throw new Error(`${fixture.id} lost the untouched diagnostic`);

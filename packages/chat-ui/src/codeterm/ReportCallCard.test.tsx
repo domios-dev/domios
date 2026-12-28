@@ -42,7 +42,13 @@ try {
   assert.equal(host.querySelectorAll('[data-testid="chat-report-call"]').length, 1, "a report member has one quiet row inside the existing command run");
   card = host.querySelector<HTMLElement>('[data-testid="chat-report-call"]')!;
   assert.equal(card.querySelector('details[data-chat-disclosure][open]'), null, "a failed report member arrives closed");
-  assert.ok(card.querySelector("summary")?.textContent?.includes("Opaque refusal zeta-83"), "the closed row keeps its refusal visible");
+  assert.ok(card.querySelector('summary [data-state="failed"]'), "the closed row keeps a visible failure marker");
+  const marker = card.querySelector<HTMLButtonElement>('summary button[aria-haspopup="menu"]')!;
+  assert.ok(marker.getAttribute("aria-label")?.includes("Needs attention"), "the failure marker has an accessible name");
+  await act(async () => marker.click());
+  assert.ok(document.querySelector('[role="note"]')?.textContent?.includes("Opaque refusal zeta-83"), "one tap reveals the refusal without opening the report");
+  assert.equal(card.querySelector('summary[aria-expanded]')?.getAttribute("aria-expanded"), "false");
+  await act(async () => marker.click());
   await act(async () => card.querySelector<HTMLElement>('summary[aria-expanded="false"]')!.click());
   assert.equal(card.querySelector('[role="alert"]')?.textContent, "Opaque refusal zeta-83");
 } finally {

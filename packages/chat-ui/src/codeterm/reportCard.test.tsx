@@ -232,9 +232,15 @@ async function main(): Promise<void> {
     "a collapsed outbound report card disappeared",
   );
   assert(
-    outbound.host.querySelector("summary")?.textContent?.includes("missing caller session id"),
-    "a collapsed outbound card hid the rejection reason",
+    outbound.host.querySelector('summary [data-state="failed"]'),
+    "a collapsed outbound card must retain its visible failure marker",
   );
+  const marker = outbound.host.querySelector<HTMLButtonElement>('summary button[aria-haspopup="menu"]')!;
+  assert(marker.getAttribute("aria-label")?.includes("Needs attention"), "the collapsed failure marker needs an accessible name");
+  await act(async () => marker.click());
+  assert(document.querySelector('[role="note"]')?.textContent?.includes("missing caller session id"), "one tap must reveal the rejection reason");
+  assert(outbound.host.querySelector('summary[aria-expanded="false"]'), "reading the reason must leave the report collapsed");
+  await act(async () => marker.click());
   await act(async () => outbound.root.unmount());
   outbound.host.remove();
 

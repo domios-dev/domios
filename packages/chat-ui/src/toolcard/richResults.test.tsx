@@ -247,7 +247,8 @@ describe("image results", () => {
     expect(loader).not.toHaveBeenCalled();
     expect(view.querySelector("img")).toBeNull();
     expect(imageRows(view)[0].textContent).toContain(note);
-    if (path) expect(imageRows(view)[0].textContent).toContain(path);
+    if (path) expect([...imageRows(view)[0].querySelectorAll("[title]")].some(node => node.getAttribute("title") === path)).toBe(true);
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 
   it("keeps a failed series member visible beyond +N without reading hidden previews", async () => {
@@ -276,8 +277,10 @@ describe("image results", () => {
     const view = await render([generated({ saved_path: "C:/repo/missing.png" })]);
     expect(loader).toHaveBeenCalledWith("C:/repo/missing.png", "image", "result-owner", undefined, expect.any(AbortSignal));
     expect(view.querySelector("img")).toBeNull();
-    expect(imageRows(view)[0].textContent).toContain("C:/repo/missing.png");
+    expect([...imageRows(view)[0].querySelectorAll("[title]")].some(node => node.getAttribute("title") === "C:/repo/missing.png")).toBe(true);
     expect(imageRows(view)[0].textContent).toContain("Unable to resolve Local preview file");
+    expect(loader).toHaveBeenCalledTimes(1);
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 
   it("replaces an undecodable image with the shared unavailable state", async () => {
