@@ -9,6 +9,7 @@ export function normalizeAnswer(text: string): string {
 /** What the host knows about the message a choice sits in: the user's next reply in that chat, if any. */
 export interface ChoiceBlockState {
   reply: string | null;
+  error?: string;
 }
 
 export type ChoiceOutcome =

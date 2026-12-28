@@ -13,10 +13,10 @@ import { parseMarker } from "./markers";
 const WIN_IMAGE = String.raw`C:\Users\dev\AppData\Local\Temp\codeterm-chat\f96664f3-pasted-image-1791461378814.png`;
 
 {
-  const marker = formatAttachmentMarker("", "quote", undefined, { ref: 'source-"<&', excerpt: "Opaque request" });
-  assert.ok(!marker.includes("path="), "an inline source reference does not invent a file");
-  assert.deepEqual(splitReplyAttachment(`${marker}\nAccept`), { reply: { kind: "quote", path: "", reply: 'source-"<&', excerpt: "Opaque request" }, text: "Accept" });
+  const marker = formatAttachmentMarker("/tmp/quote.md", "quote", "Agent", { ref: 'source-"<&', excerpt: "Opaque request" });
+  assert.deepEqual(splitReplyAttachment(`${marker}\nAccept`), { reply: { kind: "quote", path: "/tmp/quote.md", label: "Agent", reply: 'source-"<&', excerpt: "Opaque request" }, text: "Accept" });
   assert.equal(parseAttachmentMarkers('<domios type="attachment" kind="quote" />').attachments.length, 0);
+  assert.equal(parseAttachmentMarkers('<domios type="attachment" kind="quote" reply="source" excerpt="Opaque" />').attachments.length, 0);
   assert.equal(parseAttachmentMarkers('<domios type="attachment" kind="file" reply="source" />').attachments.length, 0);
 }
 const WIN_IMAGE_2 = String.raw`C:\Users\dev\AppData\Local\Temp\codeterm-chat\ed45b520-pasted-image-1791461603742.png`;

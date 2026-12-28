@@ -4,7 +4,7 @@ import { useChatBlockHost } from "../blocks/ChatBlockHost";
 import { DsRenderContext } from "../blocks/DsRenderContext";
 import { useLiveBinding } from "../blocks/liveBinding";
 
-export function useCommunicationNeedsAnswer(message: NormalizedChatMessage, text: string): boolean {
+export function useCommunicationNeedsAnswer(message: NormalizedChatMessage, text: string): { needsAnswer: boolean; error?: string } {
   const host = useChatBlockHost();
   const scope = useContext(DsRenderContext);
   const segments = useMemo(() => parseDsBlocks(text, { id: `communication:${message.id}`, trusted: scope.trusted && !scope.proseOnly }), [text, message.id, scope.trusted, scope.proseOnly]);
@@ -12,5 +12,5 @@ export function useCommunicationNeedsAnswer(message: NormalizedChatMessage, text
   const choice = useLiveBinding(hasChoice ? host.choice?.binding : undefined, message.id, null);
   const interactive = message.interactive?.some(question => host.activeQuestionIds === undefined
     || host.activeQuestionIds.has(question.toolUseId) || host.activeQuestionIds.has(message.toolId ?? message.id));
-  return Boolean(interactive || (hasChoice && !choice?.reply?.trim()));
+  return { needsAnswer: Boolean(interactive || (hasChoice && !choice?.reply?.trim())), error: choice?.error };
 }

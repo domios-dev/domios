@@ -3,9 +3,12 @@ import type { ChoiceBlockHost } from "@codeterm/chat-ui";
 import { choiceRepliesByMessage, choiceReplyText, createChoiceBlockHost, hasUnansweredFirstRunChoice } from "../../lib/chatBlocks/choiceBlockHost";
 import { createValueFeed } from "../../lib/chatBlocks/valueFeed";
 import { sendTrackedChatMessage, type ChatSendStatus } from "./chatSendStatus";
+import { replyMarker, storeReplyQuote } from "./composerReply";
+import type { MessageSegment, NormalizedChatMessage } from "@codeterm/chat-core";
+import { chatClipNames } from "./useChatMessageSelection";
 
 interface ChoiceSendPath {
-  messages: readonly { id: string; type: string; content: string; inboundKind?: string; sourceMessageId?: string }[];
+  messages: readonly { id: string; type: string; content: string; inboundKind?: string; sourceMessageId?: string; fromLabel?: string; segments?: MessageSegment[]; timestamp?: NormalizedChatMessage["timestamp"] }[];
   addOptimistic(content: string): string;
   followSentMessage(): void;
   observeChatSendStatus(status: ChatSendStatus): void;
@@ -21,8 +24,8 @@ export function useTabChoiceHost(tabId: string, path: ChoiceSendPath): { choiceH
   useLayoutEffect(() => replies.set(computed), [replies, computed]);
   const choiceHost = useMemo(() => createChoiceBlockHost(replies, async (label, sourceId) => {
     const { addOptimistic, followSentMessage, observeChatSendStatus } = pathRef.current;
+    const text = await choiceReplyText(pathRef.current.messages, sourceId, label, async request => replyMarker(await storeReplyQuote(request)), chatClipNames(""));
     followSentMessage();
-    const text = choiceReplyText(pathRef.current.messages, sourceId, label);
     const messageId = addOptimistic(text);
     observeChatSendStatus(await sendTrackedChatMessage(tabId, messageId, text));
   }), [replies, tabId]);

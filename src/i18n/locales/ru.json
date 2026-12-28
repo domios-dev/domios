@@ -1,5 +1,8 @@
 {
   "strings": {
+    "Could not save the quote. Please try again.": "Не удалось сохранить цитату. Попробуйте ещё раз.",
+    "Could not find the message to reply to. Please try again.": "Не удалось найти сообщение для ответа. Попробуйте ещё раз.",
+    "Could not send this answer. Please try again.": "Не удалось отправить этот ответ. Попробуйте ещё раз.",
     "Could not load some job details.": "Не удалось получить часть сведений о задании.",
     "Computer": "Компьютер",
     "Time on this computer · {zone}": "Время на этом компьютере · {zone}",

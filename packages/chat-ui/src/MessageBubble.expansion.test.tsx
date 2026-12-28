@@ -2,7 +2,7 @@ import { Window } from "happy-dom";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 
-import { reduceToolEvents, type NormalizedChatMessage } from "@codeterm/chat-core";
+import { formatAttachmentMarker, reduceToolEvents, type NormalizedChatMessage } from "@codeterm/chat-core";
 import { framePrefix } from "../../../src/lib/chatPrefixes";
 import { MessageBubble } from "./MessageBubble";
 import { ChatBlockHostProvider } from "./blocks/ChatBlockHost";
@@ -269,10 +269,11 @@ async function run() {
   const choiceMessage: NormalizedChatMessage = { id: "agent-choice", type: "user", inboundKind: "tab", content: 'Opaque request\n<ds-choice options=\'["Accept","Decline"]\' />' };
   const secondChoice = { ...choiceMessage, id: "second-agent-choice" };
   const requests = [choiceMessage, secondChoice];
+  const writeQuote = async (request: { ref: string; label: string; excerpt: string }) => formatAttachmentMarker("/tmp/quote.md", "quote", request.label, request);
   const replies = createValueFeed<ReadonlyMap<string, string>>(new Map());
-  const answer = { id: "own-answer", type: "user", content: choiceReplyText(requests, choiceMessage.id, "Accept") };
+  const answer = { id: "own-answer", type: "user", content: await choiceReplyText(requests, choiceMessage.id, "Accept", writeQuote) };
   const choice = createChoiceBlockHost(replies, async (label, sourceId) => {
-    replies.set(choiceRepliesByMessage([...requests, { ...answer, content: choiceReplyText(requests, sourceId, label) }]));
+    replies.set(choiceRepliesByMessage([...requests, { ...answer, content: await choiceReplyText(requests, sourceId, label, writeQuote) }]));
   });
   const choiceRows = () => [...host.querySelectorAll<HTMLElement>('[data-testid="chat-inbound-message"]')];
   const renderChoices = (bound: typeof choice) => <ChatBlockHostProvider value={{ choice: bound }}>{requests.map(message => <MessageBubble key={message.id} message={message} origin={tabPrefix.origin} />)}</ChatBlockHostProvider>;
@@ -292,7 +293,7 @@ async function run() {
   assert(choiceRows()[1].querySelector("summary")?.textContent?.includes("Needs your answer"), "answer A leaves B waiting");
   const restored = createValueFeed(choiceRepliesByMessage([...requests, answer]));
   const restoredChoice = createChoiceBlockHost(restored, async (label, sourceId) => {
-    restored.set(choiceRepliesByMessage([...requests, answer, { id: "answer-B", type: "user", content: choiceReplyText(requests, sourceId, label) }]));
+    restored.set(choiceRepliesByMessage([...requests, answer, { id: "answer-B", type: "user", content: await choiceReplyText(requests, sourceId, label, writeQuote) }]));
   });
   await act(async () => root.render(null));
   await act(async () => root.render(renderChoices(restoredChoice)));
