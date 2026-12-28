@@ -80,7 +80,7 @@ export function InboundActivityCard({ message, peerName, kind, previewText, outg
   const needsStatus = status !== "success" || awaitingAnswer || Boolean(primaryContent);
   const at = timestampMs(message.timestamp);
   const timestamp = at == null ? null : new Date(at);
-  return <ExpandableReader label={title} openerPlacement="header">{(fullscreen, opener) => <CommunicationRow
+  return <ExpandableReader label={title} openerPlacement="header" ownsMenu>{(fullscreen, opener, _openReader, readerItems) => <CommunicationRow
     name={peerName ?? focusTabName ?? title}
     kind={kind}
     label={title}
@@ -91,10 +91,11 @@ export function InboundActivityCard({ message, peerName, kind, previewText, outg
     headerTestId={headerTestId}
     expanded={expanded || fullscreen}
     onToggle={onToggle}
-    status={statusSlot || needsStatus ? <>{statusSlot}{needsStatus && (!statusSlot || awaitingAnswer || detail) && <span role="status" aria-label={statusLabel ?? (awaitingAnswer ? t("Needs your answer") : status)} data-testid={statusTestId}>{statusLabel ?? (awaitingAnswer ? t("Needs your answer") : primaryContent || status === "pending" ? t("Waiting") : t("Needs attention"))}{detail && <> · {detail}</>}</span>}</> : undefined}
+    status={statusSlot || needsStatus ? <>{statusSlot}{needsStatus && (!statusSlot || awaitingAnswer || detail) && <span role="status" aria-label={statusLabel ?? (awaitingAnswer ? t("Needs your answer") : status)} data-testid={statusTestId}>{statusLabel ?? (awaitingAnswer ? t("Needs your answer") : primaryContent || status === "pending" ? t("Waiting") : t("Needs attention"))}{detail && <> · <span role={status === "error" && !expanded && !fullscreen ? "alert" : undefined}>{detail}</span></>}</span>}</> : undefined}
     attachments={attachments.images || attachments.files ? <>{attachments.images > 0 && <span className="ct-communication__attachment" aria-label={tp("{count} image", "{count} images", attachments.images)}><Image size={12} aria-hidden />{attachments.images}</span>}{attachments.files > 0 && <span className="ct-communication__attachment" aria-label={tp("{count} file", "{count} files", attachments.files)}><File size={12} aria-hidden />{attachments.files}</span>}</> : undefined}
-    menu={menu}
+    menu={[...readerItems, ...menu]}
+    notice={primaryContent && <ChatBlockMessageProvider messageId={message.id}>{primaryContent}</ChatBlockMessageProvider>}
     footer={<>{timestamp && !Number.isNaN(timestamp.getTime()) && <time dateTime={timestamp.toISOString()}>{new Intl.DateTimeFormat(getLocale(), { hour: "numeric", minute: "2-digit" }).format(timestamp)}</time>}{onFocusTab && <ToolCardActionButton label={t("Open tab")} ariaLabel={focusTabName ? t("Show tab {name}", { name: focusTabName }) : undefined} onClick={onFocusTab} testId={focusTabTestId} />}{opener}</>}
     details={<><div>{title}</div>{subtitle}<div>{message.fromContext}</div><div>{presentationSummary ?? summary}</div><div>{chips.join(" · ")}</div><div>{visual.label} · {statusLabel ?? status}</div>{showTechnicalDetails && technicalCommand && <pre>{technicalCommand}</pre>}<span className="sr-only">{disclosureLabel}{disclosureToggleLabel?.expanded}{disclosureToggleLabel?.collapsed}</span></>}
-  ><ChatBlockMessageProvider messageId={message.id}>{primaryContent}{children}</ChatBlockMessageProvider></CommunicationRow>}</ExpandableReader>;
+  ><ChatBlockMessageProvider messageId={message.id}>{children}</ChatBlockMessageProvider></CommunicationRow>}</ExpandableReader>;
 }

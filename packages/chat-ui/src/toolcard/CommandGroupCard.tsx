@@ -191,14 +191,13 @@ export function CommandGroupCard({ event, rows, expanded, onToggle, ...navigatio
           <span data-testid="chat-command-group-count" className="shrink-0 text-[10.5px]" style={{ color: "var(--ct-muted-fg)" }}>{countLabel}</span>
         )}
       </button>
-      <CardChevron expanded={expanded} label={expanded ? t("Collapse command group") : t("Expand command group")} onToggle={() => onToggle(!expanded)} />
-      </div>
-      {(expanded || fullscreen) && <div className="ct-chat-detail-actions">{opener}
-      <ChatCardMenu label={t("Actions for {title}", { title })} items={[...readerItems, {
+      {opener}
+      <ChatCardMenu joinRow label={t("Actions for {title}", { title })} items={[...readerItems, {
         label: t("Details"), kind: "details", icon: <SquareTerminal size={14} aria-hidden />, checked: technicalOpen,
         onSelect: () => setTechnicalOpen(value => !value),
       }]} />
-      </div>}
+      <CardChevron expanded={expanded} label={expanded ? t("Collapse command group") : t("Expand command group")} onToggle={() => onToggle(!expanded)} />
+      </div>
       {shellFileOperationPreview(summaryEvent)}
       <div className="pb-1">
         {(expanded || fullscreen) && <ToolOutcomeFacts event={summaryEvent} details />}

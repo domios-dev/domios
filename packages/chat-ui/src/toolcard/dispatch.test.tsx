@@ -27,6 +27,10 @@ const expectedLabels: Record<ToolEventKind, string> = {
 for (const kind of Object.keys(expectedLabels) as ToolEventKind[]) {
   const detail = kind === "codeterm" ? 'codeterm send --tab e3fa0754 "hello"' : undefined;
   const host = await render(<ToolCallBubble event={tool(kind, detail)} expanded={false} onToggle={() => {}} />);
+  if (kind === "codeterm") {
+    if (!host.querySelector('[data-testid="chat-sent-to-card"][aria-label^="Sent to"]')) throw new Error("codeterm dispatched to the wrong card");
+    continue;
+  }
   const card = kind === "image" ? host.querySelector('[data-testid="chat-tool-image-result"]') : host;
   if (!card?.textContent?.includes(expectedLabels[kind])) throw new Error(`${kind} dispatched to the wrong card`);
   if (kind === "image" && !card.textContent?.includes("not shown: no local path reported")) throw new Error("a missing image must remain visibly unavailable");
@@ -42,6 +46,7 @@ const codetermHost = await render(
     onFocusTab={(ref) => commandFocusCalls.push(ref)}
   />,
 );
+await act(async () => codetermHost.querySelector<HTMLElement>('summary[aria-expanded="false"]')!.click());
 const commandFocusButton = codetermHost.querySelector<HTMLButtonElement>('[data-testid="codeterm-focus-tab"]');
 if (!commandFocusButton) throw new Error("recognized codeterm command did not expose its resolved tab action");
 await act(async () => commandFocusButton.click());
@@ -57,6 +62,7 @@ const resolverHost = await render(
     onFocusTab={(ref) => focusCalls.push(ref)}
   />,
 );
+await act(async () => resolverHost.querySelector<HTMLElement>('summary[aria-expanded="false"]')!.click());
 const focusButton = resolverHost.querySelector<HTMLButtonElement>('[data-testid="codeterm-focus-tab"]');
 if (!focusButton) throw new Error("CodetermActionCard did not receive the tab resolver");
 await act(async () => focusButton.click());

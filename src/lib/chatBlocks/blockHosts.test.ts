@@ -2,7 +2,7 @@ import { FIXTURE_PLAN_READ, FIXTURE_TASK_METADATA } from "../../components/Canva
 // Run: npx tsx src/lib/chatBlocks/blockHosts.test.ts
 
 import { Window } from "happy-dom";
-import { parseDsBlocks } from "@codeterm/chat-core";
+import { formatAttachmentMarker, parseDsBlocks } from "@codeterm/chat-core";
 import { FIXTURE_TASK } from "../../components/Canvas/cards/fixtures.testdata";
 import type { Plan, Task } from "../../components/Canvas/types";
 import type { AutomationGraph, BlueprintSnapshot } from "../../components/Automation/types";
@@ -10,7 +10,7 @@ import type { PluginSnapshotStoreState } from "../pluginSnapshotStore";
 import type { CronJob, MultiplexerState, Tab, TabStatus } from "../types";
 import { agentBlockInfo, agentRunState, resolveTabRef } from "./agentBlockState";
 import { createAgentBlockHost } from "./agentBlockHost";
-import { choiceRepliesByMessage, createChoiceBlockHost, hasUnansweredFirstRunChoice } from "./choiceBlockHost";
+import { choiceRepliesByMessage, choiceReplyText, createChoiceBlockHost, hasUnansweredFirstRunChoice } from "./choiceBlockHost";
 import { agentSpawned, blueprintCreated, checklistInfo, GETTING_STARTED, memorySaved, phoneConnected, pluginInstalled } from "./checklists";
 import { createChecklistBlockHost } from "./checklistBlockHost";
 import { createJobBlockHost } from "./jobBlockHost";
@@ -264,7 +264,7 @@ test("choice_replies_and_single_claim", async () => {
     { id: "a3", type: "assistant", content: "Later question" },
   ]);
   assert(replies.get("a1") === "Yes" && replies.get("a2") === "Yes" && !replies.has("a3"), "replies wrong");
-  assert(["r1", "tab-request", "mesh-request"].every(id => replies.get(id) === "Yes"), "incoming agent requests use the next own reply, without answering each other");
+  assert(["r1", "tab-request", "mesh-request"].every(id => !replies.has(id)), "an unrelated own message does not answer incoming requests");
   const feed = createValueFeed<ReadonlyMap<string, string>>(new Map());
   const sent: string[] = [];
   const host = createChoiceBlockHost(feed, async (label) => { sent.push(label); });
@@ -276,6 +276,32 @@ test("choice_replies_and_single_claim", async () => {
   let threw = false;
   await failing.choose("a5", "Yes").catch(() => { threw = true; });
   assert(threw, "send failure must surface");
+});
+
+test("incoming_choices_require_their_own_source_across_reload", async () => {
+  const requests = ["A", "B"].map(id => ({ id, sourceMessageId: `source-${id}`, type: "user", inboundKind: "tab", content: `Opaque request ${id}` }));
+  const unrelated = { id: "own", type: "user", content: "Unrelated message" };
+  assert(choiceRepliesByMessage([...requests, unrelated]).size === 0, "neither incoming request consumes unrelated prose");
+  const answer = { id: "answer-A", type: "user", content: choiceReplyText(requests, "A", "Accept") };
+  const history = [...requests, unrelated, answer];
+  const first = choiceRepliesByMessage(history);
+  assert(first.get("A") === "Accept" && !first.has("B"), "answer A leaves B open");
+  const reloaded = requests.map(request => ({ ...request, id: `reload-${request.id}` }));
+  const restored = choiceRepliesByMessage([...reloaded, unrelated, answer]);
+  assert(restored.get("reload-A") === "Accept" && !restored.has("reload-B"), "the persisted source reference survives new display ids");
+  const sent: string[] = [];
+  const host = createChoiceBlockHost(createValueFeed(restored), async (label, id) => { sent.push(`${id}:${label}`); });
+  assert(!(await host.choose("reload-A", "Again")), "answered A cannot send twice after reload");
+  assert(await host.choose("reload-B", "Decline"), "B remains actionable after A was answered");
+  assert(sent.join() === "reload-B:Decline", "only B's explicit action sends");
+  const quoted = formatAttachmentMarker("/opaque/quote.md", "quote", undefined, { ref: "source-B", excerpt: "Opaque" });
+  const quotedReplies = choiceRepliesByMessage([...requests, { id: "quote-B", type: "user", content: `${quoted}\nDecline` }]);
+  assert(quotedReplies.get("B") === "Decline" && !quotedReplies.has("A"), "a person's exact quoted reply targets only B");
+  assert(choiceRepliesByMessage([...requests, { ...answer, content: choiceReplyText([], "unknown", "Accept") }]).size === 0, "an unprovable source leaves both requests open");
+  const ambiguous = requests.map(request => ({ ...request, sourceMessageId: "shared-source" }));
+  assert(choiceRepliesByMessage([...ambiguous, { ...answer, content: choiceReplyText([], "shared-source", "Accept") }]).size === 0, "ambiguous source aliases never choose a request to close");
+  assert(choiceRepliesByMessage([...ambiguous, { ...answer, content: choiceReplyText(ambiguous, "A", "Accept") }]).get("A") === "Accept", "a colliding alias falls back to the exact current message id");
+  assert(choiceReplyText([{ id: "own-agent", type: "assistant", content: "Opaque" }], "own-agent", "Accept") === "Accept", "the chat agent keeps its plain reply convention");
 });
 
 test("tasks_state_keeps_the_block_set_with_live_rows", () => {

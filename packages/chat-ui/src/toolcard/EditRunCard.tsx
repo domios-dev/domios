@@ -120,9 +120,9 @@ export function EditRunCard({ event, expanded, onToggle }: { event: ToolEvent; e
           <span className="flex-1" />
           {(summary || event.status !== "pending") && (additions > 0 || deletions > 0) && <Counts additions={additions} deletions={deletions} />}
         </button>
+        <ChatCardMenu joinRow label={t("Actions for {title}", { title })} items={[...(files.length ? [copyPaths] : []), ...(raw.item ? [raw.item] : [])]} />
         <CardChevron expanded={expanded} label={expanded ? t("Collapse edited files") : t("Expand edited files")} onToggle={() => onToggle(!expanded)} />
       </div>
-      {expanded && <div className="ct-chat-detail-actions"><ChatCardMenu label={t("Actions for {title}", { title })} items={[...(files.length ? [copyPaths] : []), ...(raw.item ? [raw.item] : [])]} /></div>}
       {(!summary || expanded) && <ol id={regionId} data-testid="chat-edit-run-files" aria-label={tp("{count} file change", "{count} file changes", files.length)} className="ct-chat-child-list m-0 min-w-0 list-none font-mono text-[11.5px]">
         {visibleFiles.map((file, index) => {
           const path = file.movePath ?? file.path;

@@ -1,11 +1,11 @@
 import { useLayoutEffect, useMemo, useRef } from "react";
 import type { ChoiceBlockHost } from "@codeterm/chat-ui";
-import { choiceRepliesByMessage, createChoiceBlockHost, hasUnansweredFirstRunChoice } from "../../lib/chatBlocks/choiceBlockHost";
+import { choiceRepliesByMessage, choiceReplyText, createChoiceBlockHost, hasUnansweredFirstRunChoice } from "../../lib/chatBlocks/choiceBlockHost";
 import { createValueFeed } from "../../lib/chatBlocks/valueFeed";
 import { sendTrackedChatMessage, type ChatSendStatus } from "./chatSendStatus";
 
 interface ChoiceSendPath {
-  messages: readonly { id: string; type: string; content: string; inboundKind?: string }[];
+  messages: readonly { id: string; type: string; content: string; inboundKind?: string; sourceMessageId?: string }[];
   addOptimistic(content: string): string;
   followSentMessage(): void;
   observeChatSendStatus(status: ChatSendStatus): void;
@@ -19,11 +19,12 @@ export function useTabChoiceHost(tabId: string, path: ChoiceSendPath): { choiceH
   const computed = useMemo(() => choiceRepliesByMessage(path.messages), [path.messages]);
   const awaitingFirstRunChoice = useMemo(() => hasUnansweredFirstRunChoice(path.messages, computed), [path.messages, computed]);
   useLayoutEffect(() => replies.set(computed), [replies, computed]);
-  const choiceHost = useMemo(() => createChoiceBlockHost(replies, async (label) => {
+  const choiceHost = useMemo(() => createChoiceBlockHost(replies, async (label, sourceId) => {
     const { addOptimistic, followSentMessage, observeChatSendStatus } = pathRef.current;
     followSentMessage();
-    const messageId = addOptimistic(label);
-    observeChatSendStatus(await sendTrackedChatMessage(tabId, messageId, label));
+    const text = choiceReplyText(pathRef.current.messages, sourceId, label);
+    const messageId = addOptimistic(text);
+    observeChatSendStatus(await sendTrackedChatMessage(tabId, messageId, text));
   }), [replies, tabId]);
   return { choiceHost, awaitingFirstRunChoice };
 }
