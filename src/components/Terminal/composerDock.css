@@ -316,13 +316,9 @@
   --ct-capsule-line-height: 22px;
 }
 .ct-chat-bottom-bar .ct-composer-dock { padding: 0 0 var(--ct-safe-bottom, 0px); border-top: 0; }
-/* The outer bubble only exists to hold the plan/task header with the input. With nothing to hold, only the card
-   shows; when a header arrives the bubble fades in around it. Geometry never changes, so the card never moves. */
-.ct-chat-bottom-bar:not(:has(.ct-ctx-slot .ct-ctx__head)) {
+.ct-chat-bottom-bar {
   background-color: transparent;
   box-shadow: none;
-  /* Without a header there is nothing above the card: no reserved band between the transcript and the input.
-     The bar is anchored to the bottom, so a header arriving grows it upward and the card itself does not move. */
   padding-top: 0;
 }
 .ct-chat-bottom-bar .ct-composer-card {
@@ -356,10 +352,6 @@
     --ct-capsule-line-height: 20px;
     margin-bottom: 0.375rem;
   }
-  /* The header's icon lines up with the + glyph inside the shared outer edge. */
-  .ct-chat-bottom-bar .ct-ctx__head { min-height: 22px; padding-block: 3px 7px; padding-inline: 11px 6px; font-size: 12px; }
-  .ct-chat-bottom-bar .ct-ctx__head .ct-ctx-kind { height: 24px; min-width: 24px; padding-inline: 6px; }
-  .ct-chat-bottom-bar .ct-ctx__head .ct-ctx__kinds { margin-block: -3px; }
   /* Controls sit on the last line: centred while the draft is one line (2px under each 32px control in a 36px row),
      and they stay at the bottom as the draft grows. */
   .ct-chat-bottom-bar .ct-composer-card { flex-direction: row; flex-wrap: wrap; align-items: flex-end; }
@@ -394,9 +386,7 @@
 /* Narrow panes (and phones): the plan/task header gives its row to the transcript, and the card stacks again,
    text on top and +, model, clock, mic below, so nothing is squeezed into one line. */
 @container ct-chat (max-width: 30rem) {
-  .ct-chat-bottom-bar .ct-ctx-slot:not(:has(.ct-ctx[data-narrow-active])) { display: none; }
   /* With the header gone there is nothing for the bubble to hold, so only the card shows. */
-  .ct-chat-bottom-bar:not(:has(.ct-ctx-slot .ct-ctx[data-narrow-active])) { background-color: transparent; box-shadow: none; }
   .ct-chat-bottom-bar .ct-composer-card { flex-direction: column; flex-wrap: nowrap; align-items: stretch; }
   .ct-chat-bottom-bar .ct-composer-card > .ct-composer-toolbar,
   .ct-chat-bottom-bar .ct-composer-toolbar__start { display: flex; }

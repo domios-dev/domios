@@ -12,6 +12,7 @@ export interface AnchoredPopoverProps {
   anchor: PopoverAnchor;
   positionAnchor?: PopoverAnchor;
   placement?: FloatingPlacement;
+  margin?: number;
   /** Space between anchor and popover; hover popovers pass 0 so the pointer never crosses a gap. */
   gap?: number;
   keepSide?: boolean;
@@ -52,6 +53,7 @@ export function AnchoredPopover({
   anchor,
   positionAnchor,
   placement = "bottom-start",
+  margin,
   gap,
   keepSide,
   shift,
@@ -73,7 +75,7 @@ export function AnchoredPopover({
   const viewer = useFullscreenViewer();
   const ownRef = useRef<HTMLDivElement>(null);
   const contentRef = floatingRef ?? ownRef;
-  const position = useAnchoredPopoverPosition(open && !bottomSheet, positionAnchor ?? anchor, contentRef, placement, { gap, keepSide, shift, boundarySelector });
+  const position = useAnchoredPopoverPosition(open && !bottomSheet, positionAnchor ?? anchor, contentRef, placement, { margin, gap, keepSide, shift, boundarySelector });
   const anchorElement = "current" in anchor ? anchor : null;
   const probeRef = useRef<HTMLSpanElement>(null);
   const [origin, setOrigin] = useState({ x: 0, y: 0 });

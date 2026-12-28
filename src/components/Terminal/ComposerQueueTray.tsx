@@ -7,6 +7,7 @@ import { t } from "../../i18n";
 import { useChatBlockActivity } from "../../../packages/chat-ui/src/blocks/liveBinding";
 import { QueueLabel } from "./ChatQueue";
 import { providerLimitLabel } from "./providerLimitLabel";
+import { ChatStatusContent, useChatStatusHosted } from "./ChatStatusScope";
 
 function sendKey({ sendId, correlationId, version }: QueuedSendItem) {
   return { sendId, correlationId, version };
@@ -21,6 +22,7 @@ export function ComposerQueueTray({ tabId, items, editable, inline = false, targ
   target?: HTMLElement | null;
 }) {
   const active = useChatBlockActivity();
+  const hosted = useChatStatusHosted();
   const activity = useRef(active);
   activity.current = active;
   const button = useRef<HTMLButtonElement | null>(null);
@@ -38,16 +40,16 @@ export function ComposerQueueTray({ tabId, items, editable, inline = false, targ
   const [text, setText] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const available = editable && items.length > 0;
-  const open = active && show && available;
+  const available = items.length > 0;
+  const open = active && (hosted || show) && available;
   const close = () => {
     setShow(false);
     setTarget(null);
     setText("");
   };
   useEffect(() => {
-    if (open) panel.current?.focus({ preventScroll: true });
-  }, [open]);
+    if (open && !hosted) panel.current?.focus({ preventScroll: true });
+  }, [open, hosted]);
   useEffect(() => {
     if (open && target) editor.current?.focus({ preventScroll: true });
   }, [open, target]);
@@ -83,7 +85,7 @@ export function ComposerQueueTray({ tabId, items, editable, inline = false, targ
   const controls = <>
     {limitUntil != null && <span role="status">{providerLimitLabel(limitUntil)} <button type="button"
       disabled={!editable || !active || pending} onClick={() => void submit({ action: "send_now", until: limitUntil })}>{t("Send now")}</button></span>}
-    {items.length > 0 && inline && <span data-queue-controls>
+    {items.length > 0 && inline && !hosted && <span data-queue-controls>
       <button type="button" ref={setButton} className="ct-chat-queue-toggle" aria-label={queueLabel}
         aria-haspopup={editable ? "dialog" : undefined} aria-expanded={editable ? open : undefined}
         aria-controls={open ? dialogId : undefined} disabled={!editable || !active}
@@ -92,17 +94,13 @@ export function ComposerQueueTray({ tabId, items, editable, inline = false, targ
         <QueueLabel count={items.length} />
       </button>
     </span>}
-    {items.length > 0 && !inline && (editable ? <button type="button" ref={setButton} className="ct-chat-queue-toggle" aria-label={queueLabel}
+    {items.length > 0 && !inline && !hosted && (editable ? <button type="button" ref={setButton} className="ct-chat-queue-toggle" aria-label={queueLabel}
       data-queue-controls disabled={!active} aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? dialogId : undefined}
       onClick={() => { if (open) close(); else setShow(true); }}><QueueLabel count={items.length} /></button> : <span role="status" aria-label={queueLabel} className="ct-chat-queue-toggle"><QueueLabel count={items.length} /></span>)}
     {error && <span role="alert" className="ct-queue-tray-error">{error}</span>}
   </>;
-  return <div className={inline
-    ? "inline-flex min-w-0 flex-wrap items-center gap-x-2 text-xs text-[var(--ct-muted-fg)] empty:hidden"
-    : "ct-composer-lane mx-auto flex w-full flex-wrap items-center gap-x-2 text-xs text-[var(--ct-muted-fg)] empty:hidden"}>
-    {portalTarget ? createPortal(controls, portalTarget) : controls}
-    <AnchoredPopover open={open} anchor={button} placement="top-start" width={360} onClose={close}>
-      <div ref={panel} tabIndex={-1} id={dialogId} role="dialog" aria-label="Queued messages"
+  const body = (
+      <div ref={panel} tabIndex={-1} id={dialogId} role={hosted ? "group" : "dialog"} aria-label={t("Queued messages")}
         className="ct-menu max-h-[min(55dvh,22rem)] overflow-y-auto p-2">
         <ul className="m-0 grid list-none gap-1 p-0">
           {items.map((item, index) => <li key={item.sendId} className="ct-queue-tray-item">
@@ -110,9 +108,9 @@ export function ComposerQueueTray({ tabId, items, editable, inline = false, targ
             <span className="ct-queue-tray-preview" title={item.preview}>{item.preview || t("Queued message")}</span>
             <span className="ct-queue-tray-actions">
             <button type="button" className="ct-queue-tray-action" aria-label={t("Append to queued message {index}", { index: index + 1 })}
-              disabled={pending || !active} onClick={() => { if (!activity.current) return; setTarget(item); setText(""); setError(null); }}>Append</button>
+              disabled={!editable || pending || !active} onClick={() => { if (!activity.current || !editable) return; setTarget(item); setText(""); setError(null); }}>Append</button>
             <button type="button" className="ct-queue-tray-action" aria-label={t("Cancel queued message {index}", { index: index + 1 })}
-              disabled={pending || !active} onClick={() => void submit({ ...sendKey(item), action: "cancel" })}>Cancel</button>
+              disabled={!editable || pending || !active} onClick={() => void submit({ ...sendKey(item), action: "cancel" })}>Cancel</button>
             </span>
           </li>)}
         </ul>
@@ -124,11 +122,16 @@ export function ComposerQueueTray({ tabId, items, editable, inline = false, targ
           <textarea ref={editor} id={`${dialogId}-addition`} rows={2} maxLength={2046} value={text}
             onChange={event => setText(event.target.value)} className="w-full rounded border border-[var(--ct-border)] bg-[var(--ct-bg)] p-1" />
           {!targetCurrent && <p role="status">This message is no longer editable at this version.</p>}
-          <button type="submit" className="ct-bar-pill justify-self-start" disabled={pending || !targetCurrent || !text.trim()}>Save addition</button>
+          <button type="submit" className="ct-bar-pill justify-self-start" disabled={!editable || pending || !targetCurrent || !text.trim()}>Save addition</button>
         </form>}
       </div>
-    </AnchoredPopover>
-  </div>;
+  );
+  return <ChatStatusContent queued={items.length} limit={limitUntil != null}><div className={inline
+    ? "inline-flex min-w-0 flex-wrap items-center gap-x-2 text-xs text-[var(--ct-muted-fg)] empty:hidden"
+    : "ct-composer-lane mx-auto flex w-full flex-wrap items-center gap-x-2 text-xs text-[var(--ct-muted-fg)] empty:hidden"}>
+    {portalTarget && !hosted ? createPortal(controls, portalTarget) : controls}
+    {hosted ? (open && body) : <AnchoredPopover open={open} anchor={button} placement="top-start" width={360} onClose={close}>{body}</AnchoredPopover>}
+  </div></ChatStatusContent>;
 }
 
 export function useQueuePresentation(count: number) {

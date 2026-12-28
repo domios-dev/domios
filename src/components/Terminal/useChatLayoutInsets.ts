@@ -7,7 +7,7 @@ import { CHAT_READABLE_WIDTH_REM } from "./chatLayoutTokens";
 import { getLocale } from "@codeterm/chat-core";
 
 /** Things that sit on the bubble but overlay the transcript; the transcript keeps that much extra room at its end. */
-const FLOATING_OVER_TRANSCRIPT = ".ct-ctx-pill, .ct-agent-stop, .ct-composer-status .ct-agent-row";
+const FLOATING_OVER_TRANSCRIPT = ".ct-composer-status .ct-agent-stop";
 
 export function useChatLayoutInsets(rootRef: RefObject<HTMLDivElement | null>, active = true): number {
   const locale = getLocale();

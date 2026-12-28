@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { recoveryQueue, type RecoveryEntry } from "./recoveryQueue";
 import { t } from "../../../i18n";
+import { ChatStatusScope, useChatStatusHosted } from "../ChatStatusScope";
 
 export type RecoveryMeta = Omit<RecoveryEntry, "id" | "seq">;
 
@@ -49,16 +50,17 @@ function RecoveryRoot({ children }: { children: ReactNode }) {
     shownId: queue[0]?.id ?? null,
     active: queue.length > 0,
   }), [publish, addSlot, slot, queue]);
-  return <RecoveryContext.Provider value={value}>{children}</RecoveryContext.Provider>;
+  return <ChatStatusScope><RecoveryContext.Provider value={value}>{children}</RecoveryContext.Provider></ChatStatusScope>;
 }
 
 /** The composer status slot. A `fallback` slot serves tab bodies that have no chat dock of their own. */
 export function RecoveryDock({ fallback = false }: { fallback?: boolean }) {
   const scope = useContext(RecoveryContext);
+  const hosted = useChatStatusHosted();
   const addSlot = scope?.addSlot;
   const [element, setElement] = useState<HTMLElement | null>(null);
   useEffect(() => element && addSlot ? addSlot(element, fallback) : undefined, [element, addSlot, fallback]);
-  const active = Boolean(scope && element && scope.slot === element && scope.active);
+  const active = !hosted && Boolean(scope && element && scope.slot === element && scope.active);
   return (
     <div className="ct-recovery" role={active ? "region" : undefined} aria-label={active ? t("Chat status") : undefined} data-agent-id="chat-recovery" data-active={active || undefined}>
       <div className="ct-recovery__lane" ref={setElement} />
