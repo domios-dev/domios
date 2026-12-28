@@ -8,6 +8,7 @@ pub struct RunCtx<'a> {
     pub deadline: Instant,
     pub call_state: crate::blueprint_calls::CallContext,
     pub outputs: std::collections::BTreeMap<String, ExecutionEnvelope>,
+    pub(super) sources: super::watcher::Sources,
     pub(super) next_marker: u16,
     call_depth: u8,
     pub(crate) input_kind: Option<MediaKind>,
@@ -36,6 +37,7 @@ impl<'a> RunCtx<'a> {
             run_id,
             deadline: Instant::now() + Duration::from_millis(remaining),
             outputs: Default::default(),
+            sources: Default::default(),
             call_state: Default::default(),
             next_marker: 0,
             call_depth: 0,
@@ -313,6 +315,17 @@ pub fn execute_step(
     })();
     match checked {
         Ok((result, output)) => {
+            if let Some(source) = &result.source {
+                let path = ctx
+                    .call_state
+                    .frames
+                    .iter()
+                    .map(|frame| frame.node.as_str())
+                    .chain(std::iter::once(step.name.as_str()))
+                    .collect::<Vec<_>>()
+                    .join("/");
+                ctx.sources.insert(path, source.clone());
+            }
             if simulate {
                 return Ok(StepExecution {
                     output,

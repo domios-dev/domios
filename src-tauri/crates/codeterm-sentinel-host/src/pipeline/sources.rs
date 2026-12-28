@@ -1,5 +1,4 @@
 use super::*;
-use codeterm_blueprint_types::blueprint_github::GithubResource;
 use codeterm_blueprint_types::blueprint_source::SourceReading;
 
 pub(super) fn run(
@@ -154,19 +153,15 @@ fn run_with_probe(
             }
             if output.success {
                 if let StepKind::Github { probe } = &step.kind {
-                    if probe.resource != GithubResource::PrChecks {
-                        let parsed = serde_json::from_str(&output.stdout_text())
-                            .map_err(|_| "invalid GitHub JSON".to_string())
-                            .and_then(|value| {
-                                codeterm_blueprint_types::blueprint_source::github_reading(
-                                    probe, value,
-                                )
-                            });
-                        match parsed {
-                            Ok(Some(reading)) => return reading_result(step, reading),
-                            Ok(None) => {}
-                            Err(reason) => return failed_input_step(&reason),
-                        }
+                    let parsed = serde_json::from_str(&output.stdout_text())
+                        .map_err(|_| "invalid GitHub JSON".to_string())
+                        .and_then(|value| {
+                            codeterm_blueprint_types::blueprint_source::github_reading(probe, value)
+                        });
+                    match parsed {
+                        Ok(Some(reading)) => return reading_result(step, reading),
+                        Ok(None) => {}
+                        Err(reason) => return failed_input_step(&reason),
                     }
                 }
             }
@@ -195,6 +190,7 @@ fn run_with_probe(
                     .trim_end_matches(&['\n', '\r'][..])
                     .to_string(),
                 decision: None,
+                source: None,
                 uncertain: false,
             }
         }
@@ -223,6 +219,7 @@ fn reading_result(_step: &Step, reading: SourceReading) -> StepResult {
         reason: None,
         next_text: reading.output.to_string(),
         decision: None,
+        source: Some(reading.lifecycle.unwrap_or_default()),
         uncertain: false,
     }
 }

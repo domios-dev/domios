@@ -326,3 +326,4 @@ mod review;
 mod fanin;
 mod previews;
 mod recipes;
+mod watchers;

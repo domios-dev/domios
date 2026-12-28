@@ -33,6 +33,8 @@ Use `--note` to explain the particular watch. `check` is offline; `apply --dry-r
 
 GitHub's `resource` input accepts `run` or `jobs`; PR checks have their own recipe because their outcome set differs. Runners accept an optional `label`. `interval` and `timeout_ms` inputs have bounded defaults. HTTP accepts `expected_status` (`2xx` or a code) and a timeout up to 10000ms. Redirects are not followed.
 
+Run/jobs and PR-check watchers stop after recording one final result, whether it passed or failed; intermediate failures repeat only when their failed-job or check set changes. Runner availability and HTTP health recipes keep reporting on their schedules.
+
 ```bash
 domios blueprint apply github --set repo=owner/repo --set id=42 --set resource=jobs
 domios blueprint apply github-pr-checks --set repo=owner/repo --set id=7
@@ -77,4 +79,4 @@ Origin grants apply to navigation and redirects. Each grant command replaces its
 
 Both nodes return `profile`, `final_url`, an opaque `capture_id`, and the host-recorded completion time `captured_at` for each successful capture. The timestamp is RFC 3339 UTC with three fractional digits, for example `2026-11-19T07:23:04.005Z`. `browser.snapshot_page` returns a JSON `snapshot` with `items` and `truncated`. Items contain `role`, `name` and `depth`, plus an absolute HTTP(S) `href` for links and a string `value` where available. Bind the JSON as `listing.out.snapshot` when the snapshot step ID is `listing`. On failure, `text` or `snapshot.error` carries the reason, and `capture_id` and `captured_at` are empty.
 
-<!-- revision: 21 -->
+<!-- revision: 22 -->

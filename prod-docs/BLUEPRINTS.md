@@ -68,6 +68,8 @@ Ports use the restricted JSON Schema fields `type`, `properties`, `required`, `a
 
 ## Execution support
 
+Scheduled pipelines watching a source with a known final state deliver that final result once, then stop with `source_finished`; the recorded delivery prevents another result after restart, and unchanged intermediate failures stay silent. Sources without a final state, including health checks and ordinary code or command reports, keep delivering on their schedule.
+
 Admission lowers v2 documents or refuses unsupported nodes/contracts before effects. Code and calls share the typed runtime; data binds resolve retained outputs as data. Pipeline `other` handlers and the `domios-cli` capability remain unavailable.
 
 Supported pipeline nodes are `code`, fixed `run` commands and `uses: http`, `github`, `ask`, `filter`, `convert` and `agent`. Parameters are explicit value forms. `ask` declares its `buckets` on the node. HTTP outcomes are `up`, `down`, `failed`; GitHub outcomes depend on `resource`; filters may declare a bucket. Commands, conversion and agent tasks return `done` or `failed`. Unspecified failure routes stop; other unspecified outcomes continue. Inputs and outputs must agree with the supported media chain. `result.to` accepts `owner`, `team`, `notify` or `tab:<id>`; offline checking refuses any other target. With the default `owner: team`, `owner` and `team` deliver to the Team Orchestrator's inbox in the Blueprint's workspace; with `owner: tab`, `owner` delivers to the applying tab.
@@ -233,4 +235,4 @@ R10 and environment scrubbing prevent accidents, not hostile code. R10 joins spl
 
 `blueprint list` and `blueprint show` allow an Orchestrator or the owner’s General Agent to inspect scheduled Blueprints across Teams and workspaces. `blueprint list --all` requires that authority explicitly. Other readers retain their scope. This read access grants no permission to apply, edit, input, stop or delete a foreign Blueprint.
 
-<!-- revision: 84 -->
+<!-- revision: 85 -->

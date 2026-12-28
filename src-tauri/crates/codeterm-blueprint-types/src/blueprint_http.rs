@@ -63,6 +63,7 @@ impl HttpProbe {
         let state = if up { "up" } else { "down" };
         let detail = code.map_or_else(|| "no response".into(), |code| code.to_string());
         SourceReading {
+            lifecycle: None,
             state: state.into(),
             summary: format!("{state} · {detail}"),
             output: json!({"state":state,"code":code}),

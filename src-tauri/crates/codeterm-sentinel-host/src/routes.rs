@@ -32,6 +32,9 @@ pub(super) fn owner_is_live(team_id: Option<&str>, creator_live: bool, team_live
 }
 
 pub(super) fn notify_stop(svc: &ServiceContext, notice: &StopNotice) {
+    if matches!(notice.reason.as_str(), "source_finished" | "stop_handler") {
+        return;
+    }
     notify_lifecycle(
         svc,
         notice,

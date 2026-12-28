@@ -8,6 +8,7 @@ mod plugin_binding;
 pub(crate) mod previews;
 pub(crate) use checkpoint::retained_inputs;
 mod sources;
+mod watcher;
 use codeterm_blueprint_types::blueprint_execution::ExecutionEnvelope;
 use codeterm_blueprint_types::blueprint_journal::{
     JournalMarker, JournalOutcome, JournalReason, JournalState,
@@ -33,6 +34,7 @@ use codeterm_service_core::service::ServiceContext;
 use codeterm_storage::BlueprintJournalWrite;
 
 pub(crate) struct StepResult {
+    pub(crate) source: Option<codeterm_blueprint_types::blueprint_source::SourceLifecycle>,
     pub(crate) outcome: StepOutcome,
     pub(crate) stored_outcome: JournalOutcome,
     pub(crate) state: JournalState,
@@ -85,6 +87,14 @@ fn with_run_close(
 }
 
 pub(super) fn tick(handle: &Handle, svc: &ServiceContext, lease: &Lease) {
+    if handle.store.lock().get(&lease.job.id).is_none_or(|job| {
+        job.revision != lease.job.revision
+            || job.machine.stopped
+            || job.machine.paused
+            || job.machine.held.is_some()
+    }) {
+        return;
+    }
     let run_id = lease
         .event
         .as_ref()
@@ -145,7 +155,18 @@ fn finish_run(
         return;
     }
     checkpoint::clear(handle, &lease.job);
-    if stop_command {
+    if closed && completion.reason.as_str() == watcher::FINISHED {
+        let _ = storage::commit(&handle.store, |store| {
+            if store.get(&lease.job.id).is_none_or(|job| {
+                !job.same_owner(&lease.job)
+                    || job.definition_version != lease.job.definition_version
+                    || job.revision != lease.job.revision
+            }) {
+                return storage::Staged::ready(Err("source_stop_fenced".into()));
+            }
+            store.stage_stop(&lease.job.id, watcher::FINISHED)
+        });
+    } else if stop_command {
         let _ = storage::commit(&handle.store, |store| {
             store.stage_stop(&lease.job.id, "command_failed")
         });
@@ -273,6 +294,13 @@ fn run_pipeline(
         record_run_stop(handle, lease, run_id, "creator_gone", "skip:creator_gone");
         return Ok(RunCompletion::new(JournalState::Skipped, "creator_gone"));
     }
+    let history = match watcher::History::load(handle, lease) {
+        Ok(history) => history,
+        Err(reason) => return Ok(RunCompletion::held(reason)),
+    };
+    if history.finished() {
+        return Ok(RunCompletion::new(JournalState::Done, watcher::FINISHED));
+    }
     let Ok(mut state) = RunnerState::start(spec) else {
         record_run_stop(
             handle,
@@ -355,6 +383,7 @@ fn run_pipeline(
     if let Some(saved) = &saved {
         envelope = saved.envelope.clone();
         ctx.outputs = saved.outputs.clone();
+        ctx.sources = saved.sources.clone();
         ctx.next_marker = saved.next_marker;
     }
     let mut terminal_failure = None;
@@ -500,6 +529,12 @@ fn run_pipeline(
     if let Some(cleanup) = cleanup.as_ref() {
         cleanup.settle();
     }
+    if watcher::scheduled(&lease.job) && history.unchanged(&ctx.sources) {
+        return Ok(RunCompletion::new(
+            JournalState::Skipped,
+            "skip:source_unchanged",
+        ));
+    }
     let body_target = super::routes::pipeline_result_owner(svc, &lease.job, spec);
     let (body_path, body_ref) = match super::routes::write_pipeline_result_body(
         svc,
@@ -620,7 +655,7 @@ fn run_pipeline(
         };
         let summary = format!("result {}", result.state);
         let finish = BlueprintJournalWrite::Finish {
-            evidence: None,
+            evidence: watcher::evidence(&lease.job, &ctx.sources),
             run_id: run_id.to_string(),
             marker: JournalMarker::Result,
             state: journal_state.into(),
@@ -647,8 +682,16 @@ fn run_pipeline(
             return Err(JournalReason::JournalWriteFailed);
         }
         if result.state != "delivered" {
-            return Ok(RunCompletion::new("failed".into(), result.reason));
+            let reason = result.reason.into();
+            return Ok(if watcher::uncertain_delivery(&reason) {
+                RunCompletion::held(JournalReason::UncertainResult)
+            } else {
+                RunCompletion::new(JournalState::Failed, reason)
+            });
         }
+    }
+    if watcher::scheduled(&lease.job) && watcher::finished(&ctx.sources) {
+        return Ok(RunCompletion::new(JournalState::Done, watcher::FINISHED));
     }
     if terminal_state == "done" {
         if let Some(run) = input_run.as_mut() {
@@ -681,6 +724,7 @@ fn command_failure(failure: probe::process::ProbeFailure, previous: &str) -> Ste
         reason: Some(reason.clone()),
         next_text: previous.into(),
         decision: (!uncertain).then(|| ("probe_error".into(), Some(reason))),
+        source: None,
         uncertain,
     }
 }
@@ -694,6 +738,7 @@ fn failed_input_step(reason: &str) -> StepResult {
         reason: Some(reason.into()),
         next_text: format!("Input materialization failed: {reason}"),
         decision: None,
+        source: None,
         uncertain: false,
     }
 }
@@ -721,6 +766,7 @@ fn classify_step(classification: Classification, buckets: &[String], previous: &
                 reason: None,
                 next_text: previous.into(),
                 decision: Some(("classified".into(), None)),
+                source: None,
                 uncertain: false,
             }
         }
@@ -732,6 +778,7 @@ fn classify_step(classification: Classification, buckets: &[String], previous: &
             reason: Some("low_confidence".into()),
             next_text: previous.into(),
             decision: Some(("low_confidence".into(), Some("low_confidence".into()))),
+            source: None,
             uncertain: false,
         },
         Ok(_) => StepResult {
@@ -742,6 +789,7 @@ fn classify_step(classification: Classification, buckets: &[String], previous: &
             reason: Some("other".into()),
             next_text: previous.into(),
             decision: Some(("other".into(), Some("other".into()))),
+            source: None,
             uncertain: false,
         },
         Err(failure) => StepResult {
@@ -752,6 +800,7 @@ fn classify_step(classification: Classification, buckets: &[String], previous: &
             reason: Some("probe_error".into()),
             next_text: previous.into(),
             decision: Some(("probe_error".into(), Some(failure.reason().into()))),
+            source: None,
             uncertain: false,
         },
     }

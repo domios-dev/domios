@@ -53,4 +53,6 @@ steps:
 - id: failed_1
   uses: notify
   routes:
-    done: '@stop'
+    done: finished
+- id: finished
+  uses: stop
