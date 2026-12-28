@@ -1,3 +1,4 @@
+import { useChartWidth } from "./useChartWidth";
 import { getLocale, t } from "../../i18n";
 import { useState } from "react";
 import { cumByBucket, findOverspendIndex, type Bucket, type CycleRange } from "./cycle";
@@ -30,7 +31,7 @@ export function UsageChart({ title, color, buckets, showProjection, usedPct, ran
   const niceMax = tickCount * step;
   const overspendIdx = showProjection ? findOverspendIndex(buckets, usedPct) : -1;
   const cum = cumByBucket(buckets, usedPct);
-  const chartW = 680;
+  const { ref, width: chartW } = useChartWidth();
   const innerW = chartW - PAD_LEFT - PAD_RIGHT;
   const innerH = CHART_H - PAD_TOP - PAD_BOTTOM;
   const slot = buckets.length > 0 ? innerW / buckets.length : 0;
@@ -38,7 +39,7 @@ export function UsageChart({ title, color, buckets, showProjection, usedPct, ran
   const ticks = Array.from({ length: tickCount + 1 }, (_, index) => index * step);
 
   return (
-    <div className="ct-usage-chart-wrap">
+    <div ref={ref} className="ct-usage-chart-wrap">
       <div className="ct-usage-chart-head">
         <span className="ct-usage-chart-title">
           <span className="swatch" style={{ background: color }} />
@@ -186,7 +187,7 @@ export function UsageChart({ title, color, buckets, showProjection, usedPct, ran
                 fontSize={12}
                 fill="var(--ct-muted)"
               >
-                {new Date(b.start).toLocaleDateString(getLocale(), { weekday: "short" }).replace(/\.$/, "")}
+                {b.label.startsWith("W") && /^W\d+$/.test(b.label) ? t("Week {number}", { number: b.label.slice(1) }) : new Date(b.start).toLocaleDateString(getLocale(), b.end - b.start > 27 * 86_400_000 ? { month: "short" } : { weekday: "short" }).replace(/\.$/, "")}
               </text>
               {labelVal != null && labelVal >= 0.5 && (
                 <text
