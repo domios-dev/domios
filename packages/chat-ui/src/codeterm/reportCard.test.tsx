@@ -232,8 +232,8 @@ async function main(): Promise<void> {
     "a collapsed outbound report card disappeared",
   );
   assert(
-    outbound.host.textContent?.includes("transition rejected"),
-    "a collapsed outbound card hid the rejection verdict",
+    outbound.host.querySelector("summary")?.textContent?.includes("missing caller session id"),
+    "a collapsed outbound card hid the rejection reason",
   );
   await act(async () => outbound.root.unmount());
   outbound.host.remove();

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, Clock3 } from "lucide-react";
 import type { NormalizedChatMessage } from "@codeterm/chat-core";
 import { deliveryPresentation, deliverySendForRow, waitsOnHost, type DeliverySend, type HostSendLedger } from "./chatDeliveryModel";
 import { t, tp } from "../../i18n";
@@ -59,7 +59,7 @@ function RollingCount({ value }: { value: number }) {
 }
 
 export function QueueLabel({ count }: { count: number }) {
-  return <><span className="ct-chat-queue-dot" aria-hidden="true" /><span>{t("Queued")} · <RollingCount value={count} /></span></>;
+  return <><Clock3 size={16} className="ct-chat-queue-clock" aria-hidden="true" /><span>{t("Queued")} · <RollingCount value={count} /></span></>;
 }
 
 export function ChatQueueDivider({ count, open = false, onToggle, tray, reason }: { count: number; open?: boolean; onToggle?: () => void; tray?: ReactNode; reason?: string }) {

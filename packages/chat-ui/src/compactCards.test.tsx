@@ -81,10 +81,22 @@ const search: ToolEvent = {
   message: { id: "search", type: "tool_call", content: "", toolName: "Grep", toolInput: { pattern: "/model" } },
 };
 
+function InteractiveGroup({ onToggle = () => {} }: { onToggle?: () => void }) {
+  const [expanded, setExpanded] = React.useState(false);
+  return <CommandGroupCard event={group} rows={rows()} expanded={expanded} onToggle={next => { setExpanded(next); onToggle(); }} />;
+}
+
+function InteractiveSearch() {
+  const [expanded, setExpanded] = React.useState(false);
+  return <SearchCard event={search} expanded={expanded} onToggle={() => setExpanded(value => !value)} />;
+}
+
 describe("chat boxes on a phone", () => {
   it("Thinking puts full screen under its ⋮ instead of a separate icon", async () => {
     await mount(true, <ThoughtLine text={"A long thought.\n".repeat(12)} />);
     expect(readerOpeners()).toHaveLength(0);
+    expect(labelled("Actions for Thinking")).toBeNull();
+    await act(async () => host.querySelector<HTMLButtonElement>('.ct-thought-row button')!.click());
     expect(await menu("Actions for Thinking")).toEqual(["Open full screen"]);
     await choose("Open full screen");
     expect(dialog("Thinking")?.textContent).toContain("A long thought.");
@@ -92,9 +104,10 @@ describe("chat boxes on a phone", () => {
 
   it("a command group shows title, count and ⋮; full screen and Details live in the menu, timing in the reader", async () => {
     let toggles = 0;
-    await mount(true, <CommandGroupCard event={group} rows={rows()} expanded={false} onToggle={() => { toggles += 1; }} />);
+    await mount(true, <InteractiveGroup onToggle={() => { toggles += 1; }} />);
     expect(readerOpeners()).toHaveLength(0);
-    expect(labelled("Expand command group")).toBeNull();
+    expect(labelled("Expand command group")).not.toBeNull();
+    expect(labelled("Actions for Inspect the repo")).toBeNull();
     expect(host.querySelector('[data-testid="toolcard-duration"]')).toBeNull();
     await act(async () => labelled("Show commands in Inspect the repo")!.click());
     expect(toggles).toBe(1);
@@ -106,8 +119,9 @@ describe("chat boxes on a phone", () => {
   });
 
   it("a search row keeps one key fact; the reader shows the full counts", async () => {
-    await mount(true, <SearchCard event={search} expanded={false} onToggle={() => {}} />);
+    await mount(true, <InteractiveSearch />);
     expect(host.querySelector('[data-testid="toolcard-search-counts"]')?.textContent).toBe("10 matches");
+    await act(async () => labelled("Expand tool details")!.click());
     expect(await menu("Actions for Search")).toEqual(["Open full screen", "Copy output", "Ask about this", "Details"]);
     await choose("Open full screen");
     expect(dialog("Search")?.querySelector('[data-testid="toolcard-search-counts"]')?.textContent).toBe("10 matches · 2 files");
@@ -120,19 +134,23 @@ describe("chat boxes on a phone", () => {
   });
 });
 
-describe("chat boxes on desktop are unchanged", () => {
-  it("keeps the full-screen icon, the chevron and the full facts beside an unchanged menu", async () => {
+describe("quiet chat headings on desktop", () => {
+  it("keeps the chevron and facts in the heading, with auxiliary actions in opened details", async () => {
     await mount(false, <>
       <ThoughtLine text={"A long thought.\n".repeat(12)} />
-      <CommandGroupCard event={group} rows={rows()} expanded={false} onToggle={() => {}} />
-      <SearchCard event={search} expanded={false} onToggle={() => {}} />
+      <InteractiveGroup />
+      <InteractiveSearch />
     </>);
-    expect(labelled("Open full screen: Thinking")).not.toBeNull();
+    expect(labelled("Open full screen: Thinking")).toBeNull();
     expect(labelled("Actions for Thinking")).toBeNull();
-    expect(labelled("Open full screen: Inspect the repo")).not.toBeNull();
+    expect(labelled("Open full screen: Inspect the repo")).toBeNull();
     expect(labelled("Expand command group")).not.toBeNull();
     expect(host.querySelector('[data-testid="toolcard-duration"]')).toBeNull();
     expect(host.querySelector('[data-testid="toolcard-search-counts"]')?.textContent).toBe("10 matches · 2 files");
+    await act(async () => host.querySelector<HTMLButtonElement>('.ct-thought-row button')!.click());
+    expect(labelled("Open full screen: Thinking")).not.toBeNull();
+    await act(async () => labelled("Expand command group")!.click());
+    expect(labelled("Open full screen: Inspect the repo")).not.toBeNull();
     expect(await menu("Actions for Inspect the repo")).toEqual(["Open full screen", "Details"]);
   });
 });
@@ -195,6 +213,7 @@ describe("grouped edit run cards", () => {
     expect(host.querySelector('[data-testid="chat-edit-run-title"]')?.textContent).toBe("File changes");
     expect(host.querySelector('[data-testid="edit-run-counts"]')).toBeNull();
     expect(host.querySelector('[data-testid="chat-edit-run"]')?.getAttribute("aria-label")).toBe("File changes");
+    await act(async () => root!.render(<Surface><ChatBlockHostProvider value={{ renderMenu: renderChatCardMenu, askAbout: () => {} }}><EditRunCard event={item.event} expanded onToggle={() => {}} /></ChatBlockHostProvider></Surface>));
     await menu("Actions for File changes");
     await choose("View raw");
     expect(host.querySelector('[data-testid="message-raw-content"]')?.textContent).toContain(patch.trim());

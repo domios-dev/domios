@@ -200,7 +200,7 @@ export function CommandGroupCard({ event, rows, expanded, onToggle, ...navigatio
       }]} />
       </div>}
       {shellFileOperationPreview(summaryEvent)}
-      <div className="pb-1 pr-2">
+      <div className="pb-1">
         {(expanded || fullscreen) && <ToolOutcomeFacts event={summaryEvent} details />}
         <CommandGroupDetail event={summaryEvent} rows={rows} expanded={expanded || fullscreen} onExpand={() => onToggle(true)} {...navigation} />
       </div>

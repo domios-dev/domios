@@ -77,7 +77,8 @@ export function OutboundReportCard({ report, timestamp, onFocusTab, onOpenPlan, 
       subtitle={report.sourceCall?.output ? <pre>{report.sourceCall.output}</pre> : undefined}
       attention={outcome?.reportOutcome === "block_proposed"}
       status={failed ? "error" : "success"}
-      statusLabel={outcomeLine ?? undefined}
+      statusLabel={failed ? t("Needs attention") : undefined}
+      statusDetail={failed ? outcome?.cause ?? undefined : undefined}
       expanded={expanded}
       onToggle={() => setExpanded((previous) => !previous)}
       title={taskReport ? t("Report to {recipient}", { recipient }) : t("Update to {recipient}", { recipient })}

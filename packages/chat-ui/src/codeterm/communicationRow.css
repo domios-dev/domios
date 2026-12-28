@@ -8,8 +8,10 @@
 .ct-communication__name { grid-column: 2; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ct-communication-tone); font-weight: 500; }
 .ct-communication__content { grid-column: 3; min-width: 0; display: flex; align-items: center; gap: 8px; }
 .ct-communication__preview { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ct-muted-fg); }
-.ct-communication__status { min-width: 0; max-width: 60%; overflow-wrap: anywhere; flex-shrink: 1; color: var(--ct-muted-fg); }
+.ct-communication__status { min-width: 0; max-width: 60%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; flex-shrink: 1; color: var(--ct-muted-fg); }
 .ct-communication__attachments { grid-column: 4; display: flex; align-items: center; gap: 8px; color: var(--ct-muted-fg); }
+.ct-communication__head:not(:has(.ct-communication__attachments)) { grid-template-columns: 16px var(--ct-communication-sender) minmax(0, 1fr) 16px; }
+.ct-communication__head:not(:has(.ct-communication__attachments)) > .ct-communication__chevron { grid-column: 4; }
 .ct-communication__attachment { display: inline-flex; align-items: center; gap: 4px; font: 12px/18px var(--ct-font-ui); }
 .ct-communication details[open] > summary > .ct-communication__chevron { transform: rotate(90deg); }
 .ct-communication__body { min-width: 0; padding: 4px 0 10px 24px; font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
@@ -21,6 +23,10 @@
   .ct-communication { --ct-communication-sender: 72px; }
 }
 @media (max-width: 480px), (pointer: coarse) { .ct-communication__head { min-height: 44px; padding-block: 12px; } }
+@container ct-chat (max-width: 480px) {
+  .ct-communication { --ct-communication-sender: 72px; }
+  .ct-communication__head { min-height: 44px; padding-block: 12px; }
+}
 
 .ct-communication__kind { color: var(--ct-muted-fg); font-weight: 400; }
 

@@ -94,12 +94,12 @@ export function FloatingTooltip({
         }}
         onFocus={() => { if (!touchFocus.current) { clearTimers(); show(); } }}
         onBlur={() => { clearTimers(); touchFocus.current = false; setOpen(false); }}
-        onKeyDown={() => { touchFocus.current = false; }}
+        onKeyDown={() => { touchFocus.current = false; suppressClick.current = false; }}
         onPointerDown={(event) => {
+          suppressClick.current = false;
           if (event.pointerType !== "touch" || longPressDelay === undefined || disabled) return;
           clearTimers();
           touchFocus.current = true;
-          suppressClick.current = false;
           press.current = { x: event.clientX, y: event.clientY };
           pressTimer.current = setTimeout(() => { suppressClick.current = true; show(); }, longPressDelay);
         }}

@@ -9,6 +9,7 @@ import { CodetermCard } from "./CodetermCard";
 import { MessageBubble } from "../MessageBubble";
 import type { ToolEvent } from "@codeterm/chat-core";
 import { CodetermActionCard } from "../toolcard/CodetermActionCard";
+import { ChatRowUiScopeProvider } from "../chatRowUiState";
 
 const windowInstance = new Window({ url: "http://localhost/sent-message-test" });
 const windowAny = windowInstance as unknown as Window & typeof globalThis;
@@ -51,6 +52,20 @@ function inv(cmd: string) {
 const PLAN = "pl_" + "a".repeat(32);
 const TASK = "task_" + "b".repeat(32);
 const SECTION = "sec_vecy77";
+
+await (async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const view = <ChatRowUiScopeProvider rowKey="two-send-fixture">{["one", "two"].map(id => <SentMessageBubble key={id} eventId={id} inv={inv(`codeterm send --tab recipient "${id}"`)} result="OK (sent)" />)}</ChatRowUiScopeProvider>;
+  try {
+    await act(async () => root.render(view));
+    await act(async () => host.querySelector<HTMLElement>("summary")!.click());
+    await act(async () => root.render(null));
+    await act(async () => root.render(view));
+    assert([...host.querySelectorAll("summary[aria-expanded]")].map(node => node.getAttribute("aria-expanded")).join(",") === "true,false", "two sends in one row keep independent explicit expansion across remounts");
+  } finally { await act(async () => root.unmount()); host.remove(); }
+})();
 
 await (async () => {
   const host = await render(<SentMessageBubble inv={inv('codeterm send --tab recipient "Question?"')} activityStatus="error" result="Error: opaque refusal" />, false);

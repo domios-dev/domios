@@ -20,6 +20,9 @@
 @media (max-width: 480px), (pointer: coarse) {
   .ct-thought-row { min-height: 44px; padding-block: 12px; }
 }
+@container ct-chat (max-width: 480px) {
+  .ct-thought-row { min-height: 44px; padding-block: 12px; }
+}
 .ct-thought-body::before {
   content: "";
   position: absolute;

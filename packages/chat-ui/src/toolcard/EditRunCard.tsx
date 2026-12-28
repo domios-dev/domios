@@ -165,7 +165,7 @@ export function EditRunCard({ event, expanded, onToggle }: { event: ToolEvent; e
         })}
         {hidden > 0 && <li className="min-w-0">
           <button type="button" data-testid="chat-edit-run-more" onClick={() => onToggle(true)} className={LINE_CLASS} style={{ color: QUIET }}>
-            <span aria-hidden="true" style={RAIL}>└</span>
+            <span aria-hidden="true" className="ct-chat-child-rail" style={RAIL}>└</span>
             <span>{tp("Show all {count} remaining file", "Show all {count} remaining files", hidden)}</span>
           </button>
         </li>}

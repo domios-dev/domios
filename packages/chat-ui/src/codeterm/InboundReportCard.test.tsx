@@ -270,6 +270,7 @@ for (const queued of [true, false]) {
     sender="SolarDriftSoundDesign" expanded={false} onToggle={() => {}} queued={queued} />));
   const text = queueHost.textContent ?? "";
   if (queued && (!text.includes("Queued") || text.includes("sent"))) throw new Error("a queued report must say queued, never sent");
+  if (queued && queueHost.querySelector("summary")?.textContent?.includes("Needs your answer")) throw new Error("queue status must not invent an answer request");
   if (!queued && queueHost.querySelector("summary")?.textContent?.includes("sent")) throw new Error("a delivered report must keep the sent verdict in Details");
   await act(async () => queueRoot.unmount());
   queueHost.remove();

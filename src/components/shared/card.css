@@ -673,3 +673,8 @@ button.ct-card__head {
 .ct-command-inline__head .ct-card__icon { width: 16px; height: 20px; flex: 0 0 16px; }
 .ct-command-inline__head { line-height: 20px; }
 .ct-command-inline > [role="region"] { padding-left: 24px; padding-right: 0; }
+.ct-command-inline__head .ct-tool-labels > .ct-tool-subject { flex: 1; }
+@container ct-chat (max-width: 480px) {
+  .ct-command-inline { --ct-chat-quiet-row-height: 44px; --ct-chat-child-row-height: 32px; }
+  .ct-command-inline .ct-command-inline__head > button:first-of-type { padding-block: 12px; }
+}

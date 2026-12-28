@@ -51,7 +51,7 @@ export function SentMessageBubble({ inv, result, resolveTabName, resolvePeerName
       : activity ?? parsed.status;
   const msg = { ...parsed, status: deliveryStatus };
   const generatedId = useId();
-  const [expanded, setExpanded] = usePersistedRowUiState<boolean>("sent-message:expanded", false);
+  const [expanded, setExpanded] = usePersistedRowUiState<boolean>(`sent-message:${eventId ?? "card"}:expanded`, false);
   const cardStatus = msg.status?.pending ? "pending"
     : msg.status?.ok ? "success"
       : msg.status?.kind === "interrupted" ? "interrupted"

@@ -195,6 +195,7 @@ export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onTo
         >
           <span className="ct-card__icon" style={{ color: iconColor, ...(subtitle ? { height: 20, alignSelf: "flex-start" as const } : {}) }}>
             {status !== "success" && statusSlot == null ? statusIcon : <Glyph aria-hidden="true" size={16} strokeWidth={2} style={{ color: iconColor }} />}
+            {status === "success" && statusSlot == null && statusIcon}
           </span>
           <span className={subtitle
             ? "ct-tool-labels flex min-w-0 flex-1 flex-col items-start gap-0 overflow-hidden text-[12.5px] leading-[18px]"
@@ -206,9 +207,9 @@ export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onTo
             {!linkedSummary && (
               <>
                 <span title={typeof resolvedSummary === "string" ? resolvedSummary : undefined} className={resolvedSummary === null ? "hidden" : `ct-tool-subject min-w-0 max-w-full truncate${codeSubject ? " font-mono" : ""}`} data-testid="toolcard-summary" style={{ color: "var(--ct-fg)" }}>{resolvedSummary}</span>
-                {metric ?? chips}
                 {showHeaderFacts && <ToolOutcomeFacts event={event} />}
                 {showHeaderFacts && !expanded && live && <LiveLine event={event} testId={event.kind === "command" ? "chat-live-command-output" : undefined} />}
+                {metric ?? chips}
               </>
             )}
           </span>
@@ -218,9 +219,9 @@ export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onTo
             <span title={resolvedSummary} className={`ct-tool-subject min-w-0 max-w-full truncate${codeSubject ? " font-mono" : ""}`} data-testid="toolcard-summary" style={{ color: "var(--ct-fg)" }}>
               <LinkifiedText text={resolvedSummary} />
             </span>
-            {metric ?? chips}
             {showHeaderFacts && <ToolOutcomeFacts event={event} />}
             {showHeaderFacts && !expanded && live && <LiveLine event={event} testId={event.kind === "command" ? "chat-live-command-output" : undefined} />}
+            {metric ?? chips}
           </span>
         )}
         {!expanded && !live && tail}
