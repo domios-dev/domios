@@ -7,6 +7,26 @@ Changelog](https://keepachangelog.com/), versioning is
 This file starts at the v1.0.1 → v1.1.0 cutover; pre-v1.0.1 history
 lives in `git log` with no aggregated narrative.
 
+## [1.25.3]
+
+### Highlights
+
+- When an agent reaches its usage limit and the reset time is known, your waiting messages stay in the queue until then and go out once, in order. The queue says until when it waits.
+- While an agent shortens its conversation, one live line in the chat shows it and then goes away, without leftover notes.
+- Weekly jobs run on the day you chose. A job set for Monday used to run on Sunday.
+
+### Fixed
+
+- When an agent stops another agent, messages from agents that were held back go out in order with the next message.
+- The note under the queue says correctly whether messages wait for you or the agent is still finishing, also after a restart.
+- A delayed message that was due during a crash or restart keeps its place and is delivered once.
+- A question an ACP agent asked stays in the chat together with your answer. Password answers are hidden.
+- An agent that failed to start can be restarted fresh.
+- A planned retry says when it will happen, in your language.
+- The job page shows times in your own time zone, separates the schedule from the next run, and keeps its text for paused jobs.
+- The usage history chart is readable and translated, and expired computers show a short age on narrow screens.
+- Search results, edits without counts and grouped steps read naturally, also in Russian. The ACP, Aider and Bitwarden plugins have Russian descriptions.
+
 ## [1.25.2]
 
 ### Highlights
