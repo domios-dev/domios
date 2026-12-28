@@ -206,11 +206,7 @@ fn run_with_probe(
                     .saturating_add(output.stderr.total_bytes)
                     > output_limit
             {
-                return if matches!(step.kind, StepKind::Command { .. }) {
-                    failed_input_step("budget_exhausted")
-                } else {
-                    query_failure("query response exceeded output budget")
-                };
+                return failed_input_step("budget_exhausted");
             }
             if output.success {
                 if let StepKind::Github { probe } = &step.kind {
