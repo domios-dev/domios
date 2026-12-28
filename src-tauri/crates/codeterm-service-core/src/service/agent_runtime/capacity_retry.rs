@@ -424,7 +424,7 @@ pub(super) fn complete_success(
 /// that sends a new explicit turn; it never carries a CLI instruction or replays the original.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum RecoveryLine {
-    Retrying { attempt: u8 },
+    Retrying { attempt: u8, retry_at_ms: u64 },
     Stopped { cause: StopCause },
 }
 
@@ -433,8 +433,14 @@ pub(crate) const RECOVERY_STOPPED_SUBTYPE: &str = "recovery_stopped";
 impl RecoveryLine {
     pub(crate) fn content(&self) -> String {
         match self {
-            Self::Retrying { attempt } => {
-                format!("Automatic retry: attempt {attempt}/{MAX_ATTEMPTS}")
+            Self::Retrying {
+                attempt,
+                retry_at_ms,
+            } => {
+                let when = chrono::DateTime::from_timestamp_millis(*retry_at_ms as i64)
+                    .map(|at| at.to_rfc3339())
+                    .unwrap_or_else(|| retry_at_ms.to_string());
+                format!("Automatic retry scheduled for {when} (attempt {attempt}/{MAX_ATTEMPTS}).")
             }
             Self::Stopped { cause } => format!("The agent stopped: {}.", cause.reason()),
         }
@@ -456,9 +462,24 @@ impl RecoveryLine {
             kind: "system".into(),
             content: self.content(),
             timestamp: chrono::DateTime::from_timestamp_millis(at as i64).map(|at| at.to_rfc3339()),
-            system_subtype: next_step.map(|_| RECOVERY_STOPPED_SUBTYPE.into()),
-            tool_input: next_step
-                .map(|step| serde_json::json!({"continuation":"retry","nextStep":step})),
+            system_subtype: Some(
+                if next_step.is_some() {
+                    RECOVERY_STOPPED_SUBTYPE
+                } else {
+                    "automatic_retry"
+                }
+                .into(),
+            ),
+            tool_input: match self {
+                Self::Retrying {
+                    attempt,
+                    retry_at_ms,
+                } => Some(
+                    serde_json::json!({"retryAtMs":retry_at_ms,"attempt":attempt,"limit":MAX_ATTEMPTS}),
+                ),
+                Self::Stopped { .. } => next_step
+                    .map(|step| serde_json::json!({"continuation":"retry","nextStep":step})),
+            },
             ..Default::default()
         }
     }
@@ -516,7 +537,10 @@ fn apply_decision(
                 ReminderCreator::default(),
             )?;
             retry.pending = Some(message.id);
-            Ok(Some(RecoveryLine::Retrying { attempt }))
+            Ok(Some(RecoveryLine::Retrying {
+                attempt,
+                retry_at_ms: at,
+            }))
         }
     }
 }

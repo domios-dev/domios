@@ -1,3 +1,5 @@
+import { setLocaleRuntime } from "@codeterm/chat-core";
+import ru from "../../../src/i18n/locales/ru.json";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it } from "vitest";
@@ -146,5 +148,24 @@ it("shows nested JSON provider errors in plain words and keeps raw JSON behind C
   } finally {
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: originalClipboard });
     await act(async () => root.unmount());
+  }
+});
+
+it("translates a scheduled retry from optional metadata and preserves older stored text", async () => {
+  Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { configurable: true, value: true });
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  setLocaleRuntime("ru", ru);
+  try {
+    await act(async () => root.render(<MessageBubble showTimestamp={false} message={{ id: "scheduled", type: "system", systemSubtype: "automatic_retry", content: "opaque fallback", toolInput: { retryAtMs: 1_800_000_000_000, attempt: 1, limit: 10 } }} />));
+    expect(host.querySelector('[role="status"]')?.textContent).toContain("Повтор запланирован на");
+    expect(host.textContent).not.toContain("opaque fallback");
+    for (const toolInput of [undefined, { retryAtMs: "bad" }]) {
+      await act(async () => root.render(<MessageBubble showTimestamp={false} message={{ id: "legacy", type: "system", systemSubtype: "automatic_retry", content: "opaque stored text", toolInput }} />));
+      expect(host.querySelector('[role="status"]')?.textContent).toBe("opaque stored text");
+    }
+  } finally {
+    await act(async () => root.unmount());
+    setLocaleRuntime("en", null);
   }
 });

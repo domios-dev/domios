@@ -215,8 +215,19 @@ fn stopped_recovery_is_a_typed_retry_continuation_without_cli_text() {
         Some("1970-01-01T00:00:00.123+00:00")
     );
     assert_eq!(item.id, line.chat_item("turn", 456).id);
-    let retrying = RecoveryLine::Retrying { attempt: 2 }.chat_item("turn", 123);
+    let retrying = RecoveryLine::Retrying {
+        attempt: 2,
+        retry_at_ms: 10_123,
+    }
+    .chat_item("turn", 123);
     assert!(retrying.timestamp.is_some());
-    assert_eq!(retrying.system_subtype, None);
-    assert_eq!(retrying.tool_input, None);
+    assert_eq!(retrying.system_subtype.as_deref(), Some("automatic_retry"));
+    assert_eq!(
+        retrying.tool_input,
+        Some(json!({"retryAtMs":10_123,"attempt":2,"limit":10}))
+    );
+    assert!(retrying
+        .content
+        .contains("scheduled for 1970-01-01T00:00:10.123+00:00"));
+    assert!(!retrying.content.starts_with("Automatic retry: attempt"));
 }

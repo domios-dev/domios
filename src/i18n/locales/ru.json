@@ -1,5 +1,11 @@
 {
   "strings": {
+    "Quota · resets in {countdown}": "Квота · сброс через {countdown}",
+    "<1m": "<1м",
+    "{hours}h {minutes}m": "{hours}ч {minutes}м",
+    "{hours}h": "{hours}ч",
+    "{minutes}m": "{minutes}м",
+    "Automatic retry scheduled for {time}": "Повтор запланирован на {time}",
     "Waiting for limit reset, {time}": "Ждёт снятия лимита, {time}",
     "awaiting answer": "ждёт ответа",
     "Used so far": "Уже использовано",
