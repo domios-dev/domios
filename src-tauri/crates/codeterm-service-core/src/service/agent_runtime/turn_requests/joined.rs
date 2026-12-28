@@ -15,7 +15,7 @@ pub(super) fn close(owner: &PendingTurn) {
 
 /// How one request takes part in a turn it shares with others.
 pub(super) struct Link {
-    prompt: bool,
+    pub(super) prompt: bool,
     closing: AtomicBool,
     accepted: AtomicU64,
     reply: watch::Sender<Option<PromptReply>>,
@@ -511,6 +511,11 @@ async fn settle_at_turn_end(
             svc,
             svc.chat_send_ledger
                 .note_rpc_kept_by_agent(&pending.send_id),
+        );
+    } else {
+        emit(
+            svc,
+            svc.chat_send_ledger.mark_rpc_uncertain(&pending.send_id),
         );
     }
     if !(*pending.cancelled.borrow() && pending.observed.load(Ordering::Acquire)) {
