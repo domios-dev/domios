@@ -212,9 +212,10 @@ pub(super) async fn operate_local(
             if let Some(id) = &job.notification {
                 return Ok(json!({"notificationId":id}));
             }
-            let login = serde_json::from_value(job.state["login"].clone())
-                .map_err(|_| "Invalid sign-in state")?;
-            let body = super::relay::phone_body(&login)?;
+            let login: codeterm_plugin::agent_runtime::RuntimeLoginState =
+                serde_json::from_value(job.state["login"].clone())
+                    .map_err(|_| "Invalid sign-in state")?;
+            let body = super::super::relay::phone_body(&login)?;
             let id = svc.create_login_notification(tab, body)?;
             job.notification = Some(id.clone());
             return Ok(json!({"notificationId":id}));

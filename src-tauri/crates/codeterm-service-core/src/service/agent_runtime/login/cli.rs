@@ -497,12 +497,12 @@ fn publish_local(svc: &ServiceContext, tab: &str) {
     let Some(job) = jobs.get(tab) else {
         return;
     };
-    let live_idle_session = (job.credential_recovery.is_none()
-        && job.state["login"]["status"] != "pending")
-        .then(|| live_session_for_tab(tab, &job.provider, &job.account, job.nonce.as_deref()))
-        .flatten();
-    if let Some(session) = live_idle_session {
-        let authority = job.state.get("authAuthority").cloned();
+    let live_session = live_session_for_tab(tab, &job.provider, &job.account, job.nonce.as_deref());
+    if let Some(session) = live_session {
+        let authority = (job.credential_recovery.is_none()
+            && job.state["login"]["status"] != "pending")
+            .then(|| job.state.get("authAuthority").cloned())
+            .flatten();
         drop(jobs);
         if let Some(authority) = authority {
             let mut login = session.login.lock();
@@ -517,18 +517,8 @@ fn publish_local(svc: &ServiceContext, tab: &str) {
     let Ok(state) = identity::project(svc, tab, job, true) else {
         return;
     };
-    let mut mux = svc.mux.write();
-    let Some(target) = mux
-        .get_tab_mut(tab)
-        .filter(|target| matches_tab(job, target))
-    else {
-        return;
-    };
-    target.agent_runtime_state = Some(state.clone());
-    let event = json!({"tab_id":tab,"session_binding_nonce":job.nonce,"state":state});
-    drop(mux);
     drop(jobs);
-    svc.ui.emit("agent-runtime-state", event);
+    super::publication::publish(svc, tab, &state);
     crate::service::provider_accounts::login_changed(svc, tab);
     super::notify_provider_login_browser_action_changed(svc, tab);
     svc.emit_state_changed(MuxEmitCause::TabLifecycle);

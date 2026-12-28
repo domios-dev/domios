@@ -1,14 +1,15 @@
-import {act, useState} from "react";
+import {act, useState, type ComponentProps} from "react";
 import {createRoot} from "react-dom/client";
 import {beforeEach,expect,it,vi} from "vitest";
 import { AgentRuntimeBanner } from "./AgentRuntimeBanner";
-import {RuntimeLoginActions} from "./RuntimeLoginActions";
+import {RuntimeLoginActions as LoginActions} from "./RuntimeLoginActions";
 import {RecoveryDock, RecoveryScope} from "./recovery/RecoveryScope";
 import {takeNeighborFocus} from "../Neighbors/neighborFocus";
 import {mergeRemoteRuntimeLoginReply} from "../../lib/cloudBootstrap/model";
 import {runtimeAuthBlockedSummary, runtimeStateFromSnapshot} from "../../lib/agentRuntimeState";
 import type {AgentRuntimeState} from "../../lib/agentRuntimeState";
 import { LOGIN_REPLACE_TIMEOUT_MS } from "./useRuntimeLogin";
+import { publicLoginView } from "./runtimeLoginIdentity";
 const bridge=vi.hoisted(()=>({invoke:vi.fn(),openUrl:vi.fn()}));
 const daemon=vi.hoisted(()=>({read:vi.fn(),peer:vi.fn()}));
 vi.mock("../../lib/daemonBootstrap",async original=>({...await original<typeof import("../../lib/daemonBootstrap")>(),daemonTransportForPeer:(peer?:string)=>{daemon.peer(peer);return {json:daemon.read};}}));
@@ -16,7 +17,20 @@ vi.mock("../../lib/bridge",()=>({invoke:bridge.invoke}));
 vi.mock("../../lib/nativeBridge",()=>({nativeBridge:{openUrl:bridge.openUrl}}));
 vi.mock("../../store/multiplexer/hooks",()=>({useMuxSelector:(select:(state:unknown)=>unknown)=>select({tabs:{owned:{session_binding_nonce:"own-nonce",agent_session_id:"own-session"}}})}));
 (globalThis as {IS_REACT_ACT_ENVIRONMENT?:boolean}).IS_REACT_ACT_ENVIRONMENT=true;
-beforeEach(()=>{daemon.read.mockReset().mockRejectedValue(new Error("unavailable"));daemon.peer.mockReset();});
+const ownerResponses = new Map<string, AgentRuntimeState>();
+function RuntimeLoginActions(props:ComponentProps<typeof LoginActions>) {
+  const segments = props.tabId.split("/");
+  ownerResponses.set(segments[segments.length - 1], props.state);
+  return <LoginActions {...props}/>;
+}
+beforeEach(()=>{
+  ownerResponses.clear(); daemon.peer.mockReset();
+  daemon.read.mockReset().mockImplementation((_method:string,path:string)=>{
+    const tab=decodeURIComponent(path.split("/")[3]);
+    const state=ownerResponses.get(tab);
+    return state?Promise.resolve(signinReply(state)):Promise.reject(new Error("unavailable"));
+  });
+});
 
 function signinState(id:string, revision:number):AgentRuntimeState {
   const binding={installationId:"computer",tabId:"owned",providerId:"fixture",nonce:"binding",epoch:1};
@@ -34,6 +48,40 @@ async function openOtherWays(host: HTMLElement) {
   await act(async () => trigger.click());
   return document.querySelector<HTMLElement>('[role="dialog"][aria-label="Other ways"]')!;
 }
+
+it("a public snapshot never supplies a challenge when the owner-only login read is forbidden",async()=>{
+  daemon.read.mockRejectedValue({status:403});
+  const state={...signinState("private",1),login:{...signinState("private",1).login!,
+    userCode:"opaque-private-device-code",instructions:"opaque-private-instructions",error:"opaque-private-error"}};
+  const host=document.createElement("div"),root=createRoot(host);
+  try {
+    await act(async()=>root.render(<RuntimeLoginActions tabId="mesh:peer/owned" state={state}/>));
+    expect(daemon.read).toHaveBeenCalledTimes(1);
+    expect(host.querySelector('a[aria-label="Open sign-in page"]')).toBeNull();
+    for(const secret of [state.login.url,state.login.userCode,state.login.instructions,state.login.error])expect(host.textContent).not.toContain(secret);
+    expect(Array.from(host.querySelectorAll("button")).some(button=>button.textContent==="Start again")).toBe(true);
+  } finally {await act(async()=>root.unmount());}
+});
+
+it("only an active login identity change reads its owner challenge and ordinary runtime events make no reads",async()=>{
+  const a=signinState("A",1),b=signinState("B",2);
+  daemon.read.mockResolvedValue(signinReply(a));
+  const host=document.createElement("div"),root=createRoot(host);
+  try {
+    await act(async()=>root.render(<RuntimeLoginActions tabId="mesh:peer/owned" state={publicLoginView(a)}/>));
+    expect(host.querySelector('a[aria-label="Open sign-in page"]')?.getAttribute("href")).toBe(a.login!.url);
+    for(const notice of ["opaque-1","opaque-2","opaque-3"]) {
+      await act(async()=>root.render(<RuntimeLoginActions tabId="mesh:peer/owned" state={{...publicLoginView(a),notice}}/>));
+    }
+    expect(daemon.read).toHaveBeenCalledTimes(1);
+    daemon.read.mockResolvedValue(signinReply(b));
+    await act(async()=>root.render(<RuntimeLoginActions tabId="mesh:peer/owned" state={publicLoginView(b)}/>));
+    expect(daemon.read).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('a[aria-label="Open sign-in page"]')?.getAttribute("href")).toBe(b.login!.url);
+    await act(async()=>root.render(<RuntimeLoginActions isActive={false} tabId="mesh:peer/owned" state={publicLoginView(signinState("C",3))}/>));
+    expect(daemon.read).toHaveBeenCalledTimes(2);
+  } finally {await act(async()=>root.unmount());}
+});
 
 it("authoritative return supersedes stale A with completed or B and clears code typed for A",async()=>{
   const visibility=vi.spyOn(document,"visibilityState","get");
@@ -61,9 +109,10 @@ it("authoritative return supersedes stale A with completed or B and clears code 
 
 it("late A reads and hanging A submissions cannot block or overwrite usable B",async()=>{
   bridge.invoke.mockReset();
+  const visibility=vi.spyOn(document,"visibilityState","get").mockReturnValue("visible");
   let readA!:(value:unknown)=>void,codeA!:(value:unknown)=>void,codeB!:(value:unknown)=>void;
-  daemon.read.mockImplementationOnce(()=>new Promise(resolve=>{readA=resolve;}));
   const a=signinState("A",1),b=signinState("B",3);
+  daemon.read.mockResolvedValueOnce(signinReply(a)).mockImplementationOnce(()=>new Promise(resolve=>{readA=resolve;}));
   bridge.invoke.mockImplementationOnce(()=>new Promise(resolve=>{codeA=resolve;}))
     .mockResolvedValueOnce(signinReply(b)).mockImplementationOnce(()=>new Promise(resolve=>{codeB=resolve;}));
   const host=document.createElement("div"),root=createRoot(host);
@@ -71,6 +120,8 @@ it("late A reads and hanging A submissions cannot block or overwrite usable B",a
     await act(async()=>root.render(<RuntimeLoginActions tabId="mesh:peer/owned" state={a}/>));
     await enterCode(host,"opaque-code-A");
     await act(async()=>host.querySelector('form[aria-label="Sign-in code"]')!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true})));
+    visibility.mockReturnValue("hidden");await act(async()=>document.dispatchEvent(new Event("visibilitychange")));
+    visibility.mockReturnValue("visible");await act(async()=>document.dispatchEvent(new Event("visibilitychange")));
     await act(async()=>Array.from(host.querySelectorAll("button")).find(button=>button.textContent==="Start again")!.click());
     expect(host.querySelector<HTMLInputElement>('input[aria-label="Sign-in code"]')?.disabled).toBe(false);
     await enterCode(host,"opaque-code-B");
@@ -82,7 +133,7 @@ it("late A reads and hanging A submissions cannot block or overwrite usable B",a
     expect(host.querySelector<HTMLInputElement>('input[aria-label="Sign-in code"]')?.disabled).toBe(true);
     expect(bridge.invoke).toHaveBeenCalledTimes(3);
     await act(async()=>codeB({...signinReply({...b,codeSubmission:{loginId:"B",status:"accepted"}}),outcome:"accepted"}));
-  } finally {await act(async()=>root.unmount());}
+  } finally {await act(async()=>root.unmount());visibility.mockRestore();}
 });
 
 it("a hung replacement has a short deadline and another press cannot be overwritten by its late result",async()=>{

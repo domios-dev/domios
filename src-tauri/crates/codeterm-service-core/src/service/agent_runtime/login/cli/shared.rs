@@ -37,7 +37,11 @@ pub(super) fn run_tab(svc: &ServiceContext, id: &str) -> Option<String> {
         .map(|(tab, _)| tab.clone())
 }
 
-pub(super) fn owner(svc: &ServiceContext, tab: &str, requested: Option<&str>) -> Option<String> {
+pub(in crate::service::agent_runtime::login) fn owner(
+    svc: &ServiceContext,
+    tab: &str,
+    requested: Option<&str>,
+) -> Option<String> {
     let jobs = JOBS.lock();
     owner_in(&jobs, svc, tab, requested)
 }
@@ -91,7 +95,8 @@ pub(in crate::service::agent_runtime::login) fn tab_closed(svc: &ServiceContext,
     };
     let replacement = {
         let mux = svc.mux.read();
-        mux.all_tabs()
+        let replacement = mux
+            .all_tabs()
             .find(|tab| tab.id != closed && same_account(&job, tab))
             .map(|tab| {
                 (
@@ -100,7 +105,8 @@ pub(in crate::service::agent_runtime::login) fn tab_closed(svc: &ServiceContext,
                     tab.agent_session_id.clone(),
                     crate::service::agent_runtime::launch_profile::of_tab(tab),
                 )
-            })
+            });
+        replacement
     };
     let Some((tab, nonce, session, profile)) = replacement else {
         if let Some(stop) = job.stop {
@@ -260,9 +266,6 @@ pub(in crate::service::agent_runtime::login) fn overlay(
         .cloned()
         .unwrap_or(Value::Null);
     state["loginCodeInput"] = job.state["loginCodeInput"].clone();
-    if job.state["login"]["status"] == "pending" {
-        state["state"] = json!("loginPending");
-    }
 }
 
 pub(super) fn publish(svc: &ServiceContext, tab: &str) {
@@ -288,19 +291,7 @@ pub(super) fn publish(svc: &ServiceContext, tab: &str) {
         let Ok(reply) = show(svc, &tab) else {
             continue;
         };
-        let state = reply["state"].clone();
-        let nonce = {
-            let mut mux = svc.mux.write();
-            let Some(target) = mux.get_tab_mut(&tab) else {
-                continue;
-            };
-            target.agent_runtime_state = Some(state.clone());
-            target.session_binding_nonce.clone()
-        };
-        svc.ui.emit(
-            "agent-runtime-state",
-            json!({"tab_id":tab,"session_binding_nonce":nonce,"state":state}),
-        );
+        super::super::publication::publish(svc, &tab, &reply["state"]);
         super::super::notify_provider_login_browser_action_changed(svc, &tab);
     }
 }
