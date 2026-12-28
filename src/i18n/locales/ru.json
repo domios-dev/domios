@@ -1,5 +1,7 @@
 {
   "strings": {
+    "These readings may span weekly resets.": "Эти замеры могут относиться к разным недельным циклам.",
+    "Current weekly cycle high-water mark": "Максимум текущего недельного цикла",
     "This remote chat is no longer available. Refresh this computer's tabs.": "Этот удалённый чат больше недоступен. Обновите список вкладок этого компьютера.",
     "Only cached chat data is available. Reconnect to this computer and try again.": "Доступна только сохранённая копия чата. Подключитесь к этому компьютеру и попробуйте снова.",
     "This computer is offline. Open Domios there and reconnect.": "Компьютер сейчас не на связи. Откройте на нём Domios и подключитесь снова.",
@@ -8160,6 +8162,7 @@
     "Could not manage plugins": "Не удалось выполнить действие с плагином"
   },
   "plurals": {
+    "Average of {count} weekly readings": {"one": "Среднее по {count} недельному замеру", "few": "Среднее по {count} недельным замерам", "many": "Среднее по {count} недельным замерам", "other": "Среднее по {count} недельным замерам"},
     "Changed {count} files": {"one": "Изменён {count} файл", "few": "Изменено {count} файла", "many": "Изменено {count} файлов", "other": "Изменено {count} файла"},
     "Read {count} files": {"one": "Прочитан {count} файл", "few": "Прочитано {count} файла", "many": "Прочитано {count} файлов", "other": "Прочитано {count} файла"},
     "{count} matches": {"one": "{count} совпадение", "few": "{count} совпадения", "many": "{count} совпадений", "other": "{count} совпадения"},

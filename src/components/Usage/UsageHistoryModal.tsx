@@ -1,3 +1,4 @@
+import { computeUsageHistorySummary, weeklySampleAverageLabel } from "./usageHistorySummary";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useChatBlockActivity } from "../../../packages/chat-ui/src/blocks/liveBinding";
 import { getLocale, msg, t, tp } from "../../i18n";
@@ -5,7 +6,7 @@ import { createPortal } from "react-dom";
 import { invoke } from "../../lib/bridge";
 import { BusySpinner } from "../shared/BusyState";
 import { RefreshCw, X, LineChart, Table as TableIcon } from "lucide-react";
-import { classify, type UsageSnapshot } from "../../types/usage";
+import { classify } from "../../types/usage";
 import { useUsageHistory, useUsageProjection } from "../../hooks/useUsageSnapshot";
 import { formatRelative } from "./format";
 import { UsageChart, type Range } from "./UsageChart";
@@ -116,7 +117,7 @@ export function UsageHistoryModal({ provider, accountId, onClose }: UsageHistory
     return `${new Date().getFullYear()}`;
   }, [cycle.start, cycle.end, range]);
 
-  const summary = useMemo(() => computeSummary(rows), [rows]);
+  const summary = useMemo(() => computeUsageHistorySummary(rows), [rows]);
   const showProjection = range === "week" && currentPct != null;
 
   if (!active) return null;
@@ -156,8 +157,8 @@ export function UsageHistoryModal({ provider, accountId, onClose }: UsageHistory
             {summary.avgSession != null && (
               <Stat label={t("avg session in samples")} value={summary.avgSession} state={classify(summary.avgSession)} />
             )}
-            <Stat label={t("avg weekly in samples")} value={summary.avgWeekly} state={classify(summary.avgWeekly)} />
-            <Stat label={t("weekly cycle high-water mark")} value={currentPct} state={classify(currentPct)} />
+            <Stat label={weeklySampleAverageLabel(summary.weeklySamples)} value={summary.avgWeekly} state={classify(summary.avgWeekly)} sub={t("These readings may span weekly resets.")} />
+            <Stat label={t("Current weekly cycle high-water mark")} value={currentPct} state={classify(currentPct)} />
           </div>
 
           <UsageChart
@@ -245,29 +246,4 @@ function Stat({ label, value, state, sub }: StatProps) {
       {sub && <div className="sub">{sub}</div>}
     </div>
   );
-}
-
-function computeSummary(rows: UsageSnapshot[]) {
-  let sessionSum = 0;
-  let sessionCount = 0;
-  let weeklySum = 0;
-  let weeklyCount = 0;
-  let latestAt: number | null = null;
-  for (const row of rows) {
-    if (row.session_pct != null) {
-      sessionSum += row.session_pct;
-      sessionCount++;
-    }
-    if (row.weekly_pct != null) {
-      weeklySum += row.weekly_pct;
-      weeklyCount++;
-    }
-    latestAt = Math.max(latestAt ?? row.captured_at, row.captured_at);
-  }
-  return {
-    avgSession: sessionCount > 0 ? sessionSum / sessionCount : null,
-    avgWeekly: weeklyCount > 0 ? weeklySum / weeklyCount : null,
-    latestAt,
-    samples: rows.length,
-  };
 }
