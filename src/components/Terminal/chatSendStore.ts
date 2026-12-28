@@ -728,6 +728,12 @@ export function reconcileDeliveryStatuses(
   notifyHostSendEvidence(tabId, { kind: "reconcile_statuses", statuses, readSeq });
 }
 
+export function bindChatSendChoice(tabId: string, id: string, choiceReply: NonNullable<DeliverySend["choiceReply"]>): void {
+  const current = readChatSends(tabId);
+  if (!current.some(send => send.id === id && !send.choiceReply)) return;
+  publish(tabId, current.map(send => send.id === id && !send.choiceReply ? { ...send, choiceReply } : send));
+}
+
 export function beginChatSendRetry(
   tabId: string,
   id: string,

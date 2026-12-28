@@ -14,6 +14,7 @@ import { bindChoiceReply, projectChoiceDelivery, rememberChoiceFailures, remembe
 import type { DeliverySend } from "./chatDeliveryModel";
 import { readChatSends } from "./chatSendStore";
 import { t } from "../../i18n";
+import { choiceInputsForMessages } from "./choiceTranscriptInputs";
 
 interface ChoiceSendPath {
   messages: readonly NormalizedChatMessage[];
@@ -30,7 +31,8 @@ export function useTabChoiceHost(tabId: string, path: ChoiceSendPath): { choiceH
   const replies = useMemo(() => createValueFeed<ReadonlyMap<string, ChoiceBlockState>>(new Map()), [tabId]);
   const pathRef = useRef(path);
   pathRef.current = path;
-  const computed = useMemo(() => projectChoiceDelivery(tabId, path.messages, path.sends ?? [], path.ready), [tabId, path.messages, path.sends, path.ready]);
+  const inputs = choiceInputsForMessages(path.messages);
+  const computed = useMemo(() => projectChoiceDelivery(tabId, inputs, path.sends ?? [], path.ready), [tabId, inputs, path.sends, path.ready]);
   useLayoutEffect(() => { rememberChoiceFailures(computed.rememberedFailures); replies.set(computed.states); }, [replies, computed]);
   const choiceHost = useMemo(() => createChoiceBlockHost(replies, async (label, sourceId) => {
     const { addOptimistic, followSentMessage, observeChatSendStatus } = pathRef.current;
@@ -38,7 +40,7 @@ export function useTabChoiceHost(tabId: string, path: ChoiceSendPath): { choiceH
     const question = pathRef.current.messages.find(message => message.id === sourceId);
     let messageId: string | undefined;
     const refresh = () => {
-      const projection = projectChoiceDelivery(tabId, pathRef.current.messages, readChatSends(tabId), pathRef.current.ready);
+      const projection = projectChoiceDelivery(tabId, choiceInputsForMessages(pathRef.current.messages), readChatSends(tabId), pathRef.current.ready);
       rememberChoiceFailures(projection.rememberedFailures);
       replies.set(projection.states);
     };

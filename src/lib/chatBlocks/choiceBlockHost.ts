@@ -13,6 +13,7 @@ export interface TranscriptMessage {
   fromLabel?: string;
   segments?: NormalizedChatMessage["segments"];
   timestamp?: NormalizedChatMessage["timestamp"];
+  firstRunChoice?: boolean;
 }
 
 function incomingRequest(message: TranscriptMessage): message is TranscriptMessage & { type: "user"; inboundKind: "tab" | "report" | "mesh" } {
@@ -41,7 +42,7 @@ export function hasUnansweredFirstRunChoice(
     const message = messages[index];
     if (message.type === "user" && !message.inboundKind) break;
     if (message.type !== "assistant" || replies.has(message.id)) continue;
-    if (parseDsBlocks(message.content).some((segment) => segment.type === "block"
+    if (message.firstRunChoice ?? parseDsBlocks(message.content).some((segment) => segment.type === "block"
       && segment.block.kind === "choice" && segment.block.variant === "first-run")) return true;
   }
   return false;

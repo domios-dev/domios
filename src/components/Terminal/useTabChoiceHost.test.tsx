@@ -1,18 +1,22 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { envelopeRows, formatAttachmentMarker, type MessageSegment, type NormalizedChatMessage } from "@codeterm/chat-core";
+import { createTranscriptState, reduceTranscript, projectTranscript, envelopeRows, formatAttachmentMarker, type MessageSegment, type NormalizedChatMessage } from "@codeterm/chat-core";
 import { ChatBlockHostProvider, MessageBubble, type ChoiceBlockHost } from "@codeterm/chat-ui";
 import fixtures from "../../../tests/fixtures/message-envelope.json";
 import { useTabChoiceHost } from "./useTabChoiceHost";
 import type { ProviderAttachmentCapabilities } from "../../lib/types";
-import { __setInvokeForTest } from "../../lib/bridge";
+import { __setInvokeForTest, __setListenForTest } from "../../lib/bridge";
 import { configureDaemonFixture } from "../../test/daemonTransport.testdata";
 import { addChatSend, beginChatSendRetry, ensureChatSendTabHydrated, forgetChatSendsInMemory, observeDeliveryStatus, persistLocalChatSendDismissal, readChatSends, useChatSends, __setChatSendRepositoryForTest } from "./chatSendStore";
 import { MemoryChatSendRepository } from "./chatSendRepository.testSupport";
 import type { ChatSendStatus } from "./chatSendStatus";
 import { sendTrackedChatMessage } from "./chatSendStatus";
 import { resetChatRowUiState } from "../../../packages/chat-ui/src/chatRowUiState";
+import * as rowUi from "../../../packages/chat-ui/src/chatRowUiState";
+import * as choiceDelivery from "./choiceDeliveryState";
+import { ChoiceTranscriptInputs } from "./choiceTranscriptInputs";
+import { clearTranscriptWindows } from "./transcriptStore";
 
 const io = vi.hoisted(() => ({ store: vi.fn(), send: vi.fn(), realSend: false, optimistic: vi.fn(), follow: vi.fn(), relay: vi.fn(), transfer: vi.fn() }));
 vi.mock("./voice/audio", () => ({ storeBlob: io.store }));
@@ -43,7 +47,7 @@ beforeEach(() => {
   document.body.append(element);
   root = createRoot(element);
 });
-afterEach(async () => { await act(async () => root.unmount()); element.remove(); __setInvokeForTest(null); });
+afterEach(async () => { await act(async () => root.unmount()); element.remove(); __setInvokeForTest(null); __setListenForTest(null); clearTranscriptWindows(); });
 
 function Chat({ messages, tabId = "choice-tab", capabilities }: { messages: NormalizedChatMessage[]; tabId?: string; capabilities?: ProviderAttachmentCapabilities }) {
   const sends = useChatSends(tabId);
@@ -178,10 +182,12 @@ it.each(["assistant", "incoming", "first-run"] as const)("keeps %s choices bound
   });
   const first = question("first-question");
   const second = question("second-question");
+  const third = question("third-question");
   let later = false;
+  let newest = false;
   function SettlementChat() {
     const sends = useChatSends(tabId);
-    const questions = later ? [first, second] : [first];
+    const questions = newest ? [first, second, third] : later ? [first, second] : [first];
     const messages: NormalizedChatMessage[] = [...questions, ...sends.filter(send => !send.dismissed).map(send => ({
       id: send.id, correlationId: send.correlationId, type: "user" as const, content: send.content, timestamp: new Date(send.sentAtMs).toISOString(),
     }))];
@@ -200,8 +206,9 @@ it.each(["assistant", "incoming", "first-run"] as const)("keeps %s choices bound
     const summary = scope(id).querySelector<HTMLElement>('summary[aria-expanded="false"]');
     if (summary) await act(async () => summary.click());
   }
-  async function reload() {
+  async function reload(clearRowCache = false) {
     await act(async () => root.unmount());
+    if (clearRowCache) resetChatRowUiState();
     forgetChatSendsInMemory();
     await ensureChatSendTabHydrated(tabId);
     root = createRoot(element);
@@ -227,7 +234,7 @@ it.each(["assistant", "incoming", "first-run"] as const)("keeps %s choices bound
   expect(readChatSends(tabId)).toHaveLength(1);
   await assertFailed();
   if (variant === "first-run") expect(awaiting).toBe(true);
-  await reload();
+  await reload(true);
   await assertFailed();
   await act(async () => option("Hold").click());
   expect(requests).toHaveLength(2);
@@ -249,6 +256,9 @@ it.each(["assistant", "incoming", "first-run"] as const)("keeps %s choices bound
   expect(requests).toHaveLength(3);
   later = true;
   await act(async () => root.render(<SettlementChat />));
+  await reload(true);
+  await assertFailed();
+  expect(choice.binding.read(second.id)?.delivery).toBe("open");
   const failed = readChatSends(tabId).find(send => !send.dismissed)!;
   let retry: ReturnType<typeof beginChatSendRetry>;
   await act(async () => { retry = beginChatSendRetry(tabId, failed.id); });
@@ -270,10 +280,78 @@ it.each(["assistant", "incoming", "first-run"] as const)("keeps %s choices bound
   await act(async () => { expect(await choice.choose(second.id, "Hold")).toBe(false); });
   const uncertain = readChatSends(tabId).find(send => send.status?.state === "submit_unconfirmed")!;
   await act(async () => persistLocalChatSendDismissal(tabId, uncertain));
-  await reload();
+  newest = true;
+  await reload(true);
   expect(choice.binding.read(second.id)?.delivery).toBe("uncertain");
+  expect(choice.binding.read(third.id)?.delivery).toBe("open");
   await act(async () => { expect(await choice.choose(second.id, "Hold")).toBe(false); });
   expect(requests).toHaveLength(5);
   await act(async () => observeDeliveryStatus({ ...latest, state: "delivered", error: null, sequence: sequence++ }));
   expect(choice.binding.read(second.id)?.delivery).toBe("delivered");
+});
+
+it("keeps an unidentified uncertain inline answer closed after row-cache loss", async () => {
+  const tabId = "unidentified-choice";
+  const request: NormalizedChatMessage = { id: "unknown-source", type: "user", inboundKind: "tab", content: '<ds-choice options=\'["Accept","Hold"]\' />' };
+  addChatSend(tabId, { id: "unknown-answer", correlationId: "unknown-answer", content: "Peer:\n> question\n\nAccept", sentAtMs: 1,
+    status: { tab_id: tabId, send_id: "unknown-native", correlationId: "unknown-answer", state: "submit_unconfirmed", error: null, ledger_id: "unknown-ledger", sequence: 1, retained_from: 0 } });
+  resetChatRowUiState();
+  forgetChatSendsInMemory();
+  await ensureChatSendTabHydrated(tabId);
+  await act(async () => root.render(<Chat tabId={tabId} messages={[request]} />));
+  expect(choice.binding.read(request.id)?.delivery).toBe("uncertain");
+  await act(async () => { expect(await choice.choose(request.id, "Hold")).toBe(false); });
+  expect(io.send).not.toHaveBeenCalled();
+});
+
+it("does no historical choice work or storage reads for a streaming tail in a 1000-row chat", async () => {
+  const authority = { sourceSessionId: "long-history", sessionBindingNonce: "long-binding" };
+  const history: NormalizedChatMessage[] = Array.from({ length: 999 }, (_, index) => ({
+    id: `old-${index}`, type: index % 2 ? "assistant" : "user", content: `Opaque history ${index}`, timestamp: String(1700000000000 + index),
+  }));
+  let tail: NormalizedChatMessage = { id: "streaming-tail", type: "assistant", content: "Opaque tail", seq: 1000, timestamp: "1700000001000" };
+  let transcript = reduceTranscript(createTranscriptState(), { kind: "snapshot", authority, range: null, rows: [...history, tail] }, 2000).state;
+  let messages = projectTranscript(transcript, []).rows;
+  expect(messages).toHaveLength(1000);
+  const selector = new ChoiceTranscriptInputs();
+  const dependencies: readonly unknown[] = [];
+  selector.project(messages, transcript, dependencies);
+  const sends: ReturnType<typeof readChatSends> = [];
+  let firstRun = false;
+  function StreamingChat() {
+    const bound = useTabChoiceHost("long-choice-history", { messages, sends, addOptimistic: io.optimistic, followSentMessage: io.follow, observeChatSendStatus: observeDeliveryStatus });
+    choice = bound.choiceHost;
+    firstRun = bound.awaitingFirstRunChoice;
+    return <div>{messages[messages.length - 1].content}</div>;
+  }
+  await act(async () => root.render(<StreamingChat />));
+  const reset = vi.spyOn(ChoiceTranscriptInputs.prototype, "reset");
+  const rebuild = vi.spyOn(choiceDelivery, "projectChoiceDelivery");
+  const reads = vi.spyOn(rowUi, "readChatRowUiValue");
+  try {
+    async function append(delta: string) {
+      tail = { ...tail, seq: tail.seq! + 1, content: tail.content + delta };
+      transcript = reduceTranscript(transcript, { kind: "delta", authority, range: null, rows: [tail] }, 2000).state;
+      messages = projectTranscript(transcript, []).rows;
+      selector.project(messages, transcript, dependencies);
+      await act(async () => root.render(<StreamingChat />));
+      expect(element.textContent).toBe(tail.content);
+    }
+    await append(" one");
+    await append(" two");
+    await append(" three");
+    expect(reset).not.toHaveBeenCalled();
+    expect(rebuild).not.toHaveBeenCalled();
+    expect(reads).not.toHaveBeenCalled();
+    await append('\n<ds-choice variant="first-run" options=\'["Accept","Hold"]\' />');
+    expect(firstRun).toBe(true);
+    expect(rebuild).toHaveBeenCalledTimes(1);
+    expect(reset).not.toHaveBeenCalled();
+    transcript = reduceTranscript(transcript, { kind: "delta", authority, range: null, rows: [{ id: "typed-answer", type: "user", content: "Accept", timestamp: "1700000001001" }] }, 2000).state;
+    messages = projectTranscript(transcript, []).rows;
+    selector.project(messages, transcript, dependencies);
+    await act(async () => root.render(<StreamingChat />));
+    expect(firstRun).toBe(false);
+    expect(choice.binding.read("streaming-tail")?.reply).toBe("Accept");
+  } finally { reset.mockRestore(); rebuild.mockRestore(); reads.mockRestore(); }
 });
