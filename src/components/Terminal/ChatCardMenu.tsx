@@ -1,9 +1,9 @@
 import { useState } from "react";
-import { MessageMarkerGlyph, MessageMarkerReason, type ChatCardMenuSpec } from "@codeterm/chat-ui";
+import { mergeMessageMenu, MessageMarkerGlyph, MessageMarkerReason, type ChatCardMenuSpec } from "@codeterm/chat-ui";
 import { useTouchOptimizedUi } from "../../hooks/useTouchOptimizedUi";
 import { DropdownMenu } from "../shared/DropdownMenu";
 
-function ChatCardMenuButton({ label, items, marker }: ChatCardMenuSpec) {
+function ChatCardMenuButton({ label, items, marker, messageItems }: ChatCardMenuSpec) {
   const [open, setOpen] = useState(false);
   const touch = useTouchOptimizedUi();
   return (
@@ -15,7 +15,7 @@ function ChatCardMenuButton({ label, items, marker }: ChatCardMenuSpec) {
       maxWidth={touch ? 318 : 288}
       maxHeight={320}
       margin={12}
-      items={items.map((item) => ({
+      items={() => (messageItems ? mergeMessageMenu(messageItems(), items) : items).map((item) => ({
         label: item.label,
         "aria-label": item.ariaLabel,
         icon: item.icon,

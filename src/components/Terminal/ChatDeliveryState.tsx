@@ -161,9 +161,7 @@ function DeliveryActions({ marker, actions }: { marker: MessageMarkerState; acti
       <MessageMarkerGlyph marker={marker} />
     </button>
     <AnchoredPopover open={open} anchor={anchor} margin={12} onClose={() => setOpen(false)}>
-      <div role="dialog" aria-label="Delivery actions" className="ct-menu" onBlur={event => {
-        if (!event.currentTarget.contains(event.relatedTarget as Node | null) && event.relatedTarget !== anchor.current) setOpen(false);
-      }}>
+      <div role="dialog" aria-label="Delivery actions" className="ct-menu" onKeyDown={event => { if (event.code === "Tab") setOpen(false); }}>
         <MessageMarkerReason marker={marker} />
         {actions.map((action, index) => <button key={action.label} type="button" className="ct-menu-row"
           ref={index === 0 ? button => { button?.focus({ preventScroll: true }); } : undefined}

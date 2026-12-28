@@ -39,9 +39,9 @@ export function CommunicationRow({ name, kind, label, preview, outgoing, expande
   }, []);
   const Icon = outgoing ? ArrowUpRight : ArrowDownLeft;
   return <section role="group" className="ct-communication" data-testid={testId} data-marker-state={marker?.state} data-tool-status={toolStatus} data-communication-kind={kind ?? (outgoing ? "sent" : "received")} aria-label={label}>
-    <span className="sr-only" role="status" aria-live="polite">{marker?.label}</span>
+    <span id={`${regionId}-status`} className="sr-only" role="status" aria-live="polite">{marker?.label}</span>
     <details ref={disclosureRef} open={open} data-chat-disclosure data-chat-disclosure-managed>
-      <summary className="ct-communication__head" data-testid={headerTestId} role="button" aria-label={label} aria-expanded={open} aria-controls={regionId} aria-describedby={`${regionId}-name ${regionId}-preview`} onClick={(event) => {
+      <summary className="ct-communication__head" data-testid={headerTestId} role="button" aria-label={label} aria-expanded={open} aria-controls={regionId} aria-describedby={`${regionId}-name ${regionId}-preview ${regionId}-status`} onClick={(event) => {
         const target = event.target as Element;
         if (typeof target.closest === "function" && target.closest("button, a, input, select")) return;
         event.preventDefault();

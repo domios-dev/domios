@@ -374,7 +374,7 @@ pub fn execute_step(
                     },
                 ))?;
             }
-            if let Some((outcome, reason)) = result.decision {
+            if let Some((outcome, reason)) = &result.decision {
                 required_journal(write_journal(
                     ctx.handle,
                     &ctx.lease.job,
@@ -382,15 +382,17 @@ pub fn execute_step(
                         run_id: ctx.run_id.into(),
                         marker,
                         step_name: step.name.clone(),
-                        outcome,
+                        outcome: outcome.clone(),
                         at_ms: now(ctx.handle),
                         result_summary: None,
-                        reason,
+                        reason: reason.clone(),
                     },
                 ))?;
             }
+            sources::record_observation(ctx, &result)?;
             if result.state == JournalState::Failed
-                && result.summary.starts_with("input materialization failed:")
+                && (result.summary.starts_with("input materialization failed:")
+                    || result.reason.as_deref() == Some(sources::QUERY_FAILED))
             {
                 super::super::routes::notify_materialization_failure(
                     ctx.service,

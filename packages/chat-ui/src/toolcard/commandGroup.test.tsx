@@ -414,7 +414,7 @@ describe("mixed command batch reconciliation across mobile reconnect", () => {
     expect(beforeCard?.querySelector('[data-testid="chat-command-group-count"]')?.textContent).toBe("3");
     expect(beforeCard?.querySelector('[data-testid="chat-command-group-status"]')?.getAttribute("aria-label")).toBe("pending");
     expect(beforeCard?.querySelectorAll('[role="timer"]')).toHaveLength(2);
-    expect(beforeCard?.querySelector('[role="timer"]')?.textContent).toMatch(/^\\d+:\\d{2}$/);
+    expect(beforeCard?.querySelector('[role="timer"]')?.textContent).toMatch(/^\d+:\d{2}$/);
     expect(lines(beforeHost)).toHaveLength(3);
     expect(lines(beforeHost).map((line) => line.dataset.rowStatus)).toEqual(["success", "error", "pending"]);
     expect(lines(beforeHost).map((line) => line.querySelector('[data-testid="chat-command-tree-status"]')?.getAttribute("aria-label")))
@@ -508,7 +508,11 @@ describe("mixed command batch reconciliation across mobile reconnect", () => {
     expect(describedHost.querySelector('[data-testid="chat-command-group-toggle"] [data-testid="toolcard-outcome-facts"]')).toBeNull();
     expect(describedHost.querySelector('[data-testid="toolcard-exit-code"]')?.textContent).toBe("exit 0");
     await click(describedHost.querySelector('[data-testid="chat-command-group-toggle"]'));
-    expect(describedHost.querySelector('[data-testid="toolcard-outcome-facts"]')).toBeNull();
+    const closedOutcome = describedHost.querySelector('[data-testid="toolcard-outcome-facts"]');
+    expect(closedOutcome).not.toBeNull();
+    expect(closedOutcome!.closest('[role="note"]')).not.toBeNull();
+    expect(describedHost.querySelectorAll('[data-testid="toolcard-exit-code"]')).toHaveLength(1);
+    expect(describedHost.querySelector('[data-testid="toolcard-exit-code"]')?.textContent).toBe("exit 0");
 
     // Interrupted and unknown/unresolved batches never invent failure or hide interrupted/unknown status.
     const interruptedBatch = reduceToolEvents([

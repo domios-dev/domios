@@ -3,6 +3,60 @@ use codeterm_blueprint_types::blueprint_document;
 use codeterm_service_core::cron::clock::MockClock;
 use std::cell::Cell;
 
+#[test]
+fn source_query_failures_retry_but_command_failures_and_uncertain_resources_keep_their_contract() {
+    let (_directory, handle, lease) = fixture();
+    let input = ExecutionEnvelope::from_text("opaque");
+    let command = &lease.job.pipeline().unwrap().steps[0];
+    let failed = || {
+        Ok(probe::Output {
+            success: false,
+            exit_code: Some(7),
+            ..Default::default()
+        })
+    };
+    let result = run_with_probe(
+        &handle,
+        &lease,
+        command,
+        &input,
+        Duration::from_secs(60),
+        |_, _, _, _| failed(),
+    );
+    assert_eq!(result.reason.as_deref(), Some("command_failed"));
+    assert!(result.source.is_none());
+    for resource in ["run", "jobs", "pr_checks", "runners"] {
+        let mut step = command.clone();
+        let id = if resource == "runners" { 0 } else { 42 };
+        step.kind = serde_json::from_value(serde_json::json!({"kind":"github","probe":{"repo":"owner/repo","id":id,"resource":resource}})).unwrap();
+        let result = run_with_probe(
+            &handle,
+            &lease,
+            &step,
+            &input,
+            Duration::from_secs(60),
+            |_, _, _, _| failed(),
+        );
+        assert_eq!(result.reason.as_deref(), Some(QUERY_FAILED));
+        assert!(result.source.is_some());
+        assert!(!result.uncertain);
+        let result = run_with_probe(
+            &handle,
+            &lease,
+            &step,
+            &input,
+            Duration::from_secs(60),
+            |_, _, _, _| {
+                let mut failure = probe::process::ProbeFailure::new("probe_timeout");
+                failure.unconfirmed(probe::process::ResourceKind::Child);
+                Err(failure)
+            },
+        );
+        assert!(result.uncertain);
+        assert_ne!(result.reason.as_deref(), Some(QUERY_FAILED));
+    }
+}
+
 fn fixture() -> (tempfile::TempDir, Handle, Lease) {
     let directory = tempfile::tempdir().unwrap();
     let store = crate::store::Store::new(

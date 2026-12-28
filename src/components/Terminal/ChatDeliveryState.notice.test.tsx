@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, test } from "vitest";
+import { afterEach, test, vi } from "vitest";
 import { ChatBlockHostProvider, MessageBubble, mergeMessageMarkers } from "@codeterm/chat-ui";
-import type { ClipMessage } from "@codeterm/chat-core";
+import { DsBlockScanner, type ClipMessage } from "@codeterm/chat-core";
+import type { ChoiceBlockHost } from "@codeterm/chat-ui";
 import { ChatDeliveryState, chatDeliveryPresentation } from "./ChatDeliveryState";
 import { ChatMessageRow, type MessageRowHandlers } from "./ChatMessageRow";
 import { renderChatCardMenu } from "./ChatCardMenu";
@@ -12,7 +13,7 @@ import { ZERO_WRITE_REFUSAL_CODE } from "./chatZeroWriteRefusal";
 Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { configurable: true, value: true });
 
 let root: Root | undefined;
-afterEach(async () => { await act(async () => root?.unmount()); root = undefined; document.body.replaceChildren(); });
+afterEach(async () => { await act(async () => root?.unmount()); root = undefined; document.body.replaceChildren(); vi.restoreAllMocks(); });
 
 function mount() {
   const host = document.createElement("div");
@@ -105,7 +106,7 @@ test("standalone delivery recovery exposes its reason in the popover and returns
   assert.equal(host.querySelector("button"), null);
 });
 
-const clip: ClipMessage = { id: "own-message", role: "user", source: "Opaque message" };
+const clip: ClipMessage = { id: "own-message", role: "user", author: "You", source: "Opaque message" };
 const handlers: MessageRowHandlers = {
   clipFor: () => clip, partsFor: () => [], selectedFor: () => false, cursorFor: () => false, joinNextFor: () => false,
   select: () => {}, rowMouseDown: () => {}, toggle: () => {}, range: () => {}, endRange: () => {}, quote: () => {}, ask: () => {},
@@ -155,4 +156,42 @@ test("marker priority retains every real reason without inventing safe retry", (
   const failure = mergeMessageMarkers(view, { state: "failed", label: "choice could not be sent" })!;
   assert.equal(failure.state, "failed");
   assert.equal(failure.label, "may have arrived. answer this source. choice could not be sent");
+});
+
+const choiceText = '<ds-choice options=\'["Alpha","Beta"]\' />';
+function ChoiceRow({ text, choice, streaming = false }: { text: string; choice?: ChoiceBlockHost; streaming?: boolean }) {
+  const message = { id: "choice-source", type: "assistant" as const, content: text };
+  return <ChatBlockHostProvider value={{ renderMenu: renderChatCardMenu, choice }}>
+    <ChatMessageRow msg={message} selected={false} joinNext={false} selecting={false} cursor handlers={handlers}>
+      <MessageBubble message={message} streaming={streaming} />
+    </ChatMessageRow>
+  </ChatBlockHostProvider>;
+}
+
+test("streamed choice markers reuse incremental parsing without rescanning the answer", async () => {
+  const host = mount();
+  const state = { reply: null };
+  const choice: ChoiceBlockHost = { binding: { read: () => state, subscribe: () => () => {}, refresh() {} }, choose: async () => true };
+  const prefix = `${"Opaque prose. ".repeat(120)}\n\n`;
+  await act(async () => root!.render(<ChoiceRow text={prefix} choice={choice} streaming />));
+  const append = vi.spyOn(DsBlockScanner.prototype, "append");
+  const delta = `${choiceText}\n`;
+  await act(async () => root!.render(<ChoiceRow text={prefix + delta} choice={choice} streaming />));
+  assert.ok(append.mock.calls.length > 0);
+  assert.ok(append.mock.calls.every(([chunk]) => chunk === delta));
+  assert.match(host.querySelector(".ct-msg-dot__button")?.getAttribute("aria-label") ?? "", /Needs your answer/);
+  assert.ok(host.querySelector('[data-choice-option="Alpha"]'));
+});
+
+for (const answered of [false, true]) test(`choice marker details explain ${answered ? "an answer in chat" : "an unavailable source"}`, async () => {
+  const host = mount();
+  const state = { reply: "A different response" };
+  const choice: ChoiceBlockHost | undefined = answered ? { binding: { read: () => state, subscribe: () => () => {}, refresh() {} }, choose: async () => true } : undefined;
+  await act(async () => root!.render(<ChoiceRow text={choiceText} choice={choice} />));
+  const trigger = host.querySelector<HTMLButtonElement>(".ct-msg-dot__button")!;
+  await act(async () => trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", code: "ArrowDown", bubbles: true, cancelable: true })));
+  const menu = document.querySelector('[role="menu"]')!;
+  const reason = menu.querySelector('[role="note"]')!;
+  assert.equal(reason.textContent, answered ? "You replied in the chat instead." : "These answers can be sent only from the chat they were asked in.");
+  assert.equal(reason.closest(".sr-only"), null);
 });

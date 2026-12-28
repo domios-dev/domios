@@ -135,7 +135,7 @@ describe("chat boxes on a phone", () => {
 
 describe("chat boxes on desktop share their state and action target", () => {
   it("keeps reader access in the command marker and preserves the explicit disclosure", async () => {
-    await mount(false, <><ThoughtLine text={"A long thought.\\n".repeat(12)} /><InteractiveGroup /><InteractiveSearch /></>);
+    await mount(false, <><ThoughtLine text={"A long thought.\n".repeat(12)} /><InteractiveGroup /><InteractiveSearch /></>);
     expect(labelled("Open full screen: Thinking")).not.toBeNull();
     expect(labelled("Open full screen: Inspect the repo")).toBeNull();
     expect(labelled("Expand command group")).toBeNull();

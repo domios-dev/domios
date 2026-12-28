@@ -70,8 +70,10 @@ const cases: Array<[string, () => Promise<void>]> = [
     const host = await renderMessages([
       call("claude-failed", { toolId: "call-tool" }),
       result("claude-failed-result", { toolExitCode: 7 }),
-    ], true);
+    ]);
     if (!host.querySelector('[data-tool-status="error"]')) throw new Error("nonzero exit did not mark the command error");
+    expect(host.querySelector('.ct-tool-heading__fact')?.textContent).toBe("exit 7");
+    expect(host.querySelector('.ct-tool-heading__fact')?.getAttribute("title")).toBe("Failed, exit code 7");
     if (!host.querySelector('[data-testid="toolcard-exit-code"]')?.textContent?.includes("exit 7")) throw new Error("nonzero exit fact was not rendered");
   }],
   ["interrupted commands are static and background commands show a chip", async () => {

@@ -6,12 +6,12 @@ import { effectiveToolStatus, ToolOutcomeFacts } from "./ToolOutcomeFacts";
 import { toolOutcomeVisual } from "./toolVisualModel";
 import "./toolHeading.css";
 
-export function toolMessageMarker(event: ToolEvent, content?: ReactNode): MessageMarkerState {
+export function toolMessageMarker(event: ToolEvent, content?: ReactNode, details = true): MessageMarkerState {
   const status = effectiveToolStatus(event);
   return {
     state: status === "success" ? undefined : status === "error" ? "failed" : status === "pending" ? "waiting" : "uncertain",
     label: t(toolOutcomeVisual[status].label),
-    content: <>{t(toolOutcomeVisual[status].label)}<ToolOutcomeFacts event={event} details /><ToolFailureReason event={event} />{content ?? <ToolOutcomeFacts event={event} />}</>,
+    content: <>{t(toolOutcomeVisual[status].label)}{details && <ToolOutcomeFacts event={event} details />}<ToolFailureReason event={event} />{content ?? <ToolOutcomeFacts event={event} />}</>,
   };
 }
 
@@ -23,9 +23,10 @@ export function ToolHeadingTime({ event }: { event: ToolEvent }) {
   const running = event.status === "pending" && event.message.toolStatus === "running";
   const now = useVisibleSecondClock(running);
   const duration = event.durationMs ?? (running && event.message.toolStartedAtMs != null ? Math.max(0, now - event.message.toolStartedAtMs) : undefined);
+  const failureExit = effectiveToolStatus(event) === "error" && event.exitCode !== undefined ? event.exitCode : undefined;
   const seconds = duration == null ? null : Math.floor(duration / 1000);
-  return <span className="ct-tool-heading__fact" title={duration == null ? undefined : t("Duration {ms} milliseconds", { ms: duration })} role={running ? "timer" : undefined} aria-live="off">
-    {seconds == null ? null : `${Math.floor(seconds / 60).toString().padStart(2, "0")}:${(seconds % 60).toString().padStart(2, "0")}`}
+  return <span className="ct-tool-heading__fact" title={failureExit !== undefined ? t("Failed, exit code {code}", { code: failureExit }) : duration == null ? undefined : t("Duration {ms} milliseconds", { ms: duration })} style={failureExit !== undefined ? { color: "var(--ct-red)" } : undefined} role={running ? "timer" : undefined} aria-live="off">
+    {failureExit !== undefined ? t("exit {code}", { code: failureExit }) : seconds == null ? null : `${Math.floor(seconds / 60).toString().padStart(2, "0")}:${(seconds % 60).toString().padStart(2, "0")}`}
   </span>;
 }
 
