@@ -1,3 +1,5 @@
+import { ChatBlockHostProvider } from "../blocks/ChatBlockHost";
+import { MessageMarkerReason } from "../MessageMarker";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { Window } from "happy-dom";
@@ -18,7 +20,7 @@ export async function render(node: React.ReactElement) {
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
-  await act(async () => root.render(node));
+  await act(async () => root.render(<ChatBlockHostProvider value={{ renderMenu: ({ marker, items }) => <><MessageMarkerReason marker={marker} />{items.map(item => <button key={item.label} onClick={item.onSelect}>{item.label}</button>)}</> }}>{node}</ChatBlockHostProvider>));
   return host;
 }
 

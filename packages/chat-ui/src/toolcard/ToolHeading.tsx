@@ -1,0 +1,34 @@
+import { t, type ToolEvent } from "@codeterm/chat-core";
+import type { ReactNode } from "react";
+import type { MessageMarkerState } from "../MessageMarker";
+import { useVisibleSecondClock } from "../visibleClock";
+import { effectiveToolStatus, ToolOutcomeFacts } from "./ToolOutcomeFacts";
+import { toolOutcomeVisual } from "./toolVisualModel";
+import "./toolHeading.css";
+
+export function toolMessageMarker(event: ToolEvent, content?: ReactNode): MessageMarkerState {
+  const status = effectiveToolStatus(event);
+  return {
+    state: status === "success" ? undefined : status === "error" ? "failed" : status === "pending" ? "waiting" : "uncertain",
+    label: t(toolOutcomeVisual[status].label),
+    content: <>{t(toolOutcomeVisual[status].label)}<ToolOutcomeFacts event={event} details /><ToolFailureReason event={event} />{content ?? <ToolOutcomeFacts event={event} />}</>,
+  };
+}
+
+export function ToolFailureReason({ event }: { event: ToolEvent }) {
+  return effectiveToolStatus(event) === "error" && event.result ? <pre className="whitespace-pre-wrap break-words text-xs">{event.result.slice(0, 500)}</pre> : null;
+}
+
+export function ToolHeadingTime({ event }: { event: ToolEvent }) {
+  const running = event.status === "pending" && event.message.toolStatus === "running";
+  const now = useVisibleSecondClock(running);
+  const duration = event.durationMs ?? (running && event.message.toolStartedAtMs != null ? Math.max(0, now - event.message.toolStartedAtMs) : undefined);
+  const seconds = duration == null ? null : Math.floor(duration / 1000);
+  return <span className="ct-tool-heading__fact" title={duration == null ? undefined : t("Duration {ms} milliseconds", { ms: duration })} role={running ? "timer" : undefined} aria-live="off">
+    {seconds == null ? null : `${Math.floor(seconds / 60).toString().padStart(2, "0")}:${(seconds % 60).toString().padStart(2, "0")}`}
+  </span>;
+}
+
+export function ToolHeadingCount({ children, label }: { children?: ReactNode; label?: string }) {
+  return <span className="ct-tool-heading__count" title={label} aria-label={label}>{children}</span>;
+}

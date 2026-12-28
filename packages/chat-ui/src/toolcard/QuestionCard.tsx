@@ -34,8 +34,8 @@ export function QuestionCard({ event, questions, expanded, onToggle }: {
   const hasLiveQuestion = host.activeQuestionIds?.has(event.toolId ?? event.id) === true;
   return <ToolCardFrame event={event} waiting={pending}
     visualOverride={{ glyph: CircleQuestionMark, color: "var(--ct-yellow)", label: t("Question") }}
-    statusSlot={pending ? <span role="status" className="shrink-0 whitespace-nowrap text-[11px]" style={{ color: "var(--ct-muted-fg)" }}>{t("awaiting answer")}</span> : undefined}
-    title={pending ? t("Question for you") : t("Question")} summary={pending && (expanded || hasLiveQuestion) ? "" : summary}
+    marker={pending && (host.activeQuestionIds === undefined || hasLiveQuestion) ? { state: "question", label: t("Needs your answer") } : undefined}
+    title={t("Question")} summary={summary}
     showHeaderFacts={false} expanded={expanded} expandable={questions.length > 0} onToggle={onToggle}>
     <dl data-testid="toolcard-question" className="m-0 flex flex-col gap-2 text-xs" style={{ color: "var(--ct-fg)" }}>
       {questions.map((item, index) => <div key={item.question}>

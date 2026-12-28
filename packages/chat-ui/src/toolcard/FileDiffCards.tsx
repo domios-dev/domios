@@ -2,7 +2,7 @@ import { ExpandableReader } from "../ExpandableReader";
 import { isLiveToolEvent, LiveLine } from "./LivePreview";
 import { t, type FileDiff, type FileDiffHunk, type ToolEvent } from "@codeterm/chat-core";
 import { Copy, FileDiff as FileDiffIcon, FileText, SquareTerminal } from "lucide-react";
-import { CardChevron } from "../CompactCard";
+import { ToolHeadingCount, toolMessageMarker } from "./ToolHeading";
 import { RowMenuIsolate } from "../messageMenu";
 import { useId, useMemo, type CSSProperties, type ReactNode } from "react";
 import { usePersistedRowUiState } from "../chatRowUiState";
@@ -15,11 +15,9 @@ import { knownLanguageFromPath } from "../codeLanguage";
 import { DIFF_HIGHLIGHT_MAX_LINES } from "../MarkdownBody";
 import { SYNTAX_HIGHLIGHT_ROOT_CLASS, themeAwarePrismStyle } from "../syntaxTheme";
 import { toolKindVisual } from "./toolKindVisual";
-import { toolOutcomeVisual } from "./toolVisualModel";
 import { rawToolPayload } from "./toolParsing";
+import { statusName } from "./ToolActivityStream";
 import { effectiveToolStatus, ToolOutcomeFacts } from "./ToolOutcomeFacts";
-import { ToolCallProgress } from "./ToolCallProgress";
-import { StatusGlyph } from "./ToolActivityStream";
 
 type LineTone = "add" | "del" | "context";
 
@@ -199,7 +197,6 @@ function FileEditCard({ event, diff, initiallyExpanded, renderHunkActions, rawCo
   const cardLabel = heading;
   const language = knownLanguageFromPath(diff.movePath ?? diff.path);
   const status = effectiveToolStatus(event);
-  const outcome = toolOutcomeVisual[status];
   const path = diff.movePath ?? diff.path;
   const menu: ChatCardMenuItem[] = [
     { label: t("Copy path"), icon: <Copy size={14} aria-hidden />, onSelect: () => copyPlainText(path) },
@@ -211,38 +208,33 @@ function FileEditCard({ event, diff, initiallyExpanded, renderHunkActions, rawCo
   }
   if (raw.item) menu.push(raw.item);
   return (
-    <ExpandableReader label={heading} openerPlacement="header" ownsMenu>{(fullscreen, opener, _openReader, readerItems) => (
+    <ExpandableReader label={heading} openerPlacement="header" ownsMenu>{(fullscreen, _opener, _openReader, readerItems) => (
     <section
       data-testid="file-diff-card"
       data-tool-status={status}
       data-expanded={expanded}
       data-live={isLiveToolEvent(event) || undefined}
       aria-label={cardLabel}
-      className="ct-card ct-command-inline min-w-0 overflow-hidden rounded-md"
+      className="ct-card ct-tool-heading-card ct-command-inline min-w-0 overflow-hidden rounded-md"
     >
-      <div className="ct-command-inline__head flex w-full min-w-0 items-center gap-2 text-[12px]">
-      <button
-        type="button"
-        data-testid="file-diff-toggle"
-        aria-expanded={expanded}
-        aria-controls={regionId}
-        aria-label={expanded ? t("Hide diff for {heading}", { heading }) : t("Show diff for {heading}", { heading })}
-        onClick={() => setExpanded(!expanded)}
-        className="flex min-w-0 flex-1 items-center gap-2 text-left font-mono focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ct-accent)]"
-      >
-        <span data-testid="file-diff-status" role="status" aria-label={t(outcome.label)} className="flex size-4 shrink-0 items-center justify-center">{status === "success" ? <Glyph aria-hidden size={16} style={{ color: visual.color }} /> : <StatusGlyph status={status} />}</span>
-        <span data-testid="file-diff-label" className="sr-only">{t(visual.label)}</span>
-        <span data-testid="file-diff-header" className="flex min-w-0 flex-1 items-baseline gap-2">
-          <FloatingTooltip content={name} focusable={false} className="min-w-0 truncate" tooltipStyle={{ maxWidth: "min(28rem, calc(100vw - 24px))" }}>
-            <span className="truncate" style={{ color: "var(--ct-fg)" }}>{diff.kind !== "add" && <span style={{ color: "var(--ct-muted-fg)" }}>{t("Edited")} </span>}{diff.kind === "add" && <span style={{ color: "var(--ct-muted-fg)" }}>{t("Created")} </span>}<FilePathLabel path={diff.path} />{diff.movePath && <> → <FilePathLabel path={diff.movePath} /></>}</span>
-          </FloatingTooltip>{" "}<span className="flex-1" /><span className="shrink-0" style={{ color: "var(--ct-green)" }}>+{diff.additions}</span>
-          {diff.kind !== "add" && <><span> </span><span className="shrink-0" style={{ color: "var(--ct-red)" }}>−{diff.deletions}</span></>}
-          {!expanded && !fullscreen && <LiveLine event={{ ...event, edits: undefined, fileDiffs: [diff] }} />}
-        </span>
-      </button>
-      {isLiveToolEvent(event) && <ToolCallProgress message={event.message} />}
-      {opener}<ChatCardMenu joinRow label={t("Actions for {name}", { name })} items={[...readerItems, ...menu]} />
-      <CardChevron expanded={expanded} label={expanded ? t("Collapse diff for {name}", { name }) : t("Expand diff for {name}", { name })} onToggle={() => setExpanded(!expanded)} />
+      <span className="sr-only" data-testid="file-diff-status" role="status" aria-label={statusName(status)}>{statusName(status)}</span>
+      <div className="ct-command-inline__head ct-tool-heading">
+        <button type="button" className="ct-tool-heading__subject" data-testid="file-diff-toggle"
+          aria-expanded={expanded} aria-controls={regionId}
+          aria-label={expanded ? t("Hide diff for {heading}", { heading }) : t("Show diff for {heading}", { heading })}
+          onClick={() => setExpanded(!expanded)}>
+          <Glyph aria-hidden size={16} style={{ color: visual.color }} />
+          <span data-testid="file-diff-header" className="ct-tool-heading__name font-mono">
+            <FloatingTooltip content={name} focusable={false} className="min-w-0 truncate" tooltipStyle={{ maxWidth: "min(28rem, calc(100vw - 24px))" }}>
+              <span><FilePathLabel path={diff.path} />{diff.movePath && <> → <FilePathLabel path={diff.movePath} /></>}</span>
+            </FloatingTooltip>
+          </span>
+        </button>
+        <span className="ct-tool-heading__fact"><span style={{ color: "var(--ct-green)" }}>+{diff.additions}</span> <span style={{ color: "var(--ct-red)" }}>−{diff.deletions}</span></span>
+        <ToolHeadingCount />
+        <span className="ct-tool-heading__menu"><ChatCardMenu joinRow fallback label={t("Actions for {name}", { name })}
+          marker={toolMessageMarker(event, <><div>{heading}</div>{!expanded && !fullscreen && <LiveLine event={{ ...event, edits: undefined, fileDiffs: [diff] }} />}</>)}
+          items={[...readerItems, ...menu]} /></span>
       </div>
       <div id={regionId} role="region" aria-label={t("Diff for {name}", { name })} hidden={!expanded && !fullscreen} className="overflow-x-auto pb-1.5">
         {(expanded || fullscreen) && <ToolOutcomeFacts event={event} details />}
