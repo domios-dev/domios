@@ -15,6 +15,7 @@ import { FIRST_RUN_GA_TAB_MARKER } from "../AgentPicker/constants";
 import { clearTranscriptWindows } from "./transcriptStore";
 import { MemoryChatSendRepository } from "./chatSendRepository.testSupport";
 import { __setChatSendRepositoryForTest, readChatSends } from "./chatSendStore";
+import { openChatStatus } from "./chatStatus.testSupport";
 
 const lifecycle = vi.hoisted(() => ({ current: null as UsePtyConnectionOptions | null, readinessFailed: false }));
 vi.mock("../../hooks/useAgentProviders", () => ({ useAgentProviders: () => ({ providers: [], loading: false, error: null }) }));
@@ -128,10 +129,11 @@ it.each([true, false])("removes the visible restore loader immediately on host l
     await fixture.patch({ frozen, pty_id: "own-pty", boot_stage: "spawn_failed", agent_booting: false,
       boot_failure_reason: "SessionBindingNotObserved: launch readiness deadline elapsed" });
     expect(fixture.host.querySelectorAll('[role="progressbar"]')).toHaveLength(0);
-    expect(fixture.host.querySelectorAll('[role="alert"]')).toHaveLength(1);
+    const status = await openChatStatus(fixture.host);
+    expect(status.querySelectorAll('[role="alert"]')).toHaveLength(1);
     expect(fixture.host.textContent).not.toMatch(/taking longer|still pending|Starting terminal/i);
-    expect(fixture.host.querySelector('button[aria-label="Open terminal"]')).not.toBeNull();
-    expect(fixture.host.querySelector('button[aria-label="Restart the agent"]')).not.toBeNull();
+    expect(status.querySelector('button[aria-label="Open terminal"]')).not.toBeNull();
+    expect(status.querySelector('button[aria-label="Restart the agent"]')).not.toBeNull();
   } finally { await fixture.dispose(); }
 });
 
@@ -184,7 +186,7 @@ it("keeps one held bubble and offers Restart after the provider returns to its s
       agent_type: null, agent_session_id: null, session_binding_nonce: "shell-nonce",
       exited_chat_recipient: { provider_id: "body-ready-fixture", nonce: "own-nonce", session_id: "own-session" },
       prior_session_binding_nonces: [{ nonce: "own-nonce", session_id: "own-session" }] });
-    const exited = fixture.host.querySelector('[data-testid="chat-agent-exited"]')!;
+    const exited = (await openChatStatus(fixture.host)).querySelector('[data-testid="chat-agent-exited"]')!;
     expect(exited).not.toBeNull();
     expect(fixture.host.querySelector('[role="progressbar"]')).toBeNull();
     const editor = enabledComposer(fixture.host)!;

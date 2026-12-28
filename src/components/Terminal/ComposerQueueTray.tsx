@@ -102,6 +102,7 @@ export function ComposerQueueTray({ tabId, items, editable, inline = false, targ
   const body = (
       <div ref={panel} tabIndex={-1} id={dialogId} role={hosted ? "group" : "dialog"} aria-label={t("Queued messages")}
         className="ct-menu max-h-[min(55dvh,22rem)] overflow-y-auto p-2">
+        {hosted && <span role="status">{queueLabel}</span>}
         <ul className="m-0 grid list-none gap-1 p-0">
           {items.map((item, index) => <li key={item.sendId} className="ct-queue-tray-item">
             <span className="ct-queue-tray-number" aria-hidden="true">{index + 1}</span>

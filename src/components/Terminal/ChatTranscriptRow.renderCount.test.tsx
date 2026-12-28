@@ -571,6 +571,9 @@ async function heldNotice(reason: string) {
   try {
     await act(async () => root.render(render(true)));
     expect(host.textContent?.split(notice)).toHaveLength(2);
+    const fold = Array.from(host.querySelectorAll("button")).find(button => button.getAttribute("aria-label") === "Fold 1 queued");
+    expect(fold).toBeDefined();
+    await act(async () => fold!.click());
     const expand = Array.from(host.querySelectorAll("button")).find(button => button.getAttribute("aria-label") === "1 more queued");
     expect(expand).toBeDefined();
     await act(async () => expand!.click());

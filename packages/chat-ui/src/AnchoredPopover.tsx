@@ -1,10 +1,17 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import type { FloatingPlacement } from "./floatingPosition";
 import { useAnchoredPopoverPosition, type PopoverAnchor } from "./useAnchoredPopoverPosition";
 import { dismissOnEscape } from "./useEscapeDismissal";
 import { useChatBlockActivity } from "./blocks/liveBinding";
 import { useFullscreenViewer } from "./FullscreenOverlay";
+
+const PopoverVisibilityContext = createContext(true);
+
+export function AnchoredPopoverVisibility({ visible, children }: { visible: boolean; children: ReactNode }) {
+  const parentVisible = useContext(PopoverVisibilityContext);
+  return <PopoverVisibilityContext.Provider value={parentVisible && visible}>{children}</PopoverVisibilityContext.Provider>;
+}
 
 export interface AnchoredPopoverProps {
   open: boolean;
@@ -71,7 +78,8 @@ export function AnchoredPopover({
   inline = false,
 }: AnchoredPopoverProps) {
   const active = useChatBlockActivity();
-  open = open && active;
+  const visible = useContext(PopoverVisibilityContext);
+  open = open && active && visible;
   const viewer = useFullscreenViewer();
   const ownRef = useRef<HTMLDivElement>(null);
   const contentRef = floatingRef ?? ownRef;

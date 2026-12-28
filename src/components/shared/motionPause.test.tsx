@@ -184,7 +184,7 @@ describe("motion pauses off-screen, covered, and minimized without freezing on b
     act(() => { root.unmount(); });
   });
 
-  it("shares the viewport observer with MotionSpinner and ChatLiveTail shimmer, and removes streaming dots from ThoughtLine", () => {
+  it("shares the viewport observer for motion while the live tail and thought caption stay still", () => {
     const host = document.createElement("div");
     document.body.append(host);
     const root: Root = createRoot(host);
@@ -212,7 +212,7 @@ describe("motion pauses off-screen, covered, and minimized without freezing on b
     });
 
     expect(observers).toHaveLength(1);
-    expect(observers[0].observed.size).toBe(3);
+    expect(observers[0].observed.size).toBe(2);
 
     const spinner = host.querySelector<HTMLElement>('[data-testid="shared-spinner"]')!;
     const thoughtLabel = host.querySelector<HTMLElement>(".ct-thought-label")!;
@@ -221,19 +221,19 @@ describe("motion pauses off-screen, covered, and minimized without freezing on b
     expect(spinner.dataset.motion).toBeUndefined();
     expect(thoughtLabel.textContent).toBe("Thoughts");
     expect(host.querySelector(".ct-thought-caption .activity-dots")).toBeNull();
-    expect(shimmerText.dataset.shimmer).toBe("active");
+    expect(shimmerText.dataset.shimmer).toBeUndefined();
+    expect(observers[0].observed.has(shimmerText)).toBe(false);
 
     act(() => {
       observers[0].callback(
         [
           { target: spinner, isIntersecting: false },
-          { target: shimmerText, isIntersecting: false },
         ] as unknown as IntersectionObserverEntry[],
         observers[0] as unknown as IntersectionObserver,
       );
     });
     expect(spinner.dataset.motion).toBe("paused");
-    expect(shimmerText.dataset.shimmer).toBe("paused");
+    expect(shimmerText.dataset.shimmer).toBeUndefined();
 
     act(() => { root.unmount(); });
     expect(observers[0].disconnected).toBe(true);
