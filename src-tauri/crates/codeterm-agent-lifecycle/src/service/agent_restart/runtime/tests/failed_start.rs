@@ -50,6 +50,109 @@ fn fresh_and_assert_loaded(fixture: &RuntimeFixture) {
 }
 
 #[test]
+fn exited_unbound_structured_start_fresh_restarts_without_force_but_not_while_live_or_launching() {
+    let mut fixture = RuntimeFixture::prepared(SOURCE, true);
+    clear_thread(&fixture);
+    drop(fixture._process_ports.take());
+    let failed = agent_runtime::process::test_ports::register(&fixture.tab, || {
+        agent_runtime::process::test_ports::exited(42)
+    });
+    assert!(agent_runtime::transport::launch(
+        &fixture.service,
+        PROVIDER,
+        &fixture.tab,
+        json!({"systemPrompt":PROMPT,"model":"supplied-model"})
+    )
+    .is_err());
+    let tab = fixture
+        .service
+        .mux
+        .read()
+        .get_tab(&fixture.tab)
+        .unwrap()
+        .clone();
+    assert_eq!(
+        tab.boot_stage,
+        Some(codeterm_types::pty::BootStage::SpawnFailed)
+    );
+    assert!(!tab.agent_booting);
+    assert!(tab.agent_session_id.as_deref().is_none_or(str::is_empty));
+    assert_eq!(
+        tab.agent_runtime_state.as_ref().unwrap()["state"],
+        "degraded"
+    );
+    assert_eq!(
+        tab.agent_runtime_state.as_ref().unwrap()["failureCode"],
+        "process_unavailable"
+    );
+    assert_eq!(
+        crate::agent::live_state::observe_tab_liveness(&fixture.service, &fixture.tab),
+        codeterm_types::pty::AgentLiveness::Live
+    );
+    let snap = TabRestartSnapshot {
+        tab_id: tab.id.clone(),
+        pty_id: String::new(),
+        provider: PROVIDER.into(),
+        target_provider: None,
+        session_id: tab.agent_session_id.clone(),
+        cwd: tab.cwd.clone(),
+        auto_approve: false,
+        role: None,
+        role_profile: None,
+        handoff_history: None,
+    };
+    fixture
+        .service
+        .require_fresh_restart_allowed(&snap, false)
+        .unwrap();
+    {
+        let mut mux = fixture.service.mux.write();
+        let tab = mux.get_tab_mut(&fixture.tab).unwrap();
+        tab.agent_booting = true;
+        tab.boot_stage = Some(codeterm_types::pty::BootStage::AgentLaunching);
+    }
+    assert!(fixture
+        .service
+        .require_fresh_restart_allowed(&snap, false)
+        .is_err());
+    {
+        let mut mux = fixture.service.mux.write();
+        let tab = mux.get_tab_mut(&fixture.tab).unwrap();
+        tab.agent_booting = false;
+        tab.boot_stage = Some(codeterm_types::pty::BootStage::SpawnFailed);
+    }
+    let session = agent_runtime::engine::for_tab(&fixture.tab).unwrap();
+    let (process, peer) =
+        crate::async_runtime::block_on(async { agent_runtime::process::test_ports::connected() });
+    let process = Arc::new(process);
+    *session.process.lock() = Some(process.clone());
+    assert!(fixture
+        .service
+        .require_fresh_restart_allowed(&snap, false)
+        .is_err());
+    crate::async_runtime::block_on(process.finish()).unwrap();
+    drop(peer);
+    drop(failed);
+    let (changed, events) = tokio::sync::watch::channel(0);
+    fixture.request_events = events;
+    fixture._process_ports = Some(register_duplex_process(
+        &fixture.tab,
+        fixture.requests.clone(),
+        changed,
+        fixture.exits.clone(),
+    ));
+    fresh_and_assert_loaded(&fixture);
+    assert_eq!(
+        fixture
+            .requests()
+            .iter()
+            .filter(|request| request["method"] == "openThread")
+            .count(),
+        1
+    );
+}
+
+#[test]
 fn refused_unbound_start_fresh_restarts_without_force_into_a_loaded_runtime() {
     for retain_adapter in [true, false] {
         let source = SOURCE.replace("module.exports = {", "let refusedStart=false; module.exports = {")
