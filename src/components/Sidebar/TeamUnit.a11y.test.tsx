@@ -116,7 +116,7 @@ async function main() {
     const stage = host.querySelector<HTMLButtonElement>('[data-status="todo"]');
     assert(stage, "the first named stage remains a native keyboard target");
     await act(async () => stage.click());
-    assert(opened.length === 4 && opened[3] === FIXTURE_PLAN.id, "stage activation preserves the Team plan navigation");
+    assert(opened.join("|") === Array(4).fill(FIXTURE_PLAN.id).join("|"), "stage activation preserves the Team plan navigation");
     await act(async () => root.unmount());
     host.remove();
   }
