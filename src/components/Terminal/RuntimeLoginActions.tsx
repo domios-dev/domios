@@ -257,8 +257,8 @@ function RuntimeLoginContext({ tabId, state: incoming, isActive = true, onCheck,
   const rawFailure = error ?? login?.error ?? (state.state==="degraded" ? state.reason ?? undefined : undefined);
   const failure = rawFailure ? runtimeLoginErrorMessage(rawFailure) : undefined;
   const title = customTitle ?? t("Sign in to {provider}", { provider: displayProvider });
-  // i18n-ignore: helper task metadata is sent to the daemon and agent in English.
   const askGeneral = () => helper.launch(() => spawnAiHelper({
+    // i18n-ignore: helper task metadata is sent to the daemon and agent in English.
     title: "SignIn", description: "Sign in to " + provider,
     task: withAiHelperContext("Help me sign in to " + provider + " for a Domios agent tab that is waiting for it. Check what it needs, guide me through it here, then confirm the tab can start. Reply in my language."),
   }));
@@ -271,6 +271,7 @@ function RuntimeLoginContext({ tabId, state: incoming, isActive = true, onCheck,
     : !declared && methods.includes("browser") ? { method: "browser" as const }
     : !declared && methods.includes("device") ? { method: "device" as const } : null;
   const restart = () => {
+    setReplacement(null);
     setCode("");
     if (!start && !login) {
       if (methods.includes("apiKey") || state.authentication?.methods.some(entry => entry.available && entry.input === "apiKey")) setKeyEntry(true);
@@ -280,7 +281,7 @@ function RuntimeLoginContext({ tabId, state: incoming, isActive = true, onCheck,
     void operate({ ...start, action: "replace", ownerConfirmed: true, method: login?.method ?? start?.method ?? "browser",
       ...(login?.choice ? { methodId: login.choice } : {}) });
   };
-  const cancel = () => { if (onCancel) onCancel(); else void operate({ action: "cancel" }); };
+  const cancel = () => { setReplacement(null); if (onCancel) onCancel(); else void operate({ action: "cancel" }); };
   const failed = expired || login?.status === "failed" || (!pending && Boolean(error));
   const checking = activeCodeStatus === "submitted" || activeCodeStatus === "accepted" || activeCodeStatus === "completed";
   const codeAvailable = Boolean(checked && pending && (login.codeInput || state.loginCodeInput));
@@ -419,14 +420,14 @@ function RuntimeLoginContext({ tabId, state: incoming, isActive = true, onCheck,
       }}>{t("Cancel")}</button> : <span aria-hidden="true" />}
     </>}
     alternatives={alternatives}
-    question={pending && replacement ? <div role="group" aria-label={t("Replace the open sign-in?")}>
-      <p>{t("Replace the open sign-in?")}</p>
-      <button type="button" className="ct-runtime-sign-in__primary" disabled={busy} onClick={() => {
+    question={pending && replacement ? {
+      description: t("Replace the open sign-in?"),
+      primary: <button type="button" className="ct-runtime-sign-in__primary" disabled={busy} onClick={() => {
         const methodId = replacement; setReplacement(null);
         void operate({ action: "replace", methodId, ownerConfirmed: true });
-      }}>{t("Replace sign-in")}</button>
-      <button type="button" onClick={() => setReplacement(null)}>{t("Keep current sign-in")}</button>
-    </div> : null} />;
+      }}>{t("Replace sign-in")}</button>,
+      secondary: <button type="button" onClick={() => setReplacement(null)}>{t("Keep current sign-in")}</button>,
+    } : undefined} />;
   return variant === "dock"
     ? <RecoveryNotice needsAttention cause="auth" severity="yellow" title={title} presentation="card" body={card} />
     : card;
