@@ -21,6 +21,7 @@ import { getPersistedChatScrollState } from "./chatViewport";
 import { readTranscriptWindow, transcriptWindowKey } from "./transcriptStore";
 import type { ChatStartResult } from "./chatSessionAuthority";
 import { reconnectTabSession } from "./tabSessionActions";
+import { openChatStatus } from "./chatStatus.testSupport";
 
 vi.mock("../../hooks/useAgentProviders", () => ({ useAgentProviders: () => ({ providers: [], loading: false, error: null }) }));
 vi.mock("./TerminalTab", async () => {
@@ -68,7 +69,7 @@ it("shows sign-in inside General while the bound runtime is signed out and clear
       </MultiplexerActionsContext.Provider>
     </MuxStateStoreContext.Provider>));
     const chat = host.querySelector('[role="region"][aria-label="Tab chat: Main"]')!;
-    const signInCard = () => chat.querySelector('[data-agent-id="chat-recovery"] [data-testid="chat-sign-in"]');
+    const signInCard = () => chat.querySelector('[data-testid="chat-sign-in"]');
     expect([...signInCard()!.querySelectorAll("button")].some(button => button.textContent === "Sign in")).toBe(true);
     await act(async () => publish({ payload: {
       tab_id: tab.id, session_binding_nonce: "general-binding",
@@ -88,7 +89,7 @@ it("shows sign-in inside General while the bound runtime is signed out and clear
   }
 });
 
-it("places recovery after the cached transcript with the diagnostic behind Details", async () => {
+it("keeps recovery outside the cached transcript with the diagnostic behind Details", async () => {
   const reason = "opaque: Interrupt completion deadline exceeded; runtime recovery required";
   const loaded: Tab = {
     id: "docked-notice", title: "Fixture", tab_type: "Terminal", cwd: null, pty_id: null, agent_type: "fixture",
@@ -139,7 +140,7 @@ it("places recovery after the cached transcript with the diagnostic behind Detai
     await act(async () => store.notify());
     await render();
     const log = host.querySelector('[role="log"]')!;
-    const notice = host.querySelector('[data-agent-id="chat-recovery"] [data-testid="runtime-chat-notice"]')!;
+    const notice = (await openChatStatus(host)).querySelector('[data-testid="runtime-chat-notice"]')!;
     expect(notice.getAttribute("aria-label")).toBe("The agent runtime stopped responding");
     expect(log.textContent).not.toContain(reason);
     const detailsIcon = notice.querySelector<HTMLElement>('[data-testid="recovery-status-icon"]')?.parentElement;
@@ -150,7 +151,8 @@ it("places recovery after the cached transcript with the diagnostic behind Detai
     expect(document.querySelector('[role="tooltip"]')?.textContent).toContain(reason);
     await act(async () => detailsIcon!.blur());
     const message = log.querySelector('[data-testid="chat-message"]')!;
-    expect(message.compareDocumentPosition(notice) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(log.contains(message)).toBe(true);
+    expect(log.contains(notice)).toBe(false);
     expect(host.querySelector('[data-testid="session-status-row"] [role="status"]')).toBeNull();
   } finally {
     await act(async () => root.unmount()); host.remove();
@@ -198,8 +200,8 @@ it.each([
     expect(log!.closest("[inert]")).toBeNull();
     expect(host.querySelectorAll('[data-testid="chat-message"]').length).toBe(messages.length);
     expect(host.querySelector('textarea[aria-label="Message composer"]')).not.toBeNull();
-    const notice = host.querySelector('[data-agent-id="chat-recovery"] [data-testid="runtime-chat-notice"]')!;
-    const restart = Array.from(host.querySelectorAll('button[aria-label="Restart the agent"]')) as HTMLButtonElement[];
+    const notice = (await openChatStatus(host)).querySelector('[data-testid="runtime-chat-notice"]')!;
+    const restart = Array.from((await openChatStatus(host)).querySelectorAll('button[aria-label="Restart the agent"]')) as HTMLButtonElement[];
     expect(restart.length).toBe(1);
     expect(notice.contains(restart[0])).toBe(true);
     await act(async () => restart[0].click());
@@ -247,12 +249,12 @@ it.each(["agent_launching", "spawn_failed"] as const)("keeps saved chat visible 
     expect(conversation?.textContent).toContain("opaque saved turn");
     for (const row of saved) expect(conversation?.textContent).toContain(row.content);
     expect(conversation?.closest("[inert]")).toBeNull();
-    const start=host.querySelector<HTMLButtonElement>('[data-agent-id="chat-recovery"] button[aria-label="Start new session"]');
+    const start=(await openChatStatus(host)).querySelector<HTMLButtonElement>('button[aria-label="Start new session"]');
     expect(start).not.toBeNull();
     expect(host.querySelector('[role="progressbar"]')).toBeNull();
-    const iconTrigger = host.querySelector<HTMLElement>('[data-agent-id="chat-recovery"] [data-testid="recovery-status-icon"]')?.parentElement;
+    const iconTrigger = (await openChatStatus(host)).querySelector<HTMLElement>('[data-testid="recovery-status-icon"]')?.parentElement;
     expect(iconTrigger).toBeTruthy();
-    expect(host.querySelector('[data-agent-id="chat-recovery"] pre')).toBeNull();
+    expect((await openChatStatus(host)).querySelector('pre')).toBeNull();
     await act(async () => iconTrigger!.focus());
     expect(document.querySelector('[role="tooltip"]')?.textContent).toContain("opaque provider detail");
     await act(async () => iconTrigger!.blur());
@@ -297,16 +299,17 @@ it("a conversation the harness lost is one notice whose one action starts a new 
       </MultiplexerActionsContext.Provider>
     </MuxStateStoreContext.Provider>));
     await act(async () => {});
-    expect(host.querySelector('[aria-label="Chat connection failed"]')).toBeNull();
-    expect(host.querySelector('[aria-label="Runtime needs recovery"]')).toBeNull();
-    expect(host.querySelector('button[aria-label="Restart the agent"]')).toBeNull();
-    expect(host.querySelector('[data-testid="chat-retry"]')).toBeNull();
+    const status = await openChatStatus(host);
+    expect(status.querySelector('[aria-label="Chat connection failed"]')).toBeNull();
+    expect(status.querySelector('[aria-label="Runtime needs recovery"]')).toBeNull();
+    expect(status.querySelector('button[aria-label="Restart the agent"]')).toBeNull();
+    expect(status.querySelector('[data-testid="chat-retry"]')).toBeNull();
     expect(host.textContent?.split("The agent no longer has this conversation, so it can't continue").length).toBe(2);
-    const start=host.querySelectorAll<HTMLButtonElement>('button[aria-label="Start new session"]');
+    const start=(await openChatStatus(host)).querySelectorAll<HTMLButtonElement>('button[aria-label="Start new session"]');
     expect(start).toHaveLength(1);
-    expect(host.querySelector('[data-agent-id="chat-recovery"] pre')).toBeNull();
-    expect(host.querySelector('button[aria-label="Previous problem"]')).toBeNull();
-    expect(host.querySelector('button[aria-label="Next problem"]')).toBeNull();
+    expect((await openChatStatus(host)).querySelector('pre')).toBeNull();
+    expect(status.querySelector('button[aria-label="Previous problem"]')).toBeNull();
+    expect(status.querySelector('button[aria-label="Next problem"]')).toBeNull();
     expect(host.querySelector('[data-testid="agent-state"]')?.textContent).not.toContain("Session unavailable");
     await act(async()=>start[0].click());
     expect(requests.filter(request=>request.command==="restart_agent_tab")).toEqual([
@@ -510,7 +513,7 @@ it("keeps the composer draft and attachment through runtime status changes", asy
     const attachment = host.querySelector('[data-testid="composer-capsule-mirror"]')?.textContent;
     expect(attachment).toContain("preserved.md");
     await emit({ state: "degraded", epoch: 1, reason: "fixture runtime fault" });
-    expect(host.querySelector('[data-agent-id="chat-recovery"] [data-testid="runtime-chat-notice"]')).not.toBeNull();
+    expect((await openChatStatus(host)).querySelector('[data-testid="runtime-chat-notice"]')).not.toBeNull();
     expect(host.querySelector<HTMLTextAreaElement>("textarea")?.value).toBe(draft);
     for (const runtimeState of ["loading", "unloaded"] as const) {
       await emit({ state: runtimeState, epoch: 2, reason: runtimeState === "unloaded" ? "pipe ended" : undefined });
@@ -695,7 +698,7 @@ it("offers Resume and a new session in the bottom dock when a sleeping tab would
       </MuxStateStoreContext.Provider>,
     ));
     expect(host.querySelector('[data-testid="tab-top-bar"] [role="status"]')).toBeNull();
-    const dock = host.querySelector('[data-agent-id="chat-recovery"]:not(:empty) [data-testid="session-resume-recovery"]')!;
+    const dock = (await openChatStatus(host)).querySelector('[data-testid="session-resume-recovery"]')!;
     expect(dock).not.toBeNull();
     expect(restarts).toEqual([]);
     expect(dock.querySelector('button[aria-label="Start new session"]')).not.toBeNull();
@@ -936,7 +939,7 @@ it("refreshes only its chat attachment while retaining draft, authority, transcr
     state = { ...state, tabs: { ...state.tabs, [tab.id]: tab } };
     await act(async () => store.notify());
     await render();
-    expect(ownSurface().querySelector('[data-agent-id="chat-recovery"] [data-testid="runtime-chat-notice"]')).not.toBeNull();
+    expect((await openChatStatus(ownSurface())).querySelector('[data-testid="runtime-chat-notice"]')).not.toBeNull();
   } finally {
     await act(async () => root.unmount()); host.remove();
     __setInvokeForTest(null); __setListenForTest(null);
@@ -982,7 +985,7 @@ it("keeps silent recovering quiet on the composer and surfaces store_mismatch wi
   try {
     await render();
     expect(host.querySelector('[role="log"]')?.textContent).toContain("opaque retained history");
-    expect(host.querySelector('[data-agent-id="chat-recovery"] section')).toBeNull();
+    expect((await openChatStatus(host)).querySelector('[data-testid="runtime-chat-notice"], [data-testid="chat-launch-failed"]')).toBeNull();
     expect(host.querySelector('[data-testid="agent-recovering-indicator"]')).not.toBeNull();
     expect(host.querySelector('[data-testid="agent-state"]')?.textContent).not.toContain("Session unavailable");
 
@@ -1001,13 +1004,13 @@ it("keeps silent recovering quiet on the composer and surfaces store_mismatch wi
     await act(async () => store.notify());
     await render();
     expect(host.querySelector('[role="log"]')?.textContent).toContain("opaque retained history");
-    expect(host.querySelector('[data-agent-id="chat-recovery"] section')).not.toBeNull();
+    expect((await openChatStatus(host)).querySelector('[data-testid="runtime-chat-notice"], [data-testid="chat-launch-failed"]')).not.toBeNull();
     expect(host.querySelector('button[aria-label="Previous problem"]')).toBeNull();
-    expect(host.querySelector('[data-agent-id="chat-recovery"] pre')).toBeNull();
-    expect(host.querySelector('[data-agent-id="chat-recovery"]')?.textContent).not.toContain("/store-a");
+    expect((await openChatStatus(host)).querySelector('pre')).toBeNull();
+    expect((await openChatStatus(host))?.textContent).not.toContain("/store-a");
     expect(host.querySelector('[data-testid="agent-state"]')?.textContent).not.toContain("Store mismatch");
-    const retry = host.querySelector<HTMLButtonElement>('[data-agent-id="chat-recovery"] button[aria-label="Retry session restore"]');
-    const start = host.querySelector<HTMLButtonElement>('[data-agent-id="chat-recovery"] button[aria-label="Start new session"]');
+    const retry = (await openChatStatus(host)).querySelector<HTMLButtonElement>('button[aria-label="Retry session restore"]');
+    const start = (await openChatStatus(host)).querySelector<HTMLButtonElement>('button[aria-label="Start new session"]');
     expect(retry).not.toBeNull();
     expect(start).not.toBeNull();
     await act(async () => retry!.click());

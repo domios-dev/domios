@@ -1,16 +1,21 @@
 import { createContext, useCallback, useContext, useId, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { AnchoredPopoverVisibility } from "../shared/AnchoredPopover";
 
 interface StatusMeta {
   attention?: boolean;
   label?: string;
   queued?: number;
   limit?: boolean;
+  signIn?: boolean;
 }
 
 interface StatusScope {
   content: HTMLDivElement | null;
+  signInContent: HTMLDivElement | null;
   hosted: boolean;
+  popoverOpen: boolean;
+  setPopoverOpen: (open: boolean) => void;
   setHosted: (hosted: boolean) => void;
   publish: (id: string, meta: StatusMeta | null) => void;
   entries: ReadonlyMap<string, StatusMeta>;
@@ -20,7 +25,9 @@ const ChatStatusContext = createContext<StatusScope | null>(null);
 
 function useChatStatusState(): StatusScope {
   const [content] = useState(() => typeof document === "undefined" ? null : document.createElement("div"));
+  const [signInContent] = useState(() => typeof document === "undefined" ? null : document.createElement("div"));
   const [hosted, setHosted] = useState(false);
+  const [popoverOpen, setPopoverOpen] = useState(false);
   const [entries, setEntries] = useState<ReadonlyMap<string, StatusMeta>>(new Map());
   const publish = useCallback((id: string, meta: StatusMeta | null) => {
     setEntries(previous => {
@@ -30,7 +37,7 @@ function useChatStatusState(): StatusScope {
       return next;
     });
   }, []);
-  return useMemo(() => ({ content, hosted, setHosted, publish, entries }), [content, hosted, publish, entries]);
+  return useMemo(() => ({ content, signInContent, hosted, setHosted, popoverOpen, setPopoverOpen, publish, entries }), [content, signInContent, hosted, popoverOpen, publish, entries]);
 }
 
 export function ChatStatusScope({ children }: { children: ReactNode }) {
@@ -46,18 +53,19 @@ export function useChatStatusHosted(): boolean {
   return useChatStatusScope()?.hosted ?? false;
 }
 
-function useChatStatusContent({ attention, label, queued, limit }: StatusMeta) {
+function useChatStatusContent({ attention, label, queued, limit, signIn }: StatusMeta) {
   const scope = useChatStatusScope();
   const id = useId();
   const publish = scope?.publish;
   useLayoutEffect(() => {
-    publish?.(id, { attention, label, queued, limit });
+    publish?.(id, { attention, label, queued, limit, signIn });
     return () => publish?.(id, null);
-  }, [publish, id, attention, label, queued, limit]);
-  return scope?.hosted ? scope.content : null;
+  }, [publish, id, attention, label, queued, limit, signIn]);
+  return scope?.hosted ? signIn ? scope.signInContent : scope.content : null;
 }
 
 export function ChatStatusContent({ children, ...meta }: StatusMeta & { children: ReactNode }) {
   const target = useChatStatusContent(meta);
-  return target ? createPortal(children, target) : <>{children}</>;
+  const scope = useChatStatusScope();
+  return target ? createPortal(meta.signIn ? children : <AnchoredPopoverVisibility visible={scope?.popoverOpen ?? false}>{children}</AnchoredPopoverVisibility>, target) : <>{children}</>;
 }

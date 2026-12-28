@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef } from "react";
+import { useCallback, useId, useLayoutEffect, useRef } from "react";
 import { Layers, TriangleAlert } from "lucide-react";
 import { t } from "../../i18n";
 import { AnchoredPopover } from "../shared/AnchoredPopover";
@@ -28,20 +28,26 @@ function StatusContents({ content, onClose }: { content: HTMLDivElement; onClose
   return <div ref={useStatusContents(content, onClose)} />;
 }
 
-function useChatStatusHost() {
+function useChatStatusHost(open: boolean) {
   const scope = useChatStatusScope();
   const setHosted = scope?.setHosted;
+  const setPopoverOpen = scope?.setPopoverOpen;
   useLayoutEffect(() => {
     setHosted?.(true);
     return () => setHosted?.(false);
   }, [setHosted]);
+  useLayoutEffect(() => {
+    setPopoverOpen?.(open);
+    return () => setPopoverOpen?.(false);
+  }, [setPopoverOpen, open]);
   return scope;
 }
 
 export function ChatStatusStrip({ tabId }: { tabId?: string }) {
-  const scope = useChatStatusHost();
+  const dialogId = useId();
   const view = useChatTurnTailView();
   const { open, triggerRef, popoverRef, toggle, close } = useRuntimeStatusPopover();
+  const scope = useChatStatusHost(open);
   const closeAndFocus = useCallback(() => {
     close();
     triggerRef.current?.focus({ preventScroll: true });
@@ -61,12 +67,13 @@ export function ChatStatusStrip({ tabId }: { tabId?: string }) {
       className="ct-chat-status-trigger ct-focus-ring" data-attention={attention || undefined}
       data-empty={!hasContent && !open || undefined} tabIndex={hasContent ? undefined : -1}
       aria-disabled={!hasContent && !open || undefined}
-      aria-label={label} aria-haspopup="dialog" aria-expanded={open} onClick={hasContent || open ? toggle : undefined}>
+      aria-label={label} aria-haspopup="dialog" aria-controls={open ? dialogId : undefined} aria-expanded={open} onClick={hasContent || open ? toggle : undefined}>
       <Icon size={16} aria-hidden="true" />
     </button>} />
     <AnchoredPopover open={open} anchor={triggerRef} placement="top-end" margin={12} className="ct-chat-status-anchor"
       width="min(var(--ct-chat-status-width, 300px), calc(100dvw - 24px))" onClose={close} style={{ overflowY: "auto" }}>
-      <div ref={popoverRef} role="dialog" aria-label={t("Chat status")} tabIndex={-1} className="ct-menu ct-chat-status-popover">
+      <div id={dialogId} ref={popoverRef} role="dialog" aria-label={t("Chat status")} tabIndex={-1} className="ct-menu ct-chat-status-popover">
+        {entries.filter(entry => entry.signIn && entry.label).map((entry, index) => <p key={index} className="m-0 pb-2">{entry.label}</p>)}
         {view && <p className="m-0 pb-2 whitespace-pre-wrap break-words">{view.fullText}</p>}
         {scope?.content && <StatusContents content={scope.content} onClose={closeAndFocus} />}
       </div>

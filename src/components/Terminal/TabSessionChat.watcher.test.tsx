@@ -14,6 +14,7 @@ import { MemoryChatSendRepository } from "./chatSendRepository.testSupport";
 import { MultiplexerActionsContext, MuxStateStoreContext, type MultiplexerActionsContextType } from "../../store/multiplexer/context";
 import { createMuxStateStore } from "../../store/multiplexer/selectorStore";
 import type { ExtendedState } from "../../store/multiplexer/tree";
+import { openChatStatus } from "./chatStatus.testSupport";
 
 const headerStore = () => createMuxStateStore((): ExtendedState => ({
   workspaces: [], tabs: {}, teams: [], active_workspace_id: null, focused_tab_id: null, notifications: [],
@@ -238,7 +239,8 @@ test("remote chat keeps selectable cached rows and the composer when pairing is 
       composer.dispatchEvent(new testWindow.Event("input", { bubbles: true }) as unknown as Event);
     });
     await act(async () => updateRemoteChatPeers({ paired: [], local_instance_name: "Local" }));
-    const card = host.querySelector('[data-testid="remote-chat-notice"]')!;
+    const status = await openChatStatus(host);
+    const card = status.querySelector('[data-testid="remote-chat-notice"]')!;
     assert(card.getAttribute("role") === "status" && card.getAttribute("aria-label") === "ROG isn't paired with this computer anymore", "one named sentence");
     assert(log.textContent?.includes("cached reply"), "cached transcript stays available");
     assert(host.querySelector("textarea") === composer && composer.placeholder === placeholder && !composer.disabled, "composer stays usable");
@@ -265,7 +267,7 @@ test("remote chat keeps selectable cached rows and the composer when pairing is 
     await act(async () => [...card.querySelectorAll("button")].find(button => button.textContent === "Open Mesh")!.click());
     assert(meshOpens === 1, "the single action opens Mesh");
     await act(async () => meshPeer(true));
-    assert(!host.querySelector('[data-testid="remote-chat-notice"]'), "re-pairing clears the notice");
+    assert(!status.querySelector('[data-testid="remote-chat-notice"]'), "re-pairing clears the notice");
     assert(log.textContent?.includes("cached reply"), "recovery preserves cached text");
   } finally {
     await act(async () => root.unmount());
@@ -295,8 +297,9 @@ test("remote retry sends proven offline messages on the bubble and reconciles un
       if (args?.text === "uncertain payload") throw new Error("relay request timed out");
       return { tab_id: id, send_id: "one", correlationId: args?.clientToken, state: "delivered", sequence: 1, ledger_id: "fixture", retained_from: 1, error: null };
     });
-  const card = () => host.querySelector('[data-testid="remote-chat-notice"]');
-  const bubbleButton = (label: string) => [...host.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === label);
+  const status = await openChatStatus(host);
+  const card = () => status.querySelector('[data-testid="remote-chat-notice"]');
+  const bubbleButton = (label: string) => [...host.querySelectorAll<HTMLButtonElement>("button"), ...document.querySelectorAll<HTMLButtonElement>('[role="menu"][aria-label="Message actions"] button')].find(button => button.textContent === label);
   try {
     assert(!commands.includes("chat_start"), "known offline skips attachment");
     assert(card() && !bubbleButton("Try again"), "offline has no retry before the machine comes back");
@@ -305,9 +308,10 @@ test("remote retry sends proven offline messages on the bubble and reconciles un
       await sendTrackedChatMessage(id, "offline", "offline payload").catch(() => {});
     });
     assert(writes === 0 && readChatSends(id)[0]?.requestFailed, "offline retains a failed bubble without transport");
-    assert(host.textContent?.includes("Not sent."), "the failed bubble shows Not sent. right away");
+    assert(host.querySelector('button[aria-label^="Message actions"][aria-label*="Not sent"]'), "the failed bubble announces Not sent right away");
     await act(async () => meshPeer(true));
     assert(!card(), "peer returning clears the offline notice even while a failed bubble remains");
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label^="Message actions"][aria-label*="Not sent"]')!.click());
     await act(async () => {
       bubbleButton("Retry")!.click();
       for (let tick = 0; tick < 4; tick += 1) await Promise.resolve();
@@ -318,17 +322,18 @@ test("remote retry sends proven offline messages on the bubble and reconciles un
       await sendTrackedChatMessage(id, "uncertain", "uncertain payload").catch(() => {});
     });
     assert(!card(), "a send timeout does not replace the open chat with Couldn't open this chat");
-    assert(host.textContent?.includes("Delivery unconfirmed; may have reached the agent"), "uncertain send copy is visible at once");
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label^="Message actions"][aria-label*="Delivery unconfirmed"]')!.click());
+    assert(document.querySelector('[role="menu"][aria-label="Message actions"]')?.textContent?.includes("Delivery unconfirmed; may have reached the agent"), "uncertain delivery truth is available in its marker");
     assert(bubbleButton("Edit and resend") && !bubbleButton("Retry"), "uncertain send offers Edit and resend, never Retry");
     assert(readChatSends(id).find(send => send.id === "uncertain")?.requestUncertain, "uncertain message stays retained");
     admissionEvidence = "absent";
     await act(async () => { await reconcileTrackedChatMessages(id); });
     assert(Number(writes) === 2, "reconciling ledger absence never auto-resends");
-    assert(host.textContent?.includes("Delivery unconfirmed; may have reached the agent") && bubbleButton("Edit and resend") && !bubbleButton("Retry"),
+    assert(document.querySelector('[role="menu"][aria-label="Message actions"]')?.textContent?.includes("Delivery unconfirmed; may have reached the agent") && bubbleButton("Edit and resend") && !bubbleButton("Retry"),
       "absent admission keeps uncertain copy and Edit and resend without offering Retry");
     uncertainStatuses = [{ tab_id: "send", send_id: "two", correlationId: "uncertain", state: "delivered", sequence: 2, ledger_id: "fixture", retained_from: 1, error: null }];
     await act(async () => { await reconcileTrackedChatMessages(id); });
-    assert(!host.textContent?.includes("Delivery unconfirmed; may have reached the agent"), "ledger admission settles uncertain bubble to delivered");
+    assert(!host.querySelector('button[aria-label^="Message actions"][aria-label*="Delivery unconfirmed"]'), "ledger admission settles uncertain bubble to delivered");
   } finally {
     await act(async () => root.unmount());
     host.remove();
@@ -711,7 +716,7 @@ test("a host that names no transcript source is reported, and a reported chat is
     await Promise.resolve();
   });
   const chat = host.querySelector('[role="region"][aria-label="Tab chat: sourceless-tab"]');
-  assert(host.querySelector('[data-testid="chat-transcript-unavailable"]'), "a sourceless bound session is reported");
+  assert((await openChatStatus(host)).querySelector('[data-testid="chat-transcript-unavailable"]'), "a sourceless bound session is reported");
   assert(!host.querySelector('[data-testid="chat-setup-state"]'), "a reported chat never keeps the loader");
   // aria-busy silences the live region until it flips back; a wait that has
   // already ended in failure would silence it forever.
@@ -748,7 +753,7 @@ test("fresh unbound PTY launch failure exposes recovery", async () => {
   assert(composer && !composer.closest("[inert]"), "failed launch keeps the named composer usable");
   assert(composer.querySelector('textarea, [role="textbox"]'), "failed launch keeps its composer textbox");
   assert(!host.querySelector('[data-testid="chat-setup-state"]'), "an observed failure ends loading");
-  assert(host.querySelector('[role="alert"]'), "the shared failure is announced");
+  assert((await openChatStatus(host)).querySelector('[role="alert"]'), "the shared failure is available through the announced status control");
   await act(async () => root.unmount());
 });
 
@@ -855,7 +860,7 @@ test("launch failure uses the shared failure surface without an automatic retry"
   );
   assert(!host.querySelector('[data-testid="chat-setup-state"]'), "boot failure ends the loader");
   assert(!host.querySelector('[data-testid="chat-launch-retry"]'), "inline retry is absent");
-  assert(host.querySelector('[data-testid="chat-launch-failed"]'), "shared failure card is present");
+  assert((await openChatStatus(host)).querySelector('[data-testid="chat-launch-failed"]'), "shared failure card is present in status");
   assert(!commands.includes("restart_agent_tab"), "loading UI does not mutate agent lifecycle");
   await act(async () => root.unmount());
 });
@@ -917,8 +922,9 @@ test("snapshot failure shows a retryable failure instead of Connecting", async (
     throw new Error("snapshot unavailable");
   });
   assert(!host.querySelector('[data-testid="chat-setup-state"]'), "failed attach releases the loader");
-  assert(host.querySelector('[data-testid="chat-recovery-error"]'), "failure is visible");
-  assert(host.querySelector('[data-testid="chat-retry"]'), "Retry is available");
+  const status = await openChatStatus(host);
+  assert(status.querySelector('[data-testid="chat-recovery-error"]'), "failure is visible in status");
+  assert(status.querySelector('[data-testid="chat-retry"]'), "Retry is available");
   assert(!host.querySelector('[data-testid="chat-empty-state"]'), "failure is not shown as empty");
   await act(async () => root.unmount());
 });
@@ -939,14 +945,15 @@ test("Retry attaches after a mount failure without releasing a shared tailer", a
     };
   });
   assert(!host.querySelector('[data-testid="chat-setup-state"]'), "failed attach releases the loader");
-  const retry = host.querySelector<HTMLButtonElement>('[data-testid="chat-retry"]');
+  const status = await openChatStatus(host);
+  const retry = status.querySelector<HTMLButtonElement>('[data-testid="chat-retry"]');
   assert(retry, "Retry is available");
   assert(commands.filter((command) => command === "chat_stop").length === 0, "manual reconnect never releases another view lease");
   assert(commands.filter((command) => command === "chat_start").length === 1, "mount performs one attach attempt");
   await act(async () => retry.click());
   assert(starts === 2, "Retry requests one fresh snapshot");
   assert(host.querySelector('[data-testid="chat-message"]')?.textContent?.includes("restored history"), "Retry renders the transcript");
-  assert(!host.querySelector('[data-testid="chat-retry"]'), "successful attachment clears failure");
+  assert(!status.querySelector('[data-testid="chat-retry"]'), "successful attachment clears failure");
   await act(async () => root.unmount());
 });
 
