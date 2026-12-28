@@ -81,8 +81,9 @@ fn check_roots(home: &Path, parents: bool) {
         if index < 2 {
             let located = policy.location(path.to_str().unwrap());
             assert!(
-                read_local_preview_file_guarded(&located, &|requested, canonical| policy
-                    .authorize(requested, canonical))
+                read_local_preview_file_guarded(&located, "document", |requested, canonical| {
+                    policy.authorize(requested, canonical)
+                })
                 .is_ok(),
                 "{}",
                 path.display()
