@@ -144,13 +144,17 @@ export function ToolCardFrame({ marker, testId = "chat-tool-call", event, expand
     : rawSummary || (label ? null : t("Tool activity"));
   const linkedSummary = typeof resolvedSummary === "string" && hasLinkifiableUrl(resolvedSummary);
   const baseMenu = menu ?? toolMenuItems(event, askLabel ?? visual.label, host);
-  const menuItems: readonly ChatCardMenuItem[] = showTechnicalDetails ? [...baseMenu, {
+  const detailItems: readonly ChatCardMenuItem[] = showTechnicalDetails ? [...baseMenu, {
     label: t("Details"),
     kind: "details",
     icon: <SquareTerminal size={14} aria-hidden />,
     checked: technicalOpen,
     onSelect: () => { setTechnicalOpen(value => !value); if (!expanded) onToggle(); },
   }] : baseMenu;
+  const menuItems = [...detailItems, ...(host.openFileChange ? (locations ?? []).map(loc => ({
+    label: shortLocationLabel(loc.path, loc.line), title: loc.path, testId: "toolcard-location",
+    onSelect: () => host.openFileChange?.(loc.path, "file", loc.line),
+  })) : [])];
   const canExpand = expandable || technicalOpen || Boolean(images?.length) || menuItems.length > 0;
   const open = expanded && canExpand;
   const quiet = !error && !open && variant !== "codeterm";
@@ -189,7 +193,7 @@ export function ToolCardFrame({ marker, testId = "chat-tool-call", event, expand
         <ToolHeadingCount>{chips}</ToolHeadingCount>
         <span className="ct-tool-heading__menu"><ChatCardMenu joinRow fallback
           label={t("Actions for {name}", { name: labelText || t("tool call") })}
-          marker={stateMarker ? { ...stateMarker, content: <><span data-testid={statusTestId} role="status" aria-label={statusLabel ?? defaultStatusLabel}>{stateMarker.label}</span>{marker?.content ?? marker?.label}{statusSlot}<ToolFailureReason event={event} />{!waiting && <><ToolOutcomeFacts event={event} />{!open && !fullscreen && <ToolOutcomeFacts event={event} details />}</>}{!expanded && live && <LiveLine event={event} testId={event.kind === "command" ? "chat-live-command-output" : undefined} />}{action}{tail}{subtitle}{locations?.map(loc => <div key={loc.path}>{host.openFileChange ? <button type="button" data-testid="toolcard-location" onClick={() => host.openFileChange?.(loc.path, "file", loc.line)}>{shortLocationLabel(loc.path, loc.line)}</button> : shortLocationLabel(loc.path, loc.line)}</div>)}</> } : undefined}
+          marker={stateMarker ? { ...stateMarker, content: <><span data-testid={statusTestId} role="status" aria-label={statusLabel ?? defaultStatusLabel}>{stateMarker.label}</span>{marker?.content ?? marker?.label}{statusSlot}<ToolFailureReason event={event} />{!waiting && <><ToolOutcomeFacts event={event} />{!open && !fullscreen && <ToolOutcomeFacts event={event} details />}</>}{!expanded && live && <LiveLine event={event} testId={event.kind === "command" ? "chat-live-command-output" : undefined} />}{action}{tail}{subtitle}{locations?.map(loc => <div key={loc.path}>{shortLocationLabel(loc.path, loc.line)}</div>)}</> } : undefined}
           items={[...readerItems, ...menuItems]} /></span>
       </div>
       {primaryContent && (showPrimaryContentCollapsed || open || fullscreen) && <div className="px-3 pb-2">{primaryContent}</div>}
