@@ -48,7 +48,7 @@ fn clear_fresh_session_binding(tab: &mut Tab) {
     }
 }
 
-fn failed_runtime_process_absent(svc: &ServiceContext, tab: &Tab) -> bool {
+fn failed_runtime_process_absent(tab: &Tab) -> bool {
     use crate::service::agent_runtime::{engine, model::RuntimePhase};
 
     if tab.agent_booting
@@ -239,7 +239,7 @@ impl FreshRestartExt for ServiceContext {
             && tab.reported_session_binding_nonce.is_none()
             && !armed
             && !provider_live
-            && (liveness != AgentLiveness::Live || failed_runtime_process_absent(self, &tab));
+            && (liveness != AgentLiveness::Live || failed_runtime_process_absent(&tab));
         let active = armed
             || provider_live
             || (!load_refused
