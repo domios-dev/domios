@@ -3,6 +3,12 @@ use codeterm_blueprint_types::blueprint_source::SourceLifecycle;
 use codeterm_storage::BlueprintJournalEntry;
 use std::collections::BTreeMap;
 
+mod graph;
+
+pub(super) fn eligible(job: &Sentinel) -> bool {
+    scheduled(job) && graph::finite(job)
+}
+
 pub(super) type Sources = BTreeMap<String, SourceLifecycle>;
 pub(super) const FINISHED: &str = "source_finished";
 
@@ -84,10 +90,10 @@ fn finite(sources: &Sources) -> bool {
 }
 
 pub(super) fn evidence(
-    job: &Sentinel,
+    eligible: bool,
     sources: &Sources,
 ) -> Option<serde_json::Map<String, serde_json::Value>> {
-    (scheduled(job) && finite(sources)).then(|| {
+    (eligible && finite(sources)).then(|| {
         serde_json::Map::from_iter([("source_lifecycle".into(), serde_json::json!(sources))])
     })
 }

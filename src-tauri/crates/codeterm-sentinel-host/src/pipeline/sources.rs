@@ -1,6 +1,11 @@
 use super::*;
 use codeterm_blueprint_types::blueprint_source::SourceReading;
 
+pub(super) fn has_final_state(step: &Step) -> bool {
+    use codeterm_blueprint_types::blueprint_github::GithubResource;
+    matches!(&step.kind, StepKind::Github { probe } if matches!(probe.resource, GithubResource::Run | GithubResource::Jobs | GithubResource::PrChecks))
+}
+
 pub(super) fn run(
     handle: &Handle,
     lease: &Lease,
@@ -15,6 +20,10 @@ pub(super) fn run(
         input,
         limit,
         |command, limit, runtime, input| {
+            #[cfg(test)]
+            let command_text = crate::probe_env::command_text(command);
+            #[cfg(test)]
+            let command = command_text.as_str();
             let environment = crate::probe_env::command();
             if matches!(step.kind, StepKind::Command { .. }) {
                 let plain = step.execution.as_ref().is_some_and(|contract| {
@@ -124,6 +133,8 @@ fn run_with_probe(
         .unwrap_or(Duration::MAX)
         .min(limit);
     let result = probe(&command, remaining, runtime, input);
+    #[cfg(test)]
+    crate::probe_env::record_output(&result);
     match result {
         Ok(output) => {
             #[cfg(any(test, feature = "test-support"))]

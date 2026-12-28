@@ -294,11 +294,12 @@ fn run_pipeline(
         record_run_stop(handle, lease, run_id, "creator_gone", "skip:creator_gone");
         return Ok(RunCompletion::new(JournalState::Skipped, "creator_gone"));
     }
+    let finite_watcher = watcher::eligible(&lease.job);
     let history = match watcher::History::load(handle, lease) {
         Ok(history) => history,
         Err(reason) => return Ok(RunCompletion::held(reason)),
     };
-    if history.finished() {
+    if finite_watcher && history.finished() {
         return Ok(RunCompletion::new(JournalState::Done, watcher::FINISHED));
     }
     let Ok(mut state) = RunnerState::start(spec) else {
@@ -529,7 +530,7 @@ fn run_pipeline(
     if let Some(cleanup) = cleanup.as_ref() {
         cleanup.settle();
     }
-    if watcher::scheduled(&lease.job) && history.unchanged(&ctx.sources) {
+    if finite_watcher && history.unchanged(&ctx.sources) {
         return Ok(RunCompletion::new(
             JournalState::Skipped,
             "skip:source_unchanged",
@@ -655,7 +656,7 @@ fn run_pipeline(
         };
         let summary = format!("result {}", result.state);
         let finish = BlueprintJournalWrite::Finish {
-            evidence: watcher::evidence(&lease.job, &ctx.sources),
+            evidence: watcher::evidence(finite_watcher, &ctx.sources),
             run_id: run_id.to_string(),
             marker: JournalMarker::Result,
             state: journal_state.into(),
@@ -690,7 +691,7 @@ fn run_pipeline(
             });
         }
     }
-    if watcher::scheduled(&lease.job) && watcher::finished(&ctx.sources) {
+    if finite_watcher && watcher::finished(&ctx.sources) {
         return Ok(RunCompletion::new(JournalState::Done, watcher::FINISHED));
     }
     if terminal_state == "done" {

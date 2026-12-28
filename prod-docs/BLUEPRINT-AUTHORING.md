@@ -65,6 +65,6 @@ the receiving step can use its existing run-input access. Held operations keep
 their exact job identity for reconciliation or cancellation. Unknown submissions
 are never replayed.
 
-Scheduled pipelines end automatically after confirmed delivery when their source declares a final state; unchanged intermediate source failures are delivered once per change. Sources with no known final state keep their recurring delivery behavior, while pattern-based watches must declare `until` or route a terminal verdict to a `stop` effect.
+Scheduled pipelines end automatically after confirmed delivery only when every information source has a known final state and remaining nodes transform those readings; unchanged intermediate failures are delivered once per change. Independent probes and unproven transforms keep the whole pipeline recurring, while pattern-based watches must declare `until` or route a terminal verdict to a `stop` effect.
 
-<!-- revision: 10 -->
+<!-- revision: 11 -->

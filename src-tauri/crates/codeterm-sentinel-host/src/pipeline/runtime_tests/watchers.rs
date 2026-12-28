@@ -1,5 +1,32 @@
 use super::*;
 
+mod mixed;
+
+struct OwnedStorage(Option<Storage>);
+
+impl Drop for OwnedStorage {
+    fn drop(&mut self) {
+        if let Some(storage) = self.0.take() {
+            if let Err(error) = storage.shutdown().wait(storage::COMMIT_DEADLINE) {
+                if std::thread::panicking() {
+                    eprintln!("watcher Storage shutdown during unwind: {error}");
+                } else {
+                    panic!("watcher Storage shutdown: {error}");
+                }
+            }
+        }
+    }
+}
+
+fn fixture(document: Value, root: &Path) -> (ServiceFixture, OwnedStorage, Handle, Lease) {
+    let (fixture, storage, handle, lease) = super::fixture(document, root);
+    (fixture, OwnedStorage(Some(storage)), handle, lease)
+}
+
+fn close(storage: OwnedStorage) {
+    drop(storage);
+}
+
 fn document(resource: &str) -> Value {
     json!({"schema_version":2,"kind":"pipeline","name":"finite-watch","owner":"tab",
         "trigger":{"type":"schedule","every":{"lit":"10s"}},
@@ -18,12 +45,6 @@ fn tools(root: &Path) -> crate::probe::environment::Environment {
         std::fs::write(&tool, "#!/bin/sh\necho x >> probes\nwhile IFS= read -r line; do printf '%s\\n' \"$line\"; done < source.json\n").unwrap();
         std::fs::set_permissions(tool, std::fs::Permissions::from_mode(0o700)).unwrap();
     }
-    #[cfg(windows)]
-    std::fs::write(
-        bin.join("gh.cmd"),
-        "@echo off\r\necho x>>probes\r\ntype source.json\r\n",
-    )
-    .unwrap();
     let inherited = std::iter::once(("PATH".into(), bin.into_os_string()))
         .chain(std::env::var_os("SystemRoot").map(|root| ("SystemRoot".into(), root)));
     crate::probe::environment::Environment::for_command(inherited, None, &[])
@@ -33,15 +54,31 @@ fn reading(root: &Path, value: Value) {
     std::fs::write(root.join("source.json"), format!("{value}\n")).unwrap();
 }
 
+fn with_tools<T>(
+    environment: crate::probe::environment::Environment,
+    run: impl FnOnce() -> T,
+) -> (T, Option<String>) {
+    let prelude = cfg!(windows).then(|| r#"function gh { [IO.File]::AppendAllText((Join-Path $PWD 'probes'), "x`n"); [Console]::Out.Write([IO.File]::ReadAllText((Join-Path $PWD 'source.json'))); }"#.into());
+    crate::probe_env::with_command_environment_and_prelude(environment, prelude, run)
+}
+
 fn run_reading(
     handle: &Handle,
     fixture: &ServiceFixture,
     lease: &Lease,
     environment: &crate::probe::environment::Environment,
 ) {
-    crate::probe_env::with_command_environment(environment.clone(), || {
+    let (_, diagnostic) = with_tools(environment.clone(), || {
         tick(handle, &fixture.service, lease);
     });
+    let entries = journal(handle, &lease.job.id);
+    let source = entries
+        .iter()
+        .find(|entry| entry.step_name == "source" && entry.state != JournalState::Running);
+    assert!(
+        source.is_some_and(|entry| entry.state == JournalState::Done && entry.reason.is_none()),
+        "source fixture did not produce a valid reading: {diagnostic:?}; {entries:#?}"
+    );
 }
 
 fn deliveries(handle: &Handle, id: &str) -> usize {
@@ -54,7 +91,7 @@ fn deliveries(handle: &Handle, id: &str) -> usize {
         .count()
 }
 
-fn reload(root: &Path) -> (Storage, Handle, Lease) {
+fn reload(root: &Path) -> (OwnedStorage, Handle, Lease) {
     let storage = Storage::open(&root.join("storage"), StorageConfig::default()).unwrap();
     let store = Store::with_storage(&storage, MockClock::starting_at(1_000_000));
     let job = store.jobs[0].clone();
@@ -64,7 +101,7 @@ fn reload(root: &Path) -> (Storage, Handle, Lease) {
         cancelled: Default::default(),
         event: None,
     };
-    (storage, handle, lease)
+    (OwnedStorage(Some(storage)), handle, lease)
 }
 
 #[test]
@@ -272,7 +309,7 @@ fn run_recorded_with_environment(
     lease: &Lease,
     environment: crate::probe::environment::Environment,
 ) -> (RunCompletion, String) {
-    crate::probe_env::with_command_environment(environment, || {
+    with_tools(environment, || {
         run_recorded(handle, &fixture.service, lease, "crash-before-stop")
     })
     .0

@@ -68,7 +68,7 @@ Ports use the restricted JSON Schema fields `type`, `properties`, `required`, `a
 
 ## Execution support
 
-Scheduled pipelines watching a source with a known final state deliver that final result once, then stop with `source_finished`; the recorded delivery prevents another result after restart, and unchanged intermediate failures stay silent. Sources without a final state, including health checks and ordinary code or command reports, keep delivering on their schedule.
+Scheduled pipelines containing only sources with known final states and transforms bound to those readings deliver the final result once, then stop with `source_finished`; the recorded delivery prevents another result after restart, and unchanged intermediate failures stay silent. Any independent probe, unknown source, or unproven transform keeps the whole pipeline delivering on its schedule.
 
 Admission lowers v2 documents or refuses unsupported nodes/contracts before effects. Code and calls share the typed runtime; data binds resolve retained outputs as data. Pipeline `other` handlers and the `domios-cli` capability remain unavailable.
 
@@ -235,4 +235,4 @@ R10 and environment scrubbing prevent accidents, not hostile code. R10 joins spl
 
 `blueprint list` and `blueprint show` allow an Orchestrator or the owner’s General Agent to inspect scheduled Blueprints across Teams and workspaces. `blueprint list --all` requires that authority explicitly. Other readers retain their scope. This read access grants no permission to apply, edit, input, stop or delete a foreign Blueprint.
 
-<!-- revision: 85 -->
+<!-- revision: 86 -->
