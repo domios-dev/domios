@@ -90,6 +90,7 @@ it.each(["storage", "transfer"])("does not send on %s preparation failure and ke
   const marker = element.querySelector<HTMLButtonElement>("[data-message-menu-trigger]")!;
   await act(async () => marker.click());
   expect(document.querySelector('[role="alert"]')?.textContent).toBe(failure === "storage" ? "Could not save the quote. Please try again." : "Could not send this answer. Please try again.");
+  expect(document.querySelector('[role="alert"]')?.textContent).not.toContain("opaque");
   await act(async () => marker.click());
   io.store.mockResolvedValue("/tmp/choice-quote.md");
   io.transfer.mockResolvedValue({ path: "/peer/choice-quote.md", kind: "file", size: 12 });

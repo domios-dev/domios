@@ -276,44 +276,50 @@ async function run() {
     replies.set(choiceRepliesByMessage([...requests, { ...answer, content: await choiceReplyText(requests, sourceId, label, writeQuote) }]));
   });
   const choiceRows = () => [...host.querySelectorAll<HTMLElement>('[data-testid="chat-inbound-message"]')];
+  const needsAnswer = (row: HTMLElement) => {
+    const summary = row.querySelector("summary")!;
+    const description = summary.getAttribute("aria-describedby")?.split(" ").map(id => document.getElementById(id)?.textContent).join(" ") ?? "";
+    const marker = row.querySelector<HTMLButtonElement>("[data-message-menu-trigger]");
+    return description.includes("Needs your answer") && Boolean(marker?.getAttribute("aria-label")?.includes("Needs your answer"));
+  };
   const renderChoices = (bound: typeof choice) => <ChatBlockHostProvider value={{ choice: bound }}>{requests.map(message => <MessageBubble key={message.id} message={message} origin={tabPrefix.origin} />)}</ChatBlockHostProvider>;
   await act(async () => root.render(renderChoices(choice)));
   const choiceSummary = () => host.querySelector<HTMLElement>('[data-testid="chat-inbound-message"] summary')!;
   assert(choiceSummary().getAttribute("aria-expanded") === "false", "actionable agent messages still arrive closed");
-  assert(choiceSummary().textContent?.includes("Needs your answer"), "an unanswered choice is visible without opening");
+  assert(needsAnswer(choiceRows()[0]), "an unanswered choice has an accessible marker and description without opening");
   await act(async () => replies.set(choiceRepliesByMessage([...requests, { id: "unrelated", type: "user", content: "Unrelated own text" }])));
-  assert(choiceRows().every(row => row.querySelector("summary")?.textContent?.includes("Needs your answer")), "unrelated own text leaves both incoming requests waiting");
+  assert(choiceRows().every(row => needsAnswer(row)), "unrelated own text leaves both incoming requests waiting");
   await act(async () => choiceSummary().click());
   const accept = host.querySelector<HTMLButtonElement>('[data-choice-option="Accept"]');
   assert(accept && !accept.disabled, "opening reaches the existing choice action");
   await act(async () => accept.click());
   await act(async () => choiceSummary().click());
   assert(choiceSummary().getAttribute("aria-expanded") === "false", "answering does not prevent closing the row");
-  assert(!choiceSummary().textContent?.includes("Needs your answer"), "the answer clears the closed-row mark through the live binding");
-  assert(choiceRows()[1].querySelector("summary")?.textContent?.includes("Needs your answer"), "answer A leaves B waiting");
+  assert(!needsAnswer(choiceRows()[0]), "the answer clears the closed-row mark through the live binding");
+  assert(needsAnswer(choiceRows()[1]), "answer A leaves B waiting");
   const restored = createValueFeed(choiceRepliesByMessage([...requests, answer]));
   const restoredChoice = createChoiceBlockHost(restored, async (label, sourceId) => {
     restored.set(choiceRepliesByMessage([...requests, answer, { id: "answer-B", type: "user", content: await choiceReplyText(requests, sourceId, label, writeQuote) }]));
   });
   await act(async () => root.render(null));
   await act(async () => root.render(renderChoices(restoredChoice)));
-  assert(!choiceSummary().textContent?.includes("Needs your answer") && choiceRows()[1].querySelector("summary")?.textContent?.includes("Needs your answer"), "reload keeps A answered and B waiting from transcript references");
+  assert(!needsAnswer(choiceRows()[0]) && needsAnswer(choiceRows()[1]), "reload keeps A answered and B waiting from transcript references");
   await act(async () => choiceRows()[1].querySelector<HTMLElement>("summary")!.click());
   const decline = choiceRows()[1].querySelector<HTMLButtonElement>('[data-choice-option="Decline"]');
   assert(decline && !decline.disabled, "B's own buttons remain live after reload");
   await act(async () => decline.click());
   await act(async () => choiceRows()[1].querySelector<HTMLElement>("summary")!.click());
-  assert(!choiceRows()[1].querySelector("summary")?.textContent?.includes("Needs your answer"), "B clears only after its own action");
+  assert(!needsAnswer(choiceRows()[1]), "B clears only after its own action");
 
   const interactiveMessage: NormalizedChatMessage = { id: "agent-approval", type: "user", inboundKind: "tab", content: "Opaque approval", interactive: [{ type: "question", id: "approval-widget", toolUseId: "approval-call", prompt: "Opaque prompt", options: [{ label: "Accept", value: "accept" }], multiSelect: false }] };
   const renderInteractive = (active: boolean) => <ChatBlockHostProvider value={{ activeQuestionIds: new Set(active ? ["approval-call"] : []) }}><MessageBubble message={interactiveMessage} origin={tabPrefix.origin} /></ChatBlockHostProvider>;
   await act(async () => root.render(renderInteractive(true)));
-  assert(choiceSummary().textContent?.includes("Needs your answer"), "native interactive actions also mark the closed row");
+  assert(needsAnswer(choiceRows()[0]), "native interactive actions also mark the closed row");
   await act(async () => root.render(renderInteractive(false)));
-  assert(!choiceSummary().textContent?.includes("Needs your answer"), "resolved native actions clear the mark without opening");
+  assert(!needsAnswer(choiceRows()[0]), "resolved native actions clear the mark without opening");
   for (const content of ["An ordinary question?", '{"choices":["Accept","Decline"]}']) {
     await act(async () => root.render(<MessageBubble message={{ id: `plain-${content}`, type: "user", inboundKind: "tab", content }} origin={tabPrefix.origin} />));
-    assert(!choiceSummary().textContent?.includes("Needs your answer"), "prose questions and JSON are not actions");
+    assert(!needsAnswer(choiceRows()[0]), "prose questions and JSON are not actions");
   }
 
   await act(async () => root.unmount());
