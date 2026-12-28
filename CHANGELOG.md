@@ -13,6 +13,10 @@ lives in `git log` with no aggregated narrative.
 
 - Messages between agents always arrive folded, also with pictures, files or questions. You open the ones you want, and they stay as you left them. The folded line shows when something failed, waits, needs your answer, or holds pictures.
 - Everything in a chat shares one set of lines: answers, commands, file changes, agent messages, the queue and the input field. On the phone too.
+- Text in a chat stays where it is. An error, a late picture, the queue or a new state no longer pushes messages around. Each message has one still mark that holds the reason and what you can do; nothing blinks.
+- One strip above the input field says what the agent does and for how long. Your queue, plan, delayed work, reconnecting and updates open from its one icon.
+- Signing in to an agent survives leaving the screen, also on the phone: come back from another browser and the link and the code field are still there. You can cancel or start again at any moment, for every agent.
+- In your own chats you can open pictures and documents from any folder and any disk, no matter which agent mentions them. Passwords, keys and network addresses stay closed, and other people see no more than before.
 - The plan in the sidebar shows every stage: to do, in progress, blocked, in review and done. Point at a stage to read its name and count.
 
 ### Fixed
@@ -25,6 +29,9 @@ lives in `git log` with no aggregated narrative.
 - Clicking a greyed-out chat of an offline computer says why it cannot open.
 - Month names in the yearly usage chart no longer overlap on narrow screens.
 - The switches for Neighborhood and Mesh at the bottom of the sidebar say "off" and "on" again.
+- A Blueprint that waits for a build or a check reports the result once and then stops. It used to send the same result every minute. If the network is away for a moment, it keeps waiting.
+- Documents and tables show in a compact frame with an "Open" button.
+- The link and the code of a sign-in are visible only to you, not in the state other computers can read.
 
 ## [1.25.3]
 
