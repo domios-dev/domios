@@ -52,13 +52,15 @@ async function openOtherWays(host: HTMLElement) {
 it("a public snapshot never supplies a challenge when the owner-only login read is forbidden",async()=>{
   daemon.read.mockRejectedValue({status:403});
   const state={...signinState("private",1),login:{...signinState("private",1).login!,
-    userCode:"opaque-private-device-code",instructions:"opaque-private-instructions",error:"opaque-private-error"}};
+    userCode:"opaque-private-device-code",instructions:"opaque-private-instructions",error:"opaque-private-error"},
+    codeSubmission:{loginId:"private",status:"uncertain" as const,reason:"opaque-private-submission-reason"}};
   const host=document.createElement("div"),root=createRoot(host);
   try {
     await act(async()=>root.render(<RuntimeLoginActions tabId="mesh:peer/owned" state={state}/>));
     expect(daemon.read).toHaveBeenCalledTimes(1);
     expect(host.querySelector('a[aria-label="Open sign-in page"]')).toBeNull();
     for(const secret of [state.login.url,state.login.userCode,state.login.instructions,state.login.error])expect(host.textContent).not.toContain(secret);
+    expect(host.textContent).not.toContain(state.codeSubmission.reason);
     expect(Array.from(host.querySelectorAll("button")).some(button=>button.textContent==="Start again")).toBe(true);
   } finally {await act(async()=>root.unmount());}
 });
