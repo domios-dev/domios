@@ -1,4 +1,4 @@
-import { useContext, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { MessageMarkerErrorContext } from "../MessageMarker";
 import { ChatCardMenu } from "../ChatCardMenu";
 import { msg, t } from "@codeterm/chat-core";
@@ -13,6 +13,7 @@ const FIRST_RUN_ICONS = [Box, CodeXml, Clapperboard, MessageCircle];
 const STATUS: Record<ChoiceOutcome["kind"], ChatBlockStatus> = {
   open: { label: msg("Waiting for you"), tone: "warn" },
   sending: { label: msg("Sending"), tone: "accent" },
+  uncertain: { label: msg("Delivery unconfirmed; may have reached the agent"), tone: "warn" },
   chosen: { label: msg("Sent"), tone: "ok" },
   answered: { label: msg("Answered in chat"), tone: "muted" },
   unavailable: { label: msg("Answer in the agent's chat"), tone: "muted" },
@@ -22,6 +23,7 @@ function summaryFor(outcome: ChoiceOutcome): string {
   switch (outcome.kind) {
     case "open": return t("Tap an answer to send it as your reply.");
     case "sending": return t("Sending “{label}”…", { label: outcome.label });
+    case "uncertain": return t("Delivery unconfirmed; may have reached the agent");
     case "chosen": return t("You replied “{label}”.", { label: outcome.label });
     case "answered": return t("You replied in the chat instead.");
     case "unavailable": return t("These answers can be sent only from the chat they were asked in.");
@@ -35,11 +37,17 @@ export function ChoiceBlock({ options, source, variant }: { options: string[]; s
   const bound = host && messageId ? host : undefined;
   const state = useLiveBinding(bound?.binding, messageId ?? "", null);
   const [sending, setSending] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [localError, setError] = useState<string | null>(null);
+  const error = state?.delivery ? state.error ?? null : localError;
   const reportError = useContext(MessageMarkerErrorContext);
   const claimed = useRef(false);
   const outcome = choiceOutcome(options, bound ? state : null, sending);
   const open = outcome.kind === "open";
+  const summary = state?.notice ?? summaryFor(outcome);
+  useEffect(() => {
+    if (!state?.delivery) return;
+    setError(null); setSending(null); reportError?.(null);
+  }, [state, reportError]);
 
   const choose = async (label: string) => {
     if (!bound || !messageId || claimed.current || !open) return;
@@ -57,15 +65,16 @@ export function ChoiceBlock({ options, source, variant }: { options: string[]; s
     } catch (failure) {
       claimed.current = false;
       setSending(null);
-      const reason = bound.binding.read(messageId)?.error
-        ?? t("Could not send “{label}”: {error}", { label, error: failure instanceof Error ? failure.message : String(failure) });
+      const current = bound.binding.read(messageId);
+      const reason = current?.error ?? (current?.delivery ? null
+        : t("Could not send “{label}”: {error}", { label, error: failure instanceof Error ? failure.message : String(failure) }));
       setError(reason);
       reportError?.(reason);
-    }
+    } finally { claimed.current = false; }
   };
 
-  const marker = { state: error ? "failed" as const : open ? "question" as const : undefined, label: error ?? (open ? t("Needs your answer") : summaryFor(outcome)), content: error ?? summaryFor(outcome) };
-  const picked = outcome.kind === "chosen" || outcome.kind === "sending" ? outcome.label : null;
+  const marker = { state: error ? "failed" as const : outcome.kind === "uncertain" ? "uncertain" as const : outcome.kind === "sending" ? "waiting" as const : open ? "question" as const : undefined, label: error ?? (open ? t("Needs your answer") : summary), content: error ?? summary };
+  const picked = outcome.kind === "chosen" || outcome.kind === "sending" || outcome.kind === "uncertain" ? outcome.label : null;
   if (variant === "first-run" && (options.length === 2 || options.length === 4)) {
     const tiles = options.length === 4;
     return (
@@ -87,13 +96,13 @@ export function ChoiceBlock({ options, source, variant }: { options: string[]; s
                 data-picked={isPicked || undefined}
               >
                 {tiles && <Icon size={20} aria-hidden="true" />}
-                <span aria-hidden="true" className={tiles ? "ct-first-run-choice-check" : undefined} style={{ width: 14, height: 14, flex: "none" }}>{isPicked && <Check size={14} />}</span>
+                <span aria-hidden="true" className={tiles ? "ct-first-run-choice-check" : undefined} style={{ width: 14, height: 14, flex: "none" }}>{isPicked && outcome.kind === "chosen" && <Check size={14} />}</span>
                 <span>{label}</span>
               </button>
             );
           })}
         </div>
-        <p role="status" aria-label={t(STATUS[outcome.kind].label)} className="sr-only" data-testid="chat-block-status">{summaryFor(outcome)}</p>
+        <p role="status" aria-label={t(STATUS[outcome.kind].label)} className="sr-only" data-testid="chat-block-status">{summary}</p>
         {error && <p role="alert" className="sr-only">{error}</p>}
         {outcome.kind === "unavailable" && <p role="note" className="sr-only">{summaryFor(outcome)}</p>}
       </section>
@@ -126,14 +135,14 @@ export function ChoiceBlock({ options, source, variant }: { options: string[]; s
                   className={`ct-bar-pill max-w-full text-left disabled:cursor-default${isPicked ? " ct-bar-pill--primary" : ""} ${!open && !isPicked ? "opacity-45" : ""}`}
                   style={{ height: "auto", minHeight: 28, paddingBlock: 4, whiteSpace: "normal" }}
                 >
-                  <span aria-hidden="true" style={{ width: 12, height: 12, flex: "none" }}>{isPicked && outcome.kind !== "sending" && <Check size={12} style={{ color: "var(--ct-accent)" }} />}</span>
+                  <span aria-hidden="true" style={{ width: 12, height: 12, flex: "none" }}>{isPicked && outcome.kind === "chosen" && <Check size={12} style={{ color: "var(--ct-accent)" }} />}</span>
                   <span className="min-w-0 break-words">{label}</span>
                 </button>
               );
             })}
           </div>
           {error && <p role="alert" className="sr-only">{error}</p>}
-          <p role="status" aria-label={t(STATUS[outcome.kind].label)} className="sr-only" data-testid="chat-block-status">{t(STATUS[outcome.kind].label)}. {summaryFor(outcome)}</p>
+          <p role="status" aria-label={t(STATUS[outcome.kind].label)} className="sr-only" data-testid="chat-block-status">{t(STATUS[outcome.kind].label)}. {summary}</p>
         </>
       )}
       askText={`About this question (\`${source}\`): `}

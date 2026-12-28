@@ -79,14 +79,14 @@ export function InboundActivityCard({ message, peerName, kind, previewText, outg
   const attachments = useMemo(() => communicationAttachmentCounts(message), [message.content, message.attachments, message.segments]);
   const scope = useContext(DsRenderContext);
   const segments = useDsSegments(text, { id: `communication:${message.id}`, trusted: scope.trusted }, scope.streaming, scope.cancelled);
-  const { needsAnswer: contentNeedsAnswer, error: answerError, reason } = useCommunicationNeedsAnswer(message, segments);
+  const { needsAnswer: contentNeedsAnswer, error: answerError, reason, marker: answerMarker } = useCommunicationNeedsAnswer(message, segments);
   const [localError, setLocalError] = useState<string | null>(null);
   const choiceError = localError || answerError;
   const awaitingAnswer = attention || contentNeedsAnswer;
   const detail = statusDetail?.split(/\r?\n/)[0].slice(0, 160);
   const needsStatus = status !== "success" || awaitingAnswer || Boolean(primaryContent);
   const marker: MessageMarkerState | undefined = needsStatus || choiceError || statusSlot || reason ? {
-    state: status === "error" || choiceError ? "failed" : contentNeedsAnswer ? "question" : status === "unresolved" || status === "interrupted" ? "uncertain" : needsStatus ? "waiting" : undefined,
+    state: status === "error" || choiceError ? "failed" : answerMarker?.state ?? (status === "unresolved" || status === "interrupted" ? "uncertain" : needsStatus ? "waiting" : undefined),
     label: [statusLabel ?? (contentNeedsAnswer ? t("Needs your answer") : status === "error" ? t("Not sent") : reason ?? t("Waiting")), choiceError].filter(Boolean).join(" · "),
     content: <><span role="status" aria-label={statusLabel ?? (contentNeedsAnswer ? t("Needs your answer") : status)} data-testid={statusTestId}>{statusLabel ?? (contentNeedsAnswer ? t("Needs your answer") : status === "error" ? t("Not sent") : reason ?? t("Waiting"))}</span>{detail && <div role={status === "error" ? "alert" : undefined}>{detail}</div>}{statusSlot}<ChatBlockMessageProvider messageId={message.id}>{primaryContent}{choiceError && <p role="alert">{choiceError}</p>}</ChatBlockMessageProvider></>,
   } : undefined;

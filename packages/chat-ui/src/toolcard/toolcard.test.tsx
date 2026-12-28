@@ -101,7 +101,8 @@ const cases: Array<[string, () => Promise<void>]> = [
     );
     if (!host.querySelector('[data-testid="toolcard-spinner"]')) throw new Error("pending command missing running indicator");
     if (!host.querySelector('[data-testid="toolcard-result"]')?.textContent?.includes("line 2")) throw new Error("pending command hid live streamed output");
-    const locBtn = host.querySelector<HTMLButtonElement>('[data-testid="toolcard-location"]');
+    await act(async () => host.querySelector<HTMLButtonElement>("[data-message-menu-trigger]")!.click());
+    const locBtn = document.querySelector<HTMLButtonElement>('[data-testid="toolcard-location"]');
     if (!locBtn || locBtn.textContent !== "src/main.ts:17") throw new Error("tool location button missing");
     await act(async () => locBtn.click());
     if (opened.length !== 1 || opened[0][0] !== "/work/src/main.ts" || opened[0][2] !== 17) throw new Error("clicking tool location did not open file at line");

@@ -10,11 +10,14 @@ export function normalizeAnswer(text: string): string {
 export interface ChoiceBlockState {
   reply: string | null;
   error?: string;
+  delivery?: "open" | "pending" | "uncertain" | "failed" | "delivered";
+  notice?: string;
 }
 
 export type ChoiceOutcome =
   | { kind: "open" }
   | { kind: "sending"; label: string }
+  | { kind: "uncertain"; label: string }
   | { kind: "chosen"; label: string }
   | { kind: "answered"; reply: string }
   | { kind: "unavailable" };
@@ -23,6 +26,9 @@ export type ChoiceOutcome =
 export function choiceOutcome(options: readonly string[], state: ChoiceBlockState | null, sending: string | null): ChoiceOutcome {
   if (!state) return { kind: "unavailable" };
   const reply = state.reply?.trim();
+  if (state.delivery === "failed" || state.delivery === "open") return { kind: "open" };
+  if (state.delivery === "pending") return { kind: "sending", label: reply ?? "" };
+  if (state.delivery === "uncertain") return { kind: "uncertain", label: reply ?? "" };
   if (reply) {
     const chosen = options.find((option) => normalizeAnswer(option) === normalizeAnswer(reply));
     return chosen ? { kind: "chosen", label: chosen } : { kind: "answered", reply };

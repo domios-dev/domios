@@ -15,13 +15,13 @@ export function useCommunicationNeedsAnswer(message: NormalizedChatMessage, segm
     || host.activeQuestionIds.has(question.toolUseId) || host.activeQuestionIds.has(message.toolId ?? message.id));
   const needsAnswer = Boolean(interactive || outcome?.kind === "open");
   const error = choice?.error;
-  const reason = outcome?.kind === "unavailable" ? t("These answers can be sent only from the chat they were asked in.")
+  const reason = choice?.notice ?? (outcome?.kind === "unavailable" ? t("These answers can be sent only from the chat they were asked in.")
     : outcome?.kind === "answered" ? t("You replied in the chat instead.")
-      : outcome?.kind === "chosen" ? t("You replied “{label}”.", { label: outcome.label }) : undefined;
+      : outcome?.kind === "chosen" ? t("You replied “{label}”.", { label: outcome.label }) : undefined);
   const label = [needsAnswer ? t("Needs your answer") : undefined, error, reason].filter(Boolean).join(" · ");
   const marker = useMemo<MessageMarkerState | undefined>(() => needsAnswer || error || reason ? {
-    state: error ? "failed" : needsAnswer ? "question" : undefined,
+    state: error ? "failed" : outcome?.kind === "uncertain" ? "uncertain" : outcome?.kind === "sending" ? "waiting" : needsAnswer ? "question" : undefined,
     label,
-  } : undefined, [needsAnswer, error, reason, label]);
+  } : undefined, [needsAnswer, error, reason, label, outcome?.kind]);
   return { needsAnswer, error, reason, marker };
 }
