@@ -143,6 +143,7 @@ async function renderChat(tabId = "delivery-tab", runtimeState?: AgentRuntimeSta
   calls: string[];
   setWorking: (working: boolean) => void;
   setManaged: (managed: Tab["managed"]) => void;
+  setRuntime: (runtime: AgentRuntimeState) => void;
   setTabAccess: (patch: Pick<Tab, "locked" | "remote_peer_id">) => void;
 }> {
   setAgentDescriptors([{ id: "lmstudio", available_models: [], agent_runtime: { goals: { actions: ["read"] } } }] as unknown as ProviderDescriptor[]);
@@ -208,6 +209,10 @@ async function renderChat(tabId = "delivery-tab", runtimeState?: AgentRuntimeSta
     host,
     root,
     calls,
+    setRuntime: runtime => {
+      state = { ...state, tabs: { ...state.tabs, [tabId]: { ...state.tabs[tabId], agent_runtime_state: runtime } } };
+      store.notify();
+    },
     setWorking: working => {
       state = { ...state, tabs: { ...state.tabs, [tabId]: { ...state.tabs[tabId], agent_state: { state: working ? "working" : "idle" } } },
         tabStatuses: { ...state.tabStatuses, [tabId]: working ? "Working" : "Idle" } };
@@ -779,7 +784,10 @@ test("a held send stays one Queued bubble across a degraded runtime and a reload
   await heldSendBeforeDegrade(tabId, repository);
   const first = await renderChat(tabId, { state: "loaded", epoch: 1 }, undefined, undefined, { messages: [{ id: "row", type: "assistant", content: "opaque" }] });
   try {
-    await act(async () => first.dispatch("agent-runtime-state", { tab_id: tabId, session_binding_nonce: "nonce-1", state: degradedRuntime }));
+    await act(async () => {
+      first.setRuntime(degradedRuntime);
+      first.dispatch("agent-runtime-state", { tab_id: tabId, session_binding_nonce: "nonce-1", state: degradedRuntime });
+    });
     assert(deliveryMarker(heldBubble(first.host))?.getAttribute("aria-label")?.includes("Queued"), "the degrade keeps the Queued bubble");
   } finally {
     await act(async () => first.root.unmount()); first.host.remove();

@@ -70,7 +70,12 @@ it("shows sign-in inside General while the bound runtime is signed out and clear
     </MuxStateStoreContext.Provider>));
     const chat = host.querySelector('[role="region"][aria-label="Tab chat: Main"]')!;
     const signInCard = () => chat.querySelector('[data-testid="chat-sign-in"]');
-    expect([...signInCard()!.querySelectorAll("button")].some(button => button.textContent === "Sign in")).toBe(true);
+    const waiting = [...signInCard()!.querySelectorAll("button")].find(button => button.textContent === "Waiting for sign-in");
+    expect(waiting?.disabled).toBe(true);
+    expect(signInCard()!.querySelector<HTMLInputElement>('input[aria-label="Sign-in code"]')?.disabled).toBe(true);
+    const editor = chat.querySelector('textarea[aria-label="Message composer"]');
+    expect(editor).not.toBeNull();
+    expect(editor!.closest("[inert]")).not.toBeNull();
     await act(async () => publish({ payload: {
       tab_id: tab.id, session_binding_nonce: "general-binding",
       state: { state: "loaded", epoch: 1, auth: "signedIn", loginProviderName: "Fixture", loginMethods: ["browser"] },
