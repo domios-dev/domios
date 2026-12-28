@@ -157,15 +157,6 @@ export function UsageChart({ title, color, buckets, showProjection, usedPct, ran
                     strokeDasharray="2 2"
                     opacity={0.5}
                   />
-                  <rect
-                    x={cx - 46}
-                    y={PAD_TOP + 1}
-                    width={92}
-                    height={18}
-                    rx={3}
-                    fill="var(--u-danger)"
-                    opacity={0.85}
-                  />
                   <text
                     x={cx}
                     y={PAD_TOP + 13}
@@ -173,7 +164,7 @@ export function UsageChart({ title, color, buckets, showProjection, usedPct, ran
                     fontFamily="var(--ct-font-ui)"
                     fontSize={12}
                     fontWeight={600}
-                    fill="white"
+                    fill="var(--u-danger)"
                   >
                     {t("Overspend")}
                   </text>
