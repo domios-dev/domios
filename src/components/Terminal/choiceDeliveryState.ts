@@ -63,12 +63,12 @@ export function projectChoiceDelivery(tabId: string, messages: readonly Normaliz
     return binding ? [[send.id, { target, label: binding.label }] as const] : [];
   }));
   const owner = (message: NormalizedChatMessage) => sendOwner(sends, message);
-  const states = choiceReplyStatesByMessage(messages, (message, reply) => {
+  const states = choiceReplyStatesByMessage(messages, (message, reply, precedingQuestion) => {
     const send = owner(message as NormalizedChatMessage);
-    if (!send) return { state: { reply, delivery: "delivered" } };
+    if (!send) return { state: { reply, delivery: "delivered" }, target: precedingQuestion };
     const binding = bindings.get(send.id);
     const state = stateForSend(send, binding?.label ?? reply);
-    return { state: !binding && state.delivery === "failed" ? { reply, delivery: "pending", notice: state.error } : state, ...(binding ? { target: binding.target } : {}) };
+    return { state: !binding && state.delivery === "failed" ? { reply: null, delivery: "failed" } : state, target: binding ? binding.target : precedingQuestion };
   });
   const priority = (state: ChoiceBlockState) => state.delivery === "delivered" ? 4 : state.delivery === "uncertain" ? 3 : state.delivery === "pending" ? 2 : state.delivery === "failed" ? 1 : 0;
   const rememberedFailures = new Map<string, string | null>();
@@ -78,14 +78,6 @@ export function projectChoiceDelivery(tabId: string, messages: readonly Normaliz
     const next = stateForSend(send, binding.label);
     const prior = states.get(binding.target);
     if (!prior || priority(next) >= priority(prior)) states.set(binding.target, next);
-  }
-  const unidentified = sends.find(send => !send.choiceReply && !send.status?.system_send && deliveryState(send) !== "delivered");
-  if (unidentified) {
-    const state = stateForSend(unidentified, "");
-    for (const [id, current] of states) if (current.delivery === "open") states.set(id, {
-      reply: state.reply, delivery: state.delivery === "failed" ? "pending" : state.delivery,
-      notice: state.error ?? state.notice,
-    });
   }
   for (const send of sends) {
     const binding = bindings.get(send.id);

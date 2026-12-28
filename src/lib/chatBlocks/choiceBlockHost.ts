@@ -53,7 +53,7 @@ export function choiceRepliesByMessage(messages: readonly TranscriptMessage[]): 
   return new Map([...choiceReplyStatesByMessage(messages)].flatMap(([id, state]) => state.reply !== null ? [[id, state.reply] as const] : []));
 }
 
-export function choiceReplyStatesByMessage(messages: readonly TranscriptMessage[], resolve?: (message: TranscriptMessage, reply: string) => { state: ChoiceBlockState; target?: string | null }): Map<string, ChoiceBlockState> {
+export function choiceReplyStatesByMessage(messages: readonly TranscriptMessage[], resolve?: (message: TranscriptMessage, reply: string, precedingQuestion: string | null) => { state: ChoiceBlockState; target?: string | null }): Map<string, ChoiceBlockState> {
   const replies = new Map<string, ChoiceBlockState>();
   let waiting: string[] = [];
   const incoming = new Map<string, string | null>();
@@ -77,7 +77,7 @@ export function choiceReplyStatesByMessage(messages: readonly TranscriptMessage[
       const reference = nativeQuote?.type === "attachment" ? nativeQuote.reference : quote?.kind === "quote" ? quote.reply : undefined;
       const source = reference && incoming.get(reference);
       const answer = nativeQuote && nativeSegments ? envelopeText(nativeSegments.filter(segment => segment !== nativeQuote)).trim() : reply;
-      const resolved = resolve?.(message, answer);
+      const resolved = resolve?.(message, answer, source && answer ? source : waiting[waiting.length - 1] ?? null);
       const state = resolved?.state ?? { reply: answer, delivery: "delivered" as const };
       const targets = resolved && "target" in resolved ? (resolved.target ? [resolved.target] : []) : [...(source && answer ? [source] : []), ...waiting];
       for (const id of targets) {
