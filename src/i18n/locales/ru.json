@@ -8156,6 +8156,7 @@
     "Could not manage plugins": "Не удалось выполнить действие с плагином"
   },
   "plurals": {
+    "Read {count} files": {"one": "Прочитан {count} файл", "few": "Прочитано {count} файла", "many": "Прочитано {count} файлов", "other": "Прочитано {count} файла"},
     "{count} matches": {"one": "{count} совпадение", "few": "{count} совпадения", "many": "{count} совпадений", "other": "{count} совпадения"},
     "(+{count} more task)|(+{count} more tasks)": {
       "one": "(ещё {count} задача)",
@@ -8403,10 +8404,10 @@
       "other": "Показать все скрытые сведения: {count}"
     },
     "Show all {count} remaining files": {
-      "one": "Показать {count} оставшийся файл",
-      "few": "Показать все {count} оставшихся файла",
-      "many": "Показать все {count} оставшихся файлов",
-      "other": "Показать все {count} оставшихся файла"
+      "one": "Показать ещё {count} файл",
+      "few": "Показать ещё {count} файла",
+      "many": "Показать ещё {count} файлов",
+      "other": "Показать ещё {count} файла"
     },
     "Show all {count} remaining steps": {
       "one": "Показать {count} оставшийся шаг",

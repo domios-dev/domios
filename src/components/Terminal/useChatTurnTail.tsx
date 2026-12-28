@@ -1,3 +1,4 @@
+import { showSendingForDelivery } from "./chatPendingPresentation";
 import { createContext, memo, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { NormalizedChatMessage } from "@codeterm/chat-core";
 import type { AgentRuntimeState } from "../../lib/agentRuntimeState";
@@ -96,13 +97,7 @@ const ChatTurnTailInner = memo(function ChatTurnTailInner({
 
   const sendingTurnStart = useMemo(
     () => deliverySends.some((send) => {
-      if (send.dismissed || send.restored || send.status?.system_send) return false;
-      const state = deliveryState(send);
-      return state === "sending"
-        || (state === "written" && !send.status?.matched_row)
-        || (state === "queued"
-          && send.status?.pending_reason !== "active_turn_hold"
-          && send.status?.pending_reason !== "stopped_by_person" && send.status?.pending_reason !== "stopped_by_agent");
+      return showSendingForDelivery(deliveryState(send), Boolean(send.dismissed || send.restored || send.status?.system_send), Boolean(send.status?.matched_row), send.status?.pending_reason);
     }),
     [deliverySends],
   );

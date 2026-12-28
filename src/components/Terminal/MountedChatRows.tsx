@@ -1,3 +1,4 @@
+import { queueLimitReason } from "./chatPendingPresentation";
 import { memo, useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ExpectedChatRecipient, Notification } from "../../lib/types";
 import type { TabActivity } from "../../lib/tabActivity";
@@ -109,13 +110,15 @@ export const MountedChatRows = memo(function MountedChatRows({
   const waiting = useMemo(() => queuedRowIds(rows, deliverySends, claimedSendIds, hostStatuses), [rows, deliverySends, claimedSendIds, hostStatuses]);
   const queue = useSettledQueue(waiting);
   let stopReason: string | undefined;
+  const pendingReasons: (string | null | undefined)[] = [];
   for (const send of deliverySends) {
     const status = send.status && (hostStatuses?.get(send.status.send_id) ?? send.status);
-    if (!send.dismissed && waitsOnHost(send, hostStatuses) && status?.state === "held"
-      && (status.pending_reason === "stopped_by_person" || status.pending_reason === "stopped_by_agent")) {
-      stopReason = status.pending_reason; break;
+    if (!send.dismissed && waitsOnHost(send, hostStatuses) && status?.state === "held") {
+      pendingReasons.push(status.pending_reason);
+      if (!stopReason && (status.pending_reason === "stopped_by_person" || status.pending_reason === "stopped_by_agent")) stopReason = status.pending_reason;
     }
   }
+  const limitReason = queueLimitReason(pendingReasons);
   // A Stop that let queued messages through says so on its note; the entry changes only for those stop rows.
   const stopEntries = useMemo(() => {
     const entries = new Map<string, (typeof rows)[number]>();
@@ -129,8 +132,8 @@ export const MountedChatRows = memo(function MountedChatRows({
   const [queueOpen, setQueueOpen] = useState(false);
   const toggleQueue = useCallback(() => setQueueOpen((open) => !open), []);
   const queueHead = useMemo<ChatQueueHead | undefined>(
-    () => (queue.length ? { count: queue.length, open: queueOpen, onToggle: toggleQueue } : undefined),
-    [queue.length, queueOpen, toggleQueue],
+    () => (queue.length ? { count: queue.length, open: queueOpen, onToggle: toggleQueue, reason: limitReason } : undefined),
+    [queue.length, queueOpen, toggleQueue, limitReason],
   );
   // Messages already queued when the transcript opened just sit there; only ones that join later drop in.
   const knownQueued = useRef<Set<string> | null>(null);

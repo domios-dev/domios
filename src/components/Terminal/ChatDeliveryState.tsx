@@ -1,7 +1,6 @@
 import { useRef, useState } from "react";
 import { describeError, isAuthoredCause, parseMissingFolderFailure } from "../../lib/describeError";
 import { AnchoredPopover } from "../shared/AnchoredPopover";
-import { providerLimitLabel } from "./providerLimitLabel";
 import {
   ACTIVE_TURN_HOLD,
   NO_ADMISSION_FAILURE_REASON,
@@ -145,7 +144,7 @@ export function UnreadMessageNotice({ state, error, onResend, onRetry, onEdit, q
 export function ChatDeliveryState({ state, error, pendingReason, systemSend = false, onRetry, onRemove, onEdit, resendWithCli = false, queuedBehindTurn = false, inline = false, quietFailure = false, agentName }: {
   state: DeliveryState; error?: string | null; pendingReason?: string | null; systemSend?: boolean; onRetry?: () => void; onRemove?: () => void; onEdit?: () => void; resendWithCli?: boolean; queuedBehindTurn?: boolean; inline?: boolean; quietFailure?: boolean; agentName?: string;
 }) {
-  if (state === "delivered") return null;
+  if (state === "delivered" || (state === "queued" && pendingReason?.startsWith("provider_limit_until:"))) return null;
   const trimmedError = error?.trim() ?? "";
   const refusalMarker = state === "failed" ? FAILED_REFUSAL_MARKERS.find(marker => trimmedError.includes(marker))
     : state === "uncertain" ? [REFUSED_WHILE_BUSY, KEPT_BY_AGENT, MAY_HAVE_READ].find(marker => trimmedError.includes(marker)) : null;
@@ -160,9 +159,7 @@ export function ChatDeliveryState({ state, error, pendingReason, systemSend = fa
   const resendHint = state === "failed" && resendWithCli;
   const failure = state === "failed" && !quietFailure
     ? sanitizeFailureReason(trimmedError, agentName) || t(UNAVAILABLE_SEND_FAILURE_REASON) : null;
-  const limitLabel = state === "queued" && pendingReason?.startsWith("provider_limit_until:")
-    ? providerLimitLabel(Number(pendingReason.slice("provider_limit_until:".length))) : null;
-  const waitingLabel = limitLabel || (state === "queued" && pendingReason === SENDING_AFTER_STOP
+  const waitingLabel = (state === "queued" && pendingReason === SENDING_AFTER_STOP
     ? t(SENDING_AFTER_STOP_LABEL)
     : !systemSend && ((state === "queued" && pendingReason === ACTIVE_TURN_HOLD)
       || (state === "written" && pendingReason === QUEUED_IN_TURN)) && queuedBehindTurn
@@ -183,7 +180,6 @@ export function ChatDeliveryState({ state, error, pendingReason, systemSend = fa
         uncertain) the dot opens a small menu with the actions, inline in a notice header as well as under a bubble. */}
     {actions.length > 0 ? <DeliveryActions key={state} label={label} actions={actions} />
       : <span className="ct-delivery__dot" aria-hidden="true" />}
-    {limitLabel && <span>{limitLabel}</span>}
   </span>;
 }
 
