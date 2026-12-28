@@ -281,6 +281,15 @@ for (const queued of [true, false]) {
     sender="SolarDriftSoundDesign" expanded={false} onToggle={() => {}} queued={queued} />));
   const text = queueHost.textContent ?? "";
   if (queued && (!text.includes("Queued") || text.includes("sent"))) throw new Error("a queued report must say queued, never sent");
+  if (queued) {
+    const marker = queueHost.querySelector<HTMLButtonElement>('summary button[aria-haspopup="menu"]')!;
+    if (!queueHost.querySelector('summary [data-state="waiting"]') || !marker.getAttribute("aria-label")?.includes("Queued")) throw new Error("a queued report needs a visible named waiting marker");
+    await act(async () => marker.click());
+    const reason = document.querySelector('[role="note"]')?.textContent ?? "";
+    if (!reason.includes("Queued") || reason.includes("sent")) throw new Error("one tap must show queued, never sent");
+    if (!queueHost.querySelector('summary[aria-expanded="false"]')) throw new Error("reading queue status must keep the report collapsed");
+    await act(async () => marker.click());
+  } else if (queueHost.querySelector('summary [data-state="waiting"]')) throw new Error("a delivered report must clear its waiting marker");
   if (queued && queueHost.querySelector("summary")?.textContent?.includes("Needs your answer")) throw new Error("queue status must not invent an answer request");
   if (!queued && queueHost.querySelector("summary")?.textContent?.includes("sent")) throw new Error("a delivered report must keep the sent verdict in Details");
   await act(async () => queueRoot.unmount());

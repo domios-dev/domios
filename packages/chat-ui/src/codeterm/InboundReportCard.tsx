@@ -110,7 +110,7 @@ export function InboundReportCard({ message, sender, expanded, onToggle, onFocus
       peerName={sender}
       attention={outcome?.reportOutcome === "block_proposed"}
       status={failed ? "error" : "success"}
-      statusLabel={failed ? t("Needs attention") : undefined}
+      statusLabel={failed ? t("Needs attention") : queued ? t("Queued") : undefined}
       statusDetail={failed ? outcome?.cause ?? undefined : undefined}
       statusSlot={statusSlot ?? (queued ? <span>{t("Queued")}</span> : undefined)}
       primaryContent={waitingNotice}

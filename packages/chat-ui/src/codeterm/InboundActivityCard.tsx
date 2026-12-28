@@ -85,7 +85,7 @@ export function InboundActivityCard({ message, peerName, kind, previewText, outg
   const choiceError = localError || answerError;
   const awaitingAnswer = attention || contentNeedsAnswer;
   const detail = statusDetail?.split(/\r?\n/)[0].slice(0, 160);
-  const needsStatus = status !== "success" || awaitingAnswer || Boolean(primaryContent);
+  const needsStatus = status !== "success" || awaitingAnswer || Boolean(primaryContent) || Boolean(statusSlot);
   const marker: MessageMarkerState | undefined = needsStatus || choiceError || statusSlot || reason ? {
     state: status === "error" || choiceError ? "failed" : answerMarker?.state ?? (status === "unresolved" || status === "interrupted" ? "uncertain" : needsStatus ? "waiting" : undefined),
     label: [statusLabel ?? (contentNeedsAnswer ? t("Needs your answer") : status === "error" ? t("Not sent") : reason ?? t("Waiting")), choiceError].filter(Boolean).join(" · "),
