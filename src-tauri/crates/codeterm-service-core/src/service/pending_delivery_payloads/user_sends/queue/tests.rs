@@ -447,3 +447,73 @@ fn continuation_note_requires_the_submitted_current_turn_and_publishes_changes_a
     assert!(observations.lock().iter().any(Option::is_some));
     assert_eq!(observations.lock().last(), Some(&None));
 }
+
+#[test]
+fn restored_continuation_ready_emits_once_without_changing_the_saved_continuation() {
+    use crate::service::agent_runtime::{engine, model::RuntimePhase};
+    use crate::service::pending_delivery_payloads::user_sends::continuity::StopContinuation;
+    let (fixture, tab, _peer, _cleanup) = engine::test_support::runtime_fixture();
+    let svc = &fixture.service;
+    let store = &svc.pending_delivery_payloads.user_sends;
+    store.tab(&tab).running.store(true, Ordering::Release);
+    let session = engine::for_tab(&tab).unwrap();
+    let thread = session.context.lock().thread_id.clone();
+    let continuation = StopContinuation {
+        thread_id: thread.clone(),
+        turn_id: Some("restored-open-turn".into()),
+        send_id: Some("owner".into()),
+        submitted: true,
+    };
+    store
+        .set_stop_continuation(&tab, Some(continuation.clone()))
+        .unwrap();
+    session.state.lock().phase = RuntimePhase::Loading;
+    session.context.lock().active_turn_id = None;
+    engine::publish(svc, &tab, &session);
+    assert!(
+        !svc.composer_send_queue(&tab)
+            .unwrap()
+            .stop_continuation_running
+    );
+    let changes = Arc::new(Mutex::new(Vec::new()));
+    let observed = changes.clone();
+    let watched = tab.clone();
+    let service = svc.clone();
+    let listener = fixture.ui.listen("chat-send-queue-changed", move |event| {
+        if event["tab_id"] == watched {
+            observed.lock().push(
+                service
+                    .composer_send_queue(&watched)
+                    .unwrap()
+                    .stop_continuation_running,
+            );
+        }
+    });
+    // Backfill adopts this same open turn before publishing Ready.
+    session.context.lock().active_turn_id = continuation.turn_id.clone();
+    let epoch = session.context.lock().epoch;
+    assert!(session.state.lock().load(epoch, thread.as_deref().unwrap()));
+    engine::publish(svc, &tab, &session);
+    engine::publish(svc, &tab, &session);
+    assert_eq!(*changes.lock(), vec![true]);
+    assert_eq!(store.stop_continuation(&tab).unwrap(), Some(continuation));
+    store.set_stop_continuation(&tab, None).unwrap();
+    changes.lock().clear();
+    session.state.lock().phase = RuntimePhase::Loading;
+    engine::publish(svc, &tab, &session);
+    assert!(
+        !svc.composer_send_queue(&tab)
+            .unwrap()
+            .stop_continuation_running
+    );
+    assert!(session.state.lock().load(epoch, thread.as_deref().unwrap()));
+    engine::publish(svc, &tab, &session);
+    engine::publish(svc, &tab, &session);
+    assert!(changes.lock().is_empty());
+    assert!(
+        !svc.composer_send_queue(&tab)
+            .unwrap()
+            .stop_continuation_running
+    );
+    fixture.ui.unlisten(listener);
+}
