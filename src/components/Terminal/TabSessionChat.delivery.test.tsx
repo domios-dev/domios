@@ -837,7 +837,7 @@ test("a never-written send settled by a degrade offers Retry across a reload and
   try {
     await act(async () => { await ensureChatSendTabHydrated(tabId); });
     const bubble = heldBubble(host);
-    assert(deliveryMarker(bubble)?.getAttribute("aria-label")?.includes("Not sent"), "the reloaded bubble says it was not delivered");
+    assert(deliveryMarker(bubble)?.getAttribute("aria-label")?.includes("Not delivered: the agent did not start."), "the reloaded bubble explains the proven launch failure");
     await openDeliveryActions(bubble!);
     assert(document.querySelector('[role="menu"][aria-label="Message actions"]')?.textContent?.includes("Retry"), "never-written input offers Retry");
     await act(async () => observeChatSendDismissal(tabId, { send_id: "held-tx", send: { id: "held-send", correlationId: "held-send", content: "йо", sentAtMs: 1 } }));
