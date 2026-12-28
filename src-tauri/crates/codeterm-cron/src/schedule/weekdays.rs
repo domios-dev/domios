@@ -51,7 +51,7 @@ pub(super) fn for_crate(field: &str) -> Result<String, String> {
             )
         } else {
             let start = day(base).ok_or_else(invalid)?;
-            (start, if step.is_some() { start.max(6) } else { start })
+            (start, if step.is_some() { 7 } else { start })
         };
         if start > end {
             return Err(invalid());
