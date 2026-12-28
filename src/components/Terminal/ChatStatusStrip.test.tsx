@@ -106,6 +106,7 @@ test("late status uses the same opener and preserves focus and an unsaved overla
     field.value = "An unsaved addition";
     field.focus();
     await act(async () => render(3, false, working));
+    expect([...host.querySelectorAll('[role="status"]')].some(node => node.textContent === working.srText)).toBe(true);
     expect(document.activeElement).toBe(field);
     expect(host.querySelector("button")).toBe(trigger);
     await act(async () => document.querySelector<HTMLButtonElement>('button:not([aria-label])')!.click());

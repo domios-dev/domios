@@ -130,7 +130,7 @@ describe("row UI state survives windowed unmount and remount", () => {
         root.render(
           mounted ? (
             <ChatRowUiScopeProvider rowKey={rowKey}>
-              <CollapsibleMessageBody resetKey={rowKey} contentLength={4000}>
+              <CollapsibleMessageBody resetKey={rowKey}>
                 <div data-testid="long-body">Very long assistant prose</div>
               </CollapsibleMessageBody>
             </ChatRowUiScopeProvider>
@@ -151,7 +151,7 @@ describe("row UI state survives windowed unmount and remount", () => {
     await act(async () => {
       root.render(
         <ChatRowUiScopeProvider rowKey={rowKey}>
-          <CollapsibleMessageBody resetKey={rowKey} contentLength={4001}>
+          <CollapsibleMessageBody resetKey={rowKey}>
             <div data-testid="long-body">Very long assistant prose</div>
           </CollapsibleMessageBody>
         </ChatRowUiScopeProvider>,

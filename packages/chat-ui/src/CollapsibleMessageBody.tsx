@@ -1,5 +1,4 @@
 import { ChevronDown, ChevronUp } from "lucide-react";
-import { MotionInlineDots } from "./motion/MotionInlineDots";
 import { useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import {
   readChatRowMeasurementHint,
@@ -21,8 +20,6 @@ import "./collapsibleMessage.css";
 export interface CollapsibleMessageBodyProps {
   children: ReactNode;
   maxHeightPx?: number;
-  streaming?: boolean;
-  contentLength?: number;
   resetKey?: string;
   className?: string;
   style?: CSSProperties;
@@ -128,8 +125,6 @@ function useCollapseScrollStability(
 export function CollapsibleMessageBody({
   children,
   maxHeightPx = ASSISTANT_MESSAGE_MAX_HEIGHT_PX,
-  streaming = false,
-  contentLength,
   resetKey,
   className,
   style,
@@ -158,8 +153,6 @@ export function CollapsibleMessageBody({
   const view = collapsibleBarView({
     overflowing: !fullscreen && overflowing,
     expanded: !fullscreen && expanded,
-    streaming,
-    contentLength,
   });
   // Cap unexpanded height before measurement completes so tall rows never flash full height and clamp scrollTop.
   const capHeight = !fullscreen && !expanded && (!measured || overflowing);
@@ -192,17 +185,7 @@ export function CollapsibleMessageBody({
       {view.visible && (
         <div
           className={`ct-collapsible-message__bar ${view.isCollapsed ? "ct-collapsible-message__bar--collapsed" : "ct-collapsible-message__bar--expanded"}`}
-          data-streaming={view.showStreamingIndicator ? "true" : undefined}
         >
-          {view.showStreamingIndicator && (
-            <span className="ct-collapsible-message__status" role="status" aria-live="polite">
-              <MotionInlineDots className="activity-dots ct-phase-dots activity-dots--small activity-dots--accent activity-dots--streaming activity-dots--active ct-collapsible-message__dots" />
-              <span>Generating…</span>
-              {view.streamingDetail && (
-                <span className="ct-collapsible-message__length">{view.streamingDetail}</span>
-              )}
-            </span>
-          )}
           <button
             ref={buttonRef}
             type="button"
