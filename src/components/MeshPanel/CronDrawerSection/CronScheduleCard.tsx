@@ -35,12 +35,13 @@ function Status({ enabled, live }: { enabled: boolean; live: string | null }) {
 
 export function CronScheduleCard(props: CronScheduleCardProps) {
   const { service, busy, running, editing, scheduleInput, toggleOperation, can, reason } = props;
+  const sourceZone = "schedule_tz" in service && typeof service.schedule_tz === "string" ? service.schedule_tz : undefined;
   const nextRun = service.next_run ? formatFuture(service.next_run, true) : t("Not scheduled");
   return <CronCard label={t("Schedule")} icon={<CalendarClock size={14} />} aside={<Status enabled={service.enabled} live={running && service.last_run_status ? runStatusLabel(service.last_run_status) : null} />}>
-    <p className="ct-job-section__lead">{service.schedule ? describeLocalSchedule(service.schedule, service.next_run) : t("Schedule not set")}</p>
+    <p className="ct-job-section__lead">{service.schedule ? describeLocalSchedule(service.schedule, sourceZone, Date.now(), Intl.DateTimeFormat().resolvedOptions().timeZone) : t("Schedule not set")}</p>
     <dl className="ct-detail__lane">
-      <div><dt>Next run</dt><dd>{nextRun}</dd></div>
-      <div><dt>Last run</dt><dd>{!service.last_run_status ? t("Not recorded")
+      <div><dt>{t("Next run")}</dt><dd>{nextRun}</dd></div>
+      <div><dt>{t("Last run")}</dt><dd>{!service.last_run_status ? t("Not recorded")
         : props.lastRun?.status === service.last_run_status ? runOutcomeLabel(props.lastRun) : runStatusLabel(service.last_run_status)}</dd></div>
       {!editing && <div><dt>Expression</dt><dd className="flex flex-wrap items-center gap-2">
         <code className="ct-detail__mono">{service.schedule ?? "—"}</code>

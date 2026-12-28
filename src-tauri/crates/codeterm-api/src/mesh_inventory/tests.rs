@@ -24,6 +24,7 @@ fn service(kind: ServiceKind) -> Service {
         field_mapping: None,
         push_enabled: false,
         schedule: Some("* * * * *".into()),
+        schedule_tz: None,
         next_run: None,
         last_run_status: None,
         registered_at: 0,
