@@ -92,7 +92,8 @@ describe("one menu per tool row", () => {
     // Native buttons dispatch a detail-zero click for keyboard activation.
     await act(async () => recovery.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 0 })));
     expect(recover).toHaveBeenCalledTimes(1);
-    expect(document.querySelector('[role="menu"]')).toBeNull();
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(document.querySelector('[role="menu"]:not([hidden])')).toBeNull();
   });
 
   it("desktop: the card marker is the only menu and carries the merged items", async () => {

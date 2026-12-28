@@ -798,10 +798,15 @@ async fn run_inner(
         let reply = match reply {
             Ok(value) => RpcReply::Success { value },
             Err(error) => {
-                let diagnostic = error
-                    .data
-                    .as_ref()
-                    .and_then(|data| data["diagnostic"].as_str());
+                let diagnostic = if matches!(operation, RuntimeOperation::Control { action, .. } if matches!(action.as_str(), "login" | "auth"))
+                {
+                    Some("sign_in_refused")
+                } else {
+                    error
+                        .data
+                        .as_ref()
+                        .and_then(|data| data["diagnostic"].as_str())
+                };
                 log::debug!(
                     "[runtime-rpc] tab={} code={} refused diagnostic={}",
                     context.tab_id,

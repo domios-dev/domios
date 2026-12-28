@@ -57,7 +57,8 @@ export function ChoiceBlock({ options, source, variant }: { options: string[]; s
     } catch (failure) {
       claimed.current = false;
       setSending(null);
-      const reason = t("Could not send “{label}”: {error}", { label, error: failure instanceof Error ? failure.message : String(failure) });
+      const reason = bound.binding.read(messageId)?.error
+        ?? t("Could not send “{label}”: {error}", { label, error: failure instanceof Error ? failure.message : String(failure) });
       setError(reason);
       reportError?.(reason);
     }

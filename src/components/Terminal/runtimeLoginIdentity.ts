@@ -2,10 +2,18 @@ import type { AgentRuntimeState } from "../../lib/agentRuntimeState";
 
 export function publicLoginView(state: AgentRuntimeState): AgentRuntimeState {
   const login = state.login;
-  if (!login || (!login.url && !login.userCode && !login.instructions && !login.error)) return state;
-  const publicLogin = {...login};
-  delete publicLogin.url; delete publicLogin.userCode; delete publicLogin.instructions; delete publicLogin.error;
-  return {...state, login: publicLogin};
+  const privateLogin = login && (login.url || login.userCode || login.instructions || login.error);
+  if (!privateLogin && !state.codeSubmission?.reason) return state;
+  const result = {...state};
+  if (login) {
+    result.login = {...login};
+    delete result.login.url; delete result.login.userCode; delete result.login.instructions; delete result.login.error;
+  }
+  if (state.codeSubmission?.reason) {
+    result.codeSubmission = {...state.codeSubmission};
+    delete result.codeSubmission.reason;
+  }
+  return result;
 }
 
 function bindingKey(binding: AgentRuntimeState["loginBinding"]) {

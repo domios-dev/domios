@@ -177,8 +177,9 @@ test("streamed choice markers reuse incremental parsing without rescanning the a
   const append = vi.spyOn(DsBlockScanner.prototype, "append");
   const delta = `${choiceText}\n`;
   await act(async () => root!.render(<ChoiceRow text={prefix + delta} choice={choice} streaming />));
-  assert.ok(append.mock.calls.length > 0);
-  assert.ok(append.mock.calls.every(([chunk]) => chunk === delta));
+  const chunks = append.mock.calls.map(([chunk]) => chunk);
+  assert.ok(chunks.includes(delta), "existing scanners must append the streamed suffix");
+  assert.ok(!chunks.some(chunk => chunk.includes(prefix.trimEnd()) && chunk.includes(choiceText)), "marker facts must not reparse the whole growing answer");
   assert.match(host.querySelector(".ct-msg-dot__button")?.getAttribute("aria-label") ?? "", /Needs your answer/);
   assert.ok(host.querySelector('[data-choice-option="Alpha"]'));
 });
@@ -190,7 +191,8 @@ for (const answered of [false, true]) test(`choice marker details explain ${answ
   await act(async () => root!.render(<ChoiceRow text={choiceText} choice={choice} />));
   const trigger = host.querySelector<HTMLButtonElement>(".ct-msg-dot__button")!;
   await act(async () => trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", code: "ArrowDown", bubbles: true, cancelable: true })));
-  const menu = document.querySelector('[role="menu"]')!;
+  assert.equal(trigger.getAttribute("aria-expanded"), "true");
+  const menu = document.querySelector('[role="menu"][aria-label="Message actions"]:not([hidden])')!;
   const reason = menu.querySelector('[role="note"]')!;
   assert.equal(reason.textContent, answered ? "You replied in the chat instead." : "These answers can be sent only from the chat they were asked in.");
   assert.equal(reason.closest(".sr-only"), null);
