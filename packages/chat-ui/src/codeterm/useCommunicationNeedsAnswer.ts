@@ -1,16 +1,27 @@
-import { parseDsBlocks, type NormalizedChatMessage } from "@codeterm/chat-core";
-import { useContext, useMemo } from "react";
+import { t, type DsSegment, type NormalizedChatMessage } from "@codeterm/chat-core";
+import { useMemo } from "react";
 import { useChatBlockHost } from "../blocks/ChatBlockHost";
-import { DsRenderContext } from "../blocks/DsRenderContext";
 import { useLiveBinding } from "../blocks/liveBinding";
+import { choiceOutcome } from "../blocks/choiceBlockModel";
+import type { MessageMarkerState } from "../MessageMarker";
 
-export function useCommunicationNeedsAnswer(message: NormalizedChatMessage, text: string): { needsAnswer: boolean; error?: string } {
+export function useCommunicationNeedsAnswer(message: NormalizedChatMessage, segments: readonly DsSegment[]): { needsAnswer: boolean; error?: string; reason?: string; marker?: MessageMarkerState } {
   const host = useChatBlockHost();
-  const scope = useContext(DsRenderContext);
-  const segments = useMemo(() => parseDsBlocks(text, { id: `communication:${message.id}`, trusted: scope.trusted && !scope.proseOnly }), [text, message.id, scope.trusted, scope.proseOnly]);
-  const hasChoice = useMemo(() => segments.some(segment => segment.type === "block" && segment.block.kind === "choice"), [segments]);
-  const choice = useLiveBinding(hasChoice ? host.choice?.binding : undefined, message.id, null);
+  const choiceBlock = useMemo(() => segments.find(segment => segment.type === "block" && segment.block.kind === "choice"), [segments]);
+  const options = choiceBlock?.type === "block" && choiceBlock.block.kind === "choice" ? choiceBlock.block.options : undefined;
+  const choice = useLiveBinding(options ? host.choice?.binding : undefined, message.id, null);
+  const outcome = options ? choiceOutcome(options, choice, null) : null;
   const interactive = message.interactive?.some(question => host.activeQuestionIds === undefined
     || host.activeQuestionIds.has(question.toolUseId) || host.activeQuestionIds.has(message.toolId ?? message.id));
-  return { needsAnswer: Boolean(interactive || (hasChoice && choice && !choice.reply?.trim())), error: choice?.error };
+  const needsAnswer = Boolean(interactive || outcome?.kind === "open");
+  const error = choice?.error;
+  const reason = outcome?.kind === "unavailable" ? t("These answers can be sent only from the chat they were asked in.")
+    : outcome?.kind === "answered" ? t("You replied in the chat instead.")
+      : outcome?.kind === "chosen" ? t("You replied “{label}”.", { label: outcome.label }) : undefined;
+  const label = [needsAnswer ? t("Needs your answer") : undefined, error, reason].filter(Boolean).join(" · ");
+  const marker = useMemo<MessageMarkerState | undefined>(() => needsAnswer || error || reason ? {
+    state: error ? "failed" : needsAnswer ? "question" : undefined,
+    label,
+  } : undefined, [needsAnswer, error, reason, label]);
+  return { needsAnswer, error, reason, marker };
 }

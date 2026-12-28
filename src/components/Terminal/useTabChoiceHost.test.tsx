@@ -85,8 +85,12 @@ it.each(["storage", "transfer"])("does not send on %s preparation failure and ke
   expect(accept().disabled).toBe(false);
   await act(async () => summary().click());
   expect(summary().getAttribute("aria-expanded")).toBe("false");
-  expect(summary().textContent).toContain("Needs your answer");
-  expect(element.querySelector('[role="alert"]')?.textContent).toBe(failure === "storage" ? "Could not save the quote. Please try again." : "Could not send this answer. Please try again.");
+  const described = summary().getAttribute("aria-describedby")!.split(" ").map(id => document.getElementById(id)?.textContent).join(" ");
+  expect(described).toContain("Needs your answer");
+  const marker = element.querySelector<HTMLButtonElement>("[data-message-menu-trigger]")!;
+  await act(async () => marker.click());
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe(failure === "storage" ? "Could not save the quote. Please try again." : "Could not send this answer. Please try again.");
+  await act(async () => marker.click());
   io.store.mockResolvedValue("/tmp/choice-quote.md");
   io.transfer.mockResolvedValue({ path: "/peer/choice-quote.md", kind: "file", size: 12 });
   await act(async () => summary().click());

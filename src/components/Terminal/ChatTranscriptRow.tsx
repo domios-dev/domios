@@ -1,7 +1,7 @@
 import { memo, useCallback, useMemo, type ReactNode } from "react";
 import { guideQuestionLabel, t } from "@codeterm/chat-core";
 import type { InteractiveAnswerHandler, OutboundReportDescriptor } from "@codeterm/chat-ui";
-import { ChatDaySeparator, ChatHighlightRow, MessageBubble, MessageTimeFrame, OutboundReportCard, messageRowTime, useCommunicationNeedsAnswer, mergeMessageMarkers } from "@codeterm/chat-ui";
+import { ChatDaySeparator, ChatHighlightRow, MessageBubble, MessageTimeFrame, OutboundReportCard, messageRowTime, mergeMessageMarkers } from "@codeterm/chat-ui";
 import type { Notification } from "../../lib/types";
 import type { ChatOrigin } from "../../lib/chatPrefixes";
 import { ChatAskCard } from "../Notifications/ChatAskCard";
@@ -10,10 +10,10 @@ import { AccountContinuationNoticeCard } from "./AccountContinuationNoticeCard";
 import { DeniedActionNotice, deniedAction } from "./DeniedActionNotice";
 import { ChatMessageRow, type MessageRowHandlers } from "./ChatMessageRow";
 import { chatDeliveryPresentation } from "./ChatDeliveryState";
-import { DroppedUploadNotice } from "./DroppedUploadNotice";
+import { useDroppedUploadRecovery } from "./DroppedUploadNotice";
 import { ChatQueueDivider, type ChatQueueHead } from "./ChatQueue";
 import { VoiceTranscriptionProgress } from "./voice/VoiceTranscriptionProgress";
-import { isTranscriptionFailure, TranscriberSetupAction } from "./voice/TranscriberSetupAction";
+import { isTranscriptionFailure, useTranscriberSetupAction } from "./voice/TranscriberSetupAction";
 import { isRemoteMessageAttachmentRefusal } from "../../lib/remoteChatState";
 import { canRetryChatSend, canDeleteChatSend, canEditChatSend, deliveryError, resendsWithCli, type DeliverySend, type DeliveryState } from "./chatDeliveryModel";
 import { ZERO_WRITE_REFUSAL_CODE } from "./chatZeroWriteRefusal";
@@ -173,6 +173,8 @@ export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySep
       : deliveryError(deliverySend))
     : null;
   const transcriptionFailed = deliveryView === "failed" && Boolean(deliverySend?.draft?.recordedVoiceAttachments.length) && isTranscriptionFailure(error);
+  const uploadAction = useDroppedUploadRecovery(context.tabId, deliverySend?.id ?? "", deliverySend?.droppedUploads);
+  const transcriber = useTranscriberSetupAction(transcriptionFailed);
   // Stable handlers keep the memoized message row and its menu consumers still when this row renders again.
   const { retrySend, deleteSend, forkFrom, revertTo, tabId } = context;
   const sendId = deliverySend?.id;
@@ -184,7 +186,6 @@ export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySep
   const onEdit = deliverySend && canEditChatSend(deliverySend) ? edit : undefined;
   const resendWithCli = Boolean(deliverySend && resendsWithCli(deliverySend));
   const message = useMemo(() => context.promptAnswers ? msg : { ...msg, interactive: [] }, [msg, context.promptAnswers]);
-  const question = useCommunicationNeedsAnswer(message, msg.type === "assistant" ? message.content : "");
   const turnId = messageTurnId(msg);
   const forkCursor = messageForkCursor(msg, context.forkMode ?? "turn", context.expectedSessionId);
   const canForkRow = !streaming && forkable && Boolean(forkCursor);
@@ -210,10 +211,10 @@ export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySep
   const notices = waitingLabel || transcriptionFailed || hasDroppedUploads ? {
     state: transcriptionFailed || hasDroppedUploads ? "failed" as const : "waiting" as const,
     label: [waitingLabel, transcriptionFailed ? t("Not sent") : undefined, hasDroppedUploads ? t("{names} was not attached.", { names: deliverySend!.droppedUploads!.join(", ") }) : undefined].filter(Boolean).join(" · "),
-    content: <>{waitingLabel && <p>{waitingLabel}</p>}{transcriptionFailed && <TranscriberSetupAction reason={error!} />}{deliverySend && <DroppedUploadNotice tabId={context.tabId} id={deliverySend.id} names={deliverySend.droppedUploads} />}</>,
+    content: <>{waitingLabel && <p>{waitingLabel}</p>}{transcriptionFailed && <p>{error}</p>}{transcriber.error && <p role="alert">{transcriber.error}</p>}{hasDroppedUploads && <p>{t("{names} was not attached.", { names: deliverySend!.droppedUploads!.join(", ") })}</p>}</>,
   } : undefined;
-  const marker = mergeMessageMarkers(mergeMessageMarkers(deliveryPresentation?.marker, notices),
-    msg.type === "assistant" && question.needsAnswer ? { state: question.error ? "failed" : "question", label: question.error ?? t("Needs your answer") } : undefined);
+  const marker = mergeMessageMarkers(deliveryPresentation?.marker, notices);
+  const markerActions = [...(deliveryPresentation?.actions ?? []), ...(uploadAction ? [uploadAction] : []), ...(transcriber.action ? [transcriber.action] : [])];
   return (
     <ChatWindowRow message={msg} liveActivityLabel={liveActivityLabel}>
       <ChatDaySeparator label={daySeparator} />
@@ -225,7 +226,7 @@ export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySep
           timestamp={messageRowTime(msg, item, origin)?.timestamp}
           deliveryState={deliveryView}
           marker={marker}
-          markerActions={deliveryPresentation?.actions}
+          markerActions={markerActions}
           sourceOrdinal={sourceOrdinal}
           ariaLabel={guideQuestion ? t("Question from the Guide. {guideQuestion}", { guideQuestion }) : ariaLabel}
           onDelete={onRemove}

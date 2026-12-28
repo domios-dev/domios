@@ -1,5 +1,5 @@
 import { memo, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
-import { createRowMenuOwner, MessageMarkerErrorContext, mergeMessageMenu, mergeMessageMarkers, MessageMenuBridgeProvider, MessagePartsContext, useChatBlockHost, useLiveBinding, type ChatCardMenuItem, type MessageMenuBridge, type MessageMarkerState, type MessagePart, messageTimeLabels } from "@codeterm/chat-ui";
+import { createRowMenuOwner, MessageMarkerErrorContext, MessageMarkerFactsContext, mergeMessageMenu, mergeMessageMarkers, MessageMenuBridgeProvider, MessagePartsContext, useChatBlockHost, useLiveBinding, type ChatCardMenuItem, type MessageMenuBridge, type MessageMarkerState, type MessagePart, messageTimeLabels } from "@codeterm/chat-ui";
 import { chatMessageAccessibleName } from "./chatMessageAccessibleName";
 import type { ClipMessage } from "@codeterm/chat-core";
 import { MessageActionsDot, messageMenuItems, type DotSide, type MessageMenuActions } from "./MessageActionsMenu";
@@ -63,7 +63,8 @@ export const ChatMessageRow = memo(function ChatMessageRow({ msg, timestamp, del
 }) {
   const rowRef = useRef<HTMLDivElement>(null);
   const [localError, setLocalError] = useState<string | null>(null);
-  const marker = mergeMessageMarkers(sourceMarker, localError ? { state: "failed", label: localError } : undefined);
+  const [contentMarker, setContentMarker] = useState<MessageMarkerState>();
+  const marker = mergeMessageMarkers(mergeMessageMarkers(sourceMarker, contentMarker), localError ? { state: "failed", label: localError } : undefined);
   const rowLabel = useMessageRowLabel(msg.type, msg.content ?? "", ariaLabel);
   const [hot, setHot] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -72,9 +73,9 @@ export const ChatMessageRow = memo(function ChatMessageRow({ msg, timestamp, del
   const [whole, setWhole] = useMessageActionScope();
   const parts = handlers.partsFor(msg.id);
   const targetId = whole ? msg.id : partId && parts.some((part) => part.id === partId) ? partId : parts[0]?.id ?? msg.id;
-  const fullClip = handlers.clipFor(msg.id);
+  const fullClip = menuOpen ? handlers.clipFor(msg.id) : null;
   const side: DotSide = "end";
-  const clip = handlers.clipFor(targetId);
+  const clip = menuOpen ? targetId === msg.id ? fullClip : handlers.clipFor(targetId) : null;
   const actions = useMemo<MessageMenuActions>(() => ({
     delete: onDelete,
     quote: handlers.quote,
@@ -113,7 +114,7 @@ export const ChatMessageRow = memo(function ChatMessageRow({ msg, timestamp, del
   };
 
   // Markdown parts read this context, so it changes only with what they draw; handlers renew on selection change.
-  const partsSource = fullClip?.role === "assistant" ? fullClip.source : null;
+  const partsSource = msg.type === "assistant" ? msg.content ?? "" : null;
   const selectingParts = selecting && parts.length > 1;
   const preview = menuOpen && !whole && parts.length > 1 ? targetId : null;
   const partsContext = useMemo(() => partsSource === null ? null : {
@@ -122,7 +123,7 @@ export const ChatMessageRow = memo(function ChatMessageRow({ msg, timestamp, del
   }, [msg.id, partsSource, selectingParts, handlers, preview]);
 
   const time = timestamp == null || (!hot && !menuOpen) ? null : messageTimeLabels(timestamp, { timeZone: TIME_ZONE, now: Date.now() });
-  const dot = clip && !cardMenuShown && (!selecting || menuOpen) ? (
+  const dot = !cardMenuShown && (!selecting || menuOpen) ? (
     <MessageActionsDot marker={marker} extraItems={markerActions} metadata={time ? { ...time, sender: fullClip?.author, deliveryState } : undefined} touch={touchMenu} whole={whole} hasParts={parts.length > 1} onScopeChange={setWhole} clip={clip} side={side} open={menuOpen} onOpenChange={onOpenChange} actions={actions} />
   ) : null;
 
@@ -190,7 +191,7 @@ export const ChatMessageRow = memo(function ChatMessageRow({ msg, timestamp, del
         {selecting && parts.length <= 1 && <span aria-hidden="true" className="ct-msg-bead" data-selected={selected || undefined} />}
         {selecting && parts.length <= 1 && selected && joinNext && <span aria-hidden="true" className="ct-msg-thread" />}
       </Gutter>
-      <MessagePartsContext.Provider value={partsContext}><MessageMenuBridgeProvider value={menuBridge}><MessageMarkerErrorContext.Provider value={setLocalError}>{children}</MessageMarkerErrorContext.Provider></MessageMenuBridgeProvider></MessagePartsContext.Provider>
+      <MessagePartsContext.Provider value={partsContext}><MessageMenuBridgeProvider value={menuBridge}><MessageMarkerErrorContext.Provider value={setLocalError}><MessageMarkerFactsContext.Provider value={setContentMarker}>{children}</MessageMarkerFactsContext.Provider></MessageMarkerErrorContext.Provider></MessageMenuBridgeProvider></MessagePartsContext.Provider>
     </div>
   );
 });

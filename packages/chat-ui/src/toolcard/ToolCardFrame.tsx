@@ -37,6 +37,7 @@ interface ToolCardFrameProps {
   onToggle: () => void;
   children: ReactNode;
   primaryContent?: ReactNode;
+  showPrimaryContentCollapsed?: boolean;
   title?: ReactNode;
   subtitle?: ReactNode;
   summary?: ReactNode;
@@ -96,7 +97,7 @@ function shortLocationLabel(path: string, line?: number): string {
   return line !== undefined ? `${base}:${line}` : base;
 }
 
-export function ToolCardFrame({ marker, testId = "chat-tool-call", event, expanded, onToggle, children, primaryContent, title, subtitle, summary, metric, chips, tail, action, variant = "smart", visualOverride, askLabel, disclosureLabel, disclosureToggleLabel, menu, minHeight, communication = false, showTechnicalDetails = true, showHeaderFacts = true, headerTestId, statusTestId = "toolcard-status", statusLabel, statusSlot, expandable = true, waiting = false }: ToolCardFrameProps) {
+export function ToolCardFrame({ marker, testId = "chat-tool-call", event, expanded, onToggle, children, primaryContent, showPrimaryContentCollapsed = false, title, subtitle, summary, metric, chips, tail, action, variant = "smart", visualOverride, askLabel, disclosureLabel, disclosureToggleLabel, menu, minHeight, communication = false, showTechnicalDetails = true, showHeaderFacts = true, headerTestId, statusTestId = "toolcard-status", statusLabel, statusSlot, expandable = true, waiting = false }: ToolCardFrameProps) {
   const host = useChatBlockHost();
   const compact = useCompactToolRow();
   const [technicalOpen, setTechnicalOpen] = usePersistedRowUiState<boolean>("tool:technical", false);
@@ -161,6 +162,7 @@ export function ToolCardFrame({ marker, testId = "chat-tool-call", event, expand
       data-testid={testId}
       data-tool-status={status}
       data-tool-kind={event.kind}
+      data-tool-id={event.id}
       data-expanded={open}
       data-compact={compact}
       data-live={live || undefined}
@@ -179,7 +181,7 @@ export function ToolCardFrame({ marker, testId = "chat-tool-call", event, expand
           disabled={!canExpand} onClick={onToggle}>
           <span className="ct-card__icon" style={{ color: iconColor }}><Glyph aria-hidden size={16} /></span>
           <span className="ct-tool-heading__name">
-            {label && !inlineCommand && <span className="font-medium">{label}{resolvedSummary ? " · " : ""}</span>}
+            {label && (!inlineCommand || Boolean(event.title)) && <span className="font-medium">{label}{resolvedSummary ? " · " : ""}</span>}
             <span data-testid="toolcard-summary" className={codeSubject ? "font-mono" : undefined} title={typeof resolvedSummary === "string" ? resolvedSummary : undefined}>{resolvedSummary}</span>
           </span>
         </button>}
@@ -187,10 +189,10 @@ export function ToolCardFrame({ marker, testId = "chat-tool-call", event, expand
         <ToolHeadingCount>{chips}</ToolHeadingCount>
         <span className="ct-tool-heading__menu"><ChatCardMenu joinRow fallback
           label={t("Actions for {name}", { name: labelText || t("tool call") })}
-          marker={stateMarker ? { ...stateMarker, content: <><span data-testid={statusTestId} role="status" aria-label={statusLabel ?? defaultStatusLabel}>{stateMarker.label}</span>{marker?.content ?? marker?.label}{statusSlot}<ToolFailureReason event={event} />{!waiting && <><ToolOutcomeFacts event={event} /><ToolOutcomeFacts event={event} details /></>}{!expanded && live && <LiveLine event={event} testId={event.kind === "command" ? "chat-live-command-output" : undefined} />}{action}{tail}{subtitle}{locations?.map(loc => <div key={loc.path}>{host.openFileChange ? <button type="button" data-testid="toolcard-location" onClick={() => host.openFileChange?.(loc.path, "file", loc.line)}>{shortLocationLabel(loc.path, loc.line)}</button> : shortLocationLabel(loc.path, loc.line)}</div>)}</> } : undefined}
+          marker={stateMarker ? { ...stateMarker, content: <><span data-testid={statusTestId} role="status" aria-label={statusLabel ?? defaultStatusLabel}>{stateMarker.label}</span>{marker?.content ?? marker?.label}{statusSlot}<ToolFailureReason event={event} />{!waiting && <><ToolOutcomeFacts event={event} />{!open && !fullscreen && <ToolOutcomeFacts event={event} details />}</>}{!expanded && live && <LiveLine event={event} testId={event.kind === "command" ? "chat-live-command-output" : undefined} />}{action}{tail}{subtitle}{locations?.map(loc => <div key={loc.path}>{host.openFileChange ? <button type="button" data-testid="toolcard-location" onClick={() => host.openFileChange?.(loc.path, "file", loc.line)}>{shortLocationLabel(loc.path, loc.line)}</button> : shortLocationLabel(loc.path, loc.line)}</div>)}</> } : undefined}
           items={[...readerItems, ...menuItems]} /></span>
       </div>
-      {primaryContent && (open || fullscreen) && <div className="px-3 pb-2">{primaryContent}</div>}
+      {primaryContent && (showPrimaryContentCollapsed || open || fullscreen) && <div className="px-3 pb-2">{primaryContent}</div>}
       <BoundedMessageContent collapsedHeight={communication ? "160px" : "600px"}
         id={detailsId}
         role="region"

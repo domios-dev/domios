@@ -134,7 +134,7 @@ interface DropdownMenuProps {
   placement?: AnchoredPopoverProps["placement"];
   maxWidth?: number;
   margin?: AnchoredPopoverProps["margin"];
-  items: DropdownMenuEntry[];
+  items: DropdownMenuEntry[] | (() => DropdownMenuEntry[]);
   trigger: ReactNode;
   /** Extra class on the trigger wrapper */
   className?: string;
@@ -160,7 +160,7 @@ export function DropdownMenu({
   placement,
   maxWidth,
   margin,
-  items,
+  items: sourceItems,
   trigger,
   className,
   header,
@@ -175,6 +175,7 @@ export function DropdownMenu({
 }: DropdownMenuProps) {
   menuLabel = menuLabel ?? t("Actions");
   const [open, setOpen] = useState(false);
+  const items = typeof sourceItems === "function" ? open ? sourceItems() : [] : sourceItems;
   const [collapsedGroups, setCollapsedGroups] = useState<ReadonlySet<string>>(() => new Set<string>());
   const focusOnOpenRef = useRef<"first" | "last" | false>(false);
   const pendingFocusRef = useRef<PendingFocus | null>(null);
