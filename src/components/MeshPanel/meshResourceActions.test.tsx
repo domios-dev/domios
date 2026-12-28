@@ -218,9 +218,10 @@ async function main() {
   assert(localCancelConfirmation.includes("Local run") && localCancelConfirmation.includes("Local machine"), "local cancel confirmation identifies schedule and target machine");
   await act(async () => localCancelRoot.unmount());
 
-  const stale = resource({ id: "cron_stale", name: "Stale", kind: "cron", capabilities: { history: { allowed: true }, get: { allowed: true }, trigger: { allowed: false, unavailable_reason: "stale" }, disable: { allowed: false, unavailable_reason: "stale" }, delete: { allowed: false, unavailable_reason: "stale" } }, stale: true, provenance: { freshness: "stale", offline: false } });
+  const stale = resource({ id: "cron_stale", name: "Stale", kind: "cron", capabilities: { history: { allowed: true }, get: { allowed: true }, trigger: { allowed: false, unavailable_reason: "stale" }, disable: { allowed: false, unavailable_reason: "stale" }, delete: { allowed: false, unavailable_reason: "stale" } }, provenance: { freshness: "stale", offline: false } });
   const staleCalls: string[] = [];
   const { host: staleHost, root: staleRoot } = await render(<MeshServiceDrawer state={{ kind: "service", id: stale.id }} services={[stale]} peers={[]} thisMachineName="Local machine" onClose={() => {}} onActionDone={() => {}} actionAdapter={adapter({ trigger: async () => { staleCalls.push("trigger"); }, setEnabled: async () => { staleCalls.push("toggle"); } })} />);
+  assert(staleHost.textContent?.includes("Status unavailable"), "canonical stale provenance never claims the schedule state is current");
   assert(staleHost.querySelector("[data-testid='mesh-operation-unavailable-trigger']")?.textContent?.includes("stale") === true, "stale capability reason is shown exactly");
   assert(Array.from(staleHost.querySelectorAll("button")).find((button) => button.textContent?.includes("Run now"))?.disabled === true, "stale trigger is disabled");
   assert(staleCalls.length === 0, "stale capability never invokes a mutation adapter");

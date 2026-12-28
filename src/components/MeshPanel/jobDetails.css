@@ -12,7 +12,7 @@
 .ct-job-drawer .ct-detail__dot { width: 6px; height: 6px; }
 .ct-job-drawer .ct-job-detail { gap: 0; }
 .ct-job-drawer .ct-job-section { border: 0; border-radius: 0; box-shadow: none; background: none; padding: 0; }
-.ct-job-drawer .ct-job-section + .ct-job-section, .ct-job-drawer .ct-job-technical { margin-top: 26px; padding-top: 22px; border-top: 1px solid var(--ct-panel-edge); }
+.ct-job-drawer .ct-job-section ~ .ct-job-section, .ct-job-drawer .ct-job-technical { margin-top: 26px; padding-top: 22px; border-top: 1px solid var(--ct-panel-edge); }
 .ct-job-drawer .ct-job-section > .ct-card__head { padding: 0; min-height: 20px; gap: 12px; border: 0; background: none; }
 .ct-job-drawer .ct-job-section .ct-card__icon { display: none; }
 .ct-job-drawer .ct-job-section .ct-detail__heading { font: 600 14px/20px var(--ct-font-ui); color: var(--ct-fg); }
@@ -32,7 +32,7 @@
 .ct-job-drawer .ct-job-instructions summary, .ct-job-drawer .ct-job-technical summary { min-height: 28px; font: 13px/20px var(--ct-font-ui); cursor: pointer; }
 .ct-job-drawer .ct-job-technical > :not(summary) { margin-top: 14px; }
 .ct-job-drawer .ct-job-note { font: 13px/20px var(--ct-font-ui); }
-.ct-job-drawer .ct-job-section > .ct-job-note { padding-top: 24px; }
+.ct-job-drawer .ct-job-section__body > .ct-job-note { padding-top: 14px; }
 .ct-job-drawer .ct-job-read-error, .ct-job-drawer .ct-job-failed dd, .ct-job-drawer p.ct-job-failed { color: var(--ct-red); }
 .ct-job-drawer .ct-job-footer { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 28px; padding-top: 16px; border-top: 1px solid var(--ct-panel-edge); }
 .ct-job-drawer .ct-job-footer .ct-job-note { font: 12px/18px var(--ct-font-ui); }

@@ -1,3 +1,4 @@
+import { inventoryFreshness } from "../meshInventoryModel";
 import type { CSSProperties } from "react";
 import { CalendarClock, Pause, Pencil, Play, Square } from "lucide-react";
 import { describeLocalSchedule, formatFuture } from "../../../lib/formatters";
@@ -29,7 +30,7 @@ export interface CronScheduleCardProps {
 
 export function CronScheduleStatus({ service }: { service: Service }) {
   const status = service.last_run_status?.toLowerCase();
-  const [label, tone] = service.stale || service.peer_online === false
+  const [label, tone] = inventoryFreshness(service) !== "fresh"
     ? [t("Status unavailable"), "var(--ct-muted)"]
     : status === "awaitingownerprompt" ? [t("Needs your answer"), "var(--ct-yellow)"]
     : status === "running" ? [t("Running"), "var(--ct-accent)"]

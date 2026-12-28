@@ -1,11 +1,6 @@
 import type { UsageSnapshot } from "../../types/usage";
-import { tp } from "../../i18n";
 
 type HistoryReading = Pick<UsageSnapshot, "captured_at" | "session_pct" | "weekly_pct">;
-
-export function weeklySampleAverageLabel(count: number): string {
-  return tp("Average of {count} weekly reading", "Average of {count} weekly readings", count);
-}
 
 export function computeUsageHistorySummary(rows: readonly HistoryReading[]) {
   let sessionSum = 0;

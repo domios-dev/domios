@@ -150,7 +150,7 @@ export function UsageChart({ title, color, buckets, showProjection, usedPct, ran
                 fontWeight={b.current ? 600 : 400}
                 className="ct-history-day-label"
               >
-                {b.current ? t("Today") : b.label.startsWith("W") && /^W\d+$/.test(b.label) ? t("Week {number}", { number: b.label.slice(1) }) : new Date(b.start).toLocaleDateString(getLocale(), b.end - b.start > 27 * 86_400_000 ? { month: "short" } : { weekday: "short", day: "numeric" }).replace(/\.$/, "")}
+                {b.current ? t("Today") : b.label.startsWith("W") && /^W\d+$/.test(b.label) ? t("Week {number}", { number: b.label.slice(1) }) : new Date(b.start).toLocaleDateString(getLocale(), b.end - b.start > 27 * 86_400_000 ? { month: "short" } : { weekday: "short", ...(slot < 52 ? {} : { day: "numeric" as const }) }).replace(/\.$/, "")}
               </text>
               {labelVal != null && labelVal >= 0.5 && (
                 <text

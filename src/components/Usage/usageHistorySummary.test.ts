@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { computeUsageHistorySummary, weeklySampleAverageLabel } from "./usageHistorySummary";
+import { computeUsageHistorySummary } from "./usageHistorySummary";
 import { weeklyActuals } from "./cycle";
 
 it("distinguishes an average of sampled readings across resets from the active cycle peak", () => {
@@ -11,7 +11,6 @@ it("distinguishes an average of sampled readings across resets from the active c
   const summary = computeUsageHistorySummary(rows);
   expect(summary.avgWeekly).toBe(33);
   expect(summary.weeklySamples).toBe(2);
-  expect(weeklySampleAverageLabel(summary.weeklySamples)).toBe("Average of 2 weekly readings");
   const active = weeklyActuals(rows, [{ start: 6 * day, end: 7 * day }], 6 * day, 13 * day, 6 * day + 1000);
   expect(active.currentPct).toBe(17);
 });

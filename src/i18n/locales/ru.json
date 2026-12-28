@@ -1,5 +1,6 @@
 {
   "strings": {
+    "Could not load some job details.": "Не удалось получить часть сведений о задании.",
     "Computer": "Компьютер",
     "Time on this computer · {zone}": "Время на этом компьютере · {zone}",
     "No records yet. Run results will appear here.": "Пока нет записей. Здесь появятся результаты запусков.",

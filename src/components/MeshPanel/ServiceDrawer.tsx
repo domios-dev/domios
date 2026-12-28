@@ -8,7 +8,7 @@ import { ACCESS_LABELS, MachineFooter } from "./MachineFooter";
 import { appVersion, buildHash } from "../../lib/buildStamp";
 import { InlineErrorNotice } from "../shared/ErrorNotice";
 import { PeerInventorySections } from "./PeerInventorySections";
-import { inventoryResourceKey } from "./meshInventoryModel";
+import { inventoryFreshness, inventoryResourceKey } from "./meshInventoryModel";
 import { peerInventoryModel, type PeerInventory } from "./peerInventoryModel";
 import { invoke } from "../../lib/bridge";
 import { useEffect, useRef, useState } from "react";
@@ -597,7 +597,8 @@ function SvcDrawer({
         </div>
         <div className="sr-only" role="status" aria-live="polite" aria-atomic="true" data-testid="mesh-resource-announcement">{announcement}</div>
 
-        {isCron && (service.stale || service.peer_online === false) && <p className="ct-job-note" role="status">{t("Status unavailable")} · <button type="button" className="ct-job-change" onClick={onActionDone}>{t("Refresh")}</button></p>}
+        {isCron && (inventoryFreshness(service) !== "fresh") && <p className="ct-job-note" role="status">{t("Status unavailable")} · <button type="button" className="ct-job-change" onClick={onActionDone}>{t("Refresh")}</button></p>}
+        {isCron && service.provenance?.partial_error && <p role="status" className="ct-job-note">{t("Could not load some job details.")} <button type="button" className="ct-job-change" onClick={onActionDone}>{t("Retry")}</button></p>}
         {!deleteCapability.allowed && <div className="text-[10px] text-[var(--ct-yellow)]" data-testid="mesh-operation-unavailable-delete">{t("Unavailable: {reason}", { reason: deleteCapability.unavailable_reason ?? "unsupported_resource_kind" })}</div>}
         {!isCron && diagnostics}
 
@@ -609,6 +610,7 @@ function SvcDrawer({
             <div><dt>{t("Schedule time zone")}</dt><dd>{service.schedule_tz ?? t("Unknown")}</dd></div>
             <div><dt>{t("Computer")}</dt><dd>{target.name}</dd></div>
           </dl>
+          {service.provenance?.partial_error && <p className="ct-detail__prose">{service.provenance.partial_error}</p>}
           {diagnostics}
         </>} service={service} machineName={machineName} onUpdate={onActionDone} actionAdapter={actionAdapter} onAnnouncement={onAnnouncement} />
         )}

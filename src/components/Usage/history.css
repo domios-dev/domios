@@ -42,3 +42,7 @@
 
 .ct-history-day:focus { outline: none; }
 .ct-history-day:focus .ct-history-day-label { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; }
+
+.ct-usage-modal.ct-usage-history .ct-usage-chart-meta { font: 12px/18px var(--ct-font-ui); }
+.ct-usage-modal.ct-usage-history .ct-usage-table-wrap th { background: none; }
+.ct-usage-modal.ct-usage-history .ct-usage-table-wrap .mini > i:not(.warn):not(.danger) { background: color-mix(in srgb, var(--ct-fg) 58%, transparent); }
