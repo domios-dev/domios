@@ -25,7 +25,9 @@ fn account_projection_recovers_the_same_attempt_and_versions_completion_and_repl
     let old = first["loginIdentity"]["revision"].as_u64().unwrap();
     JOBS.lock().get_mut(&tab).unwrap().state["login"]["status"] = json!("completed");
     let completed = show(&fixture.service, &other).unwrap();
-    assert_eq!(completed["login"]["status"], "completed");
+    assert!(completed["login"].is_null());
+    assert!(completed["state"]["startId"].is_null());
+    assert_eq!(completed["loginBinding"]["epoch"], 0);
     assert!(completed["loginIdentity"]["revision"].as_u64().unwrap() > old);
     {
         let mut jobs = JOBS.lock();
@@ -181,8 +183,12 @@ fn producer_retirement_releases_only_its_generation_and_never_replays_a_submitte
     assert!(*finished.borrow());
     assert_eq!(active.lock().get(&key), Some(&(job_id + 1)));
     let shown = show(&fixture.service, &tab).unwrap();
-    assert_eq!(shown["login"]["status"], "failed");
-    assert_eq!(shown["codeSubmission"]["status"], "uncertain");
+    assert!(shown["login"].is_null());
+    assert_eq!(JOBS.lock()[&tab].state["login"]["status"], "failed");
+    assert_eq!(
+        JOBS.lock()[&tab].code_submission.as_ref().unwrap().status,
+        CodeSubmissionStatus::Uncertain
+    );
     set_code_submission(
         &fixture.service,
         &tab,
@@ -191,8 +197,8 @@ fn producer_retirement_releases_only_its_generation_and_never_replays_a_submitte
         None,
     );
     assert_eq!(
-        show(&fixture.service, &tab).unwrap()["codeSubmission"]["status"],
-        "uncertain"
+        JOBS.lock()[&tab].code_submission.as_ref().unwrap().status,
+        CodeSubmissionStatus::Uncertain
     );
     assert!(JOBS.lock().get(&tab).unwrap().input.is_none());
     close(&tab);
@@ -392,6 +398,7 @@ fn shared_cli_completion_never_promotes_another_live_sdks_auth_or_billing_author
         super::super::super::engine::test_support::runtime_fixture();
     let session = super::super::super::engine::for_tab(&tab).unwrap();
     *session.auth.lock() = codeterm_plugin::agent_runtime::RuntimeAuthState::SignedOut;
+    session.login.lock().auth_authority = Some(json!({"sdkAuth":"unauthorized"}));
     let epoch = session.context.lock().epoch;
     fixture
         .service
@@ -414,7 +421,9 @@ fn shared_cli_completion_never_promotes_another_live_sdks_auth_or_billing_author
     job.state["login"]["status"] = json!("completed");
     JOBS.lock().insert(tab.clone(), job);
     let shown = show(&fixture.service, &tab).unwrap();
-    assert_eq!(shown["state"]["login"]["status"], "completed");
+    assert!(shown["state"]["login"].is_null());
+    assert!(shown["state"]["startId"].is_null());
+    assert_eq!(shown["loginBinding"]["epoch"], epoch);
     assert_eq!(shown["state"]["auth"], "signedOut");
     assert_eq!(shown["state"]["authAuthority"]["sdkAuth"], "unauthorized");
     close(&tab);

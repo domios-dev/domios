@@ -84,7 +84,7 @@ impl Process {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn for_controlled_stop(
         client: Client,
     ) -> (

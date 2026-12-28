@@ -1,24 +1,13 @@
 pub(super) use super::super::identity::{forget, stamp};
 use super::*;
 
-pub(super) fn empty(svc: &ServiceContext, tab: &str) -> u64 {
-    let (account, nonce, session) = tab_identity(svc, tab).unwrap_or_default();
-    let provider = svc
-        .mux
-        .read()
-        .get_tab(tab)
-        .and_then(|target| target.agent_type.clone())
-        .unwrap_or_default();
-    let binding = build_login_binding(
-        svc,
+pub(super) fn empty(tab: &str, binding: &super::super::LoginBinding) -> u64 {
+    super::super::identity::revision(
         tab,
-        &provider,
-        Some(&account),
-        session.as_deref(),
-        nonce.as_deref().unwrap_or_default(),
-        0,
-    );
-    super::super::identity::revision(tab, "none", &binding, &Value::Null)
+        "none",
+        binding,
+        &json!({"login":null,"codeSubmission":null,"startId":null}),
+    )
 }
 
 pub(super) fn project(
@@ -27,19 +16,8 @@ pub(super) fn project(
     job: &Job,
     _refresh: bool,
 ) -> Result<Value, String> {
-    let (account, nonce, session) = tab_identity(svc, tab)?;
-    let mut binding = build_login_binding(
-        svc,
-        tab,
-        &job.provider,
-        Some(&account),
-        session.as_deref(),
-        nonce.as_deref().unwrap_or_default(),
-        job.epoch,
-    );
-    binding.installation_id = binding
-        .installation_id
-        .or_else(|| job.installation_id.clone());
+    let (account, nonce, _) = tab_identity(svc, tab)?;
+    let binding = shared::view_binding(svc, tab, job)?;
     let mut state = project_job_state(&job.state, job.expires_at_ms, now_ms());
     if let Some(state) = state.as_object_mut() {
         state.remove("loginBinding");

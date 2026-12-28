@@ -258,14 +258,19 @@ fn declared_key_sign_in_stores_the_key_injects_it_and_authenticates_before_loadi
     );
     assert_eq!(state()["state"], "loginPending");
 
-    let signed_in = crate::async_runtime::block_on(agent_runtime::login::operate(
+    let signing_in = agent_runtime::login::operate(
         &fixture.service,
         &fixture.tab,
         serde_json::from_value(
             json!({"methodId":"opaque-key-method","apiKey":" opaque-test-key\n"}),
         )
         .unwrap(),
-    ));
+    );
+    assert!(
+        std::mem::size_of_val(&signing_in) <= 64 * 1024,
+        "the public sign-in future must not inline runtime launch and retirement state"
+    );
+    let signed_in = crate::async_runtime::block_on(signing_in);
     assert!(signed_in.is_ok(), "{signed_in:?}");
     let stored = crate::async_runtime::block_on(async {
         let store = fixture.service.secrets.read().await.clone();

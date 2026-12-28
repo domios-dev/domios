@@ -13,7 +13,6 @@ use std::{
     time::Duration,
 };
 use zeroize::{Zeroize, Zeroizing};
-
 mod account_context;
 mod account_pending;
 mod cli;
@@ -23,6 +22,7 @@ mod identity;
 mod publication;
 mod relay;
 mod starts;
+mod view;
 pub(crate) use account_context::OpenedContext;
 pub(crate) use account_context::{close as close_account_context, open as open_account_context};
 pub(crate) use cli::send_scope::OWNER_SUBSCRIPTION_SCOPE;
@@ -32,7 +32,8 @@ pub(in crate::service::agent_runtime) use cli::send_scope::{
     AUTH_REFUSED_BEFORE_WRITE,
 };
 pub use cli::send_scope::{preflight_chat_send_auth_authority, refuse_unconfirmed_paid_access};
-
+#[cfg(test)]
+pub(in crate::service::agent_runtime) use cli::test_support;
 struct Completion(tokio::sync::watch::Sender<bool>);
 impl Completion {
     fn complete(self) {

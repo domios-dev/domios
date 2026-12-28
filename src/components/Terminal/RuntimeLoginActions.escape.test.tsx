@@ -173,3 +173,41 @@ it.each([true, false])("only a matching ended-start receipt permits API-key reco
     expect(bridge.invoke).toHaveBeenCalledTimes(2);
   } finally { await act(async () => { finish?.({}); root.unmount(); }); }
 });
+
+it("keeps a native replacement refusal visible across its own retired epoch-zero view and permits another try", async () => {
+  const binding = { installationId: "fixture-installation", tabId: "owned", providerId: "fixture", account: "default", nonce: "same-binding", epoch: 1 };
+  const state: AgentRuntimeState = { state: "loginPending", epoch: 1, auth: "signedOut", loginMethods: ["browser"],
+    startId: "e3ccf889-187e-4d24-9cb6-15e14d6ef845", loginBinding: binding,
+    loginIdentity: { instance: "daemon", revision: 1, loginId: "old", binding },
+    login: { status: "pending", method: "browser", loginId: "old", url: "https://example.test/old" } };
+  let refuse: ((reason: unknown) => void) | undefined;
+  bridge.invoke.mockImplementationOnce(() => new Promise((_resolve, reject) => { refuse = reject; }));
+  owner.read.mockResolvedValue({ state, login: state.login, loginIdentity: state.loginIdentity });
+  const host = document.createElement("div"), root = createRoot(host);
+  try {
+    await act(async () => root.render(<RuntimeLoginActions tabId="owned" state={state} />));
+    await click(host, "Start again");
+    const first = bridge.invoke.mock.calls[0][1].request.startId;
+    const emptyBinding = { ...binding, epoch: 0 };
+    const empty: AgentRuntimeState = { ...state, startId: null, login: null, loginBinding: emptyBinding,
+      loginIdentity: { instance: "daemon", revision: 2, loginId: null, binding: emptyBinding } };
+    owner.read.mockResolvedValue({ state: empty, login: null, loginIdentity: empty.loginIdentity });
+    await act(async () => root.render(<RuntimeLoginActions tabId="owned" state={empty} />));
+    await act(async () => refuse!(new Error("Runtime launch configuration is not committed")));
+    expect(host.textContent).toContain("We couldn't sign you in. Start again.");
+    expect(button(host, "Start again").disabled).toBe(false);
+    bridge.invoke.mockImplementationOnce((_command, args) => Promise.resolve({
+      startId: args.request.startId, login: { status: "pending", method: "browser", loginId: "fresh", url: "https://example.test/fresh" },
+      loginBinding: { ...binding, epoch: 2 },
+      loginIdentity: { instance: "daemon", revision: 3, loginId: "fresh", binding: { ...binding, epoch: 2 } },
+    }));
+    await click(host, "Start again");
+    const next = bridge.invoke.mock.calls[1][1].request;
+    expect(next.startId).not.toBe(first);
+    expect(next.replacesStartId).toBe(first);
+    expect(next.ownerConfirmed).toBe(true);
+    expect(next.binding).toEqual(emptyBinding);
+    expect(host.querySelector('a[aria-label="Open sign-in page"]')?.getAttribute("href")).toBe("https://example.test/fresh");
+    expect(bridge.invoke).toHaveBeenCalledTimes(2);
+  } finally { await act(async () => { refuse?.(new Error("ended")); root.unmount(); }); }
+});
