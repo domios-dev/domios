@@ -1,10 +1,15 @@
 import type { DeliveryState } from "./chatDeliveryModel";
+import { providerLimitLabel } from "./providerLimitLabel";
 
-export function deliveryReasonBelow(state: DeliveryState, reason?: string | null, queuedBehindTurn = false): boolean {
-  return (state === "queued" && (Boolean(reason?.startsWith("provider_limit_until:")) || reason === "sending_after_stop" || queuedBehindTurn))
-    || (state === "written" && reason === "queued_in_turn" && queuedBehindTurn);
+export function queueLimitReason(reasons: readonly (string | null | undefined)[]): string | undefined {
+  const reason = reasons.find(value => value?.startsWith("provider_limit_until:"));
+  if (!reason) return undefined;
+  const until = Number(reason.slice("provider_limit_until:".length));
+  return Number.isFinite(until) ? providerLimitLabel(until) : undefined;
 }
 
-export function showSendingForDelivery(state: DeliveryState, excluded: boolean, matchedRow: boolean): boolean {
-  return !excluded && (state === "sending" || (state === "written" && !matchedRow));
+export function showSendingForDelivery(state: DeliveryState, excluded: boolean, matchedRow: boolean, pendingReason?: string | null): boolean {
+  return !excluded && (state === "sending" || (state === "written" && !matchedRow)
+    || (state === "queued" && pendingReason !== "active_turn_hold" && pendingReason !== "stopped_by_person"
+      && pendingReason !== "stopped_by_agent" && !pendingReason?.startsWith("provider_limit_until:")));
 }

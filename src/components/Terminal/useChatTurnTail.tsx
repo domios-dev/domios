@@ -97,7 +97,7 @@ const ChatTurnTailInner = memo(function ChatTurnTailInner({
 
   const sendingTurnStart = useMemo(
     () => deliverySends.some((send) => {
-      return showSendingForDelivery(deliveryState(send), Boolean(send.dismissed || send.restored || send.status?.system_send), Boolean(send.status?.matched_row));
+      return showSendingForDelivery(deliveryState(send), Boolean(send.dismissed || send.restored || send.status?.system_send), Boolean(send.status?.matched_row), send.status?.pending_reason);
     }),
     [deliverySends],
   );
