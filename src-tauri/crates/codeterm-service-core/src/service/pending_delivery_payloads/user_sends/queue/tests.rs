@@ -316,3 +316,134 @@ fn deferred_image_prep_is_listed_and_cancellable_while_append_stays_closed() {
     assert_eq!(receipt.send_id, deferred.send_id);
     assert_eq!(receipt.state, continuity::ReceiptState::Cancelled);
 }
+
+#[test]
+fn continuation_note_requires_the_submitted_current_turn_and_publishes_changes_after_unlock() {
+    use crate::service::agent_runtime::{engine, model::RuntimePhase};
+    use crate::service::pending_delivery_payloads::user_sends::continuity::StopContinuation;
+    let (fixture, tab, _peer, _cleanup) = engine::test_support::runtime_fixture();
+    let svc = &fixture.service;
+    let store = &svc.pending_delivery_payloads.user_sends;
+    let owner = store.tab(&tab);
+    owner.running.store(true, Ordering::Release);
+    let session = engine::for_tab(&tab).unwrap();
+    session.context.lock().active_turn_id = Some("continued-turn".into());
+    let thread = session.context.lock().thread_id.clone();
+    assert!(
+        !svc.composer_send_queue(&tab)
+            .unwrap()
+            .stop_continuation_running
+    );
+    let observations = Arc::new(Mutex::new(Vec::new()));
+    let observed = observations.clone();
+    let watched = tab.clone();
+    let listener = fixture.ui.listen("chat-send-queue-changed", move |event| {
+        if event["tab_id"] == watched {
+            let data = owner
+                .data
+                .try_lock()
+                .expect("queue notification follows store unlock");
+            observed
+                .lock()
+                .push(data.as_ref().unwrap().index.stop_continuation.clone());
+        }
+    });
+    let valid = StopContinuation {
+        thread_id: thread.clone(),
+        turn_id: Some("continued-turn".into()),
+        send_id: Some("owner".into()),
+        submitted: true,
+    };
+    for (saved, waiting) in [
+        (
+            StopContinuation {
+                submitted: false,
+                ..valid.clone()
+            },
+            false,
+        ),
+        (
+            StopContinuation {
+                turn_id: None,
+                ..valid.clone()
+            },
+            false,
+        ),
+        (
+            StopContinuation {
+                thread_id: Some("another-thread".into()),
+                ..valid.clone()
+            },
+            false,
+        ),
+        (
+            StopContinuation {
+                turn_id: Some("another-turn".into()),
+                ..valid.clone()
+            },
+            false,
+        ),
+        (valid.clone(), true),
+    ] {
+        store.set_stop_continuation(&tab, Some(saved)).unwrap();
+        let queue = svc.composer_send_queue(&tab).unwrap();
+        assert_eq!(queue.stop_continuation_running, waiting);
+        assert_eq!(
+            serde_json::to_value(queue)
+                .unwrap()
+                .get("stopContinuationRunning")
+                .is_some(),
+            waiting
+        );
+    }
+    let count = observations.lock().len();
+    store
+        .set_stop_continuation(&tab, Some(valid.clone()))
+        .unwrap();
+    assert_eq!(observations.lock().len(), count);
+    let nonce = svc
+        .mux
+        .read()
+        .get_tab(&tab)
+        .unwrap()
+        .session_binding_nonce
+        .clone();
+    svc.mux
+        .write()
+        .get_tab_mut(&tab)
+        .unwrap()
+        .session_binding_nonce = Some("new-launch".into());
+    assert!(
+        !svc.composer_send_queue(&tab)
+            .unwrap()
+            .stop_continuation_running
+    );
+    svc.mux
+        .write()
+        .get_tab_mut(&tab)
+        .unwrap()
+        .session_binding_nonce = nonce;
+    session.state.lock().phase = RuntimePhase::Loading;
+    assert!(
+        !svc.composer_send_queue(&tab)
+            .unwrap()
+            .stop_continuation_running
+    );
+    session.state.lock().phase = RuntimePhase::Ready;
+    assert!(
+        svc.composer_send_queue(&tab)
+            .unwrap()
+            .stop_continuation_running
+    );
+    assert_eq!(store.stop_continuation(&tab).unwrap(), Some(valid));
+    assert!(store.records(&tab).unwrap().is_empty());
+    store.set_stop_continuation(&tab, None).unwrap();
+    assert!(
+        !svc.composer_send_queue(&tab)
+            .unwrap()
+            .stop_continuation_running
+    );
+    fixture.ui.unlisten(listener);
+    assert!(observations.lock().iter().any(Option::is_some));
+    assert_eq!(observations.lock().last(), Some(&None));
+}

@@ -417,7 +417,7 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
   }, [remoteControllers, requestRemoteRefresh]);
 
   usePeerStatusRail(pairedRoster, useCallback((peerId: string, event: PeerEvent) => {
-    if (event.type === "chat-send-status" || event.type === "plan-changed" || event.type === "plans-loaded" || event.type === "cron-run-finished") return;
+    if (event.type === "chat-send-status" || event.type === "chat-send-queue-changed" || event.type === "plan-changed" || event.type === "plans-loaded" || event.type === "cron-run-finished") return;
     if (event.type === "invalidate") { invalidatePeerInventory(peerId); markRemoteChannelsReconnecting(peerId); return; }
     if (event.type === "reconcile") { clearPeerRemoteChatFailures(peerId); resumeRemoteOutputStreams(); resumeRemoteTabEvents(peerId); reconcilePeerChatSends(peerId); }
     refreshPeerInventory(peerId);

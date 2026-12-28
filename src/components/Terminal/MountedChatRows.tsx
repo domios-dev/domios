@@ -49,6 +49,7 @@ export interface MountedChatRowsProps {
   agentActivityKind: TabActivity["kind"];
   openingLargeChat?: boolean;
   runtimeStoppedQuietly?: boolean;
+  stopContinuationRunning?: boolean;
   agentActive: boolean;
   selected: ReadonlySet<string>;
   selecting: boolean;
@@ -89,6 +90,7 @@ export const MountedChatRows = memo(function MountedChatRows({
   agentActivityKind,
   openingLargeChat = false,
   runtimeStoppedQuietly = false,
+  stopContinuationRunning = false,
   agentActive,
   selected,
   selecting,
@@ -166,7 +168,7 @@ export const MountedChatRows = memo(function MountedChatRows({
               })) : undefined}
             deliveryBehindTurn={deliverySend ? queuedBehindTurn(deliverySend, agentActivityKind) : undefined}
             waitsForLargeChat={openingLargeChat && waiting[0] === msg.id}
-            waitsForStoppedAgent={stopReason ? (queue[0] ?? waiting[0]) === msg.id && (stopReason === "stopped_by_agent" ? "agent" : true) : runtimeStoppedQuietly && waiting[0] === msg.id}
+            waitsForStoppedAgent={stopReason ? (queue[0] ?? waiting[0]) === msg.id && (stopContinuationRunning && agentActive ? "continuation" : stopReason === "stopped_by_agent" ? "agent" : true) : runtimeStoppedQuietly && waiting[0] === msg.id}
             queueHead={queue[0] === msg.id ? queueHead : undefined}
             queueTray={visible && queue[0] === msg.id ? queueTray : undefined}
             queueFolded={!queueOpen && queue[0] !== msg.id && queue.includes(msg.id)}

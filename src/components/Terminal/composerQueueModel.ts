@@ -13,6 +13,7 @@ export type QueuedSendAction = (QueuedSendKey & ({ action: "cancel" } | { action
 export type QueuedSendOutcome = { outcome: "appended"; edit: QueuedSendEdit } | { outcome: "cancelled" | "unavailable" | "released" };
 
 export interface ComposerSendQueue {
+  stopContinuationRunning?: boolean;
   limitUntil?: number;
   items: QueuedSendItem[];
   claimed: string[];
@@ -26,7 +27,7 @@ const sameKey = (left: QueuedSendKey, right: QueuedSendKey) =>
 
 /** A read that returns the queue already held changes nothing, so its subscribers need not render. */
 export function sameComposerQueue(left: ComposerSendQueue, right: ComposerSendQueue): boolean {
-  return left === right || (left.limitUntil === right.limitUntil && left.items.length === right.items.length && left.claimed.length === right.claimed.length
+  return left === right || (left.limitUntil === right.limitUntil && Boolean(left.stopContinuationRunning) === Boolean(right.stopContinuationRunning) && left.items.length === right.items.length && left.claimed.length === right.claimed.length
     && left.edits.length === right.edits.length
     && left.items.every((item, index) => sameKey(item, right.items[index]) && item.preview === right.items[index].preview)
     && left.claimed.every((id, index) => id === right.claimed[index])

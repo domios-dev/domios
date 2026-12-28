@@ -81,8 +81,7 @@ export interface ChatTranscriptRowProps {
   deliveryBehindTurn?: boolean;
   /** The first message waiting while the agent loads a very large chat. */
   waitsForLargeChat?: boolean;
-  /** The first message waiting while the agent is quietly stopped by the person. */
-  waitsForStoppedAgent?: boolean | "agent";
+  waitsForStoppedAgent?: boolean | "agent" | "continuation";
   queueHead?: ChatQueueHead;
   queueTray?: ReactNode;
   /** A later queued message folded under the head. */
@@ -203,7 +202,7 @@ export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySep
   const waitingNotice = waitsForLargeChat
     ? <p role="status" className="text-xs text-[var(--ct-muted-fg)]">Opening a large chat, this can take a few minutes</p>
     : waitsForStoppedAgent
-      ? <p role="status" className="text-xs text-[var(--ct-muted-fg)]">{t(waitsForStoppedAgent === "agent" ? "Waiting for a message or Restart." : "Waiting for your message or Restart.")}</p>
+      ? <p role="status" className="text-xs text-[var(--ct-muted-fg)]">{t(waitsForStoppedAgent === "continuation" ? "Waiting for the current answer to finish" : waitsForStoppedAgent === "agent" ? "Waiting for a message or Restart." : "Waiting for your message or Restart.")}</p>
       : undefined;
   return (
     <ChatWindowRow message={msg} liveActivityLabel={liveActivityLabel}>

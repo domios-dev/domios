@@ -76,12 +76,21 @@ export function useChatSendStatusSubscription(
     if (!tabId) return;
     const refresh = reconcile ?? (() => { void reconcileTrackedChatMessages(tabId).catch(() => {}); });
     const remote = parseCompositeTabId(tabId);
+    let runtimeDisposed = false;
+    let releaseRuntime: UnlistenFn | undefined;
+    const runtimeEvent = remote ? `agent-runtime-state:${tabId}` : "agent-runtime-state";
+    void listen<{ tab_id: string }>(runtimeEvent, ({ payload }) => {
+      if (!runtimeDisposed && (payload.tab_id === tabId || payload.tab_id === remote?.remoteTabId)) {
+        void refreshComposerSendQueue(tabId).catch(() => {});
+      }
+    }).then(release => { if (runtimeDisposed) release(); else releaseRuntime = release; }).catch(() => {});
+    const stopRuntime = () => { runtimeDisposed = true; releaseRuntime?.(); };
     if (remote) {
       let cancelled = false;
       let releaseLocal: UnlistenFn | undefined;
       const stopRail = peerEventRail.observe(remote.peerId, event => {
         if (event.type === "reconcile"
-          || (event.type === "chat-send-status"
+          || ((event.type === "chat-send-status" || event.type === "chat-send-queue-changed")
             && (event.data.tab_id === remote.remoteTabId || event.data.tab_id === tabId))) refresh();
       });
       const stopTransport = onRemoteTransportState(change => {
@@ -101,6 +110,7 @@ export function useChatSendStatusSubscription(
       const stopResync = onResync(refresh);
       refresh();
       return () => {
+        stopRuntime();
         cancelled = true;
         releaseLocal?.();
         stopRail();
@@ -133,6 +143,7 @@ export function useChatSendStatusSubscription(
       console.warn("[chat-send] status subscription failed", error);
     });
     return () => {
+      stopRuntime();
       cancelled = true;
       for (const release of releases) release();
       window.removeEventListener(EVENT_STREAM_READY, refresh);

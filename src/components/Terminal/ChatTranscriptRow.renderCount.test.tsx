@@ -552,12 +552,12 @@ async function heldNotice(reason: string) {
   }));
   const emptyMap = new Map();
   const emptySet = new Set<string>();
-  const render = (stopped: boolean, ledger?: Map<string, NonNullable<DeliverySend["status"]>>) => <MountedChatRows visible rows={rows} start={0} end={rows.length}
+  const render = (stopped: boolean, ledger?: Map<string, NonNullable<DeliverySend["status"]>>, continuation = false) => <MountedChatRows visible rows={rows} start={0} end={rows.length}
     identities={rows.map(({ msg }) => ({ id: msg.id, key: msg.id, ordinal: 0 }))}
     liveToolId={null} daySeparators={emptyMap} originPropsById={emptyMap}
     reportRowsByRow={emptyMap} reportAfterIndex={emptyMap} outboundReports={[]} askAfterIndex={emptyMap} asks={[]}
     deliverySends={deliverySends} hostStatuses={ledger} claimedSendIds={[]} agentActivityKind={stopped ? "idle" : "working"}
-    runtimeStoppedQuietly={stopped} agentActive={!stopped} selected={emptySet} selecting={false} cursor={null}
+    runtimeStoppedQuietly={stopped} stopContinuationRunning={continuation} agentActive={!stopped} selected={emptySet} selecting={false} cursor={null}
     streamingId={null} latestFailedToolCallId={null} latestStopNoticeId={null} readOnly={false}
     forkableMessages={emptySet} canRevertTurns={false} rowContext={context} />;
   const notice = reason === "stopped_by_agent" ? "Waiting for a message or Restart." : "Waiting for your message or Restart.";
@@ -569,6 +569,14 @@ async function heldNotice(reason: string) {
     await act(async () => expand!.click());
     expect(host.textContent).toContain("opaque-second");
     expect(host.textContent?.split(notice)).toHaveLength(2);
+    await act(async () => root.render(render(false)));
+    expect(host.textContent?.split(notice)).toHaveLength(2);
+    await act(async () => root.render(render(false, undefined, true)));
+    expect(host.textContent).not.toContain(notice);
+    expect(host.textContent?.split("Waiting for the current answer to finish")).toHaveLength(2);
+    await act(async () => root.render(render(true, undefined, true)));
+    expect(host.textContent?.split(notice)).toHaveLength(2);
+    expect(host.textContent).not.toContain("Waiting for the current answer to finish");
     await act(async () => root.render(render(false)));
     expect(host.textContent?.split(notice)).toHaveLength(2);
     const ledger = new Map(deliverySends.map(send => [send.status!.send_id, { ...send.status!, state: "written" as const, pending_reason: undefined }]));
