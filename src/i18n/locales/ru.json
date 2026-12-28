@@ -8196,6 +8196,13 @@
     "Could not manage plugins": "Не удалось выполнить действие с плагином"
   },
   "plurals": {
+    "To do · {count} tasks": {"one": "К выполнению · {count} задача", "few": "К выполнению · {count} задачи", "many": "К выполнению · {count} задач", "other": "К выполнению · {count} задачи"},
+    "In progress · {count} tasks": {"one": "В работе · {count} задача", "few": "В работе · {count} задачи", "many": "В работе · {count} задач", "other": "В работе · {count} задачи"},
+    "Blocked · {count} tasks": {"one": "Заблокировано · {count} задача", "few": "Заблокировано · {count} задачи", "many": "Заблокировано · {count} задач", "other": "Заблокировано · {count} задачи"},
+    "In review · {count} tasks": {"one": "На проверке · {count} задача", "few": "На проверке · {count} задачи", "many": "На проверке · {count} задач", "other": "На проверке · {count} задачи"},
+    "Done · {count} tasks": {"one": "Готово · {count} задача", "few": "Готово · {count} задачи", "many": "Готово · {count} задач", "other": "Готово · {count} задачи"},
+    "Paused · {count} tasks": {"one": "Приостановлено · {count} задача", "few": "Приостановлено · {count} задачи", "many": "Приостановлено · {count} задач", "other": "Приостановлено · {count} задачи"},
+    "Total · {count} tasks": {"one": "Всего · {count} задача", "few": "Всего · {count} задачи", "many": "Всего · {count} задач", "other": "Всего · {count} задачи"},
     "Average of {count} weekly readings": {"one": "Среднее по {count} недельному замеру", "few": "Среднее по {count} недельным замерам", "many": "Среднее по {count} недельным замерам", "other": "Среднее по {count} недельным замерам"},
     "Changed {count} files": {"one": "Изменён {count} файл", "few": "Изменено {count} файла", "many": "Изменено {count} файлов", "other": "Изменено {count} файла"},
     "Read {count} files": {"one": "Прочитан {count} файл", "few": "Прочитано {count} файла", "many": "Прочитано {count} файлов", "other": "Прочитано {count} файла"},

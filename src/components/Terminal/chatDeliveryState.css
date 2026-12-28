@@ -156,7 +156,7 @@
   align-items: center;
   gap: 8px;
   width: 100%;
-  max-width: 56rem;
+  max-width: var(--ct-chat-readable-width);
   margin: 6px auto 8px;
 }
 .ct-chat-queue-toggle {
@@ -164,12 +164,14 @@
   align-items: center;
   gap: 8px;
   min-height: 32px;
-  padding: 6px 12px;
+  padding: 6px 0;
   border-radius: 6px;
   color: var(--ct-fg);
-  font: 12px/20px var(--ct-font-ui);
+  font: 13px/20px var(--ct-font-ui);
 }
-.ct-chat-queue-dot { width: 6px; height: 6px; flex: none; border-radius: 50%; background: var(--ct-yellow); }
+.ct-chat-queue-clock { width: 16px; height: 16px; flex: none; color: var(--ct-yellow); }
+@media (max-width: 480px), (pointer: coarse) { .ct-chat-queue-toggle { min-height: 44px; padding-block: 12px; } }
+@container ct-chat (max-width: 480px) { .ct-chat-queue-toggle { min-height: 44px; padding-block: 12px; } }
 .ct-chat-queue-fold { display: inline-flex; align-items: center; justify-content: center; width: 32px; min-height: 32px; border-radius: 6px; color: var(--ct-muted-fg); }
 button.ct-chat-queue-toggle:hover, .ct-chat-queue-fold:hover, .ct-queue-tray-action:hover { background: color-mix(in srgb, var(--ct-fg) 3%, transparent); }
 .ct-chat-queue-toggle:focus-visible, .ct-chat-queue-fold:focus-visible, .ct-queue-tray-action:focus-visible { outline: 2px solid var(--ct-accent); outline-offset: 2px; }

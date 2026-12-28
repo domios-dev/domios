@@ -301,7 +301,7 @@
 .ct-chat-shell { container: ct-chat / size; }
 .ct-chat-bottom-bar {
   position: relative;
-  margin: 0 max(0.5rem, calc((100% - var(--ct-chat-readable-width) - 2 * var(--ct-composer-bubble-inset)) / 2)) 0.5rem;
+  margin: 0 max(var(--ct-chat-composer-inset, 20px), calc((100% - var(--ct-chat-readable-width)) / 2)) 0.5rem max(var(--ct-chat-content-inset, 20px), calc((100% - var(--ct-chat-readable-width)) / 2));
   /* The same inset on all four sides of the card: top, bottom and the dock's sides all use the bubble inset. */
   padding-block: var(--ct-composer-bubble-inset);
   border-radius: var(--ct-composer-bubble-radius);

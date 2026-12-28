@@ -36,6 +36,7 @@ export function UsageChart({ title, color, buckets, showProjection, usedPct, ran
   const innerW = chartW - PAD_LEFT - PAD_RIGHT;
   const innerH = CHART_H - PAD_TOP - PAD_BOTTOM;
   const slot = buckets.length > 0 ? innerW / buckets.length : 0;
+  const monthLabelStep = Math.max(1, Math.ceil(44 / Math.max(1, slot)));
   const barW = Math.max(6, Math.min(44, slot * 0.55));
   const ticks = Array.from({ length: tickCount + 1 }, (_, index) => index * step);
 
@@ -140,7 +141,7 @@ export function UsageChart({ title, color, buckets, showProjection, usedPct, ran
                   />
                 );
               })()}
-              <text
+              {(b.end - b.start <= 27 * 86_400_000 || i % monthLabelStep === 0) && <text
                 x={cx}
                 y={CHART_H - 14}
                 textAnchor="middle"
@@ -151,7 +152,7 @@ export function UsageChart({ title, color, buckets, showProjection, usedPct, ran
                 className="ct-history-day-label"
               >
                 {b.current ? t("Today") : b.label.startsWith("W") && /^W\d+$/.test(b.label) ? t("Week {number}", { number: b.label.slice(1) }) : new Date(b.start).toLocaleDateString(getLocale(), b.end - b.start > 27 * 86_400_000 ? { month: "short" } : { weekday: "short", ...(slot < 52 ? {} : { day: "numeric" as const }) }).replace(/\.$/, "")}
-              </text>
+              </text>}
               {labelVal != null && labelVal >= 0.5 && (
                 <text
                   x={cx}

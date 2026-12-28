@@ -9,6 +9,10 @@ export function showChatTimeGutter(paneWidth: number, timestampWidth: number, co
 }
 
 export function chatHorizontalInsets(width: number, _composerInset: number, timestampWidth: number, columnWidth: number) {
+  if (Number.isFinite(width) && width > 0 && width <= 480 && Number.isFinite(timestampWidth)) {
+    const timeWidth = Math.max(28, Math.ceil(timestampWidth));
+    return { composerInset: 12, contentInset: 16 + timeWidth, timeGutter: timeWidth + CHAT_TIME_GAP };
+  }
   const timeGutter = showChatTimeGutter(width, timestampWidth, columnWidth) ? timestampWidth + CHAT_TIME_GAP : 0;
   return { composerInset: 20, contentInset: 20, timeGutter };
 }

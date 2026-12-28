@@ -4,6 +4,7 @@ import { t } from "../../i18n";
 
 export interface PlanStatusCounts {
   todo: number;
+  in_progress?: number;
   review: number;
   blocked: number;
   paused: number;

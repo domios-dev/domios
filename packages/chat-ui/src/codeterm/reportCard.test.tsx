@@ -43,6 +43,12 @@ async function mount(node: React.ReactElement) {
   return { host, root };
 }
 
+async function openReport(card: Awaited<ReturnType<typeof mount>>) {
+  const toggle = card.host.querySelector<HTMLElement>('summary[aria-expanded="false"]');
+  assert(toggle, "outbound reports arrive collapsed");
+  await act(async () => toggle.click());
+}
+
 async function main(): Promise<void> {
   // The delivered incident header is structured truth, not prose matching.
   const outcome = parseDeliveredTaskOutcome(parseInboundReport(DELIVERED_REJECTED).body);
@@ -190,8 +196,9 @@ async function main(): Promise<void> {
     taskOutcome: { persisted: false, transitionRejected: true, cause: "missing caller session id", reportOutcome: "stale_binding_conflict" },
   };
   const outbound = await mount(
-    <OutboundReportCard report={descriptor} onFocusTab={() => {}} defaultExpanded />,
+    <OutboundReportCard report={descriptor} onFocusTab={() => {}} />,
   );
+  await openReport(outbound);
   assert(
     outbound.host.querySelectorAll('[data-testid="chat-outbound-report"]').length === 1,
     "the sender rendered other than exactly one outbound report card",
@@ -225,8 +232,8 @@ async function main(): Promise<void> {
     "a collapsed outbound report card disappeared",
   );
   assert(
-    outbound.host.textContent?.includes("transition rejected"),
-    "a collapsed outbound card hid the rejection verdict",
+    outbound.host.querySelector("summary")?.textContent?.includes("missing caller session id"),
+    "a collapsed outbound card hid the rejection reason",
   );
   await act(async () => outbound.root.unmount());
   outbound.host.remove();
@@ -239,9 +246,9 @@ async function main(): Promise<void> {
         message: deliveredDiagnostic,
         taskOutcome: { persisted: false, transitionRejected: false, cause: null, reportOutcome: "delivered_unattached" },
       }}
-      defaultExpanded
     />,
   );
+  await openReport(calmOutbound);
   assert(calmOutbound.host.querySelector('[data-testid="chat-outbound-report-outcome"]')?.textContent === "Report delivered, not attached to a task", "delivered-unattached outbound report did not use the calm line");
   assert(!calmOutbound.host.querySelector('[data-testid="chat-outbound-report-incident"]'), "calm outbound report became an incident");
   assert(calmOutbound.host.querySelector('[data-testid="chat-outbound-report"]')?.getAttribute("data-tool-status") === "success", "calm outbound report became an error card");
@@ -259,9 +266,9 @@ async function main(): Promise<void> {
         message: "Planner evidence delivered",
         taskOutcome: { persisted: false, transitionRejected: false, cause: null, reportOutcome: "structurally_not_attachable" },
       }}
-      defaultExpanded
     />,
   );
+  await openReport(structuralOutbound);
   assert(!structuralOutbound.host.querySelector('[data-testid="chat-outbound-report-outcome"]'), "structural outbound report rendered a refusal line");
   assert(!structuralOutbound.host.querySelector('[data-testid="chat-outbound-report-incident"]'), "structural outbound report rendered an incident");
   assert(structuralOutbound.host.querySelector('[data-testid="chat-outbound-report"]')?.getAttribute("data-tool-status") === "success", "structural outbound report became an error card");
@@ -278,9 +285,9 @@ async function main(): Promise<void> {
         status: "Done",
         taskOutcome: { persisted: true, transitionRejected: false, cause: null, reportOutcome: null },
       }}
-      defaultExpanded
     />,
   );
+  await openReport(persisted);
   assert(persisted.host.textContent?.includes("Done"), "a persisted report lost its status verdict");
   assert(
     !persisted.host.querySelector('[data-testid="chat-outbound-report-incident"]'),

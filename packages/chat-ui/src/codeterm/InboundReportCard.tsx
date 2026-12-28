@@ -108,8 +108,10 @@ export function InboundReportCard({ message, sender, expanded, onToggle, onFocus
       testId="chat-inbound-report"
       message={message}
       peerName={sender}
-      attention={queued || outcome?.reportOutcome === "block_proposed"}
+      attention={outcome?.reportOutcome === "block_proposed"}
       status={failed ? "error" : "success"}
+      statusLabel={failed ? t("Needs attention") : undefined}
+      statusDetail={failed ? outcome?.cause ?? undefined : undefined}
       statusSlot={statusSlot ?? (queued ? <span>{t("Queued")}</span> : undefined)}
       primaryContent={waitingNotice}
       expanded={expanded}

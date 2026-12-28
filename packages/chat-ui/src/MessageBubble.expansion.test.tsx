@@ -144,12 +144,16 @@ async function run() {
   for (const fragment of handoffFragments) assert(handoffDetails.querySelector("pre")?.textContent?.includes(fragment), "all original fragments are readable in Details");
 
   const cards = Array.from(host.querySelectorAll<HTMLElement>('[data-testid="chat-tool-call"], [data-testid="chat-sent-to-card"]'));
-  const send = cards.find((card) => card.textContent?.includes("Sent to"));
+  const send = host.querySelector<HTMLElement>('[data-testid="chat-sent-to-card"]');
   const list = cards.find((card) => card.textContent?.includes("tab list"));
   const read = cards.find((card) => card.textContent?.includes("Read") && card.textContent.includes("coordination.ts"));
   const completedCommandCard = cards.find((card) => card.textContent?.includes("git status --short"));
   const edit = cards.find((card) => card.querySelector('[data-testid="toolcard-edit-summary"]'));
-  assert(send?.querySelector('[data-testid="chat-sent-message"]'), "outbound message body renders as the primary content");
+  const sendToggle = send?.querySelector<HTMLElement>('summary[aria-expanded="false"]');
+  assert(sendToggle, "outbound agent correspondence arrives collapsed");
+  assert(!send?.querySelector('[data-testid="chat-sent-message"]'), "outbound body waits for explicit opening");
+  await act(async () => sendToggle.click());
+  assert(send?.querySelector('[data-testid="chat-sent-message"]'), "outbound message body is reachable after opening");
   assert(send?.textContent?.includes("Please review the change"), "short outbound message body is visible in the Sent-to card");
   assert(!send?.querySelector('[data-testid="chat-sent-expand"]'), "short outbound message body needs no expand control");
   assert(!send?.querySelector('[data-testid="raw-command-disclosure"]')?.hasAttribute("open"), "outbound raw command starts collapsed in technical details");
@@ -244,6 +248,22 @@ async function run() {
   assert(commandView?.querySelector('[data-testid="message-raw-content"]')?.textContent === "git status --short", "raw command disclosure preserves the full invocation");
   assert(commandView?.textContent?.includes("clean"), "expanded raw command keeps the result visible");
 
+  const pictureMessage: NormalizedChatMessage = { id: "picture-question", type: "user", inboundKind: "tab", content: "Can you inspect this?\n![opaque](file:///opaque.png)" };
+  const renderPicture = (withNewMessage = false) => <><MessageBubble key="picture" message={pictureMessage} origin={tabPrefix.origin} />{withNewMessage && <MessageBubble key="later" message={{ id: "later", type: "assistant", content: "Opaque later response" }} />}</>;
+  await act(async () => root.render(renderPicture()));
+  const pictureToggle = () => host.querySelector<HTMLElement>('[data-testid="chat-inbound-message"] summary')!;
+  assert(pictureToggle().getAttribute("aria-expanded") === "false", "pictures and questions arrive collapsed");
+  await act(async () => pictureToggle().click());
+  assert(pictureToggle().getAttribute("aria-expanded") === "true", "person can open picture correspondence");
+  await act(async () => pictureToggle().click());
+  await act(async () => root.render(renderPicture(true)));
+  assert(pictureToggle().getAttribute("aria-expanded") === "false", "new messages do not reopen closed correspondence");
+  await act(async () => pictureToggle().click());
+  await act(async () => root.render(null));
+  await act(async () => root.render(renderPicture(true)));
+  assert(pictureToggle().getAttribute("aria-expanded") === "true", "manual expansion survives page remounts");
+  await act(async () => pictureToggle().click());
+  assert(pictureToggle().getAttribute("aria-expanded") === "false", "restored expansion can always be closed");
   await act(async () => root.unmount());
   host.remove();
   console.log("ok - chat expansion defaults");

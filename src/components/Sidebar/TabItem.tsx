@@ -37,6 +37,8 @@ import { restoreFailurePresentation } from "../../lib/restoreFailurePresentation
 import { SidebarDisclosure } from "./SidebarDisclosure";
 import { RoleBadge } from "./RoleBadge";
 import { managedByLabel } from "./remoteOwnership";
+import { publishNotice } from "../../lib/notices";
+import { remoteChatOpenNotice } from "../../store/multiplexer/remoteChatOpenNotice";
 import { remoteObservedTabAllowedMenuIds, remoteTabCloseAction } from "./remoteSidebarActionsModel";
 import { RemoteMachineSummary, RemoteTabIcon, RemoteTabMachineGlyph, useRemoteTabPresentation, type ObservedTabMachine } from "./RemoteTabPresentation";
 import { matchesSidebarMachine, SidebarWholeTeam, SidebarWholeWorkspace, useSidebarMachineFilter } from "./sidebarMachineFilter";
@@ -305,7 +307,11 @@ function TabItemInner({
   const inGeneralList = useContext(GeneralListContext);
   const lock = useTabLock(tab);
   const activate = () => {
-    if (!observedMachine?.cached && !openLockedPlans(lock)) onClick();
+    if (observedMachine?.cached || observedMachine?.availability === "offline") {
+      publishNotice(remoteChatOpenNotice(tab.id, observedMachine.availability === "offline" ? "offline" : "cached"));
+      return;
+    }
+    if (!openLockedPlans(lock)) onClick();
   };
   const attachment = variant === "attachment";
   // A surface chip takes each agent call as a drop into its icon.
@@ -606,7 +612,7 @@ function TabItemInner({
         type="button"
         data-first-run-allowed={isFirstRunGeneralTab(tab) || undefined}
         data-first-run-home={isFirstRunGeneralTab(tab) || undefined}
-        aria-disabled={observedMachine?.cached || (isFirstRunGeneralTab(tab) ? false : undefined)}
+        aria-disabled={isFirstRunGeneralTab(tab) ? false : undefined}
         aria-label={`${remoteLabel ?? (isGeneralAgent ? accessibleTitle : t("Open tab {title}", { title: accessibleTitle }))}${managedBy ? `, ${managedBy}` : ""}${restoreFailure.showFailureBadge ? `, ${t("launch failed")}` : ""}`}
         aria-description={isGeneralAgent ? t("General Agent") : undefined}
         aria-current={isActive ? "page" : undefined}

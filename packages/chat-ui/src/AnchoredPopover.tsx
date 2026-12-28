@@ -17,6 +17,7 @@ export interface AnchoredPopoverProps {
   keepSide?: boolean;
   /** Shift vertically within the viewport when neither side alone fits the full height. */
   shift?: boolean;
+  boundarySelector?: string;
   bottomSheet?: boolean;
   children: ReactNode;
   className?: string;
@@ -54,6 +55,7 @@ export function AnchoredPopover({
   gap,
   keepSide,
   shift,
+  boundarySelector,
   bottomSheet = false,
   children,
   className = "",
@@ -71,7 +73,7 @@ export function AnchoredPopover({
   const viewer = useFullscreenViewer();
   const ownRef = useRef<HTMLDivElement>(null);
   const contentRef = floatingRef ?? ownRef;
-  const position = useAnchoredPopoverPosition(open && !bottomSheet, positionAnchor ?? anchor, contentRef, placement, { gap, keepSide, shift });
+  const position = useAnchoredPopoverPosition(open && !bottomSheet, positionAnchor ?? anchor, contentRef, placement, { gap, keepSide, shift, boundarySelector });
   const anchorElement = "current" in anchor ? anchor : null;
   const probeRef = useRef<HTMLSpanElement>(null);
   const [origin, setOrigin] = useState({ x: 0, y: 0 });

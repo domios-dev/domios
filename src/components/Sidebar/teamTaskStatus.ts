@@ -5,16 +5,17 @@ import { TaskStatus } from "../Canvas/types";
 import { PLAN_STATUS_COLORS } from "../shared/SegmentedDonut";
 import type { PlanStatusCounts } from "../shared/PlanStatusBreakdown";
 export interface TeamTaskBucket {
-  key: "todo" | "review" | "blocked" | "paused" | "done";
+  key: "todo" | "in_progress" | "blocked" | "review" | "paused" | "done";
   label: string;
   count: number;
   color: string;
 }
 
 export const EMPTY_BUCKETS: TeamTaskBucket[] = [
-  { key: "todo", label: msg("todo"), count: 0, color: PLAN_STATUS_COLORS.todo },
-  { key: "review", label: msg("review"), count: 0, color: PLAN_STATUS_COLORS.review },
+  { key: "todo", label: msg("todo"), count: 0, color: "var(--ct-muted-fg)" },
+  { key: "in_progress", label: msg("in progress"), count: 0, color: PLAN_STATUS_COLORS.todo },
   { key: "blocked", label: msg("blocked"), count: 0, color: PLAN_STATUS_COLORS.blocked },
+  { key: "review", label: msg("review"), count: 0, color: PLAN_STATUS_COLORS.review },
   { key: "paused", label: msg("paused"), count: 0, color: PLAN_STATUS_COLORS.paused },
   { key: "done", label: msg("done"), count: 0, color: PLAN_STATUS_COLORS.done },
 ];
@@ -25,24 +26,26 @@ export function deriveTeamTaskBuckets(
 ): TeamTaskBucket[] {
   if (plan.task_counts) {
     const counts = plan.task_counts;
-    const values = { todo: (counts.pending ?? 0) + (counts.in_progress ?? 0), review: counts.in_review ?? 0,
+    const values = { todo: counts.pending ?? 0, in_progress: counts.in_progress ?? 0, review: counts.in_review ?? 0,
       blocked: counts.blocked ?? 0, paused: counts.paused ?? 0, done: counts.done ?? 0 };
     return EMPTY_BUCKETS.map((bucket) => ({ ...bucket, count: values[bucket.key] }));
   }
   const counts = new Map<TeamTaskBucket["key"], number>(EMPTY_BUCKETS.map((bucket) => [bucket.key, 0]));
   for (const task of plan.tasks) {
     const key: TeamTaskBucket["key"] | null =
-      task.status === TaskStatus.Pending || task.status === TaskStatus.InProgress
+      task.status === TaskStatus.Pending
         ? "todo"
-        : task.status === TaskStatus.InReview
-          ? "review"
-          : task.status === TaskStatus.Blocked
-            ? "blocked"
-            : task.status === TaskStatus.Paused
-              ? "paused"
-              : task.status === TaskStatus.Done
-                ? "done"
-                : null;
+        : task.status === TaskStatus.InProgress
+          ? "in_progress"
+          : task.status === TaskStatus.InReview
+            ? "review"
+            : task.status === TaskStatus.Blocked
+              ? "blocked"
+              : task.status === TaskStatus.Paused
+                ? "paused"
+                : task.status === TaskStatus.Done
+                  ? "done"
+                  : null;
     if (key) counts.set(key, (counts.get(key) ?? 0) + 1);
   }
   return EMPTY_BUCKETS.map((bucket) => ({
@@ -70,7 +73,8 @@ export function deriveCardStatusCounts(buckets: TeamTaskBucket[]): PlanStatusCou
   const count = (key: TeamTaskBucket["key"]) => buckets.find((bucket) => bucket.key === key)?.count ?? 0;
   const paused = count("paused");
   return {
-    todo: count("todo") + paused,
+    todo: count("todo"),
+    in_progress: count("in_progress"),
     review: count("review"),
     blocked: count("blocked"),
     paused,

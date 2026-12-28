@@ -194,7 +194,8 @@ export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onTo
           className={`flex min-w-0 ${linkedSummary ? "shrink-0" : "flex-1"} overflow-hidden gap-2 text-left ${subtitle ? "items-start" : "items-center"}`}
         >
           <span className="ct-card__icon" style={{ color: iconColor, ...(subtitle ? { height: 20, alignSelf: "flex-start" as const } : {}) }}>
-            <Glyph aria-hidden="true" size={14} strokeWidth={2} style={{ color: iconColor }} />
+            {status !== "success" && statusSlot == null ? statusIcon : <Glyph aria-hidden="true" size={16} strokeWidth={2} style={{ color: iconColor }} />}
+            {status === "success" && statusSlot == null && statusIcon}
           </span>
           <span className={subtitle
             ? "ct-tool-labels flex min-w-0 flex-1 flex-col items-start gap-0 overflow-hidden text-[12.5px] leading-[18px]"
@@ -206,9 +207,9 @@ export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onTo
             {!linkedSummary && (
               <>
                 <span title={typeof resolvedSummary === "string" ? resolvedSummary : undefined} className={resolvedSummary === null ? "hidden" : `ct-tool-subject min-w-0 max-w-full truncate${codeSubject ? " font-mono" : ""}`} data-testid="toolcard-summary" style={{ color: "var(--ct-fg)" }}>{resolvedSummary}</span>
-                {metric ?? chips}
                 {showHeaderFacts && <ToolOutcomeFacts event={event} />}
                 {showHeaderFacts && !expanded && live && <LiveLine event={event} testId={event.kind === "command" ? "chat-live-command-output" : undefined} />}
+                {metric ?? chips}
               </>
             )}
           </span>
@@ -218,9 +219,9 @@ export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onTo
             <span title={resolvedSummary} className={`ct-tool-subject min-w-0 max-w-full truncate${codeSubject ? " font-mono" : ""}`} data-testid="toolcard-summary" style={{ color: "var(--ct-fg)" }}>
               <LinkifiedText text={resolvedSummary} />
             </span>
-            {metric ?? chips}
             {showHeaderFacts && <ToolOutcomeFacts event={event} />}
             {showHeaderFacts && !expanded && live && <LiveLine event={event} testId={event.kind === "command" ? "chat-live-command-output" : undefined} />}
+            {metric ?? chips}
           </span>
         )}
         {!expanded && !live && tail}
@@ -250,16 +251,10 @@ export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onTo
             {locations.length > 3 && <span className="shrink-0 text-[10.5px]">+{locations.length - 3}</span>}
           </span>
         )}
-        {opener}
         {status === "unresolved" && (
           <span data-testid="toolcard-no-result" className="shrink-0 text-[10.5px]" style={{ color: "var(--ct-muted-fg)" }}>no result</span>
         )}
-        {action}
-        {statusSlot != null ? <span className="ct-tool-status-content">{statusSlot}</span> : compact && statusIcon}
-        <span className="ct-tool-status-slot">
-        {!compact && statusSlot == null && statusIcon}
-        <ChatCardMenu label={t("Actions for {name}", { name: labelText || t("tool call") })} items={[...readerItems, ...menuItems]} joinRow />
-        </span>
+        {statusSlot != null && <span className="ct-tool-status-content">{statusSlot}</span>}
         {canExpand && <CardChevron expanded={open} label={cardDisclosureLabel} onToggle={onToggle} />}
       </div>
       {primaryContent && <div className="px-3 pb-2">{primaryContent}</div>}
@@ -273,6 +268,7 @@ export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onTo
       >
         {open || fullscreen ? (
           <RowMenuIsolate>
+            <div className="ct-chat-detail-actions">{action}{opener}<ChatCardMenu label={t("Actions for {name}", { name: labelText || t("tool call") })} items={[...readerItems, ...menuItems]} /></div>
             {!waiting && <>
               <ToolOutcomeFacts event={event} details />
               {!showHeaderFacts && <ToolOutcomeFacts event={event} />}

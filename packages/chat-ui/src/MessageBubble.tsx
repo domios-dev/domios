@@ -6,7 +6,7 @@ import type {
   NormalizedChatMessage as ChatMessage,
   TimelineItem,
 } from "@codeterm/chat-core";
-import { CONTEXT_EPOCH_BOUNDARY_TEXT, getLocale, guideQuestionLabel, hasYoutubeMarkers, isTabMarkerPlaceholderLabel, materializeToolEvent, msg, parseEmbedActionMessage, parseEmbedActionSegments, parseProviderErrorRemediation, readableSystemReminder, sentAnswerText, shortTabRef, systemOriginLabel, t, tp, userMessageAttachments } from "@codeterm/chat-core";
+import { CONTEXT_EPOCH_BOUNDARY_TEXT, getLocale, guideQuestionLabel, hasYoutubeMarkers, isTabMarkerPlaceholderLabel, msg, parseEmbedActionMessage, parseEmbedActionSegments, parseProviderErrorRemediation, readableSystemReminder, sentAnswerText, shortTabRef, systemOriginLabel, t, tp, userMessageAttachments } from "@codeterm/chat-core";
 import {
   Send,            // generic chat (telegram / service)
   Settings,        // plugin_config (Configure card)
@@ -18,7 +18,7 @@ import {
   StepForward,
 } from "lucide-react";
 import { ToolCallBubble } from "./ToolCallBubble";
-import { retainStreamedCommandShell, toolPresentationKey } from "./toolPresentationState";
+import { toolPresentationKey } from "./toolPresentationState";
 import { AttachmentStrip } from "./AttachmentStrip";
 import { OrderedAttachmentContent } from "./OrderedAttachmentContent";
 import { EnvelopeContent } from "./EnvelopeContent";
@@ -36,8 +36,6 @@ import { CompactMessageContent } from "./codeterm/CompactMessageContent";
 import { TaskStridesBlock } from "./TaskStridesBlock";
 import { ChatNoticeCard } from "./ChatNoticeCard";
 import { InboundActivityCard } from "./codeterm/InboundActivityCard";
-import { parseCoordinationReport } from "./codeterm/coordinationReport";
-import { communicationNeedsAttention } from "./codeterm/communicationPreview";
 import { MessageSquareReply } from "lucide-react";
 import { SystemInboundRow } from "./SystemInboundRow";
 import { BoundedMessageContent } from "./BoundedMessageContent";
@@ -181,18 +179,11 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
   const renderedText = message.content;
   const referenceSegments = useDsSegments(message.type === "assistant" ? renderedText : "", { id: `references:${sourceIdentity}`, trusted: dsScope.trusted && origin?.kind !== "neighbor" }, streaming ?? dsScope.streaming, dsScope.cancelled);
   recordBubbleRender(message.id);
-  const isInboundCommunication = origin?.kind === "tab" || origin?.kind === "mesh" || origin?.kind === "pebble" || origin?.kind === "plugin" || message.inboundKind === "tab" || message.inboundKind === "report" || message.inboundKind === "mesh" || message.inboundKind === "pebble" || message.inboundKind === "plugin";
-  const [startedPendingCommand] = useState(() => {
-    const event = item?.kind === "tool" ? item.event : materializeToolEvent(message);
-    return event ? retainStreamedCommandShell(event) : false;
-  });
-  const isToolOperation = item?.kind === "tool" || message.type === "tool_call" || message.type === "tool_result";
-  const quietAgent = origin?.kind === "tab" || origin?.kind === "mesh" || message.inboundKind === "tab" || message.inboundKind === "report" || message.inboundKind === "mesh";
-  const shouldAutoExpand = !isToolOperation && !startedPendingCommand && isInboundCommunication && (!quietAgent || communicationNeedsAttention(message, Boolean(quietAgent && parseCoordinationReport(message.content))));
+  const inboundServiceExpanded = origin?.kind === "pebble" || origin?.kind === "plugin" || message.inboundKind === "pebble" || message.inboundKind === "plugin";
   const persistKey = `tool:${toolPresentationKey(message, item)}`;
   const [expanded, setExpanded] = useState(() => {
     const persisted = readChatRowUiValue<boolean>(persistKey);
-    return persisted ?? shouldAutoExpand;
+    return persisted ?? inboundServiceExpanded;
   });
   const onContentLayoutRef = useRef(onContentLayout);
   onContentLayoutRef.current = onContentLayout;
@@ -254,8 +245,8 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
       setExpanded(persisted);
       return;
     }
-    setExpanded(shouldAutoExpand);
-  }, [persistKey, shouldAutoExpand]);
+    setExpanded(inboundServiceExpanded);
+  }, [persistKey, inboundServiceExpanded]);
 
   const setExpandedPersistent = useCallback((next: boolean) => {
     writeChatRowUiValue(persistKey, next);

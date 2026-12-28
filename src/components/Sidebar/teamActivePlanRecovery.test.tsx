@@ -281,7 +281,7 @@ function assertCurrentProjection(host: HTMLElement) {
   assert(!host.textContent?.includes("Current Team label"),
     "persistent Team identity does not override an active effort title");
   assert(!host.textContent?.includes("Old active effort"), "the archived effort is absent");
-  assert(host.querySelector('[data-testid="team-status-tally"]')?.textContent === "No tasks yet", "all stale task buckets are absent from the empty state");
+  assert(host.querySelector('[data-testid="team-status-tally"]')?.textContent === "00000", "all stale task buckets are absent from the verified empty state");
 }
 
 async function main() {
@@ -498,9 +498,10 @@ async function main() {
       "matching summary marks counts verified",
     );
     assert(
-      stageHost.querySelector('[data-testid="team-status-todo"] .ct-plan-status-breakdown-count')?.textContent === "36"
+      stageHost.querySelector('[data-testid="team-status-todo"] .ct-plan-status-breakdown-count')?.textContent === "30"
+      && stageHost.querySelector('[data-testid="team-status-in_progress"] .ct-plan-status-breakdown-count')?.textContent === "6"
       && stageHost.querySelector('[data-testid="team-status-review"] .ct-plan-status-breakdown-count')?.textContent === "10"
-      && stageHost.querySelector('[data-testid="team-status-blocked"]') === null
+      && stageHost.querySelector('[data-testid="team-status-blocked"] .ct-plan-status-breakdown-count')?.textContent === "0"
       && stageHost.querySelector('[data-testid="team-status-done"] .ct-plan-status-breakdown-count')?.textContent === "1579",
       "matching nonzero summary renders exact task buckets",
     );
@@ -515,7 +516,7 @@ async function main() {
       "genuine empty summary marks zero buckets verified",
     );
     assert(
-      stageHost.querySelector('[data-testid="team-status-tally"]')?.textContent === "No tasks yet",
+      stageHost.querySelector('[data-testid="team-status-tally"]')?.textContent === "00000",
       "genuine zero plan renders verified zero counts",
     );
 
@@ -682,7 +683,7 @@ async function main() {
     });
     assert(
       counterHost.querySelector('[data-testid="team-status-tally"]')?.getAttribute("data-status-state") === "verified"
-      && counterHost.querySelector('[data-testid="team-status-tally"]')?.textContent === "No tasks yet",
+      && counterHost.querySelector('[data-testid="team-status-tally"]')?.textContent === "00000",
       "precondition: old summary updated_at 100 starts at verified 0",
     );
 
@@ -966,12 +967,12 @@ async function main() {
     assert(
       rekapCard.querySelector('[data-testid="team-status-tally"]')?.getAttribute("data-status-state") === "verified"
       && rekapCard.querySelector('[data-testid="team-status-done"] .ct-plan-status-breakdown-count')?.textContent === "94"
-      && rekapCard.querySelector('[data-testid="team-status-todo"]') === null,
+      && rekapCard.querySelector('[data-testid="team-status-todo"] .ct-plan-status-breakdown-count')?.textContent === "0",
       "remote Team card renders authoritative Done 94, never loaded page 25 or fabricated 0",
     );
     assert(
       projectXCard.querySelector('[data-testid="team-status-tally"]')?.getAttribute("data-status-state") === "verified"
-      && projectXCard.querySelector('[data-testid="team-status-tally"]')?.textContent === "No tasks yet",
+      && projectXCard.querySelector('[data-testid="team-status-tally"]')?.textContent === "00000",
       "genuine empty remote plan renders verified zero buckets",
     );
     assert(
