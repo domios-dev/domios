@@ -49,7 +49,9 @@ fn matches(target: &crate::multiplexer::types::Tab, patch: &Value) -> bool {
         return false;
     };
     binding.tab_id.as_deref() == Some(target.id.as_str())
-        && binding.provider_id == target.agent_type
+        && (binding.provider_id == target.agent_type
+            || (target.agent_type.is_none()
+                && target.tab_type == crate::multiplexer::types::TabType::Choice))
         && binding.account.as_deref().unwrap_or("default")
             == target
                 .restorable_launch

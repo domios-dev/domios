@@ -745,6 +745,20 @@ it("keeps restart and cancel reachable through checking and failure without dupl
     expect(Array.from(host.querySelectorAll("button")).find(button => button.textContent === "Cancel")).toBe(cancelButton);
     expect(host.querySelector('[role="status"]')?.textContent).toBe("We couldn't sign you in. Start again.");
     expect(host.textContent).not.toContain("opaque failure");
+    for (const [index, phase] of (["loaded", "unloaded"] as const).entries()) {
+      const idle: AgentRuntimeState = { ...pending, state: phase, login: null, codeSubmission: null,
+        loginCodeInput: false, loginTerminal: true,
+        loginIdentity: { ...pending.loginIdentity!, revision: 4 + index, loginId: null } };
+      daemon.read.mockResolvedValue(signinReply(idle));
+      bridge.invoke.mockReset().mockResolvedValue(signinReply(idle));
+      await act(async () => root.render(<RuntimeLoginActions key={phase} tabId="mesh:peer/owned" state={idle} />));
+      const restart = Array.from(host.querySelectorAll("button")).filter(button => button.textContent === "Start again");
+      expect(restart).toHaveLength(1);
+      expect(restart[0].disabled).toBe(false);
+      await act(async () => restart[0].click());
+      expect(bridge.invoke).toHaveBeenCalledTimes(1);
+      expect(bridge.invoke.mock.calls[0][1].request).toEqual(expect.objectContaining({ action: "replace", ownerConfirmed: true }));
+    }
   } finally { await act(async () => root.unmount()); }
 });
 

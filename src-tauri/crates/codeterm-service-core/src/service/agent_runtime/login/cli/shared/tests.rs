@@ -3,7 +3,8 @@ use super::*;
 
 fn sibling(svc: &ServiceContext) -> String {
     let mut mux = svc.mux.write();
-    let tab = mux.create_tab_record();
+    let workspace = mux.get_active_workspace().unwrap().id.clone();
+    let tab = mux.create_tab(&workspace).unwrap();
     let target = mux.get_tab_mut(&tab).unwrap();
     target.agent_type = Some("fixture".into());
     target.session_binding_nonce = Some(format!("nonce-{tab}"));
@@ -197,11 +198,11 @@ fn producer_retirement_releases_only_its_generation_and_never_replays_a_submitte
     close(&tab);
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn explicit_replace_and_cancel_then_start_leave_no_account_lock_or_old_code_target() {
+#[test]
+fn explicit_replace_and_cancel_then_start_leave_no_account_lock_or_old_code_target() {
     let (fixture, tab, _codes) = pending_with_code_channel(7, now_ms() + 60_000);
     let old = show(&fixture.service, &tab).unwrap();
-    let replaced = operate(
+    let replaced = crate::async_runtime::block_on(operate(
         &fixture.service,
         &tab,
         serde_json::from_value(
@@ -209,19 +210,17 @@ async fn explicit_replace_and_cancel_then_start_leave_no_account_lock_or_old_cod
         )
         .unwrap(),
         None,
-    )
-    .await
+    ))
     .unwrap();
     assert_ne!(replaced["login"]["loginId"], old["login"]["loginId"]);
-    let stale = operate(
+    let stale = crate::async_runtime::block_on(operate(
         &fixture.service,
         &tab,
         serde_json::from_value(json!({"action":"code","loginId":old["login"]["loginId"],
         "binding":old["loginBinding"],"code":"opaque-old-code"}))
         .unwrap(),
         None,
-    )
-    .await
+    ))
     .unwrap_err();
     assert!(stale.contains("ended") || stale.contains("different runtime"));
     fixture
@@ -229,16 +228,15 @@ async fn explicit_replace_and_cancel_then_start_leave_no_account_lock_or_old_cod
         .ready_user_send_tasks
         .wait(&tab, Duration::from_secs(5));
     let current = show(&fixture.service, &tab).unwrap();
-    let cancelled = operate(
+    let cancelled = crate::async_runtime::block_on(operate(
         &fixture.service,
         &tab,
         serde_json::from_value(json!({"action":"cancel","loginId":current["login"]["loginId"]}))
             .unwrap(),
         None,
-    )
-    .await;
+    ));
     assert!(cancelled.is_ok(), "{cancelled:?}");
-    let again = operate(
+    let again = crate::async_runtime::block_on(operate(
         &fixture.service,
         &tab,
         serde_json::from_value(
@@ -246,8 +244,7 @@ async fn explicit_replace_and_cancel_then_start_leave_no_account_lock_or_old_cod
         )
         .unwrap(),
         None,
-    )
-    .await
+    ))
     .unwrap();
     assert_ne!(again["login"]["loginId"], old["login"]["loginId"]);
     fixture
@@ -327,13 +324,18 @@ fn successful_account_signin_releases_the_existing_waiting_messages_once_in_orde
     use crate::service::delivery_error::DeliveryError;
     use crate::service::parked_user_delivery::{
         test_support::{
-            await_owner_idle, note_dispatched_for_test, queue_fixture, UserSubmitBoundary,
+            attach_fixture_pty, await_owner_idle, note_dispatched_for_test, queue_fixture,
+            UserSubmitBoundary,
         },
         tests::mark_ready,
     };
     let (fixture, tab) = queue_fixture(true, None);
+    let generation = attach_fixture_pty(&fixture, &tab);
     note_dispatched_for_test(&fixture.service, &tab);
     mark_ready(&fixture, &tab);
+    let ready = fixture.service.user_send_authority(&tab).unwrap();
+    assert_eq!(ready.pty_session_generation, Some(generation));
+    assert!(fixture.service.user_authority_is_ready(&ready));
     let store = &fixture.service.pending_delivery_payloads.user_sends;
     for (sequence, body) in [(1, "opaque-held-first"), (2, "opaque-held-second")] {
         let reservation = store

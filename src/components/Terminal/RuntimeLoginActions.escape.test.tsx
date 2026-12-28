@@ -1,0 +1,125 @@
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { beforeEach, expect, it, vi } from "vitest";
+import type { AgentRuntimeState } from "../../lib/agentRuntimeState";
+import { RuntimeLoginActions } from "./RuntimeLoginActions";
+
+const bridge = vi.hoisted(() => ({ invoke: vi.fn(), openUrl: vi.fn() }));
+const owner = vi.hoisted(() => ({ read: vi.fn() }));
+vi.mock("../../lib/bridge", () => ({ invoke: bridge.invoke }));
+vi.mock("../../lib/nativeBridge", () => ({ nativeBridge: { openUrl: bridge.openUrl } }));
+vi.mock("../../lib/daemonBootstrap", async original => ({
+  ...await original<typeof import("../../lib/daemonBootstrap")>(),
+  daemonTransportForPeer: () => ({ json: owner.read }),
+}));
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+beforeEach(() => {
+  bridge.invoke.mockReset();
+  bridge.openUrl.mockReset().mockResolvedValue(undefined);
+  owner.read.mockReset().mockResolvedValue({ login: null });
+});
+
+function button(host: HTMLElement, label: string) {
+  const found = Array.from(host.querySelectorAll("button")).find(control => control.textContent === label);
+  expect(found, label).toBeTruthy();
+  return found!;
+}
+
+async function click(host: HTMLElement, label: string) {
+  await act(async () => button(host, label).click());
+}
+
+async function submitKey(host: HTMLElement, value: string) {
+  const input = host.querySelector<HTMLInputElement>('input[aria-label="API key"]')!;
+  expect(input.value).toBe("");
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => host.querySelector('form[aria-label="API key sign-in"]')!
+    .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+}
+
+it.each(["browser", "apiKey"] as const)("cancels a held first %s request before a login event and permits a fresh sign-in", async method => {
+  let finish: ((reply: unknown) => void) | undefined;
+  bridge.invoke.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+    .mockResolvedValueOnce({ login: { status: "canceled" } })
+    .mockResolvedValueOnce({ login: { status: "pending", loginId: "fresh", url: "https://example.test/fresh" } });
+  const state: AgentRuntimeState = { state: "degraded", epoch: 1, auth: "signedOut", loginMethods: [method] };
+  const host = document.createElement("div"), root = createRoot(host);
+  try {
+    await act(async () => root.render(<RuntimeLoginActions tabId="owned" state={state} />));
+    await click(host, "Sign in");
+    if (method === "apiKey") await submitKey(host, "opaque-first-key");
+    expect(bridge.invoke).toHaveBeenCalledTimes(1);
+    expect(button(host, "Start again").disabled).toBe(false);
+    expect(button(host, "Cancel").disabled).toBe(false);
+    await click(host, "Cancel");
+    expect(bridge.invoke).toHaveBeenNthCalledWith(2, "agent_runtime_login", { tabId: "owned", request: { action: "cancel" } });
+    expect(button(host, "Sign in").disabled).toBe(false);
+    await click(host, "Sign in");
+    if (method === "apiKey") await submitKey(host, "opaque-fresh-key");
+    expect(bridge.invoke).toHaveBeenNthCalledWith(3, "agent_runtime_login", { tabId: "owned",
+      request: method === "apiKey" ? { method, apiKey: "opaque-fresh-key" } : { method } });
+    await act(async () => finish!({ login: { status: "pending", loginId: "old", url: "https://example.test/stale" } }));
+    expect(host.querySelector('a[aria-label="Open sign-in page"]')?.getAttribute("href")).toBe("https://example.test/fresh");
+    expect(bridge.invoke).toHaveBeenCalledTimes(3);
+    expect(bridge.openUrl.mock.calls.every(call => call[0] !== "https://example.test/stale")).toBe(true);
+    expect(host.textContent).not.toContain("opaque-first-key");
+    expect(host.textContent).not.toContain("opaque-fresh-key");
+  } finally { await act(async () => { finish?.({}); root.unmount(); }); }
+});
+
+it.each(["continue", "cancel"] as const)("restarting a held API-key request waits for cancellation before showing a fresh key (%s)", async choice => {
+  let finish: ((reply: unknown) => void) | undefined;
+  let finishCancel: ((reply: unknown) => void) | undefined;
+  bridge.invoke.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+    .mockImplementationOnce(() => new Promise(resolve => { finishCancel = resolve; }));
+  const host = document.createElement("div"), root = createRoot(host);
+  try {
+    await act(async () => root.render(<RuntimeLoginActions tabId="owned" state={{ state: "degraded", epoch: 1, auth: "signedOut", loginMethods: ["apiKey"] }} />));
+    await click(host, "Sign in");
+    await submitKey(host, "opaque-key");
+    await click(host, "Start again");
+    expect(bridge.invoke).toHaveBeenNthCalledWith(2, "agent_runtime_login", { tabId: "owned", request: { action: "cancel" } });
+    expect(host.querySelector('input[aria-label="API key"]')).toBeNull();
+    if (choice === "cancel") await click(host, "Cancel");
+    await act(async () => finishCancel!({ login: { status: "canceled" } }));
+    expect(host.querySelector<HTMLInputElement>('input[aria-label="API key"]')?.value).toBe(choice === "cancel" ? undefined : "");
+    expect(bridge.invoke).toHaveBeenCalledTimes(2);
+    await act(async () => finish!({ login: { status: "pending", url: "https://example.test/stale" } }));
+    expect(host.querySelector<HTMLInputElement>('input[aria-label="API key"]')?.value).toBe(choice === "cancel" ? undefined : "");
+    expect(bridge.openUrl).not.toHaveBeenCalled();
+  } finally { await act(async () => { finish?.({}); finishCancel?.({}); root.unmount(); }); }
+});
+
+it("Cancel immediately interrupts a replacement rather than waiting for its deadline", async () => {
+  let finish: ((reply: unknown) => void) | undefined;
+  const state: AgentRuntimeState = { state: "loginPending", epoch: 1, auth: "signedOut", loginMethods: ["browser"],
+    login: { status: "pending", method: "browser", loginId: "active", url: "https://example.test/active" } };
+  owner.read.mockResolvedValue({ state, login: state.login });
+  bridge.invoke.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+    .mockResolvedValueOnce({ login: { status: "canceled", loginId: "active" } });
+  const host = document.createElement("div"), root = createRoot(host);
+  try {
+    await act(async () => root.render(<RuntimeLoginActions tabId="owned" state={state} />));
+    await click(host, "Start again");
+    await click(host, "Cancel");
+    expect(bridge.invoke).toHaveBeenNthCalledWith(2, "agent_runtime_login", { tabId: "owned", request: { action: "cancel", loginId: "active" } });
+    await act(async () => finish!({ login: { status: "pending", loginId: "stale", url: "https://example.test/stale" } }));
+    expect(button(host, "Sign in").disabled).toBe(false);
+    expect(host.querySelector('a[aria-label="Open sign-in page"]')).toBeNull();
+  } finally { await act(async () => { finish?.({}); root.unmount(); }); }
+});
+
+it("restoring an attempt has both recovery controls before its owner read resolves", async () => {
+  let finish: ((reply: unknown) => void) | undefined;
+  owner.read.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  const host = document.createElement("div"), root = createRoot(host);
+  try {
+    await act(async () => root.render(<RuntimeLoginActions tabId="owned" state={{ state: "loginPending", epoch: 1, loginMethods: ["browser"] }} />));
+    expect(button(host, "Start again").disabled).toBe(false);
+    expect(button(host, "Cancel").disabled).toBe(false);
+  } finally { await act(async () => finish?.({ login: null })); await act(async () => root.unmount()); }
+});

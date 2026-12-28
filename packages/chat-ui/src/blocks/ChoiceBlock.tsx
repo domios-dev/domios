@@ -93,7 +93,7 @@ export function ChoiceBlock({ options, source, variant }: { options: string[]; s
             );
           })}
         </div>
-        <p role="status" className="sr-only" data-testid="chat-block-status">{summaryFor(outcome)}</p>
+        <p role="status" aria-label={t(STATUS[outcome.kind].label)} className="sr-only" data-testid="chat-block-status">{summaryFor(outcome)}</p>
         {error && <p role="alert" className="sr-only">{error}</p>}
         {outcome.kind === "unavailable" && <p role="note" className="sr-only">{summaryFor(outcome)}</p>}
       </section>
@@ -133,7 +133,7 @@ export function ChoiceBlock({ options, source, variant }: { options: string[]; s
             })}
           </div>
           {error && <p role="alert" className="sr-only">{error}</p>}
-          <p role="status" className="sr-only" data-testid="chat-block-status">{t(STATUS[outcome.kind].label)}. {summaryFor(outcome)}</p>
+          <p role="status" aria-label={t(STATUS[outcome.kind].label)} className="sr-only" data-testid="chat-block-status">{t(STATUS[outcome.kind].label)}. {summaryFor(outcome)}</p>
         </>
       )}
       askText={`About this question (\`${source}\`): `}

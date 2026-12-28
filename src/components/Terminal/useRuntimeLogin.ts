@@ -76,7 +76,7 @@ export function useRuntimeLogin(
   const [working,setWorking]=useState<{attempt:string;token:number}|null>(null);
   const [error,setError]=useState<string|null>(null);
   const [codeState,setCodeState]=useState<CodeSubmissionUiState|null>(null);
-  const gates=useRef(new Map<string,number>());
+  const gates=useRef(new Map<string,{token:number;cancel:boolean}>());
   const serial=useRef(0);
   const current=useRef(false);
   const latest=useRef({identity,attempt,currentIdentity});
@@ -102,11 +102,12 @@ export function useRuntimeLogin(
       if((submitted.current.has(attempt) && !failedBeforeWrite) || locked)return false;
     }
     const key=control ? `control:${attempt}` : attempt;
-    if(gates.current.has(key))return false;
+    const activeGate=gates.current.get(key);
+    if(activeGate && (request.action!=="cancel" || activeGate.cancel))return false;
     if(control)gates.current.delete(attempt);
     const token=++serial.current;
-    gates.current.set(key,token);
-    const owns=()=>current.current && gates.current.get(key)===token && activeIdentity()===identity;
+    gates.current.set(key,{token,cancel:request.action==="cancel"});
+    const owns=()=>current.current && gates.current.get(key)?.token===token && activeIdentity()===identity;
     setWorking({attempt,token});setError(null);
     if(isCode && loginId){submitted.current.add(attempt);setCodeState({loginId,status:"submitted"});}
     try{
@@ -141,7 +142,7 @@ export function useRuntimeLogin(
       }
       return false;
     }finally{
-      if(gates.current.get(key)===token)gates.current.delete(key);
+      if(gates.current.get(key)?.token===token)gates.current.delete(key);
       if(current.current)setWorking(previous=>previous?.token===token?null:previous);
     }
   }

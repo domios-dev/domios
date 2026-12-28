@@ -83,7 +83,7 @@ function fakeChoiceHost() {
     }
   }
   const option = (element: HTMLElement, label: string) => element.querySelector(`[data-choice-option="${label}"]`) as HTMLButtonElement;
-  const status = (element: HTMLElement) => element.querySelector('[data-testid="chat-block-status"]')?.textContent;
+  const status = (element: HTMLElement) => element.querySelector('[role="status"]');
   const TEXT = 'Deploy to production now?\n<ds-choice options="[&quot;Ship it&quot;,&quot;Hold&quot;,&quot;Ask me later&quot;]" />';
 
   test("first_run_actions_keep_bound_delivery_typed_reply_and_errors", async () => {
@@ -145,7 +145,8 @@ function fakeChoiceHost() {
       assert(element.querySelector('[data-chat-block="choice"]'), "choice block missing");
       assert(element.textContent?.includes("Deploy to production now?"), "lead sentence lost");
       assert(["Ship it", "Hold", "Ask me later"].every((label) => option(element, label) && !option(element, label).disabled), "options not tappable");
-      assert(status(element) === "Waiting for you", "open status");
+      assert(status(element)?.getAttribute("aria-label") === "Waiting for you", "open status");
+      assert(status(element)?.textContent?.includes("Tap an answer to send it as your reply."), "open explanation missing");
       assert(sent.length === 0, "rendering sent a reply");
     });
   });
@@ -165,7 +166,8 @@ function fakeChoiceHost() {
       assert(option(element, "Ship it").disabled && option(element, "Ask me later").disabled, "other options stay enabled while sending");
       await act(async () => finish());
       assert(JSON.stringify(interactions) === '[["choice","submit"]]', "accepted submission emits once with closed fields");
-      assert(status(element) === "Sent", "status did not follow the transcript");
+      assert(status(element)?.getAttribute("aria-label") === "Sent", "status did not follow the transcript");
+      assert(status(element)?.textContent?.includes("You replied “Hold”."), "chosen reply explanation missing");
       assert(option(element, "Hold").getAttribute("aria-pressed") === "true", "chosen option not marked");
       assert(option(element, "Ship it").getAttribute("aria-pressed") === "false" && option(element, "Ship it").disabled, "others not disabled after the choice");
       await act(async () => option(element, "Ship it").click());
@@ -178,7 +180,8 @@ function fakeChoiceHost() {
     const { host, sent, reply } = fakeChoiceHost();
     await withRender(TEXT, { choice: host }, "m1", async (element) => {
       await act(async () => reply("m1", "let me think"));
-      assert(status(element) === "Answered in chat", "typed reply not reflected");
+      assert(status(element)?.getAttribute("aria-label") === "Answered in chat", "typed reply not reflected");
+      assert(status(element)?.textContent?.includes("You replied in the chat instead."), "typed reply explanation missing");
       assert(option(element, "Hold").disabled, "options open after a typed reply");
       await act(async () => option(element, "Hold").click());
       assert(sent.length === 0, "clicked a closed question");
