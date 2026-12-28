@@ -225,6 +225,7 @@ function RuntimeLoginContext({ tabId, state: incoming, isActive = true, onCheck,
   useEffect(()=>{setCodeEntry({identity,value:""});setApiKey("");setReplacement(null);setCopied(false);setLinkCopied(false);setLinkCopyFailed(false);setCodeCopyFailed(false);},[identity]);
   const [sentLogin, setSentLogin] = useState<string | undefined>();
   const [replacement, setReplacement] = useState<string | null>(null);
+  const recoveryIntent = useRef(0);
   const { busy, error, codeState, operate } = useRuntimeLogin(tabId, providerId, state, receive, currentIdentity);
   const helper = useAiHelperLaunch("sign-in-help-failure");
   const remote = tabId.startsWith("mesh:");
@@ -232,6 +233,7 @@ function RuntimeLoginContext({ tabId, state: incoming, isActive = true, onCheck,
   const login = expired ? { ...state.login, status: "failed" as const, url: undefined, userCode: undefined, error: "This sign-in expired. Start again." } : state.login;
   const pending = login?.status === "pending";
   const restoring = !login && state.state === "loginPending" && !checked;
+  const attemptCouldExist = pending || restoring || busy || login?.status === "completed";
   const serverCodeState = pending && login?.loginId && state.codeSubmission?.loginId === login.loginId ? state.codeSubmission : null;
   const localCodeState = pending && login?.loginId && codeState?.loginId === login.loginId ? codeState : null;
   const activeCodeStatus = serverCodeState?.status ?? (localCodeState?.status === "refused" ? "failed" : localCodeState?.status) ?? null;
@@ -271,17 +273,28 @@ function RuntimeLoginContext({ tabId, state: incoming, isActive = true, onCheck,
     : !declared && methods.includes("browser") ? { method: "browser" as const }
     : !declared && methods.includes("device") ? { method: "device" as const } : null;
   const restart = () => {
+    const intent = ++recoveryIntent.current;
     setReplacement(null);
     setCode("");
+    setApiKey("");
+    if (login?.method === "apiKey" || !start && !login && (keyStart || methods.includes("apiKey"))) {
+      void operate({ action: "cancel" }).then(cancelled => {
+        if (cancelled && recoveryIntent.current === intent) { setKeyMethod(keyStart?.id); setKeyEntry(true); }
+      });
+      return;
+    }
     if (!start && !login) {
-      if (methods.includes("apiKey") || state.authentication?.methods.some(entry => entry.available && entry.input === "apiKey")) setKeyEntry(true);
-      else void operate({ action: "replace", ownerConfirmed: true });
+      void operate({ action: "replace", ownerConfirmed: true });
       return;
     }
     void operate({ ...start, action: "replace", ownerConfirmed: true, method: login?.method ?? start?.method ?? "browser",
       ...(login?.choice ? { methodId: login.choice } : {}) });
   };
-  const cancel = () => { setReplacement(null); if (onCancel) onCancel(); else void operate({ action: "cancel" }); };
+  const cancel = () => {
+    recoveryIntent.current++;
+    setReplacement(null); setCode(""); setApiKey(""); setKeyEntry(false); setKeyMethod(undefined);
+    if (onCancel) onCancel(); else void operate({ action: "cancel" });
+  };
   const failed = expired || login?.status === "failed" || (!pending && Boolean(error));
   const checking = activeCodeStatus === "submitted" || activeCodeStatus === "accepted" || activeCodeStatus === "completed";
   const codeAvailable = Boolean(checked && pending && (login.codeInput || state.loginCodeInput));
@@ -413,9 +426,9 @@ function RuntimeLoginContext({ tabId, state: incoming, isActive = true, onCheck,
       : codeSupported ? t("Code from the sign-in page") : t("Sign-in code", undefined, "runtime-sign-in")}
     codeRow={codeRow} hint={pending || restoring ? t("You can leave this screen, the sign-in stays open.") : undefined}
     footer={<>
-      {pending && !failed ? <button type="button" onClick={restart}>{t("Start again")}</button> : <span aria-hidden="true" />}
-      {pending || restoring || failed || keyEntry || onCancel ? <button type="button" onClick={() => {
-        if (keyEntry) { setApiKey(""); setKeyEntry(false); setKeyMethod(undefined); }
+      {!failed && (!keyEntry || attemptCouldExist) ? <button type="button" onClick={restart}>{t("Start again")}</button> : <span aria-hidden="true" />}
+      {attemptCouldExist || failed || keyEntry || onCancel ? <button type="button" onClick={() => {
+        if (keyEntry && !attemptCouldExist) { setApiKey(""); setKeyEntry(false); setKeyMethod(undefined); }
         else cancel();
       }}>{t("Cancel")}</button> : <span aria-hidden="true" />}
     </>}
