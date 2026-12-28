@@ -528,7 +528,7 @@ async fn settle_at_turn_end(
 async fn persist(svc: &ServiceContext, send_id: &str) {
     let (owner, send) = (svc.clone(), send_id.to_owned());
     if let Err(reason) = tokio::task::spawn_blocking(move || {
-        let _ = super::super::inbound::persist_outcome(&owner, &send);
+        super::super::inbound::persist_outcome(&owner, &send);
     })
     .await
     {

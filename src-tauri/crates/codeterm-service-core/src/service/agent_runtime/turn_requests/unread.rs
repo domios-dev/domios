@@ -21,11 +21,7 @@ pub(in crate::service::agent_runtime) async fn settle_stopped_reply(
             .chat_send_ledger
             .status(&pending.send_id)
             .is_some_and(|status| {
-                matches!(
-                    status.state,
-                    crate::service::chat_send_transaction::ChatSendState::Written
-                        | crate::service::chat_send_transaction::ChatSendState::Unknown
-                )
+                status.state == crate::service::chat_send_transaction::ChatSendState::Written
             })
     {
         return Ok(());
@@ -39,12 +35,14 @@ pub(in crate::service::agent_runtime) async fn settle_stopped_reply(
             "chat-send-status",
             serde_json::to_value(status).unwrap_or_default(),
         );
+        let owner = svc.clone();
+        let send = pending.send_id.clone();
+        tokio::task::spawn_blocking(move || super::super::inbound::persist_outcome(&owner, &send))
+            .await
+            .map_err(|error| RuntimeFailure::HookFailed(error.to_string()))?;
     }
-    let mut sends = session.maps.lock().digest_members(&pending.send_id);
-    sends.push(pending.send_id.clone());
     super::super::inbound::sync_digest_members(svc, session, &pending.context, &pending.send_id)
         .await;
-    super::super::inbound::persist_outcomes(svc, sends).await?;
     Ok(())
 }
 
