@@ -42,6 +42,7 @@
   position: relative;
   box-sizing: border-box;
   width: 100%;
+  max-width: 420px;
   height: 300px;
   border: 1px solid var(--ct-border);
   border-radius: 14px;
@@ -53,8 +54,8 @@
 }
 .ct-runtime-sign-in__title {
   position: absolute;
-  inset-inline: 16px;
-  top: 16px;
+  inset-inline: 15px;
+  top: 15px;
   height: 20px;
   margin: 0;
   overflow: hidden;
@@ -64,17 +65,20 @@
 }
 .ct-runtime-sign-in__description {
   position: absolute;
-  inset-inline: 16px;
-  top: 44px;
+  inset-inline: 15px;
+  top: 43px;
   height: 40px;
   margin: 0;
   overflow: hidden;
   color: var(--ct-muted-fg);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
 }
 .ct-runtime-sign-in__main {
   position: absolute;
-  inset-inline: 16px;
-  top: 96px;
+  inset-inline: 15px;
+  top: 95px;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 8px;
@@ -108,23 +112,24 @@
 .ct-runtime-sign-in__main > :not(:first-child) { border: 0; background: transparent; color: var(--ct-muted-fg); font-size: 12px; }
 .ct-runtime-sign-in__code {
   position: absolute;
-  inset-inline: 16px;
-  top: 148px;
+  inset-inline: 15px;
+  top: 147px;
 }
-.ct-runtime-sign-in__code[hidden] { display: none; }
 .ct-runtime-sign-in__code-label { display: block; height: 16px; margin-bottom: 4px; color: var(--ct-muted-fg); font-size: 12px; line-height: 16px; }
 .ct-runtime-sign-in__code-row { display: grid; grid-template-columns: minmax(0, 1fr) 92px; gap: 8px; margin: 0; }
 .ct-runtime-sign-in input,
 .ct-runtime-sign-in output { width: 100%; border: 1px solid var(--ct-border); background: var(--ct-bg); color: var(--ct-fg); }
 .ct-runtime-sign-in input::placeholder { font-size: 12px; color: var(--ct-muted-fg); }
-.ct-runtime-sign-in output { display: flex; align-items: center; overflow: hidden; white-space: nowrap; }
-.ct-runtime-sign-in__hint { position: absolute; inset-inline: 16px; top: 216px; height: 32px; margin: 0; overflow: hidden; color: var(--ct-muted-fg); font-size: 12px; line-height: 16px; }
-.ct-runtime-sign-in__footer { position: absolute; inset-inline: 8px; top: 252px; display: flex; align-items: center; gap: 8px; height: 40px; }
-.ct-runtime-sign-in__footer > button { border: 0; padding-inline: 8px; background: transparent; color: var(--ct-muted-fg); font-size: 12px; }
-.ct-runtime-sign-in:not([data-open]) .ct-runtime-sign-in__other-trigger { position: absolute; inset-inline-start: 0; top: -104px; }
-.ct-runtime-sign-in__question { position: absolute; inset: 8px; z-index: 1; padding: 16px; border: 1px solid var(--ct-border); border-radius: 10px; background: var(--ct-surface); overflow: auto; }
-.ct-runtime-sign-in__question button { margin: 8px 8px 0 0; }
+.ct-runtime-sign-in output { display: flex; align-items: center; overflow: hidden; white-space: nowrap; font-family: var(--ct-font-mono, monospace); }
+.ct-runtime-sign-in__hint { position: absolute; inset-inline: 15px; top: 215px; height: 32px; margin: 0; overflow: hidden; color: var(--ct-muted-fg); font-size: 12px; line-height: 16px; }
+.ct-runtime-sign-in__footer { position: absolute; inset-inline-start: 7px; top: 251px; display: grid; grid-template-columns: 112px 80px; gap: 8px; height: 40px; }
+.ct-runtime-sign-in__footer > button,
+.ct-runtime-sign-in .ct-runtime-sign-in__other-trigger { border: 0; padding-inline: 8px; background: transparent; color: var(--ct-muted-fg); font-size: 12px; justify-content: flex-start; white-space: nowrap; }
+.ct-runtime-sign-in__other-trigger { position: absolute; inset-inline-start: 215px; top: 251px; max-width: calc(100% - 230px); overflow: hidden; }
+.ct-runtime-sign-in:not([data-open]) .ct-runtime-sign-in__other-trigger { inset-inline-start: 15px; top: 147px; max-width: calc(100% - 30px); }
 .ct-runtime-sign-in__alternatives { max-height: min(320px, calc(var(--ct-visual-height, 100dvh) - 24px)); overflow: auto; padding: 12px; font: 12px/18px var(--ct-font-ui); }
+.ct-runtime-sign-in__alternatives button { min-height: 40px; border-radius: 7px; }
+.ct-runtime-sign-in__alternatives p { overflow-wrap: anywhere; white-space: pre-wrap; }
 
 .ct-composer-expand {
   position: absolute;

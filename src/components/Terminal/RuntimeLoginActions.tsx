@@ -40,10 +40,6 @@ const method = "inline-flex items-center justify-center gap-1.5 rounded-full bor
 const primary = `${method} border-[color-mix(in_srgb,var(--ct-accent)_45%,var(--ct-border))] text-[var(--ct-accent)]`;
 const quiet = "inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[12px] text-[var(--ct-muted-fg)] transition-colors hover:text-[var(--ct-fg)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--ct-border-focus)] disabled:opacity-50";
 
-/**
- * The one sign-in card for any agent tab. `center` sits in the middle of an empty chat; `inline` is a calm notice
- * above the composer once the tab has a conversation. The harness supplies its methods through its runtime state.
- */
 interface RuntimeLoginActionsProps {
   isActive?: boolean;
   providerId?: string; tabId: string; state: AgentRuntimeState; iconSvg?: string | null; onCheck?: () => void; variant?: "center" | "inline" | "dock";
@@ -225,7 +221,8 @@ function RuntimeLoginContext({ tabId, state: incoming, isActive = true, onCheck,
   const [copied, setCopied] = useState(false);
   const [linkCopied, setLinkCopied] = useState(false);
   const [linkCopyFailed, setLinkCopyFailed] = useState(false);
-  useEffect(()=>{setCodeEntry({identity,value:""});setApiKey("");setReplacement(null);setCopied(false);setLinkCopied(false);setLinkCopyFailed(false);},[identity]);
+  const [codeCopyFailed, setCodeCopyFailed] = useState(false);
+  useEffect(()=>{setCodeEntry({identity,value:""});setApiKey("");setReplacement(null);setCopied(false);setLinkCopied(false);setLinkCopyFailed(false);setCodeCopyFailed(false);},[identity]);
   const [sentLogin, setSentLogin] = useState<string | undefined>();
   const [replacement, setReplacement] = useState<string | null>(null);
   const { busy, error, codeState, operate } = useRuntimeLogin(tabId, providerId, state, receive, currentIdentity);
@@ -234,27 +231,14 @@ function RuntimeLoginContext({ tabId, state: incoming, isActive = true, onCheck,
   const expired = state.login?.status === "pending" && state.login.expiresAtMs != null && state.login.expiresAtMs <= Date.now();
   const login = expired ? { ...state.login, status: "failed" as const, url: undefined, userCode: undefined, error: "This sign-in expired. Start again." } : state.login;
   const pending = login?.status === "pending";
+  const restoring = !login && state.state === "loginPending" && !checked;
   const serverCodeState = pending && login?.loginId && state.codeSubmission?.loginId === login.loginId ? state.codeSubmission : null;
   const localCodeState = pending && login?.loginId && codeState?.loginId === login.loginId ? codeState : null;
   const activeCodeStatus = serverCodeState?.status ?? (localCodeState?.status === "refused" ? "failed" : localCodeState?.status) ?? null;
   const codeLocked = activeCodeStatus === "submitted" || activeCodeStatus === "accepted" || activeCodeStatus === "completed" || activeCodeStatus === "uncertain";
   const uncertainReason = activeCodeStatus === "uncertain" ? (serverCodeState?.reason ?? localCodeState?.reason ?? "Code delivery is uncertain and was not replayed. Wait or cancel to start a new sign-in.") : null;
-  const cardStatus: "pending" | "submitted" | "accepted" | "completed" | "uncertain" | "failed" | null =
-    login?.status === "completed" || activeCodeStatus === "completed" ? "completed"
-    : activeCodeStatus === "uncertain" ? "uncertain"
-    : activeCodeStatus === "accepted" ? "accepted"
-    : activeCodeStatus === "submitted" ? "submitted"
-    : pending ? "pending"
-    : login?.status === "failed" || activeCodeStatus === "failed" || error ? "failed"
-    : null;
-  const statusLabel = cardStatus === "completed" ? t("Completed")
-    : cardStatus === "uncertain" ? t("Uncertain")
-    : cardStatus === "accepted" ? t("Accepted")
-    : cardStatus === "submitted" ? t("Submitted")
-    : cardStatus === "pending" ? t("Pending")
-    : cardStatus === "failed" ? t("Failed")
-    : null;
   const provider = state.loginProviderName ?? state.agentName ?? "the agent";
+  const displayProvider = state.loginProviderName ?? state.agentName ?? t("the agent");
   const methods = state.loginMethods ?? [];
   const declared=Boolean(state.authentication?.methods.some(entry=>entry.input !== undefined));
   const preferredStarted=useRef(false);
@@ -272,15 +256,22 @@ function RuntimeLoginContext({ tabId, state: incoming, isActive = true, onCheck,
   },[state.preferredLoginMethod,state.state,state.authentication?.methods,state.loginChoices,login,busy,remote,methods,operate,credentialRecovery,checked,isActive]);
   const rawFailure = error ?? login?.error ?? (state.state==="degraded" ? state.reason ?? undefined : undefined);
   const failure = rawFailure ? runtimeLoginErrorMessage(rawFailure) : undefined;
-  const title = customTitle ?? t("Sign in to {provider}", { provider });
+  const title = customTitle ?? t("Sign in to {provider}", { provider: displayProvider });
+  const askGeneral = () => helper.launch(() => spawnAiHelper({
+    // i18n-ignore: helper task metadata is sent to the daemon and agent in English.
+    title: "SignIn", description: "Sign in to " + provider,
+    task: withAiHelperContext("Help me sign in to " + provider + " for a Domios agent tab that is waiting for it. Check what it needs, guide me through it here, then confirm the tab can start. Reply in my language."),
+  }));
   const firstDeclared = state.authentication?.methods.find(entry => entry.available && entry.input !== "apiKey" && !state.apiKeyMethods?.includes(entry.id));
   const firstChoice = state.loginChoices?.[0];
+  const keyStart = state.authentication?.methods.find(entry => entry.available && (entry.input === "apiKey" || state.apiKeyMethods?.includes(entry.id)));
   const start = credentialRecovery ? { action: "recover_send_login", method: "browser" as const }
     : firstDeclared ? { methodId: firstDeclared.id }
     : firstChoice ? { method: "browser" as const, account: firstChoice.id }
     : !declared && methods.includes("browser") ? { method: "browser" as const }
     : !declared && methods.includes("device") ? { method: "device" as const } : null;
   const restart = () => {
+    setReplacement(null);
     setCode("");
     if (!start && !login) {
       if (methods.includes("apiKey") || state.authentication?.methods.some(entry => entry.available && entry.input === "apiKey")) setKeyEntry(true);
@@ -290,18 +281,21 @@ function RuntimeLoginContext({ tabId, state: incoming, isActive = true, onCheck,
     void operate({ ...start, action: "replace", ownerConfirmed: true, method: login?.method ?? start?.method ?? "browser",
       ...(login?.choice ? { methodId: login.choice } : {}) });
   };
-  const cancel = () => { if (onCancel) onCancel(); else void operate({ action: "cancel" }); };
+  const cancel = () => { setReplacement(null); if (onCancel) onCancel(); else void operate({ action: "cancel" }); };
   const failed = expired || login?.status === "failed" || (!pending && Boolean(error));
   const checking = activeCodeStatus === "submitted" || activeCodeStatus === "accepted" || activeCodeStatus === "completed";
   const codeAvailable = Boolean(checked && pending && (login.codeInput || state.loginCodeInput));
+  const codeSupported = Boolean(login?.codeInput || state.loginCodeInput);
   const description = expired ? t("This sign-in expired. Start again.")
     : failed ? t("We couldn't sign you in. Start again.")
     : uncertainReason ? t("Still waiting for confirmation. Wait or start again.")
     : checking ? t("Checking your code. This may take a moment.")
+    : codeCopyFailed ? t("Touch and hold the sign-in code to copy it.")
+    : linkCopyFailed ? t("Touch and hold the sign-in link to copy it.")
     : pending && failure ? t("That action didn't finish. Try again or start again.")
-    : customHint ?? (pending
-      ? login.method === "terminal" ? t("Finish signing in in the terminal.")
-        : login.url ? t("Finish signing in on the page you opened.") : t("Continue signing in with {provider}.", { provider })
+    : customHint ?? (pending || restoring
+      ? login?.method === "terminal" ? t("Finish signing in in the terminal.")
+        : login?.url ? t("Finish signing in on the page you opened.") : t("Continue signing in with {provider}.", { provider })
       : t("Sign in to continue the conversation."));
   const copyLink = () => {
     if (!login?.url) return;
@@ -322,7 +316,7 @@ function RuntimeLoginContext({ tabId, state: incoming, isActive = true, onCheck,
       {state.authentication?.methods.map(entry => {
         const needsKey = entry.input === "apiKey" || Boolean(state.apiKeyMethods?.includes(entry.id));
         const takesKey = !remote && needsKey;
-        const reason = remote && needsKey ? "Enter this key on the owning machine." : entry.unavailableReason;
+        const reason = remote && needsKey ? t("Enter this key on the owning machine.") : entry.unavailableReason;
         return <button key={entry.id} className={method} type="button" disabled={busy || !entry.available || (remote && needsKey)}
           title={reason} aria-description={reason}
           onClick={() => { if (takesKey) { setKeyMethod(entry.id); setKeyEntry(true); } else void operate({ methodId: entry.id }); }}>{entry.name}</button>;
@@ -346,84 +340,94 @@ function RuntimeLoginContext({ tabId, state: incoming, isActive = true, onCheck,
     {!pending && !credentialRecovery && <>
       {onCheck && <button className={quiet} type="button" disabled={busy}
         onClick={state.loginChoices?.length ? () => { void operate({ action: "check" }); } : onCheck}>{t("Already signed in?")}</button>}
-      <button className={quiet} type="button" disabled={helper.launching} onClick={() => helper.launch(() => spawnAiHelper({
-        title: "SignIn", description: "Sign in to " + provider,
-        task: withAiHelperContext("Help me sign in to " + provider + " for a Domios agent tab that is waiting for it. Check what it needs, guide me through it here, then confirm the tab can start. Reply in my language."),
-      }))}>{helper.launching ? t("Opening…") : t("Ask the General agent")}</button>
+      <button className={quiet} type="button" disabled={helper.launching} onClick={askGeneral}>{helper.launching ? t("Opening…") : t("Ask the General agent")}</button>
     </>}
     {!credentialRecovery && <CredentialOwnerRecovery key={login?.loginId} tabId={tabId} providerId={providerId} loginId={login?.loginId}
       error={login?.error} busy={busy} onRecover={async () => {
         if (!await operate({ action: "backupCredentials", ownerConfirmed: true })) throw new Error("The saved sign-in could not be backed up. Check the sign-in error and try again.");
       }} />}
     {failure && !/https?:\/\//i.test(failure) && <details><summary>{t("Details")}</summary><p>{redactSecrets(failure)}</p></details>}
-    {linkCopyFailed && <p role="status">{t("Touch and hold the sign-in link to copy it.")}</p>}
+    {login?.instructions && <details><summary>{t("Sign-in instructions")}</summary><p>{t(login.instructions)}</p></details>}
+    {state.requiredSecrets?.length ? <div role="status" aria-label={t("Required credentials")}>
+      {t("Add {join} in Settings › Secrets, then check again.", { join: state.requiredSecrets.join(", ") })}
+    </div> : null}
   </>;
-  const codeRow = keyEntry && !pending ? <form aria-label="API key sign-in" className="ct-runtime-sign-in__code-row"
+  const codeRow = keyEntry && !pending ? <form aria-label={t("API key sign-in")} className="ct-runtime-sign-in__code-row"
     onSubmit={event => {
       event.preventDefault();
       const key = apiKey; const methodId = keyMethod;
       setApiKey(""); setKeyEntry(false); setKeyMethod(undefined);
       void operate(methodId ? { methodId, apiKey: key } : { method: "apiKey", apiKey: key });
     }}>
-    <input type="password" aria-label="API key" autoComplete="off" spellCheck={false} placeholder={t("Paste your API key")}
+    <input type="password" aria-label={t("API key")} autoComplete="off" spellCheck={false} placeholder={t("Paste your API key")}
       value={apiKey} onChange={event => setApiKey(event.target.value)} />
     <button className="ct-runtime-sign-in__primary" type="submit" disabled={busy || !apiKey.trim()}>{t("Sign in")}</button>
   </form> : pending && login.userCode ? <div className="ct-runtime-sign-in__code-row">
-    <output aria-label="Device code" className="select-all font-mono">{login.userCode}</output>
-    <button type="button" aria-label="Copy device code" onClick={() => { void navigator.clipboard.writeText(login.userCode!); setCopied(true); }}>
-      {copied ? t("Copied") : t("Copy code")}</button>
-  </div> : <form aria-label="Sign-in code" className="ct-runtime-sign-in__code-row" onSubmit={event => {
+    <output aria-label={t("Device code")} className="select-all font-mono">{login.userCode}</output>
+    <button type="button" aria-label={t("Copy device code")} onClick={() => {
+      const copyingFor = identity;
+      void navigator.clipboard.writeText(login.userCode!).then(() => {
+        if (copyingFor === currentIdentity()) { setCopied(true); setCodeCopyFailed(false); }
+      }).catch(() => {
+        if (copyingFor === currentIdentity()) setCodeCopyFailed(true);
+      });
+    }}>
+      {copied ? t("Copied") : t("Copy code", undefined, "runtime-sign-in")}</button>
+  </div> : <form aria-label={t("Sign-in code", undefined, "runtime-sign-in")} className="ct-runtime-sign-in__code-row" onSubmit={event => {
     event.preventDefault();
     if (!codeAvailable || !code.trim() || busy || codeLocked) return;
     if (codeEntry.identity !== currentIdentity()) { setCode(""); return; }
     const value = code;
-    const fieldEl = event.currentTarget.querySelector<HTMLInputElement>('input[aria-label="Sign-in code"]');
+    const fieldEl = event.currentTarget.querySelector<HTMLInputElement>("input");
     if (fieldEl) fieldEl.value = "";
     setCode("");
     void operate({ action: "code", code: value }, codeEntry.identity);
   }}>
-    <input type="password" aria-label="Sign-in code" value={code} autoComplete="off" spellCheck={false}
+    <input type="password" aria-label={t("Sign-in code", undefined, "runtime-sign-in")} value={code} autoComplete="off" spellCheck={false}
       disabled={!codeAvailable || busy || codeLocked} onChange={event => setCode(event.target.value)}
-      placeholder={codeAvailable ? t("Paste code") : t("Code not available")} />
-    <button type="submit" className="ct-runtime-sign-in__primary" aria-label="Submit code"
-      disabled={!codeAvailable || busy || codeLocked || !code.trim()}>{checking ? t("Checking…") : t("Check code")}</button>
+      placeholder={codeAvailable ? t("Paste code", undefined, "runtime-sign-in") : t("Code not available")} />
+    <button type="submit" className="ct-runtime-sign-in__primary" aria-label={t("Submit code")}
+      disabled={!codeAvailable || busy || codeLocked || !code.trim()}>{checking ? t("Checking…", undefined, "runtime-sign-in") : t("Check code")}</button>
   </form>;
   const mainAction = failed ? <button className="ct-runtime-sign-in__primary" type="button" onClick={restart}>{t("Start again")}</button>
-    : pending ? login.url ? <a href={login.url} target="_blank" rel="noopener noreferrer" aria-label="Open sign-in page"
+    : pending || restoring ? login?.url ? <a href={login.url} target="_blank" rel="noopener noreferrer" aria-label={t("Open sign-in page")}
       className="ct-runtime-sign-in__primary" onClick={event => { event.preventDefault(); void nativeBridge.openUrl(login.url!); }}>{t("Open sign-in page")}</a>
       : <button className="ct-runtime-sign-in__primary" type="button" disabled>{t("Waiting for sign-in")}</button>
     : keyEntry ? <span />
-    : customActions ?? <button className="ct-runtime-sign-in__primary" type="button" disabled={busy || !start}
-      onClick={() => { if (start) void operate(start); }}>{t("Sign in")}</button>;
+    : customActions ? undefined : <button className="ct-runtime-sign-in__primary" type="button"
+      disabled={busy || !(start || !remote && (state.loginTerminal || methods.includes("apiKey") || keyStart))}
+      onClick={() => {
+        if (start) void operate(start);
+        else if (!remote && (methods.includes("apiKey") || keyStart)) {
+          setKeyMethod(keyStart?.id);
+          setKeyEntry(true);
+        } else if (!remote && state.loginTerminal) void operate({ action: "terminal" });
+      }}>{t("Sign in")}</button>;
 
   if (runtimeSignedIn(state)) return null;
-  const card = <RuntimeSignInCard title={title} description={description} open={Boolean(pending && !failed || keyEntry)}
+  const card = <RuntimeSignInCard title={title} description={description} open={Boolean((pending || restoring) && !failed || keyEntry)}
     testId="chat-sign-in" mainAction={mainAction}
-    copyAction={pending && !failed ? login.url
+    copyAction={(pending || restoring) && !failed ? login?.url
       ? <button type="button" onClick={copyLink}>{linkCopied ? t("Copied") : t("Copy link")}</button> : <span aria-hidden="true" /> : undefined}
     codeLabel={keyEntry ? t("API key") : login?.userCode ? t("Enter this code on the sign-in page")
-      : codeAvailable ? t("Code from the sign-in page") : t("Sign-in code")}
-    codeRow={codeRow} hint={pending ? t("You can leave this screen, the sign-in stays open.") : undefined}
+      : codeSupported ? t("Code from the sign-in page") : t("Sign-in code", undefined, "runtime-sign-in")}
+    codeRow={codeRow} hint={pending || restoring ? t("You can leave this screen, the sign-in stays open.") : undefined}
     footer={<>
-      {pending && !failed && <button type="button" onClick={restart}>{t("Start again")}</button>}
-      <button type="button" onClick={() => {
+      {pending && !failed ? <button type="button" onClick={restart}>{t("Start again")}</button> : <span aria-hidden="true" />}
+      {pending || restoring || failed || keyEntry || onCancel ? <button type="button" onClick={() => {
         if (keyEntry) { setApiKey(""); setKeyEntry(false); setKeyMethod(undefined); }
         else cancel();
-      }}>{t("Cancel")}</button>
+      }}>{t("Cancel")}</button> : <span aria-hidden="true" />}
     </>}
     alternatives={alternatives}
-    question={pending && replacement ? <div role="group" aria-label={t("Replace the open sign-in?")}>
-      <p>{t("Replace the open sign-in?")}</p>
-      <button type="button" className="ct-runtime-sign-in__primary" disabled={busy} onClick={() => {
+    question={pending && replacement ? {
+      description: t("Replace the open sign-in?"),
+      primary: <button type="button" className="ct-runtime-sign-in__primary" disabled={busy} onClick={() => {
         const methodId = replacement; setReplacement(null);
         void operate({ action: "replace", methodId, ownerConfirmed: true });
-      }}>{t("Replace sign-in")}</button>
-      <button type="button" onClick={() => setReplacement(null)}>{t("Keep current sign-in")}</button>
-    </div> : null}
-    status={statusLabel && <output className="sr-only" aria-label="Sign-in status" data-login-status={cardStatus}>
-      {uncertainReason ? t("Still waiting for confirmation. Wait or start again.")
-        : checking ? t("Checking your code. This may take a moment.") : statusLabel}
-    </output>} />;
+      }}>{t("Replace sign-in")}</button>,
+      secondary: <button type="button" onClick={() => setReplacement(null)}>{t("Keep current sign-in")}</button>,
+    } : undefined} />;
   return variant === "dock"
     ? <RecoveryNotice needsAttention cause="auth" severity="yellow" title={title} presentation="card" body={card} />
     : card;

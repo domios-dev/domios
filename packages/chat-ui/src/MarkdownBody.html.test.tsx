@@ -699,6 +699,35 @@ test("markdown images reserve a frame through load, failure, src swaps and page 
   } finally { await act(async () => fresh.root.unmount()); fresh.host.remove(); clearRememberedChatImageSizes(); }
 });
 
+test("repeated markdown image sources keep each authored size, including a single given side", async () => {
+  const { MarkdownImage, clearRememberedChatImageSizes, rememberChatImageSize } = await import("./MarkdownImage");
+  const { ChatRowUiScopeProvider } = await import("./chatRowUiState");
+  clearRememberedChatImageSizes();
+  const src = "/same-picture.png";
+  rememberChatImageSize(src, 640, 480);
+  const view = await render(<ChatRowUiScopeProvider rowKey="authored-sizes">
+    <MarkdownImage src={src} alt="small" width={16} height={16} />
+    <MarkdownImage src={src} alt="large" width={640} height={480} />
+    <MarkdownImage src={src} alt="width only" width={32} />
+    <MarkdownImage src={src} alt="height only" height={24} />
+    <MarkdownImage src={src} alt="styled" style={{ width: 20, height: 10 }} />
+  </ChatRowUiScopeProvider>);
+  try {
+    const frames = Array.from(view.host.querySelectorAll<HTMLImageElement>("img"), image => image.parentElement!);
+    assert(frames[0].style.width === "16px" && frames[0].style.height === "16px", "a small authored image keeps both dimensions");
+    assert(frames[1].style.width === "640px" && frames[1].style.height === "480px", "the repeated source does not inherit the first reservation");
+    assert(frames[2].style.width === "32px" && frames[2].style.aspectRatio !== "", "one given width uses a first-paint aspect ratio");
+    assert(frames[3].style.height === "24px" && frames[3].style.width === "32px", "one given height determines its own frame");
+    assert(frames[4].style.width === "20px" && frames[4].style.height === "10px", "authored CSS dimensions are preserved too");
+    assert(frames.every(frame => frame.style.minHeight === ""), "authored sizes have no generic preview minimum height");
+    const before = frames.map(frame => frame.getAttribute("style"));
+    await act(async () => {
+      for (const image of view.host.querySelectorAll("img")) image.dispatchEvent(new testWindow.Event("error"));
+    });
+    assert(frames.every((frame, index) => frame.getAttribute("style") === before[index]), "failure keeps each authored frame");
+  } finally { await act(async () => view.root.unmount()); view.host.remove(); clearRememberedChatImageSizes(); }
+});
+
 let failures = 0;
 for (const [name, fn] of tests) {
   try {
