@@ -40,8 +40,8 @@ function localImagePath(value: string): string | null {
   const match = /^file:\/\/([^/]*)(\/.*)$/i.exec(value);
   if (/^file:/i.test(value) && (!match || (match[1] && match[1].toLowerCase() !== "localhost"))) return null;
   try {
-    const path = decodeURIComponent(match ? match[2] : value);
-    return /^\/[a-z]:[\\/]/i.test(path) ? path.slice(1) : path;
+    const path = match ? decodeURIComponent(match[2]) : value;
+    return path;
   } catch {
     return null;
   }

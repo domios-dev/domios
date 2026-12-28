@@ -33,8 +33,15 @@ fn rejects_traversal_network_device_and_ads_paths() {
 #[test]
 fn normalizes_local_file_urls_before_validating_disk_paths() {
     #[cfg(windows)]
+    for (raw, expected) in [
+        ("/B:/report%20final.png", "B:/report%20final.png"),
+        ("B:/100%.png", "B:/100%.png"),
+    ] {
+        assert_eq!(checked_path(raw).unwrap(), PathBuf::from(expected));
+    }
+    #[cfg(windows)]
     for raw in [
-        "/B:/rendom-lane-results/compare%20ink.png",
+        "/B:/rendom-lane-results/compare ink.png",
         "file:///B:/rendom-lane-results/compare%20ink.png",
         "file://localhost/B:/rendom-lane-results/compare%20ink.png",
     ] {
@@ -138,8 +145,21 @@ fn an_opened_handle_is_compared_with_the_path_that_was_checked() {
         std::fs::write(path, "opaque").unwrap();
     }
     let file = File::open(&checked).unwrap();
-    assert!(opened_at(&file, &checked.canonicalize().unwrap()).unwrap());
-    assert!(!opened_at(&file, &swapped.canonicalize().unwrap()).unwrap());
+    assert_eq!(opened_path(&file).unwrap(), checked.canonicalize().unwrap());
+    assert_ne!(opened_path(&file).unwrap(), swapped.canonicalize().unwrap());
+}
+
+#[cfg(not(windows))]
+#[test]
+fn a_drive_shaped_unix_directory_stays_on_the_file_hosts_filesystem() {
+    assert_eq!(
+        checked_path("/B:/report%20final.png").unwrap(),
+        PathBuf::from("/B:/report%20final.png")
+    );
+    assert_eq!(
+        checked_path("file:///B:/report%20final.png").unwrap(),
+        PathBuf::from("/B:/report final.png")
+    );
 }
 
 #[cfg(windows)]

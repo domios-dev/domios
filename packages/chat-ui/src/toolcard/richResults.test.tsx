@@ -176,9 +176,11 @@ describe("web results", () => {
 
 describe("image results", () => {
   it.each([
-    ["/B:/rendom-lane-results/compare%20ink.png", "B:/rendom-lane-results/compare ink.png"],
-    ["file:///B:/rendom-lane-results/compare%20ink.png", "B:/rendom-lane-results/compare ink.png"],
-    ["B:/rendom-lane-results/compare%20ink.png", "B:/rendom-lane-results/compare ink.png"],
+    ["/B:/rendom-lane-results/compare%20ink.png", "/B:/rendom-lane-results/compare%20ink.png"],
+    ["file:///B:/rendom-lane-results/compare%20ink.png", "/B:/rendom-lane-results/compare ink.png"],
+    ["B:/rendom-lane-results/compare%20ink.png", "B:/rendom-lane-results/compare%20ink.png"],
+    ["B:/results/100%.png", "B:/results/100%.png"],
+    ["/work/report%20final.png", "/work/report%20final.png"],
   ])("normalizes a tool image path before the shared loader: %s", async (path, normalized) => {
     await render([generated({ saved_path: path })]);
     expect(loader).toHaveBeenCalledTimes(1);
@@ -218,17 +220,17 @@ describe("image results", () => {
       const row = imageRows(view)[0];
       await click(row.querySelector('button[aria-label="Actions for before.png"]'));
       await click([...document.querySelectorAll('[role="menuitem"]')].find(item => item.textContent?.trim() === "Copy path"));
-      expect(writeText).toHaveBeenCalledWith("C:/repo/shots/before.png");
+      expect(writeText).toHaveBeenCalledWith("/C:/repo/shots/before.png");
       await click(row.querySelector('button[aria-label="Actions for before.png"]'));
       await click(document.querySelector('[role="menuitem"][aria-label="Reveal before.png"]'));
-      expect(revealed).toEqual(["C:/repo/shots/before.png"]);
+      expect(revealed).toEqual(["/C:/repo/shots/before.png"]);
     } finally { configureLocalArtifactOpener(null); }
   });
 
   it("reads an ImageView URI as its local path and retains the exact source path on the name", async () => {
     const view = await render([viewed()]);
     const row = imageRows(view)[0];
-    expect(loader).toHaveBeenCalledWith("C:/repo/shots/before.png", "image", "result-owner", undefined, expect.any(AbortSignal));
+    expect(loader).toHaveBeenCalledWith("/C:/repo/shots/before.png", "image", "result-owner", undefined, expect.any(AbortSignal));
     expect(row.textContent).toContain("Viewed image");
     expect(row.querySelector(`[title="${imageViewItem.path}"]`)).not.toBeNull();
   });

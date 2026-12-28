@@ -335,10 +335,13 @@ documents, HTML pages, media, 3D and canvas files. No message needs to name the
 file, including when the owner views a chat on another of their computers.
 The server judges the credential and authenticated relay origin, never a
 client-supplied owner flag. Local file URLs and URL-shaped drive paths normalize
-before validation (`file:///B:/folder/image%20name.png`, `/B:/folder/image%20name.png`).
+before validation (`file:///B:/folder/image%20name.png`, `/B:/folder/image.png`).
+Percent escapes decode only in file URLs; raw paths keep literal percent signs.
+Only the Windows host of the file removes a leading drive slash; Unix hosts keep it.
 SSH, cloud and browser credentials, key stores, Domios secret/state storage,
 `.env` files and configured private roots stay closed. Network/UNC and device
-paths remain refused, HTML stays sandboxed without network or file access,
+paths remain refused, including link targets before they are followed. Owner
+reads through ordinary local links remain available. HTML stays sandboxed without network or file access,
 and format, size and count limits stay in force. This read permission grants no writes.
 
 Other viewers and callers keep their existing scope: Neighbors, contacts,
@@ -505,4 +508,4 @@ collapsed "Embed action" chip in the owner bubble) or `window.domios.openApp(...
 an app is stopped or unavailable, the block shows a calm fallback card with a **Launch & load** or
 **Open** action rather than auto-launching app backends while scrolling.
 
-<!-- revision: 39 -->
+<!-- revision: 40 -->

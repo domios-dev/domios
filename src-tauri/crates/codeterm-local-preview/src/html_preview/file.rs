@@ -2,6 +2,9 @@ use std::fs::File;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
+mod local_links;
+pub use local_links::resolve_local_path;
+
 pub fn checked_path(raw: &str) -> Result<PathBuf, String> {
     let normalized = local_path(raw.trim())?;
     let raw = normalized.as_str();
@@ -26,9 +29,15 @@ pub fn checked_path(raw: &str) -> Result<PathBuf, String> {
             && part.len() == 2
             && part.as_bytes()[0].is_ascii_alphabetic()
             && part.ends_with(':');
+        let unix_drive_folder = !cfg!(windows)
+            && index == 1
+            && raw.starts_with('/')
+            && part.len() == 2
+            && part.as_bytes()[0].is_ascii_alphabetic()
+            && part.ends_with(':');
         if part == "."
             || part == ".."
-            || (!drive && part.contains(':'))
+            || (!drive && !unix_drive_folder && part.contains(':'))
             || part.chars().any(|c| c.is_control())
             || part.ends_with([' ', '.'])
         {
@@ -78,12 +87,6 @@ fn local_path(raw: &str) -> Result<String, String> {
     let file_uri = raw
         .get(..5)
         .is_some_and(|prefix| prefix.eq_ignore_ascii_case("file:"));
-    let drive_uri = raw.as_bytes().get(0..4).is_some_and(|prefix| {
-        prefix[0] == b'/'
-            && prefix[1].is_ascii_alphabetic()
-            && prefix[2] == b':'
-            && matches!(prefix[3], b'/' | b'\\')
-    });
     let raw = if file_uri {
         let rest = raw
             .get(7..)
@@ -100,7 +103,7 @@ fn local_path(raw: &str) -> Result<String, String> {
     } else {
         raw
     };
-    let decoded = if file_uri || drive_uri {
+    let decoded = if file_uri {
         let mut bytes = Vec::with_capacity(raw.len());
         let mut input = raw.bytes();
         while let Some(byte) = input.next() {
@@ -120,7 +123,8 @@ fn local_path(raw: &str) -> Result<String, String> {
         raw.to_owned()
     };
     let bytes = decoded.as_bytes();
-    if bytes.len() >= 4
+    if cfg!(windows)
+        && bytes.len() >= 4
         && bytes[0] == b'/'
         && bytes[1].is_ascii_alphabetic()
         && bytes[2] == b':'
@@ -174,12 +178,9 @@ impl PreviewSource {
     ) -> Result<Self, String> {
         let path = checked_path(raw)?;
         guard(&path, None)?;
-        let canonical = path
-            .canonicalize()
-            .map_err(|e| format!("Unable to resolve preview file: {e}"))?;
-        guard(&path, Some(&canonical))?;
         let mut source =
             secure_open(&path).map_err(|e| format!("Unable to open preview file: {e}"))?;
+        guard(&path, Some(&source.path))?;
         let metadata = source.file.metadata().map_err(|e| e.to_string())?;
         if !metadata.is_file() {
             return Err("Local preview source is not a file".into());
@@ -187,13 +188,6 @@ impl PreviewSource {
         if multiple_links(&source.file, &metadata)? {
             return Err("Local preview source is not a regular single-link file".into());
         }
-        #[cfg(windows)]
-        if !opened_at(&source.file, &canonical)
-            .map_err(|error| format!("Unable to open preview file: {error}"))?
-        {
-            return Err("Unable to open preview file: it was replaced".into());
-        }
-        source.path = canonical;
         source.size = metadata.len();
         Ok(source)
     }
@@ -216,12 +210,22 @@ impl PreviewSource {
     }
 }
 
-#[cfg(unix)]
 pub(super) fn secure_open(path: &Path) -> std::io::Result<PreviewSource> {
+    open_checked(path, 0, false)
+}
+
+#[cfg(unix)]
+fn open_checked(path: &Path, depth: usize, links: bool) -> std::io::Result<PreviewSource> {
     use std::ffi::CString;
     use std::os::fd::{AsRawFd, FromRawFd};
     use std::os::unix::ffi::OsStrExt;
+    if depth >= 40 {
+        return Err(std::io::Error::other("Too many local links"));
+    }
+    let path = checked_path(&path.to_string_lossy()).map_err(std::io::Error::other)?;
+    let path = path.as_path();
     let mut parent = File::open("/")?;
+    let mut current = PathBuf::from("/");
     let parts: Vec<_> = path
         .components()
         .filter_map(|part| match part {
@@ -243,9 +247,29 @@ pub(super) fn secure_open(path: &Path) -> std::io::Result<PreviewSource> {
         // Descriptor-relative traversal prevents ancestor replacement from redirecting a read.
         let fd = unsafe { libc::openat(parent.as_raw_fd(), name.as_ptr(), flags) };
         if fd < 0 {
-            return Err(std::io::Error::last_os_error());
+            let error = std::io::Error::last_os_error();
+            if links {
+                let mut target = vec![0u8; 4097];
+                let count = unsafe {
+                    libc::readlinkat(
+                        parent.as_raw_fd(),
+                        name.as_ptr(),
+                        target.as_mut_ptr().cast(),
+                        target.len(),
+                    )
+                };
+                if count > 0 && (count as usize) < target.len() {
+                    use std::os::unix::ffi::OsStringExt;
+                    target.truncate(count as usize);
+                    let target = PathBuf::from(std::ffi::OsString::from_vec(target));
+                    let remaining: PathBuf = parts[index + 1..].iter().collect();
+                    return local_links::follow_link(&target, &current, &remaining, depth);
+                }
+            }
+            return Err(error);
         }
         parent = unsafe { File::from_raw_fd(fd) };
+        current.push(parts[index]);
     }
     Ok(PreviewSource {
         path: path.into(),
@@ -268,16 +292,22 @@ fn multiple_links(_: &File, metadata: &std::fs::Metadata) -> Result<bool, String
 }
 
 #[cfg(windows)]
-pub(super) fn secure_open(path: &Path) -> std::io::Result<PreviewSource> {
+fn open_checked(path: &Path, depth: usize, links: bool) -> std::io::Result<PreviewSource> {
     use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
     use windows_sys::Win32::Storage::FileSystem::{
         FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
         FILE_SHARE_READ, FILE_SHARE_WRITE,
     };
+    if depth >= 40 {
+        return Err(std::io::Error::other("Too many local links"));
+    }
+    let path = checked_path(&path.to_string_lossy()).map_err(std::io::Error::other)?;
+    let path = path.as_path();
     let mut in_cloud = false;
     let mut current = PathBuf::new();
     let mut parents = Vec::new();
-    for part in path.components() {
+    let parts: Vec<_> = path.components().collect();
+    for (index, part) in parts.iter().enumerate() {
         current.push(part.as_os_str());
         if !matches!(part, Component::Normal(_)) {
             continue;
@@ -290,6 +320,16 @@ pub(super) fn secure_open(path: &Path) -> std::io::Result<PreviewSource> {
             .open(&current)?;
         in_cloud = handle.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0;
         if in_cloud && !is_cloud_tag(reparse_tag(&handle)?) {
+            if links {
+                let target = std::fs::read_link(&current)?;
+                let remaining: PathBuf = parts[index + 1..].iter().collect();
+                return local_links::follow_link(
+                    &target,
+                    current.parent().ok_or(std::io::ErrorKind::InvalidInput)?,
+                    &remaining,
+                    depth,
+                );
+            }
             return Err(std::io::Error::other("Reparse points are forbidden"));
         }
         parents.push(handle);
@@ -308,7 +348,7 @@ pub(super) fn secure_open(path: &Path) -> std::io::Result<PreviewSource> {
         parents.push(std::mem::replace(&mut file, content));
     }
     Ok(PreviewSource {
-        path: path.into(),
+        path: opened_path(&file)?,
         size: 0,
         file,
         _parents: parents,
@@ -362,7 +402,7 @@ fn handle_information(
 
 /// A short name can be handed to another file between the check and the open.
 #[cfg(windows)]
-fn opened_at(file: &File, checked: &Path) -> std::io::Result<bool> {
+fn opened_path(file: &File) -> std::io::Result<PathBuf> {
     use std::os::windows::{ffi::OsStringExt, io::AsRawHandle};
     use windows_sys::Win32::Storage::FileSystem::GetFinalPathNameByHandleW;
     let mut buffer = vec![0u16; 512];
@@ -381,7 +421,11 @@ fn opened_at(file: &File, checked: &Path) -> std::io::Result<bool> {
         }
         if length < buffer.len() {
             let path = std::ffi::OsString::from_wide(&buffer[..length]);
-            return Ok(Path::new(&path) == checked);
+            let path = PathBuf::from(path);
+            let text = path.to_string_lossy();
+            checked_path(text.strip_prefix(r"\\?\").unwrap_or(&text))
+                .map_err(std::io::Error::other)?;
+            return Ok(path);
         }
         buffer.resize(length + 1, 0);
     }
