@@ -1,3 +1,4 @@
+import { BusyState } from "../../shared/BusyState";
 import type { CSSProperties } from "react";
 import { History } from "lucide-react";
 import { formatTime } from "../../../lib/formatters";
@@ -24,11 +25,13 @@ function RunTime({ label, at }: { label: string; at: number }) {
   return <time className="block" dateTime={iso} title={formatTime(at)}>{label} {formatHistoryTime(at)}</time>;
 }
 
-export function CronRunHistory({ runs, allowed, reason, onOpen, runLabel }: { runs: readonly CronRunInfo[]; allowed: boolean; reason?: string; onOpen: (run: CronRunInfo) => void; runLabel?: string }) {
+export function CronRunHistory({ runs, allowed, reason, onOpen, runLabel, state = "loaded", onRetry }: { runs: readonly CronRunInfo[]; allowed: boolean; reason?: string; onOpen: (run: CronRunInfo) => void; runLabel?: string; state?: "loading" | "loaded" | "failed"; onRetry?: () => void }) {
   const listed = allowed && runs.length > 0;
   return <CronCard label={t("Run history")} icon={<History size={14} />} bodyless={listed} aside={listed ? <span className="ct-card__meta shrink-0">{t("{count} recent", { count: runs.length })}</span> : undefined}>
     {!allowed ? <Unavailable operation="history" reason={reason} />
-      : runs.length === 0 ? <p className="ct-job-note">No runs yet</p>
+      : state === "loading" ? <BusyState label={t("Loading history…")} inline deferred />
+      : state === "failed" ? <p className="ct-job-read-error" role="status">{t("Could not load run history.")} {onRetry && <button type="button" onClick={onRetry}>{t("Retry")}</button>}</p>
+      : runs.length === 0 ? <p className="ct-job-note">{t("No records yet. Run results will appear here.")}</p>
       : <ol aria-label="Run history" className="ct-rows">{runs.map((run) => {
         const started = formatTime(run.started_at);
         const missed = missedOccurrence(run);

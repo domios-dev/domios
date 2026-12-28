@@ -1,3 +1,6 @@
+import "./jobDetails.css";
+import { Trash2 } from "lucide-react";
+import { CronScheduleStatus } from "./CronDrawerSection/CronScheduleCard";
 import { useMeshPeerName } from "../../lib/useMeshMachineIdentities";
 import { LOCAL_MACHINE_ID } from "../../lib/machinePlacement";
 import { MachineProvenance } from "../shared/MachineProvenance";
@@ -475,22 +478,7 @@ function SvcDrawer({
     }
   };
 
-  return (
-    <>
-      <DrawerBackdrop onClose={onClose} />
-      <div className={PANEL_BASE} style={{ width: isCron ? "min(860px, calc(100vw - 32px))" : 400 }} role="dialog" aria-modal="true" aria-busy={busy} aria-labelledby="mesh-service-drawer-heading" data-testid="mesh-service-drawer">
-        <div className="flex items-center justify-between">
-          <strong ref={headingRef} id="mesh-service-drawer-heading" tabIndex={-1} className="text-[var(--ct-fg)] truncate focus:outline-none">{service.name}</strong>
-          <button
-            onClick={onClose}
-            className={CLOSE_BUTTON_CLASS}
-            title="Close (Esc)"
-          >
-            ×
-          </button>
-        </div>
-        <div className="sr-only" role="status" aria-live="polite" aria-atomic="true" data-testid="mesh-resource-announcement">{announcement}</div>
-
+  const diagnostics = <>
         <div className="flex gap-1.5 flex-wrap">
           <span className={`${pillClass} bg-[var(--ct-bg)] text-[var(--ct-muted-fg)]`}>
             {service.kind}
@@ -528,7 +516,6 @@ function SvcDrawer({
         <div className="text-[10px] text-[var(--ct-muted-fg)]" data-testid="mesh-resource-capability-summary">
           <span>Target machine:</span> <span className="font-medium text-[var(--ct-fg)]">{target.name}</span> · {capabilitySummary(service)}
         </div>
-        {!deleteCapability.allowed && <div className="text-[10px] text-[var(--ct-yellow)]" data-testid="mesh-operation-unavailable-delete">{t("Unavailable: {reason}", { reason: deleteCapability.unavailable_reason ?? "unsupported_resource_kind" })}</div>}
 
         <Section label={t("Health")}>
           <div className={sectionHealthClass}>
@@ -596,9 +583,34 @@ function SvcDrawer({
             </div>
           </Section>
         )}
+  </>;
+
+  return (
+    <>
+      <DrawerBackdrop onClose={onClose} />
+      <div className={`${PANEL_BASE}${isCron ? " ct-job-drawer" : ""}`} style={{ width: isCron ? "min(860px, calc(100vw - 32px))" : 400 }} role="dialog" aria-modal="true" aria-busy={busy} aria-labelledby="mesh-service-drawer-heading" data-testid="mesh-service-drawer">
+        <div className="ct-job-drawer-header flex items-center justify-between">
+          <div className="min-w-0"><strong ref={headingRef} id="mesh-service-drawer-heading" tabIndex={-1} className="text-[var(--ct-fg)] truncate focus:outline-none">{service.name}</strong>
+            {isCron && <p className="ct-job-subtitle" title={target.name}>{t("Job · {computer}", { computer: target.name })}</p>}
+          </div>
+          <div className="flex items-center gap-4">{isCron && <CronScheduleStatus service={service} />}<button onClick={onClose} className={CLOSE_BUTTON_CLASS} title="Close (Esc)" aria-label="Close">×</button></div>
+        </div>
+        <div className="sr-only" role="status" aria-live="polite" aria-atomic="true" data-testid="mesh-resource-announcement">{announcement}</div>
+
+        {isCron && (service.stale || service.peer_online === false) && <p className="ct-job-note" role="status">{t("Status unavailable")} · <button type="button" className="ct-job-change" onClick={onActionDone}>{t("Refresh")}</button></p>}
+        {!deleteCapability.allowed && <div className="text-[10px] text-[var(--ct-yellow)]" data-testid="mesh-operation-unavailable-delete">{t("Unavailable: {reason}", { reason: deleteCapability.unavailable_reason ?? "unsupported_resource_kind" })}</div>}
+        {!isCron && diagnostics}
 
         {isCron && (
-          <CronDrawerSection service={service} machineName={machineName} onUpdate={onActionDone} actionAdapter={actionAdapter} onAnnouncement={onAnnouncement} />
+          <CronDrawerSection quiet technicalDetails={<>
+          <dl className="ct-detail__lane">
+            <div><dt>{t("Job ID")}</dt><dd><code>{service.id}</code></dd></div>
+            <div><dt>{t("Expression")}</dt><dd><code>{service.schedule ?? "—"}</code></dd></div>
+            <div><dt>{t("Schedule time zone")}</dt><dd>{service.schedule_tz ?? t("Unknown")}</dd></div>
+            <div><dt>{t("Computer")}</dt><dd>{target.name}</dd></div>
+          </dl>
+          {diagnostics}
+        </>} service={service} machineName={machineName} onUpdate={onActionDone} actionAdapter={actionAdapter} onAnnouncement={onAnnouncement} />
         )}
 
         {showToken && (
@@ -612,7 +624,7 @@ function SvcDrawer({
           </div>
         )}
 
-        <div className="mt-auto flex flex-col gap-1.5">
+        <div className={isCron ? "ct-job-footer" : "mt-auto flex flex-col gap-1.5"}>
           {service.push_enabled && !target.remote && (
             <button
               onClick={handleRotate}
@@ -623,13 +635,14 @@ function SvcDrawer({
               Rotate push token
             </button>
           )}
+          {isCron && <span className="ct-job-note">{t("Deleting stops future runs")}</span>}
           <button
             onClick={handleDelete}
             disabled={actionsDisabled || !deleteCapability.allowed}
-            className={`${serviceActionDangerClass} disabled:opacity-50`}
+            className={isCron ? "ct-job-delete disabled:opacity-50" : `${serviceActionDangerClass} disabled:opacity-50`}
             title={deleteCapability.unavailable_reason ?? (isCron ? t("Remove schedule") : t("Remove registry entry"))}
           >
-            {isCron ? t("Remove schedule") : t("Remove registry entry")}
+            {isCron ? <><Trash2 size={14} aria-hidden="true" />{t("Delete job")}</> : t("Remove registry entry")}
           </button>
         </div>
       </div>

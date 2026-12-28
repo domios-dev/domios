@@ -1,0 +1,48 @@
+.ct-job-drawer {
+  top: 50%; left: 50%; right: auto; bottom: auto; transform: translate(-50%, -50%);
+  max-height: calc(100dvh - 32px); padding: 28px 32px 24px; gap: 0;
+  border: 1px solid var(--ct-panel-edge); border-radius: var(--ct-radius-xl, 16px);
+  font: 14px/20px var(--ct-font-ui); color: var(--ct-fg);
+}
+.ct-job-drawer .ct-job-drawer-header { gap: 16px; margin-bottom: 26px; align-items: flex-start; }
+.ct-job-drawer-header strong { display: block; }
+.ct-job-drawer .ct-job-drawer-header strong { font-size: 21px; line-height: 28px; font-weight: 600; }
+.ct-job-drawer .ct-job-subtitle { margin: 4px 0 0; color: var(--ct-muted-fg); font: 13px/18px var(--ct-font-ui); }
+.ct-job-drawer .ct-detail__status { font-size: 13px; line-height: 20px; font-weight: 400; white-space: nowrap; }
+.ct-job-drawer .ct-detail__dot { width: 6px; height: 6px; }
+.ct-job-drawer .ct-job-detail { gap: 0; }
+.ct-job-drawer .ct-job-section { border: 0; border-radius: 0; box-shadow: none; background: none; padding: 0; }
+.ct-job-drawer .ct-job-section + .ct-job-section, .ct-job-drawer .ct-job-technical { margin-top: 26px; padding-top: 22px; border-top: 1px solid var(--ct-panel-edge); }
+.ct-job-drawer .ct-job-section > .ct-card__head { padding: 0; min-height: 20px; gap: 12px; border: 0; background: none; }
+.ct-job-drawer .ct-job-section .ct-card__icon { display: none; }
+.ct-job-drawer .ct-job-section .ct-detail__heading { font: 600 14px/20px var(--ct-font-ui); color: var(--ct-fg); }
+.ct-job-drawer .ct-job-section__body { padding: 10px 0 0; gap: 12px; }
+.ct-job-drawer .ct-job-schedule-summary { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.ct-job-drawer .ct-job-section__lead { font: 600 24px/32px var(--ct-font-ui); }
+.ct-job-drawer .ct-job-change, .ct-job-read-error button { color: var(--ct-accent); font: 13px/20px var(--ct-font-ui); }
+.ct-job-drawer .ct-job-change { min-height: 28px; flex-shrink: 0; }
+.ct-job-drawer .ct-detail__lane { grid-template-columns: 150px minmax(0, 1fr); gap: 10px 16px; font: 13px/20px var(--ct-font-ui); }
+.ct-job-drawer .ct-detail__lane dt { font: inherit; color: var(--ct-muted-fg); }
+.ct-job-drawer .ct-detail__lane dd { overflow-wrap: anywhere; }
+.ct-job-drawer .ct-detail__prose { max-width: 640px; font: 14px/22px var(--ct-font-ui); }
+.ct-job-drawer .ct-job-actions { margin-top: 10px; gap: 10px; }
+.ct-job-drawer .ct-job-actions button { min-height: 34px; font: 13px/20px var(--ct-font-ui); }
+.ct-job-drawer .ct-job-clock { margin: 0; font: 12px/18px var(--ct-font-ui); color: var(--ct-muted-fg); }
+.ct-job-drawer .ct-job-instructions { margin: 2px 0; }
+.ct-job-drawer .ct-job-instructions summary, .ct-job-drawer .ct-job-technical summary { min-height: 28px; font: 13px/20px var(--ct-font-ui); cursor: pointer; }
+.ct-job-drawer .ct-job-technical > :not(summary) { margin-top: 14px; }
+.ct-job-drawer .ct-job-note { font: 13px/20px var(--ct-font-ui); }
+.ct-job-drawer .ct-job-section > .ct-job-note { padding-top: 24px; }
+.ct-job-drawer .ct-job-read-error, .ct-job-drawer .ct-job-failed dd, .ct-job-drawer p.ct-job-failed { color: var(--ct-red); }
+.ct-job-drawer .ct-job-footer { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 28px; padding-top: 16px; border-top: 1px solid var(--ct-panel-edge); }
+.ct-job-drawer .ct-job-footer .ct-job-note { font: 12px/18px var(--ct-font-ui); }
+.ct-job-drawer .ct-job-delete { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; min-height: 32px; padding: 0 8px; border-radius: 8px; color: var(--ct-red); font: 13px/20px var(--ct-font-ui); }
+.ct-job-drawer .ct-job-delete:hover { background: color-mix(in srgb, var(--ct-red) 8%, transparent); }
+.ct-job-drawer .ct-job-delete:disabled, .ct-job-drawer .ct-job-change:disabled { opacity: .5; }
+@media (max-width: 700px) {
+  .ct-job-drawer { padding: 20px; }
+  .ct-job-drawer .ct-job-drawer-header { flex-wrap: wrap; }
+  .ct-job-drawer .ct-job-drawer-header > .min-w-0 { flex: 1 1 160px; }
+  .ct-job-drawer .ct-job-section__lead { font-size: 20px; line-height: 28px; }
+  .ct-job-drawer .ct-detail__lane { grid-template-columns: 110px minmax(0, 1fr); }
+}

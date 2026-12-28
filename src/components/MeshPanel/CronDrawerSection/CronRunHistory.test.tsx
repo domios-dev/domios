@@ -55,3 +55,21 @@ it("shows the missed occurrence without a fire time and keeps manual and histori
   expect(manual.textContent).toContain("Fired and admitted");
   expect(prior.textContent).toContain("Started");
 });
+
+
+it("distinguishes loading, failed and loaded-empty history and keeps retry reachable", () => {
+  const retry = vi.fn();
+  const renderState = (state: "loading" | "loaded" | "failed") => {
+    const container = document.createElement("div");
+    container.innerHTML = renderToStaticMarkup(<CronRunHistory runs={[]} allowed state={state} onRetry={retry} onOpen={vi.fn()} />);
+    return container;
+  };
+  const loading = renderState("loading");
+  expect(loading.querySelector('[role="status"]')?.textContent).toContain("Loading history");
+  expect(loading.textContent).not.toContain("No records yet");
+  const failed = renderState("failed");
+  expect(failed.querySelector('[role="status"]')?.textContent).toContain("Could not load run history");
+  expect(failed.querySelector("button")?.textContent).toBe("Retry");
+  expect(failed.textContent).not.toContain("No records yet");
+  expect(renderState("loaded").textContent).toContain("No records yet. Run results will appear here.");
+});
