@@ -166,18 +166,38 @@ pub(in crate::service) fn retire_claim(svc: &ServiceContext, tab: &str, record: 
     }
 }
 
-pub(in crate::service) fn persist_outcome(svc: &ServiceContext, send_id: &str) {
+pub(in crate::service) fn persist_outcome(
+    svc: &ServiceContext,
+    send_id: &str,
+) -> Result<(), String> {
     let Some(status) = svc.chat_send_ledger.status(send_id) else {
-        return;
+        return Ok(());
     };
-    if let Err(reason) = svc
+    let result = svc
         .pending_delivery_payloads
         .user_sends
         .persist_runtime_status(&status)
-        .and_then(|()| super::envelope_delivery::record_write(svc, &status))
-    {
+        .and_then(|()| super::envelope_delivery::record_write(svc, &status));
+    if let Err(reason) = &result {
         log::error!("[inbound] send_id={send_id} outcome persistence failed: {reason}");
     }
+    result
+}
+
+pub(in crate::service::agent_runtime) async fn persist_outcomes(
+    svc: &ServiceContext,
+    sends: Vec<String>,
+) -> Result<(), RuntimeFailure> {
+    let owner = svc.clone();
+    tokio::task::spawn_blocking(move || {
+        for send in sends {
+            persist_outcome(&owner, &send)?;
+        }
+        Ok::<_, String>(())
+    })
+    .await
+    .map_err(|error| RuntimeFailure::HookFailed(error.to_string()))?
+    .map_err(RuntimeFailure::HookFailed)
 }
 
 fn claimed_row(session: &Session, thread: &str, send_id: &str) -> Option<ChatMsg> {
@@ -437,7 +457,7 @@ fn deliver_tool_claim(svc: &ServiceContext, tab: &str, claim: &ToolClaim) {
                 ) {
                     emit_status(svc, status);
                 }
-                persist_outcome(svc, &record.send_id);
+                let _ = persist_outcome(svc, &record.send_id);
             }
         }
         log::info!(
@@ -578,7 +598,7 @@ pub(super) fn settle_abandoned_tool_claims(svc: &ServiceContext, tab: &str) {
         if let Some(status) = svc.chat_send_ledger.mark_rpc_uncertain(&record.send_id) {
             emit_status(svc, status);
         }
-        persist_outcome(svc, &record.send_id);
+        let _ = persist_outcome(svc, &record.send_id);
     }
 }
 
@@ -1015,7 +1035,7 @@ pub(super) fn finish_digest_with_wait(
         {
             emit_status(svc, status);
         }
-        persist_outcome(svc, &record.send_id);
+        let _ = persist_outcome(svc, &record.send_id);
         if let Some(item) = own_row(record, text) {
             rows.push(item);
         }

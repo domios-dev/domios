@@ -629,7 +629,7 @@ fn non_turn_scoped_unproven_written_send_settles_agent_may_have_read_on_stop_idl
             .any(|claim| claim.send_id == m3.send_id),
         "settled unproven send must be cleared from claimed_sends"
     );
-    super::super::super::inbound::persist_outcome(&fixture.service, &m3.send_id);
+    super::super::super::inbound::persist_outcome(&fixture.service, &m3.send_id).unwrap();
     let receipt = store
         .receipts(&tab)
         .unwrap()

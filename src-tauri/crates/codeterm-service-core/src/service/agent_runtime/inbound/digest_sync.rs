@@ -70,7 +70,7 @@ pub(in crate::service::agent_runtime) async fn sync_digest_members(
                     let send = member.clone();
                     let _ = tokio::task::spawn_blocking(move || {
                         retire_kept_record(&owner, &tab, &send);
-                        persist_outcome(&owner, &send);
+                        let _ = persist_outcome(&owner, &send);
                     })
                     .await;
                 }
@@ -123,7 +123,7 @@ pub(in crate::service::agent_runtime) async fn sync_digest_members(
                 let tab = context.tab_id.clone();
                 if let Err(reason) = tokio::task::spawn_blocking(move || {
                     retire_kept_record(&owner, &tab, &member);
-                    persist_outcome(&owner, &member);
+                    let _ = persist_outcome(&owner, &member);
                 })
                 .await
                 {
@@ -180,7 +180,7 @@ pub(in crate::service::agent_runtime) async fn sync_digest_members(
                 let send = member.clone();
                 let _ = tokio::task::spawn_blocking(move || {
                     retire_kept_record(&owner, &tab, &send);
-                    persist_outcome(&owner, &send);
+                    let _ = persist_outcome(&owner, &send);
                 })
                 .await;
             }
@@ -301,7 +301,7 @@ pub(in crate::service::agent_runtime) async fn requeue_withdrawn_digest_members(
                 let send = member.clone();
                 let _ = tokio::task::spawn_blocking(move || {
                     retire_kept_record(&owner, &tab, &send);
-                    persist_outcome(&owner, &send);
+                    let _ = persist_outcome(&owner, &send);
                 })
                 .await;
             }

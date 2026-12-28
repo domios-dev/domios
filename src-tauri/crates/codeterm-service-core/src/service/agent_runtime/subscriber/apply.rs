@@ -9,6 +9,8 @@ use std::sync::Arc;
 
 #[path = "apply/origin.rs"]
 mod origin;
+#[path = "apply/outcomes.rs"]
+mod outcomes;
 #[path = "apply/withdrawal.rs"]
 mod withdrawal;
 use origin::{project_reply_item, PublishOrigin};
@@ -233,19 +235,18 @@ async fn publish_with_origin(
         ) = (origin.settling_request(), &runtime)
         {
             if !evidence.iter().any(|(send, _)| send == request.send_id()) {
-                incomplete = incomplete.and(
-                    super::super::turn_requests::settle_stopped_reply(
-                        svc,
-                        session,
-                        request,
-                        thread_id,
-                        turn,
-                        *detail == RuntimeTurnDetail::Interrupted,
-                    )
-                    .await,
-                );
+                super::super::turn_requests::settle_stopped_reply(
+                    svc,
+                    session,
+                    request,
+                    thread_id,
+                    turn,
+                    *detail == RuntimeTurnDetail::Interrupted,
+                )
+                .await?;
             }
         }
+        outcomes::before_idle(svc, session, &runtime, &evidence).await?;
         events::observe(&mut session.context.lock(), &runtime);
         super::super::projections::observe_rate_limit_reset(svc, session, &runtime, at);
         // Reads the turn before anything below records its completion.
@@ -378,7 +379,7 @@ async fn publish_with_origin(
                 log::debug!("[neighbors] incoming runtime handling: {error}");
             }
         }
-        apply(svc, session, epoch, at, runtime, origin, &evidence);
+        apply(svc, session, epoch, at, runtime, origin);
         if let Some((thread, send, turn)) = evidence_for_continuation {
             let owner = svc.clone();
             let tab = context.tab_id.clone();
@@ -449,8 +450,7 @@ async fn publish_with_origin(
             .and_then(|saved| saved)
             .map_err(RuntimeFailure::HookFailed);
             if saved.is_err() {
-                incomplete = incomplete.and(saved);
-                continue;
+                return saved;
             }
         }
         if let Some(head) = &send_id {
@@ -505,7 +505,6 @@ fn apply(
     at: u64,
     event: RuntimeEvent,
     origin: PublishOrigin<'_>,
-    evidence: &std::collections::HashSet<(String, Option<String>)>,
 ) {
     let live = matches!(origin, PublishOrigin::RuntimeNotification);
     let context = session.context.lock().clone();
@@ -755,10 +754,6 @@ fn apply(
                     "[runtime-send] tab={} send_id={send_id} turn={turn_id} delivered: own-session evidence confirmed",
                     context.tab_id
                 );
-                let (owner, delivered_send) = (svc.clone(), send_id.clone());
-                drop(crate::async_runtime::spawn_blocking(move || {
-                    super::super::inbound::persist_outcome(&owner, &delivered_send);
-                }));
                 session.control_changes.send_replace(());
             }
         }
@@ -840,63 +835,6 @@ fn apply(
                         &context,
                         turn_id.as_deref(),
                     );
-                    if context.active_turn_id.is_some()
-                        && !super::super::turn_requests::submit_owns_turn(session)
-                    {
-                        let interrupted = matches!(detail, Some(RuntimeTurnDetail::Interrupted));
-                        let thread_claims: Vec<String> = session
-                            .context
-                            .lock()
-                            .claimed_sends
-                            .iter()
-                            .filter(|claim| claim.thread_id == thread_id)
-                            .map(|claim| claim.send_id.clone())
-                            .collect();
-                        let unproven: Vec<String> = thread_claims
-                            .into_iter()
-                            .filter(|send_id| {
-                                !evidence.iter().any(|(id, _)| id == send_id)
-                                    && svc.chat_send_ledger.status(send_id).is_some_and(|status| {
-                                        status.state
-                                            == crate::service::chat_send_transaction::ChatSendState::Written
-                                    })
-                            })
-                            .collect();
-                        if !unproven.is_empty() {
-                            session
-                                .context
-                                .lock()
-                                .claimed_sends
-                                .retain(|claim| !unproven.contains(&claim.send_id));
-                            for send_id in unproven {
-                                if let Some(status) = svc
-                                    .chat_send_ledger
-                                    .note_rpc_turn_ended_unproven(&send_id, interrupted)
-                                {
-                                    svc.ui.emit(
-                                        "chat-send-status",
-                                        serde_json::to_value(status).unwrap_or_default(),
-                                    );
-                                    let (owner, runtime, ctx, send) = (
-                                        svc.clone(),
-                                        Arc::clone(session),
-                                        context.clone(),
-                                        send_id,
-                                    );
-                                    drop(crate::async_runtime::spawn(async move {
-                                        super::super::inbound::sync_digest_members(
-                                            &owner, &runtime, &ctx, &send,
-                                        )
-                                        .await;
-                                        let _ = tokio::task::spawn_blocking(move || {
-                                            super::super::inbound::persist_outcome(&owner, &send);
-                                        })
-                                        .await;
-                                    }));
-                                }
-                            }
-                        }
-                    }
                     let first_turn_completion = turn_id.as_deref().map(|turn| {
                         let first = session.completions.lock().claim_applied_completion(
                             &thread_id,

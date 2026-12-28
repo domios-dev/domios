@@ -165,7 +165,7 @@ pub(super) async fn settle_withdrawn(
     super::super::super::inbound::confirm_digest_members(svc, session, context, send_id).await;
     let (owner, send) = (svc.clone(), send_id.to_owned());
     if let Err(reason) = tokio::task::spawn_blocking(move || {
-        super::super::super::inbound::persist_outcome(&owner, &send);
+        let _ = super::super::super::inbound::persist_outcome(&owner, &send);
     })
     .await
     {
