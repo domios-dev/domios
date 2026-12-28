@@ -134,3 +134,61 @@ fn fresh_restart_service_uses_fresh_launch_and_rechecks_provider_store() {
         .agent_session_id
         .is_none());
 }
+
+#[test]
+fn failed_unbound_fresh_restart_ignores_stale_booting_but_never_an_armed_launch() {
+    use crate::service::launch_diagnostics::AgentLaunchOrigin;
+    use crate::service::orchestrator::launch_test_support::FakeRegisteredLaunch;
+    for booting in [false, true] {
+        let (mut mux, id) = crate::multiplexer::state::MultiplexerState::new();
+        let tab = mux.get_tab_mut(&id).unwrap();
+        tab.agent_type = Some("fixture-provider".into());
+        tab.boot_stage = Some(BootStage::SpawnFailed);
+        tab.agent_booting = booting;
+        tab.session_binding_nonce = Some("failed-launch".into());
+        let fixture = crate::service::test_fixture::ServiceFixture::new(mux);
+        fixture.set_agent_full_access(false);
+        fixture.service.agent_registry.register_provider(Box::new(
+            crate::agent::test_provider::MockProvider::new("fixture-provider"),
+        ));
+        let snap = fixture.service.fresh_restart_snapshot(&id, false).unwrap();
+        assert!(snap.session_id.is_none());
+        {
+            let mut mux = fixture.service.mux.write();
+            let tab = mux.get_tab_mut(&id).unwrap();
+            tab.boot_stage = Some(BootStage::AgentLaunching);
+            tab.agent_booting = true;
+        }
+        assert!(fixture
+            .service
+            .require_fresh_restart_allowed(&snap, false)
+            .is_err());
+        {
+            let mut mux = fixture.service.mux.write();
+            let tab = mux.get_tab_mut(&id).unwrap();
+            tab.boot_stage = Some(BootStage::SpawnFailed);
+            tab.agent_booting = false;
+            tab.pty_id = Some("new-pty".into());
+        }
+        let active = FakeRegisteredLaunch::register(
+            &fixture.service,
+            &id,
+            "new-pty",
+            AgentLaunchOrigin::Fresh,
+        )
+        .unwrap();
+        {
+            let mut mux = fixture.service.mux.write();
+            let tab = mux.get_tab_mut(&id).unwrap();
+            tab.boot_stage = Some(BootStage::SpawnFailed);
+            tab.agent_booting = false;
+        }
+        let refused = fixture.service.require_fresh_restart_allowed(&snap, false);
+        drop(active);
+        assert!(refused.is_err());
+        fixture
+            .service
+            .require_fresh_restart_allowed(&snap, false)
+            .unwrap();
+    }
+}

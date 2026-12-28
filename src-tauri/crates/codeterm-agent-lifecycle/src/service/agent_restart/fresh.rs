@@ -195,12 +195,23 @@ impl FreshRestartExt for ServiceContext {
                 crate::service::agent_runtime::engine::conversation_unavailable(self, &session)
             });
         let failed_unbound = crate::service::agent_runtime::start_failure::for_tab(&tab);
-        let active = !load_refused
-            && !failed_unbound
-            && (tab.agent_booting
-                || liveness == AgentLiveness::Live
-                || (liveness == AgentLiveness::Unobserved
-                    && tab.boot_stage != Some(BootStage::SpawnFailed)));
+        let armed = self.tab_has_armed_launch(&tab);
+        let provider_live = super::failed_launch::live_provider_process_present(self, &tab);
+        let failed_start = tab.boot_stage == Some(BootStage::SpawnFailed)
+            && tab.agent_session_id.is_none()
+            && tab.reported_session_binding_nonce.is_none()
+            && !armed
+            && !provider_live
+            && liveness != AgentLiveness::Live;
+        let active = armed
+            || provider_live
+            || (!load_refused
+                && !failed_unbound
+                && !failed_start
+                && (tab.agent_booting
+                    || liveness == AgentLiveness::Live
+                    || (liveness == AgentLiveness::Unobserved
+                        && tab.boot_stage != Some(BootStage::SpawnFailed))));
         fresh_restart_guard(active, force, exact_session, session_exists)
     }
 
