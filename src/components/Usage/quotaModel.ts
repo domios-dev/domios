@@ -98,17 +98,17 @@ export function activeQuotaReset(snapshot: UsageLatestView | null, now: number):
 
 export function formatResetCountdown(resetsAt: number, now: number): string {
   const remainMs = Math.max(0, resetsAt - now);
-  if (remainMs < MINUTE_MS) return "<1m";
+  if (remainMs < MINUTE_MS) return t("<1m");
   const hours = Math.floor(remainMs / HOUR_MS);
   const minutes = Math.floor((remainMs % HOUR_MS) / MINUTE_MS);
-  if (hours > 0 && minutes > 0) return `${hours}h ${minutes}m`;
-  if (hours > 0) return `${hours}h`;
-  return `${minutes}m`;
+  if (hours > 0 && minutes > 0) return t("{hours}h {minutes}m", { hours, minutes });
+  if (hours > 0) return t("{hours}h", { hours });
+  return t("{minutes}m", { minutes });
 }
 
 export function quotaResetPill(reset: QuotaResetReading, now: number): { text: string; label: string } {
   const countdown = formatResetCountdown(reset.resetsAt, now);
-  return { text: `Quota · resets in ${countdown}`, label: t("quota limit reached, resets in {countdown}", { countdown }) };
+  return { text: t("Quota · resets in {countdown}", { countdown }), label: t("quota limit reached, resets in {countdown}", { countdown }) };
 }
 
 export function nextQuotaResetTickMs(resetsAt: number, now: number): number | null {

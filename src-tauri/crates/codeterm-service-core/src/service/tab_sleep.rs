@@ -458,10 +458,6 @@ fn finalize_sleep(
             return Err(TabSleepError::NotFound(format!("Tab {tab_id} not found")));
         };
         let detached_pty = tab.pty_id.take().or(pty_id);
-        let sleep_stage = match &tab.backing {
-            TabBacking::ChatBackend { .. } => BootStage::AgentLaunching,
-            _ => BootStage::PtyStarting,
-        };
         tab.frozen = true;
         tab.slept_at_ms = Some(slept_at_ms);
         tab.sleep_reason = Some(SleepReason::Idle);
@@ -477,7 +473,7 @@ fn finalize_sleep(
         tab.provisional_launch = None;
         tab.exit_suspected_at = None;
         tab.boot_failure_reason = None;
-        tab.boot_stage = Some(sleep_stage);
+        tab.boot_stage = None;
         let session_id = tab.agent_session_id.clone().or_else(|| match &tab.backing {
             TabBacking::ChatBackend { session_id, .. } if !session_id.is_empty() => {
                 Some(session_id.clone())

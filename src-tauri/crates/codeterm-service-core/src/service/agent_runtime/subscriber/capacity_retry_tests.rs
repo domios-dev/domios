@@ -99,7 +99,12 @@ async fn capacity_retry_schedules_one_ordinary_continue_at_ten_seconds() {
             .lock()
             .snapshot()
             .iter()
-            .filter(|item| item.content == "Automatic retry: attempt 1/10")
+            .filter(|item| item
+                .tool_input
+                .as_ref()
+                .and_then(|value| value.get("attempt"))
+                .and_then(serde_json::Value::as_u64)
+                == Some(1))
             .count(),
         1
     );
@@ -162,8 +167,12 @@ async fn capacity_retry_rate_limit_schedules_at_reset_and_can_repeat() {
         }
         let rows = scene.session.cache.lock().snapshot();
         assert_eq!(
-            rows.iter()
-                .any(|item| item.content == "Automatic retry: attempt 2/10"),
+            rows.iter().any(|item| item
+                .tool_input
+                .as_ref()
+                .and_then(|value| value.get("attempt"))
+                .and_then(serde_json::Value::as_u64)
+                == Some(2)),
             !waiting
         );
         if waiting {
@@ -222,20 +231,18 @@ async fn capacity_retry_repeat_failure_increments_and_success_resets_per_tab() {
     fail(&scene, "first", transient(), 1).await;
     fail(&scene, "second", transient(), 2).await;
     fail(&other, "other", transient(), 3).await;
-    assert!(scene
-        .session
-        .cache
-        .lock()
-        .snapshot()
-        .iter()
-        .any(|item| item.content == "Automatic retry: attempt 2/10"));
-    assert!(other
-        .session
-        .cache
-        .lock()
-        .snapshot()
-        .iter()
-        .any(|item| item.content == "Automatic retry: attempt 1/10"));
+    assert!(scene.session.cache.lock().snapshot().iter().any(|item| item
+        .tool_input
+        .as_ref()
+        .and_then(|value| value.get("attempt"))
+        .and_then(serde_json::Value::as_u64)
+        == Some(2)));
+    assert!(other.session.cache.lock().snapshot().iter().any(|item| item
+        .tool_input
+        .as_ref()
+        .and_then(|value| value.get("attempt"))
+        .and_then(serde_json::Value::as_u64)
+        == Some(1)));
     let epoch = scene.session.context.lock().epoch;
     publish_events(
         &scene.fixture.service,
@@ -260,7 +267,12 @@ async fn capacity_retry_repeat_failure_increments_and_success_resets_per_tab() {
             .lock()
             .snapshot()
             .iter()
-            .filter(|item| item.content == "Automatic retry: attempt 1/10")
+            .filter(|item| item
+                .tool_input
+                .as_ref()
+                .and_then(|value| value.get("attempt"))
+                .and_then(serde_json::Value::as_u64)
+                == Some(1))
             .count(),
         2
     );

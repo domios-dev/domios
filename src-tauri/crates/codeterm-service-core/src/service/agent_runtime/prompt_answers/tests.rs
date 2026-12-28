@@ -304,7 +304,7 @@ fn ask_with(
         engine::OutstandingRequest {
             request: codeterm_plugin::agent_runtime::PendingRuntimeRequest {
                 request_id: request.clone(),
-                method: "question/request".into(),
+                method: "elicitation/create".into(),
                 params: serde_json::json!({"threadId":"own-thread"}),
             },
             prompt: Some(shown.clone()),
@@ -565,6 +565,7 @@ fn one_answer_closes_the_question_and_its_notification_and_a_late_one_is_refused
         let (fixture, tab, _peer, _cleanup) = engine::test_support::runtime_fixture_with(ANSWERING);
         let svc = &fixture.service;
         let session = engine::for_tab(&tab).unwrap();
+        session.context.lock().active_turn_id = Some("elicitation-turn".into());
         ask(svc, &session, "question-1");
         let (notice, value, identity) = {
             let store = svc.notif.lock();
@@ -602,6 +603,83 @@ fn one_answer_closes_the_question_and_its_notification_and_a_late_one_is_refused
             .unwrap()
             .unwrap();
         assert!(matches!(late, RespondPromptOutcome::StalePrompt));
+        let rows = session.cache.lock().snapshot();
+        let answered: Vec<_> = rows
+            .iter()
+            .filter(|row| row.id.starts_with("answered-question:"))
+            .collect();
+        assert_eq!(answered.len(), 1);
+        assert_eq!(answered[0].tool_status.as_deref(), Some("completed"));
+        assert_eq!(
+            answered[0].tool_input.as_ref().unwrap()["questions"][0]["question"],
+            "Which?"
+        );
+        assert_eq!(
+            answered[0].tool_input.as_ref().unwrap()["answers"]["Which?"],
+            "B"
+        );
+        let thread = session.context.lock().thread_id.clone().unwrap();
+        let unrelated = codeterm_types::agent::chat_types::ChatMsg {
+            id: "unrelated-native-question".into(),
+            kind: "tool_call".into(),
+            tool_flow_id: Some("elicitation-turn".into()),
+            tool_status: Some("completed".into()),
+            tool_input: Some(serde_json::json!({"questions":[{"question":"Unrelated?"}]})),
+            ..Default::default()
+        };
+        let epoch = session.context.lock().epoch;
+        super::super::subscriber::publish_host_rows(
+            svc,
+            &session,
+            epoch,
+            &thread,
+            vec![unrelated],
+            1,
+        )
+        .await
+        .unwrap();
+        ask_with(
+            svc,
+            &session,
+            "question-2",
+            serde_json::json!({"mode":"questions","message":"Where?","questions":[
+                {"id":"where","question":"Where?","options":[{"label":"East"},{"label":"West"}]}
+            ]}),
+        );
+        assert!(matches!(
+            respond(svc, &tab, "1", None).await.unwrap().unwrap(),
+            RespondPromptOutcome::Structured
+        ));
+        let stored = super::super::transcript::fallback_rows(&session.provider, &thread)
+            .unwrap()
+            .unwrap();
+        let mut restored = model::ItemCache::default();
+        restored.restore_transcript(stored);
+        let rows = restored.snapshot();
+        let answered: Vec<_> = rows
+            .iter()
+            .filter(|row| row.id.starts_with("answered-question:"))
+            .collect();
+        assert_eq!(answered.len(), 2);
+        assert_ne!(answered[0].id, answered[1].id);
+        assert_eq!(
+            answered[0].tool_input.as_ref().unwrap()["answers"]["Which?"],
+            "B"
+        );
+        assert_eq!(
+            answered[1].tool_input.as_ref().unwrap()["questions"][0]["question"],
+            "Where?"
+        );
+        assert_eq!(
+            answered[1].tool_input.as_ref().unwrap()["answers"]["Where?"],
+            "East"
+        );
+        assert_eq!(
+            rows.iter()
+                .filter(|row| row.id == "unrelated-native-question")
+                .count(),
+            1
+        );
     });
 }
 
@@ -748,5 +826,179 @@ fn the_end_of_a_turn_leaves_only_the_questions_of_background_work() {
             let open = session.prompts.lock().keys().cloned().collect::<Vec<_>>();
             assert_eq!(open, vec![background.clone()]);
         }
+    });
+}
+
+#[test]
+fn answered_elicitation_never_stores_a_secret_or_a_cancelled_answer() {
+    crate::async_runtime::block_on(async {
+        let (fixture, tab, _peer, _cleanup) = engine::test_support::runtime_fixture_with(ANSWERING);
+        let svc = &fixture.service;
+        let session = engine::for_tab(&tab).unwrap();
+        ask_with(
+            svc,
+            &session,
+            "secret",
+            serde_json::json!({"mode":"questions","message":"Token?","questions":[
+                {"id":"token","question":"Token?","secret":true,"options":[]}
+            ]}),
+        );
+        let reply = r#"{"action":"answer","answers":{"token":"opaque-secret-value"}}"#;
+        assert!(matches!(
+            respond(svc, &tab, reply, None).await.unwrap().unwrap(),
+            RespondPromptOutcome::Structured
+        ));
+        let rows = session.cache.lock().snapshot();
+        let answered = rows
+            .iter()
+            .find(|row| row.id.starts_with("answered-question:"))
+            .unwrap();
+        assert_eq!(
+            answered.tool_input.as_ref().unwrap()["answers"]["Token?"],
+            "Hidden answer"
+        );
+        assert!(!serde_json::to_string(&rows)
+            .unwrap()
+            .contains("opaque-secret-value"));
+        ask_with(
+            svc,
+            &session,
+            "form",
+            serde_json::json!({"mode":"form","message":"Configure target","fields":[
+                {"name":"retries","title":"Retries","type":"integer"},
+                {"name":"password","title":"Token","type":"string","format":"password"}
+            ]}),
+        );
+        let reply =
+            r#"{"action":"accept","content":{"retries":3,"password":"opaque-form-secret"}}"#;
+        assert!(matches!(
+            respond(svc, &tab, reply, None).await.unwrap().unwrap(),
+            RespondPromptOutcome::Structured
+        ));
+        let rows = session.cache.lock().snapshot();
+        let form = rows
+            .iter()
+            .filter(|row| row.id.starts_with("answered-question:"))
+            .last()
+            .unwrap();
+        assert_eq!(
+            form.tool_input.as_ref().unwrap()["answers"]["Configure target · Retries"],
+            "3"
+        );
+        assert_eq!(
+            form.tool_input.as_ref().unwrap()["answers"]["Configure target · Token"],
+            "Hidden answer"
+        );
+        assert!(!serde_json::to_string(&rows)
+            .unwrap()
+            .contains("opaque-form-secret"));
+        let context = session.context.lock().clone();
+        let detail = serde_json::json!({"elicitation":{"mode":"questions","questions":[{"id":"q","question":"Which?"}]}});
+        answered::record(
+            svc,
+            &session,
+            &context,
+            &RpcId::String("cancelled".into()),
+            Some(&detail),
+            r#"{"action":"cancel"}"#,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            session
+                .cache
+                .lock()
+                .snapshot()
+                .iter()
+                .filter(|row| row.id.starts_with("answered-question:"))
+                .count(),
+            2
+        );
+    });
+}
+
+#[test]
+fn native_question_call_prompt_answer_result_and_reload_keep_one_provider_row() {
+    use codeterm_types::agent::chat_types::ChatMsg;
+    use tokio::io::AsyncBufReadExt;
+    crate::async_runtime::block_on(async {
+        let (fixture, tab, peer, _cleanup) = engine::test_support::runtime_fixture_with(ANSWERING);
+        let svc = &fixture.service;
+        let session = engine::for_tab(&tab).unwrap();
+        session.context.lock().active_turn_id = Some("native-turn".into());
+        let context = session.context.lock().clone();
+        let thread = context.thread_id.clone().unwrap();
+        let input = serde_json::json!({"questions":[{"question":"Which?","options":[{"label":"A"},{"label":"B"}]}]});
+        let mut row = ChatMsg {
+            id: "native-question".into(),
+            kind: "tool_call".into(),
+            tool_id: Some("native-question".into()),
+            tool_name: Some("AskUserQuestion".into()),
+            tool_flow_id: Some("native-turn".into()),
+            tool_status: Some("running".into()),
+            tool_input: Some(input),
+            ..Default::default()
+        };
+        super::super::subscriber::publish_host_rows(
+            svc,
+            &session,
+            context.epoch,
+            &thread,
+            vec![row.clone()],
+            1,
+        )
+        .await
+        .unwrap();
+        let request = ask(svc, &session, "native-prompt");
+        {
+            let mut pending = session.prompts.lock();
+            let pending = pending.get_mut(&request).unwrap();
+            pending.request.method = "question/request".into();
+            pending.request.params["toolUseId"] = "native-question".into();
+        }
+        assert!(matches!(
+            respond(svc, &tab, "2", None).await.unwrap().unwrap(),
+            RespondPromptOutcome::Structured
+        ));
+        let mut peer = tokio::io::BufReader::new(peer);
+        let mut line = String::new();
+        tokio::time::timeout(std::time::Duration::from_secs(5), peer.read_line(&mut line))
+            .await
+            .unwrap()
+            .unwrap();
+        let reply: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(reply["id"], "native-prompt");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(reply["result"]["text"].as_str().unwrap())
+                .unwrap(),
+            serde_json::json!({"action":"answer","answers":{"q":"B"}})
+        );
+        assert_eq!(session.cache.lock().snapshot().len(), 1);
+        row.tool_status = Some("completed".into());
+        row.tool_result = Some(r#""Which?"="B""#.into());
+        super::super::subscriber::publish_host_rows(
+            svc,
+            &session,
+            context.epoch,
+            &thread,
+            vec![row],
+            2,
+        )
+        .await
+        .unwrap();
+        engine::persist_transcript(&session).await;
+        let stored = super::super::transcript::fallback_rows(&session.provider, &thread)
+            .unwrap()
+            .unwrap();
+        let mut restored = model::ItemCache::default();
+        restored.restore_transcript(stored);
+        let rows = restored.snapshot();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, "native-question");
+        assert_eq!(rows[0].tool_status.as_deref(), Some("completed"));
+        assert_eq!(rows[0].tool_result.as_deref(), Some(r#""Which?"="B""#));
+        assert!(!rows
+            .iter()
+            .any(|row| row.id.starts_with("answered-question:")));
     });
 }

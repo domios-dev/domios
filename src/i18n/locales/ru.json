@@ -1,5 +1,11 @@
 {
   "strings": {
+    "Quota · resets in {countdown}": "Квота · сброс через {countdown}",
+    "<1m": "<1м",
+    "{hours}h {minutes}m": "{hours}ч {minutes}м",
+    "{hours}h": "{hours}ч",
+    "{minutes}m": "{minutes}м",
+    "Automatic retry scheduled for {time}": "Повтор запланирован на {time}",
     "Use a Bitwarden vault as CodeTerm's secret store, via the `bw` CLI. Unlock from the plugin view, then `codeterm mem secret` reads/writes go to your vault.": "Хранилище Bitwarden для секретов CodeTerm через CLI bw. Разблокируйте его на странице плагина, и команды codeterm mem secret будут читать и записывать секреты в нём.",
     "Interactive aider-chat 0.86.2 adapter. Worker dispatch is disabled because autonomous shell execution is unsupported.": "Интерактивный адаптер aider-chat 0.86.2. Запуск рабочих агентов отключён: автономное выполнение команд оболочки не поддерживается.",
     "Week {number}": "Неделя {number}",

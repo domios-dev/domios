@@ -344,7 +344,12 @@ fn capacity_retry_user_send_and_interrupt_cancel_pending_and_reset_count() {
                 .lock()
                 .snapshot()
                 .iter()
-                .filter(|item| item.content == "Automatic retry: attempt 1/10")
+                .filter(|item| item
+                    .tool_input
+                    .as_ref()
+                    .and_then(|value| value.get("attempt"))
+                    .and_then(serde_json::Value::as_u64)
+                    == Some(1))
                 .count(),
             2
         );
@@ -377,12 +382,12 @@ fn capacity_retry_turn_started_after_claim_is_dropped_without_reset() {
     assert!(queue.list(Some(&tab)).is_empty());
     assert_eq!(session.cache.lock().snapshot().len(), rows_before);
     fail(&fixture.service, &session, "busy");
-    assert!(session
-        .cache
-        .lock()
-        .snapshot()
-        .iter()
-        .any(|item| item.content == "Automatic retry: attempt 2/10"));
+    assert!(session.cache.lock().snapshot().iter().any(|item| item
+        .tool_input
+        .as_ref()
+        .and_then(|value| value.get("attempt"))
+        .and_then(serde_json::Value::as_u64)
+        == Some(2)));
 }
 
 #[test]
@@ -508,12 +513,12 @@ fn assert_delayed_continue(busy: bool, cancel_after_claim: bool) {
     );
     fail(&fixture.service, &session, "retry-turn");
     let expected_attempt = if cancel_after_claim { 1 } else { 2 };
-    assert!(session
-        .cache
-        .lock()
-        .snapshot()
-        .iter()
-        .any(|item| item.content == format!("Automatic retry: attempt {expected_attempt}/10")));
+    assert!(session.cache.lock().snapshot().iter().any(|item| item
+        .tool_input
+        .as_ref()
+        .and_then(|value| value.get("attempt"))
+        .and_then(serde_json::Value::as_u64)
+        == Some(expected_attempt as u64)));
 }
 
 #[tokio::test]
@@ -629,9 +634,12 @@ async fn turn_scoped_quota_error_schedules_delayed_continue_at_exact_reset_and_s
         item.system_subtype.as_deref() == Some("api_error")
             && item.content == "Individual quota reached. Resets in 51m16s."
     }));
-    assert!(snapshot
-        .iter()
-        .any(|item| item.content == "Automatic retry: attempt 1/10"));
+    assert!(snapshot.iter().any(|item| item
+        .tool_input
+        .as_ref()
+        .and_then(|value| value.get("attempt"))
+        .and_then(serde_json::Value::as_u64)
+        == Some(1)));
     assert!(!snapshot
         .iter()
         .any(|item| item.content.contains("Turn completion reply failed")));

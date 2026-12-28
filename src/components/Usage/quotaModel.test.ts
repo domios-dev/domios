@@ -1,3 +1,5 @@
+import { setLocaleRuntime } from "../../i18n";
+import ru from "../../i18n/locales/ru.json";
 import assert from "node:assert/strict";
 import type { UsageSnapshot } from "../../types/usage";
 import {
@@ -63,3 +65,9 @@ assert.equal(activeQuotaReset(row({ quota_reset: { resets_at: "bad" } }), RESET_
 assert.equal(nextQuotaResetTickMs(RESET_NOW + 20_000, RESET_NOW), 20_050);
 assert.equal(nextQuotaResetTickMs(RESET_NOW, RESET_NOW), null);
 console.log("quotaModel: unavailable dash with a reason, validated quota shape, closest limit pill, bounded reads and active quota-reset expiry");
+
+setLocaleRuntime("ru", ru);
+try {
+  assert.equal(quotaResetPill(activeReset!, RESET_NOW).text, "Квота · сброс через 51м");
+  assert.equal(formatResetCountdown(RESET_NOW + 2 * 3_600_000 + 15 * 60_000, RESET_NOW), "2ч 15м");
+} finally { setLocaleRuntime("en", null); }
