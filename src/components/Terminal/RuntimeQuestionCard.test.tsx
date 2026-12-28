@@ -34,7 +34,9 @@ it("uses the existing question control and sends the native answer once through 
       tabId: "owned", itemId: "item", answers: [{ questionId: "q", values: ["native-a"] }],
     });
     expect(receipt).toHaveBeenCalledExactlyOnceWith(status);
-    expect(host.querySelectorAll("button:not(:disabled)")).toHaveLength(0);
+    expect(option.disabled).toBe(true);
+    expect(submit.disabled).toBe(true);
+    expect(host.querySelectorAll('button:not(:disabled):not([data-message-menu-trigger])')).toHaveLength(0);
     await act(async () => root.render(<RuntimeQuestionCard tabId="owned" item={{ ...item, resolved: { answers: [], sendId: "receipt", status } }} onReceipt={receipt} />));
     expect(bridge.invoke).toHaveBeenCalledTimes(1);
   } finally { await act(async () => root.unmount()); }

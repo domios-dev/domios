@@ -6,6 +6,7 @@ import { ToolCallBubble } from "../../../packages/chat-ui/src/ToolCallBubble";
 import { MessageBubble } from "../../../packages/chat-ui/src/MessageBubble";
 import { ChatBlockHostProvider } from "../../../packages/chat-ui/src/blocks/ChatBlockHost";
 import fixture from "./fixtures/mixed-turn.json";
+import { openMessageMenu, closeMessageMenu } from "../../../packages/chat-ui/src/messageMenu.testSupport";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -20,7 +21,7 @@ async function render(node: React.ReactNode) {
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
-  await act(async () => root?.render(<ChatBlockHostProvider value={{ renderMenu: ({ items }) => <>{items.map(item => <button key={item.label} onClick={item.onSelect}>{item.label}</button>)}</> }}>{node}</ChatBlockHostProvider>));
+  await act(async () => root?.render(<ChatBlockHostProvider value={{}}>{node}</ChatBlockHostProvider>));
   return host;
 }
 
@@ -44,7 +45,8 @@ describe("Codex structured chat wire contract", () => {
     const cardText = card?.textContent ?? "";
     expect(view.textContent?.indexOf("Checking blueprints")).toBeLessThan(view.textContent?.indexOf(cardText) ?? -1);
     expect(view.textContent?.indexOf(cardText)).toBeLessThan(view.textContent?.indexOf("Two blueprints") ?? -1);
-    expect(view.querySelector('[aria-label="success"]')).not.toBeNull();
+    expect((await openMessageMenu(card!)).querySelector('[role="status"][aria-label="success"]')).not.toBeNull();
+    await closeMessageMenu(card!);
     const toggle = view.querySelector<HTMLButtonElement>('[aria-label="Show full command"]');
     expect(toggle).not.toBeNull();
     await act(async () => toggle?.click());

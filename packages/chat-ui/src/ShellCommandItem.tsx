@@ -44,6 +44,9 @@ export const ShellCommandItem = React.memo(function ShellCommandItem({ message, 
         <span className="min-w-0 flex-1 truncate" title={command} data-testid="chat-shell-command-text">
           {command ? <LinkifiedText text={command} /> : <span className="opacity-50">(no command captured)</span>}
         </span>
+        <span className="ct-tool-heading__fact" data-testid="chat-shell-heading-exit" title={status === "failed" && message.shellExitCode != null ? t("Failed, exit code {code}", { code: message.shellExitCode }) : undefined} style={{ width: "8ch", flex: "0 0 8ch", color: status === "failed" ? "var(--ct-red)" : undefined }}>
+          {status === "failed" && message.shellExitCode != null ? t("exit {code}", { code: message.shellExitCode }) : null}
+        </span>
         {message.shellCwd && (
           <span className="shrink-0 truncate max-w-[40%] opacity-60" title={message.shellCwd} data-testid="chat-shell-cwd">
             {shortPath(message.shellCwd)}

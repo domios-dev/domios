@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
 import { reduceToolEvents, type NormalizedChatMessage } from "@codeterm/chat-core";
 import { MessageBubble } from "../MessageBubble";
+import { openMessageMenu } from "../messageMenu.testSupport";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -134,6 +135,11 @@ describe("Claude sub-agent card", () => {
     const view = await render([started, launched, notified("sub-pending", { agent_actions: pending })]);
     const [card] = all(view, "chat-agent-activity");
     await expand(card);
-    expect(all(card, "chat-tool-stream-no-result").length).toBeGreaterThan(0);
+    const stream = card.querySelector<HTMLElement>('[data-testid="chat-tool-stream"]')!;
+    const menu = await openMessageMenu(stream);
+    expect(menu.querySelector('[role="note"]')?.textContent).toContain("no result");
+    expect(stream.querySelector('[data-message-menu-trigger]')?.getAttribute("aria-label")).toContain("no result");
+    expect(stream.querySelector('[data-testid="chat-tool-stream-member"] [role="img"][aria-label="no result"]')).not.toBeNull();
+    expect(stream.querySelector('.ct-motion-spinner')).toBeNull();
   });
 });

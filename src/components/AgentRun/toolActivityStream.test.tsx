@@ -5,6 +5,7 @@ import { reduceToolEvents, type FileDiff, type NormalizedChatMessage, type Timel
 import { ToolCallBubble } from "../../../packages/chat-ui/src/ToolCallBubble";
 import { MessageBubble } from "../../../packages/chat-ui/src/MessageBubble";
 import { ChatBlockHostProvider } from "../../../packages/chat-ui/src/blocks/ChatBlockHost";
+import { openMessageMenu, closeMessageMenu } from "../../../packages/chat-ui/src/messageMenu.testSupport";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -65,7 +66,7 @@ async function render(messages: NormalizedChatMessage[]): Promise<HTMLElement> {
     root = createRoot(host);
   }
   const mounted = root as Root;
-  await act(async () => mounted.render(<ChatBlockHostProvider value={{ renderMenu: ({ items }) => <>{items.map(item => <button key={item.label} onClick={item.onSelect}>{item.label}</button>)}</> }}><Timeline messages={messages} /></ChatBlockHostProvider>));
+  await act(async () => mounted.render(<ChatBlockHostProvider value={{}}><Timeline messages={messages} /></ChatBlockHostProvider>));
   return host;
 }
 
@@ -137,7 +138,7 @@ describe("Claude tool activity", () => {
     const card = stream.querySelector<HTMLElement>('[data-testid="chat-tool-call"]');
     expect(card?.querySelector('[data-testid="toolcard-summary"]')?.textContent).toBe("Lint sources");
     expect(card?.querySelector('[data-testid="toolcard-result"]')?.textContent).toContain("no warnings");
-    await click([...(card?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Details"));
+    await click([...(await openMessageMenu(card!)).querySelectorAll("button")].find((button) => button.textContent === "Details"));
     expect(card?.querySelector('[data-testid="message-raw-content"]')?.textContent).toBe("npm run lint");
 
     const member = streamEvent(messages).stream?.members[1];
@@ -172,8 +173,8 @@ describe("Claude tool activity", () => {
     expect(streams(view)).toHaveLength(0);
     const cards = [...view.querySelectorAll<HTMLElement>('[data-testid="chat-tool-call"]')];
     expect(cards).toHaveLength(2);
-    expect(rowHeaders(view)).toEqual(baseline);
-    expect(view.textContent).not.toContain("Derived title");
+    expect(baseline).toEqual(["Read · src/a.ts", "Search · TODO"]);
+    expect(rowHeaders(view)).toEqual(["Derived title · src/a.ts", "Search · TODO"]);
     expect(cards[0].querySelector('[data-testid="toolcard-summary"]')?.textContent).toBe("src/a.ts");
     const toggle = cards[0].querySelector<HTMLButtonElement>("button[aria-controls]");
     expect(toggle?.getAttribute("aria-expanded")).toBe("false");
@@ -248,19 +249,22 @@ describe("Codex tool activity", () => {
     expect(stale.dataset.toolStatus).toBe("unresolved");
     expect(stale.dataset.flowActive).toBe("false");
     expect(stale.querySelector('[data-testid="chat-tool-stream-spinner"]')).toBeNull();
-    expect(stale.querySelector('[data-testid="chat-tool-stream-status"]')?.getAttribute("aria-label")).toBe("no result");
+    expect((await openMessageMenu(stale)).querySelector('[role="note"]')?.textContent).toContain("no result");
+    await closeMessageMenu(stale);
 
     await click(stale.querySelector('button[aria-label="Expand 2 actions"]'));
     await click(stale.querySelector('button[aria-label="Show npm run deploy"]'));
     const card = stale.querySelector<HTMLElement>('[data-testid="chat-tool-call"]');
     expect(card?.dataset.toolStatus).toBe("unresolved");
-    expect(card?.querySelector('[data-testid="toolcard-no-result"]')?.textContent).toBe("no result");
-    expect(card?.querySelector('[data-testid="toolcard-status"]')?.getAttribute("aria-label")).toBe("no result");
+    expect((await openMessageMenu(card!)).querySelector('[role="status"]')?.getAttribute("aria-label")).toBe("no result");
+    await closeMessageMenu(card!);
     expect(card?.querySelector('[class*="spin"], [data-testid="toolcard-spinner"]')).toBeNull();
 
     expect(open.dataset.toolStatus).toBe("pending");
     expect(open.dataset.flowActive).toBe("true");
-    expect(open.querySelector('[data-testid="chat-tool-stream-spinner"]')).not.toBeNull();
+    expect(open.querySelector('[data-message-menu-trigger] svg')?.getAttribute("data-state")).toBe("waiting");
+    expect((await openMessageMenu(open)).querySelector('[role="note"]')?.textContent).toContain("pending");
+    await closeMessageMenu(open);
   });
 
   it("keeps an open turn of finished real-shape calls running and folds command activity echoes into their call", async () => {
@@ -276,7 +280,9 @@ describe("Codex tool activity", () => {
     const [stream] = streams(view);
     expect(streams(view)).toHaveLength(1);
     expect(stream.dataset.toolStatus).toBe("pending");
-    expect(stream.querySelector('[data-testid="chat-tool-stream-status"] [data-testid="chat-tool-stream-spinner"]')).not.toBeNull();
+    expect(stream.querySelector('[data-message-menu-trigger] svg')?.getAttribute("data-state")).toBe("waiting");
+    expect((await openMessageMenu(stream)).querySelector('[role="note"]')?.textContent).toContain("pending");
+    await closeMessageMenu(stream);
     await click(stream.querySelector('button[aria-label="Expand 2 actions"]'));
     expect(stream.querySelectorAll('[data-testid="chat-tool-stream-member"] [data-testid="chat-tool-stream-spinner"]')).toHaveLength(0);
     expect(actionLabels(stream)).toEqual(["npm test", "git status"]);
@@ -336,8 +342,9 @@ describe("live Codex turn through MessageBubble", () => {
     expect(streams(view)).toHaveLength(1);
     expect(stream.dataset.flowActive).toBe("true");
     expect(stream.dataset.toolStatus).toBe("pending");
-    expect(stream.querySelector('[data-testid="chat-tool-stream-status"]')?.getAttribute("aria-label")).toBe("pending");
-    expect(stream.querySelector('[data-testid="chat-tool-stream-status"] [data-testid="chat-tool-stream-spinner"]')).not.toBeNull();
+    expect(stream.querySelector('[data-message-menu-trigger] svg')?.getAttribute("data-state")).toBe("waiting");
+    expect((await openMessageMenu(stream)).querySelector('[role="note"]')?.textContent).toContain("pending");
+    await closeMessageMenu(stream);
 
     const toggle = stream.querySelector<HTMLButtonElement>('button[aria-label="Expand 9 actions"]');
     await click(toggle);
@@ -481,7 +488,8 @@ describe("contiguous tool streams", () => {
     const inbound = [...view.querySelectorAll('[data-testid="timeline-message"]')].find((node) => node.textContent === "STATUS: in_review");
     expect(followsInDocument(first, inbound)).toBe(true);
     expect(followsInDocument(inbound, second)).toBe(true);
-    expect(first.querySelector('[data-testid="chat-tool-stream-running"]')?.textContent).toBe("2 running");
+    expect((await openMessageMenu(first)).querySelector('[data-testid="chat-tool-stream-running"]')?.textContent).toBe("2 running");
+    await closeMessageMenu(first);
     await click(second.querySelector('button[aria-label="Expand 2 actions"]'));
     expect(actionLabels(second)).toEqual(["git status", "git diff"]);
   });

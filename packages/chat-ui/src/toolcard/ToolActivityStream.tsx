@@ -12,7 +12,7 @@ import { effectiveToolStatus, ToolOutcomeFacts } from "./ToolOutcomeFacts";
 import { shellFileOperationPreview } from "./ShellFileOperations";
 import { MessageMarkerGlyph } from "../MessageMarker";
 
-import { toolStepVisual, toolOutcomeVisual } from "./toolVisualModel";
+import { toolOutcomeVisual } from "./toolVisualModel";
 
 const MINI_VIEW_MAX_PX = 200;
 const MINI_VIEW_ROWS = 6;
@@ -30,9 +30,8 @@ export function statusName(status: ToolEvent["status"]): string {
 
 export function StatusGlyph({ status, event }: { status: ToolEvent["status"]; event?: ToolEvent }) {
   status = event ? effectiveToolStatus(event) : status;
-  const visual = event ? toolStepVisual({ ...event, status }) : toolOutcomeVisual[status];
-  return <span role={event ? "img" : undefined} aria-label={event ? visual.label : undefined} className={status === "success" ? "sr-only" : "flex shrink-0"}>
-    <MessageMarkerGlyph marker={status === "success" ? undefined : { state: status === "error" ? "failed" : status === "pending" ? "waiting" : "uncertain", label: t(visual.label) }} />
+  return <span role={event ? "img" : undefined} aria-label={event ? statusName(status) : undefined} className={status === "success" ? "sr-only" : "flex shrink-0"}>
+    {status !== "success" && <MessageMarkerGlyph marker={{ state: status === "error" ? "failed" : status === "pending" ? "waiting" : "uncertain", label: statusName(status) }} />}
   </span>;
 }
 
@@ -90,8 +89,9 @@ export function ToolActivityStream({ event, expanded, onToggle, renderAction }: 
                 style={{ color: "var(--ct-fg)" }}
               >
                 <StatusGlyph status={member.status} event={member} />
-                <span className={`min-w-0 truncate${!member.description && (member.kind === "command" || member.kind === "read") ? " font-mono" : ""}`}>{actionLabel(member)}</span>
+                <span className={`min-w-0 flex-1 truncate${!member.description && (member.kind === "command" || member.kind === "read") ? " font-mono" : ""}`}>{actionLabel(member)}</span>
                 <ToolOutcomeFacts event={member} />
+                <span style={{ width: 56, flex: "0 0 56px" }}>{effectiveToolStatus(member) === "error" && <ToolHeadingTime event={member} />}</span>
               </button>
               {shellFileOperationPreview(member)}
               {!rows && <MemberBranches member={member} label={t("Details of {label}", { label: actionLabel(member) })} />}
@@ -143,8 +143,9 @@ export function ToolActivityStream({ event, expanded, onToggle, renderAction }: 
           {stream.members.slice(-MINI_VIEW_ROWS).map((member) => (
             <li key={member.id} className="flex min-w-0 items-center gap-1.5 text-[11px]" style={{ color: "var(--ct-muted-fg)" }}>
               <StatusGlyph status={member.status} event={member} />
-              <span className={`min-w-0 truncate${!member.description && (member.kind === "command" || member.kind === "read") ? " font-mono" : ""}`}>{actionLabel(member)}</span>
+              <span className={`min-w-0 flex-1 truncate${!member.description && (member.kind === "command" || member.kind === "read") ? " font-mono" : ""}`}>{actionLabel(member)}</span>
               <ToolOutcomeFacts event={member} />
+              <span style={{ width: 56, flex: "0 0 56px" }}>{effectiveToolStatus(member) === "error" && <ToolHeadingTime event={member} />}</span>
             </li>
           ))}
         </ol>

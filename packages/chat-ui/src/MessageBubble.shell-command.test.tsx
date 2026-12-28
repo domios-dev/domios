@@ -84,6 +84,7 @@ test("renders a failed command with exit code and cwd", async () => {
   const { host, root } = await render(base({ shellCommand: "boom", shellStatus: "failed", shellExitCode: 127, shellCwd: "/home/me/repo" }));
   assert(byTestId(host, "chat-shell-command")?.getAttribute("data-shell-status") === "failed", "failed status");
   assert(!byTestId(host, "chat-shell-exit"), "exit code stays inside details");
+  assert(byTestId(host, "chat-shell-heading-exit")?.textContent === "exit 127", "failure exit code is visible before opening details");
   assert(byTestId(host, "chat-shell-status-glyph")?.getAttribute("aria-label") === "error", "failure stays accessible while closed");
   await act(async () => click(host.querySelector('button[aria-label="Show full command"]')!));
   const exit = byTestId(host, "chat-shell-exit");
