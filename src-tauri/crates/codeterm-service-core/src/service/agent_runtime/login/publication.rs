@@ -1,6 +1,7 @@
 use super::*;
 
 const FIELDS: &[&str] = &[
+    "startId",
     "login",
     "loginBinding",
     "loginIdentity",
@@ -35,7 +36,7 @@ pub(super) fn public_part(state: &Value) -> Value {
             part[*field] = value.clone();
         } else if matches!(
             *field,
-            "login" | "loginBinding" | "loginIdentity" | "codeSubmission"
+            "login" | "loginBinding" | "loginIdentity" | "codeSubmission" | "startId"
         ) {
             part[*field] = Value::Null;
         }

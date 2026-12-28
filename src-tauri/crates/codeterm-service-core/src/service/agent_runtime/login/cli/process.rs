@@ -101,7 +101,19 @@ pub(super) struct RunResult {
     pub cleanup_confirmed: bool,
 }
 
+#[cfg(test)]
+pub(in crate::service::agent_runtime::login) struct StartPort(
+    pub Arc<dyn Fn(&ServiceContext, &str, &str) -> Result<(), String> + Send + Sync>,
+);
+
 pub(super) async fn run(svc: &ServiceContext, tab: &str, id: &str, request: Request) -> RunResult {
+    #[cfg(test)]
+    if let Some(port) = svc.try_ext::<StartPort>() {
+        return RunResult {
+            outcome: (port.0)(svc, tab, id),
+            cleanup_confirmed: true,
+        };
+    }
     let mut cleanup_confirmed = true;
     let outcome = run_inner(svc, tab, id, request, &mut cleanup_confirmed).await;
     RunResult {
@@ -150,6 +162,9 @@ async fn run_inner(
     #[cfg(unix)]
     let _lease = crate::service::agent_runtime::lease::Lease::configure(&mut command)
         .map_err(|error| error.to_string())?;
+    if stopping.has_changed().is_err() || *stopping.borrow() {
+        return Err("Sign-in canceled".into());
+    }
     let mut child = command.spawn().map_err(|error| error.to_string())?;
     *cleanup_confirmed = false;
     let outcome = async {

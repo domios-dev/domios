@@ -223,7 +223,7 @@ pub(super) fn show(svc: &ServiceContext, tab: &str) -> Result<Value, String> {
         let state = identity::project(svc, tab, job, true)?;
         return Ok(
             json!({"login":state["login"],"loginBinding":state["loginBinding"],"loginIdentity":state["loginIdentity"],
-            "codeSubmission":state["codeSubmission"],"state":state}),
+            "codeSubmission":state["codeSubmission"],"startId":state["startId"],"state":state}),
         );
     }
     let revision = identity::empty(svc, tab);
@@ -255,6 +255,7 @@ pub(in crate::service::agent_runtime::login) fn overlay(
         return;
     };
     state["loginIdentity"] = projected["loginIdentity"].clone();
+    state["startId"] = projected["startId"].clone();
     if !job.state["login"].is_object() {
         return;
     }
@@ -334,6 +335,7 @@ pub(super) async fn operate(
         }
         let gate =
             super::super::account_pending::account_gate(svc, &expected.0, &expected.1, replace);
+        super::super::starts::bind_gate(svc, &gate)?;
         let permit = tokio::time::timeout(Duration::from_secs(2), gate.clone().acquire_owned())
             .await
             .map_err(|_| "Sign-in could not restart. Start again.")?
@@ -599,6 +601,49 @@ pub(super) fn resume_waiting(svc: &ServiceContext, id: &str) {
         }
         drop(owner);
     });
+}
+
+pub(in crate::service::agent_runtime::login) fn start_login_id(
+    svc: &ServiceContext,
+    tab: &str,
+    id: &str,
+) -> Option<String> {
+    let jobs = JOBS.lock();
+    let owner = owner_in(&jobs, svc, tab, None)?;
+    let job = jobs.get(&owner)?;
+    (job.state["startId"] == id)
+        .then(|| job.state["login"]["loginId"].as_str().map(str::to_owned))
+        .flatten()
+}
+
+pub(in crate::service::agent_runtime::login) async fn cancel_start(
+    svc: &ServiceContext,
+    tab: &str,
+    id: &str,
+    login: Option<&str>,
+) -> Result<bool, String> {
+    let target = {
+        let jobs = JOBS.lock();
+        owner_in(&jobs, svc, tab, None).and_then(|owner| {
+            jobs.get(&owner)
+                .filter(|job| job.state["startId"] == id)
+                .and_then(|job| {
+                    job.state["login"]["loginId"]
+                        .as_str()
+                        .map(|login| (owner, login.to_owned()))
+                })
+        })
+    };
+    let Some((owner, current)) = target else {
+        return Ok(false);
+    };
+    if login.is_some_and(|login| login != current) {
+        return Err("This sign-in has ended. Start again.".into());
+    }
+    let request = serde_json::from_value(json!({"action":"cancel","startId":id,"loginId":current}))
+        .map_err(|_| "Sign-in could not end")?;
+    operate_local(svc, &owner, request, None, None).await?;
+    Ok(true)
 }
 
 #[cfg(test)]

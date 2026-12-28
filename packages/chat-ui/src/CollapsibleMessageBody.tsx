@@ -1,4 +1,5 @@
 import { ChevronDown, ChevronUp } from "lucide-react";
+import { t } from "@codeterm/chat-core";
 import { useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import {
   readChatRowMeasurementHint,
@@ -195,7 +196,7 @@ export function CollapsibleMessageBody({
             onClick={handleToggle}
           >
             {expanded ? <ChevronUp size={13} aria-hidden="true" /> : <ChevronDown size={13} aria-hidden="true" />}
-            <span>{view.toggleLabel}</span>
+            <span>{t(view.toggleLabel)}</span>
           </button>
         </div>
       )}

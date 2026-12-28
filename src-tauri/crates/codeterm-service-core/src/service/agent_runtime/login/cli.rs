@@ -315,6 +315,7 @@ fn store_idle_job(
         epoch,
     );
     let mut snapshot = state(provider, cap, obs.logged_in, epoch);
+    snapshot["startId"] = json!(super::starts::current_id());
     snapshot["loginBinding"] = serde_json::to_value(&binding).unwrap_or(Value::Null);
     let authority = classify_auth_authority_for_scope(
         obs,
@@ -363,6 +364,7 @@ fn validate_start(
     account: &str,
     expected: Option<&Arc<Semaphore>>,
 ) -> Result<(), String> {
+    super::starts::validate()?;
     if expected.is_some_and(|expected| {
         !super::account_pending::gate_is_current(svc, provider, account, expected)
     }) {
@@ -713,9 +715,13 @@ fn require_challenge(
     request: &LoginRequest,
 ) -> Result<(), String> {
     if request
-        .login_id
+        .start_id
         .as_deref()
-        .is_none_or(|id| job.state["login"]["loginId"].as_str() != Some(id))
+        .is_some_and(|id| job.state["startId"] != id)
+        || request
+            .login_id
+            .as_deref()
+            .is_none_or(|id| job.state["login"]["loginId"].as_str() != Some(id))
         || svc
             .mux
             .read()
@@ -744,4 +750,9 @@ pub(super) async fn operate_scoped(
 mod actions;
 use actions::operate_local;
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
+
+#[cfg(test)]
+pub(super) use completion::observe as observe_for_start_test;
+#[cfg(test)]
+pub(super) use process::StartPort;

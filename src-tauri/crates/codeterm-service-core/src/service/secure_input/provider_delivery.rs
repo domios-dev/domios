@@ -46,6 +46,8 @@ pub(super) async fn deliver_provider_login(
         _ => None,
     };
     let request = LoginRequest {
+        start_id: None,
+        replaces_start_id: None,
         binding,
         login_id,
         action: Some("code".to_owned()),
@@ -104,6 +106,8 @@ pub(super) async fn deliver_provider_key(
     if let Some(tab) = tab_id {
         let secret_copy = value.clone().into_zeroizing();
         let request = LoginRequest {
+            start_id: None,
+            replaces_start_id: None,
             binding: None,
             login_id: None,
             action: if method_id.is_some() {

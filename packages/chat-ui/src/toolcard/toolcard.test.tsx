@@ -38,9 +38,14 @@ const cases: Array<[string, () => Promise<void>]> = [
     const highlightedKeyword = Array.from(host.querySelectorAll("span")).some((node) => node.textContent === "const");
     if (!host.textContent?.includes("src/x.ts +1 -1") || !host.textContent.includes("- const value = 1;") || !host.textContent.includes("+ const value = 2;") || !highlightedKeyword) throw new Error("edit card regression");
   }],
-  ["error renders dashed card and result", async () => {
-    const { host } = await render(<GenericToolCard event={event({ kind: "search", phase: "result", status: "error", result: "RESULT" })} expanded onToggle={() => {}} />);
-    if (!host.textContent?.includes("RESULT") || !host.querySelector(".ct-card--error")) throw new Error("error lifecycle regression");
+  ["error retains its result, exit code and accessible recovery details", async () => {
+    const { host } = await render(<GenericToolCard event={event({ kind: "search", phase: "result", status: "error", exitCode: 1, result: "RESULT" })} expanded onToggle={() => {}} />);
+    const marker = host.querySelector<HTMLButtonElement>('[data-message-menu-trigger][aria-label$=" · error"]');
+    if (!host.textContent?.includes("RESULT") || !marker) throw new Error("error lifecycle regression");
+    if (!host.querySelector('.ct-tool-heading__fact')?.textContent?.includes("exit 1")) throw new Error("failure exit code disappeared");
+    await act(async () => marker.click());
+    if (!document.querySelector('[role="menu"] [role="note"]')?.textContent?.includes("RESULT")) throw new Error("failure reason disappeared from its marker");
+    await act(async () => marker.click());
   }],
   ["long output stays bounded and clipped", async () => {
     const { host } = await render(<GenericToolCard event={event({ kind: "fetch", phase: "result", status: "success", result: "line\n".repeat(500) })} expanded onToggle={() => {}} />);

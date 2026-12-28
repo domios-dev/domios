@@ -9,6 +9,7 @@ import { AnchoredPopover } from "./AnchoredPopover";
 import { CodeBlock } from "./CodeBlock";
 import { LocalArtifactBlock } from "./LocalArtifactBlock";
 import { configureLocalArtifactLoader } from "./localArtifactLoader";
+import { configureHtmlFileLoader } from "./htmlFileLoader";
 
 const window = new Window({ url: "http://localhost/viewer" });
 for (const key of ["window", "document", "navigator", "HTMLElement", "Element", "Node", "KeyboardEvent", "MouseEvent"] as const) {
@@ -27,6 +28,7 @@ afterEach(async () => {
   await act(async () => root?.unmount());
   host?.remove();
   configureLocalArtifactLoader(null);
+  configureHtmlFileLoader(null);
 });
 function Harness() {
   const [open, setOpen] = useState(false);
@@ -83,7 +85,7 @@ test("HTML fullscreen uses the shared viewport viewer and restores its trigger",
   const frame = host.querySelector("iframe")!;
   assert(frame);
   const frameWindow = frame.contentWindow;
-  const opener = Array.from(host.querySelectorAll("button")).find(button => button.textContent === "Fullscreen")!;
+  const opener = host.querySelector<HTMLButtonElement>('[aria-label="Fullscreen"]')!;
   await act(async () => { opener.focus(); opener.click(); });
   const dialog = document.querySelector('[role="dialog"][aria-label="Fullscreen HTML page"]')!;
   assert.equal(dialog.closest("dialog")?.open, true);
@@ -97,6 +99,79 @@ test("HTML fullscreen uses the shared viewport viewer and restores its trigger",
   assert.equal(host.querySelector("iframe"), frame);
   assert.equal(frame.contentWindow, frameWindow);
 });
+
+test("an HTML page inside an existing reader retains code, preview, copy, path and reload controls", async () => {
+  const path = "/nested-reader/page.html";
+  let loads = 0;
+  const copied: string[] = [];
+  const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (text: string) => { copied.push(text); } } });
+  configureHtmlFileLoader(async () => `<p>nested page ${++loads}</p>`);
+  function Reader() {
+    const panel = useRef<HTMLDivElement>(null);
+    return <FullscreenOverlay panelRef={panel} label="Outer HTML reader" onClose={() => {}}>
+      <HtmlPreviewBlock filePath={path} />
+    </FullscreenOverlay>;
+  }
+  try {
+    await mount(<Reader />);
+    const reader = document.querySelector<HTMLElement>('[role="dialog"][aria-label="Outer HTML reader"]')!;
+    const card = reader.querySelector<HTMLElement>('[data-testid="chat-html-block"]')!;
+    assert.equal(card.style.height, "auto", "the outer reader owns the available height");
+    assert.ok(reader.textContent?.includes(path));
+    assert.equal(reader.querySelector('[aria-label="Fullscreen"]'), null);
+    const iframe = reader.querySelector("iframe")!;
+    assert.ok(iframe);
+    await act(async () => reader.querySelector<HTMLButtonElement>('[aria-label="Code"]')!.click());
+    assert.ok(reader.textContent?.includes("<p>nested page 1</p>"));
+    await act(async () => reader.querySelector<HTMLButtonElement>('[aria-label="Copy code"]')!.click());
+    assert.deepEqual(copied, ["<p>nested page 1</p>"]);
+    await act(async () => reader.querySelector<HTMLButtonElement>('[aria-label="Reload"]')!.click());
+    assert.equal(loads, 2);
+    assert.ok(reader.textContent?.includes("<p>nested page 2</p>"));
+    await act(async () => reader.querySelector<HTMLButtonElement>('[aria-label="Preview"]')!.click());
+    assert.ok(reader.querySelector("iframe")?.getAttribute("srcdoc")?.includes("nested page 2"));
+    assert.equal(document.querySelectorAll('[role="dialog"][aria-modal="true"]').length, 1);
+  } finally {
+    if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
+    else Reflect.deleteProperty(navigator, "clipboard");
+  }
+});
+
+for (const kind of ["markdown", "table"] as const) {
+  test(`a ${kind} document inside an existing reader retains its file actions and reader controls`, async () => {
+    const name = kind === "table" ? "nested.csv" : "nested.md";
+    const path = `/nested-reader/${name}`;
+    let loads = 0;
+    configureLocalArtifactLoader(async () => {
+      loads += 1;
+      return kind === "table" ? { data: `name,value\nrevision,${loads}\n`, media_type: "text/csv" }
+        : { data: `document revision ${loads}`, media_type: "text/markdown" };
+    });
+    function Reader() {
+      const panel = useRef<HTMLDivElement>(null);
+      return <FullscreenOverlay panelRef={panel} label="Outer document reader" onClose={() => {}}>
+        <LocalArtifactBlock directive={{ kind: "document", path }} renderMarkdown={text => <article>{text}</article>} />
+      </FullscreenOverlay>;
+    }
+    await mount(<Reader />);
+    const reader = document.querySelector<HTMLElement>('[role="dialog"][aria-label="Outer document reader"]')!;
+    assert.ok(reader.textContent?.includes(path));
+    assert.equal(reader.querySelector<HTMLElement>('[data-testid="chat-ds-document"]')!.style.height, "auto");
+    assert.equal(reader.querySelector(`[aria-label="Fullscreen ${name}"]`), null);
+    await act(async () => reader.querySelector<HTMLButtonElement>(`[aria-label="Actions for ${name}"]`)!.click());
+    assert.ok(reader.querySelector('[aria-label="Copy path"]') ?? Array.from(reader.querySelectorAll('[role="menuitem"]')).find(item => item.textContent?.includes("Copy path")));
+    await act(async () => document.querySelector<HTMLButtonElement>(`[aria-label="Reload ${name}"]`)!.click());
+    assert.equal(loads, 2);
+    if (kind === "table") {
+      assert.ok(reader.querySelector('[aria-label="Filter table rows"]'));
+      assert.ok(reader.textContent?.includes("1 row"));
+      await act(async () => reader.querySelector<HTMLButtonElement>('[aria-label="View raw source"]')!.click());
+      assert.ok(reader.textContent?.includes("name,value\nrevision,2"));
+    } else assert.ok(reader.querySelector("article")?.textContent?.includes("document revision 2"));
+    assert.equal(document.querySelectorAll('[role="dialog"][aria-modal="true"]').length, 1);
+  });
+}
 
 test("persistent viewer retains child state through backdrop and native cancel dismissal", async () => {
   let mounts = 0;
