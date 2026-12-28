@@ -610,7 +610,7 @@ function SvcDrawer({
             <div><dt>{t("Schedule time zone")}</dt><dd>{service.schedule_tz ?? t("Unknown")}</dd></div>
             <div><dt>{t("Computer")}</dt><dd>{target.name}</dd></div>
           </dl>
-          {service.provenance?.partial_error && <p className="ct-detail__prose">{service.provenance.partial_error}</p>}
+          {service.provenance?.partial_error && <InlineErrorNotice error={service.provenance.partial_error} operation="loading scheduled jobs" />}
           {diagnostics}
         </>} service={service} machineName={machineName} onUpdate={onActionDone} actionAdapter={actionAdapter} onAnnouncement={onAnnouncement} />
         )}
