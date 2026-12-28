@@ -1,5 +1,6 @@
 {
   "strings": {
+    "Resets {time}": "Сброс {time}",
     "Waiting for limit reset, {time}": "Ждёт снятия лимита, {time}",
     "awaiting answer": "ждёт ответа",
     "Used so far": "Уже использовано",
