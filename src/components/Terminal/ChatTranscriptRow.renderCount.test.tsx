@@ -310,11 +310,6 @@ it("append-only streamed updates re-render only the new or changed row and never
       segments: [{ type: "frame", kind: "tab", from: "tab", attrs: { from: "tab", label: "Elgar", tab: "bbbb2222" }, body: "Opaque routed message", tip: null }],
     },
     { id: "a-2", type: "assistant", content: "Second reply" },
-    { id: "loaded-file-edit", type: "tool_call", content: "", toolKind: "edit", toolName: "FileChange", toolId: "loaded-call", toolFlowId: "stream-turn", toolStatus: "completed",
-      fileDiffs: [{ path: "r2/render-0.ts", kind: "add", additions: 1, deletions: 0,
-        hunks: [{ oldStart: 0, oldLines: 0, newStart: 1, newLines: 1, lines: ["+opaque"] }] }] },
-    { id: "turn-diff-render", type: "tool_call", content: "", toolKind: "edit", toolName: "turn_diff", toolFlowId: "stream-turn", toolStatus: "completed",
-      toolResult: Array.from({ length: 18 }, (_, index) => `--- /dev/null\n+++ b/r2/render-${index}.ts\n@@ -0,0 +1 @@\n+opaque\n`).join("") },
   ];
 
   const projectRows = (messages: NormalizedChatMessage[]) => {
@@ -363,8 +358,6 @@ it("append-only streamed updates re-render only the new or changed row and never
 
   try {
     const initialRows = projectRows(baseMessages);
-    const summary = initialRows.find(row => row.msg.id === "turn-diff-render");
-    expect(summary?.item.kind === "tool" && summary.item.event.fileChangeSummary).toBe(true);
     await act(async () => root.render(renderRows(initialRows, null)));
     for (const row of initialRows) expect(counts[row.msg.id]).toBe(1);
 

@@ -25,7 +25,6 @@ lives in `git log` with no aggregated narrative.
 - A planned retry says when it will happen, in your language.
 - The job page shows times in your own time zone, separates the schedule from the next run, and keeps its text for paused jobs.
 - The usage history chart is readable and translated, and expired computers show a short age on narrow screens.
-- The summary of all files a Codex turn changed is one line that opens on click, instead of one row per file.
 - Search results, edits without counts and grouped steps read naturally, also in Russian. The ACP, Aider and Bitwarden plugins have Russian descriptions.
 
 ## [1.25.2]

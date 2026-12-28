@@ -8156,7 +8156,6 @@
     "Could not manage plugins": "Не удалось выполнить действие с плагином"
   },
   "plurals": {
-    "Changed {count} files": {"one": "Изменён {count} файл", "few": "Изменено {count} файла", "many": "Изменено {count} файлов", "other": "Изменено {count} файла"},
     "Read {count} files": {"one": "Прочитан {count} файл", "few": "Прочитано {count} файла", "many": "Прочитано {count} файлов", "other": "Прочитано {count} файла"},
     "{count} matches": {"one": "{count} совпадение", "few": "{count} совпадения", "many": "{count} совпадений", "other": "{count} совпадения"},
     "(+{count} more task)|(+{count} more tasks)": {

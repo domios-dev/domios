@@ -46,7 +46,6 @@ function toolEventsEquivalent(a: ToolEvent, b: ToolEvent): boolean {
     a.interrupted !== b.interrupted ||
     a.backgroundTaskId !== b.backgroundTaskId ||
     a.liveEditRun !== b.liveEditRun ||
-    a.fileChangeSummary !== b.fileChangeSummary ||
     a.edits !== b.edits ||
     a.fileDiffs !== b.fileDiffs
   ) {
