@@ -183,9 +183,11 @@ fn refusals_tell_a_missing_own_file_from_an_unsettled_or_foreign_one() {
         .policy(&[])
         .with_own_files()
         .with_unsettled_inventory(Some("indexing".into()));
-    assert!(read(&policy, &layout.own_pad.join("gone.png"))
-        .unwrap_err()
-        .starts_with("Unable to resolve preview file:"));
+    let missing = read(&policy, &layout.own_pad.join("gone.png")).unwrap_err();
+    assert!(
+        missing.starts_with("Unable to open preview file:"),
+        "{missing}"
+    );
     assert_eq!(read(&policy, &outside).unwrap_err(), "indexing");
     assert_eq!(
         read(&policy, &layout.pads.join("foreign/gone.png")).unwrap_err(),
