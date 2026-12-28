@@ -214,6 +214,7 @@ fn capture_snapshot(svc: &ServiceContext, tab: &str, session: &Session) -> Captu
         }
     }
     super::super::login::project_account_login(svc, tab, &mut value);
+    super::super::login::public_login_state(&mut value);
     CapturedSnapshot {
         switch_launch,
         conversation_account,
@@ -279,6 +280,7 @@ fn publish_state(svc: &ServiceContext, tab: &str, session: &Session, lifecycle: 
             {
                 return;
             }
+            super::super::login::merge_public_login(target, &mut captured.value);
             if ["active_turn_started_at_ms", "last_turn_duration_ms"]
                 .iter()
                 .any(|field| {

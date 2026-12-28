@@ -62,3 +62,21 @@ pub(super) fn project(tab: &str, source: &str, binding: &LoginBinding, state: &m
     state["loginBinding"] = binding.clone();
     stamp(state, binding, version);
 }
+
+pub(super) fn is_current(tab: &str, identity: &Value) -> bool {
+    identity["instance"] == INSTANCE.as_str()
+        && VERSIONS
+            .lock()
+            .get(tab)
+            .is_some_and(|version| identity["revision"].as_u64() == Some(version.revision))
+}
+
+pub(super) fn latest_public(tab: &str) -> Option<Value> {
+    let versions = VERSIONS.lock();
+    let version = versions.get(tab)?;
+    let mut state = super::publication::public_part(&version.state);
+    let binding = serde_json::to_value(&version.binding).ok()?;
+    state["loginBinding"] = binding.clone();
+    stamp(&mut state, binding, version.revision);
+    Some(state)
+}
