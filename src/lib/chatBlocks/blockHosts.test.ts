@@ -258,10 +258,13 @@ test("choice_replies_and_single_claim", async () => {
     { id: "t1", type: "tool_call", content: "" },
     { id: "a2", type: "assistant", content: "<ds-choice options='[\"Yes\",\"No\"]' />" },
     { id: "r1", type: "user", content: "report", inboundKind: "report" },
+    { id: "tab-request", type: "user", content: "Opaque request", inboundKind: "tab" },
+    { id: "mesh-request", type: "user", content: "Opaque request", inboundKind: "mesh" },
     { id: "u1", type: "user", content: " Yes " },
     { id: "a3", type: "assistant", content: "Later question" },
   ]);
   assert(replies.get("a1") === "Yes" && replies.get("a2") === "Yes" && !replies.has("a3"), "replies wrong");
+  assert(["r1", "tab-request", "mesh-request"].every(id => replies.get(id) === "Yes"), "incoming agent requests use the next own reply, without answering each other");
   const feed = createValueFeed<ReadonlyMap<string, string>>(new Map());
   const sent: string[] = [];
   const host = createChoiceBlockHost(feed, async (label) => { sent.push(label); });

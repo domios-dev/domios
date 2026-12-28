@@ -4,11 +4,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearRememberedChatImageSizes, MarkdownImage } from "@codeterm/chat-ui";
 import { chatNativeScrollTop } from "./chatViewport";
 import { quietChatRowEstimate, useMountedChatWindow } from "./useMountedChatWindow";
+import type { ToolEvent } from "@codeterm/chat-core";
 
 it("estimates folded correspondence at the shared desktop and touch row heights", () => {
   expect(quietChatRowEstimate({ msg: { id: "opaque", inboundKind: "tab" } }, false)).toBe(32);
   expect(quietChatRowEstimate({ msg: { id: "opaque", inboundKind: "mesh" } }, true)).toBe(44);
   expect(quietChatRowEstimate({ msg: { id: "prose" } }, false)).toBeUndefined();
+  const event: ToolEvent = { id: "summary", kind: "edit", phase: "call", status: "success", summary: "", fileChangeSummary: true,
+    message: { id: "summary", type: "tool_call", content: "" } };
+  for (const quietEvent of [event, { ...event, fileChangeSummary: false, agents: { agents: [], messages: [] } }]) {
+    const row = { msg: { id: quietEvent.id }, item: { kind: "tool" as const, event: quietEvent } };
+    expect(quietChatRowEstimate(row, false)).toBe(32);
+    expect(quietChatRowEstimate(row, true)).toBe(44);
+  }
 });
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

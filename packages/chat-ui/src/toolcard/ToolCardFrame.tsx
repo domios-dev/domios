@@ -100,8 +100,6 @@ export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onTo
   const compact = useCompactToolRow();
   const [technicalOpen, setTechnicalOpen] = usePersistedRowUiState<boolean>("tool:technical", false);
   const images = event.message.attachments?.filter(attachment => attachment.mimeType.startsWith("image/"));
-  const canExpand = expandable || technicalOpen || Boolean(images?.length);
-  const open = expanded && canExpand;
   const status = effectiveToolStatus(event);
   const stopKind = intentionalStopKind(event);
   const visual = visualOverride
@@ -133,7 +131,6 @@ export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onTo
       ? <MotionSpinner size={12} />
       : <StatusGlyph aria-hidden="true" size={14} />)}
   </span>;
-  const quiet = !error && !open && variant !== "codeterm";
   const visualLabel = t(visual.label);
   const label = title === undefined ? visualLabel : title;
   const detailsId = `chat-details-${useId().replace(/[^a-zA-Z0-9_-]/g, "-")}`;
@@ -151,9 +148,6 @@ export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onTo
     ? null
     : rawSummary || (label ? null : t("Tool activity"));
   const linkedSummary = typeof resolvedSummary === "string" && hasLinkifiableUrl(resolvedSummary);
-  const cardDisclosureLabel = communication && disclosureToggleLabel
-    ? open ? disclosureToggleLabel.expanded : disclosureToggleLabel.collapsed
-    : open ? t("Collapse card") : t("Expand card");
   const baseMenu = menu ?? toolMenuItems(event, askLabel ?? visual.label, host);
   const menuItems: readonly ChatCardMenuItem[] = showTechnicalDetails ? [...baseMenu, {
     label: t("Details"),
@@ -162,6 +156,12 @@ export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onTo
     checked: technicalOpen,
     onSelect: () => { setTechnicalOpen(value => !value); if (!expanded) onToggle(); },
   }] : baseMenu;
+  const canExpand = expandable || technicalOpen || Boolean(images?.length) || menuItems.length > 0;
+  const open = expanded && canExpand;
+  const quiet = !error && !open && variant !== "codeterm";
+  const cardDisclosureLabel = communication && disclosureToggleLabel
+    ? open ? disclosureToggleLabel.expanded : disclosureToggleLabel.collapsed
+    : open ? t("Collapse card") : t("Expand card");
 
   return (
     <ExpandableReader label={labelText} enabled={canExpand} openerPlacement="header" ownsMenu>{(fullscreen, opener, _openReader, readerItems) => (

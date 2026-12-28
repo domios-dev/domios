@@ -103,7 +103,7 @@ export function EditRunCard({ event, expanded, onToggle }: { event: ToolEvent; e
       data-tool-status={event.status}
       data-expanded={expanded}
       aria-label={additions || deletions ? `${title}, +${additions} −${deletions}` : title}
-      className={`ct-card ct-command-inline mx-auto mb-1.5 w-full max-w-4xl min-w-0 overflow-hidden rounded-md${summary ? " ct-edit-summary" : ""}`}
+      className={`ct-card ct-command-inline mx-auto w-full max-w-4xl min-w-0 overflow-hidden rounded-md${summary ? " ct-edit-summary" : " mb-1.5"}`}
     >
       <div className={`ct-command-inline__head flex w-full min-w-0 items-center gap-2 text-xs${summary ? " h-8" : ""}`}>
         <button

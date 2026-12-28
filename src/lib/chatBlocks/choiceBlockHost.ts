@@ -23,12 +23,12 @@ export function hasUnansweredFirstRunChoice(
   return false;
 }
 
-/** Maps each assistant message to the user's next own reply in the transcript; inbound reports and tool rows are not replies. */
+/** Maps requests to the user's next own reply; received agent messages and tool rows never answer them. */
 export function choiceRepliesByMessage(messages: readonly TranscriptMessage[]): ReadonlyMap<string, string> {
   const replies = new Map<string, string>();
   let waiting: string[] = [];
   for (const message of messages) {
-    if (message.type === "assistant") {
+    if (message.type === "assistant" || (message.type === "user" && (message.inboundKind === "tab" || message.inboundKind === "report" || message.inboundKind === "mesh"))) {
       waiting.push(message.id);
     } else if (message.type === "user" && !message.inboundKind) {
       const reply = message.content.trim();

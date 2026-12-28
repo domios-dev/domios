@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { Window } from "happy-dom";
 import type { ToolEvent, ToolEventKind } from "@codeterm/chat-core";
 import { CommandCard } from "./CommandCard";
+import { GenericCard } from "./GenericCard";
 import { ChatBlockHostProvider } from "../blocks/ChatBlockHost";
 import { CompactToolRowsProvider } from "../useCompactToolRow";
 import { ToolCardFrame } from "./ToolCardFrame";
@@ -81,6 +82,28 @@ for (const kind of Object.keys(toolKindVisual) as ToolEventKind[]) {
 }
 
 console.log("tool card frame tests: 5/5 passed");
+
+for (const kind of ["generic", "command"] as const) {
+  const call = event({ id: `menu-only-${kind}`, kind, status: "success", detail: kind === "command" ? "echo opaque-command" : undefined,
+    message: { id: `menu-only-${kind}`, type: "tool_call", content: "", toolInput: kind === "generic" ? { opaque: "input-only" } : undefined } });
+  function MenuOnlyCard() {
+    const [expanded, setExpanded] = React.useState(false);
+    const Card = kind === "generic" ? GenericCard : CommandCard;
+    return <Card event={call} expanded={expanded} onToggle={() => setExpanded(value => !value)} />;
+  }
+  const rendered = await render(<MenuOnlyCard />);
+  try {
+    const toggle = rendered.host.querySelector<HTMLButtonElement>('button[aria-expanded="false"]');
+    if (!toggle || toggle.disabled) throw new Error(`${kind} must open its menu even without display output`);
+    await act(async () => toggle.click());
+    const details = [...rendered.host.querySelectorAll("button")].find(button => button.textContent === "Details");
+    if (!details) throw new Error(`${kind} technical details are unreachable`);
+    await act(async () => details.click());
+    const raw = rendered.host.querySelector('[data-testid="message-raw-content"]')?.textContent;
+    if (!raw?.includes(kind === "generic" ? "input-only" : "echo opaque-command")) throw new Error(`${kind} lost its source payload`);
+    if (kind === "command" && ![...rendered.host.querySelectorAll("button")].some(button => button.textContent === "Copy command")) throw new Error("outputless command lost its Copy action");
+  } finally { await act(async () => rendered.root.unmount()); rendered.host.remove(); }
+}
 
 
 const { host: communicationHost } = await render(
