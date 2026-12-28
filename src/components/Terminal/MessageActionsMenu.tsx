@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type KeyboardEvent, type ReactNode } from "react";
 import { Trash2, Check, Copy, Hash, ListChecks, MessageSquarePlus, GitBranch, RotateCcw, ArrowBigUp, MousePointer2 } from "lucide-react";
 import { messageClipboard, messageMarkdownClipboard, sourceDiffersFromVisible, type ClipMessage } from "@codeterm/chat-core";
-import { mergeMessageMenu, messageMenuGroup, writeClipboardFlavours, type ChatCardMenuItem } from "@codeterm/chat-ui";
+import { mergeMessageMenu, messageMenuGroup, MessageMarkerGlyph, MessageMarkerReason, writeClipboardFlavours, type MessageMarkerState, type ChatCardMenuItem } from "@codeterm/chat-ui";
 import { createPortal } from "react-dom";
 import { AnchoredPopover } from "../shared/AnchoredPopover";
 import { useMessageHoverBridge, useMessageHoverIntent } from "./useMessageHoverBridge";
@@ -65,16 +65,14 @@ function MenuItem({ label, icon, hint, done, onSelect }: {
 }
 
 /** The quiet gutter dot of one message and the small menu it opens on hover, focus, click or Enter. */
-export function MessageActionsDot({ metadata, clip, touch = false, whole = false, hasParts = false, onScopeChange, side, open, onOpenChange, actions, cardItems, hint, onHintEnd }: {
-  /** The items of the card that speaks for this row, merged into the message's own. */
-  cardItems?: () => readonly ChatCardMenuItem[];
+export function MessageActionsDot({ metadata, marker, extraItems = [], clip, touch = false, whole = false, hasParts = false, onScopeChange, side, open, onOpenChange, actions }: {
+  marker?: MessageMarkerState;
+  extraItems?: readonly ChatCardMenuItem[];
   metadata?: { time: string; date: string; shortDate: string; dateTime: string; sender?: string; deliveryState?: string };
   touch?: boolean;
   whole?: boolean;
   hasParts?: boolean;
   onScopeChange?: (whole: boolean) => void;
-  hint?: boolean;
-  onHintEnd?: () => void;
   clip: ClipMessage;
   side: DotSide;
   open: boolean;
@@ -139,7 +137,7 @@ export function MessageActionsDot({ metadata, clip, touch = false, whole = false
   });
 
   const own = messageMenuItems(clip, actions, { touch });
-  const entries = mergeMessageMenu(own, open ? cardItems?.() ?? [] : []);
+  const entries = mergeMessageMenu(own, extraItems);
   // Copying keeps the menu open to say so; anything else closes it first, and a card's action (Open full screen)
   // starts from the refocused dot so focus has somewhere to come back to.
   const choose = (item: ChatCardMenuItem) => {
@@ -184,6 +182,7 @@ export function MessageActionsDot({ metadata, clip, touch = false, whole = false
 
   const menu = (
           <div ref={menuRef} role="menu" aria-label="Message actions" className="ct-menu ct-menu--opaque ct-msg-menu" onKeyDown={onMenuKey}>
+            <MessageMarkerReason marker={marker} />
             {metadata && <div role="note" aria-label={[metadata.time, metadata.date].join(" · ")} className="border-b px-3 py-2 text-xs" style={{ borderColor: "var(--ct-border)", color: "var(--ct-muted-fg)" }}>
               <time dateTime={metadata.dateTime} title={metadata.date} className="block truncate">{metadata.time} · {metadata.shortDate}</time>
               {(metadata.sender || metadata.deliveryState) && <div className="truncate">{[metadata.sender, metadata.deliveryState].filter(Boolean).join(" · ")}</div>}
@@ -212,7 +211,7 @@ export function MessageActionsDot({ metadata, clip, touch = false, whole = false
       className="ct-msg-dot"
       data-side={side}
       data-open={open || undefined}
-      data-hint={hint || undefined}
+      data-state={marker?.state}
       onPointerEnter={(event) => { if (event.pointerType === "mouse" && !open) hoverIntent.start(); }}
       onPointerLeave={(event) => { hoverIntent.cancel(); onHoverLeave(event); }}
       onBlur={(event) => {
@@ -224,20 +223,19 @@ export function MessageActionsDot({ metadata, clip, touch = false, whole = false
         ref={buttonRef}
         type="button"
         className="ct-msg-dot__button"
-        aria-label="Message actions"
+        aria-label={[t("Message actions"), marker?.label].filter(Boolean).join(" · ")}
         aria-haspopup="menu"
         aria-expanded={open}
         onFocus={() => show("focus")}
         onClick={() => (open && openedBy.current === "click" ? hide() : show("click"))}
         onKeyDown={onDotKey}
       >
-        <span aria-hidden="true" className="ct-msg-dot__more" onAnimationEnd={onHintEnd}><i /><i /><i /></span>
-        {hoverIntent.pending && !open && <svg aria-hidden="true" className="ct-msg-dot__progress" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8" pathLength="1" /></svg>}
+        <MessageMarkerGlyph marker={marker} />
       </button>
       {touch
         ? open && createPortal(<div className="ct-menu-sheet ct-msg-sheet-wrap" onMouseDown={(event) => event.stopPropagation()}>{menu}</div>, document.body)
         : (
-          <AnchoredPopover open={open} anchor={buttonRef} gap={0} placement={side === "end" ? "bottom-end" : "bottom-start"}>
+          <AnchoredPopover open={open} anchor={buttonRef} gap={0} margin={12} placement={side === "end" ? "bottom-end" : "bottom-start"}>
             <div className="ct-msg-menu-wrap" onMouseDown={(event) => event.stopPropagation()}>{menu}</div>
           </AnchoredPopover>
         )}

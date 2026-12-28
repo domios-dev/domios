@@ -1,3 +1,4 @@
+import { MessageMarkerReason } from "../MessageMarker";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { act, useState, type ReactElement } from "react";
@@ -242,7 +243,7 @@ describe("file diff cards", () => {
         <ToolCallBubble event={snapshotEvent} expanded={expanded} onToggle={setExpanded} /></>;
     }
     const host = await mount(<ChatBlockHostProvider value={{
-      renderMenu: ({ items }) => <>{items.map((item) => <button key={item.label} onClick={item.onSelect}>{item.label}</button>)}</>,
+      renderMenu: ({ items, marker }) => <><MessageMarkerReason marker={marker} />{items.map((item) => <button key={item.label} onClick={item.onSelect}>{item.label}</button>)}</>,
     }}><Cards /></ChatBlockHostProvider>);
     const run = host.querySelector('[aria-label="File changes, +42 −0"]');
     const folded = host.querySelector('[aria-label="Changed 1 file, +1 −0"]');
@@ -352,7 +353,7 @@ describe("file diff cards", () => {
     const host = await mount(<FileDiffCards event={{
       ...diffEvent([{ path, kind: "add", additions: 1, deletions: 0, hunks: [] }]), status: "success", durationMs: 0,
     }} />);
-    expect(all(host, "file-diff-header")[0].textContent).toBe("Created domios-open131-1d8cadc0/cards-created.txt +1");
+    expect(all(host, "file-diff-header")[0].textContent).toBe("domios-open131-1d8cadc0/cards-created.txt");
     expect(all(host, "file-diff-status")[0].getAttribute("aria-label")).toBe("success");
     expect(all(host, "toolcard-duration")).toHaveLength(0);
     await act(async () => all(host, "file-diff-toggle")[0].click());
@@ -378,7 +379,7 @@ describe("file diff cards", () => {
     const opened: Array<[string, string]> = [];
     const host = await mount(<ChatBlockHostProvider value={{
       openFileChange: (path, view) => { opened.push([path, view]); },
-      renderMenu: ({ items }) => <>{items.map((item) => <button key={item.label} onClick={item.onSelect}>{item.label}</button>)}</>,
+      renderMenu: ({ items, marker }) => <><MessageMarkerReason marker={marker} />{items.map((item) => <button key={item.label} onClick={item.onSelect}>{item.label}</button>)}</>,
     }}><ToolCallBubble event={editEvent} expanded onToggle={() => undefined} /></ChatBlockHostProvider>);
     expect(all(host, "file-diff-card")).toHaveLength(diffs.length);
     expect(all(host, "file-diff-header")).toHaveLength(diffs.length);
@@ -559,7 +560,7 @@ describe("file diff cards", () => {
       hunks: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ["-oldB", "+newB"] }],
     };
     const multiHost = await mount(<ChatBlockHostProvider value={{
-      renderMenu: ({ items }) => <>{items.map((item) => <button key={item.label} onClick={item.onSelect}>{item.label}</button>)}</>,
+      renderMenu: ({ items, marker }) => <><MessageMarkerReason marker={marker} />{items.map((item) => <button key={item.label} onClick={item.onSelect}>{item.label}</button>)}</>,
     }}><FileDiffCards event={{
       ...diffEvent([first, second]), status: "success", detail: notice, result: "Edited both files.",
     }} /></ChatBlockHostProvider>);

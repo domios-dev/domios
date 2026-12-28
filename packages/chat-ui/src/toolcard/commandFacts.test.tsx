@@ -1,3 +1,4 @@
+import { MessageMarkerReason } from "../MessageMarker";
 import React from "react";
 import { describe, expect, it } from "vitest";
 import { materializeToolEvent, reduceToolEvents } from "@codeterm/chat-core";
@@ -38,7 +39,7 @@ function reducedEvent(messages: NormalizedChatMessage[]) {
 
 async function renderMessages(messages: NormalizedChatMessage[], expanded = false) {
   const event = reducedEvent(messages);
-  return render(<ChatBlockHostProvider value={{ renderMenu: ({ items }) => <>{items.map(item => <button key={item.label} onClick={item.onSelect}>{item.label}</button>)}</> }}><ToolCallBubble event={event} expanded={expanded} onToggle={() => {}} /></ChatBlockHostProvider>);
+  return render(<ChatBlockHostProvider value={{ renderMenu: ({ items, marker }) => <><MessageMarkerReason marker={marker} />{items.map(item => <button key={item.label} onClick={item.onSelect}>{item.label}</button>)}</> }}><ToolCallBubble event={event} expanded={expanded} onToggle={() => {}} /></ChatBlockHostProvider>);
 }
 
 const cases: Array<[string, () => Promise<void>]> = [
@@ -48,7 +49,7 @@ const cases: Array<[string, () => Promise<void>]> = [
       result("timed-failure-result", { toolDurationMs: 2800, toolError: true }),
     ], true);
     expect(host.querySelector('[role="timer"]')?.textContent).toBe("failed");
-    expect(host.querySelectorAll('[data-testid="toolcard-duration"]')).toHaveLength(1);
+    expect(host.querySelectorAll('[role="region"] [data-testid="toolcard-duration"]')).toHaveLength(1);
     expect(host.querySelector('[data-testid="toolcard-duration"]')?.textContent).toBe("2.8s");
   }],
   ["Claude Bash outcome facts stay exact on the command row", async () => {
