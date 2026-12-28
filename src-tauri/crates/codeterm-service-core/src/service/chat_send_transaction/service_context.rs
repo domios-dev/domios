@@ -534,7 +534,7 @@ impl crate::service::ServiceContext {
                 .status(&record.send_id)
                 .unwrap_or(status)
         };
-        self.provider_limit_joined(tab_id)?;
+        self.provider_limit_joined(&record.authority.tab_id)?;
         status = self
             .chat_send_ledger
             .status(&record.send_id)

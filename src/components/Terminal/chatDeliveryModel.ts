@@ -195,7 +195,7 @@ export const SENDING_AFTER_STOP = "sending_after_stop";
 /** Non-person envelope parked on Stop until the person sends a message or restarts. */
 export const STOPPED_BY_PERSON = "stopped_by_person";
 
-export type HostSendLedger = ReadonlyMap<string, Pick<ChatSendStatus, "state">>;
+export type HostSendLedger = ReadonlyMap<string, Pick<ChatSendStatus, "state" | "pending_reason">>;
 
 /** The host still owes this send a write. A stored hold its current ledger does not list proves nothing is waiting. */
 export function waitsOnHost(send: DeliverySend, ledger?: HostSendLedger): boolean {

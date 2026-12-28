@@ -67,8 +67,8 @@ export function reconcileCompactionRows(history: CompactionHistory, messages: re
   for (let index = anchors.length - 1; index >= 0; index--) {
     const anchor = anchors[index];
     if (anchor === undefined) continue;
-    while (laterAnchors.length && laterAnchors.at(-1)! <= anchor) laterAnchors.pop();
-    nextAnchors[index] = laterAnchors.at(-1) ?? Infinity;
+    while (laterAnchors.length && laterAnchors[laterAnchors.length - 1] <= anchor) laterAnchors.pop();
+    nextAnchors[index] = laterAnchors.length ? laterAnchors[laterAnchors.length - 1] : Infinity;
     laterAnchors.push(anchor);
   }
   const boundaries = messages.flatMap((message, index) => message.timelineMarker?.kind === "context_compaction" ? [{ message, index }] : []);
@@ -96,7 +96,8 @@ export function reconcileCompactionRows(history: CompactionHistory, messages: re
 
 export function projectCompactionRows(messages: readonly NormalizedChatMessage[], history: CompactionHistory): NormalizedChatMessage[] {
   if (history.rows.length === 0) return messages as NormalizedChatMessage[];
-  history = reconcileCompactionRows(history, messages, history.rows.at(-1)?.endedAt ?? history.rows.at(-1)?.startedAt ?? 0);
+  const last = history.rows[history.rows.length - 1];
+  history = reconcileCompactionRows(history, messages, last.endedAt ?? last.startedAt ?? 0);
   const result = [...messages];
   const priorProviders = new Set<string>();
   for (const row of history.rows) {

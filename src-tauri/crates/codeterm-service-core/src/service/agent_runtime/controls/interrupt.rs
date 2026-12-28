@@ -557,7 +557,6 @@ fn interrupt_pressed_with_origin(
                 stopped_turns,
                 before_first_sends,
             );
-            let store = &svc.pending_delivery_payloads.user_sends;
             session
                 .state
                 .lock()

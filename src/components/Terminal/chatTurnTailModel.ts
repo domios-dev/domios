@@ -491,7 +491,7 @@ export function projectChatTurnTail(input: ChatTurnTailInput): ChatTurnTailCandi
   if (activity.kind !== "working") return null;
 
   // 1. Compacting context
-  if (activity.phase === "compacting" && (!runtimeState || !Object.hasOwn(runtimeState, "compaction"))) {
+  if (activity.phase === "compacting" && (!runtimeState || !("compaction" in runtimeState))) {
     const text = t("Compacting the conversation…");
     return { kind: "compacting", turnKey, text, fullText: text, shimmer: true, tone: "muted", startedAtMs: null, revealMessageId: null };
   }
