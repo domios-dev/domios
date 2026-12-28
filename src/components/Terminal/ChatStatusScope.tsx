@@ -6,10 +6,12 @@ interface StatusMeta {
   label?: string;
   queued?: number;
   limit?: boolean;
+  signIn?: boolean;
 }
 
 interface StatusScope {
   content: HTMLDivElement | null;
+  signInContent: HTMLDivElement | null;
   hosted: boolean;
   setHosted: (hosted: boolean) => void;
   publish: (id: string, meta: StatusMeta | null) => void;
@@ -20,6 +22,7 @@ const ChatStatusContext = createContext<StatusScope | null>(null);
 
 function useChatStatusState(): StatusScope {
   const [content] = useState(() => typeof document === "undefined" ? null : document.createElement("div"));
+  const [signInContent] = useState(() => typeof document === "undefined" ? null : document.createElement("div"));
   const [hosted, setHosted] = useState(false);
   const [entries, setEntries] = useState<ReadonlyMap<string, StatusMeta>>(new Map());
   const publish = useCallback((id: string, meta: StatusMeta | null) => {
@@ -30,7 +33,7 @@ function useChatStatusState(): StatusScope {
       return next;
     });
   }, []);
-  return useMemo(() => ({ content, hosted, setHosted, publish, entries }), [content, hosted, publish, entries]);
+  return useMemo(() => ({ content, signInContent, hosted, setHosted, publish, entries }), [content, signInContent, hosted, publish, entries]);
 }
 
 export function ChatStatusScope({ children }: { children: ReactNode }) {
@@ -46,15 +49,15 @@ export function useChatStatusHosted(): boolean {
   return useChatStatusScope()?.hosted ?? false;
 }
 
-function useChatStatusContent({ attention, label, queued, limit }: StatusMeta) {
+function useChatStatusContent({ attention, label, queued, limit, signIn }: StatusMeta) {
   const scope = useChatStatusScope();
   const id = useId();
   const publish = scope?.publish;
   useLayoutEffect(() => {
-    publish?.(id, { attention, label, queued, limit });
+    publish?.(id, { attention, label, queued, limit, signIn });
     return () => publish?.(id, null);
-  }, [publish, id, attention, label, queued, limit]);
-  return scope?.hosted ? scope.content : null;
+  }, [publish, id, attention, label, queued, limit, signIn]);
+  return scope?.hosted ? signIn ? scope.signInContent : scope.content : null;
 }
 
 export function ChatStatusContent({ children, ...meta }: StatusMeta & { children: ReactNode }) {
