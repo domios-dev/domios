@@ -101,7 +101,7 @@ export function EditRunCard({ event, expanded, onToggle }: { event: ToolEvent; e
       data-testid="chat-edit-run"
       data-tool-status={event.status}
       data-expanded={expanded}
-      aria-label={`${title}, +${additions} −${deletions}`}
+      aria-label={additions || deletions ? `${title}, +${additions} −${deletions}` : title}
       className="ct-card ct-command-inline mx-auto mb-1.5 w-full max-w-4xl min-w-0 overflow-hidden rounded-md"
     >
       <div className="ct-command-inline__head flex w-full min-w-0 items-center gap-2 text-xs">
@@ -116,7 +116,7 @@ export function EditRunCard({ event, expanded, onToggle }: { event: ToolEvent; e
         >
           <Glyph aria-hidden size={16} className="shrink-0" style={{ color: visual.color }} />
           <span data-testid="chat-edit-run-title" className="min-w-0 truncate text-[12.5px]" style={{ color: "var(--ct-fg)" }}>{title}</span>
-          {event.status !== "pending" && <Counts additions={additions} deletions={deletions} />}
+          {event.status !== "pending" && (additions > 0 || deletions > 0) && <Counts additions={additions} deletions={deletions} />}
           <span className="flex-1" />
         </button>
         <span className="ct-tool-status-slot">
@@ -146,8 +146,8 @@ export function EditRunCard({ event, expanded, onToggle }: { event: ToolEvent; e
                 className={`${LINE_CLASS} gap-2`}
               >
                 <FileGlyph aria-hidden size={14} className="shrink-0" style={{ color: visual.color }} />
-                <span title={path || undefined} className="min-w-0 truncate"><span style={{ color: QUIET }}>{verb} </span>{path ? <FilePathLabel path={file.path} /> : t("files")}{file.movePath && <> → <FilePathLabel path={file.movePath} /></>}</span>
-                {!running && file.detailsAvailable && <Counts additions={file.additions} deletions={file.deletions} kind={file.kind} />}
+                <span title={path || undefined} className="min-w-0 truncate">{path ? <><span style={{ color: QUIET }}>{verb} </span><FilePathLabel path={file.path} /></> : running ? t("Editing files") : file.kind === "add" ? t("Created files") : file.kind === "delete" ? t("Deleted files") : t("Edited files")}{file.movePath && <> → <FilePathLabel path={file.movePath} /></>}</span>
+                {!running && file.detailsAvailable && (file.additions > 0 || file.deletions > 0) && <Counts additions={file.additions} deletions={file.deletions} kind={file.kind} />}
                 {running && <ToolCallProgress message={file.message} />}
                 <span role="status" aria-label={statusName(file.status)} className={file.status === "success" ? "sr-only" : "flex size-4 shrink-0 items-center justify-center"}><StatusGlyph status={file.status} /></span>
                 <ChevronRight aria-hidden size={14} data-testid="edit-run-chevron" className={`shrink-0 transition-transform ${open ? "rotate-90" : ""}`} style={{ color: QUIET }} />

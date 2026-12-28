@@ -13,7 +13,7 @@ function formatHistoryTime(at: number): string {
   if (!historyTimeFormat || historyTimeLocale !== locale) {
     historyTimeLocale = locale;
     historyTimeFormat = new Intl.DateTimeFormat(locale, {
-      month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit",
+      month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
     });
   }
   return historyTimeFormat.format(at);
@@ -21,7 +21,7 @@ function formatHistoryTime(at: number): string {
 
 function RunTime({ label, at }: { label: string; at: number }) {
   const iso = new Date(at).toISOString();
-  return <time className="block" dateTime={iso} title={iso}>{label} {formatHistoryTime(at)}</time>;
+  return <time className="block" dateTime={iso} title={formatTime(at)}>{label} {formatHistoryTime(at)}</time>;
 }
 
 export function CronRunHistory({ runs, allowed, reason, onOpen, runLabel }: { runs: readonly CronRunInfo[]; allowed: boolean; reason?: string; onOpen: (run: CronRunInfo) => void; runLabel?: string }) {
