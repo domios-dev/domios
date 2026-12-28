@@ -20,6 +20,7 @@ mod cli;
 mod credential_recovery;
 mod declared;
 mod identity;
+mod publication;
 mod relay;
 pub(crate) use account_context::OpenedContext;
 pub(crate) use account_context::{close as close_account_context, open as open_account_context};
@@ -54,6 +55,15 @@ pub(in crate::service::agent_runtime) fn publish_account_views(svc: &ServiceCont
 }
 pub(super) fn resume_account_waiters(svc: &ServiceContext, session: &Session) {
     account_pending::resume_waiting(svc, session);
+}
+pub(in crate::service::agent_runtime) fn public_login_state(state: &mut Value) {
+    publication::redact(state);
+}
+pub(in crate::service::agent_runtime) fn merge_public_login(
+    target: &crate::multiplexer::types::Tab,
+    state: &mut Value,
+) {
+    publication::merge_latest(target, state);
 }
 #[path = "login/terminal.rs"]
 mod terminal;

@@ -17,9 +17,7 @@ pub(in crate::service::agent_runtime) fn begin_declared_login(
         login_id: None,
         url: None,
         user_code: None,
-        instructions: Some(
-            "Finish signing in in the agent's sign-in window, then return here.".into(),
-        ),
+        instructions: None,
         code_input: None,
         expires_at_ms: Some(now_ms() + 15 * 60 * 1000),
         error: None,
@@ -160,8 +158,7 @@ fn payload(svc: &ServiceContext, tab: &str, session: &Session) -> Option<Value> 
     {
         return None;
     }
-    let owner_tab = session.context.lock().tab_id.clone();
-    let binding = session_login_binding(svc, &owner_tab, session);
+    let binding = view_binding(svc, tab, session)?;
     let auth = session.auth.lock().clone();
     let state = session.login.lock();
     let (login, submission) = (
@@ -185,6 +182,32 @@ fn payload(svc: &ServiceContext, tab: &str, session: &Session) -> Option<Value> 
         &mut value,
     );
     Some(value)
+}
+
+fn view_binding(svc: &ServiceContext, tab: &str, session: &Session) -> Option<LoginBinding> {
+    let epoch = session.context.lock().epoch;
+    let (account, nonce, thread) = {
+        let mux = svc.mux.read();
+        let target = mux.get_tab(tab)?;
+        (
+            target
+                .restorable_launch
+                .account_id
+                .clone()
+                .unwrap_or_else(|| "default".into()),
+            target.session_binding_nonce.clone(),
+            target.agent_session_id.clone(),
+        )
+    };
+    Some(build_login_binding(
+        svc,
+        tab,
+        &session.provider,
+        Some(&account),
+        thread.as_deref(),
+        nonce.as_deref().unwrap_or_default(),
+        epoch,
+    ))
 }
 
 fn project_login(login: Option<&RuntimeLoginState>) -> Option<RuntimeLoginState> {
@@ -212,9 +235,6 @@ pub(super) fn project(svc: &ServiceContext, tab: &str, state: &mut Value) {
         && !value["auth"].is_null()
     {
         state["auth"] = value["auth"].clone();
-    }
-    if value["login"]["status"] == "pending" {
-        state["state"] = json!("loginPending");
     }
 }
 
@@ -295,13 +315,16 @@ pub(in crate::service::agent_runtime) fn publish_views(svc: &ServiceContext, own
     let Some(session) = engine::for_tab(owner) else {
         return;
     };
-    let signature = {
+    let mut signature = {
         let state = session.login.lock();
         if state.login.is_none() {
             return;
         }
-        json!({"login":super::project(state.login.as_ref(), now_ms()),"codeSubmission":state.code_submission,"auth":session.auth.lock().clone()})
+        json!({"login":super::project(state.login.as_ref(), now_ms()),"codeSubmission":state.code_submission})
     };
+    #[cfg(any(test, feature = "test-support"))]
+    engine::expected_launch_commit(svc, "login_view_after_login");
+    signature["auth"] = json!(session.auth.lock().clone());
     {
         let mut sources = accounts(svc).sources.lock();
         if let Some(current) = sources.get(&key).and_then(Source::upgrade) {
@@ -344,22 +367,7 @@ pub(in crate::service::agent_runtime) fn publish_views(svc: &ServiceContext, own
         let Some(reply) = show(svc, &tab) else {
             continue;
         };
-        let state = reply["state"].clone();
-        let nonce = {
-            let mut mux = svc.mux.write();
-            let Some(target) = mux.get_tab_mut(&tab) else {
-                continue;
-            };
-            if target.agent_runtime_state.as_ref() == Some(&state) {
-                continue;
-            }
-            target.agent_runtime_state = Some(state.clone());
-            target.session_binding_nonce.clone()
-        };
-        svc.notify_event(
-            "agent-runtime-state",
-            json!({"tab_id":tab,"session_binding_nonce":nonce,"state":state}),
-        );
+        super::publication::publish(svc, &tab, &reply["state"]);
     }
 }
 
@@ -378,7 +386,7 @@ fn same_method(session: &Session, request: &LoginRequest) -> bool {
     })
 }
 
-async fn retire(svc: &ServiceContext, session: &Arc<Session>) -> Result<(), String> {
+fn prepare_retirement(svc: &ServiceContext, session: &Arc<Session>) -> Result<String, String> {
     if !current_runtime(svc, session) {
         return Err("This sign-in has ended. Start again.".into());
     }
@@ -398,8 +406,8 @@ async fn retire(svc: &ServiceContext, session: &Arc<Session>) -> Result<(), Stri
         let target = mux
             .get_tab(&tab)
             .ok_or("This sign-in has ended. Start again.")?;
-        let context = session.context.lock();
-        let account = session.account.lock();
+        let context = session.context.lock().clone();
+        let account = session.account.lock().clone();
         let auth = session.auth.lock();
         if target.agent_type.as_deref() != Some(session.provider.as_str())
             || target
@@ -425,6 +433,7 @@ async fn retire(svc: &ServiceContext, session: &Arc<Session>) -> Result<(), Stri
             );
         }
         session.gate.close();
+        drop(auth);
         let mut state = session.login.lock();
         if let Some(login) = state.login.as_mut() {
             login.status = RuntimeLoginStatus::Canceled;
@@ -434,12 +443,19 @@ async fn retire(svc: &ServiceContext, session: &Arc<Session>) -> Result<(), Stri
             login.code_input = None;
         }
         state.declared = None;
-        if let Some(process) = session.process.lock().clone() {
+        drop(state);
+        let process = session.process.lock().clone();
+        if let Some(process) = process {
             process.stop();
         }
     }
     drop(permit);
     forget(session);
+    Ok(tab)
+}
+
+async fn retire(svc: &ServiceContext, session: &Arc<Session>) -> Result<(), String> {
+    let tab = prepare_retirement(svc, session)?;
     engine::publish(svc, &tab, session);
     tokio::time::timeout(
         Duration::from_secs(2),
@@ -485,19 +501,7 @@ pub(super) fn tab_closed(svc: &ServiceContext, closed: &str) {
             let Some(reply) = show(svc, &tab) else {
                 continue;
             };
-            let state = reply["state"].clone();
-            let nonce = {
-                let mut mux = svc.mux.write();
-                let Some(target) = mux.get_tab_mut(&tab) else {
-                    continue;
-                };
-                target.agent_runtime_state = Some(state.clone());
-                target.session_binding_nonce.clone()
-            };
-            svc.notify_event(
-                "agent-runtime-state",
-                json!({"tab_id":tab,"session_binding_nonce":nonce,"state":state}),
-            );
+            super::publication::publish(svc, &tab, &reply["state"]);
         }
     }
 }
@@ -598,12 +602,9 @@ async fn operate(
                 return Err("This sign-in has ended. Start again.".into());
             }
             if let Some(binding) = request.binding.as_ref() {
-                let owner_tab = owner.context.lock().tab_id.clone();
-                validate_binding_fields(
-                    &session_login_binding(svc, &owner_tab, owner),
-                    binding,
-                    request.code.is_some(),
-                )?;
+                let expected =
+                    view_binding(svc, tab, owner).ok_or("This sign-in has ended. Start again.")?;
+                validate_binding_fields(&expected, binding, request.code.is_some())?;
             }
         }
         if replacing
@@ -631,7 +632,18 @@ async fn operate(
             && matches!(request.action.as_deref(), Some("code" | "notify"))
         {
             let owner_tab = owner.context.lock().tab_id.clone();
-            return Box::pin(operate_native_local(svc, &owner_tab, request)).await;
+            request.binding = Some(session_login_binding(svc, &owner_tab, owner));
+            let result = Box::pin(operate_native_local(svc, &owner_tab, request)).await?;
+            if owner_tab == tab {
+                return Ok(result);
+            }
+            let mut view = show(svc, tab).ok_or("This sign-in has ended. Start again.")?;
+            for field in ["outcome", "reason"] {
+                if let Some(value) = result.get(field) {
+                    view[field] = value.clone();
+                }
+            }
+            return Ok(view);
         }
     } else if request.code.is_some() || cancel {
         return Err("This sign-in has ended. Start again.".into());

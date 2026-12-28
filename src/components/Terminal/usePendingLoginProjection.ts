@@ -4,17 +4,19 @@ import { parseCompositeTabId } from "../../lib/remoteTabTransport";
 import { mergeRemoteRuntimeLoginReply } from "../../lib/cloudBootstrap/model";
 import type { AgentRuntimeState } from "../../lib/agentRuntimeState";
 import type { RuntimeLoginReply } from "./useRuntimeLogin";
-import { loginIdentityKey, newerLoginState } from "./runtimeLoginIdentity";
+import { loginIdentityKey, newerLoginState, publicLoginView } from "./runtimeLoginIdentity";
 
 export function usePendingLoginProjection(tabId: string, incoming: AgentRuntimeState, isActive: boolean, onReply?: (reply: RuntimeLoginReply) => void) {
   const [, render] = useState(0);
-  const [checked, setChecked] = useState(incoming.state !== "loginPending" || Boolean(incoming.login));
-  const state = useRef(incoming);
+  const state = useRef(publicLoginView(incoming));
+  const privateIdentity = useRef<string | null>(null);
+  const activation = useRef({tabId, active:false});
+  const incomingIdentity = loginIdentityKey(incoming);
   const instances = useRef(new Set(incoming.loginIdentity ? [incoming.loginIdentity.instance] : []));
   const latest = useRef(onReply);
   latest.current = onReply;
-  if (newerLoginState(incoming, state.current, instances.current, false)) {
-    state.current = incoming;
+  if ((incoming.loginIdentity || privateIdentity.current === null) && newerLoginState(incoming, state.current, instances.current, false)) {
+    state.current = publicLoginView(incoming);
     if (incoming.loginIdentity) instances.current.add(incoming.loginIdentity.instance);
   }
   const receive = useCallback((reply: RuntimeLoginReply) => {
@@ -23,17 +25,19 @@ export function usePendingLoginProjection(tabId: string, incoming: AgentRuntimeS
     if (!newerLoginState(candidate, state.current, instances.current)) return false;
     state.current = candidate;
     if (candidate.loginIdentity) instances.current.add(candidate.loginIdentity.instance);
-    setChecked(true);
+    privateIdentity.current = loginIdentityKey(candidate);
     render(value => value + 1);
     latest.current?.(reply);
     return true;
   }, []);
   useEffect(() => {
+    const activated = activation.current.tabId !== tabId || !activation.current.active;
+    activation.current = {tabId, active:isActive};
     if (!isActive) return;
     let active = true;
     let pending = false;
     let transition = 0;
-    let lastRead = -1;
+    let lastRead = activated || privateIdentity.current !== incomingIdentity ? -1 : 0;
     const controller = new AbortController();
     const refresh = async () => {
       if (!active || pending || transition === lastRead || document.visibilityState === "hidden") return;
@@ -67,6 +71,6 @@ export function usePendingLoginProjection(tabId: string, incoming: AgentRuntimeS
       window.removeEventListener("pagehide", away); window.removeEventListener("blur", away);
       window.removeEventListener("pageshow", returning); window.removeEventListener("focus", returning);
     };
-  }, [tabId, isActive, receive]);
-  return {state: state.current, checked, receive, currentIdentity: () => loginIdentityKey(state.current)};
+  }, [tabId, isActive, incomingIdentity, receive]);
+  return {state: state.current, checked: privateIdentity.current === loginIdentityKey(state.current), receive, currentIdentity: () => loginIdentityKey(state.current)};
 }

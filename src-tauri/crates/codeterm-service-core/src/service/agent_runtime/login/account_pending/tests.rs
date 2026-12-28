@@ -26,7 +26,8 @@ fn runtime_device_challenge_is_account_wide_and_completed_or_replaced_state_wins
     let a = show(&fixture.service, &other).unwrap();
     assert_eq!(a["login"]["loginId"], "A");
     assert_eq!(a["login"]["userCode"], "opaque-device-code");
-    assert_eq!(a["loginBinding"]["tabId"], tab);
+    assert_eq!(a["loginBinding"]["tabId"], other);
+    assert_eq!(a["loginBinding"]["nonce"], format!("nonce-{other}"));
     assert!(a["login"]["codeInput"].is_null());
     session.login.lock().login.as_mut().unwrap().status = RuntimeLoginStatus::Completed;
     let completed = show(&fixture.service, &other).unwrap();
@@ -188,4 +189,42 @@ fn shared_account_claim_replacement_does_not_wait_for_the_old_attempt_or_release
         "default",
         &current
     ));
+}
+
+#[test]
+fn publishing_a_login_view_drops_its_login_guard_before_retirement_takes_auth() {
+    let (fixture, tab, _peer, _cleanup) = engine::test_support::runtime_fixture();
+    let session = engine::for_tab(&tab).unwrap();
+    pending(&session, "retiring");
+    let (entered, boundary) = std::sync::mpsc::sync_channel(0);
+    let (release, released) = std::sync::mpsc::sync_channel(0);
+    assert!(fixture
+        .service
+        .set_ext(engine::ExpectedLaunchCommit {
+            stage: "login_view_after_login",
+            callback: Mutex::new(Some(Box::new(move |_| {
+                entered.send(()).unwrap();
+                released.recv_timeout(Duration::from_secs(2)).unwrap();
+            }))),
+        })
+        .is_ok());
+    std::thread::scope(|scope| {
+        let publishing = scope.spawn(|| publish_views(&fixture.service, &tab));
+        boundary.recv_timeout(Duration::from_secs(2)).unwrap();
+        let (finished, retirement) = std::sync::mpsc::sync_channel(0);
+        let svc = &fixture.service;
+        let retiring = &session;
+        scope.spawn(move || {
+            finished.send(prepare_retirement(svc, retiring)).unwrap();
+        });
+        let result = retirement.recv_timeout(Duration::from_secs(2));
+        release.send(()).unwrap();
+        assert_eq!(result.unwrap().unwrap(), tab);
+        publishing.join().unwrap();
+    });
+    assert!(session.gate.is_closed());
+    assert_eq!(
+        session.login.lock().login.as_ref().unwrap().status,
+        RuntimeLoginStatus::Canceled
+    );
 }
