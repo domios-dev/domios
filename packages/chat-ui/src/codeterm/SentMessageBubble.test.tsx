@@ -6,6 +6,8 @@ import { createRoot } from "react-dom/client";
 import { recognize } from "./recognize";
 import { SentMessageBubble } from "./SentMessageBubble";
 import { CodetermCard } from "./CodetermCard";
+import { ChatBlockHostProvider } from "../blocks/ChatBlockHost";
+import { MessageMarkerReason } from "../MessageMarker";
 import { MessageBubble } from "../MessageBubble";
 import type { ToolEvent } from "@codeterm/chat-core";
 import { CodetermActionCard } from "../toolcard/CodetermActionCard";
@@ -36,7 +38,7 @@ async function render(node: React.ReactElement, open = true): Promise<HTMLElemen
   document.body.appendChild(host);
   const root = createRoot(host);
   await act(async () => {
-    root.render(node);
+    root.render(<ChatBlockHostProvider value={{ renderMenu: ({ marker }) => <MessageMarkerReason marker={marker} /> }}>{node}</ChatBlockHostProvider>);
   });
   const toggle = host.querySelector<HTMLElement>('summary[aria-expanded="false"]');
   if (toggle && open) await act(async () => toggle.click());
@@ -70,7 +72,7 @@ await (async () => {
 await (async () => {
   const host = await render(<SentMessageBubble inv={inv('codeterm send --tab recipient "Question?"')} activityStatus="error" result="Error: opaque refusal" />, false);
   const summary = host.querySelector('summary[aria-expanded="false"]');
-  assert(summary?.textContent?.includes("opaque refusal"), "failed send stays closed with its refusal visible");
+  assert(summary?.textContent?.includes("opaque refusal"), "closed failed send exposes its refusal through the marker menu");
   assert(host.querySelector('[data-testid="chat-sent-to-card"]')?.getAttribute("data-tool-status") === "error", "closed refusal keeps its error state");
   assert(!host.querySelector('[data-testid="chat-sent-message"]'), "failed send does not force its body open");
 })();

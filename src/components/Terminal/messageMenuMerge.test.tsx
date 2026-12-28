@@ -44,6 +44,7 @@ let host: HTMLDivElement;
 afterEach(async () => {
   await act(async () => root?.unmount());
   host?.remove();
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -62,7 +63,7 @@ async function mount(phone: boolean) {
   document.body.append(host);
   root = createRoot(host);
   await act(async () => root!.render(<ChatBlockHostProvider value={{ renderMenu: renderChatCardMenu, askAbout: () => {} }}>
-    <Harness><SearchCard event={event} expanded={false} onToggle={() => {}} /></Harness>
+    <Harness><SearchCard event={event} expanded={false} onToggle={() => {}} /><p data-testid="row-touch-body">Opaque body</p></Harness>
   </ChatBlockHostProvider>));
 }
 
@@ -71,23 +72,34 @@ const cardKebab = () => document.querySelector<HTMLButtonElement>('button[aria-l
 const dot = () => document.querySelector<HTMLButtonElement>('button[aria-label="Message actions"]');
 
 describe("one menu per tool row", () => {
-  it("desktop: the card draws no ⋮ and the side-dot menu carries the merged items", async () => {
+  it("desktop: the card marker is the only menu and carries the merged items", async () => {
     await mount(false);
-    expect(cardKebab()).toBeNull();
-    const row = host.querySelector<HTMLElement>('[data-testid="chat-message"]')!;
-    await act(async () => row.focus());
-    await act(async () => dot()!.click());
+    expect(dot()).toBeNull();
+    await act(async () => cardKebab()!.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, cancelable: true })));
     const items = labels();
     expect(items).toEqual(["Reply", "Open full screen", "Copy", "Ask about this", "Details", "Select"]);
     expect(new Set(items).size).toBe(items.length);
   });
 
-  it("touch: the card's ⋮ is the only menu and carries the same merged items", async () => {
+  it("touch: the card marker is the only menu and carries the same merged items", async () => {
     await mount(true);
     expect(dot()).toBeNull();
     await act(async () => cardKebab()!.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, cancelable: true })));
     const items = labels();
     expect(items).toEqual(["Reply", "Open full screen", "Copy", "Ask about this", "Details", "Select"]);
     expect(new Set(items).size).toBe(items.length);
+  });
+
+  it("a long press opens the card-owned menu without a suppressed compatibility click", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    await mount(true);
+    const body = host.querySelector<HTMLElement>('[data-testid="row-touch-body"]')!;
+    await act(async () => body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, pointerType: "touch", pointerId: 1, isPrimary: true, clientX: 20, clientY: 20 })));
+    await act(async () => vi.advanceTimersByTime(450));
+    expect(dot()).toBeNull();
+    expect(labels()).toEqual(["Reply", "Open full screen", "Copy", "Ask about this", "Details", "Select"]);
+    await act(async () => body.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, cancelable: true, pointerType: "touch", pointerId: 1, isPrimary: true })));
+    await act(async () => body.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 })));
+    expect(labels()).toEqual(["Reply", "Open full screen", "Copy", "Ask about this", "Details", "Select"]);
   });
 });

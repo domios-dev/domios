@@ -1,0 +1,12 @@
+.ct-message-marker { display: block; flex: none; color: var(--ct-yellow); }
+.ct-message-marker[data-state="failed"] { color: var(--ct-red); }
+.ct-message-marker[data-state="question"] { color: var(--ct-accent); }
+.ct-message-marker:not([data-state]) { color: var(--ct-muted-fg); }
+.ct-message-marker-reason { padding: 12px; font: 12px/18px var(--ct-font-ui); color: var(--ct-fg); white-space: normal; overflow-wrap: anywhere; }
+.ct-message-marker-button { width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center; flex: none; border-radius: 6px; }
+.ct-message-marker-button:focus-visible { outline: 1px solid var(--ct-accent); outline-offset: -1px; }
+.ct-message-marker-button:hover { background: color-mix(in srgb, var(--ct-fg) 6%, transparent); }
+.ct-fallback-menu { width: min(288px, calc(100vw - 24px)); max-height: min(320px, calc(100dvh - 24px)); overflow-y: auto; }
+.ct-message-marker-button:hover .ct-message-marker:not([data-state]), .ct-message-marker-button:focus-visible .ct-message-marker:not([data-state]) { background: radial-gradient(circle, var(--ct-muted-fg) 2px, transparent 2px) center / 12px 12px; }
+@media (max-width: 480px), (pointer: coarse) { .ct-message-marker-button { width: 44px; height: 44px; } }
+@container ct-chat (max-width: 480px) { .ct-message-marker-button { width: 44px; height: 44px; } }

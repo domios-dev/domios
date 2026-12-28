@@ -1,7 +1,8 @@
-import { useRef, useState } from "react";
+import { useContext, useRef, useState } from "react";
+import { MessageMarkerErrorContext } from "../MessageMarker";
+import { ChatCardMenu } from "../ChatCardMenu";
 import { msg, t } from "@codeterm/chat-core";
 import { Box, Check, Clapperboard, CodeXml, MessageCircle, MessageCircleQuestionMark } from "lucide-react";
-import { MotionSpinner } from "../motion/MotionSpinner";
 import { ChatBlockFrame, type ChatBlockStatus } from "./ChatBlockFrame";
 import { useChatBlockHost, useChatBlockMessageId, observeBlockInteraction } from "./ChatBlockHost";
 import { useLiveBinding } from "./liveBinding";
@@ -35,6 +36,7 @@ export function ChoiceBlock({ options, source, variant }: { options: string[]; s
   const state = useLiveBinding(bound?.binding, messageId ?? "", null);
   const [sending, setSending] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const reportError = useContext(MessageMarkerErrorContext);
   const claimed = useRef(false);
   const outcome = choiceOutcome(options, bound ? state : null, sending);
   const open = outcome.kind === "open";
@@ -43,14 +45,21 @@ export function ChoiceBlock({ options, source, variant }: { options: string[]; s
     if (!bound || !messageId || claimed.current || !open) return;
     claimed.current = true;
     setError(null);
+    reportError?.(null);
     setSending(label);
     try {
-      if (!(await bound.choose(messageId, label))) setError(t("This question was already answered."));
+      if (!(await bound.choose(messageId, label))) {
+        const reason = t("This question was already answered.");
+        setError(reason);
+        reportError?.(reason);
+      }
       else observeBlockInteraction(blockHost, "choice", "submit");
     } catch (failure) {
       claimed.current = false;
       setSending(null);
-      setError(t("Could not send “{label}”: {error}", { label, error: failure instanceof Error ? failure.message : String(failure) }));
+      const reason = t("Could not send “{label}”: {error}", { label, error: failure instanceof Error ? failure.message : String(failure) });
+      setError(reason);
+      reportError?.(reason);
     }
   };
 
@@ -58,7 +67,8 @@ export function ChoiceBlock({ options, source, variant }: { options: string[]; s
   if (variant === "first-run" && (options.length === 2 || options.length === 4)) {
     const tiles = options.length === 4;
     return (
-      <section data-chat-block="choice" aria-label="Choose a reply" className="ct-first-run-choice">
+      <section data-chat-block="choice" aria-label="Choose a reply" className="ct-first-run-choice" style={{ position: "relative", boxShadow: error || open ? `inset 0 0 0 1px color-mix(in srgb, var(${error ? "--ct-red" : "--ct-accent"}) 55%, transparent)` : undefined }}>
+        {!reportError && <span style={{ position: "absolute", right: 0, top: 0 }}><ChatCardMenu fallback label={t("Message actions")} marker={error ? { state: "failed", label: error } : open ? { state: "question", label: t("Needs your answer") } : undefined} items={[]} /></span>}
         <div role="group" aria-label="Answers" className={tiles ? "ct-first-run-choice-grid" : "ct-first-run-choice-actions"}>
           {options.map((label, index) => {
             const Icon = FIRST_RUN_ICONS[index];
@@ -75,27 +85,27 @@ export function ChoiceBlock({ options, source, variant }: { options: string[]; s
                 data-picked={isPicked || undefined}
               >
                 {tiles && <Icon size={20} aria-hidden="true" />}
-                {isPicked && <Check size={14} aria-hidden="true" className={tiles ? "ct-first-run-choice-check" : undefined} />}
+                <span aria-hidden="true" className={tiles ? "ct-first-run-choice-check" : undefined} style={{ width: 14, height: 14, flex: "none" }}>{isPicked && <Check size={14} />}</span>
                 <span>{label}</span>
               </button>
             );
           })}
         </div>
         <p role="status" className="sr-only" data-testid="chat-block-status">{summaryFor(outcome)}</p>
-        {error && <p role="alert" className="m-0 mt-2 text-xs" style={{ color: "var(--ct-err)" }}>{error}</p>}
-        {outcome.kind === "unavailable" && <p role="note" className="ct-first-run-choice-unavailable">{summaryFor(outcome)}</p>}
+        {error && <p role="alert" className="sr-only">{error}</p>}
+        {outcome.kind === "unavailable" && <p role="note" className="sr-only">{summaryFor(outcome)}</p>}
       </section>
     );
   }
   return (
     <ChatBlockFrame
       name="choice"
+      attention={error ? "failed" : open ? "question" : undefined}
+      marker={!reportError ? error ? { state: "failed", label: error } : open ? { state: "question", label: t("Needs your answer") } : undefined : undefined}
       source={source}
       title={t("Choose a reply")}
       askTitle="Choose a reply"
       icon={<MessageCircleQuestionMark size={14} aria-hidden="true" />}
-      status={{ ...STATUS[outcome.kind], label: t(STATUS[outcome.kind].label) }}
-      summary={summaryFor(outcome)}
       pinnable={false}
       muted={outcome.kind === "answered" || outcome.kind === "unavailable"}
       body={(
@@ -114,15 +124,14 @@ export function ChoiceBlock({ options, source, variant }: { options: string[]; s
                   className={`ct-bar-pill max-w-full text-left disabled:cursor-default${isPicked ? " ct-bar-pill--primary" : ""} ${!open && !isPicked ? "opacity-45" : ""}`}
                   style={{ height: "auto", minHeight: 28, paddingBlock: 4, whiteSpace: "normal" }}
                 >
-                  {isPicked && (outcome.kind === "sending"
-                    ? <MotionSpinner size={12} />
-                    : <Check size={12} aria-hidden="true" className="shrink-0" style={{ color: "var(--ct-accent)" }} />)}
+                  <span aria-hidden="true" style={{ width: 12, height: 12, flex: "none" }}>{isPicked && outcome.kind !== "sending" && <Check size={12} style={{ color: "var(--ct-accent)" }} />}</span>
                   <span className="min-w-0 break-words">{label}</span>
                 </button>
               );
             })}
           </div>
-          {error && <p role="alert" className="m-0 mt-2 text-xs" style={{ color: "var(--ct-err)" }}>{error}</p>}
+          {error && <p role="alert" className="sr-only">{error}</p>}
+          <p role="status" className="sr-only" data-testid="chat-block-status">{t(STATUS[outcome.kind].label)}. {summaryFor(outcome)}</p>
         </>
       )}
       askText={`About this question (\`${source}\`): `}

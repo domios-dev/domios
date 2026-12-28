@@ -70,7 +70,6 @@ export function SentMessageBubble({ inv, result, resolveTabName, resolvePeerName
       collapseAfter={Number.POSITIVE_INFINITY}
       expandTestId="chat-sent-expand"
     />
-    {msg.status?.kind === "failed" && msg.status.detail && <p role="alert" className="mt-1 text-xs" style={{ color: "var(--ct-err, #ff6b6b)" }}>{msg.status.detail.slice(0, 500)}</p>}
     {msg.truncated && <p role="note" className="mt-1 text-[11px]" style={{ color: "var(--ct-muted-fg)" }}>Message preview capped at 16 KB.</p>}
   </div>;
   const sentTitle = cardStatus === "error"

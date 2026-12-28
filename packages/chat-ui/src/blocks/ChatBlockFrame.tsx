@@ -6,6 +6,7 @@ import { ChatCardMenu } from "../ChatCardMenu";
 import { MotionSpinner } from "../motion/MotionSpinner";
 import { useChatBlockHost, observeBlockInteraction, type ChatCardMenuItem } from "./ChatBlockHost";
 import { useLiveBinding } from "./liveBinding";
+import type { MessageMarkerState } from "../MessageMarker";
 
 export type ChatBlockTone = "ok" | "accent" | "warn" | "muted";
 
@@ -28,6 +29,8 @@ export interface ChatBlockAction {
 }
 
 export interface ChatBlockFrameProps {
+  marker?: MessageMarkerState;
+  attention?: "question" | "failed";
   name: string;
   source: string;
   title: string;
@@ -63,7 +66,7 @@ export const BLOCK_INPUT = "ct-field";
 
 /** The shared chrome every chat block renders in: header, inline body, expandable details, actions and extras. */
 export function ChatBlockFrame({
-  name, source, title, icon, accent, status, summary, body, details, actions = [], fullPage, askTitle, askText, muted = false, pinnable = true,
+  marker, attention, name, source, title, icon, accent, status, summary, body, details, actions = [], fullPage, askTitle, askText, muted = false, pinnable = true,
 }: ChatBlockFrameProps) {
   const host = useChatBlockHost();
   const pinned = useLiveBinding(host.pinned, source, false);
@@ -101,7 +104,7 @@ export function ChatBlockFrame({
       data-chat-block={name}
       aria-label={title}
       className={`ct-card my-2 w-full max-w-[34rem] min-w-0${muted ? " ct-card--quiet" : ""}`}
-      style={{ "--ct-card-tone": tint, opacity: muted ? 0.78 : 1 } as React.CSSProperties}
+      style={{ "--ct-card-tone": tint, opacity: muted ? 0.78 : 1, boxShadow: attention ? `inset 0 0 0 1px color-mix(in srgb, var(${attention === "failed" ? "--ct-red" : "--ct-accent"}) 55%, transparent)` : undefined } as React.CSSProperties}
     >
       <header className="ct-card__head" style={{ alignItems: "flex-start" }}>
         <span aria-hidden="true" className="ct-card__icon">{icon}</span>
@@ -119,7 +122,7 @@ export function ChatBlockFrame({
           {summary && <div className="ct-card__meta mt-0.5 leading-relaxed">{summary}</div>}
         </div>
         {opener}
-        <BlockMenu source={source} title={title} askTitle={askTitle} askText={askText} pinned={pinned} pinnable={pinnable} leading={readerItems} />
+        <BlockMenu marker={marker} source={source} title={title} askTitle={askTitle} askText={askText} pinned={pinned} pinnable={pinnable} leading={readerItems} />
       </header>
 
       {body && <div data-testid="chat-block-body" className="ct-card__body" style={hasFooter ? { paddingBottom: 0 } : undefined}>{body}</div>}
@@ -196,7 +199,7 @@ export function BlockButton({ primary = false, children, className = "", ...prop
   );
 }
 
-function BlockMenu({ source, title, askTitle, askText, pinned, pinnable, leading }: { source: string; title: string; askTitle?: string; askText?: string; pinned: boolean; pinnable: boolean; leading: readonly ChatCardMenuItem[] }) {
+function BlockMenu({ marker, source, title, askTitle, askText, pinned, pinnable, leading }: { marker?: MessageMarkerState; source: string; title: string; askTitle?: string; askText?: string; pinned: boolean; pinnable: boolean; leading: readonly ChatCardMenuItem[] }) {
   const host = useChatBlockHost();
   const items: ChatCardMenuItem[] = [...leading];
   if (host.askAbout) {
@@ -219,5 +222,5 @@ function BlockMenu({ source, title, askTitle, askText, pinned, pinnable, leading
       onSelect: () => pin(source),
     });
   }
-  return <ChatCardMenu label={t("Actions for {title}", { title })} items={items} />;
+  return <ChatCardMenu marker={marker} label={t("Actions for {title}", { title })} items={items} />;
 }

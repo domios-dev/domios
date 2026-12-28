@@ -1,5 +1,5 @@
 import { getLocale, timestampMs, t, tp, type NormalizedChatMessage as ChatMessage, type ToolEvent } from "@codeterm/chat-core";
-import { useMemo, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { Copy, File, Image, MessageSquarePlus } from "lucide-react";
 import { ChatBlockMessageProvider, useChatBlockHost, type ChatCardMenuItem } from "../blocks/ChatBlockHost";
 import { askExcerpt, copyPlainText } from "../ChatCardMenu";
@@ -11,6 +11,7 @@ import { communicationPreview } from "./communicationPreview";
 import { communicationAttachmentCounts } from "./communicationAttachments";
 import { useCommunicationNeedsAnswer } from "./useCommunicationNeedsAnswer";
 import type { ToolKindVisual } from "../toolcard/toolKindVisual";
+import { MessageMarkerErrorContext, type MessageMarkerState } from "../MessageMarker";
 
 interface Props {
   message: ChatMessage;
@@ -75,9 +76,16 @@ export function InboundActivityCard({ message, peerName, kind, previewText, outg
 
   const attachments = useMemo(() => communicationAttachmentCounts(message), [message.content, message.attachments, message.segments]);
   const { needsAnswer: contentNeedsAnswer, error: answerError } = useCommunicationNeedsAnswer(message, text);
+  const [localError, setLocalError] = useState<string | null>(null);
+  const choiceError = localError || answerError;
   const awaitingAnswer = attention || contentNeedsAnswer;
   const detail = statusDetail?.split(/\r?\n/)[0].slice(0, 160);
   const needsStatus = status !== "success" || awaitingAnswer || Boolean(primaryContent);
+  const marker: MessageMarkerState | undefined = needsStatus || choiceError || statusSlot ? {
+    state: status === "error" || choiceError ? "failed" : contentNeedsAnswer ? "question" : status === "unresolved" || status === "interrupted" ? "uncertain" : "waiting",
+    label: [statusLabel ?? (contentNeedsAnswer ? t("Needs your answer") : status === "error" ? t("Not sent") : t("Waiting")), choiceError].filter(Boolean).join(" · "),
+    content: <><span role="status" aria-label={statusLabel ?? (contentNeedsAnswer ? t("Needs your answer") : status)} data-testid={statusTestId}>{statusLabel ?? (contentNeedsAnswer ? t("Needs your answer") : status === "error" ? t("Not sent") : t("Waiting"))}</span>{detail && <div role={status === "error" ? "alert" : undefined}>{detail}</div>}{statusSlot}<ChatBlockMessageProvider messageId={message.id}>{primaryContent}{choiceError && <p role="alert">{choiceError}</p>}</ChatBlockMessageProvider></>,
+  } : undefined;
   const at = timestampMs(message.timestamp);
   const timestamp = at == null ? null : new Date(at);
   return <ExpandableReader label={title} openerPlacement="header" ownsMenu>{(fullscreen, opener, _openReader, readerItems) => <CommunicationRow
@@ -91,11 +99,10 @@ export function InboundActivityCard({ message, peerName, kind, previewText, outg
     headerTestId={headerTestId}
     expanded={expanded || fullscreen}
     onToggle={onToggle}
-    status={statusSlot || needsStatus ? <>{statusSlot}{needsStatus && (!statusSlot || awaitingAnswer || detail) && <span role="status" aria-label={statusLabel ?? (awaitingAnswer ? t("Needs your answer") : status)} data-testid={statusTestId}>{statusLabel ?? (awaitingAnswer ? t("Needs your answer") : primaryContent || status === "pending" ? t("Waiting") : t("Needs attention"))}{detail && <> · <span role={status === "error" && !expanded && !fullscreen ? "alert" : undefined}>{detail}</span></>}</span>}</> : undefined}
+    marker={marker}
     attachments={attachments.images || attachments.files ? <>{attachments.images > 0 && <span className="ct-communication__attachment" aria-label={tp("{count} image", "{count} images", attachments.images)}><Image size={12} aria-hidden />{attachments.images}</span>}{attachments.files > 0 && <span className="ct-communication__attachment" aria-label={tp("{count} file", "{count} files", attachments.files)}><File size={12} aria-hidden />{attachments.files}</span>}</> : undefined}
     menu={[...readerItems, ...menu]}
-    notice={(primaryContent || answerError) && <ChatBlockMessageProvider messageId={message.id}>{primaryContent}{answerError && <p role="alert" className="m-0 text-xs" style={{ color: "var(--ct-red)" }}>{answerError}</p>}</ChatBlockMessageProvider>}
     footer={<>{timestamp && !Number.isNaN(timestamp.getTime()) && <time dateTime={timestamp.toISOString()}>{new Intl.DateTimeFormat(getLocale(), { hour: "numeric", minute: "2-digit" }).format(timestamp)}</time>}{onFocusTab && <ToolCardActionButton label={t("Open tab")} ariaLabel={focusTabName ? t("Show tab {name}", { name: focusTabName }) : undefined} onClick={onFocusTab} testId={focusTabTestId} />}{opener}</>}
     details={<><div>{title}</div>{subtitle}<div>{message.fromContext}</div><div>{presentationSummary ?? summary}</div><div>{chips.join(" · ")}</div><div>{visual.label} · {statusLabel ?? status}</div>{showTechnicalDetails && technicalCommand && <pre>{technicalCommand}</pre>}<span className="sr-only">{disclosureLabel}{disclosureToggleLabel?.expanded}{disclosureToggleLabel?.collapsed}</span></>}
-  ><ChatBlockMessageProvider messageId={message.id}>{children}</ChatBlockMessageProvider></CommunicationRow>}</ExpandableReader>;
+  ><MessageMarkerErrorContext.Provider value={setLocalError}><ChatBlockMessageProvider messageId={message.id}>{children}</ChatBlockMessageProvider></MessageMarkerErrorContext.Provider></CommunicationRow>}</ExpandableReader>;
 }
