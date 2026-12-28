@@ -156,7 +156,7 @@
   align-items: center;
   gap: 8px;
   width: 100%;
-  max-width: 56rem;
+  max-width: var(--ct-chat-readable-width);
   margin: 6px auto 8px;
 }
 .ct-chat-queue-toggle {

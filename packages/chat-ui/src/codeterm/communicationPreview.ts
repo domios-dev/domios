@@ -5,10 +5,10 @@ export function communicationPreview(text: string, fallback: string): string {
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim();
     if (!line || /^(?:#{1,6}\s|(?:plan|task|status|branch|sha):\s|```|~~~|<\/?(?:domios|tip)\b)/i.test(line)) continue;
-    if (/^[a-f0-9]{7,40}(?:\s|$)/i.test(line)) continue;
+    if (/^[a-f0-9]{7,40}$/i.test(line) && /[a-f]/i.test(line)) continue;
     const plain = line.replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
       .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
-      .replace(/^[>\s*+\-\d.)]+/, "").replace(/[*_`~]/g, "").trim();
+      .replace(/^(?:>\s*|[-*+]\s+|\d+[.)]\s+)+/, "").replace(/[*_`~]/g, "").trim();
     if (plain) return plain.slice(0, 240);
   }
   return fallback;

@@ -4,3 +4,17 @@ import { communicationPreview } from "./communicationPreview";
 assert.equal(communicationPreview("plan: pl_opaque\n## Changes\nbranch: lane/opaque\nsha: abcdef0123\n\n- **Delivered** [result](https://example.test)\nMore", "Message"), "Delivered result");
 assert.equal(communicationPreview("## Changes\nplan: opaque\n", "Message"), "Message");
 assert.equal(communicationPreview("First meaningful line\nSecond line", "Message"), "First meaningful line");
+
+for (const sentence of [
+  "1.25.3 is published and verified: https://example.test/releases/v1.25.3",
+  "42 files are ready",
+  "3.14 is the measured value",
+  "1234567 observations were retained",
+  "1234567",
+  "-12 is the reported delta",
+]) {
+  assert.equal(communicationPreview(`plan: pl_opaque\n${sentence}`, "Report"), sentence);
+}
+assert.equal(communicationPreview("> - 1. **Delivered** the result", "Report"), "Delivered the result");
+assert.equal(communicationPreview("2) Next action", "Report"), "Next action");
+assert.equal(communicationPreview("abcdef01234567\n1.25.3 is ready", "Report"), "1.25.3 is ready");

@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vitest";
 import type { Tab } from "../../lib/types";
 import { TabItem } from "./TabItem";
+import { connectNoticeToasts } from "../../lib/notices";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -17,6 +18,34 @@ const probe: Tab = {
 };
 
 describe("sidebar row hover wiring", () => {
+  it("explains an offline cached row when activated instead of silently ignoring it", async () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    const open = vi.fn();
+    const notice = vi.fn();
+    const disconnect = connectNoticeToasts(notice);
+    try {
+      await act(async () => root.render(<TabItem
+        tab={{ ...probe, id: "mesh:peer/probe", remote_peer_id: "peer", remote_tab_id: "probe" }}
+        index={0} isActive={false} onClick={open} onClose={() => undefined} canClose={false} workspaceId="fixture"
+        observedMachine={{ peerId: "peer", name: "ROG", availability: "offline", cached: true }} readOnly />));
+      const activation = host.querySelector<HTMLButtonElement>('button[aria-label*="ROG"]')!;
+      expect(activation.disabled).toBe(false);
+      expect(activation.getAttribute("aria-disabled")).not.toBe("true");
+      await act(async () => activation.click());
+      expect(open).not.toHaveBeenCalled();
+      expect(notice).toHaveBeenCalledWith(expect.objectContaining({
+        id: "remote-chat-open:mesh:peer/probe",
+        title: "This computer is offline. Open Domios there and reconnect.",
+      }));
+    } finally {
+      await act(async () => root.unmount());
+      disconnect();
+      host.remove();
+    }
+  });
+
   it("keeps one named activation and action target in each adjacent row", async () => {
     const host = document.createElement("div");
     document.body.append(host);
