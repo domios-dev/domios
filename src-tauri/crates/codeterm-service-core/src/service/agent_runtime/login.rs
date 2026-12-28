@@ -581,30 +581,6 @@ fn run_failure_reason(failure: &RuntimeFailure) -> String {
         format!("Sign-in failed: {reason}")
     }
 }
-fn sanitize_log_label(raw: &str) -> String {
-    raw.chars().filter(|c| !c.is_control()).take(64).collect()
-}
-
-fn request_label(request: &LoginRequest) -> String {
-    let method = request
-        .method_id
-        .as_deref()
-        .map(sanitize_log_label)
-        .or_else(|| {
-            request.method.as_ref().map(|method| {
-                serde_json::to_value(method)
-                    .ok()
-                    .and_then(|value| value.as_str().map(str::to_owned))
-                    .unwrap_or_default()
-            })
-        })
-        .unwrap_or_default();
-    let action = sanitize_log_label(request.action.as_deref().unwrap_or("start"));
-    format!(
-        "{action}{}{method}",
-        if method.is_empty() { "" } else { ":" }
-    )
-}
 use identity::matching_completion;
 
 pub async fn operate(
@@ -650,7 +626,6 @@ async fn operate_with_expected_scope(
     request: LoginRequest,
     expected_scope: Option<(&str, Option<&str>)>,
 ) -> Result<Value, String> {
-    let label = request_label(&request);
     let secret = request
         .api_key
         .as_ref()
@@ -722,7 +697,7 @@ async fn operate_with_expected_scope(
     .await
     .map_err(|reason| {
         let reason = safe_reason(&reason, secret.as_deref().map(String::as_str));
-        log::warn!("[agent_runtime.login] tab={tab} request={label} refused: {reason}");
+        log::warn!("[agent_runtime.login] tab={tab} class=request_refused");
         reason
     })
 }
@@ -991,7 +966,13 @@ pub fn apply(
             let result = finish(&owner, &session, epoch, login).await;
             if let Err(reason) = result {
                 if session.context.lock().epoch == epoch {
-                    session.state.lock().degrade(epoch, &reason);
+                    if let Some(login) = session.login.lock().login.as_mut() {
+                        login.error = Some(safe_reason(&reason.to_string(), None));
+                    }
+                    session
+                        .state
+                        .lock()
+                        .degrade(epoch, &RuntimeFailure::SignInRequired);
                     let tab = session.context.lock().tab_id.clone();
                     engine::publish(&owner, &tab, &session);
                 }
@@ -1056,11 +1037,12 @@ async fn finish(
         return Err(RuntimeFailure::SignInRequired);
     }
     drop(permit);
-    if let Err(error) = svc
+    if svc
         .refresh_remote_task_environments(&session.provider)
         .await
+        .is_err()
     {
-        log::warn!("[agent_runtime.login] {error}");
+        log::warn!("[agent_runtime.login] class=environment_refresh_failed");
     }
     engine::ensure(svc, &context.tab_id).await?;
     account_pending::resume_waiting(svc, session);

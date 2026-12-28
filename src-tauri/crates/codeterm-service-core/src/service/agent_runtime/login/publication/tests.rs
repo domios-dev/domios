@@ -131,3 +131,48 @@ fn a_cached_login_view_cannot_replace_a_new_binding_or_a_newer_attempt() {
         assert_eq!(state, json!({"state":"busy","epoch":20}));
     }
 }
+
+#[tokio::test]
+async fn failed_completion_details_stay_in_the_owner_read_and_out_of_every_public_view() {
+    let (fixture, source, _peer, _cleanup) = engine::test_support::runtime_fixture();
+    let (other, _) = challenge(&fixture.service, &source);
+    let session = engine::for_tab(&source).unwrap();
+    let epoch = session.context.lock().epoch;
+    session.login.lock().code_submission = Some(CodeSubmissionRecord {
+        status: CodeSubmissionStatus::Submitted,
+        login_id: "private-attempt".into(),
+        reason: None,
+    });
+    let reason = "Provider refused https://example.test/secret-callback?code=echoed-private-code";
+    let failed = RuntimeLoginState {
+        status: RuntimeLoginStatus::Failed,
+        error: Some(reason.into()),
+        ..session.login.lock().login.clone().unwrap()
+    };
+    super::super::finish(&fixture.service, &session, epoch, failed)
+        .await
+        .unwrap();
+    for tab in [&source, &other] {
+        let public = fixture
+            .service
+            .mux
+            .read()
+            .get_tab(tab)
+            .unwrap()
+            .agent_runtime_state
+            .clone()
+            .unwrap();
+        assert_eq!(public["login"]["status"], "failed");
+        assert_eq!(public["codeSubmission"]["status"], "failed");
+        assert!(public["login"].get("error").is_none());
+        assert!(public["codeSubmission"].get("reason").is_none());
+        assert!(!public.to_string().contains("secret-callback"));
+        assert!(!public.to_string().contains("echoed-private-code"));
+        let owner = account_pending::show(&fixture.service, tab).unwrap();
+        assert_eq!(owner["login"]["error"], reason);
+        assert_eq!(owner["codeSubmission"]["reason"], reason);
+    }
+    let events = serde_json::to_string(&*fixture.ui.0.lock()).unwrap();
+    assert!(!events.contains("secret-callback"));
+    assert!(!events.contains("echoed-private-code"));
+}

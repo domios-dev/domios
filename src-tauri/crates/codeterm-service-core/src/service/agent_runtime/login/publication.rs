@@ -20,6 +20,12 @@ pub(super) fn redact(state: &mut Value) {
             )
         });
     }
+    if let Some(submission) = state
+        .get_mut("codeSubmission")
+        .and_then(Value::as_object_mut)
+    {
+        submission.retain(|field, _| matches!(field.as_str(), "status" | "loginId"));
+    }
 }
 
 pub(super) fn public_part(state: &Value) -> Value {
