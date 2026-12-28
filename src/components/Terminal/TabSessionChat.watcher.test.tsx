@@ -636,7 +636,7 @@ test("concierge keeps model management and routes the owner to the friend conver
   try {
     assert(isInputBlockedTab(tab, { locked: false }), "concierge input policy blocks terminal keys and paste");
     assert(!host.querySelector('textarea, [contenteditable="true"], [aria-label="Message composer"]'), "no owner composer mounted");
-    const picker = host.querySelector<HTMLButtonElement>('[aria-label^="Change model, currently"]');
+    const picker = (await openChatStatus(host)).querySelector<HTMLButtonElement>('[aria-label^="Change model, currently"]');
     assert(picker && !picker.disabled, "model picker remains available");
     await act(async () => picker.click());
     const deep = document.querySelector<HTMLButtonElement>('[role="option"][aria-label="Deep"]');
