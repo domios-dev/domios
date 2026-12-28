@@ -15,18 +15,16 @@ Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { configurable: tr
 
 afterEach(() => document.body.replaceChildren());
 
-test("the provider-limit reason is visible for owner and report messages and disappears on release", async () => {
+test("a limit wait leaves the bubble unmarked because the queue header explains it, and release restores the state", async () => {
   const host = document.createElement("div"); document.body.append(host);
   const root = createRoot(host);
   const until = Date.UTC(2026, 11, 28, 2, 23);
   try {
     for (const systemSend of [false, true]) {
       await act(async () => root.render(<ChatDeliveryState state="queued" pendingReason={`provider_limit_until:${until}`} systemSend={systemSend} />));
-      const status = host.querySelector('[role="status"]');
-      assert.ok(status?.textContent?.includes("Waiting for limit reset"));
-      assert.equal(status?.getAttribute("aria-label"), status?.textContent);
+      assert.equal(host.childElementCount, 0);
       await act(async () => root.render(<ChatDeliveryState state="queued" systemSend={systemSend} />));
-      assert.ok(!host.textContent?.includes("Waiting for limit reset"));
+      assert.ok(host.querySelector('[role="status"]')?.getAttribute("aria-label"));
     }
   } finally {
     await act(async () => root.unmount());
