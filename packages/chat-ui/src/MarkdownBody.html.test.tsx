@@ -298,18 +298,23 @@ test("ds-page loads and sanitizes its single local source", async () => {
     assert(requested === path, "loader receives the exact absolute path");
     return "<main class='p-4'>From file</main><script>steal()</script>";
   });
-  const { host } = await render(<RichMarkdown text={`<ds-page src="${path}" />`} />);
-  await act(async () => {
-    await Promise.resolve();
-  });
-  const frame = host.querySelector("iframe[data-testid='chat-html-preview-frame']");
-  assert(frame, "file-backed preview iframe rendered");
-  const srcdoc = frame.getAttribute("srcdoc") ?? "";
-  assert(srcdoc.includes("From file"), "loaded file is the rendered source");
-  assert(!srcdoc.includes("steal()"), "file scripts are removed before rendering");
-  assert(host.textContent?.includes("Local file"), "file provenance is visible");
-  assert(reads === 1, "file is loaded once on mount");
-  configureHtmlFileLoader(null);
+  const { host, root } = await render(<RichMarkdown text={`<ds-page src="${path}" />`} />);
+  try {
+    const frame = host.querySelector("iframe[data-testid='chat-html-preview-frame']");
+    assert(frame, "file-backed preview iframe rendered");
+    const srcdoc = frame.getAttribute("srcdoc") ?? "";
+    assert(srcdoc.includes("From file"), "loaded file is the rendered source");
+    assert(!srcdoc.includes("steal()"), "file scripts are removed before rendering");
+    const filename = host.querySelector<HTMLElement>('[data-preview-header] [title]');
+    assert(filename?.getAttribute("title") === path && filename.tabIndex === 0, "file provenance is available on hover and focus");
+    assert(filename.textContent === "design-system.html", "the compact header shows the filename");
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Fullscreen"]')!.click());
+    const reader = host.querySelector('[role="dialog"][aria-label="Fullscreen HTML page"]')!;
+    assert(reader.textContent?.includes(path), "the reader retains the exact file provenance");
+    assert(reads === 1, "opening the reader does not reload the file");
+  } finally {
+    await act(async () => root.unmount()); host.remove(); configureHtmlFileLoader(null);
+  }
 });
 
 test("multi-image directives load each path in scope and render one gallery", async () => {
@@ -448,13 +453,16 @@ test("local embeds retain DOM and scroll across focus, visibility, and identical
     configureLocalArtifactLoader(async (_path, kind) => kind === "image"
       ? { data: "data:image/png;base64,AQ==", media_type: "image/png" }
       : { data: "# Changed document", media_type: "text/markdown" });
-    const pageReload = Array.from(host.querySelectorAll<HTMLButtonElement>("button"))
-      .find((button) => button.getAttribute("aria-label")?.startsWith("Reload ") || button.textContent === "Reload");
-    assert(pageReload, "page preview exposes a reload control");
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="chat-html-block"] [aria-label="Fullscreen"]')!.click());
+    const pageReader = host.querySelector('[role="dialog"][aria-label="Fullscreen HTML page"]')!;
+    const pageReload = pageReader.querySelector<HTMLButtonElement>('[aria-label="Reload"]');
+    assert(pageReload, "the page reader exposes its reload control");
     await act(async () => {
       pageReload.dispatchEvent(new testWindow.MouseEvent("click", { bubbles: true }));
     });
+    await act(async () => pageReader.querySelector<HTMLButtonElement>('[aria-label="Close fullscreen viewer"]')!.click());
     for (const label of ["preview.png", "preview.md"]) {
+      if (label === "preview.md") await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Fullscreen preview.md"]')!.click());
       const menuTrigger = host.querySelector<HTMLButtonElement>(`button[aria-label="Actions for ${label}"]`);
       assert(menuTrigger, `${label} exposes an actions menu`);
       await act(async () => {
@@ -465,6 +473,7 @@ test("local embeds retain DOM and scroll across focus, visibility, and identical
       await act(async () => {
         reloadItem.dispatchEvent(new testWindow.MouseEvent("click", { bubbles: true }));
       });
+      if (label === "preview.md") await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Close fullscreen viewer"]')!.click());
     }
     assert(host.querySelector("iframe")?.getAttribute("srcdoc")?.includes("Changed page"), "reload renders changed page");
     assert(host.querySelector("img")?.getAttribute("src") === "data:image/png;base64,AQ==", "reload renders changed image");
@@ -512,17 +521,20 @@ test("ct directives inside code fences remain inert code", async () => {
 test("html fullscreen survives a markdown parent rerender", async () => {
   const text = "<ds-html><b>stable fullscreen</b></ds-html>";
   const { host, root } = await render(<RichMarkdown text={text} fontScale={1} />);
-  const openButton = host.querySelector<HTMLButtonElement>("button[title='Open in fullscreen']");
-  assert(openButton, "fullscreen button rendered");
-  await act(async () => {
-    openButton.dispatchEvent(new testWindow.MouseEvent("click", { bubbles: true }));
-  });
-  assert(testWindow.document.querySelector("[role='dialog'][aria-label='Fullscreen HTML page']"), "fullscreen opened");
+  try {
+    const openButton = host.querySelector<HTMLButtonElement>("button[title='Open in fullscreen']");
+    assert(openButton, "fullscreen button rendered");
+    await act(async () => {
+      openButton.dispatchEvent(new testWindow.MouseEvent("click", { bubbles: true }));
+    });
+    const reader = host.querySelector("[role='dialog'][aria-label='Fullscreen HTML page']");
+    assert(reader, "fullscreen opened");
 
-  await act(async () => {
-    root.render(<RichMarkdown text={text} fontScale={1.25} />);
-  });
-  assert(testWindow.document.querySelector("[role='dialog'][aria-label='Fullscreen HTML page']"), "fullscreen survives a parent rerender");
+    await act(async () => {
+      root.render(<RichMarkdown text={text} fontScale={1.25} />);
+    });
+    assert(host.querySelector("[role='dialog'][aria-label='Fullscreen HTML page']") === reader, "the same fullscreen survives a parent rerender");
+  } finally { await act(async () => root.unmount()); host.remove(); }
 });
 
 test("preview document CSP blocks network egress", () => {
@@ -678,7 +690,7 @@ test("ds-page Code view displays loaded HTML source rather than directive tag", 
     assert(!srcdoc.includes("fonts.googleapis.com"), "external font import is stripped");
     const opener = host.querySelector<HTMLButtonElement>('button[aria-label="Fullscreen"]')!;
     await act(async () => opener.click());
-    const reader = testWindow.document.querySelector('[role="dialog"][aria-label="Fullscreen HTML page"]')!;
+    const reader = host.querySelector('[role="dialog"][aria-label="Fullscreen HTML page"]')!;
     const codeButton = Array.from(reader.querySelectorAll<HTMLButtonElement>("button")).find((button) => button.textContent?.includes("Code"));
     assert(codeButton, "Code toggle button is rendered");
     await act(async () => { codeButton.dispatchEvent(new testWindow.MouseEvent("click", { bubbles: true })); });
