@@ -27,6 +27,17 @@
     border-color var(--ct-duration-liquid-toggle) var(--ct-ease-liquid-settle);
 }
 .ct-composer-lane { max-width: var(--ct-chat-readable-width); }
+.ct-composer-sign-in-surface { position: relative; min-width: 0; }
+.ct-composer-sign-in-overlay {
+  position: absolute;
+  z-index: 4;
+  inset-inline-start: 0;
+  bottom: var(--ct-safe-bottom, 0px);
+  width: min(100%, 420px);
+  max-height: min(300px, calc(var(--ct-visual-height, 100dvh) - 24px));
+  overflow: auto;
+  overscroll-behavior: contain;
+}
 
 .ct-composer-expand {
   position: absolute;
