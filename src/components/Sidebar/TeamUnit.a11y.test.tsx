@@ -104,7 +104,7 @@ async function main() {
 
   {
     const { host, root, opened } = await render("Release train", true);
-    const ring = host.querySelector('button[aria-label="Open task status for Release train"]') as HTMLButtonElement | null;
+    const ring = host.querySelector('button[aria-label^="Open task status for Release train,"]') as HTMLButtonElement | null;
     assert(ring, "the status ring is a named native button");
     await act(async () => ring.click());
     assert(opened.length === 1 && opened[0] === FIXTURE_PLAN.id, "ring activation opens its own plan once");
@@ -113,6 +113,10 @@ async function main() {
     await act(async () => name.click());
     await act(async () => tally.click());
     assert(opened.join("|") === Array(3).fill(FIXTURE_PLAN.id).join("|"), "title and counter activation each open the same plan once");
+    const stage = host.querySelector<HTMLButtonElement>('[data-status="todo"]');
+    assert(stage, "the first named stage remains a native keyboard target");
+    await act(async () => stage.click());
+    assert(opened.length === 4 && opened[3] === FIXTURE_PLAN.id, "stage activation preserves the Team plan navigation");
     await act(async () => root.unmount());
     host.remove();
   }

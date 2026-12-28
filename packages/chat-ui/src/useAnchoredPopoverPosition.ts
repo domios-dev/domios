@@ -54,7 +54,7 @@ export function useAnchoredPopoverPosition(
   const anchorRef = "current" in anchor ? anchor : null;
   const pointX = "current" in anchor ? null : anchor.x;
   const pointY = "current" in anchor ? null : anchor.y;
-  const { margin, gap, keepSide, shift } = spacing;
+  const { margin, gap, keepSide, shift, boundarySelector } = spacing;
   useLayoutEffect(() => {
     if (!open) {
       setPosition(null);
@@ -65,7 +65,15 @@ export function useAnchoredPopoverPosition(
       const element = anchorRef?.current;
       const rect = element ? element.getBoundingClientRect() : pointX !== null && pointY !== null ? pointAnchor(pointX, pointY) : null;
       if (!floating || !rect) return;
-      const next = anchoredPopoverPosition(rect, naturalSize(floating), visualViewportBounds(), placement, { margin, gap, keepSide, shift });
+      const viewport = visualViewportBounds();
+      const boundary = boundarySelector ? element?.closest(boundarySelector)?.getBoundingClientRect() : undefined;
+      if (boundary && boundary.width > 0) {
+        const left = Math.max(viewport.offsetLeft ?? 0, boundary.left);
+        const right = Math.min((viewport.offsetLeft ?? 0) + viewport.width, boundary.right);
+        viewport.offsetLeft = left;
+        viewport.width = Math.max(0, right - left);
+      }
+      const next = anchoredPopoverPosition(rect, naturalSize(floating), viewport, placement, { margin, gap, keepSide, shift });
       setPosition((current) => (samePosition(current, next) ? current : next));
     };
     update();
@@ -91,6 +99,6 @@ export function useAnchoredPopoverPosition(
       visual?.removeEventListener("resize", update);
       visual?.removeEventListener("scroll", update);
     };
-  }, [open, anchorRef, pointX, pointY, floatingRef, placement, margin, gap, keepSide, shift]);
+  }, [open, anchorRef, pointX, pointY, floatingRef, placement, margin, gap, keepSide, shift, boundarySelector]);
   return open ? position : null;
 }

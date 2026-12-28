@@ -21,6 +21,9 @@ interface FloatingTooltipProps {
   touchMode?: boolean;
   disabled?: boolean;
   focusable?: boolean;
+  hoverDelay?: number;
+  longPressDelay?: number;
+  boundarySelector?: string;
 }
 
 export function FloatingTooltip({
@@ -34,19 +37,33 @@ export function FloatingTooltip({
   touchMode = false,
   disabled = false,
   focusable = true,
+  hoverDelay = 0,
+  longPressDelay,
+  boundarySelector,
 }: FloatingTooltipProps) {
   const anchorRef = useRef<HTMLSpanElement>(null);
   const tooltipId = useId();
   const [open, setOpen] = useState(false);
+  const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const press = useRef<{ x: number; y: number } | null>(null);
+  const suppressClick = useRef(false);
+  const touchFocus = useRef(false);
+  const clearTimers = useCallback(() => {
+    if (hoverTimer.current !== null) clearTimeout(hoverTimer.current);
+    if (pressTimer.current !== null) clearTimeout(pressTimer.current);
+    hoverTimer.current = pressTimer.current = null;
+  }, []);
+  useEffect(() => clearTimers, [clearTimers]);
 
   const show = useCallback(() => {
     if (!disabled) setOpen(true);
   }, [disabled]);
-  const hide = useCallback(() => setOpen(false), []);
+  const hide = useCallback(() => { clearTimers(); setOpen(false); }, [clearTimers]);
 
   useEffect(() => {
-    if (disabled) setOpen(false);
-  }, [disabled]);
+    if (disabled) { clearTimers(); setOpen(false); }
+  }, [disabled, clearTimers]);
 
   const label = typeof content === "string" ? content : undefined;
   const tipClassName = [
@@ -64,13 +81,39 @@ export function FloatingTooltip({
         className={className}
         style={style}
         onPointerEnter={(event) => {
-          if (event.pointerType === "mouse") show();
+          if (event.pointerType !== "mouse") return;
+          touchFocus.current = false;
+          clearTimers();
+          if (hoverDelay > 0) hoverTimer.current = setTimeout(show, hoverDelay);
+          else show();
         }}
         onPointerLeave={(event) => {
+          clearTimers();
+          press.current = null;
           if (event.pointerType === "mouse") setOpen(false);
         }}
-        onFocus={show}
-        onBlur={() => setOpen(false)}
+        onFocus={() => { if (!touchFocus.current) { clearTimers(); show(); } }}
+        onBlur={() => { clearTimers(); touchFocus.current = false; setOpen(false); }}
+        onKeyDown={() => { touchFocus.current = false; }}
+        onPointerDown={(event) => {
+          if (event.pointerType !== "touch" || longPressDelay === undefined || disabled) return;
+          clearTimers();
+          touchFocus.current = true;
+          suppressClick.current = false;
+          press.current = { x: event.clientX, y: event.clientY };
+          pressTimer.current = setTimeout(() => { suppressClick.current = true; show(); }, longPressDelay);
+        }}
+        onPointerMove={(event) => {
+          if (press.current && Math.hypot(event.clientX - press.current.x, event.clientY - press.current.y) > 8) { clearTimers(); press.current = null; }
+        }}
+        onPointerUp={() => { clearTimers(); press.current = null; }}
+        onPointerCancel={() => { clearTimers(); press.current = null; suppressClick.current = false; }}
+        onClickCapture={(event) => {
+          if (!suppressClick.current) return;
+          event.preventDefault();
+          event.stopPropagation();
+          suppressClick.current = false;
+        }}
         onClick={(event) => {
           if (!touchMode || disabled) return;
           event.stopPropagation();
@@ -85,7 +128,7 @@ export function FloatingTooltip({
       >
         {children}
       </span>
-      <AnchoredPopover open={open} anchor={anchorRef} placement={placement} gap={8} onClose={hide}>
+      <AnchoredPopover open={open} anchor={anchorRef} placement={placement} gap={8} onClose={hide} boundarySelector={boundarySelector}>
           <div
             id={tooltipId}
             role="tooltip"

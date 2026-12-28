@@ -12,7 +12,7 @@ export interface TeamTaskBucket {
 }
 
 export const EMPTY_BUCKETS: TeamTaskBucket[] = [
-  { key: "todo", label: msg("todo"), count: 0, color: PLAN_STATUS_COLORS.todo },
+  { key: "todo", label: msg("todo"), count: 0, color: "var(--ct-muted-fg)" },
   { key: "in_progress", label: msg("in progress"), count: 0, color: PLAN_STATUS_COLORS.todo },
   { key: "blocked", label: msg("blocked"), count: 0, color: PLAN_STATUS_COLORS.blocked },
   { key: "review", label: msg("review"), count: 0, color: PLAN_STATUS_COLORS.review },
@@ -73,7 +73,8 @@ export function deriveCardStatusCounts(buckets: TeamTaskBucket[]): PlanStatusCou
   const count = (key: TeamTaskBucket["key"]) => buckets.find((bucket) => bucket.key === key)?.count ?? 0;
   const paused = count("paused");
   return {
-    todo: count("todo") + count("in_progress") + paused,
+    todo: count("todo"),
+    in_progress: count("in_progress"),
     review: count("review"),
     blocked: count("blocked"),
     paused,

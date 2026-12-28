@@ -36,7 +36,8 @@ const d12Plan: Plan = {
 };
 const d12Buckets = deriveTeamTaskBuckets(d12Plan, {});
 const cardCounts = deriveCardStatusCounts(d12Buckets);
-assert.equal(cardCounts.todo, 3, "1 pending + 2 paused renders 3 todo on the card aggregate");
+assert.equal(cardCounts.todo, 1, "paused tasks stay out of To do");
+assert.equal(cardCounts.in_progress, 0);
 assert.equal(cardCounts.paused, 2, "the detailed breakdown still reports paused=2 separately");
 
 const projected=deriveTeamTaskBuckets({...FIXTURE_PLAN,tasks:[],task_counts:{total:1000,pending:600,in_progress:100,in_review:50,blocked:25,paused:25,done:200}},{});
@@ -44,5 +45,6 @@ assert.equal(projected.find((bucket)=>bucket.key==="todo")?.count,600,"pending c
 assert.equal(projected.find((bucket)=>bucket.key==="in_progress")?.count,100,"summary counts do not depend on a truncated task window");
 assert.equal(projected.find((bucket)=>bucket.key==="done")?.count,200);
 assert.equal(projected.reduce((sum, bucket) => sum + bucket.count, 0), 1000);
-assert.equal(deriveCardStatusCounts(projected).todo, 725, "the existing card aggregate keeps in-progress and paused tasks until its presentation changes");
+assert.equal(deriveCardStatusCounts(projected).todo, 600, "To do contains pending tasks only");
+assert.equal(deriveCardStatusCounts(projected).in_progress, 100);
 console.log("TeamUnit status tests passed");

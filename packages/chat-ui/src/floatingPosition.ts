@@ -24,6 +24,7 @@ export interface FloatingPosition {
 }
 
 export interface FloatingSpacing {
+  boundarySelector?: string;
   margin?: number;
   gap?: number;
   keepSide?: boolean;
