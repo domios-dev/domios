@@ -1,5 +1,9 @@
 {
   "strings": {
+    "This remote chat is no longer available. Refresh this computer's tabs.": "Этот удалённый чат больше недоступен. Обновите список вкладок этого компьютера.",
+    "Only cached chat data is available. Reconnect to this computer and try again.": "Доступна только сохранённая копия чата. Подключитесь к этому компьютеру и попробуйте снова.",
+    "This computer is offline. Open Domios there and reconnect.": "Компьютер сейчас не на связи. Откройте на нём Domios и подключитесь снова.",
+    "Enable General in Settings to open this remote chat.": "Включите «Общее» в настройках, чтобы открыть этот удалённый чат.",
     "Quota · resets in {countdown}": "Квота · сброс через {countdown}",
     "<1m": "<1м",
     "{hours}h {minutes}m": "{hours}ч {minutes}м",
