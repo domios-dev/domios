@@ -34,6 +34,7 @@ fn running_shell_without_a_command_from_its_current_pty_refuses_update() {
     let refusal = svc
         .reserve_update_shutdown(codeterm_update::holders::ReserveHolders {
             tabs: vec![],
+            jobs: vec![],
             initiating_tab: None,
         })
         .unwrap_err();

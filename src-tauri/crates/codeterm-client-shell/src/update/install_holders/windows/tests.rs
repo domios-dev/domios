@@ -147,6 +147,7 @@ fn pinned_server_descendants_are_confirmed_after_the_server_exits() {
         }),
         &[],
         Duration::ZERO,
+        None,
     )
     .unwrap();
     server.0.stdin.take().unwrap().write_all(b"x").unwrap();

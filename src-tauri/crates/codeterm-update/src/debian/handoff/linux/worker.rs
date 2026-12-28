@@ -202,6 +202,7 @@ impl Worker {
             .bearer_auth(&self.plan.target.token)
             .json(&crate::holders::ReserveHolders {
                 tabs: Vec::new(),
+                jobs: Vec::new(),
                 initiating_tab: self.plan.initiating_tab_id.clone(),
             })
             .send()

@@ -9,6 +9,12 @@ use crate::app_runtime::AppHandle;
 /// The native client stops its attached server before an installer replaces the pair.
 #[async_trait::async_trait]
 pub trait ServerStop: Send + Sync {
+    async fn inspect_install_job(
+        &self,
+        _query: codeterm_update::holders::HolderJobQuery,
+    ) -> Result<Vec<codeterm_update::holders::JobMembership>, String> {
+        Err("live update process ownership is unavailable".into())
+    }
     async fn reserve_install_shutdown(
         &self,
         _request: codeterm_update::holders::ReserveHolders,

@@ -146,10 +146,10 @@ impl super::super::ServiceContext {
             &request.tabs,
             policy,
             |expected| {
-                if self.update_holder_tab(&expected.process)?.as_deref()
-                    != Some(expected.tab_id.as_str())
-                {
-                    return Err("holder process identity or PTY ownership changed".into());
+                let current =
+                    self.snapshot_update_holder(&expected.tab_id, expected.process.clone())?;
+                if !codeterm_update::holders::same_shell_process(expected, &current) {
+                    return Err("shell process identity changed".into());
                 }
                 let mux = self.mux.read();
                 let tab = mux
@@ -174,10 +174,15 @@ impl super::super::ServiceContext {
             },
             || {
                 self.require_update_ready(policy.initiating_tab, policy.require_idle)?;
+                codeterm_update::holders::validate_reserved_jobs(
+                    &request.tabs,
+                    &request.jobs,
+                    |query| self.inspect_update_job(query),
+                )?;
                 let mut actual = Vec::new();
                 for expected in &request.tabs {
-                    actual.extend(
-                        self.describe_update_holders(vec![expected.process.clone()])
+                    actual.push(
+                        self.snapshot_update_holder(&expected.tab_id, expected.process.clone())
                             .map_err(|reason| changed(expected, &reason))?,
                     );
                 }
@@ -222,10 +227,12 @@ impl super::super::ServiceContext {
 }
 
 fn changed(tab: &HolderTab, reason: &str) -> String {
-    format!(
-        "Update holder changed for {} in {}: {reason}. Retry the update.",
-        tab.title, tab.workspace
-    )
+    log::warn!(
+        "[updater] shutdown refused tab={} workspace={}: {reason}",
+        tab.tab_id,
+        tab.workspace
+    );
+    codeterm_update::holders::changed_tab(tab)
 }
 
 #[derive(Clone, Copy, Default)]
@@ -284,8 +291,7 @@ fn reserve_with(
     for tab in expected {
         if !actual.iter().any(|current| {
             current.tab_id == tab.tab_id
-                && current.process.pid == tab.process.pid
-                && current.process.created == tab.process.created
+                && codeterm_update::holders::same_shell_process(current, tab)
                 && current.pty_id == tab.pty_id
                 && current.pty_generation == tab.pty_generation
         }) {
