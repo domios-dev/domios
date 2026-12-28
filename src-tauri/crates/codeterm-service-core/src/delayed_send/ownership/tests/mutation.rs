@@ -235,3 +235,57 @@ fn delete_and_restarted_pending_owner_claim_have_one_winner_in_both_stores() {
         }
     }
 }
+
+#[test]
+fn delete_after_restart_finishes_a_durable_cancellation_without_releasing_the_owner() {
+    for native in [false, true] {
+        let (dir, fixture, tab, message, owner) = restart_owned(native, false);
+        let snapshot = fixture.service.mux.read().to_session_snapshot();
+        if native {
+            assert!(fixture
+                .service
+                .pending_delivery_payloads
+                .agent_deliveries
+                .refuse_held(&tab, &owner, "cancelled_before_write")
+                .unwrap());
+        } else {
+            assert!(fixture
+                .service
+                .pending_delivery_payloads
+                .user_sends
+                .cancel_runtime_envelope(
+                    &tab,
+                    &format!(
+                        "runtime-envelope:{}",
+                        DelayedClaim::for_message(&message).delivery_key
+                    ),
+                    &owner,
+                )
+                .unwrap());
+        }
+        drop(fixture);
+        let reopened = ServiceFixture::new_at(
+            MultiplexerState::from_session_snapshot(&snapshot),
+            dir.path(),
+        );
+        let svc = Arc::new(reopened.service.clone());
+        assert!(crate::delayed_send::delete_message(&svc, message.id).is_ok());
+        let queue = svc.ext::<DelayedSendQueue>();
+        assert!(queue.list(None).is_empty());
+        assert!(queue.claim_due(u64::MAX).unwrap().is_empty());
+        if native {
+            assert!(!svc
+                .pending_delivery_payloads
+                .agent_deliveries
+                .claim(&tab, &owner)
+                .unwrap());
+        } else {
+            assert!(svc
+                .pending_delivery_payloads
+                .user_sends
+                .records(&tab)
+                .unwrap()
+                .is_empty());
+        }
+    }
+}

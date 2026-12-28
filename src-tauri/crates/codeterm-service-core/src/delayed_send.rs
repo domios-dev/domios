@@ -425,6 +425,7 @@ impl DelayedSendQueue {
             {
                 return Err("Message is currently sending".into());
             }
+            inner.claims.remove(id);
             inner.messages.remove(idx)
         };
         self.persist()?;

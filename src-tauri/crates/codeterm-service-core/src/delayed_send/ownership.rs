@@ -133,7 +133,9 @@ pub(super) fn delete(
     match lookup(svc, &message)? {
         Some(owner) => {
             let status = owner.status.ok_or(unresolved)?;
-            if owner.live || status.state == ChatSendState::Pending {
+            if status.state != ChatSendState::Failed
+                && (owner.live || status.state == ChatSendState::Pending)
+            {
                 if owner.runtime {
                     let token = format!(
                         "runtime-envelope:{}",
