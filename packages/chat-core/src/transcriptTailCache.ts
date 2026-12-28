@@ -4,7 +4,7 @@ import type { TranscriptOrder, TranscriptProjection, TranscriptState } from "./t
 import type { NormalizedChatMessage } from "./types";
 
 interface TranscriptTailLineage {
-  prevState: TranscriptState;
+  prevState: WeakRef<TranscriptState>;
   prevTail: NormalizedChatMessage;
   nextTail: NormalizedChatMessage;
 }
@@ -21,7 +21,11 @@ const projectionCache = new WeakMap<TranscriptState, Partial<Record<TranscriptOr
 
 export function transcriptProseTailChange(previous: TranscriptState, next: TranscriptState): Readonly<TranscriptTailLineage> | undefined {
   const lineage = choiceLineageCache.get(next);
-  return lineage?.prevState === previous ? lineage : undefined;
+  return lineage?.prevState.deref() === previous ? lineage : undefined;
+}
+
+export function __readTranscriptTailLineageForTest(state: TranscriptState): { tail?: Readonly<TranscriptTailLineage>; choice?: Readonly<TranscriptTailLineage> } {
+  return { tail: tailLineageCache.get(state), choice: choiceLineageCache.get(state) };
 }
 
 /** A plain prose tail row whose content growth cannot change send reconciliation,
@@ -94,7 +98,7 @@ export function trySeedTailDeltaCache(params: {
   if (prose(prevTail) && prose(candidate) && prevTail.id === candidate.id
     && [...new Set([...Object.keys(prevTail), ...Object.keys(candidate)])].every(key => key === "content" || key === "seq" || key === "segments" || key === "payload"
       || prevTail[key as keyof NormalizedChatMessage] === candidate[key as keyof NormalizedChatMessage])) {
-    choiceLineageCache.set(nextState, { prevState, prevTail, nextTail: reconcileRow(prevTail, candidate, "delta") });
+    choiceLineageCache.set(nextState, { prevState: new WeakRef(prevState), prevTail, nextTail: reconcileRow(prevTail, candidate, "delta") });
   }
   if (!isPlainProseTailRow(prevTail) || !isPlainProseTailRow(candidate) || !sameTailMetadata(prevTail, candidate)) {
     return;
@@ -138,7 +142,7 @@ export function trySeedTailDeltaCache(params: {
     setOrderedRows(nextState, nextOrdered);
   }
 
-  tailLineageCache.set(nextState, { prevState, prevTail, nextTail: mergedTail });
+  tailLineageCache.set(nextState, { prevState: new WeakRef(prevState), prevTail, nextTail: mergedTail });
 }
 
 export function tryProjectTailDelta(
@@ -148,7 +152,9 @@ export function tryProjectTailDelta(
 ): TranscriptProjection | null {
   const lineage = tailLineageCache.get(state);
   if (!lineage) return null;
-  const cached = projectionCache.get(lineage.prevState)?.[order];
+  const previous = lineage.prevState.deref();
+  if (!previous) return null;
+  const cached = projectionCache.get(previous)?.[order];
   if (!cached || !sameSendList(cached.sends, sends)) return null;
   const prevRows = cached.projection.rows;
   let tailIdx = -1;

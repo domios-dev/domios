@@ -14,7 +14,40 @@ import {
   type TranscriptOrder,
   type TranscriptState,
 } from "./index";
-import { tryProjectTailDelta } from "./transcriptTailCache";
+import { __readTranscriptTailLineageForTest, transcriptProseTailChange, tryProjectTailDelta } from "./transcriptTailCache";
+
+test("stream lineage keeps only weak predecessors and reusable one-step row facts in both caches", () => {
+  const authority: TranscriptAuthority = { sourceSessionId: "bounded-lineage", sessionBindingNonce: "bounded-binding" };
+  const sends: ChatSend[] = [];
+  let state = reduceTranscript(createTranscriptState(), {
+    kind: "snapshot", authority, range: null,
+    rows: [{ id: "prompt", type: "user", content: "Opaque input", timestamp: "1700000000000" },
+      { id: "answer", type: "assistant", content: "Opaque answer", timestamp: "1700000000001", seq: 1 }],
+  }).state;
+  projectTranscript(state, sends, "source");
+  for (let step = 0; step < 64; step++) {
+    const previous = state;
+    const prevTail = transcriptSourceRows(previous).at(-1)!;
+    state = reduceTranscript(state, { kind: "delta", authority, range: null, rows: [{ ...prevTail, content: `${prevTail.content}x` }] }).state;
+    const stored = __readTranscriptTailLineageForTest(state);
+    for (const entry of [stored.tail, stored.choice]) {
+      assert.ok(entry, "each eligible update seeds both caches");
+      assert.deepEqual(Object.keys(entry).sort(), ["nextTail", "prevState", "prevTail"]);
+      assert.ok(entry.prevState instanceof WeakRef, "the newest state cannot strongly retain earlier transcript states");
+      assert.equal(entry.prevState.deref(), previous);
+      assert.equal(entry.prevTail, prevTail);
+      assert.equal(entry.nextTail.content, `${prevTail.content}x`);
+    }
+    const firstHint = transcriptProseTailChange(previous, state);
+    assert.equal(firstHint, stored.choice);
+    assert.equal(transcriptProseTailChange(previous, state), firstHint, "a second selector can read the same hint");
+    const firstProjection = tryProjectTailDelta(state, sends, "source");
+    const secondProjection = tryProjectTailDelta(state, sends, "source");
+    assert.ok(firstProjection);
+    assert.ok(secondProjection);
+    assertProjectionEqual("second projection reader", firstProjection, secondProjection);
+  }
+});
 
 function createPrng(seed: number): () => number {
   let s = seed >>> 0;

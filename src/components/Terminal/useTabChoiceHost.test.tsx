@@ -290,18 +290,44 @@ it.each(["assistant", "incoming", "first-run"] as const)("keeps %s choices bound
   expect(choice.binding.read(second.id)?.delivery).toBe("delivered");
 });
 
-it("keeps an unidentified uncertain inline answer closed after row-cache loss", async () => {
-  const tabId = "unidentified-choice";
-  const request: NormalizedChatMessage = { id: "unknown-source", type: "user", inboundKind: "tab", content: '<ds-choice options=\'["Accept","Hold"]\' />' };
-  addChatSend(tabId, { id: "unknown-answer", correlationId: "unknown-answer", content: "Peer:\n> question\n\nAccept", sentAtMs: 1,
-    status: { tab_id: tabId, send_id: "unknown-native", correlationId: "unknown-answer", state: "submit_unconfirmed", error: null, ledger_id: "unknown-ledger", sequence: 1, retained_from: 0 } });
+it.each([
+  { name: "old failed typed message before A", state: "failed", before: true, phase: "open" },
+  { name: "failed typed message after A", state: "failed", before: false, phase: "failed" },
+  { name: "pending typed message after A", state: "held", before: false, phase: "pending" },
+  { name: "delivered typed message after A", state: "delivered", before: false, phase: "delivered" },
+  { name: "uncertain typed message after A then B", state: "submit_unconfirmed", before: false, phase: "uncertain" },
+] as const)("scopes $name to its preceding question after send-store reload", async ({ state, before, phase }) => {
+  const tabId = "ordinary-typed-choice";
+  const question = (id: string): NormalizedChatMessage => ({ id, type: "assistant", content: `Opaque question ${id}\n<ds-choice options='["${id} accept","${id} hold"]' />` });
+  const earlier = question("earlier");
+  const first = question("A");
+  const second = question("B");
+  const typed: NormalizedChatMessage = { id: "typed-answer", correlationId: "typed-answer", type: "user", content: "Opaque typed answer" };
+  addChatSend(tabId, { id: typed.id, correlationId: typed.id, content: typed.content, sentAtMs: Date.now(),
+    status: { tab_id: tabId, send_id: "typed-native", correlationId: typed.id, state, error: state === "failed" ? "launch_degraded_before_write" : null, ledger_id: "typed-ledger", sequence: 1, retained_from: 0 } });
   resetChatRowUiState();
   forgetChatSendsInMemory();
   await ensureChatSendTabHydrated(tabId);
-  await act(async () => root.render(<Chat tabId={tabId} messages={[request]} />));
-  expect(choice.binding.read(request.id)?.delivery).toBe("uncertain");
-  await act(async () => { expect(await choice.choose(request.id, "Hold")).toBe(false); });
+  expect(readChatSends(tabId)[0].choiceReply).toBeUndefined();
+  const messages = before ? [typed, earlier, first, second] : [earlier, first, typed, second];
+  await act(async () => root.render(<Chat tabId={tabId} messages={messages} />));
+  expect(choice.binding.read(first.id)?.delivery).toBe(phase);
+  expect(choice.binding.read(first.id)?.error).toBeUndefined();
+  expect(choice.binding.read(earlier.id)?.delivery).toBe("open");
+  expect(choice.binding.read(second.id)?.delivery).toBe("open");
+  expect(element.querySelector<HTMLButtonElement>('[data-choice-option="earlier accept"]')?.disabled).toBe(false);
+  expect(element.querySelector<HTMLButtonElement>('[data-choice-option="B accept"]')?.disabled).toBe(false);
+  const accept = element.querySelector<HTMLButtonElement>('[data-choice-option="A accept"]')!;
+  const open = state === "failed";
+  expect(accept.disabled).toBe(!open);
+  if (state === "submit_unconfirmed") expect(choice.binding.read(first.id)?.notice).toMatch(/may have reached/i);
+  if (state === "delivered") expect(element.querySelector('[role="status"][aria-label="Answered in chat"]')).not.toBeNull();
   expect(io.send).not.toHaveBeenCalled();
+  if (open) {
+    expect(choice.binding.read(first.id)?.reply).toBeNull();
+    await act(async () => accept.click());
+    expect(io.send).toHaveBeenCalledExactlyOnceWith(tabId, "optimistic-answer", "A accept");
+  }
 });
 
 it("does no historical choice work or storage reads for a streaming tail in a 1000-row chat", async () => {
