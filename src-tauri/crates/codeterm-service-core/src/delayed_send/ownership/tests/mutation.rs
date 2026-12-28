@@ -289,3 +289,44 @@ fn delete_after_restart_finishes_a_durable_cancellation_without_releasing_the_ow
         }
     }
 }
+
+#[test]
+fn cancelled_durable_envelope_stays_terminal_when_admission_publication_resumes() {
+    let (_dir, fixture, tab, message, owner) = restart_owned(false, false);
+    let svc = Arc::new(fixture.service.clone());
+    let store = &svc.pending_delivery_payloads.user_sends;
+    let record = store.records(&tab).unwrap().remove(0);
+    let (admitted, admission) = std::sync::mpsc::channel();
+    let (publish, publication) = std::sync::mpsc::channel();
+    let service = svc.clone();
+    let stale_record = record.clone();
+    let publisher = std::thread::spawn(move || {
+        admitted.send(()).unwrap();
+        publication
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        let status = service.chat_send_ledger.admit_user(&stale_record);
+        service
+            .chat_send_ledger
+            .attach_system_send(&stale_record.send_id, "opaque body", 100)
+            .unwrap_or(status)
+    });
+    admission
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .unwrap();
+    crate::delayed_send::delete_message(&svc, message.id).unwrap();
+    let cancelled = svc.chat_send_ledger.status(&owner).unwrap();
+    assert_eq!(cancelled.state, ChatSendState::Failed);
+    publish.send(()).unwrap();
+    let published = publisher.join().unwrap();
+    assert_eq!(published.state, ChatSendState::Failed);
+    assert_eq!(published.error, cancelled.error);
+    assert!(published.system_send.is_some());
+    assert_eq!(
+        svc.chat_send_ledger.status(&owner).unwrap().state,
+        ChatSendState::Failed
+    );
+    assert!(store.records(&tab).unwrap().is_empty());
+    assert!(!store.claim(&record, Some("thread")).unwrap());
+    assert!(svc.ext::<DelayedSendQueue>().list(None).is_empty());
+}
