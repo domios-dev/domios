@@ -728,6 +728,38 @@ test("repeated markdown image sources keep each authored size, including a singl
   } finally { await act(async () => view.root.unmount()); view.host.remove(); clearRememberedChatImageSizes(); }
 });
 
+test("one-sided image frames retain their first unknown ratio after decoding and paging", async () => {
+  const { MarkdownImage, clearRememberedChatImageSizes } = await import("./MarkdownImage");
+  const { ChatRowUiScopeProvider } = await import("./chatRowUiState");
+  clearRememberedChatImageSizes();
+  const src = "/one-sided-unknown.png";
+  const card = () => <ChatRowUiScopeProvider rowKey="one-sided-unknown">
+    <MarkdownImage src={src} alt="width" width={120} />
+    <MarkdownImage src={src} alt="height" height={120} />
+    <MarkdownImage src={src} alt="other width" width={240} />
+  </ChatRowUiScopeProvider>;
+  const first = await render(card());
+  let reserved: (string | null)[] = [];
+  try {
+    const images = Array.from(first.host.querySelectorAll<HTMLImageElement>("img"));
+    reserved = images.map(image => image.parentElement!.getAttribute("style"));
+    assert(images[0].parentElement!.style.width === "120px", "the given width is used without a prefilled size");
+    assert(images[1].parentElement!.style.height === "120px", "the given height is used without a prefilled size");
+    assert(images[2].parentElement!.style.width === "240px", "different given geometry retains its own width");
+    await act(async () => {
+      for (const image of images) {
+        Object.defineProperties(image, { naturalWidth: { configurable: true, value: 120 }, naturalHeight: { configurable: true, value: 240 } });
+        image.dispatchEvent(new testWindow.Event("load"));
+      }
+    });
+    assert(images.every((image, index) => image.parentElement!.getAttribute("style") === reserved[index]), "late portrait dimensions do not alter any mounted frame");
+  } finally { await act(async () => first.root.unmount()); first.host.remove(); }
+  const remounted = await render(card());
+  try {
+    assert(Array.from(remounted.host.querySelectorAll("img")).every((image, index) => image.parentElement!.getAttribute("style") === reserved[index]), "paging back keeps the original ratio for each given geometry");
+  } finally { await act(async () => remounted.root.unmount()); remounted.host.remove(); clearRememberedChatImageSizes(); }
+});
+
 let failures = 0;
 for (const [name, fn] of tests) {
   try {

@@ -73,10 +73,13 @@ export function MarkdownImage({ onLoad, onError, className, style, ...props }: I
   const key = `${reservationKey}\0${givenWidth ?? ""}\0${givenHeight ?? ""}\0${style?.aspectRatio ?? ""}`;
   const held = useRef<{ key: string; size: ImageSize | null; exact: boolean; layout: Pick<CSSProperties, "width" | "height" | "aspectRatio"> } | null>(null);
   if (held.current?.key !== key) {
-    const known = rememberedImageSizes.get(source) ?? dataImageSize(source);
+    const remembered = rememberedImageSizes.get(source) ?? dataImageSize(source);
+    const known = row && (givenWidth === undefined || givenHeight === undefined)
+      ? reservations.reserve(exact ? key : reservationKey, remembered)
+      : remembered;
     const ratio = width > 0 && height > 0 ? width / height : known ? known.width / known.height : 16 / 9;
     const derivedWidth = givenHeight === undefined ? undefined : typeof givenHeight === "number" ? givenHeight * ratio : `calc(${givenHeight} * ${ratio})`;
-    held.current = { key, size: !exact && row ? reservations.reserve(reservationKey, known) : known, exact,
+    held.current = { key, size: known, exact,
       layout: { width: givenWidth ?? derivedWidth, height: givenHeight, aspectRatio: style?.aspectRatio ?? (exact ? ratio : undefined) } };
   }
   const size = held.current.size;
