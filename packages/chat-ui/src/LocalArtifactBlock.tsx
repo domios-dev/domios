@@ -1,5 +1,4 @@
 import { attachmentPathName as fileName, t } from "@codeterm/chat-core";
-import { BoundedMessageContent } from "./BoundedMessageContent";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Box, Columns2, FileText, Film, FolderOpen, Link2, Maximize2, RefreshCw, Table2 } from "lucide-react";
 import { ChatCardMenu, copyPlainText } from "./ChatCardMenu";
@@ -28,6 +27,8 @@ import { useLocalArtifactTabId } from "./LocalArtifactScope";
 import { localArtifactMemory, localArtifactMemoryKey } from "./localArtifactMemory";
 import { CodeBlock } from "./CodeBlock";
 import { knownLanguageFromPath } from "./codeLanguage";
+import { DOCUMENT_PREVIEW_HEIGHT } from "./media/mediaSizeModel";
+import "./previewFrames.css";
 
 import type { LocalArtifactDirective } from "@codeterm/chat-core";
 export { parseLocalArtifactDirective } from "@codeterm/chat-core";
@@ -240,7 +241,10 @@ function LoadedLocalArtifact({
 
   const content = useMemo(() => <>
     {state.status === "loading" && <p>Loading…</p>}
-    {state.status === "error" && (renderError ? renderError(errorMessage) : <p role="alert">{errorMessage}</p>)}
+    {state.status === "error" && <>
+      {renderError ? renderError(errorMessage) : <p role="alert">{errorMessage}</p>}
+      <button type="button" className="ct-media-btn" onClick={() => void reload()}>{t("Try again")}</button>
+    </>}
     {state.status === "ready" && (
       parsedTable
         ? <TableDocumentView table={parsedTable} rawText={state.file.data} bare={bare} renderRaw={(raw) => <DocumentText path={directive.path} text={raw} />} />
@@ -250,7 +254,7 @@ function LoadedLocalArtifact({
             ? renderText(state.file.data)
             : <DocumentText path={directive.path} text={state.file.data} />
     )}
-  </>, [state, errorMessage, parsedTable, bare, renderError, renderMarkdown, renderText, directive.path]);
+  </>, [state, errorMessage, parsedTable, bare, renderError, renderMarkdown, renderText, directive.path, reload]);
   const reveal = () => void openLocalArtifact(directive.path).catch((error: unknown) => setState({ status: "error", file: null, error: String(error) }));
   const docMenuItems: ChatCardMenuItem[] = [
     {
@@ -276,7 +280,7 @@ function LoadedLocalArtifact({
   return (
     <section ref={sectionRef}
       data-testid={`chat-ds-${directive.kind}`}
-      className={bare ? "" : "ct-doc-card my-2 overflow-hidden rounded-lg border"}
+      className={`ct-preview-card${bare ? "" : " ct-doc-card my-2 overflow-hidden rounded-lg border"}`}
       style={bare ? undefined : { borderColor: "var(--ct-border)", background: "var(--ct-surface)" }}
       aria-label={t("{kind} preview: {name}", { kind: directive.kind, name })}
     >
@@ -285,7 +289,7 @@ function LoadedLocalArtifact({
         style={{ borderColor: "var(--ct-border)", color: "var(--ct-muted-fg)" }}
       >
         {icon}
-        <span className="font-medium" style={{ color: "var(--ct-fg)" }}>{name}</span>
+        <span className="min-w-0 truncate font-medium" style={{ color: "var(--ct-fg)" }} title={name}>{name}</span>
         <span className="min-w-0 flex-1 truncate opacity-60" title={directive.path}>{directive.path}</span>
         <button type="button" className="ct-media-icon-btn" hidden={Boolean(outerFullscreen)} style={{ display: outerFullscreen ? "none" : undefined }} onClick={() => { setFullscreen(true); onOpen?.(); }} aria-label={t("Fullscreen {label}", { label: name })} title="Fullscreen"><Maximize2 size={13} aria-hidden /></button>
         <ChatCardMenu label={t("Actions for {name}", { name })} items={docMenuItems} fallback />
@@ -296,8 +300,10 @@ function LoadedLocalArtifact({
           <span className="min-w-0 flex-1 truncate font-medium" title={directive.path}>{name}</span>
           <ChatCardMenu label={t("Actions for {name}", { name })} items={docMenuItems} fallback />
         </header>}>
-        <div className={fullscreen ? "flex min-h-0 flex-1 flex-col overflow-auto p-4 text-sm" : "text-sm"}>
-          <BoundedMessageContent unbounded={bare || Boolean(parsedTable)} collapsedHeight={fullscreen ? "none" : "720px"} className={bare || fullscreen || Boolean(parsedTable) ? "" : "px-3 py-2 text-sm"}>{content}</BoundedMessageContent>
+        <div className={fullscreen ? "flex min-h-0 flex-1 flex-col overflow-auto p-4 text-sm" : `ct-preview-viewport text-sm${bare || Boolean(parsedTable) ? "" : " px-3 py-2"}`}
+          role="region" aria-label={name} tabIndex={0}
+          style={fullscreen ? undefined : { height: DOCUMENT_PREVIEW_HEIGHT }}>
+          {content}
         </div>
       </FullscreenOverlay>
     </section>

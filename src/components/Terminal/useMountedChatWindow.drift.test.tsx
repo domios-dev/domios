@@ -1,7 +1,7 @@
-import { act, useRef } from "react";
+import { act, useLayoutEffect, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { clearRememberedChatImageSizes, MarkdownImage } from "@codeterm/chat-ui";
+import { lockPendingChatImage } from "@codeterm/chat-ui";
 import { chatNativeScrollTop } from "./chatViewport";
 import { quietChatRowEstimate, useMountedChatWindow } from "./useMountedChatWindow";
 import type { ToolEvent } from "@codeterm/chat-core";
@@ -95,6 +95,13 @@ const scrollTo = (top: number) => act(async () => {
 // The browser reports a resized row after layout and before paint.
 const resize = (...changed: Element[]) => act(() => { for (const observer of observers) observer.deliver(changed); });
 
+// Unframed DOM media exercises viewport correction independently of fixed preview frames.
+function DynamicImage({ src, alt }: { src: string | undefined; alt: string }) {
+  const image = useRef<HTMLImageElement>(null);
+  useLayoutEffect(() => { if (image.current) lockPendingChatImage(image.current); }, [src]);
+  return <img ref={image} src={src} alt={alt} />;
+}
+
 function Harness({ list = rows, prefixHeight = 0 }: { list?: typeof rows; prefixHeight?: number }) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   api = useMountedChatWindow({ rows: list, scrollRef, active: true, followTailRef, sessionKey: "drift",
@@ -122,7 +129,7 @@ function Harness({ list = rows, prefixHeight = 0 }: { list?: typeof rows; prefix
     <div ref={api.rowsRef}>
     {list.slice(api.range.start, api.range.end).map(({ msg }) => (
       <div key={msg.id} data-chat-window-row={msg.id}>
-        {rowImages.has(msg.id) && <MarkdownImage src={rowImages.get(msg.id)} alt={msg.id} />}
+        {rowImages.has(msg.id) && <DynamicImage src={rowImages.get(msg.id)} alt={msg.id} />}
       </div>
     ))}
     </div>
@@ -146,7 +153,6 @@ beforeEach(() => {
   for (const { msg } of rows) heights.set(msg.id, 100);
   imageExtraHeights.clear();
   rowImages.clear();
-  clearRememberedChatImageSizes();
   observers = [];
   observeCalls = new Map();
   frames = [];

@@ -52,7 +52,7 @@ const testWindow = setupDom();
 
 const { RichMarkdown } = await import("./MarkdownBody");
 const { sanitizeStyleValue, containsHtmlMarkup, normalizeMultilineHtmlBlocks } = await import("./htmlSanitize");
-const { buildHtmlPreviewDocument, clampHtmlPreviewHeight, HTML_PREVIEW_MAX_HEIGHT, HTML_PREVIEW_MIN_HEIGHT, sanitizeLocalHtml } = await import("./HtmlPreviewBlock");
+const { buildHtmlPreviewDocument, sanitizeLocalHtml } = await import("./HtmlPreviewBlock");
 const { configureHtmlFileLoader } = await import("./htmlFileLoader");
 const { configureLocalArtifactLoader } = await import("./localArtifactLoader");
 const { parseLocalArtifactDirective } = await import("./LocalArtifactBlock");
@@ -616,13 +616,21 @@ test("sanitizeLocalHtml remains self-contained when serialized into iframe runti
   assert(!result.html.includes("evil.test") && !result.html.includes("bad()"), "serialized sanitizer strips external CSS and scripts");
 });
 
-test("clampHtmlPreviewHeight fits measured heights within min and max bounds", () => {
-  assert(clampHtmlPreviewHeight(0) === HTML_PREVIEW_MIN_HEIGHT, "zero falls back to min height");
-  assert(clampHtmlPreviewHeight(-50) === HTML_PREVIEW_MIN_HEIGHT, "negative falls back to min height");
-  assert(clampHtmlPreviewHeight(Number.NaN) === HTML_PREVIEW_MIN_HEIGHT, "NaN falls back to min height");
-  assert(clampHtmlPreviewHeight(42) === HTML_PREVIEW_MIN_HEIGHT, "small content clamps to min height");
-  assert(clampHtmlPreviewHeight(318.2) === 319, "in-range height rounds up");
-  assert(clampHtmlPreviewHeight(1800) === HTML_PREVIEW_MAX_HEIGHT, "tall content clamps to max height");
+test("late HTML size reports keep the existing preview viewport and sandbox", async () => {
+  const view = await render(<RichMarkdown text={"<ds-html><main>opaque page</main></ds-html>"} />);
+  try {
+    const frame = view.host.querySelector<HTMLIFrameElement>("iframe")!;
+    const viewport = frame.parentElement!;
+    const reserved = viewport.getAttribute("style");
+    assert(viewport.style.height === "320px", "the destination is reserved from first paint");
+    for (const height of [1, 318.2, 1800, 100000]) {
+      const event = new testWindow.Event("message");
+      Object.defineProperties(event, { source: { value: frame.contentWindow }, data: { value: { source: "ct-html-preview", height } } });
+      await act(async () => { testWindow.dispatchEvent(event); });
+      assert(view.host.querySelector("iframe") === frame, "a size report does not replace the sandbox");
+      assert(viewport.getAttribute("style") === reserved, "size reports do not resize the viewport");
+    }
+  } finally { await act(async () => view.root.unmount()); view.host.remove(); }
 });
 
 test("ds-page Code view displays loaded HTML source rather than directive tag", async () => {
@@ -653,58 +661,42 @@ test("non-html fences still render as code, not previews", async () => {
   assert(host.querySelector("[data-testid='chat-code-block']"), "ts fence renders a code block");
 });
 
-test("markdown images hold zero height until load and reserve cached dimensions on remount", async () => {
+test("markdown images reserve a frame through load, failure, src swaps and page remount", async () => {
   const { clearRememberedChatImageSizes, lockPendingChatImage } = await import("./MarkdownImage");
   const { LocalArtifactScope } = await import("./LocalArtifactScope");
+  const { ChatRowUiScopeProvider } = await import("./chatRowUiState");
   clearRememberedChatImageSizes();
   const src = "/qa-stress-assets/126.png";
-  const first = await render(<LocalArtifactScope tabId="owner"><RichMarkdown text={`![fixture](${src})`} /></LocalArtifactScope>);
+  const card = (rowKey = "same-message") => <LocalArtifactScope tabId="owner"><ChatRowUiScopeProvider rowKey={rowKey}><RichMarkdown text={`![fixture](${src})`} /></ChatRowUiScopeProvider></LocalArtifactScope>;
+  let reserved: string | null = null;
+  const first = await render(card());
   try {
     const img = first.host.querySelector<HTMLImageElement>("img")!;
-    assert(img, "markdown image renders");
-    assert(img.dataset.chatImgPending === "pending" && img.style.height === "0px", "unloaded image is held at 0px until load");
-    Object.defineProperties(img, {
-      naturalWidth: { configurable: true, value: 2200 },
-      naturalHeight: { configurable: true, value: 1200 },
-      complete: { configurable: true, value: true },
-    });
+    const frame = img.parentElement!;
+    reserved = frame.getAttribute("style");
+    assert(frame.style.width !== "" && frame.style.aspectRatio !== "", "both axes are reserved before loading");
+    Object.defineProperties(img, { naturalWidth: { configurable: true, value: 2200 }, naturalHeight: { configurable: true, value: 1200 } });
     await act(async () => { img.dispatchEvent(new testWindow.Event("load")); });
-    assert(img.dataset.chatImgPending === undefined && img.style.height === "", "load releases the height hold");
-
-    // Direct DOM src mutation (e.g. dynamic image swap) locks rendered height and never corrupts the original src cache.
-    img.getBoundingClientRect = () => ({ width: 768, height: 418.9, top: 0, left: 0, bottom: 418.9, right: 768, x: 0, y: 0, toJSON() {} });
-    Object.defineProperties(img, {
-      naturalWidth: { configurable: true, value: 0 },
-      naturalHeight: { configurable: true, value: 0 },
-      complete: { configurable: true, value: false },
-    });
+    assert(frame.getAttribute("style") === reserved, "natural dimensions do not resize the frame");
     img.setAttribute("src", "/qa-stress-assets/126-resize.png?v=1");
-    assert(lockPendingChatImage(img) === true, "direct src mutation locks current rendered height");
-    assert(img.dataset.chatImgPending === "pending" && img.style.height === "418.9px", "locked height preserves prior size");
-    Object.defineProperties(img, {
-      naturalWidth: { configurable: true, value: 370 },
-      naturalHeight: { configurable: true, value: 800 },
-      complete: { configurable: true, value: true },
-    });
-    await act(async () => { img.dispatchEvent(new testWindow.Event("load")); });
-    assert(img.dataset.chatImgPending === undefined && img.style.height === "", "load unlocks mutated image");
-  } finally {
-    await act(async () => first.root.unmount());
-    first.host.remove();
-  }
-
-  const second = await render(<LocalArtifactScope tabId="owner"><RichMarkdown text={`![fixture](${src})`} /></LocalArtifactScope>);
+    assert(lockPendingChatImage(img) === false, "the viewport does not replace an owned frame with a temporary image lock");
+    await act(async () => { img.dispatchEvent(new testWindow.Event("error")); });
+    assert(frame.getAttribute("style") === reserved, "failure stays in the same frame");
+    assert(first.host.querySelector('[aria-label="fixture not available"]'), "failure stays reachable");
+    const retry = Array.from(first.host.querySelectorAll("button")).find(button => button.textContent === "Try again")!;
+    assert(retry, "retry is available inside the failed frame");
+    await act(async () => { retry.click(); });
+    assert(frame.getAttribute("style") === reserved, "retry does not resize the frame");
+  } finally { await act(async () => first.root.unmount()); first.host.remove(); }
+  const second = await render(card());
   try {
     const img = second.host.querySelector<HTMLImageElement>("img")!;
-    assert(img.dataset.chatImgPending === "cached", "remounted image reuses original cached dimensions");
-    assert(img.style.width === "2200px" && img.style.aspectRatio === "2200 / 1200", "remount reserves aspect ratio");
-    await act(async () => { img.dispatchEvent(new testWindow.Event("error")); });
-    assert(img.dataset.chatImgPending === undefined && img.style.width === "" && img.style.aspectRatio === "", "error clears reservation");
-  } finally {
-    await act(async () => second.root.unmount());
-    second.host.remove();
-    clearRememberedChatImageSizes();
-  }
+    assert(img.parentElement!.getAttribute("style") === reserved, "the same row retains its reservation across page remount");
+  } finally { await act(async () => second.root.unmount()); second.host.remove(); }
+  const fresh = await render(card("another-message"));
+  try {
+    assert(fresh.host.querySelector<HTMLImageElement>("img")!.parentElement!.style.width === "587px", "a fresh row can use dimensions already known at first paint");
+  } finally { await act(async () => fresh.root.unmount()); fresh.host.remove(); clearRememberedChatImageSizes(); }
 });
 
 let failures = 0;

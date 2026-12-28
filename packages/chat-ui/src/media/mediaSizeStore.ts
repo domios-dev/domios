@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { useLocalArtifactTabId } from "../LocalArtifactScope";
-import { servedSize, type MediaSize, type MediaVariant, type ProbedMedia } from "./mediaSizeModel";
+import { MediaReservations, servedSize, type MediaSize, type MediaVariant, type ProbedMedia } from "./mediaSizeModel";
+import { useChatRowUiScope } from "../chatRowUiState";
 
 /** Reads picture and video sizes without their bytes. */
 export type MediaSizeProbe = (tabId: string, paths: string[]) => Promise<ProbedMedia[]>;
@@ -17,6 +18,7 @@ type Waiters = Map<string, ((found: ProbedMedia | null) => void)[]>;
 const queued = new Map<string, Waiters>();
 /** This session's probes per tab and path, in flight or answered (empty answers too). */
 const asked = new Map<string, Promise<ProbedMedia | null>>();
+const reservations = new MediaReservations();
 
 /** Starts a fresh session: queued cards are told there is no answer. */
 export function configureMediaSizeProbe(next: MediaSizeProbe | null): void {
@@ -26,6 +28,7 @@ export function configureMediaSizeProbe(next: MediaSizeProbe | null): void {
   }
   queued.clear();
   asked.clear();
+  reservations.clear();
   remembered = null;
 }
 
@@ -124,34 +127,20 @@ function probeMediaSize(tabId: string, path: string): Promise<ProbedMedia | null
 
 const LOCAL_PATH = /^(?:[a-z]:[\\/]|\/(?!\/))/i;
 
-/**
- * The size to reserve for `path`: the remembered one, or the host's answer when there is none.
- * `hold` keeps the first-paint size for the whole view (video), so the answer is only remembered.
- * `unsized` says nothing was known at first paint.
- */
-export function useMediaSize(path: string | undefined, variant: MediaVariant, hold = false): { size: MediaSize | null; unsized: boolean } {
+export function useMediaSize(path: string | undefined, variant: MediaVariant): { size: MediaSize | null } {
   const tabId = useLocalArtifactTabId();
-  const key = sizeKey(variant, tabId, path ?? "");
+  const row = useChatRowUiScope();
+  const key = `${row ?? ""}\0${sizeKey(variant, tabId, path ?? "")}`;
   const first = useRef<{ key: string; size: MediaSize | null } | null>(null);
-  if (first.current?.key !== key) first.current = { key, size: path ? knownMediaSize(variant, tabId, path) : null };
+  if (first.current?.key !== key) {
+    const known = path ? knownMediaSize(variant, tabId, path) : null;
+    first.current = { key, size: row ? reservations.reserve(key, known) : known };
+  }
   const unsized = first.current.size === null;
   const probing = Boolean(probe && unsized && tabId && path && LOCAL_PATH.test(path));
-  const [answer, setAnswer] = useState<{ key: string; size: MediaSize | null } | null>(null);
   useEffect(() => {
     if (!probing || !tabId || !path) return;
-    let current = true;
-    void probeMediaSize(tabId, path).then((found) => {
-      if (current) setAnswer({ key, size: found ? servedSize(found, variant) : null });
-    });
-    return () => { current = false; };
-  }, [key, probing, tabId, path, variant]);
-  const answered = !hold && answer?.key === key ? answer.size : null;
-  return { size: first.current.size ?? answered, unsized };
-}
-
-/** The size a box is laid out with: once its media is on screen it never changes. */
-export function useShownSize(size: MediaSize | null, shown: boolean): MediaSize | null {
-  const held = useRef(size);
-  if (!shown) held.current = size;
-  return held.current;
+    void probeMediaSize(tabId, path);
+  }, [probing, tabId, path]);
+  return { size: first.current.size };
 }

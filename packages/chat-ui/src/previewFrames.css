@@ -1,0 +1,20 @@
+.ct-preview-card {
+  width: var(--ct-chat-readable-width, 48rem);
+  max-width: 100%;
+  min-width: 0;
+}
+
+.ct-preview-viewport {
+  position: relative;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  contain: size layout;
+}
+
+.ct-preview-viewport > :first-child { margin-top: 0; }
+.ct-preview-viewport > :last-child { margin-bottom: 0; }
+.ct-preview-viewport:focus-visible { outline: 1px solid var(--ct-accent); outline-offset: -1px; }

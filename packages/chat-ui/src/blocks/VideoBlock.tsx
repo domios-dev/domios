@@ -9,7 +9,6 @@ import { MediaLoading, MediaUnavailable, useMediaReveal } from "../media/MediaPl
 import { stageRatio } from "../media/mediaSizeModel";
 import { rememberMediaSize, useMediaSize } from "../media/mediaSizeStore";
 import {
-  MediaErrorNotice,
   MediaFullscreenLightbox,
   MediaHeaderActions,
   mediaTitle,
@@ -46,7 +45,7 @@ export function VideoBlock({
   const videoLease = useMediaLease(src);
   const posterLease = useMediaLease(poster, Boolean(poster));
   // A video keeps its first-paint shape for the whole view: 16:9 until its size is remembered.
-  const sized = useMediaSize(src, "original", true);
+  const sized = useMediaSize(src, "original");
   const shown = useMediaReveal(videoLease.url);
   const cardRef = useRef<HTMLElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -88,6 +87,11 @@ export function VideoBlock({
     setFullscreen(true);
     onOpen?.();
   };
+  const retryVideo = () => {
+    setPlaybackError(null);
+    videoLease.retry();
+    if (poster) posterLease.retry();
+  };
 
   return (
     <section
@@ -109,17 +113,14 @@ export function VideoBlock({
             onInspect={handleInspect}
             showFullscreen={!inspector && !inFullscreen}
             onFullscreen={handleFullscreen}
-            onRefresh={() => {
-              videoLease.retry();
-              if (poster) posterLease.retry();
-            }}
+            onRefresh={retryVideo}
           />
         </header>
       )}
       <div className="ct-media-video__stage" style={{ "--ct-media-ratio": stageRatio(sized.size) } as CSSProperties}>
-        {videoLease.status === "error" ? (
-          <MediaUnavailable name={title} kind="Video" reason={videoLease.error}>
-            <button type="button" className="ct-media-btn" onClick={videoLease.retry} aria-label="Retry loading media">
+        {videoLease.status === "error" || playbackError ? (
+          <MediaUnavailable name={title} kind="Video" reason={playbackError ?? videoLease.error}>
+            <button type="button" className="ct-media-btn" onClick={retryVideo} aria-label="Retry loading media">
               <RefreshCw size={12} aria-hidden />
               <span>Retry</span>
             </button>
@@ -158,7 +159,6 @@ export function VideoBlock({
           </>
         )}
       </div>
-      {playbackError && <MediaErrorNotice message={playbackError} />}
       {!bare && !inspector && !inFullscreen && fullscreen && (
         <MediaFullscreenLightbox
           open={fullscreen}
@@ -169,10 +169,7 @@ export function VideoBlock({
           meta={meta}
           path={src}
           tabId={tabId}
-          onRefresh={() => {
-            videoLease.retry();
-            if (poster) posterLease.retry();
-          }}
+          onRefresh={retryVideo}
         >
           <VideoBlock src={src} poster={poster} label={label} meta={meta} bare inspector source={source} />
         </MediaFullscreenLightbox>
