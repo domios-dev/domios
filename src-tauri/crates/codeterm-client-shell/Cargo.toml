@@ -16,6 +16,7 @@ dev-updater-allowlocal = ["codeterm-update/dev-updater-allowlocal"]
 codeterm-build-info = { path = "../codeterm-build-info" }
 codeterm-crash = { path = "../codeterm-crash" }
 codeterm-paths = { path = "../codeterm-paths" }
+codeterm-types = { path = "../codeterm-types" }
 codeterm-update = { path = "../codeterm-update" }
 codeterm-util = { path = "../codeterm-util" }
 async-trait = "0.1"
