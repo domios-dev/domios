@@ -428,6 +428,9 @@ async fn live_compaction_phase_is_transient_and_provider_boundary_is_independent
         assert_eq!(transcript.len(), 1);
         assert_eq!(transcript[0].id, "native-boundary");
         assert_eq!(transcript[0].content, "Opaque provider summary.");
-        assert_eq!(transcript[0].is_compact_summary, Some(true));
+        assert!(matches!(
+            transcript[0].timeline_marker.as_ref(),
+            Some(codeterm_agent_model::agent::chat_types::ChatTimelineMarker::ContextCompaction)
+        ));
     }
 }
