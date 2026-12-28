@@ -2,15 +2,12 @@ import type { ReactNode } from "react";
 import { Check } from "lucide-react";
 import type { ProviderDescriptor } from "../../lib/types";
 import { AgentIcon } from "../AgentIcon";
-import { Segmented } from "../shared/Segmented";
+import { ReasoningSelect } from "../shared/ReasoningSelect";
+import { effortDisplayLabel } from "../../lib/tabMetaLabel";
 import { reasoningEffortsForModel } from "../../lib/newSessionChoice";
 import "./harnessPicker.css";
 import { t } from "../../i18n";
 
-/**
- * Harness, model and effort in one panel: harnesses are rows, the chosen one opens its models right under it and
- * its effort below them. Nothing opens a second menu, so a switch is chosen in place.
- */
 export function HarnessPicker({ providers, providerId, modelId, effortId, currentProviderId, currentModelId, disabledProviderIds,
   disabled = false, modelSlot, describedBy, onProviderChange, onModelChange, onEffortChange, onInstallProvider }: {
   providers: readonly ProviderDescriptor[];
@@ -78,10 +75,7 @@ function HarnessDetail({ provider, modelId, effortId, currentModelId, disabled, 
         </button>;
       })}
     </div>}
-    {efforts.length > 0 && onEffortChange && <div className="harness-picker__effort">
-      <span className="harness-picker__label">Effort</span>
-      <Segmented aria-label={t("Effort")} value={effortId ?? null} onChange={onEffortChange}
-        options={efforts.map((effort) => ({ value: effort.id, label: `${effort.display_name.charAt(0).toUpperCase()}${effort.display_name.slice(1)}`, disabled }))} />
-    </div>}
+    {efforts.length > 0 && onEffortChange && <ReasoningSelect value={effortId} onChange={onEffortChange} disabled={disabled}
+      options={efforts.map(effort => ({ value: effort.id, label: effortDisplayLabel(effort.id, { fallback: effort.display_name }) ?? effort.display_name }))} />}
   </div>;
 }

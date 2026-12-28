@@ -5,7 +5,8 @@ mod temp_auth_hold;
 pub(crate) use queue_order::TURN_RESUME_TOKEN;
 use queue_order::{next_queued, resumes_interrupted_turn, update_envelope_priority};
 pub(in crate::service::agent_runtime) use stop_continuation::{
-    bind_turn_from_evidence, on_turn_ended, reconcile_idle_after_restart, record_stop_policy,
+    bind_turn_from_evidence, is_continuation_candidate, on_turn_ended,
+    reconcile_idle_after_restart, record_stop_policy,
 };
 
 use super::{engine, model::RuntimePhase, transport};
@@ -886,6 +887,8 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
         }
         let dispatch_generation = owner.dispatch_generation.load(Ordering::Acquire);
         let joining_turn = super::turn_requests::joins_running_turn(&session, &text);
+        let is_stop_continuation =
+            is_continuation_candidate(svc, tab, &session, &context, &record)?;
         let mut digest = if recovering {
             None
         } else {
@@ -926,8 +929,6 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
             joining_turn && !super::turn_requests::joined::reply_meaning(&session).is_delivered();
         let proves_withdrawal = super::turn_requests::boundary::proves_withdrawal(&session)
             || !super::turn_requests::boundary::has_tool_boundary(&session);
-        let is_stop_continuation =
-            stop_continuation::is_continuation_candidate(svc, tab, &session, &context, &record)?;
         let batch_max_seq = digest
             .as_ref()
             .map_or(record.acceptance_sequence, |digest| {

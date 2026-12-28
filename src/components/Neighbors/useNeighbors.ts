@@ -3,11 +3,12 @@ import { neighborClient, type NeighborClient } from "./neighborClient";
 import type { NeighborCommand, NeighborList } from "./neighborModel";
 import { neighborReads } from "./neighborReads";
 import { pausedFriendsEpoch, reconcilePausedFriends } from "./neighborPause";
+import { NeighborListFailure, neighborFailureText } from "./neighborListFailure";
 
 interface LoadedNeighbors {
   identity: string | null;
   list: NeighborList | null;
-  error: string | null;
+  error: Error | string | null;
 }
 
 export function useNeighbors(identity: string | null, client: NeighborClient = neighborClient, enabled = true) {
@@ -34,7 +35,7 @@ export function useNeighbors(identity: string | null, client: NeighborClient = n
       void read.then(show, (failure: unknown) => {
         if (live) setLoaded(previous => ({ identity,
           list: previous.identity === identity && previous.list ? { ...previous.list, can_invite: false } : null,
-          error: failure instanceof Error ? failure.message : "Neighbors unavailable" }));
+          error: failure instanceof Error ? failure : new NeighborListFailure("unavailable") }));
       });
     };
     const unsubscribe = shared.list.subscribe(show);
@@ -61,7 +62,7 @@ export function useNeighbors(identity: string | null, client: NeighborClient = n
     }
     catch (failure: unknown) {
       if (currentIdentity.current === identity) setLoaded(previous => ({ ...previous,
-        error: failure instanceof Error ? failure.message : "Neighbors unavailable" }));
+        error: failure instanceof Error ? failure : new NeighborListFailure("unavailable") }));
     } finally {
       setRefreshingIdentity(current => current === identity ? null : current);
     }
@@ -79,7 +80,7 @@ export function useNeighbors(identity: string | null, client: NeighborClient = n
     } catch (failure: unknown) {
       if (currentIdentity.current === identity) setLoaded(previous => ({ ...previous,
         list: command.operation === "request" && previous.list ? { ...previous.list, can_invite: false } : previous.list,
-        error: failure instanceof Error ? failure.message : "Neighbors request failed" }));
+        error: failure instanceof Error ? failure : new NeighborListFailure("request") }));
       return false;
     } finally {
       busy.current = false;
@@ -89,6 +90,6 @@ export function useNeighbors(identity: string | null, client: NeighborClient = n
 
   const list = loaded.identity === identity ? loaded.list : null;
   return { list, referral: list?.referral_trial ?? null,
-    error: loaded.identity === identity ? loaded.error : null, pending,
+    error: loaded.identity === identity ? neighborFailureText(loaded.error) : null, pending,
     refreshing: identity !== null && identity === refreshingIdentity, apply, refresh };
 }

@@ -10,7 +10,7 @@ use parking_lot::Mutex as PlMutex;
 
 pub use super::child_exit::ChildExit;
 pub use super::spawn_gate::PtySpawnGate;
-pub use super::teardown::{PtyReaper, PtyTeardownSignal};
+pub use super::teardown::{ActivePtyReaper, PtyReaper, PtyTeardownSignal};
 use super::write_queue::{GuardedInputGate, GuardedInputPermit, WriteQueue};
 
 pub struct SpawnMark {

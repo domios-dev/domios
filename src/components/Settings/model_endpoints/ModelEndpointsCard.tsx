@@ -151,7 +151,7 @@ export function ModelEndpointsCard({
                     </p>
                   )}
                   {rowNote && (
-                    rowNote.tone === "error" ? <InlineErrorNotice error={rowNote.text} operation={t("testing this model endpoint")} blocking />
+                    rowNote.tone === "error" ? <InlineErrorNotice error={rowNote.text} operation="testing this model endpoint" blocking />
                       : <p role="status" className="m-0 text-[11px] text-[var(--ct-green)]">{rowNote.text}</p>
                   )}
                 </li>

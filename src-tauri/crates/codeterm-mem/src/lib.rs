@@ -168,8 +168,20 @@ impl MemManager {
     pub fn blobs_dir(&self) -> &std::path::Path {
         &self.blobs_dir
     }
+    pub fn begin_shutdown(&self) {
+        self.embed_queue.close_and_drop_pending();
+    }
+
     pub fn checkpoint_and_close(&self) -> Result<(i64, i64, i64), String> {
         self.store.checkpoint()
+    }
+
+    pub fn checkpoint_and_close_bounded(
+        &self,
+        timeout: std::time::Duration,
+    ) -> Result<(i64, i64, i64), String> {
+        self.embed_queue.close_and_drop_pending();
+        self.store.checkpoint_and_close_bounded(timeout)
     }
 
     /// Acquire one of `HEAVY_OPS_PERMITS` slots. Holders run the long-running

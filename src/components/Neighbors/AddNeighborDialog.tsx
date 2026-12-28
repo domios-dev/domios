@@ -45,7 +45,7 @@ export function AddNeighborDialog({ pending, error, onSend, onClose }: {
         <p className="ct-card__meta">Eligible new friends get 7 days of Domios with no payment method. If they subscribe in that week, you earn one free month.</p>
       </div>
     </div>
-    {error && <InlineErrorNotice error={error} operation={t("adding a Neighbor")} role="alert" />}
+    {error && <InlineErrorNotice error={error} operation="adding a Neighbor" role="alert" />}
     <div className="flex justify-end gap-2">
       {sent ? <>
         <Button size="sm" onClick={() => { setSent(null); setEmail(""); }}>Add another</Button>

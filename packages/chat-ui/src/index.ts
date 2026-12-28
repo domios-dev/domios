@@ -49,7 +49,7 @@ export { useVisibleSecondClock } from "./visibleClock";
 export type { HtmlFileLoader } from "./htmlFileLoader";
 export { configureLocalArtifactLoader, configureLocalArtifactOpener, loadLocalArtifact, openLocalArtifact } from "./localArtifactLoader";
 export { FileDiffCards, FileDiffPreview } from "./toolcard/FileDiffCards";
-export type { LocalArtifactLoader, LocalArtifactKind, LocalPreviewFile } from "./localArtifactLoader";
+export type { LocalArtifactLoader, LocalArtifactKind, LocalArtifactReadKind, LocalPreviewFile } from "./localArtifactLoader";
 export { CHAT_HTML_SANITIZE_SCHEMA, containsHtmlMarkup, sanitizeStyleValue } from "./htmlSanitize";
 export { AttachedDiscussionDocView } from "./AttachedDiscussionDoc";
 export { parseAttachedDiscussionDoc } from "./discussionDoc";
@@ -60,7 +60,7 @@ export type { PeerNameResolver, TabNameResolver } from "./codeterm/templates";
 export { extractPlanRefs } from "./codeterm/planRefs";
 export { installInboundReportCardHarness } from "./codeterm/InboundReportCard.browserHarness";
 export { OutboundReportCard } from "./codeterm/OutboundReportCard";
-export { outboundReportCalls, outboundReportIds } from "./codeterm/outboundReportCall";
+export { outboundReportCalls, outboundReportCallEntries, outboundReportIds } from "./codeterm/outboundReportCall";
 export type { OutboundReportCall } from "./codeterm/outboundReportCall";
 export { SentMessageBubble } from "./codeterm/SentMessageBubble";
 export { sentInvocation } from "./codeterm/sentInvocation";
@@ -219,3 +219,7 @@ export {
 } from "./chatRowUiState";
 export { observeElementVisibility } from "./motion/elementVisibilityObserver";
 export { MotionSpinner, type MotionSpinnerProps } from "./motion/MotionSpinner";
+
+export { revealChatDisclosures } from "./revealChatDisclosures";
+
+export { ReportPresentationScope } from "./codeterm/ReportPresentationScope";

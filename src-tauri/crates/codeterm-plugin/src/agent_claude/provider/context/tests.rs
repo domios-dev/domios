@@ -7,6 +7,7 @@ fn claude_context_compaction_uses_only_post_tokens_from_a_boundary() {
             parse(&json!({"type":"system","subtype":"compact_boundary",
                 "compactMetadata":{"preTokens":170000,"postTokens":tokens}})),
             Some(TurnContext {
+                observation: None,
                 used_tokens: tokens,
                 window_tokens: 0,
                 compaction_threshold_tokens: None,

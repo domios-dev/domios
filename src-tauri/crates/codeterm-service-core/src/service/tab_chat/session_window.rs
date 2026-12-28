@@ -5,7 +5,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use codeterm_plugin::jsonl_window::page_before;
+use codeterm_plugin::jsonl_window::compact::page_before_excluding_encoded;
 
 use super::results::{ChatStartKind, KnownChatWindow};
 use super::resume_cursor::{plan_resume, ChatEpoch, ResumeCursor, ResumePlan};
@@ -151,6 +151,8 @@ pub fn resume_window_with_cap(
 pub const SNAPSHOT_CAP_BYTES: u64 = 1024 * 1024;
 /// Size of that tail window, anchored forward to a record boundary.
 pub const SNAPSHOT_WINDOW_BYTES: u64 = SNAPSHOT_CAP_BYTES;
+/// Hard raw-byte ceiling for one terminal-backed page when excluding inline picture weight.
+const MAX_SESSION_PAGE_RAW_BYTES: u64 = 8 * 1024 * 1024;
 
 #[derive(Clone, Default)]
 pub struct SessionSnapshot {
@@ -175,7 +177,13 @@ impl SessionSnapshot {
 }
 
 pub fn snapshot_start_offset(path: &Path, total: u64) -> u64 {
-    page_before(path, total, SNAPSHOT_WINDOW_BYTES).map_or(total, |page| page.start)
+    page_before_excluding_encoded(
+        path,
+        total,
+        SNAPSHOT_WINDOW_BYTES,
+        MAX_SESSION_PAGE_RAW_BYTES,
+    )
+    .map_or(total, |page| page.start)
 }
 
 /// Parse complete records using the remaining window as the host read budget.
@@ -290,7 +298,9 @@ pub fn parse_page_before(
     path: &Path,
     until: u64,
 ) -> Result<SessionPage, String> {
-    let page = page_before(path, until, BACKFILL_PAGE_BYTES).map_err(|error| error.to_string())?;
+    let page =
+        page_before_excluding_encoded(path, until, BACKFILL_PAGE_BYTES, MAX_SESSION_PAGE_RAW_BYTES)
+            .map_err(|error| error.to_string())?;
     let (messages, end_offset) = parse_window(registry, provider_id, path, page.start, page.end);
     Ok(SessionPage {
         messages,
@@ -352,8 +362,13 @@ pub fn try_snapshot(
     let total = std::fs::metadata(path)
         .map_err(|error| error.to_string())?
         .len();
-    let page =
-        page_before(path, total, SNAPSHOT_WINDOW_BYTES).map_err(|error| error.to_string())?;
+    let page = page_before_excluding_encoded(
+        path,
+        total,
+        SNAPSHOT_WINDOW_BYTES,
+        MAX_SESSION_PAGE_RAW_BYTES,
+    )
+    .map_err(|error| error.to_string())?;
     let (rich, end) = try_parse_window(registry, provider_id, path, page.start, page.end)?;
     let (start_offset, messages) = super::snapshot_rows::retain_tail(&rich, page.start);
     Ok(SessionSnapshot {

@@ -637,3 +637,74 @@ fn transcript_start_page_returns_initial_tail_and_unchanged_until_cache_mutates(
     assert_eq!(older.messages.first().unwrap().id, "m0");
     assert_eq!(older.messages.last().unwrap().id, "m169");
 }
+
+#[test]
+fn transcript_start_page_expands_past_initial_row_limit_when_tail_folds_into_command_runs() {
+    let cwd = tempfile::tempdir().unwrap();
+    let provider = format!("pages-folded-{}", uuid::Uuid::new_v4());
+    let (mut mux, root) = MultiplexerState::new();
+    let workspace = mux.find_workspace_for_tab(&root).unwrap();
+    let tab_id = mux.create_tab(&workspace).unwrap();
+    {
+        let tab = mux.get_tab_mut(&tab_id).unwrap();
+        tab.agent_type = Some(provider.clone());
+        tab.agent_session_id = Some("folded-thread".into());
+        tab.session_binding_nonce = Some("folded-nonce".into());
+        tab.reported_session_binding_nonce = Some("folded-nonce".into());
+        tab.cwd = Some(cwd.path().to_string_lossy().into_owned());
+    }
+    let fixture = ServiceFixture::new(mux);
+    let tab = fixture.service.mux.read().get_tab(&tab_id).unwrap().clone();
+    let _live = test_support::loaded_runtime(&tab, None);
+    {
+        let session = engine::for_tab(&tab_id).unwrap();
+        let mut cache = session.cache.lock();
+        let mut seq = 0u64;
+        for n in 0..60usize {
+            cache.reconcile_live(msg(&format!("m{n}"), &format!("row {n}")), seq);
+            seq += 1;
+        }
+        // Last 81 raw rows: 40 tool_call + 40 tool_result (fold into 1 group) + 1 final assistant = 2 visible rows.
+        for c in 0..40usize {
+            cache.reconcile_live(
+                ChatMsg {
+                    id: format!("cmd-{c}"),
+                    kind: "tool_call".into(),
+                    tool_kind: Some("command".into()),
+                    tool_id: Some(format!("cmd-{c}")),
+                    ..Default::default()
+                },
+                seq,
+            );
+            seq += 1;
+            cache.reconcile_live(
+                ChatMsg {
+                    id: format!("cmd-{c}:out"),
+                    kind: "tool_result".into(),
+                    tool_id: Some(format!("cmd-{c}")),
+                    ..Default::default()
+                },
+                seq,
+            );
+            seq += 1;
+        }
+        cache.reconcile_live(msg("final", "summary"), seq);
+    }
+
+    let first = transcript_start_page(&fixture.service, &tab_id, None).unwrap();
+    assert_eq!(first.kind, ChatStartKind::Snapshot);
+    assert!(
+        first.page.messages.len() > INITIAL_PAGE_ROWS && first.page.messages.len() <= PAGE_ROWS
+    );
+    assert!(
+        crate::service::tab_chat::visible_rows::visible_row_count(&first.page.messages)
+            >= INITIAL_MIN_ROWS
+    );
+    assert_eq!(first.page.messages.last().unwrap().id, "final");
+
+    // Backfill joins cleanly with zero gaps or duplicates.
+    let older = transcript_page(&fixture.service, &tab_id, Some(first.page.start)).unwrap();
+    assert_eq!(older.start, 0);
+    assert_eq!(older.end, first.page.start);
+    assert_eq!(older.messages.len() + first.page.messages.len(), 141);
+}

@@ -1,3 +1,4 @@
+import type { ErrorContext } from "../../lib/describeError";
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type DragEvent, type MutableRefObject } from "react";
 import { Bot, Download, Folder, GitFork, Link2, Play, Plus, Puzzle, Shield, Trash2, Upload, Users } from "lucide-react";
 import { ensurePluginSnapshot } from "../../lib/pluginSnapshotStore";
@@ -202,7 +203,7 @@ export function StoreAppsTab({
   const muxActions = useOptionalMuxActions();
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [selectedAvailableSlug, setSelectedAvailableSlug] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<{ error: unknown; operation: string } | null>(null);
+  const [actionError, setActionError] = useState<(ErrorContext & { error: unknown }) | null>(null);
   const [dragError, setDragError] = useState<string | null>(null);
   const [installNotice, setInstallNotice] = useState<string | null>(null);
   const [stoppedSnapshots, setStoppedSnapshots] = useState<ReadonlyMap<string, StoreAppItem>>(() => new Map());
@@ -280,7 +281,7 @@ export function StoreAppsTab({
           void ensurePluginSnapshot({ force: true, background: true }).catch(() => undefined);
         }
       } catch (err) {
-        setActionError({ error: extractErrorMessage(err), operation: t("installing {title}", { title: app.title }) });
+        setActionError({ error: extractErrorMessage(err), operation: "installing {title}", operationParams: { title: app.title } });
       } finally {
         setBusyKey(null);
       }
@@ -295,12 +296,12 @@ export function StoreAppsTab({
 
   const reportDeleteError = useCallback((error: unknown) => {
     setDragError(null);
-    setActionError(error == null ? null : { error, operation: t("deleting this app") });
+    setActionError(error == null ? null : { error, operation: "deleting this app" });
   }, []);
 
   const reportForkError = useCallback((message: string | null) => {
     setDragError(null);
-    setActionError(message ? { error: message, operation: t("updating this app fork") } : null);
+    setActionError(message ? { error: message, operation: "updating this app fork" } : null);
   }, []);
 
   const handleDragError = useCallback((message: string | null) => {
@@ -447,7 +448,7 @@ export function StoreAppsTab({
           openInstance(targetWorkspaceId, appId);
         }
       } catch (err) {
-        setActionError({ error: err, operation: t("launching {title}", { title: item.title }) });
+        setActionError({ error: err, operation: "launching {title}", operationParams: { title: item.title } });
       } finally {
         setBusyKey(null);
       }
@@ -482,7 +483,7 @@ export function StoreAppsTab({
         }
         await data.refresh();
       } catch (err) {
-        setActionError({ error: err, operation: t("stopping {title}", { title: item.title }) });
+        setActionError({ error: err, operation: "stopping {title}", operationParams: { title: item.title } });
       } finally {
         setBusyKey(null);
       }
@@ -505,7 +506,7 @@ export function StoreAppsTab({
         setInstallNotice(t("Added to {label}.", { label: target.label }));
         await data.refresh();
       } catch (err) {
-        setActionError({ error: err, operation: t("adding {title}", { title: item.title }) });
+        setActionError({ error: err, operation: "adding {title}", operationParams: { title: item.title } });
       } finally {
         setBusyKey(null);
       }
@@ -546,7 +547,7 @@ export function StoreAppsTab({
         const { blob, filename } = await client.exportDomapp(item.slug);
         triggerBlobDownload(blob, filename);
       } catch (err) {
-        setActionError({ error: extractErrorMessage(err), operation: t("exporting {title}", { title: item.title }) });
+        setActionError({ error: extractErrorMessage(err), operation: "exporting {title}", operationParams: { title: item.title } });
       } finally {
         setBusyKey(null);
       }
@@ -778,14 +779,14 @@ export function StoreAppsTab({
           {actionError ? (
             <InlineErrorNotice
               error={actionError.error}
-              operation={actionError.operation}
+              operation={actionError.operation} operationParams={actionError.operationParams}
               role="alert"
               actions={[{ label: t("Dismiss"), onClick: () => setActionError(null) }]}
             />
           ) : (
             <InlineErrorNotice
               error={data.error}
-              operation={t("loading apps")}
+              operation="loading apps"
               role="alert"
               actions={[{ label: t("Retry"), onClick: () => { void data.refresh(); } }]}
             />

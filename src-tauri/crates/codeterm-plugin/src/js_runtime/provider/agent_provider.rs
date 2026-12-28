@@ -1,7 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::provider::{
@@ -26,6 +25,8 @@ mod directory_trust;
 mod model_launch;
 mod session_detection;
 mod session_wire;
+pub(super) use session_wire::export_protocol_contracts;
+use session_wire::PermissionPromptWireResponse;
 mod text_prompt;
 #[macro_use]
 mod usage_sources;
@@ -97,6 +98,18 @@ impl AgentProvider for JsProvider {
         reply: &crate::agent_runtime::RpcReply,
     ) -> Result<crate::agent_runtime::RuntimeStep, crate::agent_runtime::RuntimeFailure> {
         self.js_runtime_response(ctx, op, state, reply).await
+    }
+
+    async fn runtime_reply_ends_turn(
+        &self,
+        ctx: &crate::agent_runtime::RuntimeContext,
+        op: &crate::agent_runtime::RuntimeOperation,
+        state: &Value,
+        reply: &crate::agent_runtime::RpcReply,
+        through_sequence: u64,
+    ) -> Result<bool, crate::agent_runtime::RuntimeFailure> {
+        self.js_runtime_reply_ends_turn(ctx, op, state, reply, through_sequence)
+            .await
     }
 
     async fn runtime_reduce(
@@ -1178,21 +1191,4 @@ impl AgentProvider for JsProvider {
     fn ensure_integration_on_startup(&self, api_port: u16) {
         self.js_ensure_integration_on_startup(api_port)
     }
-}
-
-#[derive(Deserialize, ts_rs::TS)]
-#[serde(rename_all = "camelCase")]
-struct PermissionPromptWireResponse {
-    option_index: usize,
-    rule: String,
-    steps: Vec<String>,
-}
-
-pub(super) fn export_protocol_contracts(
-    config: &ts_rs::Config,
-) -> Result<(), Box<dyn std::error::Error>> {
-    use ts_rs::TS;
-    session_wire::export_protocol_contracts(config)?;
-    PermissionPromptWireResponse::export_all(config)?;
-    Ok(())
 }

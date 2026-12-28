@@ -441,35 +441,43 @@ pub fn run(
             log::error!("[startup] service initialization failed: {error}");
             let result = finish_server_control(
                 control_result,
-                || {
-                    runtime
-                        .block_on(startup_control.shutdown_and_wait())
-                        .map_err(io::Error::other)
+                || match runtime.block_on(startup_control.shutdown_and_wait()) {
+                    Ok(()) => Vec::new(),
+                    Err(error) => vec![error],
                 },
-                |completion, cleanup| {
+                |completion, leftovers| {
                     let result = match completion {
                         QuitControl::Bootstrap(completion) => {
-                            runtime.block_on(completion.complete(cleanup))
+                            runtime.block_on(completion.complete(leftovers))
                         }
-                        QuitControl::Headless => cleanup,
+                        QuitControl::Headless => {
+                            log_shutdown_leftovers(&leftovers);
+                            Ok(())
+                        }
                     };
                     exact_quit.complete(&result);
                     result
                 },
             );
-            runtime.shutdown_timeout(std::time::Duration::from_secs(6));
+            runtime.shutdown_timeout(
+                codeterm_types::server_bootstrap::shutdown_deadlines::SERVER_POST_REPLY_RUNTIME_DRAIN,
+            );
             return result;
         }
     };
+    let rest_api_active_for_exact_quit = exact_quit.has_pending();
     let result = finish_server_control(
         control_result,
-        || shutdown(&running),
-        |completion, cleanup| {
+        || shutdown(&running, &runtime, rest_api_active_for_exact_quit),
+        |completion, leftovers| {
             let result = match completion {
                 QuitControl::Bootstrap(completion) => {
-                    runtime.block_on(completion.complete(cleanup))
+                    runtime.block_on(completion.complete(leftovers))
                 }
-                QuitControl::Headless => cleanup,
+                QuitControl::Headless => {
+                    log_shutdown_leftovers(&leftovers);
+                    Ok(())
+                }
             };
             exact_quit.complete(&result);
             result
@@ -480,7 +488,9 @@ pub fn run(
             log::debug!("[exact-quit] HTTP response drain failed: {error}");
         }
     }
-    runtime.shutdown_timeout(std::time::Duration::from_secs(6));
+    runtime.shutdown_timeout(
+        codeterm_types::server_bootstrap::shutdown_deadlines::SERVER_POST_REPLY_RUNTIME_DRAIN,
+    );
     drop(process);
     let _ = owner;
     result
@@ -493,14 +503,26 @@ enum QuitControl {
 
 fn finish_server_control<T>(
     control: io::Result<Option<T>>,
-    cleanup: impl FnOnce() -> io::Result<()>,
-    complete: impl FnOnce(T, io::Result<()>) -> io::Result<()>,
+    cleanup: impl FnOnce() -> Vec<String>,
+    complete: impl FnOnce(T, Vec<String>) -> io::Result<()>,
 ) -> io::Result<()> {
-    let cleanup = cleanup();
+    let leftovers = cleanup();
     match control {
-        Ok(Some(completion)) => complete(completion, cleanup),
-        Ok(None) => cleanup,
-        Err(error) => cleanup.and(Err(error)),
+        Ok(Some(completion)) => complete(completion, leftovers),
+        Ok(None) => {
+            log_shutdown_leftovers(&leftovers);
+            Ok(())
+        }
+        Err(error) => {
+            log_shutdown_leftovers(&leftovers);
+            Err(error)
+        }
+    }
+}
+
+fn log_shutdown_leftovers(leftovers: &[String]) {
+    for leftover in leftovers {
+        log::warn!("[shutdown] cleanup leftover: {leftover}");
     }
 }
 
@@ -593,57 +615,273 @@ async fn shutdown_signal() -> io::Result<()> {
     }
 }
 
-fn shutdown(running: &crate::ComposedService) -> io::Result<()> {
+struct CleanupBudget {
+    deadline: std::time::Instant,
+}
+
+impl CleanupBudget {
+    fn new(total: std::time::Duration) -> Self {
+        Self {
+            deadline: std::time::Instant::now() + total,
+        }
+    }
+
+    fn step_budget(&self, cap: std::time::Duration) -> std::time::Duration {
+        step_budget_at(std::time::Instant::now(), self.deadline, cap)
+    }
+
+    fn credit_separate_phase(&mut self, elapsed: std::time::Duration, cap: std::time::Duration) {
+        self.deadline += elapsed.min(cap);
+    }
+}
+
+fn step_budget_at(
+    now: std::time::Instant,
+    deadline: std::time::Instant,
+    cap: std::time::Duration,
+) -> std::time::Duration {
+    deadline.saturating_duration_since(now).min(cap)
+}
+
+fn kill_all_items<R, A, K>(items: Vec<(String, R)>, kill: K) -> (Vec<(String, A)>, Vec<String>)
+where
+    K: Fn(R) -> Result<A, String>,
+{
+    let mut active = Vec::with_capacity(items.len());
+    let mut errors = Vec::new();
+    for (label, item) in items {
+        match kill(item) {
+            Ok(started) => active.push((label, started)),
+            Err(error) => errors.push(error),
+        }
+    }
+    (active, errors)
+}
+
+fn run_parallel_bounded<T, F>(
+    items: Vec<(String, T)>,
+    deadline: std::time::Instant,
+    work: F,
+) -> Vec<String>
+where
+    T: Send + 'static,
+    F: Fn(T, std::time::Duration) -> Result<(), String> + Send + Sync + 'static,
+{
+    if items.is_empty() {
+        return Vec::new();
+    }
+    let work = Arc::new(work);
+    let (tx, rx) = std::sync::mpsc::channel::<(usize, Result<(), String>)>();
+    let mut pending = std::collections::BTreeMap::new();
+    let mut errors = Vec::new();
+    for (index, (label, item)) in items.into_iter().enumerate() {
+        let work = Arc::clone(&work);
+        let tx = tx.clone();
+        let spawn_result = std::thread::Builder::new()
+            .name("pty-shutdown-reap".into())
+            .spawn(move || {
+                let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+                let _ = tx.send((index, work(item, remaining)));
+            });
+        match spawn_result {
+            Ok(_) => {
+                pending.insert(index, label);
+            }
+            Err(spawn_error) => {
+                errors.push(format!(
+                    "PTY {label} reap thread spawn failed: {spawn_error}"
+                ));
+            }
+        }
+    }
+    drop(tx);
+    while !pending.is_empty() {
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() {
+            while let Ok((index, result)) = rx.try_recv() {
+                pending.remove(&index);
+                if let Err(error) = result {
+                    errors.push(error);
+                }
+            }
+            break;
+        }
+        match rx.recv_timeout(remaining) {
+            Ok((index, result)) => {
+                pending.remove(&index);
+                if let Err(error) = result {
+                    errors.push(error);
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    for (_, label) in pending {
+        errors.push(format!(
+            "PTY {label} reap timed out before shared shutdown deadline"
+        ));
+    }
+    errors
+}
+
+fn shutdown(
+    running: &crate::ComposedService,
+    runtime: &tokio::runtime::Runtime,
+    rest_api_active_for_exact_quit: bool,
+) -> Vec<String> {
+    // Shutdown order:
+    // 1. Refuse external mutations with 503 (hooks get quiet 200, quit may finish); listener stays open.
+    // 2. Polite stop all agents in parallel (4 s shared cap): interrupt/close, drain output, archive transcripts.
+    // 3. Kill every still-live agent and PTY tree (all SESSIONS unfiltered), then revoke access.
+    // 4. Close listener, fence writers, write final snapshot (holding step 2 archives), flush storage and WAL.
+    // 5. Wait bounded for kills, clean up policies/surfaces/children, and return any leftovers.
     use codeterm_service_core::{crash, service::session_persist, startup};
+    use codeterm_types::server_bootstrap::shutdown_deadlines;
+
+    // Step 1: arm shutdown gate so external mutations get 503 while hooks get 200 and quit finishes.
     crash::shutdown::mark_shutting_down_for(crash::shutdown::ShutdownReason::Signal);
     codeterm_service_core::service::restore_admission::notify_changed();
+    let mut teardown_budget = CleanupBudget::new(shutdown_deadlines::SERVER_TEARDOWN_BOUND);
     let spawn_gate = running.states.pty.lock().spawn_gate();
     spawn_gate.quiesce();
+    running.service.mem.begin_shutdown();
     let surfaces =
         codeterm_service_core::service::surface::begin_surface_shutdown(&running.service);
-    let mut errors = Vec::new();
-    if let Err(error) =
-        spawn_gate.wait_for_idle(std::time::Instant::now() + std::time::Duration::from_secs(6))
-    {
-        errors.push(error);
+    let mut leftovers = Vec::new();
+    if let Some(curator) = running
+        .service
+        .try_ext::<codeterm_service_core::service::curator_runtime::CuratorEventShutdown>(
+    ) {
+        let curator_wait = teardown_budget.step_budget(std::time::Duration::from_secs(2));
+        if !curator.stop(curator_wait) {
+            let message = "Curator event loop did not stop before shutdown deadline".to_string();
+            log::warn!("[shutdown] {message}");
+            leftovers.push(message);
+        }
     }
+    let spawn_wait = teardown_budget.step_budget(shutdown_deadlines::SPAWN_GATE_WAIT);
+    if let Err(error) = spawn_gate.wait_for_idle(std::time::Instant::now() + spawn_wait) {
+        log::warn!("[shutdown] spawn gate wait failed: {error}");
+        leftovers.push(error);
+    }
+
+    // Step 2: polite stop all agents in parallel (shared 4 s cap) so output drains and transcripts archive.
+    let polite_sessions =
+        codeterm_service_core::service::agent_runtime::engine::polite_stop_all_for_server_exit(
+            &running.service,
+            teardown_budget.step_budget(shutdown_deadlines::AGENT_POLITE_STOP),
+        );
     running.service.capture_shutdown_shells();
-    match session_persist::write_session_snapshot(&running.service, &running.service.mux) {
-        Ok(codeterm_service_core::session::store::SaveOutcome::Saved) => {}
-        Ok(outcome) => errors.push(format!("Shutdown snapshot refused: {outcome:?}")),
-        Err(error) => errors.push(error),
-    }
-    if let Err(error) = session_persist::stop_worker(&running.service) {
-        errors.push(error);
-    }
-    if let Err(error) =
-        codeterm_service_core::service::agent_runtime::engine::shutdown_blocking(&running.service)
-    {
-        errors.push(format!("Agent runtime shutdown failed: {error}"));
-    }
+
+    // Step 3: kill every still-live agent and PTY tree (unfiltered SESSIONS), then revoke access.
     #[cfg(windows)]
     let owned_tree = codeterm_util::process_tree::OwnedProcessTree::capture_current_server()
         .map_err(|error| io::Error::other(format!("Owned process tree capture failed: {error}")));
+    let pending_agents =
+        codeterm_service_core::service::agent_runtime::engine::kill_all_for_server_exit(
+            &running.service,
+            polite_sessions,
+        );
     let reapers = running.states.pty.lock().begin_shutdown();
+    let active_reapers = match reapers {
+        Ok(reapers) => {
+            let items = reapers
+                .into_iter()
+                .map(|reaper| (reaper.pty_id().to_string(), reaper))
+                .collect();
+            let (active, kill_errors) = kill_all_items(items, |reaper| reaper.start_teardown());
+            for error in kill_errors {
+                log::warn!("[shutdown] PTY kill_tree failed: {error}");
+                leftovers.push(error);
+            }
+            active
+        }
+        Err(error) => {
+            let message = error.to_string();
+            log::warn!("[shutdown] PTY begin_shutdown failed: {message}");
+            leftovers.push(message);
+            Vec::new()
+        }
+    };
+    pending_agents.revoke_access();
+    running.service.revoke_all_tab_credentials();
+
+    // Step 4: close listener, fence writers, write final snapshot, flush storage, checkpoint & fence WAL.
+    if !rest_api_active_for_exact_quit {
+        if let Err(error) = runtime.block_on(running.states.rest_api.shutdown_and_wait_bounded(
+            teardown_budget.step_budget(shutdown_deadlines::REST_API_SHUTDOWN),
+        )) {
+            log::warn!("[shutdown] REST API stop failed: {error}");
+            leftovers.push(error);
+        }
+    }
+    match session_persist::commit_final_snapshot_and_stop_bounded(
+        &running.service,
+        &running.service.mux,
+        teardown_budget.step_budget(shutdown_deadlines::SESSION_PERSIST_STOP),
+    ) {
+        Ok(codeterm_service_core::session::store::SaveOutcome::Saved) => {}
+        Ok(outcome) => {
+            let message = format!("Shutdown snapshot refused: {outcome:?}");
+            log::warn!("[shutdown] {message}");
+            leftovers.push(message);
+        }
+        Err(error) => {
+            log::warn!("[shutdown] session snapshot/stop failed: {error}");
+            leftovers.push(error);
+        }
+    }
+    // Dedicated durability budgets: earlier teardown overruns cannot starve storage or WAL checkpoint,
+    // and durability elapsed time (capped at SERVER_DURABILITY_BOUND) does not starve Step 5 kill waits.
+    let durability_started = std::time::Instant::now();
+    if let Err(error) = startup::shutdown_bounded_with_timeout(
+        &running.states.storage,
+        shutdown_deadlines::STORAGE_SHUTDOWN,
+    ) {
+        let message = error.to_string();
+        log::warn!("[shutdown] storage shutdown failed: {message}");
+        leftovers.push(message);
+    }
+    if let Err(error) = running
+        .service
+        .mem
+        .checkpoint_and_close_bounded(shutdown_deadlines::MEM_CHECKPOINT)
+    {
+        log::warn!("[shutdown] memory checkpoint failed: {error}");
+        leftovers.push(error);
+    }
+    teardown_budget.credit_separate_phase(
+        durability_started.elapsed(),
+        shutdown_deadlines::SERVER_DURABILITY_BOUND,
+    );
+
+    // Step 5: wait bounded for kills, clean up policies/surfaces/children, return leftovers.
+    for error in pending_agents
+        .wait_bounded(teardown_budget.step_budget(shutdown_deadlines::AGENT_KILL_WAIT))
+    {
+        log::warn!("[shutdown] {error}");
+        leftovers.push(error);
+    }
     #[cfg(windows)]
     if let Err(error) = owned_tree.and_then(|tree| {
-        tree.terminate_remaining(std::time::Duration::from_secs(6))
-            .map_err(|error| io::Error::other(format!("Owned process tree exit failed: {error}")))
+        tree.terminate_remaining(
+            teardown_budget.step_budget(shutdown_deadlines::PROCESS_TREE_TERMINATE),
+        )
+        .map_err(|error| io::Error::other(format!("Owned process tree exit failed: {error}")))
     }) {
-        errors.push(error.to_string());
+        let message = error.to_string();
+        log::warn!("[shutdown] {message}");
+        leftovers.push(message);
     }
-    match reapers {
-        Ok(reapers) => {
-            for reaper in reapers {
-                if let Err(error) = reaper.wait_bounded(std::time::Duration::from_secs(6)) {
-                    errors.push(error.to_string());
-                }
-            }
-        }
-        Err(error) => errors.push(error.to_string()),
+    let pty_deadline =
+        std::time::Instant::now() + teardown_budget.step_budget(shutdown_deadlines::PTY_REAP_TOTAL);
+    for error in run_parallel_bounded(active_reapers, pty_deadline, |active, timeout| {
+        active.wait_bounded(timeout)
+    }) {
+        log::warn!("[shutdown] {error}");
+        leftovers.push(error);
     }
-    surfaces.wait();
-    running.service.revoke_all_tab_credentials();
+    surfaces.wait_bounded(teardown_budget.step_budget(shutdown_deadlines::SURFACES_WAIT));
     let stopped_plugin_execs = codeterm_service_core::plugin::shutdown_plugin_execs();
     if stopped_plugin_execs > 0 {
         log::info!("[shutdown] stopped {stopped_plugin_execs} plugin exec process tree(s)");
@@ -654,16 +892,10 @@ fn shutdown(running: &crate::ComposedService) -> io::Result<()> {
             "[shutdown] stopped {stopped_git} plugin git child(ren) still writing the data dir"
         );
     }
-    if let Err(error) = startup::shutdown_bounded(&running.states.storage) {
-        errors.push(error.to_string());
-    }
-    if let Err(error) = running.service.mem.checkpoint_and_close() {
-        errors.push(error.to_string());
-    }
     codeterm_service_core::keepawake::cleanup_active_children_for_exit_with_state(
         &running.states.keepawake,
     );
-    crash::exit::shutdown_state_persistence_result(&errors).map_err(io::Error::other)
+    leftovers
 }
 
 fn audit_sink(

@@ -7,6 +7,38 @@ Changelog](https://keepachangelog.com/), versioning is
 This file starts at the v1.0.1 → v1.1.0 cutover; pre-v1.0.1 history
 lives in `git log` with no aggregated narrative.
 
+## [1.25.2]
+
+### Highlights
+
+- Connections to your other computers stay steady. One missed answer no longer marks a computer as offline, and after sleep or a short break its workspaces and open chats reconnect by themselves.
+- Updating Domios stops agents gently. Every chat keeps its last lines, unfinished work continues after the restart, and messages and schedules that come due during the update go out afterwards, once.
+- Long chats open with a full screen of history, also when they contain large pictures, and the line at the top stays still while older messages load.
+- Chats show PDF files. The card names the file and its size, and **Show** opens it in place.
+- Messages and reports between agents take one or two quiet lines in the chat. Click a line to read the full text. Questions, files and failed messages stay open.
+- Pictures an agent looked at appear as pictures. Several in a row form one small series, and a click opens them full size.
+- A calmer look across the app: command rows, quotes, questions and the message queue in chats, and the pages for computers, jobs, plugins, updates, usage and notifications. Colour now marks what needs you or went wrong.
+
+### Fixed
+
+- Closing a workspace closes only what belongs to it, and never a Team that lives in another workspace.
+- Canvas and other apps open again after the Team they were shared with is closed.
+- A chat's windows stay with that chat when you switch to another one.
+- After **Stop**, a message that was already on its way says honestly that its delivery is not confirmed, instead of waiting forever. It turns to delivered when the proof arrives.
+- An ACP agent that reports its usage limit in its answer ends the turn, instead of keeping the chat busy and your next messages waiting.
+- A schedule that comes due while Domios shuts down runs after the restart.
+- Messages to a sleeping agent whose provider access is missing are kept until access is back.
+- A delayed message that comes due after a restart wakes the agent's chat, or runs in the plain terminal it was meant for, instead of waiting.
+- A tab on another computer leaves "reconnecting" as soon as the connection is back.
+- With your first message after a restart, Claude shows how full its context is until it summarizes, instead of "limit unknown" until it has finished answering, and a switch to another model no longer shows the size of the previous one.
+- The usage popover shows the newest reading instead of an older stored one, and its weekly forecast counts everything already used, also on your other computers.
+- A provider CLI update counts as done when the new version is installed, even if a side step of the updater failed. The notice appears in one chat only, in plain words, and goes away by itself.
+- Older chat history can be loaded with the keyboard.
+- When something fails, the message is a whole sentence that says what did not work.
+- In the model picker, the reasoning level is a dropdown, so long names no longer overlap. The picker no longer says "Applies now"; it still tells you when a change waits for the next turn or restarts the session.
+- In Russian, Mesh is called Mesh, and the usage popover is fully translated.
+- `--report-to` keeps the recipient you name.
+
 ## [1.25.1]
 
 ### Highlights

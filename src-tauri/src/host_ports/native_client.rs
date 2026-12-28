@@ -10,6 +10,10 @@ mod quit;
 pub(super) mod recovery;
 mod server_update;
 pub(crate) use server_update::recovery_signal_paths;
+mod shutdown_outcome;
+pub(crate) use shutdown_outcome::{
+    ExactServerShutdownRefusal, ExactServerShutdownResult, ExactServerShutdownUncertainty,
+};
 mod startup_log;
 pub(super) mod update;
 #[cfg(test)]
@@ -148,39 +152,6 @@ impl Drop for NativeClientInitializationPermit {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum ExactServerShutdownResult {
-    Confirmed {
-        server: ServerReady,
-        client_generation: u64,
-    },
-    RefusedBeforeDispatch(ExactServerShutdownRefusal),
-    UncertainAfterDispatch(ExactServerShutdownUncertainty),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ExactServerShutdownRefusal {
-    ApiAttachmentUnavailable,
-    NativeHostUnavailable,
-    IncompatibleServerProtocol,
-    StaleIncarnation,
-    ProcessInspectionFailed,
-    HelperArtifactInvalid,
-    VerificationIoFailure,
-    VerificationDeadline,
-    VerificationInterrupted,
-    HelperDeadlineBeforeDispatch,
-    HelperUnavailable,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ExactServerShutdownUncertainty {
-    HelperOutcomeUnknown,
-    HelperDeadlineAfterDispatch,
-    InvalidReply,
-    ServerExitUnobserved,
-}
-
 #[derive(Clone, Default)]
 pub(crate) struct NativeHostClientSlot(
     Arc<RwLock<Option<Arc<NativeHostClient>>>>,
@@ -214,6 +185,7 @@ impl NativeHostClientSlot {
         &self,
         api: &super::ServerApiAttachmentSlot,
         expected: Option<&codeterm_types::app_quit::QuitSnapshot>,
+        deadline_budget: std::time::Duration,
     ) -> ExactServerShutdownResult {
         let Some(client) = self.0.read().clone() else {
             return ExactServerShutdownResult::RefusedBeforeDispatch(
@@ -232,7 +204,9 @@ impl NativeHostClientSlot {
                 ExactServerShutdownRefusal::ApiAttachmentUnavailable,
             );
         }
-        client.request_exact_server_shutdown(ready, api, self).await
+        client
+            .request_exact_server_shutdown(ready, api, self, deadline_budget)
+            .await
     }
 
     fn is_current(&self, client: &Arc<NativeHostClient>) -> bool {

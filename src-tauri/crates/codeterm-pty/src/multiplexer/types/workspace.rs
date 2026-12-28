@@ -107,6 +107,7 @@ impl super::Tab {
     }
 
     fn archive_context_epoch_with(&mut self, provider: &str, session_id: &str, empty: bool) {
+        self.context = None;
         let cwd = self.cwd.clone().unwrap_or_default();
         let transport = match self.backing {
             super::TabBacking::ChatBackend { .. } => ContextEpochTransport::ChatBackend,

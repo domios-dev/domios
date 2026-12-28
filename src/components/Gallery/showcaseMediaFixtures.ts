@@ -1,5 +1,6 @@
 // i18n-ignore-file: dev-only component gallery fixture data
-import type { LocalArtifactKind, LocalPreviewFile } from "@codeterm/chat-ui";
+import type { LocalArtifactReadKind, LocalPreviewFile } from "@codeterm/chat-ui";
+import { t } from "../../i18n";
 
 export const SHOWCASE_PATHS = {
   imageSingle: "/showcase/media/lighting-study.png",
@@ -812,7 +813,7 @@ export interface ShowcaseMediaRegistry {
   blobUrls: readonly string[];
   loadLocalArtifact: (
     path: string,
-    kind: LocalArtifactKind | "image-original",
+    kind: LocalArtifactReadKind,
   ) => Promise<LocalPreviewFile>;
   loadHtmlFile: (path: string) => Promise<string>;
   leaseMedia: (_tabId: string | undefined, path: string) => Promise<string>;
@@ -865,8 +866,9 @@ export function createShowcaseMediaRegistry(): ShowcaseMediaRegistry {
 
   const loadLocalArtifact = async (
     path: string,
-    kind: LocalArtifactKind | "image-original",
+    kind: LocalArtifactReadKind,
   ): Promise<LocalPreviewFile> => {
+    if (kind === "pdf-info") throw new Error(t("PDF preview is unavailable."));
     if (kind === "image" || kind === "image-original") {
       const asset = sceneMap[path];
       if (asset) return { data: asset.dataUri, media_type: "image/png" };

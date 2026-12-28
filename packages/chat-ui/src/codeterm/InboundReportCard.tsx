@@ -80,7 +80,7 @@ export function InboundReportCard({ message, sender, expanded, onToggle, onFocus
         onFocusTab={onFocusTab}
         onOpenPlan={onOpenPlan}
         resolvePlanRef={resolvePlanRef}
-        statusSlot={statusSlot}
+        statusSlot={statusSlot ?? (queued ? <span>{t("Queued")}</span> : undefined)}
         waitingNotice={waitingNotice}
       />
     );
@@ -103,10 +103,14 @@ export function InboundReportCard({ message, sender, expanded, onToggle, onFocus
 
   return (
     <InboundActivityCard
+      kind="report"
+      kindLabel={t("report")}
       testId="chat-inbound-report"
       message={message}
+      peerName={sender}
+      attention={queued || outcome?.reportOutcome === "block_proposed"}
       status={failed ? "error" : "success"}
-      statusSlot={statusSlot}
+      statusSlot={statusSlot ?? (queued ? <span>{t("Queued")}</span> : undefined)}
       primaryContent={waitingNotice}
       expanded={expanded}
       onToggle={onToggle}

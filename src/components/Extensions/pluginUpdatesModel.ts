@@ -1,7 +1,8 @@
+import type { ErrorOperation } from "../../lib/errorOperations";
 import { describeError, type ErrorDescription } from "../../lib/describeError";
 import { WebApiError } from "../../lib/webApi";
 import { primaryAction, type CatalogEntry } from "./pluginCatalog";
-import { t, tp } from "../../i18n";
+import { t, tp, type TranslationParams } from "../../i18n";
 
 export interface PluginUpdateTarget {
   id: string;
@@ -82,7 +83,7 @@ export function extractRawPluginError(error: unknown): string {
   return String(error);
 }
 
-export function plainPluginErrorReason(error: unknown, operation: string, fallback: string): string {
+export function plainPluginErrorReason(error: unknown, operation: ErrorOperation, fallback: string, operationParams?: TranslationParams): string {
   const raw = extractRawPluginError(error).trim();
   if (!raw) return fallback;
 
@@ -93,7 +94,7 @@ export function plainPluginErrorReason(error: unknown, operation: string, fallba
     return t("Could not reach the plugin channel. Check your connection and try again.");
   }
 
-  const described = describeError(error, { operation });
+  const described = describeError(error, { operation, operationParams });
   if (!described.genericFallback) {
     return described.cause ? `${described.title}. ${described.cause}` : described.title;
   }
@@ -120,7 +121,7 @@ export function describePluginRefreshError(error: unknown): ErrorDescription {
     title: t("Could not check for plugin updates"),
     cause: plainPluginErrorReason(
       error,
-      t("checking for plugin updates"),
+      "checking for plugin updates",
       t("The plugin channels could not be refreshed. Review the details before trying again."),
     ),
     actions: ["retry"],

@@ -334,22 +334,34 @@ pub(crate) fn request_client_quit_exact(
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let result = native
-            .request_exact_server_shutdown(&api, expected.as_ref())
+            .request_exact_server_shutdown(
+                &api,
+                expected.as_ref(),
+                codeterm_types::server_bootstrap::shutdown_deadlines::INTERACTIVE_QUIT_DEADLINE,
+            )
             .await;
         match &result {
             ExactServerShutdownResult::Confirmed {
                 server,
                 client_generation,
+                shutdown_leftovers,
             } => {
+                if !shutdown_leftovers.is_empty() {
+                    log::warn!(
+                        "[client] server exited with cleanup leftovers; epoch={} leftovers={}",
+                        server.epoch,
+                        shutdown_leftovers.join("; ")
+                    );
+                }
                 log::debug!("[client] exact server exit observed; epoch={} client_generation={client_generation}", server.epoch);
             }
             ExactServerShutdownResult::RefusedBeforeDispatch(reason) => {
                 crash::exit::refuse_client_exit_before_dispatch(ticket);
-                log::debug!("[client] quit refused before dispatch: {reason:?}");
+                log::debug!("[client] quit refused before dispatch: {reason}");
             }
             ExactServerShutdownResult::UncertainAfterDispatch(reason) => {
                 crash::exit::mark_client_exit_uncertain(ticket);
-                log::debug!("[client] exact server exit remains uncertain: {reason:?}");
+                log::debug!("[client] exact server exit remains uncertain: {reason}");
             }
         }
         quit_plan::finish_quit(

@@ -90,8 +90,8 @@ function model(harnessName: string, name: string) {
 }
 
 function effort(name: string) {
-  return Array.from(document.querySelectorAll<HTMLButtonElement>('[role="tablist"][aria-label="Effort"] [role="tab"]'))
-    .find((option) => option.textContent === name);
+  return Array.from(document.querySelectorAll<HTMLButtonElement>('button[aria-label^="Reasoning:"]'))
+    .find(option => option.getAttribute("aria-label") === `Reasoning: ${name}`);
 }
 
 const completedSentence = "Baton now continues on Target · Sonnet 5.5.";
@@ -149,7 +149,7 @@ it("confirmation sends one target selection and shows its result", async () => {
       .toBe("Baton continues on another harness, using recent messages and task context. The full history stays here.");
     expect(harness("Target")?.getAttribute("aria-checked")).toBe("true");
     expect(model("Target", "Sonnet 5.5")?.getAttribute("aria-checked")).toBe("true");
-    expect(effort("Effort")?.getAttribute("aria-selected")).toBe("true");
+    expect(effort("Effort")?.getAttribute("aria-label")).toBe("Reasoning: Effort");
     expect(send).not.toHaveBeenCalled();
     await act(async () => { const confirm = button("Switch"); confirm.click(); confirm.click(); });
     expect(send).toHaveBeenCalledExactlyOnceWith("owned", "target", { model: "model-token", reasoningEffort: "effort-token", expectedSource: { provider: "source", session_id: null, nonce: null }, force: false });

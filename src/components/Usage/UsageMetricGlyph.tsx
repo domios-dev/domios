@@ -17,7 +17,7 @@ export function UsageMetricGlyph({ metric, state, separated, tooltip = true }: {
   const display = metric.key === "context" ? metric.text : `${Math.round(metric.pct)}%`;
   const tooltipText = metric.key === "context"
     ? (metric.tooltip ?? `${label} · ${display}`)
-    : `${label} · ${Math.round(metric.pct)}% used`;
+    : t("{label} · {pct}% used", { label, pct: Math.round(metric.pct) });
   return <>
     {separated && <span className="sep" aria-hidden="true" />}
     <CursorTooltip as="span" className={`glyph ${state}`} content={tooltipText} active={tooltip} opaque>

@@ -373,7 +373,7 @@ fn build_workspace_close_preview(
     svc.ensure_storage_available()
         .map_err(WorkspaceClosePreviewError::Unavailable)?;
     let mut budget = PreviewBudget::new();
-    let (workspace_name, tabs, mut teams, missing_team_metadata) = {
+    let (workspace_name, tabs, mut teams, missing_team_metadata, guests) = {
         let mux = svc.mux.read();
         let workspace = mux
             .get_workspace(workspace_id)
@@ -387,7 +387,7 @@ fn build_workspace_close_preview(
                 .ok_or(WorkspaceClosePreviewError::NotFound)?;
             mux.team_member_tab_ids(team_id)
         } else {
-            workspace.tabs.clone()
+            mux.workspace_close_tab_ids(workspace_id)
         };
         if pending.len() > WORKSPACE_CLOSE_PREVIEW_MAX_ROWS {
             return Err(WorkspaceClosePreviewError::TooLarge);
@@ -425,14 +425,6 @@ fn build_workspace_close_preview(
                 role_profile: tab.role_profile.clone(),
                 remote,
             });
-            if scope.team_id.is_none() {
-                let child_limit = WORKSPACE_CLOSE_PREVIEW_MAX_ROWS.saturating_sub(visited.len());
-                let children = mux.get_children_ids_bounded(&tab_id, child_limit);
-                if children.len() > child_limit {
-                    return Err(WorkspaceClosePreviewError::TooLarge);
-                }
-                pending.extend(children);
-            }
         }
 
         let mut team_ids = BTreeSet::new();
@@ -508,7 +500,14 @@ fn build_workspace_close_preview(
                 });
             }
         }
-        (workspace.name.clone(), tabs, teams, missing_team_metadata)
+        let guests = close_preview::guest_previews(&mux, workspace_id, scope, &mut budget)?;
+        (
+            workspace.name.clone(),
+            tabs,
+            teams,
+            missing_team_metadata,
+            guests,
+        )
     };
     budget.add(teams.len())?;
     budget.add(teams.values().map(|team| team.members.len()).sum::<usize>())?;
@@ -554,7 +553,13 @@ fn build_workspace_close_preview(
             .iter()
             .filter(|job| {
                 scope.team_id.as_ref().map_or_else(
-                    || job.workspace_id == workspace_id,
+                    || {
+                        job.team_id
+                            .as_ref()
+                            .map_or(job.workspace_id == workspace_id, |id| {
+                                teams.contains_key(id)
+                            })
+                    },
                     |team_id| job.team_id.as_ref() == Some(team_id),
                 )
             })
@@ -603,6 +608,15 @@ fn build_workspace_close_preview(
         .iter()
         .filter(|bp| format!("{:?}", bp.state) == "Running")
     {
+        if scope.team_id.is_none()
+            && blueprint
+                .owner
+                .team_id
+                .as_ref()
+                .is_some_and(|id| !teams.contains_key(id))
+        {
+            continue;
+        }
         if let Some(team_id) = scope.team_id.as_deref() {
             let owner = &blueprint.owner;
             let belongs = match owner.kind.as_str() {
@@ -872,6 +886,8 @@ fn build_workspace_close_preview(
     }
 
     let preview = WorkspaceClosePreview {
+        tab_count: tabs.len(),
+        guests,
         installation_id: installation_id.to_string(),
         workspace_id: workspace_id.to_string(),
         workspace_name,

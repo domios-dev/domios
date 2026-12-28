@@ -91,6 +91,49 @@ impl JsProvider {
         .map_err(join_failure)?
     }
 
+    pub(super) async fn js_runtime_reply_ends_turn(
+        &self,
+        ctx: &RuntimeContext,
+        op: &RuntimeOperation,
+        state: &Value,
+        reply: &RpcReply,
+        through_sequence: u64,
+    ) -> Result<bool, RuntimeFailure> {
+        if !super::super::vm::has_method(&self.vm, "runtimeReplyEndsTurn") {
+            return Ok(false);
+        }
+        let vm = self.vm.clone();
+        let cap = self.runtime_capability()?;
+        let mut ctx = ctx.clone();
+        if cap.host_mcp.is_none() {
+            ctx.host_mcp = None;
+        }
+        if cap.turn_scoped_requests.is_empty() {
+            ctx.stream_window = None;
+        }
+        let (op, state, reply) = (op.clone(), state.clone(), reply.clone());
+        let deadline = std::time::Instant::now() + RUNTIME_HOOK_DEADLINE;
+        crate::js_runtime::spawn_blocking(move || {
+            validate_runtime_operation(&ctx, &op)?;
+            validate_runtime_state(&state)?;
+            validate_runtime_reply(&reply)?;
+            super::super::vm::call_runtime_hook(
+                &vm,
+                "runtimeReplyEndsTurn",
+                &[
+                    json!(ctx),
+                    json!(op),
+                    state,
+                    json!(reply),
+                    json!(through_sequence),
+                ],
+                deadline,
+            )
+        })
+        .await
+        .map_err(join_failure)?
+    }
+
     pub(super) async fn js_runtime_reduce(
         &self,
         ctx: &RuntimeContext,

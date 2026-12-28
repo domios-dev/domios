@@ -9,6 +9,8 @@ async function main() {
     workspace_id: "workspace/a",
     workspace_name: "Workspace A",
     protected: false,
+    tab_count: 1,
+    guests: [],
     agent_tabs: [],
     remote_members: [],
     crons: [],

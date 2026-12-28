@@ -8,7 +8,10 @@ import { UnavailableLimitsBubble } from "./ProfileLimitsBubble";
 import { UsageBubble } from "./UsageBubble";
 import { sessionProjectionMarkers, weeklyProjectionMarkers } from "./UsageDetail";
 import { UsageGauge } from "./UsageGauge";
-import { contextUsage, hasQuota, summarizeSessionTokens } from "./contextUsage";
+import { MiniWeekBars } from "./MiniWeekBars";
+import { DEFAULT_LOCALE, setLocaleRuntime } from "../../i18n";
+import ruDict from "../../i18n/locales/ru.json";
+import { contextObservationLabel, contextUsage, hasQuota, summarizeSessionTokens } from "./contextUsage";
 
 const bridge = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn() }));
 vi.mock("../../lib/bridge", async (original) => ({ ...(await original<typeof import("../../lib/bridge")>()), invoke: bridge.invoke, listen: bridge.listen }));
@@ -18,6 +21,51 @@ const fill = { used_tokens: 84_000, window_tokens: 200_000 };
 const compactFill = { used_tokens: 45_500, window_tokens: 131_072, compaction_threshold_tokens: 114_688 };
 
 describe("the shared context projection model", () => {
+  it("marks restored context as last known until fresh evidence replaces it without a percentage jump", () => {
+    const raw = { used_tokens: 113_663, window_tokens: 0, compaction_threshold_tokens: 367_000 };
+    const saved = contextUsage({ ...raw, observation: { last_known: true, captured_at_ms: 1_798_000_000_000 } }, null)!;
+    const fresh = contextUsage({ ...raw, window_tokens: 1_000_000 }, null)!;
+    expect(saved.lastKnown).toBe(true);
+    expect(saved.capturedAt).toBe(1_798_000_000_000);
+    expect(saved.chipText).toContain("last known");
+    expect(saved.ariaLabel).toContain("last known");
+    expect(contextObservationLabel(saved)).toContain("Last known at");
+    const undated = contextUsage({ ...raw, observation: { last_known: true, captured_at_ms: 0 } }, null)!;
+    expect(undated.lastKnown).toBe(true);
+    expect(undated.capturedAt).toBeNull();
+    expect(undated.chipText).toContain("last known");
+    expect(undated.detailNote).not.toContain("Last known at");
+    expect(contextObservationLabel(undated)).toBe("Last known");
+    expect(fresh.lastKnown).toBeUndefined();
+    expect(fresh.chipText).not.toContain("last known");
+    expect(fresh.usedPercent).toBe(saved.usedPercent);
+    expect(fresh.remaining).toBe(saved.remaining);
+    expect(contextUsage({ ...raw, compaction_threshold_tokens: 0, window_tokens: 1_000_000 }, null)!.limitKind).toBe("window");
+  });
+  it("keeps the compaction percentage when the full window first arrives", () => {
+    const raw = { used_tokens: 45_500, window_tokens: 0, compaction_threshold_tokens: 650_000 };
+    const before = contextUsage(raw, null)!;
+    const after = contextUsage({ ...raw, window_tokens: 1_000_000 }, null)!;
+    expect(before.kind).toBe("remaining");
+    expect(before.limitKind).toBe("compaction");
+    expect(before.window).toBeNull();
+    expect(before.windowPercent).toBeNull();
+    expect(before.compactionMarkPercent).toBeNull();
+    expect(before.remaining).toBe(604_500);
+    expect(before.chipText).toBe("7%");
+    expect(before.detailNote).toBe("45.5K used · Summarizes at about 650K");
+    expect(after.usedPercent).toBe(before.usedPercent);
+    expect(after.remaining).toBe(before.remaining);
+    expect(after.chipText).toBe(before.chipText);
+    expect(after.windowPercent).toBe(4.55);
+    expect(after.compactionMarkPercent).toBe(65);
+    const disabled = contextUsage({ ...raw, window_tokens: 1_000_000, compaction_threshold_tokens: 0 }, null)!;
+    expect(disabled.limitKind).toBe("window");
+    expect(disabled.usedPercent).toBe(4.55);
+    expect(disabled.compactionMarkPercent).toBeNull();
+    expect(contextUsage({ used_tokens: 45_500, compaction_threshold_tokens: 650_000 }, null)?.usedPercent).toBe(before.usedPercent);
+  });
+
   it("computes tokens left until compaction or window, drops after compaction, and keeps session totals separate", () => {
     expect(contextUsage(undefined, null)).toBeNull();
     expect(contextUsage({ used_tokens: 10 }, null)).toBeNull();
@@ -105,10 +153,9 @@ describe("the shared context projection model", () => {
     expect(lowRemaining.detailNote).toBe("162K of 200K used · Summarizes at about 180K");
     expect(lowRemaining.state).toBe("danger");
 
-    // Unknown window keeps occupancy honest without fabricating a remaining value, even if a stale threshold is present
+    // Unknown limits keep occupancy honest without fabricating a remaining value.
     for (const raw of [
       { used_tokens: 12_400, window_tokens: 0 },
-      { used_tokens: 12_400, window_tokens: 0, compaction_threshold_tokens: 180_000 },
     ]) {
       const occupancyOnly = contextUsage(raw, sessionReading)!;
       expect(occupancyOnly.kind).toBe("occupancy_only");
@@ -213,6 +260,31 @@ async function mount(context: unknown, snapshot: UsageSnapshot | null = null) {
 }
 
 describe("the usage bubble for a harness without quota", () => {
+  it.each([0, 1_798_000_000_000])("keeps one last-known reading beside the percentage outside Details (age %s)", async (at) => {
+    await mount({ ...fill, cost_usd: 0.42, observation: { last_known: true, captured_at_ms: at } });
+    const bubble = host.querySelector<HTMLButtonElement>('[data-testid="usage-context-bubble"] button')!;
+    await act(async () => bubble.click());
+    const popover = document.body.querySelector('[role="dialog"][aria-label="usage details"]')!;
+    expect(popover.textContent?.match(/last known/gi)).toHaveLength(1);
+    const details = popover.querySelector("details")!;
+    expect(details).not.toBeNull();
+    expect(details.open).toBe(false);
+    expect(details.textContent?.toLowerCase()).not.toContain("last known");
+    expect(popover.textContent).not.toContain("Data is out of date");
+    expect(popover.textContent).not.toContain("reported by the agent");
+    expect(popover.textContent).toContain(at ? "Last known at" : "Last known");
+  });
+  it("opens the reported compaction usage while the full window is unknown", async () => {
+    await mount({ used_tokens: 45_500, window_tokens: 0, compaction_threshold_tokens: 650_000 });
+    const bubble = host.querySelector<HTMLButtonElement>('[data-testid="usage-context-bubble"] button')!;
+    expect(bubble.textContent).toBe("7%");
+    expect(bubble.getAttribute("aria-label")).toBe("context 7% used (45.5K of 650K)");
+    await act(async () => bubble.click());
+    const popover = document.body.querySelector('[role="dialog"][aria-label="usage details"]')!;
+    expect(popover.textContent).toContain("45.5K used · Summarizes at about 650K");
+    expect(popover.textContent).not.toContain("Limit unknown");
+  });
+
   it("shows compact used percentage in the pill, fills the ring, and keeps exact token details in the popover", async () => {
     await mount({ ...fill, cost_usd: 0.42 });
     const bubble = host.querySelector<HTMLButtonElement>('[data-testid="usage-context-bubble"] button')!;
@@ -229,6 +301,11 @@ describe("the usage bubble for a harness without quota", () => {
     expect(popover.textContent).toContain("84K of 200K used · 116K left");
     const sessionSection = popover.querySelector('section[aria-label="Session usage"]')!;
     expect(sessionSection).not.toBeNull();
+    const disclosure = sessionSection.closest("details")!;
+    expect(disclosure.open).toBe(false);
+    expect(disclosure.querySelector("summary")?.textContent).toBe("Details");
+    await act(async () => disclosure.querySelector("summary")!.click());
+    expect(disclosure.open).toBe(true);
     expect(sessionSection.textContent).toContain("Session cost$0.42");
     expect(sessionSection.textContent).not.toContain("Session tokens");
   });
@@ -379,6 +456,8 @@ describe("the usage bubble for a harness without quota", () => {
     await act(async () => bubble.click());
     const dialog = document.body.querySelector('[role="dialog"][aria-label="usage details"]')!;
     expect(dialog.textContent).toContain("Limit unknown");
+    expect(dialog.querySelector('[aria-label="Chat context"]')?.textContent).toContain("No data");
+    expect(dialog.querySelector('[aria-label="Chat context"] .bar-wrap')).toBeNull();
     const sessionSection = dialog.querySelector('section[aria-label="Session usage"]')!;
     expect(sessionSection.textContent).toContain("Session tokens313");
     const breakdown = sessionSection.querySelector('[aria-label="Token breakdown"]');
@@ -471,7 +550,8 @@ it("keeps context remaining, reported session and weekly values in one trigger a
   expect(details.textContent).toContain("84K of 200K used · 116K left");
   expect(details.textContent).toContain("Session");
   expect(details.textContent).toContain("Weekly");
-  expect(details.textContent).toContain("Full view");
+  expect(details.textContent).toContain("History");
+  expect(details.textContent).toContain("Gemini CLI usage");
   expect(bridge.invoke.mock.calls.some(([command]) => command === "usage_history")).toBe(true);
 });
 
@@ -496,6 +576,7 @@ describe("projection markers on weekly and session gauges", () => {
     const markers = weeklyProjectionMarkers(weeklyProj(81, 85), 81);
     expect(markers).toHaveLength(1);
     expect(markers[0].title).toBe("End of cycle");
+    expect(markers[0].projectionKind).toBe("cycle_end");
     expect(markers[0].valuePct).toBe(85);
     expect(markers[0].variant).toBe("warn");
 
@@ -511,7 +592,9 @@ describe("projection markers on weekly and session gauges", () => {
 
     // Session projection also omits a redundant dot at or below current session fill.
     expect(sessionProjectionMarkers({ projected_pct: 40, confidence: "high" } as never, 40)).toEqual([]);
-    expect(sessionProjectionMarkers({ projected_pct: 68, confidence: "high" } as never, 40)).toHaveLength(1);
+    const sessionMarkers = sessionProjectionMarkers({ projected_pct: 68, confidence: "high" } as never, 40);
+    expect(sessionMarkers).toHaveLength(1);
+    expect(sessionMarkers[0].projectionKind).toBe("session_reset");
   });
 
   it("renders one labelled End of cycle marker whose focus opens the projection tooltip", async () => {
@@ -536,4 +619,41 @@ describe("projection markers on weekly and session gauges", () => {
     });
     expect(document.body.querySelector('[role="tooltip"]')).toBeNull();
   });
+});
+
+it("names the pinned weekly forecast and explains it on hover", async () => {
+  host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+  const marker = { projectionKind: "cycle_end" as const, posPct: 118, valuePct: 118, variant: "danger" as const,
+    title: "End of cycle", desc: "On current trend the weekly limit runs out before reset." };
+  await act(async () => root!.render(<UsageGauge label="Weekly" variant="weekly" pct={48} resetsAt={null} state="neutral" markers={[marker]} now={Date.now()} />));
+  const projection = host.querySelector<HTMLElement>('[role="img"][tabindex="0"]')!;
+  expect(projection.getAttribute("aria-label")).toContain("118%");
+  expect(projection.getAttribute("aria-label")).toContain(marker.desc);
+  expect(projection.title).toContain(marker.desc);
+  await act(async () => projection.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })));
+  expect(document.querySelector('[role="tooltip"]')?.textContent).toContain(marker.desc);
+});
+
+it("uses Russian weekdays and names the forecast exhaustion day without changing bucket values", async () => {
+  const monday = new Date(2026, 11, 28).getTime();
+  const day = 86_400_000;
+  const buckets = [
+    { label: "M", pct: 80, target: null, projected: false, current: false, start: monday, end: monday + day },
+    { label: "T", pct: null, target: 10, projected: true, current: false, isFuture: true, start: monday + day, end: monday + 2 * day },
+    { label: "W", pct: null, target: 20, projected: true, current: false, isFuture: true, start: monday + 2 * day, end: monday + 3 * day },
+  ];
+  host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+  setLocaleRuntime("ru", ruDict);
+  try {
+    await act(async () => root!.render(<MiniWeekBars buckets={buckets} />));
+    const labels = [...host.querySelectorAll("svg text")].map(text => text.textContent);
+    expect(labels).toEqual(expect.arrayContaining(["пн", "вт", "ср", "80", "10", "20"]));
+    expect(host.textContent).toContain("При таком темпе лимит кончится в среду");
+    expect(host.textContent).toContain("Уже использовано");
+    expect(host.textContent).toContain("Прогноз");
+    expect(host.textContent).toContain("Лимит кончается");
+    // 15% was spent where this computer saw no day samples, so the limit runs out a day earlier.
+    await act(async () => root!.render(<MiniWeekBars buckets={buckets} usedPct={95} />));
+    expect(host.textContent).toContain("При таком темпе лимит кончится во вторник");
+  } finally { setLocaleRuntime(DEFAULT_LOCALE, null); }
 });

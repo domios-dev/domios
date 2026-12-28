@@ -41,19 +41,30 @@ pub async fn mesh_sync(
     .await?;
 
     // Sync only refreshes metadata of already-paired peers; it never discovers new ones.
-    if sender_id.is_some() {
-        codeterm_service_core::mesh::endpoint_gossip::receive_endpoint_records(
+    let endpoints_changed = if sender_id.is_some() {
+        !codeterm_service_core::mesh::endpoint_gossip::receive_endpoint_records(
             &state.mesh,
             payload.endpoints,
         )
-        .await;
-    }
+        .await
+        .is_empty()
+    } else {
+        false
+    };
     let mesh_state = state.mesh.clone();
     let peers = payload.peers;
-    let our_payload = tokio::task::spawn_blocking(move || {
+    let (our_payload, identity_changed) = tokio::task::spawn_blocking(move || {
         let mut mesh = mesh_state.lock();
+        let mut identity_changed = false;
         if let Some(voucher) = sender_id.as_deref() {
-            mesh.apply_machine_identity_sync(voucher, &peers);
+            if mesh
+                .paired_peers
+                .get(voucher)
+                .is_some_and(|peer| !peer.online || peer.consecutive_misses > 0)
+            {
+                mesh.request_peer_probe(voucher);
+            }
+            identity_changed = mesh.apply_machine_identity_sync(voucher, &peers);
             for info in sync_input_for_access(full_access, Some(voucher), &peers) {
                 mesh.apply_gossip_peer_info(info);
             }
@@ -61,14 +72,22 @@ pub async fn mesh_sync(
         let our_id = mesh.ident.identity.instance_id.clone();
         let our_payload = sync_output_for_access(full_access, &our_id, mesh.build_sync_payload());
         drop(mesh);
-        serde_json::to_value(our_payload).unwrap()
+        (serde_json::to_value(our_payload).unwrap(), identity_changed)
     })
     .await
     .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
-    state
-        .svc
-        .ui
-        .emit("mesh-state-changed", serde_json::Value::Null);
+    if identity_changed {
+        state
+            .svc
+            .ui
+            .emit("mesh-identity-changed", serde_json::Value::Null);
+    }
+    if endpoints_changed {
+        state
+            .svc
+            .ui
+            .emit("mesh-state-changed", serde_json::Value::Null);
+    }
     Ok(Json(our_payload))
 }
 

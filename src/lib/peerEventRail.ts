@@ -2,7 +2,15 @@ import type { BrowserRuntimeInstallEvent } from "./browserRuntime";
 import type { AppRuntimeInstallEvent } from "./appRuntimeInstall";
 import { baseDaemonTransport } from "./daemonBootstrap";
 import { createPeerStreamBackoff, type PeerStreamBackoffOptions } from "./peerStreamBackoff";
-import { createRemoteChannelRecovery, createSilenceDeadline, streamResponseFailureReason, type SilenceDeadlineScheduler } from "./remoteChannelRecovery";
+import {
+  createRemoteChannelRecovery,
+  createSilenceDeadline,
+  parkStalledConnection,
+  REMOTE_SILENCE_TIMEOUT_MS,
+  streamResponseFailureReason,
+  type SilenceDeadline,
+  type SilenceDeadlineScheduler,
+} from "./remoteChannelRecovery";
 import type { TransportClient } from "./transportClient";
 import type { TabStatus } from "./types";
 import type { CommittedPlanChange } from "../../gen/CommittedPlanChange";
@@ -56,8 +64,14 @@ const defaultRetryScheduler: SilenceDeadlineScheduler = {
   },
 };
 
-function isBackoffStreamEnd(end: { reason: string; status?: number }): boolean {
-  return end.reason === "http" && ((end.status ?? 0) >= 400 && (end.status ?? 0) < 500 || end.status === 503);
+export type PeerRailBackoffMode = "refusal" | "transport";
+
+export function peerRailBackoffMode(end: { reason: string; status?: number }): PeerRailBackoffMode {
+  if (end.reason === "http") {
+    const status = end.status ?? 0;
+    if (status === 401 || status === 403 || status === 426) return "refusal";
+  }
+  return "transport";
 }
 
 function openPeerLink(
@@ -74,9 +88,15 @@ function openPeerLink(
   });
   const backoff = createPeerStreamBackoff(options);
   const scheduler = options.scheduler ?? defaultRetryScheduler;
+  const now = options.now ?? (() => Date.now());
   let controller: AbortController | undefined;
+  let activeDeadline: SilenceDeadline | undefined;
+  let activeAdmitted = false;
+  let activeReplaying = true;
+  let lastActivityAt = 0;
   let retryTimer: unknown | null = null;
   let refreshInFlight = false;
+  let blockedByRefusal = false;
   let closed = false;
 
   const clearRetryTimer = () => {
@@ -119,16 +139,26 @@ function openPeerLink(
     const active = new AbortController();
     controller = active;
     const generation = recovery.beginConnection();
-    const deadline = createSilenceDeadline(recovery, generation, active, undefined, scheduler);
     const params = new URLSearchParams({ peer: peerId, path: "/api/events/stream", scope: "peer", link });
     const cursor = recovery.currentCursor();
     if (cursor) params.set("since", `${cursor.boot}:${cursor.seq}`);
-    let replaying = true;
-    let admitted = false;
+    activeReplaying = true;
+    activeAdmitted = false;
+    lastActivityAt = now();
+    const deadline = createSilenceDeadline(recovery, generation, active, undefined, scheduler, () => {
+      if (closed) return;
+      if (activeAdmitted || !activeReplaying) publish({ type: "invalidate" });
+      else onStreamClosed?.();
+      blockedByRefusal = false;
+      const step = backoff.recordRefusal();
+      scheduleRetry(step.delayMs, false);
+    });
+    activeDeadline = deadline;
 
     deadline.arm();
     transport().subscribe(`/api/mesh/relay-stream?${params}`, (_name, raw) => {
       if (active.signal.aborted || !recovery.isCurrent(generation) || !raw || typeof raw !== "object") return;
+      lastActivityAt = now();
       const frame = raw as {
         event_type?: string;
         boot?: string;
@@ -137,12 +167,13 @@ function openPeerLink(
         data?: unknown;
       };
       if (frame.event_type === "peer-replay-complete") {
-        if (!replaying) return;
+        if (!activeReplaying) return;
         if (typeof frame.boot === "string" && typeof frame.seq === "number") {
           recovery.noteProgress(generation, { boot: frame.boot, seq: frame.seq });
         }
         backoff.reset();
-        replaying = false;
+        blockedByRefusal = false;
+        activeReplaying = false;
         const streamId =
           typeof frame.stream_id === "string" && frame.stream_id ? frame.stream_id : undefined;
         publish(streamId ? { type: "reconcile", streamId } : { type: "reconcile" });
@@ -154,13 +185,15 @@ function openPeerLink(
           recovery.noteProgress(generation, { boot: reset.boot, seq: reset.next_seq - 1 });
         }
         backoff.reset();
-        if (!replaying) publish({ type: "reconcile" });
+        blockedByRefusal = false;
+        if (!activeReplaying) publish({ type: "reconcile" });
         return;
       }
       if (typeof frame.boot !== "string" || typeof frame.seq !== "number"
         || !recovery.noteProgress(generation, { boot: frame.boot, seq: frame.seq })) return;
       backoff.reset();
-      if (replaying) return;
+      blockedByRefusal = false;
+      if (activeReplaying) return;
       if (frame.event_type === "mux-state-changed") {
         const generation = (frame.data as { generation?: unknown } | null)?.generation;
         publish({ type: "mux-state-changed", data: typeof generation === "number" ? { generation } : {} });
@@ -321,9 +354,9 @@ function openPeerLink(
     }, {
       raw: true,
       signal: active.signal,
-      onStarting: deadline.clear,
-      onReady: () => { admitted = true; replaying = true; deadline.arm(); },
-      onActivity: deadline.arm,
+      onStarting: () => { lastActivityAt = now(); deadline.clear(); },
+      onReady: () => { activeAdmitted = true; activeReplaying = true; lastActivityAt = now(); deadline.arm(); },
+      onActivity: () => { lastActivityAt = now(); deadline.arm(); },
       onEnd(end) {
         deadline.clear();
         if (!recovery.isCurrent(generation) || active.signal.aborted) return;
@@ -335,28 +368,64 @@ function openPeerLink(
           connect();
           return;
         }
-        if (admitted || !replaying) publish({ type: "invalidate" });
+        if (activeAdmitted || !activeReplaying) publish({ type: "invalidate" });
         else onStreamClosed?.();
-        if (decision === "wait" && isBackoffStreamEnd(end)) {
+        if (decision === "wait") {
+          const mode = peerRailBackoffMode(end);
           const step = backoff.recordRefusal(end.retryAfterMs);
-          scheduleRetry(step.delayMs, step.shouldRefresh);
+          if (mode === "refusal") {
+            blockedByRefusal = true;
+            scheduleRetry(step.delayMs, step.shouldRefresh);
+          } else {
+            blockedByRefusal = false;
+            const shouldRefresh = end.reason === "http" && end.status === 503 ? step.shouldRefresh : false;
+            scheduleRetry(step.delayMs, shouldRefresh);
+          }
         }
       },
     });
   };
   return {
     connect,
-    resume() {
-      if (closed || !recovery.isAwaitingSignal()) return;
+    resume(resumeOptions?: { wake?: boolean }): boolean {
+      if (closed) return false;
+      if (!recovery.isAwaitingSignal()) {
+        if (
+          resumeOptions?.wake
+          && controller
+          && !controller.signal.aborted
+          && now() - lastActivityAt >= REMOTE_SILENCE_TIMEOUT_MS
+        ) {
+          activeDeadline?.clear();
+          if (parkStalledConnection(recovery, recovery.generation(), controller)) {
+            if (activeAdmitted || !activeReplaying) publish({ type: "invalidate" });
+            else onStreamClosed?.();
+            backoff.reset();
+            blockedByRefusal = false;
+            clearRetryTimer();
+            connect();
+            return true;
+          }
+        }
+        return false;
+      }
+      if (resumeOptions?.wake && !blockedByRefusal) {
+        backoff.reset();
+        clearRetryTimer();
+        connect();
+        return true;
+      }
       const remaining = backoff.remainingMs();
       if (remaining > 0) {
         scheduleRetry(remaining, false);
-        return;
+        return false;
       }
       connect();
+      return true;
     },
     close() {
       closed = true;
+      activeDeadline?.clear();
       clearRetryTimer();
       recovery.dispose();
       controller?.abort();
@@ -414,7 +483,9 @@ export function createPeerEventRail(transport = baseDaemonTransport, options: Pe
     currentStreamId(peerId: string): string | null {
       return streamIds.get(peerId) ?? null;
     },
-    resume(peerId: string) { links.get(peerId)?.stream.resume(); },
+    resume(peerId: string, resumeOptions?: { wake?: boolean }): boolean {
+      return links.get(peerId)?.stream.resume(resumeOptions) ?? false;
+    },
   };
 }
 

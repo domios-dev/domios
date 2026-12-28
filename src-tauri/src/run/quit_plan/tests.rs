@@ -14,6 +14,7 @@ fn exact_quit_wires_confirmed_ticket_before_client_exit_and_rejects_stale_ticket
     let result = ExactServerShutdownResult::Confirmed {
         server: ready(),
         client_generation: 7,
+        shutdown_leftovers: Vec::new(),
     };
     let calls = RefCell::new(Vec::new());
     finish_quit(
@@ -40,7 +41,10 @@ fn exact_quit_wires_confirmed_ticket_before_client_exit_and_rejects_stale_ticket
 #[test]
 fn exact_quit_uncertainty_keeps_client_open_without_confirming_exit() {
     let result = ExactServerShutdownResult::UncertainAfterDispatch(
-        ExactServerShutdownUncertainty::HelperOutcomeUnknown,
+        ExactServerShutdownUncertainty::HelperOutcomeUnknown {
+            exit_code: Some(1),
+            detail: None,
+        },
     );
     let resolution = std::cell::Cell::new(None);
     finish_quit(
@@ -100,6 +104,7 @@ fn reachable_quit_keeps_the_coordinated_server_shutdown() {
         let confirmed = ExactServerShutdownResult::Confirmed {
             server: ready(),
             client_generation: 1,
+            shutdown_leftovers: Vec::new(),
         };
         assert_eq!(
             plan_quit_result(origin, classify_shutdown(&confirmed)),
@@ -138,7 +143,10 @@ fn failed_request_to_a_reachable_server_offers_closing_the_window_only() {
         ExactServerShutdownRefusal::VerificationDeadline,
         ExactServerShutdownRefusal::VerificationInterrupted,
         ExactServerShutdownRefusal::HelperDeadlineBeforeDispatch,
-        ExactServerShutdownRefusal::HelperUnavailable,
+        ExactServerShutdownRefusal::HelperUnavailable {
+            exit_code: None,
+            detail: None,
+        },
     ] {
         let outcome = classify_shutdown(&ExactServerShutdownResult::RefusedBeforeDispatch(refusal));
         assert_eq!(outcome, ShutdownOutcome::RefusedBeforeDispatch);
@@ -148,7 +156,7 @@ fn failed_request_to_a_reachable_server_offers_closing_the_window_only() {
         );
     }
     let uncertain = classify_shutdown(&ExactServerShutdownResult::UncertainAfterDispatch(
-        ExactServerShutdownUncertainty::ServerExitUnobserved,
+        ExactServerShutdownUncertainty::ServerExitUnobserved { detail: None },
     ));
     assert_eq!(
         plan_quit_result(QuitOrigin::Local, uncertain),

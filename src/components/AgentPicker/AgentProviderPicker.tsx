@@ -224,9 +224,8 @@ export function AgentProviderPicker({
             </div>
           </div>
         </div>
+        {belowConfirm && <div className="max-w-full text-center">{belowConfirm}</div>}
       </div>
-      {/* Last in the region: pinned to the bottom edge, still after the confirm in reading order. */}
-      {belowConfirm && <div className="pt-4">{belowConfirm}</div>}
     </div>
   );
 }

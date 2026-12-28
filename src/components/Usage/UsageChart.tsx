@@ -15,19 +15,20 @@ interface UsageChartProps {
   color: string;
   buckets: Bucket[];
   showProjection: boolean;
+  usedPct?: number | null;
   rangeLabel: string;
   resetsAt?: number | null;
 }
 
-export function UsageChart({ title, color, buckets, showProjection, rangeLabel, resetsAt }: UsageChartProps) {
+export function UsageChart({ title, color, buckets, showProjection, usedPct, rangeLabel, resetsAt }: UsageChartProps) {
   const [hover, setHover] = useState<BarHover | null>(null);
   const max = Math.max(20, ...buckets.map((bucket) => Math.max(bucket.pct ?? 0, bucket.target ?? 0)));
   const magnitude = 10 ** Math.floor(Math.log10(max / 4));
   const step = ([1, 2, 2.5, 5, 10].find((factor) => factor * magnitude * 4 >= max) ?? 10) * magnitude;
   const tickCount = Math.ceil(max / step);
   const niceMax = tickCount * step;
-  const overspendIdx = showProjection ? findOverspendIndex(buckets) : -1;
-  const cum = cumByBucket(buckets);
+  const overspendIdx = showProjection ? findOverspendIndex(buckets, usedPct) : -1;
+  const cum = cumByBucket(buckets, usedPct);
   const chartW = 680;
   const innerW = chartW - PAD_LEFT - PAD_RIGHT;
   const innerH = CHART_H - PAD_TOP - PAD_BOTTOM;

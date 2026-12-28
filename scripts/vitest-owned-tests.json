@@ -690,5 +690,7 @@
   "src/i18n/reloadPreservation.test.ts",
   "src/components/Terminal/composerQueueRecall.test.ts",
   "src/components/Terminal/ChatComposer.queueTakeBack.test.tsx",
-  "src/components/Terminal/chatTurnTailModel.test.ts"
+  "src/components/Terminal/chatTurnTailModel.test.ts",
+  "src/components/Terminal/reportPresentation.test.tsx",
+  "src/components/Terminal/useChatScroll.communicationReveal.test.tsx"
 ]

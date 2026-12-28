@@ -1,5 +1,6 @@
 import { flushSync } from "react-dom";
 import { lockPendingChatImage, unlockPendingChatImage } from "@codeterm/chat-ui";
+import { timelineItemAliases, type TimelineItem } from "@codeterm/chat-core";
 import { DEV_BUILD } from "../../lib/devBuild";
 import { chatTraceActive, chatTraceEdge, registerChatTraceProbe, traceIdentity } from "./chatGestureTraceRuntime";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type RefObject } from "react";
@@ -49,7 +50,7 @@ function mountedRowTops(el: HTMLElement, elements: readonly HTMLElement[] = moun
   return { rows, heights };
 }
 
-interface ChatWindowRow { msg: { id: string; sourceMessageId?: string } }
+interface ChatWindowRow { msg: { id: string; sourceMessageId?: string }; item?: TimelineItem }
 
 const MAX_MEASURED_HEIGHTS = 4096;
 
@@ -156,7 +157,7 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
   }
   activeRef.current = active;
   const transcript = useMemo(() => {
-    const next = indexChatTranscript(rows.map(({ msg }) => msg), heights.current, transcriptRef.current);
+    const next = indexChatTranscript(rows.map(({ msg, item }) => ({ id: msg.id, sourceMessageId: msg.sourceMessageId, aliases: item ? timelineItemAliases(item) : undefined })), heights.current, transcriptRef.current);
     transcriptRef.current = next;
     if (heights.current.size > MAX_MEASURED_HEIGHTS) {
       for (const id of heights.current.keys()) {

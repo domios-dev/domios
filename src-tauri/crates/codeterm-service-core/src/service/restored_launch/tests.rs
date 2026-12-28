@@ -134,6 +134,7 @@ fn restored_launch_preserves_context_and_skills_without_replaying_task() {
             ..Default::default()
         },
         crate::multiplexer::types::RestorableLaunchParameters {
+            explicit_report_target: Some("explicit-recipient".into()),
             captured: true,
             account_id: Some("account-restored".into()),
             context_files: Some(files.clone()),
@@ -153,6 +154,31 @@ fn restored_launch_preserves_context_and_skills_without_replaying_task() {
     );
     assert_eq!(input.params.cwd.as_deref(), Some("/opaque/worker"));
     assert!(input.params.task.is_none());
+    assert_eq!(
+        input.params.explicit_report_target.as_deref(),
+        Some("explicit-recipient")
+    );
+    assert_eq!(
+        input.launch_parameters.explicit_report_target.as_deref(),
+        Some("explicit-recipient")
+    );
+    let rebuilt = super::restored_fresh_launch_input(
+        &registry,
+        crate::service::SpawnAgentParams {
+            agent: Some("resume-fixture".into()),
+            explicit_report_target: Some("explicit-recipient".into()),
+            ..Default::default()
+        },
+        Default::default(),
+    );
+    assert_eq!(
+        rebuilt.params.explicit_report_target.as_deref(),
+        Some("explicit-recipient")
+    );
+    assert_eq!(
+        rebuilt.launch_parameters.explicit_report_target.as_deref(),
+        Some("explicit-recipient")
+    );
 }
 #[test]
 fn recapture_keeps_runtime_options_only_for_the_exact_provider_binding() {

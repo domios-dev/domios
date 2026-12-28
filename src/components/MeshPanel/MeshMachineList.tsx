@@ -329,7 +329,7 @@ export function MeshMachineList({
                       setCleanupError(null);
                       setCleanupOpen(true);
                     }}
-                    className="ct-mesh-fold__show"
+                    className="ct-mesh-act-btn ct-mesh-act-btn--accent my-1 ml-1.5"
                   >
                     {staleCleanupActionLabel(staleMachines.length)}
                   </button>

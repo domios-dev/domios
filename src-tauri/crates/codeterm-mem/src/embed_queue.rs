@@ -182,6 +182,15 @@ impl EmbedQueue {
         }
     }
 
+    /// Close the queue and drop all not-yet-started chunks so shutdown stops background writes.
+    pub fn close_and_drop_pending(&self) {
+        let Some(shared) = self.shared() else { return };
+        let mut state = shared.state.lock();
+        state.closed = true;
+        state.schedule = EmbedSchedule::default();
+        shared.work.notify_all();
+    }
+
     /// Block until nothing is pending or in flight; `false` when `deadline` expires first.
     pub fn wait_idle(&self, deadline: Duration) -> bool {
         let Some(shared) = self.shared() else {

@@ -25,6 +25,7 @@ __export(plugin_exports, {
   readProfileLimits: () => readProfileLimits2,
   runtimePlan: () => runtimePlan,
   runtimeReduce: () => runtimeReduce,
+  runtimeReplyEndsTurn: () => runtimeReplyEndsTurn,
   runtimeResponse: () => runtimeResponse
 });
 module.exports = __toCommonJS(plugin_exports);
@@ -1358,8 +1359,9 @@ function classifyPromptQuotaError(error, nowMs = Date.now()) {
 function classifyLimitMessage(content, contract, nowMs = Date.now()) {
   if (!contract || content.length > MAX_TEXT_SCAN_CHARS || !Number.isSafeInteger(nowMs) || nowMs < 0) return null;
   const value = content.trim();
-  if (!value.startsWith(contract.prefix) || !value.endsWith(contract.suffix) || value.length < contract.prefix.length + contract.suffix.length) return null;
-  const captured = value.slice(contract.prefix.length, value.length - contract.suffix.length);
+  const prefix2 = [contract.prefix, ...contract.alternatePrefixes ?? []].find((prefix3) => value.startsWith(prefix3));
+  if (!prefix2 || !value.endsWith(contract.suffix) || value.length < prefix2.length + contract.suffix.length) return null;
+  const captured = value.slice(prefix2.length, value.length - contract.suffix.length);
   const duration = contract.reset === "duration" ? parseExactDurationMs(captured) : null;
   const retryAtMs = duration !== null ? validFutureTimestamp(nowMs + duration, nowMs) : contract.reset === "time" ? parseEpochOrIsoMs(captured, nowMs) : null;
   return retryAtMs === null ? null : { retryable: false, retryableKind: "rate_limited_until", retryAtMs };
@@ -3287,6 +3289,7 @@ function runtimePlan(ctx, op) {
         return plan2;
       }
       state.promptSteering?.reads.clear();
+      delete state.terminalText;
       const prompt = [];
       if (state.instructions) prompt.push({ type: "text", text: state.instructions });
       prompt.push({ type: "text", text: op.input.text });
@@ -3356,6 +3359,18 @@ function steeringResponse(ctx, op, raw, reply) {
   if (outcome !== "injected" && outcome !== "startedNewTurn" || !sessionId || typeof turnId !== "string")
     return { kind: "refused", reason: { code: "protocol_error", message: "Invalid ACP steering response" }, beforeAcceptance: false };
   return { kind: "complete", result: { kind: "turnAccepted", threadId: sessionId, sendId: op.sendId, turnId } };
+}
+function runtimeReplyEndsTurn(ctx, op, raw, reply, _throughSequence) {
+  binding(ctx, op);
+  if (op.kind !== "submitTurn" || object5(raw).method !== methods.prompt || reply.kind !== "success" || object5(reply.value).stopReason !== "end_turn") return false;
+  const state = negotiated(ctx);
+  const projection = object5(state?.projection);
+  if (!state?.inFlight || state.promptSend?.sendId !== op.sendId || object5(raw).prompt !== state.cursor.prompt || projection.settled === true || projection.epoch !== ctx.epoch || projection.nonce !== ctx.bindingNonce || projection.sessionId !== ctx.threadId) return false;
+  const finalAssistant = projection.finalAssistant;
+  const atMs = Date.now();
+  if (typeof finalAssistant !== "string" || !classifyLimitMessage(finalAssistant, object5(ctx.providerSettings).limitMessage, atMs)) return false;
+  state.terminalText = { prompt: state.cursor.prompt, sendId: op.sendId, text: finalAssistant, atMs };
+  return true;
 }
 function runtimeResponse(ctx, op, raw, reply) {
   binding(ctx, op);
@@ -3585,9 +3600,13 @@ function runtimeResponse(ctx, op, raw, reply) {
     }
     state.inFlight = false;
     state.instructions = void 0;
-    const projected = reduceStream(ctx, state.projection ?? null, [], state.cursor, { sendId: op.sendId, input: op.input }, true);
+    const terminal = state.terminalText;
+    delete state.terminalText;
+    const terminalAt = terminal?.prompt === turn && terminal.sendId === op.sendId ? terminal.atMs : void 0;
+    const projection = terminalAt !== void 0 && terminal ? { ...object5(state.projection), finalAssistant: terminal.text } : state.projection ?? null;
+    const projected = reduceStream(ctx, projection, [], state.cursor, { sendId: op.sendId, input: op.input }, true);
     const streamed = streamTurnUsage(projected.state);
-    const settled = settleStream(ctx, projected.state, value.stopReason, void 0, void 0, stopDetail);
+    const settled = settleStream(ctx, projected.state, value.stopReason, void 0, terminalAt, stopDetail);
     state.projection = settled.state;
     const mapped = usageFromReply(value) ?? streamed;
     const events = [...sessionAuthentication(state), ...mapped ? [{ kind: "usage", threadId: sessionId, usage: accountedUsage(mapped, op.sendId) }] : [], ...projected.events, ...settled.events];
@@ -3804,4 +3823,4 @@ var limitsPorts = {
 function readProfileLimits2(request2, nowMs) {
   return readProfileLimits(limitsPorts, request2, nowMs);
 }
-var plugin_default = defineProviderIo({ usageAccounting: () => "runtime_turn", runtimePlan, runtimeResponse, runtimeReduce, onAgentCommand, readProfileLimits: readProfileLimits2 }, () => host.io);
+var plugin_default = defineProviderIo({ usageAccounting: () => "runtime_turn", runtimePlan, runtimeResponse, runtimeReduce, runtimeReplyEndsTurn, onAgentCommand, readProfileLimits: readProfileLimits2 }, () => host.io);

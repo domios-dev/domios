@@ -20,11 +20,13 @@ import { isLiveToolEvent, LiveLine } from "./LivePreview";
 
 interface ToolCardFrameProps {
   expandable?: boolean;
+  waiting?: boolean;
   communication?: boolean;
   showTechnicalDetails?: boolean;
   headerTestId?: string;
   statusTestId?: string;
   statusLabel?: string;
+  showHeaderFacts?: boolean;
   /** Custom status node rendered in place of the default outcome icon (e.g. pending delivery state on an inbound card). */
   statusSlot?: ReactNode;
   minHeight?: number;
@@ -93,7 +95,7 @@ function shortLocationLabel(path: string, line?: number): string {
   return line !== undefined ? `${base}:${line}` : base;
 }
 
-export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onToggle, children, primaryContent, title, subtitle, summary, metric, chips, tail, action, variant = "smart", visualOverride, askLabel, disclosureLabel, disclosureToggleLabel, menu, minHeight, communication = false, showTechnicalDetails = true, headerTestId, statusTestId = "toolcard-status", statusLabel, statusSlot, expandable = true }: ToolCardFrameProps) {
+export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onToggle, children, primaryContent, title, subtitle, summary, metric, chips, tail, action, variant = "smart", visualOverride, askLabel, disclosureLabel, disclosureToggleLabel, menu, minHeight, communication = false, showTechnicalDetails = true, showHeaderFacts = true, headerTestId, statusTestId = "toolcard-status", statusLabel, statusSlot, expandable = true, waiting = false }: ToolCardFrameProps) {
   const host = useChatBlockHost();
   const compact = useCompactToolRow();
   const [technicalOpen, setTechnicalOpen] = usePersistedRowUiState<boolean>("tool:technical", false);
@@ -112,12 +114,13 @@ export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onTo
   const StatusGlyph = outcome.glyph;
   const error = status === "error";
   const inlineCommand = event.kind === "command";
+  const codeSubject = !communication && ((inlineCommand && !event.description) || event.kind === "read");
   const quietOperation = !communication && variant !== "codeterm"
     && (event.kind === "read" || event.kind === "search" || event.kind === "generic" || event.kind === "fetch");
-  const inlineRow = inlineCommand || quietOperation;
+  const inlineRow = !communication;
   const iconColor = quietOperation || stopKind ? "var(--ct-muted-fg)" : visual.color;
   const statusColor = status === "success" || status === "pending" || stopKind ? "var(--ct-muted-fg)" : outcome.color;
-  const live = !stopKind && isLiveToolEvent(event);
+  const live = !waiting && !stopKind && isLiveToolEvent(event);
   const defaultStatusLabel = stopKind
     ? stopKind
     : status === "unresolved"
@@ -125,10 +128,10 @@ export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onTo
       : live
         ? t("running")
         : t(outcome.label);
-  const statusIcon = <span data-testid={statusTestId} role="status" className="ct-tool-status-icon flex w-4 shrink-0 items-center justify-center" aria-label={statusLabel ?? defaultStatusLabel} style={{ color: statusColor }}>
-    {status === "pending"
+  const statusIcon = <span data-testid={statusTestId} role="status" className={status === "success" ? "sr-only" : "ct-tool-status-icon flex w-4 shrink-0 items-center justify-center"} aria-label={statusLabel ?? defaultStatusLabel} style={{ color: statusColor }}>
+    {status !== "success" && (status === "pending"
       ? <MotionSpinner size={12} />
-      : <StatusGlyph aria-hidden="true" size={14} />}
+      : <StatusGlyph aria-hidden="true" size={14} />)}
   </span>;
   const quiet = !error && !open && variant !== "codeterm";
   const visualLabel = t(visual.label);
@@ -169,7 +172,7 @@ export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onTo
       data-expanded={open}
       data-compact={compact}
       data-live={live || undefined}
-      className={`ct-card group/toolcard mx-auto mb-1.5 w-full max-w-4xl min-w-0 overflow-hidden${communication ? " ct-communication-card" : ""}${inlineRow ? " ct-command-inline" : ""}${quiet ? " ct-card--quiet" : ""}${error ? " ct-card--error" : ""}`}
+      className={`ct-card group/toolcard mx-auto mb-1.5 w-full max-w-4xl min-w-0 overflow-hidden${communication ? " ct-communication-card" : ""}${inlineRow ? " ct-command-inline ct-tool-frame" : ""}${quiet ? " ct-card--quiet" : ""}${error ? " ct-card--error" : ""}`}
       style={{ minHeight, "--ct-card-tone": error || quietOperation || stopKind ? "var(--ct-muted-fg)" : visual.color } as CSSProperties}
     >
       <div data-testid={headerTestId} className={`ct-card__header flex min-w-0 items-center gap-2.5 px-3 py-2 text-left text-xs${inlineRow ? " ct-command-inline__head" : ""}`}
@@ -194,30 +197,30 @@ export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onTo
             <Glyph aria-hidden="true" size={14} strokeWidth={2} style={{ color: iconColor }} />
           </span>
           <span className={subtitle
-            ? "ct-tool-labels flex min-w-0 flex-1 flex-col items-start gap-0 overflow-hidden font-mono text-[12.5px] leading-[18px]"
+            ? "ct-tool-labels flex min-w-0 flex-1 flex-col items-start gap-0 overflow-hidden text-[12.5px] leading-[18px]"
             : communication
-              ? "ct-tool-labels flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-0.5 overflow-hidden font-mono text-[12.5px]"
-              : "ct-tool-labels flex min-w-0 flex-1 items-baseline gap-2 overflow-hidden font-mono text-[12.5px]"}>
-            {label && <span className={inlineCommand ? "sr-only" : `${communication ? "min-w-0 max-w-full shrink" : "max-w-[60%] shrink-0"} truncate ${quietOperation ? "font-medium" : "font-semibold"}`} style={{ color: communication || quietOperation ? "var(--ct-fg)" : visual.color }}>{label}</span>}
+              ? "ct-tool-labels flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-0.5 overflow-hidden text-[12.5px]"
+              : "ct-tool-labels flex min-w-0 flex-1 items-baseline gap-2 overflow-hidden text-[12.5px]"} style={{ fontFamily: "var(--ct-font-ui)" }}>
+            {label && <span className={inlineCommand ? "sr-only" : `${communication ? "min-w-0 max-w-full shrink" : "max-w-[60%] shrink-0"} truncate font-medium`} style={{ color: "var(--ct-fg)" }}>{label}</span>}
             {subtitle && <span className="max-w-full truncate text-[10.5px] font-normal leading-[14px]" style={{ color: "color-mix(in srgb, var(--ct-muted-fg) 72%, transparent)" }}>{subtitle}</span>}
             {!linkedSummary && (
               <>
-                <span className={resolvedSummary === null ? "hidden" : "ct-tool-subject min-w-0 max-w-full truncate"} data-testid="toolcard-summary" style={{ color: "var(--ct-fg)" }}>{resolvedSummary}</span>
+                <span title={typeof resolvedSummary === "string" ? resolvedSummary : undefined} className={resolvedSummary === null ? "hidden" : `ct-tool-subject min-w-0 max-w-full truncate${codeSubject ? " font-mono" : ""}`} data-testid="toolcard-summary" style={{ color: "var(--ct-fg)" }}>{resolvedSummary}</span>
                 {metric ?? chips}
-                <ToolOutcomeFacts event={event} />
-                {!expanded && live && <LiveLine event={event} testId={event.kind === "command" ? "chat-live-command-output" : undefined} />}
+                {showHeaderFacts && <ToolOutcomeFacts event={event} />}
+                {showHeaderFacts && !expanded && live && <LiveLine event={event} testId={event.kind === "command" ? "chat-live-command-output" : undefined} />}
               </>
             )}
           </span>
         </button>
         {linkedSummary && (
-          <span className="ct-tool-labels flex min-w-0 flex-1 items-baseline gap-2 overflow-hidden font-mono text-[12.5px]">
-            <span className="ct-tool-subject min-w-0 max-w-full truncate" data-testid="toolcard-summary" style={{ color: "var(--ct-fg)" }}>
+          <span className="ct-tool-labels flex min-w-0 flex-1 items-baseline gap-2 overflow-hidden text-[12.5px]" style={{ fontFamily: "var(--ct-font-ui)" }}>
+            <span title={resolvedSummary} className={`ct-tool-subject min-w-0 max-w-full truncate${codeSubject ? " font-mono" : ""}`} data-testid="toolcard-summary" style={{ color: "var(--ct-fg)" }}>
               <LinkifiedText text={resolvedSummary} />
             </span>
             {metric ?? chips}
-            <ToolOutcomeFacts event={event} />
-            {!expanded && live && <LiveLine event={event} testId={event.kind === "command" ? "chat-live-command-output" : undefined} />}
+            {showHeaderFacts && <ToolOutcomeFacts event={event} />}
+            {showHeaderFacts && !expanded && live && <LiveLine event={event} testId={event.kind === "command" ? "chat-live-command-output" : undefined} />}
           </span>
         )}
         {!expanded && !live && tail}
@@ -249,12 +252,12 @@ export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onTo
         )}
         {opener}
         {status === "unresolved" && (
-          <span data-testid="toolcard-no-result" className="shrink-0 font-mono text-[10.5px]" style={{ color: "var(--ct-muted-fg)" }}>no result</span>
+          <span data-testid="toolcard-no-result" className="shrink-0 text-[10.5px]" style={{ color: "var(--ct-muted-fg)" }}>no result</span>
         )}
         {action}
-        {compact && (statusSlot ?? (status !== "success" && statusIcon))}
+        {statusSlot != null ? <span className="ct-tool-status-content">{statusSlot}</span> : compact && statusIcon}
         <span className="ct-tool-status-slot">
-        {!compact && (statusSlot ?? statusIcon)}
+        {!compact && statusSlot == null && statusIcon}
         <ChatCardMenu label={t("Actions for {name}", { name: labelText || t("tool call") })} items={[...readerItems, ...menuItems]} joinRow />
         </span>
         {canExpand && <CardChevron expanded={open} label={cardDisclosureLabel} onToggle={onToggle} />}
@@ -270,6 +273,10 @@ export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onTo
       >
         {open || fullscreen ? (
           <RowMenuIsolate>
+            {!waiting && <>
+              <ToolOutcomeFacts event={event} details />
+              {!showHeaderFacts && <ToolOutcomeFacts event={event} />}
+            </>}
             {children}
             {images?.length ? <AttachmentStrip images={images} files={[]} captioned={false} /> : null}
             {technicalOpen && showTechnicalDetails && <><div className="mt-2 text-[10.5px]" style={{ color: "var(--ct-muted-fg)" }}>Command</div><BoundedMessageContent collapsedHeight="12rem" as="pre"

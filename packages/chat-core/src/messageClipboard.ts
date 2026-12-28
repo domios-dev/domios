@@ -1,10 +1,18 @@
 import { attachmentMarkerSegments, visibleAttachmentLabel } from "./attachmentMarker";
 import { fileDiffText } from "./fileDiffs";
 import { toolCommandLabel } from "./shellComposition";
+import { msg } from "./i18n";
+import { toolCallSummaryLine } from "./toolRuns";
 import type { ToolEvent } from "./toolEvents";
 import type { NormalizedChatMessage } from "./types";
 
 export type ClipRole = "user" | "assistant" | "tool" | "other";
+
+export interface QuotePreview {
+  label: string;
+  excerpt: string;
+  translateLabel?: boolean;
+}
 
 /** One chat row as copy sees it: `source` is exactly what the message holds, attachment tags included. */
 export interface ClipMessage {
@@ -13,6 +21,7 @@ export interface ClipMessage {
   author: string;
   time?: string;
   source: string;
+  quotePreview?: QuotePreview;
 }
 
 /** `plain` is what a reader sees; `portable` keeps attachment tags so a composer paste rebuilds capsules. */
@@ -153,6 +162,62 @@ export function messagesReplyLabel(messages: readonly ClipMessage[]): string {
 
 const EXCERPT_MAX = 160;
 
+export function isStructuredQuoteText(value: string): boolean {
+  const text = value.trim();
+  if (!/^[{\[]/.test(text)) return false;
+  if (text.length <= 4096) {
+    try { const parsed: unknown = JSON.parse(text); return parsed !== null && typeof parsed === "object"; } catch { /* Partial objects still have a recognizable key. */ }
+  }
+  return /^\{\s*"[^"]+"\s*:|^\[\s*(?:[{"\]]|true\b|false\b|null\b|-?\d)/.test(text);
+}
+
+export function firstQuoteLine(text: string): string {
+  if (isStructuredQuoteText(text)) return "";
+  for (const match of text.matchAll(/[^\r\n]+/g)) {
+    const line = match[0].trim();
+    if (!line || /^(?:```|~~~)/.test(line)) continue;
+    if (isStructuredQuoteText(line) || /^[{}\[\]]\s*,?$|^"[^"]+"\s*:|^\w+:.*\{\s*"/.test(line)) return "";
+    return line.length > EXCERPT_MAX ? `${line.slice(0, EXCERPT_MAX - 1).replace(/[\uD800-\uDBFF]$/, "").trimEnd()}…` : line;
+  }
+  return "";
+}
+
+export function messagesQuotePreview(messages: readonly ClipMessage[]): QuotePreview {
+  const first = messages[0];
+  if (messages.length === 1 && first.quotePreview) return first.quotePreview;
+  return { label: messagesReplyLabel(messages), excerpt: firstQuoteLine(first ? messagePlainText(first) : "") };
+}
+
+const QUOTE_LABELS: Record<ToolEvent["kind"], string> = {
+  command: msg("Command"), codeterm: msg("Command"), edit: msg("File change"),
+  read: msg("Read"), search: msg("Search"), fetch: msg("Fetch"), web: msg("Web search"),
+  image: msg("Image"), agent: msg("Agents' work"), task: msg("Task"), generic: msg("Tool activity"),
+};
+
+export function quoteTitlePreview(title: string): QuotePreview {
+  const subject = firstQuoteLine(title);
+  for (const [kind, label] of Object.entries(QUOTE_LABELS)) {
+    if (subject.toLowerCase() === kind || subject.toLowerCase().startsWith(`${kind} `)) {
+      return { label, excerpt: firstQuoteLine(subject.slice(kind.length)), translateLabel: true };
+    }
+  }
+  return { label: msg("Quote"), excerpt: subject, translateLabel: true };
+}
+
+export function toolQuotePreview(event: ToolEvent): QuotePreview {
+  const first = event.toolRun?.members[0] ?? event.commandBatch?.[0] ?? event.editRun?.[0] ?? event.stream?.members[0];
+  if (first) return toolQuotePreview(first);
+  const singleAgent = event.agents?.agents.length === 1 ? event.agents.agents[0] : undefined;
+  const agentName = singleAgent?.path ? singleAgent.name : undefined;
+  const summary = singleAgent?.description ?? singleAgent?.result ?? event.description
+    ?? (event.kind === "command" || event.kind === "codeterm" ? toolCommandLabel(event) : toolCallSummaryLine(event))
+    ?? event.fileDiffs?.[0]?.path ?? "";
+  const name = event.message.toolName?.trim();
+  const excerpt = firstQuoteLine(summary);
+  // i18n-ignore: quote previews store English keys; ReplyQuote translates them at render time
+  return { label: agentName ?? QUOTE_LABELS[event.agents ? "agent" : event.kind], excerpt: excerpt === name ? "" : excerpt, translateLabel: !agentName };
+}
+
 /** The first quoted message as one line of what a reader sees. */
 export function messagesExcerpt(messages: readonly ClipMessage[]): string {
   const line = messages.length ? messagePlainText(messages[0]).replace(/\s+/g, " ").trim() : "";
@@ -202,8 +267,8 @@ export interface ClipNames {
 export function clipMessage(message: NormalizedChatMessage, event: ToolEvent | undefined, names: ClipNames): ClipMessage {
   const time = names.formatTime(message.timestamp);
   const base = { id: message.id, ...(time ? { time } : {}) };
-  if (event) return { ...base, role: "tool", author: event.message.toolName?.trim() || event.kind, source: toolEventText(event) };
-  if (message.type === "shell_command" && message.shellCommand) return { ...base, role: "tool", author: "Shell", source: shellCommandText(message) };
+  if (event) return { ...base, role: "tool", author: event.message.toolName?.trim() || event.kind, source: toolEventText(event), quotePreview: toolQuotePreview(event) };
+  if (message.type === "shell_command" && message.shellCommand) return { ...base, role: "tool", author: "Shell", source: shellCommandText(message), quotePreview: { label: msg("Command"), excerpt: firstQuoteLine(message.shellCommand), translateLabel: true } };
   if (message.type === "user") return { ...base, role: "user", author: message.fromLabel?.trim() || (message.inboundKind ? "Inbound" : "You"), source: message.content };
   if (message.type === "assistant") return { ...base, role: "assistant", author: names.agent, source: message.content };
   return { ...base, role: "other", author: message.type.replace(/_/g, " "), source: message.content };

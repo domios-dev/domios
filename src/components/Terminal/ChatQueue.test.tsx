@@ -2,7 +2,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { NormalizedChatMessage } from "@codeterm/chat-core";
-import { ChatQueueDivider, ChatQueueMore, QUEUE_SETTLE_MS, queuedRowIds, useSettledQueue } from "./ChatQueue";
+import { ChatQueueDivider, QUEUE_SETTLE_MS, queuedRowIds, useSettledQueue } from "./ChatQueue";
 import type { DeliverySend } from "./chatDeliveryModel";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -33,23 +33,23 @@ describe("chat queue", () => {
 
   it("names the queue and its size on the line over it", async () => {
     const one = await render(<ChatQueueDivider count={1} />);
-    expect(one.querySelector('[role="separator"]')?.getAttribute("aria-label")).toBe("Queued");
+    expect(one.querySelector('[role="group"]')?.getAttribute("aria-label")).toBe("Queued · 1");
     const three = await render(<ChatQueueDivider count={3} />);
-    expect(three.querySelector('[role="separator"]')?.getAttribute("aria-label")).toBe("Queued · 3");
+    expect(three.querySelector('[role="group"]')?.getAttribute("aria-label")).toBe("Queued · 3");
   });
 
   it("offers the folded rest only when more than one waits, and says what the click does", async () => {
     let toggled = 0;
-    const none = await render(<ChatQueueMore hidden={0} open={false} onToggle={() => { toggled++; }} />);
-    expect(none.querySelector('[data-testid="chat-queue-more"]')).toBeNull();
-    const folded = await render(<ChatQueueMore hidden={2} open={false} onToggle={() => { toggled++; }} />);
-    const button = folded.querySelector<HTMLButtonElement>('[data-testid="chat-queue-more"]')!;
-    expect(button.textContent).toBe("2 more queued");
+    const none = await render(<ChatQueueDivider count={1} open={false} onToggle={() => { toggled++; }} />);
+    expect(none.querySelector('[data-testid="chat-queue-toggle"]')).toBeNull();
+    const folded = await render(<ChatQueueDivider count={3} open={false} onToggle={() => { toggled++; }} />);
+    const button = folded.querySelector<HTMLButtonElement>('[data-testid="chat-queue-toggle"]')!;
+    expect(button.getAttribute("aria-label")).toBe("2 more queued");
     expect(button.getAttribute("aria-expanded")).toBe("false");
     await act(async () => button.click());
     expect(toggled).toBe(1);
-    const open = await render(<ChatQueueMore hidden={2} open onToggle={() => undefined} />);
-    expect(open.querySelector('[data-testid="chat-queue-more"]')?.textContent).toBe("Fold 2 queued");
+    const open = await render(<ChatQueueDivider count={3} open onToggle={() => undefined} />);
+    expect(open.querySelector('[data-testid="chat-queue-toggle"]')?.getAttribute("aria-label")).toBe("Fold 2 queued");
   });
 });
 

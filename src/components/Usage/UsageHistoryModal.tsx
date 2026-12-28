@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useChatBlockActivity } from "../../../packages/chat-ui/src/blocks/liveBinding";
 import { getLocale, msg, t, tp } from "../../i18n";
 import { createPortal } from "react-dom";
 import { invoke } from "../../lib/bridge";
+import { BusySpinner } from "../shared/BusyState";
 import { RefreshCw, X, LineChart, Table as TableIcon } from "lucide-react";
 import { classify, type UsageSnapshot } from "../../types/usage";
 import { useUsageHistory, useUsageProjection } from "../../hooks/useUsageSnapshot";
@@ -33,6 +35,7 @@ const RANGE_MS: Record<Range, number> = {
 const REFRESH_TIMEOUT_MS = 12_000;
 
 export function UsageHistoryModal({ provider, accountId, onClose }: UsageHistoryModalProps) {
+  const active = useChatBlockActivity();
   const peerId = useUsageMachine();
   const [range, setRange] = useState<Range>("week");
   const [refreshing, setRefreshing] = useState(false);
@@ -49,12 +52,13 @@ export function UsageHistoryModal({ provider, accountId, onClose }: UsageHistory
   const { projection, refetch: readProjection } = useUsageProjection({ provider, accountId });
 
   useEffect(() => {
+    if (!active) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [active, onClose]);
 
   useEffect(() => {
     if (!refreshing) return;
@@ -115,6 +119,8 @@ export function UsageHistoryModal({ provider, accountId, onClose }: UsageHistory
   const summary = useMemo(() => computeSummary(rows), [rows]);
   const showProjection = range === "week" && currentPct != null;
 
+  if (!active) return null;
+
   const overlay = (
     <div className="ct-usage ct-usage-modal-overlay" onClick={onClose}>
       <div className="ct-usage-modal" onClick={(e) => e.stopPropagation()}>
@@ -135,12 +141,12 @@ export function UsageHistoryModal({ provider, accountId, onClose }: UsageHistory
               <RangeTabs range={range} onChange={(next) => { setRange(next); setSampleLimit(20); }} />
               <button
                 type="button"
-                className={`refresh-btn ${refreshing ? "spin" : ""}`}
+                className="refresh-btn"
                 onClick={handleRefresh}
                 disabled={refreshing}
                 aria-busy={refreshing}
               >
-                <RefreshCw />
+                <BusySpinner icon={RefreshCw} size={12} spinning={refreshing} />
                 {refreshing ? t("Refreshing…") : t("Refresh")}
               </button>
             </div>
@@ -159,6 +165,7 @@ export function UsageHistoryModal({ provider, accountId, onClose }: UsageHistory
             color="var(--u-weekly)"
             buckets={buckets}
             showProjection={showProjection}
+            usedPct={range === "week" ? currentPct : null}
             rangeLabel={rangeLabel}
             resetsAt={range === "week" ? weeklyProjection?.cycle_end_ms ?? null : null}
           />

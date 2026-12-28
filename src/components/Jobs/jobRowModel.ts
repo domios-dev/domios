@@ -12,7 +12,9 @@ export function cronMeta(job: CronJob): string {
   const next = job.enabled && job.next_run
     ? `${schedule} · ${t("next {when}", { when: formatFuture(job.next_run) })}`
     : schedule;
-  return `${next} · ${t("last run: {status}", { status: job.last_run?.status ? runStatusLabel(job.last_run.status) : t("none") })}`;
+  const lastRunStatus = job.last_run?.status;
+  return lastRunStatus && lastRunStatus !== "Success"
+    ? `${next} · ${t("last run: {status}", { status: runStatusLabel(lastRunStatus) })}` : next;
 }
 
 /** A Blueprint row's secondary line describes what it does; ids live only in the hover hint. */

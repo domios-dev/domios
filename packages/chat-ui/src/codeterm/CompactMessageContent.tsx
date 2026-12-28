@@ -100,7 +100,7 @@ export function CompactMessageContent({ text, markdown = false, segments, fontSc
     <ExpandableReader label={t("Message content")} enabled={!readerHost && collapsible}>{(fullscreen) => (
 
     <div data-testid="codeterm-message-content" className={`min-w-0 ${textSize}`}>
-      {parts.reply && <ReplyQuote label={parts.reply.label ?? t("Quote")} excerpt={parts.reply.excerpt ?? ""} />}
+      {parts.reply && <ReplyQuote label={parts.reply.label ?? t("Quote")} excerpt={parts.reply.excerpt ?? ""} reference={parts.reply.reply} />}
       {segments ? <EnvelopeContent segments={segments} renderText={(text) => renderText(text, fullscreen)} renderInlineText={(text) => renderText(text, fullscreen, true)} /> : <OrderedAttachmentContent content={text} renderText={(text) => renderText(text, fullscreen)} renderInlineText={(text) => renderText(text, fullscreen, true)} />}
       {collapsible && !fullscreen && !outerFullscreen && !parts.inline && (
         <button

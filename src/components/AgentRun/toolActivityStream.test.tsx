@@ -194,7 +194,7 @@ describe("Codex tool activity", () => {
     result("call-a3", "agent finished", CODEX_SESSION),
     boundary("end", "turn-a"),
     boundary("start", "turn-b"),
-    codexCall("call-b1", "Read shot.png", { toolKind: "read", toolSummary: "/repo/shot.png" }),
+    codexCall("call-b1", "Read README.md", { toolKind: "read", toolSummary: "/repo/README.md" }),
     codexCall("call-b2", "git status", { toolKind: "command", toolDetail: "git status" }),
   ];
 
@@ -218,7 +218,7 @@ describe("Codex tool activity", () => {
     expect(first.querySelector('[data-testid="chat-tool-call"]')?.textContent).toContain("poll output");
 
     await click(second.querySelector('button[aria-label="Expand 2 actions"]'));
-    expect(actionLabels(second)).toEqual(["Read shot.png", "git status"]);
+    expect(actionLabels(second)).toEqual(["Read README.md", "git status"]);
   });
 
   it("keeps calls from different turns apart and preserves exact per-call payloads", () => {

@@ -2,7 +2,7 @@ import type { HttpMethod, TransportClient } from "../transportClient";
 import { describe, expect, it } from "vitest";
 import { REST_READ_TIMEOUT_MS } from "../restTimeoutPolicy";
 import { remoteTransportCall } from "../remoteTabTransport";
-import { createTabsTransport, type TabsTransportClient } from "./tabs";
+import { createTabsTransport, relayToPeer, type TabsTransportClient } from "./tabs";
 
 it("sends checklist review snapshot and amendment through the authenticated tab transport", async () => {
   const { transport, calls } = fixture();
@@ -609,4 +609,29 @@ it("forwards runToken and handleGeneration for native background actions while k
       path: "/api/tabs/tab-1/agent/background-work?sessionId=sess-1&bindingNonce=nonce-1&taskId=pty-1",
     }),
   ]);
+});
+
+it("forwards caller AbortSignal through relayToPeer and mesh_peer_mux_state without adding an extra undefined arg on writes", async () => {
+  const snapshot = { workspaces: [], tabs: {}, teams: [] };
+  const calls: Array<{ argCount: number; method: HttpMethod; path: string; body: unknown; opts?: Parameters<TransportClient["json"]>[3] }> = [];
+  const client: TabsTransportClient = {
+    json: async function <T>(method: HttpMethod, path: string, body?: unknown, opts?: Parameters<TransportClient["json"]>[3]) {
+      calls.push({ argCount: arguments.length, method, path, body, opts });
+      return { ok: true, peer: { instance_id: "peer-a" }, data: snapshot } as T;
+    },
+  };
+  const transport = createTabsTransport(client);
+  const directController = new AbortController();
+  const muxController = new AbortController();
+
+  await relayToPeer(client, "peer-a", "GET", "/api/mux/state", null, { signal: directController.signal });
+  await transport.mesh_peer_mux_state({ peerId: "peer-a", signal: muxController.signal });
+  await relayToPeer(client, "peer-a", "POST", "/api/agents/providers/opaque-provider/cli", { operation: "update" });
+
+  expect(calls).toHaveLength(3);
+  expect(calls[0].opts?.signal).toBe(directController.signal);
+  expect(calls[0].opts?.timeoutMs).toBe(REST_READ_TIMEOUT_MS);
+  expect(calls[1].opts?.signal).toBe(muxController.signal);
+  expect(calls[1].opts?.timeoutMs).toBe(REST_READ_TIMEOUT_MS);
+  expect(calls[2].argCount).toBe(3);
 });

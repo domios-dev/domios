@@ -1,6 +1,6 @@
 .ct-ctx {
   --ct-ctx-plan: var(--ct-accent);
-  --ct-ctx-task: var(--ct-green);
+  --ct-ctx-task: var(--ct-muted-fg);
   --ct-ctx-blueprints: var(--ct-tone-blueprint);
   --ct-ctx-crons: var(--ct-tone-cron);
   --ct-ctx-delayed: var(--ct-tone-delayed);
@@ -20,6 +20,8 @@
   font-size: 13px;
   color: var(--ct-muted-fg);
 }
+
+.ct-ctx__head[data-queue-only="true"][data-queue-portaled="true"] { display: contents; }
 
 .ct-ctx__title {
   display: inline-flex;
@@ -77,7 +79,9 @@ button.ct-ctx__title:hover .ct-ctx__primary {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  color: color-mix(in srgb, var(--ct-muted-fg) 80%, transparent);
+  color: var(--ct-muted-fg);
+  font-size: 12px;
+  line-height: 18px;
 }
 
 .ct-ctx__extra {

@@ -2,6 +2,9 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { describeError } from "../lib/describeError";
+import { contextUsage } from "../components/Usage/contextUsage";
+import { scopedUsageLabel, usageLimits } from "../components/Usage/usageDetailsModel";
+import { extraUsageLabel } from "../components/Usage/extraUsageModel";
 import { formatAge, formatDuration, formatSpan, formatUntil } from "../lib/timeLabels";
 import { formatCompact, formatExact } from "../lib/formatCompact";
 import { formatCount } from "../components/Canvas/missionControl/missionControlBoardModel";
@@ -76,6 +79,42 @@ function createManualClock(): { clock: TimeoutClock; advanceBy: (ms: number) => 
 }
 
 describe("i18n runtime, fallback, context, plurals, and lazy loading", () => {
+  it("translates each context limit note and credit summary as complete units", () => {
+    setLocaleRuntime("ru", ruDict);
+    const cases = [
+      [{ used_tokens: 84_000, window_tokens: 200_000 }, "Использовано 84K из 200K · Осталось 116K"],
+      [{ used_tokens: 45_500, window_tokens: 131_072, compaction_threshold_tokens: 114_688 }, "Использовано 45.5K из 131.1K · Сжатие контекста примерно при 114.7K"],
+      [{ used_tokens: 45_500, compaction_threshold_tokens: 114_688 }, "Использовано 45.5K · Сжатие контекста примерно при 114.7K"],
+    ] as const;
+    for (const [context, expected] of cases) {
+      expect(contextUsage(context, null)?.detailNote).toBe(expected);
+    }
+    const extra = { enabled: true, effective_enabled: true, spend_limit_reached: false, used: 1234, limit: 10000, currency: "USD", settings_url: "opaque" };
+    expect(extraUsageLabel(extra)).toBe("Дополнительные средства включены · Использовано $12.34 · Лимит $100.00/мес.");
+    expect(extraUsageLabel({ ...extra, spend_limit_reached: true })).toContain("лимит достигнут");
+    expect(extraUsageLabel({ ...extra, enabled: false, disabled_reason: "out_of_credits" })).toBe("Дополнительные средства выключены · средства закончились");
+  });
+
+  it("localizes usage wording while preserving provider model labels and readings", () => {
+    setLocaleRuntime("ru", ruDict);
+    const context = { used_tokens: 12_400, window_tokens: 0 };
+    const occupancy = contextUsage(context, null)!;
+    expect(occupancy.detailValue).toBe(`Использовано ${occupancy.chipText}`);
+    expect(occupancy.detailNote).toBe("Лимит неизвестен");
+    expect(context).toEqual({ used_tokens: 12_400, window_tokens: 0 });
+    expect(contextUsage({ cost_usd: 0.1 }, null)?.detailNote).toBe("Лимит неизвестен");
+    const details = { limits: [{ kind: "weekly_scoped", label: "Weekly · Fable", percent: 47, resets_at: null }] };
+    const [limit] = usageLimits(details);
+    expect(scopedUsageLabel(limit.label)).toBe("Неделя · Fable");
+    expect(limit.label).toBe("Weekly · Fable");
+    expect(details.limits[0].label).toBe("Weekly · Fable");
+    expect(scopedUsageLabel("Weekly · Memory · Mesh")).toBe("Неделя · Memory · Mesh");
+    expect(scopedUsageLabel("Custom allowance")).toBe("Custom allowance");
+    setLocaleRuntime("en", null);
+    expect(scopedUsageLabel(limit.label)).toBe("Weekly · Fable");
+    expect(contextUsage(context, null)?.detailNote).toBe("Limit unknown");
+  });
+
   it("defaults to English and never calls the Russian loader in English mode", async () => {
     const loader = vi.fn(async () => ruDict);
     const loaded = await initI18n("en", loader);
@@ -662,11 +701,13 @@ describe("i18n runtime, fallback, context, plurals, and lazy loading", () => {
     expect(ruDict.strings["Workers"]).toBe("Исполнители");
     expect(ruDict.strings["Neighbors"]).toBe("Контакты");
     expect(ruDict.strings["Concierge"]).toBe("Персональный помощник");
-    expect(ruDict.strings["Mesh"]).toBe("Сеть компьютеров");
+    expect(ruDict.strings["Mesh"]).toBe("Mesh");
     expect(ruDict.strings["Spinal Cord"]).toBe("Помощник Spinal Cord");
-    // Error frame takes nominative operation labels after a colon (never prepositional "при {operation}").
-    expect(ruDict.strings["Something went wrong while {operation}"]).toMatch(/:\s*\{operation\}$/);
+    expect(ruDict.strings["Could not complete this operation."]).toBe("Не удалось выполнить эту операцию.");
     setLocaleRuntime("ru", ruDict);
-    expect(describeError("opaque-unmatched-error", { operation: "loading logs" }).title).toBe("Произошла ошибка: загрузка журналов");
+    expect(describeError("opaque-unmatched-error", { operation: "loading logs" }).title).toBe("Не удалось загрузить журналы.");
+    const generic = describeError("opaque-unmatched-error");
+    expect(generic.title).toBe("Не удалось выполнить эту операцию.");
+    expect(generic.raw).toBe("opaque-unmatched-error");
   });
 });

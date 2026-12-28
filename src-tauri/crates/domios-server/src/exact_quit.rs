@@ -73,6 +73,9 @@ impl ExactQuitCoordinator {
             }
         }
     }
+    pub(crate) fn has_pending(&self) -> bool {
+        self.state.lock().pending.is_some()
+    }
     pub(crate) fn completion_sent(&self) -> bool {
         self.completion_sent.load(Ordering::Acquire)
     }

@@ -21,10 +21,12 @@ pub(super) mod late;
 mod own_turns;
 mod refusal;
 mod task_spawn;
+mod terminal_reply;
 use task_spawn::spawn_turn_task;
 #[cfg(test)]
 pub(super) use task_spawn::TestTurnTasks;
 mod unread;
+pub(super) use unread::settle_stopped_reply;
 
 pub(super) use handoff_wait::await_handoff_evidence;
 pub(super) use own_turns::{no_provider_turn, opens_own_turn};
@@ -622,6 +624,11 @@ async fn await_reply(
     let mut changes = session.control_changes.subscribe();
     let mut ended = process.ended.clone();
     let mut cancelled = pending.cancelled.subscribe();
+    let reply_ingress = if !pending.input_only && joined::replies_with_turn(session) {
+        process.client.hold_turn_reply(&pending.witness)
+    } else {
+        None
+    };
     let reply = process
         .client
         .request_turn(call, guard, pending.witness.clone());
@@ -668,7 +675,15 @@ async fn await_reply(
         }
     };
     pending.witness.wait().await?;
-    let (reply, last_prompt) = joined::final_reply(svc, session, pending, reply).await?;
+    let terminal =
+        terminal_reply::ends_turn(svc, session, process, pending, operation, plan, &reply).await?;
+    drop(reply_ingress);
+    let _terminal_gate = terminal_reply::guard(session, pending, terminal).await?;
+    let (reply, last_prompt) = if terminal {
+        (reply, None)
+    } else {
+        joined::final_reply(svc, session, pending, reply).await?
+    };
     if completes_with_events(session) && pending.observed.load(Ordering::Acquire) {
         // Exact own-session evidence already accepted this turn; its late reply is a no-op.
         if let Some(Ok(result)) = pending.outcome.borrow().clone() {
@@ -775,6 +790,9 @@ async fn await_reply(
     .await?;
     if worked_on {
         joined::note_worked_on(svc, session, pending).await;
+    }
+    if terminal {
+        terminal_reply::retire(svc, session, process, pending);
     }
     Ok(result)
 }

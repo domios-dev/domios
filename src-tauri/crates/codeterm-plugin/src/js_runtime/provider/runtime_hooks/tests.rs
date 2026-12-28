@@ -127,6 +127,34 @@ fn provider(source: &str) -> JsProvider {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn terminal_reply_hook_is_optional_and_accepts_only_a_boolean() {
+    let ctx = context();
+    let op = RuntimeOperation::Initialize;
+    let reply = RpcReply::Success { value: Value::Null };
+    for (source, expected) in [
+        ("module.exports={}", false),
+        ("module.exports={runtimeReplyEndsTurn(){return true}}", true),
+    ] {
+        assert_eq!(
+            provider(source)
+                .runtime_reply_ends_turn(&ctx, &op, &Value::Null, &reply, 0)
+                .await
+                .unwrap(),
+            expected
+        );
+    }
+    let invalid = provider("module.exports={runtimeReplyEndsTurn(){return 'true'}}");
+    assert_eq!(
+        invalid
+            .runtime_reply_ends_turn(&ctx, &op, &Value::Null, &reply, 0)
+            .await
+            .unwrap_err()
+            .code,
+        RuntimeFailureCode::InvalidSchema
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn runtime_hooks_refuse_schema_size_and_unlisted_method() {
     let ctx = context();
     let op = RuntimeOperation::Initialize;

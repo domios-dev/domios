@@ -43,6 +43,7 @@ pub mod tail_cache;
 pub mod tailer;
 pub mod tauri_sink;
 mod timestamp;
+pub(crate) mod visible_rows;
 
 pub use registry::ChatRegistry;
 pub use store_watch::{spawn_store_watch, StoreWatchConfig};

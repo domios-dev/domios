@@ -105,6 +105,7 @@ impl ServiceContext {
             .and_then(|info| info.context)
             .or_else(|| {
                 last_input.map(|used_tokens| codeterm_types::agent::context::TurnContext {
+                    observation: None,
                     used_tokens,
                     window_tokens: 0,
                     compaction_threshold_tokens: None,

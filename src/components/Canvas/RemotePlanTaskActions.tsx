@@ -58,7 +58,7 @@ export function RemotePlanTaskActions({ target, detail, grant, workspaceId }: {
         title={dispatchReason ?? undefined} aria-describedby={grantReason ? reasonId : undefined}
         onClick={() => void run("plan.task.dispatch")}>Dispatch task</button>
     </div>
-    {error && <InlineErrorNotice role="alert" error={error} operation={t("updating this task on its owning machine")} />}
+    {error && <InlineErrorNotice role="alert" error={error} operation="updating this task on its owning machine" />}
     {receipt && <p role="status">{receipt}</p>}
   </div>;
 }

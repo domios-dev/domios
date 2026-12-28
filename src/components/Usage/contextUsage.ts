@@ -53,6 +53,8 @@ export function summarizeSessionTokens(tokens: {
 }
 
 interface ContextUsageBase {
+  lastKnown?: boolean;
+  capturedAt?: number | null;
   state: UsageState;
   chipText: string;
   detailValue: string;
@@ -67,7 +69,7 @@ export type ContextUsage =
   | (ContextUsageBase & {
       kind: "remaining";
       used: number;
-      window: number;
+      window: number | null;
       compactionThreshold: number | null;
       limit: number;
       limitKind: "compaction" | "window";
@@ -75,7 +77,7 @@ export type ContextUsage =
       usedPercent: number;
       remainingPercent: number;
       /** Used occupancy scaled to the full model window for the Context bar. */
-      windowPercent: number;
+      windowPercent: number | null;
       /** Compaction point position on the full-window bar (`(compactionThreshold / window) * 100`), when below the window. */
       compactionMarkPercent: number | null;
     })
@@ -154,13 +156,13 @@ function readContextFields(context: unknown, runtime: RuntimeUsageProjection | n
   const rawUsed = raw ? nonNegativeInt(raw.used_tokens) : null;
   const rawWindow = raw ? nonNegativeInt(raw.window_tokens) : null;
   const rawThreshold = raw ? positiveInt(raw.compaction_threshold_tokens) : null;
-  if (rawUsed != null && rawWindow != null) {
+  if (rawUsed != null && (rawWindow != null || rawThreshold != null)) {
     return { used: rawUsed, window: rawWindow, compactionThreshold: rawThreshold };
   }
   const rtUsed = nonNegativeInt(runtimeTokens?.used_tokens);
   const rtWindow = nonNegativeInt(runtimeTokens?.window_tokens);
   const rtThreshold = positiveInt(runtimeTokens?.compaction_threshold_tokens);
-  if (rtUsed != null && rtWindow != null) {
+  if (rtUsed != null && (rtWindow != null || rtThreshold != null)) {
     return { used: rtUsed, window: rtWindow, compactionThreshold: rtThreshold };
   }
   return { used: null, window: null, compactionThreshold: null };
@@ -171,7 +173,7 @@ function readContextFields(context: unknown, runtime: RuntimeUsageProjection | n
  * Shows percentage of the compaction threshold (or model window when no compaction threshold is reported)
  * currently used, computed from the last request's real occupancy. Unknown limits stay honest and never fabricate a percentage.
  */
-export function contextUsage(
+function readContextUsage(
   context: unknown,
   runtime: RuntimeUsageProjection | null | undefined,
   billingMode?: RuntimeUsageProjection["billing_mode"] | null,
@@ -191,31 +193,32 @@ export function contextUsage(
 
   if (used != null) {
     const window = rawWindow != null && rawWindow > 0 ? rawWindow : null;
-    const compactionThreshold = window != null && rawThreshold != null
+    const compactionThreshold = rawThreshold != null && window != null
       ? Math.min(rawThreshold, window)
-      : null;
+      : rawThreshold;
     const limit = compactionThreshold ?? window;
     if (limit != null && limit > 0) {
       const limitKind: "compaction" | "window" = compactionThreshold != null ? "compaction" : "window";
       const remaining = Math.max(0, limit - used);
       const usedPercent = Math.min(100, (used * 100) / limit);
       const remainingPercent = Math.max(0, Math.min(100, (remaining * 100) / limit));
-      const remainingText = `${formatCompactTokens(remaining)} left`;
+      const remainingText = t("{remaining} left", { remaining: formatCompactTokens(remaining) });
       const chipText = `${Math.round(usedPercent)}%`;
       const label = t("Context");
-      const effectiveWindow = window!;
-      const windowPercent = Math.min(100, (used * 100) / effectiveWindow);
-      const hasCompactionMark = limitKind === "compaction" && effectiveWindow > limit;
-      const compactionMarkPercent = hasCompactionMark ? (limit * 100) / effectiveWindow : null;
-      const detailNote = hasCompactionMark
-        ? `${formatCompactTokens(used)} of ${formatCompactTokens(effectiveWindow)} used · Summarizes at about ${formatCompactTokens(limit)}`
-        : `${formatCompactTokens(used)} of ${formatCompactTokens(effectiveWindow)} used · ${remainingText}`;
+      const windowPercent = window != null ? Math.min(100, (used * 100) / window) : null;
+      const hasCompactionMark = limitKind === "compaction" && window != null && window > limit;
+      const compactionMarkPercent = hasCompactionMark && window != null ? (limit * 100) / window : null;
+      const detailNote = window == null
+        ? t("{used} used · Summarizes at about {limit}", { used: formatCompactTokens(used), limit: formatCompactTokens(limit) })
+        : hasCompactionMark
+          ? t("{used} of {window} used · Summarizes at about {limit}", { used: formatCompactTokens(used), window: formatCompactTokens(window), limit: formatCompactTokens(limit) })
+          : t("{used} of {window} used · {remainingText}", { used: formatCompactTokens(used), window: formatCompactTokens(window), remainingText });
       const tooltip = t("{label} · {chipText} used ({compactTokens} / {compactTokens2})", { label, chipText, compactTokens: formatCompactTokens(used), compactTokens2: formatCompactTokens(limit) });
       const ariaLabel = t("context {chipText} used ({compactTokens} of {compactTokens2})", { chipText, compactTokens: formatCompactTokens(used), compactTokens2: formatCompactTokens(limit) });
       return {
         kind: "remaining",
         used,
-        window: effectiveWindow,
+        window,
         compactionThreshold,
         limit,
         limitKind,
@@ -250,9 +253,9 @@ export function contextUsage(
       compactionMarkPercent: null,
       state: "neutral",
       chipText: usedText,
-      detailValue: `${usedText} used`,
+      detailValue: t("{usedText} used", { usedText }),
       label: t("Context"),
-      detailNote: "Limit unknown",
+      detailNote: t("Limit unknown"),
       tooltip: t("Context · {usedText} used (limit unknown)", { usedText }),
       ariaLabel: t("context {usedText} used, limit unknown", { usedText }),
       session,
@@ -276,7 +279,7 @@ export function contextUsage(
       chipText: "—",
       detailValue: "—",
       label: t("Context"),
-      detailNote: "Limit unknown",
+      detailNote: t("Limit unknown"),
       tooltip: t("Context · limit unknown"),
       ariaLabel: t("context limit unknown"),
       session,
@@ -284,6 +287,38 @@ export function contextUsage(
   }
 
   return null;
+}
+
+export function contextUsage(
+  context: unknown,
+  runtime: RuntimeUsageProjection | null | undefined,
+  billingMode?: RuntimeUsageProjection["billing_mode"] | null,
+): ContextUsage | null {
+  const usage = readContextUsage(context, runtime, billingMode);
+  if (!usage || !context || typeof context !== "object") return usage;
+  const raw = (context as Record<string, unknown>).observation;
+  if (!raw || typeof raw !== "object") return usage;
+  const observation = raw as Record<string, unknown>;
+  const at = nonNegativeInt(observation.captured_at_ms);
+  if (at == null || at > 8_640_000_000_000_000) return usage;
+  const capturedAt = at > 0 ? at : null;
+  if (observation.last_known !== true) return { ...usage, capturedAt };
+  const mark = (message: string) => t("{message} · last known", { message });
+  return {
+    ...usage,
+    lastKnown: true,
+    capturedAt,
+    chipText: mark(usage.chipText),
+    tooltip: mark(usage.tooltip),
+    ariaLabel: mark(usage.ariaLabel),
+  };
+}
+
+export function contextObservationLabel(usage: ContextUsage): string | undefined {
+  if (!usage.lastKnown) return undefined;
+  return usage.capturedAt
+    ? t("Last known at {time}", { time: new Date(usage.capturedAt).toLocaleString() })
+    : t("Last known");
 }
 
 export function formatCostMicros(micros: number): string {

@@ -1,9 +1,12 @@
 import { useEffect, type RefObject } from "react";
 import { invoke, listen } from "../../lib/bridge";
+import { EVENT_STREAM_READY } from "../../lib/eventStreamReady";
 import { resumeRemoteOutputStreams } from "../../lib/outputStream";
+import { createCoalescedWake, PEER_WAKE_EVENT } from "../../lib/peerWakeModel";
 import { isMeshDisabledError } from "../../lib/remoteChatState";
 import { updateRemoteChatPeers } from "../../lib/remoteChatStatus";
 import { resumeRemoteTabEvents } from "../../lib/remoteTabEvents";
+import { onResync } from "../../lib/resync";
 import type { MeshPeersResponse } from "../../lib/types";
 import type { AccountMeshSnapshot } from "../../components/MeshPanel/accountMeshClient";
 import { rememberAccountMachineNames, rememberMachineIdentities } from "../../lib/useMeshMachineIdentities";
@@ -132,9 +135,18 @@ export function useMeshPeerProjection(
         if (!meshDisabled) void requestRemoteRefresh();
       }
     };
+    const coalescedWake = createCoalescedWake(refreshPeers);
+    const coalescedAccountWake = createCoalescedWake(refreshAccountNames);
     const onMeshStateChanged = () => {
-      void refreshPeers();
+      void coalescedWake.triggerAuthoritative();
     };
+    const onStreamWake = () => {
+      void coalescedWake.trigger();
+      void coalescedAccountWake.trigger();
+    };
+    window.addEventListener(EVENT_STREAM_READY, onStreamWake);
+    window.addEventListener(PEER_WAKE_EVENT, onStreamWake);
+    const stopResync = onResync(onStreamWake);
     void listen("mesh-state-changed", onMeshStateChanged).then((fn) => {
       if (active) {
         meshUnlisten = fn;
@@ -154,6 +166,9 @@ export function useMeshPeerProjection(
     return () => {
       active = false;
       remoteProjectionActiveRef.current = false;
+      window.removeEventListener(EVENT_STREAM_READY, onStreamWake);
+      window.removeEventListener(PEER_WAKE_EVENT, onStreamWake);
+      stopResync();
       meshUnlisten?.();
       identityUnlisten?.();
       muxUnlisten?.();

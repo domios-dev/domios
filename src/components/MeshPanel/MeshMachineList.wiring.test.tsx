@@ -701,4 +701,31 @@ describe("MeshMachineList wiring", () => {
     await act(async () => btn.click());
     expect(host.querySelector('[data-testid="mesh-stale-cloud-exclusion"]')).toBeNull();
   });
+  it("keeps duplicate-name help only on editable connected computers and gives expired rows one status", async () => {
+    window.localStorage.setItem(MESH_VIEW_MODE_STORAGE_KEY, "list");
+    const name = selfRow.display_name!;
+    const remote = { ...macRow, display_name: name };
+    const expired = { ...lenovoRow, installation_id: "expired-duplicate", display_name: name, membership_expires_at: NOW - 10 };
+    const signedOut = { ...lenovoRow, installation_id: "signed-out-duplicate", display_name: name, presence: "signed_out" as const };
+    const peers = [makePeer(1, { instance_id: "duplicate-peer", name })];
+    const state = snapshot({ registry: { observed_at: NOW, rows: [selfRow, remote, expired, signedOut] },
+      pairs: [pair("duplicate-peer", name, { installation_id: remote.installation_id, online: true })] });
+    const view = myMachinesView({ account: "signed_in", snapshot: state, now: NOW });
+    const canvas = accountCanvas({ view, peers, loadFailed: false, listFailed: false, failures: new Map() });
+    const account: CanvasAccount = { selfName: name, selfSameNameOthers: view.kind === "account" ? view.selfSameNameOthers : undefined, canvas, busy: null, signingIn: false, now: NOW * 1000,
+      onRenameSelf: vi.fn(async () => true), onSignIn: vi.fn(), onRetry: vi.fn(),
+      actions: { onPlans: vi.fn(), onDismiss: vi.fn(), onRename: vi.fn(async () => true), onRemove: vi.fn(async () => true) } };
+    await act(async () => root.render(<MeshCanvas thisMachine={{ name, ip: "192.168.1.2" }} peers={peers}
+      onPeerClick={vi.fn()} recentPushes={[]} width={1280} height={800} account={account} />));
+    const listItem = (id: string) => host.querySelector(`[data-testid="mesh-list-row-${id}"]`)!.parentElement!;
+    expect(listItem("__self__").textContent).toContain("Same name as");
+    expect(listItem("duplicate-peer").textContent).toContain("Same name as");
+    expect(listItem("account:expired-duplicate").textContent).not.toContain("Same name as");
+    expect(listItem("account:signed-out-duplicate").textContent).not.toContain("Same name as");
+    expect(listItem("account:expired-duplicate").textContent).toContain(`Open Domios on ${name}`);
+    expect(listItem("account:expired-duplicate").textContent).not.toContain("Membership expired");
+    expect(listItem("account:expired-duplicate").querySelector('[data-testid="mesh-row-status"]')?.textContent).toBe("Expired");
+    expect(listItem("__self__").textContent).not.toMatch(/\bYou\b/);
+  });
+
 });

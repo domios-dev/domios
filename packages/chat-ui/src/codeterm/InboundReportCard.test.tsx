@@ -72,11 +72,9 @@ await act(async () => curieRoot.render(
     message={{ id: "report-curie", type: "user", content: CURIE_PARTIAL_REPORT, fromLabel: "Curie", fromTab: "02d1339c", inboundKind: "report" }}
   />,
 ));
-for (const marker of CURIE_PARTIAL_REPORT_BODY_MARKERS) {
-  if (curieHost.textContent?.includes(marker)) throw new Error(`collapsed partial report leaked body line: ${JSON.stringify(marker)}`);
-}
-if (!curieHost.textContent?.includes("Partial")) throw new Error("report card dropped the status chip");
-const curieDetails = curieHost.querySelector('button[aria-label="Show report Details"]') as HTMLButtonElement | null;
+if (curieHost.querySelector('[data-testid="chat-inbound-report-body"]')) throw new Error("collapsed report mounted its full body");
+if (curieHost.querySelector("summary")?.textContent?.includes("Partial")) throw new Error("collapsed row leaked a status label");
+const curieDetails = curieHost.querySelector('summary[aria-expanded="false"]') as HTMLButtonElement | null;
 if (!curieDetails) throw new Error("partial report Details disclosure missing");
 await act(async () => curieDetails.click());
 if (!curieHost.querySelector('[data-testid="chat-inbound-report-body"]')) throw new Error("expanded report card renders no body element");
@@ -94,7 +92,7 @@ await act(async () => { harnessRoot = mountInboundReportCardHarness(harnessHost)
 for (const variant of ["local", "mesh"]) {
   const card = harnessHost.querySelector(`[data-testid="report-variant-${variant}"] [data-testid="chat-inbound-report"]`);
   if (!card) throw new Error(`harness ${variant} report card missing`);
-  const toggle = card.querySelector('button[aria-label="Show report Details"]') as HTMLButtonElement | null;
+  const toggle = card.querySelector('summary[aria-expanded="false"]') as HTMLButtonElement | null;
   if (!toggle) throw new Error(`harness ${variant} report Details missing`);
   await act(async () => toggle.click());
   const body = card.querySelector('[data-testid="chat-inbound-report-body"]');
@@ -124,7 +122,7 @@ await act(async () => root.render(
 if (!host.querySelector('[data-testid="chat-inbound-report"]')) throw new Error("typed report card missing");
 if (!host.textContent?.includes("Report from Hugo") || !host.textContent.includes("task_2iw42e") || !host.textContent.includes("1e096cba6")) throw new Error("report header regression");
 if (host.querySelector('[data-testid="chat-cross-tab-bubble"]')) throw new Error("report must not contain a nested message bubble");
-const focus = Array.from(host.querySelectorAll("button")).find((button) => button.textContent === "Show Tab");
+const focus = Array.from(host.querySelectorAll("button")).find((button) => button.textContent === "Open tab");
 if (!focus) throw new Error("report source navigation missing");
 await act(async () => (focus as HTMLButtonElement).click());
 if (focusCalls.length !== 1) throw new Error("report source navigation regression");
@@ -141,8 +139,8 @@ await act(async () => dispatchRoot.render(
 ));
 if (!dispatchHost.querySelector('[data-testid="chat-inbound-report"]')) throw new Error("MessageBubble report dispatch regression");
 if (dispatchHost.querySelector('[data-testid="chat-cross-tab-bubble"]')) throw new Error("MessageBubble routed report through generic bubble");
-if (dispatchHost.textContent?.includes("Added provider matrix") || !dispatchHost.textContent?.includes("1e096cba6")) throw new Error("collapsed report must hide diagnostics but retain its SHA");
-const reportDetails = dispatchHost.querySelector('button[aria-label="Show report Details"]') as HTMLButtonElement | null;
+if (dispatchHost.querySelector('[data-testid="chat-inbound-report-body"]') || dispatchHost.querySelector("summary")?.textContent?.includes("1e096cba6")) throw new Error("collapsed report must defer diagnostics and keep SHA in Details");
+const reportDetails = dispatchHost.querySelector('summary[aria-expanded="false"]') as HTMLButtonElement | null;
 if (!reportDetails) throw new Error("in_review report Details disclosure missing");
 await act(async () => reportDetails.click());
 if (!dispatchHost.textContent?.includes("Added provider matrix") || !dispatchHost.textContent?.includes("1e096cba6")) throw new Error("in_review report lost expanded diagnostics");
@@ -173,23 +171,23 @@ if (competitionFailure?.task !== "pl_kddub3/task_compete" || competitionFailure.
 if (parseCoordinationReport(COMPETITION_DISPATCH_READY_REPORT.replace("task_compete", "different_task"))) throw new Error("mismatched header and payload identity was accepted");
 const collapsed = coordination.cardHost.querySelector('[data-testid="chat-coordination-report"]');
 if (!collapsed) throw new Error("dispatch_ready coordination card missing");
-for (const visible of ["Dispatch ready", "Kay", "pl_kddub3/task_ii7zgs", "Awaiting worker acknowledgement"]) {
+for (const visible of ["Dispatch ready", "Kay"]) {
   if (!collapsed.textContent?.includes(visible)) throw new Error(`collapsed coordination summary missing ${JSON.stringify(visible)}`);
 }
 for (const hidden of ["attempt_ts4pkq", "019f6c2f", "codeterm-worktrees", "canonical_project_path", "{\"attempt_id\""]) {
   if (collapsed.textContent?.includes(hidden)) throw new Error(`collapsed coordination card leaked ${JSON.stringify(hidden)}`);
 }
-const detailsToggle = coordination.cardHost.querySelector('button[aria-label="Show coordination Details"]') as HTMLButtonElement | null;
+const detailsToggle = coordination.cardHost.querySelector('summary[aria-expanded="false"]') as HTMLButtonElement | null;
 if (!detailsToggle) throw new Error("coordination Details disclosure is not accessible");
 if (detailsToggle.getAttribute("aria-expanded") !== "false") throw new Error("collapsed coordination disclosure state is missing");
 const detailsRegionId = detailsToggle.getAttribute("aria-controls");
 if (!detailsRegionId || [...document.querySelectorAll("[id]")].filter(element => element.id === detailsRegionId).length !== 1) throw new Error("coordination Details target must be unique");
 const collapsedRegion = coordination.cardHost.querySelector(`#${detailsRegionId}`) as HTMLElement | null;
-if (!collapsedRegion || !collapsedRegion.hidden) throw new Error("collapsed aria-controls does not resolve to a hidden Details region");
+if (!collapsedRegion || collapsedRegion.closest("details")?.open) throw new Error("collapsed aria-controls does not resolve to a hidden Details region");
 await act(async () => detailsToggle.click());
 const details = coordination.cardHost.querySelector('[data-testid="chat-coordination-details"]');
 const controlledRegion = coordination.cardHost.querySelector(`#${detailsRegionId}`);
-if (!controlledRegion || controlledRegion !== collapsedRegion || collapsedRegion.hidden || detailsToggle.getAttribute("aria-controls") !== detailsRegionId || detailsToggle.getAttribute("aria-expanded") !== "true" || !controlledRegion.contains(details)) throw new Error("expanded coordination disclosure relationship is broken");
+if (!controlledRegion || controlledRegion !== collapsedRegion || !collapsedRegion.closest("details")?.open || detailsToggle.getAttribute("aria-controls") !== detailsRegionId || detailsToggle.getAttribute("aria-expanded") !== "true" || !controlledRegion.contains(details)) throw new Error("expanded coordination disclosure relationship is broken");
 if (controlledRegion.getAttribute("role") !== "region") throw new Error("coordination Details target lacks region semantics");
 if (details?.textContent !== `DetailsCopy${DISPATCH_READY_REPORT}`) throw new Error("expanded coordination diagnostics are not exact");
 if (details.querySelector("script")) throw new Error("coordination diagnostics executed markup instead of escaping it");
@@ -205,11 +203,11 @@ coordination.cardHost.remove();
 for (const fixture of [COMPETITION_DISPATCH_READY_REPORT, COMPETITION_STARTUP_FAILED_REPORT]) {
   const rendered = await renderCoordination(fixture, fixture === COMPETITION_DISPATCH_READY_REPORT ? "competition-ready" : "competition-failed");
   const card = rendered.cardHost.querySelector('[data-testid="chat-coordination-report"]');
-  if (!card?.textContent?.includes("pl_kddub3/task_compete")) throw new Error("competition coordination card lost header-derived task identity");
-  if (card.textContent.includes("private\\lane") || card.textContent.includes("competition worker failed")) throw new Error("competition coordination card leaked failure diagnostics while collapsed");
-  const toggle = card.querySelector('button[aria-controls]') as HTMLButtonElement | null;
+  if (!card) throw new Error("competition coordination card missing");
+  const toggle = card.querySelector('summary[aria-controls]') as HTMLButtonElement | null;
   if (!toggle) throw new Error("competition coordination Details disclosure missing");
-  await act(async () => toggle.click());
+  if (toggle.getAttribute("aria-expanded") !== "true") await act(async () => toggle.click());
+  if (!card.textContent?.includes("pl_kddub3/task_compete")) throw new Error("competition coordination card lost header-derived task identity");
   const raw = rendered.cardHost.querySelector('[data-testid="chat-coordination-details"]')?.textContent ?? "";
   if (!raw.endsWith(fixture)) throw new Error("competition coordination Details lost exact raw diagnostics");
   await act(async () => rendered.cardRoot.unmount());
@@ -221,16 +219,22 @@ for (const fixture of [
   { id: "failed", json: { kind: "dispatch_startup_failed", plan_id: "pl_one", task_id: "task_one", tab_id: "secret-tab", stage: "session", error: "No session with C:\\secret\\lane" }, event: "Worker startup failed", state: "Retry required" },
 ]) {
   const rendered = await renderCoordination(`task: pl_one/task_one\n${JSON.stringify(fixture.json)}`, fixture.id);
-  if (!rendered.cardHost.textContent?.includes(fixture.event) || !rendered.cardHost.textContent.includes(fixture.state)) throw new Error(`${fixture.id} summary regression`);
-  if (rendered.cardHost.textContent.includes("secret-tab")) throw new Error(`${fixture.id} leaked internal ids while collapsed`);
-  if (rendered.cardHost.textContent.includes("secret\\lane")) throw new Error(`${fixture.id} leaked arbitrary error text while collapsed`);
+  if (!rendered.cardHost.textContent?.includes(fixture.event)) throw new Error(`${fixture.id} summary regression`);
+  const disclosure = rendered.cardHost.querySelector<HTMLElement>('summary[aria-expanded]')!;
+  if (fixture.id === "failed" && disclosure.getAttribute("aria-expanded") !== "true") throw new Error("failure must stay open");
+  if (disclosure.getAttribute("aria-expanded") !== "true") await act(async () => disclosure.click());
+  if (!rendered.cardHost.textContent?.includes(fixture.state)) throw new Error(`${fixture.id} state lost from Details`);
+  if (!rendered.cardHost.querySelector('[data-testid="chat-coordination-details"]')?.textContent?.endsWith(JSON.stringify(fixture.json))) throw new Error(`${fixture.id} lost the untouched diagnostic`);
   await act(async () => rendered.cardRoot.unmount());
   rendered.cardHost.remove();
 }
 
 const proseReport = await renderCoordination("status: Done\nOrdinary Worker prose with pl_one/task_one stays readable.", "ordinary-prose");
 if (proseReport.cardHost.querySelector('[data-testid="chat-coordination-report"]')) throw new Error("ordinary authored report misclassified as coordination JSON");
-if (!proseReport.cardHost.textContent?.includes("Ordinary Worker prose with pl_one/task_one stays readable.")) throw new Error("ordinary authored report prose changed");
+const proseDisclosure = proseReport.cardHost.querySelector<HTMLElement>('summary[aria-expanded="false"]');
+if (!proseDisclosure) throw new Error("ordinary prose report must start collapsed");
+await act(async () => proseDisclosure.click());
+if (!proseReport.cardHost.querySelector('[data-testid="chat-inbound-report-body"]')?.textContent?.includes("Ordinary Worker prose with pl_one/task_one stays readable.")) throw new Error("ordinary authored report prose changed");
 await act(async () => proseReport.cardRoot.unmount());
 proseReport.cardHost.remove();
 
@@ -264,8 +268,8 @@ for (const queued of [true, false]) {
     message={{ id: `queued-${queued}`, type: "user", inboundKind: "report", content: "Kick rework is halfway; the transient layer is next." }}
     sender="SolarDriftSoundDesign" expanded={false} onToggle={() => {}} queued={queued} />));
   const text = queueHost.textContent ?? "";
-  if (queued && (!text.includes("queued") || text.includes("sent"))) throw new Error("a queued report must say queued, never sent");
-  if (!queued && !text.includes("sent")) throw new Error("a delivered report without a status keeps its sent verdict");
+  if (queued && (!text.includes("Queued") || text.includes("sent"))) throw new Error("a queued report must say queued, never sent");
+  if (!queued && queueHost.querySelector("summary")?.textContent?.includes("sent")) throw new Error("a delivered report must keep the sent verdict in Details");
   await act(async () => queueRoot.unmount());
   queueHost.remove();
 }

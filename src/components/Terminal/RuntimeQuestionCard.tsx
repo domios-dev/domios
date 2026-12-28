@@ -20,7 +20,11 @@ export function RuntimeQuestionCard({ tabId, item, onReceipt }: {
   const progress = runtimeQuestionProgress(item, draft);
   const status = item.resolved?.status ?? receipt;
   if (status) return <ChatColumn>
-    {item.questions.map((question, index) => <InteractiveQuestion key={question.id} question={runtimeQuestionElement(item, index)} answered />)}
+    {item.questions.map((question, index) => {
+      const answer = (item.resolved?.answers ?? draft).find(answer => answer.questionId === question.id);
+      const answerText = answer ? [...question.options.filter(option => answer.values.includes(option.value)).map(option => option.label), ...(answer.text ? [answer.text] : [])].join(", ") : undefined;
+      return <InteractiveQuestion key={question.id} question={runtimeQuestionElement(item, index)} answered answerText={answerText} />;
+    })}
     <ChatDeliveryState state={status.state === "held" ? "queued" : status.state === "written" ? "sending"
       : status.state === "submit_unconfirmed" ? "uncertain" : status.state === "failed" ? "failed" : "delivered"} />
   </ChatColumn>;
@@ -37,6 +41,7 @@ export function RuntimeQuestionCard({ tabId, item, onReceipt }: {
         setError(null);
         try {
           const received = await invoke<ChatSendStatus>("agent_runtime_answer_question", { tabId, itemId: item.itemId, answers: nextProgress.answers });
+          setDraft(next);
           setReceipt(received);
           onReceipt(received);
         } catch (cause) {

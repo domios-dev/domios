@@ -69,7 +69,10 @@ where
 /// their own budget below.
 const CLIENT_DEFAULT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// Deadline for reachability probes and authenticated health sync.
+/// Deadline for liveness probes (per address, probed in parallel).
+pub const PROBE_PING_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Deadline for authenticated health sync and full ping calls.
 const PING_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 
 /// A relayed command carries real work on the peer — a build, a test run, a CLI
@@ -207,7 +210,7 @@ impl From<TransportError> for String {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 pub enum SyncFailure {
     Request,
     Refused(u16),
@@ -327,8 +330,19 @@ impl PeerClient {
     }
 
     pub async fn ping_reply(&self) -> Result<serde_json::Value, String> {
+        self.ping_reply_within(PING_TIMEOUT).await
+    }
+
+    pub async fn probe_ping_reply(&self) -> Result<serde_json::Value, String> {
+        self.ping_reply_within(PROBE_PING_TIMEOUT).await
+    }
+
+    async fn ping_reply_within(
+        &self,
+        timeout: std::time::Duration,
+    ) -> Result<serde_json::Value, String> {
         let url = format!("{}/api/mesh/ping", self.base_url);
-        let mut req = self.client.get(&url).timeout(PING_TIMEOUT);
+        let mut req = self.client.get(&url).timeout(timeout);
         if let Some((key, value)) = self.auth_header() {
             req = req.header(key, value);
         }

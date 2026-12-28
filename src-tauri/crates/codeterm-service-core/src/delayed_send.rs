@@ -879,7 +879,21 @@ fn has_unprocessed_send_after_tick(
     })
 }
 
+pub(crate) fn claim_due_if_running(
+    svc: &ServiceState,
+    now: u64,
+) -> Result<Vec<DelayedMessage>, String> {
+    if crate::crash::is_shutting_down() {
+        return Ok(Vec::new());
+    }
+    svc.ext::<crate::delayed_send::DelayedSendQueue>()
+        .claim_due(now)
+}
+
 pub async fn send_message_now(svc: ServiceState, id: String) -> Result<(), String> {
+    if crate::crash::is_shutting_down() {
+        return Err("Server is shutting down".into());
+    }
     let msg = svc
         .ext::<crate::delayed_send::DelayedSendQueue>()
         .claim_now(&id)?;
@@ -893,10 +907,7 @@ pub fn start_scheduler(svc: ServiceState) {
     crate::async_runtime::spawn(async move {
         loop {
             tokio::time::sleep(Duration::from_secs(1)).await;
-            let due = match svc
-                .ext::<crate::delayed_send::DelayedSendQueue>()
-                .claim_due(now_ms())
-            {
+            let due = match claim_due_if_running(&svc, now_ms()) {
                 Ok(due) => due,
                 Err(e) => {
                     log::warn!("[delayed_send] claim due failed: {}", e);

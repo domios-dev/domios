@@ -29,10 +29,12 @@ export interface OutboundReportDescriptor {
   message: string;
   taskOutcome: ReportTaskOutcome | null;
   kind?: string | null;
+  sourceCall?: { callId: string; command: string; output: string };
 }
 
 interface Props {
   report: OutboundReportDescriptor;
+  timestamp?: string;
   onFocusTab?: () => void;
   onOpenPlan?: OpenPlan;
   resolvePlanRef?: (planId: string, focusId?: string, focusKind?: "plan" | "task" | "section") => ResolvedChatPlanRef | null;
@@ -40,7 +42,7 @@ interface Props {
   defaultExpanded?: boolean;
 }
 
-export function OutboundReportCard({ report, onFocusTab, onOpenPlan, resolvePlanRef, fontScale, defaultExpanded = false }: Props) {
+export function OutboundReportCard({ report, timestamp, onFocusTab, onOpenPlan, resolvePlanRef, fontScale, defaultExpanded = false }: Props) {
   const [expanded, setExpanded] = usePersistedRowUiState<boolean>(
     `outboundReport:${report.reportId}`,
     defaultExpanded,
@@ -65,8 +67,16 @@ export function OutboundReportCard({ report, onFocusTab, onOpenPlan, resolvePlan
 
   return (
     <InboundActivityCard
+      kind="report"
       testId="chat-outbound-report"
-      message={{ id: `report-${report.reportId}`, type: "user", content: body }}
+      message={{ id: `report-${report.reportId}`, type: "user", content: rawBody, timestamp }}
+      peerName={recipient}
+      kindLabel={taskReport ? t("report") : t("update")}
+      previewText={rawBody ? undefined : ""}
+      outgoing
+      technicalCommand={report.sourceCall?.command}
+      subtitle={report.sourceCall?.output ? <pre>{report.sourceCall.output}</pre> : undefined}
+      attention={outcome?.reportOutcome === "block_proposed"}
       status={failed ? "error" : "success"}
       expanded={expanded}
       onToggle={() => setExpanded((previous) => !previous)}

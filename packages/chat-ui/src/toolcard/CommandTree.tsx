@@ -49,13 +49,9 @@ function lineLabel(count: number): string {
 function segmentBranch(row: CommandRow, resolvePlugin: PluginNameResolver | undefined, firstOfMember: boolean): Branch {
   const rowStatus = row.event ? effectiveToolStatus(row.event) : undefined;
   const status = firstOfMember ? rowStatus : undefined;
-  const marker = firstOfMember && rowStatus === "error" && row.event?.exitCode !== undefined
-    ? `exit ${row.event.exitCode}`
-    : undefined;
   const meta = {
     ...(status ? { status } : {}),
     ...(rowStatus ? { rowStatus } : {}),
-    ...(marker ? { marker } : {}),
   };
   if (row.role === "codeterm") {
     const { lead, object } = describeAction(row.invocation, undefined, undefined, undefined, resolvePlugin);
@@ -127,9 +123,9 @@ export function BranchList({ branches, cap, openIndex, onBranch, renderDetail, l
                 <span
                   data-testid="chat-command-tree-status"
                   aria-label={t(statusOutcome.label)}
-                  className="ml-auto flex shrink-0 items-center"
+                  className={branch.status === "success" ? "sr-only" : "ml-auto flex shrink-0 items-center"}
                 >
-                  {branch.status === "pending" ? (
+                  {branch.status !== "success" && (branch.status === "pending" ? (
                     <MotionSpinner size={11} style={{ color: "var(--ct-muted-fg)" }} />
                   ) : (
                     <StatusIcon
@@ -138,7 +134,7 @@ export function BranchList({ branches, cap, openIndex, onBranch, renderDetail, l
                       className="shrink-0"
                       style={{ color: statusOutcome.color }}
                     />
-                  )}
+                  ))}
                 </span>
               )}
             </button>

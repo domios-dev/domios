@@ -681,6 +681,7 @@ pub async fn resume_session_api(
         existing_tab_id: None,
         skip_orchestrator_onboarding: None,
         report_target_tab_id: None,
+        explicit_report_target: None,
         report_target_mesh_peer: None,
         skip_permissions: Some(permission_bypass),
         sandbox: None,

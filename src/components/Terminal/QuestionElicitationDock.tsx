@@ -124,23 +124,24 @@ export function QuestionElicitationDock({ elicitation, tabId, active, onRespond 
       tabIndex={-1}
       data-approval-tab={tabId}
       data-dock-mode="elicitation-questions"
-      className="mb-2 flex max-h-[50vh] flex-col gap-3 overflow-y-auto rounded-lg border px-3.5 py-3"
-      style={{ borderColor: "var(--ct-border)", background: "var(--ct-surface)", color: "var(--ct-fg)" }}
+      className="ct-question mb-2 flex max-h-[50vh] flex-col gap-3 overflow-y-auto px-3 py-2"
     >
+      <div className="ct-question__label"><span aria-hidden="true" />{t("Question for you")}</div>
       {questions.map((question) => {
         const draft = questionDraft(drafts, question.id);
         return (
           <fieldset key={question.id} className="flex min-w-0 flex-col gap-1.5 border-0 p-0">
-            <legend className="mb-1.5 whitespace-pre-wrap break-words text-xs font-medium">
+            <legend className="ct-question__prompt mb-2">
               {questions.length > 1 && question.header && question.header !== question.question && (
                 <span className="block text-[11px] font-normal" style={{ color: "var(--ct-muted-fg)" }}>{question.header}</span>
               )}
               {question.question}
               {question.multiSelect && (
-                <span className="ml-1.5 text-[11px] font-normal" style={{ color: "var(--ct-muted-fg)" }}>Choose one or more</span>
+                <span className="ct-question__hint block">{t("Choose one or more options")}</span>
               )}
             </legend>
-            <div className="flex flex-wrap gap-1.5">
+            {!question.multiSelect && !question.secret && question.allowCustom !== false && <p className="ct-question__hint mb-2">{t("Choose an option or type an answer")}</p>}
+            <div className="ct-question__options">
               {question.options.map((option, index) => {
                 const active = draft.selected.includes(option.label);
                 const detail = optionDetail(option);
@@ -151,18 +152,17 @@ export function QuestionElicitationDock({ elicitation, tabId, active, onRespond 
                     aria-pressed={oneClick ? undefined : active}
                     disabled={busy}
                     onClick={() => choose(question, option.label)}
-                    className="rounded border px-2.5 py-1 text-left text-xs transition-colors hover:border-[var(--ct-accent)] disabled:opacity-60"
+                    className="ct-question__option"
+                    data-selected={active || undefined}
                     style={{
-                      borderColor: active ? "var(--ct-accent)" : "var(--ct-border)",
-                      background: active ? "var(--ct-accent-soft, var(--ct-surface-2))" : "var(--ct-bg)",
-                      color: "var(--ct-fg)",
+                      borderColor: active ? "var(--ct-accent)" : undefined,
                     }}
                   >
                     {question === numbered && index < 9 && (
                       <span aria-hidden="true" className="mr-1.5" style={{ color: "var(--ct-muted-fg)" }}>{index + 1}</span>
                     )}
                     <span className="font-medium">{option.label}</span>
-                    {detail && <span className="block text-[11px]" style={{ color: "var(--ct-muted-fg)" }}>{detail}</span>}
+                    {detail && <span className="ct-question__hint block">{detail}</span>}
                   </button>
                 );
               })}

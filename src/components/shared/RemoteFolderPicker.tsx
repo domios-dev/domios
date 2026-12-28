@@ -220,7 +220,7 @@ export function RemoteFolderPicker({
         )}
         {newFolderName !== null && createError && (
           <div className="shrink-0 px-3 pb-2">
-            <InlineErrorNotice error={createError} operation={t("creating this folder")} />
+            <InlineErrorNotice error={createError} operation="creating this folder" />
           </div>
         )}
 
@@ -272,7 +272,7 @@ export function RemoteFolderPicker({
             </div>
           )}
           {!loading && error && (
-            <InlineErrorNotice error={error} operation={t("reading this folder")} />
+            <InlineErrorNotice error={error} operation="reading this folder" />
           )}
           {!loading && !error && listing?.entries.length === 0 && (
             <div className="py-8 text-center text-sm text-[var(--ct-muted-fg)]">No folders here.</div>

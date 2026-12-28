@@ -62,9 +62,9 @@ function Counts({ additions, deletions, kind }: { additions: number; deletions: 
 }
 
 function FileDetail({ file }: { file: RunFile }) {
-  if (!file.detailsAvailable) return <div className="px-1 font-mono text-[11px]" style={{ color: QUIET }}>Edit details unavailable</div>;
+  if (!file.detailsAvailable) return <div className="px-1 text-[11px]" style={{ color: QUIET }}>Edit details unavailable</div>;
   return file.hunks.length === 0
-    ? <div className="px-1 font-mono text-[11px]" style={{ color: QUIET }}>{file.kind === "delete" ? t("File deleted") : t("Empty file")}</div>
+    ? <div className="px-1 text-[11px]" style={{ color: QUIET }}>{file.kind === "delete" ? t("File deleted") : t("Empty file")}</div>
     : <div data-testid="edit-run-diff" className="overflow-x-auto rounded border py-0.5" style={{ borderColor: "var(--ct-border)", background: "color-mix(in srgb, var(--ct-surface) 60%, transparent)" }}>
       {file.hunks.map((hunk, index) => <div key={index}>
         <div className="px-3 py-0.5 font-mono text-[10.5px]" style={{ color: QUIET }}>{changedLines(hunk)}</div>
@@ -120,7 +120,7 @@ export function EditRunCard({ event, expanded, onToggle }: { event: ToolEvent; e
           <span className="flex-1" />
         </button>
         <span className="ct-tool-status-slot">
-          <span role="status" aria-label={statusName(event.status)} className="ct-tool-status-icon flex items-center justify-center">
+          <span role="status" aria-label={statusName(event.status)} className={event.status === "success" ? "sr-only" : "ct-tool-status-icon flex items-center justify-center"}>
             <StatusGlyph status={event.status} />
           </span>
           <ChatCardMenu label={t("Actions for {title}", { title })} items={raw.item ? [copyPaths, raw.item] : [copyPaths]} joinRow />
@@ -148,8 +148,8 @@ export function EditRunCard({ event, expanded, onToggle }: { event: ToolEvent; e
                 <FileGlyph aria-hidden size={14} className="shrink-0" style={{ color: visual.color }} />
                 <span title={path || undefined} className="min-w-0 truncate"><span style={{ color: QUIET }}>{verb} </span>{path ? <FilePathLabel path={file.path} /> : t("files")}{file.movePath && <> → <FilePathLabel path={file.movePath} /></>}</span>
                 {!running && file.detailsAvailable && <Counts additions={file.additions} deletions={file.deletions} kind={file.kind} />}
-                {running ? <ToolCallProgress message={file.message} /> : file.durationMs !== undefined && <span data-testid="edit-run-duration" aria-label={t("Duration {ms} milliseconds", { ms: file.durationMs })} title={t("{durationMs}ms", { durationMs: file.durationMs })} className="shrink-0 font-mono text-[10.5px]" style={{ color: QUIET }}>{toolDurationLabel(file.durationMs)}</span>}
-                <span role="status" aria-label={statusName(file.status)} className="flex size-4 shrink-0 items-center justify-center" style={{ color: file.status === "success" ? "var(--ct-green)" : QUIET }}><StatusGlyph status={file.status} /></span>
+                {running && <ToolCallProgress message={file.message} />}
+                <span role="status" aria-label={statusName(file.status)} className={file.status === "success" ? "sr-only" : "flex size-4 shrink-0 items-center justify-center"}><StatusGlyph status={file.status} /></span>
                 <ChevronRight aria-hidden size={14} data-testid="edit-run-chevron" className={`shrink-0 transition-transform ${open ? "rotate-90" : ""}`} style={{ color: QUIET }} />
               </button>
               {openFile && path && <button
@@ -161,7 +161,10 @@ export function EditRunCard({ event, expanded, onToggle }: { event: ToolEvent; e
                 style={{ color: QUIET }}
               ><Maximize2 aria-hidden size={12} /></button>}
             </div>
-            {open && <div className="mb-1 ml-[3ch] mt-0.5 min-w-0"><FileDetail file={file} /></div>}
+            {open && <div className="mb-1 ml-[3ch] mt-0.5 min-w-0">
+              {file.durationMs !== undefined && <span data-testid="edit-run-duration" aria-label={t("Duration {ms} milliseconds", { ms: file.durationMs })} title={t("{durationMs}ms", { durationMs: file.durationMs })} className="font-mono text-[10.5px]" style={{ color: QUIET }}>{toolDurationLabel(file.durationMs)}</span>}
+              <FileDetail file={file} />
+            </div>}
           </li>;
         })}
         {hidden > 0 && <li className="min-w-0">

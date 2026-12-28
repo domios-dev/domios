@@ -2,7 +2,7 @@ import { chatAnchorIdentities, type ChatAnchorIdentity, type ChatContentAnchor }
 import { IndexedChatRowGeometry } from "./chatRowGeometry";
 import { CHAT_ROW_ESTIMATE } from "./chatMountedWindow";
 
-type Message = { id: string; sourceMessageId?: string };
+type Message = { id: string; sourceMessageId?: string; aliases?: readonly string[] };
 
 export interface ChatTranscriptIndex {
   messages: readonly Message[];
@@ -31,6 +31,13 @@ export function indexChatTranscript(messages: readonly Message[], heights: Reado
     if (!ordinals) { ordinals = new Map(); byAnchor.set(identity.key, ordinals); }
     ordinals.set(identity.ordinal, index);
   }
+  messages.forEach((message, index) => {
+    for (const alias of message.aliases ?? []) {
+      if (!byId.has(alias)) byId.set(alias, index);
+      if (!bySource.has(alias)) bySource.set(alias, index);
+      if (!byAnchor.has(alias)) byAnchor.set(alias, new Map([[0, index]]));
+    }
+  });
   return { messages, geometry, identities, byId, bySource, byAnchor };
 }
 

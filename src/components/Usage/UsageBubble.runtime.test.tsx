@@ -6,7 +6,7 @@ import type {UsageSnapshot,RuntimeUsageProjection} from "../../types/usage";
 async function main() {
 const dom=new Window({url:"http://localhost/"});
 Object.defineProperty(globalThis,"IS_REACT_ACT_ENVIRONMENT",{value:true,configurable:true});
-for(const key of ["window","document","navigator","HTMLElement","Element","Node","Event","MouseEvent"] as const) Object.defineProperty(globalThis,key,{value:dom[key],configurable:true});
+for(const key of ["window","document","navigator","HTMLElement","Element","Node","Event","MouseEvent","KeyboardEvent"] as const) Object.defineProperty(globalThis,key,{value:dom[key],configurable:true});
 const bridge=await import("../../lib/bridge");
 let snapshot!:UsageSnapshot;
 const resetRequests:Record<string,unknown>[]=[];
@@ -314,6 +314,27 @@ await act(async () => otherGroup.click());
 assert.ok(quotaDetails.textContent?.includes("98%"));
 assert.equal(quotaDetails.textContent?.includes("Gemini weekly"), false);
 assert.equal(quotaTrigger.getAttribute("aria-label"), "Gemini usage limits, 5h 4% used, weekly 12% used");
+const {UsageHistoryModal} = await import("./UsageHistoryModal");
+const {ChatBlockActivityProvider} = await import("../../../packages/chat-ui/src/blocks/liveBinding");
+let historyCloses = 0;
+const closeHistory = () => { historyCloses++; };
+const historyView = (active:boolean) => <ChatBlockActivityProvider active={active}>
+  <UsageHistoryModal provider="fixture" accountId={null} onClose={closeHistory}/>
+</ChatBlockActivityProvider>;
+await act(async()=>root.render(historyView(true)));
+assert.ok(document.querySelector("h1"), "usage history opens over its own chat");
+const month = [...document.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(button=>button.textContent === "month");
+assert.ok(month);
+await act(async()=>month.click());
+await act(async()=>root.render(historyView(false)));
+assert.equal(document.querySelector("h1"), null, "usage history leaves no portal over another chat");
+await act(async()=>window.dispatchEvent(new KeyboardEvent("keydown", {key:"Escape"})));
+assert.equal(historyCloses, 0, "inactive usage history ignores Escape");
+await act(async()=>root.render(historyView(true)));
+assert.ok(document.querySelector("h1"));
+assert.equal(document.querySelector('[role="tab"][aria-selected="true"]')?.textContent, "month", "the selected history range returns with its chat");
+await act(async()=>window.dispatchEvent(new KeyboardEvent("keydown", {key:"Escape"})));
+assert.equal(historyCloses, 1, "usage history resumes one Escape listener");
 await act(async()=>root.unmount());bridge.__setInvokeForTest(null);bridge.__setListenForTest(null);dom.happyDOM.abort();
 console.log("PASS usage chip wiring: subscription metrics and API session breakdown");
 

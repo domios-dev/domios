@@ -11,6 +11,7 @@ import { Model3dBlock } from "./blocks/Model3dBlock";
 import { CompareBlock } from "./blocks/CompareBlock";
 import { MediaFullscreenLightbox } from "./blocks/mediaBlockShared";
 import { TableDocumentView } from "./blocks/TableDocumentView";
+import { PdfDocumentBlock } from "./blocks/PdfDocumentBlock";
 import { isExcelExtension, isTabularExtension, parseTableDocument } from "./blocks/tableParser";
 import { FullscreenOverlay, useFullscreenViewer } from "./FullscreenOverlay";
 import { HtmlPreviewBlock } from "./HtmlPreviewBlock";
@@ -112,6 +113,8 @@ export function LocalArtifactBlock({
   onLoaded,
   onOpen,
 }: LocalArtifactProps) {
+  const tabId = useLocalArtifactTabId();
+  if (directive.kind === "document" && /\.pdf$/i.test(directive.path)) return <PdfDocumentBlock key={`${tabId ?? ""}\0${directive.path}`} path={directive.path} bare={bare} fullscreenRequest={fullscreenRequest} onOpen={onOpen} />;
   if (directive.kind === "image") return <LocalImageGallery directive={directive} fullscreenRequest={fullscreenRequest} onLoaded={onLoaded} bare={bare} renderError={renderError} onOpen={onOpen} />;
   if (directive.kind === "canvas") return <CanvasFileBlock src={directive.path} view={directive.view} fullscreenRequest={fullscreenRequest} onLoaded={onLoaded} onOpen={onOpen} />;
   if (directive.kind === "audio") return <AudioBlock src={directive.path} label={directive.label} meta={directive.meta} bare={bare} onOpen={onOpen} />;

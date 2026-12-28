@@ -6,12 +6,12 @@ import type { OpenPlan, ResolvedChatPlanRef } from "./LinkedText";
 import { useId, useState } from "react";
 import { InboundActivityCard } from "./InboundActivityCard";
 import { CompactMessageContent } from "./CompactMessageContent";
-import { RadioTower, Send } from "lucide-react";
-import { ToolCardActionButton } from "../toolcard/ToolCardFrame";
+import { ArrowUpRight, RadioTower, Send } from "lucide-react";
 
 interface Props {
   inv: CodetermInvocation;
   eventId?: string;
+  timestamp?: string;
   onFocusTab?: () => void;
   result?: string;
   resolveTabName?: TabNameResolver;
@@ -39,7 +39,7 @@ function activityStatusValue(status: Props["activityStatus"], result?: string): 
   return undefined;
 }
 
-export function SentMessageBubble({ inv, result, resolveTabName, resolvePeerName, onOpenPlan, resolvePlanRef, fontScale, technicalCommand, activityStatus, onFocusTab, eventId, embedded = false }: Props) {
+export function SentMessageBubble({ inv, result, resolveTabName, resolvePeerName, onOpenPlan, resolvePlanRef, fontScale, technicalCommand, activityStatus, onFocusTab, eventId, timestamp, embedded = false }: Props) {
   const liveResolveTabName = useLiveTabNameResolver(resolveTabName);
   const parsed = parseSend(inv, result, liveResolveTabName, resolvePeerName);
   const activity = activityStatusValue(activityStatus, result);
@@ -50,7 +50,7 @@ export function SentMessageBubble({ inv, result, resolveTabName, resolvePeerName
       : activity ?? parsed.status;
   const msg = { ...parsed, status: deliveryStatus };
   const generatedId = useId();
-  const [expanded, setExpanded] = useState(true);
+  const [expanded, setExpanded] = useState(false);
   const cardStatus = msg.status?.pending ? "pending"
     : msg.status?.ok ? "success"
       : msg.status?.kind === "interrupted" ? "interrupted"
@@ -66,21 +66,12 @@ export function SentMessageBubble({ inv, result, resolveTabName, resolvePeerName
       onOpenPlan={onOpenPlan}
       resolvePlanRef={resolvePlanRef}
       fontScale={fontScale}
+      collapseAfter={Number.POSITIVE_INFINITY}
       expandTestId="chat-sent-expand"
     />
     {msg.status?.kind === "failed" && msg.status.detail && <p role="alert" className="mt-1 text-xs" style={{ color: "var(--ct-err, #ff6b6b)" }}>{msg.status.detail.slice(0, 500)}</p>}
     {msg.truncated && <p role="note" className="mt-1 text-[11px]" style={{ color: "var(--ct-muted-fg)" }}>Message preview capped at 16 KB.</p>}
   </div>;
-  if (embedded) {
-    const failed = cardStatus === "error";
-    return <div data-testid="chat-sent-to-card" data-embedded="" className="grid min-w-0 gap-1">
-      <div data-testid="chat-sent-header" className="flex min-w-0 items-center gap-2 text-xs" style={{ color: "var(--ct-muted-fg)" }}>
-        <span className="min-w-0 truncate"><span>{failed ? t("Not sent to") : t("To")}</span>{" "}<span style={{ color: "var(--ct-fg)" }}>{msg.recipient}</span>{msg.mesh ? ` @ ${msg.mesh}` : ""}</span>
-        {onFocusTab && <ToolCardActionButton label={t("Show Tab")} onClick={onFocusTab} testId="codeterm-focus-tab" />}
-      </div>
-      {body}
-    </div>;
-  }
   const sentTitle = cardStatus === "error"
     ? (msg.mesh ? t("Not sent to {recipient} @ {mesh}", { recipient: msg.recipient, mesh: msg.mesh }) : t("Not sent to {recipient}", { recipient: msg.recipient }))
     : (msg.mesh ? t("Sent to {recipient} @ {mesh}", { recipient: msg.recipient, mesh: msg.mesh }) : t("Sent to {recipient}", { recipient: msg.recipient }));
@@ -93,12 +84,22 @@ export function SentMessageBubble({ inv, result, resolveTabName, resolvePeerName
     ? (msg.mesh ? `Not sent to ${askRecipient} @ ${msg.mesh}` : `Not sent to ${askRecipient}`)
     // i18n-ignore: askAbout title sent to an agent and must stay English
     : (msg.mesh ? `Sent to ${askRecipient} @ ${msg.mesh}` : `Sent to ${askRecipient}`);
+  if (embedded) return <div data-testid="chat-sent-to-card" data-embedded role="group" aria-label={sentTitle}>
+    <div data-testid="chat-sent-header" className="flex min-w-0 items-center gap-2 text-xs" style={{ color: "var(--ct-green)" }}>
+      <ArrowUpRight size={14} aria-hidden />
+      <span>{t("To {recipient}", { recipient: msg.mesh ? `${msg.recipient} @ ${msg.mesh}` : msg.recipient })}</span>
+    </div>
+    {body}
+  </div>;
   return <InboundActivityCard
     testId="chat-sent-to-card"
     headerTestId="chat-sent-header"
     statusTestId="chat-sent-status"
     statusLabel={msg.status?.label ?? (cardStatus === "unresolved" ? t("unresolved") : undefined)}
-    message={{ id: eventId ?? generatedId, type: "user", content: msg.body }}
+    message={{ id: eventId ?? generatedId, type: "user", content: msg.body, timestamp }}
+    peerName={msg.mesh ? `${msg.recipient} @ ${msg.mesh}` : msg.recipient}
+    outgoing
+    attention={cardStatus !== "success"}
     title={sentTitle}
     askTitle={askSentTitle}
     askKind="sent"
@@ -109,7 +110,7 @@ export function SentMessageBubble({ inv, result, resolveTabName, resolvePeerName
     expanded={expanded}
     onToggle={() => setExpanded(value => !value)}
     onFocusTab={onFocusTab}
-    technicalCommand={technicalCommand}
+    technicalCommand={technicalCommand ?? (embedded ? inv.raw : undefined)}
     showTechnicalDetails={Boolean(technicalCommand)}
     focusTabTestId="codeterm-focus-tab"
     disclosureLabel={t("sent message")}>

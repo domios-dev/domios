@@ -103,7 +103,7 @@ export function SavedSolutions({ sources, revision, api = blueprintSolutionsApi,
           trigger={<Button variant="capsuleAdd" aria-label={t("Filter by tag")} aria-haspopup="menu"><Plus size={12} aria-hidden="true" />Tag</Button>} />}
       </div>
     </>}
-    {error && <InlineErrorNotice error={error} operation={t("reading saved solutions")} blocking />}
+    {error && <InlineErrorNotice error={error} operation="reading saved solutions" blocking />}
     {groups.map((group) => <div key={group.workspaceId ?? "all"} className="flex flex-col gap-2">
       {group.workspaceId && <h4 className="m-0 text-xs font-semibold text-[var(--ct-muted-fg)]">{workspaceName(group.workspaceId)}</h4>}
       <ul aria-label={group.workspaceId ? t("Saved solutions in {workspace}", { workspace: workspaceName(group.workspaceId) }) : t("Saved solution list")} className="flex flex-col gap-2">{group.entries.map((entry) => <JobRow key={entry.solution.id} jobKey={`solution:${entry.solution.id}`}

@@ -302,7 +302,7 @@ export function MissionControlPlanSurface({
             data-testid="mission-control-action-error"
             className="mx-4 mt-3 flex items-start justify-between gap-3 rounded-md border border-[var(--ct-border)] bg-[var(--ct-surface)] px-3 py-2 text-xs text-[var(--ct-fg)]"
           >
-            <InlineErrorNotice error={actionError} operation={t("updating this plan")} />
+            <InlineErrorNotice error={actionError} operation="updating this plan" />
             <button
               type="button"
               aria-label="Dismiss"

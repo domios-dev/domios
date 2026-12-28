@@ -12,6 +12,7 @@ import {
   type DelayedMessage,
   type RecurrenceRule,
 } from "./delayedSend";
+import { useChatBlockActivity } from "../../../packages/chat-ui/src/blocks/liveBinding";
 import { msg, t } from "../../i18n";
 
 type SendMode = "in" | "at" | "every";
@@ -47,10 +48,12 @@ export function DelayedMessageModal({ target, busy, onSubmit, onStash, onDelete,
   onSendNow?: () => void;
   onClose: () => void;
 }) {
+  const active = useChatBlockActivity();
   const titleId = useId();
   const textId = useId();
   const textRef = useRef<HTMLTextAreaElement>(null);
   const editing = target.kind === "edit" ? target.message : null;
+  const system = editing != null && isSystemDelayedMessage(editing);
   const recurrence = editing?.recurrence ?? null;
   const [text, setText] = useState(editing ? editing.text : target.kind === "create" ? target.text : "");
   const [mode, setMode] = useState<SendMode>(recurrence ? "every" : "in");
@@ -59,17 +62,20 @@ export function DelayedMessageModal({ target, busy, onSubmit, onStash, onDelete,
   const [everyMinutes, setEveryMinutes] = useState(String((recurrence?.everyMs ?? 600_000) / 60_000));
 
   useEffect(() => {
+    if (!active || system) return;
     textRef.current?.focus();
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !busy) onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [busy, onClose]);
+  }, [active, system, busy, onClose]);
 
-  if (editing && isSystemDelayedMessage(editing)) {
+  if (editing && system) {
     return <SystemHeartbeatDetail message={editing} busy={busy} onClose={onClose} />;
   }
+
+  if (!active) return null;
 
   const modes: SendMode[] = recurrence ? ["every"] : editing ? ["in", "at"] : ["in", "at", "every"];
   const minutes = Number(mode === "every" ? everyMinutes : inMinutes);

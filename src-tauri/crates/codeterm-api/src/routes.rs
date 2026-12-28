@@ -1058,6 +1058,7 @@ pub(super) fn apply_middleware(router: Router<AppState>, state: AppState) -> Rou
         &state.config.lock().api,
         state.frontend_dev_url.as_ref(),
     );
+    let router = router.layer(middleware::from_fn(super::shutdown_gate::middleware));
     let router = router.layer(middleware::from_fn_with_state(
         state.clone(),
         super::auth::auth_middleware,

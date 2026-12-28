@@ -94,6 +94,9 @@ impl super::super::ServiceContext {
     }
 
     pub(crate) fn admit_update_input(&self, tab_id: &str) -> Result<ActiveUpdateInput, String> {
+        if crate::crash::is_shutting_down() {
+            return Err("Server is shutting down".into());
+        }
         let gate = self.ext_or_init(Gate::default).0.clone();
         let mut state = gate.lock();
         if state.reservation.is_some() {

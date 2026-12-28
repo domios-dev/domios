@@ -47,7 +47,7 @@ export function DocumentDetail({ tabId, document, cwd, home, onBack }: { tabId: 
       { label: t("Copy content"), icon: <ClipboardCopy size={14} />, disabled: !text, onClick: () => void copyText(text ?? "").catch(() => {}) },
     ]} />
   </>} />}>
-    {error && <InlineErrorNotice error={error} operation={t("opening this document")} blocking />}
+    {error && <InlineErrorNotice error={error} operation="opening this document" blocking />}
     <div ref={readerRef} className="tab-panel__reader">
       <LocalArtifactScope tabId={tabId}><LocalArtifactBlock key={document.path} bare directive={document} fullscreenRequest={fullscreenRequest}
         renderMarkdown={renderMarkdown} onLoaded={setSource} /></LocalArtifactScope>

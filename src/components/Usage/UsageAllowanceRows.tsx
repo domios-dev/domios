@@ -1,6 +1,6 @@
 import type {UsageDetails} from "../../types/usage";
 import {getLocale, t} from "../../i18n";
-import {dollarCredits, extraUsage, usageField, usageLimits} from "./usageDetailsModel";
+import {dollarCredits, extraUsage, scopedUsageLabel, usageField, usageLimits} from "./usageDetailsModel";
 import {creditExpiryHint} from "./creditExpiry";
 import {nativeBridge} from "../../lib/nativeBridge";
 import {UsageGauge} from "./UsageGauge";
@@ -9,7 +9,7 @@ import {extraUsageLabel} from "./extraUsageModel";
 
 export function UsageScopedLimits({details, now}: {details?: UsageDetails | null; now: number}) {
   return <>{usageLimits(details).filter(limit => limit.kind === "weekly_scoped" && (limit.resets_at === null || limit.resets_at > now)).map((limit, index) => (
-    <UsageGauge key={index} label={limit.is_active ? t("{label} · active", {label: limit.label}) : limit.label} variant="weekly" pct={limit.percent} resetsAt={limit.resets_at} state={limit.critical ? "danger" : classify(limit.percent)} now={now} />
+    <UsageGauge key={index} label={limit.is_active ? t("{label} · active", {label: scopedUsageLabel(limit.label)}) : scopedUsageLabel(limit.label)} variant="weekly" pct={limit.percent} resetsAt={limit.resets_at} state={limit.critical ? "danger" : classify(limit.percent)} now={now} />
   ))}</>;
 }
 

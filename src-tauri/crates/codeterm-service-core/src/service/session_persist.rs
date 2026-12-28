@@ -277,12 +277,48 @@ pub fn start_worker(svc: &super::ServiceContext) -> Result<(), String> {
 }
 
 pub fn stop_worker(svc: &super::ServiceContext) -> Result<(), String> {
+    stop_worker_bounded(svc, PERSISTENCE_DEADLINE)
+}
+
+pub fn stop_worker_bounded(svc: &super::ServiceContext, timeout: Duration) -> Result<(), String> {
     let worker = ensure_worker(svc)?;
     let (response, completion) = mpsc::channel();
     worker.configure(WorkerMessage::Stop(response))?;
     completion
-        .recv_timeout(PERSISTENCE_DEADLINE)
+        .recv_timeout(timeout)
         .map_err(|error| format!("desk persistence worker shutdown was not confirmed: {error}"))
+}
+
+/// Atomically queues the final shutdown snapshot and fences out all later writes by
+/// arming `stopping` under the same `submission_order` lock before releasing it.
+pub fn commit_final_snapshot_and_stop_bounded(
+    svc: &super::ServiceContext,
+    mux: &MuxState,
+    timeout: Duration,
+) -> Result<SaveOutcome, String> {
+    let worker = ensure_worker(svc)?;
+    let (stop_tx, stop_rx) = mpsc::channel();
+    let persist_rx = {
+        let _submission = worker.submission_order.lock();
+        let snapshot = mux.read().to_session_snapshot();
+        let persist_rx =
+            worker.submit_snapshot_ordered(snapshot, SaveIntent::PreserveDesk, true, false)?;
+        worker.mailbox.push(WorkerMessage::Stop(stop_tx))?;
+        persist_rx
+    };
+    let deadline = Instant::now() + timeout;
+    let outcome = match persist_rx {
+        Some(rx) => rx
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .map_err(|error| format!("shutdown session snapshot was not confirmed: {error}"))??,
+        None => {
+            return Err("desk persistence barrier returned no outcome".to_string());
+        }
+    };
+    stop_rx
+        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        .map_err(|error| format!("desk persistence worker shutdown was not confirmed: {error}"))?;
+    Ok(outcome)
 }
 
 #[cfg(any(test, feature = "test-support"))]

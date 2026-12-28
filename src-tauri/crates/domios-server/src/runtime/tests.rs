@@ -117,7 +117,7 @@ fn process_split_contract_readiness_ack_failure_still_runs_cleanup_once() {
         control,
         || {
             cleanups.set(cleanups.get() + 1);
-            Ok(())
+            Vec::new()
         },
         |_, _| panic!("No shutdown was admitted"),
     );
@@ -136,4 +136,129 @@ fn process_split_contract_launcher_disconnect_keeps_service_control_independent(
     .unwrap();
     assert_eq!(result, 42);
     assert_eq!(controls.get(), 1);
+}
+
+#[test]
+fn parallel_pty_reapers_run_concurrently_under_one_shared_deadline() {
+    use std::sync::Barrier;
+    use std::time::{Duration, Instant};
+
+    let barrier = Arc::new(Barrier::new(6));
+    let items: Vec<_> = (0..6)
+        .map(|idx| (format!("pty-{idx}"), Arc::clone(&barrier)))
+        .collect();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let errors = run_parallel_bounded(items, deadline, |gate, timeout| {
+        assert!(timeout > Duration::ZERO);
+        gate.wait();
+        Ok(())
+    });
+    assert!(errors.is_empty());
+}
+
+#[test]
+fn parallel_pty_reapers_collect_errors_without_stopping_other_reapers() {
+    use std::time::{Duration, Instant};
+
+    let items: Vec<(String, Result<(), &'static str>)> = vec![
+        ("fast".into(), Ok(())),
+        ("failed".into(), Err("PTY failed reap failed: synthetic")),
+    ];
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let errors = run_parallel_bounded(items, deadline, |outcome, _timeout| {
+        outcome.map_err(str::to_string)
+    });
+    assert_eq!(errors, vec!["PTY failed reap failed: synthetic"]);
+}
+
+#[test]
+fn parallel_pty_reapers_bound_hanging_reaper_at_shared_deadline() {
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    let (release_tx, release_rx) = mpsc::channel::<()>();
+    let release_rx = Arc::new(parking_lot::Mutex::new(release_rx));
+    let rx_for_hang = Arc::clone(&release_rx);
+    let items: Vec<(String, ())> = vec![("hung-a".into(), ()), ("hung-b".into(), ())];
+    let deadline = Instant::now();
+    let errors = run_parallel_bounded(items, deadline, move |(), _timeout| {
+        let _ = rx_for_hang.lock().recv_timeout(Duration::from_secs(5));
+        Ok(())
+    });
+    let _ = release_tx.send(());
+    assert_eq!(errors.len(), 2);
+    assert!(errors
+        .iter()
+        .any(|error| error.contains("PTY hung-a reap timed out")));
+    assert!(errors
+        .iter()
+        .any(|error| error.contains("PTY hung-b reap timed out")));
+}
+
+#[test]
+fn cleanup_budget_clamps_steps_to_remaining_teardown_window() {
+    use std::time::{Duration, Instant};
+
+    let now = Instant::now();
+    let deadline = now + Duration::from_secs(50);
+
+    assert_eq!(
+        step_budget_at(now, deadline, Duration::from_secs(15)),
+        Duration::from_secs(15)
+    );
+    let late = now + Duration::from_secs(45);
+    assert_eq!(
+        step_budget_at(late, deadline, Duration::from_secs(15)),
+        Duration::from_secs(5)
+    );
+    let past = now + Duration::from_secs(55);
+    assert_eq!(
+        step_budget_at(past, deadline, Duration::from_secs(15)),
+        Duration::ZERO
+    );
+}
+
+#[test]
+fn kill_phase_runs_for_every_item_even_when_wait_deadline_is_already_expired() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    let killed = Arc::new(AtomicUsize::new(0));
+    let (release_tx, release_rx) = mpsc::channel::<()>();
+    let release_rx = Arc::new(parking_lot::Mutex::new(release_rx));
+    let rx_for_wait = Arc::clone(&release_rx);
+    let killed_in_kill = Arc::clone(&killed);
+    let items: Vec<(String, usize)> = (0..4).map(|idx| (format!("pty-{idx}"), idx)).collect();
+    let (active, kill_errors) = kill_all_items(items, move |idx| {
+        killed_in_kill.fetch_add(1, Ordering::SeqCst);
+        Ok(idx)
+    });
+    assert!(kill_errors.is_empty());
+    let errors = run_parallel_bounded(active, Instant::now(), move |_idx, _timeout| {
+        let _ = rx_for_wait.lock().recv_timeout(Duration::from_secs(5));
+        Ok(())
+    });
+    let _ = release_tx.send(());
+    assert_eq!(killed.load(Ordering::SeqCst), 4);
+    assert_eq!(errors.len(), 4);
+}
+
+#[test]
+fn separate_durability_phase_credit_preserves_step5_budget_without_exceeding_total_bound() {
+    use codeterm_types::server_bootstrap::shutdown_deadlines;
+    use std::time::{Duration, Instant};
+
+    let start = Instant::now();
+    let mut budget = CleanupBudget {
+        deadline: start + shutdown_deadlines::SERVER_TEARDOWN_BOUND,
+    };
+    budget.credit_separate_phase(
+        Duration::from_secs(20),
+        shutdown_deadlines::SERVER_DURABILITY_BOUND,
+    );
+    assert_eq!(
+        budget.deadline.duration_since(start),
+        shutdown_deadlines::SERVER_CLEANUP_BOUND
+    );
 }

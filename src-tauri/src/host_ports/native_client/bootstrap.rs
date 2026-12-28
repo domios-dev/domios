@@ -11,9 +11,9 @@ use codeterm_process_identity::PinnedProcess;
 use codeterm_types::{
     native_host::MAX_NATIVE_HOST_FRAME_BYTES,
     server_bootstrap::{
-        AttachReply, AttachRequest, BootstrapOperation, LaunchOptions, ProcessProvenance,
-        ServerComponentManifest, ServerExpectation, ServerIdentity, ServerReady, API_VERSION,
-        BOOTSTRAP_PROTOCOL, SERVER_COMPONENT_SCHEMA,
+        shutdown_deadlines, AttachReply, AttachRequest, BootstrapOperation, LaunchOptions,
+        ProcessProvenance, ServerComponentManifest, ServerExpectation, ServerIdentity, ServerReady,
+        API_VERSION, BOOTSTRAP_PROTOCOL, SERVER_COMPONENT_SCHEMA,
     },
 };
 use serde::Serialize;
@@ -143,7 +143,6 @@ fn helper_diagnostic(stage: ClientStartupStage, error: &HelperFailure) {
     record_startup(stage, status, None, code, false);
 }
 
-pub(super) const BOOTSTRAP_DEADLINE: Duration = Duration::from_secs(30);
 /// Longer than the server's own silence limits, so the helper states its cause first.
 const BOOTSTRAP_IDLE_BOUND: Duration = Duration::from_secs(45);
 const HELPER_REAP_BOUND: Duration = Duration::from_secs(2);
@@ -967,6 +966,7 @@ impl super::NativeHostClient {
         expected: ServerReady,
         api: &super::super::ServerApiAttachmentSlot,
         slot: &NativeHostClientSlot,
+        deadline_budget: Duration,
     ) -> ExactServerShutdownResult {
         if !supports_shutdown_completion_protocol(expected.protocol) {
             return ExactServerShutdownResult::RefusedBeforeDispatch(
@@ -985,14 +985,17 @@ impl super::NativeHostClient {
             );
         }
 
-        let deadline = TokioInstant::now() + BOOTSTRAP_DEADLINE;
+        let started = TokioInstant::now();
+        let deadline = started + deadline_budget;
+        let verify_deadline =
+            (started + shutdown_deadlines::CLIENT_ARTIFACT_VERIFY_BOUND).min(deadline);
         if let Err(reason) = verify_shutdown_artifact_until(
             self.manifest.clone(),
             expected.clone(),
             self.resource_root.clone(),
             self.server_executable.clone(),
             self.server_process.clone(),
-            deadline,
+            verify_deadline,
         )
         .await
         {
@@ -1049,44 +1052,55 @@ impl super::NativeHostClient {
             }
             Err(HelperFailure::Deadline {
                 request_forwarded: true,
-                ..
+                last_step,
             }) => {
                 return ExactServerShutdownResult::UncertainAfterDispatch(
-                    ExactServerShutdownUncertainty::HelperDeadlineAfterDispatch,
+                    ExactServerShutdownUncertainty::HelperDeadlineAfterDispatch { last_step },
                 );
             }
             Ok(line) => line,
             Err(error) if !error.request_forwarded() => {
+                helper_diagnostic(ClientStartupStage::Attach, &error);
                 return ExactServerShutdownResult::RefusedBeforeDispatch(
-                    ExactServerShutdownRefusal::HelperUnavailable,
+                    refusal_from_helper_failure(&error),
                 );
             }
             Err(error) => {
                 helper_diagnostic(ClientStartupStage::Attach, &error);
                 return ExactServerShutdownResult::UncertainAfterDispatch(
-                    ExactServerShutdownUncertainty::HelperOutcomeUnknown,
+                    uncertainty_from_helper_failure(&error),
                 );
             }
         };
         let reply: AttachReply = match parse_line(&line) {
             Ok(reply) => reply,
-            Err(_) => {
+            Err(error) => {
                 return ExactServerShutdownResult::UncertainAfterDispatch(
-                    ExactServerShutdownUncertainty::InvalidReply,
+                    ExactServerShutdownUncertainty::InvalidReply {
+                        detail: Some(error.to_string()),
+                    },
                 );
             }
         };
         if !crate::crash::exit::is_exact_server_shutdown_reply(&expected, &request, &reply) {
             return ExactServerShutdownResult::UncertainAfterDispatch(
-                ExactServerShutdownUncertainty::InvalidReply,
+                ExactServerShutdownUncertainty::InvalidReply {
+                    detail: Some("server shutdown reply failed identity verification".into()),
+                },
             );
         }
 
+        let leftovers = reply.shutdown_leftovers;
         let process = self.server_process.clone();
         let remaining = deadline.saturating_duration_since(TokioInstant::now());
         if remaining.is_zero() {
             return ExactServerShutdownResult::UncertainAfterDispatch(
-                ExactServerShutdownUncertainty::ServerExitUnobserved,
+                ExactServerShutdownUncertainty::ServerExitUnobserved {
+                    detail: Some(format_unobserved_detail(
+                        "client shutdown deadline elapsed before observing server exit",
+                        &leftovers,
+                    )),
+                },
             );
         }
         match tokio::time::timeout_at(
@@ -1098,11 +1112,80 @@ impl super::NativeHostClient {
             Ok(Ok(Ok(()))) => ExactServerShutdownResult::Confirmed {
                 server: expected,
                 client_generation: self.connection.generation,
+                shutdown_leftovers: leftovers,
             },
-            _ => ExactServerShutdownResult::UncertainAfterDispatch(
-                ExactServerShutdownUncertainty::ServerExitUnobserved,
+            Ok(Ok(Err(error))) => ExactServerShutdownResult::UncertainAfterDispatch(
+                ExactServerShutdownUncertainty::ServerExitUnobserved {
+                    detail: Some(format_unobserved_detail(&error.to_string(), &leftovers)),
+                },
+            ),
+            Ok(Err(error)) => ExactServerShutdownResult::UncertainAfterDispatch(
+                ExactServerShutdownUncertainty::ServerExitUnobserved {
+                    detail: Some(format_unobserved_detail(&error.to_string(), &leftovers)),
+                },
+            ),
+            Err(_) => ExactServerShutdownResult::UncertainAfterDispatch(
+                ExactServerShutdownUncertainty::ServerExitUnobserved {
+                    detail: Some(format_unobserved_detail(
+                        "client shutdown deadline elapsed waiting for server exit",
+                        &leftovers,
+                    )),
+                },
             ),
         }
+    }
+}
+
+pub(in crate::host_ports) fn refusal_from_helper_failure(
+    error: &HelperFailure,
+) -> ExactServerShutdownRefusal {
+    match error {
+        HelperFailure::PreDispatch(reason) => reason.clone(),
+        HelperFailure::Deadline { .. } => ExactServerShutdownRefusal::HelperDeadlineBeforeDispatch,
+        HelperFailure::Exit { code, detail, .. } => ExactServerShutdownRefusal::HelperUnavailable {
+            exit_code: *code,
+            detail: detail.clone(),
+        },
+        HelperFailure::Io { message, .. } => ExactServerShutdownRefusal::HelperUnavailable {
+            exit_code: None,
+            detail: Some(message.clone()),
+        },
+    }
+}
+
+pub(in crate::host_ports) fn uncertainty_from_helper_failure(
+    error: &HelperFailure,
+) -> ExactServerShutdownUncertainty {
+    match error {
+        HelperFailure::Deadline { last_step, .. } => {
+            ExactServerShutdownUncertainty::HelperDeadlineAfterDispatch {
+                last_step: last_step.clone(),
+            }
+        }
+        HelperFailure::Exit { code, detail, .. } => {
+            ExactServerShutdownUncertainty::HelperOutcomeUnknown {
+                exit_code: *code,
+                detail: detail.clone(),
+            }
+        }
+        HelperFailure::Io { message, .. } => ExactServerShutdownUncertainty::HelperOutcomeUnknown {
+            exit_code: None,
+            detail: Some(message.clone()),
+        },
+        HelperFailure::PreDispatch(reason) => {
+            ExactServerShutdownUncertainty::HelperOutcomeUnknown {
+                exit_code: None,
+                detail: Some(format!("{reason:?}")),
+            }
+        }
+    }
+}
+
+fn format_unobserved_detail(cause: &str, leftovers: &[String]) -> String {
+    if leftovers.is_empty() {
+        cause.to_string()
+    } else {
+        format!("{cause}; server leftovers: {}", leftovers.join("; "))
     }
 }
 

@@ -227,6 +227,11 @@ impl AccountRestartTarget {
     pub fn commit_selection(&self, tab: &mut Tab) -> Result<(), String> {
         self.validate_target()?;
         self.expected.validate_selection(tab)?;
+        if tab.restorable_launch.account_id != self.account_id
+            || tab.restorable_launch.account_namespace != self.account_namespace
+        {
+            tab.context = None;
+        }
         tab.restorable_launch.account_id = self.account_id.clone();
         tab.restorable_launch.account_namespace = self.account_namespace.clone();
         Ok(())
@@ -235,6 +240,11 @@ impl AccountRestartTarget {
     pub fn commit_retired_selection(&self, tab: &mut Tab) -> Result<(), String> {
         self.validate_target()?;
         self.expected.validate_retired(tab)?;
+        if tab.restorable_launch.account_id != self.account_id
+            || tab.restorable_launch.account_namespace != self.account_namespace
+        {
+            tab.context = None;
+        }
         tab.restorable_launch.account_id = self.account_id.clone();
         tab.restorable_launch.account_namespace = self.account_namespace.clone();
         Ok(())
