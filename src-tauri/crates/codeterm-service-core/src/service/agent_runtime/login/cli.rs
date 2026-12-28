@@ -33,9 +33,9 @@ pub(in crate::service::agent_runtime) use authority::shareable_check;
 use authority::{auth_authority_blocks_inference, classify_auth_authority};
 use authority::{
     base_cli_login_state as state, classify_auth_authority_for_scope, classify_billing_mode,
-    clear_billing_async, empty_cli_login_show, expected_non_code_binding, extract_browser_action,
-    live_session_for_tab, mark_login_expired, probe_auth_observation, project_job_state,
-    refresh_live_session_authority, validate_code_submission_status, CliAuthObservation,
+    clear_billing_async, empty_cli_login_show, extract_browser_action, live_session_for_tab,
+    mark_login_expired, probe_auth_observation, project_job_state, refresh_live_session_authority,
+    validate_code_submission_status, CliAuthObservation,
 };
 pub(super) use authority::{
     classify_prewrite_auth_refusal, parse_runtime_auth_authority, probe_authenticated,
@@ -516,10 +516,11 @@ fn publish_local(svc: &ServiceContext, tab: &str) {
         super::notify_provider_login_browser_action_changed(svc, tab);
         return;
     }
-    let Ok(state) = identity::project(svc, tab, job, true) else {
+    drop(jobs);
+    let Ok(reply) = show_local(svc, tab) else {
         return;
     };
-    drop(jobs);
+    let state = reply["state"].clone();
     super::publication::publish(svc, tab, &state);
     crate::service::provider_accounts::login_changed(svc, tab);
     super::notify_provider_login_browser_action_changed(svc, tab);
@@ -532,20 +533,54 @@ pub(super) fn show(svc: &ServiceContext, tab: &str) -> Result<Value, String> {
 
 fn show_local(svc: &ServiceContext, tab: &str) -> Result<Value, String> {
     let jobs = JOBS.lock();
-    let Some(job) = jobs.get(tab) else {
+    let own = jobs.get(tab).filter(|job| {
+        Arc::ptr_eq(&job.service, &controls(svc).active)
+            && svc
+                .mux
+                .read()
+                .get_tab(tab)
+                .is_some_and(|target| matches_tab(job, target))
+    });
+    if let Some(job) = own {
+        if let Ok(login) = serde_json::from_value::<codeterm_plugin::agent_runtime::RuntimeLoginState>(
+            project_job_state(&job.state, job.expires_at_ms, now_ms())["login"].clone(),
+        ) {
+            super::failure::note(
+                svc,
+                tab,
+                &job_binding(job, tab),
+                job.state["startId"].as_str(),
+                &login,
+            );
+        }
+    }
+    let Some(job) = own.filter(|job| shared::open(job)) else {
+        let auth = own.map(|job| {
+            (
+                job.state["auth"].clone(),
+                job.state["authAuthority"].clone(),
+            )
+        });
         drop(jobs);
         let provider = provider_for(svc, tab, None)?;
         let cap = provider.cli_login().ok_or("CLI sign-in unsupported")?;
-        let (account, nonce, session_id) = tab_identity(svc, tab)?;
-        return Ok(empty_cli_login_show(
+        let (account, nonce, _) = tab_identity(svc, tab)?;
+        let mut reply = empty_cli_login_show(
             svc,
             tab,
             provider.as_ref(),
             &cap,
             &account,
             nonce.as_deref(),
-            session_id.as_deref(),
-        ));
+        )?;
+        if reply["state"]["auth"] == "unknown" {
+            if let Some((auth, authority)) = auth {
+                reply["state"]["auth"] = auth;
+                reply["state"]["authAuthority"] = authority;
+            }
+        }
+        reply["failure"] = super::failure::view(svc, tab);
+        return Ok(reply);
     };
     if svc
         .mux
@@ -556,7 +591,7 @@ fn show_local(svc: &ServiceContext, tab: &str) -> Result<Value, String> {
         return Err("Sign-in tab binding changed".into());
     }
     let projected = identity::project(svc, tab, job, true)?;
-    let binding = job_binding(job, tab);
+    let binding = shared::view_binding(svc, tab, job)?;
     let mut payload = json!({
         "login": projected.get("login"),
         "loginIdentity": projected.get("loginIdentity"),
@@ -749,6 +784,8 @@ pub(super) async fn operate_scoped(
 
 mod actions;
 use actions::operate_local;
+#[cfg(test)]
+pub(in crate::service::agent_runtime) mod test_support;
 #[cfg(test)]
 pub(super) mod tests;
 

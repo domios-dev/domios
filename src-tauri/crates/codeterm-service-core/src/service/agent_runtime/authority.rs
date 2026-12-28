@@ -165,6 +165,31 @@ pub(crate) fn record_spawn(
     provider: &str,
     nonce: &str,
 ) -> Result<(), String> {
+    record_spawn_checked(svc, tab, provider, nonce, None)
+}
+
+pub(in crate::service::agent_runtime) fn restore_login_restart(
+    svc: &ServiceContext,
+    expected: &crate::multiplexer::types::Tab,
+) -> Result<(), String> {
+    let provider = expected
+        .agent_type
+        .as_deref()
+        .ok_or("Sign-in provider changed")?;
+    let nonce = expected
+        .session_binding_nonce
+        .as_deref()
+        .ok_or("Sign-in session changed")?;
+    record_spawn_checked(svc, &expected.id, provider, nonce, Some(expected))
+}
+
+fn record_spawn_checked(
+    svc: &ServiceContext,
+    tab: &str,
+    provider: &str,
+    nonce: &str,
+    expected: Option<&crate::multiplexer::types::Tab>,
+) -> Result<(), String> {
     if !super::engine::requested(svc, provider) {
         return Err("Authorized runtime spawn capability changed".into());
     }
@@ -174,6 +199,7 @@ pub(crate) fn record_spawn(
     let current = mux.get_tab(tab).is_some_and(|target| {
         target.agent_type.as_deref() == Some(provider)
             && target.session_binding_nonce.as_deref() == Some(nonce)
+            && expected.is_none_or(|expected| super::engine::account_authority_matches(expected, target))
             && matches!(&target.backing, crate::multiplexer::types::TabBacking::ChatBackend { plugin_id, .. } if plugin_id == provider)
     });
     if !current {

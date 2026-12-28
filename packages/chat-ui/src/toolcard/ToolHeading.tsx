@@ -20,12 +20,13 @@ export function ToolFailureReason({ event }: { event: ToolEvent }) {
 }
 
 export function ToolHeadingTime({ event }: { event: ToolEvent }) {
-  const running = event.status === "pending" && event.message.toolStatus === "running";
+  const live = event.status === "pending" && event.message.toolStatus === "running";
+  const running = live && event.message.toolStartedAtMs != null;
   const now = useVisibleSecondClock(running);
   const duration = event.durationMs ?? (running && event.message.toolStartedAtMs != null ? Math.max(0, now - event.message.toolStartedAtMs) : undefined);
   const failureExit = effectiveToolStatus(event) === "error" && event.exitCode !== undefined ? event.exitCode : undefined;
   const seconds = duration == null ? null : Math.floor(duration / 1000);
-  return <span className="ct-tool-heading__fact" title={failureExit !== undefined ? t("Failed, exit code {code}", { code: failureExit }) : duration == null ? undefined : t("Duration {ms} milliseconds", { ms: duration })} style={failureExit !== undefined ? { color: "var(--ct-red)" } : undefined} role={running ? "timer" : undefined} aria-live="off">
+  return <span className="ct-tool-heading__fact" title={failureExit !== undefined ? t("Failed, exit code {code}", { code: failureExit }) : duration == null ? undefined : t("Duration {ms} milliseconds", { ms: duration })} style={failureExit !== undefined ? { color: "var(--ct-red)" } : undefined} role={live && duration != null ? "timer" : undefined} aria-live="off">
     {failureExit !== undefined ? t("exit {code}", { code: failureExit }) : seconds == null ? null : `${Math.floor(seconds / 60).toString().padStart(2, "0")}:${(seconds % 60).toString().padStart(2, "0")}`}
   </span>;
 }

@@ -9,6 +9,7 @@ import { chatLiveOperationLabel } from "./chatTranscriptActivity";
 import { liveCompactionLabel, ChatLiveTail, ChatLiveTailSlot } from "./ChatLiveTail";
 import { projectChatTurnTail, stabilizeChatTurnTail, type ChatTurnTailCandidate } from "./chatTurnTailModel";
 import { useStabilizedChatTurnTail } from "./useChatTurnTail";
+import { openMessageMenu, closeMessageMenu } from "../../../packages/chat-ui/src/messageMenu.testSupport";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -42,7 +43,7 @@ async function renderOperation(message: NormalizedChatMessage) {
   root ??= createRoot(host);
   const liveActivityLabel = message.toolStatus === "running" ? chatLiveOperationLabel(message) : undefined;
   await act(async () => root?.render(
-    <ChatBlockHostProvider value={{ renderMenu: ({ items }) => <>{items.map(item => <button key={item.label} onClick={item.onSelect}>{item.label}</button>)}</> }}><ChatWindowRow key={message.id} message={message} liveActivityLabel={liveActivityLabel}>
+    <ChatBlockHostProvider value={{}}><ChatWindowRow key={message.id} message={message} liveActivityLabel={liveActivityLabel}>
       <MessageBubble message={message} />
     </ChatWindowRow></ChatBlockHostProvider>,
   ));
@@ -62,12 +63,12 @@ it("keeps one accessible tool row and settles the same card in place", async () 
   expect(running.querySelectorAll('[data-chat-window-row="operation"]')).toHaveLength(1);
   expect(running.querySelectorAll('[data-testid="chat-tool-call"]')).toHaveLength(1);
   expect(running.querySelector('[data-testid="toolcard-summary"]')?.textContent).toContain("gh run view");
-  expect(running.querySelector('[role="timer"]')?.textContent).toBe("Running · 5s");
-  const output = running.querySelector('[data-testid="chat-live-command-output"]');
-  // One line, the newest, inside the header: the card never grows a strip under it, so nothing moves when it ends.
+  expect(running.querySelector('[role="timer"]')?.textContent).toBe("00:05");
+  const output = (await openMessageMenu(running)).querySelector('[data-testid="chat-live-command-output"]');
   expect(output?.textContent).toBe("line 4");
   expect(output?.getAttribute("aria-hidden")).toBe("true");
-  expect(output?.closest(".ct-card__header")).not.toBeNull();
+  expect(output?.closest('[role="note"]')).not.toBeNull();
+  await closeMessageMenu(running);
   const expand = running.querySelector<HTMLButtonElement>('button[aria-label="Show full command"]');
   expect(expand).not.toBeNull();
   expect(expand?.getAttribute("aria-expanded")).toBe("false");
@@ -76,7 +77,7 @@ it("keeps one accessible tool row and settles the same card in place", async () 
   expect(document.getElementById(detailsId!)?.hidden).toBe(true);
   await act(async () => expand?.click());
   expect(expand?.getAttribute("aria-expanded")).toBe("true");
-  const revealRawCommand = [...running.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "Details");
+  const revealRawCommand = [...(await openMessageMenu(running)).querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "Details");
   expect(revealRawCommand).toBeDefined();
   await act(async () => revealRawCommand?.click());
   expect(running.querySelector('[data-testid="message-raw-content"]')?.textContent)
@@ -92,8 +93,10 @@ it("keeps one accessible tool row and settles the same card in place", async () 
   expect(completed.querySelector('[data-testid="chat-tool-call"]')?.getAttribute("data-tool-status")).toBe("success");
   expect(completed.querySelector('[role="timer"]')).toBeNull();
   expect(completed.querySelector('[data-testid="chat-live-command-output"]')).toBeNull();
-  expect(completed.querySelector('[data-testid="toolcard-status"]')?.getAttribute("role")).toBe("status");
-  expect(completed.querySelector('[data-testid="toolcard-status"]')?.getAttribute("aria-label")).toBe("success");
+  const completedMenu = await openMessageMenu(completed);
+  expect(completedMenu.querySelector('[data-testid="toolcard-status"]')?.getAttribute("role")).toBe("status");
+  expect(completedMenu.querySelector('[data-testid="toolcard-status"]')?.getAttribute("aria-label")).toBe("success");
+  await closeMessageMenu(completed);
   const durations = completed.querySelectorAll('[data-testid="toolcard-duration"]');
   expect(durations).toHaveLength(1);
   expect(durations[0].getAttribute("aria-label")).toBe("Duration 4000 milliseconds");
@@ -335,9 +338,10 @@ it("keeps the same retained command row across running -> failed, avoids duplica
   expect(expand).not.toBeNull();
   await act(async () => expand?.click());
   expect(expand?.getAttribute("aria-expanded")).toBe("true");
-  expect(running.querySelector('[role="timer"]')?.textContent).toBe("Running · 5s");
+  expect(running.querySelector('[role="timer"]')?.textContent).toBe("00:05");
   expect(running.querySelector('[data-testid="toolcard-spinner"]')).toBeNull();
-  expect(running.querySelector('[data-testid="toolcard-background"]')).not.toBeNull();
+  expect((await openMessageMenu(running)).querySelector('[data-testid="toolcard-background"]')).not.toBeNull();
+  await closeMessageMenu(running);
   expect(running.querySelector('[data-testid="toolcard-result"]')?.textContent).toContain("working two");
   expect(running.querySelector('[data-testid="tool-output-earlier-toggle"]')).toBeNull();
 

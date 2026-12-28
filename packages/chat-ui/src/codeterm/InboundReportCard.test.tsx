@@ -222,7 +222,15 @@ for (const fixture of [
   if (!rendered.cardHost.textContent?.includes(fixture.event)) throw new Error(`${fixture.id} summary regression`);
   const disclosure = rendered.cardHost.querySelector<HTMLElement>('summary[aria-expanded]')!;
   if (disclosure.getAttribute("aria-expanded") !== "false") throw new Error("coordination correspondence must arrive collapsed, including failures");
-  if (fixture.id === "failed" && !rendered.cardHost.querySelector('summary')?.textContent?.includes(fixture.json.error!)) throw new Error("closed failure must retain its short reason");
+  if (fixture.id === "failed") {
+    if (!rendered.cardHost.querySelector('summary [data-state="failed"]')) throw new Error("closed failure must retain its visible marker");
+    const marker = rendered.cardHost.querySelector<HTMLButtonElement>('summary button[aria-haspopup="menu"]')!;
+    if (!marker.getAttribute("aria-label")?.includes(fixture.state)) throw new Error("closed failure marker must have an accessible name");
+    await act(async () => marker.click());
+    if (!document.querySelector('[role="note"]')?.textContent?.includes(fixture.json.error!)) throw new Error("one tap must reveal the short failure reason");
+    if (disclosure.getAttribute("aria-expanded") !== "false") throw new Error("reading the reason must leave the report collapsed");
+    await act(async () => marker.click());
+  }
   if (disclosure.getAttribute("aria-expanded") !== "true") await act(async () => disclosure.click());
   if (!rendered.cardHost.textContent?.includes(fixture.state)) throw new Error(`${fixture.id} state lost from Details`);
   if (!rendered.cardHost.querySelector('[data-testid="chat-coordination-details"]')?.textContent?.endsWith(JSON.stringify(fixture.json))) throw new Error(`${fixture.id} lost the untouched diagnostic`);
@@ -273,6 +281,15 @@ for (const queued of [true, false]) {
     sender="SolarDriftSoundDesign" expanded={false} onToggle={() => {}} queued={queued} />));
   const text = queueHost.textContent ?? "";
   if (queued && (!text.includes("Queued") || text.includes("sent"))) throw new Error("a queued report must say queued, never sent");
+  if (queued) {
+    const marker = queueHost.querySelector<HTMLButtonElement>('summary button[aria-haspopup="menu"]')!;
+    if (!queueHost.querySelector('summary [data-state="waiting"]') || !marker.getAttribute("aria-label")?.includes("Queued")) throw new Error("a queued report needs a visible named waiting marker");
+    await act(async () => marker.click());
+    const reason = document.querySelector('[role="note"]')?.textContent ?? "";
+    if (!reason.includes("Queued") || reason.includes("sent")) throw new Error("one tap must show queued, never sent");
+    if (!queueHost.querySelector('summary[aria-expanded="false"]')) throw new Error("reading queue status must keep the report collapsed");
+    await act(async () => marker.click());
+  } else if (queueHost.querySelector('summary [data-state="waiting"]')) throw new Error("a delivered report must clear its waiting marker");
   if (queued && queueHost.querySelector("summary")?.textContent?.includes("Needs your answer")) throw new Error("queue status must not invent an answer request");
   if (!queued && queueHost.querySelector("summary")?.textContent?.includes("sent")) throw new Error("a delivered report must keep the sent verdict in Details");
   await act(async () => queueRoot.unmount());

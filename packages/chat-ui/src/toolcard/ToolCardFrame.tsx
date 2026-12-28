@@ -44,7 +44,7 @@ interface ToolCardFrameProps {
   metric?: ReactNode;
   chips?: ReactNode;
   tail?: ReactNode;
-  action?: ReactNode;
+  action?: ChatCardMenuItem;
   variant?: "smart" | "codeterm";
   visualOverride?: ToolKindVisual;
   askLabel?: string;
@@ -112,7 +112,7 @@ export function ToolCardFrame({ marker, testId = "chat-tool-call", event, expand
     ? { glyph: CircleStop, color: "var(--ct-muted-fg)", label: stopKind }
     : toolOutcomeVisual[status];
   const error = status === "error";
-  const inlineCommand = event.kind === "command";
+  const inlineCommand = event.kind === "command" && variant !== "codeterm";
   const codeSubject = !communication && ((inlineCommand && !event.description) || event.kind === "read");
   const quietOperation = !communication && variant !== "codeterm"
     && (event.kind === "read" || event.kind === "search" || event.kind === "generic" || event.kind === "fetch");
@@ -136,7 +136,7 @@ export function ToolCardFrame({ marker, testId = "chat-tool-call", event, expand
     ? locations.map((loc) => (loc.line !== undefined ? `${loc.path}:${loc.line}` : loc.path)).join(", ")
     : "";
   const duplicateSummary = typeof rawSummary === "string" && (
-    (!inlineCommand && rawSummary.trim() !== "" && rawSummary.trim() === labelText.trim())
+    (!inlineCommand && Boolean(label) && rawSummary.trim() !== "" && rawSummary.trim() === labelText.trim())
     || (Boolean(locations) && rawSummary.trim() === locationText)
   );
   const resolvedSummary = summary === "" || duplicateSummary
@@ -151,7 +151,7 @@ export function ToolCardFrame({ marker, testId = "chat-tool-call", event, expand
     checked: technicalOpen,
     onSelect: () => { setTechnicalOpen(value => !value); if (!expanded) onToggle(); },
   }] : baseMenu;
-  const menuItems = [...detailItems, ...(host.openFileChange ? (locations ?? []).map(loc => ({
+  const menuItems = [...detailItems, ...(action ? [action] : []), ...(host.openFileChange ? (locations ?? []).map(loc => ({
     label: shortLocationLabel(loc.path, loc.line), title: loc.path, testId: "toolcard-location",
     onSelect: () => host.openFileChange?.(loc.path, "file", loc.line),
   })) : [])];
@@ -159,6 +159,7 @@ export function ToolCardFrame({ marker, testId = "chat-tool-call", event, expand
   const open = expanded && canExpand;
   const quiet = !error && !open && variant !== "codeterm";
   const stateMarker = mergeMessageMarkers(toolMessageMarker(event), marker);
+  const toggleLabel = disclosureToggleLabel ? expanded ? disclosureToggleLabel.expanded : disclosureToggleLabel.collapsed : disclosureLabel ? (expanded ? t("Hide {label}", { label: disclosureLabel }) : t("Show {label}", { label: disclosureLabel })) : expanded ? t("Collapse tool details") : t("Expand tool details");
 
   return (
     <ExpandableReader label={labelText} enabled={canExpand} openerPlacement="header" ownsMenu>{(fullscreen, _opener, _openReader, readerItems) => (
@@ -177,10 +178,10 @@ export function ToolCardFrame({ marker, testId = "chat-tool-call", event, expand
       <div data-testid={headerTestId} className="ct-card__header ct-command-inline__head ct-tool-heading">
         {linkedSummary && typeof resolvedSummary === "string" ? <div className="ct-tool-heading__subject">
           <button type="button" aria-expanded={canExpand ? open : undefined} aria-controls={canExpand ? detailsId : undefined}
-            aria-label={open ? t("Collapse tool details") : t("Expand tool details")} disabled={!canExpand} onClick={onToggle}><Glyph aria-hidden size={16} /></button>
+            aria-label={toggleLabel} disabled={!canExpand} onClick={onToggle}><Glyph aria-hidden size={16} /></button>
           <span className={`ct-tool-heading__name${codeSubject ? " font-mono" : ""}`} data-testid="toolcard-summary"><LinkifiedText text={resolvedSummary} /></span>
         </div> : <button type="button" className="ct-tool-heading__subject"
-          aria-label={disclosureToggleLabel ? expanded ? disclosureToggleLabel.expanded : disclosureToggleLabel.collapsed : disclosureLabel ? (expanded ? t("Hide {label}", { label: disclosureLabel }) : t("Show {label}", { label: disclosureLabel })) : expanded ? t("Collapse tool details") : t("Expand tool details")}
+          aria-label={toggleLabel}
           aria-expanded={canExpand ? open : undefined} aria-controls={canExpand ? detailsId : undefined}
           disabled={!canExpand} onClick={onToggle}>
           <span className="ct-card__icon" style={{ color: iconColor }}><Glyph aria-hidden size={16} /></span>
@@ -193,7 +194,7 @@ export function ToolCardFrame({ marker, testId = "chat-tool-call", event, expand
         <ToolHeadingCount>{chips}</ToolHeadingCount>
         <span className="ct-tool-heading__menu"><ChatCardMenu joinRow fallback
           label={t("Actions for {name}", { name: labelText || t("tool call") })}
-          marker={stateMarker ? { ...stateMarker, content: <><span data-testid={statusTestId} role="status" aria-label={statusLabel ?? defaultStatusLabel}>{stateMarker.label}</span>{marker?.content ?? marker?.label}{statusSlot}<ToolFailureReason event={event} />{!waiting && <><ToolOutcomeFacts event={event} />{!open && !fullscreen && <ToolOutcomeFacts event={event} details />}</>}{!expanded && live && <LiveLine event={event} testId={event.kind === "command" ? "chat-live-command-output" : undefined} />}{action}{tail}{subtitle}{locations?.map(loc => <div key={loc.path}>{shortLocationLabel(loc.path, loc.line)}</div>)}</> } : undefined}
+          marker={stateMarker ? { ...stateMarker, content: <><span data-testid={statusTestId} role="status" aria-label={statusLabel ?? defaultStatusLabel}>{stateMarker.label}</span>{marker?.content ?? marker?.label}{statusSlot}<ToolFailureReason event={event} />{!waiting && <><ToolOutcomeFacts event={event} />{!open && !fullscreen && <ToolOutcomeFacts event={event} details />}</>}{!expanded && live && <LiveLine event={event} testId={event.kind === "command" ? "chat-live-command-output" : undefined} />}{tail}{subtitle}{locations?.map(loc => <div key={loc.path}>{shortLocationLabel(loc.path, loc.line)}</div>)}</> } : undefined}
           items={[...readerItems, ...menuItems]} /></span>
       </div>
       {primaryContent && (showPrimaryContentCollapsed || open || fullscreen) && <div className="px-3 pb-2">{primaryContent}</div>}

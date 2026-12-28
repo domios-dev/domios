@@ -66,6 +66,7 @@ function FallbackCardMenu({ label, items, marker, messageItems }: ChatCardMenuSp
                 event.stopPropagation();
                 if (item.disabled) return;
                 setOpen(false);
+                triggerRef.current?.focus();
                 item.onSelect();
               }}
             >

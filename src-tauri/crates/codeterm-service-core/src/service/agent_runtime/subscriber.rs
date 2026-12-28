@@ -166,6 +166,9 @@ pub fn start(
                 process.stop_requested(),
             );
             let unexpected = unexpected_exit(observed.as_ref());
+            if unexpected {
+                super::login::record_login_exit(&svc, &session);
+            }
             let was_ready = matches!(session.state.lock().phase, RuntimePhase::Ready);
             let before_exit = session.context.lock().clone();
             let idle = engine::recovery::idle(&svc, &session, &before_exit);

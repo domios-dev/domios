@@ -988,38 +988,6 @@ pub(in crate::service::agent_runtime) async fn refresh_live_session_authority(
     }
 }
 
-pub(super) fn expected_non_code_binding(
-    svc: &crate::service::ServiceContext,
-    tab: &str,
-    provider_id: &str,
-    account: &str,
-    session_id: Option<&str>,
-    nonce: Option<&str>,
-    job_bindings: (
-        Option<crate::service::agent_runtime::login::LoginBinding>,
-        Option<crate::service::agent_runtime::login::LoginBinding>,
-    ),
-) -> crate::service::agent_runtime::login::LoginBinding {
-    if let Some(pending) = job_bindings.0 {
-        return pending;
-    }
-    if let Some(session) = live_session_for_tab(tab, provider_id, account, nonce) {
-        return crate::service::agent_runtime::login::session_login_binding(svc, tab, &session);
-    }
-    if let Some(job) = job_bindings.1 {
-        return job;
-    }
-    crate::service::agent_runtime::login::build_login_binding(
-        svc,
-        tab,
-        provider_id,
-        Some(account),
-        session_id,
-        nonce.unwrap_or(""),
-        0,
-    )
-}
-
 pub(super) fn mark_login_expired(state: &mut Value) {
     if let Some(login) = state.get_mut("login").and_then(Value::as_object_mut) {
         login.insert("status".into(), json!("failed"));
@@ -1069,21 +1037,31 @@ pub(super) fn empty_cli_login_show(
     cap: &codeterm_plugin::provider::CliLoginCapability,
     account: &str,
     nonce: Option<&str>,
-    session_id: Option<&str>,
-) -> Value {
-    let binding = crate::service::agent_runtime::login::build_login_binding(
-        svc,
-        tab,
-        provider.id(),
-        Some(account),
-        session_id,
-        nonce.unwrap_or(""),
-        0,
-    );
-    let mut snapshot = base_cli_login_state(provider, cap, false, 0);
+) -> Result<Value, String> {
+    let binding = super::super::view::binding(svc, tab, provider.id(), account)?;
+    let mut snapshot = base_cli_login_state(provider, cap, false, binding.epoch);
+    snapshot["login"] = Value::Null;
+    snapshot["startId"] = Value::Null;
+    snapshot["codeSubmission"] = Value::Null;
     snapshot["auth"] = json!("unknown");
+    if let Some(session) = live_session_for_tab(tab, provider.id(), account, nonce) {
+        let current = super::super::engine::snapshot(&session);
+        snapshot["state"] = json!(current.state);
+        snapshot["epoch"] = json!(current.epoch);
+        snapshot["auth"] = json!(session.auth.lock().clone());
+        snapshot["authAuthority"] = session
+            .login
+            .lock()
+            .auth_authority
+            .clone()
+            .unwrap_or(Value::Null);
+    }
     snapshot["loginBinding"] = serde_json::to_value(&binding).unwrap_or(Value::Null);
-    json!({"login": null, "state": snapshot, "loginBinding": binding})
+    let revision = super::identity::empty(svc, tab, &binding);
+    let serialized = snapshot["loginBinding"].clone();
+    super::identity::stamp(&mut snapshot, serialized, revision);
+    Ok(json!({"login": null, "startId":null, "codeSubmission":null,
+        "loginIdentity":snapshot["loginIdentity"], "state": snapshot, "loginBinding": binding}))
 }
 
 pub(super) async fn probe_auth_observation(

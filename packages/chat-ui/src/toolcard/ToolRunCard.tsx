@@ -113,6 +113,7 @@ export function ToolRunCard({ event, expanded, onToggle, renderAction }: {
               <span className="shrink-0 text-[10.5px]" style={{ color: "var(--ct-muted-fg)" }}>{`#${ordinal}`}</span>
               <span data-testid="chat-tool-run-member-summary" className={`min-w-0 flex-1 truncate${!member.description && (member.kind === "command" || member.kind === "read") ? " font-mono" : ""}`}>{summary}</span>
               <ToolOutcomeFacts event={member} />
+              <span style={{ width: 56, flex: "0 0 56px" }}>{memberStatus === "error" && <ToolHeadingTime event={member} />}</span>
               <ChevronRight aria-hidden="true" size={12} className="shrink-0" style={{ color: "var(--ct-muted-fg)" }} />
             </button>
           )}

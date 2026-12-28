@@ -9,8 +9,10 @@ pub(in crate::service::agent_runtime::login) fn pending(
     let (mut mux, tab) = MultiplexerState::new();
     let target = mux.get_tab_mut(&tab).unwrap();
     target.tab_type = TabType::Choice;
+    target.agent_type = Some("fixture".into());
     target.session_binding_nonce = Some("own-nonce".into());
     let fixture = ServiceFixture::new(mux);
+    register_cli_login_provider(&fixture);
     let (stop, stopping) = watch::channel(false);
     JOBS.lock().insert(tab.clone(), Job {
         service: controls(&fixture.service).active.clone(),
@@ -219,7 +221,17 @@ async fn cli_login_requires_own_completion_and_verified_authentication() {
     .await;
     let failure = show(&fixture.service, &tab).unwrap();
     assert_eq!(failure["state"]["auth"], "signedOut");
-    assert_eq!(failure["login"]["status"], "failed");
+    assert!(failure["login"].is_null());
+    assert_eq!(failure["failure"]["loginId"], "own-login");
+    assert_eq!(
+        failure["failure"]["error"],
+        "The provider is still signed out. Try again."
+    );
+    assert_eq!(
+        show(&fixture.service, &tab).unwrap()["failure"],
+        failure["failure"]
+    );
+    assert_eq!(JOBS.lock()[&tab].state["login"]["status"], "failed");
     assert!(failure["login"].get("url").is_none());
     assert_eq!(failure["state"]["authAuthority"]["cliAuth"], "signed_out");
     close(&tab);
@@ -274,7 +286,8 @@ async fn cli_login_canceled_attempt_cannot_become_signed_in() {
     .await;
     let shown = show(&fixture.service, &tab).unwrap();
     assert_eq!(shown["state"]["auth"], "signedOut");
-    assert_eq!(shown["login"]["status"], "canceled");
+    assert!(shown["login"].is_null());
+    assert_eq!(JOBS.lock()[&tab].state["login"]["status"], "canceled");
     close(&tab);
 }
 
@@ -290,7 +303,9 @@ async fn cli_login_verified_completion_clears_link_and_code() {
     .await;
     let ready = show(&fixture.service, &tab).unwrap();
     assert_eq!(ready["state"]["auth"], "signedIn");
-    assert_eq!(ready["login"]["status"], "completed");
+    assert!(ready["login"].is_null());
+    assert!(ready["failure"].is_null());
+    assert_eq!(JOBS.lock()[&tab].state["login"]["status"], "completed");
     assert!(ready["login"].get("url").is_none());
     assert_eq!(ready["state"]["authAuthority"]["cliAuth"], "authenticated");
     assert_eq!(
@@ -328,7 +343,10 @@ async fn cli_login_old_account_cannot_publish_or_complete_under_the_same_nonce()
         "own-login",
         "https://example.test/late".into(),
     );
-    assert!(show(&fixture.service, &tab).is_err());
+    let current = show(&fixture.service, &tab).unwrap();
+    assert!(current["login"].is_null());
+    assert!(current["startId"].is_null());
+    assert_eq!(current["loginBinding"]["account"], "account-b");
     assert!(!JOBS.lock().contains_key(&tab));
     assert!(*stopping.borrow());
     assert!(fixture
@@ -363,8 +381,15 @@ fn cli_follow_up_requires_the_current_challenge_id() {
 pub(in crate::service::agent_runtime::login) fn register_cli_login_provider(
     fixture: &ServiceFixture,
 ) {
+    register_cli_login_provider_for(fixture, "fixture");
+}
+
+pub(in crate::service::agent_runtime::login) fn register_cli_login_provider_for(
+    fixture: &ServiceFixture,
+    id: &str,
+) {
     let manifest = json!({
-        "id": "fixture",
+        "id": id,
         "version": "1.0.0",
         "displayName": "Fixture CLI",
         "cliLogin": {
@@ -382,11 +407,8 @@ pub(in crate::service::agent_runtime::login) fn register_cli_login_provider(
     let provider = codeterm_plugin::js_runtime::JsProvider::new(
         codeterm_plugin::js_runtime::PluginManifest::from_json_str(&manifest.to_string()).unwrap(),
         Arc::new(
-            codeterm_plugin::js_runtime::PluginVm::from_source(
-                "fixture",
-                "module.exports={};".into(),
-            )
-            .unwrap(),
+            codeterm_plugin::js_runtime::PluginVm::from_source(id, "module.exports={};".into())
+                .unwrap(),
         ),
     );
     fixture
@@ -472,42 +494,42 @@ async fn cli_code_submission_rejects_binding_mismatch_stale_epoch_expired_and_di
             "wrong installation",
             json!({
                 "action": "code", "code": "one-time-pkce-code", "loginId": "flow-current", "providerId": "fixture",
-                "binding": {"installationId": "inst-other", "tabId": tab, "providerId": "fixture", "sessionId": "own-session", "nonce": "own-nonce", "epoch": 7}
+                "binding": {"installationId": "inst-other", "tabId": tab, "providerId": "fixture", "sessionId": "own-session", "nonce": "own-nonce", "epoch": 0}
             }),
         ),
         (
             "missing installation",
             json!({
                 "action": "code", "code": "one-time-pkce-code", "loginId": "flow-current", "providerId": "fixture",
-                "binding": {"tabId": tab, "providerId": "fixture", "sessionId": "own-session", "nonce": "own-nonce", "epoch": 7}
+                "binding": {"tabId": tab, "providerId": "fixture", "sessionId": "own-session", "nonce": "own-nonce", "epoch": 0}
             }),
         ),
         (
             "wrong tab",
             json!({
                 "action": "code", "code": "one-time-pkce-code", "loginId": "flow-current", "providerId": "fixture",
-                "binding": {"installationId": "inst-target", "tabId": "foreign-tab", "providerId": "fixture", "sessionId": "own-session", "nonce": "own-nonce", "epoch": 7}
+                "binding": {"installationId": "inst-target", "tabId": "foreign-tab", "providerId": "fixture", "sessionId": "own-session", "nonce": "own-nonce", "epoch": 0}
             }),
         ),
         (
             "wrong provider",
             json!({
                 "action": "code", "code": "one-time-pkce-code", "loginId": "flow-current", "providerId": "fixture",
-                "binding": {"installationId": "inst-target", "tabId": tab, "providerId": "other-provider", "sessionId": "own-session", "nonce": "own-nonce", "epoch": 7}
+                "binding": {"installationId": "inst-target", "tabId": tab, "providerId": "other-provider", "sessionId": "own-session", "nonce": "own-nonce", "epoch": 0}
             }),
         ),
         (
             "wrong session",
             json!({
                 "action": "code", "code": "one-time-pkce-code", "loginId": "flow-current", "providerId": "fixture",
-                "binding": {"installationId": "inst-target", "tabId": tab, "providerId": "fixture", "sessionId": "foreign-session", "nonce": "own-nonce", "epoch": 7}
+                "binding": {"installationId": "inst-target", "tabId": tab, "providerId": "fixture", "sessionId": "foreign-session", "nonce": "own-nonce", "epoch": 0}
             }),
         ),
         (
             "wrong nonce",
             json!({
                 "action": "code", "code": "one-time-pkce-code", "loginId": "flow-current", "providerId": "fixture",
-                "binding": {"installationId": "inst-target", "tabId": tab, "providerId": "fixture", "sessionId": "own-session", "nonce": "foreign-nonce", "epoch": 7}
+                "binding": {"installationId": "inst-target", "tabId": tab, "providerId": "fixture", "sessionId": "own-session", "nonce": "foreign-nonce", "epoch": 0}
             }),
         ),
         (
@@ -521,7 +543,7 @@ async fn cli_code_submission_rejects_binding_mismatch_stale_epoch_expired_and_di
             "different login flow id (URL correlation hazard)",
             json!({
                 "action": "code", "code": "one-time-pkce-code", "loginId": "flow-other-pty-url", "providerId": "fixture",
-                "binding": {"installationId": "inst-target", "tabId": tab, "providerId": "fixture", "sessionId": "own-session", "nonce": "own-nonce", "epoch": 7}
+                "binding": {"installationId": "inst-target", "tabId": tab, "providerId": "fixture", "sessionId": "own-session", "nonce": "own-nonce", "epoch": 0}
             }),
         ),
         (
@@ -568,7 +590,7 @@ async fn cli_code_submission_writes_once_and_refuses_replay_after_uncertainty() 
     let make_req = || -> LoginRequest {
         serde_json::from_value(json!({
             "action": "code", "code": "secret-accepted-code", "loginId": "flow-current", "providerId": "fixture",
-            "binding": {"installationId": "inst-target", "tabId": tab, "providerId": "fixture", "sessionId": "own-session", "nonce": "own-nonce", "epoch": 10}
+            "binding": show(&fixture.service, &tab).unwrap()["loginBinding"]
         }))
         .unwrap()
     };
@@ -594,7 +616,7 @@ async fn cli_code_submission_writes_once_and_refuses_replay_after_uncertainty() 
     let make_req = || -> LoginRequest {
         serde_json::from_value(json!({
             "action": "code", "code": "secret-uncertain-code", "loginId": "flow-current", "providerId": "fixture",
-            "binding": {"installationId": "inst-target", "tabId": tab, "providerId": "fixture", "sessionId": "own-session", "nonce": "own-nonce", "epoch": 11}
+            "binding": show(&fixture.service, &tab).unwrap()["loginBinding"]
         }))
         .unwrap()
     };
@@ -656,7 +678,7 @@ async fn cli_code_submission_never_leaks_secret_to_logs_events_or_state() {
     // 2. Trigger accepted submission through top-level operate().
     let good_req: LoginRequest = serde_json::from_value(json!({
         "action": "code", "code": sentinel, "loginId": "flow-current", "providerId": "fixture",
-        "binding": {"installationId": "inst-target", "tabId": tab, "providerId": "fixture", "sessionId": "own-session", "nonce": "own-nonce", "epoch": 12}
+        "binding": show(&fixture.service, &tab).unwrap()["loginBinding"]
     }))
     .unwrap();
     let receiver = tokio::spawn(async move {
@@ -819,20 +841,14 @@ fn classify_auth_authority_skips_login_independently_of_sdk_and_blocks_unverifie
 #[tokio::test]
 async fn cli_code_submission_rejects_mismatched_account_binding() {
     let (fixture, tab, _codes) = pending_with_code_channel(14, now_ms().saturating_add(60_000));
+    let mut binding = show(&fixture.service, &tab).unwrap()["loginBinding"].clone();
+    binding["account"] = json!("other-account");
     let req: LoginRequest = serde_json::from_value(json!({
         "action": "code",
         "code": "opaque-code-account-check",
         "loginId": "flow-current",
         "providerId": "fixture",
-        "binding": {
-            "installationId": "inst-target",
-            "tabId": tab,
-            "providerId": "fixture",
-            "account": "other-account",
-            "sessionId": "own-session",
-            "nonce": "own-nonce",
-            "epoch": 14
-        }
+        "binding": binding
     }))
     .unwrap();
     let err = operate(&fixture.service, &tab, req).await.unwrap_err();
@@ -931,7 +947,8 @@ async fn cli_login_finish_enforces_expiry_generation_and_observed_billing_author
     .await;
     let expired = show(&fixture.service, &tab).unwrap();
     assert_eq!(expired["state"]["auth"], "signedOut");
-    assert_eq!(expired["login"]["status"], "failed");
+    assert!(expired["login"].is_null());
+    assert_eq!(JOBS.lock()[&tab].state["login"]["status"], "failed");
     assert!(expired["login"].get("url").is_none());
     assert_eq!(
         confirmed_billing_method(
@@ -971,7 +988,8 @@ async fn cli_login_finish_enforces_expiry_generation_and_observed_billing_author
     .await;
     let mismatched = show(&fixture.service, &tab).unwrap();
     assert_eq!(mismatched["state"]["auth"], "signedOut");
-    assert_eq!(mismatched["login"]["status"], "failed");
+    assert!(mismatched["login"].is_null());
+    assert_eq!(JOBS.lock()[&tab].state["login"]["status"], "failed");
     assert!(mismatched["login"].get("url").is_none());
     assert_eq!(
         confirmed_billing_method(
@@ -1018,7 +1036,8 @@ async fn cli_login_finish_enforces_expiry_generation_and_observed_billing_author
     .await;
     let superseded = show(&fixture.service, &tab).unwrap();
     assert_eq!(superseded["state"]["auth"], "signedOut");
-    assert_eq!(superseded["login"]["status"], "failed");
+    assert!(superseded["login"].is_null());
+    assert_eq!(JOBS.lock()[&tab].state["login"]["status"], "failed");
     assert_eq!(
         confirmed_billing_method(
             &fixture.service,
@@ -1052,8 +1071,12 @@ async fn cli_login_finish_enforces_expiry_generation_and_observed_billing_author
     .await;
     let completed = show(&fixture.service, &tab).unwrap();
     assert_eq!(completed["state"]["auth"], "signedIn");
-    assert_eq!(completed["login"]["status"], "completed");
-    assert_eq!(completed["login"]["confirmedBillingMethod"], "subscription");
+    assert!(completed["login"].is_null());
+    assert_eq!(JOBS.lock()[&tab].state["login"]["status"], "completed");
+    assert_eq!(
+        JOBS.lock()[&tab].state["login"]["confirmedBillingMethod"],
+        "subscription"
+    );
     assert!(completed["login"].get("url").is_none());
     assert_eq!(
         completed["state"]["authAuthority"]["confirmedBillingMethod"],

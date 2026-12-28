@@ -74,7 +74,7 @@ fn signed_out_launch_attaches_cancel_retires_and_login_resumes_current_epoch() {
 }
 
 fn exercise_login(method: RuntimeLoginMethod, fresh: bool, outcome: Option<&str>) {
-    let (fixture, id, peer, _cleanup) = runtime_fixture_with(SOURCE);
+    let (fixture, id, peer, _cleanup) = test_support::runtime_fixture_for_login(SOURCE, false);
     let remote = outcome.map(|outcome| remote_environments::register(&fixture, outcome));
     let mut session = for_tab(&id).unwrap();
     session.state.lock().phase = RuntimePhase::Loading;
@@ -216,10 +216,12 @@ fn exercise_login(method: RuntimeLoginMethod, fresh: bool, outcome: Option<&str>
                 RuntimeLoginStatus::Canceled
             );
             let retired = session.clone();
-            assert!(matches!(
-                ensure(&fixture.service, &id).await,
-                Err(RuntimeFailure::SignInRequired)
-            ));
+            let resumed = ensure(&fixture.service, &id).await;
+            assert!(
+                matches!(resumed, Err(RuntimeFailure::SignInRequired)),
+                "the canceled sign-in must retain authority for the next launch: {:?}",
+                resumed.err()
+            );
             session = for_tab(&id).unwrap();
             assert!(!Arc::ptr_eq(&retired, &session));
             assert!(session.context.lock().epoch > epoch);
@@ -303,11 +305,16 @@ fn exercise_login(method: RuntimeLoginMethod, fresh: bool, outcome: Option<&str>
 #[test]
 fn cold_and_slept_envelopes_hold_without_access_then_write_once_when_credentials_appear() {
     for asleep in [false, true] {
-        exercise_cold_envelope(asleep);
+        exercise_cold_envelope(asleep, false);
     }
 }
 
-fn exercise_cold_envelope(asleep: bool) {
+#[test]
+fn completed_cli_history_cannot_block_a_woken_siblings_first_signin_or_replay_its_held_message() {
+    exercise_cold_envelope(true, true);
+}
+
+fn exercise_cold_envelope(asleep: bool, cli_history: bool) {
     use crate::multiplexer::{state::MultiplexerState, types::TabBacking};
     use crate::service::{
         message_gateway::DeliveryClass,
@@ -336,7 +343,7 @@ module.exports = {
       return {
         kind: 'complete',
         result: { kind: 'initialized' },
-        events: [{ kind: 'auth', state: reply.value.auth }],
+        events: [{ kind: 'auth', state: reply.value.auth, ...(reply.value.authDetail ? {detail:JSON.stringify(reply.value.authDetail)} : {}) }],
       };
     }
     if (op.kind === 'control') {
@@ -413,6 +420,10 @@ module.exports = {
             "id": PROVIDER,
             "version": "1.0.0",
             "displayName": "Stale Auth Fixture",
+            "cliLogin": cli_history.then(|| json!({
+                "methods":[{"id":"api","label":"Account","args":["auth","login"]}],
+                "urlPattern":"(https://example\\.test/[^\\s]+)\\s", "timeoutMs":60000,"codeInput":true
+            })),
             "accounts": {
                 "homeEnvironment": "FIXTURE_STALE_AUTH_HOME",
                 "defaultHome": home.path().to_string_lossy(),
@@ -479,7 +490,10 @@ module.exports = {
                     ));
                     json!({ "turnId": "accepted-turn" })
                 } else {
-                    json!({ "auth": if cached_signed_in { "signedIn" } else { "signedOut" } })
+                    json!({ "auth": if cached_signed_in { "signedIn" } else { "signedOut" },
+                        "authDetail": cli_history.then(|| json!({"kind":"auth_authority","version":1,
+                            "cliAuth":if cached_signed_in {"authenticated"} else {"signed_out"},
+                            "sdkAuth":if cached_signed_in {"authorized"} else {"missing"},"billingMode":"api"})) })
                 };
                 let response = json!({ "id": request["id"], "result": result });
                 if peer
@@ -495,6 +509,9 @@ module.exports = {
         process
     });
     let _stop = Stop(tab_id.clone());
+    let history =
+        cli_history.then(|| login::test_support::completed_history(&fixture.service, PROVIDER));
+    let cli = cli_history.then(|| login::test_support::controlled_cli(&fixture.service));
 
     fixture
         .service
@@ -555,54 +572,92 @@ module.exports = {
     );
     assert_eq!(spawns.load(Ordering::SeqCst), 1);
 
-    crate::async_runtime::block_on(login::operate(
-        &fixture.service,
-        &tab_id,
-        login::LoginRequest {
-            start_id: None,
-            replaces_start_id: None,
-            owner_confirmed: false,
-            binding: None,
-            login_id: None,
-            method_id: None,
-            provider_id: None,
-            account: None,
-            code: None,
-            action: None,
-            method: Some(RuntimeLoginMethod::Device),
-            api_key: None,
-        },
-    ))
-    .unwrap();
-    std::fs::write(home.path().join("auth.json"), b"opaque-credential").unwrap();
+    if let Some((started, release)) = cli.as_ref() {
+        let shown = login::show(&fixture.service, &tab_id).unwrap();
+        assert!(shown["login"].is_null());
+        assert!(shown["startId"].is_null());
+        assert_eq!(shown["loginBinding"]["epoch"], initial_epoch);
+        let mut stale = shown["loginBinding"].clone();
+        stale["epoch"] = json!(3);
+        let signed_in = crate::async_runtime::block_on(login::operate(
+            &fixture.service,
+            &tab_id,
+            serde_json::from_value(json!({"method":"browser","ownerConfirmed":true,
+                "startId":uuid::Uuid::new_v4().to_string(),"binding":stale}))
+            .unwrap(),
+        ))
+        .unwrap();
+        let (target, id) = started
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .unwrap();
+        assert_eq!(target, tab_id);
+        assert_eq!(signed_in["loginBinding"]["epoch"], initial_epoch);
+        std::fs::write(home.path().join("auth.json"), b"opaque-credential").unwrap();
+        fixture
+            .service
+            .pending_delivery_payloads
+            .user_sends
+            .tab(&tab_id)
+            .running
+            .store(false, Ordering::Release);
+        login::test_support::complete(&fixture.service, &tab_id, &id);
+        release.send(()).unwrap();
+        fixture
+            .service
+            .ready_user_send_tasks
+            .wait(&tab_id, std::time::Duration::from_secs(10));
+        crate::service::parked_user_delivery::test_support::await_owner_idle(&fixture, &tab_id);
+        assert_eq!(writes.lock().len(), 1);
+    } else {
+        crate::async_runtime::block_on(login::operate(
+            &fixture.service,
+            &tab_id,
+            login::LoginRequest {
+                start_id: None,
+                replaces_start_id: None,
+                owner_confirmed: false,
+                binding: None,
+                login_id: None,
+                method_id: None,
+                provider_id: None,
+                account: None,
+                code: None,
+                action: None,
+                method: Some(RuntimeLoginMethod::Device),
+                api_key: None,
+            },
+        ))
+        .unwrap();
+        std::fs::write(home.path().join("auth.json"), b"opaque-credential").unwrap();
 
-    assert!(matches!(
-        crate::async_runtime::block_on(ensure(&fixture.service, &tab_id)),
-        Err(RuntimeFailure::SignInRequired)
-    ));
-    assert_eq!(spawns.load(Ordering::SeqCst), 1);
+        assert!(matches!(
+            crate::async_runtime::block_on(ensure(&fixture.service, &tab_id)),
+            Err(RuntimeFailure::SignInRequired)
+        ));
+        assert_eq!(spawns.load(Ordering::SeqCst), 1);
 
-    crate::async_runtime::block_on(login::operate(
-        &fixture.service,
-        &tab_id,
-        login::LoginRequest {
-            start_id: None,
-            replaces_start_id: None,
-            owner_confirmed: false,
-            binding: None,
-            login_id: None,
-            method_id: None,
-            provider_id: None,
-            account: None,
-            code: None,
-            action: Some("cancel".into()),
-            method: None,
-            api_key: None,
-        },
-    ))
-    .unwrap();
+        crate::async_runtime::block_on(login::operate(
+            &fixture.service,
+            &tab_id,
+            login::LoginRequest {
+                start_id: None,
+                replaces_start_id: None,
+                owner_confirmed: false,
+                binding: None,
+                login_id: None,
+                method_id: None,
+                provider_id: None,
+                account: None,
+                code: None,
+                action: Some("cancel".into()),
+                method: None,
+                api_key: None,
+            },
+        ))
+        .unwrap();
 
-    fixture.service.drain_user_owner(&tab_id).unwrap();
+        fixture.service.drain_user_owner(&tab_id).unwrap();
+    }
     assert_eq!(
         fixture
             .service
@@ -630,14 +685,44 @@ module.exports = {
         .is_empty());
     assert_eq!(spawns.load(Ordering::SeqCst), 2);
     let resumed = for_tab(&tab_id).unwrap();
-    assert!(!Arc::ptr_eq(&session, &resumed));
-    assert!(session.gate.is_closed());
+    assert_eq!(Arc::ptr_eq(&session, &resumed), cli_history);
+    assert_eq!(session.gate.is_closed(), !cli_history);
     assert!(resumed.context.lock().epoch > initial_epoch);
     assert_eq!(
         resumed.context.lock().thread_id.as_deref(),
         Some("opaque-thread")
     );
     assert_eq!(resumed.state.lock().snapshot().state, "loaded");
+    drop(observed);
+    if let (Some(history), Some((started, release))) = (history, cli) {
+        let old = login::show(&fixture.service, &history).unwrap();
+        assert!(old["login"].is_null());
+        let mut binding = old["loginBinding"].clone();
+        binding["epoch"] = json!(3);
+        crate::async_runtime::block_on(login::operate(
+            &fixture.service,
+            &history,
+            serde_json::from_value(json!({"method":"browser","ownerConfirmed":true,
+                "startId":uuid::Uuid::new_v4().to_string(),"binding":binding}))
+            .unwrap(),
+        ))
+        .unwrap();
+        let (target, id) = started
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .unwrap();
+        assert_eq!(target, history);
+        let pending = login::show(&fixture.service, &history).unwrap();
+        assert_eq!(pending["loginBinding"]["epoch"], 0);
+        assert_ne!(id, "own-login");
+        release.send(()).unwrap();
+        fixture
+            .service
+            .ready_user_send_tasks
+            .wait(&history, std::time::Duration::from_secs(10));
+        login::test_support::close_history(&history);
+        login::test_support::close_history(&tab_id);
+        assert_eq!(writes.lock().len(), 1);
+    }
 }
 
 #[test]

@@ -18,8 +18,8 @@ pub const SESSION_CHANGED: &str = "Preview session changed";
 pub(crate) fn agent_pad_root(svc: &super::ServiceContext, tab_id: &str) -> Option<PathBuf> {
     svc.mux.read().get_tab(tab_id)?;
     let pad = super::agent_pad::AgentPad::open(&svc.agent_pad_data_dir, tab_id).ok()?;
-    let root = html_preview::resolve_local_path(pad.path()).ok()?;
-    let pads = html_preview::resolve_local_path(pad.path().parent()?).ok()?;
+    let root = html_preview::resolve_local_root(pad.path()).ok()?;
+    let pads = html_preview::resolve_local_root(pad.path().parent()?).ok()?;
     (root.parent() == Some(pads.as_path()) && root.file_name()?.to_str()? == tab_id).then_some(root)
 }
 

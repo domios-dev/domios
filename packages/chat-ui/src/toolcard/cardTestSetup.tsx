@@ -16,11 +16,11 @@ export function event(overrides: Partial<ToolEvent> = {}): ToolEvent {
   return { id: "id", phase: "call", status: "pending", kind: "generic", summary: "tool activity", message: { id: "id", type: "tool_call", content: "" }, ...overrides };
 }
 
-export async function render(node: React.ReactElement) {
+export async function render(node: React.ReactElement, actualMenus = false) {
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
-  await act(async () => root.render(<ChatBlockHostProvider value={{ renderMenu: ({ marker, items }) => <><MessageMarkerReason marker={marker} />{items.map(item => <button key={item.label} onClick={item.onSelect}>{item.label}</button>)}</> }}>{node}</ChatBlockHostProvider>));
+  await act(async () => root.render(<ChatBlockHostProvider value={actualMenus ? {} : { renderMenu: ({ marker, items }) => <><MessageMarkerReason marker={marker} />{items.map(item => <button key={item.label} onClick={item.onSelect}>{item.label}</button>)}</> }}>{node}</ChatBlockHostProvider>));
   return host;
 }
 

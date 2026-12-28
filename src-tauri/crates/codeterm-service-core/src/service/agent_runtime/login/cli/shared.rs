@@ -1,5 +1,10 @@
 use super::*;
 
+pub(super) fn open(job: &Job) -> bool {
+    job.state["login"]["status"] == "pending"
+        && job.expires_at_ms.is_none_or(|expiry| expiry > now_ms())
+}
+
 fn same_account(job: &Job, tab: &crate::multiplexer::types::Tab) -> bool {
     tab.agent_type.as_deref() == Some(job.provider.as_str())
         && tab
@@ -57,6 +62,7 @@ fn owner_in(
     jobs.iter()
         .filter(|(id, job)| {
             Arc::ptr_eq(&job.service, &controls(svc).active)
+                && open(job)
                 && (same_account(job, target)
                     || (*id == tab && same_owner_account(job, target) && matches_tab(job, target)))
                 && requested.is_none_or(|provider| provider == job.provider)
@@ -66,21 +72,12 @@ fn owner_in(
         .map(|(id, _)| id.clone())
 }
 
-fn view_binding(
+pub(super) fn view_binding(
     svc: &ServiceContext,
     tab: &str,
     job: &Job,
 ) -> Result<super::super::LoginBinding, String> {
-    let (account, nonce, session) = tab_identity(svc, tab)?;
-    let mut binding = build_login_binding(
-        svc,
-        tab,
-        &job.provider,
-        Some(&account),
-        session.as_deref(),
-        nonce.as_deref().unwrap_or_default(),
-        job.epoch,
-    );
+    let mut binding = super::super::view::binding(svc, tab, &job.provider, &job.account)?;
     binding.installation_id = binding
         .installation_id
         .or_else(|| job.installation_id.clone());
@@ -88,6 +85,7 @@ fn view_binding(
 }
 
 pub(in crate::service::agent_runtime::login) fn tab_closed(svc: &ServiceContext, closed: &str) {
+    super::super::failure::forget(svc, closed);
     identity::forget(closed);
     let mut jobs = JOBS.lock();
     let Some(mut job) = jobs.remove(closed) else {
@@ -145,9 +143,17 @@ pub(in crate::service::agent_runtime::login) fn tab_closed(svc: &ServiceContext,
             }),
         );
     }
+    let attempt = (
+        job.provider.clone(),
+        job.account.clone(),
+        job.state["startId"].as_str().map(str::to_owned),
+    );
     jobs.insert(tab.clone(), job);
     drop(runs);
     drop(jobs);
+    if let Some(start) = attempt.2 {
+        let _ = super::super::failure::begin(svc, &tab, &attempt.0, &attempt.1, &start);
+    }
     publish(svc, &tab);
 }
 
@@ -226,16 +232,8 @@ pub(super) fn show(svc: &ServiceContext, tab: &str) -> Result<Value, String> {
             "codeSubmission":state["codeSubmission"],"startId":state["startId"],"state":state}),
         );
     }
-    let revision = identity::empty(svc, tab);
     drop(jobs);
-    let mut result = show_local(svc, tab)?;
-    if result["state"]["loginIdentity"].is_object() {
-        return Ok(result);
-    }
-    let binding = result["loginBinding"].clone();
-    identity::stamp(&mut result["state"], binding, revision);
-    result["loginIdentity"] = result["state"]["loginIdentity"].clone();
-    Ok(result)
+    show_local(svc, tab)
 }
 
 pub(in crate::service::agent_runtime::login) fn overlay(
@@ -246,6 +244,33 @@ pub(in crate::service::agent_runtime::login) fn overlay(
     cleanup(svc);
     let jobs = JOBS.lock();
     let Some(owner) = owner_in(&jobs, svc, tab, None) else {
+        let scope = svc.mux.read().get_tab(tab).and_then(|target| {
+            Some((
+                target.agent_type.clone()?,
+                target
+                    .restorable_launch
+                    .account_id
+                    .clone()
+                    .unwrap_or_else(|| "default".into()),
+            ))
+        });
+        let Some((provider, account)) = scope else {
+            return;
+        };
+        let Ok(binding) = super::super::view::binding(svc, tab, &provider, &account) else {
+            return;
+        };
+        let mut empty = json!({"login":null,"codeSubmission":null,"startId":null});
+        super::super::failure::project(svc, tab, "none", &binding, &mut empty);
+        for field in [
+            "login",
+            "codeSubmission",
+            "startId",
+            "loginBinding",
+            "loginIdentity",
+        ] {
+            state[field] = empty[field].clone();
+        }
         return;
     };
     let Some(job) = jobs.get(&owner) else {
@@ -364,6 +389,9 @@ pub(super) async fn operate(
     };
     let action = request.action.clone();
     let action = action.as_deref();
+    if action == Some("code") && request.binding.is_none() {
+        return Err("Sign-in code submission requires an active login binding".into());
+    }
     let starting = matches!(
         action,
         None | Some("start" | "replace" | "recover_send_login")
@@ -428,7 +456,7 @@ pub(super) async fn operate(
         }
         return operate_local(svc, tab, request, expected_scope, expected_gate).await;
     }
-    if owner != tab && matches!(action, Some("code" | "cancel" | "notify" | "logout")) {
+    if matches!(action, Some("code" | "cancel" | "notify" | "logout")) {
         request.binding = Some(binding);
         let result = operate_local(svc, &owner, request, None, expected_gate).await?;
         if action == Some("notify") {
@@ -500,9 +528,17 @@ pub(super) async fn retire_account(
 
 fn completed_current(svc: &ServiceContext, tab: &str, job_id: u64) -> bool {
     let jobs = JOBS.lock();
-    owner_in(&jobs, svc, tab, None)
-        .and_then(|owner| jobs.get(&owner))
-        .is_some_and(|job| job.job_id == job_id && job.state["login"]["status"] == "completed")
+    jobs.get(tab).is_some_and(|job| {
+        job.job_id == job_id
+            && job.state["login"]["status"] == "completed"
+            && Arc::ptr_eq(&job.service, &controls(svc).active)
+            && !jobs.values().any(|other| {
+                other.provider == job.provider
+                    && other.account == job.account
+                    && Arc::ptr_eq(&other.service, &job.service)
+                    && other.job_id > job_id
+            })
+    })
 }
 
 pub(super) fn resume_waiting(svc: &ServiceContext, id: &str) {

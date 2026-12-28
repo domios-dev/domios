@@ -191,6 +191,50 @@ fn shared_account_claim_replacement_does_not_wait_for_the_old_attempt_or_release
     ));
 }
 
+#[tokio::test]
+async fn retirement_never_rearms_a_changed_account_or_binding() {
+    use super::super::super::{model::RuntimeFailure, process::test_ports};
+    for changed_account in [false, true] {
+        let (fixture, tab, _peer, _cleanup) = engine::test_support::runtime_fixture();
+        let session = engine::for_tab(&tab).unwrap();
+        pending(&session, "owned-attempt");
+        let (process, _wire, mut stopping, ended) = test_ports::controlled();
+        let process = Arc::new(process);
+        *session.process.lock() = Some(process.clone());
+        let retirement = retire(&fixture.service, &session);
+        tokio::pin!(retirement);
+        tokio::select! {
+            result = &mut retirement => panic!("retirement must wait for process exit: {result:?}"),
+            result = stopping.changed() => result.unwrap(),
+        }
+        {
+            let mut mux = fixture.service.mux.write();
+            let target = mux.get_tab_mut(&tab).unwrap();
+            if changed_account {
+                target.restorable_launch.account_id = Some("other-account".into());
+            } else {
+                target.session_binding_nonce = Some("other-launch".into());
+            }
+        }
+        let reason = RuntimeFailure::ProcessExited {
+            code: Some(0),
+            signal: None,
+            stderr: String::new(),
+            requested: true,
+        };
+        process.client.close(reason.clone());
+        ended.send_replace(Some(reason));
+        assert!(retirement.await.unwrap_err().contains("binding changed"));
+        let target = fixture.service.mux.read().get_tab(&tab).unwrap().clone();
+        assert!(!super::super::super::authority::verifies(
+            &fixture.service,
+            &tab,
+            &session.provider,
+            target.session_binding_nonce.as_deref().unwrap()
+        ));
+    }
+}
+
 #[test]
 fn publishing_a_login_view_drops_its_login_guard_before_retirement_takes_auth() {
     let (fixture, tab, _peer, _cleanup) = engine::test_support::runtime_fixture();
@@ -219,7 +263,7 @@ fn publishing_a_login_view_drops_its_login_guard_before_retirement_takes_auth() 
         });
         let result = retirement.recv_timeout(Duration::from_secs(2));
         release.send(()).unwrap();
-        assert_eq!(result.unwrap().unwrap(), tab);
+        assert_eq!(result.unwrap().unwrap().id, tab);
         publishing.join().unwrap();
     });
     assert!(session.gate.is_closed());
@@ -227,4 +271,164 @@ fn publishing_a_login_view_drops_its_login_guard_before_retirement_takes_auth() 
         session.login.lock().login.as_ref().unwrap().status,
         RuntimeLoginStatus::Canceled
     );
+}
+
+#[tokio::test]
+async fn a_login_exit_after_the_stop_deadline_keeps_its_proof_and_the_next_signin_starts() {
+    use super::super::super::{model::RuntimeFailure, process::test_ports};
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    const SOURCE: &str = r#"module.exports = {
+      runtimePlan(ctx,op) {const method={initialize:'fixture/initialize',control:'fixture/control',openThread:'fixture/open',resumeThread:'fixture/resume',readHistory:'fixture/history'}[op.kind]; return {action:{kind:'request',call:{method,params:op}},state:null};},
+      runtimeResponse(ctx,op) {
+        if(op.kind==='initialize') return {kind:'complete',result:{kind:'initialized'},events:[{kind:'auth',state:'signedOut'}]};
+        if(op.kind==='control') return {kind:'complete',result:{kind:'done'},events:[{kind:'authLogin',login:{status:'pending',method:'device',loginId:'new-provider-attempt'}}]};
+        return {kind:'complete',result:{kind:'historyPage',threadId:op.threadId,items:[],openItems:[],order:op.order}};
+      }, runtimeReduce(){return {state:null,events:[]};}
+    };"#;
+    let (fixture, tab, _peer, _cleanup) =
+        engine::test_support::runtime_fixture_for_login(SOURCE, false);
+    let session = engine::for_tab(&tab).unwrap();
+    pending(&session, "old-provider-attempt");
+    fixture
+        .service
+        .ext_or_init(|| engine::LoginStopDeadline(Mutex::new(Some(Duration::ZERO))));
+    let (process, _wire, mut stopping, ended) = test_ports::controlled();
+    let process = Arc::new(process);
+    *session.process.lock() = Some(process.clone());
+    let owner = fixture.service.clone();
+    let old = session.clone();
+    let closing = tokio::spawn(async move { retire(&owner, &old).await });
+    stopping.changed().await.unwrap();
+    tokio::time::pause();
+    tokio::time::advance(super::super::super::process::STOP_TIMEOUT + Duration::from_secs(1)).await;
+    assert!(closing
+        .await
+        .unwrap()
+        .unwrap_err()
+        .contains("still closing"));
+    tokio::time::resume();
+    let mut completed = accounts(&fixture.service)
+        .retirements
+        .lock()
+        .get(&(Arc::as_ptr(&session) as usize))
+        .unwrap()
+        .clone();
+    assert!(completed.borrow().is_none());
+    let reason = RuntimeFailure::ProcessExited {
+        code: Some(0),
+        signal: None,
+        stderr: String::new(),
+        requested: true,
+    };
+    process.client.close(reason.clone());
+    ended.send_replace(Some(reason));
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while completed.borrow_and_update().is_none() {
+            completed.changed().await.unwrap();
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(completed.borrow().as_ref().unwrap(), &Ok(()));
+    assert!(engine::for_tab(&tab).is_none());
+    assert!(super::super::super::authority::verifies(
+        &fixture.service,
+        &tab,
+        &session.provider,
+        &session.context.lock().binding_nonce
+    ));
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let observed = calls.clone();
+    let _ports = test_ports::register(&tab, move || {
+        let (process, peer) = test_ports::connected();
+        let observed = observed.clone();
+        crate::async_runtime::spawn(async move {
+            let mut peer = BufReader::new(peer);
+            loop {
+                let mut line = String::new();
+                if peer.read_line(&mut line).await.unwrap_or_default() == 0 {
+                    break;
+                }
+                let request: Value = serde_json::from_str(&line).unwrap();
+                if request["params"]["action"] == "login" {
+                    observed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                }
+                let reply = json!({"id":request["id"],"result":{}});
+                if peer
+                    .get_mut()
+                    .write_all(format!("{reply}\n").as_bytes())
+                    .await
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
+        process
+    });
+    let empty = super::super::show(&fixture.service, &tab).unwrap();
+    let next = super::super::operate(
+        &fixture.service,
+        &tab,
+        serde_json::from_value(json!({"method":"device","binding":empty["loginBinding"]})).unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(next["login"]["loginId"], "new-provider-attempt");
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    super::super::operate(
+        &fixture.service,
+        &tab,
+        serde_json::from_value(json!({"action":"cancel",
+        "startId":next["startId"],"loginId":next["login"]["loginId"]}))
+        .unwrap(),
+    )
+    .await
+    .unwrap();
+}
+
+#[test]
+fn a_native_process_exit_clears_the_challenge_but_keeps_its_owner_only_failure() {
+    let (fixture, tab, _peer, _cleanup) = engine::test_support::runtime_fixture();
+    let session = engine::for_tab(&tab).unwrap();
+    pending(&session, "owned-provider-attempt");
+    let other = sibling(&fixture.service, &tab);
+    observe(&fixture.service, &session);
+    let (process, _wire, _stopping, ended) = super::super::super::process::test_ports::controlled();
+    *session.process.lock() = Some(Arc::new(process));
+    ended.send_replace(Some(
+        super::super::super::model::RuntimeFailure::ProcessExited {
+            code: Some(1),
+            signal: None,
+            stderr: String::new(),
+            requested: false,
+        },
+    ));
+    super::super::record_login_exit(&fixture.service, &session);
+    super::super::forget(&session);
+    session.login.lock().login = None;
+    engine::publish(&fixture.service, &tab, &session);
+    let owner = show(&fixture.service, &tab).unwrap();
+    assert!(owner["login"].is_null());
+    assert_eq!(owner["failure"]["loginId"], "owned-provider-attempt");
+    assert_eq!(
+        owner["failure"]["error"],
+        "The sign-in ended before it finished. Start again."
+    );
+    assert_eq!(
+        show(&fixture.service, &tab).unwrap()["failure"],
+        owner["failure"]
+    );
+    assert!(show(&fixture.service, &other).unwrap()["failure"].is_null());
+    let public = fixture
+        .service
+        .mux
+        .read()
+        .get_tab(&tab)
+        .unwrap()
+        .agent_runtime_state
+        .clone()
+        .unwrap();
+    assert!(public.get("failure").is_none());
+    assert!(!public.to_string().contains("sign-in ended"));
 }

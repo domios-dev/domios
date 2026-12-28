@@ -149,6 +149,29 @@ fn end(svc: &ServiceContext, scope: &Scope, id: &str) -> Result<bool, String> {
 pub(super) fn current_id() -> Option<String> {
     CURRENT.try_with(|token| token.id.clone()).ok()
 }
+
+pub(super) fn bind_new_start(
+    request: &mut LoginRequest,
+    expected: &LoginBinding,
+    pending: bool,
+) -> Result<(), String> {
+    if pending
+        || !matches!(
+            request.action.as_deref(),
+            None | Some("start" | "replace" | "recover_send_login" | "api_key" | "terminal")
+        )
+    {
+        return Ok(());
+    }
+    if let Some(binding) = request.binding.as_ref() {
+        let mut viewer = expected.clone();
+        viewer.epoch = binding.epoch;
+        validate_binding_fields(&viewer, binding, false)?;
+        request.binding = Some(expected.clone());
+    }
+    request.login_id = None;
+    Ok(())
+}
 pub(super) fn validate() -> Result<(), String> {
     if CURRENT
         .try_with(|token| token.ended.load(Ordering::Acquire))
@@ -283,8 +306,12 @@ pub(super) async fn operate(
             if !end(svc, &scope, id)? {
                 return Err(json!({"outcome":"refused","endedStartId":id,"error":{"code":"login_start_unknown","message":"This sign-in has not started. Start again."}}).to_string());
             }
-            cancel_owned(svc, tab, id, request.login_id.as_deref()).await?;
+            super::failure::cancel(svc, &scope.provider, &scope.account, Some(id));
+            Box::pin(cancel_owned(svc, tab, id, request.login_id.as_deref())).await?;
             let mut reply = super::show(svc, tab).unwrap_or_else(|_| json!({"login":null}));
+            if reply["state"].is_object() {
+                super::publication::publish(svc, tab, &reply["state"]);
+            }
             reply["endedStartId"] = json!(id);
             return Ok(reply);
         }
@@ -294,7 +321,7 @@ pub(super) async fn operate(
         None | Some("start" | "replace" | "recover_send_login" | "api_key" | "terminal")
     );
     if !starting {
-        return super::operate_scoped_inner(svc, tab, request, expected).await;
+        return Box::pin(super::operate_scoped_inner(svc, tab, request, expected)).await;
     }
     let scope = scope(svc, tab, request.provider_id.as_deref())?;
     let id = request
@@ -316,22 +343,39 @@ pub(super) async fn operate(
         }
     }
     let token = begin(svc, &scope, &id)?;
+    super::failure::begin(svc, tab, &scope.provider, &scope.account, &id)?;
     if let Some(previous) = &previous {
         end(svc, &scope, previous)?;
-        cancel_owned(svc, tab, previous, request.login_id.as_deref()).await?;
+        Box::pin(cancel_owned(
+            svc,
+            tab,
+            previous,
+            request.login_id.as_deref(),
+        ))
+        .await?;
     }
     if replacing {
         for previous in end_older(svc, &token)? {
-            cancel_owned(svc, tab, &previous, None).await?;
+            Box::pin(cancel_owned(svc, tab, &previous, None)).await?;
         }
     }
-    run(token, async {
+    let result = run(token, async {
         #[cfg(any(test, feature = "test-support"))]
         engine::expected_launch_commit(svc, "login_start_registered");
         validate()?;
-        super::operate_scoped_inner(svc, tab, request, expected).await
+        Box::pin(super::operate_scoped_inner(svc, tab, request, expected)).await
     })
-    .await
+    .await;
+    if let Err(reason) = &result {
+        super::failure::refused(svc, tab, &id, reason);
+    }
+    if result
+        .as_ref()
+        .is_ok_and(|value| value["state"]["auth"] == "signedIn")
+    {
+        super::failure::success(svc, &scope.provider, &scope.account, Some(&id));
+    }
+    result
 }
 
 #[cfg(test)]

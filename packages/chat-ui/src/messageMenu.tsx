@@ -16,14 +16,15 @@ export function messageMenuGroup(item: ChatCardMenuItem): Group {
 
 /**
  * Merges a card's items into its message's items. Reply stays first; the card's version wins where both offer
- * the same kind (its output is the card's Copy). Items without a kind are the card's own (Copy command,
+ * the same kind, except Copy keeps the complete message. Items without a kind are the card's own (Copy command,
  * View changes…) and sit with the copy actions.
  */
 export function mergeMessageMenu(message: readonly ChatCardMenuItem[], card: readonly ChatCardMenuItem[]): ChatCardMenuItem[] {
-  const cardKinds = new Set(card.map((item) => item.kind).filter(Boolean));
+  const cardItems = message.some(item => item.kind === "copy") ? card.filter(item => item.kind !== "copy") : card;
+  const cardKinds = new Set(cardItems.map((item) => item.kind).filter(Boolean));
   const rank = (item: ChatCardMenuItem) => GROUPS.indexOf(messageMenuGroup(item)) * 100 + (item.kind ? ORDER.indexOf(item.kind) : ORDER.indexOf("copy") + 0.5);
   const merged = [
-    ...card.map((item) => item.kind === "copy" ? { ...item, label: t("Copy") } : item),
+    ...cardItems.map((item) => item.kind === "copy" ? { ...item, label: t("Copy") } : item),
     ...message.filter((item) => !item.kind || !cardKinds.has(item.kind)),
   ];
   return merged.map((item, index) => ({ item, index })).sort((a, b) => rank(a.item) - rank(b.item) || a.index - b.index).map(({ item }) => item);

@@ -233,8 +233,28 @@ pub(super) async fn stop_owned_login(
     tab: &str,
     session: Arc<Session>,
 ) -> Result<(), String> {
-    stop_session(svc, tab, session).await
+    let process = session.process.lock().clone();
+    #[cfg(test)]
+    let deadline = svc
+        .try_ext::<LoginStopDeadline>()
+        .and_then(|bound| bound.0.lock().take())
+        .map(|bound| tokio::time::Instant::now() + bound);
+    #[cfg(not(test))]
+    let deadline = None;
+    let result = retirement::stop_login_by(svc, tab, session.clone(), deadline).await;
+    if result.is_err() {
+        if let Some(process) = process {
+            return retirement::finish_login_retirement(svc, tab, session, process).await;
+        }
+        if for_tab(tab).is_none() {
+            return Ok(());
+        }
+    }
+    result
 }
+
+#[cfg(test)]
+pub(super) struct LoginStopDeadline(pub Mutex<Option<std::time::Duration>>);
 
 fn cancel_stop_retry(svc: &ServiceContext, tab: &str) {
     if let Err(error) = super::capacity_retry::cancel(svc, tab) {
@@ -242,6 +262,7 @@ fn cancel_stop_retry(svc: &ServiceContext, tab: &str) {
     }
 }
 
+pub(in crate::service::agent_runtime) use accounts::account_authority_matches;
 pub(in crate::service::agent_runtime) use accounts::{ensure_addressed, ensure_for_stop};
 
 pub async fn ensure(svc: &ServiceContext, tab: &str) -> Result<Arc<Session>, RuntimeFailure> {

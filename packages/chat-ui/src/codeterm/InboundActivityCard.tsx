@@ -12,6 +12,7 @@ import { communicationAttachmentCounts } from "./communicationAttachments";
 import { DsRenderContext } from "../blocks/DsRenderContext";
 import { useDsSegments } from "../blocks/useDsSegments";
 import { useCommunicationNeedsAnswer } from "./useCommunicationNeedsAnswer";
+import { ChoiceBindingContext } from "../blocks/choiceBinding";
 import type { ToolKindVisual } from "../toolcard/toolKindVisual";
 import { MessageMarkerErrorContext, type MessageMarkerState } from "../MessageMarker";
 
@@ -79,12 +80,12 @@ export function InboundActivityCard({ message, peerName, kind, previewText, outg
   const attachments = useMemo(() => communicationAttachmentCounts(message), [message.content, message.attachments, message.segments]);
   const scope = useContext(DsRenderContext);
   const segments = useDsSegments(text, { id: `communication:${message.id}`, trusted: scope.trusted }, scope.streaming, scope.cancelled);
-  const { needsAnswer: contentNeedsAnswer, error: answerError, reason, marker: answerMarker } = useCommunicationNeedsAnswer(message, segments);
+  const { needsAnswer: contentNeedsAnswer, error: answerError, reason, marker: answerMarker, choiceBinding } = useCommunicationNeedsAnswer(message, segments);
   const [localError, setLocalError] = useState<string | null>(null);
   const choiceError = localError || answerError;
   const awaitingAnswer = attention || contentNeedsAnswer;
   const detail = statusDetail?.split(/\r?\n/)[0].slice(0, 160);
-  const needsStatus = status !== "success" || awaitingAnswer || Boolean(primaryContent);
+  const needsStatus = status !== "success" || awaitingAnswer || Boolean(primaryContent) || Boolean(statusSlot);
   const marker: MessageMarkerState | undefined = needsStatus || choiceError || statusSlot || reason ? {
     state: status === "error" || choiceError ? "failed" : answerMarker?.state ?? (status === "unresolved" || status === "interrupted" ? "uncertain" : needsStatus ? "waiting" : undefined),
     label: [statusLabel ?? (contentNeedsAnswer ? t("Needs your answer") : status === "error" ? t("Not sent") : reason ?? t("Waiting")), choiceError].filter(Boolean).join(" · "),
@@ -92,7 +93,7 @@ export function InboundActivityCard({ message, peerName, kind, previewText, outg
   } : undefined;
   const at = timestampMs(message.timestamp);
   const timestamp = at == null ? null : new Date(at);
-  return <ExpandableReader label={title} openerPlacement="header" ownsMenu>{(fullscreen, opener, _openReader, readerItems) => <CommunicationRow
+  return <ChoiceBindingContext.Provider value={choiceBinding}><ExpandableReader label={title} openerPlacement="header" ownsMenu>{(fullscreen, opener, _openReader, readerItems) => <CommunicationRow
     name={peerName ?? focusTabName ?? title}
     kind={kind}
     label={title}
@@ -108,5 +109,5 @@ export function InboundActivityCard({ message, peerName, kind, previewText, outg
     menu={[...readerItems, ...menu]}
     footer={<>{timestamp && !Number.isNaN(timestamp.getTime()) && <time dateTime={timestamp.toISOString()}>{new Intl.DateTimeFormat(getLocale(), { hour: "numeric", minute: "2-digit" }).format(timestamp)}</time>}{onFocusTab && <ToolCardActionButton label={t("Open tab")} ariaLabel={focusTabName ? t("Show tab {name}", { name: focusTabName }) : undefined} onClick={onFocusTab} testId={focusTabTestId} />}{opener}</>}
     details={<><div>{title}</div>{subtitle}<div>{message.fromContext}</div><div>{presentationSummary ?? summary}</div><div>{chips.join(" · ")}</div><div>{visual.label} · {statusLabel ?? status}</div>{showTechnicalDetails && technicalCommand && <pre>{technicalCommand}</pre>}<span className="sr-only">{disclosureLabel}{disclosureToggleLabel?.expanded}{disclosureToggleLabel?.collapsed}</span></>}
-  ><MessageMarkerErrorContext.Provider value={setLocalError}><ChatBlockMessageProvider messageId={message.id}>{children}</ChatBlockMessageProvider></MessageMarkerErrorContext.Provider></CommunicationRow>}</ExpandableReader>;
+  ><MessageMarkerErrorContext.Provider value={setLocalError}><ChatBlockMessageProvider messageId={message.id}>{children}</ChatBlockMessageProvider></MessageMarkerErrorContext.Provider></CommunicationRow>}</ExpandableReader></ChoiceBindingContext.Provider>;
 }

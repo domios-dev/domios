@@ -462,7 +462,7 @@ fn concurrent_ensure_authority_matches(
     account_authority_matches(&bound, current)
 }
 
-pub(super) fn account_authority_matches(
+pub(in crate::service::agent_runtime) fn account_authority_matches(
     expected: &crate::multiplexer::types::Tab,
     current: &crate::multiplexer::types::Tab,
 ) -> bool {

@@ -29,7 +29,7 @@ fn network_and_device_link_targets_never_reach_the_target_opener() {
 }
 
 #[test]
-fn ordinary_local_link_targets_keep_relative_parent_semantics() {
+fn local_link_targets_keep_parent_components_for_the_pinned_walk() {
     #[cfg(windows)]
     let root = Path::new("C:/ordinary/nested");
     #[cfg(not(windows))]
@@ -41,7 +41,7 @@ fn ordinary_local_link_targets_keep_relative_parent_semantics() {
         |path| Ok(path.to_path_buf()),
     )
     .unwrap();
-    assert_eq!(resolved, root.parent().unwrap().join("target/report.md"));
+    assert_eq!(resolved, root.join("../target/report.md"));
 }
 
 #[cfg(target_os = "macos")]
@@ -74,4 +74,36 @@ fn resolves_a_local_link_chain_without_following_a_network_target() {
         .unwrap_err()
         .to_string()
         .contains("Network and device"));
+}
+
+#[cfg(unix)]
+#[test]
+fn trusted_roots_follow_links_before_moving_to_the_pinned_parent() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = crate::html_preview::preview_test_root(temp.path());
+    let left = root.join("left");
+    let right = root.join("right");
+    std::fs::create_dir(&left).unwrap();
+    std::fs::create_dir_all(right.join("inside")).unwrap();
+    std::os::unix::fs::symlink("../right/inside", left.join("portal")).unwrap();
+    std::os::unix::fs::symlink("portal/..", left.join("relative")).unwrap();
+    for path in [left.join("portal/.."), left.join("relative")] {
+        assert_eq!(resolve_local_root(&path).unwrap(), right);
+    }
+    assert!(resolve_local_path(&left.join("portal/..")).is_err());
+    assert!(checked_path(&left.join("portal/..").to_string_lossy()).is_err());
+    assert_eq!(
+        resolve_local_root(&left.join("missing/.."))
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::NotFound
+    );
+    std::os::unix::fs::symlink("//server/share", left.join("network")).unwrap();
+    std::os::unix::fs::symlink("network/..", left.join("hidden-network")).unwrap();
+    for path in [left.join("network/.."), left.join("hidden-network")] {
+        assert!(resolve_local_root(&path)
+            .unwrap_err()
+            .to_string()
+            .contains("Network and device"));
+    }
 }

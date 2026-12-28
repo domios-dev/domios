@@ -13,6 +13,7 @@ export type CodeSubmissionUiState = {
 };
 
 export type RuntimeLoginReply = {
+  failure?: {loginId?:string|null;startId?:string|null;reason:string;error?:string;kind?:"closing"|"expired"|null}|null;
   startId?: string | null;
   endedStartId?: string;
   login?: AgentRuntimeState["login"];
@@ -83,36 +84,43 @@ async function replacementDeadline<T>(request: Promise<T>): Promise<T> {
 export function useRuntimeLogin(
   tabId:string, providerId?:string, state?:AgentRuntimeState,
   onResult?:(reply:RuntimeLoginReply)=>void, currentIdentity?:()=>string,
+  failedAttempt?:RuntimeLoginReply["failure"],
 ) {
   const identity = loginIdentityKey(state);
   const attempt = loginAttemptKey(state);
-  const [working,setWorking]=useState<{attempt:string;token:number}|null>(null);
+  const scope=JSON.stringify([tabId,state?.loginBinding?.providerId ?? providerId,state?.loginBinding?.account ?? "default",state?.loginBinding?.nonce]);
+  const startKey=`start:${scope}`, controlKey=`control:${startKey}`;
+  const [working,setWorking]=useState<{attempt:string;key:string;token:number}|null>(null);
   const [error,setError]=useState<string|null>(null);
   const [codeState,setCodeState]=useState<CodeSubmissionUiState|null>(null);
-  const gates=useRef(new Map<string,{token:number;cancel:boolean}>());
+  const gates=useRef(new Map<string,{token:number;cancel:boolean;startId?:string}>());
   const serial=useRef(0);
   const current=useRef(false);
-  const latest=useRef({identity,attempt,currentIdentity});
-  latest.current={identity,attempt,currentIdentity};
+  const latest=useRef({identity,attempt,currentIdentity,scope,startId:state?.startId,loginId:state?.login?.loginId});
+  latest.current={identity,attempt,currentIdentity,scope,startId:state?.startId,loginId:state?.login?.loginId};
   const submitted=useRef(new Set<string>());
-  const localStart=useRef<{id:string;scope:string;previous?:string|null}|null>(null);
-  const scope=JSON.stringify([tabId,state?.loginBinding?.providerId ?? providerId,state?.loginBinding?.account]);
+  const localStart=useRef<{id:string;scope:string;previous?:string|null;previousLoginId?:string|null}|null>(null);
   if(localStart.current && localStart.current.scope!==scope)localStart.current=null;
   if(localStart.current && state?.startId && state.startId!==localStart.current.id && state.startId!==localStart.current.previous)localStart.current=null;
+  if(localStart.current && failedAttempt?.startId===localStart.current.id)localStart.current=null;
   if(state?.startId===localStart.current?.id && state?.login && state.login.status!=="pending")localStart.current=null;
   const hasPendingAttempt=Boolean(localStart.current || state?.login?.status==="pending");
   useEffect(()=>{current.current=true;return ()=>{current.current=false;};},[]);
   useEffect(()=>{
-    for(const key of gates.current.keys()) if(key!==attempt && key!==`control:${attempt}`)gates.current.delete(key);
-  },[attempt]);
+    for(const [key,gate] of gates.current) {
+      if((key!==attempt && key!==startKey && key!==controlKey)
+        || (gate.startId && state?.startId && gate.startId!==state.startId && localStart.current?.id!==gate.startId))gates.current.delete(key);
+    }
+  },[attempt,startKey,controlKey,state?.startId]);
   useEffect(()=>{setError(null);},[state?.login?.loginId]);
   async function operate(request:{action?:string;method?:string;methodId?:string;apiKey?:string;account?:string;code?:string;ownerConfirmed?:boolean}, typedFor?:string) {
     const control=request.action==="cancel" || request.action==="replace";
     const isCode=request.action==="code";
     const isConfirmBilling=request.action==="confirm_billing";
-    const loginId=state?.login?.loginId;
+    const canceledFailure=request.action==="cancel"?failedAttempt:null;
+    const loginId=state?.login?.loginId ?? canceledFailure?.loginId;
     const starting=!request.action || ["start","replace","recover_send_login","api_key","terminal"].includes(request.action);
-    const targetStart=localStart.current?.id ?? state?.startId ?? undefined;
+    const targetStart=localStart.current?.id ?? state?.startId ?? canceledFailure?.startId ?? undefined;
     if(request.action==="cancel" && !targetStart && !loginId)return true;
     const activeIdentity=()=>latest.current.currentIdentity?.() ?? latest.current.identity;
     if(request.apiKey && identity!==activeIdentity())return false;
@@ -123,16 +131,24 @@ export function useRuntimeLogin(
       const failedBeforeWrite=state?.codeSubmission?.loginId===loginId && state.codeSubmission.status==="failed" && state.login?.status==="pending";
       if((submitted.current.has(attempt) && !failedBeforeWrite) || locked)return false;
     }
-    const key=control ? `control:${attempt}` : attempt;
+    const key=control ? controlKey : starting ? startKey : attempt;
     const activeGate=gates.current.get(key);
     if(activeGate && (request.action!=="cancel" || activeGate.cancel))return false;
-    if(control)gates.current.delete(attempt);
+    if(control){gates.current.delete(attempt);gates.current.delete(startKey);}
     const token=++serial.current;
     const startId=starting?crypto.randomUUID():targetStart;
-    if(starting)localStart.current={id:startId!,scope,previous:state?.startId};
-    gates.current.set(key,{token,cancel:request.action==="cancel"});
-    const owns=()=>current.current && gates.current.get(key)?.token===token && activeIdentity()===identity;
-    setWorking({attempt,token});setError(null);
+    if(starting)localStart.current={id:startId!,scope,previous:state?.startId,previousLoginId:loginId};
+    gates.current.set(key,{token,cancel:request.action==="cancel",startId});
+    const owns=()=>current.current && gates.current.get(key)?.token===token
+      && (starting ? latest.current.scope===scope && localStart.current?.id===startId
+          && (activeIdentity()===identity || !latest.current.loginId || latest.current.startId===startId
+            || (latest.current.startId===localStart.current?.previous && latest.current.loginId===localStart.current?.previousLoginId))
+        : request.action==="cancel" && targetStart ? latest.current.scope===scope
+          && (!latest.current.startId || latest.current.startId===targetStart || latest.current.startId===localStart.current?.previous)
+          && (!localStart.current || localStart.current.id===targetStart)
+          && (activeIdentity()===identity || !latest.current.loginId || latest.current.startId===targetStart || latest.current.loginId===loginId)
+        : activeIdentity()===identity);
+    setWorking({attempt,key,token});setError(null);
     if(isCode && loginId){submitted.current.add(attempt);setCodeState({loginId,status:"submitted"});}
     try{
       const binding=(isCode || isConfirmBilling) ? buildCodeBinding(tabId,providerId,state) : state?.loginBinding;
@@ -155,7 +171,7 @@ export function useRuntimeLogin(
       if(accepted && starting) {
         const canonical=result.startId ?? result.state?.startId;
         const pending=result.login?.status==="pending" || result.state?.login?.status==="pending";
-        localStart.current=pending?{id:canonical ?? startId!,scope,previous:state?.startId}:null;
+        localStart.current=pending?{id:canonical ?? startId!,scope,previous:state?.startId,previousLoginId:loginId}:null;
       }
       if(accepted)onResult?.(result);
       if(accepted && !request.action && (request.method==="browser" || request.methodId) && result.login?.url && !tabId.startsWith("mesh:"))await nativeBridge.openUrl(result.login.url);
@@ -182,5 +198,7 @@ export function useRuntimeLogin(
       if(current.current)setWorking(previous=>previous?.token===token?null:previous);
     }
   }
-  return {busy:working?.attempt===attempt,error,codeState,operate,hasPendingAttempt};
+  const busy=Boolean(working && gates.current.get(working.key)?.token===working.token
+    && (working.attempt===attempt || working.key===startKey || working.key===controlKey));
+  return {busy,error,codeState,operate,hasPendingAttempt};
 }
