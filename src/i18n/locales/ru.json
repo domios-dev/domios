@@ -1,5 +1,6 @@
 {
   "strings": {
+    "Only files on a local disk can be previewed; network and device paths are not allowed.": "Можно просматривать только файлы на локальном диске; сетевые пути и пути к устройствам недоступны.",
     "Update paused: the tab \"{tab}\" in workspace \"{workspace}\" changed. Review it, then try the update again.": "Обновление приостановлено: вкладка «{tab}» в рабочем пространстве «{workspace}» изменилась. Проверьте её и попробуйте обновить снова.",
     "Domios cannot replace itself in Applications on this Mac. Ask an administrator to update Domios there. The current version will keep running.": "Domios не может заменить себя в папке «Программы» на этом Mac. Попросите администратора обновить Domios в этой папке. Текущая версия продолжит работать.",
     "Could not save the quote. Please try again.": "Не удалось сохранить цитату. Попробуйте ещё раз.",

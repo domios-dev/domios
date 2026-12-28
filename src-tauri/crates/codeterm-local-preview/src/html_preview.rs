@@ -4,7 +4,7 @@ use serde::Serialize;
 mod canvas_file;
 mod file;
 pub use canvas_file::{is_canvas_file, CANVAS_FILE_LIMIT};
-pub use file::checked_path;
+pub use file::{checked_path, resolve_local_path};
 mod media_header;
 mod media_info;
 mod pad_inbox;

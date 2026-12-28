@@ -435,6 +435,7 @@ fn log_mesh_not_ready(
     kind: &str,
     suppressed: u64,
 ) {
+    let path = crate::remote_app_frame_routes::redact_path_for_log(path);
     let remote = remote_address
         .map(|address| address.to_string())
         .unwrap_or_else(|| "unknown".into());
@@ -688,6 +689,7 @@ fn authorize_request(state: AppState, mut req: Request) -> AuthOutcome {
         entered.notify_one();
     }
     let path = req.uri().path().to_string();
+    let log_path = crate::remote_app_frame_routes::redact_path_for_log(&path);
     let method = req.method().clone();
     let tailnet_listener = req
         .extensions()
@@ -723,7 +725,7 @@ fn authorize_request(state: AppState, mut req: Request) -> AuthOutcome {
         log::warn!(
             "[auth] Rejecting remote {} {} — mesh disabled",
             method,
-            crate::remote_app_frame_routes::redact_path_for_log(&path)
+            log_path
         );
         return (
             StatusCode::SERVICE_UNAVAILABLE,
@@ -740,7 +742,7 @@ fn authorize_request(state: AppState, mut req: Request) -> AuthOutcome {
             log::warn!(
                 "[auth] Rejecting {} {} — mesh disabled in config",
                 method,
-                path
+                log_path
             );
             return (
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -811,7 +813,7 @@ fn authorize_request(state: AppState, mut req: Request) -> AuthOutcome {
             } else {
                 log::warn!(
                     "[auth] Service push token {} denied on {} {} — push tokens are scoped to POST /api/tabs/<id>/send only",
-                    service_id, method, path
+                    service_id, method, log_path
                 );
                 (
                     StatusCode::FORBIDDEN,
@@ -831,7 +833,7 @@ fn authorize_request(state: AppState, mut req: Request) -> AuthOutcome {
                     "[auth] Rejecting peer {} on {} {} — mesh disabled in config",
                     instance_id,
                     method,
-                    path
+                    log_path
                 );
                 return (
                     StatusCode::SERVICE_UNAVAILABLE,
@@ -873,7 +875,7 @@ fn authorize_request(state: AppState, mut req: Request) -> AuthOutcome {
                     instance_id,
                     access_level,
                     method,
-                    path
+                    log_path
                 );
                 (
                     StatusCode::FORBIDDEN,
@@ -897,7 +899,9 @@ fn authorize_request(state: AppState, mut req: Request) -> AuthOutcome {
                         return mesh_not_ready_response().into();
                     }
                     credential_kind::MeshRefusal::PlanLimitLocked(peer_id) => {
-                        log::warn!("[auth-403] {method} {path} peer={peer_id} plan_limit_locked");
+                        log::warn!(
+                            "[auth-403] {method} {log_path} peer={peer_id} plan_limit_locked"
+                        );
                         return (
                             StatusCode::FORBIDDEN,
                             axum::Json(serde_json::json!({
@@ -952,7 +956,7 @@ fn authorize_request(state: AppState, mut req: Request) -> AuthOutcome {
                     log::warn!(
                         "[auth-401] {} {} remote={} credential_kind={} reason={} suppressed={} presented[{}] expected[{}]",
                         method,
-                        path,
+                        log_path,
                         remote,
                         kind,
                         reason,
@@ -964,7 +968,7 @@ fn authorize_request(state: AppState, mut req: Request) -> AuthOutcome {
                     log::warn!(
                         "[auth-401] {} {} remote={} credential_kind={} reason={} presented[{}] expected[{}]",
                         method,
-                        path,
+                        log_path,
                         remote,
                         kind,
                         reason,
