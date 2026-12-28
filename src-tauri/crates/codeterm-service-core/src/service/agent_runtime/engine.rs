@@ -130,7 +130,6 @@ fn stop_blocking_with(
             return Err(RuntimeFailure::Superseded.to_string());
         }
     }
-    super::login::close_cli(tab);
     if expected.is_none() && for_tab(tab).is_none() {
         return Ok(());
     }
@@ -226,6 +225,14 @@ pub async fn stop(svc: &ServiceContext, tab: &str) -> Result<(), String> {
         cancel_stop_retry(svc, tab);
         return Ok(());
     };
+    stop_session(svc, tab, session).await
+}
+
+pub(super) async fn stop_owned_login(
+    svc: &ServiceContext,
+    tab: &str,
+    session: Arc<Session>,
+) -> Result<(), String> {
     stop_session(svc, tab, session).await
 }
 

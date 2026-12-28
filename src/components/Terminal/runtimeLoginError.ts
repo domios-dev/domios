@@ -20,7 +20,9 @@ function reasonText(error: unknown): string | undefined {
 /** The daemon's sign-in refusal is already a safe, user-facing reason; transport noise falls back to the generic text. */
 export function runtimeLoginErrorMessage(error: unknown, action?: string): string {
   if (action === "notify") return NOTIFY;
-  const reason = reasonText(error)?.replace(/\s+/g, " ").trim();
+  const reason = reasonText(error)?.replace(/^(?:.*?→\s*)?HTTP\s+\d+\s*:\s*/i, "").replace(/\s+/g, " ").trim();
+  if (action === "code" && reason && /expired|binding|belongs to|changed|no pending|not pending|not available|no longer current|ended|stale/i.test(reason)) return "This code belongs to an ended sign-in. Start again.";
+  if (reason && /Provider sign-in stopped|Sign-in timed out/i.test(reason)) return "We couldn't sign you in. Start again.";
   if (!reason || reason.startsWith("<") || reason.startsWith("{") || reason.length > 400) return GENERIC;
   return reason;
 }

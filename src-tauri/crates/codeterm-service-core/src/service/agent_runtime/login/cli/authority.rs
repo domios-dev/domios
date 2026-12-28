@@ -1023,10 +1023,7 @@ pub(super) fn expected_non_code_binding(
 pub(super) fn mark_login_expired(state: &mut Value) {
     if let Some(login) = state.get_mut("login").and_then(Value::as_object_mut) {
         login.insert("status".into(), json!("failed"));
-        login.insert(
-            "error".into(),
-            json!("Sign-in expired. Cancel it and try again."),
-        );
+        login.insert("error".into(), json!("This sign-in expired. Start again."));
         for field in ["url", "userCode", "instructions", "codeInput"] {
             login.remove(field);
         }

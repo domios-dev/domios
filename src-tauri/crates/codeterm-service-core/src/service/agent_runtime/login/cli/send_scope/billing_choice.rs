@@ -194,6 +194,7 @@ pub(in crate::service::agent_runtime::login::cli) async fn confirm(
         &obs,
         Some(committed.as_str()),
         true,
+        None,
     )
     .await
 }
