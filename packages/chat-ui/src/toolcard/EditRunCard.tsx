@@ -76,7 +76,8 @@ function FileDetail({ file }: { file: RunFile }) {
 /** Back-to-back file edits as one line with a tree of files, in the same shape as a command group. */
 export function EditRunCard({ event, expanded, onToggle }: { event: ToolEvent; expanded: boolean; onToggle: (next: boolean) => void }) {
   const members = event.editRun ?? [];
-  const files = useMemo(() => runFiles(members), [members]);
+  const summary = event.fileChangeSummary === true;
+  const files = useMemo(() => runFiles(summary ? members.filter(member => member.fileDiffs?.length) : members), [members, summary]);
   const raw = useFileChangeRaw(members);
   const [openId, setOpenId] = usePersistedRowUiState<string | null>("editRun:openId", null);
   const host = useChatBlockHost();
@@ -87,7 +88,7 @@ export function EditRunCard({ event, expanded, onToggle }: { event: ToolEvent; e
   const deletions = files.reduce((sum, file) => sum + file.deletions, 0);
   const distinctFileCount = new Set(files.map((file) => file.movePath ?? file.path)).size;
   const hasNonEdit = files.some((file) => file.kind === "add" || file.kind === "delete" || file.kind === "rename");
-  const title = hasNonEdit ? t("File changes") : tp("Edited {count} file", "Edited {count} files", distinctFileCount);
+  const title = summary && !files.length ? t("File changes") : summary ? tp("Changed {count} file", "Changed {count} files", distinctFileCount) : hasNonEdit ? t("File changes") : tp("Edited {count} file", "Edited {count} files", distinctFileCount);
   const visible = expanded || files.length <= COMMAND_TREE_CAP + 1 ? files.length : COMMAND_TREE_CAP;
   const hidden = files.length - visible;
   const visibleFiles = hidden > 0 && event.liveEditRun
@@ -102,32 +103,32 @@ export function EditRunCard({ event, expanded, onToggle }: { event: ToolEvent; e
       data-tool-status={event.status}
       data-expanded={expanded}
       aria-label={additions || deletions ? `${title}, +${additions} −${deletions}` : title}
-      className="ct-card ct-command-inline mx-auto mb-1.5 w-full max-w-4xl min-w-0 overflow-hidden rounded-md"
+      className={`ct-card ct-command-inline mx-auto mb-1.5 w-full max-w-4xl min-w-0 overflow-hidden rounded-md${summary ? " ct-edit-summary" : ""}`}
     >
-      <div className="ct-command-inline__head flex w-full min-w-0 items-center gap-2 text-xs">
+      <div className={`ct-command-inline__head flex w-full min-w-0 items-center gap-2 text-xs${summary ? " h-8" : ""}`}>
         <button
           type="button"
           data-testid="chat-edit-run-toggle"
           aria-expanded={expanded}
-          aria-controls={regionId}
+          aria-controls={!summary || expanded ? regionId : undefined}
           aria-label={expanded ? t("Hide all files in {title}", { title }) : t("Show all files in {title}", { title })}
           onClick={() => onToggle(!expanded)}
           className="flex min-w-0 flex-1 items-center gap-2 text-left"
         >
           <Glyph aria-hidden size={16} className="shrink-0" style={{ color: visual.color }} />
           <span data-testid="chat-edit-run-title" className="min-w-0 truncate text-[12.5px]" style={{ color: "var(--ct-fg)" }}>{title}</span>
-          {event.status !== "pending" && (additions > 0 || deletions > 0) && <Counts additions={additions} deletions={deletions} />}
+          {(summary || event.status !== "pending") && (additions > 0 || deletions > 0) && <Counts additions={additions} deletions={deletions} />}
           <span className="flex-1" />
         </button>
         <span className="ct-tool-status-slot">
           <span role="status" aria-label={statusName(event.status)} className={event.status === "success" ? "sr-only" : "ct-tool-status-icon flex items-center justify-center"}>
             <StatusGlyph status={event.status} />
           </span>
-          <ChatCardMenu label={t("Actions for {title}", { title })} items={raw.item ? [copyPaths, raw.item] : [copyPaths]} joinRow />
+          <ChatCardMenu label={t("Actions for {title}", { title })} items={[...(files.length ? [copyPaths] : []), ...(raw.item ? [raw.item] : [])]} joinRow />
         </span>
         <CardChevron expanded={expanded} label={expanded ? t("Collapse edited files") : t("Expand edited files")} onToggle={() => onToggle(!expanded)} />
       </div>
-      <ol id={regionId} data-testid="chat-edit-run-files" aria-label={tp("{count} file change", "{count} file changes", files.length)} className="m-0 min-w-0 list-none py-0.5 pb-1 pl-4 pr-2 font-mono text-[11.5px]">
+      {(!summary || expanded) && <ol id={regionId} data-testid="chat-edit-run-files" aria-label={tp("{count} file change", "{count} file changes", files.length)} className="m-0 min-w-0 list-none py-0.5 pb-1 pl-4 pr-2 font-mono text-[11.5px]">
         {visibleFiles.map((file, index) => {
           const path = file.movePath ?? file.path;
           const open = openId === file.id;
@@ -173,7 +174,7 @@ export function EditRunCard({ event, expanded, onToggle }: { event: ToolEvent; e
             <span>{tp("Show all {count} remaining file", "Show all {count} remaining files", hidden)}</span>
           </button>
         </li>}
-      </ol>
+      </ol>}
       {raw.body}
     </section>
   );
