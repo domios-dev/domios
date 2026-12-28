@@ -20,6 +20,7 @@ mod runtime_observers;
 pub use admission_evidence::UserAdmissionEvidence;
 use runtime_observers::RuntimeAdmission;
 pub(crate) mod continuity;
+pub(crate) use continuity::StopHold;
 mod deferred_prep;
 pub(crate) use deferred_prep::DeferredPrepCommit;
 pub(crate) mod ended_launch;
@@ -116,6 +117,8 @@ pub struct UserSendRecord {
     pub(crate) requeued_after_stop: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) held_after_stop: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) stop_hold: Option<StopHold>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     prepared_finalized: bool,
     original_digest: String,
@@ -482,6 +485,7 @@ impl UserSendStore {
             deferred_image_prep: runtime.deferred_image_prep,
             requeued_after_stop: false,
             held_after_stop: false,
+            stop_hold: None,
             prepared_finalized: false,
             original_digest: digest(original.as_bytes()),
             original_bytes: original.len(),
@@ -520,6 +524,12 @@ impl UserSendStore {
                 &record.send_id,
                 observer,
             )?;
+        }
+        for older in &mut next.records {
+            if older.stop_hold == Some(StopHold::Agent { released: false }) {
+                older.stop_hold = Some(StopHold::Agent { released: true });
+                older.held_after_stop = false;
+            }
         }
         next.records.push(record.clone());
         next.records

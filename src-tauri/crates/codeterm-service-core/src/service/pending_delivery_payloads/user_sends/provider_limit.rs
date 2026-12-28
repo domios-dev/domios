@@ -18,7 +18,7 @@ impl UserSendStore {
         &self,
         tab_id: &str,
         hold: Option<ProviderLimit>,
-        stopped: bool,
+        stopped: Option<crate::service::stop_execution::StopOrigin>,
         expected: Option<&ProviderLimit>,
         expected_revision: Option<u64>,
     ) -> Result<bool, String> {
@@ -35,14 +35,18 @@ impl UserSendStore {
             return Ok(false);
         }
         let mut next = loaded.index.clone();
-        if stopped && next.provider_limit.is_some() {
+        if let Some(origin) = stopped.filter(|_| next.provider_limit.is_some()) {
             for record in &mut next.records {
-                if record.state == UserSendState::Queued && record.handoff_session.is_none() {
+                if record.state == UserSendState::Queued
+                    && record.handoff_session.is_none()
+                    && (origin == crate::service::stop_execution::StopOrigin::Person
+                        || record.stop_hold.is_some() && !record.released_agent_stop())
+                {
                     record.held_after_stop = true;
                 }
             }
         }
-        if next.provider_limit == hold && !stopped {
+        if next.provider_limit == hold && stopped.is_none() {
             if hold.is_some() {
                 tab.provider_limit_revision.fetch_add(1, Ordering::AcqRel);
             }
@@ -93,7 +97,7 @@ impl ServiceContext {
             .set_provider_limit(
                 tab,
                 Some(ProviderLimit { until, identity }),
-                false,
+                None,
                 None,
                 None,
             )?;
@@ -126,7 +130,7 @@ impl ServiceContext {
                     )
         });
         if changed || hold.until <= now {
-            if !store.set_provider_limit(tab, None, false, Some(&hold), None)? {
+            if !store.set_provider_limit(tab, None, None, Some(&hold), None)? {
                 return self.provider_limit_until_at(tab, now);
             }
             self.wake_user_owner(tab, UserWake::Readiness);
@@ -172,12 +176,16 @@ impl ServiceContext {
         Ok(())
     }
 
-    pub(crate) fn release_provider_limit(&self, tab: &str, stopped: bool) -> Result<(), String> {
+    pub(crate) fn release_provider_limit(
+        &self,
+        tab: &str,
+        origin: crate::service::stop_execution::StopOrigin,
+    ) -> Result<(), String> {
         let store = &self.pending_delivery_payloads.user_sends;
         if store.provider_limit(tab)?.is_none() {
             return Ok(());
         }
-        store.set_provider_limit(tab, None, stopped, None, None)?;
+        store.set_provider_limit(tab, None, Some(origin), None, None)?;
         self.wake_user_owner(tab, UserWake::Readiness);
         Ok(())
     }
@@ -206,7 +214,7 @@ impl ServiceContext {
         }) {
             return Ok(false);
         }
-        let accepted = store.set_provider_limit(tab, None, false, hold.as_ref(), Some(revision))?;
+        let accepted = store.set_provider_limit(tab, None, None, hold.as_ref(), Some(revision))?;
         if accepted && hold.is_some() {
             self.wake_user_owner(tab, UserWake::Readiness);
         }

@@ -1179,3 +1179,6 @@ fn app_quit_is_local_only_and_never_mapped_to_mesh() {
     );
     assert!(body.is_none());
 }
+
+#[path = "tests/stop_origin.rs"]
+mod stop_origin;

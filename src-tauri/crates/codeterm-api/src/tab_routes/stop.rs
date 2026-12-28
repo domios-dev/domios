@@ -4,7 +4,22 @@ use axum::{
     http::{HeaderMap, StatusCode},
     Json,
 };
-use codeterm_service_core::service::StopTabError;
+use codeterm_service_core::service::{stop_execution::StopOrigin, StopTabError};
+
+#[derive(Default, serde::Deserialize)]
+pub struct StopRequest {
+    #[serde(default)]
+    agent: bool,
+}
+
+fn stop_origin(actor: crate::auth::RequestActor, request: StopRequest) -> StopOrigin {
+    match actor {
+        crate::auth::RequestActor::Owner | crate::auth::RequestActor::Peer if !request.agent => {
+            StopOrigin::Person
+        }
+        _ => StopOrigin::Agent,
+    }
+}
 
 fn stop_error_response(error: StopTabError) -> (StatusCode, Json<serde_json::Value>) {
     match error {
@@ -34,9 +49,13 @@ fn stop_error_response(error: StopTabError) -> (StatusCode, Json<serde_json::Val
 
 pub async fn stop_tab(
     AxumState(state): AxumState<AppState>,
-    _headers: HeaderMap,
+    headers: HeaderMap,
     Path(raw_tab_id): Path<String>,
+    request: Option<Json<StopRequest>>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    let actor = crate::auth::RequestActor::authenticate(&state, &headers)
+        .map_err(|(status, message)| (status, Json(serde_json::json!({"error": message}))))?;
+    let origin = stop_origin(actor, request.map(|Json(body)| body).unwrap_or_default());
     let tab_id = crate::routes::resolve_tab_async(&state, &raw_tab_id)
         .await
         .map_err(|(status, message)| {
@@ -48,9 +67,10 @@ pub async fn stop_tab(
                 })),
             )
         })?;
-    codeterm_service_core::service::stop_execution_stop_agent_turn_typed(
+    codeterm_service_core::service::stop_execution::stop_agent_turn_with_origin(
         (*state.svc).clone(),
         tab_id,
+        origin,
     )
     .await
     .map(Json)
@@ -58,21 +78,4 @@ pub async fn stop_tab(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn refused_stop_returns_conflict_with_plain_error_never_http_500() {
-        let (status, Json(body)) = stop_error_response(StopTabError::Refused {
-            code: "stop_refused",
-            message: "The agent couldn't stop this turn. Try again in a moment.".into(),
-        });
-        assert_eq!(status, StatusCode::CONFLICT);
-        assert_eq!(body["ok"], false);
-        assert_eq!(body["error"]["code"], "stop_refused");
-        assert_eq!(
-            body["error"]["message"],
-            "The agent couldn't stop this turn. Try again in a moment."
-        );
-    }
-}
+mod tests;

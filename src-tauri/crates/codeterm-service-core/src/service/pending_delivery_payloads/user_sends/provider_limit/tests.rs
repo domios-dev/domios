@@ -177,7 +177,8 @@ fn take_back_cancels_only_its_original_and_stop_converts_the_remaining_hold_dura
                 .send_id,
             report.send_id
         );
-        svc.release_provider_limit(&tab, true).unwrap();
+        svc.release_provider_limit(&tab, crate::service::stop_execution::StopOrigin::Person)
+            .unwrap();
         assert!(
             svc.pending_delivery_payloads
                 .user_sends
@@ -212,7 +213,7 @@ fn stale_deadline_cannot_clear_a_newer_limit_and_expired_hold_releases_without_r
     let old = store.provider_limit(&tab).unwrap().unwrap();
     svc.arm_provider_limit(&tab, until + 90_000, None).unwrap();
     assert!(!store
-        .set_provider_limit(&tab, None, false, Some(&old), None)
+        .set_provider_limit(&tab, None, None, Some(&old), None)
         .unwrap());
     assert_eq!(
         svc.provider_limit_until(&tab).unwrap(),
@@ -230,7 +231,7 @@ fn stale_deadline_cannot_clear_a_newer_limit_and_expired_hold_releases_without_r
     let mut expired = store.provider_limit(&tab).unwrap().unwrap();
     expired.until = 1;
     store
-        .set_provider_limit(&tab, Some(expired), false, None, None)
+        .set_provider_limit(&tab, Some(expired), None, None, None)
         .unwrap();
     assert_eq!(svc.project_provider_limit(&tab).unwrap(), None);
     assert!(store.claim(&record, Some("thread")).unwrap());
@@ -327,4 +328,42 @@ fn wall_clock_forward_or_resume_releases_but_backward_preserves_the_armed_deadli
     );
     assert!(store.claim(&record, Some("thread")).unwrap());
     assert!(!store.claim(&record, Some("thread")).unwrap());
+}
+
+#[test]
+fn a_limit_converted_by_stop_keeps_its_actor_and_only_an_agent_stop_releases_on_admission() {
+    use crate::service::stop_execution::StopOrigin;
+    for origin in [StopOrigin::Person, StopOrigin::Agent] {
+        let dir = tempfile::tempdir().unwrap();
+        let (mux, tab) = MultiplexerState::new();
+        let fixture = fixture(mux, dir.path(), &tab);
+        let svc = &fixture.service;
+        let first = admit(svc, &tab, false, 1);
+        let report = admit(svc, &tab, true, 2);
+        svc.arm_provider_limit(&tab, crate::delayed_send::now_ms() + 90_000, None)
+            .unwrap();
+        let store = &svc.pending_delivery_payloads.user_sends;
+        store.record_stop_origin(&tab, origin).unwrap();
+        svc.release_provider_limit(&tab, origin).unwrap();
+        assert!(store.provider_limit(&tab).unwrap().is_none());
+        assert!(store
+            .queued(&tab)
+            .unwrap()
+            .iter()
+            .all(|r| r.held_after_stop));
+        admit(svc, &tab, false, 3);
+        for id in [&first.send_id, &report.send_id] {
+            let records = store.queued(&tab).unwrap();
+            let held = records.iter().find(|r| &r.send_id == id).unwrap();
+            assert_eq!(held.held_after_stop, origin == StopOrigin::Person);
+            assert_eq!(
+                held.stop_reason(),
+                if origin == StopOrigin::Agent {
+                    "stopped_by_agent"
+                } else {
+                    "stopped_by_person"
+                }
+            );
+        }
+    }
 }

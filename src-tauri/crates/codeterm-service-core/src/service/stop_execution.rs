@@ -164,9 +164,24 @@ pub async fn stop_agent_turn(
         .map_err(|error| error.message().to_string())
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StopOrigin {
+    Person,
+    Agent,
+}
+
 pub async fn stop_agent_turn_typed(
     svc: ServiceContext,
     tab_id: String,
+) -> Result<serde_json::Value, StopTabError> {
+    stop_agent_turn_with_origin(svc, tab_id, StopOrigin::Person).await
+}
+
+pub async fn stop_agent_turn_with_origin(
+    svc: ServiceContext,
+    tab_id: String,
+    origin: StopOrigin,
 ) -> Result<serde_json::Value, StopTabError> {
     log::info!("[tab-stop] attempt tab={}", tab_id);
     if let Some(runtime_tab) = super::agent_runtime::controls::routed_tab(&svc, &tab_id) {
@@ -190,8 +205,12 @@ pub async fn stop_agent_turn_typed(
                 }
                 StopDecision::Interrupt { .. } | StopDecision::NotWorking(_) => {
                     use super::agent_runtime::controls::{InterruptDropped, InterruptOutcome};
-                    match super::agent_runtime::controls::stop_typed(&svc, &runtime_tab)
-                        .map_err(map_runtime_stop_error)?
+                    match super::agent_runtime::controls::stop_with_origin(
+                        &svc,
+                        &runtime_tab,
+                        origin,
+                    )
+                    .map_err(map_runtime_stop_error)?
                     {
                         InterruptOutcome::Dropped(InterruptDropped::TurnEnded) => Ok(
                             serde_json::json!({"ok": true, "stopped": false, "reason": "turn_ended", "route": "runtime"}),

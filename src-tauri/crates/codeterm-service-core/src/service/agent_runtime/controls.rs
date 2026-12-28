@@ -702,11 +702,12 @@ pub fn interrupt(svc: &ServiceContext, tab: &str) -> Result<bool, String> {
     })
 }
 
-pub(crate) fn stop_typed(
+pub(crate) fn stop_with_origin(
     svc: &ServiceContext,
     tab: &str,
+    origin: crate::service::stop_execution::StopOrigin,
 ) -> Result<InterruptOutcome, RuntimeFailure> {
-    interrupt::interrupt_typed(svc, tab)
+    interrupt::interrupt_with_origin(svc, tab, origin)
 }
 
 pub(super) fn observe_event(session: &engine::Session, event: &super::events::RuntimeEvent) {

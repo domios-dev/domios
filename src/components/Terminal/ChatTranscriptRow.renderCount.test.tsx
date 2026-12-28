@@ -503,7 +503,7 @@ it("explains under a waiting message bubble when the agent was stopped", async (
         selecting={false} cursor={false} streaming={false} latestFailedToolCall={false}
         forkable={false} revertible={false} context={context} />,
     ));
-    expect(host.textContent).toContain("Waiting. Send a message or press Restart to start the agent.");
+    expect(host.textContent).toContain("Waiting for your message or Restart.");
 
     await act(async () => root.render(
       <ChatTranscriptRow entry={entry} reports={[]} asks={[]} ariaLabel="Waiting message"
@@ -512,7 +512,7 @@ it("explains under a waiting message bubble when the agent was stopped", async (
         selecting={false} cursor={false} streaming={false} latestFailedToolCall={false}
         forkable={false} revertible={false} context={context} />,
     ));
-    expect(host.textContent).not.toContain("Waiting. Send a message or press Restart to start the agent.");
+    expect(host.textContent).not.toContain("Waiting for your message or Restart.");
 
     await act(async () => root.render(
       <ChatTranscriptRow entry={entry} reports={[]} asks={[]} ariaLabel="Waiting message"
@@ -534,29 +534,33 @@ it("explains under a waiting message bubble when the agent was stopped", async (
   }
 });
 
-it("shows one stopped-agent explanation for the queue and clears it when work resumes with stale hold reasons", async () => {
+it("keeps one condition note while held input remains, including during a newer running turn", async () => {
+  for (const reason of ["stopped_by_person", "stopped_by_agent"]) await heldNotice(reason);
+});
+
+async function heldNotice(reason: string) {
   const host = document.createElement("div"); document.body.append(host);
   const root = createRoot(host);
   const rows: EnrichedChatEntry[] = ["first", "second"].map(id => {
     const msg: NormalizedChatMessage = { id, type: "user", content: `opaque-${id}` };
     return { msg, item: { kind: "message", message: msg }, origin: undefined };
   });
-  const deliverySends: DeliverySend[] = rows.map(({ msg }) => ({
+  let deliverySends: DeliverySend[] = rows.map(({ msg }) => ({
     id: msg.id, correlationId: msg.id, content: msg.content, sentAtMs: 1,
-    status: { send_id: msg.id, tab_id: "tab", state: "held", pending_reason: "stopped_by_person", error: null,
+    status: { send_id: msg.id, tab_id: "tab", state: "held", pending_reason: reason, error: null,
       correlationId: msg.id, ledger_id: "ledger", sequence: 1, retained_from: 1 },
   }));
   const emptyMap = new Map();
   const emptySet = new Set<string>();
-  const render = (stopped: boolean) => <MountedChatRows visible rows={rows} start={0} end={rows.length}
+  const render = (stopped: boolean, ledger?: Map<string, NonNullable<DeliverySend["status"]>>) => <MountedChatRows visible rows={rows} start={0} end={rows.length}
     identities={rows.map(({ msg }) => ({ id: msg.id, key: msg.id, ordinal: 0 }))}
     liveToolId={null} daySeparators={emptyMap} originPropsById={emptyMap}
     reportRowsByRow={emptyMap} reportAfterIndex={emptyMap} outboundReports={[]} askAfterIndex={emptyMap} asks={[]}
-    deliverySends={deliverySends} claimedSendIds={[]} agentActivityKind={stopped ? "idle" : "working"}
+    deliverySends={deliverySends} hostStatuses={ledger} claimedSendIds={[]} agentActivityKind={stopped ? "idle" : "working"}
     runtimeStoppedQuietly={stopped} agentActive={!stopped} selected={emptySet} selecting={false} cursor={null}
     streamingId={null} latestFailedToolCallId={null} latestStopNoticeId={null} readOnly={false}
     forkableMessages={emptySet} canRevertTurns={false} rowContext={context} />;
-  const notice = "Waiting. Send a message or press Restart to start the agent.";
+  const notice = reason === "stopped_by_agent" ? "Waiting for a message or Restart." : "Waiting for your message or Restart.";
   try {
     await act(async () => root.render(render(true)));
     expect(host.textContent?.split(notice)).toHaveLength(2);
@@ -566,12 +570,18 @@ it("shows one stopped-agent explanation for the queue and clears it when work re
     expect(host.textContent).toContain("opaque-second");
     expect(host.textContent?.split(notice)).toHaveLength(2);
     await act(async () => root.render(render(false)));
+    expect(host.textContent?.split(notice)).toHaveLength(2);
+    const ledger = new Map(deliverySends.map(send => [send.status!.send_id, { ...send.status!, state: "written" as const, pending_reason: undefined }]));
+    await act(async () => root.render(render(false, ledger)));
+    expect(host.textContent).not.toContain(notice);
+    expect(deliverySends.every(send => send.status?.state === "held")).toBe(true);
+    deliverySends = deliverySends.map(send => ({ ...send, status: { ...send.status!, state: "written", pending_reason: undefined } }));
+    await act(async () => root.render(render(false)));
     expect(host.textContent).not.toContain(notice);
     expect(host.textContent).toContain("opaque-first");
     expect(host.textContent).toContain("opaque-second");
-    expect(deliverySends.every(send => send.status?.pending_reason === "stopped_by_person")).toBe(true);
   } finally { await act(async () => root.unmount()); host.remove(); }
-});
+}
 
 it("renaming another tab re-renders only rows that reference tab names and updates their displayed name", async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

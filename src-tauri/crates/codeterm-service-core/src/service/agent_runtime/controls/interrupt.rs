@@ -312,10 +312,18 @@ pub(super) fn interrupt_typed(
     svc: &ServiceContext,
     tab: &str,
 ) -> Result<InterruptOutcome, RuntimeFailure> {
+    interrupt_with_origin(svc, tab, crate::service::stop_execution::StopOrigin::Person)
+}
+
+pub(super) fn interrupt_with_origin(
+    svc: &ServiceContext,
+    tab: &str,
+    origin: crate::service::stop_execution::StopOrigin,
+) -> Result<InterruptOutcome, RuntimeFailure> {
     let Some(_claim) = InterruptClaim::take(tab) else {
         return Ok(InterruptOutcome::Pending);
     };
-    interrupt_pressed(svc, tab, StopPress::at_press(svc, tab))
+    interrupt_pressed_with_origin(svc, tab, StopPress::at_press(svc, tab), origin)
 }
 
 /// Wakes queued sends after Stop releases `session.gate` when Stop had to ensure the session.
@@ -356,10 +364,56 @@ fn mark_stop_batch(session: &engine::Session, context: &RuntimeContext, press: O
     }
 }
 
+#[cfg(test)]
 fn interrupt_pressed(
     svc: &ServiceContext,
     tab: &str,
     press: Option<StopPress>,
+) -> Result<InterruptOutcome, RuntimeFailure> {
+    interrupt_pressed_with_origin(
+        svc,
+        tab,
+        press,
+        crate::service::stop_execution::StopOrigin::Person,
+    )
+}
+
+fn project_stop_holds(
+    svc: &ServiceContext,
+    tab: &str,
+    origin: crate::service::stop_execution::StopOrigin,
+    hold: bool,
+) -> Result<(), RuntimeFailure> {
+    let store = &svc.pending_delivery_payloads.user_sends;
+    if hold {
+        store
+            .hold_queued_envelopes_on_stop_from(tab, origin)
+            .map_err(RuntimeFailure::Refused)?;
+    }
+    for record in store
+        .queued(tab)
+        .map_err(RuntimeFailure::Refused)?
+        .into_iter()
+        .filter(|r| r.held_after_stop)
+    {
+        if let Some(status) = svc
+            .chat_send_ledger
+            .set_user_pending_reason(&record.send_id, Some(record.stop_reason()))
+        {
+            svc.ui.emit(
+                "chat-send-status",
+                serde_json::to_value(status).unwrap_or_default(),
+            );
+        }
+    }
+    Ok(())
+}
+
+fn interrupt_pressed_with_origin(
+    svc: &ServiceContext,
+    tab: &str,
+    press: Option<StopPress>,
+    origin: crate::service::stop_execution::StopOrigin,
 ) -> Result<InterruptOutcome, RuntimeFailure> {
     svc.clear_prompt_suggestion(tab);
     super::super::capacity_retry::cancel(svc, tab).map_err(RuntimeFailure::Refused)?;
@@ -367,8 +421,13 @@ fn interrupt_pressed(
         session.recovery.cancel_for_stop_session(&session)
             || (press.is_none() && !matches!(session.state.lock().phase, RuntimePhase::Ready))
     }) {
-        svc.release_provider_limit(tab, true)
+        svc.pending_delivery_payloads
+            .user_sends
+            .record_stop_origin(tab, origin)
             .map_err(RuntimeFailure::Refused)?;
+        svc.release_provider_limit(tab, origin)
+            .map_err(RuntimeFailure::Refused)?;
+        project_stop_holds(svc, tab, origin, false)?;
         return Ok(InterruptOutcome::NoTurn);
     }
     crate::async_runtime::block_on(async {
@@ -398,8 +457,13 @@ fn interrupt_pressed(
             log::info!("[tab-stop] interrupt dropped tab={tab} reason={reason:?}");
             return Ok(InterruptOutcome::Dropped(reason));
         }
-        svc.release_provider_limit(tab, true)
+        svc.pending_delivery_payloads
+            .user_sends
+            .record_stop_origin(tab, origin)
             .map_err(RuntimeFailure::Refused)?;
+        svc.release_provider_limit(tab, origin)
+            .map_err(RuntimeFailure::Refused)?;
+        project_stop_holds(svc, tab, origin, false)?;
         let mut target = InterruptTarget::capture(&context)?;
         let no_provider_turn =
             super::super::turn_requests::no_provider_turn(&session, context.epoch);
@@ -425,19 +489,7 @@ fn interrupt_pressed(
                 }) {
                     Ok(Some(decision)) => {
                         if super::super::turn_requests::holds_busy_submits(&session) {
-                            for held_id in
-                                store.hold_queued_envelopes_on_stop(tab).unwrap_or_default()
-                            {
-                                if let Some(status) = svc
-                                    .chat_send_ledger
-                                    .set_user_pending_reason(&held_id, Some("stopped_by_person"))
-                                {
-                                    svc.ui.emit(
-                                        "chat-send-status",
-                                        serde_json::to_value(status).unwrap_or_default(),
-                                    );
-                                }
-                            }
+                            project_stop_holds(svc, tab, origin, true)?;
                             super::super::user_delivery::record_stop_policy(
                                 svc,
                                 tab,
@@ -512,17 +564,7 @@ fn interrupt_pressed(
                 .tool_boundary
                 .consume_completion_flush();
             if super::super::turn_requests::holds_busy_submits(&session) {
-                for held_id in store.hold_queued_envelopes_on_stop(tab).unwrap_or_default() {
-                    if let Some(status) = svc
-                        .chat_send_ledger
-                        .set_user_pending_reason(&held_id, Some("stopped_by_person"))
-                    {
-                        svc.ui.emit(
-                            "chat-send-status",
-                            serde_json::to_value(status).unwrap_or_default(),
-                        );
-                    }
-                }
+                project_stop_holds(svc, tab, origin, true)?;
                 super::super::user_delivery::record_stop_policy(
                     svc,
                     tab,
@@ -1062,53 +1104,9 @@ fn tool_settlement<T>(
 }
 
 #[cfg(test)]
-type BeforeGateAcquireGate = (
-    tokio::sync::oneshot::Sender<()>,
-    tokio::sync::oneshot::Receiver<()>,
-);
-
+mod test_support;
 #[cfg(test)]
-static BEFORE_GATE_ACQUIRE: LazyLock<
-    Mutex<std::collections::HashMap<String, BeforeGateAcquireGate>>,
-> = LazyLock::new(Default::default);
-
-#[cfg(test)]
-struct BeforeGateAcquireGuard(String);
-
-#[cfg(test)]
-impl BeforeGateAcquireGuard {
-    fn install(
-        tab: &str,
-    ) -> (
-        Self,
-        tokio::sync::oneshot::Receiver<()>,
-        tokio::sync::oneshot::Sender<()>,
-    ) {
-        let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
-        let (release_tx, release_rx) = tokio::sync::oneshot::channel();
-        assert!(BEFORE_GATE_ACQUIRE
-            .lock()
-            .insert(tab.to_owned(), (entered_tx, release_rx))
-            .is_none());
-        (Self(tab.to_owned()), entered_rx, release_tx)
-    }
-}
-
-#[cfg(test)]
-impl Drop for BeforeGateAcquireGuard {
-    fn drop(&mut self) {
-        BEFORE_GATE_ACQUIRE.lock().remove(&self.0);
-    }
-}
-
-#[cfg(test)]
-async fn before_gate_acquire(tab: &str) {
-    let gate = BEFORE_GATE_ACQUIRE.lock().remove(tab);
-    if let Some((entered, release)) = gate {
-        let _ = entered.send(());
-        let _ = tokio::time::timeout(Duration::from_secs(10), release).await;
-    }
-}
+use test_support::{before_gate_acquire, BeforeGateAcquireGuard};
 
 #[cfg(test)]
 mod early_stop_tests;

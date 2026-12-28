@@ -191,6 +191,7 @@ pub(in crate::service::agent_runtime) async fn sync_digest_members(
                 Some(
                     crate::service::chat_send_transaction::RPC_SENDING_AFTER_STOP
                         | "stopped_by_person"
+                        | "stopped_by_agent"
                 )
             ) =>
         {
@@ -235,9 +236,11 @@ pub(in crate::service::agent_runtime) async fn requeue_withdrawn_digest_members(
                 crate::service::chat_send_transaction::RPC_SENDING_AFTER_STOP,
                 "queued for next turn",
             )),
-            WithdrawnRequeue::HeldEnvelope(record) => {
-                Some((record.authority, "stopped_by_person", "held after stop"))
-            }
+            WithdrawnRequeue::HeldEnvelope(record) => Some((
+                record.authority.clone(),
+                record.stop_reason(),
+                "held after stop",
+            )),
             WithdrawnRequeue::NotRequeued => None,
         };
         let mut requeued = false;

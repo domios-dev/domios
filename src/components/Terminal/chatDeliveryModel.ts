@@ -247,7 +247,7 @@ export function applyDeliveryStatus(send: DeliverySend, status: ChatSendStatus, 
     if (send.status.state === "failed" && status.state !== "failed" && status.state !== "delivered") return send;
     requeuedFromMidTurn = send.status.state === "written"
       && (send.status.pending_reason === QUEUED_IN_TURN || send.status.pending_reason === AWAITING_AGENT_READ)
-      && (status.pending_reason === SENDING_AFTER_STOP || status.pending_reason === STOPPED_BY_PERSON);
+      && (status.pending_reason === SENDING_AFTER_STOP || status.pending_reason === STOPPED_BY_PERSON || status.pending_reason === "stopped_by_agent");
     if ((send.status.state === "written" || send.status.state === "submit_unconfirmed") && status.state === "held"
       && !requeuedFromMidTurn) return send;
     if (send.status.state === "submit_unconfirmed" && status.state === "written") return send;

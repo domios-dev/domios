@@ -3,7 +3,7 @@ import type { ExpectedChatRecipient, Notification } from "../../lib/types";
 import type { TabActivity } from "../../lib/tabActivity";
 import type { ChatAnchorIdentity } from "./chatAnchorModel";
 import type { EnrichedChatEntry } from "./chatEnrichment";
-import { canAutoResend, deliveryPresentation, deliverySendForRow, queuedBehindTurn, type DeliverySend, type HostSendLedger } from "./chatDeliveryModel";
+import { canAutoResend, waitsOnHost, deliveryPresentation, deliverySendForRow, queuedBehindTurn, type DeliverySend, type HostSendLedger } from "./chatDeliveryModel";
 import { ChatTranscriptRow, type ChatTranscriptRowContext, type OriginRowProps, type OutboundReportEntry } from "./ChatTranscriptRow";
 import { HoldWhileHidden } from "./HoldWhileHidden";
 import { queuedRowIds, useSettledQueue, type ChatQueueHead } from "./ChatQueue";
@@ -106,6 +106,14 @@ export const MountedChatRows = memo(function MountedChatRows({
   const deliveryNowMs = useUnconfirmedGraceNow(deliverySends);
   const waiting = useMemo(() => queuedRowIds(rows, deliverySends, claimedSendIds, hostStatuses), [rows, deliverySends, claimedSendIds, hostStatuses]);
   const queue = useSettledQueue(waiting);
+  let stopReason: string | undefined;
+  for (const send of deliverySends) {
+    const status = send.status && (hostStatuses?.get(send.status.send_id) ?? send.status);
+    if (!send.dismissed && waitsOnHost(send, hostStatuses) && status?.state === "held"
+      && (status.pending_reason === "stopped_by_person" || status.pending_reason === "stopped_by_agent")) {
+      stopReason = status.pending_reason; break;
+    }
+  }
   // A Stop that let queued messages through says so on its note; the entry changes only for those stop rows.
   const stopEntries = useMemo(() => {
     const entries = new Map<string, (typeof rows)[number]>();
@@ -158,7 +166,7 @@ export const MountedChatRows = memo(function MountedChatRows({
               })) : undefined}
             deliveryBehindTurn={deliverySend ? queuedBehindTurn(deliverySend, agentActivityKind) : undefined}
             waitsForLargeChat={openingLargeChat && waiting[0] === msg.id}
-            waitsForStoppedAgent={runtimeStoppedQuietly && waiting[0] === msg.id}
+            waitsForStoppedAgent={stopReason ? (queue[0] ?? waiting[0]) === msg.id && (stopReason === "stopped_by_agent" ? "agent" : true) : runtimeStoppedQuietly && waiting[0] === msg.id}
             queueHead={queue[0] === msg.id ? queueHead : undefined}
             queueTray={visible && queue[0] === msg.id ? queueTray : undefined}
             queueFolded={!queueOpen && queue[0] !== msg.id && queue.includes(msg.id)}

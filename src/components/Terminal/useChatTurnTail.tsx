@@ -102,7 +102,7 @@ const ChatTurnTailInner = memo(function ChatTurnTailInner({
         || (state === "written" && !send.status?.matched_row)
         || (state === "queued"
           && send.status?.pending_reason !== "active_turn_hold"
-          && send.status?.pending_reason !== "stopped_by_person");
+          && send.status?.pending_reason !== "stopped_by_person" && send.status?.pending_reason !== "stopped_by_agent");
     }),
     [deliverySends],
   );

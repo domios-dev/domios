@@ -406,7 +406,7 @@ impl crate::service::ServiceContext {
                     return Ok(QueuedSendOutcome::Unavailable);
                 };
                 crate::service::agent_runtime::capacity_retry::cancel(self, tab_id)?;
-                if !store.set_provider_limit(tab_id, None, false, Some(&hold), None)? {
+                if !store.set_provider_limit(tab_id, None, None, Some(&hold), None)? {
                     return Ok(QueuedSendOutcome::Unavailable);
                 }
                 self.wake_parked_user_send(tab_id);

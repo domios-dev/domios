@@ -761,7 +761,15 @@ pub fn handle_tab(client: &mut SocketClient, json: bool, action: TabAction) {
             match tab.as_deref().map(classify_remote_tab_id) {
                 Some(RemoteTabTarget::Remote(peer, remote_tab)) => {
                     let path = format!("/api/tabs/{}/stop", urlencoding::encode(&remote_tab));
-                    handle_result(json, Ok(relay_tab_json(&peer, "POST", &path, Some("{}"))));
+                    handle_result(
+                        json,
+                        Ok(relay_tab_json(
+                            &peer,
+                            "POST",
+                            &path,
+                            Some(r#"{"agent":true}"#),
+                        )),
+                    );
                     return;
                 }
                 Some(RemoteTabTarget::Invalid) => {
@@ -780,7 +788,7 @@ pub fn handle_tab(client: &mut SocketClient, json: bool, action: TabAction) {
             match api
                 .post(format!("{}/api/tabs/{}/stop", api_url, tab_id))
                 .header("Content-Type", "application/json")
-                .body("{}")
+                .body(r#"{"agent":true}"#)
                 .send()
             {
                 Ok(resp) => {
