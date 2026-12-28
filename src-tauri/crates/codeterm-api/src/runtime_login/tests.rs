@@ -505,10 +505,37 @@ async fn runtime_login_get_and_all_post_actions_require_owner_or_full_peer_autho
         StatusCode::FORBIDDEN
     );
 
-    // Full peer with Owner or Mesh origin passes authority check (reaches 409 without a runtime).
+    // An authorized owner can recover an empty sign-in view before a runtime exists.
     let full_owner_get =
         sign_request_with_origin(&full_priv, "peer-full", AuthenticatedOrigin::Owner).unwrap();
-    assert_eq!(get_status(full_owner_get).await, StatusCode::CONFLICT);
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(login_path.as_str())
+                .header("authorization", format!("Bearer {full_owner_get}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), 65536)
+        .await
+        .unwrap();
+    let empty: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert!(empty["login"].is_null());
+    assert!(empty["codeSubmission"].is_null());
+    assert_eq!(empty["state"]["state"], "unloaded");
+    assert!(codeterm_service_core::service::agent_runtime::engine::for_tab(&tab).is_none());
+    assert!(fixture
+        .service
+        .mux
+        .read()
+        .get_tab(&tab)
+        .unwrap()
+        .agent_runtime_state
+        .is_none());
     let full_mesh_post =
         sign_request_with_origin(&full_priv, "peer-full", AuthenticatedOrigin::Mesh).unwrap();
     assert_eq!(

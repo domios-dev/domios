@@ -328,7 +328,8 @@ async fn cli_login_old_account_cannot_publish_or_complete_under_the_same_nonce()
         "https://example.test/late".into(),
     );
     assert!(show(&fixture.service, &tab).is_err());
-    assert_eq!(JOBS.lock()[&tab].state["auth"], "signedOut");
+    assert!(!JOBS.lock().contains_key(&tab));
+    assert!(*stopping.borrow());
     assert!(fixture
         .service
         .mux
@@ -404,6 +405,13 @@ pub(super) fn pending_with_code_channel(
     }
     let fixture = ServiceFixture::new(mux);
     register_cli_login_provider(&fixture);
+    fixture
+        .service
+        .ext::<crate::MeshStateHandle>()
+        .lock()
+        .ident
+        .identity
+        .instance_id = "inst-target".into();
     let (stop, _stopping) = watch::channel(false);
     let (input, codes) = mpsc::channel(1);
     JOBS.lock().insert(

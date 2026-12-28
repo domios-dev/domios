@@ -78,6 +78,7 @@ fn callback_is_claimed_once_and_only_for_the_explicit_challenge_input() {
 fn cancellation_bypasses_busy_gate_and_fences_late_completion() {
     let (fixture, tab, _peer, _cleanup) = engine::test_support::runtime_fixture();
     let session = engine::for_tab(&tab).unwrap();
+    *session.auth.lock() = RuntimeAuthState::SignedOut;
     let capability = session
         .adapter
         .lock()
@@ -127,6 +128,7 @@ fn cancellation_bypasses_busy_gate_and_fences_late_completion() {
     login.expires_at_ms = None;
     session.login.lock().declared = Some(claim.clone());
     session.login.lock().login = Some(login.clone());
+    super::super::account_pending::observe(&fixture.service, &session);
     let permit = session.gate.try_acquire().unwrap();
     let request = serde_json::from_value(json!({"action":"cancel","loginId":claim.id,
         "binding":{"nonce":context.binding_nonce,"epoch":context.epoch}}))

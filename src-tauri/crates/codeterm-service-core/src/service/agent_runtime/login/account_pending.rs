@@ -251,7 +251,7 @@ pub(super) fn show(svc: &ServiceContext, tab: &str) -> Option<Value> {
         .get_tab(tab)?
         .agent_runtime_state
         .clone()
-        .unwrap_or_else(|| json!({"state":"loginPending","epoch":0}));
+        .unwrap_or_else(|| json!({"state":"unloaded","epoch":0}));
     for field in ["login", "loginBinding", "loginIdentity", "codeSubmission"] {
         state[field] = value[field].clone();
     }
