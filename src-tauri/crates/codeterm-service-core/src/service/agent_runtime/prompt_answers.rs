@@ -800,6 +800,18 @@ async fn respond_inner(
                     svc.answer_prompt_value(tab, &snapshot_identity, tapped, "tab_respond");
                 }
             }
+            if result.is_ok() && entry.kind == PromptKind::Structured {
+                answered::record(
+                    svc,
+                    &session,
+                    &captured,
+                    &entry.request,
+                    entry.detail.as_ref(),
+                    &value,
+                )
+                .await
+                .map_err(|error| error.to_string())?;
+            }
             if !session.prompts.lock().contains_key(&entry.request) {
                 remove(svc, &captured, Some(&entry.request));
             }
@@ -914,6 +926,8 @@ pub(super) async fn cancel_pending(
         Err(RuntimeFailure::Refused(errors.join("; ")))
     }
 }
+
+mod answered;
 
 #[cfg(test)]
 mod tests;

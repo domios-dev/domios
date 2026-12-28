@@ -602,6 +602,29 @@ fn one_answer_closes_the_question_and_its_notification_and_a_late_one_is_refused
             .unwrap()
             .unwrap();
         assert!(matches!(late, RespondPromptOutcome::StalePrompt));
+        let rows = session.cache.lock().snapshot();
+        let answered: Vec<_> = rows
+            .iter()
+            .filter(|row| row.id.starts_with("answered-question:"))
+            .collect();
+        assert_eq!(answered.len(), 1);
+        assert_eq!(answered[0].tool_status.as_deref(), Some("completed"));
+        assert_eq!(
+            answered[0].tool_input.as_ref().unwrap()["questions"][0]["question"],
+            "Which?"
+        );
+        assert_eq!(
+            answered[0].tool_input.as_ref().unwrap()["answers"]["Which?"],
+            "B"
+        );
+        let thread = session.context.lock().thread_id.clone().unwrap();
+        let stored = super::super::transcript::fallback_rows(&session.provider, &thread)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            stored.iter().filter(|row| row.id == answered[0].id).count(),
+            1
+        );
     });
 }
 
@@ -748,5 +771,61 @@ fn the_end_of_a_turn_leaves_only_the_questions_of_background_work() {
             let open = session.prompts.lock().keys().cloned().collect::<Vec<_>>();
             assert_eq!(open, vec![background.clone()]);
         }
+    });
+}
+
+#[test]
+fn answered_elicitation_never_stores_a_secret_or_a_cancelled_answer() {
+    crate::async_runtime::block_on(async {
+        let (fixture, tab, _peer, _cleanup) = engine::test_support::runtime_fixture_with(ANSWERING);
+        let svc = &fixture.service;
+        let session = engine::for_tab(&tab).unwrap();
+        ask_with(
+            svc,
+            &session,
+            "secret",
+            serde_json::json!({"mode":"questions","message":"Token?","questions":[
+                {"id":"token","question":"Token?","secret":true,"options":[]}
+            ]}),
+        );
+        let reply = r#"{"action":"answer","answers":{"token":"opaque-secret-value"}}"#;
+        assert!(matches!(
+            respond(svc, &tab, reply, None).await.unwrap().unwrap(),
+            RespondPromptOutcome::Structured
+        ));
+        let rows = session.cache.lock().snapshot();
+        let answered = rows
+            .iter()
+            .find(|row| row.id.starts_with("answered-question:"))
+            .unwrap();
+        assert_eq!(
+            answered.tool_input.as_ref().unwrap()["answers"]["Token?"],
+            "Hidden answer"
+        );
+        assert!(!serde_json::to_string(&rows)
+            .unwrap()
+            .contains("opaque-secret-value"));
+        let context = session.context.lock().clone();
+        let detail = serde_json::json!({"elicitation":{"mode":"questions","questions":[{"id":"q","question":"Which?"}]}});
+        answered::record(
+            svc,
+            &session,
+            &context,
+            &RpcId::String("cancelled".into()),
+            Some(&detail),
+            r#"{"action":"cancel"}"#,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            session
+                .cache
+                .lock()
+                .snapshot()
+                .iter()
+                .filter(|row| row.id.starts_with("answered-question:"))
+                .count(),
+            1
+        );
     });
 }
